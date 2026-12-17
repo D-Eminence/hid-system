@@ -8,7 +8,7 @@ import { ifMatchVersion } from './outreach.controller';
 import { SensitiveTestsService } from './sensitive-tests.service';
 
 /**
- * A registration's sensitive test results (0223): HIV, hepatitis B, C and A,
+ * A registration's sensitive test results (0171): HIV, hepatitis B, C and A,
  * syphilis, pregnancy and genotype, one row per test, every test on at every
  * outreach group and hospital unless the owner switched it off there. Read and written only with
  * outreach.sensitive-test.read / .write (clinician, nurse, outreach organiser).

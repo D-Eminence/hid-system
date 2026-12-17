@@ -1,4 +1,5 @@
-import { OutreachApiClient, OutreachApiProblem } from '@hid/api-client';
+import { OUTREACH_TRAINED_COUNSELLOR_TESTS, OutreachApiClient, OutreachApiProblem } from '@hid/api-client';
+import { TRAINED_COUNSELLOR_TESTS } from '../outreach/registration-sensitive-tests';
 
 const context = { correlationId: 'client-contract-1234',
   facilityId: '123e4567-e89b-42d3-a456-426614174001', purposeOfUse: 'direct-care' as const,
@@ -67,7 +68,7 @@ describe('OutreachApiClient transport contract', () => {
     expect(read[1].method).toBe('GET');
   });
 
-  it('sends the 0222 checks as given and reads the offers (0222)', async () => {
+  it('sends the 0170 checks as given and reads the offers (0170)', async () => {
     const caseId = '123e4567-e89b-42d3-a456-426614174004';
     const offers = { fields: ['respiratoryRate', 'spo2Percent'], sensitiveTests: [] };
     const fetchMock = jest.fn().mockImplementation(async () => new Response(JSON.stringify({ screening: null, offers }),
@@ -81,14 +82,15 @@ describe('OutreachApiClient transport contract', () => {
     await expect(client.getRegistrationScreening(caseId, context)).resolves.toEqual({ screening: null, offers });
   });
 
-  it('reads and saves sensitive test results with the key and If-Match (0223)', async () => {
+  it('reads and saves sensitive test results with the key and If-Match (0171)', async () => {
     const caseId = '123e4567-e89b-42d3-a456-426614174004';
     const fetchMock = jest.fn().mockImplementation(async () => new Response(JSON.stringify({ sensitiveTests: null,
       offers: { sensitiveTests: ['hiv'] } }), { status: 200, headers: { 'content-type': 'application/json' } }));
     global.fetch = fetchMock;
     const client = new OutreachApiClient({ baseUrl: 'https://outreach.test' });
     const tests = [{ test: 'hiv' as const, result: 'non_reactive' as const, consented: true, consentMethod: 'self' as const,
-      consentNoticeVersion: 'sensitive-notice-2026-12-17', hivPretestCounselled: true, testerName: 'Counsellor Bisi' }];
+      consentNoticeVersion: 'sensitive-notice-2026-12-17', hivPretestCounselled: true, testerName: 'Counsellor Bisi',
+      counsellorName: 'Counsellor Bisi', testerTrained: true }];
     await client.saveRegistrationSensitiveTests(caseId, tests, 3, context, 'outreach-sensitive-key-1234');
     await client.saveRegistrationSensitiveTests(caseId, tests, undefined, context, 'outreach-sensitive-key-5678');
     await expect(client.getRegistrationSensitiveTests(caseId, context))
@@ -102,4 +104,20 @@ describe('OutreachApiClient transport contract', () => {
     expect(read[0]).toBe(`https://outreach.test/api/v1/outreach/registration-cases/${caseId}/sensitive-tests`);
     expect(read[1].method).toBe('GET');
   });
+
+  it('reads an incomplete sensitive test refusal\'s test and field, and lists the same four tests as the API (0171)',
+    async () => {
+      const payload = { code: 'OUTREACH_SENSITIVE_TEST_INCOMPLETE', status: 422,
+        detail: 'Tick that the person who did the HIV test and the counselling is a trained HTS provider. Without the '
+          + 'tick the result cannot be saved.', details: { test: 'hiv', field: 'testerTrained' } };
+      global.fetch = jest.fn().mockResolvedValue(new Response(JSON.stringify(payload),
+        { status: 422, headers: { 'content-type': 'application/problem+json' } }));
+      const client = new OutreachApiClient({ baseUrl: 'https://outreach.test' });
+      await expect(client.saveRegistrationSensitiveTests('123e4567-e89b-42d3-a456-426614174004', [{ test: 'hiv',
+        result: 'non_reactive', consented: true, consentMethod: 'self', consentNoticeVersion: 'sensitive-notice-2026-12-17',
+        hivPretestCounselled: true, testerName: 'Counsellor Bisi', counsellorName: 'Counsellor Bisi' }], undefined,
+      context, 'outreach-sensitive-key-9012')).rejects.toMatchObject<Partial<OutreachApiProblem>>({ status: 422,
+        code: 'OUTREACH_SENSITIVE_TEST_INCOMPLETE', details: { test: 'hiv', field: 'testerTrained' } });
+      expect([...OUTREACH_TRAINED_COUNSELLOR_TESTS]).toEqual([...TRAINED_COUNSELLOR_TESTS]);
+    });
 });

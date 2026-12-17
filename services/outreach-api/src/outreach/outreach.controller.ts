@@ -122,8 +122,8 @@ export class OutreachController {
 
   /**
    * A registration's screening (0118): { screening: null, offers } or { screening, offers } with ETag "<version>".
-   * offers.fields lists the 0222 checks this API saves; offers.sensitiveTests the sensitive tests on at the
-   * session facility when the caller may read them (0223), else [].
+   * offers.fields lists the 0170 checks this API saves; offers.sensitiveTests the sensitive tests on at the
+   * session facility when the caller may read them (0171), else [].
    */
   @Get(':caseId/screening')
   @RequirePermissions('outreach.registration.read')

@@ -95,7 +95,7 @@
   ],
   "migration": {
     "first": "0001",
-    "last": "0223",
+    "last": "0171",
     "count": 172,
     "files": [
       {
@@ -779,12 +779,12 @@
         "sha256": "f1735b496a50f9a7fd3fd6e1e6d33ddf7f6cc2895f25b4b8e23052a6cae0a871"
       },
       {
-        "name": "0222_outreach_more_health_checks.sql",
-        "sha256": "d79998deb5893b0a9ede4b690250358b4846ca625ed2019745d762e1cef8ac7b"
+        "name": "0170_outreach_more_health_checks.sql",
+        "sha256": "76f16490052e1f88a20b2d9f47a8efa1e2cc46210f2db969f5984ab3656291db"
       },
       {
-        "name": "0223_outreach_sensitive_tests.sql",
-        "sha256": "0f7ca386d6973e485161c3f7463124b02fffdca288b1fe6aafb4b306862229a3"
+        "name": "0171_outreach_sensitive_tests.sql",
+        "sha256": "d21ec8c8793818cde5342d387d68a01c8c32d23ef60dbec3df072f33e3afc11b"
       }
     ]
   },

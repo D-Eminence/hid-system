@@ -38,9 +38,10 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 // The audit rows the release's migrations write at apply time on any data: 0150 one, 0155 seven, 0156 one,
 // BILL-1's 0157 77 (17 codes, 2 roles, 58 role rows, as the system actor; its QA step writes none here, as there is no
 // QA tenant), ED-1's 0164 thirteen (one per emergency board role row; 0163 writes none) and ORD-7's 0165 two (its
-// code and admin's row), and the Outreach sensitive tests' 0223 eight (its 2 codes and 6 role rows: clinician, nurse
-// and outreach_organiser). Each dry run and each apply takes that many numbers from audit.events' identity sequence.
-const AUDITED_MIGRATION_ROWS = 9 + 77 + 13 + 2 + 8;
+// code and admin's row), and the Outreach sensitive tests' 0171 ten (its 2 codes and 8 role rows: clinician, nurse,
+// outreach_organiser and outreach_volunteer). Each dry run and each apply takes that many numbers from audit.events'
+// identity sequence.
+const AUDITED_MIGRATION_ROWS = 9 + 77 + 13 + 2 + 10;
 const evidence = {
   schema_version: 1, scope: 'local-synthetic-only', status: 'failed', staging_accepted: false,
   started_at: new Date().toISOString(), checks: {}, artifacts: [],
@@ -304,8 +305,8 @@ try {
   // 0155 (APPT-1) seven (one per appointment role row), 0156 one (the SMS
   // control, seeded off), 0157 (BILL-1) 77, 0164 (ED-1) thirteen (one per
   // emergency board role row), 0165 (ORD-7 facility items) two (its code
-  // and admin's row) and 0223 (Outreach sensitive tests) eight (its two codes
-  // and six role rows), so the dry run takes AUDITED_MIGRATION_ROWS numbers from
+  // and admin's row) and 0171 (Outreach sensitive tests) ten (its two codes
+  // and eight role rows), so the dry run takes AUDITED_MIGRATION_ROWS numbers from
   // audit.events' identity sequence:
   // sequences are not transactional, so the rollback leaves those numbers
   // unused (a gap, as any rolled-back audited request leaves; nothing reads

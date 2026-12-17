@@ -22,16 +22,17 @@ export interface SensitiveTestsRead {
 }
 
 const ENTRY_COLUMNS = `result,consented,consent_method,guardian_name,consent_notice_version,hiv_pretest_counselled,
-  repeated_after_invalid,result_given_in_person,posttest_counselled,referred_to,tester_name`;
+  repeated_after_invalid,result_given_in_person,posttest_counselled,referred_to,tester_name,counsellor_name,
+  tester_trained`;
 
 function entryValues(entry: SensitiveTestFields): unknown[] {
   return [entry.result, entry.consented, entry.consentMethod, entry.guardianName, entry.consentNoticeVersion,
     entry.hivPretestCounselled, entry.repeatedAfterInvalid, entry.resultGivenInPerson, entry.posttestCounselled,
-    entry.referredTo, entry.testerName];
+    entry.referredTo, entry.testerName, entry.counsellorName, entry.testerTrained];
 }
 
 /**
- * Outreach sensitive test results (0223), their own routes beside the
+ * Outreach sensitive test results (0171), their own routes beside the
  * screening's: a screening save never touches them and a save here never
  * touches the screening. Audited with ids only, never a result.
  */
@@ -60,11 +61,13 @@ export class SensitiveTestsService {
    * highest row's set_version: no If-Match for the first save (201), If-Match
    * the current set version after it (200); every changed row is written at
    * the next set version, an unchanged one is left alone, a stored test the
-   * body leaves out stays. A new or changed result for a test the owner switched
-   * off at the session facility is refused (409 OUTREACH_SENSITIVE_TEST_OFF),
-   * except withdrawing a stored result as not_done; an unchanged one is skipped. The Idempotency-Key and digest are kept on each row
-   * written: the same key and body answer the current set (200), the same key
-   * with another body 409 IDEMPOTENCY_CONFLICT.
+   * body leaves out stays. An entry identical to its stored result is skipped
+   * first (nothing to write), and only then is a new or changed result for a
+   * test the owner switched off at the session facility refused (409
+   * OUTREACH_SENSITIVE_TEST_OFF), except withdrawing a stored result as
+   * not_done. The Idempotency-Key and digest are kept on each row written: the
+   * same key and body answer the current set (200), the same key with another
+   * body 409 IDEMPOTENCY_CONFLICT.
    */
   async save(caseId: string, input: SaveRegistrationSensitiveTestsDto, expectedVersion: number | undefined,
     idempotencyKey: string, context: DataAccessContext): Promise<SensitiveTestsSaveResult> {
@@ -107,17 +110,18 @@ export class SensitiveTestsService {
           if (entry.test === 'pregnancy' && sex !== 'female') throw pregnancyTestNotApplicable();
           const row = stored
             ? (await client.query<SensitiveTestRow>(`update outreach.registration_sensitive_tests set
-                (${ENTRY_COLUMNS}) = ($3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13),
-                version=version+1,set_version=$14,updated_by_account_id=$15,updated_by_membership_id=$16,
-                idempotency_key=$17,request_sha256=$18
-                where registration_case_id=$1 and test=$2 and version=$19 returning *`,
+                (${ENTRY_COLUMNS}) = ($3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15),
+                version=version+1,set_version=$16,updated_by_account_id=$17,updated_by_membership_id=$18,
+                idempotency_key=$19,request_sha256=$20
+                where registration_case_id=$1 and test=$2 and version=$21 returning *`,
               [caseId, entry.test, ...entryValues(entry), setVersion, context.actor.accountId, context.membershipId,
                 idempotencyKey, digest, Number(stored.version)])).rows[0]
             : (await client.query<SensitiveTestRow>(`insert into outreach.registration_sensitive_tests (
                 registration_case_id,facility_id,test,${ENTRY_COLUMNS},version,set_version,
                 recorded_by_account_id,recorded_by_membership_id,updated_by_account_id,updated_by_membership_id,
                 idempotency_key,request_sha256
-              ) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,1,$15,$16,$17,$16,$17,$18,$19) returning *`,
+              ) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,1,$17,$18,$19,$18,$19,$20,$21)
+              returning *`,
               [caseId, context.facilityId, entry.test, ...entryValues(entry), setVersion, context.actor.accountId,
                 context.membershipId, idempotencyKey, digest])).rows[0];
           if (!row) throw new DomainProblem(412, 'VERSION_CONFLICT', 'The test results changed; reload before saving');

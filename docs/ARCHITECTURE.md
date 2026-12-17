@@ -398,24 +398,29 @@ mints patient UUIDs or HIDs. `identity_resolution_pending` is not a canonical
 registration. Campaigns, visits, screenings, documents/OCR, NIN, and clinical
 publication are outside the implemented boundary until separately governed.
 
-#### 6.5.1 Outreach health checks and sensitive test results (0222, 0223)
+#### 6.5.1 Outreach health checks and sensitive test results (0170, 0171)
 
 Owner decisions of 17 December 2026; the clinical lead's review of the same day
-("approve with changes"); the DPO's approval of recording sensitive results
-"under those safeguards" (INTERFACE_CONTRACT §48.7 and §48.8).
+("approve with changes") and sign-off (#258: "All seven sensitive tests on by
+default, recordable by any group member: yes, with one blocking condition");
+the DPO's approval of recording sensitive results "under those safeguards"
+(INTERFACE_CONTRACT §48.7 and §48.8).
 
-* **Routine checks (0222).** Breathing rate, oxygen saturation, haemoglobin or
+* **Routine checks (0170).** Breathing rate, oxygen saturation, haemoglobin or
   PCV (recorded as measured, never converted), urine protein and glucose,
   total cholesterol, and "below / above the meter's range" for the
   haemoglobin, blood sugar and cholesterol meters are ordinary columns of
   `outreach.registration_screenings`: the same readers, offline queue and
   exports as 0118's checks. The database keeps entry ranges only. The
   website's FLAG and REFER TODAY prompts (age and sex bands, in one named
-  module of thresholds) are computed on the device and never saved. Website
-  pages and offline saves from before 0222 send bodies without the new keys;
+  module of thresholds) are computed on the device and never saved; a blood
+  sugar meter's LO or HI (severe hypo- or hyperglycaemia) and a haemoglobin
+  meter's LO are REFER TODAY there, marked for the clinical lead to confirm.
+  Website pages and offline saves from before 0170 send bodies without the new
+  keys;
   outreach-api keeps a stored value when its key is absent, so they never erase
   a newer device's values, and their idempotency digest is unchanged.
-* **Sensitive results (0223).** HIV, hepatitis B surface antigen, hepatitis C
+* **Sensitive results (0171).** HIV, hepatitis B surface antigen, hepatitis C
   antibody, hepatitis A IgM, syphilis, the urine pregnancy test and the
   haemoglobin genotype live in `outreach.registration_sensitive_tests`, one row
   per registration and test, with their own permissions
@@ -423,24 +428,40 @@ Owner decisions of 17 December 2026; the clinical lead's review of the same day
   per test, HIV pre-test counselling, and for a reactive or positive result the
   result given in person, post-test counselling and the referral. "AIDS" is a
   clinical stage, not a test result, and has no field.
+* **Who tested and counselled, trained (the clinical lead's blocking
+  condition).** Every HIV, syphilis, HBsAg and anti-HCV result other than
+  `not_done` names who did the test and the counselling (`counsellor_name`,
+  1-100, may be the tester) with a tick that they are trained to test and
+  counsel for it (`tester_trained`; for HIV, a trained HTS provider). It is a
+  field and a tick on the result, not a role: any member who may record still
+  records it. The database checks it (`registration_sensitive_tests_counsellor_ck`
+  and `_trained_ck`), outreach-api refuses first with 422
+  `OUTREACH_SENSITIVE_TEST_INCOMPLETE` whose `details` name the test and the
+  missing field, and the website asks for "Tested and counselled by" and the
+  tick "They are trained to test and counsel for this (for HIV: a trained HTS
+  provider)", saying in plain words why a result without the tick cannot be
+  saved.
 * **Who reads them.** The clinical lead advised limiting the readers to the
   tester or counsellor and the clinicians caring for the person (not the
   registration desk or the blood pressure station). The owner chose all
   outreach group members (17 December 2026: "let any outreach groups can now
   with no tester expilicity requires as we already have system examining all
   outreachs that will be running on our platfrom"), with no separate tester
-  role. 0223 grants the codes to `clinician` and `nurse` (hospitals and
-  clinics) and `outreach_organiser` (outreach groups). `outreach_volunteer`
-  waits for a later file: an open pull request (#351's 0174) refuses to apply
-  unless the volunteer holds exactly 0115's three codes, and checks that its
-  new community health worker role's codes equal the volunteer's, so granting
-  the volunteer here would break that pull request whichever order production
-  applies them in. No md5-pinned function is involved: 0115's fence
+  role. 0171 grants the codes to `clinician` and `nurse` (hospitals and
+  clinics) and to `outreach_organiser` and `outreach_volunteer` (outreach
+  groups; the owner's decision, restated for the volunteer on 17 December
+  2026). The clinical lead's sign-off accepts any group member recording
+  them, under the condition above. An open pull request, #351's 0174, refuses
+  to apply unless the volunteer holds exactly 0115's three codes, and checks
+  that its new community health worker role's codes equal the volunteer's:
+  **#351's 0174 precondition must accept these two codes** (its author is
+  changing #351; this branch does not touch it), whichever order production
+  applies the two files in. No md5-pinned function is involved: 0115's fence
   (`identity.enforce_outreach_tenant_roles`) governs where outreach roles may
   be granted, not which codes they hold, and it and
   `auth.membership_has_permission` are unchanged. Receptionists,
-  administrators, `org_admin*`, the doctor and the community health worker
-  hold neither code.
+  administrators, `org_admin*` and the doctor hold neither code (nor #351's
+  community health worker, unless #351 grants them).
 * **Every test is on everywhere; the owner keeps an emergency OFF list.** The
   owner's latest decision (17 December 2026, DPO signed, verbatim): "Auto
   Switching a test on for all groups signup, no separate switch on should ne
@@ -449,8 +470,8 @@ Owner decisions of 17 December 2026; the clinical lead's review of the same day
   This supersedes the earlier per-facility switch, OFF by default, that could
   be turned on only once the facility had a named, trained HIV testing
   counsellor, its referral clinics and both approvals recorded (the DPO's
-  "build these" and the clinical lead's review). The clinical lead is being
-  asked to confirm. The referral clinic is now typed with each reactive or
+  "build these" and the clinical lead's review). The clinical lead's
+  sign-off confirms it, with the blocking condition above. The referral clinic is now typed with each reactive or
   positive result (`referredTo`). `outreach.sensitive_test_settings` is only
   the owner's per-facility OFF list for emergencies (`disabled_tests`, a
   `reason`, `changed_at`; no row means every test on; no runtime may read or
@@ -459,7 +480,16 @@ Owner decisions of 17 December 2026; the clinical lead's review of the same day
   result for a test switched off there (`OUTREACH_SENSITIVE_TEST_OFF`);
   withdrawing a stored result as `not_done` stays possible.
 * **Kept out.** Never in exports, slips, notes, the screening's readings,
-  the AI chat or error reports; audit rows name ids only. They are deleted
+  the AI chat or error reports; audit rows name ids only. The website shows
+  them only when a registration is opened, never in lists, cards or queue
+  panels (at most "Sensitive results waiting to send: N", with no values),
+  as the clinical lead advised.
+* **Age of consent.** 18, confirmed by the clinical lead: under 18 a parent or
+  legal guardian gives permission (a caregiver who is not a legal guardian
+  cannot), with no "mature minor" exception; an under-18 without a parent or
+  legal guardian present is referred to an adolescent-friendly testing
+  service. The website holds the age; the API records `consentMethod:
+  'guardian'` and the name. They are deleted
   with the registration when it is redacted.
 * **Offline, by site.** On the Outreach site (`outreach.` hosts, the
   volunteers' phones) sensitive results are saved on the device automatically
@@ -482,21 +512,25 @@ Owner decisions of 17 December 2026; the clinical lead's review of the same day
   the screening's "Outcome or advice" text. Genotype typed into "Outcome or
   advice" before this release stays there as text; nothing moves it. One
   legacy path still writes it there, by design: a screening form kept on a
-  phone by a website build from before 0223 may hold a genotype picked from
+  phone by a website build from before 0171 may hold a genotype picked from
   that build's own list, which that build would have sent at the start of
   "Outcome or advice"; when such a kept form is restored, the website puts it
   back there as the same text ("Genotype: AS."), never as a sensitive test,
   so the person's pending entry is not lost. New genotype results go only to
   the protected test. Blood group stays as it is today.
-* **Numbers and signature.** 0222 and 0223 are numbered above every number an
-  open pull request had booked on 17 December 2026 and are renumbered at
-  integration to follow the last landed file (the release contract needs
-  every prefix). A renumber rewrites the number everywhere it appears in the
-  files, as 0155 and 0156 were renumbered: file names, headers, refusal
-  texts, and 0223's audit labels (`correlation_id`, `source_system`,
-  `details.migration`) with the suites and the rehearsal that name them.
-  Function bodies name no number, so every md5 stays; each file's sha256
-  changes, so the owner signs the declaration only after the final renumber.
+* **Numbers and signature.** Booked as 0222 and 0223 above every number an
+  open pull request had booked on 17 December 2026, and renumbered 0170 and
+  0171 to follow staging's last file (0169), as the release contract needs
+  every prefix up to the last with no gap. The renumber rewrote the number
+  everywhere it appears, as 0155 and 0156 were renumbered: file names,
+  headers, refusal texts, 0171's audit labels (`correlation_id`,
+  `source_system`, `details.migration`), the suites, the rehearsal, the
+  ledger, `components.json`, the declaration and the outreach-api names
+  (`SCREENING_CHECKS_0170`). Function bodies name no number, so every md5
+  stayed; each file's sha256 changed. Open pull requests that booked 0170 or
+  above renumber after these land. The owner signs the declaration
+  (`reviewed_by` and `review_reference`, empty until then) under these
+  numbers.
 
 ### 6.6 OCR API
 

@@ -2323,8 +2323,8 @@ revoke all on ehr.order_notices, ehr.order_notice_gaps, ehr.order_notice_switch 
 -- ran too early to take away; its trigger runs it as its owner).
 revoke all on function ehr.lab_request_group_fixed() from public;
 
--- Outreach sensitive test results (0223; owner decision of 17 December 2026
--- and the DPO's approval), exactly as 0223 grants them: the Outreach runtime
+-- Outreach sensitive test results (0171; owner decision of 17 December 2026
+-- and the DPO's approval), exactly as 0171 grants them: the Outreach runtime
 -- reads, records and updates a registration's sensitive results (no delete:
 -- only a retention or support redaction deletes them, as the owner) and reads
 -- which tests are on at a facility (all seven but those the owner switched

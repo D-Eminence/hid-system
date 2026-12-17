@@ -20,8 +20,8 @@ import type { OutreachCampaign, CampaignMember, CampaignRole, CampaignStaff } fr
 import { registrationCase, type OutreachRegistrationCase, type RegistrationRow } from './outreach.types';
 import { isOutreachTenant, OUTREACH_NOTES_LIMIT, outreachRuleProblem, tenantNoHealthIdLink } from './outreach-tenant';
 import { assertScreeningPlausible, givenChecks, mergeScreening, normalizeScreening, registrationScreening,
-  SCREENING_CHECKS_0222, screeningDigestPayload, screeningRefusal, type RegistrationScreening,
-  type ScreeningCheck0222, type ScreeningFields, type ScreeningRow } from './registration-screening';
+  SCREENING_CHECKS_0170, screeningDigestPayload, screeningRefusal, type RegistrationScreening,
+  type ScreeningCheck0170, type ScreeningFields, type ScreeningRow } from './registration-screening';
 import { sensitiveTestsOffered, type SensitiveTestCode } from './registration-sensitive-tests';
 
 interface IdempotencyRow { request_sha256: string; registration_case_id: string }
@@ -51,13 +51,13 @@ function screeningValues(fields: ScreeningFields): unknown[] {
 }
 
 /**
- * What the screening routes offer (GET screening): the 0222 keys this API
+ * What the screening routes offer (GET screening): the 0170 keys this API
  * saves (a website draws their inputs only when listed, so it never sends
  * them to an API that would refuse them), and the sensitive tests on
- * at the session facility when the caller may read them (0223), else none.
+ * at the session facility when the caller may read them (0171), else none.
  */
 export interface ScreeningOffers {
-  fields: readonly ScreeningCheck0222[];
+  fields: readonly ScreeningCheck0170[];
   sensitiveTests: readonly SensitiveTestCode[];
 }
 
@@ -347,7 +347,7 @@ export class OutreachService {
       await this.audit.recordWithClient(client, context, 'outreach.registration-screening.read', caseId);
       const row = result.rows[0];
       return { screening: row ? registrationScreening(row) : null,
-        offers: { fields: SCREENING_CHECKS_0222, sensitiveTests } };
+        offers: { fields: SCREENING_CHECKS_0170, sensitiveTests } };
     });
   }
 
@@ -374,7 +374,7 @@ export class OutreachService {
             'The Idempotency-Key belongs to a different Outreach request');
           return { status: 200, screening: registrationScreening(current) };
         }
-        // The 0222 checks a save leaves out keep their stored values (INTERFACE_CONTRACT §48.2).
+        // The 0170 checks a save leaves out keep their stored values (INTERFACE_CONTRACT §48.2).
         const merged = mergeScreening(fields, given, current);
         assertScreeningPlausible(merged);
         const values = screeningValues(merged);

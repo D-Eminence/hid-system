@@ -4,7 +4,7 @@
 -- members only), versioned, range-checked, never deleted by the runtime and
 -- deleted when the registration is redacted; the registration's area (set
 -- once, cleared on redaction); the outreach-group notes cap at 1000; the
--- organiser terms 2026-11-01 and 2026-11-14. Since 0222, the routine checks
+-- organiser terms 2026-11-01 and 2026-11-14. Since 0170, the routine checks
 -- it adds (breathing rate, oxygen saturation, haemoglobin, PCV, urine protein
 -- and glucose, cholesterol, meter limits for haemoglobin, blood sugar and
 -- cholesterol): their range edges, an update under the version rule, the
@@ -260,8 +260,8 @@ select pg_temp.organiser('1h the runtime never deletes a screening', '42501: per
   $s$delete from outreach.registration_screenings where registration_case_id = '5c080000-0000-4000-8000-000000000005'$s$,
   false, 'statement');
 select pg_temp.organiser('1i an empty screening is allowed', 'rows 1', pg_temp.screen_insert(3, '', ''), false, 'count');
--- 0222's checks: an update of registration 5 to version 3 that records them all, kept (5b's redaction takes it).
-select pg_temp.organiser('1j the next version records 0222''s checks', 'rows 1',
+-- 0170's checks: an update of registration 5 to version 3 that records them all, kept (5b's redaction takes it).
+select pg_temp.organiser('1j the next version records 0170''s checks', 'rows 1',
   $s$update outreach.registration_screenings set respiratory_rate = 18, spo2_percent = 97, haemoglobin_g_dl = 12.4,
       pcv_percent = 37, urine_protein = 'trace', urine_glucose = 'negative', cholesterol_value = 5.2,
       cholesterol_unit = 'mmol/L', version = 3, idempotency_key = 'screening-suite-key-0003', request_sha256 = repeat('d', 64)
@@ -271,7 +271,7 @@ select pg_temp.organiser('1k they read back with the version rule intact',
   $s$select concat_ws('/', respiratory_rate, spo2_percent, haemoglobin_g_dl, pcv_percent, urine_protein, urine_glucose,
         cholesterol_value, cholesterol_unit, version, pulse_bpm)
       from outreach.registration_screenings where registration_case_id = '5c080000-0000-4000-8000-000000000005'$s$);
-select pg_temp.organiser('1l an update of 0222''s checks that skips a version is still refused',
+select pg_temp.organiser('1l an update of 0170''s checks that skips a version is still refused',
   '23514: OUTREACH_SCREENING_VERSION_INVALID',
   $s$update outreach.registration_screenings set respiratory_rate = 20, version = 5
       where registration_case_id = '5c080000-0000-4000-8000-000000000005'$s$, false, 'statement');
@@ -304,7 +304,7 @@ select pg_temp.organiser('2l a complaint over 200 characters', '23514: new row f
   pg_temp.screen_insert(3, 'main_complaint', 'repeat(''a'', 201)'), false, 'statement');
 select pg_temp.organiser('2m malaria "maybe"', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_malaria_rdt_check"',
   pg_temp.screen_insert(3, 'malaria_rdt', '''maybe'''), false, 'statement');
--- 0222's checks: range edges, mapped to PostgreSQL's automatic constraint names (outreach-api answers 422).
+-- 0170's checks: range edges, mapped to PostgreSQL's automatic constraint names (outreach-api answers 422).
 select pg_temp.organiser('2n breathing rate 3', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_respiratory_rate_check"',
   pg_temp.screen_insert(3, 'respiratory_rate', '3'), false, 'statement');
 select pg_temp.organiser('2o breathing rate 4 is fine', 'ok',
@@ -470,7 +470,7 @@ select pg_temp.sc_case('5b its screening is gone and its area cleared', '0/null'
                     where registration_case_id = '5c080000-0000-4000-8000-000000000005')::text || '/'
               || coalesce((select area from outreach.registration_cases
                             where id = '5c080000-0000-4000-8000-000000000005'), 'null')$s$);
-select pg_temp.sc_case('5b2 the runtime still holds no DELETE on screenings after 0222', 'false', session_user::text,
+select pg_temp.sc_case('5b2 the runtime still holds no DELETE on screenings after 0170', 'false', session_user::text,
   null, null, null, null,
   $s$select has_table_privilege('hid_outreach_api_runtime', 'outreach.registration_screenings', 'DELETE')::text$s$);
 select pg_temp.organiser('5c no screening can be recorded for it again', '55000: OUTREACH_REGISTRATION_REDACTED',

@@ -106,19 +106,19 @@ export interface OutreachScreeningMedicine {
   dose?: string | null;
 }
 
-/** A urine dipstick grade (0222): negative, trace, 1+ to 4+ (plus1-plus4), not done. */
+/** A urine dipstick grade (0170): negative, trace, 1+ to 4+ (plus1-plus4), not done. */
 export type OutreachDipstickGrade = 'negative' | 'trace' | 'plus1' | 'plus2' | 'plus3' | 'plus4' | 'not_done';
-/** The meter showed LO (below) or HI (above) instead of a number (0222). */
+/** The meter showed LO (below) or HI (above) instead of a number (0170). */
 export type OutreachMeterLimit = 'below' | 'above';
-/** The routine checks 0222 adds (GET screening's offers.fields lists the ones the API saves). */
+/** The routine checks 0170 adds (GET screening's offers.fields lists the ones the API saves). */
 export type OutreachScreeningCheck = 'respiratoryRate' | 'spo2Percent' | 'haemoglobinGDl' | 'haemoglobinMeterLimit'
   | 'pcvPercent' | 'urineProtein' | 'urineGlucose' | 'cholesterolValue' | 'cholesterolUnit' | 'cholesterolMeterLimit'
   | 'glucoseMeterLimit';
 
 /**
  * A registration's whole screening as saved (0118): every field optional; an
- * omitted 0118 field is saved as null. An omitted 0222 field keeps its stored
- * value and an explicit null clears it; send a 0222 field only when GET
+ * omitted 0118 field is saved as null. An omitted 0170 field keeps its stored
+ * value and an explicit null clears it; send a 0170 field only when GET
  * screening's offers.fields lists it.
  */
 export interface SaveOutreachRegistrationScreening {
@@ -141,22 +141,22 @@ export interface SaveOutreachRegistrationScreening {
   medicinesGiven?: readonly OutreachScreeningMedicine[] | null;
   referred?: boolean | null;
   referredTo?: string | null;
-  /** 0222: breaths a minute, 4-100. */
+  /** 0170: breaths a minute, 4-100. */
   respiratoryRate?: number | null;
-  /** 0222: %, 50-100. */
+  /** 0170: %, 50-100. */
   spo2Percent?: number | null;
-  /** 0222: g/dL, 2.0-25.0; never with haemoglobinMeterLimit. */
+  /** 0170: g/dL, 2.0-25.0; never with haemoglobinMeterLimit. */
   haemoglobinGDl?: number | null;
   haemoglobinMeterLimit?: OutreachMeterLimit | null;
-  /** 0222: %, 6-75. */
+  /** 0170: %, 6-75. */
   pcvPercent?: number | null;
   urineProtein?: OutreachDipstickGrade | null;
   urineGlucose?: OutreachDipstickGrade | null;
-  /** 0222: with cholesterolUnit, mmol/L 1.0-20.0 or mg/dL 39-770; never with cholesterolMeterLimit. */
+  /** 0170: with cholesterolUnit, mmol/L 1.0-20.0 or mg/dL 39-770; never with cholesterolMeterLimit. */
   cholesterolValue?: number | null;
   cholesterolUnit?: 'mmol/L' | 'mg/dL' | null;
   cholesterolMeterLimit?: OutreachMeterLimit | null;
-  /** 0222: the blood sugar meter's LO/HI; never with glucoseValue; glucoseTiming still required. */
+  /** 0170: the blood sugar meter's LO/HI; never with glucoseValue; glucoseTiming still required. */
   glucoseMeterLimit?: OutreachMeterLimit | null;
 }
 
@@ -171,7 +171,7 @@ export interface OutreachRegistrationScreening extends Required<Omit<SaveOutreac
   updatedAt: string;
 }
 
-/** What the screening routes offer (0222, 0223); absent from an API before 0222. */
+/** What the screening routes offer (0170, 0171); absent from an API before 0170. */
 export interface OutreachScreeningOffers {
   fields: readonly OutreachScreeningCheck[];
   /**
@@ -186,7 +186,7 @@ export interface OutreachRegistrationScreeningResult {
   offers?: OutreachScreeningOffers;
 }
 
-/** The sensitive tests (0223): on at every outreach group and hospital unless the owner switched one off there. */
+/** The sensitive tests (0171): on at every outreach group and hospital unless the owner switched one off there. */
 export type OutreachSensitiveTestCode = 'hiv' | 'hbsag' | 'anti_hcv' | 'anti_hav_igm' | 'syphilis' | 'pregnancy'
   | 'genotype';
 /**
@@ -196,7 +196,7 @@ export type OutreachSensitiveTestCode = 'hiv' | 'hbsag' | 'anti_hcv' | 'anti_hav
 export type OutreachSensitiveTestResult = 'non_reactive' | 'reactive' | 'positive' | 'negative' | 'AA' | 'AS' | 'AC'
   | 'SS' | 'SC' | 'CC' | 'invalid' | 'not_done';
 
-/** One test's result as saved (0223). */
+/** One test's result as saved (0171). */
 export interface SaveOutreachSensitiveTest {
   test: OutreachSensitiveTestCode;
   result: OutreachSensitiveTestResult;
@@ -216,18 +216,36 @@ export interface SaveOutreachSensitiveTest {
   posttestCounselled?: boolean | null;
   referredTo?: string | null;
   testerName: string;
+  /**
+   * "Tested and counselled by" (1-100; may be the tester): required for an HIV, syphilis, HBsAg or anti-HCV result
+   * but not_done (the clinical lead's blocking condition), optional otherwise.
+   */
+  counsellorName?: string | null;
+  /**
+   * "They are trained to test and counsel for this (for HIV: a trained HTS provider)": true for an HIV, syphilis,
+   * HBsAg or anti-HCV result but not_done; defaults to false.
+   */
+  testerTrained?: boolean | null;
 }
 
-/** One test's result as answered (0223). */
+/** The tests whose every result but not_done needs counsellorName and testerTrained: true (0171). */
+export const OUTREACH_TRAINED_COUNSELLOR_TESTS: readonly OutreachSensitiveTestCode[] = Object.freeze(['hiv',
+  'syphilis', 'hbsag', 'anti_hcv'] as const);
+
+/** The entry field an OUTREACH_SENSITIVE_TEST_INCOMPLETE refusal names in details.field (0171). */
+export type OutreachSensitiveTestField = Exclude<keyof SaveOutreachSensitiveTest, 'test'>;
+
+/** One test's result as answered (0171). */
 export interface OutreachSensitiveTest extends Required<SaveOutreachSensitiveTest> {
   repeatedAfterInvalid: boolean;
+  testerTrained: boolean;
   version: number;
   recordedAt: string;
   recordedByMembershipId: string;
   updatedAt: string;
 }
 
-/** A registration's sensitive results: the set's version and one entry per recorded test (0223). */
+/** A registration's sensitive results: the set's version and one entry per recorded test (0171). */
 export interface OutreachRegistrationSensitiveTests {
   caseId: string;
   version: number;
@@ -243,6 +261,13 @@ export interface LinkOutreachExistingPatient {
   canonicalPatientId: string;
   expectedVersion: number;
   reason: string;
+}
+
+/** A problem's details (plain values only). */
+export interface OutreachProblemDetails {
+  readonly test?: OutreachSensitiveTestCode;
+  readonly field?: OutreachSensitiveTestField;
+  readonly [key: string]: string | number | boolean | null | undefined;
 }
 
 export class OutreachApiProblem extends Error {
@@ -261,10 +286,21 @@ export class OutreachApiProblem extends Error {
     const healthId = typeof payload === 'object' && payload !== null
       ? (payload as { healthId?: unknown }).healthId : undefined;
     this.healthId = typeof healthId === 'string' ? healthId : null;
+    const details = typeof payload === 'object' && payload !== null
+      ? (payload as { details?: unknown }).details : undefined;
+    this.details = typeof details === 'object' && details !== null && !Array.isArray(details)
+      ? Object.freeze(Object.fromEntries(Object.entries(details).filter(([, value]) =>
+        value === null || ['string', 'number', 'boolean'].includes(typeof value)))) as OutreachProblemDetails
+      : null;
   }
 
   /** OUTREACH_HEALTH_ID_ALREADY_CREATED's Health ID (0119), else null. */
   readonly healthId: string | null;
+  /**
+   * The problem's plain-value details, else null: OUTREACH_SENSITIVE_TEST_OFF names details.test;
+   * OUTREACH_SENSITIVE_TEST_INCOMPLETE and _RESULT_INVALID name details.test and details.field (0171), never a result.
+   */
+  readonly details: OutreachProblemDetails | null;
 }
 
 export class OutreachApiClient {
@@ -350,7 +386,7 @@ export class OutreachApiClient {
   }
 
   /**
-   * A registration's sensitive test results (0223): { sensitiveTests: null, offers } when none was recorded.
+   * A registration's sensitive test results (0171): { sensitiveTests: null, offers } when none was recorded.
    * Needs outreach.sensitive-test.read. Keep the answer in memory only (never in IndexedDB, web storage or telemetry).
    */
   getRegistrationSensitiveTests(caseId: string, context: OutreachRequestContext, signal?: AbortSignal) {
@@ -360,7 +396,7 @@ export class OutreachApiClient {
   }
 
   /**
-   * Saves the listed tests' results (0223). expectedVersion is omitted for the
+   * Saves the listed tests' results (0171). expectedVersion is omitted for the
    * first save and is the current set version after it (sent as If-Match). A
    * stored test left out stays as it is.
    */

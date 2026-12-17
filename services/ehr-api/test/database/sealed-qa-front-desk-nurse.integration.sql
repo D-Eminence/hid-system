@@ -198,7 +198,7 @@ delete from auth.role_permissions where permission_code in ('ehr.appointment.rea
 -- A later file's role rows (0164, ED-1: the thirteen emergency board rows) are
 -- taken away for this transaction, so the role table is as 0151 found it.
 delete from auth.role_permissions where permission_code like 'ehr.ed.%';
--- A later file's role rows (0223, the Outreach sensitive tests: the six
+-- A later file's role rows (0171, the Outreach sensitive tests: the eight
 -- outreach.sensitive-test rows) are taken away for this transaction, so the
 -- role table is as 0151 found it.
 delete from auth.role_permissions where permission_code like 'outreach.sensitive-test.%';

@@ -5,10 +5,10 @@ import { CONSENT_METHODS, SENSITIVE_TEST_RESULTS, SENSITIVE_TESTS } from '../reg
 import { trimmedText } from './registration-screening.dto';
 
 /**
- * One test's result (0223). Shapes and lengths are checked here (400); the
- * result each test has, the consent, guardian, HIV counselling and the
- * reactive or positive follow-up by the service (422) and again by the
- * database.
+ * One test's result (0171). Shapes and lengths are checked here (400); the
+ * result each test has, the consent, guardian, HIV counselling, who tested
+ * and counselled with the trained tick, and the reactive or positive
+ * follow-up by the service (422) and again by the database.
  */
 export class SaveSensitiveTestDto {
   @IsIn(SENSITIVE_TESTS) test!: typeof SENSITIVE_TESTS[number];
@@ -26,10 +26,17 @@ export class SaveSensitiveTestDto {
   @IsOptional() @Transform(trimmedText) @IsString() @MaxLength(200) referredTo?: string | null;
   @Transform(trimmedText) @IsString({ message: 'Enter the name of the person who did the test' }) @MaxLength(100)
   testerName!: string;
+  /**
+   * Who did the test and the counselling ("Tested and counselled by"; may be the tester): required for an HIV,
+   * syphilis, HBsAg or anti-HCV result but not_done (the clinical lead's blocking condition), optional otherwise.
+   */
+  @IsOptional() @Transform(trimmedText) @IsString() @MaxLength(100) counsellorName?: string | null;
+  /** They are trained to test and counsel for this test (for HIV, a trained HTS provider); true where required. */
+  @IsOptional() @IsBoolean() testerTrained?: boolean | null;
 }
 
 /**
- * A registration's sensitive results (0223): the tests this save records or
+ * A registration's sensitive results (0171): the tests this save records or
  * changes, each once. A stored test left out stays as it is (a result is
  * never deleted; it may be withdrawn by saving it as not_done).
  */

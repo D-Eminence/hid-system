@@ -7,7 +7,7 @@ import { OutreachService } from './outreach.service';
 import { assertScreeningPlausible, givenChecks, mergeScreening, normalizeScreening, screeningDigestPayload,
   screeningRefusal, type ScreeningRow } from './registration-screening';
 
-// 0222's routine checks. Synthetic identifiers and values only.
+// 0170's routine checks. Synthetic identifiers and values only.
 const ids = {
   facility: '123e4567-e89b-42d3-a456-426614174001',
   account: '123e4567-e89b-42d3-a456-426614174002',
@@ -27,8 +27,8 @@ const oldBody = { bpSystolic: 128, bpDiastolic: 84, pulseBpm: 72, temperatureC: 
   glucoseValue: 5.6, glucoseUnit: 'mmol/L' as const, glucoseTiming: 'fasting' as const, malariaRdt: 'negative' as const,
   mainComplaint: '  Headache  for two days ', medicinesGiven: [{ name: 'Paracetamol', dose: '500 mg twice daily' }],
   referred: true, referredTo: 'General hospital' };
-/** oldBody's digest as outreach-api computed it before 0222 (recorded from f38f5dbc). */
-const DIGEST_BEFORE_0222 = 'f7d49e1c4ebdbea50ceebf57a7d3d5b648e1d37203c3c3a727eb3a298e6c9811';
+/** oldBody's digest as outreach-api computed it before 0170 (recorded from f38f5dbc). */
+const DIGEST_BEFORE_0170 = 'f7d49e1c4ebdbea50ceebf57a7d3d5b648e1d37203c3c3a727eb3a298e6c9811';
 
 function storedRow(overrides: Partial<ScreeningRow> = {}): ScreeningRow {
   return { registration_case_id: ids.case, bp_systolic: null, bp_diastolic: null, pulse_bpm: 70, temperature_c: null,
@@ -49,22 +49,22 @@ function service(query: jest.Mock) {
   return { database, outreach: new OutreachService(database as never, audit as never, {} as never) };
 }
 const caseVisible = { rows: [{ id: ids.case }] };
-/** The update's 0222 values ($21-$31), in SCREENING_COLUMNS order. */
+/** The update's 0170 values ($21-$31), in SCREENING_COLUMNS order. */
 const checksOf = (values: unknown[]) => values.slice(20, 31);
 
-describe('Outreach screening: 0222 routine checks', () => {
+describe('Outreach screening: 0170 routine checks', () => {
   beforeEach(() => jest.clearAllMocks());
 
-  it('keeps the digest of a body without the new keys as it was before 0222', () => {
+  it('keeps the digest of a body without the new keys as it was before 0170', () => {
     const fields = normalizeScreening(oldBody);
     expect(requestDigest('registration_screening_save', screeningDigestPayload(ids.case, fields, givenChecks(oldBody))))
-      .toBe(DIGEST_BEFORE_0222);
+      .toBe(DIGEST_BEFORE_0170);
     const withNull = { ...oldBody, respiratoryRate: null };
     expect(requestDigest('registration_screening_save', screeningDigestPayload(ids.case, normalizeScreening(withNull),
-      givenChecks(withNull)))).not.toBe(DIGEST_BEFORE_0222);
+      givenChecks(withNull)))).not.toBe(DIGEST_BEFORE_0170);
   });
 
-  it('keeps every stored 0222 check when an older page saves without them', async () => {
+  it('keeps every stored 0170 check when an older page saves without them', async () => {
     const query = jest.fn().mockResolvedValueOnce(caseVisible).mockResolvedValueOnce({ rows: [storedRow()] })
       .mockResolvedValueOnce({ rows: [storedRow({ version: 3, pulse_bpm: 72 })] });
     await expect(service(query).outreach.saveScreening(ids.case, { pulseBpm: 72 }, 2, key, context))
@@ -100,7 +100,7 @@ describe('Outreach screening: 0222 routine checks', () => {
       .toThrow(expect.objectContaining({ code: 'OUTREACH_SCREENING_INCOMPLETE' }));
   });
 
-  it('saves a first screening with every 0222 check', async () => {
+  it('saves a first screening with every 0170 check', async () => {
     const body = { respiratoryRate: 22, spo2Percent: 93, pcvPercent: 30, urineProtein: 'plus2' as const,
       urineGlucose: 'trace' as const, cholesterolMeterLimit: 'below' as const, glucoseMeterLimit: 'above' as const,
       glucoseTiming: 'random' as const, haemoglobinGDl: 9.5 };
@@ -166,7 +166,7 @@ describe('Outreach screening: 0222 routine checks', () => {
   });
 });
 
-describe('SaveRegistrationScreeningDto: 0222 checks', () => {
+describe('SaveRegistrationScreeningDto: 0170 checks', () => {
   const check = async (value: Record<string, unknown>) => (await validate(
     plainToInstance(SaveRegistrationScreeningDto, value), { whitelist: true, forbidNonWhitelisted: true }))
     .map((error) => error.property).sort();

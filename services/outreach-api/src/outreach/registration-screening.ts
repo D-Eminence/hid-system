@@ -4,33 +4,33 @@ import type { SaveRegistrationScreeningDto } from './dto/registration-screening.
 /** One medicine given, as saved and answered. */
 export interface ScreeningMedicine { name: string; dose: string | null }
 
-/** A dipstick grade (0222): negative, trace, 1+ to 4+, or not done. */
+/** A dipstick grade (0170): negative, trace, 1+ to 4+, or not done. */
 export type DipstickGrade = 'negative' | 'trace' | 'plus1' | 'plus2' | 'plus3' | 'plus4' | 'not_done';
-/** The meter showed LO (below) or HI (above) instead of a number (0222). */
+/** The meter showed LO (below) or HI (above) instead of a number (0170). */
 export type MeterLimit = 'below' | 'above';
 
 /**
- * The routine checks 0222 adds. For these keys only, a save that leaves a key
+ * The routine checks 0170 adds. For these keys only, a save that leaves a key
  * out keeps the stored value, and an explicit null clears it (INTERFACE_CONTRACT
  * §48.2): website pages and offline saves from before the release send bodies
  * without them, which must not erase what a newer device saved.
  */
-export const SCREENING_CHECKS_0222 = Object.freeze(['respiratoryRate', 'spo2Percent', 'haemoglobinGDl',
+export const SCREENING_CHECKS_0170 = Object.freeze(['respiratoryRate', 'spo2Percent', 'haemoglobinGDl',
   'haemoglobinMeterLimit', 'pcvPercent', 'urineProtein', 'urineGlucose', 'cholesterolValue', 'cholesterolUnit',
   'cholesterolMeterLimit', 'glucoseMeterLimit'] as const);
-export type ScreeningCheck0222 = typeof SCREENING_CHECKS_0222[number];
+export type ScreeningCheck0170 = typeof SCREENING_CHECKS_0170[number];
 
 /**
  * Keys saved together: when a save gives any key of a group, the group is
  * taken from the save (its other keys null when left out); when it gives
  * none, the stored group stays. A value and its meter limit never mix.
  */
-const SCREENING_GROUPS_0222: readonly (readonly ScreeningCheck0222[])[] = [
+const SCREENING_GROUPS_0170: readonly (readonly ScreeningCheck0170[])[] = [
   ['respiratoryRate'], ['spo2Percent'], ['haemoglobinGDl', 'haemoglobinMeterLimit'], ['pcvPercent'],
   ['urineProtein'], ['urineGlucose'], ['cholesterolValue', 'cholesterolUnit', 'cholesterolMeterLimit'],
 ];
 
-/** The screening fields a save carries, each null when not given (0118, 0222). */
+/** The screening fields a save carries, each null when not given (0118, 0170). */
 export interface ScreeningFields {
   bpSystolic: number | null;
   bpDiastolic: number | null;
@@ -123,30 +123,30 @@ const decimal = (value: string | number | null | undefined): number | null =>
 const whole = (value: number | null | undefined): number | null =>
   value === null || value === undefined ? null : Number(value);
 
-/** The 0222 keys a save gives (present, null included); any other is left out. */
-export function givenChecks(input: SaveRegistrationScreeningDto): ReadonlySet<ScreeningCheck0222> {
-  return new Set(SCREENING_CHECKS_0222.filter((key) => input[key] !== undefined));
+/** The 0170 keys a save gives (present, null included); any other is left out. */
+export function givenChecks(input: SaveRegistrationScreeningDto): ReadonlySet<ScreeningCheck0170> {
+  return new Set(SCREENING_CHECKS_0170.filter((key) => input[key] !== undefined));
 }
 
 /**
- * What a save's digest covers: 0118's fields as before, and only the 0222 keys
+ * What a save's digest covers: 0118's fields as before, and only the 0170 keys
  * the save gives. A body without them (an older page, or an offline save
  * queued before the release) keeps the digest it had before, so its retry
  * replays instead of answering 409 IDEMPOTENCY_CONFLICT.
  */
 export function screeningDigestPayload(caseId: string, fields: ScreeningFields,
-  given: ReadonlySet<ScreeningCheck0222>): Record<string, unknown> {
+  given: ReadonlySet<ScreeningCheck0170>): Record<string, unknown> {
   const payload: Record<string, unknown> = { caseId };
   for (const [key, value] of Object.entries(fields)) {
-    if (!(SCREENING_CHECKS_0222 as readonly string[]).includes(key) || given.has(key as ScreeningCheck0222)) {
+    if (!(SCREENING_CHECKS_0170 as readonly string[]).includes(key) || given.has(key as ScreeningCheck0170)) {
       payload[key] = value;
     }
   }
   return payload;
 }
 
-/** The stored 0222 checks of a screening row (null for a row read before 0222). */
-function storedChecks(row: ScreeningRow): Pick<ScreeningFields, ScreeningCheck0222> {
+/** The stored 0170 checks of a screening row (null for a row read before 0170). */
+function storedChecks(row: ScreeningRow): Pick<ScreeningFields, ScreeningCheck0170> {
   return {
     respiratoryRate: whole(row.respiratory_rate),
     spo2Percent: whole(row.spo2_percent),
@@ -164,19 +164,19 @@ function storedChecks(row: ScreeningRow): Pick<ScreeningFields, ScreeningCheck02
 
 /**
  * The screening a save leaves: 0118's fields as the save gives them (an
- * omitted one is null), and each group of 0222 checks from the save when it
+ * omitted one is null), and each group of 0170 checks from the save when it
  * gives any key of the group, else as stored. The blood sugar's meter limit
  * belongs with 0118's blood sugar: left out, a stored limit stays only while
  * the save gives no blood sugar value and still gives its timing (an older
  * page re-saving the person as loaded); otherwise it is cleared.
  */
-export function mergeScreening(fields: ScreeningFields, given: ReadonlySet<ScreeningCheck0222>,
+export function mergeScreening(fields: ScreeningFields, given: ReadonlySet<ScreeningCheck0170>,
   current: ScreeningRow | undefined): ScreeningFields {
   if (!current) return fields;
   const stored = storedChecks(current);
   const merged: ScreeningFields = { ...fields };
-  const kept: Partial<Pick<ScreeningFields, ScreeningCheck0222>> = {};
-  for (const group of SCREENING_GROUPS_0222) {
+  const kept: Partial<Pick<ScreeningFields, ScreeningCheck0170>> = {};
+  for (const group of SCREENING_GROUPS_0170) {
     if (!group.some((key) => given.has(key))) {
       for (const key of group) Object.assign(kept, { [key]: stored[key] });
     }
@@ -239,7 +239,7 @@ function within(value: number | null, minimum: number, maximum: number): boolean
 }
 
 /**
- * The pairs and plausible ranges 0118's and 0222's checks enforce, answered
+ * The pairs and plausible ranges 0118's and 0170's checks enforce, answered
  * in plain words before anything is written: 422 OUTREACH_SCREENING_INCOMPLETE
  * for a missing partner field (or a value with a meter limit), 422
  * OUTREACH_SCREENING_OUT_OF_RANGE for a typo. The entry ranges are typo

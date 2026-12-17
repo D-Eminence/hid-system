@@ -40,9 +40,9 @@ const body = { bpSystolic: 128, bpDiastolic: 84, pulseBpm: 72, temperatureC: 36.
   referred: true, referredTo: 'General hospital' };
 const fields = normalizeScreening(body);
 const digest = requestDigest('registration_screening_save', screeningDigestPayload(ids.case, fields, givenChecks(body)));
-/** This body's digest as outreach-api computed it before 0222 (recorded from f38f5dbc). */
-const DIGEST_BEFORE_0222 = 'f7d49e1c4ebdbea50ceebf57a7d3d5b648e1d37203c3c3a727eb3a298e6c9811';
-const NO_0222_CHECKS = [null, null, null, null, null, null, null, null, null, null, null];
+/** This body's digest as outreach-api computed it before 0170 (recorded from f38f5dbc). */
+const DIGEST_BEFORE_0170 = 'f7d49e1c4ebdbea50ceebf57a7d3d5b648e1d37203c3c3a727eb3a298e6c9811';
+const NO_0170_CHECKS = [null, null, null, null, null, null, null, null, null, null, null];
 
 function screeningRow(overrides: Record<string, unknown> = {}) {
   return { registration_case_id: ids.case, facility_id: ids.facility, bp_systolic: 128, bp_diastolic: 84,
@@ -116,7 +116,7 @@ describe('Outreach screening service (0118)', () => {
     expect(values).toEqual([ids.case, ids.facility, 128, 84, 72, 36.8, 70.5, null, 5.6, 'mmol/L', 'fasting', 'negative',
       null, null, 'Headache for two days', null, null, null,
       JSON.stringify([{ name: 'Paracetamol', dose: '500 mg twice daily' }]), true, 'General hospital',
-      ...NO_0222_CHECKS, ids.account, ids.membership, key, digest]);
+      ...NO_0170_CHECKS, ids.account, ids.membership, key, digest]);
     expect(audit.recordWithClient).toHaveBeenCalledWith(expect.anything(), context,
       'outreach.registration-screening.recorded', ids.case);
   });
