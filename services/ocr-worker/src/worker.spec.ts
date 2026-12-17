@@ -1,3 +1,4 @@
+import * as telemetry from '@hid/server-telemetry';
 import type { OcrWorkerConfig } from './config';
 import { AiInterruptedError, AiTransientError, type PageModelClient } from './reading/claude.client';
 import { paperReadingPayloadSchema, type PaperReadingPayload } from './reading/contract';
@@ -329,6 +330,86 @@ describe('OcrWorker processing', () => {
     const text = logs().join(' ');
     expect(text).not.toContain('patient secret clinical text');
     expect(text).not.toContain('clinical text');
+  });
+
+  describe('crash reporting and the lines CloudWatch counts', () => {
+    let capture: jest.SpyInstance;
+    beforeEach(() => { capture = jest.spyOn(telemetry, 'captureServerError').mockImplementation(() => undefined); });
+    afterEach(() => capture.mockRestore());
+    const lines = () => logs().flatMap((line) => line.split('\n')).filter(Boolean)
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+
+    // Terraform: { $.event = "ocr.job.failed" && $.code = "WORKER_INTERNAL_ERROR" } (ocr-worker-internal-errors).
+    it('writes one ocr.job.failed WORKER_INTERNAL_ERROR line after storing the failure', async () => {
+      const { repository, reader, provider, reading } = mocks();
+      const defect = new Error('patient secret clinical text');
+      provider.extract.mockRejectedValue(defect);
+      await new OcrWorker(config, repository, reader, provider, reading).processOne(job);
+      const failed = lines().filter((line) => line.event === 'ocr.job.failed');
+      expect(failed).toEqual([expect.objectContaining({ level: 'warn', code: 'WORKER_INTERNAL_ERROR',
+        failureRecorded: true, failedPages: 1 })]);
+      expect(lines().some((line) => line.event === 'ocr.job.failure_persistence_failed')).toBe(false);
+      expect(capture.mock.calls).toEqual([[defect]]);
+    });
+
+    it('still writes the ocr.job.failed WORKER_INTERNAL_ERROR line when the failure cannot be stored', async () => {
+      const { repository, reader, provider, reading } = mocks();
+      provider.extract.mockRejectedValue(new Error('patient secret clinical text'));
+      repository.fail.mockRejectedValue(Object.assign(new Error('fictional database outage'), { code: 'ECONNRESET' }));
+      await new OcrWorker(config, repository, reader, provider, reading).processOne(job);
+      const events = lines().map((line) => line.event);
+      // One of each (stdout and stderr are read separately, so not their order).
+      expect(events.filter((event) => String(event).startsWith('ocr.job.fail')).sort()).toEqual([
+        'ocr.job.failed', 'ocr.job.failure_persistence_failed']);
+      expect(lines().find((line) => line.event === 'ocr.job.failure_persistence_failed')).toMatchObject({
+        level: 'error', code: 'ECONNRESET' });
+      expect(lines().find((line) => line.event === 'ocr.job.failed')).toMatchObject({ level: 'warn',
+        code: 'WORKER_INTERNAL_ERROR', failureRecorded: false });
+      expect(logs().join('\n')).not.toContain('clinical text');
+      expect(capture).toHaveBeenCalledTimes(1);
+    });
+
+    it('writes the ocr.job.failed line with its own code, not sent to crash reporting, for an expected failure', async () => {
+      const { repository, reader, provider, reading } = mocks();
+      reader.readExact.mockRejectedValue(new SafeWorkerFailure('OBJECT_INTEGRITY_MISMATCH', 'mismatch', false, 0));
+      repository.fail.mockRejectedValue(new Error('fictional database outage'));
+      await new OcrWorker(config, repository, reader, provider, reading).processOne(job);
+      expect(lines().filter((line) => line.event === 'ocr.job.failed')).toEqual([
+        expect.objectContaining({ code: 'OBJECT_INTEGRITY_MISMATCH', failureRecorded: false })]);
+      expect(capture).not.toHaveBeenCalled();
+    });
+
+    // Terraform: { $.event = "ocr.worker.loop_error" } (ocr-worker-errors and ocr-worker-loop-errors).
+    async function loopOnce(failure: unknown): Promise<void> {
+      const { repository, reader, provider, reading } = mocks();
+      const worker = new OcrWorker(config, repository, reader, provider, reading);
+      let claims = 0;
+      repository.claim.mockImplementation(async () => {
+        claims += 1;
+        if (claims === 1) throw failure;
+        worker.stop();
+        return null;
+      });
+      await worker.run();
+    }
+
+    it('writes the fixed ocr.worker.loop_error line for a database failure and does not send it to crash reporting', async () => {
+      await loopOnce(Object.assign(new Error('connection to 10.0.0.5 refused for Zebulon'), { code: 'ECONNREFUSED' }));
+      const loopErrors = lines().filter((line) => line.event === 'ocr.worker.loop_error');
+      expect(loopErrors).toEqual([{ timestamp: expect.any(String), level: 'error', event: 'ocr.worker.loop_error',
+        workerIndex: 0, code: 'ECONNREFUSED', consecutiveErrors: 1 }]);
+      expect(logs().join('\n')).not.toContain('Zebulon');
+      expect(capture).not.toHaveBeenCalled();
+    });
+
+    it('writes the same loop_error line for a code defect and sends only that to crash reporting', async () => {
+      const defect = new TypeError('cannot read properties of undefined');
+      await loopOnce(defect);
+      expect(lines().filter((line) => line.event === 'ocr.worker.loop_error')).toEqual([
+        { timestamp: expect.any(String), level: 'error', event: 'ocr.worker.loop_error', workerIndex: 0,
+          code: 'UNKNOWN', consecutiveErrors: 1 }]);
+      expect(capture.mock.calls).toEqual([[defect]]);
+    });
   });
 
   describe('AI use and caps', () => {

@@ -8,6 +8,7 @@ import { Reflector } from '@nestjs/core';
 import type { Response } from 'express';
 import { catchError, from, mergeMap, type Observable, throwError } from 'rxjs';
 import { AUDIT_ACTION, AUDIT_FAILURES_ONLY, NO_AUDIT } from '../common/decorators';
+import { answeredProblem } from '../common/problem';
 import type { HidRequest } from '../common/request-context';
 import { AuditService } from './audit.service';
 
@@ -73,7 +74,10 @@ export class AuditInterceptor implements NestInterceptor {
         purposeOfUse: this.purpose(request),
         sourceIp: request.ip,
         userAgent: request.header('user-agent'),
-        details: { method: request.method, route: request.route?.path, durationMs: Date.now() - startedAt },
+        // The status and problem code the ProblemDetailsFilter answers (never a message), so server
+        // errors (status >= 500) can be counted apart from refusals.
+        details: { method: request.method, route: request.route?.path, ...answeredProblem(error),
+          durationMs: Date.now() - startedAt },
       })).pipe(mergeMap(() => throwError(() => error)))),
     );
   }

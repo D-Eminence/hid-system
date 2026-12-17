@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { captureServerError } from '@hid/server-telemetry';
+import { captureServerError, isProgrammingError } from '@hid/server-telemetry';
 import type { OcrWorkerConfig } from './config';
 import { listVersionSchema, paperReadingPayloadSchema, READING_COUNTS_VERSION, readingCountsSchema,
   type ReadingCounts } from './reading/contract';
@@ -141,15 +141,20 @@ export class OcrWorker {
     } catch (error) {
       const failure = this.toSafeFailure(error);
       if (failure.code === 'WORKER_INTERNAL_ERROR') captureServerError(error);
+      let failureRecorded = true;
       try {
         await this.repository.fail(job, failure);
-        this.log('warn', 'ocr.job.failed', { jobId: job.jobId, correlationId: job.correlationId,
-          code: failure.code, retryable: failure.retryable, attempt: job.attemptNo,
-          failedPages: 1, retryCount: Math.max(0, job.attemptNo - 1) });
       } catch (persistenceError) {
+        failureRecorded = false;
         this.log('error', 'ocr.job.failure_persistence_failed', { jobId: job.jobId,
           correlationId: job.correlationId, code: safeErrorCode(persistenceError) });
       }
+      // Exactly one ocr.job.failed line per failed attempt, whether or not the failure could be stored (a database
+      // outage), so the CloudWatch filter on code WORKER_INTERNAL_ERROR never misses one. failureRecorded=false: the
+      // lease runs out and the job is claimed again.
+      this.log('warn', 'ocr.job.failed', { jobId: job.jobId, correlationId: job.correlationId,
+        code: failure.code, retryable: failure.retryable, attempt: job.attemptNo,
+        failedPages: 1, retryCount: Math.max(0, job.attemptNo - 1), failureRecorded });
     } finally { clearInterval(renewal); }
   }
 
@@ -304,9 +309,11 @@ export class OcrWorker {
       } catch (error) {
         if (this.shutdown.signal.aborted) break;
         consecutiveErrors += 1;
-        captureServerError(error);
+        // Always the fixed line, which CloudWatch counts (ocr-worker-errors, ocr-worker-loop-errors); a database or
+        // network failure is not a crash, so only a code defect also goes to crash reporting.
         this.log('error', 'ocr.worker.loop_error', { workerIndex, code: safeErrorCode(error),
           consecutiveErrors });
+        if (isProgrammingError(error)) captureServerError(error);
         const backoff = Math.min(30_000, this.config.OCR_WORKER_POLL_MS * (2 ** Math.min(consecutiveErrors, 5)));
         await delay(backoff + Math.floor(Math.random() * Math.min(backoff, 1_000)), this.shutdown.signal)
           .catch(() => undefined);

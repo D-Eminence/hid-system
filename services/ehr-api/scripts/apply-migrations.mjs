@@ -11,6 +11,7 @@ import {
 } from '../../../scripts/local-environment.mjs';
 import { databaseOptions, managedDatabaseUrl } from './database-options.mjs';
 import { dryRunAttemptOptions, MigrationFileError, withDryRunAttempts } from './dry-run-attempts.mjs';
+import { migrationFailureText } from './migration-failure.mjs';
 import { forwardMigrationNotices } from './migration-notices.mjs';
 import { orderMigrations } from './migration-order.mjs';
 
@@ -186,6 +187,7 @@ async function main() {
 }
 
 main().catch((error) => {
-  process.stderr.write(`Migration failed: ${error instanceof Error ? error.message : String(error)}\n`);
+  // Never a database error's message: it can echo row values (migration-failure.mjs).
+  process.stderr.write(`Migration failed: ${migrationFailureText(error)}\n`);
   process.exitCode = 1;
 });

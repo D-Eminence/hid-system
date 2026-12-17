@@ -1,4 +1,5 @@
 import { type BeforeApplicationShutdown, Injectable, Logger } from '@nestjs/common';
+import { reportAbnormality, sqlStateOf } from '@hid/server-telemetry';
 import { AFTER_RESPONSE_SHUTDOWN_GRACE_MS, AfterResponseTasks } from '../common/after-response-tasks';
 import type { DataAccessContext } from '../common/request-context';
 import { DatabaseService } from '../database/database.service';
@@ -29,7 +30,8 @@ export function lagosDay(at: Date): string {
 @Injectable()
 export class RecordAccessNoticeService implements BeforeApplicationShutdown {
   private readonly logger = new Logger(RecordAccessNoticeService.name);
-  private readonly tasks = new AfterResponseTasks(this.logger, 'Records-opened notice could not be written');
+  private readonly tasks = new AfterResponseTasks(this.logger, 'Records-opened notice could not be written',
+    'RECORD_ACCESS_NOTICE_FAILED');
   private readonly noted = new Set<string>();
   private day = lagosDay(new Date());
 
@@ -65,6 +67,7 @@ export class RecordAccessNoticeService implements BeforeApplicationShutdown {
         // Never the driver's message: it can carry identifiers.
         const code = typeof (error as { code?: unknown })?.code === 'string' ? (error as { code: string }).code : 'unknown';
         this.logger.warn(`Records-opened notice not written (code=${code}, correlation=${context.correlationId})`);
+        reportAbnormality('RECORD_ACCESS_NOTICE_FAILED', { sqlstate: sqlStateOf(error) });
       }
     });
   }

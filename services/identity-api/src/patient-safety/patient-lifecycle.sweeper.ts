@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { reportSweepCompleted, reportSweepFailed, sqlStateOf } from '@hid/server-telemetry';
 import {
   type BeforeApplicationShutdown, Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown, Optional,
 } from '@nestjs/common';
@@ -25,6 +26,8 @@ export const SHARE_INVITATION_EXPIRY_BATCH = 100;
 export const ACCOUNT_DELETION_FINALIZE_BATCH = 10;
 /** Expired or erased QoreID NIN checks removed per tick (0137). */
 export const NIN_CHECK_PRUNE_BATCH = 500;
+/** The sweep name in its hid.sweep.* log lines (@hid/server-telemetry). */
+export const PATIENT_LIFECYCLE_SWEEP = 'patient-lifecycle-sweep';
 
 /**
  * The patient lifecycle's periodic work, every PATIENT_LIFECYCLE_SWEEP_SECONDS
@@ -52,6 +55,11 @@ export const NIN_CHECK_PRUNE_BATCH = 500;
  *      (APPT-1, 0156), while APPOINTMENTS_ENABLED is on.
  * The timer no longer depends on the emergency-contact switch. Multiple
  * replicas are safe: claims use row locks with SKIP LOCKED and leases.
+ * A failed step also writes the fixed line hid.sweep.failed (step <step>,
+ * code PATIENT_LIFECYCLE_<STEP>_FAILED, SQLSTATE only), and a tick whose
+ * steps all succeeded writes the heartbeat hid.sweep.completed for
+ * patient-lifecycle-sweep, so a sweep that stops running (or fails every
+ * tick) trips its CloudWatch alarm.
  */
 @Injectable()
 export class PatientLifecycleSweeper implements OnApplicationBootstrap, BeforeApplicationShutdown, OnApplicationShutdown {
@@ -60,6 +68,8 @@ export class PatientLifecycleSweeper implements OnApplicationBootstrap, BeforeAp
   private timer?: NodeJS.Timeout;
   private inFlight?: Promise<void>;
   private stopped = false;
+  /** Whether a step of the tick in flight failed (ticks never overlap). */
+  private stepFailed = false;
 
   constructor(
     private readonly dispatcher: EmergencyContactNotificationDispatcher,
@@ -123,6 +133,13 @@ export class PatientLifecycleSweeper implements OnApplicationBootstrap, BeforeAp
   }
 
   private async tick(): Promise<void> {
+    this.stepFailed = false;
+    await this.steps();
+    // A tick cut short by shutdown is not a completed run.
+    if (!this.stepFailed && !this.stopped) reportSweepCompleted(PATIENT_LIFECYCLE_SWEEP);
+  }
+
+  private async steps(): Promise<void> {
     const correlationId = `patient-lifecycle-${randomUUID()}`;
     if (this.environment.EMERGENCY_CONTACT_DELIVERY_ENABLED) {
       await this.step('emergency_contact_alerts', correlationId, () => this.dispatcher.dispatch(correlationId));
@@ -172,6 +189,9 @@ export class PatientLifecycleSweeper implements OnApplicationBootstrap, BeforeAp
       // Never log driver or provider messages: they can contain identifiers.
       const code = typeof (error as { code?: unknown })?.code === 'string' ? (error as { code: string }).code : 'unknown';
       this.logger.error(`Patient lifecycle sweep failed (step=${name}, code=${code}, correlation=${correlationId})`);
+      this.stepFailed = true;
+      reportSweepFailed(PATIENT_LIFECYCLE_SWEEP,
+        { step: name, code: `PATIENT_LIFECYCLE_${name.toUpperCase()}_FAILED`, sqlstate: sqlStateOf(error) });
     }
   }
 }
