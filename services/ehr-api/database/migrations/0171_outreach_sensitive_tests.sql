@@ -24,7 +24,8 @@
 --    any"; then "ok go ahead"; "give genotype its own protected field";
 --   "Switch ON Hepatitis A".
 -- The DPO, relayed by the owner verbatim: "Approved recording these sensitive
--- results under those safeguards": a separate consent tick per test; results
+-- results under those safeguards": a separate consent tick per test (replaced
+-- by the owner's decision below: the registration's consent covers them); results
 -- visible only to the team that recorded them and to clinicians; never in
 -- exports, notes, the AI chat or error reports; a switch set per outreach
 -- group or hospital (facility), OFF by default. Later, relayed verbatim ("build
@@ -48,17 +49,45 @@
 -- sensitive tests on by default, recordable by any group member: yes, with
 -- one blocking condition": each HIV, syphilis, HBsAg and anti-HCV result
 -- other than not_done names who did the test and the counselling, with a tick
--- that they are trained to do it (for HIV, a trained HTS provider). It is a
--- field and a tick on the result, not a role: any member still records it
--- (counsellor_name and tester_trained, S1). The clinical lead also confirmed
--- the age of consent, 18: under 18 a parent or legal guardian consents (the
--- website's wording; no "mature minor" exception), which the API does not
--- hold. The clinical lead's earlier review of the same day ("approve with
--- changes"): one consent tick per test; a reactive or positive
--- result needs its own ticks (given in person, post-test counselling) and
--- where the person was referred; a parent or legal guardian consents below
--- the age of consent; switching a test on needs a named, trained HTS provider and the
--- referral sites (superseded by the owner's decision above); results are seen
+-- that they are trained to do it (for HIV, a trained HTS provider). The owner
+-- decided against enforcing it the same day (verbatim, 17 December 2026):
+-- "Remember "trained tester" rule should not be enforce. Not trained tester
+-- required cause they are all with our own verification methods". So
+-- trained-tester status is not enforced in the app, because the organisation
+-- verifies its testers itself; the clinical lead had asked for it. The two
+-- columns stay, optional (counsellor_name and tester_trained, S1), and no
+-- check names them.
+-- The owner then widened that decision (verbatim, 17 December 2026): "Yeah
+-- it's optional but you're not writing "optional" to the front. Just make
+-- sure no field is required not to be able to summit. Cause multiple people
+-- can be imputing things on the same simultaneously or after the other. They
+-- should be able to save at any point". So nothing a person leaves empty
+-- stops a save here or in outreach-api: the tester's name, HIV pre-test
+-- counselling, a reactive or positive result's follow-up (given in person,
+-- post-test counselling, referred to), the consent method and notice version
+-- and the guardian's name are all optional; the website still shows those
+-- prompts and the advice, and never blocks on them. The owner then decided
+-- (verbatim, 17 December 2026): "Remove the consent tick, the age tick box at
+-- the registration covers it". So the registration's own consent covers the
+-- sensitive tests, replacing the per-test consent tick the DPO had approved
+-- (the DPO is being told): consented stays as an optional answer (not null,
+-- as the website sends it) and no result needs it, and no check ties the
+-- consent method, notice version or guardian's name to it. Kept: each
+-- test's results, the lengths and shapes, pre-test counselling with the HIV
+-- test only, and the owner's OFF list. A pregnancy test is refused only for a
+-- registration recorded as male: a registration's sex defaults to unknown
+-- and never changes (0116), so the clinical lead's earlier female-only rule
+-- kept a woman registered without a sex from ever having a result.
+-- The clinical lead also confirmed the age of consent, 18: under 18 a parent
+-- or legal guardian consents (the website's wording; no "mature minor"
+-- exception), which the API does not hold. The clinical lead's earlier review
+-- of the same day ("approve with changes"): one consent tick per test
+-- (replaced, above); a reactive or positive result needs its own ticks (given
+-- in person, post-test counselling) and where the person was referred (the
+-- website asks for them; by the owner's decision above they never stop a
+-- save); a parent or legal guardian consents below the age of consent;
+-- switching a test on needs a named, trained HTS provider and the referral
+-- sites (superseded by the owner's decision above); results are seen
 -- by the tester and the clinicians caring for the person, not the registration
 -- desk or the blood pressure station (the owner chose to let outreach groups
 -- read and record them too, and the sign-off accepts that: S4).
@@ -81,30 +110,27 @@
 --        rapid tests; 'positive' | 'negative' | 'invalid' | 'not_done' for
 --        pregnancy; 'AA' | 'AS' | 'AC' | 'SS' | 'SC' | 'CC' | 'invalid' |
 --        'not_done' for genotype (registration_sensitive_tests_result_ck)
---      consented: true for any result but not_done
---        (registration_sensitive_tests_consent_ck); consent_method ('self' |
---        'guardian') and consent_notice_version (the website's versioned
---        sensitive-test notice) exactly when consented
---        (registration_sensitive_tests_consent_method_ck); guardian_name
---        (1-100) exactly when the method is guardian
---        (registration_sensitive_tests_guardian_ck)
---      hiv_pretest_counselled: HIV only, and true for an HIV result but
---        not_done (registration_sensitive_tests_hiv_counselling_ck)
+--      consented: an optional answer that the person (or a parent or
+--        guardian) agreed to this test (not null; no result needs it: the
+--        registration's consent covers the sensitive tests, the owner's
+--        decision above); consent_method ('self' | 'guardian'),
+--        consent_notice_version (the website's versioned sensitive-test
+--        notice) and guardian_name (1-100), each optional
+--      hiv_pretest_counselled: HIV only, optional
+--        (registration_sensitive_tests_hiv_counselling_ck)
 --      repeated_after_invalid: this result is a repeat with a new kit after an
 --        invalid one
---      result_given_in_person, posttest_counselled (both true) and referred_to
---        (1-200) for a reactive or positive result (an infection or
---        pregnancy; never a genotype, which has neither)
---        (registration_sensitive_tests_follow_up_ck); optional otherwise
---      tester_name (1-100), required
+--      result_given_in_person, posttest_counselled and referred_to (1-200):
+--        the follow-up of a reactive or positive result, each optional (the
+--        website asks for them)
+--      tester_name (1-100), optional
 --      counsellor_name (1-100): who did the test and the counselling (may be
---        the tester), and tester_trained (not null, default false): a tick
---        that they are trained to test and counsel for this test (for HIV, a
---        trained HTS provider); for an HIV, syphilis, HBsAg or anti-HCV result
---        but not_done the name is required and the tick true
---        (registration_sensitive_tests_counsellor_ck and
---        registration_sensitive_tests_trained_ck, the clinical lead's blocking
---        condition); optional for the other tests and for not_done
+--        the tester), optional, and tester_trained (not null, default
+--        false): an optional tick that they are trained to test and counsel
+--        for this test. Neither is required for any test: the owner decided
+--        on 17 December 2026 that trained-tester status is not enforced in
+--        the app, because the organisation verifies its testers itself (the
+--        clinical lead had asked for it, above)
 --      version (per row: 1 on insert, + 1 on each update), set_version (the
 --        case's set version at which this row was last written; outreach-api
 --        answers the set's version as the highest of its rows and writes every
@@ -126,8 +152,10 @@
 --    test the owner switched off at the case's facility is refused with 55000
 --    OUTREACH_SENSITIVE_TEST_OFF (detail: the test), except an update to
 --    not_done (a stored result may be withdrawn after its test is switched
---    off); a pregnancy test for a registration not recorded as female is
---    refused with 23514 OUTREACH_PREGNANCY_TEST_NOT_APPLICABLE.
+--    off); a pregnancy test for a registration recorded as male is refused
+--    with 23514 OUTREACH_PREGNANCY_TEST_NOT_APPLICABLE (female, unknown and
+--    other are allowed). The trigger reads the case for share, so a
+--    redaction cannot commit between its check and the write.
 --    Row-level security, forced: read with outreach.sensitive-test.read,
 --    insert and update with outreach.sensitive-test.write, at the case's
 --    facility for direct care (outreach.context_allows), and only for a case
@@ -334,7 +362,7 @@ create table outreach.registration_sensitive_tests (
   result_given_in_person boolean,
   posttest_counselled boolean,
   referred_to text check (length(btrim(referred_to)) between 1 and 200),
-  tester_name text not null check (length(btrim(tester_name)) between 1 and 100),
+  tester_name text check (length(btrim(tester_name)) between 1 and 100),
   counsellor_name text check (length(btrim(counsellor_name)) between 1 and 100),
   tester_trained boolean not null default false,
   version integer not null check (version > 0),
@@ -356,27 +384,13 @@ create table outreach.registration_sensitive_tests (
     (test = 'pregnancy' and result in ('positive', 'negative', 'invalid', 'not_done'))
     or (test = 'genotype' and result in ('AA', 'AS', 'AC', 'SS', 'SC', 'CC', 'invalid', 'not_done'))
     or (test not in ('pregnancy', 'genotype') and result in ('non_reactive', 'reactive', 'invalid', 'not_done'))),
-  constraint registration_sensitive_tests_consent_ck check (result = 'not_done' or consented),
-  constraint registration_sensitive_tests_consent_method_ck check (
-    (consent_method is not null) = consented and (consent_notice_version is not null) = consented),
-  constraint registration_sensitive_tests_guardian_ck check (
-    (guardian_name is not null) = (consent_method is not distinct from 'guardian')),
-  constraint registration_sensitive_tests_hiv_counselling_ck check (
-    case when test = 'hiv' then result = 'not_done' or hiv_pretest_counselled is true
-         else hiv_pretest_counselled is null end),
-  constraint registration_sensitive_tests_follow_up_ck check (
-    result not in ('reactive', 'positive')
-    or (result_given_in_person is true and posttest_counselled is true and referred_to is not null)),
-  -- The clinical lead's blocking condition (17 December 2026): who did the test and the counselling, and that they
-  -- are trained to (for HIV, a trained HTS provider), for every HIV, syphilis, HBsAg and anti-HCV result but not_done.
-  constraint registration_sensitive_tests_counsellor_ck check (
-    test not in ('hiv', 'syphilis', 'hbsag', 'anti_hcv') or result = 'not_done' or counsellor_name is not null),
-  constraint registration_sensitive_tests_trained_ck check (
-    test not in ('hiv', 'syphilis', 'hbsag', 'anti_hcv') or result = 'not_done' or tester_trained)
+  -- Nothing a person leaves empty stops a save (the owner's decisions of 17 December 2026); the consent tick is an
+  -- optional answer, as the registration's consent covers the sensitive tests.
+  constraint registration_sensitive_tests_hiv_counselling_ck check (test = 'hiv' or hiv_pretest_counselled is null)
 );
 
 comment on table outreach.registration_sensitive_tests is
-  '0171: sensitive test results of an outreach registration, one row per test (HIV, hepatitis B surface antigen, hepatitis C antibody and hepatitis A IgM rapid tests, syphilis rapid test, urine pregnancy test, haemoglobin genotype), each with its own consent, the tester, who did the test and the counselling and the tick that they are trained (required for HIV, syphilis, HBsAg and anti-HCV results but not_done), HIV pre-test counselling and, for a reactive or positive result, the result given in person, post-test counselling and the referral. Read and written only with outreach.sensitive-test.read / .write (clinician, nurse, outreach_organiser, outreach_volunteer), at the case''s facility for a case the session can see; a row for a test the owner switched off at that facility (outreach.sensitive_test_settings) is refused. Deleted when the registration is redacted. Never exported.';
+  '0171: sensitive test results of an outreach registration, one row per test (HIV, hepatitis B surface antigen, hepatitis C antibody and hepatitis A IgM rapid tests, syphilis rapid test, urine pregnancy test, haemoglobin genotype), each optionally with its own consent answer (the registration''s consent covers the sensitive tests: the owner''s decision of 17 December 2026), the tester, who did the test and the counselling and a tick that they are trained (never required: the owner decided on 17 December 2026 that trained-tester status is not enforced in the app, because the organisation verifies its testers itself), HIV pre-test counselling and, for a reactive or positive result, the result given in person, post-test counselling and the referral. Read and written only with outreach.sensitive-test.read / .write (clinician, nurse, outreach_organiser, outreach_volunteer), at the case''s facility for a case the session can see; a row for a test the owner switched off at that facility (outreach.sensitive_test_settings) is refused. Deleted when the registration is redacted. Never exported.';
 
 create function outreach.validate_registration_sensitive_tests()
 returns trigger language plpgsql security definer
@@ -395,7 +409,7 @@ begin
     return old;
   end if;
   select case_row.facility_id, case_row.sex into case_facility, case_sex
-    from outreach.registration_cases case_row where case_row.id = new.registration_case_id;
+    from outreach.registration_cases case_row where case_row.id = new.registration_case_id for share;
   if case_facility is null or case_facility is distinct from new.facility_id
      or new.facility_id is distinct from platform.current_facility_id() then
     raise exception using errcode = '23514', message = 'OUTREACH_REGISTRATION_NOT_FOUND';
@@ -418,7 +432,7 @@ begin
      and (tg_op = 'INSERT' or new.result <> 'not_done') then
     raise exception using errcode = '55000', message = 'OUTREACH_SENSITIVE_TEST_OFF', detail = new.test;
   end if;
-  if new.test = 'pregnancy' and case_sex is distinct from 'female' then
+  if new.test = 'pregnancy' and case_sex = 'male' then
     raise exception using errcode = '23514', message = 'OUTREACH_PREGNANCY_TEST_NOT_APPLICABLE';
   end if;
   if tg_op = 'INSERT' then
@@ -676,6 +690,6 @@ begin
           or not has_function_privilege('hid_outreach_runtime', 'outreach.sensitive_tests_enabled(uuid)', 'EXECUTE')) then
     raise exception using errcode = '55000', message = '0171: post-check failed: the Outreach runtime''s grants';
   end if;
-  raise notice '0171: outreach sensitive test results (HIV, hepatitis B, C and A, syphilis, pregnancy, genotype), one row per test, for clinicians, nurses, outreach organisers and outreach volunteers; HIV, syphilis, HBsAg and anti-HCV results name who tested and counselled, trained; every test on at every facility (no OFF row); two codes, eight role rows, ten audit rows.';
+  raise notice '0171: outreach sensitive test results (HIV, hepatitis B, C and A, syphilis, pregnancy, genotype), one row per test, for clinicians, nurses, outreach organisers and outreach volunteers; nothing left empty stops a save (trained-tester status not enforced; the registration''s consent covers the tests); every test on at every facility (no OFF row); two codes, eight role rows, ten audit rows.';
 end
 $post0171$;

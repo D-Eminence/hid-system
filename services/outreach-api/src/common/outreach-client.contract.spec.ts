@@ -1,5 +1,4 @@
-import { OUTREACH_TRAINED_COUNSELLOR_TESTS, OutreachApiClient, OutreachApiProblem } from '@hid/api-client';
-import { TRAINED_COUNSELLOR_TESTS } from '../outreach/registration-sensitive-tests';
+import { OutreachApiClient, OutreachApiProblem } from '@hid/api-client';
 
 const context = { correlationId: 'client-contract-1234',
   facilityId: '123e4567-e89b-42d3-a456-426614174001', purposeOfUse: 'direct-care' as const,
@@ -105,19 +104,20 @@ describe('OutreachApiClient transport contract', () => {
     expect(read[1].method).toBe('GET');
   });
 
-  it('reads an incomplete sensitive test refusal\'s test and field, and lists the same four tests as the API (0171)',
+  it('reads an incomplete sensitive test refusal\'s test and field, and sends a result with nothing else (0171)',
     async () => {
       const payload = { code: 'OUTREACH_SENSITIVE_TEST_INCOMPLETE', status: 422,
-        detail: 'Tick that the person who did the HIV test and the counselling is a trained HTS provider. Without the '
-          + 'tick the result cannot be saved.', details: { test: 'hiv', field: 'testerTrained' } };
+        detail: 'Pre-test counselling is recorded with the HIV test only.',
+        details: { test: 'genotype', field: 'hivPretestCounselled' } };
       global.fetch = jest.fn().mockResolvedValue(new Response(JSON.stringify(payload),
         { status: 422, headers: { 'content-type': 'application/problem+json' } }));
       const client = new OutreachApiClient({ baseUrl: 'https://outreach.test' });
-      await expect(client.saveRegistrationSensitiveTests('123e4567-e89b-42d3-a456-426614174004', [{ test: 'hiv',
-        result: 'non_reactive', consented: true, consentMethod: 'self', consentNoticeVersion: 'sensitive-notice-2026-12-17',
-        hivPretestCounselled: true, testerName: 'Counsellor Bisi', counsellorName: 'Counsellor Bisi' }], undefined,
-      context, 'outreach-sensitive-key-9012')).rejects.toMatchObject<Partial<OutreachApiProblem>>({ status: 422,
-        code: 'OUTREACH_SENSITIVE_TEST_INCOMPLETE', details: { test: 'hiv', field: 'testerTrained' } });
-      expect([...OUTREACH_TRAINED_COUNSELLOR_TESTS]).toEqual([...TRAINED_COUNSELLOR_TESTS]);
+      // Only the test and its result are required (the owner's decisions of 17 December 2026).
+      await expect(client.saveRegistrationSensitiveTests('123e4567-e89b-42d3-a456-426614174004', [{ test: 'genotype',
+        result: 'AS', hivPretestCounselled: true }], undefined, context, 'outreach-sensitive-key-9012'))
+        .rejects.toMatchObject<Partial<OutreachApiProblem>>({ status: 422,
+          code: 'OUTREACH_SENSITIVE_TEST_INCOMPLETE', details: { test: 'genotype', field: 'hivPretestCounselled' } });
+      expect(JSON.parse(String((global.fetch as jest.Mock).mock.calls[0][1].body)))
+        .toEqual({ tests: [{ test: 'genotype', result: 'AS', hivPretestCounselled: true }] });
     });
 });

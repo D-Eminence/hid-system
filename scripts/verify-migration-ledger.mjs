@@ -191,8 +191,8 @@ const acceptedMigrations = new Map([
   // Outreach health checks (owner decisions of 2026-12-17; the clinical lead's review "approve with changes" and
   // sign-off with one blocking condition; the DPO's approval): 0170 routine checks and 0171 sensitive test results,
   // booked as 0222 and 0223 and renumbered to follow staging's last file (0169), unsigned.
-  ['0170_outreach_more_health_checks.sql', '76f16490052e1f88a20b2d9f47a8efa1e2cc46210f2db969f5984ab3656291db'],
-  ['0171_outreach_sensitive_tests.sql', 'd21ec8c8793818cde5342d387d68a01c8c32d23ef60dbec3df072f33e3afc11b'],
+  ['0170_outreach_more_health_checks.sql', '9734bcefd1ab09dd24fe18a016502d5abde5d30fca9801c3f96d9ad27e87073f'],
+  ['0171_outreach_sensitive_tests.sql', '5ba89e4f5de9555adab5ee667f7ac2ce2a311c280c3a79ddfec4cef2c58cf0a4'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

@@ -65,91 +65,50 @@ describe('Sensitive test entries (0171)', () => {
   });
 
   it.each([
-    [{ result: 'positive' as const }, 'OUTREACH_SENSITIVE_TEST_RESULT_INVALID'],
-    [{ test: 'genotype' as const, result: 'reactive' as const, hivPretestCounselled: null }, 'OUTREACH_SENSITIVE_TEST_RESULT_INVALID'],
-    [{ test: 'pregnancy' as const, result: 'non_reactive' as const, hivPretestCounselled: null }, 'OUTREACH_SENSITIVE_TEST_RESULT_INVALID'],
-    [{ consented: false, consentMethod: null, consentNoticeVersion: null }, 'OUTREACH_SENSITIVE_TEST_INCOMPLETE'],
-    [{ consentMethod: null }, 'OUTREACH_SENSITIVE_TEST_INCOMPLETE'],
-    [{ consentNoticeVersion: null }, 'OUTREACH_SENSITIVE_TEST_INCOMPLETE'],
-    [{ consentMethod: 'guardian' as const }, 'OUTREACH_SENSITIVE_TEST_INCOMPLETE'],
-    [{ guardianName: 'Mama Ada' }, 'OUTREACH_SENSITIVE_TEST_INCOMPLETE'],
-    [{ hivPretestCounselled: false }, 'OUTREACH_SENSITIVE_TEST_INCOMPLETE'],
-    [{ hivPretestCounselled: null }, 'OUTREACH_SENSITIVE_TEST_INCOMPLETE'],
-    [{ test: 'hbsag' as const }, 'OUTREACH_SENSITIVE_TEST_INCOMPLETE'],
-    [{ result: 'reactive' as const }, 'OUTREACH_SENSITIVE_TEST_INCOMPLETE'],
-    [{ result: 'reactive' as const, resultGivenInPerson: true, posttestCounselled: true }, 'OUTREACH_SENSITIVE_TEST_INCOMPLETE'],
-    [{ test: 'pregnancy' as const, result: 'positive' as const, hivPretestCounselled: null }, 'OUTREACH_SENSITIVE_TEST_INCOMPLETE'],
-    [{ testerName: '' }, 'OUTREACH_SENSITIVE_TEST_INCOMPLETE'],
-    [{ result: 'not_done' as const, consented: false }, 'OUTREACH_SENSITIVE_TEST_INCOMPLETE'],
-    [{ counsellorName: null }, 'OUTREACH_SENSITIVE_TEST_INCOMPLETE'],
-    [{ testerTrained: false }, 'OUTREACH_SENSITIVE_TEST_INCOMPLETE'],
-  ])('refuses %j with 422 %s', (overrides, code) => {
-    expect(() => assertSensitiveTestComplete(entry(overrides))).toThrow(expect.objectContaining({ status: 422, code }));
+    [{ result: 'positive' as const }, 'OUTREACH_SENSITIVE_TEST_RESULT_INVALID', 'result'],
+    [{ test: 'genotype' as const, result: 'reactive' as const, hivPretestCounselled: null },
+      'OUTREACH_SENSITIVE_TEST_RESULT_INVALID', 'result'],
+    [{ test: 'pregnancy' as const, result: 'non_reactive' as const, hivPretestCounselled: null },
+      'OUTREACH_SENSITIVE_TEST_RESULT_INVALID', 'result'],
+    [{ test: 'hbsag' as const }, 'OUTREACH_SENSITIVE_TEST_INCOMPLETE', 'hivPretestCounselled'],
+    [{ test: 'pregnancy' as const, result: 'positive' as const, hivPretestCounselled: false },
+      'OUTREACH_SENSITIVE_TEST_INCOMPLETE', 'hivPretestCounselled'],
+  ])('refuses %j with 422 %s naming the test and %s', (overrides, code, field) => {
+    const test = (overrides as Partial<SensitiveTestFields>).test ?? 'hiv';
+    expect(() => assertSensitiveTestComplete(entry(overrides)))
+      .toThrow(expect.objectContaining({ status: 422, code, problemOptions: { details: { test, field } } }));
   });
 
-  // The clinical lead's blocking condition (17 December 2026): who did the test and the counselling, trained to.
-  it.each(['hiv', 'syphilis', 'hbsag', 'anti_hcv'] as const)('refuses a %s result without who tested and counselled, or without the trained tick', (test) => {
-    const base = { test, hivPretestCounselled: test === 'hiv' ? true : null } as const;
-    for (const [overrides, field] of [
-      [{ counsellorName: null }, 'counsellorName'],
-      [{ counsellorName: null, testerTrained: false }, 'counsellorName'],
-      [{ testerTrained: false }, 'testerTrained'],
-    ] as const) {
+  // The owner's decisions of 17 December 2026: trained-tester status is not enforced in the app (the organisation
+  // verifies its testers itself; the clinical lead had asked for it), nothing a person leaves empty stops a save,
+  // and the registration's consent covers the sensitive tests (no per-test consent tick is required).
+  it.each(['hiv', 'syphilis', 'hbsag', 'anti_hcv'] as const)(
+    'takes a %s result without who tested and counselled and with the trained tick false', (test) => {
+      const base = { test, hivPretestCounselled: test === 'hiv' ? true : null } as const;
       for (const result of ['non_reactive', 'reactive', 'invalid'] as const) {
-        expect(() => assertSensitiveTestComplete(entry({ ...base, ...overrides, result, resultGivenInPerson: true,
-          posttestCounselled: true, referredTo: 'ART clinic' }))).toThrow(expect.objectContaining({ status: 422,
-          code: 'OUTREACH_SENSITIVE_TEST_INCOMPLETE', problemOptions: { details: { test, field } } }));
+        expect(() => assertSensitiveTestComplete(entry({ ...base, result, counsellorName: null, testerTrained: false })))
+          .not.toThrow();
       }
-    }
-    expect(() => assertSensitiveTestComplete(entry({ ...base, result: 'not_done', consented: false,
-      consentMethod: null, consentNoticeVersion: null, hivPretestCounselled: null, counsellorName: null,
-      testerTrained: false }))).not.toThrow();
-  });
-
-  it('says why in plain words: a trained HTS provider for HIV, trained to test and counsel for the others', () => {
-    expect(() => assertSensitiveTestComplete(entry({ testerTrained: false })))
-      .toThrow('Tick that the person who did the HIV test and the counselling is a trained HTS provider. Without '
-        + 'the tick the result cannot be saved.');
-    expect(() => assertSensitiveTestComplete(entry({ test: 'syphilis', hivPretestCounselled: null,
-      testerTrained: false }))).toThrow('Tick that the person who did the syphilis test and the counselling is '
-      + 'trained to test and counsel for it. Without the tick the result cannot be saved.');
-    expect(() => assertSensitiveTestComplete(entry({ test: 'anti_hcv', hivPretestCounselled: null,
-      counsellorName: null }))).toThrow('Enter who did the hepatitis C test and the counselling.');
-  });
-
-  it.each(['anti_hav_igm', 'pregnancy', 'genotype'] as const)(
-    'does not ask who counselled for a %s result', (test) => {
-      const result = test === 'pregnancy' ? 'negative' : test === 'genotype' ? 'AA' : 'non_reactive';
-      expect(() => assertSensitiveTestComplete(entry({ test, result, hivPretestCounselled: null, counsellorName: null,
-        testerTrained: false }))).not.toThrow();
     });
 
-  it('names the test and the missing field in every incomplete refusal', () => {
-    for (const [overrides, field] of [
-      [{ testerName: '' }, 'testerName'],
-      [{ consented: false, consentMethod: null, consentNoticeVersion: null }, 'consented'],
-      [{ consentMethod: null }, 'consentMethod'],
-      [{ consentNoticeVersion: null }, 'consentNoticeVersion'],
-      [{ consentMethod: 'guardian' as const }, 'guardianName'],
-      [{ hivPretestCounselled: false }, 'hivPretestCounselled'],
-      [{ result: 'reactive' as const }, 'resultGivenInPerson'],
-      [{ result: 'reactive' as const, resultGivenInPerson: true }, 'posttestCounselled'],
-      [{ result: 'reactive' as const, resultGivenInPerson: true, posttestCounselled: true }, 'referredTo'],
-      [{ result: 'positive' as const }, 'result'],
-    ] as const) {
-      expect(() => assertSensitiveTestComplete(entry(overrides)))
-        .toThrow(expect.objectContaining({ problemOptions: { details: { test: 'hiv', field } } }));
-    }
-  });
-
-  it('trims who tested and counselled, keeps it apart from the tester, and defaults the tick to false', () => {
-    expect(normalizeSensitiveTests([{ ...hiv, testerName: 'Nurse Ama' }])[0])
-      .toMatchObject({ testerName: 'Nurse Ama', counsellorName: 'Counsellor Bisi', testerTrained: true });
-    expect(normalizeSensitiveTests([{ test: 'genotype', result: 'AA', ...consent, testerName: 'Nurse Ama',
-      counsellorName: '   ' }])[0]).toMatchObject({ counsellorName: null, testerTrained: false });
-  });
-
   it.each([
+    [{ consented: false, consentMethod: null, consentNoticeVersion: null }],
+    [{ consented: false }],
+    [{ consentMethod: null }],
+    [{ consentNoticeVersion: null }],
+    [{ consentMethod: 'guardian' as const }],
+    [{ guardianName: 'Mama Ada' }],
+    [{ consented: false, consentMethod: 'self' as const, guardianName: 'Mama Ada' }],
+    [{ hivPretestCounselled: false }],
+    [{ hivPretestCounselled: null }],
+    [{ result: 'reactive' as const }],
+    [{ result: 'reactive' as const, resultGivenInPerson: true, posttestCounselled: true }],
+    [{ test: 'pregnancy' as const, result: 'positive' as const, hivPretestCounselled: null }],
+    [{ testerName: null }],
+    [{ counsellorName: null }],
+    [{ testerTrained: false }],
+    [{ testerName: null, counsellorName: null, testerTrained: false, consented: false, consentMethod: null,
+      consentNoticeVersion: null, hivPretestCounselled: null, result: 'reactive' as const }],
     [{ result: 'not_done' as const, consented: false, consentMethod: null, consentNoticeVersion: null,
       hivPretestCounselled: null }],
     [{ consentMethod: 'guardian' as const, guardianName: 'Mama Ada' }],
@@ -158,14 +117,29 @@ describe('Sensitive test entries (0171)', () => {
     [{ test: 'pregnancy' as const, result: 'positive' as const, hivPretestCounselled: null, resultGivenInPerson: true,
       posttestCounselled: true, referredTo: 'Antenatal clinic' }],
     [{ test: 'anti_hav_igm' as const, result: 'invalid' as const, hivPretestCounselled: null, repeatedAfterInvalid: true }],
-  ])('takes %j', (overrides) => {
+  ])('takes %j (nothing left empty stops a save)', (overrides) => {
     expect(() => assertSensitiveTestComplete(entry(overrides))).not.toThrow();
   });
 
+  it('saves an entry with only its test and result: the consent tick false, the tester and the tick empty', () => {
+    const [only] = normalizeSensitiveTests([{ test: 'syphilis', result: 'reactive' }]);
+    expect(only).toMatchObject({ consented: false, consentMethod: null, testerName: null, counsellorName: null,
+      testerTrained: false, hivPretestCounselled: null, referredTo: null });
+    expect(() => assertSensitiveTestComplete(only as SensitiveTestFields)).not.toThrow();
+  });
+
   it('never names a result in a refusal', () => {
-    try { assertSensitiveTestComplete(entry({ result: 'reactive' })); } catch (error) {
+    try { assertSensitiveTestComplete(entry({ test: 'syphilis', result: 'reactive', hivPretestCounselled: true })); }
+    catch (error) {
       expect(String((error as Error).message)).not.toMatch(/reactive|positive|negative/i);
     }
+  });
+
+  it('trims who tested and counselled, keeps it apart from the tester, and defaults the tick to false', () => {
+    expect(normalizeSensitiveTests([{ ...hiv, testerName: 'Nurse Ama' }])[0])
+      .toMatchObject({ testerName: 'Nurse Ama', counsellorName: 'Counsellor Bisi', testerTrained: true });
+    expect(normalizeSensitiveTests([{ test: 'genotype', result: 'AA', ...consent, testerName: 'Nurse Ama',
+      counsellorName: '   ' }])[0]).toMatchObject({ counsellorName: null, testerTrained: false });
   });
 });
 
@@ -272,12 +246,34 @@ describe('Sensitive tests service (0171)', () => {
     expect(sqlOf(query).some((sql) => sql.includes('update outreach'))).toBe(false);
   });
 
-  it('refuses a pregnancy test for a registration not recorded as female', async () => {
+  it('refuses a pregnancy test only for a registration recorded as male', async () => {
     const pregnancy = { test: 'pregnancy' as const, result: 'negative' as const, ...consent, testerName: 'Nurse Ama' };
     const query = jest.fn().mockResolvedValueOnce({ rows: [{ sex: 'male' }] }).mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce(enabled('pregnancy'));
     await expect(service(query).sensitive.save(ids.case, { tests: [pregnancy] }, undefined, key, context))
-      .rejects.toMatchObject({ status: 422, code: 'OUTREACH_PREGNANCY_TEST_NOT_APPLICABLE' });
+      .rejects.toMatchObject({ status: 422, code: 'OUTREACH_PREGNANCY_TEST_NOT_APPLICABLE',
+        message: 'A pregnancy test is not recorded for a person registered as male.' });
+    // A registration's sex defaults to unknown and never changes (0116): unknown and other are allowed.
+    for (const sex of ['unknown', 'other', 'female']) {
+      const allowed = jest.fn().mockResolvedValueOnce({ rows: [{ sex }] }).mockResolvedValueOnce({ rows: [] })
+        .mockResolvedValueOnce(enabled('pregnancy'))
+        .mockResolvedValueOnce({ rows: [row({ test: 'pregnancy', result: 'negative', hiv_pretest_counselled: null })] });
+      await expect(service(allowed).sensitive.save(ids.case, { tests: [pregnancy] }, undefined, key, context))
+        .resolves.toMatchObject({ status: 201 });
+    }
+  });
+
+  it('saves a result with nothing but its test and result (no tester, no consent tick, no follow-up)', async () => {
+    const bare = { test: 'hiv' as const, result: 'reactive' as const };
+    const query = jest.fn().mockResolvedValueOnce(female).mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce(enabled('hiv'))
+      .mockResolvedValueOnce({ rows: [row({ test: 'hiv', result: 'reactive', consented: false, consent_method: null,
+        consent_notice_version: null, hiv_pretest_counselled: null, tester_name: null, counsellor_name: null,
+        tester_trained: false })] });
+    await expect(service(query).sensitive.save(ids.case, { tests: [bare] }, undefined, key, context))
+      .resolves.toMatchObject({ status: 201, sensitiveTests: { tests: [{ test: 'hiv', testerName: null,
+        consented: false }] } });
+    expect(query.mock.calls[3][1].slice(0, 5)).toEqual([ids.case, ids.facility, 'hiv', 'reactive', false]);
   });
 
   it('leaves an unchanged test alone and writes the changed one at the next set version', async () => {
@@ -325,7 +321,8 @@ describe('Sensitive tests service (0171)', () => {
 
   it('refuses an incomplete entry before the database', async () => {
     const { database, sensitive } = service(jest.fn());
-    await expect(sensitive.save(ids.case, { tests: [{ ...hiv, hivPretestCounselled: false }] }, undefined, key, context))
+    await expect(sensitive.save(ids.case, { tests: [{ ...genotype, hivPretestCounselled: true }] }, undefined, key,
+      context))
       .rejects.toMatchObject({ status: 422, code: 'OUTREACH_SENSITIVE_TEST_INCOMPLETE' });
     expect(database.withTransaction).not.toHaveBeenCalled();
   });
@@ -338,7 +335,7 @@ describe('Sensitive tests service (0171)', () => {
       [{ code: '23514', message: 'OUTREACH_PREGNANCY_TEST_NOT_APPLICABLE' }, 422, 'OUTREACH_PREGNANCY_TEST_NOT_APPLICABLE'],
       [{ code: '23514', message: 'OUTREACH_SENSITIVE_TESTS_VERSION_INVALID' }, 412, 'VERSION_CONFLICT'],
       [{ code: '23514', message: 'new row violates check constraint',
-        constraint: 'registration_sensitive_tests_follow_up_ck' }, 422, 'OUTREACH_SENSITIVE_TEST_INCOMPLETE'],
+        constraint: 'registration_sensitive_tests_hiv_counselling_ck' }, 422, 'OUTREACH_SENSITIVE_TEST_INCOMPLETE'],
       [{ code: '55000', message: 'OUTREACH_ORGANISER_SUSPENDED' }, 423, 'OUTREACH_ORGANISER_SUSPENDED'],
       [{ code: '23505', message: 'duplicate key value' }, 409, 'OUTREACH_SENSITIVE_TESTS_EXIST'],
     ] as const) {
@@ -350,9 +347,9 @@ describe('Sensitive tests service (0171)', () => {
       expect(String((refusal as Error).message)).not.toMatch(/non_reactive|reactive|positive/i);
     }
     expect(sensitiveTestsRefusal({ code: '23514', message: 'x', constraint: 'registration_screenings_x' })).toBeUndefined();
-    for (const [constraint, field] of [['registration_sensitive_tests_counsellor_ck', 'counsellorName'],
-      ['registration_sensitive_tests_trained_ck', 'testerTrained'],
-      ['registration_sensitive_tests_counsellor_name_check', 'counsellorName']] as const) {
+    for (const [constraint, field] of [['registration_sensitive_tests_counsellor_name_check', 'counsellorName'],
+      ['registration_sensitive_tests_tester_name_check', 'testerName'],
+      ['registration_sensitive_tests_hiv_counselling_ck', 'hivPretestCounselled']] as const) {
       expect(sensitiveTestsRefusal({ code: '23514', message: 'x', constraint })).toMatchObject({ status: 422,
         code: 'OUTREACH_SENSITIVE_TEST_INCOMPLETE', problemOptions: { details: { field } } });
     }

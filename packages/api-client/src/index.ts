@@ -267,7 +267,7 @@ export type {
   OcrValidation, OcrValidationInput,
 } from './ocr';
 export {
-  OUTREACH_HEALTH_ID_CREATE_UNVERIFIED_BROWSER_TIMEOUT_MS, OUTREACH_TRAINED_COUNSELLOR_TESTS, OutreachApiClient,
+  OUTREACH_HEALTH_ID_CREATE_UNVERIFIED_BROWSER_TIMEOUT_MS, OutreachApiClient,
   OutreachApiProblem,
 } from './outreach';
 export type {

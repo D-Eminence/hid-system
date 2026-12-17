@@ -4806,7 +4806,7 @@ Refusals (problem+json, `code`):
 | 409 | `OUTREACH_REGISTRATION_REDACTED` | the registration was redacted |
 | 412 | `VERSION_CONFLICT` | `If-Match` is not the current version (or no screening exists yet) |
 | 422 | `OUTREACH_SCREENING_OUT_OF_RANGE` | a value outside its range; `detail` names it in plain words, e.g. "Check the blood pressure: systolic must be 50–300 mmHg." |
-| 422 | `OUTREACH_SCREENING_INCOMPLETE` | one blood pressure number without the other; a glucose value without unit and timing (or a unit or timing without a value, unless a meter limit is kept); `referredTo` without `referred: true`; since 0170: a value with its meter limit (haemoglobin, blood sugar, cholesterol), a blood sugar meter limit without its timing, a cholesterol value without its unit or a unit without a value or limit |
+| 422 | `OUTREACH_SCREENING_INCOMPLETE` | a part that means nothing alone: one blood pressure number without the other; a glucose value without its unit or a unit without a value (a timing without a value or meter limit, unless a meter limit is kept); `referredTo` with `referred: false`; since 0170: a value with its meter limit (haemoglobin, blood sugar, cholesterol), a cholesterol value without its unit or a unit without a value or limit. Since the owner's decision of 2026-12-17 (no field left empty stops a save) a blood sugar value saves without its timing, a meter limit without its timing or unit, and `referredTo` while `referred` is unanswered (`null`); the website preselects mmol/L, so a value always has a unit |
 | 428 | `IF_MATCH_REQUIRED` | `If-Match` present but not a positive version |
 
 The service checks ranges and pairs before writing; the database checks them again (its check
@@ -4871,17 +4871,18 @@ blood sugar meter's LO or HI, and a haemoglobin meter's LO, are REFER TODAY, for
 | `cholesterolValue` | number, 1 decimal | with `cholesterolUnit`: 1.0-20.0 mmol/L or 39-770 mg/dL; never with `cholesterolMeterLimit` |
 | `cholesterolUnit` | `'mmol/L'` \| `'mg/dL'` | with a value; optional with a meter limit |
 | `cholesterolMeterLimit` | `'below'` \| `'above'` | the meter showed LO or HI |
-| `glucoseMeterLimit` | `'below'` \| `'above'` | 0118's blood sugar meter showed LO or HI: never with `glucoseValue`; `glucoseTiming` still required, `glucoseUnit` optional |
+| `glucoseMeterLimit` | `'below'` \| `'above'` | 0118's blood sugar meter showed LO or HI: never with `glucoseValue`; `glucoseTiming` and `glucoseUnit` optional |
 
 An omitted 0170 key keeps its stored value (48.2). Keys that belong together are saved together: when a body
 gives any of `haemoglobinGDl`/`haemoglobinMeterLimit`, or any of `cholesterolValue`/`cholesterolUnit`/
 `cholesterolMeterLimit`, that group is taken from the body (its other keys `null` when omitted); when it gives
 none, the stored group stays. `glucoseMeterLimit` belongs with 0118's blood sugar: omitted, a stored limit stays
-only while the body gives no blood sugar value and still gives its timing (an older page re-saving the person as
-loaded), and is cleared otherwise. The ranges answer 422 `OUTREACH_SCREENING_OUT_OF_RANGE` with plain words
+while the body gives no blood sugar value (an older page re-saving the person as loaded, with or without the
+timing), and a value clears it. The ranges answer 422 `OUTREACH_SCREENING_OUT_OF_RANGE` with plain words
 (for example "Check the breathing rate: it must be 4–100 breaths a minute."); the pairs 422
 `OUTREACH_SCREENING_INCOMPLETE`. The database checks the same (0118's blood sugar check is replaced by one that
-also admits a meter limit; every row the old check admitted is admitted). `Screening` answers every 0170 field
+also admits a meter limit and a value without its timing, and 0118's referral check by one that admits
+`referred_to` unless `referred` is false; every row the old checks admitted is admitted). `Screening` answers every 0170 field
 (`null` when not recorded). The client has the keys on `SaveOutreachRegistrationScreening` and the answer, and
 `OutreachScreeningOffers` on `OutreachRegistrationScreeningResult.offers` (optional: absent before 0170).
 
@@ -4934,23 +4935,32 @@ set version; an unchanged one is left alone. Answers `201` (first save) or `200`
 |---|---|---|
 | `test` | `'hiv'` \| `'hbsag'` \| `'anti_hcv'` \| `'anti_hav_igm'` \| `'syphilis'` \| `'pregnancy'` \| `'genotype'` | |
 | `result` | string | rapid tests: `non_reactive`, `reactive`, `invalid`, `not_done`; pregnancy: `positive`, `negative`, `invalid`, `not_done`; genotype: `AA`, `AS`, `AC`, `SS`, `SC`, `CC`, `invalid`, `not_done` |
-| `consented` | boolean | this test's own consent tick; `true` for any result but `not_done` |
-| `consentMethod` | `'self'` \| `'guardian'` | exactly when `consented` |
-| `guardianName` | string | 1-100, exactly when `consentMethod` is `guardian` |
-| `consentNoticeVersion` | string | the website's sensitive-test notice version, `^[a-z0-9][a-z0-9.-]{2,63}$`, exactly when `consented` |
-| `hivPretestCounselled` | boolean | HIV only; `true` for any HIV result but `not_done`; `null` for every other test |
+| `consented` | boolean | optional (default `false`): this test's own consent answer; no result needs it, as the registration's consent covers the sensitive tests |
+| `consentMethod` | `'self'` \| `'guardian'` | optional: who agreed |
+| `guardianName` | string | 1-100, optional |
+| `consentNoticeVersion` | string | optional: the website's sensitive-test notice version, `^[a-z0-9][a-z0-9.-]{2,63}$` |
+| `hivPretestCounselled` | boolean | HIV only, optional; `null` for every other test |
 | `repeatedAfterInvalid` | boolean | the result is a repeat with a new kit after an invalid one (default false) |
-| `resultGivenInPerson`, `posttestCounselled` | boolean | both `true` for a `reactive` or `positive` result |
-| `referredTo` | string | 1-200; required for a `reactive` or `positive` result |
-| `testerName` | string | 1-100, required |
-| `counsellorName` | string | "Tested and counselled by": 1-100 (trimmed; may be the tester); required for an `hiv`, `syphilis`, `hbsag` or `anti_hcv` result other than `not_done`, optional otherwise |
-| `testerTrained` | boolean | "They are trained to test and counsel for this (for HIV: a trained HTS provider)"; must be `true` for an `hiv`, `syphilis`, `hbsag` or `anti_hcv` result other than `not_done`; default `false` |
+| `resultGivenInPerson`, `posttestCounselled` | boolean | optional: the follow-up of a `reactive` or `positive` result (the website asks for them) |
+| `referredTo` | string | 1-200, optional: where a `reactive` or `positive` result was referred (the website asks for it) |
+| `testerName` | string | 1-100, optional: who did the test |
+| `counsellorName` | string | "Tested and counselled by": 1-100 (trimmed; may be the tester), optional for every test |
+| `testerTrained` | boolean | a tick that they are trained to test and counsel for this test: optional, never required; default `false` |
 
-The follow-up rules do not apply to genotype (it has no reactive or positive result). `counsellorName` and
-`testerTrained` are the clinical lead's blocking condition (sign-off of 2026-12-17): a field and a tick on the
-result, not a role. Under 18 (the age of consent, confirmed by the clinical lead) the website asks for a parent's
-or legal guardian's consent (`consentMethod: 'guardian'`, no "mature minor" exception); the API does not hold
-that age. A pregnancy test is only for a registration recorded as female.
+Only `test` and `result` are required: nothing a person leaves empty stops a save (the owner's decision of
+2026-12-17, verbatim: "Just make sure no field is required not to be able to summit. Cause multiple people can be
+imputing things on the same simultaneously or after the other. They should be able to save at any point"). The
+website still asks for the consent, the counselling, the tester and a reactive or positive result's follow-up and
+gives the advice, and never blocks on them. Trained-tester status is not enforced in the app: the owner decided on
+2026-12-17 ("Remember "trained tester" rule should not be enforce. Not trained tester required cause they are all
+with our own verification methods") that the organisation verifies its testers itself; the clinical lead had asked
+for `counsellorName` and the `testerTrained` tick on every HIV, syphilis, HBsAg and anti-HCV result (sign-off of
+2026-12-17). The registration's consent covers the sensitive tests: the owner decided on 2026-12-17 ("Remove the
+consent tick, the age tick box at the registration covers it"), replacing the per-test consent tick the DPO had
+approved; the DPO is being told. Under 18 (the age of consent, confirmed by the clinical lead) the website still
+asks for a parent's or legal guardian's consent (`consentMethod: 'guardian'`, no "mature minor" exception); the
+API does not hold that age. A pregnancy test is refused only for a registration recorded as male (a
+registration's sex defaults to `unknown` and never changes, so `female`, `unknown` and `other` are allowed).
 
 `SensitiveTests`: `{ caseId, version, tests: [...] }`, `version` the set version (the highest row's), `tests` in
 the order above, each the entry's fields (`counsellorName` `null` when not given, `testerTrained` a boolean) plus `version` (the row's), `recordedAt`, `recordedByMembershipId` and
@@ -4969,15 +4979,16 @@ Refusals (never with a result in them):
 | 409 | `OUTREACH_REGISTRATION_REDACTED` | the registration was redacted |
 | 412 | `VERSION_CONFLICT` | `If-Match` is not the current set version (or nothing exists yet) |
 | 422 | `OUTREACH_SENSITIVE_TEST_RESULT_INVALID` | a result the test does not have (`details`: `{ test, field: 'result' }`) |
-| 422 | `OUTREACH_SENSITIVE_TEST_INCOMPLETE` | a missing consent tick, consent method or notice, guardian's name, HIV pre-test counselling, tester, who tested and counselled (`counsellorName`), the trained tick (`testerTrained`), or a reactive or positive result's follow-up. `details` name the test and the first missing field: `{ test, field }`, `field` one of `testerName`, `consented`, `consentMethod`, `consentNoticeVersion`, `guardianName`, `hivPretestCounselled`, `counsellorName`, `testerTrained`, `resultGivenInPerson`, `posttestCounselled`, `referredTo`; a database check answers `{ field }` where one check is about one field. Never a result |
+| 422 | `OUTREACH_SENSITIVE_TEST_INCOMPLETE` | HIV pre-test counselling on another test. `details` name the test and the field: `{ test, field: 'hivPretestCounselled' }`; a database check answers `{ field }` where one check is about one field (`testerName`, `counsellorName`, `guardianName`, `referredTo` for a blank or too-long text, `hivPretestCounselled`). Never a result. Nothing left empty answers this code |
 | 422 | `OUTREACH_SENSITIVE_TESTS_DUPLICATE` | a test listed twice |
-| 422 | `OUTREACH_PREGNANCY_TEST_NOT_APPLICABLE` | a pregnancy test for a registration not recorded as female |
+| 422 | `OUTREACH_PREGNANCY_TEST_NOT_APPLICABLE` | a pregnancy test for a registration recorded as male |
 | 423 | `OUTREACH_ORGANISER_SUSPENDED` | the outreach group is paused |
 | 428 | `IF_MATCH_REQUIRED` | `If-Match` present but not a positive version |
 
 The database checks every rule again (trigger `outreach.validate_registration_sensitive_tests`: 55000
 `OUTREACH_SENSITIVE_TEST_OFF`, 23514 `OUTREACH_PREGNANCY_TEST_NOT_APPLICABLE`, the version rule; the
-`registration_sensitive_tests_*` checks, `_counsellor_ck` and `_trained_ck` among them). There is no delete
+`registration_sensitive_tests_*` checks: each test's results, HIV-only pre-test counselling, the lengths and
+shapes; no check requires a field a person may leave empty). There is no delete
 route; the runtime holds no DELETE. When a registration is redacted (the retention sweep or support), its sensitive rows are deleted in the same
 transaction. Never exported: the export audit (48.x) counts registrations only, and the website keeps these
 results out of exports, slips, notes, the screening's readings, telemetry and the AI chat, and out of lists,
@@ -4989,9 +5000,9 @@ sign-out), and sends it later as an ordinary `PUT` with its `Idempotency-Key` an
 EHR (shared desktops) they are online only. The API treats a late save like any other (409/412 on a clash).
 
 Client: `getRegistrationSensitiveTests(caseId, context)` and `saveRegistrationSensitiveTests(caseId, tests,
-expectedVersion | undefined, context, idempotencyKey)` (types `SaveOutreachSensitiveTest` with `counsellorName`
-and `testerTrained`, `OutreachRegistrationSensitiveTests`, `OutreachRegistrationSensitiveTestsResult`,
-`OutreachSensitiveTestField`); `OUTREACH_TRAINED_COUNSELLOR_TESTS` lists the four tests; `OutreachApiProblem.details`
+expectedVersion | undefined, context, idempotencyKey)` (types `SaveOutreachSensitiveTest`, every field
+but `test` and `result` optional, `OutreachRegistrationSensitiveTests`, `OutreachRegistrationSensitiveTestsResult`,
+`OutreachSensitiveTestField`); `OutreachApiProblem.details`
 carries a problem's plain-value `details` (`{ test, field }` above, `{ test }` on `OUTREACH_SENSITIVE_TEST_OFF`).
 
 ### 48.x Recording an export (no migration)

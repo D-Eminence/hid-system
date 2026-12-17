@@ -163,9 +163,8 @@ describe('Outreach screening service (0118)', () => {
   it.each([
     [{ bpSystolic: 120 }, 'OUTREACH_SCREENING_INCOMPLETE'],
     [{ bpDiastolic: 80 }, 'OUTREACH_SCREENING_INCOMPLETE'],
-    [{ glucoseValue: 5.5, glucoseUnit: 'mmol/L' as const }, 'OUTREACH_SCREENING_INCOMPLETE'],
+    [{ glucoseValue: 5.5 }, 'OUTREACH_SCREENING_INCOMPLETE'],
     [{ glucoseUnit: 'mg/dL' as const }, 'OUTREACH_SCREENING_INCOMPLETE'],
-    [{ referredTo: 'Clinic' }, 'OUTREACH_SCREENING_INCOMPLETE'],
     [{ referred: false, referredTo: 'Clinic' }, 'OUTREACH_SCREENING_INCOMPLETE'],
     [{ bpSystolic: 400, bpDiastolic: 80 }, 'OUTREACH_SCREENING_OUT_OF_RANGE'],
     [{ bpSystolic: 120, bpDiastolic: 10 }, 'OUTREACH_SCREENING_OUT_OF_RANGE'],
@@ -181,6 +180,13 @@ describe('Outreach screening service (0118)', () => {
     await expect(outreach.saveScreening(ids.case, input, undefined, key, context))
       .rejects.toMatchObject({ status: 422, code });
     expect(database.withTransaction).not.toHaveBeenCalled();
+  });
+
+  it('saves a part left incomplete that still means something (the owner\'s decision of 17 December 2026)', () => {
+    for (const fields of [{ glucoseValue: 5.5, glucoseUnit: 'mmol/L' as const }, { referredTo: 'Clinic' },
+      { referred: true }, { referred: null, referredTo: 'General hospital' }]) {
+      expect(() => assertScreeningPlausible(normalizeScreening(fields))).not.toThrow();
+    }
   });
 
   it('names the field in plain words', () => {

@@ -156,7 +156,7 @@ export interface SaveOutreachRegistrationScreening {
   cholesterolValue?: number | null;
   cholesterolUnit?: 'mmol/L' | 'mg/dL' | null;
   cholesterolMeterLimit?: OutreachMeterLimit | null;
-  /** 0170: the blood sugar meter's LO/HI; never with glucoseValue; glucoseTiming still required. */
+  /** 0170: the blood sugar meter's LO/HI; never with glucoseValue; glucoseTiming and glucoseUnit optional. */
   glucoseMeterLimit?: OutreachMeterLimit | null;
 }
 
@@ -196,47 +196,49 @@ export type OutreachSensitiveTestCode = 'hiv' | 'hbsag' | 'anti_hcv' | 'anti_hav
 export type OutreachSensitiveTestResult = 'non_reactive' | 'reactive' | 'positive' | 'negative' | 'AA' | 'AS' | 'AC'
   | 'SS' | 'SC' | 'CC' | 'invalid' | 'not_done';
 
-/** One test's result as saved (0171). */
+/**
+ * One test's result as saved (0171). Only the test and its result are required: nothing a person leaves empty stops
+ * a save (the owner's decisions of 17 December 2026), so several people can save the same registration in turn.
+ */
 export interface SaveOutreachSensitiveTest {
   test: OutreachSensitiveTestCode;
   result: OutreachSensitiveTestResult;
-  /** This test's own consent tick: true for any result but not_done. */
-  consented: boolean;
-  /** With consented: who agreed. */
+  /**
+   * This test's own consent answer, optional (false when left out): the registration's consent covers the sensitive
+   * tests (the owner's decision of 17 December 2026).
+   */
+  consented?: boolean | null;
+  /** Who agreed (optional). */
   consentMethod?: 'self' | 'guardian' | null;
-  /** Exactly when consentMethod is guardian. */
+  /** The parent's or legal guardian's name (optional). */
   guardianName?: string | null;
-  /** With consented: the website's sensitive-test notice version. */
+  /** The website's sensitive-test notice version (optional). */
   consentNoticeVersion?: string | null;
-  /** HIV only: true for any HIV result but not_done. */
+  /** HIV only (optional). */
   hivPretestCounselled?: boolean | null;
   repeatedAfterInvalid?: boolean | null;
-  /** For a reactive or positive result (never a genotype): all three required. */
+  /** The follow-up of a reactive or positive result (never a genotype): each optional; the website asks for them. */
   resultGivenInPerson?: boolean | null;
   posttestCounselled?: boolean | null;
   referredTo?: string | null;
-  testerName: string;
+  /** Who did the test (1-100, optional). */
+  testerName?: string | null;
   /**
-   * "Tested and counselled by" (1-100; may be the tester): required for an HIV, syphilis, HBsAg or anti-HCV result
-   * but not_done (the clinical lead's blocking condition), optional otherwise.
+   * "Tested and counselled by" (1-100; may be the tester): optional for every test. The owner decided on 17
+   * December 2026 that trained-tester status is not enforced in the app, because the organisation verifies its
+   * testers itself.
    */
   counsellorName?: string | null;
-  /**
-   * "They are trained to test and counsel for this (for HIV: a trained HTS provider)": true for an HIV, syphilis,
-   * HBsAg or anti-HCV result but not_done; defaults to false.
-   */
+  /** A tick that they are trained to test and counsel for this test: optional, never required; defaults to false. */
   testerTrained?: boolean | null;
 }
-
-/** The tests whose every result but not_done needs counsellorName and testerTrained: true (0171). */
-export const OUTREACH_TRAINED_COUNSELLOR_TESTS: readonly OutreachSensitiveTestCode[] = Object.freeze(['hiv',
-  'syphilis', 'hbsag', 'anti_hcv'] as const);
 
 /** The entry field an OUTREACH_SENSITIVE_TEST_INCOMPLETE refusal names in details.field (0171). */
 export type OutreachSensitiveTestField = Exclude<keyof SaveOutreachSensitiveTest, 'test'>;
 
 /** One test's result as answered (0171). */
 export interface OutreachSensitiveTest extends Required<SaveOutreachSensitiveTest> {
+  consented: boolean;
   repeatedAfterInvalid: boolean;
   testerTrained: boolean;
   version: number;

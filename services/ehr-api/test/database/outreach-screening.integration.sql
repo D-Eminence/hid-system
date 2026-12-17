@@ -8,8 +8,10 @@
 -- it adds (breathing rate, oxygen saturation, haemoglobin, PCV, urine protein
 -- and glucose, cholesterol, meter limits for haemoglobin, blood sugar and
 -- cholesterol): their range edges, an update under the version rule, the
--- replaced blood sugar check, and redaction with the row. Rollback-only. Fictional people and places
--- only; ids start 5c0.
+-- replaced blood sugar and referral checks (a part left incomplete that still
+-- means something saves: the owner's decision of 17 December 2026), and
+-- redaction with the row. Rollback-only. Fictional people and places only;
+-- ids start 5c0.
 --
 -- Fixtures are inserted with session_replication_role = replica (the
 -- retention suite's). Every case runs as the production runtime role under
@@ -291,8 +293,13 @@ select pg_temp.organiser('2f glucose 110 mg/dL is fine', 'ok',
   pg_temp.screen_insert(3, 'glucose_value, glucose_unit, glucose_timing', '110, ''mg/dL'', ''fasting'''), false, 'statement');
 select pg_temp.organiser('2g temperature 50', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_temperature_c_check"',
   pg_temp.screen_insert(3, 'temperature_c', '50'), false, 'statement');
-select pg_temp.organiser('2h referred to, not referred', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_referral_ck"',
+-- Since 0170 "referred to" saves while "referred" is unanswered; only "not referred" with a place is refused.
+select pg_temp.organiser('2h referred to, "referred" no', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_referral_ck"',
+  pg_temp.screen_insert(3, 'referred, referred_to', 'false, ''Ilorin General Hospital'''), false, 'statement');
+select pg_temp.organiser('2h2 referred to, "referred" unanswered, is fine', 'ok',
   pg_temp.screen_insert(3, 'referred_to', '''Ilorin General Hospital'''), false, 'statement');
+select pg_temp.organiser('2h3 referred, with no place, is fine', 'ok',
+  pg_temp.screen_insert(3, 'referred', 'true'), false, 'statement');
 select pg_temp.organiser('2i eleven medicines', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_medicines_given_check"',
   pg_temp.screen_insert(3, 'medicines_given',
     $v$(select jsonb_agg(jsonb_build_object('name', 'Medicine ' || n)) from generate_series(1, 11) n)$v$), false, 'statement');
@@ -392,18 +399,21 @@ select pg_temp.organiser('2zy blood sugar below the meter''s range, fasting, is 
 select pg_temp.organiser('2zz blood sugar above the meter''s range with its unit is fine', 'ok',
   pg_temp.screen_insert(3, 'glucose_meter_limit, glucose_unit, glucose_timing', '''above'', ''mmol/L'', ''random'''),
   false, 'statement');
-select pg_temp.organiser('2zza a blood sugar meter limit without its timing', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_glucose_ck"',
+select pg_temp.organiser('2zza a blood sugar meter limit without its timing is fine', 'ok',
   pg_temp.screen_insert(3, 'glucose_meter_limit', '''above'''), false, 'statement');
 select pg_temp.organiser('2zzb a blood sugar value with a meter limit', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_glucose_ck"',
   pg_temp.screen_insert(3, 'glucose_value, glucose_unit, glucose_timing, glucose_meter_limit',
     '5.0, ''mmol/L'', ''random'', ''below'''), false, 'statement');
 select pg_temp.organiser('2zzc blood sugar meter "HIGH"', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_glucose_meter_limit_check"',
   pg_temp.screen_insert(3, 'glucose_meter_limit, glucose_timing', '''HIGH'', ''random'''), false, 'statement');
--- 0118's blood sugar rule is unchanged without a meter limit: all three or none, 0118's ranges.
+-- Without a meter limit: a value and its unit together (0118's ranges), its timing optional (the owner's decision of
+-- 17 December 2026), and a timing alone still means nothing.
 select pg_temp.organiser('2zzd a blood sugar timing alone is still refused', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_glucose_ck"',
   pg_temp.screen_insert(3, 'glucose_timing', '''random'''), false, 'statement');
-select pg_temp.organiser('2zze a blood sugar value without its timing is still refused', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_glucose_ck"',
+select pg_temp.organiser('2zze a blood sugar value without its timing is fine', 'ok',
   pg_temp.screen_insert(3, 'glucose_value, glucose_unit', '5.0, ''mmol/L'''), false, 'statement');
+select pg_temp.organiser('2zze2 a blood sugar unit alone is still refused', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_glucose_ck"',
+  pg_temp.screen_insert(3, 'glucose_unit', '''mmol/L'''), false, 'statement');
 select pg_temp.organiser('2zzf blood sugar 40.1 mmol/L is still refused', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_glucose_ck"',
   pg_temp.screen_insert(3, 'glucose_value, glucose_unit, glucose_timing', '40.1, ''mmol/L'', ''random'''), false, 'statement');
 select pg_temp.organiser('2zzg blood sugar 18 mg/dL fasting is still fine', 'ok',

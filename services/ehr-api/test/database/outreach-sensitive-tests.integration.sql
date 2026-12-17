@@ -6,10 +6,15 @@
 -- every test on everywhere (owner decision of 17 December 2026, DPO signed),
 -- refused only for a test the owner switched off at that facility
 -- (outreach.sensitive_test_settings, the OFF list: no row, every test on) and
--- its reason; consent, guardian, HIV
--- counselling, who tested and counselled with the trained tick (HIV,
--- syphilis, HBsAg, anti-HCV) and reactive or positive follow-up rules; no pregnancy test for
--- a registration not recorded as female; versioned; never deleted by the
+-- its reason; nothing a person leaves empty stops a save (the owner's
+-- decisions of 17 December 2026: the consent tick, since the registration's
+-- consent covers the sensitive tests, the tester, who tested and counselled,
+-- the trained tick, HIV counselling, the consent method and notice, the
+-- guardian's name and a reactive or positive result's follow-up are all
+-- optional), with each test's results, the lengths and HIV-only pre-test
+-- counselling kept; no
+-- pregnancy test for a registration recorded as male (female, unknown and
+-- other are taken); versioned; never deleted by the
 -- runtime and deleted when the registration is redacted; the settings are the
 -- owner's only. Rollback-only. Fictional people and places only; ids start 5e0.
 --
@@ -60,6 +65,19 @@ begin
      or not exists (select 1 from pg_proc where oid = 'outreach.sensitive_tests_enabled(uuid)'::regprocedure
                      and prosecdef and provolatile = 's' and proconfig = '{search_path=pg_catalog}'::text[])
      or exists (select 1 from outreach.sensitive_test_settings)
+     -- The trigger reads the case for share, so a redaction cannot commit between its check and the write.
+     or (select prosrc from pg_proc where oid = 'outreach.validate_registration_sensitive_tests()'::regprocedure)
+        !~ 'where case_row\.id = new\.registration_case_id for share;'
+     -- No check requires the consent tick, who tested and counselled, the trained tick or a reactive result's
+     -- follow-up, or ties the consent's method, notice or guardian to the tick (the owner's decisions of 17 December
+     -- 2026), and the tester's name may be empty: the table's only two named checks are the results and HIV-only
+     -- pre-test counselling.
+     or (select string_agg(conname, ',' order by conname collate "C") from pg_constraint
+          where conrelid = 'outreach.registration_sensitive_tests'::regclass and contype = 'c'
+            and conname not like '%\_check')
+        is distinct from 'registration_sensitive_tests_hiv_counselling_ck,registration_sensitive_tests_result_ck'
+     or exists (select 1 from pg_attribute where attrelid = 'outreach.registration_sensitive_tests'::regclass
+                 and attname = 'tester_name' and attnotnull)
      or (select string_agg(role_code || '/' || permission_code, ',' order by role_code collate "C", permission_code collate "C")
            from auth.role_permissions where permission_code like 'outreach.sensitive-test.%')
         is distinct from 'clinician/outreach.sensitive-test.read,clinician/outreach.sensitive-test.write,'
@@ -76,7 +94,7 @@ end $$;
 -- organiser O (n=7) and volunteer V (n=8); support S (n=9). Campaign 1 at H
 -- (C, N, R, A, D its members), campaign 2 at H2 (C2), campaign 3 at G (O, V).
 -- Registrations: 1 and 2 (female, male) in campaign 1, 3 in campaign 2, 4 in
--- campaign 3, each with a consent.
+-- campaign 3, 5 and 6 (sex unknown, other) in campaign 1, each with a consent.
 set local session_replication_role = replica;
 insert into identity.organizations (id, name, slug) values
   ('5e000000-0000-4000-8000-000000000001', 'Sensitive Test Hospital Group', 'sensitive-test-hospital-group'),
@@ -155,7 +173,13 @@ values
    '+2348000000103', '5e070000-0000-4000-8000-000000000002', now() - interval '2 hours'),
   ('5e080000-0000-4000-8000-000000000004', '5e000000-0000-4000-8000-000000000022', '5e010000-0000-4000-8000-000000000007',
    '5e030000-0000-4000-8000-000000000007', gen_random_uuid(), 'tmp_' || gen_random_uuid(), 'Dayo Person', 'female', 25,
-   '+2348000000104', '5e070000-0000-4000-8000-000000000003', now() - interval '2 hours');
+   '+2348000000104', '5e070000-0000-4000-8000-000000000003', now() - interval '2 hours'),
+  ('5e080000-0000-4000-8000-000000000005', '5e000000-0000-4000-8000-000000000002', '5e010000-0000-4000-8000-000000000001',
+   '5e030000-0000-4000-8000-000000000001', gen_random_uuid(), 'tmp_' || gen_random_uuid(), 'Ebun Person', 'unknown', 27,
+   '+2348000000105', '5e070000-0000-4000-8000-000000000001', now() - interval '2 hours'),
+  ('5e080000-0000-4000-8000-000000000006', '5e000000-0000-4000-8000-000000000002', '5e010000-0000-4000-8000-000000000001',
+   '5e030000-0000-4000-8000-000000000001', gen_random_uuid(), 'tmp_' || gen_random_uuid(), 'Funmi Person', 'other', 31,
+   '+2348000000106', '5e070000-0000-4000-8000-000000000001', now() - interval '2 hours');
 insert into outreach.registration_consents (registration_case_id, facility_id, consent_text_version, language, method,
   captured_by_account_id, captured_by_membership_id)
 select case_row.id, case_row.facility_id, 'notice-2026-11-01', 'en', 'verbal_read_aloud', case_row.created_by_account_id,
@@ -288,30 +312,36 @@ select pg_temp.as_person('2g and every test still on at hospital H', :all_tests,
   1, $s$select outreach.sensitive_tests_enabled('5e000000-0000-4000-8000-000000000002')::text$s$);
 
 -- 3. The rules of a result (at H, every test on with no row).
-select pg_temp.as_person('3a an HIV result without pre-test counselling is refused',
-  pg_temp.check_message('registration_sensitive_tests_hiv_counselling_ck'),
+-- Nothing a person leaves empty stops a save (the owner's decisions of 17 December 2026), the consent tick included:
+-- the registration's consent covers the sensitive tests.
+select pg_temp.as_person('3a an HIV result without pre-test counselling is taken', 'ok',
   1, pg_temp.ins(1, 1, 'hiv', 'non_reactive', pg_temp.cc(), pg_temp.cv()), false, 'statement');
 select pg_temp.as_person('3b HIV not done needs no counselling and no consent', 'ok',
   1, pg_temp.ins(1, 1, 'hiv', 'not_done', 'consented', 'false'), false, 'statement');
-select pg_temp.as_person('3c a result without consent is refused', pg_temp.check_message('registration_sensitive_tests_consent_ck'),
+select pg_temp.as_person('3c a result without the consent tick is taken', 'ok',
   1, pg_temp.ins(1, 1, 'hbsag', 'non_reactive', 'consented', 'false'), false, 'statement');
-select pg_temp.as_person('3d a consent without its method and notice is refused',
-  pg_temp.check_message('registration_sensitive_tests_consent_method_ck'),
+select pg_temp.as_person('3d a consent without its method and notice is taken', 'ok',
   1, pg_temp.ins(1, 1, 'hbsag', 'non_reactive', 'consented', 'true'), false, 'statement');
-select pg_temp.as_person('3e a guardian''s consent without the guardian''s name is refused',
-  pg_temp.check_message('registration_sensitive_tests_guardian_ck'),
+select pg_temp.as_person('3d2 and a consent method without the consent tick', 'ok',
+  1, pg_temp.ins(1, 1, 'hbsag', 'not_done', 'consented, consent_method', $v$false, 'self'$v$), false, 'statement');
+select pg_temp.as_person('3d3 and a notice version without it', 'ok',
+  1, pg_temp.ins(1, 1, 'hbsag', 'not_done', 'consented, consent_notice_version',
+     $v$false, 'sensitive-notice-2026-12-17'$v$), false, 'statement');
+select pg_temp.as_person('3e a guardian''s consent without the guardian''s name is taken', 'ok',
   1, pg_temp.ins(1, 1, 'hbsag', 'non_reactive', 'consented, consent_method, consent_notice_version',
      $v$true, 'guardian', 'sensitive-notice-2026-12-17'$v$), false, 'statement');
-select pg_temp.as_person('3f a guardian''s name with the person''s own consent is refused',
-  pg_temp.check_message('registration_sensitive_tests_guardian_ck'),
+select pg_temp.as_person('3f a guardian''s name with the person''s own consent is taken (both kept as given)', 'ok',
   1, pg_temp.ins(1, 1, 'hbsag', 'non_reactive', pg_temp.cc('guardian_name'), pg_temp.cv('''Mama Ada''')), false, 'statement');
+select pg_temp.as_person('3f2 a guardian''s name without the consent tick is taken', 'ok',
+  1, pg_temp.ins(1, 1, 'hbsag', 'not_done', 'consented, guardian_name', $v$false, 'Mama Ada'$v$), false, 'statement');
+select pg_temp.as_person('3f3 a guardian''s name with a consent whose method is not given is taken', 'ok',
+  1, pg_temp.ins(1, 1, 'hbsag', 'non_reactive', 'consented, guardian_name', $v$true, 'Mama Ada'$v$), false, 'statement');
 select pg_temp.as_person('3g a guardian''s consent with the name is taken', 'ok',
   1, pg_temp.ins(1, 1, 'hbsag', 'non_reactive', 'consented, consent_method, consent_notice_version, guardian_name',
      $v$true, 'guardian', 'sensitive-notice-2026-12-17', 'Mama Ada'$v$), false, 'statement');
-select pg_temp.as_person('3h a reactive result without its follow-up is refused',
-  pg_temp.check_message('registration_sensitive_tests_follow_up_ck'),
+select pg_temp.as_person('3h a reactive result without its follow-up is taken (the website still asks for it)', 'ok',
   1, pg_temp.ins(1, 1, 'hbsag', 'reactive', pg_temp.cc(), pg_temp.cv()), false, 'statement');
-select pg_temp.as_person('3i nor without the referral', pg_temp.check_message('registration_sensitive_tests_follow_up_ck'),
+select pg_temp.as_person('3i and with its ticks but without the referral', 'ok',
   1, pg_temp.ins(1, 1, 'hbsag', 'reactive', pg_temp.cc('result_given_in_person, posttest_counselled'),
      pg_temp.cv('true, true')), false, 'statement');
 select pg_temp.as_person('3j "positive" is no rapid-test result', pg_temp.check_message('registration_sensitive_tests_result_ck'),
@@ -328,6 +358,9 @@ select pg_temp.as_person('3m a blank tester is refused',
   '23514: new row for relation "registration_sensitive_tests" violates check constraint "registration_sensitive_tests_tester_name_check"',
   1, replace(pg_temp.ins(1, 1, 'syphilis', 'non_reactive', pg_temp.cc(), pg_temp.cv()), '''Nurse Ama, HTS counsellor''',
      ''' '''), false, 'statement');
+select pg_temp.as_person('3m2 a result without the tester''s name is taken', 'ok',
+  1, replace(pg_temp.ins(1, 1, 'syphilis', 'non_reactive', pg_temp.cc(), pg_temp.cv()), '''Nurse Ama, HTS counsellor''',
+     'null'), false, 'statement');
 select pg_temp.as_person('3n the clinician records a reactive HIV result with its follow-up', 'rows 1',
   1, pg_temp.ins(1, 1, 'hiv', 'reactive', pg_temp.cc('hiv_pretest_counselled, ' || :follow),
      pg_temp.cv('true, ' || :follow_ok)), true, 'count');
@@ -357,7 +390,7 @@ select pg_temp.as_person('3q a genotype needs no follow-up', 'rows 1',
   1, pg_temp.ins(1, 1, 'genotype', 'SS', pg_temp.cc(), pg_temp.cv()), true, 'count');
 select pg_temp.as_person('3r "reactive" is no genotype', pg_temp.check_message('registration_sensitive_tests_result_ck'),
   1, pg_temp.ins(1, 1, 'genotype', 'reactive', pg_temp.cc(:follow), pg_temp.cv(:follow_ok)), false, 'statement');
-select pg_temp.as_person('3s a positive pregnancy test needs its follow-up', pg_temp.check_message('registration_sensitive_tests_follow_up_ck'),
+select pg_temp.as_person('3s a positive pregnancy test without its follow-up is taken', 'ok',
   1, pg_temp.ins(1, 1, 'pregnancy', 'positive', pg_temp.cc(), pg_temp.cv()), false, 'statement');
 select pg_temp.as_person('3t "reactive" is no pregnancy result', pg_temp.check_message('registration_sensitive_tests_result_ck'),
   1, pg_temp.ins(1, 1, 'pregnancy', 'reactive', pg_temp.cc(:follow), pg_temp.cv(:follow_ok)), false, 'statement');
@@ -366,41 +399,46 @@ select pg_temp.as_person('3u a positive pregnancy test with its follow-up is tak
 select pg_temp.as_person('3v no pregnancy test for a registration recorded as male',
   '23514: OUTREACH_PREGNANCY_TEST_NOT_APPLICABLE',
   1, pg_temp.ins(2, 1, 'pregnancy', 'negative', pg_temp.cc(), pg_temp.cv()), false, 'statement');
+select pg_temp.as_person('3v2 a pregnancy test for a registration whose sex is unknown is taken', 'rows 1',
+  1, pg_temp.ins(5, 1, 'pregnancy', 'negative', pg_temp.cc(), pg_temp.cv()), false, 'count');
+select pg_temp.as_person('3v3 and for one recorded as other', 'rows 1',
+  1, pg_temp.ins(6, 1, 'pregnancy', 'positive', pg_temp.cc(), pg_temp.cv()), false, 'count');
 select pg_temp.as_person('3w his syphilis result is taken', 'rows 1',
   1, pg_temp.ins(2, 1, 'syphilis', 'non_reactive', pg_temp.cc(), pg_temp.cv()), true, 'count');
 select pg_temp.as_person('3x a repeat after an invalid kit is marked', 'rows 1',
   1, pg_temp.ins(2, 1, 'hbsag', 'non_reactive', pg_temp.cc('repeated_after_invalid'), pg_temp.cv('true')), true, 'count');
--- The clinical lead's blocking condition: an HIV, syphilis, HBsAg or anti-HCV result but not_done names who did the
--- test and the counselling, with the tick that they are trained to (for HIV, a trained HTS provider).
-select pg_temp.as_person('3y an HIV result without who tested and counselled is refused',
-  pg_temp.check_message('registration_sensitive_tests_counsellor_ck'),
+-- Not enforced (the owner's decision of 17 December 2026, overruling the clinical lead's condition): an HIV,
+-- syphilis, HBsAg or anti-HCV result is taken without who did the test and the counselling, and with the trained tick
+-- false.
+select pg_temp.as_person('3y an HIV result without who tested and counselled is taken', 'ok',
   1, replace(pg_temp.ins(2, 1, 'hiv', 'non_reactive', pg_temp.cc('hiv_pretest_counselled'), pg_temp.cv('true')),
      '''Counsellor Bisi''', 'null'), false, 'statement');
-select pg_temp.as_person('3y2 an HIV result without the trained tick is refused',
-  pg_temp.check_message('registration_sensitive_tests_trained_ck'),
+select pg_temp.as_person('3y2 an HIV result with the trained tick false is taken', 'ok',
   1, replace(pg_temp.ins(2, 1, 'hiv', 'invalid', pg_temp.cc('hiv_pretest_counselled'), pg_temp.cv('true')),
      'true, 1, 1,', 'false, 1, 1,'), false, 'statement');
--- (3y3, 3y5, 3y11 and 3y12 are on registration 1, which has no syphilis, HBsAg or anti-HCV row, so that without the
--- check the insert would be taken, not refused as a duplicate.)
-select pg_temp.as_person('3y3 nor a reactive syphilis result', pg_temp.check_message('registration_sensitive_tests_trained_ck'),
+-- (3y3, 3y5, 3y11, 3y12 and 3y13 are on registration 1, which has no syphilis, HBsAg or anti-HCV row, so each insert
+-- is taken, not refused as a duplicate.)
+select pg_temp.as_person('3y3 and a reactive syphilis result with the trained tick false', 'ok',
   1, replace(pg_temp.ins(1, 1, 'syphilis', 'reactive', pg_temp.cc(:follow), pg_temp.cv(:follow_ok)),
      'true, 1, 1,', 'false, 1, 1,'), false, 'statement');
-select pg_temp.as_person('3y4 nor an anti-HCV result without who tested and counselled',
-  pg_temp.check_message('registration_sensitive_tests_counsellor_ck'),
+select pg_temp.as_person('3y13 and a syphilis result without who tested and counselled', 'ok',
+  1, replace(pg_temp.ins(1, 1, 'syphilis', 'non_reactive', pg_temp.cc(), pg_temp.cv()), '''Counsellor Bisi''', 'null'),
+  false, 'statement');
+select pg_temp.as_person('3y4 and an anti-HCV result without who tested and counselled', 'ok',
   1, replace(pg_temp.ins(2, 1, 'anti_hcv', 'non_reactive', pg_temp.cc(), pg_temp.cv()), '''Counsellor Bisi''', 'null'),
   false, 'statement');
-select pg_temp.as_person('3y5 nor an HBsAg result without the trained tick (it defaults to false)',
-  pg_temp.check_message('registration_sensitive_tests_trained_ck'),
+select pg_temp.as_person('3y5 and an HBsAg result without the trained tick (it defaults to false)', 'ok',
   1, replace(replace(pg_temp.ins(1, 1, 'hbsag', 'invalid', pg_temp.cc(), pg_temp.cv()), 'tester_trained, ', ''),
      'true, 1, 1,', '1, 1,'), false, 'statement');
-select pg_temp.as_person('3y11 nor an anti-HCV result without the trained tick',
-  pg_temp.check_message('registration_sensitive_tests_trained_ck'),
+select pg_temp.as_person('3y11 and an anti-HCV result with the trained tick false', 'ok',
   1, replace(pg_temp.ins(1, 1, 'anti_hcv', 'non_reactive', pg_temp.cc(), pg_temp.cv()), 'true, 1, 1,', 'false, 1, 1,'),
   false, 'statement');
-select pg_temp.as_person('3y12 nor an HBsAg result without who tested and counselled',
-  pg_temp.check_message('registration_sensitive_tests_counsellor_ck'),
+select pg_temp.as_person('3y12 and an HBsAg result without who tested and counselled', 'ok',
   1, replace(pg_temp.ins(1, 1, 'hbsag', 'non_reactive', pg_temp.cc(), pg_temp.cv()), '''Counsellor Bisi''', 'null'),
   false, 'statement');
+select pg_temp.as_person('3y14 and an HIV result with neither, nor a tester', 'ok',
+  1, replace(replace(replace(pg_temp.ins(2, 1, 'hiv', 'reactive', pg_temp.cc(), pg_temp.cv()), '''Counsellor Bisi''',
+     'null'), 'true, 1, 1,', 'false, 1, 1,'), '''Nurse Ama, HTS counsellor''', 'null'), false, 'statement');
 select pg_temp.as_person('3y6 a blank name of who tested and counselled is refused',
   '23514: new row for relation "registration_sensitive_tests" violates check constraint "registration_sensitive_tests_counsellor_name_check"',
   1, replace(pg_temp.ins(2, 1, 'anti_hcv', 'non_reactive', pg_temp.cc(), pg_temp.cv()), '''Counsellor Bisi''', ''' '''),
@@ -419,8 +457,7 @@ select pg_temp.as_person('3y9 a hepatitis A, pregnancy or genotype result needs 
      pg_temp.upd(1, 1, 'pregnancy', 'counsellor_name = null, tester_trained = false'),
      replace(replace(pg_temp.ins(2, 1, 'genotype', 'AA', pg_temp.cc(), pg_temp.cv()),
        '''Counsellor Bisi''', 'null'), 'true, 1, 1,', 'false, 1, 1,')), false, 'statement');
-select pg_temp.as_person('3y10 the tester may be the one who counselled, and a correction may not clear the name',
-  pg_temp.check_message('registration_sensitive_tests_counsellor_ck'),
+select pg_temp.as_person('3y10 the tester may be the one who counselled, and a correction may clear the name', 'ok',
   1, format('do $x$ begin %s; %s; end $x$', pg_temp.upd(2, 1, 'syphilis', 'counsellor_name = tester_name'),
      replace(pg_temp.upd(2, 1, 'syphilis', 'counsellor_name = null'), 'sensitive-suite-key-0002',
        'sensitive-suite-key-0004')), false, 'statement');
@@ -519,7 +556,7 @@ select pg_temp.as_person('5f the volunteer reads the group''s results', 'hiv/non
   $s$select concat_ws('/', test, result) from outreach.registration_sensitive_tests$s$);
 select pg_temp.as_person('5g and records one, naming who tested and counselled, trained', 'rows 1',
   8, pg_temp.ins(4, 8, 'syphilis', 'non_reactive', pg_temp.cc(), pg_temp.cv()), false, 'count');
-select pg_temp.as_person('5g2 but not without the trained tick', pg_temp.check_message('registration_sensitive_tests_trained_ck'),
+select pg_temp.as_person('5g2 and one without the trained tick', 'ok',
   8, replace(pg_temp.ins(4, 8, 'syphilis', 'non_reactive', pg_temp.cc(), pg_temp.cv()), 'true, 1, 1,', 'false, 1, 1,'),
   false, 'statement');
 select pg_temp.as_person('5g3 nor reads a hospital''s results', 'none', 8,

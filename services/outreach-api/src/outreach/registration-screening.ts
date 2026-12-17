@@ -166,9 +166,9 @@ function storedChecks(row: ScreeningRow): Pick<ScreeningFields, ScreeningCheck01
  * The screening a save leaves: 0118's fields as the save gives them (an
  * omitted one is null), and each group of 0170 checks from the save when it
  * gives any key of the group, else as stored. The blood sugar's meter limit
- * belongs with 0118's blood sugar: left out, a stored limit stays only while
- * the save gives no blood sugar value and still gives its timing (an older
- * page re-saving the person as loaded); otherwise it is cleared.
+ * belongs with 0118's blood sugar: left out, a stored limit stays while the
+ * save gives no blood sugar value (an older page re-saving the person as
+ * loaded, with or without the timing); a value clears it.
  */
 export function mergeScreening(fields: ScreeningFields, given: ReadonlySet<ScreeningCheck0170>,
   current: ScreeningRow | undefined): ScreeningFields {
@@ -183,8 +183,7 @@ export function mergeScreening(fields: ScreeningFields, given: ReadonlySet<Scree
   }
   Object.assign(merged, kept);
   if (!given.has('glucoseMeterLimit')) {
-    merged.glucoseMeterLimit = fields.glucoseValue === null && fields.glucoseTiming !== null
-      ? stored.glucoseMeterLimit : null;
+    merged.glucoseMeterLimit = fields.glucoseValue === null ? stored.glucoseMeterLimit : null;
   }
   return merged;
 }
@@ -241,9 +240,15 @@ function within(value: number | null, minimum: number, maximum: number): boolean
 /**
  * The pairs and plausible ranges 0118's and 0170's checks enforce, answered
  * in plain words before anything is written: 422 OUTREACH_SCREENING_INCOMPLETE
- * for a missing partner field (or a value with a meter limit), 422
- * OUTREACH_SCREENING_OUT_OF_RANGE for a typo. The entry ranges are typo
- * guards only; the website's FLAG and REFER TODAY prompts are never saved.
+ * for a part that means nothing alone (one blood pressure number, a blood
+ * sugar or cholesterol value without its unit, a blood sugar timing with no
+ * value or meter limit) or a value with a meter limit, 422
+ * OUTREACH_SCREENING_OUT_OF_RANGE for a typo. A part left incomplete that
+ * still means something saves (the owner's decision of 17 December 2026: no
+ * field left empty stops a save): a blood sugar value without its timing
+ * (fasting or random), a meter limit without its timing or unit, "referred
+ * to" while "referred" is unanswered. The entry ranges are typo guards only;
+ * the website's FLAG and REFER TODAY prompts are never saved.
  * storedGlucoseLimitPossible: the save leaves the blood sugar's meter limit
  * out, so a timing alone may belong to a stored limit (checked again on the
  * merged screening).
@@ -257,16 +262,12 @@ export function assertScreeningPlausible(fields: ScreeningFields,
     if (fields.glucoseValue !== null) {
       throw incomplete('Enter the blood sugar value or choose "below" or "above the meter\'s range", not both.');
     }
-    if (fields.glucoseTiming === null) {
-      throw incomplete('Say whether the blood sugar was fasting or random.');
-    }
   } else {
-    const glucoseParts = [fields.glucoseValue, fields.glucoseUnit, fields.glucoseTiming];
-    const timingOnly = fields.glucoseValue === null && fields.glucoseUnit === null && fields.glucoseTiming !== null;
-    if (glucoseParts.some((part) => part !== null) && glucoseParts.some((part) => part === null)
-      && !(timingOnly && options.storedGlucoseLimitPossible)) {
-      throw incomplete('Enter the blood sugar value with its unit (mmol/L or mg/dL) and whether it was fasting or random, '
-        + 'or leave all three empty.');
+    if ((fields.glucoseValue === null) !== (fields.glucoseUnit === null)) {
+      throw incomplete('Enter the blood sugar value with its unit (mmol/L or mg/dL), or leave both empty.');
+    }
+    if (fields.glucoseValue === null && fields.glucoseTiming !== null && !options.storedGlucoseLimitPossible) {
+      throw incomplete('Enter the blood sugar value, or leave whether it was fasting or random empty.');
     }
   }
   if (fields.haemoglobinGDl !== null && fields.haemoglobinMeterLimit !== null) {
@@ -279,8 +280,8 @@ export function assertScreeningPlausible(fields: ScreeningFields,
   } else if ((fields.cholesterolValue === null) !== (fields.cholesterolUnit === null)) {
     throw incomplete('Enter the cholesterol value with its unit (mmol/L or mg/dL), or leave both empty.');
   }
-  if (fields.referredTo !== null && fields.referred !== true) {
-    throw incomplete('Tick "referred" to say where the person was referred, or leave "referred to" empty.');
+  if (fields.referredTo !== null && fields.referred === false) {
+    throw incomplete('"Referred" says no: change it, or leave "referred to" empty.');
   }
   if (!within(fields.bpSystolic, 50, 300)) {
     throw outOfRange('Check the blood pressure: systolic must be 50–300 mmHg.');

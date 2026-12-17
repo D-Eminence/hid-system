@@ -33,15 +33,6 @@ export function resultsOf(test: SensitiveTestCode): readonly SensitiveTestResult
   return RAPID_TEST_RESULTS;
 }
 
-/**
- * The tests whose every result but not_done names who did the test and the
- * counselling, with the tick that they are trained to (for HIV, a trained HTS
- * provider): the clinical lead's blocking condition of 17 December 2026
- * (0171's registration_sensitive_tests_counsellor_ck and _trained_ck).
- */
-export const TRAINED_COUNSELLOR_TESTS: readonly SensitiveTestCode[] = Object.freeze(['hiv', 'syphilis', 'hbsag',
-  'anti_hcv'] as const);
-
 /** Plain names for refusals (never a result). */
 const TEST_NAMES: Readonly<Record<SensitiveTestCode, string>> = Object.freeze({
   hiv: 'HIV test', hbsag: 'hepatitis B test', anti_hcv: 'hepatitis C test', anti_hav_igm: 'hepatitis A test',
@@ -61,10 +52,15 @@ export interface SensitiveTestFields {
   resultGivenInPerson: boolean | null;
   posttestCounselled: boolean | null;
   referredTo: string | null;
-  testerName: string;
-  /** Who did the test and the counselling (may be the tester); required as TRAINED_COUNSELLOR_TESTS says. */
+  /** Who did the test; optional (the owner's decision of 17 December 2026: no field left empty stops a save). */
+  testerName: string | null;
+  /**
+   * Who did the test and the counselling (may be the tester); optional for every test. The owner decided on 17
+   * December 2026 that trained-tester status is not enforced in the app, because the organisation verifies its
+   * testers itself.
+   */
   counsellorName: string | null;
-  /** They are trained to test and counsel for this test (for HIV, a trained HTS provider). */
+  /** An optional tick that they are trained to test and counsel for this test; never required (false by default). */
   testerTrained: boolean;
 }
 
@@ -96,7 +92,7 @@ export interface SensitiveTestRow {
   result_given_in_person: boolean | null;
   posttest_counselled: boolean | null;
   referred_to: string | null;
-  tester_name: string;
+  tester_name: string | null;
   counsellor_name: string | null;
   tester_trained: boolean;
   version: string | number;
@@ -142,7 +138,7 @@ export function normalizeSensitiveTests(tests: readonly SaveSensitiveTestDto[]):
     .map((entry) => ({
       test: entry.test,
       result: entry.result,
-      consented: entry.consented,
+      consented: entry.consented ?? false,
       consentMethod: entry.consentMethod ?? null,
       guardianName: text(entry.guardianName),
       consentNoticeVersion: text(entry.consentNoticeVersion),
@@ -151,7 +147,7 @@ export function normalizeSensitiveTests(tests: readonly SaveSensitiveTestDto[]):
       resultGivenInPerson: entry.resultGivenInPerson ?? null,
       posttestCounselled: entry.posttestCounselled ?? null,
       referredTo: text(entry.referredTo),
-      testerName: text(entry.testerName) ?? '',
+      testerName: text(entry.testerName),
       counsellorName: text(entry.counsellorName),
       testerTrained: entry.testerTrained ?? false,
     }));
@@ -160,15 +156,17 @@ export function normalizeSensitiveTests(tests: readonly SaveSensitiveTestDto[]):
 /**
  * 0171's rules for one entry, in plain words before anything is written
  * (the database checks the same): 422 OUTREACH_SENSITIVE_TEST_RESULT_INVALID
- * for a result the test does not have; 422 OUTREACH_SENSITIVE_TEST_INCOMPLETE
- * for a missing consent tick, consent method or notice, guardian's name, HIV
- * pre-test counselling, tester, who did the test and the counselling or the
- * tick that they are trained (HIV, syphilis, HBsAg and anti-HCV results but
- * not_done), or a reactive or positive result's follow-up (given in person,
- * post-test counselling, referred to). details.test and details.field name
- * the test and the first missing field. Under 18 (the age of consent the
- * clinical lead confirmed) the website asks for a parent's or legal
- * guardian's consent; the API does not hold that age.
+ * for a result the test does not have, and 422
+ * OUTREACH_SENSITIVE_TEST_INCOMPLETE for HIV pre-test counselling on another
+ * test. Nothing a person leaves empty stops a save (the owner's decisions of
+ * 17 December 2026; several people may record the same registration, each
+ * saving what they have): the consent tick (the registration's consent covers
+ * the sensitive tests), who agreed, the guardian's name, HIV pre-test
+ * counselling, the tester, who did the test and the counselling, the
+ * "trained" tick, and a reactive or positive result's follow-up (given in
+ * person, post-test counselling, referred to) are all optional. The website
+ * still asks for them and gives the advice. details.test and details.field
+ * name the test and the field.
  */
 export function assertSensitiveTestComplete(entry: SensitiveTestFields): void {
   const { test } = entry;
@@ -177,54 +175,8 @@ export function assertSensitiveTestComplete(entry: SensitiveTestFields): void {
     throw new DomainProblem(422, 'OUTREACH_SENSITIVE_TEST_RESULT_INVALID', `Choose one of the ${name}'s results.`,
       undefined, { details: { test, field: 'result' } });
   }
-  if (entry.testerName === '') throw incomplete(`Enter the name of the person who did the ${name}.`, test, 'testerName');
-  if (entry.result !== 'not_done' && !entry.consented) {
-    throw incomplete(`Tick that the person agreed to the ${name} before recording its result.`, test, 'consented');
-  }
-  if (entry.consented && entry.consentMethod === null) {
-    throw incomplete(`Say who agreed to the ${name} (the person or a parent or legal guardian).`, test,
-      'consentMethod');
-  }
-  if (entry.consented && entry.consentNoticeVersion === null) {
-    throw incomplete(`Say who agreed to the ${name} (the person or a parent or legal guardian).`, test,
-      'consentNoticeVersion');
-  }
-  if (!entry.consented && (entry.consentMethod !== null || entry.consentNoticeVersion !== null
-    || entry.guardianName !== null)) {
-    throw incomplete(`Tick that the person agreed to the ${name}, or leave who agreed empty.`, test, 'consented');
-  }
-  if ((entry.consentMethod === 'guardian') !== (entry.guardianName !== null)) {
-    throw incomplete(entry.consentMethod === 'guardian'
-      ? `Enter the name of the parent or legal guardian who agreed to the ${name}.`
-      : `Enter a guardian's name only when a parent or legal guardian agreed to the ${name}.`, test, 'guardianName');
-  }
-  if (test === 'hiv') {
-    if (entry.result !== 'not_done' && entry.hivPretestCounselled !== true) {
-      throw incomplete('Tick that pre-test counselling was given before recording the HIV test result.', test,
-        'hivPretestCounselled');
-    }
-  } else if (entry.hivPretestCounselled !== null) {
+  if (test !== 'hiv' && entry.hivPretestCounselled !== null) {
     throw incomplete('Pre-test counselling is recorded with the HIV test only.', test, 'hivPretestCounselled');
-  }
-  if (TRAINED_COUNSELLOR_TESTS.includes(test) && entry.result !== 'not_done') {
-    if (entry.counsellorName === null) {
-      throw incomplete(`Enter who did the ${name} and the counselling.`, test, 'counsellorName');
-    }
-    if (!entry.testerTrained) {
-      throw incomplete(test === 'hiv'
-        ? 'Tick that the person who did the HIV test and the counselling is a trained HTS provider. Without the '
-          + 'tick the result cannot be saved.'
-        : `Tick that the person who did the ${name} and the counselling is trained to test and counsel for it. `
-          + 'Without the tick the result cannot be saved.', test, 'testerTrained');
-    }
-  }
-  if (entry.result === 'reactive' || entry.result === 'positive') {
-    const missing: SensitiveTestField | undefined = entry.resultGivenInPerson !== true ? 'resultGivenInPerson'
-      : entry.posttestCounselled !== true ? 'posttestCounselled' : entry.referredTo === null ? 'referredTo' : undefined;
-    if (missing) {
-      throw incomplete(`For this ${name} result, tick that it was given in person and that post-test counselling `
-        + 'was given, and say where the person was referred.', test, missing);
-    }
   }
 }
 
@@ -295,21 +247,20 @@ export function sensitiveTestOff(test: SensitiveTestCode | undefined): DomainPro
     test ? { details: { test } } : {});
 }
 
-/** 422 OUTREACH_PREGNANCY_TEST_NOT_APPLICABLE: the registration is not recorded as female. */
+/**
+ * 422 OUTREACH_PREGNANCY_TEST_NOT_APPLICABLE: the registration is recorded as male (female, unknown and other are
+ * allowed: a registration's sex defaults to unknown and never changes).
+ */
 export function pregnancyTestNotApplicable(): DomainProblem {
   return new DomainProblem(422, 'OUTREACH_PREGNANCY_TEST_NOT_APPLICABLE',
-    'A pregnancy test is recorded only for a person registered as female.');
+    'A pregnancy test is not recorded for a person registered as male.');
 }
 
 /** The field a 0171 check names, where one check is about one field (details.field of the refusal). */
 const CONSTRAINT_FIELDS: Readonly<Record<string, SensitiveTestField>> = Object.freeze({
-  registration_sensitive_tests_counsellor_ck: 'counsellorName',
   registration_sensitive_tests_counsellor_name_check: 'counsellorName',
-  registration_sensitive_tests_trained_ck: 'testerTrained',
   registration_sensitive_tests_hiv_counselling_ck: 'hivPretestCounselled',
-  registration_sensitive_tests_guardian_ck: 'guardianName',
   registration_sensitive_tests_guardian_name_check: 'guardianName',
-  registration_sensitive_tests_consent_ck: 'consented',
   registration_sensitive_tests_tester_name_check: 'testerName',
   registration_sensitive_tests_referred_to_check: 'referredTo',
   registration_sensitive_tests_result_ck: 'result',
@@ -318,8 +269,8 @@ const CONSTRAINT_FIELDS: Readonly<Record<string, SensitiveTestField>> = Object.f
 /**
  * 0171's refusals as problems (never with a result in them): a redacted
  * registration 409, a case the trigger cannot find 404, a test switched off
- * 409 OUTREACH_SENSITIVE_TEST_OFF, a pregnancy test for someone not recorded as
- * female 422, a version the trigger refuses 412 VERSION_CONFLICT, and any
+ * 409 OUTREACH_SENSITIVE_TEST_OFF, a pregnancy test for someone recorded as
+ * male 422, a version the trigger refuses 412 VERSION_CONFLICT, and any
  * registration_sensitive_tests_* check 422 OUTREACH_SENSITIVE_TEST_INCOMPLETE.
  * Undefined for any other error.
  */
@@ -344,8 +295,7 @@ export function sensitiveTestsRefusal(error: unknown): DomainProblem | undefined
   }
   if (code === '23514' && typeof constraint === 'string' && constraint.startsWith('registration_sensitive_tests_')) {
     const field = CONSTRAINT_FIELDS[constraint];
-    return incomplete('Check the test results: one of them is missing its consent, counselling, tester, who tested '
-      + 'and counselled, the trained tick or referral.', undefined, field);
+    return incomplete('Check the test results: one of them has a value that cannot be saved.', undefined, field);
   }
   return undefined;
 }

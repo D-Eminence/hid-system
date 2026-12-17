@@ -17,6 +17,18 @@
 -- Owner decisions (D-Eminence, 17 December 2026), verbatim:
 --   "yes add respiration, HIV, AID and hepatitis A, B, C and others if theres
 --    any"; then "ok go ahead".
+-- Then (verbatim, 17 December 2026): "Yeah it's optional but you're not
+--   writing "optional" to the front. Just make sure no field is required not
+--   to be able to summit. Cause multiple people can be imputing things on the
+--   same simultaneously or after the other. They should be able to save at any
+--   point". So a part left incomplete never stops a save where it still means
+--   something: a blood sugar value without its timing (fasting or random)
+--   saves with the timing unknown, a meter limit (LO or HI) saves without a
+--   timing, and "referred to" saves while "referred" is unanswered (the
+--   website already saves "referred" without "referred to"). The website
+--   preselects mmol/L, so a blood sugar or cholesterol value always has a
+--   unit; a lone blood pressure number still means nothing and the website
+--   leaves it out of the save.
 -- The clinical lead's review of 17 December 2026 ("approve with changes") set
 -- the entry ranges below and asked for "below meter range" and "above meter
 -- range" choices for the haemoglobin, blood sugar and cholesterol meters (they
@@ -47,12 +59,16 @@
 --                           (registration_screenings_cholesterol_ck)
 --   glucose_meter_limit     'below' | 'above' for 0118's blood sugar: never
 --                           with glucose_value; its timing (fasting or random)
---                           is still required, its unit optional.
+--                           and its unit optional.
 -- CHANGES 0118's registration_screenings_glucose_ck (same name) from "value,
--- unit and timing all or none" to: with no meter limit, exactly 0118's rule
--- (all or none, and 0118's ranges); with a meter limit, no value and a timing.
--- Every row 0118's rule admits is admitted by the new one (a stored row has no
--- meter limit), and its text is checked before and after.
+-- unit and timing all or none" to: with no meter limit, a value and its unit
+-- together (0118's ranges), and a timing only with a value (optional there);
+-- with a meter limit, no value (unit and timing optional).
+-- CHANGES 0118's registration_screenings_referral_ck (same name) from
+-- "referred_to only when referred is true" to "referred_to unless referred is
+-- false" (a place typed while "referred" is unanswered is kept).
+-- Every row 0118's rules admit is admitted by the new ones (a stored row has
+-- no meter limit), and both texts are checked before and after.
 -- Every new column is optional (null) and is added at the end of the table.
 -- The single-column checks take PostgreSQL's automatic names
 -- (registration_screenings_<column>_check), so outreach-api's existing
@@ -80,15 +96,17 @@
 -- runner's retryable busy refusals.
 --
 -- Undo (not in the ledger; a migration only if the owner signs it): put back
--- 0118's glucose check after clearing glucose_meter_limit rows' timing, then
--- drop the eleven columns and the two pair checks. Nothing else refers to
--- them.
+-- 0118's glucose check after clearing the meter limit rows' timing and unit
+-- and the timing-less values, and 0118's referral check after setting
+-- referred to true where referred_to is set, then drop the eleven columns and
+-- the two pair checks. Nothing else refers to them.
 --
 -- 0. Preconditions (55000, nothing applied):
 --    0118 is applied and the table's columns are exactly as 0118 left them
 --    ("0170: already applied" when they are exactly as this file leaves them;
---    any other column list: "not in the reviewed state"); 0118's glucose check
---    is exactly as 0118 wrote it; the validate and redaction trigger functions
+--    any other column list: "not in the reviewed state"); 0118's glucose and
+--    referral checks are exactly as 0118 wrote them; the validate and
+--    redaction trigger functions
 --    are at 0118's md5; no column-level ACL.
 -- 1. The lock. 2. The columns and the pair checks. 3. Post-checks.
 
@@ -130,6 +148,14 @@ begin
        || '((glucose_value >= 18.0) AND (glucose_value <= 720.0))))))' then
     raise exception using errcode = '55000',
       message = '0170: outreach.registration_screenings'' glucose check is not 0118''s; nothing applied';
+  end if;
+  if (select pg_get_constraintdef(constraint_row.oid) from pg_constraint constraint_row
+       where constraint_row.conrelid = 'outreach.registration_screenings'::regclass
+         and constraint_row.conname = 'registration_screenings_referral_ck' and constraint_row.contype = 'c'
+         and constraint_row.convalidated)
+     is distinct from 'CHECK (((referred_to IS NULL) OR (referred IS TRUE)))' then
+    raise exception using errcode = '55000',
+      message = '0170: outreach.registration_screenings'' referral check is not 0118''s; nothing applied';
   end if;
   if (select md5(proc.prosrc) from pg_proc proc
        where proc.oid = 'outreach.validate_registration_screening()'::regprocedure)
@@ -186,7 +212,7 @@ begin
 end
 $lock0170$;
 
--- 2. The columns, the pair checks and the glucose check (one statement).
+-- 2. The columns, the pair checks, and the glucose and referral checks (one statement).
 alter table outreach.registration_screenings
   add column respiratory_rate smallint check (respiratory_rate between 4 and 100),
   add column spo2_percent smallint check (spo2_percent between 50 and 100),
@@ -213,11 +239,13 @@ alter table outreach.registration_screenings
   drop constraint registration_screenings_glucose_ck,
   add constraint registration_screenings_glucose_ck check (
     (glucose_meter_limit is null
-     and (glucose_value is null) = (glucose_unit is null) and (glucose_value is null) = (glucose_timing is null)
+     and (glucose_value is null) = (glucose_unit is null) and (glucose_timing is null or glucose_value is not null)
      and (glucose_value is null
           or (glucose_unit = 'mmol/L' and glucose_value between 1.0 and 40.0)
           or (glucose_unit = 'mg/dL' and glucose_value between 18.0 and 720.0)))
-    or (glucose_meter_limit is not null and glucose_value is null and glucose_timing is not null));
+    or (glucose_meter_limit is not null and glucose_value is null)),
+  drop constraint registration_screenings_referral_ck,
+  add constraint registration_screenings_referral_ck check (referred_to is null or referred is distinct from false);
 
 comment on column outreach.registration_screenings.respiratory_rate is
   '0170: breathing rate, breaths a minute (4-100), counted for a full 60 seconds; optional.';
@@ -240,7 +268,7 @@ comment on column outreach.registration_screenings.cholesterol_unit is
 comment on column outreach.registration_screenings.cholesterol_meter_limit is
   '0170: the cholesterol meter showed LO (below) or HI (above) instead of a number; never with cholesterol_value.';
 comment on column outreach.registration_screenings.glucose_meter_limit is
-  '0170: the blood sugar meter showed LO (below) or HI (above) instead of a number; never with glucose_value; glucose_timing still required.';
+  '0170: the blood sugar meter showed LO (below) or HI (above) instead of a number; never with glucose_value; glucose_timing and glucose_unit optional.';
 
 -- 3. Post-checks.
 do $post0170$
@@ -256,10 +284,10 @@ declare
     || '|registration_screenings_cholesterol_unit_check=CHECK ((cholesterol_unit = ANY (ARRAY[''mmol/L''::text, '
     || '''mg/dL''::text])))'
     || '|registration_screenings_glucose_ck=CHECK ((((glucose_meter_limit IS NULL) AND ((glucose_value IS NULL) = '
-    || '(glucose_unit IS NULL)) AND ((glucose_value IS NULL) = (glucose_timing IS NULL)) AND ((glucose_value IS NULL) '
-    || 'OR ((glucose_unit = ''mmol/L''::text) AND ((glucose_value >= 1.0) AND (glucose_value <= 40.0))) OR '
+    || '(glucose_unit IS NULL)) AND ((glucose_timing IS NULL) OR (glucose_value IS NOT NULL)) AND ((glucose_value IS '
+    || 'NULL) OR ((glucose_unit = ''mmol/L''::text) AND ((glucose_value >= 1.0) AND (glucose_value <= 40.0))) OR '
     || '((glucose_unit = ''mg/dL''::text) AND ((glucose_value >= 18.0) AND (glucose_value <= 720.0))))) OR '
-    || '((glucose_meter_limit IS NOT NULL) AND (glucose_value IS NULL) AND (glucose_timing IS NOT NULL))))'
+    || '((glucose_meter_limit IS NOT NULL) AND (glucose_value IS NULL))))'
     || '|registration_screenings_glucose_meter_limit_check=CHECK ((glucose_meter_limit = ANY (ARRAY[''below''::text, '
     || '''above''::text])))'
     || '|registration_screenings_haemoglobin_ck=CHECK (((haemoglobin_g_dl IS NULL) OR (haemoglobin_meter_limit IS '
@@ -269,6 +297,7 @@ declare
     || '|registration_screenings_haemoglobin_meter_limit_check=CHECK ((haemoglobin_meter_limit = ANY (ARRAY['
     || '''below''::text, ''above''::text])))'
     || '|registration_screenings_pcv_percent_check=CHECK (((pcv_percent >= 6) AND (pcv_percent <= 75)))'
+    || '|registration_screenings_referral_ck=CHECK (((referred_to IS NULL) OR (referred IS DISTINCT FROM false)))'
     || '|registration_screenings_respiratory_rate_check=CHECK (((respiratory_rate >= 4) AND '
     || '(respiratory_rate <= 100)))'
     || '|registration_screenings_spo2_percent_check=CHECK (((spo2_percent >= 50) AND (spo2_percent <= 100)))'
@@ -303,11 +332,12 @@ begin
            'registration_screenings_pcv_percent_check', 'registration_screenings_urine_protein_check',
            'registration_screenings_urine_glucose_check', 'registration_screenings_cholesterol_unit_check',
            'registration_screenings_cholesterol_meter_limit_check', 'registration_screenings_cholesterol_ck',
-           'registration_screenings_glucose_meter_limit_check', 'registration_screenings_glucose_ck'))
+           'registration_screenings_glucose_meter_limit_check', 'registration_screenings_glucose_ck',
+           'registration_screenings_referral_ck'))
      is distinct from expected_checks then
     raise exception using errcode = '55000', message = '0170: post-check failed: the new checks are not as written';
   end if;
-  -- 0118's other checks are untouched: 22 check constraints before, 22 - 1 + 13 after.
+  -- 0118's other checks are untouched: 22 check constraints before, 22 - 2 + 14 after.
   if (select count(*) from pg_constraint constraint_row
        where constraint_row.conrelid = 'outreach.registration_screenings'::regclass
          and constraint_row.contype = 'c') <> 34 then
@@ -331,6 +361,6 @@ begin
                 and has_table_privilege(role_row.oid, 'outreach.registration_screenings', 'DELETE')) then
     raise exception using errcode = '55000', message = '0170: post-check failed: a runtime role may delete a screening';
   end if;
-  raise notice '0170: outreach screenings take breathing rate, oxygen saturation, haemoglobin or PCV, urine protein and glucose, cholesterol, and meter limits (LO/HI) for haemoglobin, blood sugar and cholesterol; no grant, policy or trigger changed.';
+  raise notice '0170: outreach screenings take breathing rate, oxygen saturation, haemoglobin or PCV, urine protein and glucose, cholesterol, and meter limits (LO/HI) for haemoglobin, blood sugar and cholesterol; a blood sugar saves without its timing and "referred to" without "referred"; no grant, policy or trigger changed.';
 end
 $post0170$;

@@ -419,28 +419,50 @@ the DPO's approval of recording sensitive results "under those safeguards"
   Website pages and offline saves from before 0170 send bodies without the new
   keys;
   outreach-api keeps a stored value when its key is absent, so they never erase
-  a newer device's values, and their idempotency digest is unchanged.
+  a newer device's values, and their idempotency digest is unchanged. A part
+  left incomplete that still means something saves (the owner's decision
+  below): a blood sugar value without its timing, a meter limit without its
+  timing or unit, "referred to" while "referred" is unanswered; a part that
+  means nothing alone (one blood pressure number) is left out by the website
+  while the rest saves.
 * **Sensitive results (0171).** HIV, hepatitis B surface antigen, hepatitis C
   antibody, hepatitis A IgM, syphilis, the urine pregnancy test and the
   haemoglobin genotype live in `outreach.registration_sensitive_tests`, one row
   per registration and test, with their own permissions
-  (`outreach.sensitive-test.read` / `.write`), their own routes, a consent tick
-  per test, HIV pre-test counselling, and for a reactive or positive result the
-  result given in person, post-test counselling and the referral. "AIDS" is a
-  clinical stage, not a test result, and has no field.
-* **Who tested and counselled, trained (the clinical lead's blocking
-  condition).** Every HIV, syphilis, HBsAg and anti-HCV result other than
-  `not_done` names who did the test and the counselling (`counsellor_name`,
-  1-100, may be the tester) with a tick that they are trained to test and
-  counsel for it (`tester_trained`; for HIV, a trained HTS provider). It is a
-  field and a tick on the result, not a role: any member who may record still
-  records it. The database checks it (`registration_sensitive_tests_counsellor_ck`
-  and `_trained_ck`), outreach-api refuses first with 422
-  `OUTREACH_SENSITIVE_TEST_INCOMPLETE` whose `details` name the test and the
-  missing field, and the website asks for "Tested and counselled by" and the
-  tick "They are trained to test and counsel for this (for HIV: a trained HTS
-  provider)", saying in plain words why a result without the tick cannot be
-  saved.
+  (`outreach.sensitive-test.read` / `.write`), their own routes, an optional
+  consent answer per test, HIV pre-test counselling, and for a reactive or
+  positive result the result given in person, post-test counselling and the
+  referral. "AIDS" is a clinical stage, not a test result, and has no field.
+* **Nothing left empty stops a save (owner, 17 December 2026).** Verbatim:
+  "Just make sure no field is required not to be able to summit. Cause
+  multiple people can be imputing things on the same simultaneously or after
+  the other. They should be able to save at any point". Only a test and its
+  result are required; the tester, the counselling, the consent's method and
+  notice, the guardian's name and a reactive or positive result's follow-up
+  are optional in the database, outreach-api and the website, which still
+  asks for them and gives the advice and never blocks on them. When two people
+  save the same registration, the website re-reads and re-sends only what this
+  person changed (the fields of the checks, the tests of the sensitive
+  results), online and from the offline queues, and names any field or test
+  both changed differently. Value rules stay (each test's results, the
+  lengths, the entry ranges, the owner's OFF list). A pregnancy test is
+  refused only for a registration recorded as male (its sex defaults to
+  unknown and never changes).
+* **Trained-tester status is not enforced (owner, 17 December 2026).** The
+  clinical lead's sign-off asked that every HIV, syphilis, HBsAg and anti-HCV
+  result other than `not_done` name who did the test and the counselling
+  (`counsellor_name`) with a tick that they are trained to (`tester_trained`;
+  for HIV, a trained HTS provider). The owner decided against enforcing it in
+  the app ("Remember "trained tester" rule should not be enforce. Not trained
+  tester required cause they are all with our own verification methods"),
+  because the organisation verifies its testers itself. Both columns stay,
+  optional (`tester_trained` false by default); no database check, API rule or
+  website block requires them, and the website shows no "trained" tick.
+* **The registration's consent covers the sensitive tests (owner, 17
+  December 2026).** Verbatim: "Remove the consent tick, the age tick box at the
+  registration covers it". This replaces the per-test consent tick the DPO had
+  approved as a safeguard; the DPO is being told. `consented` stays as an
+  optional answer (false by default) and no result needs it.
 * **Who reads them.** The clinical lead advised limiting the readers to the
   tester or counsellor and the clinicians caring for the person (not the
   registration desk or the blood pressure station). The owner chose all
@@ -451,7 +473,7 @@ the DPO's approval of recording sensitive results "under those safeguards"
   clinics) and to `outreach_organiser` and `outreach_volunteer` (outreach
   groups; the owner's decision, restated for the volunteer on 17 December
   2026). The clinical lead's sign-off accepts any group member recording
-  them, under the condition above. An open pull request, #351's 0174, refuses
+  them (its condition on trained testers is not enforced, above). An open pull request, #351's 0174, refuses
   to apply unless the volunteer holds exactly 0115's three codes, and checks
   that its new community health worker role's codes equal the volunteer's:
   **#351's 0174 precondition must accept these two codes** (its author is

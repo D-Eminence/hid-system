@@ -6,15 +6,18 @@ import { trimmedText } from './registration-screening.dto';
 
 /**
  * One test's result (0171). Shapes and lengths are checked here (400); the
- * result each test has, the consent, guardian, HIV counselling, who tested
- * and counselled with the trained tick, and the reactive or positive
- * follow-up by the service (422) and again by the database.
+ * result each test has and HIV-only pre-test counselling by the service (422)
+ * and again by the database. Every other field is optional: nothing a person
+ * leaves empty stops a save (the owner's decisions of 17 December 2026).
  */
 export class SaveSensitiveTestDto {
   @IsIn(SENSITIVE_TESTS) test!: typeof SENSITIVE_TESTS[number];
   @IsIn(SENSITIVE_TEST_RESULTS) result!: typeof SENSITIVE_TEST_RESULTS[number];
-  /** The person (or a parent or guardian) agreed to this test: its own tick. */
-  @IsBoolean() consented!: boolean;
+  /**
+   * The person (or a parent or guardian) agreed to this test: an optional answer (false when left out); the
+   * registration's consent covers the sensitive tests (the owner's decision of 17 December 2026).
+   */
+  @IsOptional() @IsBoolean() consented?: boolean | null;
   @IsOptional() @IsIn(CONSENT_METHODS) consentMethod?: typeof CONSENT_METHODS[number] | null;
   @IsOptional() @Transform(trimmedText) @IsString() @MaxLength(100) guardianName?: string | null;
   /** The version of the website's sensitive-test notice read to the person. */
@@ -24,14 +27,14 @@ export class SaveSensitiveTestDto {
   @IsOptional() @IsBoolean() resultGivenInPerson?: boolean | null;
   @IsOptional() @IsBoolean() posttestCounselled?: boolean | null;
   @IsOptional() @Transform(trimmedText) @IsString() @MaxLength(200) referredTo?: string | null;
-  @Transform(trimmedText) @IsString({ message: 'Enter the name of the person who did the test' }) @MaxLength(100)
-  testerName!: string;
+  /** Who did the test; optional. */
+  @IsOptional() @Transform(trimmedText) @IsString() @MaxLength(100) testerName?: string | null;
   /**
-   * Who did the test and the counselling ("Tested and counselled by"; may be the tester): required for an HIV,
-   * syphilis, HBsAg or anti-HCV result but not_done (the clinical lead's blocking condition), optional otherwise.
+   * Who did the test and the counselling ("Tested and counselled by"; may be the tester): optional for every test
+   * (the owner's decision of 17 December 2026: trained-tester status is not enforced in the app).
    */
   @IsOptional() @Transform(trimmedText) @IsString() @MaxLength(100) counsellorName?: string | null;
-  /** They are trained to test and counsel for this test (for HIV, a trained HTS provider); true where required. */
+  /** An optional tick that they are trained to test and counsel for this test; never required (false by default). */
   @IsOptional() @IsBoolean() testerTrained?: boolean | null;
 }
 

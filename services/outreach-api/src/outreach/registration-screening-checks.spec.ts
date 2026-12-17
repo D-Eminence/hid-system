@@ -86,7 +86,7 @@ describe('Outreach screening: 0170 routine checks', () => {
       null, null]);
   });
 
-  it('keeps a stored blood sugar meter limit only while an older page re-saves its timing with no value', () => {
+  it('keeps a stored blood sugar meter limit while an older page re-saves with no value', () => {
     const stored = storedRow({ glucose_meter_limit: 'below', glucose_timing: 'fasting' });
     const resaved = { glucoseTiming: 'fasting' as const };
     expect(() => assertScreeningPlausible(normalizeScreening(resaved), { storedGlucoseLimitPossible: true }))
@@ -94,7 +94,8 @@ describe('Outreach screening: 0170 routine checks', () => {
     expect(mergeScreening(normalizeScreening(resaved), givenChecks(resaved), stored).glucoseMeterLimit).toBe('below');
     const value = { glucoseValue: 6.1, glucoseUnit: 'mmol/L' as const, glucoseTiming: 'random' as const };
     expect(mergeScreening(normalizeScreening(value), givenChecks(value), stored).glucoseMeterLimit).toBeNull();
-    expect(mergeScreening(normalizeScreening({}), givenChecks({}), stored).glucoseMeterLimit).toBeNull();
+    // A limit saved without its timing (the owner's decision of 17 December 2026) stays too.
+    expect(mergeScreening(normalizeScreening({}), givenChecks({}), stored).glucoseMeterLimit).toBe('below');
     // With nothing stored, a timing alone is still incomplete.
     expect(() => assertScreeningPlausible(mergeScreening(normalizeScreening(resaved), givenChecks(resaved), undefined)))
       .toThrow(expect.objectContaining({ code: 'OUTREACH_SCREENING_INCOMPLETE' }));
@@ -128,8 +129,8 @@ describe('Outreach screening: 0170 routine checks', () => {
       'OUTREACH_SCREENING_INCOMPLETE', 'Enter the cholesterol value or choose "below" or "above the meter\'s range", not both.'],
     [{ haemoglobinGDl: 12, haemoglobinMeterLimit: 'below' as const }, 'OUTREACH_SCREENING_INCOMPLETE',
       'Enter the haemoglobin value or choose "below" or "above the meter\'s range", not both.'],
-    [{ glucoseMeterLimit: 'above' as const }, 'OUTREACH_SCREENING_INCOMPLETE',
-      'Say whether the blood sugar was fasting or random.'],
+    [{ glucoseTiming: 'fasting' as const, glucoseMeterLimit: null }, 'OUTREACH_SCREENING_INCOMPLETE',
+      'Enter the blood sugar value, or leave whether it was fasting or random empty.'],
     [{ glucoseMeterLimit: 'below' as const, glucoseValue: 2, glucoseUnit: 'mmol/L' as const, glucoseTiming: 'random' as const },
       'OUTREACH_SCREENING_INCOMPLETE', 'Enter the blood sugar value or choose "below" or "above the meter\'s range", not both.'],
   ])('refuses %j with 422 %s before the database', async (input, code, detail) => {
@@ -139,12 +140,13 @@ describe('Outreach screening: 0170 routine checks', () => {
     expect(database.withTransaction).not.toHaveBeenCalled();
   });
 
-  it('accepts the entry ranges\' edges and a meter limit with an optional unit', () => {
+  it('accepts the entry ranges\' edges, a meter limit with an optional unit and timing, and a value without timing', () => {
     for (const fields of [{ respiratoryRate: 4, spo2Percent: 50, haemoglobinGDl: 2, pcvPercent: 6 },
       { respiratoryRate: 100, spo2Percent: 100, haemoglobinGDl: 25, pcvPercent: 75 },
       { cholesterolValue: 39, cholesterolUnit: 'mg/dL' as const }, { cholesterolValue: 20, cholesterolUnit: 'mmol/L' as const },
       { cholesterolMeterLimit: 'above' as const, cholesterolUnit: 'mg/dL' as const },
-      { glucoseMeterLimit: 'below' as const, glucoseTiming: 'fasting' as const, glucoseUnit: 'mg/dL' as const }]) {
+      { glucoseMeterLimit: 'below' as const, glucoseTiming: 'fasting' as const, glucoseUnit: 'mg/dL' as const },
+      { glucoseMeterLimit: 'above' as const }, { glucoseValue: 7.2, glucoseUnit: 'mmol/L' as const }]) {
       expect(() => assertScreeningPlausible(normalizeScreening(fields))).not.toThrow();
     }
   });

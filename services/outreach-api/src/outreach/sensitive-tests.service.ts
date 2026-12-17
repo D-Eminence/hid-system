@@ -107,7 +107,7 @@ export class SensitiveTestsService {
           if (!enabled.includes(entry.test) && !(stored && entry.result === 'not_done')) {
             throw sensitiveTestOff(entry.test);
           }
-          if (entry.test === 'pregnancy' && sex !== 'female') throw pregnancyTestNotApplicable();
+          if (entry.test === 'pregnancy' && sex === 'male') throw pregnancyTestNotApplicable();
           const row = stored
             ? (await client.query<SensitiveTestRow>(`update outreach.registration_sensitive_tests set
                 (${ENTRY_COLUMNS}) = ($3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15),
