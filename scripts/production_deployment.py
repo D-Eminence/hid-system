@@ -7,15 +7,16 @@ import json
 import os
 import pathlib
 import re
+import threading
 import time
 import urllib.request
 from production_deployment_core import (ACCOUNT, REGION, CLUSTER, COMPONENTS, INDEX_KEY, REGISTER_FIELDS, AWS,
-    GitHub, Lease, Store, ReleaseError, atomic_json, canonical, changed_paths, context, file_sha, git,
+    GATEWAY_SEQUENTIAL, GATEWAY_VEX, GitHub, Lease, Store, ReleaseError, atomic_json, canonical, changed_paths, context,
+    file_sha, git,
     image, make_candidate, migration_files, notify, require, RUNTIME_GRANTS, schema_contract, sha, summarize,
     task_config_hash, task_payload, validate_candidate, validate_index)
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-GATEWAY_VEX = "security/gateway-runtime.vex.json"
 PENDING_LINE = re.compile(r"(\d+) pending migration\(s\)")
 PLAN_LINE = re.compile(r"(\d{4}_[a-z0-9_]+\.sql) ([a-f0-9]{64})")
 ORDER = ("identity-api","notification-api","ehr-api","lab-api","pharmacy-api","ocr-api",
@@ -179,6 +180,24 @@ def catalog_outcome(line, kind):
     return {"kind":kind,"status":"loaded","version":outcome["version"],"file_sha256":outcome["fileSha256"],
             "approvals_sha256":outcome["approvalsSha256"],"items":outcome["items"],"replaced":outcome["replaced"]}
 
+def gateway_inputs(env, root):
+    """The select job's gateway decision, re-checked in this full-history checkout before it is approved.
+
+    Only the select job's exact "false" with a full commit that is an ancestor of HEAD, and a diff from it that
+    touches neither gateway/** nor the gateway VEX (renames report both paths), lets the gateway roll out with the
+    services. Anything else (a missing or other answer, a bad or unknown base, a git error, or a gateway input that
+    did change) keeps the gateway's own wave after the services."""
+    base = env.get("GATEWAY_INPUTS_BASE", "")
+    if env.get("GATEWAY_INPUTS_CHANGED") != "false": return dict(GATEWAY_SEQUENTIAL)
+    try:
+        require(re.fullmatch(r"[a-f0-9]{40}", base) and not re.fullmatch("0+", base), "GATEWAY_INPUTS_BASE_INVALID")
+        git("merge-base", "--is-ancestor", base, "HEAD", cwd=root)
+        paths = git("diff", "--no-renames", "--name-only", "-z", base, "HEAD", cwd=root).split("\0")
+    except Exception:
+        return dict(GATEWAY_SEQUENTIAL)
+    if any(p.startswith("gateway/") or p == GATEWAY_VEX for p in paths): return dict(GATEWAY_SEQUENTIAL)
+    return {"gateway_inputs_changed": False, "gateway_inputs_base": base}
+
 def candidate():
     ctx = context("backend")
     require(git("rev-parse","HEAD",cwd=ROOT) == ctx["source_commit"], "SOURCE_CHECKOUT_DIFFERS")
@@ -224,7 +243,7 @@ def candidate():
             require(git("diff","--diff-filter="+change,"--name-only",base,"HEAD","--",name,cwd=ROOT) == name,
                     "ONLY_NEW_REVIEWED_SCHEMA_FILES_ALLOWED")
     checks = {"select":"success","build":"success","verify-publisher":"success","publish":"success"}
-    release = make_candidate(ctx, selected, records, checks, schema=contract)
+    release = make_candidate(ctx, selected, records, checks, schema=contract, gateway_inputs=gateway_inputs(os.environ, ROOT))
     atomic_json(ROOT/"release/candidate.json",release)
     summarize(release)
     if os.environ.get("GITHUB_OUTPUT"):
@@ -262,6 +281,13 @@ def rollback_candidate(release_id):
 class ECS:
     def __init__(self, aws, lease):
         self.aws, self.lease = aws, lease
+        # Repositories whose lifecycle policy this release has checked (one ECS object per release), and a lock
+        # per repository so images protected side by side read its policy once.
+        self.retention_checked = set()
+        self.retention_locks = {}
+        self.retention_guard = threading.Lock()
+        # The live task definition each service's prepared payload was built on (prepare() records it).
+        self.prepared_from = {}
         self.migration_checks = None
         self.catalog_checks = None
         self.catalog_not_tried = []
@@ -373,24 +399,38 @@ class ECS:
         return {"image_uri":container["image"],"task_definition":service["taskDefinition"],
             "config_sha256":task_config_hash(definition,component)}
 
+    def retention_policy(self, repository):
+        """Checks the repository's lifecycle policy keeps retain- tagged images: once per release per repository.
+
+        The check is the same rule as before; only a passed check is remembered, so a repository whose policy fails
+        is read again (and fails again) for each of its images. Images of one repository protected side by side
+        wait for the one read."""
+        with self.retention_guard:
+            lock = self.retention_locks.setdefault(repository, threading.Lock())
+        with lock:
+            if repository in self.retention_checked: return
+            policy = json.loads(self.aws.call("ecr","get-lifecycle-policy",{"repositoryName":repository})["lifecyclePolicyText"])
+            protection = [r for r in policy["rules"] if r["selection"].get("tagPrefixList") == ["retain-"]]
+            require(len(protection) == 1 and protection[0]["rulePriority"] == 1
+                    and protection[0]["selection"].get("countType") == "imageCountMoreThan"
+                    and protection[0]["selection"].get("countNumber",0) >= 1000000, "ROLLBACK_RETENTION_POLICY_REQUIRED")
+            self.retention_checked.add(repository)
+
     def protect_image(self, component, uri):
         image(component,uri)
         repository = "staging/hid/"+("ehr-api" if component == "database-migration" else component)
         digest = uri.split("@")[1]
         tag = "retain-"+digest[7:]
-        policy = json.loads(self.aws.call("ecr","get-lifecycle-policy",{"repositoryName":repository})["lifecyclePolicyText"])
-        protection = [r for r in policy["rules"] if r["selection"].get("tagPrefixList") == ["retain-"]]
-        require(len(protection) == 1 and protection[0]["rulePriority"] == 1
-                and protection[0]["selection"].get("countType") == "imageCountMoreThan"
-                and protection[0]["selection"].get("countNumber",0) >= 1000000, "ROLLBACK_RETENTION_POLICY_REQUIRED")
+        self.retention_policy(repository)
         details = self.aws.call("ecr","describe-images",{"repositoryName":repository,"imageIds":[{"imageDigest":digest}]}).get("imageDetails",[])
         require(len(details) == 1, "ROLLBACK_IMAGE_UNAVAILABLE")
-        if tag not in details[0].get("imageTags",[]):
-            payload = self.aws.call("ecr","batch-get-image",{"repositoryName":repository,"imageIds":[{"imageDigest":digest}]})
-            require(len(payload.get("images",[])) == 1 and not payload.get("failures"), "IMAGE_MANIFEST_UNAVAILABLE")
-            self.lease.assert_owned()
-            self.aws.call("ecr","put-image",{"repositoryName":repository,"imageManifest":payload["images"][0]["imageManifest"],
-                "imageDigest":digest,"imageTag":tag},mutation=True)
+        # An image that already carries its retain-<digest> tag: this describe-images is the readback.
+        if tag in details[0].get("imageTags",[]): return
+        payload = self.aws.call("ecr","batch-get-image",{"repositoryName":repository,"imageIds":[{"imageDigest":digest}]})
+        require(len(payload.get("images",[])) == 1 and not payload.get("failures"), "IMAGE_MANIFEST_UNAVAILABLE")
+        self.lease.assert_owned()
+        self.aws.call("ecr","put-image",{"repositoryName":repository,"imageManifest":payload["images"][0]["imageManifest"],
+            "imageDigest":digest,"imageTag":tag},mutation=True)
         require(any(tag in r.get("imageTags",[]) for r in self.aws.call("ecr","describe-images",{
             "repositoryName":repository,"imageIds":[{"imageDigest":digest}]}).get("imageDetails",[])), "IMAGE_RETENTION_READBACK_FAILED")
 
@@ -402,6 +442,7 @@ class ECS:
         names = list(targets)
         def read(component):
             service = self.service(component)
+            self.prepared_from[component] = service["taskDefinition"]
             definition = self.definition(service["taskDefinition"])
             payload = task_payload(definition,component,targets[component])
             # Protect application and any unchanged token-agent image before replacing tasks.
@@ -413,6 +454,13 @@ class ECS:
         images = list(dict.fromkeys(item for _,found in rows for item in found))
         parallel(lambda item: self.protect_image(*item), images, PROTECT_POOL)
         return {name:row[0] for name,row in zip(names,rows)}, len(images)
+
+    def confirm_prepared(self, names):
+        """Re-reads each service (one describe-services each, side by side; reads only) and requires the live task
+        definition prepare() built the payload on. A wave prepared beside the migration registers minutes after its
+        reads; a definition changed outside the release in that time fails the wave before anything is registered."""
+        live = parallel(lambda component: self.service(component)["taskDefinition"], list(names), READ_POOL)
+        require(all(self.prepared_from.get(n) == arn for n,arn in zip(names,live)), "LIVE_DEFINITION_CHANGED_SINCE_PREPARE")
 
     def register(self, component, uri):
         payloads,_ = self.prepare({component:uri})
@@ -679,23 +727,56 @@ def deploy(mode="deploy", rollback_id=None):
         started = True
         phases.mark("receipt-started")
         migration_arn = index.get("migration_task_definition")
+        # The services roll out side by side; the gateway, which routes to them, follows once they are healthy.
+        # Owner, 17 Dec 2026: when the approved candidate says the gateway's own inputs (gateway/** and its VEX) are
+        # unchanged from the commit it was checked against to HEAD, and the index says the live gateway was built from
+        # exactly that commit, the live gateway's config is the one being released, so the gateway rolls out in the
+        # services wave instead, with the same gates: prepared and retained with the wave, confirmed live when prepared
+        # beside the migration, registered with its intent record before any update, health-checked with the wave,
+        # then indexed and receipted. Otherwise (the gateway was not in the last release, a rollback has put an older
+        # gateway live since, or any doubt) it keeps its own wave after them. The rollback check repeats the
+        # validator's rule (a rollback candidate is always "changed") so the deploy does not rely on it alone.
+        rollout = [name for name in ORDER if name in desired]
+        base = candidate.get("gateway_inputs_base")
+        with_services = (mode != "rollback" and candidate.get("gateway_inputs_changed") is False and "gateway" in desired
+                         and isinstance(base, str) and re.fullmatch(r"[a-f0-9]{40}", base) is not None
+                         and index["backend"].get("gateway",{}).get("source_commit") == base)
+        waves = [(label,wave) for label,wave in (("services",[n for n in rollout if n != "gateway" or with_services]),
+                                                 ("gateway",[n for n in rollout if n == "gateway" and not with_services])) if wave]
+        prepared = None
         if "database-migration" in desired:
             settings = json.loads(os.environ["RELEASE_CONFIG_JSON"])
             require(settings.get("account") == ACCOUNT and settings.get("region") == REGION, "STAGING_RELEASE_CONFIG_REQUIRED")
             require(settings["migration_network"] == index["migration_network"], "MIGRATION_NETWORK_DIFFERS_FROM_INDEX")
             settings["migration_task_definition"] = index["migration_task_definition"]
-            migration_arn = ecs.migrate(desired["database-migration"],candidate["schema_change"],settings,candidate["release_id"])
+            # Both waves' reads and image retention (prepare: no registration, no update) run beside the migration
+            # plan task. Leaving the block waits for that work, whether migrate() returned or raised, so nothing runs
+            # behind the release. A failed migration discards the prepared payloads; a preparation error is raised
+            # only after migrate() returned, like a prepare failure, before any service is registered or updated.
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as background:
+                early = background.submit(lambda: {label:ecs.prepare({n:desired[n] for n in wave}) for label,wave in waves})
+                try:
+                    migration_arn = ecs.migrate(desired["database-migration"],candidate["schema_change"],settings,candidate["release_id"])
+                except Exception:
+                    # The migration's error is the one raised. A preparation error behind it (exception() waits for
+                    # the preparation) is logged so it is not lost.
+                    hidden = early.exception()
+                    if hidden is not None:
+                        print(json.dumps({"release_id":candidate["release_id"],"preparation_error":
+                            str(hidden) if isinstance(hidden,ReleaseError) else "CONTROLLER_FAILED"}), flush=True)
+                    raise
+            prepared = early.result()
             phases.migration(candidate["release_id"],ecs.migration_checks)
             if catalog:
                 # Only when asked, and only once the migrations succeeded: the same task definition, the loader's command.
                 ecs.load_catalog(migration_arn,settings["migration_network"],candidate["release_id"],catalog)
                 phases.mark("catalog",seeds=len(catalog))
-        # The services roll out side by side; the gateway, which routes to them, follows once they are healthy.
-        rollout = [name for name in ORDER if name in desired]
-        for label, wave in (("services",[n for n in rollout if n != "gateway"]), ("gateway",[n for n in rollout if n == "gateway"])):
-            if not wave: continue
-            # Reads and image protection for the whole wave first; nothing is registered or updated yet.
-            payloads, protected = ecs.prepare({name:desired[name] for name in wave})
+        for label, wave in waves:
+            # Reads and image protection for the whole wave first (beside the migration when there is one);
+            # nothing is registered or updated yet.
+            payloads, protected = prepared[label] if prepared is not None else ecs.prepare({name:desired[name] for name in wave})
+            # Prepared beside the migration: the live definitions it was built on must still be the live ones.
+            if prepared is not None: ecs.confirm_prepared(wave)
             targets = {}
             for name in wave:
                 arn = ecs.register_prepared(name,payloads[name])
@@ -704,7 +785,8 @@ def deploy(mode="deploy", rollback_id=None):
                     "target_task_definition":arn})
                 updated.append(name)
                 targets[name] = arn
-            phases.mark("register-"+label,services=len(targets),images=protected)
+            phases.mark("register-"+label,services=len(targets),images=protected,
+                        **({"gateway":1} if label == "services" and "gateway" in targets else {}))
             ecs.update_all(targets)
             phases.mark("rollout-"+label,services=len(targets))
         after = ecs.snapshot()

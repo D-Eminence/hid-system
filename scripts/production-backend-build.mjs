@@ -199,8 +199,14 @@ export function selectChanged(base, diff=gitDiff) {
 // a newer one, or a run that failed before deploying, released nothing, so its
 // changes stay in the diff until a run deploys them. A run that published but did
 // not deploy (deployment switched off) is passed over the same way. Any API error,
-// unexpected answer, no qualifying run among the newest 30, or a base that is not
+// unexpected answer, no qualifying run among the newest 100, or a base that is not
 // an ancestor of HEAD returns null, and a null base builds every component.
+// The listing is read without GitHub's status filter, which has been seen to leave
+// out finished, successful runs (run 48105312375, which deployed 0e506f02, was missing
+// from it when run 48298055754 selected, so that run diffed from d4879bb9). Runs that
+// did not finish with success are passed over here instead. The branch and event
+// filters may still leave a run out; a run missing from any listing only gives an
+// older base, which in general selects more components, not fewer.
 export const releaseBranch = 'staging-novu-ci-20261005';
 export const workflowPath = '.github/workflows/production-backend-images.yml';
 async function githubGet(suffix, env=process.env) {
@@ -218,12 +224,14 @@ export async function releasedBase(env, request=suffix=>githubGet(suffix,env), i
   try {
     if(env.GITHUB_EVENT_NAME!=='push'||env.GITHUB_REF!==`refs/heads/${releaseBranch}`) return null;
     const file=workflowPath.split('/').pop();
-    const runs=(await request(`actions/workflows/${file}/runs?branch=${releaseBranch}&event=push&status=success&per_page=30`))?.workflow_runs;
+    const runs=(await request(`actions/workflows/${file}/runs?branch=${releaseBranch}&event=push&per_page=100`))?.workflow_runs;
     if(!Array.isArray(runs)) return null;
     for(const run of runs){
       if(String(run?.id)===String(env.GITHUB_RUN_ID)) continue;
-      if(run.head_branch!==releaseBranch||run.event!=='push'||run.conclusion!=='success'||run.path!==workflowPath
+      if(run.head_branch!==releaseBranch||run.event!=='push'||run.path!==workflowPath
         ||!/^[a-f0-9]{40}$/.test(run.head_sha??'')||!Number.isInteger(run.id)||!Number.isInteger(run.run_attempt)) return null;
+      // Cancelled, failed or still running: it released nothing this selection can rely on.
+      if(run.status!=='completed'||run.conclusion!=='success') continue;
       const jobs=(await request(`actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`))?.jobs;
       if(!Array.isArray(jobs)||!jobs.some(j=>j?.name==='select'&&j.conclusion==='success')) return null;
       const deployed=jobs.some(j=>j.name==='deploy'&&j.conclusion==='success');
@@ -233,6 +241,21 @@ export async function releasedBase(env, request=suffix=>githubGet(suffix,env), i
     }
     return null;
   } catch { return null; }
+}
+// Gateway inputs (owner, 17 Dec 2026): the gateway may roll out with the services when its own inputs, gateway/**
+// and the gateway VEX, are unchanged since the selection base. Changed, or on any doubt (no base, a base that is not
+// a full commit or not an ancestor of HEAD, a failed diff), it keeps its own wave after the services. The select job
+// decides here; the candidate job re-checks the answer in its own checkout and records it in the approved candidate
+// (scripts/production_deployment.py), and the deploy reads it only from there.
+export const isGatewayInput = p => typeof p==='string' && (p.startsWith('gateway/') || p===gatewayVexPath);
+export function gatewayInputsChanged(base, diff=gitDiff, isAncestor=gitIsAncestor) {
+  const doubt={changed:true,base:null};
+  if(!/^[a-f0-9]{40}$/.test(base??'')||/^0+$/.test(base)) return doubt;
+  try { if(isAncestor(base)!==true) return doubt; } catch { return doubt; }
+  let paths;
+  try { paths=changedPaths(base,diff); } catch { return doubt; }
+  if(!Array.isArray(paths)) return doubt;
+  return {changed:paths.some(isGatewayInput),base};
 }
 export function componentConfig(c) {
   if(!components.includes(c)) throw Error('Unknown backend component');
@@ -282,7 +305,12 @@ async function main(){
     if(requested==='changed') console.error(`Selection base: ${base||'none, so every component is built'}`);
     const selected=requested==='changed'?selectChanged(base):selectComponents([],requested);
     const matrix=JSON.stringify({component:selected});
-    if(e.GITHUB_OUTPUT) writeFileSync(e.GITHUB_OUTPUT,`matrix=${matrix}\nhas_changes=${JSON.parse(matrix).component.length>0}\n`,{flag:'a'});
+    // The same base as the selection; a dispatch, which names its components, has none.
+    const gateway=gatewayInputsChanged(base);
+    console.error(`Gateway inputs: ${gateway.changed?'changed or unknown, so the gateway rolls out after the services'
+      :`unchanged since ${gateway.base}, so the gateway may roll out with the services`}`);
+    if(e.GITHUB_OUTPUT) writeFileSync(e.GITHUB_OUTPUT,`matrix=${matrix}\nhas_changes=${JSON.parse(matrix).component.length>0}\n`
+      +`gateway_inputs_changed=${gateway.changed}\ngateway_inputs_base=${gateway.base??''}\n`,{flag:'a'});
     console.log(matrix);return;
   }
   const config=componentConfig(c), source=context(), directory=e.BUILD_EVIDENCE_DIR??`build-evidence/${c}`;
