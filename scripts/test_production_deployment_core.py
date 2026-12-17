@@ -62,6 +62,58 @@ class CoreTests(unittest.TestCase):
         with self.assertRaisesRegex(c.ReleaseError,'EXPIRED'):
             c.validate_candidate(value,ctx(),c.now()+dt.timedelta(days=2))
 
+    @staticmethod
+    def rehashed(value):
+        # The same candidate with its release id recomputed, so only the field under test can fail the check.
+        body={k:v for k,v in value.items() if k!='release_id'}
+        return dict(body,release_id=value['release_id'][:-16]+c.sha(c.canonical(body))[:16])
+
+    def test_backend_candidate_carries_the_gateway_decision_and_defaults_to_the_sequential_wave(self):
+        value=self.candidate()
+        self.assertIs(value['gateway_inputs_changed'],True); self.assertIsNone(value['gateway_inputs_base'])
+        unchanged=c.make_candidate(ctx(),['gateway'],{'gateway':{'image_uri':image('gateway')}},{'select':'success'},
+            gateway_inputs={'gateway_inputs_changed':False,'gateway_inputs_base':'e'*40})
+        self.assertIs(c.validate_candidate(unchanged,ctx())['gateway_inputs_changed'],False)
+        self.assertEqual(unchanged['gateway_inputs_base'],'e'*40)
+        # The decision is part of the approved, hashed content: changing it alone changes the release id.
+        with self.assertRaisesRegex(c.ReleaseError,'CANDIDATE_CONTENT_CHANGED'):
+            c.validate_candidate(dict(value,gateway_inputs_changed=False,gateway_inputs_base='e'*40),ctx())
+        # A rollback always keeps the gateway after the services.
+        rollback=c.make_candidate(ctx(),['gateway'],{'gateway':{'image_uri':image('gateway')}},{'prepare':'success'},
+            rollback_ref={'release_id':'backend-1-1-'+'a'*16,'version_id':'v','sha256':'a'*64})
+        self.assertIs(c.validate_candidate(rollback,ctx())['gateway_inputs_changed'],True)
+        # Frontend candidates have no gateway decision.
+        frontend=c.make_candidate(ctx('frontend'),['web'],{'web':{'sha256':'a'*64}},{'select':'success'})
+        self.assertNotIn('gateway_inputs_changed',frontend); c.validate_candidate(frontend,ctx('frontend'))
+
+    def test_a_missing_or_malformed_gateway_decision_is_refused(self):
+        value=self.candidate()
+        missing={k:v for k,v in value.items() if k!='gateway_inputs_changed'}
+        no_base={k:v for k,v in value.items() if k!='gateway_inputs_base'}
+        for bad in (missing,no_base):
+            with self.assertRaisesRegex(c.ReleaseError,'GATEWAY_INPUTS_DECISION_REQUIRED'):
+                c.validate_candidate(self.rehashed(bad),ctx())
+        for changed,base in (('false','e'*40),('true',None),(0,'e'*40),(None,None),(1,None),
+                             (False,None),(False,''),(False,'0'*40),(False,'E'*40),(False,'e'*39),(True,'xyz'),(True,7)):
+            with self.subTest(changed=changed,base=base),self.assertRaisesRegex(c.ReleaseError,'GATEWAY_INPUTS_DECISION'):
+                c.validate_candidate(self.rehashed(dict(value,gateway_inputs_changed=changed,gateway_inputs_base=base)),ctx())
+        rollback=c.make_candidate(ctx(),['gateway'],{'gateway':{'image_uri':image('gateway')}},{'prepare':'success'},
+            rollback_ref={'release_id':'backend-1-1-'+'a'*16,'version_id':'v','sha256':'a'*64})
+        with self.assertRaisesRegex(c.ReleaseError,'GATEWAY_INPUTS_DECISION_INVALID'):
+            c.validate_candidate(self.rehashed(dict(rollback,gateway_inputs_changed=False,gateway_inputs_base='e'*40)),ctx())
+        for bad in ({'gateway_inputs_changed':'false','gateway_inputs_base':'e'*40},{'gateway_inputs_changed':False},
+                    {'gateway_inputs_changed':False,'gateway_inputs_base':None},{'gateway_inputs_base':'e'*40}):
+            with self.subTest(make=bad),self.assertRaisesRegex(c.ReleaseError,'GATEWAY_INPUTS_DECISION'):
+                c.make_candidate(ctx(),['gateway'],{'gateway':{'image_uri':image('gateway')}},{'select':'success'},gateway_inputs=bad)
+        # The summary for the approver says where the gateway rolls out.
+        unchanged=c.make_candidate(ctx(),['gateway'],{'gateway':{'image_uri':image('gateway')}},{'select':'success'},
+            gateway_inputs={'gateway_inputs_changed':False,'gateway_inputs_base':'e'*40})
+        with patch.dict(os.environ,{},clear=False):
+            os.environ.pop('GITHUB_STEP_SUMMARY',None)
+            self.assertIn('Gateway rollout: with the services (gateway/** and '+c.GATEWAY_VEX+' unchanged since '+'e'*40+')',
+                          c.summarize(unchanged))
+            self.assertIn('Gateway rollout: after the services',c.summarize(value))
+
     def test_tags_foreign_images_and_incomplete_inventory_rejected(self):
         for uri in [image('identity-api').replace('@sha256:'+('a'*64),':latest'),image('ehr-api'),image('identity-api').replace(c.ACCOUNT,'999999999999')]:
             with self.assertRaises(c.ReleaseError): c.image('identity-api',uri)

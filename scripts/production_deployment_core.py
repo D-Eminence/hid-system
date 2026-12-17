@@ -30,6 +30,11 @@ TARGETS = {
 COMPONENTS = ("identity-api","ehr-api","lab-api","pharmacy-api","ocr-api","ocr-worker",
               "outreach-api","notification-api","notification-worker","event-dispatcher","gateway","support-api")
 INDEX_KEY = "production/current.json"
+# The gateway's own inputs (owner, 17 Dec 2026): when none of these changed since the selection base, the gateway rolls
+# out with the services; otherwise, or on any doubt, after them. The select job decides, the candidate job re-checks
+# it in its own full-history checkout and records it in the approved candidate; the deploy reads it only from there.
+GATEWAY_VEX = "security/gateway-runtime.vex.json"
+GATEWAY_SEQUENTIAL = {"gateway_inputs_changed": True, "gateway_inputs_base": None}
 CHECK_SETTLE_SECONDS = 1200
 CHECK_POLL_SECONDS = 20
 
@@ -94,7 +99,17 @@ def context(kind, env=None):
             "source_commit": env["GITHUB_SHA"], "run_id": env["GITHUB_RUN_ID"],
             "run_attempt": env["GITHUB_RUN_ATTEMPT"], "approval_mode": mode}
 
-def make_candidate(ctx, components, evidence, checks, schema=None, dependencies=None, rollback_ref=None):
+def gateway_decision(candidate):
+    """Checks a backend candidate's gateway decision: gateway_inputs_changed is a boolean and gateway_inputs_base is
+    null or a full commit. Unchanged (False) needs the commit it was checked against, and never on a rollback."""
+    require("gateway_inputs_changed" in candidate and "gateway_inputs_base" in candidate, "GATEWAY_INPUTS_DECISION_REQUIRED")
+    changed, base = candidate["gateway_inputs_changed"], candidate["gateway_inputs_base"]
+    full = isinstance(base, str) and re.fullmatch(r"[a-f0-9]{40}", base) is not None and re.fullmatch("0+", base) is None
+    require(type(changed) is bool and (base is None or full), "GATEWAY_INPUTS_DECISION_INVALID")
+    require(changed or (full and candidate.get("operation") != "rollback"), "GATEWAY_INPUTS_DECISION_INVALID")
+    return changed
+
+def make_candidate(ctx, components, evidence, checks, schema=None, dependencies=None, rollback_ref=None, gateway_inputs=None):
     require(bool(components) and len(components) == len(set(components)), "EXACT_COMPONENT_SET_REQUIRED")
     require(checks and all(v == "success" for v in checks.values()), "REQUIRED_CHECKS_FAILED_OR_SKIPPED")
     start = now()
@@ -103,6 +118,12 @@ def make_candidate(ctx, components, evidence, checks, schema=None, dependencies=
         "evidence":evidence, "checks":checks, "schema_change":schema or {"changed":False},
         "backend_dependencies":dependencies or {}, "created_at":start.isoformat(),
         "expires_at":(start + dt.timedelta(hours=24)).isoformat()}
+    if ctx["kind"] == "backend":
+        # Without a checked decision (a rollback, or none given) the gateway keeps its own wave after the services.
+        decision = GATEWAY_SEQUENTIAL if gateway_inputs is None else gateway_inputs
+        require(isinstance(decision, dict) and set(decision) == set(GATEWAY_SEQUENTIAL), "GATEWAY_INPUTS_DECISION_REQUIRED")
+        candidate.update(decision)
+        gateway_decision(candidate)
     candidate["release_id"] = ctx["kind"] + "-" + ctx["run_id"] + "-" + ctx["run_attempt"] + "-" + sha(canonical(candidate))[:16]
     return candidate
 
@@ -118,6 +139,7 @@ def validate_candidate(candidate, ctx, clock=None):
     release_id = body.pop("release_id", "")
     expected = ctx["kind"]+"-"+ctx["run_id"]+"-"+ctx["run_attempt"]+"-"+sha(canonical(body))[:16]
     require(release_id == expected, "CANDIDATE_CONTENT_CHANGED")
+    if ctx["kind"] == "backend": gateway_decision(candidate)
     return candidate
 
 class GitHub:
@@ -446,6 +468,9 @@ def summarize(candidate, path=None):
               +", ".join(pathlib.PurePosixPath(p).name for p in migration_files(candidate["schema_change"]))+")"
               if candidate["schema_change"].get("carried") else ""),
         "Backend dependencies: "+json.dumps(candidate.get("backend_dependencies",{}),sort_keys=True), "",
+        *(["Gateway rollout: "+("with the services (gateway/** and "+GATEWAY_VEX+" unchanged since "
+            +candidate["gateway_inputs_base"]+")" if candidate["gateway_inputs_changed"] is False
+            else "after the services (its own wave, as before)"), ""] if "gateway_inputs_changed" in candidate else []),
         "Build results do not certify untested application features.",
         "Prior verified release is rechecked after policy verification before any mutation.", ""]
     for component, evidence in candidate["evidence"].items():

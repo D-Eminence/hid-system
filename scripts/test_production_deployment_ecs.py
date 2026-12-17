@@ -61,8 +61,11 @@ class BackendControllerTests(unittest.TestCase):
     def execute(self, failure=False, alert_failure=False, loss=False, components=('identity-api',), waves=None,
                 events=None, pending_before=0, output=None, catalog=None, catalog_failure=None, migration_failure=None,
                 seed_files=None, catalog_aws=None, lease=None, rollback_failure=None, trace=None, migrate_hook=None,
-                prepare_failure=None, prepare_delay=0, changed_since_prepare=()):
-        baseline=index(); state={n:brow.copy() for n,brow in baseline['backend'].items()}
+                prepare_failure=None, prepare_delay=0, changed_since_prepare=(), gateway_inputs=None, candidate_hook=None,
+                index_hook=None, refused=None):
+        baseline=index()
+        if index_hook: index_hook(baseline)
+        state={n:brow.copy() for n,brow in baseline['backend'].items()}
         real_ecs=b.ECS
         physical=lambda:{n:{k:r[k] for k in ('image_uri','task_definition','config_sha256')} for n,r in state.items()}
         objects={c.INDEX_KEY:copy.deepcopy(baseline)}; calls=[]; lease=FakeLease() if lease is None else lease
@@ -133,7 +136,9 @@ class BackendControllerTests(unittest.TestCase):
                     raise c.ReleaseError(rollback_failure)
                 for name,arn in targets.items(): self.update(name,arn)
             def definition(self,arn): return {'containerDefinitions':[{'name':'database-migration','image':image('database-migration')}]}
-        candidate=c.make_candidate(ctx(),list(components),{n:{'image_uri':image(n,'b'), 'publication_sha256':'d'*64} for n in components},{'select':'success'})
+        candidate=c.make_candidate(ctx(),list(components),{n:{'image_uri':image(n,'b'), 'publication_sha256':'d'*64} for n in components},
+            {'select':'success'},**({'gateway_inputs':gateway_inputs} if gateway_inputs is not None else {}))
+        if candidate_hook: candidate=candidate_hook(candidate)
         with tempfile.TemporaryDirectory() as folder:
             root=pathlib.Path(folder); c.atomic_json(root/'release/candidate.json',candidate)
             # The checkout's seed files, which the migration image carries (catalog_seeds reads them).
@@ -148,7 +153,9 @@ class BackendControllerTests(unittest.TestCase):
                 gh.return_value.assert_approval.return_value={'reviewer_ids':[9]}
                 if catalog is None: os.environ.pop('CATALOG_LOAD',None)
                 if alert_failure: notify.side_effect=c.ReleaseError('SNS_DENIED')
-                if prepare_failure is not None and not migration_failure:
+                if refused:
+                    with self.assertRaisesRegex(c.ReleaseError,refused): b.deploy()
+                elif prepare_failure is not None and not migration_failure:
                     with self.assertRaises(type(prepare_failure)): b.deploy()
                 elif failure or alert_failure or catalog_failure or migration_failure or rollback_failure or changed_since_prepare:
                     with self.assertRaises(c.ReleaseError): b.deploy()
@@ -719,6 +726,194 @@ class ReleaseOverlapTests(unittest.TestCase):
         self.assertEqual(events,[('prepare',['identity-api','ehr-api']),('register','identity-api'),('intent','identity-api'),
             ('register','ehr-api'),('intent','ehr-api'),('update_all',['identity-api','ehr-api']),
             ('prepare',['gateway']),('register','gateway'),('intent','gateway'),('update_all',['gateway'])])
+
+
+class GatewayWaveTests(unittest.TestCase):
+    """Item 2 (owner, 17 Dec 2026): when the approved candidate says the gateway's own inputs (gateway/** and the gateway
+    VEX) are unchanged since the diffed base, the gateway rolls out in the services wave with every gate it had; when
+    they changed, or on any doubt, it keeps today's sequential wave after the services."""
+    execute=BackendControllerTests.execute
+    UNCHANGED={'gateway_inputs_changed':False,'gateway_inputs_base':'e'*40}
+    CHANGED={'gateway_inputs_changed':True,'gateway_inputs_base':'e'*40}
+    SERVICES=('gateway','ehr-api','identity-api')
+    MUTATIONS=('register','intent','update_all')
+
+    def test_unchanged_gateway_config_rolls_out_in_the_services_wave_with_the_same_gates(self):
+        waves=[]; events=[]; output=io.StringIO()
+        baseline,state,objects,calls,lease=self.execute(components=self.SERVICES,waves=waves,events=events,output=output,
+            gateway_inputs=self.UNCHANGED)
+        self.assertEqual(waves,[['identity-api','ehr-api','gateway']])
+        # Prepared (reads, image retention) with the wave, then registered with an intent record before any update.
+        self.assertEqual(events,[('prepare',['identity-api','ehr-api','gateway']),('register','identity-api'),
+            ('intent','identity-api'),('register','ehr-api'),('intent','ehr-api'),('register','gateway'),('intent','gateway'),
+            ('update_all',['identity-api','ehr-api','gateway'])])
+        self.assertTrue(all(state[n]['task_definition'].endswith(':2') and state[n]['image_uri']==image(n,'b')
+                            for n in self.SERVICES))
+        current=objects[c.INDEX_KEY]
+        self.assertEqual(current['backend']['gateway']['source_commit'],'a'*40)
+        self.assertEqual(current['backend']['gateway']['publication_sha256'],'d'*64)
+        receipt=next(v for k,v in objects.items() if k.endswith('/complete.json'))
+        self.assertIs(receipt['candidate']['gateway_inputs_changed'],False)
+        self.assertEqual(receipt['after']['gateway']['task_definition'],state['gateway']['task_definition'])
+        self.assertTrue(lease.released)
+        names=[DeployPhaseTests.LINE.match(line).group(1) for line in output.getvalue().splitlines() if line.startswith('deploy-phase ')]
+        self.assertNotIn('register-gateway',names); self.assertNotIn('rollout-gateway',names)
+        self.assertRegex(output.getvalue(),r' phase=register-services .* gateway=1 images=4 services=3\n')
+
+    def test_unchanged_gateway_config_beside_the_migration_is_prepared_and_confirmed_with_the_services(self):
+        trace=[]; events=[]
+        self.execute(components=ReleaseOverlapTests.RELEASE,trace=trace,events=events,gateway_inputs=self.UNCHANGED)
+        returned=trace.index(('migrate-returned',None))
+        self.assertIn(('prepare-done',['identity-api','ehr-api','gateway']),trace)
+        self.assertFalse([t for t in trace[:returned] if t[0] in self.MUTATIONS])
+        self.assertEqual([t for t in trace if t[0] in ('confirm','register','update_all')],
+            [('confirm',['identity-api','ehr-api','gateway']),('register','identity-api'),('register','ehr-api'),
+             ('register','gateway'),('update_all',['identity-api','ehr-api','gateway'])])
+        # A gateway definition changed outside the release during the migration still fails before anything registers.
+        events=[]
+        baseline,state,objects,calls,lease=self.execute(components=ReleaseOverlapTests.RELEASE,events=events,
+            changed_since_prepare=('gateway',),gateway_inputs=self.UNCHANGED)
+        self.assertFalse([t for t in events if t[0] in ('register','intent')]); self.assertEqual(calls,[])
+        self.assertEqual(state,baseline['backend'])
+        self.assertEqual(next(v for k,v in objects.items() if k.endswith('/failed.json'))['error_code'],
+            'LIVE_DEFINITION_CHANGED_SINCE_PREPARE')
+
+    def test_a_failure_in_the_joint_wave_restores_the_gateway_with_the_services(self):
+        waves=[]
+        baseline,state,objects,calls,lease=self.execute(failure=True,components=self.SERVICES,waves=waves,
+            gateway_inputs=self.UNCHANGED)
+        self.assertEqual(waves[0],['identity-api','ehr-api','gateway'])
+        self.assertEqual(waves[-1],['gateway','ehr-api','identity-api'])
+        self.assertEqual(state,baseline['backend']); self.assertEqual(objects[c.INDEX_KEY]['backend'],baseline['backend'])
+        self.assertTrue(lease.released)
+
+    def test_changed_gateway_config_keeps_the_sequential_gateway_wave(self):
+        for inputs in (self.CHANGED,None):
+            with self.subTest(inputs=inputs):
+                waves=[]; events=[]; output=io.StringIO()
+                self.execute(components=self.SERVICES,waves=waves,events=events,output=output,gateway_inputs=inputs)
+                self.assertEqual(waves,[['identity-api','ehr-api'],['gateway']])
+                self.assertEqual(events,[('prepare',['identity-api','ehr-api']),('register','identity-api'),('intent','identity-api'),
+                    ('register','ehr-api'),('intent','ehr-api'),('update_all',['identity-api','ehr-api']),
+                    ('prepare',['gateway']),('register','gateway'),('intent','gateway'),('update_all',['gateway'])])
+                self.assertIn(' phase=register-gateway ',output.getvalue()); self.assertNotIn('gateway=1',output.getvalue())
+
+    def test_an_index_without_the_gateways_source_commit_keeps_the_sequential_wave(self):
+        def drop(value): del value['backend']['gateway']['source_commit']
+        def malformed(value): value['backend']['gateway']['source_commit']='not-a-commit'
+        for hook in (drop,malformed):
+            with self.subTest(hook=hook.__name__):
+                waves=[]
+                self.execute(components=self.SERVICES,waves=waves,gateway_inputs=self.UNCHANGED,index_hook=hook)
+                self.assertEqual(waves,[['identity-api','ehr-api'],['gateway']])
+
+    def test_a_release_without_the_gateway_is_unchanged(self):
+        waves=[]
+        self.execute(components=('ehr-api','identity-api'),waves=waves,gateway_inputs=self.UNCHANGED)
+        self.assertEqual(waves,[['identity-api','ehr-api']])
+
+    def test_a_candidate_without_a_valid_gateway_decision_is_refused_before_approval(self):
+        def rehash(value):
+            body={k:v for k,v in value.items() if k!='release_id'}
+            return dict(body,release_id=value['release_id'][:-16]+c.sha(c.canonical(body))[:16])
+        hooks={'missing':lambda v:rehash({k:x for k,x in v.items() if k!='gateway_inputs_changed'}),
+               'string':lambda v:rehash(dict(v,gateway_inputs_changed='false')),
+               'no base':lambda v:rehash(dict(v,gateway_inputs_base=None)),
+               'edited after hashing':lambda v:dict(v,gateway_inputs_changed=False)}
+        for name,hook in hooks.items():
+            with self.subTest(name=name):
+                events=[]
+                baseline,state,objects,calls,lease=self.execute(components=self.SERVICES,events=events,
+                    gateway_inputs=self.UNCHANGED if name!='edited after hashing' else self.CHANGED,candidate_hook=hook,
+                    refused='GATEWAY_INPUTS_DECISION|CANDIDATE_CONTENT_CHANGED')
+                self.assertEqual(events,[]); self.assertEqual(calls,[]); self.assertIsNone(lease.released)
+                self.assertEqual(objects,{c.INDEX_KEY:baseline})
+
+
+class GatewayDecisionTests(unittest.TestCase):
+    """The candidate job re-checks the select job's gateway decision against its own full-history checkout."""
+    def repo(self):
+        folder=tempfile.TemporaryDirectory(); self.addCleanup(folder.cleanup); root=pathlib.Path(folder.name)
+        git=lambda *a: c.git('-c','user.name=t','-c','user.email=t@example.invalid',*a,cwd=root)
+        git('init','-q')
+        for name,text in (('gateway/nginx.conf.template','server {}\n'),(b.GATEWAY_VEX,'{}\n'),
+                          ('services/ehr-api/src/a.ts','1\n'),('docs/a.md','a\n')):
+            (root/name).parent.mkdir(parents=True,exist_ok=True); (root/name).write_text(text)
+        git('add','.'); git('commit','-qm','base')
+        return root,git,git('rev-parse','HEAD')
+
+    def commit(self, root, git, name, text='changed\n'):
+        (root/name).parent.mkdir(parents=True,exist_ok=True); (root/name).write_text(text)
+        git('add','--',name); git('commit','-qm','change')
+
+    def decide(self, root, changed, base):
+        env={k:v for k,v in (('GATEWAY_INPUTS_CHANGED',changed),('GATEWAY_INPUTS_BASE',base)) if v is not None}
+        return b.gateway_inputs(env,root)
+
+    def test_unchanged_gateway_inputs_are_confirmed_against_the_select_jobs_base(self):
+        root,git,base=self.repo()
+        self.commit(root,git,'services/ehr-api/src/a.ts'); self.commit(root,git,'docs/a.md')
+        self.assertEqual(self.decide(root,'false',base),{'gateway_inputs_changed':False,'gateway_inputs_base':base})
+        # An empty diff is no change either.
+        self.assertEqual(self.decide(root,'false',git('rev-parse','HEAD'))['gateway_inputs_changed'],False)
+
+    def test_any_change_to_the_gateway_or_its_vex_keeps_the_sequential_wave(self):
+        for name in ('gateway/nginx.conf.template','gateway/new-route.conf',b.GATEWAY_VEX):
+            with self.subTest(name=name):
+                root,git,base=self.repo(); self.commit(root,git,name)
+                self.assertEqual(self.decide(root,'false',base),{'gateway_inputs_changed':True,'gateway_inputs_base':None})
+        # A file moved out of gateway/ changes the gateway's inputs too (renames report both paths).
+        root,git,base=self.repo(); git('mv','gateway/nginx.conf.template','docs/nginx.conf.template'); git('commit','-qm','move')
+        self.assertIs(self.decide(root,'false',base)['gateway_inputs_changed'],True)
+        # Paths that only look like the gateway's are not its inputs.
+        for name in ('services/gateway/a.ts','gatewayx/a','security/gateway-runtime.vex.json.md','docs/gateway/a.md'):
+            with self.subTest(name=name):
+                root,git,base=self.repo(); self.commit(root,git,name)
+                self.assertIs(self.decide(root,'false',base)['gateway_inputs_changed'],False)
+
+    def test_any_doubt_keeps_the_sequential_wave(self):
+        root,git,base=self.repo(); self.commit(root,git,'docs/a.md')
+        sequential={'gateway_inputs_changed':True,'gateway_inputs_base':None}
+        # Only the exact answer "false" from the select job, with a usable base, is checked further.
+        for changed in (None,'','true','False','FALSE','0','no',' false','false\n'):
+            with self.subTest(changed=changed): self.assertEqual(self.decide(root,changed,base),sequential)
+        # A missing, malformed, all-zero or unknown base, or one that is not an ancestor of HEAD.
+        unrelated=git('commit-tree','HEAD^{tree}','-m','unrelated root')
+        for bad in (None,'','0'*40,'abc',base.upper(),base+'\n',base[:39],'f'*40,unrelated):
+            with self.subTest(base=bad): self.assertEqual(self.decide(root,'false',bad),sequential)
+        # A git failure (not a repository).
+        with tempfile.TemporaryDirectory() as empty:
+            self.assertEqual(b.gateway_inputs({'GATEWAY_INPUTS_CHANGED':'false','GATEWAY_INPUTS_BASE':base},pathlib.Path(empty)),
+                             sequential)
+
+    def test_the_candidate_records_the_checked_decision(self):
+        root,git,base=self.repo(); self.commit(root,git,'services/ehr-api/src/a.ts')
+        head=git('rev-parse','HEAD')
+        evidence=root/'release-evidence/production-digest-gateway/gateway'; evidence.mkdir(parents=True)
+        for name in ('sbom.spdx.json','grype.json','grype.raw.json'): (evidence/name).write_text(name)
+        receipt={'component':'gateway','source_commit':head,'run_id':'42','run_attempt':'1',
+            'image_uri':image('gateway','b'),'digest':'sha256:'+'b'*64,'architecture':'arm64','os':'linux',
+            'high_critical_findings':0,'deployment_authorized':False,'assessment_sha256':None,'vex_sha256':None,
+            **{key:c.file_sha(evidence/name) for key,name in (('sbom_sha256','sbom.spdx.json'),('scan_sha256','grype.json'),
+                                                             ('raw_scan_sha256','grype.raw.json'))}}
+        (evidence/'publication.json').write_text(json.dumps(receipt))
+        def make(changed, base):
+            env={'SELECTED_COMPONENTS':json.dumps({'component':['gateway']}),'BASE_SHA':base,
+                 'GATEWAY_INPUTS_CHANGED':changed,'GATEWAY_INPUTS_BASE':base}
+            with patch.dict(os.environ,env),patch.object(b,'ROOT',root),patch.object(b,'context',lambda kind:dict(ctx(),source_commit=head)):
+                os.environ.pop('GITHUB_OUTPUT',None); os.environ.pop('GITHUB_STEP_SUMMARY',None)
+                with contextlib.redirect_stdout(io.StringIO()): b.candidate()
+            value=json.loads((root/'release/candidate.json').read_text())
+            c.validate_candidate(value,dict(ctx(),source_commit=head))
+            return value
+        value=make('false',base)
+        self.assertIs(value['gateway_inputs_changed'],False); self.assertEqual(value['gateway_inputs_base'],base)
+        self.assertIs(make('true',base)['gateway_inputs_changed'],True)
+        # The select job said unchanged but the gateway changed since its base: the candidate keeps the sequential wave.
+        self.commit(root,git,'gateway/nginx.conf.template'); head=git('rev-parse','HEAD')
+        receipt['source_commit']=head; (evidence/'publication.json').write_text(json.dumps(receipt))
+        value=make('false',base)
+        self.assertIs(value['gateway_inputs_changed'],True); self.assertIsNone(value['gateway_inputs_base'])
 
 
 class MigrationPlanTests(unittest.TestCase):

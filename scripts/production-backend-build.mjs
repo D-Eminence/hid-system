@@ -242,6 +242,21 @@ export async function releasedBase(env, request=suffix=>githubGet(suffix,env), i
     return null;
   } catch { return null; }
 }
+// Gateway inputs (owner, 17 Dec 2026): the gateway may roll out with the services when its own inputs, gateway/**
+// and the gateway VEX, are unchanged since the selection base. Changed, or on any doubt (no base, a base that is not
+// a full commit or not an ancestor of HEAD, a failed diff), it keeps its own wave after the services. The select job
+// decides here; the candidate job re-checks the answer in its own checkout and records it in the approved candidate
+// (scripts/production_deployment.py), and the deploy reads it only from there.
+export const isGatewayInput = p => typeof p==='string' && (p.startsWith('gateway/') || p===gatewayVexPath);
+export function gatewayInputsChanged(base, diff=gitDiff, isAncestor=gitIsAncestor) {
+  const doubt={changed:true,base:null};
+  if(!/^[a-f0-9]{40}$/.test(base??'')||/^0+$/.test(base)) return doubt;
+  try { if(isAncestor(base)!==true) return doubt; } catch { return doubt; }
+  let paths;
+  try { paths=changedPaths(base,diff); } catch { return doubt; }
+  if(!Array.isArray(paths)) return doubt;
+  return {changed:paths.some(isGatewayInput),base};
+}
 export function componentConfig(c) {
   if(!components.includes(c)) throw Error('Unknown backend component');
   return {component:c, repository:`staging/hid/${c==='database-migration'?'ehr-api':c}`,
@@ -290,7 +305,12 @@ async function main(){
     if(requested==='changed') console.error(`Selection base: ${base||'none, so every component is built'}`);
     const selected=requested==='changed'?selectChanged(base):selectComponents([],requested);
     const matrix=JSON.stringify({component:selected});
-    if(e.GITHUB_OUTPUT) writeFileSync(e.GITHUB_OUTPUT,`matrix=${matrix}\nhas_changes=${JSON.parse(matrix).component.length>0}\n`,{flag:'a'});
+    // The same base as the selection; a dispatch, which names its components, has none.
+    const gateway=gatewayInputsChanged(base);
+    console.error(`Gateway inputs: ${gateway.changed?'changed or unknown, so the gateway rolls out after the services'
+      :`unchanged since ${gateway.base}, so the gateway may roll out with the services`}`);
+    if(e.GITHUB_OUTPUT) writeFileSync(e.GITHUB_OUTPUT,`matrix=${matrix}\nhas_changes=${JSON.parse(matrix).component.length>0}\n`
+      +`gateway_inputs_changed=${gateway.changed}\ngateway_inputs_base=${gateway.base??''}\n`,{flag:'a'});
     console.log(matrix);return;
   }
   const config=componentConfig(c), source=context(), directory=e.BUILD_EVIDENCE_DIR??`build-evidence/${c}`;

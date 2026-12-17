@@ -8,7 +8,7 @@ import {fileURLToPath} from 'node:url';
 import {execFileSync} from 'node:child_process';
 import {selectComponents,componentConfig,components,assertScan,runtimePolicyPath,assertPublicationContext,assertAssessmentBinding,assertGatewayVex,gatewayVexPath,
   gatewayBoundFiles,gatewayBoundFileHashes,loadGatewayVex,componentsForPath,changedPaths,selectChanged,maxChangedPaths,
-  outsideTestInputs,releasedBase,releaseBranch,workflowPath} from './production-backend-build.mjs';
+  outsideTestInputs,releasedBase,releaseBranch,workflowPath,gatewayInputsChanged,isGatewayInput} from './production-backend-build.mjs';
 
 test('publication accepts only the approved Novu backend branch and exact repository context',()=>{
   const env={GITHUB_REPOSITORY:'D-Eminence/hid-system',GITHUB_REPOSITORY_ID:'1317340803',
@@ -846,4 +846,94 @@ test('the deploy job asks for the catalogue load only when a dispatch chooses it
   assert.equal(deploy.match(/CATALOG_LOAD: .*/g)?.join(),
     "CATALOG_LOAD: ${{ github.event_name == 'workflow_dispatch' && inputs.catalog_load || 'none' }}");
   assert.ok(!text.slice(0,text.indexOf('\n  deploy:\n')).includes('CATALOG_LOAD'));
+});
+
+// Item 2 (owner, 17 Dec 2026): the gateway may roll out with the services when its own inputs (gateway/** and the
+// gateway VEX) are unchanged since the selection base; when they changed, or on any doubt, it keeps its own wave
+// after the services. The select job decides; the candidate records it (hashed and approved); the deploy reads it
+// only from the approved candidate.
+const sequentialGateway={changed:true,base:null};
+test('the gateway inputs are gateway/** and the gateway VEX only',()=>{
+  for(const p of ['gateway/Dockerfile','gateway/nginx.conf.template','gateway/proxy-headers.conf','gateway/new/route.conf',gatewayVexPath])
+    assert.equal(isGatewayInput(p),true,p);
+  for(const p of ['gateway','gatewayx/a','services/gateway/a.ts','docs/gateway/a.md','security/gateway-runtime.vex.json.md',
+    'security/production-runtime-assessment.json','scripts/production_deployment.py','.github/workflows/production-backend-images.yml',
+    undefined,null,''])
+    assert.equal(isGatewayInput(p),false,String(p));
+});
+test('unchanged gateway inputs since the base let the gateway roll out with the services',()=>{
+  const base='a'.repeat(40);
+  assert.deepEqual(gatewayInputsChanged(base,()=>'services/ehr-api/src/a.ts\0scripts/production_deployment.py\0',always),{changed:false,base});
+  // An empty diff is no change either (selection still builds all 13, as before).
+  assert.deepEqual(gatewayInputsChanged(base,()=>'',always),{changed:false,base});
+  for(const p of ['gateway/nginx.conf.template','gateway/Dockerfile',gatewayVexPath])
+    assert.deepEqual(gatewayInputsChanged(base,()=>`docs/a.md\0${p}\0`,always),{changed:true,base},p);
+});
+test('the gateway decision fails closed to the sequential wave on any doubt',()=>{
+  const base='a'.repeat(40), clean=()=>'docs/a.md\0';
+  for(const b of [undefined,null,'','0'.repeat(40),'abc','A'.repeat(40),'g'.repeat(40),`${base}\n`,base.slice(1)])
+    assert.deepEqual(gatewayInputsChanged(b,clean,always),sequentialGateway,JSON.stringify(b));
+  assert.deepEqual(gatewayInputsChanged(base,()=>{throw Error('fatal: bad object');},always),sequentialGateway);
+  assert.deepEqual(gatewayInputsChanged(base,clean,()=>false),sequentialGateway);
+  assert.deepEqual(gatewayInputsChanged(base,clean,()=>{throw Error('git missing');}),sequentialGateway);
+  assert.deepEqual(gatewayInputsChanged(base,()=>undefined,always),sequentialGateway);
+});
+test('a file moved out of gateway/ changes the gateway inputs, read from real git history',()=>{
+  const repo=mkdtempSync(join(tmpdir(),'hid-gateway-'));
+  const git=(...a)=>execFileSync('git',['-C',repo,'-c','user.name=t','-c','user.email=t@example.invalid',...a],{encoding:'utf8'}).trim();
+  try{
+    git('init','-q');
+    mkdirSync(join(repo,'gateway'));mkdirSync(join(repo,'docs'));
+    writeFileSync(join(repo,'gateway/nginx.conf.template'),'server {}\n'.repeat(20));writeFileSync(join(repo,'docs/a.md'),'a\n');
+    git('add','.');git('commit','-qm','base');
+    const base=git('rev-parse','HEAD');
+    const diff=b=>execFileSync('git',['-C',repo,'diff','--no-renames','--name-only','-z',b,'HEAD'],{encoding:'utf8'});
+    const ancestor=sha=>{try{execFileSync('git',['-C',repo,'merge-base','--is-ancestor',sha,'HEAD'],{stdio:'ignore'});return true;}catch{return false;}};
+    writeFileSync(join(repo,'docs/a.md'),'b\n');git('commit','-qam','docs');
+    assert.deepEqual(gatewayInputsChanged(base,diff,ancestor),{changed:false,base});
+    git('mv','gateway/nginx.conf.template','docs/nginx.conf.template');git('commit','-qm','move');
+    assert.deepEqual(gatewayInputsChanged(base,diff,ancestor),{changed:true,base});
+    // A base on another line of history is not an ancestor of HEAD.
+    const unrelated=git('commit-tree','HEAD^{tree}','-m','unrelated root');
+    assert.deepEqual(gatewayInputsChanged(unrelated,diff,ancestor),sequentialGateway);
+  }finally{rmSync(repo,{recursive:true,force:true});}
+});
+test('the select job writes the gateway decision for the run it selected',()=>{
+  const folder=mkdtempSync(join(tmpdir(),'hid-select-output-'));
+  const select=env=>{
+    const output=join(folder,'output');writeFileSync(output,'');
+    const clean={...process.env};for(const k of ['GITHUB_EVENT_NAME','BASE_SHA','REQUESTED_COMPONENT','GITHUB_TOKEN','GITHUB_REF'])delete clean[k];
+    execFileSync(process.execPath,[join(repoRoot,'scripts/production-backend-build.mjs'),'matrix'],
+      {cwd:repoRoot,env:{...clean,GITHUB_OUTPUT:output,...env},stdio:['ignore','pipe','pipe']});
+    return Object.fromEntries(readFileSync(output,'utf8').trim().split('\n').map(l=>[l.slice(0,l.indexOf('=')),l.slice(l.indexOf('=')+1)]));
+  };
+  try{
+    // A dispatch names its components and has no base: the gateway keeps its own wave.
+    let out=select({GITHUB_EVENT_NAME:'workflow_dispatch',REQUESTED_COMPONENT:'gateway'});
+    assert.equal(out.matrix,'{"component":["gateway"]}');
+    assert.equal(out.gateway_inputs_changed,'true');assert.equal(out.gateway_inputs_base,'');
+    // A known ancestor base whose diff leaves the gateway inputs alone (here HEAD itself: an empty diff).
+    const head=execFileSync('git',['-C',repoRoot,'rev-parse','HEAD'],{encoding:'utf8'}).trim();
+    out=select({GITHUB_EVENT_NAME:'pull_request',REQUESTED_COMPONENT:'changed',BASE_SHA:head});
+    assert.equal(out.gateway_inputs_changed,'false');assert.equal(out.gateway_inputs_base,head);
+    // A push without the Actions API (no token) has no base.
+    out=select({GITHUB_EVENT_NAME:'push',REQUESTED_COMPONENT:'changed',GITHUB_REF:`refs/heads/${releaseBranch}`});
+    assert.equal(out.gateway_inputs_changed,'true');assert.equal(out.gateway_inputs_base,'');
+  }finally{rmSync(folder,{recursive:true,force:true});}
+});
+test('the gateway decision passes from select to the candidate, and the deploy reads it only from the approved candidate',()=>{
+  const text=readFileSync(join(repoRoot,'.github/workflows/production-backend-images.yml'),'utf8');
+  const select=text.slice(text.indexOf('\n  select:\n'),text.indexOf('\n  build:\n'));
+  assert.ok(select.includes('      gateway_inputs_changed: ${{ steps.matrix.outputs.gateway_inputs_changed }}\n'));
+  assert.ok(select.includes('      gateway_inputs_base: ${{ steps.matrix.outputs.gateway_inputs_base }}\n'));
+  // select checks out the full history, which the diff needs.
+  assert.ok(/fetch-depth: 0\n/.test(select));
+  const candidate=text.slice(text.indexOf('\n  candidate:\n'),text.indexOf('\n  deploy:\n'));
+  assert.ok(candidate.includes('          GATEWAY_INPUTS_CHANGED: ${{ needs.select.outputs.gateway_inputs_changed }}\n'));
+  assert.ok(candidate.includes('          GATEWAY_INPUTS_BASE: ${{ needs.select.outputs.gateway_inputs_base }}\n'));
+  assert.ok(/needs: \[select, build, publish\]/.test(candidate)&&/fetch-depth: 0\n/.test(candidate));
+  const deploy=text.slice(text.indexOf('\n  deploy:\n'));
+  assert.ok(!/gateway_inputs|GATEWAY_INPUTS/.test(deploy));
+  const rollback=readFileSync(join(repoRoot,'.github/workflows/production-backend-rollback.yml'),'utf8');
+  assert.ok(!/gateway_inputs|GATEWAY_INPUTS/.test(rollback));
 });

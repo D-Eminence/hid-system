@@ -11,12 +11,12 @@ import threading
 import time
 import urllib.request
 from production_deployment_core import (ACCOUNT, REGION, CLUSTER, COMPONENTS, INDEX_KEY, REGISTER_FIELDS, AWS,
-    GitHub, Lease, Store, ReleaseError, atomic_json, canonical, changed_paths, context, file_sha, git,
+    GATEWAY_SEQUENTIAL, GATEWAY_VEX, GitHub, Lease, Store, ReleaseError, atomic_json, canonical, changed_paths, context,
+    file_sha, git,
     image, make_candidate, migration_files, notify, require, RUNTIME_GRANTS, schema_contract, sha, summarize,
     task_config_hash, task_payload, validate_candidate, validate_index)
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-GATEWAY_VEX = "security/gateway-runtime.vex.json"
 PENDING_LINE = re.compile(r"(\d+) pending migration\(s\)")
 PLAN_LINE = re.compile(r"(\d{4}_[a-z0-9_]+\.sql) ([a-f0-9]{64})")
 ORDER = ("identity-api","notification-api","ehr-api","lab-api","pharmacy-api","ocr-api",
@@ -180,6 +180,24 @@ def catalog_outcome(line, kind):
     return {"kind":kind,"status":"loaded","version":outcome["version"],"file_sha256":outcome["fileSha256"],
             "approvals_sha256":outcome["approvalsSha256"],"items":outcome["items"],"replaced":outcome["replaced"]}
 
+def gateway_inputs(env, root):
+    """The select job's gateway decision, re-checked in this full-history checkout before it is approved.
+
+    Only the select job's exact "false" with a full commit that is an ancestor of HEAD, and a diff from it that
+    touches neither gateway/** nor the gateway VEX (renames report both paths), lets the gateway roll out with the
+    services. Anything else (a missing or other answer, a bad or unknown base, a git error, or a gateway input that
+    did change) keeps the gateway's own wave after the services."""
+    base = env.get("GATEWAY_INPUTS_BASE", "")
+    if env.get("GATEWAY_INPUTS_CHANGED") != "false": return dict(GATEWAY_SEQUENTIAL)
+    try:
+        require(re.fullmatch(r"[a-f0-9]{40}", base) and not re.fullmatch("0+", base), "GATEWAY_INPUTS_BASE_INVALID")
+        git("merge-base", "--is-ancestor", base, "HEAD", cwd=root)
+        paths = git("diff", "--no-renames", "--name-only", "-z", base, "HEAD", cwd=root).split("\0")
+    except Exception:
+        return dict(GATEWAY_SEQUENTIAL)
+    if any(p.startswith("gateway/") or p == GATEWAY_VEX for p in paths): return dict(GATEWAY_SEQUENTIAL)
+    return {"gateway_inputs_changed": False, "gateway_inputs_base": base}
+
 def candidate():
     ctx = context("backend")
     require(git("rev-parse","HEAD",cwd=ROOT) == ctx["source_commit"], "SOURCE_CHECKOUT_DIFFERS")
@@ -225,7 +243,7 @@ def candidate():
             require(git("diff","--diff-filter="+change,"--name-only",base,"HEAD","--",name,cwd=ROOT) == name,
                     "ONLY_NEW_REVIEWED_SCHEMA_FILES_ALLOWED")
     checks = {"select":"success","build":"success","verify-publisher":"success","publish":"success"}
-    release = make_candidate(ctx, selected, records, checks, schema=contract)
+    release = make_candidate(ctx, selected, records, checks, schema=contract, gateway_inputs=gateway_inputs(os.environ, ROOT))
     atomic_json(ROOT/"release/candidate.json",release)
     summarize(release)
     if os.environ.get("GITHUB_OUTPUT"):
@@ -710,9 +728,16 @@ def deploy(mode="deploy", rollback_id=None):
         phases.mark("receipt-started")
         migration_arn = index.get("migration_task_definition")
         # The services roll out side by side; the gateway, which routes to them, follows once they are healthy.
+        # Owner, 17 Dec 2026: when the approved candidate says the gateway's own inputs (gateway/** and its VEX) are
+        # unchanged since the commit it was checked against, and the index records the live gateway's source commit,
+        # the gateway rolls out in the services wave instead, with the same gates: prepared and retained with the wave,
+        # confirmed live when prepared beside the migration, registered with its intent record before any update,
+        # health-checked with the wave, then indexed and receipted. Otherwise it keeps its own wave after them.
         rollout = [name for name in ORDER if name in desired]
-        waves = [(label,wave) for label,wave in (("services",[n for n in rollout if n != "gateway"]),
-                                                 ("gateway",[n for n in rollout if n == "gateway"])) if wave]
+        with_services = (mode != "rollback" and candidate.get("gateway_inputs_changed") is False and "gateway" in desired
+                         and re.fullmatch(r"[a-f0-9]{40}", str(index["backend"].get("gateway",{}).get("source_commit",""))) is not None)
+        waves = [(label,wave) for label,wave in (("services",[n for n in rollout if n != "gateway" or with_services]),
+                                                 ("gateway",[n for n in rollout if n == "gateway" and not with_services])) if wave]
         prepared = None
         if "database-migration" in desired:
             settings = json.loads(os.environ["RELEASE_CONFIG_JSON"])
@@ -755,7 +780,8 @@ def deploy(mode="deploy", rollback_id=None):
                     "target_task_definition":arn})
                 updated.append(name)
                 targets[name] = arn
-            phases.mark("register-"+label,services=len(targets),images=protected)
+            phases.mark("register-"+label,services=len(targets),images=protected,
+                        **({"gateway":1} if label == "services" and "gateway" in targets else {}))
             ecs.update_all(targets)
             phases.mark("rollout-"+label,services=len(targets))
         after = ecs.snapshot()
