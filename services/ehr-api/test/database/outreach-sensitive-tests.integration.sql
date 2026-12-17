@@ -380,8 +380,10 @@ select pg_temp.as_person('3y2 an HIV result without the trained tick is refused'
   pg_temp.check_message('registration_sensitive_tests_trained_ck'),
   1, replace(pg_temp.ins(2, 1, 'hiv', 'invalid', pg_temp.cc('hiv_pretest_counselled'), pg_temp.cv('true')),
      'true, 1, 1,', 'false, 1, 1,'), false, 'statement');
+-- (3y3, 3y5, 3y11 and 3y12 are on registration 1, which has no syphilis, HBsAg or anti-HCV row, so that without the
+-- check the insert would be taken, not refused as a duplicate.)
 select pg_temp.as_person('3y3 nor a reactive syphilis result', pg_temp.check_message('registration_sensitive_tests_trained_ck'),
-  1, replace(pg_temp.ins(2, 1, 'syphilis', 'reactive', pg_temp.cc(:follow), pg_temp.cv(:follow_ok)),
+  1, replace(pg_temp.ins(1, 1, 'syphilis', 'reactive', pg_temp.cc(:follow), pg_temp.cv(:follow_ok)),
      'true, 1, 1,', 'false, 1, 1,'), false, 'statement');
 select pg_temp.as_person('3y4 nor an anti-HCV result without who tested and counselled',
   pg_temp.check_message('registration_sensitive_tests_counsellor_ck'),
@@ -389,8 +391,16 @@ select pg_temp.as_person('3y4 nor an anti-HCV result without who tested and coun
   false, 'statement');
 select pg_temp.as_person('3y5 nor an HBsAg result without the trained tick (it defaults to false)',
   pg_temp.check_message('registration_sensitive_tests_trained_ck'),
-  1, replace(replace(pg_temp.ins(2, 1, 'hbsag', 'invalid', pg_temp.cc(), pg_temp.cv()), 'tester_trained, ', ''),
+  1, replace(replace(pg_temp.ins(1, 1, 'hbsag', 'invalid', pg_temp.cc(), pg_temp.cv()), 'tester_trained, ', ''),
      'true, 1, 1,', '1, 1,'), false, 'statement');
+select pg_temp.as_person('3y11 nor an anti-HCV result without the trained tick',
+  pg_temp.check_message('registration_sensitive_tests_trained_ck'),
+  1, replace(pg_temp.ins(1, 1, 'anti_hcv', 'non_reactive', pg_temp.cc(), pg_temp.cv()), 'true, 1, 1,', 'false, 1, 1,'),
+  false, 'statement');
+select pg_temp.as_person('3y12 nor an HBsAg result without who tested and counselled',
+  pg_temp.check_message('registration_sensitive_tests_counsellor_ck'),
+  1, replace(pg_temp.ins(1, 1, 'hbsag', 'non_reactive', pg_temp.cc(), pg_temp.cv()), '''Counsellor Bisi''', 'null'),
+  false, 'statement');
 select pg_temp.as_person('3y6 a blank name of who tested and counselled is refused',
   '23514: new row for relation "registration_sensitive_tests" violates check constraint "registration_sensitive_tests_counsellor_name_check"',
   1, replace(pg_temp.ins(2, 1, 'anti_hcv', 'non_reactive', pg_temp.cc(), pg_temp.cv()), '''Counsellor Bisi''', ''' '''),
@@ -473,6 +483,22 @@ set local session_replication_role = replica;
 insert into outreach.campaign_members (campaign_id, facility_id, membership_id, role, added_by_account_id, added_by_membership_id)
 values ('5e070000-0000-4000-8000-000000000001', '5e000000-0000-4000-8000-000000000002', '5e030000-0000-4000-8000-000000000001',
         'admin', '5e010000-0000-4000-8000-000000000001', '5e030000-0000-4000-8000-000000000001');
+set local session_replication_role = origin;
+-- Reading is not writing: a nurse whose role has .read but not .write reads the results and records and changes none.
+set local session_replication_role = replica;
+create temporary table st_saved_write on commit drop as
+  select * from auth.role_permissions where role_code = 'nurse' and permission_code = 'outreach.sensitive-test.write';
+delete from auth.role_permissions where role_code = 'nurse' and permission_code = 'outreach.sensitive-test.write';
+set local session_replication_role = origin;
+select pg_temp.as_person('4r a nurse with .read and not .write reads registration 1''s results', '3',
+  2, $s$select count(*) from outreach.registration_sensitive_tests
+       where registration_case_id = '5e080000-0000-4000-8000-000000000001'$s$);
+select pg_temp.as_person('4s but records none', '42501: new row violates row-level security policy for table "registration_sensitive_tests"',
+  2, pg_temp.ins(1, 2, 'syphilis', 'not_done', 'consented', 'false'), false, 'statement');
+select pg_temp.as_person('4t nor changes any', 'rows 0',
+  2, pg_temp.upd(1, 2, 'genotype', 'result = ''AA'''), false, 'count');
+set local session_replication_role = replica;
+insert into auth.role_permissions select * from st_saved_write;
 set local session_replication_role = origin;
 
 -- 5. An outreach group: its organiser and its volunteer record with no switch-on step and no tester role (owner
