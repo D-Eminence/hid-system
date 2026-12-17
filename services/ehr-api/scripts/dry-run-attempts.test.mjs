@@ -381,6 +381,49 @@ test('0169\'s undo, in its header: the two column comments are the ones both sui
   }
 });
 
+// 0187 (Billing 2b, number provisional): the role table, the audit table and every table its rows check or its count
+// reads, in one NOWAIT attempt, taken first; both refusals are retried, and only under 0187's own number.
+test('0187\'s two busy refusals, read from the file, are retried, and its locks come first', async () => {
+  const file = '0187_lab_bill_create.sql';
+  const refusals = await busyRefusalsOf(file);
+  const tables = 'auth.role_permissions, audit.events or a table 0187 reads or its rows check (the roles, permissions, '
+    + 'accounts, staff memberships, organizations, facilities, patients, account roles, staff records and the sealed demo '
+    + 'and QA members)';
+  assert.deepEqual(refusals, [
+    `0187: ${tables} is busy, and this transaction already holds an earlier migration's locks, so it does not wait; `
+      + `nothing applied; ${tail}`,
+    `0187: ${tables} stayed busy for 5 seconds; nothing applied; ${tail}`,
+  ]);
+  for (const message of refusals) {
+    assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55P03', message))), true, message);
+    assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55000', message))), false, message);
+    assert.equal(isBusyRefusal(new MigrationFileError('0165_catalog_facility_items.sql', databaseError('55P03', message))),
+      false);
+  }
+  const sql = await readFile(path.join(scripts, '../database/migrations', file), 'utf8');
+  const code = sql.split('\n').filter((line) => !line.trimStart().startsWith('--')).join('\n');
+  const attempt = code.indexOf('lock table auth.role_permissions\n        in share row exclusive mode nowait;');
+  const handler = code.indexOf('exception when lock_not_available then', attempt);
+  for (const statement of ['lock table audit.events\n        in row exclusive mode nowait;',
+    'lock table auth.roles, auth.permissions, auth.accounts, identity.staff_facility_memberships,\n'
+      + '                 identity.organizations, identity.facilities, identity.patients\n        in row share mode nowait;',
+    'lock table auth.account_roles, identity.sealed_demo_members, identity.sealed_qa_members, identity.staff\n'
+      + '        in access share mode nowait;']) {
+    const at = code.indexOf(statement);
+    assert.ok(at > attempt && at < handler, `in the attempt: ${statement.split('\n')[0]}`);
+  }
+  assert.ok(attempt > 0 && attempt < handler, 'the role table is locked in the attempt');
+  // Every statement after the attempt comes after it: the helper, the preconditions, the row and its audit row.
+  assert.ok(handler < code.indexOf('create or replace function pg_temp.lab_bill_create_0187_differs()'));
+  assert.ok(handler < code.indexOf('insert into auth.role_permissions'));
+  assert.ok(handler < code.indexOf('insert into audit.events'));
+  // No 55P03 other than the two, and no body that opens a table when it is made.
+  assert.equal((sql.match(/'55P03'/g) ?? []).length, 2);
+  assert.doesNotMatch(code, /%rowtype|%type/i);
+  // Precondition d reads the policies' stored expressions, never prints them (pg_get_expr opens the table).
+  assert.doesNotMatch(code, /pg_get_expr/);
+});
+
 test('anything else is not retried', () => {
   const file = '0131_own_facility_patient_access.sql';
   for (const error of [
