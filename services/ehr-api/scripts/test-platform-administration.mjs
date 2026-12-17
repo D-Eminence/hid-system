@@ -54,11 +54,12 @@ try {
     grant hid_identity_api_runtime to platform_admin_test_runtime;`);
   runtime=await connect('platform_admin_test_runtime');
   assert.deepEqual((await runtime.query("select rolsuper,rolbypassrls from pg_roles where rolname=current_user")).rows[0],{rolsuper:false,rolbypassrls:false});checks++;
-  const bind=async subject=>{await runtime.query('begin');await runtime.query(`select set_config('app.actor_subject',$1,true),
+  const bind=async(subject,client=runtime)=>{await client.query('begin');await client.query(`select set_config('app.actor_subject',$1,true),
     set_config('app.facility_id','',true),set_config('app.membership_id','',true),
     set_config('app.correlation_id','platform-admin-test',true),set_config('app.purpose_of_use','healthcare-operations',true)`,[subject]);};
-  const expectDeny=async(sql,parameters,code='42501')=>{await bind(account);
-    await assert.rejects(runtime.query(sql,parameters),{code});await runtime.query('rollback');checks++;};
+  const expectDeny=async(sql,parameters,code='42501',message)=>{await bind(account);
+    await assert.rejects(runtime.query(sql,parameters),message===undefined?{code}:{code,message});
+    await runtime.query('rollback');checks++;};
   await bind(account);
   assert.equal((await runtime.query('select platform.current_facility_id() facility,platform.current_membership_id() membership')).rows[0].facility,null);checks++;
   assert.ok((await runtime.query('select * from platform.admin_list_integration_providers()')).rowCount>0);checks++;
@@ -76,12 +77,48 @@ try {
   await expectDeny('delete from audit.events');
   await expectDeny('select * from ehr.encounters');
   await expectDeny('select * from auth.admin_transition_account($1,2,\'disabled\',\'Cannot remove the final administrator\',\'last-admin-disable\',$2)',[account,'a'.repeat(64)],'23514');
-  await expectDeny('select * from auth.admin_change_platform_role($1,2,\'platform_super_admin\',\'revoke\',\'Cannot revoke the final administrator\',\'last-admin-revoke\',$2)',[account,'a'.repeat(64)],'23514');
+  // The bound account revokes its own role: the no-self-grant rule refuses it (42501) before the last-admin guard.
+  // ADMIN_PERMISSION_DENIED is 42501 too, so the message is checked as well.
+  await expectDeny('select * from auth.admin_change_platform_role($1,2,\'platform_super_admin\',\'revoke\',\'Cannot revoke the final administrator\',\'last-admin-revoke\',$2)',[account,'a'.repeat(64)],'42501','ADMIN_SELF_ROLE_CHANGE_REFUSED');
   // A second real platform-only administrator is a reachable admin path.
   await admin.query(`insert into auth.account_roles(id,account_id,role_code,scope_type,grant_reason)
     values(gen_random_uuid(),$1,'platform_super_admin','platform','Synthetic second administrator')`,[other]);
   await bind(account);await runtime.query("select * from auth.admin_transition_account($1,2,'disabled','Second administrator remains active','second-admin-present',$2)",[account,'a'.repeat(64)]);
   await runtime.query('rollback');checks++;
+  // The last Super Admin guard. With the self rule only a race reaches it: the two Super Admins revoke each other's
+  // role at once on two connections. The second passes the permission check (the first has not committed), then
+  // waits for the first (at its target's account row, or else at the guard's advisory lock). Once the first
+  // commits, the second counts no other active Super Admin and is refused.
+  const versionOf=async id=>(await admin.query('select row_version::text version from auth.accounts where id=$1',[id])).rows[0].version;
+  const revokeSuperAdmin="select * from auth.admin_change_platform_role($1,$2,'platform_super_admin','revoke',$3,$4,$5)";
+  const activeSuperAdmins=async()=>(await admin.query(`select count(distinct assignment.account_id)::int count
+    from auth.account_roles assignment join auth.accounts account_row on account_row.id=assignment.account_id
+    where assignment.scope_type='platform' and assignment.revoked_at is null and account_row.status='active'
+      and assignment.role_code in ('platform_super_admin','platform_admin')`)).rows[0].count;
+  assert.equal(await activeSuperAdmins(),2);checks++;
+  const second=await connect('platform_admin_test_runtime');
+  try {
+    const secondPid=(await second.query('select pg_backend_pid() pid')).rows[0].pid;
+    await bind(account);
+    assert.equal((await runtime.query(revokeSuperAdmin,[other,await versionOf(other),
+      'Race: the first administrator revokes the second','last-admin-race-first',sha('last-admin-race-first')])).rows[0].active,false);
+    await bind(other,second);
+    const racing=second.query(revokeSuperAdmin,[account,await versionOf(account),
+      'Race: the second administrator revokes the first','last-admin-race-second',sha('last-admin-race-second')]);
+    racing.catch(()=>{});
+    let waiting=false;
+    for(let i=0;i<100&&!waiting;i++){
+      waiting=(await admin.query('select count(*)::int count from pg_locks where pid=$1 and not granted',[secondPid])).rows[0].count>0;
+      if(!waiting)await new Promise(r=>setTimeout(r,100));
+    }
+    assert.ok(waiting,'the second revocation waits for the first');
+    await runtime.query('commit');
+    await assert.rejects(racing,{code:'23514',message:'ADMIN_LAST_SUPER_ADMIN'});checks++;
+    await second.query('rollback');
+  } finally {
+    await second.end().catch(()=>{});
+  }
+  assert.equal(await activeSuperAdmins(),1);checks++;
   // Suspension and revocation immediately remove platform permission.
   await admin.query("update auth.accounts set status='disabled' where id=$1",[account]);
   await expectDeny(insert,event);
