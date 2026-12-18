@@ -1026,6 +1026,109 @@ begin
 end
 $$;
 
+-- Outreach sensitive test results (0171, Backend release J), once 0171 is
+-- applied: exactly the grants 0171 and its block of runtime-grants.sql give.
+-- The bootstrap revokes every runtime grant in schema outreach before it
+-- applies a file, so a grants file without that block run after 0171 would
+-- take away the Outreach runtime's read, insert and update on the results and
+-- its EXECUTE on outreach.sensitive_tests_enabled, and every screening read
+-- would then answer 500 (it asks which tests are on), while the bootstrap
+-- still reported "provisioned and verified" (Rahman's review of #438, 17
+-- December 2026, 7797234530). Here that bootstrap fails instead. Before 0171
+-- nothing is asked, and a database with only part of 0171 fails (a missing
+-- function or table).
+do $$
+declare
+  runtimes constant text[] := array['hid_identity_runtime', 'hid_ehr_runtime', 'hid_pharmacy_runtime', 'hid_lab_runtime',
+    'hid_ocr_runtime', 'hid_ocr_worker', 'hid_outreach_runtime', 'hid_notification_runtime', 'hid_event_dispatcher',
+    'hid_schema_test_runtime'];
+  functions constant text[] := array[
+    'outreach.sensitive_tests_enabled(uuid)',
+    'outreach.validate_registration_sensitive_tests()',
+    'outreach.registration_case_sensitive_tests_redact()',
+    'outreach.sensitive_test_settings_stamp()'];
+  tables constant text[] := array['outreach.registration_sensitive_tests', 'outreach.sensitive_test_settings'];
+  privilege text;
+  role_name text;
+  signature text;
+  owner_oid oid;
+  grantee_names text[];
+  expected_names text[];
+begin
+  if not exists (select 1 from unnest(tables) as name where to_regclass(name) is not null)
+     and not exists (select 1 from unnest(functions) as name where to_regprocedure(name) is not null) then
+    return;
+  end if;
+  foreach signature in array functions loop
+    if to_regprocedure(signature) is null then
+      raise exception 'outreach sensitive tests: % is missing (only part of 0171 applied?)', signature;
+    end if;
+  end loop;
+  foreach signature in array tables loop
+    if to_regclass(signature) is null then
+      raise exception 'outreach sensitive tests: % is missing (only part of 0171 applied?)', signature;
+    end if;
+  end loop;
+
+  -- The grants: the Outreach runtime reads, records and updates the results (never deletes or truncates them), and
+  -- reads which tests are on at a facility.
+  foreach privilege in array array['SELECT', 'INSERT', 'UPDATE'] loop
+    if not has_table_privilege('hid_outreach_runtime', 'outreach.registration_sensitive_tests', privilege) then
+      raise exception 'outreach sensitive tests: hid_outreach_runtime lacks % on outreach.registration_sensitive_tests (a runtime-grants.sql without 0171''s block, after 0171?)',
+        privilege;
+    end if;
+  end loop;
+  if not has_function_privilege('hid_outreach_runtime', 'outreach.sensitive_tests_enabled(uuid)', 'EXECUTE') then
+    raise exception 'outreach sensitive tests: hid_outreach_runtime cannot execute outreach.sensitive_tests_enabled(uuid) (a runtime-grants.sql without 0171''s block, after 0171?)';
+  end if;
+
+  -- And no one else: no other direct EXECUTE grant (PUBLIC included), none on the trigger functions, and no other
+  -- runtime through membership (the schema test runtime included).
+  foreach signature in array functions loop
+    select coalesce(array_agg(names.name order by names.name), '{}'::text[]) into grantee_names
+      from (select case when acl.grantee = 0 then 'PUBLIC' else acl.grantee::regrole::text end as name
+              from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
+             where proc.oid = signature::regprocedure and acl.privilege_type = 'EXECUTE'
+               and acl.grantee <> proc.proowner) names;
+    expected_names := case when signature = 'outreach.sensitive_tests_enabled(uuid)'
+                           then array['hid_outreach_runtime'] else '{}'::text[] end;
+    if grantee_names is distinct from expected_names then
+      raise exception 'outreach sensitive tests: EXECUTE on % is held by %, not by % as 0171 grants it',
+        signature, grantee_names, expected_names;
+    end if;
+    foreach role_name in array runtimes loop
+      if not role_name = any (expected_names) and has_function_privilege(role_name, signature, 'EXECUTE') then
+        raise exception 'outreach sensitive tests: % may execute %, which 0171 does not grant it', role_name, signature;
+      end if;
+    end loop;
+  end loop;
+
+  -- The tables: no runtime deletes or truncates a result, none but the Outreach runtime (and its login role, a member)
+  -- reads or writes one, and none touches the owner's OFF list.
+  select relation.relowner into owner_oid from pg_class relation
+   where relation.oid = 'outreach.registration_sensitive_tests'::regclass;
+  if exists (select 1 from pg_roles role_row
+              where role_row.rolname like 'hid\_%' and not role_row.rolsuper
+                and not pg_has_role(role_row.oid, owner_oid, 'MEMBER')
+                and (has_table_privilege(role_row.oid, 'outreach.registration_sensitive_tests',
+                                         'DELETE,TRUNCATE,REFERENCES,TRIGGER')
+                     or (not pg_has_role(role_row.oid, 'hid_outreach_runtime', 'MEMBER')
+                         and has_table_privilege(role_row.oid, 'outreach.registration_sensitive_tests',
+                                                 'SELECT,INSERT,UPDATE')))) then
+    raise exception 'outreach sensitive tests: a runtime role holds a privilege on outreach.registration_sensitive_tests that 0171 does not grant it';
+  end if;
+  select relation.relowner into owner_oid from pg_class relation
+   where relation.oid = 'outreach.sensitive_test_settings'::regclass;
+  if exists (select 1 from pg_roles role_row
+              where role_row.rolname like 'hid\_%' and not role_row.rolsuper
+                and not pg_has_role(role_row.oid, owner_oid, 'MEMBER')
+                and has_table_privilege(role_row.oid, 'outreach.sensitive_test_settings',
+                                        'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')) then
+    raise exception 'outreach sensitive tests: a runtime role may read or write the owner''s OFF list (outreach.sensitive_test_settings)';
+  end if;
+end
+$$;
+
 -- Own password and name (0171, SX-6, release J), once 0171 is applied:
 -- exactly the grants 0171's block of runtime-grants.sql gives, which are also
 -- the grants 0171 gives where the role exists. The bootstrap revokes every

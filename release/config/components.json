@@ -96,7 +96,7 @@
   "migration": {
     "first": "0001",
     "last": "0171",
-    "count": 171,
+    "count": 173,
     "files": [
       {
         "name": "0001_platform_and_migration_control.sql",
@@ -777,6 +777,14 @@
       {
         "name": "0169_lab_request_groups.sql",
         "sha256": "f1735b496a50f9a7fd3fd6e1e6d33ddf7f6cc2895f25b4b8e23052a6cae0a871"
+      },
+      {
+        "name": "0170_outreach_more_health_checks.sql",
+        "sha256": "9734bcefd1ab09dd24fe18a016502d5abde5d30fca9801c3f96d9ad27e87073f"
+      },
+      {
+        "name": "0171_outreach_sensitive_tests.sql",
+        "sha256": "5ba89e4f5de9555adab5ee667f7ac2ce2a311c280c3a79ddfec4cef2c58cf0a4"
       },
       {
         "name": "0171_own_password_and_name.sql",

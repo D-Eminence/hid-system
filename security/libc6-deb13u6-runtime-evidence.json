@@ -1,0 +1,277 @@
+{
+  "schema": "hid.native-runtime-evidence/v1",
+  "reviewed_at": "2026-12-14",
+  "scope": "Native and runtime evidence for repinning the Node base from gcr.io/distroless/nodejs22-debian13 sha256:ac59d472876898dec74a0299bda277f68805a6db49236f46157ed2c330b2db34 (libc6 2.41-12+deb13u5, Node 22.23.5) to sha256:18cfb30cddc42315df630272b093422e18cc692168fc5c0d46b201a1735c250b (libc6 2.41-12+deb13u6, Node 22.24.0), less libssl3t64, libzstd1 and zlib1g as before (node-runtime stage, Q304 A), and for carrying CVE-2026-146837 and CVE-2026-146838 to libc6 2.41-12+deb13u6. Versus the base described in libc6-deb13u5-runtime-evidence.json and libc6-deb13u5-recheck-runtime-evidence.json, eight of the 277 base ELFs changed (nodejs/bin/node and seven libc6 ELFs); no path was added or removed and every other ELF hash is unchanged and stays covered by that evidence and the evidence it cites.",
+  "owner_approval": "D-Eminence, verbatim in the coordinator's chat on 2026-12-14: \"Approve the expiring libc6 2.41-12+deb13u6 runtime assessments in hid-system#436 at 7978d08d: CVE-2026-146837 and CVE-2026-146838 until 2 Jan 2027 (Q306 A)\"",
+  "base_digest": "sha256:18cfb30cddc42315df630272b093422e18cc692168fc5c0d46b201a1735c250b",
+  "platform": "linux/arm64/v8",
+  "platform_manifest": "sha256:d83d8e699481e3aff09c1cff9674d95253a1321a2d43e161c49ed17dfb24745b",
+  "image_config": "sha256:c429f46d033b21bb5ed571e43ecba6524e6b8b410be8e8f21c8813bd74947c69",
+  "amd64_platform_manifest": "sha256:31ba7a7bca2dbfd55c7734f119652ed323dc206fe12ef498ee9e2b0826ceffbf",
+  "previous_base_digest": "sha256:ac59d472876898dec74a0299bda277f68805a6db49236f46157ed2c330b2db34",
+  "previous_platform_manifest": "sha256:90088702ebf5545df2a88aa990cb9dc66b220fdbb950bcb334efb3d4cc51450e",
+  "previous_image_config": "sha256:56796c327430b7bf3d8aa2a92327825f9b2523a05bba97e064c285f8609257c1",
+  "registry_tag": "gcr.io/distroless/nodejs22-debian13:latest (uploaded 2026-12-09T21:24:03Z; also tagged 33072e7a2364b72d7f0eca96cc7486876bca1a80 and 4c2aa745f85b8eeaf84effdc34d9d065a3f04fc2), still :latest when re-read on 2026-12-14 (docker-content-digest of manifests/latest), the same root variant as the previous pin.",
+  "config_unchanged": "The image config's config object is identical (User \"0\", WorkingDir /, Entrypoint [/nodejs/bin/node], Env [PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin, SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt]), as are architecture arm64, variant v8, os linux and the history; only rootfs diff_ids 14, 15 and 22 differ.",
+  "changed_layers": {
+    "14": "libc6 2.41-12+deb13u5 to 2.41-12+deb13u6 (sha256:3a973fba246a147b9d68af66b589c980a64a79be9751dfd0b9f1f6b3a217ce20): same paths, modes and owners; changed are the seven libc6 ELFs in elf_diff.changed, usr/share/doc/libc6/NEWS.gz and changelog.Debian.gz, and the dpkg record and md5sums.",
+    "15": "libssl3t64 3.5.9-1~deb13u1 to 3.5.10-1~deb13u1 (sha256:4a761fa51915cbcf718b99f1e67deadf65e131913af743e14e41a0160d3548c2, DSA-6682-1): libssl.so.3, libcrypto.so.3, engines-3/afalg.so and engines-3/loader_attic.so, two changelogs and the dpkg record changed; all of them are deleted by the node-runtime stage, as before.",
+    "22": "nodejs/bin/node only: Node 22.23.5 to 22.24.0 (size 122295568 to 122187976 bytes, mode 0555 0:0 unchanged); nodejs/LICENSE unchanged."
+  },
+  "unchanged_layers": "The other 19 layers have identical digests: base-files 13.8+deb13u8, ca-certificates 20250419+deb13u1, media-types 13.0.0, netbase 6.5, tzdata and tzdata-legacy 2026f-0+deb13u1, zlib1g 1:1.3.dfsg+really1.3.1-1+deb13u1 and libzstd1 1.5.7+dfsg-1+deb13u1 (both deleted by the node-runtime stage), the passwd, group, home and tmp layers, and the GCC 14.2.0-19 runtime (libgomp1 sha256:77d3479ca1b97dd6df1f9324298c7813520a9b09a961564ba9196f648803ee5a, libstdc++6 sha256:35d8e5f294cf94c1f251ca338d7558e62e820d945ff4603833cdfaed4abc7ccf, libgcc-s1 sha256:ff43311d121db6d09786fed4a9233aadcf961479170e9da96f21ee71a6fce1dd, gcc-14-base sha256:278aecde295e501a4fd778a510306c47ff8862395c98a7bbb9f2cc41d2c89e64).",
+  "package_versions": {
+    "changed": {
+      "libc6": "2.41-12+deb13u5 to 2.41-12+deb13u6",
+      "libssl3t64": "3.5.9-1~deb13u1 to 3.5.10-1~deb13u1 (deleted by node-runtime)",
+      "node (nodejs/bin/node, not a Debian package)": "22.23.5 to 22.24.0; bundled OpenSSL 3.5.9 to 3.5.10, bundled zlib 1.3.1 to 1.4, libuv 1.51.0 and V8 12.4.254.21 unchanged (nodejs.org/dist/index.json)"
+    },
+    "unchanged": {
+      "gcc-14-base": "14.2.0-19",
+      "libgcc-s1": "14.2.0-19",
+      "libgomp1": "14.2.0-19",
+      "libstdc++6": "14.2.0-19",
+      "zlib1g": "1:1.3.dfsg+really1.3.1-1+deb13u1 (deleted by node-runtime)",
+      "libzstd1": "1.5.7+dfsg-1+deb13u1 (deleted by node-runtime)",
+      "tzdata": "2026f-0+deb13u1",
+      "tzdata-legacy": "2026f-0+deb13u1",
+      "base-files": "13.8+deb13u8",
+      "ca-certificates": "20250419+deb13u1",
+      "media-types": "13.0.0",
+      "netbase": "6.5"
+    },
+    "source": "Version fields of var/lib/dpkg/status.d/* in both images' extracted layers; Syft 1.54.0 (linux/amd64 release, its checksums file lists the arm64 archive hash pinned in scripts/install-production-scanners.mjs) over the stripped root file system lists libc6 2.41-12+deb13u6, the four GCC 14.2.0-19 packages, base-files, ca-certificates, media-types, netbase, tzdata, tzdata-legacy and binary node 22.24.0, distro debian 13.8."
+  },
+  "files": {
+    "added": [],
+    "removed": [],
+    "changed_non_elf": [
+      "usr/share/doc/libc6/NEWS.gz",
+      "usr/share/doc/libc6/changelog.Debian.gz",
+      "usr/share/doc/libssl3t64/changelog.Debian.gz",
+      "usr/share/doc/libssl3t64/changelog.gz",
+      "var/lib/dpkg/status.d/libc6",
+      "var/lib/dpkg/status.d/libc6.md5sums",
+      "var/lib/dpkg/status.d/libssl3t64",
+      "var/lib/dpkg/status.d/libssl3t64.md5sums"
+    ],
+    "method": "Both images' 22 layers applied in order with OCI whiteouts (none present) into a path map of type, mode, owner, size, link target, pax header names and content sha256: 1755 paths in each, the same set; the only differences are the eight ELFs in elf_diff.changed, the four libssl3t64 ELFs deleted by node-runtime and the eight non-ELF files above, all content (and size) only.",
+    "mode_listing_sha256": "2169e6925279f8d0bc598f858f7ec33f035968b74261e33060929d84a87d99ae (one line per tar entry: layer, octal mode, uid, gid, type, name; identical to the value recorded for the previous base in libc6-deb13u5-recheck-runtime-evidence.json)"
+  },
+  "elf_diff": {
+    "elf_count": 277,
+    "previous_elf_count": 277,
+    "added": [],
+    "removed": [],
+    "changed": {
+      "nodejs/bin/node": {
+        "previous_sha256": "bb71f797d1b3d156d012c59b152c413cf7d4940156cafcde28f1731201ceaf1c",
+        "sha256": "1c6d564647e74cc38562d7d7b163a7bd81261a67a2adbe2b535129f0b560a7a4"
+      },
+      "usr/lib/aarch64-linux-gnu/gconv/IBM1390.so": {
+        "previous_sha256": "53c3ac70cec1030e561b7924d7713aafd0ebd5ec6f46fd1487fbb4ee8f52a343",
+        "sha256": "ad3126ffa1d8950e975771b30144a8ca2087ec24e74c340003912ee8717a1084"
+      },
+      "usr/lib/aarch64-linux-gnu/gconv/IBM1399.so": {
+        "previous_sha256": "eef9b8f222b24028411f97622945fe2bf246e41b2136fe44799899a94fd6169e",
+        "sha256": "46d29303ba9bc728ca32fed4bc7c4c4a6432542eeecc967fd3fb09e52e819989"
+      },
+      "usr/lib/aarch64-linux-gnu/gconv/ISO-2022-CN-EXT.so": {
+        "previous_sha256": "bc84c2865f5c8067145cc8acad53b37a62b85168f4f201e22feb921c00d4a956",
+        "sha256": "85acd12d826a69d7477652f4812dac20b0d4a22b0b9791a505e11b730c74fb1d"
+      },
+      "usr/lib/aarch64-linux-gnu/gconv/UHC.so": {
+        "previous_sha256": "3f317dbfa07d34eeb13893fe04fdb0d95ee1eefc9e57199567d86cfe15aa96d7",
+        "sha256": "170d21f4fcea339794c82aeb9e326668bedd00c03aa9db882a6ec8594921f46d"
+      },
+      "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1": {
+        "previous_sha256": "8839358cf3489b3399256c8ad6daff5147e61023cc3dd584966dfb3eb1928035",
+        "sha256": "e2fa552fc16cd677a7a2642944da3c00f8e53613d49d39ae6274c2e551d0fade"
+      },
+      "usr/lib/aarch64-linux-gnu/libc.so.6": {
+        "previous_sha256": "8ca3645e66bacafe8f1f0d3a1919ec2b1f3931ec99015beec432a88ec5a4704e",
+        "sha256": "fc40e38df5df54fccfaa4fc3040dba6e299721a3d3e7b1024da8ae0ccd584170"
+      },
+      "usr/lib/aarch64-linux-gnu/libmvec.so.1": {
+        "previous_sha256": "56a0c6ff299d2961dc75e94161164aef4721f490ee8bdb23c27ea806e1f1f13f",
+        "sha256": "b5568cf741dcecfb571744038318b2e0e8c062a4c8578e34abb6c12703d1299d"
+      }
+    },
+    "inventories_checked": "The node-runtime stage of services/support-api/Dockerfile at this change, built for linux/arm64 with BuildKit (Docker 29.10, QEMU user emulation; the strip RUN succeeded on the new base) and read with docker export by the rule of scripts/assess-staging-runtime.py, has 277 ELFs, equal to the 22 pinned layers applied in order less the six ELFs of the deleted packages; its first 22 diff_ids equal the base config's. elf_inventory in production-runtime-assessment.json is those 277 for every component plus, unchanged, the eight Argon2 0.44.0 prebuilds of identity-api, ehr-api and database-migration (npm tarball sha512 equal to the lockfile integrity; every prebuild sha256 equal to elf_inventory).",
+    "forbidden_glibc_imports": 0,
+    "zlib_gz_write_imports": 0
+  },
+  "libc6_changes": "The deb13u6 changelog (2026-12-06, trixie-security, DSA-6693-1) fixes CVE-2026-84243 (LANGUAGE path traversal), CVE-2026-100290, CVE-2026-115819, CVE-2026-121758, CVE-2026-126765, CVE-2026-124024, CVE-2026-121757 and CVE-2026-136270 (OUTPUT_CHARSET for AT_SECURE programs), plus arm64 SVE libmvec fixes (hence libmvec.so.1) and the ISO-2022-CN-EXT, IBM1390/IBM1399 and UHC gconv fixes (hence those four modules). It does not mention CVE-2026-146837 or CVE-2026-146838.",
+  "advisories": {
+    "CVE-2026-84243": {
+      "osv": "DEBIAN-CVE-2026-84243, modified 2026-12-08T19:00:23Z, read 2026-12-14 (sha256 bebeaeade0ce453c91160918a5df9716acb7f97c0008aa92e90c60a52707c210)",
+      "debian_13_fixed": "2.41-12+deb13u6",
+      "grype": "The 2026-12-09 outreach-api Grype 0.120.0 report lists it on libc6 2.41-12+deb13u5 with fix state fixed, versions [2.41-12+deb13u6]; Grype matches a fixed Debian record only below the fixed version, so 2.41-12+deb13u6 is not matched.",
+      "result": "entry removed"
+    },
+    "CVE-2026-136270": {
+      "osv": "DEBIAN-CVE-2026-136270, modified 2026-12-09T04:00:08Z, read 2026-12-14 (sha256 8be7bb281d540093179d82a18d6a26e56033e63d5ed9b706c5ed525446b0832d, unchanged since 2026-12-09)",
+      "debian_13_fixed": "2.41-12+deb13u6",
+      "grype": "Same 2026-12-09 report: fix state fixed, versions [2.41-12+deb13u6]; not matched on 2.41-12+deb13u6.",
+      "result": "entry removed, as its rationale required (lapses with the repin, not renewed)"
+    },
+    "CVE-2026-146837": {
+      "osv": "DEBIAN-CVE-2026-146837, modified 2026-12-09T04:00:42Z, read 2026-12-14 (sha256 918d45c6e04e745f62638d5e9d7665fd8f964b416af6f2e6aa14e23e599b8346, unchanged since 2026-12-09); CVSS 3.1 AV:L/AC:H/PR:L/UI:N/S:U/C:H/I:H/A:H",
+      "debian_13_fixed": "none; 2.41-12+deb13u6 is listed in the affected versions",
+      "grype": "wont-fix in the 2026-12-09 report",
+      "result": "carried to libc6 2.41-12+deb13u6"
+    },
+    "CVE-2026-146838": {
+      "osv": "DEBIAN-CVE-2026-146838, modified 2026-12-09T22:00:32Z, read 2026-12-14 (sha256 85cbbd92a2b8fa7a9e1a3a2865156de73691c62afbeca0e314beb0352032c2a6; versus the 2026-12-09 read it adds the CVSS 3.1 vector AV:L/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H and nothing else)",
+      "debian_13_fixed": "none; 2.41-12+deb13u6 is listed in the affected versions",
+      "grype": "wont-fix in the 2026-12-09 report",
+      "result": "carried to libc6 2.41-12+deb13u6"
+    },
+    "gcc_runtime": "DEBIAN-CVE-2026-95619 (modified 2026-12-10T09:47:32Z) and DEBIAN-CVE-2026-102010 (modified 2026-12-10T09:47:39Z), read 2026-12-14: no fixed gcc-14 for Debian 13; the GCC 14.2.0-19 layers are byte-identical, so both entries keep their versions."
+  },
+  "other_osv_matches": {
+    "method": "OSV's Debian feed (osv-vulnerabilities.storage.googleapis.com/Debian/all.zip, last modified 2026-12-14T16:04:32Z) matched, with dpkg --compare-versions, against the Debian 13 source packages and versions of the stripped image (glibc 2.41-12+deb13u6, gcc-14 14.2.0-19, base-files, ca-certificates, media-types, netbase, tzdata). OSV's Debian records carry no Grype severity, so this lists candidates, not Grype's result.",
+    "glibc_2.41-12+deb13u6": "CVE-2010-4756, CVE-2018-20796, CVE-2019-1010022, CVE-2019-1010023, CVE-2019-1010024, CVE-2019-1010025, CVE-2019-9192 (all Debian urgency unimportant), CVE-2026-145112 (regcomp/regexec double free on allocation failure; CVSS 3.1 AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:L), CVE-2026-146837, CVE-2026-146838, CVE-2026-148716 (RES_NOAAAA DNS response read past the buffer, crash only; published 2026-12-12, no CVSS in OSV, no Debian fix) and CVE-2026-5358 (no CVSS in OSV). Versus deb13u5 the fixed ones (CVE-2026-84243, CVE-2026-100290, CVE-2026-115819, CVE-2026-121757, CVE-2026-121758, CVE-2026-124024, CVE-2026-126765, CVE-2026-136270 and DSA-6693-1) drop out and nothing is added; CVE-2026-148716 is new since 2026-12-09 and affects both versions.",
+    "gcc-14_14.2.0-19": "CVE-2026-95619 and CVE-2026-102010 (assessed), CVE-2026-114690, CVE-2026-114691, CVE-2026-115455, CVE-2026-115456 and CVE-2026-125709 (CVSS 3.1 base scores below 7 in OSV).",
+    "others": "No Debian 13 record affects base-files, ca-certificates, media-types, netbase or tzdata at these versions."
+  },
+  "CVE-2026-148716": {
+    "status": "Not assessed and no policy entry. OSV's Debian record (DEBIAN-CVE-2026-148716, published 2026-12-12T10:47:44Z, modified 2026-12-12T11:00:08Z, read 2026-12-14, sha256 57fc6b91674abaa89c5f704c7f6675c4e779da836efe7ad89b7f5434b9378892) lists glibc 2.41-12+deb13u5 and 2.41-12+deb13u6 as affected, with Debian urgency \"not yet assigned\", no fixed version and no CVSS. Grype's severity for it is unknown here because grype.anchore.io is not reachable. The gate refuses only High or Critical rows, so an entry is needed only if Grype rates it High; if it does, the first CI scan of this change refuses every Node image as unassessed until an entry reading PENDING OWNER APPROVAL is added and approved. An entry is not added in advance: whether one is needed is Grype's call, and the live task resolver configuration below is not verified.",
+    "advisory": "A crafted response from a compromised DNS server, processed with RES_NOAAAA set, can make glibc 2.36 or later read past the response buffer in the internal __res_noaaaa function: an application crash, no data disclosed. RES_NOAAAA is set only by `options no-aaaa` in /etc/resolv.conf, by `no-aaaa` in the RES_OPTIONS environment variable, or by a program setting _res.options itself.",
+    "reachability": "The resolver is in the execution path: nodejs/bin/node imports getaddrinfo, getnameinfo and gethostbyname (libuv's dns.lookup, used by http, fetch and the database clients), and the image's /etc/nsswitch.conf (sha256 e241e67d7b5c15a5ace818d89277507b5ded8b49688b7a4431afb3b1041a3759) has `hosts: files dns`. So the import list is not a basis; only the RES_NOAAAA option is.",
+    "configuration_checked": "The base layers ship no /etc/resolv.conf (the runtime supplies it); /etc/host.conf is `multi on` (sha256 380f5fe21d755923b44203b58ca3c8b9681c485d152bd5d7e3914f67d821d32a). The base config sets only PATH and SSL_CERT_FILE, and no Dockerfile, check-node-image finalStageEnv entry, service source, CDK container definition (infra/aws/src/hid-regional-stack.ts: environment and secrets only, no dnsServers, dnsSearchDomains or other DNS field) or deployment script sets RES_OPTIONS, LOCALDOMAIN or a resolv.conf; `git grep` for RES_OPTIONS, no-aaaa, resolv.conf and the ECS DNS fields over services, packages, infra and scripts finds nothing. The tasks are Fargate awsvpc (scripts/production_deployment_core.py requires networkMode awsvpc), where ECS writes the task's resolv.conf from the VPC's DHCP options; this tree's CDK (infra/aws) defines no DHCP options set, so its VPCs use the Amazon-provided resolver. The production task definitions and VPC are in infra/terraform on dev, not in this tree, and were not read.",
+    "not_verified": "The /etc/resolv.conf and environment of a running production or staging task were not read (no AWS access from this re-check), nor the live task definitions or infra/terraform on dev; those, and Grype's severity, are what an entry would need first.",
+    "if_grype_rates_it_high": "Add an entry for CVE-2026-148716 on libc6 2.41-12+deb13u6 (justification vulnerable_code_not_in_execute_path, basis: RES_NOAAAA is never set, so __res_noaaaa never runs) whose rationale reads PENDING OWNER APPROVAL, after reading one running task's /etc/resolv.conf and environment, and ask the owner about it together with CVE-2026-146837 and CVE-2026-146838."
+  },
+  "checks": {
+    "setuid_setgid_capabilities": {
+      "command": "python3 tarfile over all 22 layers: member.mode & (S_ISUID|S_ISGID), and every pax header (SCHILY.xattr.*, security.capability)",
+      "output": "1889 tar entries (1294 regular files, 342 symlinks, 253 directories; no hard links, devices or whiteouts). setuid/setgid entries: 0. pax xattr headers: 0. Modes: 0644 x1287, 0777 x342 (symlinks), 0755 x249, 0555 x4 (etc/ssl/certs/ca-certificates.crt, usr/share/doc/ca-certificates/copyright, nodejs/LICENSE, nodejs/bin/node), 1777 x4, 0700 x3. Owner 0:0 everywhere except ./home/nonroot (65532:65532).",
+      "executables": "Regular files with an execute bit: nodejs/bin/node (0555), usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1 and libc.so.6 (0755), etc/update-motd.d/10-uname (0755, a #!/bin/sh script with no shell to run it), plus the two 0555 non-ELF data files above; all 0:0, none setuid, setgid or capability-bearing. readelf -lW over the 277 base ELFs: only nodejs/bin/node and libc.so.6 request a program interpreter. usr/bin and usr/sbin are empty; there is no shell.",
+      "runtime": "In the built arm64 node-runtime image, run as 65532:65532 with --network none and a read-only root, a walk of / (except /proc, /sys, /dev; /root is 0700 and unreadable to 65532) finds no file with a set-id bit, and none of /bin/sh, /bin/bash, /usr/bin/sh, /busybox or /bin/busybox exists."
+    },
+    "locale_data_and_catalogs": {
+      "command": "python3 tarfile over all 22 layers: names matching usr/lib/locale, locale-archive, usr/share/i18n, usr/share/locale, usr/lib/*/locale, etc/locale*, etc/default/locale, *.cat, *.mo, *nls*",
+      "output": "0 matches (scan output sha256 ae891e1f81729c50d3935661ea86f7d387cf2e5ba01fc9d1b3c7d61b087b896e). No compiled locale (so no yi_US or any CP1255 locale), no charmaps or locale sources, no message catalogs (.cat or .mo), no NLSPATH directory; /usr/lib/locale, /usr/share/locale and /usr/share/i18n are absent in the running image.",
+      "gconv": "usr/lib/aarch64-linux-gnu/gconv/CP1255.so (sha256 afc137310ffb926342a03f8dfb1e9753a99f28ffae0318c94ebbb7f5c0247f34, unchanged), CP1258.so, gconv-modules, gconv-modules.cache and gconv-modules.d/gconv-modules-extra.conf are present in layer 14, as before. These are iconv converters, not locales."
+    },
+    "image_config_and_dockerfiles": "Unchanged from libc6-deb13u5-recheck-runtime-evidence.json: the base config sets only PATH and SSL_CERT_FILE; every runtime stage and the ehr-api migration target is FROM node-runtime, runs as USER 65532:65532 and sets only NODE_ENV=production (plus EVENT_DISPATCHER_STATUS_HOST and NOTIFICATION_WORKER_STATUS_HOST for those two services); this change touches only the digest in the node-runtime FROM line (scripts/verify-node-runtime-base.mjs holds it). The service code, the migration image's scripts and the deployment code are unchanged by this change, so the locale-variable and child-process findings recorded there still hold.",
+    "elf_imports": {
+      "command": "readelf --dyn-syms -W <elf> | awk '$7==\"UND\"' over the 277 inventoried base ELFs of the new base and the eight Argon2 0.44.0 prebuilds",
+      "output_sha256": "f407aeec6599abb1a7b84396fa98b72ac7fade5b81244d8d3c587c7cd6198711 (4918 lines: ELF path TAB undefined symbol). Versus the previous base (4919 lines) the only difference is that nodejs/bin/node no longer imports _ZNSdC2Ev@GLIBCXX_3.4 (a std::basic_iostream constructor); the seven changed libc6 ELFs import exactly what they did.",
+      "catopen_catgets_catclose": "no importer",
+      "wcsrtombs": "no importer",
+      "wcrtomb_wcsnrtombs_mbrtowc___ctype_get_mb_cur_max_iconv_open_newlocale_uselocale": "only usr/lib/aarch64-linux-gnu/libstdc++.so.6.0.33 (sha256 fff1f0050a33ddf29c44634c7639ac16e2573a61e3daab4fcc4c007b432ccf19, unchanged)",
+      "setlocale": "nodejs/bin/node and libstdc++.so.6.0.33 only",
+      "named_or_global_std_locale": "no ELF imports std::locale::global, std::locale(const char*), std::locale(const std::string&) or any *_byname facet; node imports only std::locale::classic, the default and copy constructors, assignment and the destructor.",
+      "exec_and_identity": "execve, execvp, fork, setuid, setgid and initgroups are imported only by nodejs/bin/node (libuv process spawning). The Argon2 prebuilds are unchanged and import no locale, message catalog, wide-character or exec function.",
+      "gate_rule": "elf_imports() of scripts/assess-staging-runtime.py over the 285 files: 0 names in its forbidden list (strfmon, strfmon_l, __strfmon_l, ns_printrr, ns_printrrf, fp_nquery, catopen) and 0 in its gzFile write list."
+    },
+    "node_setlocale_call_site": {
+      "node_sha256": "1c6d564647e74cc38562d7d7b163a7bd81261a67a2adbe2b535129f0b560a7a4 (nodejs/bin/node, Node 22.24.0, equal to elf_inventory)",
+      "command": "readelf -rW nodejs/bin/node (setlocale@GLIBC_2.17 JUMP_SLOT at GOT 0x66bf368, its only relocation); llvm-objdump-18 -d --no-show-raw-insn nodejs/bin/node | grep -E 'bl?\\s+0x[0-9a-f]+ <(setlocale|execve|execvp|setuid|setgid|setenv|initgroups|newlocale|uselocale|putenv|unsetenv|fork|vfork|posix_spawn[a-z]*)@plt>'",
+      "output": "one setlocale call site: 0x2651ff4 in uprv_getDefaultLocaleID_78 (ICU), preceded by mov x1, #0x0 and mov w0, #0x5, so setlocale(LC_MESSAGES, NULL), a query that changes nothing (0x265c554 in Node 22.23.5).",
+      "other_call_sites": "initgroups 1 (0xf47778), setgid 2 (0xf47c9c, 0x1c256c4), setuid 2 (0xf47ebc, 0x1c256b4), execve 1 (0xfe5630), setenv 1 (0x1c1d7c8), unsetenv 1 (0x1c1d7fc), fork 1 (0x1c25064), execvp 1 (0x1c25644); no newlocale, uselocale, putenv, vfork or posix_spawn call. Output sha256 9bd7ad52a7a7a5ae26c744b6d6731504f231d829681652da83af071748e07024."
+    }
+  },
+  "node_binary": {
+    "path": "nodejs/bin/node",
+    "version": "22.24.0 (security release of 2026-12-07; bundled OpenSSL 3.5.10)",
+    "sha256": "1c6d564647e74cc38562d7d7b163a7bd81261a67a2adbe2b535129f0b560a7a4",
+    "previous_sha256": "bb71f797d1b3d156d012c59b152c413cf7d4940156cafcde28f1731201ceaf1c",
+    "release_tarball": "https://nodejs.org/dist/v22.24.0/node-v22.24.0-linux-arm64.tar.xz",
+    "release_tarball_sha256": "2c80687029b236cb3db838be270e061391b6cee0bf32ac9aa303a3f15c405152",
+    "release_member": "node-v22.24.0-linux-arm64/bin/node",
+    "byte_identical_to_release_member": true,
+    "release_checksums": "https://nodejs.org/dist/v22.24.0/SHASUMS256.txt (sha256 cca1065fd6c115a5e36949bce2f9a9f4902580a953e23e5f35a9af274452ebae)",
+    "release_checksums_signer": "5BE8A3F6C8A5C01D106C0AD820B1A390B168D356",
+    "signer_listed_in": "Release keys in README.md of node-v22.24.0.tar.xz; the same signer as 22.23.5 (node-22.23.5-runtime-evidence.json). Public key from nodejs/release-keys (keys/5BE8A3F6C8A5C01D106C0AD820B1A390B168D356.asc, sha256 5115095e2f8010c75da052ecb1cfb3af630e084f0f8daa93a863557b01b0f90a).",
+    "dt_needed": [
+      "libdl.so.2",
+      "libstdc++.so.6",
+      "libm.so.6",
+      "libgcc_s.so.1",
+      "libpthread.so.0",
+      "libc.so.6",
+      "ld-linux-aarch64.so.1"
+    ],
+    "undefined_imports": 1132,
+    "imports_added_vs_previous": [],
+    "imports_removed_vs_previous": [
+      "_ZNSdC2Ev@GLIBCXX_3.4"
+    ],
+    "forbidden_glibc_imports": 0,
+    "zlib_gz_write_imports": 0,
+    "aligned_new_symbols": 0,
+    "pbds_strings": 0
+  },
+  "node_source": {
+    "source_url": "https://nodejs.org/dist/v22.24.0/node-v22.24.0.tar.xz",
+    "sha256": "96126a642227a60dc2c2b30d8ded771141da9e126903618e6ce2a6ac6d452102",
+    "listed_in_signed_checksums": true,
+    "source_files_inspected": 11707,
+    "pattern_hits": [],
+    "openssl_api_calls_outside_deps_openssl": [],
+    "catopen_mentions": "Only deps/icu-small/source/common/unicode/ucat.h names catopen or catgets (ICU's own message-catalog API documentation); the binary contains neither string and imports neither."
+  },
+  "strip_step": "Unchanged lines (scripts/verify-node-runtime-base.mjs; busybox gcr.io/distroless/static-debian13@sha256:a97e59debfbb00f104068c1de7d9c6d4163abc117d437d97797ba31b14e9ce9f). On the new base each of the three packages' md5sums lists only paths that exist, each usr/share/doc/<package> is empty after the deletions, and the step deletes the same 29 paths as on the previous base (six ELFs); the BuildKit linux/arm64 build of node-runtime succeeded and its export has no engines-3, libssl, libcrypto, libz or libzstd file.",
+  "runtime_checks": {
+    "arm64": {
+      "node": "22.24.0",
+      "openssl": "3.5.10",
+      "icu": "78.3",
+      "arch": "arm64",
+      "uid": 65532,
+      "gid": 65532,
+      "aesGcm": true,
+      "argon2Loaded": "object",
+      "rootCertificates": 116,
+      "sslCertFile": "/etc/ssl/certs/ca-certificates.crt true",
+      "removedFilesPresent": [],
+      "shell": [],
+      "localeDirs": [],
+      "setidFiles": [],
+      "unreadable": [
+        "/root"
+      ],
+      "tls": "tls-ok TLSv1.3 TLS_AES_256_GCM_SHA384",
+      "untrustedRefused": "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+      "mappedLibraries": [
+        "ld-linux-aarch64.so.1",
+        "libc.so.6",
+        "libdl.so.2",
+        "libgcc_s.so.1",
+        "libm.so.6",
+        "libpthread.so.0",
+        "libstdc++.so.6.0.33"
+      ],
+      "loadedRemovedLibrary": false
+    },
+    "method": "The built arm64 node-runtime image (QEMU user emulation) run as 65532:65532 with --network none and a read-only root, with the Argon2 0.44.0 package mounted read-only: versions, an AES-256-GCM round trip, process.dlopen of the linux-arm64 glibc Argon2 prebuild, tls.rootCertificates, SSL_CERT_FILE, TLS 1.3 to a loopback HTTPS server with a test CA (and refusal without it), the libraries mapped in /proc/self/maps, a set-id walk of / and the absence of a shell, locale directories and the deleted libraries. The amd64 image was not run."
+  },
+  "findings": {
+    "CVE-2026-146837": {
+      "justification": "vulnerable_code_not_in_execute_path",
+      "basis": "Unchanged by the repin: catopen is never called. No ELF of the new base (node 22.24.0, libstdc++, the other base libraries) or the Argon2 prebuilds imports catopen, catgets or catclose, node's bytes do not contain the name, JavaScript cannot reach it, and the gate refuses any image whose ELFs import catopen. The image ships no message catalogs or locale data and nothing sets NLSPATH; the base config, the Dockerfiles and the service code set no LANG, and the five verify-*-runtime.mjs harnesses of the migration image that start a node child with LANG 'C.UTF-8' remain harmless because node never imports catopen or selects a locale and no setuid, setgid or capability target exists.",
+      "fix": "None in Debian 12, 13 or 14 (OSV, read 2026-12-14); 2.41-12+deb13u6 is affected."
+    },
+    "CVE-2026-146838": {
+      "justification": "vulnerable_code_not_in_execute_path",
+      "basis": "Unchanged by the repin: no process leaves the C locale. The image has no compiled locales, node 22.24.0's only setlocale call (0x2651ff4 in ICU's uprv_getDefaultLocaleID_78) is setlocale(LC_MESSAGES, NULL), no ELF imports std::locale::global, a named std::locale constructor or a _byname facet, newlocale and uselocale are imported only by libstdc++, no ELF imports wcsrtombs and wcrtomb is imported only by libstdc++, used only in the C locale where MB_CUR_MAX is 1 and correct. The CP1255 gconv module is unchanged and is an iconv converter, not a locale.",
+      "fix": "None in Debian 12, 13 or 14 (OSV, read 2026-12-14); 2.41-12+deb13u6 is affected."
+    }
+  },
+  "local_gate_run": {
+    "method": "scripts/assess-production-runtime.py assess() and the native.assess it calls (scripts/assess-staging-runtime.py), run unchanged with real docker image inspect, create and export, on a local linux/arm64 image hid-ci/outreach-api:<40 hex> built FROM the BuildKit node-runtime stage of this change plus USER 65532:65532 and the revision label (outreach-api's inventory is the 277 base ELFs only; the full service build failed locally in npm ci under QEMU emulation). The raw scan is the twelve High rows of the 2026-12-09 outreach-api Grype 0.120.0 report replayed as Grype would match them on libc6 2.41-12+deb13u6: CVE-2026-84243 and CVE-2026-136270 (fixed in 2.41-12+deb13u6) drop out, CVE-2026-146837 and CVE-2026-146838 (wont-fix) move to deb13u6, the eight GCC 14.2.0-19 rows are unchanged; ten High rows.",
+    "committed_policy": "Entries reading PENDING OWNER APPROVAL: validate_inputs ok; the 277 exported ELFs equal elf_inventory; native.assess REFUSED: Finding assessment for CVE-2026-146837 awaits owner approval; record it or remove the entry.",
+    "scratch_policy_with_placeholder": "The same policy with only PENDING OWNER APPROVAL replaced by a placeholder quote in a scratch copy (not committed; it checks the matching an approval would enable): ADMITTED, native_binary_count 277, raw_high_matches 10, reviewed CVE-2026-95619, CVE-2026-102010, CVE-2026-146837 and CVE-2026-146838, ten OpenVEX statements, receipt base_digest sha256:18cfb30cddc42315df630272b093422e18cc692168fc5c0d46b201a1735c250b.",
+    "refusals_checked": "With the placeholder policy: the unreplayed deb13u5 rows are refused (Unassessed High/Critical finding blocks publication: no entry for libc6 2.41-12+deb13u5 remains); a hypothetical extra High row on libc6 2.41-12+deb13u6 is refused the same way; the same image built on the previous base sha256:ac59d472... is refused (Native binary inventory changed). The policy before this change refuses the new image (Native binary inventory changed)."
+  },
+  "not_verified_here": "No Grype scan: grype.anchore.io (the vulnerability database) is not reachable from this re-check, so Grype 0.120.0 could not match the new image; the matching was replayed instead from the 2026-12-09 Grype report (local_gate_run) and OSV (other_osv_matches). In particular Grype's severity for CVE-2026-148716, which OSV does not rate, is unknown. The amd64 image was not run, and only outreach-api was built in full. The live ECS task definitions were not read.",
+  "residual": "The basis holds while no process selects a non-C locale or opens a message catalog. A change that calls setlocale(LC_ALL, \"\") or builds a named std::locale, ships locale data or catalogs, or adds an ELF that imports catopen needs a new assessment; a catopen import is refused by the gate and any changed or extra ELF fails elf_inventory. This is an applicability assessment, not a waiver.",
+  "methods": {
+    "registry": "gcr.io/v2/distroless/nodejs22-debian13: the index 18cfb30c..., the arm64 manifest d83d8e69..., config c429f46d... and all 22 layer blobs fetched by digest on 2026-12-14 and checked against their digests; each decompressed layer also hashes to its config diff_id. The previous pin's arm64 manifest, config and layers (fetched 2026-12-09) were compared position by position and file by file. :latest and the tags list re-read 2026-12-14.",
+    "node": "SHASUMS256.txt, its detached .sig and clearsigned .asc verify with the key of the listed fingerprint (gpg, Good signature); the linux-arm64 and source tarball hashes equal the listed values; bin/node from the linux-arm64 tarball equals nodejs/bin/node byte for byte (cmp). source_files_inspected and pattern_hits use the rule of node-22.23.5-runtime-evidence.json (extensions .c, .cc, .cpp, .h, .hpp, .gyp, .gypi; strfmon, ns_printrr, fp_nquery, pb_ds, __gnu_pbds or binary_heap), and no other file in the tarball contains one either. aligned_new_symbols counts .dynsym and .symtab names containing align_val_t; pbds_strings counts pb_ds, __gnu_pbds or binary_heap in the binary's bytes, which also contain no strfmon, ns_printrr, fp_nquery, catopen, libssl.so, libcrypto.so or libz.so.",
+    "osv": "Debian records from osv-vulnerabilities.storage.googleapis.com read 2026-12-14; security-tracker.debian.org, deb.debian.org, security.debian.org, api.osv.dev and grype.anchore.io are not reachable from the re-check.",
+    "tools": "GNU readelf (binutils), llvm-objdump-18, python3 tarfile, dpkg --compare-versions, Syft 1.54.0 linux/amd64, Docker 29.10 BuildKit with QEMU user emulation."
+  }
+}

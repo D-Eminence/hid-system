@@ -188,6 +188,11 @@ const acceptedMigrations = new Map([
   // ORD-11 order notices (lane D; Backend release J after release I and lane D's 0165-0167), booked as 0159, renumbered at integration (#258), unsigned.
   ['0168_order_notices.sql', 'bf2ef18e9eb811f135a26c2b56ef082fdeab31396b27e051b3f0b15f1d3a38bf'],
   ['0169_lab_request_groups.sql', 'f1735b496a50f9a7fd3fd6e1e6d33ddf7f6cc2895f25b4b8e23052a6cae0a871'],
+  // Outreach health checks (owner decisions of 2026-12-17; the clinical lead's review "approve with changes" and
+  // sign-off with one blocking condition; the DPO's approval): 0170 routine checks and 0171 sensitive test results,
+  // booked as 0222 and 0223 and renumbered to follow staging's last file (0169), unsigned.
+  ['0170_outreach_more_health_checks.sql', '9734bcefd1ab09dd24fe18a016502d5abde5d30fca9801c3f96d9ad27e87073f'],
+  ['0171_outreach_sensitive_tests.sql', '5ba89e4f5de9555adab5ee667f7ac2ce2a311c280c3a79ddfec4cef2c58cf0a4'],
   // SX-6 (own password and name), 0171 in release J (after lane D 0165-0169 and #397's 0170; #258), unsigned.
   ['0171_own_password_and_name.sql', '849e285fd5e2af2bee6c1af1f348ec5f0e9b1be33654563985a71ac6037fe01c'],
 ])

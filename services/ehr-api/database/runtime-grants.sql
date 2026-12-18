@@ -2323,6 +2323,20 @@ revoke all on ehr.order_notices, ehr.order_notice_gaps, ehr.order_notice_switch 
 -- ran too early to take away; its trigger runs it as its owner).
 revoke all on function ehr.lab_request_group_fixed() from public;
 
+-- Outreach sensitive test results (0171; owner decision of 17 December 2026
+-- and the DPO's approval), exactly as 0171 grants them: the Outreach runtime
+-- reads, records and updates a registration's sensitive results (no delete:
+-- only a retention or support redaction deletes them, as the owner) and reads
+-- which tests are on at a facility (all seven but those the owner switched
+-- off there). No runtime has a privilege on the per-facility OFF list (the
+-- owner's only), or on the validation, redaction or stamp trigger functions.
+grant select, insert, update on outreach.registration_sensitive_tests to hid_outreach_runtime;
+grant execute on function outreach.sensitive_tests_enabled(uuid) to hid_outreach_runtime;
+revoke all on outreach.registration_sensitive_tests, outreach.sensitive_test_settings from public;
+revoke all on function outreach.validate_registration_sensitive_tests(),
+  outreach.registration_case_sensitive_tests_redact(), outreach.sensitive_test_settings_stamp(),
+  outreach.sensitive_tests_enabled(uuid) from public;
+
 -- Changing your own password while signed in and editing your own name
 -- (0171, SX-6; design note on hid-system#258, 26 November 2026, and the
 -- owner's decision of 7 December 2026), exactly as 0171 grants them: the

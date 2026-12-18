@@ -2,10 +2,12 @@
   "schema": "hid.schema-compatibility/v1",
   "backward_compatible": true,
   "reviewed_by": "",
-  "review_reference": "UNSIGNED DRAFT: reviewed_by stays empty until the owner signs 0171_own_password_and_name.sql at 849e285fd5e2af2bee6c1af1f348ec5f0e9b1be33654563985a71ac6037fe01c, runtime-grants.sql at cff6e57b8387392bae65e8b734fa36366f530d640e3de3c0f0c383d08203cbbf and this declaration. SX-6 (#349), release J number 0171: own password and name changes, with the owner's 7 Dec answers (rename B plus one script): records show the registered name through identity.staff_record_name; runtime-grants.sql is staging's file plus 0171's block.",
+  "review_reference": "UNSIGNED DRAFT (merge of staging-novu-ci-20261005 at 641a1d70, with the Outreach health checks' 0170-0171): reviewed_by stays empty. This merge keeps both sides' entries; the renumber commit that follows (0171_own_password_and_name.sql becomes 0173) declares only the files this branch changes against staging. Before the merge: UNSIGNED DRAFT: reviewed_by stays empty until the owner signs 0171_own_password_and_name.sql at 849e285fd5e2af2bee6c1af1f348ec5f0e9b1be33654563985a71ac6037fe01c, runtime-grants.sql at cff6e57b8387392bae65e8b734fa36366f530d640e3de3c0f0c383d08203cbbf and this declaration. SX-6 (#349), release J number 0171: own password and name changes, with the owner's 7 Dec answers (rename B plus one script): records show the registered name through identity.staff_record_name; runtime-grants.sql is staging's file plus 0171's block.",
   "evidence": "Rahman's npm run check:db (#261's local-db-check.mjs) passed at 28cbf6424 (37m 06s, evidence fdc0b7a2), with HID_REHEARSAL_LIVE_TREE at release K (ed7cbf7b), so the rehearsal applied 0165-0169 and 0171 as pending and ran release K's live verifiers after each. This commit adds only this declaration. Not covered by check:db: the test/database suites, which ran separately on both cluster kinds in release J order (see the PR).",
   "files": {
+    "services/ehr-api/database/migrations/0170_outreach_more_health_checks.sql": "9734bcefd1ab09dd24fe18a016502d5abde5d30fca9801c3f96d9ad27e87073f",
+    "services/ehr-api/database/migrations/0171_outreach_sensitive_tests.sql": "5ba89e4f5de9555adab5ee667f7ac2ce2a311c280c3a79ddfec4cef2c58cf0a4",
     "services/ehr-api/database/migrations/0171_own_password_and_name.sql": "849e285fd5e2af2bee6c1af1f348ec5f0e9b1be33654563985a71ac6037fe01c",
-    "services/ehr-api/database/runtime-grants.sql": "cff6e57b8387392bae65e8b734fa36366f530d640e3de3c0f0c383d08203cbbf"
+    "services/ehr-api/database/runtime-grants.sql": "94a82985d3d671d5d4bbd26c637233fd85ef3317ca93fe7a197a606fe5944ee5"
   }
 }
