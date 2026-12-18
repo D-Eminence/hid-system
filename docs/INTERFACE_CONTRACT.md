@@ -4746,8 +4746,14 @@ still be adjusted before the migration is signed.
 
 `GET /api/v1/outreach/registration-cases/:caseId/screening` (permission `outreach.registration.read`)
 
-- `200 { "screening": null }` when none was recorded.
-- `200 { "screening": Screening }` with header `ETag: "<version>"` otherwise.
+- `200 { "screening": null, "offers": Offers }` when none was recorded.
+- `200 { "screening": Screening, "offers": Offers }` with header `ETag: "<version>"` otherwise.
+- `Offers` (since 0170; absent from an API before it): `{ "fields": [...], "sensitiveTests": [...] }`.
+  `fields` lists the 0170 checks this API saves (48.7); a website draws their inputs and sends their keys
+  only when listed, so an older or rolled-back API (which refuses unknown fields with 400) never gets them.
+  `sensitiveTests` lists the sensitive tests on at the session facility (48.8) when the caller holds
+  `outreach.sensitive-test.read`, and `[]` otherwise. The answer before the first save is `{ screening: null }`,
+  so the keys of `screening` cannot show what the API supports; `offers` does.
 - `404 OUTREACH_REGISTRATION_NOT_FOUND` when the session cannot see the registration.
 - One audit row per read (`outreach.registration-screening.read`, resource the case id; ids only, no values).
 
@@ -4758,8 +4764,13 @@ still be adjusted before the migration is signed.
 Headers: `Idempotency-Key` (required, 16-128 URL-safe characters). `If-Match: "<version>"` is omitted
 for the first save and required once a screening exists (send the version from the last read or save).
 
-Body: every field optional and nullable; an omitted field is saved as `null` (the save replaces the
-whole screening, so send every field you want kept). Unknown fields are refused.
+Body: every field optional and nullable; an omitted 0118 field is saved as `null` (the save replaces the
+whole screening, so send every field you want kept). Unknown fields are refused. The 0170 checks (48.7) are
+the exception: an omitted 0170 key keeps its stored value and an explicit `null` clears it, so a page or an
+offline save from before 0170 (which sends whole bodies without those keys) never erases a value a newer
+device saved. The idempotency digest covers the 0118 fields and only the 0170 keys a body gives, so a body
+without them keeps the digest it had before 0170 (a retry from before the release replays instead of answering
+`409 IDEMPOTENCY_CONFLICT`).
 
 | Field | Type | Rule |
 |---|---|---|
@@ -4802,7 +4813,7 @@ Refusals (problem+json, `code`):
 | 409 | `OUTREACH_REGISTRATION_REDACTED` | the registration was redacted |
 | 412 | `VERSION_CONFLICT` | `If-Match` is not the current version (or no screening exists yet) |
 | 422 | `OUTREACH_SCREENING_OUT_OF_RANGE` | a value outside its range; `detail` names it in plain words, e.g. "Check the blood pressure: systolic must be 50–300 mmHg." |
-| 422 | `OUTREACH_SCREENING_INCOMPLETE` | one blood pressure number without the other; a glucose value without unit and timing (or a unit or timing without a value); `referredTo` without `referred: true` |
+| 422 | `OUTREACH_SCREENING_INCOMPLETE` | a part that means nothing alone: one blood pressure number without the other; a glucose value without its unit or a unit without a value (a timing without a value or meter limit, unless a meter limit is kept); `referredTo` with `referred: false`; since 0170: a value with its meter limit (haemoglobin, blood sugar, cholesterol), a cholesterol value without its unit or a unit without a value or limit. Since the owner's decision of 2026-12-17 (no field left empty stops a save) a blood sugar value saves without its timing, a meter limit without its timing or unit, and `referredTo` while `referred` is unanswered (`null`); the website preselects mmol/L, so a value always has a unit |
 | 428 | `IF_MATCH_REQUIRED` | `If-Match` present but not a positive version |
 
 The service checks ranges and pairs before writing; the database checks them again (its check
@@ -4846,6 +4857,160 @@ in the same transaction and its `area` is cleared.
 `saveRegistrationScreening(caseId, input, expectedVersion | undefined, context, idempotencyKey)`
 (types `SaveOutreachRegistrationScreening`, `OutreachRegistrationScreening`), and
 `OutreachRegistrationCase` has `area` and `hasScreening` (optional in the client type, as a backend before 0118 omits them).
+
+### 48.7. More routine checks (0170)
+
+Migration 0170 (`0170_outreach_more_health_checks.sql`, booked as 0222; owner decisions of 2026-12-17, entry ranges from the
+clinical lead's review of the same day) adds optional columns to `outreach.registration_screenings`. They are
+ordinary health data: read, saved, kept offline and exported like 0118's checks, by the same roles. The
+database keeps entry ranges only (typo guards). The website's FLAG ("a clinician should see them before they
+leave") and REFER TODAY prompts are computed from the age and sex of the registration and are never saved (a
+blood sugar meter's LO or HI, and a haemoglobin meter's LO, are REFER TODAY, for the clinical lead to confirm).
+
+| Field | Type | Rule |
+|---|---|---|
+| `respiratoryRate` | integer | 4-100 breaths a minute, counted for a full minute |
+| `spo2Percent` | integer | 50-100 %, at rest on room air |
+| `haemoglobinGDl` | number, 1 decimal | 2.0-25.0 g/dL; never with `haemoglobinMeterLimit` |
+| `haemoglobinMeterLimit` | `'below'` \| `'above'` | the meter showed LO or HI instead of a number |
+| `pcvPercent` | integer | 6-75 % (recorded as measured; never converted from or to haemoglobin) |
+| `urineProtein`, `urineGlucose` | `'negative'` \| `'trace'` \| `'plus1'` \| `'plus2'` \| `'plus3'` \| `'plus4'` \| `'not_done'` | urine dipstick, 1+ to 4+ as plus1-plus4 |
+| `cholesterolValue` | number, 1 decimal | with `cholesterolUnit`: 1.0-20.0 mmol/L or 39-770 mg/dL; never with `cholesterolMeterLimit` |
+| `cholesterolUnit` | `'mmol/L'` \| `'mg/dL'` | with a value; optional with a meter limit |
+| `cholesterolMeterLimit` | `'below'` \| `'above'` | the meter showed LO or HI |
+| `glucoseMeterLimit` | `'below'` \| `'above'` | 0118's blood sugar meter showed LO or HI: never with `glucoseValue`; `glucoseTiming` and `glucoseUnit` optional |
+
+An omitted 0170 key keeps its stored value (48.2). Keys that belong together are saved together: when a body
+gives any of `haemoglobinGDl`/`haemoglobinMeterLimit`, or any of `cholesterolValue`/`cholesterolUnit`/
+`cholesterolMeterLimit`, that group is taken from the body (its other keys `null` when omitted); when it gives
+none, the stored group stays. `glucoseMeterLimit` belongs with 0118's blood sugar: omitted, a stored limit stays
+while the body gives no blood sugar value (an older page re-saving the person as loaded, with or without the
+timing), and a value clears it. The ranges answer 422 `OUTREACH_SCREENING_OUT_OF_RANGE` with plain words
+(for example "Check the breathing rate: it must be 4–100 breaths a minute."); the pairs 422
+`OUTREACH_SCREENING_INCOMPLETE`. The database checks the same (0118's blood sugar check is replaced by one that
+also admits a meter limit and a value without its timing, and 0118's referral check by one that admits
+`referred_to` unless `referred` is false; every row the old checks admitted is admitted). `Screening` answers every 0170 field
+(`null` when not recorded). The client has the keys on `SaveOutreachRegistrationScreening` and the answer, and
+`OutreachScreeningOffers` on `OutreachRegistrationScreeningResult.offers` (optional: absent before 0170).
+
+### 48.8. Sensitive test results (0171)
+
+Migration 0171 (`0171_outreach_sensitive_tests.sql`, booked as 0223; owner decisions of 2026-12-17, the DPO's
+approval "under those safeguards", the clinical lead's review "approve with changes" and sign-off "yes, with one
+blocking condition") records HIV, hepatitis B surface antigen,
+hepatitis C antibody and hepatitis A IgM rapid tests, the syphilis rapid test, the urine pregnancy test and the
+haemoglobin genotype in their own table, one row per (registration, test), never in the screening. A screening
+save never touches them and a save here never touches the screening.
+
+**Who.** Permissions `outreach.sensitive-test.read` and `.write`, held by `clinician` and `nurse` (hospitals
+and clinics) and `outreach_organiser` and `outreach_volunteer` (outreach groups; the owner's decision of
+2026-12-17: "let any outreach groups can now with no tester expilicity requires"; no tester role). Open pull
+request #351's 0174 refuses unless the volunteer holds exactly 0115's three codes: its precondition must accept
+these two codes too (its author is changing it). Not held by the receptionist, administrators, `org_admin*` or
+the doctor (nor by #351's community health worker unless #351 grants them). Rows are read and written at the registration's facility, for a registration the
+session can see (a campaign's members only). Identity's Outreach authorization accepts the two codes; deploy
+identity-api before outreach-api's routes.
+
+**Every test on; the owner's OFF list.** Every test is on at every outreach group and hospital or clinic,
+existing and newly signed up, with no switch-on step (owner decision of 2026-12-17, DPO signed: "Auto Switching
+a test on for all groups signup, no separate switch on should ne required (DPO SIGNED)"; it supersedes the
+earlier per-facility switch-on and its conditions). `outreach.sensitive_test_settings` is the owner's emergency
+OFF list, one row per facility: `disabled_tests` (a subset of the seven tests), `reason` (1-500, required while
+any test is off) and `changed_at`; no row means every test on, and 0171 creates no row. Only the owner, as the
+schema owner, writes it (no runtime may read or write the table); no deploy is needed.
+`outreach.sensitive_tests_enabled(facility)` answers outreach-api the seven tests minus that facility's list.
+
+`GET /api/v1/outreach/registration-cases/:caseId/sensitive-tests` (permission `outreach.sensitive-test.read`):
+`200 { "sensitiveTests": null, "offers": { "sensitiveTests": [...] } }` when none was recorded, else
+`200 { "sensitiveTests": SensitiveTests, "offers": {...} }` with `ETag: "<set version>"`. `offers.sensitiveTests`
+lists the tests on at the session facility, in the order hiv, hbsag, anti_hcv, anti_hav_igm, syphilis,
+pregnancy, genotype. `Cache-Control: no-store`. One audit row (`outreach.registration-sensitive-tests.read`, ids
+only). 404 `OUTREACH_REGISTRATION_NOT_FOUND` when the session cannot see the registration.
+
+`PUT /api/v1/outreach/registration-cases/:caseId/sensitive-tests` (permission `outreach.sensitive-test.write`):
+`Idempotency-Key` required; `If-Match: "<set version>"` omitted for the first save and required after it. Body
+`{ "tests": [Entry, ...] }`, 1-7 entries, each test once; a stored test the body leaves out stays as it is
+(results are never deleted; withdraw one by saving it as `not_done`). Each changed entry is written at the next
+set version; an unchanged one is left alone. Answers `201` (first save) or `200` with
+`{ "sensitiveTests": SensitiveTests }` and `ETag: "<set version>"`; a retry with the same key and body answers
+`200` with the current set, the same key with another body `409 IDEMPOTENCY_CONFLICT`. One audit row
+(`outreach.registration-sensitive-tests.recorded`, ids only) when anything was written.
+
+`Entry`:
+
+| Field | Type | Rule |
+|---|---|---|
+| `test` | `'hiv'` \| `'hbsag'` \| `'anti_hcv'` \| `'anti_hav_igm'` \| `'syphilis'` \| `'pregnancy'` \| `'genotype'` | |
+| `result` | string | rapid tests: `non_reactive`, `reactive`, `invalid`, `not_done`; pregnancy: `positive`, `negative`, `invalid`, `not_done`; genotype: `AA`, `AS`, `AC`, `SS`, `SC`, `CC`, `invalid`, `not_done` |
+| `consented` | boolean | optional (default `false`): this test's own consent answer; no result needs it, as the registration's consent covers the sensitive tests |
+| `consentMethod` | `'self'` \| `'guardian'` | optional: who agreed |
+| `guardianName` | string | 1-100, optional |
+| `consentNoticeVersion` | string | optional: the website's sensitive-test notice version, `^[a-z0-9][a-z0-9.-]{2,63}$` |
+| `hivPretestCounselled` | boolean | HIV only, optional; `null` for every other test |
+| `repeatedAfterInvalid` | boolean | the result is a repeat with a new kit after an invalid one (default false) |
+| `resultGivenInPerson`, `posttestCounselled` | boolean | optional: the follow-up of a `reactive` or `positive` result (the website asks for them) |
+| `referredTo` | string | 1-200, optional: where a `reactive` or `positive` result was referred (the website asks for it) |
+| `testerName` | string | 1-100, optional: who did the test |
+| `counsellorName` | string | "Tested and counselled by": 1-100 (trimmed; may be the tester), optional for every test |
+| `testerTrained` | boolean | a tick that they are trained to test and counsel for this test: optional, never required; default `false` |
+
+Only `test` and `result` are required: nothing a person leaves empty stops a save (the owner's decision of
+2026-12-17, verbatim: "Just make sure no field is required not to be able to summit. Cause multiple people can be
+imputing things on the same simultaneously or after the other. They should be able to save at any point"). The
+website still asks for the consent, the counselling, the tester and a reactive or positive result's follow-up and
+gives the advice, and never blocks on them. Trained-tester status is not enforced in the app: the owner decided on
+2026-12-17 ("Remember "trained tester" rule should not be enforce. Not trained tester required cause they are all
+with our own verification methods") that the organisation verifies its testers itself; the clinical lead had asked
+for `counsellorName` and the `testerTrained` tick on every HIV, syphilis, HBsAg and anti-HCV result (sign-off of
+2026-12-17). The registration's consent covers the sensitive tests: the owner decided on 2026-12-17 ("Remove the
+consent tick, the age tick box at the registration covers it"), replacing the per-test consent tick the DPO had
+approved; the DPO is being told. Under 18 (the age of consent, confirmed by the clinical lead) the website still
+asks for a parent's or legal guardian's consent (`consentMethod: 'guardian'`, no "mature minor" exception); the
+API does not hold that age. A pregnancy test is refused only for a registration recorded as male (a
+registration's sex defaults to `unknown` and never changes, so `female`, `unknown` and `other` are allowed).
+
+`SensitiveTests`: `{ caseId, version, tests: [...] }`, `version` the set version (the highest row's), `tests` in
+the order above, each the entry's fields (`counsellorName` `null` when not given, `testerTrained` a boolean) plus `version` (the row's), `recordedAt`, `recordedByMembershipId` and
+`updatedAt`.
+
+Refusals (never with a result in them):
+
+| Status | Code | When |
+|---|---|---|
+| 400 | `VALIDATION_FAILED` | wrong shape, unknown test, result or field, too long, no entries or more than 7 |
+| 400 | `IDEMPOTENCY_KEY_REQUIRED` | no or malformed `Idempotency-Key` |
+| 404 | `OUTREACH_REGISTRATION_NOT_FOUND` | the registration is not visible to the session |
+| 409 | `OUTREACH_SENSITIVE_TEST_OFF` | a new or changed result for a test the owner switched off at the session facility (`details.test` names it); withdrawing a stored result as `not_done` is still allowed, and an entry identical to the stored result is skipped (nothing written), so re-sending it does not block the other tests in the body |
+| 409 | `OUTREACH_SENSITIVE_TESTS_EXIST` | no `If-Match`, but results exist |
+| 409 | `IDEMPOTENCY_CONFLICT` | the key was used for another body |
+| 409 | `OUTREACH_REGISTRATION_REDACTED` | the registration was redacted |
+| 412 | `VERSION_CONFLICT` | `If-Match` is not the current set version (or nothing exists yet) |
+| 422 | `OUTREACH_SENSITIVE_TEST_RESULT_INVALID` | a result the test does not have (`details`: `{ test, field: 'result' }`) |
+| 422 | `OUTREACH_SENSITIVE_TEST_INCOMPLETE` | HIV pre-test counselling on another test. `details` name the test and the field: `{ test, field: 'hivPretestCounselled' }`; a database check answers `{ field }` where one check is about one field (`testerName`, `counsellorName`, `guardianName`, `referredTo` for a blank or too-long text, `hivPretestCounselled`). Never a result. Nothing left empty answers this code |
+| 422 | `OUTREACH_SENSITIVE_TESTS_DUPLICATE` | a test listed twice |
+| 422 | `OUTREACH_PREGNANCY_TEST_NOT_APPLICABLE` | a pregnancy test for a registration recorded as male |
+| 423 | `OUTREACH_ORGANISER_SUSPENDED` | the outreach group is paused |
+| 428 | `IF_MATCH_REQUIRED` | `If-Match` present but not a positive version |
+
+The database checks every rule again (trigger `outreach.validate_registration_sensitive_tests`: 55000
+`OUTREACH_SENSITIVE_TEST_OFF`, 23514 `OUTREACH_PREGNANCY_TEST_NOT_APPLICABLE`, the version rule; the
+`registration_sensitive_tests_*` checks: each test's results, HIV-only pre-test counselling, the lengths and
+shapes; no check requires a field a person may leave empty). There is no delete
+route; the runtime holds no DELETE. When a registration is redacted (the retention sweep or support), its sensitive rows are deleted in the same
+transaction. Never exported: the export audit (48.x) counts registrations only, and the website keeps these
+results out of exports, slips, notes, the screening's readings, telemetry and the AI chat, and out of lists,
+cards and queue panels (shown only when a registration is opened; at most "Sensitive results waiting to send: N",
+with no values, as the clinical lead advised). Offline: on the
+Outreach site (volunteers' phones) the website saves a sensitive result on the device automatically when there is
+no signal, in its own IndexedDB database apart from the checks queue (14 days at most, removed once sent and on
+sign-out), and sends it later as an ordinary `PUT` with its `Idempotency-Key` and `If-Match`; on the hospital
+EHR (shared desktops) they are online only. The API treats a late save like any other (409/412 on a clash).
+
+Client: `getRegistrationSensitiveTests(caseId, context)` and `saveRegistrationSensitiveTests(caseId, tests,
+expectedVersion | undefined, context, idempotencyKey)` (types `SaveOutreachSensitiveTest`, every field
+but `test` and `result` optional, `OutreachRegistrationSensitiveTests`, `OutreachRegistrationSensitiveTestsResult`,
+`OutreachSensitiveTestField`); `OutreachApiProblem.details`
+carries a problem's plain-value `details` (`{ test, field }` above, `{ test }` on `OUTREACH_SENSITIVE_TEST_OFF`).
 
 ### 48.x Recording an export (no migration)
 

@@ -188,6 +188,11 @@ const acceptedMigrations = new Map([
   // ORD-11 order notices (lane D; Backend release J after release I and lane D's 0165-0167), booked as 0159, renumbered at integration (#258), unsigned.
   ['0168_order_notices.sql', 'bf2ef18e9eb811f135a26c2b56ef082fdeab31396b27e051b3f0b15f1d3a38bf'],
   ['0169_lab_request_groups.sql', 'f1735b496a50f9a7fd3fd6e1e6d33ddf7f6cc2895f25b4b8e23052a6cae0a871'],
+  // Outreach health checks (owner decisions of 2026-12-17; the clinical lead's review "approve with changes" and
+  // sign-off with one blocking condition; the DPO's approval): 0170 routine checks and 0171 sensitive test results,
+  // booked as 0222 and 0223 and renumbered to follow staging's last file (0169), unsigned.
+  ['0170_outreach_more_health_checks.sql', '9734bcefd1ab09dd24fe18a016502d5abde5d30fca9801c3f96d9ad27e87073f'],
+  ['0171_outreach_sensitive_tests.sql', '5ba89e4f5de9555adab5ee667f7ac2ce2a311c280c3a79ddfec4cef2c58cf0a4'],
   // CHW-1 (the community health worker role), numbered 0174 in release J and renumbered 0176 (#258, 17 December 2026), unsigned.
   ['0176_community_health_worker_role.sql', '10a7f128c07191db86d5237c4cde6724b8c6f40650a65ff9f844e1693773ffa9'],
 ])
