@@ -16,10 +16,13 @@
 --   4. ninStatus (patientHasVerifiedNinSql): a case with no patient yet is
 --      verified; a patient with a checked NIN is verified; a patient whose
 --      NIN was revoked, or who has none, is not;
---   5. who started each case (createdByName, SX-9's name rule): the login's
---      display name, else the staff record's full name (blank counts as
---      unset), and no name once the login is deleted or neither is set; a
---      disabled or locked login is still named, as SX-9 names past staff.
+--   5. who started each case (createdByName, the record name of rename B):
+--      the staff record's full name, or "<display name> (registered as <full
+--      name>)" when the login's display name differs from it (each trimmed,
+--      compared in NFC; blank counts as unset), the display name when the
+--      full name is unset, and no name once the login is deleted or neither
+--      is set; a disabled or locked login is still named, as SX-9 names past
+--      staff.
 --
 -- Each case records its outcome and the suite fails at the end listing every
 -- case whose outcome differs.
@@ -154,8 +157,12 @@ language sql stable as $$
              (registration.created_by_account_id = $2::uuid) as created_by_me,
              registration.created_by_membership_id::text as created_by_membership_id,
              case when starter_account.status = 'deleted' then null
-                  else coalesce(nullif(btrim(starter_account.display_name), ''),
-                                nullif(btrim(starter.full_name), '')) end as created_by_name
+                  when nullif(btrim(starter.full_name), '') is null then nullif(btrim(starter_account.display_name), '')
+                  when nullif(btrim(starter_account.display_name), '') is null
+                    or normalize(btrim(starter_account.display_name), nfc) = normalize(btrim(starter.full_name), nfc)
+                    then btrim(starter.full_name)
+                  else btrim(starter_account.display_name) || ' (registered as ' || btrim(starter.full_name) || ')'
+             end as created_by_name
            from identity.registration_cases registration
            left join identity.patients patient on patient.id = registration.resolved_patient_id
            left join identity.staff_facility_memberships starter_membership
@@ -346,32 +353,47 @@ end $f$;
 do $$
 begin
   set local session_replication_role = replica;
-  -- 5a: the login's display name wins over the staff record's, trimmed.
+  -- 5a: a display name that differs from the staff record's full name is shown with it, both trimmed.
   update auth.accounts set display_name = '  Ada at the Desk ' where id = 'a5100100-0000-4000-8000-000000000001';
   update identity.staff set full_name = 'Ada Staff Record' where id = 'a5100200-0000-4000-8000-000000000001';
-  -- 5a: a blank display name falls back to the staff record's full name.
+  -- 5a: a blank display name: the staff record's full name alone.
   update auth.accounts set display_name = '   ' where id = 'a5100100-0000-4000-8000-000000000002';
   update identity.staff set full_name = ' Bola Staff Record ' where id = 'a5100200-0000-4000-8000-000000000002';
   set local session_replication_role = origin;
-  perform pg_temp.list_case('5a display name first, else the staff full name, trimmed',
-    'c2:Ada at the Desk,c1:Ada at the Desk,c3:Bola Staff Record,c4:Ada at the Desk', pg_temp.names_as_approver());
+  perform pg_temp.list_case('5a the registered name, with the display name before it when they differ, trimmed',
+    'c2:Ada at the Desk (registered as Ada Staff Record),c1:Ada at the Desk (registered as Ada Staff Record),'
+    || 'c3:Bola Staff Record,c4:Ada at the Desk (registered as Ada Staff Record)', pg_temp.names_as_approver());
   set local session_replication_role = replica;
   update identity.staff set full_name = '' where id = 'a5100200-0000-4000-8000-000000000002';
   set local session_replication_role = origin;
-  perform pg_temp.list_case('5b neither name set: no name', 'c2:Ada at the Desk,c1:Ada at the Desk,c3:-,c4:Ada at the Desk',
-    pg_temp.names_as_approver());
+  perform pg_temp.list_case('5b neither name set: no name',
+    'c2:Ada at the Desk (registered as Ada Staff Record),c1:Ada at the Desk (registered as Ada Staff Record),c3:-,'
+    || 'c4:Ada at the Desk (registered as Ada Staff Record)', pg_temp.names_as_approver());
   set local session_replication_role = replica;
+  update auth.accounts set display_name = 'Bola at the Desk' where id = 'a5100100-0000-4000-8000-000000000002';
+  -- The same name in another Unicode form (a decomposed e and acute) is the same name: the registered name alone.
+  update auth.accounts set display_name = E'Ade\u0301 Desk' where id = 'a5100100-0000-4000-8000-000000000001';
+  update identity.staff set full_name = E' Ad\u00e9 Desk' where id = 'a5100200-0000-4000-8000-000000000001';
+  set local session_replication_role = origin;
+  perform pg_temp.list_case('5b2 a blank full name: the display name; equal names in NFC: the registered name',
+    E'c2:Ad\u00e9 Desk,c1:Ad\u00e9 Desk,c3:Bola at the Desk,c4:Ad\u00e9 Desk', pg_temp.names_as_approver());
+  set local session_replication_role = replica;
+  update auth.accounts set display_name = '   ' where id = 'a5100100-0000-4000-8000-000000000002';
+  update auth.accounts set display_name = '  Ada at the Desk ' where id = 'a5100100-0000-4000-8000-000000000001';
+  update identity.staff set full_name = 'Ada Staff Record' where id = 'a5100200-0000-4000-8000-000000000001';
   update identity.staff set full_name = 'Bola Desk' where id = 'a5100200-0000-4000-8000-000000000002';
   update auth.accounts set display_name = 'Bola Desk', status = 'deleted' where id = 'a5100100-0000-4000-8000-000000000002';
   set local session_replication_role = origin;
   perform pg_temp.list_case('5c a deleted login: no name, though both names are set',
-    'c2:Ada at the Desk,c1:Ada at the Desk,c3:-,c4:Ada at the Desk', pg_temp.names_as_approver());
+    'c2:Ada at the Desk (registered as Ada Staff Record),c1:Ada at the Desk (registered as Ada Staff Record),c3:-,'
+    || 'c4:Ada at the Desk (registered as Ada Staff Record)', pg_temp.names_as_approver());
   set local session_replication_role = replica;
   update auth.accounts set status = 'disabled' where id = 'a5100100-0000-4000-8000-000000000002';
   update auth.accounts set status = 'locked' where id = 'a5100100-0000-4000-8000-000000000001';
   set local session_replication_role = origin;
   perform pg_temp.list_case('5d a disabled or locked login is still named',
-    'c2:Ada at the Desk,c1:Ada at the Desk,c3:Bola Desk,c4:Ada at the Desk', pg_temp.names_as_approver());
+    'c2:Ada at the Desk (registered as Ada Staff Record),c1:Ada at the Desk (registered as Ada Staff Record),'
+    || 'c3:Bola Desk,c4:Ada at the Desk (registered as Ada Staff Record)', pg_temp.names_as_approver());
   -- Put the fixtures back.
   set local session_replication_role = replica;
   update auth.accounts set display_name = 'Ada Desk' where id = 'a5100100-0000-4000-8000-000000000001';
