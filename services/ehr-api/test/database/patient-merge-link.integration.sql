@@ -478,7 +478,7 @@ begin
   body := replace(body, 'directive.patient_id in (effective.patient_id, request_patient_id)',
     'directive.patient_id = request_patient_id');
   body := replace(body, 'effective.patient_id', 'request_patient_id');
-  body := regexp_replace(body, '\n  -- 0175 \(ID-8b\).*$', E'\n');
+  body := regexp_replace(body, '\n  -- 0173 \(ID-8b\).*$', E'\n');
   if md5(body) <> '732d11892dd4e27e1ff9093ae3b7de5a' then
     raise exception '0175 merge link suite failed: 0104''s gate could not be rebuilt (md5 %)', md5(body);
   end if;
