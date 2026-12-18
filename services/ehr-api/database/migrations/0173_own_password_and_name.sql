@@ -9,8 +9,9 @@
 -- and notice texts ("0173: ..."), the dollar-quote tag ($sx6own0173$) and
 -- the labels the file writes (the comments on its two tables and five
 -- functions, "0173 (SX-6): ..."; it writes no audit row of its own). No
--- function body this file makes or changes names a migration number, so
--- every md5 stayed; the file's sha256 changed. This file uses only objects
+-- function body this file makes or changes names a number this renumber
+-- changes (one body cites 0029's policy), so every md5 stayed; the file's
+-- sha256 changed. This file uses only objects
 -- of 0001, 0002, 0003, 0008, 0086, 0090, 0096, 0098, 0123 and 0139 (step 1
 -- below names each), and nothing 0154-0172 create or change, so it applies
 -- on 0001-0172 alike. The declaration in
