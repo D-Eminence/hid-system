@@ -173,7 +173,7 @@ describe('staff names (S3, SPEC 6.1)', () => {
     }
   });
 
-  it('shows a staff invitation\'s inviter by the registered name, or by both names as 0171 gives them (rename B)', () => {
+  it('shows a staff invitation\'s inviter by the registered name, or by both names as 0173 gives them (rename B)', () => {
     expect(shownStaffInviterName(' Ada Obi ')).toBe('Ada Obi');
     expect(shownStaffInviterName('Ada Shown (registered as Ada Obi)')).toBe('Ada Shown (registered as Ada Obi)');
     // The older rule alone refuses the brackets, so the combined name would show as no name.

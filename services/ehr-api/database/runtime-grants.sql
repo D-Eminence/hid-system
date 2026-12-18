@@ -2338,12 +2338,12 @@ revoke all on function outreach.validate_registration_sensitive_tests(),
   outreach.sensitive_tests_enabled(uuid) from public;
 
 -- Changing your own password while signed in and editing your own name
--- (0171, SX-6; design note on hid-system#258, 26 November 2026, and the
--- owner's decision of 7 December 2026), exactly as 0171 grants them: the
+-- (0173, SX-6; design note on hid-system#258, 26 November 2026, and the
+-- owner's decision of 7 December 2026), exactly as 0173 grants them: the
 -- password change, the name edit and the own profile version to the Identity
 -- runtime alone. The name rule auth.staff_person_name_acceptable and the
 -- record name identity.staff_record_name are executed by no role (the name
--- edit and the readers 0171 replaces run them as their owner). The six
+-- edit and the readers 0173 replaces run them as their owner). The six
 -- readers keep the grants given above. No role has any privilege on
 -- auth.staff_name_changes or auth.password_change_requests (row-level
 -- security on, no policy: only the three functions, as their owner, use

@@ -49,7 +49,7 @@
 --  15. support's list (C26) and review (C27): permissions, flags and their
 --      order, the 30-day counts, the facility filter, no patient, one review,
 --      the actions, the note removal and the platform audit row; rename B
---      (0171): the reporter, the accepter, a member who recorded work and the
+--      (0173): the reporter, the accepter, a member who recorded work and the
 --      reviewer, each by display name and registered name when they differ.
 -- Shared fixture of the P4c suites (each suite carries its own copy, so it
 -- runs alone). Synthetic values only; uuid prefix e4c.
@@ -1793,7 +1793,7 @@ select pg_temp.assert('0090''s columns of in-window reports: not late, no late f
      from wp_listed listed));
 select pg_temp.assert('no patient and no order content in the list', not exists (select 1 from wp_listed listed
   where row_to_json(listed)::text ~* '(Patience|Okafor|P4CPATP|Haemoglobin|Amoxicillin|1990-04-12)'));
--- Rename B (0171, the owner's decision of 7 December 2026): a report names the member who reported it, the one
+-- Rename B (0173, the owner's decision of 7 December 2026): a report names the member who reported it, the one
 -- who accepted the route and each member who recorded work on it by their registered names, with the display name
 -- before the registered one when the two differ (once trimmed); the names are put back after.
 set local session_replication_role = replica;
@@ -1899,7 +1899,7 @@ select pg_temp.assert('the reviewed reports leave the unreviewed list and show t
        from identity.admin_list_wrong_patient_reports('recent', null) listed
       where listed.route_id = current_setting('hid.test.lroute_1')::uuid));
 reset role;
--- Rename B (0171): a reviewer with a staff record is named by display name and registered name when the two differ.
+-- Rename B (0173): a reviewer with a staff record is named by display name and registered name when the two differ.
 -- The platform reviewer has none; one is added for this case and taken away after.
 set local session_replication_role = replica;
 insert into identity.staff (id, account_id, full_name, email, verification_status, default_role)

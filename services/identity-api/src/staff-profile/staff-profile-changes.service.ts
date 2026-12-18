@@ -51,7 +51,7 @@ export interface OwnPasswordChange {
 /**
  * The account-only context of SX-6's database calls, as the signed-in
  * invitation routes use it (accountOnlyContext): no facility and no
- * membership, purpose healthcare-operations; 0171's functions take the account
+ * membership, purpose healthcare-operations; 0173's functions take the account
  * from the session's subject.
  */
 export function ownAccountContext(request: HidRequest): DataAccessContext {
@@ -68,9 +68,9 @@ function iso(value: Date | string): string {
 }
 
 /**
- * SX-6 (0171): the signed-in staff member changes their own password, or
+ * SX-6 (0173): the signed-in staff member changes their own password, or
  * their own name. The database decides and writes each success and its audit
- * row (0171's functions); the controller writes the refusals' rows.
+ * row (0173's functions); the controller writes the refusals' rows.
  */
 @Injectable()
 export class StaffProfileChangesService implements BeforeApplicationShutdown {
@@ -111,7 +111,7 @@ export class StaffProfileChangesService implements BeforeApplicationShutdown {
    *  5. a new password under 12 characters: 400 PASSWORD_TOO_SHORT; the same
    *     as the current one: 400 PASSWORD_SAME_AS_CURRENT;
    *  6. the new argon2id hash, outside any transaction;
-   *  7. one transaction: 0171's auth.change_own_password (with the verified
+   *  7. one transaction: 0173's auth.change_own_password (with the verified
    *     hash as its compare-and-swap value and the renewed session's digest)
    *     and the lockout cleared; the access token of the renewed session is
    *     signed after it commits (TokenService.renewSignIn);
@@ -231,7 +231,7 @@ export class StaffProfileChangesService implements BeforeApplicationShutdown {
    * POST /identity/me/staff-profile: the name, trimmed and in NFC, must be a
    * person's name by the chosen-name rule, in one script (400
    * STAFF_NAME_INVALID, before the database, which checks its shape again);
-   * then 0171's auth.change_own_display_name in one transaction, which also
+   * then 0173's auth.change_own_display_name in one transaction, which also
    * refuses the current name after normalising it. Answers whether it was a
    * replay; the controller answers the SX-5 profile read after it.
    */

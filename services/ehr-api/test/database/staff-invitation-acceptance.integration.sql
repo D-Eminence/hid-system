@@ -14,7 +14,7 @@
 --   2. every account case, including a held membership and an only
 --      membership at a suspended facility ('unavailable'), ended memberships
 --      only ('dormant_staff', also pending_reset), and a typed-mode dormant
---      case answering link_required with no session; rename B (0171): when
+--      case answering link_required with no session; rename B (0173): when
 --      the inviter's display name differs from the registered name, the
 --      opened invitation, a signed-in preview and the administrator's
 --      invitations list name the inviter by both;
@@ -481,7 +481,7 @@ do $$ begin
   end if;
 end $$;
 
--- Rename B (0171, the owner's decision of 7 December 2026): facility 1's administrator, registered as Ada Accept
+-- Rename B (0173, the owner's decision of 7 December 2026): facility 1's administrator, registered as Ada Accept
 -- Admin, takes another display name. The page the invitee opens, a signed-in preview and the administrator's
 -- invitations list then name the inviter "<display name> (registered as <registered name>)". The name is put back
 -- after.

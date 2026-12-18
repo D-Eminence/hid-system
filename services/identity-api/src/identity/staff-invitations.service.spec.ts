@@ -393,7 +393,7 @@ describe('StaffInvitationsService', () => {
       expect(values[4]).toMatch(/^[0-9a-f]{64}$/);
     });
 
-    it('names an inviter whose display name differs from the registered one by both, as 0171 gives them', async () => {
+    it('names an inviter whose display name differs from the registered one by both, as 0173 gives them', async () => {
       const { service } = harness({ 'identity.open_staff_invitation': () => ({ rows: [{ ...openRow,
         inviter_name: 'Ada Shown (registered as Ada Obi)' }] }) });
       const opened = await service.open({ invitationId, token, turnstileAction: 'staff-invitation' }, httpRequest);

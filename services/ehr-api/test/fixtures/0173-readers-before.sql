@@ -1,8 +1,8 @@
--- The eight readers 0171 replaces (its B8), as release K leaves them and as
--- 0165-0170 keep them: pg_get_functiondef of each on a release J build
--- without 0171's B8. own-password-and-name-migration.integration.sql puts
+-- The eight readers 0173 replaces (its B8), as release K leaves them and as
+-- 0165-0172 keep them: pg_get_functiondef of each on a release J build
+-- without 0173's B8. own-password-and-name-migration.integration.sql puts
 -- them back with this file (CREATE OR REPLACE keeps each one's owner, grants
--- and comment) to run 0171 again on the state before it; 0171 then applies
+-- and comment) to run 0173 again on the state before it; 0173 then applies
 -- only if each body's md5 is the one it pins. Not a migration.
 CREATE OR REPLACE FUNCTION ehr.find_correctable_order_routes(requested_kind text, requested_reference text)
  RETURNS TABLE(route_id uuid, reference text, kind text, row_version bigint, effective_state text, ordering_facility_name text, accepted_at timestamp with time zone, completed_at timestamp with time zone, ended_at timestamp with time zone, ended_kind text, returned boolean, correction_state text, correctable_until timestamp with time zone, reported_at timestamp with time zone, report_late boolean, what_name text, accepted_by_name text, accepted_with text, returned_items jsonb)

@@ -43,7 +43,7 @@ export const CHOSEN_STAFF_PERSON_NAME = /^\p{L}[\p{L}\p{M}]*(?:[ '\-]\p{L}[\p{L}
 export const DEFAULT_IGNORABLE = /\p{Default_Ignorable_Code_Point}/u;
 
 /**
- * The name's shape, as 0171's auth.staff_person_name_acceptable checks it in
+ * The name's shape, as 0173's auth.staff_person_name_acceptable checks it in
  * the database: in NFC, no invisible code point, the chosen-name pattern,
  * 2-80 characters (UTF-16 code units, as JavaScript counts them) and no
  * reserved word. The one-script rule is identity-api's alone.
@@ -126,7 +126,7 @@ export function normalizeChosenStaffName(name: string): string {
 
 /**
  * A person's name someone chooses now (their own name, SX-6, or an invitee's,
- * typed by an administrator): the shape 0171 checks again in the database,
+ * typed by an administrator): the shape 0173 checks again in the database,
  * and one script.
  */
 export function acceptableChosenStaffName(name: string): boolean {
@@ -155,13 +155,13 @@ export function shownInviterName(name: string | null | undefined): string | null
   return acceptableStaffPersonName(trimmed) ? trimmed : null;
 }
 
-/** 0171's identity.staff_record_name when the display name differs from the registered one. */
+/** 0173's identity.staff_record_name when the display name differs from the registered one. */
 const REGISTERED_AS = /^(.+) \(registered as (.+)\)$/u;
 
 /**
  * The inviter of a staff invitation as its pages may show it (the page the
  * invitee opens and a signed-in preview), or null ("The facility
- * administrator"). Since 0171 the database names the inviter as records do
+ * administrator"). Since 0173 the database names the inviter as records do
  * (rename B, the owner's decision of 7 December 2026): the registered name,
  * or "<display name> (registered as <registered name>)" when the two differ.
  * Either is shown when each name in it reads as a person's name, by

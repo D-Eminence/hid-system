@@ -9,21 +9,21 @@ import {
 import { REFRESH_CREDENTIALS_CHANGED_SQL, SIGN_IN_ACCOUNT_UNCHANGED_SQL } from '../auth/token.service';
 import { FACILITY_STAFF_NAMES_SQL } from './facility-staff-names.service';
 
-// SX-6 (0171). The database suite (services/ehr-api/test/database/own-password-and-name.integration.sql, section 6)
-// runs Identity's own statements against a real 0171 schema as the Identity API runtime (SX-6's, TokenService's
+// SX-6 (0173). The database suite (services/ehr-api/test/database/own-password-and-name.integration.sql, section 6)
+// runs Identity's own statements against a real 0173 schema as the Identity API runtime (SX-6's, TokenService's
 // sign-in and refresh checks of Ola's S4 and N4, and SX-9's staff names list with the registered name of rename B);
-// this holds it to their exact text, in order, so a change here that the suite has not run fails. And 0171's name rule
+// this holds it to their exact text, in order, so a change here that the suite has not run fails. And 0173's name rule
 // (auth.staff_person_name_acceptable) is held to identity-api's staffNameShapeAcceptable: the same combining marks
 // (\p{M}), the same invisible code points (\p{Default_Ignorable_Code_Point}), NFC, each word starting with a letter,
 // the same reserved words, the same answers for the suite's names. identity-api's one-script rule
 // (acceptableChosenStaffName) is its own: the database accepts a superset, as a backstop. Fictional names only.
 
 const SUITE = readFileSync(join(__dirname, '../../../ehr-api/test/database/own-password-and-name.integration.sql'), 'utf8');
-const MIGRATION = readFileSync(join(__dirname, '../../../ehr-api/database/migrations/0171_own_password_and_name.sql'),
+const MIGRATION = readFileSync(join(__dirname, '../../../ehr-api/database/migrations/0173_own_password_and_name.sql'),
   'utf8');
 const normalized = (sql: string) => sql.replace(/\s+/g, ' ').trim();
 
-describe('the 0171 database suite runs Identity\'s SX-6 statements verbatim', () => {
+describe('the 0173 database suite runs Identity\'s SX-6 statements verbatim', () => {
   it('section 6 executes each statement, in this order, with the same text', () => {
     const executed = [...SUITE.matchAll(/execute \$sql\$([\s\S]*?)\$sql\$/g)].map(([, body]) => normalized(body!));
     expect(executed).toEqual([
@@ -38,11 +38,11 @@ describe('the 0171 database suite runs Identity\'s SX-6 statements verbatim', ()
     expect(start).toBeGreaterThan(0);
     const section = SUITE.slice(start, SUITE.indexOf('-- 7. The row locks', start));
     expect(section).toContain('set local role hid_identity_api_runtime;');
-    expect(section).toMatch(/pg_temp\.as_account\('synthetic:own-0171:v'/);
+    expect(section).toMatch(/pg_temp\.as_account\('synthetic:own-0173:v'/);
   });
 });
 
-/** The B3 body of 0171, from its CREATE to its closing $fn$. */
+/** The B3 body of 0173, from its CREATE to its closing $fn$. */
 const NAME_RULE = (() => {
   const start = MIGRATION.indexOf('create function auth.staff_person_name_acceptable(candidate text)');
   return MIGRATION.slice(start, MIGRATION.indexOf('$fn$;', start));
@@ -75,7 +75,7 @@ function javascriptSet(pattern: RegExp): Set<number> {
   return found;
 }
 
-describe('0171\'s name rule accepts the names identity-api accepts', () => {
+describe('0173\'s name rule accepts the names identity-api accepts', () => {
   it('its combining marks are exactly JavaScript\'s \\p{M} (Unicode 17.0)', () => {
     const marks = nameRuleMarks();
     expect(marks.size).toBeGreaterThan(2_000);
@@ -136,12 +136,12 @@ describe('0171\'s name rule accepts the names identity-api accepts', () => {
 });
 
 describe('.env.example lists SX-6\'s two settings, off', () => {
-  it('STAFF_PASSWORD_CHANGE_ENABLED and STAFF_NAME_CHANGE_ENABLED are false, after a note that 0171 comes first', () => {
+  it('STAFF_PASSWORD_CHANGE_ENABLED and STAFF_NAME_CHANGE_ENABLED are false, after a note that 0173 comes first', () => {
     const example = readFileSync(join(__dirname, '..', '..', '.env.example'), 'utf8');
     for (const name of ['STAFF_PASSWORD_CHANGE_ENABLED', 'STAFF_NAME_CHANGE_ENABLED']) {
       expect(example).toMatch(new RegExp(`^${name}=false$`, 'm'));
       const note = example.slice(0, example.indexOf(`${name}=false`)).split('\n\n').at(-1)!;
-      expect(note).toContain('only once migration 0171 is applied');
+      expect(note).toContain('only once migration 0173 is applied');
       expect(note).toContain(`HID_${name}`);
     }
   });

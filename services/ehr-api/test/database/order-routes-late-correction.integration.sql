@@ -1479,7 +1479,7 @@ select pg_temp.assert('d17: H6 keeps 0086''s route predicate word for word, read
        from pg_proc p where p.oid = 'ehr.order_route_access_allows(text,uuid,uuid,text)'::regprocedure));
 -- The functions every new, replaced or recreated body calls (a source scan
 -- for schema-qualified calls), apart from the new functions themselves: the
--- list 0090 pins in its section 0 c (MG3). 0171 (SX-6) later makes
+-- list 0090 pins in its section 0 c (MG3). 0173 (SX-6) later makes
 -- ehr.find_correctable_order_routes and identity.admin_list_wrong_patient_reports
 -- name staff through its identity.staff_record_name, which its own suites
 -- check, so that one is left out here too.
@@ -1993,7 +1993,7 @@ select pg_temp.assert('d17 lookup: the Pharmacy finds its accepted prescriptions
   and pg_temp.look('g2s-rx', 'prescription', pg_temp.ref('g2s')) = 0);
 reset role;
 select pg_temp.assert('d17 lookup: it writes nothing', pg_temp.footprint17() = current_setting('hid.test.footprint_lookup'));
--- Rename B (0171, the owner's decision of 7 December 2026): the member who accepted the route is named by the
+-- Rename B (0173, the owner's decision of 7 December 2026): the member who accepted the route is named by the
 -- registered name, with the display name before it when the two differ; the name is put back after.
 set local session_replication_role = replica;
 update auth.accounts set display_name = 'Kemi Shown Fictional' where lower(email) = 'kemi@p4c-lab.invalid';

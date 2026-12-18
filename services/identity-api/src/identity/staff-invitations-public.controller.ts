@@ -38,7 +38,7 @@ export class StaffInvitationsPublicController {
    * email, expiresAt, accountCase, linkRequired }, plus the acceptance cookie
    * for a new or dormant account opened by its link. inviterName is the
    * inviter's registered name, or "<display name> (registered as <registered
-   * name>)" when the two differ (0171, rename B); null when either does not
+   * name>)" when the two differ (0173, rename B); null when either does not
    * read as a person's name.
    */
   @Post('open')
