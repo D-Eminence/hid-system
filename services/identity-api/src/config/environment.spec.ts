@@ -50,6 +50,23 @@ describe('Identity production database transport', () => {
       OUTREACH_HEALTH_ID_VOLUNTEER_DAILY_MAX: 1500, OUTREACH_HEALTH_ID_CREATIONS_PER_HOUR: 1000 });
   });
 
+  it('gives patient sign-up a per-network ceiling of 1000 by default, and falls back to it for an unset, empty or invalid value', () => {
+    production();
+    expect(getEnvironment().PATIENT_SIGNUP_NETWORK_MAX).toBe(1000);
+    for (const invalid of ['', ' ', '0', '-5', '2.5', 'abc', '1e3', '5001', '999999', 'Infinity', 'NaN']) {
+      resetEnvironmentForTests();
+      process.env.PATIENT_SIGNUP_NETWORK_MAX = invalid;
+      expect(getEnvironment().PATIENT_SIGNUP_NETWORK_MAX).toBe(1000);
+    }
+    for (const [value, parsed] of [['1', 1], [' 30 ', 30], ['5000', 5000]] as const) {
+      resetEnvironmentForTests();
+      process.env.PATIENT_SIGNUP_NETWORK_MAX = value;
+      expect(getEnvironment().PATIENT_SIGNUP_NETWORK_MAX).toBe(parsed);
+    }
+    // The NIN path's own per-network limit is a separate setting, unchanged.
+    expect(getEnvironment().OTP_RATE_MAX_REQUESTS).toBe(5);
+  });
+
 
   it('rejects database URL TLS overrides and a global verification bypass', () => {
     production(); process.env.DATABASE_URL += '?sslmode=no-verify'; resetEnvironmentForTests();
