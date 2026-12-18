@@ -1505,6 +1505,79 @@ The output lists the S3 reads, `kms:Decrypt`, `ecr:GetAuthorizationToken`
 and the three pull actions, and no other action. The next rescan run on
 `staging-novu-ci-20261005` then logs in to ECR and pulls.
 
+### Re-pin read role: the website's automatic re-pin
+
+The website's automatic re-pin (owner decision Q94 5; health's
+`.github/workflows/production-backend-repin.yml` on `main`, running
+`scripts/production_deployment_repin.py`) has used the release-read role. On
+4 Dec its dry run was refused with `AWS_AccessDeniedException`: the script
+reads the production row of the deployment lease (`dynamodb:GetItem`), which
+the release-read role does not allow. Branch `feature/repin-read-role` gives
+the re-pin its own role, `hid-staging-github-repin-read`, so the release-read
+role's image pulls stay off health's `main`. The release-read role itself is
+unchanged (its trust is the separate 2 Dec finding).
+
+What the script calls, and so what the role allows (inline policy
+`website-repin-read`):
+- `sts:GetCallerIdentity`, to check the account (needs no permission);
+- `s3:GetObject` on `production/current.json` and
+  `production/releases/*/complete.json` in the release bucket: the index and
+  the two receipts it names. No `ListBucket` (a receipt not yet written
+  answers AccessDenied, which the script reads as "not yet") and no version
+  reads;
+- `kms:Decrypt` on the release key, through S3 only;
+- `dynamodb:GetItem` on `hid-staging-deployment-leases`, the row
+  `hid-production` only (`dynamodb:LeadingKeys`).
+
+Nothing else: no write, no ECR, no other bucket path or table row.
+
+Trust: GitHub's OIDC provider, `aud` `sts.amazonaws.com`, and all
+`StringEquals` (a missing claim fails closed):
+- `sub` = `repo:D-Eminence@182018869/health@1428636965:ref:refs/heads/main`
+  (the frontend subject the deploy and release-read roles use; the re-pin's
+  jobs have no `environment:`);
+- `ref` = `refs/heads/main`;
+- `job_workflow_ref` =
+  `D-Eminence/health/.github/workflows/production-backend-repin.yml@refs/heads/main`,
+  so no other workflow on health's `main` can assume it, as the rescan status
+  writer's trust does for its workflow.
+
+`tests/production-automation.tftest.hcl` pins the rendered trust and policy,
+and `tests/test_production_repin_read_role.py` pins the source.
+
+#### Expected plan
+
+From this branch the plan adds exactly two resources:
+`module.application.aws_iam_role.repin_read[0]` and
+`module.application.aws_iam_role_policy.repin_read[0]`, and the output
+`deployment_automation_configuration` gains `repin_read_role_arn`. Nothing is
+updated, replaced or destroyed by this branch; the release-read role and its
+policy are unchanged. Stop and report any other change to these roles.
+
+#### After apply
+
+1. Read the new role's ARN: `terraform output -json deployment_automation_configuration`,
+   field `repin_read_role_arn`.
+2. In the health repository's Actions variables, add
+   `PRODUCTION_REPIN_READ_ROLE_ARN` with that ARN. Leave
+   `PRODUCTION_RELEASE_READ_ROLE_ARN` as it is: health's frontend rollback
+   (`production-frontend-rollback.yml`) still assumes the release-read role
+   with it, and the re-pin role's trust refuses any other workflow.
+3. Merge the health change that points the re-pin workflow at the new
+   variable (branch `feature/repin-read-role` in health; until then the re-pin
+   keeps assuming the release-read role and keeps being refused).
+4. Run health's "Re-pin the website to the live backend" by hand with
+   `dry_run` on. It should print an action (`none`, `repin` or `dispatch`)
+   with a reason, not `refused` with an AWS code.
+
+```powershell
+aws iam get-role-policy --role-name hid-staging-github-repin-read --policy-name website-repin-read --query "PolicyDocument.Statement[].Action" --output json
+aws iam get-role --role-name hid-staging-github-repin-read --query "Role.AssumeRolePolicyDocument.Statement[0].Condition" --output json
+```
+
+The first lists `s3:GetObject`, `kms:Decrypt` and `dynamodb:GetItem` only; the
+second shows the four conditions above.
+
 ## 5. Build flow and deployment controls
 
 ### What runs automatically
