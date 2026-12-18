@@ -358,12 +358,17 @@ ecr_tagged_image_expiry_days   = 90
 database_multi_az = true
 
 # Backend error reporting (Sentry, EU project hid-backend; owner, 4 Nov 2026).
-# A DSN is a public client key, not a secret. Every backend service reports
-# scrubbed errors only (error type, stack, route template). The nginx gateway
-# runs no Sentry code.
+# A DSN is a public client key, not a secret. Every listed backend service
+# reports scrubbed errors only (error type, stack, route template). The nginx
+# gateway runs no Sentry code. event-dispatcher is not listed (monitoring plan,
+# owner 3 Dec 2026; replaces #372): it has no 443 egress, so its DSN never sent
+# anything, and its terminal failures, loop errors and persistence failures
+# alarm through CloudWatch. ocr-worker stays: its STARTUP_FAILED,
+# WORKER_INTERNAL_ERROR and claim-loop captures reach Sentry today. It leaves
+# only by a later owner decision, once its startup-failed, loop-errors and
+# internal-errors alarms are applied and proven to deliver.
 sentry_dsns = {
   ehr-api             = "https://275126d38e2c03a57cb709129a6ea86c@o4512373598519296.ingest.de.sentry.io/4512373635219536"
-  event-dispatcher    = "https://275126d38e2c03a57cb709129a6ea86c@o4512373598519296.ingest.de.sentry.io/4512373635219536"
   identity-api        = "https://275126d38e2c03a57cb709129a6ea86c@o4512373598519296.ingest.de.sentry.io/4512373635219536"
   lab-api             = "https://275126d38e2c03a57cb709129a6ea86c@o4512373598519296.ingest.de.sentry.io/4512373635219536"
   notification-api    = "https://275126d38e2c03a57cb709129a6ea86c@o4512373598519296.ingest.de.sentry.io/4512373635219536"
@@ -374,6 +379,14 @@ sentry_dsns = {
   pharmacy-api        = "https://275126d38e2c03a57cb709129a6ea86c@o4512373598519296.ingest.de.sentry.io/4512373635219536"
   support-api         = "https://275126d38e2c03a57cb709129a6ea86c@o4512373598519296.ingest.de.sentry.io/4512373635219536"
 }
+
+# Public-site visits on the admin dashboard (monitoring plan, owner 3 Dec
+# 2026): Cloudflare Web Analytics for healthidentitydirectory.com only. Not
+# secrets. Store the token in /hid/production/cloudflare-analytics-read first
+# (see DEVOPS_HANDOVER.md "Operations health"), then set both tags; while
+# either is empty identity-api gets nothing and the card says not configured.
+cloudflare_account_tag            = ""
+cloudflare_web_analytics_site_tag = ""
 
 # Document virus scanning: this account's Lambda limit is 10 until AWS raises
 # it, and AWS refuses any reservation below its minimum unreserved, so the

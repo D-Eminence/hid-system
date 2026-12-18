@@ -113,10 +113,7 @@ resource "aws_ecs_task_definition" "production" {
           value = value
         }
       ]
-      secrets = [for spec in local.workload_secret_specs[each.key] : {
-        name      = spec.name
-        valueFrom = "${spec.arn}:${spec.key}::"
-      }]
+      secrets = local.workload_secret_bindings[each.key]
       portMappings = each.value.port == 0 ? [] : [{
         containerPort = each.value.port
         hostPort      = each.value.port

@@ -137,6 +137,15 @@ output "provider_log_groups" {
   } : {}
 }
 
+output "service_log_groups" {
+  description = "Log group per running service, for the operations metric filters."
+  value       = { for name, group in aws_cloudwatch_log_group.workload : name => group.name }
+}
+
+output "workload_issuer_function_name" {
+  value = try(aws_lambda_function.workload_issuer[0].function_name, null)
+}
+
 output "ocr_worker_log_group" {
   value = try(aws_cloudwatch_log_group.workload["ocr-worker"].name, null)
 }
