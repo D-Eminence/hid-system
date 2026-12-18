@@ -32,7 +32,9 @@ export const CONSENT_METHODS = ['verbal_read_aloud', 'self_ticked', 'guardian'] 
  * The person's agreement to be registered (plan PR-1/PR-4): which notice they
  * were given, in which language and how they agreed. Required at an outreach
  * group's facility; the database refuses a registration there without it.
- * A guardian's name is required for anyone under 18.
+ * Also required for a community health worker's registration (CHW-1,
+ * outreach-api only; the database does not check it at a hospital). A
+ * guardian's name is required for anyone under 18.
  */
 export class RegistrationConsentDto {
   @IsString() @Matches(/^[a-z0-9][a-z0-9.-]{2,63}$/, { message: 'Reload the page to see the current registration notice' })
@@ -98,7 +100,11 @@ export class CreateRegistrationCaseDto {
   @MaxLength(100)
   area?: string;
 
-  /** Required at an outreach group's facility (the service and the database check). */
+  /**
+   * Required at an outreach group's facility (the service and the database
+   * check), and for a community health worker's registration (outreach-api
+   * only).
+   */
   @IsOptional()
   @ValidateNested()
   @Type(() => RegistrationConsentDto)
