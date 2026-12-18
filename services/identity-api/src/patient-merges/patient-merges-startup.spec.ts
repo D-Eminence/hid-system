@@ -15,13 +15,13 @@ import { PatientMergesModule } from './patient-merges.module';
 import { PatientMergesService } from './patient-merges.service';
 
 // With PATIENT_MERGE_REQUESTS_ENABLED=true, Identity starts only on a definite
-// answer that it may execute each of 0172's five functions, so a deploy made
-// before 0172 (or before its grants) rolls back and the old tasks keep serving.
+// answer that it may execute each of 0174's five functions, so a deploy made
+// before 0174 (or before its grants) rolls back and the old tasks keep serving.
 
 type Row = Record<string, boolean | null>;
 const ALL: Row = { function_0: true, function_1: true, function_2: true, function_3: true, function_4: true };
 
-describe('the start-up check of PATIENT_MERGE_REQUESTS_ENABLED (ID-8a, 0172)', () => {
+describe('the start-up check of PATIENT_MERGE_REQUESTS_ENABLED (ID-8a, 0174)', () => {
   const original = { ...process.env };
   let warn: jest.SpyInstance;
   let pause: jest.SpyInstance;
@@ -103,7 +103,7 @@ describe('the start-up check of PATIENT_MERGE_REQUESTS_ENABLED (ID-8a, 0172)', (
         const failure = await subject.onModuleInit().then(() => undefined, (error: unknown) => error);
         expect(failure).toBeInstanceOf(Error);
         expect((failure as Error).message).toContain(signature);
-        expect((failure as Error).message).toContain('0172');
+        expect((failure as Error).message).toContain('0174');
         for (const other of PATIENT_MERGE_FUNCTIONS.filter((name) => name !== signature)) {
           expect((failure as Error).message).not.toContain(other);
         }
@@ -146,12 +146,12 @@ describe('the start-up check of PATIENT_MERGE_REQUESTS_ENABLED (ID-8a, 0172)', (
   it('.env.example documents the setting, off, as the code\'s default', () => {
     const example = readFileSync(join(__dirname, '../../.env.example'), 'utf8');
     expect(/^PATIENT_MERGE_REQUESTS_ENABLED=(.*)$/m.exec(example)?.[1]).toBe('false');
-    expect(example).toMatch(/# Merge requests and the review list \(ID-8a, 0172\)\.[^]*?PATIENT_MERGE_REQUESTS_ENABLED=false/);
+    expect(example).toMatch(/# Merge requests and the review list \(ID-8a, 0174\)\.[^]*?PATIENT_MERGE_REQUESTS_ENABLED=false/);
     environment(undefined);
     expect(getEnvironment().PATIENT_MERGE_REQUESTS_ENABLED).toBe(false);
   });
 
-  describe('PATIENT_MERGE_APPROVE_ENABLED (ID-8b, 0173)', () => {
+  describe('PATIENT_MERGE_APPROVE_ENABLED (ID-8b, 0175)', () => {
     const SEVEN: Row = { ...ALL, function_5: true, function_6: true };
 
     it.each(['TRUE', '1', 'yes', 'on', '', ' true'])('refuses to boot on %j: only true or false', (value) => {
@@ -168,7 +168,7 @@ describe('the start-up check of PATIENT_MERGE_REQUESTS_ENABLED (ID-8a, 0172)', (
       expect(getEnvironment().PATIENT_MERGE_APPROVE_ENABLED).toBe(true);
     });
 
-    it('off: asks about 0172\'s five only, and starts while approve and undo are missing', async () => {
+    it('off: asks about 0174\'s five only, and starts while approve and undo are missing', async () => {
       environment('true', 'false');
       const { database, subject } = check(ALL);
       await expect(subject.onModuleInit()).resolves.toBeUndefined();
@@ -177,7 +177,7 @@ describe('the start-up check of PATIENT_MERGE_REQUESTS_ENABLED (ID-8a, 0172)', (
       expect(sql).not.toContain('undo_patient_merge');
     });
 
-    it('on: asks about the seven, 0172\'s five then approve and undo with their argument lists, and starts', async () => {
+    it('on: asks about the seven, 0174\'s five then approve and undo with their argument lists, and starts', async () => {
       environment('true', 'true');
       const { database, subject } = check(SEVEN);
       await expect(subject.onModuleInit()).resolves.toBeUndefined();
@@ -194,7 +194,7 @@ describe('the start-up check of PATIENT_MERGE_REQUESTS_ENABLED (ID-8a, 0172)', (
     });
 
     it.each([['approve', 5], ['undo', 6]] as const)(
-      'on: refuses to start when %s is missing or not granted, naming it, 0173 and the setting', async (command, index) => {
+      'on: refuses to start when %s is missing or not granted, naming it, 0175 and the setting', async (command, index) => {
         environment('true', 'true');
         for (const value of [false, null]) {
           const { subject } = check({ ...SEVEN, [`function_${index}`]: value });
@@ -202,7 +202,7 @@ describe('the start-up check of PATIENT_MERGE_REQUESTS_ENABLED (ID-8a, 0172)', (
           expect(failure).toBeInstanceOf(Error);
           const message = (failure as Error).message;
           expect(message).toContain(PATIENT_MERGE_ID8B_SIGNATURES[command]);
-          expect(message).toContain('0173');
+          expect(message).toContain('0175');
           expect(message).toContain('PATIENT_MERGE_APPROVE_ENABLED=false');
           for (const other of PATIENT_MERGE_APPROVE_STARTUP_FUNCTIONS.filter((name) => name !== PATIENT_MERGE_ID8B_SIGNATURES[command])) {
             expect(message).not.toContain(other);
@@ -210,10 +210,10 @@ describe('the start-up check of PATIENT_MERGE_REQUESTS_ENABLED (ID-8a, 0172)', (
         }
       });
 
-    it('on: a missing 0172 function is still named as 0172\'s', async () => {
+    it('on: a missing 0174 function is still named as 0174\'s', async () => {
       environment('true', 'true');
       const { subject } = check({ ...SEVEN, function_3: false });
-      await expect(subject.onModuleInit()).rejects.toThrow(/refuse_patient_merge[^]*0172/);
+      await expect(subject.onModuleInit()).rejects.toThrow(/refuse_patient_merge[^]*0174/);
     });
 
     it('on, with the requests setting off: reads nothing and starts (every route answers 404)', async () => {
@@ -226,14 +226,14 @@ describe('the start-up check of PATIENT_MERGE_REQUESTS_ENABLED (ID-8a, 0172)', (
     it('on: an unreachable database refuses to start after the tries, saying which settings asked', async () => {
       environment('true', 'true');
       const { database, subject } = check(Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }));
-      await expect(subject.onModuleInit()).rejects.toThrow(/PATIENT_MERGE_APPROVE_ENABLED[^]*0173/);
+      await expect(subject.onModuleInit()).rejects.toThrow(/PATIENT_MERGE_APPROVE_ENABLED[^]*0175/);
       expect(database.query).toHaveBeenCalledTimes(PATIENT_MERGE_STARTUP_ATTEMPTS);
     });
 
     it('.env.example documents the setting, off, as the code\'s default', () => {
       const example = readFileSync(join(__dirname, '../../.env.example'), 'utf8');
       expect(/^PATIENT_MERGE_APPROVE_ENABLED=(.*)$/m.exec(example)?.[1]).toBe('false');
-      expect(example).toMatch(/# Approve and undo of a merge request \(ID-8b, 0173\)[^]*?PATIENT_MERGE_APPROVE_ENABLED=false/);
+      expect(example).toMatch(/# Approve and undo of a merge request \(ID-8b, 0175\)[^]*?PATIENT_MERGE_APPROVE_ENABLED=false/);
       environment(undefined);
       expect(getEnvironment().PATIENT_MERGE_APPROVE_ENABLED).toBe(false);
     });

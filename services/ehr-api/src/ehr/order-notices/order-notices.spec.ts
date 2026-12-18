@@ -275,7 +275,7 @@ describe('ORD-11 GET list', () => {
       .toEqual([[true, false, patientId], [false, true, null]]);
   });
 
-  it('ID-8b (Q9): on a schema without 0173 the list and Seen read false for from_merged_record', () => {
+  it('ID-8b (Q9): on a schema without 0175 the list and Seen read false for from_merged_record', () => {
     expect(orderNoticeSql(ORDER_NOTICES_LIST_SQL, true)).toBe(ORDER_NOTICES_LIST_SQL);
     expect(ORDER_NOTICES_LIST_SQL).toContain(', from_merged_record, has_more');
     expect(orderNoticeSql(ORDER_NOTICES_LIST_SQL, false)).toContain(', false as from_merged_record, has_more');

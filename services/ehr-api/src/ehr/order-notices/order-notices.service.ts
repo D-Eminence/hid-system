@@ -41,9 +41,9 @@ export const ORDER_NOTICES_READ_SQL = 'select ehr.mark_order_notices_read($1::uu
 export const ORDER_NOTICE_SEEN_SQL = `select ${NOTICE_COLUMNS}, from_merged_record
   from ehr.mark_order_notice_seen($1::uuid)`;
 /**
- * ID-8b (0173, Q9): 0173 makes the list and Seen again with one more column,
+ * ID-8b (0175, Q9): 0175 makes the list and Seen again with one more column,
  * from_merged_record (the card names the kept record for an order of a
- * record merged into it). On a schema without 0173 (no
+ * record merged into it). On a schema without 0175 (no
  * identity.patient_record_ids, which the same file installs, as each staff
  * transaction's opening statement finds) the same statements read false in
  * its place, so this image runs on either schema.

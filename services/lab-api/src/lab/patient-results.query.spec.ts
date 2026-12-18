@@ -10,7 +10,7 @@ const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 // three o's ("Kò gbó oògùn").
 const KOGBOOGUN = `${anyAccents('kogb', '[ -]*')}(?:[ -]*${anyAccents('o')}){1,3}[ -]*${anyAccents('gun', '[ -]*')}`;
 // The text of PATIENT_LAB_QUERY at 34d69557 (sha256 b58a3981dd83affda7f7a685bc86fba05adb0a3374ff9f85cc2835c6be2b2039),
-// which the staff chat kept unchanged until ID-8b (0173) changed it on purpose: the chart's record ids
+// which the staff chat kept unchanged until ID-8b (0175) changed it on purpose: the chart's record ids
 // (identity.patient_record_ids, once, from the materialized `chart` CTE) in place of `r.patient_id=$1`, and each row's
 // `patientId` (for the audit row only) and `fromMergedRecord`. Nothing else in the text changed.
 const STAFF_LAB_QUERY_SHA256 = 'e5f688e7216e036a9e7b8c13cac27a8e97a9a272522ec9b115a495a23a247dc8';
@@ -815,7 +815,7 @@ describe("Ola's calls for round 2: one-letter typos and accents, made as ehr-api
   });
 });
 
-describe('ID-8b (0173): the staff query reads the chart\'s linked records; the patient\'s own does not', () => {
+describe('ID-8b (0175): the staff query reads the chart\'s linked records; the patient\'s own does not', () => {
   it('calls identity.patient_record_ids once per statement, with the chart patient bound once', () => {
     expect(STAFF_LAB_QUERY.split('identity.patient_record_ids(')).toHaveLength(2);
     expect(STAFF_LAB_QUERY).toMatch(/^with chart as materialized \(select \(select identity\.patient_record_ids\(\$1::uuid\)\)::uuid\[\] as record_ids\)/);

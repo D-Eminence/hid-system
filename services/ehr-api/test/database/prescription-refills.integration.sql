@@ -242,7 +242,7 @@ begin
   -- commercial.hook_pharmacy_acceptance(), which reads a prescription's
   -- price, is on the list as well. 0168 (ORD-11) adds its list and Seen,
   -- which read an order only for the session's own notices (the
-  -- order-notices suite, and that case 8). ID-8b's 0173 adds
+  -- order-notices suite, and that case 8). ID-8b's 0175 adds
   -- identity.approve_patient_merge, which reads a prescription's maker
   -- only under 0145's marker and which only the Identity runtime may run
   -- (that case 8). Nothing else is on the list.

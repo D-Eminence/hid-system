@@ -379,8 +379,8 @@ drop function ehr.ed_arrive(text, uuid, text, timestamptz, smallint, text, text,
   ehr.visit_queue_ed_board_off_update(uuid, bigint, text, smallint, boolean, uuid, boolean);
 drop table ehr.ed_attendance_events, ehr.ed_attendances;
 drop function ehr.ed_attendance_events_immutable();
--- On a build with 0173 (ID-8b), 0163 pins 0145's decide_unknown_patient, which 0173 replaced: put 0145's body back for
--- this transaction (0173's two edits reversed, checked by 0145's md5).
+-- On a build with 0175 (ID-8b), 0163 pins 0145's decide_unknown_patient, which 0175 replaced: put 0145's body back for
+-- this transaction (0175's two edits reversed, checked by 0145's md5).
 do $$
 declare
   decide constant regprocedure := 'identity.decide_unknown_patient(uuid,text,bigint,text,text,text)';

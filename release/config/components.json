@@ -95,7 +95,7 @@
   ],
   "migration": {
     "first": "0001",
-    "last": "0173",
+    "last": "0175",
     "count": 174,
     "files": [
       {
@@ -787,12 +787,12 @@
         "sha256": "5ba89e4f5de9555adab5ee667f7ac2ce2a311c280c3a79ddfec4cef2c58cf0a4"
       },
       {
-        "name": "0172_patient_merge_requests.sql",
-        "sha256": "f624e9807425e5480831401dc9087fd1e5947560101681fca5bc3f8a7a83d197"
+        "name": "0174_patient_merge_requests.sql",
+        "sha256": "f412d878123421f296850777276a45ece28199580352936741a863f722f645a7"
       },
       {
-        "name": "0173_patient_merge_link.sql",
-        "sha256": "6cba60a1aeef73610adbb3d140f6b370457a919e9ac3743441ade4e54759170f"
+        "name": "0175_patient_merge_link.sql",
+        "sha256": "235092b46a9f33202e80e14841482ad3c4ad90b748ad8a322096bc2e22acc4bb"
       }
     ]
   },

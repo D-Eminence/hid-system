@@ -228,7 +228,7 @@ begin
   -- Billing's 0162 adds its acceptance hook,
   -- commercial.hook_pharmacy_acceptance(), which reads only the accepted
   -- prescription's quantity and unit to price its bill line (its suite,
-  -- patient-billing, case 8), as 0154's 1d accepts it. ID-8b's 0173 adds
+  -- patient-billing, case 8), as 0154's 1d accepts it. ID-8b's 0175 adds
   -- identity.approve_patient_merge: it reads a prescription's maker for the
   -- source's own pharmacy claims only under 0145's marker, and only the
   -- Identity runtime may run it (own-facility-pharmacy-lab-work, case 8).
