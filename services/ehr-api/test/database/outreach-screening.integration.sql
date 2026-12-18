@@ -4,8 +4,14 @@
 -- members only), versioned, range-checked, never deleted by the runtime and
 -- deleted when the registration is redacted; the registration's area (set
 -- once, cleared on redaction); the outreach-group notes cap at 1000; the
--- organiser terms 2026-11-01 and 2026-11-14. Rollback-only. Fictional people
--- and places only; ids start 5c0.
+-- organiser terms 2026-11-01 and 2026-11-14. Since 0170, the routine checks
+-- it adds (breathing rate, oxygen saturation, haemoglobin, PCV, urine protein
+-- and glucose, cholesterol, meter limits for haemoglobin, blood sugar and
+-- cholesterol): their range edges, an update under the version rule, the
+-- replaced blood sugar and referral checks (a part left incomplete that still
+-- means something saves: the owner's decision of 17 December 2026), and
+-- redaction with the row. Rollback-only. Fictional people and places only;
+-- ids start 5c0.
 --
 -- Fixtures are inserted with session_replication_role = replica (the
 -- retention suite's). Every case runs as the production runtime role under
@@ -256,6 +262,21 @@ select pg_temp.organiser('1h the runtime never deletes a screening', '42501: per
   $s$delete from outreach.registration_screenings where registration_case_id = '5c080000-0000-4000-8000-000000000005'$s$,
   false, 'statement');
 select pg_temp.organiser('1i an empty screening is allowed', 'rows 1', pg_temp.screen_insert(3, '', ''), false, 'count');
+-- 0170's checks: an update of registration 5 to version 3 that records them all, kept (5b's redaction takes it).
+select pg_temp.organiser('1j the next version records 0170''s checks', 'rows 1',
+  $s$update outreach.registration_screenings set respiratory_rate = 18, spo2_percent = 97, haemoglobin_g_dl = 12.4,
+      pcv_percent = 37, urine_protein = 'trace', urine_glucose = 'negative', cholesterol_value = 5.2,
+      cholesterol_unit = 'mmol/L', version = 3, idempotency_key = 'screening-suite-key-0003', request_sha256 = repeat('d', 64)
+      where registration_case_id = '5c080000-0000-4000-8000-000000000005' and version = 2$s$, true, 'count');
+select pg_temp.organiser('1k they read back with the version rule intact',
+  '18/97/12.4/37/trace/negative/5.2/mmol/L/3/90',
+  $s$select concat_ws('/', respiratory_rate, spo2_percent, haemoglobin_g_dl, pcv_percent, urine_protein, urine_glucose,
+        cholesterol_value, cholesterol_unit, version, pulse_bpm)
+      from outreach.registration_screenings where registration_case_id = '5c080000-0000-4000-8000-000000000005'$s$);
+select pg_temp.organiser('1l an update of 0170''s checks that skips a version is still refused',
+  '23514: OUTREACH_SCREENING_VERSION_INVALID',
+  $s$update outreach.registration_screenings set respiratory_rate = 20, version = 5
+      where registration_case_id = '5c080000-0000-4000-8000-000000000005'$s$, false, 'statement');
 
 -- 2. Plausible ranges and completeness.
 select pg_temp.organiser('2a systolic 400', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_bp_systolic_check"',
@@ -272,8 +293,13 @@ select pg_temp.organiser('2f glucose 110 mg/dL is fine', 'ok',
   pg_temp.screen_insert(3, 'glucose_value, glucose_unit, glucose_timing', '110, ''mg/dL'', ''fasting'''), false, 'statement');
 select pg_temp.organiser('2g temperature 50', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_temperature_c_check"',
   pg_temp.screen_insert(3, 'temperature_c', '50'), false, 'statement');
-select pg_temp.organiser('2h referred to, not referred', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_referral_ck"',
+-- Since 0170 "referred to" saves while "referred" is unanswered; only "not referred" with a place is refused.
+select pg_temp.organiser('2h referred to, "referred" no', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_referral_ck"',
+  pg_temp.screen_insert(3, 'referred, referred_to', 'false, ''Ilorin General Hospital'''), false, 'statement');
+select pg_temp.organiser('2h2 referred to, "referred" unanswered, is fine', 'ok',
   pg_temp.screen_insert(3, 'referred_to', '''Ilorin General Hospital'''), false, 'statement');
+select pg_temp.organiser('2h3 referred, with no place, is fine', 'ok',
+  pg_temp.screen_insert(3, 'referred', 'true'), false, 'statement');
 select pg_temp.organiser('2i eleven medicines', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_medicines_given_check"',
   pg_temp.screen_insert(3, 'medicines_given',
     $v$(select jsonb_agg(jsonb_build_object('name', 'Medicine ' || n)) from generate_series(1, 11) n)$v$), false, 'statement');
@@ -285,6 +311,113 @@ select pg_temp.organiser('2l a complaint over 200 characters', '23514: new row f
   pg_temp.screen_insert(3, 'main_complaint', 'repeat(''a'', 201)'), false, 'statement');
 select pg_temp.organiser('2m malaria "maybe"', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_malaria_rdt_check"',
   pg_temp.screen_insert(3, 'malaria_rdt', '''maybe'''), false, 'statement');
+-- 0170's checks: range edges, mapped to PostgreSQL's automatic constraint names (outreach-api answers 422).
+select pg_temp.organiser('2n breathing rate 3', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_respiratory_rate_check"',
+  pg_temp.screen_insert(3, 'respiratory_rate', '3'), false, 'statement');
+select pg_temp.organiser('2o breathing rate 4 is fine', 'ok',
+  pg_temp.screen_insert(3, 'respiratory_rate', '4'), false, 'statement');
+select pg_temp.organiser('2p breathing rate 100 is fine', 'ok',
+  pg_temp.screen_insert(3, 'respiratory_rate', '100'), false, 'statement');
+select pg_temp.organiser('2q breathing rate 101', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_respiratory_rate_check"',
+  pg_temp.screen_insert(3, 'respiratory_rate', '101'), false, 'statement');
+select pg_temp.organiser('2r oxygen 49', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_spo2_percent_check"',
+  pg_temp.screen_insert(3, 'spo2_percent', '49'), false, 'statement');
+select pg_temp.organiser('2s oxygen 50 is fine', 'ok',
+  pg_temp.screen_insert(3, 'spo2_percent', '50'), false, 'statement');
+select pg_temp.organiser('2t oxygen 100 is fine', 'ok',
+  pg_temp.screen_insert(3, 'spo2_percent', '100'), false, 'statement');
+select pg_temp.organiser('2u oxygen 101', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_spo2_percent_check"',
+  pg_temp.screen_insert(3, 'spo2_percent', '101'), false, 'statement');
+select pg_temp.organiser('2v haemoglobin 1.9', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_haemoglobin_g_dl_check"',
+  pg_temp.screen_insert(3, 'haemoglobin_g_dl', '1.9'), false, 'statement');
+select pg_temp.organiser('2w haemoglobin 2.0 is fine', 'ok',
+  pg_temp.screen_insert(3, 'haemoglobin_g_dl', '2.0'), false, 'statement');
+select pg_temp.organiser('2x haemoglobin 25.0 is fine', 'ok',
+  pg_temp.screen_insert(3, 'haemoglobin_g_dl', '25.0'), false, 'statement');
+select pg_temp.organiser('2y haemoglobin 25.1', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_haemoglobin_g_dl_check"',
+  pg_temp.screen_insert(3, 'haemoglobin_g_dl', '25.1'), false, 'statement');
+select pg_temp.organiser('2z PCV 5', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_pcv_percent_check"',
+  pg_temp.screen_insert(3, 'pcv_percent', '5'), false, 'statement');
+select pg_temp.organiser('2za PCV 6 is fine', 'ok',
+  pg_temp.screen_insert(3, 'pcv_percent', '6'), false, 'statement');
+select pg_temp.organiser('2zb PCV 75 is fine', 'ok',
+  pg_temp.screen_insert(3, 'pcv_percent', '75'), false, 'statement');
+select pg_temp.organiser('2zc PCV 76', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_pcv_percent_check"',
+  pg_temp.screen_insert(3, 'pcv_percent', '76'), false, 'statement');
+select pg_temp.organiser('2zd urine protein 4+ is fine', 'ok',
+  pg_temp.screen_insert(3, 'urine_protein', '''plus4'''), false, 'statement');
+select pg_temp.organiser('2ze urine protein "5+"', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_urine_protein_check"',
+  pg_temp.screen_insert(3, 'urine_protein', '''plus5'''), false, 'statement');
+select pg_temp.organiser('2zf urine glucose "positive"', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_urine_glucose_check"',
+  pg_temp.screen_insert(3, 'urine_glucose', '''positive'''), false, 'statement');
+select pg_temp.organiser('2zg urine glucose not done is fine', 'ok',
+  pg_temp.screen_insert(3, 'urine_glucose', '''not_done'''), false, 'statement');
+select pg_temp.organiser('2zh cholesterol without its unit', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_cholesterol_ck"',
+  pg_temp.screen_insert(3, 'cholesterol_value', '5.0'), false, 'statement');
+select pg_temp.organiser('2zi a cholesterol unit without a value', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_cholesterol_ck"',
+  pg_temp.screen_insert(3, 'cholesterol_unit', '''mmol/L'''), false, 'statement');
+select pg_temp.organiser('2zj cholesterol 0.9 mmol/L', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_cholesterol_ck"',
+  pg_temp.screen_insert(3, 'cholesterol_value, cholesterol_unit', '0.9, ''mmol/L'''), false, 'statement');
+select pg_temp.organiser('2zk cholesterol 1.0 mmol/L is fine', 'ok',
+  pg_temp.screen_insert(3, 'cholesterol_value, cholesterol_unit', '1.0, ''mmol/L'''), false, 'statement');
+select pg_temp.organiser('2zl cholesterol 20.0 mmol/L is fine', 'ok',
+  pg_temp.screen_insert(3, 'cholesterol_value, cholesterol_unit', '20.0, ''mmol/L'''), false, 'statement');
+select pg_temp.organiser('2zm cholesterol 20.1 mmol/L', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_cholesterol_ck"',
+  pg_temp.screen_insert(3, 'cholesterol_value, cholesterol_unit', '20.1, ''mmol/L'''), false, 'statement');
+select pg_temp.organiser('2zn cholesterol 38.9 mg/dL', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_cholesterol_ck"',
+  pg_temp.screen_insert(3, 'cholesterol_value, cholesterol_unit', '38.9, ''mg/dL'''), false, 'statement');
+select pg_temp.organiser('2zo cholesterol 39 mg/dL is fine', 'ok',
+  pg_temp.screen_insert(3, 'cholesterol_value, cholesterol_unit', '39, ''mg/dL'''), false, 'statement');
+select pg_temp.organiser('2zp cholesterol 770 mg/dL is fine', 'ok',
+  pg_temp.screen_insert(3, 'cholesterol_value, cholesterol_unit', '770, ''mg/dL'''), false, 'statement');
+select pg_temp.organiser('2zq cholesterol 770.1 mg/dL', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_cholesterol_ck"',
+  pg_temp.screen_insert(3, 'cholesterol_value, cholesterol_unit', '770.1, ''mg/dL'''), false, 'statement');
+-- (Both the unit's own check and the pair check refuse it; PostgreSQL reports the first by name.)
+select pg_temp.organiser('2zr cholesterol in g/L', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_cholesterol_ck"',
+  pg_temp.screen_insert(3, 'cholesterol_value, cholesterol_unit', '5.0, ''g/L'''), false, 'statement');
+-- Meter limits (LO/HI): never with a value; the blood sugar's timing still required, units optional.
+select pg_temp.organiser('2zs haemoglobin below the meter''s range is fine', 'ok',
+  pg_temp.screen_insert(3, 'haemoglobin_meter_limit', '''below'''), false, 'statement');
+select pg_temp.organiser('2zt haemoglobin with a value and a meter limit', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_haemoglobin_ck"',
+  pg_temp.screen_insert(3, 'haemoglobin_g_dl, haemoglobin_meter_limit', '12.0, ''above'''), false, 'statement');
+select pg_temp.organiser('2zu haemoglobin meter "LO"', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_haemoglobin_meter_limit_check"',
+  pg_temp.screen_insert(3, 'haemoglobin_meter_limit', '''LO'''), false, 'statement');
+-- (With a meter limit and no value the pair check passes, so the column's own checks are the ones that refuse.)
+select pg_temp.organiser('2zu2 cholesterol meter "LO"', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_cholesterol_meter_limit_check"',
+  pg_temp.screen_insert(3, 'cholesterol_meter_limit', '''LO'''), false, 'statement');
+select pg_temp.organiser('2zu3 a cholesterol unit "mol/L" with a meter limit', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_cholesterol_unit_check"',
+  pg_temp.screen_insert(3, 'cholesterol_meter_limit, cholesterol_unit', '''above'', ''mol/L'''), false, 'statement');
+select pg_temp.organiser('2zv cholesterol above the meter''s range, no unit, is fine', 'ok',
+  pg_temp.screen_insert(3, 'cholesterol_meter_limit', '''above'''), false, 'statement');
+select pg_temp.organiser('2zw cholesterol above the meter''s range with its unit is fine', 'ok',
+  pg_temp.screen_insert(3, 'cholesterol_meter_limit, cholesterol_unit', '''above'', ''mg/dL'''), false, 'statement');
+select pg_temp.organiser('2zx cholesterol with a value and a meter limit', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_cholesterol_ck"',
+  pg_temp.screen_insert(3, 'cholesterol_value, cholesterol_unit, cholesterol_meter_limit', '5.0, ''mmol/L'', ''below'''),
+  false, 'statement');
+select pg_temp.organiser('2zy blood sugar below the meter''s range, fasting, is fine', 'ok',
+  pg_temp.screen_insert(3, 'glucose_meter_limit, glucose_timing', '''below'', ''fasting'''), false, 'statement');
+select pg_temp.organiser('2zz blood sugar above the meter''s range with its unit is fine', 'ok',
+  pg_temp.screen_insert(3, 'glucose_meter_limit, glucose_unit, glucose_timing', '''above'', ''mmol/L'', ''random'''),
+  false, 'statement');
+select pg_temp.organiser('2zza a blood sugar meter limit without its timing is fine', 'ok',
+  pg_temp.screen_insert(3, 'glucose_meter_limit', '''above'''), false, 'statement');
+select pg_temp.organiser('2zzb a blood sugar value with a meter limit', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_glucose_ck"',
+  pg_temp.screen_insert(3, 'glucose_value, glucose_unit, glucose_timing, glucose_meter_limit',
+    '5.0, ''mmol/L'', ''random'', ''below'''), false, 'statement');
+select pg_temp.organiser('2zzc blood sugar meter "HIGH"', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_glucose_meter_limit_check"',
+  pg_temp.screen_insert(3, 'glucose_meter_limit, glucose_timing', '''HIGH'', ''random'''), false, 'statement');
+-- Without a meter limit: a value and its unit together (0118's ranges), its timing optional (the owner's decision of
+-- 17 December 2026), and a timing alone still means nothing.
+select pg_temp.organiser('2zzd a blood sugar timing alone is still refused', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_glucose_ck"',
+  pg_temp.screen_insert(3, 'glucose_timing', '''random'''), false, 'statement');
+select pg_temp.organiser('2zze a blood sugar value without its timing is fine', 'ok',
+  pg_temp.screen_insert(3, 'glucose_value, glucose_unit', '5.0, ''mmol/L'''), false, 'statement');
+select pg_temp.organiser('2zze2 a blood sugar unit alone is still refused', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_glucose_ck"',
+  pg_temp.screen_insert(3, 'glucose_unit', '''mmol/L'''), false, 'statement');
+select pg_temp.organiser('2zzf blood sugar 40.1 mmol/L is still refused', '23514: new row for relation "registration_screenings" violates check constraint "registration_screenings_glucose_ck"',
+  pg_temp.screen_insert(3, 'glucose_value, glucose_unit, glucose_timing', '40.1, ''mmol/L'', ''random'''), false, 'statement');
+select pg_temp.organiser('2zzg blood sugar 18 mg/dL fasting is still fine', 'ok',
+  pg_temp.screen_insert(3, 'glucose_value, glucose_unit, glucose_timing', '18, ''mg/dL'', ''fasting'''), false, 'statement');
 
 -- 3. Who sees it: the campaign's members at the group only.
 select pg_temp.volunteer('3a a volunteer in no campaign sees no screening', 'none',
@@ -347,6 +480,9 @@ select pg_temp.sc_case('5b its screening is gone and its area cleared', '0/null'
                     where registration_case_id = '5c080000-0000-4000-8000-000000000005')::text || '/'
               || coalesce((select area from outreach.registration_cases
                             where id = '5c080000-0000-4000-8000-000000000005'), 'null')$s$);
+select pg_temp.sc_case('5b2 the runtime still holds no DELETE on screenings after 0170', 'false', session_user::text,
+  null, null, null, null,
+  $s$select has_table_privilege('hid_outreach_api_runtime', 'outreach.registration_screenings', 'DELETE')::text$s$);
 select pg_temp.organiser('5c no screening can be recorded for it again', '55000: OUTREACH_REGISTRATION_REDACTED',
   pg_temp.screen_insert(5, 'pulse_bpm', '80'), false, 'statement');
 -- The sweeper: registration 1 (closed 400 days ago) is expired, registration 2 (closed 10 days ago) is not.
