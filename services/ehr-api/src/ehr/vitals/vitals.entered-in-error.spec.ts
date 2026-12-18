@@ -61,6 +61,9 @@ function harness(options: { locked?: Record<string, unknown> | null; updated?: R
     }),
     exists: jest.fn(async () => options.exists ?? true),
     encounterExists: jest.fn(async () => true),
+    // ID-8b: the read routes' lookups (a linked record's visit and reading too).
+    existsForRead: jest.fn(async () => options.exists ?? true),
+    encounterExistsForRead: jest.fn(async () => true),
     setChangeReason: jest.fn(async () => undefined),
     executeCreate: jest.fn(async (_client: unknown, _context: unknown, _patient: unknown, _key: unknown, _operation: unknown,
       _digest: unknown, _type: unknown, create: () => Promise<{ value: unknown }>) => (await create()).value)
@@ -237,6 +240,8 @@ describe('EHR-C8b: every vitals answer carries status; withdrawn readings leave 
 
   it('the latest reading of each measure leaves out readings entered in error', () => {
     expect(squash(LATEST_VITALS_SQL)).toContain(
-      "where v.patient_id = $1 and v.facility_id = $2 and e.status <> 'entered_in_error' and coalesce(to_jsonb(v)->>'status', 'recorded') = 'recorded'");
+      // ID-8b: the chart patient's readings and a linked record's ($1 bound once, through the helper).
+      "where v.patient_id = any((select identity.patient_record_ids($1::uuid))::uuid[]) and v.facility_id = $2 "
+      + "and e.status <> 'entered_in_error' and coalesce(to_jsonb(v)->>'status', 'recorded') = 'recorded'");
   });
 });

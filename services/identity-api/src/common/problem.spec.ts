@@ -85,4 +85,21 @@ describe('ProblemDetailsFilter PHI safety', () => {
     expect(Object.keys((response.json as jest.Mock).mock.calls[1]?.[0] as object)).toEqual(['type', 'title', 'status', 'detail',
       'instance', 'correlationId', 'code']);
   });
+
+  it('sends a list of strings as an extension member (ID-8b `open`), and drops a list holding anything else', () => {
+    const request = { correlationId: '01J5A2C3D4E5F6G7H8J9K0MNPQ', method: 'POST',
+      route: { path: '/identity/patient-merges/:mergeId/approve' } } as unknown as HidRequest;
+    const response = { status: jest.fn().mockReturnThis(), type: jest.fn().mockReturnThis(), json: jest.fn().mockReturnThis() } as
+      unknown as Response;
+    const host = { switchToHttp: () => ({ getRequest: () => request, getResponse: () => response }) } as unknown as ArgumentsHost;
+    const open = ['waiting_list', 'appointments'];
+    new ProblemDetailsFilter().catch(new DomainProblem(409, 'MERGE_SOURCE_IN_CARE', 'Still in care', undefined,
+      { extensions: { open, errors: ['x'], mixed: ['a', 1] as unknown as string[] } }), host);
+    const problem = (response.json as jest.Mock).mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(problem).toMatchObject({ status: 409, code: 'MERGE_SOURCE_IN_CARE', open: ['waiting_list', 'appointments'] });
+    // A copy, never the problem's own list; no standard member replaced; a mixed list is not sent.
+    expect(problem.open).not.toBe(open);
+    expect(problem).not.toHaveProperty('errors');
+    expect(problem).not.toHaveProperty('mixed');
+  });
 });

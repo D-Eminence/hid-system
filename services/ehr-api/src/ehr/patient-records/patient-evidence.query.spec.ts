@@ -14,9 +14,13 @@ const STAFF_DOCUMENTS_SHA256 = 'fc695715139604a243b48813cac51bc7f33d91b1b03d0a02
 const branch = (query: string, kind: string) => query.split('union all').find(b => b.includes(`'${kind}',`) || b.includes(`'${kind}' kind`))!;
 
 describe('Staff chat queries stay exactly as they were (golden)', () => {
-  it('keeps the staff evidence query, plus patient_id in the final select', () => {
+  it('keeps the staff evidence query, plus patient_id in the final select and (ID-8b) the chart\'s record ids', () => {
     expect(STAFF_EVIDENCE_QUERY).toBe(evidenceQuery('staff'));
-    const withoutPatientId = STAFF_EVIDENCE_QUERY.replace(',origin_hint,patient_id from sources', ',origin_hint from sources');
+    // ID-8b (F8): the one patient filter reads the chart's record ids; with it put back, the query is as pinned.
+    const linkedFilter = 'where patient_id = any((select identity.patient_record_ids($1::uuid))::uuid[]) and kind=any($4::text[])';
+    expect(STAFF_EVIDENCE_QUERY).toContain(linkedFilter);
+    const withoutPatientId = STAFF_EVIDENCE_QUERY.replace(linkedFilter, 'where patient_id=$1 and kind=any($4::text[])')
+      .replace(',origin_hint,patient_id from sources', ',origin_hint from sources');
     expect(withoutPatientId).not.toBe(STAFF_EVIDENCE_QUERY);
     expect(sha(withoutPatientId)).toBe(STAFF_EVIDENCE_SHA256);
   });
