@@ -16,6 +16,9 @@ conditions=trust[0]['Condition']['StringEquals']
 assert conditions['token.actions.githubusercontent.com:aud']=='sts.amazonaws.com'
 prefix='repo:D-Eminence@182018869/hid-system@1317340803:ref:refs/heads/'
 assert set(conditions['token.actions.githubusercontent.com:sub'])=={prefix+'staging',prefix+'staging-novu-ci-20261005'}
+workflows='D-Eminence/hid-system/.github/workflows/'
+assert set(conditions['token.actions.githubusercontent.com:job_workflow_ref'])=={workflows+'production-backend-images.yml@refs/heads/staging-novu-ci-20261005',
+                                                                           workflows+'staging-backend-images.yml@refs/heads/staging'}
 policy=json.loads(resources['aws_iam_role_policy.build']['policy'])['Statement'];assert len(policy)==2
 assert policy[0]['Action']=='ecr:GetAuthorizationToken' and policy[0]['Resource']=='*'
 expected={'ecr:BatchCheckLayerAvailability','ecr:InitiateLayerUpload','ecr:UploadLayerPart','ecr:CompleteLayerUpload',
@@ -23,4 +26,5 @@ expected={'ecr:BatchCheckLayerAvailability','ecr:InitiateLayerUpload','ecr:Uploa
 assert set(policy[1]['Action'])==expected
 assert len(policy[1]['Resource'])==12 and all(r.startswith('arn:aws:ecr:eu-west-1:659225405023:repository/staging/hid/') for r in policy[1]['Resource'])
 assert all(s['Effect']=='Allow' for s in policy+trust)
-print(json.dumps({'status':'passed','managed_changes':len(changes),'scope':'staging ECR only','oidc_subjects':'two exact immutable repository branch subjects'}))
+print(json.dumps({'status':'passed','managed_changes':len(changes),'scope':'staging ECR only','oidc_subjects':'two exact immutable repository branch subjects',
+                  'oidc_workflows':'two exact image-build workflow refs'}))

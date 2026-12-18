@@ -24,6 +24,16 @@ locals {
   "arn:aws:ecr:eu-west-1:659225405023:repository/staging/hid/${component}"]
   # Confirmed from GitHub's repository OIDC API, including immutable IDs.
   oidc_prefix = "repo:D-Eminence@182018869/hid-system@1317340803"
+  # The only workflows that may assume the build role, each on the one branch
+  # it publishes from. Any other workflow on these branches (the daily image
+  # rescan among them) is refused. Neither workflow calls a reusable workflow,
+  # so each publishing job's job_workflow_ref is its own file at the branch ref.
+  # The claim names the repository and file, so renaming either, or publishing
+  # from another branch, needs this list changed first.
+  build_workflow_refs = [
+    "D-Eminence/hid-system/.github/workflows/production-backend-images.yml@refs/heads/staging-novu-ci-20261005",
+    "D-Eminence/hid-system/.github/workflows/staging-backend-images.yml@refs/heads/staging",
+  ]
 }
 
 resource "aws_iam_openid_connect_provider" "github" {
@@ -48,6 +58,11 @@ data "aws_iam_policy_document" "trust" {
       variable = "token.actions.githubusercontent.com:sub"
       values = ["${local.oidc_prefix}:ref:refs/heads/staging-novu-ci-20261005",
       "${local.oidc_prefix}:ref:refs/heads/staging"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:job_workflow_ref"
+      values   = local.build_workflow_refs
     }
   }
 }
