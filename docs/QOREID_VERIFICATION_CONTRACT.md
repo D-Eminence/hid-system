@@ -86,6 +86,7 @@ The Identity API uses these configuration names for QoreID verification; no cred
 | `NIN_KEY_VERSION` | Version identifier for encrypted NIN material. |
 | `OTP_HMAC_KEY_B64`, `OTP_HMAC_KEY_VERSION` | Server-only OTP verifier key and version; the key is required in production. |
 | `OTP_EXPIRY_SECONDS`, `OTP_MAX_ATTEMPTS`, `OTP_RESEND_COOLDOWN_SECONDS`, `OTP_RATE_WINDOW_SECONDS`, `OTP_RATE_MAX_REQUESTS` | Existing bounded contact-code and rate-limit policy. |
+| `PATIENT_SIGNUP_NETWORK_MAX` | Patient sign-up without a NIN: network charges one public address may make per `OTP_RATE_WINDOW_SECONDS` (a sign-up and each code it asks for count once each), in a bucket separate from the NIN start's. 1000 by default, 1 to 5000; an unset, empty or invalid value is 1000. The per-email, per-enrollment and code-failure limits are unchanged, and the NIN start keeps `OTP_RATE_MAX_REQUESTS` per network. |
 | `TURNSTILE_MODE`, `TURNSTILE_SECRET_KEY`, `TURNSTILE_SITEVERIFY_URL` | Server-side start-request verification; production requires `required` mode and a server-only secret. |
 | `NOTIFICATION_API_URL`, `NOTIFICATION_SERVICE_IDENTITY_MODE`, `NOTIFICATION_IDENTITY_WORKLOAD_TOKEN_FILE` | Existing OTP delivery route and production workload authentication. Local mode uses `NOTIFICATION_IDENTITY_INTERNAL_SERVICE_TOKEN` instead. |
 
