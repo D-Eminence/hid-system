@@ -670,10 +670,13 @@ libxml2 above.
 On 2026-12-17 the build scan began reporting CVE-2026-38753 and CVE-2026-38754
 (High, Alpine 3.24 data) against busybox, busybox-binsh and ssl_client
 1.37.0-r32, fixed in 1.37.0-r33 and 1.37.0-r34 (hid-system#439's gateway build).
-`gateway/Dockerfile` pins all three at 1.37.0-r34, and
+The owner approved pinning 1.37.0-r34 (Q307 A), but Alpine 3.24 published the
+fixed builds for x86_64 first, and the gateway builds for arm64; aarch64 served
+only -r32 until 1.37.0-r35 appeared on 2026-12-20. `gateway/Dockerfile` pins all three at
+1.37.0-r35, the newest fixed build Alpine publishes for aarch64, and
 `security/gateway-runtime.vex.json` is re-bound to the new `gateway/Dockerfile`
-hash (version 10) with no change to its statements, purls or expiry; the owner
-approved that re-binding (Q307 A).
+hash (version 11) with no change to its statements, purls or expiry; the owner
+approved that re-binding (Q308 A).
 
 **3 December 2026: the gateway OpenVEX is not renewed (Q303 A).** Q303 A (quoted
 in full under "3 December 2026" above) allows renewing the gateway OpenVEX for up
