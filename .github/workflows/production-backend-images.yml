@@ -40,6 +40,9 @@ jobs:
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
       has_changes: ${{ steps.matrix.outputs.has_changes }}
+      # Whether gateway/** or the gateway VEX changed since the selection base (true on any doubt), and that base.
+      gateway_inputs_changed: ${{ steps.matrix.outputs.gateway_inputs_changed }}
+      gateway_inputs_base: ${{ steps.matrix.outputs.gateway_inputs_base }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
@@ -310,6 +313,9 @@ jobs:
         env:
           SELECTED_COMPONENTS: ${{ needs.select.outputs.matrix }}
           EVENT_BASE_SHA: ${{ github.event.before }}
+          # Re-checked in this checkout and recorded in the approved candidate; the deploy reads it only from there.
+          GATEWAY_INPUTS_CHANGED: ${{ needs.select.outputs.gateway_inputs_changed }}
+          GATEWAY_INPUTS_BASE: ${{ needs.select.outputs.gateway_inputs_base }}
         run: |
           export BASE_SHA="${EVENT_BASE_SHA:-$(git rev-parse HEAD^)}"
           node scripts/production-deployment.mjs candidate
