@@ -138,6 +138,39 @@ describe('Shared engine with explicit staff access',()=>{
   await expect(s.service.answer(request,'Other patient',access)).rejects.toMatchObject({code:'PATIENT_CHAT_RATE_LIMITED'});
   finish({intent:'conversation',answer:'I can summarize authorized records.'});await first;
  });
+ // The task-wide budget, shared by patients and staff (owner, 18 Dec 2026): 8 at once, 150 per 5 minutes.
+ const staffAccess=(s:ReturnType<typeof setup>,key:string)=>({audience:'staff',audit:{actorType:'staff'},authorize:async()=>auth,
+  admissionKey:`staff:${key}:facility-a`,history:{start:async()=>'generation',context:s.context,save:s.save}}) as never;
+ const conversation={intent:'conversation',answer:'I can summarize authorized records.'};
+ it('admits 8 questions in progress at once across different askers, refuses the 9th, and admits again once one ends',async()=>{
+  const s=setup();const finishers:((value:unknown)=>void)[]=[];
+  s.plan.mockImplementation(()=>new Promise(resolve=>{finishers.push(resolve)}));
+  const settle=async()=>{for(let n=0;n<50&&finishers.length<8;n+=1)await new Promise(r=>setImmediate(r));};
+  const running=Array.from({length:8},(_,n)=>s.service.answer(request,'Question',staffAccess(s,`asker-${n}`)));
+  await settle();expect(finishers).toHaveLength(8);
+  await expect(s.service.answer(request,'Question',staffAccess(s,'asker-8'))).rejects.toMatchObject({status:429,code:'PATIENT_CHAT_RATE_LIMITED'});
+  finishers.shift()!(conversation);await running[0];
+  const ninth=s.service.answer(request,'Question',staffAccess(s,'asker-8'));
+  await settle();expect(finishers).toHaveLength(8);
+  for(const finish of finishers)finish(conversation);
+  await Promise.all([...running.slice(1),ninth]);
+ });
+ it('admits 150 questions in 5 minutes across different askers, refuses the 151st, and admits again in the next window',async()=>{
+  const s=setup();s.plan.mockResolvedValue(conversation);
+  let now=Date.parse('2026-12-18T09:00:00Z');const clock=jest.spyOn(Date,'now').mockImplementation(()=>now);
+  try{
+   for(let n=0;n<150;n+=1)await s.service.answer(request,'Question',staffAccess(s,`asker-${n%15}`));
+   await expect(s.service.answer(request,'Question',staffAccess(s,'asker-new'))).rejects.toMatchObject({status:429,code:'PATIENT_CHAT_RATE_LIMITED'});
+   now+=300_001;
+   await expect(s.service.answer(request,'Question',staffAccess(s,'asker-new'))).resolves.toBeDefined();
+  }finally{clock.mockRestore();}
+ });
+ it('keeps the per-asker limit of 10 questions per 5 minutes',async()=>{
+  const s=setup();s.plan.mockResolvedValue(conversation);
+  for(let n=0;n<10;n+=1)await s.service.answer(request,'Question',staffAccess(s,'asker-a'));
+  await expect(s.service.answer(request,'Question',staffAccess(s,'asker-a'))).rejects.toMatchObject({code:'PATIENT_CHAT_RATE_LIMITED'});
+  await expect(s.service.answer(request,'Question',staffAccess(s,'asker-b'))).resolves.toBeDefined();
+ });
 });
 
 // PR 1 patient-chat safeguards (fictional data only).
