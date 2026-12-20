@@ -91,9 +91,11 @@ describe('ID-7 routes over HTTP', () => {
   const sqlCalls = (needle: string) => calls.filter((call) => call.sql.includes(needle));
   const rows = (action: string) => audit.record.mock.calls.map(([event]) => event as { action: string; outcome: string;
     details?: Record<string, unknown> }).filter((event) => event.action === action);
+  // Created an hour before the run, so the record is never past the 30-day overdue mark by the calendar.
+  const createdAt = new Date(Math.floor((Date.now() - 3_600_000) / 1000) * 1000);
   const createdRow = (overrides: Record<string, unknown> = {}) => ({ patient_id: patientId, hid_code: 'HID-UNKAAA2',
     record_kind: 'unknown', label: 'U-0007', display_name: 'Unknown patient U-0007', sex: 'male',
-    date_of_birth: '1991-07-01', dob_estimated: true, status: 'open', created_at: new Date('2026-11-19T14:05:00Z'),
+    date_of_birth: '1991-07-01', dob_estimated: true, status: 'open', created_at: createdAt,
     row_version: '1', facility_daily_count: 1, replayed: false, ...overrides });
 
   beforeEach(async () => {
@@ -165,7 +167,7 @@ describe('ID-7 routes over HTTP', () => {
       expect(answer.status).toBe(201);
       expect(answer.body).toEqual(expect.objectContaining({ patientId, hid: 'HID-UNKAAA2', recordKind: 'unknown',
         label: 'U-0007', displayName: 'Unknown patient U-0007', sex: 'male', dateOfBirth: '1991-07-01',
-        dateOfBirthEstimated: true, ninStatus: 'not_verified', status: 'open', createdAt: '2026-11-19T14:05:00.000Z',
+        dateOfBirthEstimated: true, ninStatus: 'not_verified', status: 'open', createdAt: createdAt.toISOString(),
         overdue: false, version: 1, replayed: false }));
       const [call] = sqlCalls('identity.create_unknown_patient');
       const [newId, hid, gender, age, reason, note, keyVersion, key, digest] = call?.values ?? [];
