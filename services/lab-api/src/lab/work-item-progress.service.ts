@@ -110,7 +110,8 @@ export class LabWorkItemProgressService {
     // read_records, which is all this asks for. request.method here is the
     // POST of the internal ehr-api call, never the clinician's.
     const readContext: DataAccessContext = { ...context, requestMethod: 'GET' };
-    const denied = (reason: string) => this.database.withTransaction(context, (client) => this.audit.recordWithClient(
+    // The body's patient id may be no patient: its denied row keeps the refusal (recordRequestedPatientWithClient).
+    const denied = (reason: string) => this.database.withTransaction(context, (client) => this.audit.recordRequestedPatientWithClient(
       client, this.event(context, input.patientId, 'denied', { requestedCount: input.sourceEhrOrderIds.length,
         reason })));
     let decision: Awaited<ReturnType<IdentityService['authorize']>>;
@@ -154,7 +155,7 @@ export class LabWorkItemProgressService {
         for (const index of deniedAt) {
           const entry = input.patients[index]!;
           const verdict = verdicts[index] as Extract<BatchVerdict, { outcome: 'denied' }>;
-          await this.audit.recordWithClient(client, this.event(context, entry.patientId, 'denied',
+          await this.audit.recordRequestedPatientWithClient(client, this.event(context, entry.patientId, 'denied',
             { requestedCount: entry.sourceEhrOrderIds.length, reason: verdict.reason, via: 'batch' }));
         }
       });
