@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import { getEnvironment } from '../../config/environment';
-import { originLabel,type RecordIntent,type Coverage,type OriginAudience } from './patient-evidence.types';
+import { MERGED_RECORD_LABEL,originLabel,type RecordIntent,type Coverage,type OriginAudience } from './patient-evidence.types';
 import { labComparisons,type TemporalOrder } from './patient-evidence.selection';
 import { pendingDocumentsNote,removeDashes } from './chat-format';
 import type { Evidence } from './patient-evidence.types';
@@ -139,6 +139,8 @@ export class ClaudeAiService {
         recordedAt:source.recordedAt,effectiveAt:source.effectiveAt}:{}),
       // Set by the server from the record itself (evidenceOrigin), in the reader's words.
       ...(source.origin?{origin:originLabel(source.origin,audience)}:{}),
+      // ID-8b (staff chat only): set by the server when the record is of a record merged into the open one.
+      ...(source.fromMergedRecord?{mergedRecord:MERGED_RECORD_LABEL}:{}),
     })) : [];
     const messages = this.messages(question, history);
     messages[messages.length - 1]!.content = JSON.stringify({ question, authorizedRecords: evidence,
@@ -161,6 +163,7 @@ export class ClaudeAiService {
       + 'matching that record\'s origin: the patient added it, a health worker recorded it, it came from a scanned paper record, or it is from the Health ID profile'
       + (audience==='patient'?' (speak to the patient as "you": for example "you added this")':'')+'. '
       + 'Use only the given origin; never guess, merge or upgrade it. Something the patient added, or read from a scanned paper record, is not a health worker\'s confirmed finding. '
+      + 'A record with mergedRecord was recorded in another record of this patient that was merged into this one; when you use it, say so. '
       + 'If evidence is NONE, acknowledge the question naturally and explain what you cannot verify; '
       + 'you can explain what you would be able to do with released notes. Do not use citations when no evidence exists. '
       + 'With NONE evidence, never state or repeat patient facts from earlier replies as if they were in the record; '

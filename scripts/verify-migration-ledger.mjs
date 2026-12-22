@@ -193,6 +193,10 @@ const acceptedMigrations = new Map([
   // booked as 0222 and 0223 and renumbered to follow staging's last file (0169), unsigned.
   ['0170_outreach_more_health_checks.sql', '9734bcefd1ab09dd24fe18a016502d5abde5d30fca9801c3f96d9ad27e87073f'],
   ['0171_outreach_sensitive_tests.sql', '5ba89e4f5de9555adab5ee667f7ac2ce2a311c280c3a79ddfec4cef2c58cf0a4'],
+  // ID-8a (merge requests and the review list), numbered 0172 in release J and renumbered 0174 (#258, 17-18 December 2026), unsigned.
+  ['0174_patient_merge_requests.sql', 'f412d878123421f296850777276a45ece28199580352936741a863f722f645a7'],
+  // ID-8b (a merge links two records), numbered 0173 in release J and renumbered 0175 (#258, 17-18 December 2026), unsigned.
+  ['0175_patient_merge_link.sql', '235092b46a9f33202e80e14841482ad3c4ad90b748ad8a322096bc2e22acc4bb'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

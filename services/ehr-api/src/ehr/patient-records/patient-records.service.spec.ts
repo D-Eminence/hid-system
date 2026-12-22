@@ -123,8 +123,10 @@ describe('The emergency read answers the allergies (0117)', () => {
   it('answers the active recorded allergies and the patient text, labelled by source, with counts in the audit', async () => {
     const { service, context, calls, clinical, outcome } = run([
       [/from ehr\.recorded_allergies/, [
-        { id: 'a1', substance: 'Penicillin', reaction: 'Anaphylaxis', severity: 'severe', facilityId: 'elsewhere', createdAt },
-        { id: 'a2', substance: 'Latex', reaction: null, severity: 'unknown', facilityId: facility, createdAt }]],
+        { id: 'a1', substance: 'Penicillin', reaction: 'Anaphylaxis', severity: 'severe', facilityId: 'elsewhere', createdAt,
+          fromMergedRecord: true, patientId: 'source-id' },
+        { id: 'a2', substance: 'Latex', reaction: null, severity: 'unknown', facilityId: facility, createdAt,
+          fromMergedRecord: false, patientId: 'patient-id' }]],
       [/patient_reported_health_profiles/, [{ allergies: 'sulfa drugs', updated_at: createdAt }]],
     ]);
     const value = await service.emergency('patient-id', context) as Record<string, unknown>;
@@ -132,10 +134,11 @@ describe('The emergency read answers the allergies (0117)', () => {
       expect.objectContaining({ action: 'ehr.emergency.records.read', breakGlassOnly: true }), expect.any(Function));
     expect(value.allergies).toEqual({
       recorded: [
+        // ID-8b (MR-ALG-3): an allergy of a record merged into this one is answered, and says so.
         { source: 'recorded', id: 'a1', substance: 'Penicillin', reaction: 'Anaphylaxis', severity: 'severe',
-          recordedHere: false, recordedOn: createdAt },
+          recordedHere: false, recordedOn: createdAt, fromMergedRecord: true },
         { source: 'recorded', id: 'a2', substance: 'Latex', reaction: null, severity: 'unknown', recordedHere: true,
-          recordedOn: createdAt }],
+          recordedOn: createdAt, fromMergedRecord: false }],
       patientReported: { source: 'patient_reported', allergies: 'sulfa drugs', updatedAt: createdAt },
     });
     // Active only, any facility (the allergies follow the patient), most serious first.
@@ -144,8 +147,13 @@ describe('The emergency read answers the allergies (0117)', () => {
     expect(read.sql).not.toMatch(/facility_id\s*=/);
     expect(read.sql).toContain("array['severe', 'unknown', 'moderate', 'mild']");
     expect(read.values).toEqual(['patient-id']);
-    expect(outcome().details).toEqual({ recordedAllergyCount: 2, patientReportedAllergies: true });
+    // ID-8b: the chart patient's allergies and a linked record's, the chart patient bound once.
+    expect(read.sql).toContain('patient_id = any((select identity.patient_record_ids($1::uuid))::uuid[])');
+    // F14: the audit names the linked record whose allergy was read; the answer names no patient.
+    expect(outcome().details).toEqual({ recordedAllergyCount: 2, patientReportedAllergies: true, viaMerge: true,
+      sourcePatientIds: ['source-id'] });
     expect(JSON.stringify(outcome().details)).not.toMatch(/Penicillin|sulfa/);
+    expect(JSON.stringify(value.allergies)).not.toContain('source-id');
   });
 
   it('answers empty allergies and a null patient text when there are none', async () => {

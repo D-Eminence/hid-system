@@ -5,6 +5,7 @@ import { DomainProblem } from '../../common/problem';
 import { offlineAuditDetails, type DataAccessContext } from '../../common/request-context';
 import { DatabaseService, type TransactionOptions } from '../../database/database.service';
 import { IdentityApiService } from '../../integrations/identity-api.service';
+import { chartRecordIds, chartRecordSql } from './patient-record-ids';
 
 export type ClinicalAccess = 'read_records' | 'write_records';
 
@@ -292,6 +293,33 @@ export class ClinicalRepository {
 
   async encounterExists(client: PoolClient, encounterId: string, patientId: string, facilityId: string): Promise<boolean> {
     return this.exists(client, 'encounters', encounterId, patientId, facilityId);
+  }
+
+  /**
+   * ID-8b: the scoped lookup of a read route, which may also find a row of a
+   * record linked to this chart by a merge (identity.patient_record_ids, in
+   * shared/patient-record-ids.ts). A write's lookup stays `exists`, on the
+   * chart patient alone.
+   */
+  async existsForRead(
+    client: PoolClient,
+    table: 'encounters' | 'clinical_notes' | 'vitals' | 'diagnoses' | 'prescriptions' | 'lab_requests',
+    id: string,
+    patientId: string,
+    facilityId: string,
+    encounterId?: string,
+  ): Promise<boolean> {
+    const encounterClause = encounterId ? ' and encounter_id = $4' : '';
+    const values = encounterId ? [id, patientId, facilityId, encounterId] : [id, patientId, facilityId];
+    const sql = chartRecordSql(client, `select 1 from ehr.${table}
+       where id = $1 and patient_id = any(${chartRecordIds(2)}) and facility_id = $3${encounterClause} limit 1`);
+    const result = await client.query(sql, values);
+    return (result.rowCount ?? 0) > 0;
+  }
+
+  /** ID-8b: existsForRead for a visit (the per-visit read routes' lookup). */
+  async encounterExistsForRead(client: PoolClient, encounterId: string, patientId: string, facilityId: string): Promise<boolean> {
+    return this.existsForRead(client, 'encounters', encounterId, patientId, facilityId);
   }
 
   private async record(
