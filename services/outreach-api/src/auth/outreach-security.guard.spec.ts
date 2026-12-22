@@ -8,6 +8,8 @@ import { resetEnvironmentForTests } from '../config/environment';
 import { OutreachController } from '../outreach/outreach.controller';
 import { OutreachSecurityGuard } from './outreach-security.guard';
 import type { DatabaseService } from '../database/database.service';
+import { requireRequestContext, type HidRequest } from '../common/request-context';
+import { holdsCommunityHealthWorker } from '../outreach/outreach-tenant';
 
 const ORIGIN = 'https://staging.healthidentitydirectory.com';
 const facilityId = '123e4567-e89b-42d3-a456-426614174001';
@@ -121,6 +123,30 @@ describe('OutreachSecurityGuard', () => {
     }, 'POST'))).resolves.toBe(true);
     expect(identity).toHaveBeenCalledWith('outreach.registration.write', expect.objectContaining({
       requestMethod: 'POST', origin: ORIGIN, csrfToken: 'csrf', cookie }));
+  });
+
+  // CHW-1: a cashier given community_health_worker through SX-4 keeps roles ['cashier'] (the two role columns);
+  // Identity answers the grant in grantedRoles, and the request's membership carries it to the registration rules.
+  it('keeps the membership\'s grantedRoles from Identity on the request, for the CHW-1 safeguards', async () => {
+    const codes = ['billing.bill.read', 'billing.payment.record', 'outreach.campaign.read',
+      'outreach.registration.read', 'outreach.registration.write'];
+    const assignment = { id: facilityId, membershipId: '123e4567-e89b-42d3-a456-426614174008',
+      organizationId: '123e4567-e89b-42d3-a456-426614174007', name: 'Facility A', roles: ['cashier'],
+      grantedRoles: ['cashier', 'community_health_worker'], permissions: codes, isPrimary: true };
+    jest.spyOn(IdentityApiClient.prototype, 'authorizeOutreachPermission').mockResolvedValue({
+      id: 'staff:cashier', subject: 'staff:cashier', accountId: '123e4567-e89b-42d3-a456-426614174009', kind: 'staff',
+      roles: ['cashier'], permissions: codes, platformRoles: [], platformPermissions: [], facilityIds: [facilityId],
+      authenticationMethod: 'local', facilities: [assignment] } as never);
+    const headers: Record<string, string> = { 'x-facility-id': facilityId, cookie, origin: ORIGIN, 'x-csrf-token': 'csrf' };
+    const request = { correlationId: 'correlation-12345678', method: 'POST',
+      header: jest.fn((name: string) => headers[name.toLowerCase()]) };
+    const context = { getHandler: () => null, getClass: () => null,
+      switchToHttp: () => ({ getRequest: () => request }) } as unknown as ExecutionContext;
+    await expect(guard('outreach.registration.write').canActivate(context)).resolves.toBe(true);
+    const established = requireRequestContext(request as unknown as HidRequest);
+    expect(established.actor.roles).toEqual(['cashier']);
+    expect(established.actor.facility?.grantedRoles).toEqual(['cashier', 'community_health_worker']);
+    expect(holdsCommunityHealthWorker(established)).toBe(true);
   });
 
   it('fails closed when a read method is mapped to a permission that is not a read', async () => {

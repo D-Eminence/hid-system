@@ -11,6 +11,11 @@ export interface IdentityFacilityAssignment {
   roles: readonly string[];
   permissions: readonly string[];
   isPrimary: boolean;
+  /**
+   * CHW-1: the role codes of the membership's active grants, present only
+   * when they hold a role that `roles` (the two role columns) does not.
+   */
+  grantedRoles?: readonly string[];
 }
 
 export interface IdentityActorContext {

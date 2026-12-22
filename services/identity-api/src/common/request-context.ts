@@ -33,6 +33,16 @@ export interface FacilityAssignment {
    * product's site as well as on its kinds' sites.
    */
   organizationProducts?: readonly OrganizationProduct[];
+  /**
+   * CHW-1: the role codes of the membership's active facility grants
+   * (auth.account_roles), sorted, present only when they hold a role that
+   * `roles` does not. `roles` comes from the membership's two role columns,
+   * and SX-4's add (or support's) writes a grant without moving them, so a
+   * cashier given community_health_worker answers roles ['cashier'] and
+   * grantedRoles ['cashier', 'community_health_worker']. outreach-api reads
+   * it to apply the community health worker's consent safeguards.
+   */
+  grantedRoles?: readonly string[];
 }
 
 /** An organisation's effective kind as identity.organization_staff_kinds answers it ('other' already applied). */
