@@ -3,12 +3,14 @@ import {
   buildSentryOptions,
   captureServerError,
   flushErrorReporting,
+  handleUncaughtException,
   handleUnhandledRejection,
   initErrorReporting,
   isErrorReportingEnabled,
   releaseIdFromImage,
   resetErrorReportingForTests,
   resolveImageReleaseId,
+  safeErrorSummary,
 } from '../src';
 
 jest.mock('@sentry/node', () => {
@@ -82,8 +84,8 @@ describe('initErrorReporting', () => {
       sendDefaultPii: false,
       skipOpenTelemetrySetup: true,
     });
-    expect((options.integrations as Array<{ name: string }>).map((i) => i.name).sort())
-      .toEqual(['OnUncaughtException']);
+    // None of Sentry's: our own process handlers take uncaught exceptions and unhandled rejections.
+    expect(options.integrations).toEqual([]);
     expect(options.beforeBreadcrumb?.({ message: 'x' }, {})).toBeNull();
     expect(options.beforeSendTransaction?.({ type: 'transaction' }, {})).toBeNull();
     expect(Sentry.getGlobalScope().getScopeData().tags).toEqual({ service: 'ehr-api', release_id: 'unknown' });
@@ -268,15 +270,53 @@ describe('unhandled rejections', () => {
     const json = JSON.stringify(envelopes[0]);
     expect(json).toContain('"type":"auto.node.onunhandledrejection"');
     expect(json).toContain('"handled":false');
-    expect(stderr).toHaveBeenCalled();
+    expect(stderr).toHaveBeenCalledWith('Unhandled rejection: AbortError\n');
     expect(exit).toHaveBeenCalledWith(1);
     exit.mockRestore();
     stderr.mockRestore();
   });
 
-  it('is not registered when reporting is disabled', () => {
+  it('is registered once, even when reporting is disabled', () => {
     expect(initErrorReporting({ service: 'ocr-worker' })).toBe(false);
-    expect(process.listeners('unhandledRejection')).not.toContain(handleUnhandledRejection);
+    expect(initErrorReporting({ service: 'ocr-worker' })).toBe(false);
+    expect(process.listeners('unhandledRejection').filter((listener) => listener === handleUnhandledRejection))
+      .toHaveLength(1);
+    expect(process.listeners('uncaughtException').filter((listener) => listener === handleUncaughtException))
+      .toHaveLength(1);
+    expect(Sentry.init).not.toHaveBeenCalled();
+  });
+
+  it('prints only the type and exits 1 when reporting is disabled', async () => {
+    expect(initErrorReporting({ service: 'event-dispatcher' })).toBe(false);
+    const exit = jest.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+    const stderr = jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    await handleUnhandledRejection(Object.assign(new Error('Key (phone)=(+2348031234567) already exists.'),
+      { name: 'DatabaseError', code: '23505', severity: 'ERROR', detail: 'Key (phone)=(+2348031234567) already exists.' }));
+    expect(stderr.mock.calls).toEqual([['Unhandled rejection: DatabaseError sqlstate=23505\n']]);
+    expect(exit).toHaveBeenCalledWith(1);
+    expect(Sentry.captureException).not.toHaveBeenCalled();
+    exit.mockRestore();
+    stderr.mockRestore();
+  });
+});
+
+describe('safeErrorSummary', () => {
+  it('keeps the type, a fixed code and a SQLSTATE, never the message', () => {
+    class QueryFailedError extends Error {}
+    expect(safeErrorSummary(new QueryFailedError('Adaeze Okonkwo'))).toBe('QueryFailedError');
+    expect(safeErrorSummary(Object.assign(new Error('duplicate (nin)=(12345678901)'), { code: '23505', severity: 'ERROR' })))
+      .toBe('Error sqlstate=23505');
+    // A numeric `code` (a NIN, a phone number, an OTP) is never taken for a fixed code.
+    for (const code of ['12345678901', '08031234567', '482913']) {
+      expect(safeErrorSummary(Object.assign(new Error('x'), { code }))).toBe('Error');
+    }
+    expect(safeErrorSummary(Object.assign(new Error('connect ECONNREFUSED 10.0.0.1:5432'), { code: 'ECONNREFUSED' })))
+      .toBe('Error code=ECONNREFUSED');
+    const named = new Error('x');
+    named.name = 'Adaeze Okonkwo';
+    expect(safeErrorSummary(named)).toBe('Error');
+    expect(safeErrorSummary(Object.assign(new Error('x'), { code: 'patient 12345678901' }))).toBe('Error');
+    expect(safeErrorSummary('Adaeze Okonkwo')).toBe('NonErrorThrown');
   });
 });
 

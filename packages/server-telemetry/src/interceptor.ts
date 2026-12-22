@@ -1,4 +1,5 @@
-import { captureServerError } from './reporting';
+import { captureServerError, isHttpExceptionLike, markReported } from './reporting';
+import { CODE_PATTERN } from './tags';
 
 /*
  * NestJS interceptor, structurally typed so this package needs neither
@@ -47,10 +48,19 @@ export function isClientError(error: unknown): boolean {
 export function routeTemplateOf(context: ExecutionContextLike): string | undefined {
   try {
     if (context.getType() !== 'http') return undefined;
-    const request = context.switchToHttp().getRequest() as HttpRequestLike | undefined;
-    const path = request?.route?.path;
+    return routeTemplateOfRequest(context.switchToHttp().getRequest());
+  } catch {
+    return undefined;
+  }
+}
+
+/** The matched route pattern of an Express request, never its URL; for exception filters. */
+export function routeTemplateOfRequest(request: unknown): string | undefined {
+  try {
+    const candidate = request as HttpRequestLike | undefined;
+    const path = candidate?.route?.path;
     if (typeof path !== 'string' || path.length === 0) return undefined;
-    const baseUrl = typeof request?.baseUrl === 'string' ? request.baseUrl : '';
+    const baseUrl = typeof candidate?.baseUrl === 'string' ? candidate.baseUrl : '';
     // baseUrl is the matched mount path of a router; Nest mounts at the root.
     return `${baseUrl}${path}`;
   } catch {
@@ -59,9 +69,60 @@ export function routeTemplateOf(context: ExecutionContextLike): string | undefin
 }
 
 /**
- * Reports unexpected handler errors (non-HTTP exceptions and 5xx) with the
- * route template, then rethrows the identical error so existing exception
- * filters produce exactly the same response.
+ * The status and fixed problem code of an HttpException-like error (500 and
+ * none otherwise). The code is the exception's own (a DomainProblem's) or, for
+ * a plain HttpException built with a body (`new ServiceUnavailableException({
+ * code: 'EMERGENCY_CONTACT_DELIVERY_DISABLED', ... })`), its response body's;
+ * never a driver's `code`, which is only on errors without getStatus.
+ */
+export function problemOf(error: unknown): { status: number; code?: string } {
+  let status = 500;
+  let code: string | undefined;
+  try {
+    if (error && typeof error === 'object') {
+      const getStatus = (error as { getStatus?: unknown }).getStatus;
+      if (typeof getStatus === 'function') {
+        const value = getStatus.call(error) as unknown;
+        if (typeof value === 'number') status = value;
+        const own = (error as { code?: unknown }).code;
+        if (typeof own === 'string' && CODE_PATTERN.test(own)) code = own;
+        else code = responseCodeOf(error);
+      }
+    }
+  } catch {
+    // Keep 500 and no code.
+  }
+  return code === undefined ? { status } : { status, code };
+}
+
+function responseCodeOf(error: object): string | undefined {
+  try {
+    const getResponse = (error as { getResponse?: unknown }).getResponse;
+    if (typeof getResponse !== 'function') return undefined;
+    const body = getResponse.call(error) as unknown;
+    const code = body && typeof body === 'object' ? (body as { code?: unknown }).code : undefined;
+    return typeof code === 'string' && CODE_PATTERN.test(code) ? code : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function requestOf(context: ExecutionContextLike): HttpRequestLike | undefined {
+  try {
+    return context.getType() === 'http' ? context.switchToHttp().getRequest() as HttpRequestLike : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Reports unexpected handler errors only: an exception that is neither an
+ * HttpException nor a DomainProblem (a true 500, a code defect), with the
+ * route template and the SQLSTATE of a database error. Every HttpException,
+ * 5xx included, is left to the service's ProblemDetails log line and
+ * CloudWatch. Marks the error and the request as reported so the service's
+ * ProblemDetailsFilter does not send it again, then rethrows the identical
+ * error so existing exception filters produce exactly the same response.
  */
 export class ErrorReportingInterceptor {
   intercept<T extends ObservableLike>(context: ExecutionContextLike, next: { handle(): T }): T {
@@ -75,7 +136,10 @@ export class ErrorReportingInterceptor {
       const subscription = upstream.subscribe({
         next: (value) => subscriber.next(value),
         error: (error) => {
-          if (!isClientError(error)) captureServerError(error, routeTemplateOf(context));
+          if (!isHttpExceptionLike(error)) {
+            captureServerError(error, routeTemplateOf(context));
+            markReported(requestOf(context));
+          }
           subscriber.error(error);
         },
         complete: () => subscriber.complete(),

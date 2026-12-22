@@ -7,6 +7,7 @@ import {
   HttpStatus,
   InternalServerErrorException,
   NotFoundException,
+  ServiceUnavailableException,
   Param,
   Post,
   type ArgumentsHost,
@@ -19,7 +20,10 @@ import type { Response } from 'express';
 import { lastValueFrom, of, throwError } from 'rxjs';
 import request from 'supertest';
 import * as reporting from '../src/reporting';
-import { ErrorReportingInterceptor, isClientError, routeTemplateOf, type ExecutionContextLike } from '../src';
+import {
+  ErrorReportingInterceptor, isClientError, problemOf, routeTemplateOf, routeTemplateOfRequest,
+  type ExecutionContextLike,
+} from '../src';
 
 // Compile-time check: assignable to Nest's own interceptor contract.
 const asNest: NestInterceptor = new ErrorReportingInterceptor();
@@ -29,7 +33,16 @@ function httpContext(req: unknown): ExecutionContextLike {
   return { getType: () => 'http', switchToHttp: () => ({ getRequest: () => req }) };
 }
 
-const req = { baseUrl: '', route: { path: '/api/v1/patients/:pid' }, url: '/api/v1/patients/8f14e45f?nin=12345678901' };
+const CORRELATION = '0b4f2f6e-3d0a-4a43-9c1e-6a1f0c1f9a10';
+const req = { baseUrl: '', route: { path: '/api/v1/patients/:pid' }, url: '/api/v1/patients/8f14e45f?nin=12345678901',
+  correlationId: CORRELATION };
+
+/** A service DomainProblem stand-in: an HttpException with a fixed `code`. */
+class DomainProblem extends HttpException {
+  constructor(status: number, public readonly code: string, detail: string) {
+    super(detail, status);
+  }
+}
 
 describe('ErrorReportingInterceptor (unit)', () => {
   let capture: jest.SpyInstance;
@@ -41,17 +54,44 @@ describe('ErrorReportingInterceptor (unit)', () => {
   const run = (error: unknown) =>
     lastValueFrom(new ErrorReportingInterceptor().intercept(httpContext(req), { handle: () => throwError(() => error) }));
 
-  it('reports a plain Error with the route template and rethrows the same error', async () => {
+  it('reports a plain Error with the route template only and rethrows the same error', async () => {
     const error = new Error('Adaeze Okonkwo');
     await expect(run(error)).rejects.toBe(error);
     expect(capture).toHaveBeenCalledTimes(1);
     expect(capture).toHaveBeenCalledWith(error, '/api/v1/patients/:pid');
+    expect(JSON.stringify(capture.mock.calls)).not.toContain(CORRELATION);
   });
 
-  it('reports 5xx HttpExceptions', async () => {
-    const error = new InternalServerErrorException();
+  it('reports a non-Error throwable (a crash) too', async () => {
+    await expect(run('thrown string')).rejects.toBe('thrown string');
+    expect(capture).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['a 500 HttpException', new InternalServerErrorException()],
+    ['a coded 503 domain problem', new DomainProblem(503, 'IDENTITY_SERVICE_UNAVAILABLE', 'Identity is unavailable')],
+    ['a coded 502 domain problem', new DomainProblem(502, 'PROVIDER_CAC_VERIFICATION_UNAVAILABLE', 'x')],
+    ['a deliberate 503', new DomainProblem(503, 'PLATFORM_MAINTENANCE', 'switched off')],
+    ['a switched-off 503', new DomainProblem(503, 'APPOINTMENTS_NOT_AVAILABLE', 'switched off')],
+  ])('does not report %s (CloudWatch counts it by its code) but rethrows it', async (_name, error) => {
     await expect(run(error)).rejects.toBe(error);
-    expect(capture).toHaveBeenCalledWith(error, '/api/v1/patients/:pid');
+    expect(capture).not.toHaveBeenCalled();
+  });
+
+  it('takes the code of a plain HttpException from its response body', async () => {
+    const error = new ServiceUnavailableException({ statusCode: 503, error: 'Service Unavailable',
+      code: 'EMERGENCY_CONTACT_DELIVERY_DISABLED', message: 'Emergency-contact delivery is disabled' });
+    expect(problemOf(error)).toEqual({ status: 503, code: 'EMERGENCY_CONTACT_DELIVERY_DISABLED' });
+    await expect(run(error)).rejects.toBe(error);
+    expect(capture).not.toHaveBeenCalled();
+    expect(problemOf(new ServiceUnavailableException({ code: '08031234567' }))).toEqual({ status: 503 });
+    expect(problemOf(new ServiceUnavailableException('Document storage is disabled'))).toEqual({ status: 503 });
+  });
+
+  it('never takes a driver code as the problem code', () => {
+    expect(problemOf(Object.assign(new Error('x'), { code: '23505', severity: 'ERROR' }))).toEqual({ status: 500 });
+    expect(problemOf(new DomainProblem(502, 'patient adaeze', 'x'))).toEqual({ status: 502 });
+    expect(problemOf({ getStatus: () => { throw new Error('bad'); } })).toEqual({ status: 500 });
   });
 
   it.each([new BadRequestException(), new NotFoundException(), new HttpException('x', HttpStatus.CONFLICT)])(
@@ -75,6 +115,9 @@ describe('ErrorReportingInterceptor (unit)', () => {
     expect(routeTemplateOf(httpContext({ route: { path: /regex/ } }))).toBeUndefined();
     expect(routeTemplateOf(httpContext({}))).toBeUndefined();
     expect(routeTemplateOf({ getType: () => 'rpc', switchToHttp: () => ({ getRequest: () => req }) })).toBeUndefined();
+    expect(routeTemplateOfRequest({ baseUrl: '/api/v1', route: { path: '/labs/:id' }, url: '/api/v1/labs/42' }))
+      .toBe('/api/v1/labs/:id');
+    expect(routeTemplateOfRequest(undefined)).toBeUndefined();
   });
 
   it('treats only HttpException-like statuses below 500 as client errors', () => {

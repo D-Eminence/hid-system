@@ -1,4 +1,4 @@
-import { captureServerError } from '@hid/server-telemetry';
+import { captureServerError, isProgrammingError } from '@hid/server-telemetry';
 import { eventEnvelope } from './event-contracts';
 import type { EventDispatcherConfig } from './config';
 import { EventContractFailure, type ClaimedEvent, type DeliveryRepository,
@@ -93,7 +93,8 @@ export class EventDispatcher {
       results = await this.transport.publish(deliverable.map((item) => item.envelope),
         this.transportAbort.signal);
     } catch (error) {
-      captureServerError(error);
+      // Counted from the failure lines; only a code defect is a crash.
+      if (isProgrammingError(error)) captureServerError(error);
       const failure = { code: 'TRANSPORT_ADAPTER_FAILURE',
         safeSummary: 'Event transport adapter failed unexpectedly', retryable: true };
       await Promise.all(deliverable.map((item) => this.persistFailure(item.claimed,
@@ -141,7 +142,8 @@ export class EventDispatcher {
       } catch (error) {
         if (this.stopRequested.signal.aborted) break;
         consecutiveErrors += 1;
-        captureServerError(error);
+        // event_dispatcher.loop_error is counted in CloudWatch; only a code defect is a crash.
+        if (isProgrammingError(error)) captureServerError(error);
         this.log('error', 'event_dispatcher.loop_error', { workerIndex,
           code: safeErrorCode(error), consecutiveErrors });
         const cap = Math.min(30_000, this.config.EVENT_DISPATCHER_POLL_MS

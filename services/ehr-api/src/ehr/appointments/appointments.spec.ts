@@ -1,3 +1,4 @@
+import * as telemetry from '@hid/server-telemetry';
 import { RequestMethod } from '@nestjs/common';
 import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import type { ArgumentMetadata } from '@nestjs/common';
@@ -16,7 +17,7 @@ import {
   BookAppointmentDto, CheckInAppointmentDto, ListAppointmentsQueryDto, MyAppointmentsQueryDto, RescheduleAppointmentDto,
 } from './appointments.dto';
 import {
-  APPOINTMENT_MESSAGES, AppointmentReminderSweeper, AppointmentsService, BOOK_SQL, CHECK_IN_SQL, LIST_SQL, MY_LIST_SQL,
+  APPOINTMENT_MESSAGES, APPOINTMENT_REMINDER_SWEEP, AppointmentReminderSweeper, AppointmentsService, BOOK_SQL, CHECK_IN_SQL, LIST_SQL, MY_LIST_SQL,
   REMINDER_SQL, RESCHEDULE_SQL, decodeDayCursor, encodeCursor, refusal, requireAppointmentAccess, translate,
 } from './appointments.service';
 
@@ -362,6 +363,28 @@ describe('APPT-1 appointments (0155, 0156)', () => {
     it('logs and answers 0 when the database is unavailable', async () => {
       const sweeper = new AppointmentReminderSweeper(fakeDatabase(new Error('down')).database);
       expect(await sweeper.sweep()).toBe(0);
+    });
+
+    it('writes the appointment-reminder-sweep heartbeat, and a failure by step, code and SQLSTATE only', async () => {
+      const completed = jest.spyOn(telemetry, 'reportSweepCompleted').mockImplementation(() => undefined);
+      const failed = jest.spyOn(telemetry, 'reportSweepFailed').mockImplementation(() => undefined);
+      try {
+        expect(APPOINTMENT_REMINDER_SWEEP).toBe('appointment-reminder-sweep');
+        expect(await new AppointmentReminderSweeper(fakeDatabase([{ sent: 1 }]).database).sweep()).toBe(1);
+        const down = Object.assign(new Error('Key (phone)=(+2348000000000)'), { code: '57P01', severity: 'FATAL' });
+        expect(await new AppointmentReminderSweeper(fakeDatabase(down).database).sweep()).toBe(0);
+        expect(completed.mock.calls).toEqual([['appointment-reminder-sweep']]);
+        expect(failed.mock.calls).toEqual([['appointment-reminder-sweep',
+          { step: 'send_reminders', code: 'APPOINTMENT_REMINDER_SWEEP_FAILED', sqlstate: '57P01' }]]);
+        expect(JSON.stringify(failed.mock.calls)).not.toContain('+234');
+        process.env.APPOINTMENTS_ENABLED = 'false';
+        resetEnvironmentForTests();
+        await new AppointmentReminderSweeper(fakeDatabase([{ sent: 1 }]).database).sweep();
+        expect(completed).toHaveBeenCalledTimes(1);
+      } finally {
+        completed.mockRestore();
+        failed.mockRestore();
+      }
     });
   });
 });

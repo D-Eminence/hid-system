@@ -6,6 +6,7 @@ import {
   HttpStatus,
   Logger,
 } from '@nestjs/common';
+import { reportServerProblem, reportServerProblemLine, routeTemplateOfRequest } from '@hid/server-telemetry';
 import type { Response } from 'express';
 import type { HidRequest } from './request-context';
 
@@ -75,6 +76,12 @@ export class ProblemDetailsFilter implements ExceptionFilter {
       : this.safeMessage(exception);
     const code = domainProblem?.code ?? this.defaultCode(status);
     const refusedBy = domainProblem ? this.databaseCause(domainProblem) : undefined;
+    // An unexpected exception (not an HttpException or DomainProblem) answered as a 5xx goes to crash reporting,
+    // once: route template, code and SQLSTATE only (@hid/server-telemetry). Covers guards and middleware too.
+    reportServerProblem(exception, { status, code, route: routeTemplateOfRequest(request) }, request);
+    // Every answered 5xx, coded or not, is one fixed line {"event":"hid.server_problem","status":...,"code":...}
+    // that a CloudWatch metric filter counts (never a deliberate switched-off 503).
+    reportServerProblemLine(status, code);
 
     if (refusedBy) {
       this.logger.warn({
