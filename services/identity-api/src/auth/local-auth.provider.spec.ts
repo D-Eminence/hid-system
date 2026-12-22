@@ -18,7 +18,7 @@ const hid = 'HID-ABCDEFGH';
 const account = {
   id: '10000000-0000-4000-8000-000000000001',
   subject: 'patient-subject', email: null, display_name: 'Amina Okafor',
-  password_hash: '$argon2id$account-hash', password_algorithm: 'argon2id', row_version: '1',
+  password_hash: '$argon2id$account-hash', password_algorithm: 'argon2id', row_version: '1', token_version: '4',
   status: 'active', disabled_now: false, workforce: false,
 };
 
@@ -56,7 +56,8 @@ describe('LocalAuthProvider HID sign-in', () => {
     const identity = await f.provider.authenticate(hid, 'correct-password', 'patient', 'login-correlation');
 
     expect(identity).toEqual({ subject: account.subject, accountId: account.id,
-      displayName: account.display_name, facilities: [], authenticationMethod: 'local' });
+      displayName: account.display_name, facilities: [], authenticationMethod: 'local',
+      verifiedAccount: { rowVersion: 1, tokenVersion: 4 } });
     expect(identity).not.toHaveProperty('email');
     expect(f.withSystemTransaction).toHaveBeenCalledTimes(1);
     expect(f.withSystemTransaction.mock.calls[0]?.[0]).toBe('login-correlation');
@@ -420,11 +421,27 @@ describe('LocalAuthProvider: every attempt costs one bcrypt and one argon2 verif
       row && !legacyRow ? row.password_hash : '$argon2id$dummy-hash', 'some-password');
   });
 
+  it('carries the versions the password was checked against, read in the same statement, by email and by Health ID (S4)', async () => {
+    (argon2.verify as jest.Mock).mockResolvedValue(true);
+    for (const principal of ['amina@example.test', hid]) {
+      const f = fixture({ ...account, row_version: '12', token_version: '7' });
+      await expect(f.provider.authenticate(principal, 'right-password', 'patient', 'c'))
+        .resolves.toMatchObject({ verifiedAccount: { rowVersion: 12, tokenVersion: 7 } });
+      const statement = String((principal === hid ? f.accountQuery : f.query).mock.calls
+        .map((call: unknown[]) => call[0]).find((sql: unknown) => String(sql).includes('password_hash')));
+      expect(statement).toMatch(/row_version::text, (found|account)\.token_version::text/);
+    }
+    // A row without a usable token version is refused, as one without a row version is.
+    await expect(fixture({ ...account, token_version: '0' }).provider.authenticate(hid, 'right-password', 'patient', 'c'))
+      .rejects.toMatchObject({ status: 401, message: 'Invalid credentials' });
+  });
+
   it('decides by the account\'s own algorithm: a right bcrypt password signs in and is upgraded, a dummy match never does', async () => {
     jest.spyOn(bcrypt, 'compare').mockResolvedValue(true as never);
     (argon2.verify as jest.Mock).mockResolvedValue(false);
     const upgraded = await fixture(legacy).provider.authenticate('amina@example.test', 'right-password', 'patient', 'c');
-    expect(upgraded).toMatchObject({ subject: account.subject, passwordUpgrade: { expectedRowVersion: 1 } });
+    expect(upgraded).toMatchObject({ subject: account.subject, passwordUpgrade: { expectedRowVersion: 1 },
+      verifiedAccount: { rowVersion: 1, tokenVersion: 4 } });
     // An argon2id account whose (dummy) bcrypt check came back true is still refused.
     await expect(fixture(account).provider.authenticate('amina@example.test', 'wrong-password', 'patient', 'c'))
       .rejects.toMatchObject({ status: 401 });

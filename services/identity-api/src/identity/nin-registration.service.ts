@@ -168,11 +168,15 @@ export interface RegistrationCaseListItem extends RegistrationCaseResult {
    */
   createdByMembershipId: string;
   /**
-   * The name of the member who started the case, by SX-9's rule (the login's
-   * display name, else the staff record's full name, trimmed, blank counting
-   * as unset; null once the login is deleted or when neither is set, while a
-   * disabled or locked login is still named), so "All registrations" can say
-   * who started it. A name only: no contact, account, role or licence.
+   * The name of the member who started the case, as a record shows a staff
+   * member (rename B, the owner's decision of 7 December 2026): the staff
+   * record's full name (the registered name), or "<display name> (registered
+   * as <full name>)" when the login's display name differs from it (each
+   * trimmed, compared in NFC, blank counting as unset); the display name when
+   * the full name is unset; null once the login is deleted or when neither
+   * is set, while a disabled or locked login is still named. So "All
+   * registrations" can say who started it. A name only: no contact, account,
+   * role or licence.
    */
   createdByName: string | null;
 }
@@ -610,8 +614,12 @@ export class NinRegistrationService {
            (registration.created_by_account_id = $2::uuid) as created_by_me,
            registration.created_by_membership_id::text as created_by_membership_id,
            case when starter_account.status = 'deleted' then null
-                else coalesce(nullif(btrim(starter_account.display_name), ''),
-                              nullif(btrim(starter.full_name), '')) end as created_by_name
+                when nullif(btrim(starter.full_name), '') is null then nullif(btrim(starter_account.display_name), '')
+                when nullif(btrim(starter_account.display_name), '') is null
+                  or normalize(btrim(starter_account.display_name), nfc) = normalize(btrim(starter.full_name), nfc)
+                  then btrim(starter.full_name)
+                else btrim(starter_account.display_name) || ' (registered as ' || btrim(starter.full_name) || ')'
+           end as created_by_name
          from identity.registration_cases registration
          left join identity.patients patient on patient.id = registration.resolved_patient_id
          left join identity.staff_facility_memberships starter_membership

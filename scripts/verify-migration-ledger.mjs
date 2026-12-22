@@ -193,6 +193,9 @@ const acceptedMigrations = new Map([
   // booked as 0222 and 0223 and renumbered to follow staging's last file (0169), unsigned.
   ['0170_outreach_more_health_checks.sql', '9734bcefd1ab09dd24fe18a016502d5abde5d30fca9801c3f96d9ad27e87073f'],
   ['0171_outreach_sensitive_tests.sql', '5ba89e4f5de9555adab5ee667f7ac2ce2a311c280c3a79ddfec4cef2c58cf0a4'],
+  // SX-6 (own password and name), numbered 0171 in release J and renumbered 0173 (#258, 17-18 December 2026) after lane D
+  // 0165-0169, the Outreach health checks' 0170-0171 and #430's 0172, unsigned.
+  ['0173_own_password_and_name.sql', '7a514f8472f6200af42eedbe77120c59cd273db8d362c740c39e2904100d19a0'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))
