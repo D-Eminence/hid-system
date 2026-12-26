@@ -134,7 +134,70 @@ export function linkedFieldPairs(targetDomain: string, acceptedFields: unknown, 
   return pairs;
 }
 
-export interface Observation { field: LearningField; readDigest: string; suggestValue: string | null }
+/**
+ * What the reading says about one item, content-free (0174's columns of the 0172 observations): whether a line it
+ * cites was read as handwritten, its confidence, whether it had a strength, dose or frequency check, who read it and
+ * whether its page was a hard page. Codes and booleans only; null where the reading does not say.
+ */
+export interface ReadingFacts {
+  sourceHandwritten: boolean | null;
+  readingConfidence: 'clear' | 'check_carefully' | null;
+  doseSpecificFlag: boolean | null;
+  readBy: 'first_pass' | 'reread' | null;
+  hardPage: boolean | null;
+}
+
+/** The reader's check reasons that are about a strength, dose or frequency (ocr-worker reading/items.ts, hard-page.ts). */
+export const DOSE_CHECK_REASONS: ReadonlySet<string> = new Set(['strength_mismatch', 'strength_not_as_written',
+  'strength_missing', 'number_not_in_text_read', 'frequency_mismatch', 'frequency_missing', 'readings_disagree']);
+
+const NO_FACTS: ReadingFacts = { sourceHandwritten: null, readingConfidence: null, doseSpecificFlag: null,
+  readBy: null, hardPage: null };
+
+/** The facts of each item of a reading, by item id, from its structured payload and the extraction's provenance. */
+export function readingFacts(payload: unknown, provenance?: unknown): Map<string, ReadingFacts> {
+  const handwritten = new Map<string, boolean>();
+  if (isRecord(payload) && Array.isArray(payload.pages)) {
+    for (const page of payload.pages.filter(isRecord)) {
+      for (const line of Array.isArray(page.lines) ? page.lines.filter(isRecord) : []) {
+        if (typeof line.id === 'string' && typeof line.handwritten === 'boolean') handwritten.set(line.id, line.handwritten);
+      }
+    }
+  }
+  const reading = isRecord(provenance) && isRecord(provenance.reading) ? provenance.reading : undefined;
+  const hardPages = reading && Array.isArray(reading.hardPages)
+    ? new Set(reading.hardPages.filter((page): page is number => Number.isInteger(page))) : undefined;
+  const facts = new Map<string, ReadingFacts>();
+  for (const { raw, id } of learningItems(payload)) {
+    if (id === null) continue;
+    const cited = (Array.isArray(raw.lineIds) ? raw.lineIds : []).filter((line): line is string => typeof line === 'string')
+      .filter((line) => handwritten.has(line));
+    const reasons = Array.isArray(raw.checkReasons) ? raw.checkReasons.filter((code) => typeof code === 'string') : null;
+    facts.set(id, {
+      sourceHandwritten: cited.length === 0 ? null : cited.some((line) => handwritten.get(line)),
+      readingConfidence: raw.confidence === 'clear' || raw.confidence === 'check_carefully' ? raw.confidence : null,
+      doseSpecificFlag: reasons === null ? null : reasons.some((code) => DOSE_CHECK_REASONS.has(code as string)),
+      readBy: raw.readBy === 'first_pass' || raw.readBy === 'reread' ? raw.readBy : null,
+      hardPage: hardPages === undefined || !Number.isInteger(raw.page) ? null : hardPages.has(raw.page as number),
+    });
+  }
+  return facts;
+}
+
+/** Two items with one key: a flag is true when either is, unknown only when neither says; the more careful code wins. */
+function mergeFacts(a: ReadingFacts, b: ReadingFacts): ReadingFacts {
+  const flag = (x: boolean | null, y: boolean | null) => (x === true || y === true ? true : x === null || y === null ? null : false);
+  return {
+    sourceHandwritten: flag(a.sourceHandwritten, b.sourceHandwritten),
+    readingConfidence: a.readingConfidence === 'check_carefully' || b.readingConfidence === 'check_carefully'
+      ? 'check_carefully' : a.readingConfidence ?? b.readingConfidence,
+    doseSpecificFlag: flag(a.doseSpecificFlag, b.doseSpecificFlag),
+    readBy: a.readBy === 'reread' || b.readBy === 'reread' ? 'reread' : a.readBy ?? b.readBy,
+    hardPage: flag(a.hardPage, b.hardPage),
+  };
+}
+
+export interface Observation extends ReadingFacts { field: LearningField; readDigest: string; suggestValue: string | null }
 
 /**
  * Whether anything a review saved is sensitive: any text in its accepted fields, linked or not (an ARV the reviewer
@@ -152,6 +215,22 @@ export function acceptedFieldsAreSensitive(acceptedFields: unknown): boolean {
   return texts.some(valueIsSensitive);
 }
 
+/**
+ * Whether any value of a review's corrections is sensitive (what the website says was read, or what was saved):
+ * then nothing of the review is recorded (0174's reading corrections included).
+ */
+export function correctionsAreSensitive(corrections: unknown): boolean {
+  if (!Array.isArray(corrections)) return false;
+  return corrections.slice(0, 2000).filter(isRecord).some((correction) =>
+    [correction.oldValue, correction.newValue, correction.originalValue, correction.correctedValue].some(valueIsSensitive));
+}
+
+/** Whether a review has a correction 0174 may match to a reading item (an object with an itemId). */
+export function hasItemCorrections(corrections: unknown): boolean {
+  return Array.isArray(corrections)
+    && corrections.some((correction) => isRecord(correction) && typeof correction.itemId === 'string');
+}
+
 /** Whether any value of a review is sensitive (what was read or what was saved): then the review teaches nothing. */
 export function pairsAreSensitive(pairs: readonly FieldPair[]): boolean {
   return pairs.some((pair) => valueIsSensitive(pair.read) || valueIsSensitive(pair.saved));
@@ -164,7 +243,8 @@ export function pairsAreSensitive(pairs: readonly FieldPair[]): boolean {
  * different values (or one to a value off the lists) are one conflict.
  */
 export function observationsFor(pairs: readonly FieldPair[],
-  shown: ReadonlyMap<string, Pick<ShownSuggestion, 'field'>> = new Map()): Observation[] {
+  shown: ReadonlyMap<string, Pick<ShownSuggestion, 'field'>> = new Map(),
+  facts: ReadonlyMap<string, ReadingFacts> = new Map()): Observation[] {
   const byKey = new Map<string, Observation>();
   for (const pair of pairs) {
     if (shown.get(pair.itemId)?.field === pair.field) continue;
@@ -175,12 +255,14 @@ export function observationsFor(pairs: readonly FieldPair[],
     const suggestValue = listValue(pair.field, pair.saved);
     if (readList !== null && readList === suggestValue) continue;
     const digest = readDigest(pair.field, key);
+    const itemFacts = facts.get(pair.itemId) ?? NO_FACTS;
     const previous = byKey.get(`${pair.field}|${digest}`);
     if (previous) {
       if (previous.suggestValue !== suggestValue) previous.suggestValue = null;
+      Object.assign(previous, mergeFacts(previous, itemFacts));
       continue;
     }
-    byKey.set(`${pair.field}|${digest}`, { field: pair.field, readDigest: digest, suggestValue });
+    byKey.set(`${pair.field}|${digest}`, { field: pair.field, readDigest: digest, suggestValue, ...itemFacts });
   }
   return [...byKey.values()].slice(0, 200);
 }

@@ -24,7 +24,7 @@ import { OcrReadingSwitch } from './ocr-reading-switch';
 import { REVIEW_OUTCOME_SCHEMA, safeReviewOutcome, type ReviewOutcome,
   type ReviewOutcomeFailure } from './quality/review-outcome';
 import { projectExtraction, type ExtractionRow } from './reading/extraction-view';
-import { OcrLearningService } from './learning/learning.service';
+import { OcrLearningService, type LearningReview } from './learning/learning.service';
 import { PAPER_READING_CONTRACT } from './reading/paper-reading.contract';
 import { OCR_PROCESSING_CONTRACT, PROMPT_VERSION, READINGS_REDONE_WHEN_AI_ON } from './reading/reading-versions';
 
@@ -357,7 +357,7 @@ export class OcrService {
     // request from an existing client hashes exactly as it did before these fields existed.
     const digest = requestDigest('ocr.validation.create', { jobId,
       ...Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined)) });
-    let learningReview: Parameters<OcrLearningService['learnFromReview']>[1] | undefined;
+    let learningReview: LearningReview | undefined;
     const saved = await this.database.withTransaction(context, async (client) => {
       learningReview = undefined; // a retried attempt starts again
       // Every command of the job locks the job row first, so they queue in one
@@ -400,7 +400,8 @@ export class OcrService {
         [jobId],
       );
       const validationVersion = Number(versionResult.rows[0]?.version ?? 1);
-      const { outcome: reviewOutcome, payload: reviewedPayload } = await this.reviewOutcome(client, jobId, input);
+      const { outcome: reviewOutcome, payload: reviewedPayload, provenance: reviewedProvenance } =
+        await this.reviewOutcome(client, jobId, input);
       const validationResult = await client.query<{ id: string }>(
         `insert into ocr.validations (
            job_id, facility_id, extraction_id, validation_version, validated_payload,
@@ -419,8 +420,9 @@ export class OcrService {
       );
       const validationId = validationResult.rows[0]?.id;
       if (!validationId) throw new DomainProblem(503, 'OCR_VALIDATION_NOT_CREATED', 'OCR validation could not be created');
-      learningReview = { jobId, validationId, disposition: input.disposition, targetDomain: input.targetDomain,
-        acceptedFields: input.acceptedFields, payload: reviewedPayload, shownSuggestions: input.shownSuggestions };
+      learningReview = { jobId, validationId, facilityId: context.facilityId, disposition: input.disposition,
+        targetDomain: input.targetDomain, acceptedFields: input.acceptedFields, corrections: input.corrections,
+        payload: reviewedPayload, provenance: reviewedProvenance, shownSuggestions: input.shownSuggestions };
       const updated = await client.query<OcrJobRow>(
         `update ocr.jobs set status = $5, completed_at = clock_timestamp(),
                 correlation_id = $4, row_version = row_version + 1
@@ -438,10 +440,11 @@ export class OcrService {
       return { ...this.project(row), validationId, validationVersion,
         disposition: input.disposition, targetDomain: input.targetDomain, candidateType: input.candidateType };
     }, { isolationLevel: 'SERIALIZABLE' });
-    // Learning (0172/0173) after the save committed, in its own READ COMMITTED transaction: corrected fields of
-    // linked items and the suggestions taken. It can neither abort nor delay the save; a failure is logged with a code.
+    // Learning (0172/0173) and the saved corrections (0174) after the save committed, in their own READ COMMITTED
+    // transaction, only where OCR_CORRECTION_CAPTURE allows it for this facility (off by default: no transaction at
+    // all). It can neither abort nor delay the save; a failure is logged with a code.
     const review = learningReview;
-    if (review) {
+    if (review && this.learning.capturesAt(review.facilityId)) {
       try {
         await this.database.withTransaction(context, (client) => this.learning.learnFromReview(client, review),
           { isolationLevel: 'READ COMMITTED' });
@@ -786,7 +789,7 @@ export class OcrService {
    * { schema, error: 'summary_failed' } and the save goes on.
    */
   private async reviewOutcome(client: PoolClient, jobId: string, input: ValidateOcrJobDto):
-    Promise<{ outcome: ReviewOutcome | ReviewOutcomeFailure; payload: unknown }> {
+    Promise<{ outcome: ReviewOutcome | ReviewOutcomeFailure; payload: unknown; provenance?: unknown }> {
     let extraction: { structured_payload?: unknown; provenance?: unknown } | undefined;
     try {
       await client.query('savepoint ocr_review_outcome');
@@ -811,7 +814,7 @@ export class OcrService {
     if ('error' in outcome) {
       this.logger.warn(JSON.stringify({ event: 'ocr.review_outcome.failed', code: outcome.error, jobId }));
     }
-    return { outcome, payload: extraction?.structured_payload };
+    return { outcome, payload: extraction?.structured_payload, provenance: extraction?.provenance };
   }
 
   private async lockJobKey(client: PoolClient, jobId: string) {

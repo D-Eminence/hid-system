@@ -141,6 +141,31 @@ a read run in a savepoint; neither ever fails a save or a read. The drug, diagno
 `src/ocr/learning/lists` are byte-for-byte copies of the OCR worker's;
 `learning.spec.ts` checks it.
 
+## Saving reviewers' corrections (0174), off by default
+
+`OCR_CORRECTION_CAPTURE` decides whether anything of a review is recorded: the
+observations and showings above and the saved reading corrections of 0174
+(`docs/INTERFACE_CONTRACT.md` section 57.1). Not set in Terraform.
+
+| Variable | Meaning |
+| --- | --- |
+| `OCR_CORRECTION_CAPTURE` | `off` (default): nothing is recorded and no learning transaction is opened. `test_facilities`: only reviews saved at the listed facilities. `on`: every facility. |
+| `OCR_CORRECTION_CAPTURE_FACILITY_IDS` | comma-separated facility UUIDs, required (at least one) for `test_facilities`; for test and demo facilities holding fictional records only |
+| `OCR_CORRECTION_CAPTURE_APPROVAL_REF` | required for `on`: the reference of the owner's written permission to collect from real records, logged once at start-up |
+
+`OcrCorrectionCapture` (`src/ocr/learning/correction-capture.ts`) is read once
+at start-up and logs `ocr.correction_capture.configured` with the mode. When it
+allows the facility, after the validation committed, `OcrLearningService`
+records the observations (each with the reading's content-free facts:
+handwriting, confidence, a dose-specific check, who read it, hard page), then
+calls `ocr.record_reading_corrections(validationId)` in its own savepoint; the
+database matches the stored corrections to the reading by `itemId` and keeps
+the value read, the value saved, the field, the item and line boxes (page
+fractions; no image) and the date, with no staff id. A sensitive reading or
+correction records nothing. A failure is logged as
+`ocr.reading_corrections.record_failed { code, jobId }` and never fails the
+save. Rows go with the reading content at the 7-day deletion.
+
 ## Paper readings (`hid-paper-reading-v2`)
 
 The worker writes `provenance.processingContract` `hid-textract-v2` and a

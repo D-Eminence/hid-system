@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
   itemSuggestions, linkedFieldPairs, listValue, observationsFor, pairsAreSensitive, readDigest, readingMayLearn,
-  readKey, showingsFor, suggestionKeys, displayedSuggestions, observationsAreSensitive,
+  readKey, showingsFor, suggestionKeys, displayedSuggestions, observationsAreSensitive, readingFacts,
+  correctionsAreSensitive, hasItemCorrections, DOSE_CHECK_REASONS,
 } from './learning';
 import { itemIsSensitive, SENSITIVE_BRANDS, SENSITIVE_CLASSES_VERSION, valueIsSensitive } from './sensitive-classes';
 
@@ -14,6 +15,9 @@ const medicine = (n: number, fields: Record<string, unknown>) => ({ id: id(n), k
 const lab = (n: number, fields: Record<string, unknown>) => ({ id: id(n), kind: 'lab_result', page: 2,
   asWritten: `${fields.test}`, plain: 'x', fields });
 const payload = (items: unknown[]) => ({ contract: 'hid-paper-reading-v2', items });
+/** What an observation says about its item when the reading says nothing (0174's columns). */
+const unknownFacts = { sourceHandwritten: null, readingConfidence: null, doseSpecificFlag: null, readBy: null,
+  hardPage: null };
 
 describe('lists copied from the OCR worker', () => {
   const worker = resolve(__dirname, '../../../../ocr-worker/src/reading');
@@ -70,8 +74,8 @@ describe('observations', () => {
     ] }, reading);
     const observations = observationsFor(pairs);
     expect(observations).toEqual([
-      { field: 'name', readDigest: readDigest('name', 'amoxicilin'), suggestValue: 'Amoxicillin' },
-      { field: 'strength', readDigest: readDigest('strength', '1g'), suggestValue: null },
+      { field: 'name', readDigest: readDigest('name', 'amoxicilin'), suggestValue: 'Amoxicillin', ...unknownFacts },
+      { field: 'strength', readDigest: readDigest('strength', '1g'), suggestValue: null, ...unknownFacts },
     ]);
     expect(JSON.stringify(observations)).not.toMatch(/Amoxicilin|Typed|one gram/);
   });
@@ -79,7 +83,7 @@ describe('observations', () => {
     const labPairs = linkedFieldPairs('LAB', { observations: [{ itemId: id(3), testName: 'Full blood count',
       unit: 'g/dL' }] }, reading);
     expect(observationsFor(labPairs)).toEqual([
-      { field: 'test', readDigest: readDigest('test', 'fcb'), suggestValue: 'Full blood count' }]);
+      { field: 'test', readDigest: readDigest('test', 'fcb'), suggestValue: 'Full blood count', ...unknownFacts }]);
     expect(linkedFieldPairs('EHR', { content: 'Amoxicillin' }, reading)).toEqual([]);
     expect(linkedFieldPairs('PHARMACY', { medicationText: 'Amoxicillin' }, reading)).toEqual([]);
     expect(linkedFieldPairs('PHARMACY', { medications: [{ itemId: id(3), medicationText: 'x' }] }, reading)).toEqual([]);
@@ -105,10 +109,95 @@ describe('what never becomes evidence', () => {
   it('two items with one key saved differently are one conflict', () => {
     expect(observationsFor(pairsOf([{ itemId: id(1), medicationText: 'Amoxicillin' },
       { itemId: id(2), medicationText: 'Ampicillin' }]))).toEqual([
-      { field: 'name', readDigest: readDigest('name', 'amoxicilin'), suggestValue: null }]);
+      { field: 'name', readDigest: readDigest('name', 'amoxicilin'), suggestValue: null, ...unknownFacts }]);
     expect(observationsFor(pairsOf([{ itemId: id(1), medicationText: 'Amoxicillin' },
       { itemId: id(2), medicationText: 'amoxicillin' }]))).toEqual([
-      { field: 'name', readDigest: readDigest('name', 'amoxicilin'), suggestValue: 'Amoxicillin' }]);
+      { field: 'name', readDigest: readDigest('name', 'amoxicilin'), suggestValue: 'Amoxicillin', ...unknownFacts }]);
+  });
+});
+
+describe('what the reading says about each item (0174, content-free)', () => {
+  const box = { left: 0.1, top: 0.2, width: 0.5, height: 0.03 };
+  const reading = { contract: 'hid-paper-reading-v2',
+    pages: [
+      { page: 1, lines: [{ id: 'p1-l1', text: 'Fictional line', box, confidence: 0.6, handwritten: true },
+        { id: 'p1-l2', text: 'Fictional line', box, confidence: 0.9, handwritten: false }] },
+      { page: 2, lines: [{ id: 'p2-l1', text: 'Fictional line', box, confidence: 0.9, handwritten: false }] }],
+    items: [
+      { ...medicine(1, { name: 'Amoxicilin', strength: '50 mg', frequency: 'tds' }), lineIds: ['p1-l1', 'p1-l2'],
+        confidence: 'check_carefully', checkReasons: ['strength_not_as_written', 'low_ocr_confidence_handwritten'],
+        readBy: 'reread' },
+      { ...medicine(2, { name: 'Amoxicilin', strength: '1g', frequency: 'qds' }), page: 2, lineIds: ['p2-l1'],
+        confidence: 'clear', checkReasons: [], readBy: 'first_pass' },
+      { ...medicine(3, { name: 'Paracetamol', strength: '1g', frequency: 'qds' }), lineIds: ['p9-l9'],
+        confidence: 'check_carefully', checkReasons: ['status_not_written'], readBy: 'first_pass' },
+    ] };
+  const provenance = { processingContract: 'hid-textract-v2', reading: { hardPages: [1] } };
+
+  it('takes handwriting from the cited lines, confidence, a dose-specific check, who read it and the hard page', () => {
+    const facts = readingFacts(reading, provenance);
+    expect(facts.get(id(1))).toEqual({ sourceHandwritten: true, readingConfidence: 'check_carefully',
+      doseSpecificFlag: true, readBy: 'reread', hardPage: true });
+    expect(facts.get(id(2))).toEqual({ sourceHandwritten: false, readingConfidence: 'clear', doseSpecificFlag: false,
+      readBy: 'first_pass', hardPage: false });
+    // A cited line not on the reading says nothing about handwriting; a check that is not about a dose is no flag.
+    expect(facts.get(id(3))).toMatchObject({ sourceHandwritten: null, doseSpecificFlag: false });
+  });
+
+  it('says nothing about hard pages without the provenance', () => {
+    expect(readingFacts(reading).get(id(1))?.hardPage).toBeNull();
+    expect(readingFacts({}).size).toBe(0);
+  });
+
+  it('counts the reader\'s strength, dose and frequency checks only, each a code the OCR worker writes', () => {
+    expect([...DOSE_CHECK_REASONS].sort()).toEqual(['frequency_mismatch', 'frequency_missing',
+      'number_not_in_text_read', 'readings_disagree', 'strength_mismatch', 'strength_missing',
+      'strength_not_as_written']);
+    const worker = resolve(__dirname, '../../../../ocr-worker/src/reading');
+    const source = ['items.ts', 'hard-page.ts'].map((name) => readFileSync(resolve(worker, name), 'utf8')).join('\n');
+    for (const code of DOSE_CHECK_REASONS) expect(source).toContain(`'${code}'`);
+  });
+
+  it('sends the facts with each observation, and nothing else from the item', () => {
+    const pairs = linkedFieldPairs('PHARMACY', { medications: [
+      { itemId: id(1), medicationText: 'Amoxicillin', strengthText: '500mg', frequencyText: 'tds' }] }, reading);
+    const observations = observationsFor(pairs, new Map(), readingFacts(reading, provenance));
+    expect(observations).toEqual([
+      { field: 'name', readDigest: readDigest('name', 'amoxicilin'), suggestValue: 'Amoxicillin',
+        sourceHandwritten: true, readingConfidence: 'check_carefully', doseSpecificFlag: true, readBy: 'reread',
+        hardPage: true },
+      { field: 'strength', readDigest: readDigest('strength', '50mg'), suggestValue: '500mg',
+        sourceHandwritten: true, readingConfidence: 'check_carefully', doseSpecificFlag: true, readBy: 'reread',
+        hardPage: true }]);
+    expect(Object.keys(observations[0]!).sort()).toEqual(['doseSpecificFlag', 'field', 'hardPage', 'readBy',
+      'readDigest', 'readingConfidence', 'sourceHandwritten', 'suggestValue']);
+    expect(JSON.stringify(observations)).not.toMatch(/Fictional|Amoxicilin|p1-l1|0\.1/);
+  });
+
+  it('merges two items with one key: a flag when either has it, the more careful code', () => {
+    const pairs = linkedFieldPairs('PHARMACY', { medications: [
+      { itemId: id(1), medicationText: 'Amoxicillin' }, { itemId: id(2), medicationText: 'Amoxicillin' }] }, reading)
+      .filter((pair) => pair.field === 'name');
+    expect(observationsFor(pairs, new Map(), readingFacts(reading, provenance))).toEqual([
+      { field: 'name', readDigest: readDigest('name', 'amoxicilin'), suggestValue: 'Amoxicillin',
+        sourceHandwritten: true, readingConfidence: 'check_carefully', doseSpecificFlag: true, readBy: 'reread',
+        hardPage: true }]);
+  });
+});
+
+describe('corrections of a review (0174)', () => {
+  it('a sensitive value read or saved in any correction makes the review record nothing', () => {
+    expect(correctionsAreSensitive([{ itemId: id(1), field: 'medicationText', oldValue: 'Amoxil',
+      newValue: 'Truvada' }])).toBe(true);
+    expect(correctionsAreSensitive([{ field: 'reading', originalValue: 'RVS +ve', correctedValue: 'x' }])).toBe(true);
+    expect(correctionsAreSensitive([{ itemId: id(1), field: 'strengthText', oldValue: '50mg',
+      newValue: '500mg' }])).toBe(false);
+    expect(correctionsAreSensitive(undefined)).toBe(false);
+  });
+  it('only a correction naming an item can be matched to the reading', () => {
+    expect(hasItemCorrections([{ itemId: id(1), field: 'reading' }])).toBe(true);
+    expect(hasItemCorrections([{ field: 'reading', originalValue: 'a', correctedValue: 'b' }, 'x'])).toBe(false);
+    expect(hasItemCorrections({})).toBe(false);
   });
 });
 
@@ -155,9 +244,10 @@ describe('suggestions and showings', () => {
     const observations = observationsFor(pairs);
     expect(observations).toHaveLength(1);
     expect(observationsAreSensitive(observations)).toBe(true);
-    expect(observationsAreSensitive([{ field: 'test', readDigest: 'x', suggestValue: 'Acid-fast bacilli (AFB)' }])).toBe(true);
-    expect(observationsAreSensitive([{ field: 'name', readDigest: 'x', suggestValue: 'Amoxicillin' },
-      { field: 'name', readDigest: 'y', suggestValue: null }])).toBe(false);
+    expect(observationsAreSensitive([{ field: 'test', readDigest: 'x', suggestValue: 'Acid-fast bacilli (AFB)',
+      ...unknownFacts }])).toBe(true);
+    expect(observationsAreSensitive([{ field: 'name', readDigest: 'x', suggestValue: 'Amoxicillin', ...unknownFacts },
+      { field: 'name', readDigest: 'y', suggestValue: null, ...unknownFacts }])).toBe(false);
   });
 });
 

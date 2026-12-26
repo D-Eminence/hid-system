@@ -12,6 +12,8 @@ import { ValidateOcrJobDto } from '../dto/validate-ocr-job.dto';
 import type { OcrPublicationSwitch } from '../ocr-publication-switch';
 import type { OcrReadingSwitch } from '../ocr-reading-switch';
 import { OcrService } from '../ocr.service';
+import { OcrLearningService } from '../learning/learning.service';
+import { OcrCorrectionCapture, type CorrectionCaptureSettings } from '../learning/correction-capture';
 
 // Fictional data only.
 const context = {
@@ -51,7 +53,8 @@ const FIXTURE_TEXT = ['Zentoprilax', 'Quorvadine', 'Okonkwo', 'Fictional', '25mg
 type Rows = { rows: unknown[]; rowCount: number };
 const rows = (items: unknown[]): Rows => ({ rows: items, rowCount: items.length });
 
-function harness(options: { extractionError?: Error; replay?: Record<string, unknown> } = {}) {
+function harness(options: { extractionError?: Error; replay?: Record<string, unknown>;
+  capture?: CorrectionCaptureSettings } = {}) {
   const calls: [string, unknown[]][] = [];
   const route = (sql: string, params: unknown[] = []): Rows => {
     calls.push([sql, params]);
@@ -66,6 +69,9 @@ function harness(options: { extractionError?: Error; replay?: Record<string, unk
     if (sql.includes('coalesce(max(validation_version), 0) + 1')) return rows([{ version: 1 }]);
     if (sql.includes('insert into ocr.validations')) return rows([{ id: '90000000-0000-4000-8000-000000000001' }]);
     if (sql.includes('update ocr.jobs set status = $5')) return rows([{ ...job, status: 'validated', row_version: '5' }]);
+    if (/^select ocr\.(record_correction_observations|learning_after_validation|record_reading_corrections)\(/.test(sql)) {
+      return rows([{}]);
+    }
     throw new Error(`Unexpected SQL in test: ${sql}`);
   };
   const client = { query: jest.fn(async (sql: string, params?: unknown[]) => route(sql, params)) } as unknown as PoolClient;
@@ -75,7 +81,8 @@ function harness(options: { extractionError?: Error; replay?: Record<string, unk
   const service = new OcrService(database,
     { authorize: jest.fn(async () => ({ allowed: true, breakGlass: false })) } as unknown as IdentityApiService, audit,
     { getOcrDocumentSource: jest.fn(async () => source) } as unknown as EhrApiService, {} as LabApiService,
-    {} as PharmacyApiService, { enabled: true } as OcrPublicationSwitch, { aiReadingOn: true } as OcrReadingSwitch);
+    {} as PharmacyApiService, { enabled: true } as OcrPublicationSwitch, { aiReadingOn: true } as OcrReadingSwitch,
+    options.capture ? new OcrLearningService(new OcrCorrectionCapture(options.capture)) : undefined);
   const insertedProvenance = () => {
     const call = calls.find(([sql]) => sql.includes('insert into ocr.validations'));
     return call ? JSON.parse(String(call[1][14])) as Record<string, unknown> : undefined;
@@ -95,20 +102,59 @@ const body = (overrides: Partial<ValidateOcrJobDto> = {}): ValidateOcrJobDto => 
   purpose: 'healthcare-operations', reviewConfirmed: true, missedItems: 0,
   removedItems: [{ itemId: 'it-00000000000000b2', removalReason: 'not_on_paper' }], ...overrides });
 
-describe('OCR learning after the validation (0172/0173)', () => {
-  it('runs in its own READ COMMITTED transaction after the SERIALIZABLE save, never inside it', async () => {
+describe('OCR learning after the validation (0172/0173, 0174)', () => {
+  const testFacility: CorrectionCaptureSettings = { mode: 'test_facilities', facilityIds: [context.facilityId] };
+
+  it('records nothing and opens no second transaction while capture is off (the default)', async () => {
     const { service, calls, database } = harness();
+    await expect(service.validate(jobId, body(), 'ocr-review-learning-key-0000', context)).resolves.toMatchObject({
+      validationId: '90000000-0000-4000-8000-000000000001', disposition: 'validated' });
+    const options = (database.withTransaction as jest.Mock).mock.calls.map((call) => call[2]);
+    expect(options).toEqual([{ isolationLevel: 'SERIALIZABLE' }]);
+    expect(calls.some(([sql]) => /ocr_learning_review|ocr_reading_corrections|record_|learning_after/.test(sql)))
+      .toBe(false);
+  });
+
+  it('records nothing for a facility that is not listed', async () => {
+    const { service, database } = harness({ capture: { mode: 'test_facilities',
+      facilityIds: ['10000000-0000-4000-8000-0000000000ff'] } });
+    await service.validate(jobId, body(), 'ocr-review-learning-key-0003', context);
+    expect((database.withTransaction as jest.Mock).mock.calls).toHaveLength(1);
+  });
+
+  it('runs in its own READ COMMITTED transaction after the SERIALIZABLE save, never inside it', async () => {
+    const { service, calls, database } = harness({ capture: testFacility });
     await service.validate(jobId, body(), 'ocr-review-learning-key-0001', context);
     const options = (database.withTransaction as jest.Mock).mock.calls.map((call) => call[2]);
     expect(options).toEqual([{ isolationLevel: 'SERIALIZABLE' }, { isolationLevel: 'READ COMMITTED' }]);
     const update = calls.findIndex(([sql]) => sql.includes('update ocr.jobs set status = $5'));
     const learning = calls.findIndex(([sql]) => sql === 'savepoint ocr_learning_review');
+    const corrections = calls.findIndex(([sql]) => sql === 'select ocr.record_reading_corrections($1)');
     expect(update).toBeGreaterThan(-1);
     expect(learning).toBeGreaterThan(update);
+    expect(corrections).toBeGreaterThan(learning);
+    expect(calls[corrections]![1]).toEqual(['90000000-0000-4000-8000-000000000001']);
+    // The observations carry the reading's content-free facts (the provenance's hard pages included).
+    const observations = calls.find(([sql]) => sql.startsWith('select ocr.record_correction_observations'));
+    expect(Object.keys(JSON.parse(String(observations![1][1]))[0]).sort()).toEqual(['doseSpecificFlag', 'field',
+      'hardPage', 'readBy', 'readDigest', 'readingConfidence', 'sourceHandwritten', 'suggestValue']);
+  });
+
+  it('answers the saved validation when the reading corrections call fails', async () => {
+    const { service, calls } = harness({ capture: testFacility });
+    const client = (calls as unknown as { push: (call: [string, unknown[]]) => number });
+    const push = client.push.bind(calls);
+    client.push = (call) => {
+      if (call[0] === 'select ocr.record_reading_corrections($1)') throw Object.assign(new Error('x'), { code: '42883' });
+      return push(call);
+    };
+    await expect(service.validate(jobId, body(), 'ocr-review-learning-key-0004', context)).resolves.toMatchObject({
+      validationId: '90000000-0000-4000-8000-000000000001', disposition: 'validated' });
+    expect(calls.map(([sql]) => sql)).toContain('rollback to savepoint ocr_reading_corrections');
   });
 
   it('answers the saved validation even when the learning transaction fails', async () => {
-    const { service, database } = harness();
+    const { service, database } = harness({ capture: testFacility });
     const original = (database.withTransaction as jest.Mock).getMockImplementation()!;
     (database.withTransaction as jest.Mock).mockImplementation(async (c: DataAccessContext,
       operation: (db: PoolClient) => Promise<unknown>, options?: { isolationLevel?: string }) => {
