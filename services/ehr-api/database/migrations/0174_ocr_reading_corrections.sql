@@ -1,0 +1,854 @@
+-- 0174 OCR reading corrections (safe reader, step 2). Owner decision of
+-- 2026-12-26 ("approved, start step 2; keep 7-day deletion, no images,
+-- extend #383"): every correction a reviewer makes to a reading item is kept
+-- beside the reading, as long as the reading itself is kept, so the reader can
+-- be measured later; collection stays switched off in ocr-api
+-- (OCR_CORRECTION_CAPTURE, off by default) until the owner confirms written
+-- permission. It needs 0172 and 0173. The declaration is signed separately
+-- (reviewed_by is empty until the owner signs).
+--
+-- What it adds.
+-- 1. ocr.reading_corrections: one row per corrected field of a reviewed
+--    reading item, any kind of item. No runtime role has any privilege on it;
+--    row-level security is on and forced with one policy for the OCR
+--    functions' owner (as 0172). Columns: id; facility_id, document_id,
+--    job_id, extraction_id, validation_id (ids only, no foreign key: rows are
+--    made only by the record function below, from existing rows); item_id
+--    (the reading's item id); item_kind (the reading's six kinds); page;
+--    field (the website's correction fields: medicationText, strengthText,
+--    doseText, frequencyText for a medicine, test and result for a lab
+--    result, reading for any item); value_read (the reader's own value for
+--    that field, from the stored reading, never from the browser: the
+--    medicine's name, strength or frequency; NULL for doseText, as the reader
+--    keeps the amount in strength and reads no dose apart from it; the lab
+--    result's test, or its value and unit joined by a space; for reading, the
+--    item's plain reading, else its words as written; NULL where the reader
+--    read none) and value_saved (the correction's new value as the website
+--    sent it in ocr.validations.corrections); each at most 500 characters,
+--    longer values cut to 500; change_reason (misread |
+--    clinical_update | NULL; the item's reason, which the website sends on the
+--    item's first correction only, applies to each of its fields); item_box
+--    and line_boxes (page-fraction boxes copied from the reading: the item's
+--    box and the boxes of the lines it cites, in citation order, at most 50;
+--    numbers between 0 and 1 only); source_handwritten (any cited line read
+--    as handwritten; NULL when no cited line is found); reading_confidence
+--    (clear | check_carefully), check_reasons (the item's reason codes, at
+--    most 30), read_by (first_pass | reread), hard_page (the item's page is
+--    one of the extraction's hard pages; NULL when the extraction does not
+--    say), all from the reading; reader_versions (version codes from the
+--    extraction provenance: processingContract, promptVersion, listVersion,
+--    schemaVersion, firstPassModel, rereadModel, imagePromptVersion,
+--    hardPagePromptVersion; codes only); created_at (the validation's
+--    created_at). No reviewer or staff id and no image or crop: only
+--    page-fraction coordinates. Unique (validation_id, item_id, field), so a
+--    replay adds nothing.
+--    Append-only: a trigger refuses every UPDATE and TRUNCATE, and every
+--    DELETE except one made by the OCR functions' owner (so only inside its
+--    SECURITY DEFINER functions) of a row whose extraction's content is
+--    already deleted (structured_payload '{}', which only the 0112 purge
+--    writes), as 0013/0112 do for the OCR evidence tables.
+-- 2. ocr.correction_observations (0172) gains five content-free columns, NULL
+--    for rows written before and by ocr-api images that do not send them:
+--    source_handwritten, reading_confidence (clear | check_carefully),
+--    dose_specific_flag (the item had a strength, dose or frequency check
+--    reason), read_by (first_pass | reread) and hard_page. No text, value or
+--    id beyond what 0172 already keyed.
+-- 3. Functions (SECURITY DEFINER, search_path pinned, owned by the OCR
+--    functions' owner, EXECUTE revoked from PUBLIC):
+--    - ocr.record_reading_corrections(validation) -> integer (rows added),
+--      for ocr-api (hid_ocr_runtime): 0172's session and validation checks (a
+--      session naming a facility and an active membership there holding
+--      ocr.validation.write; an accepted validation of that facility, made by
+--      that membership and account in the last 10 minutes; else 42501 or
+--      P0002). It reads the validation's corrections and the linked
+--      extraction's structured_payload and provenance itself and matches each
+--      correction to a reading item by itemId; the box, flags, handwriting
+--      and versions come from the reading, never from the caller. A
+--      correction whose itemId is not in the reading, whose field is not one
+--      of the list above or does not fit the item's kind, is ignored. It
+--      records nothing (0) when the reading holds no item (also once its
+--      content was deleted) or when any item, page line or correction value
+--      is sensitive by ocr.learning_value_sensitive (0172). Idempotent per
+--      validation, item and field; at most 1000 corrections are read.
+--    - ocr.purge_deleted_reading_corrections(limit 1-100000) -> integer, for
+--      the OCR worker (an account holding ocr_worker), which calls it with
+--      its 7-day source sweep: deletes up to that many rows whose
+--      extraction's content is already deleted. The purge below deletes a
+--      document's rows with its content; this keeps any other row from
+--      outliving it.
+--    - ocr.correction_capture_test_facility() -> boolean, for ocr-api
+--      (hid_ocr_runtime): whether the session's facility is in the sealed
+--      demo tenant (0098) or the sealed QA tenant (0123), the facilities that
+--      hold fictional records only. ocr-api asks it before recording anything
+--      when OCR_CORRECTION_CAPTURE is test_facilities, so a facility listed
+--      there that is not one of these records nothing.
+--    - ocr.reading_box(jsonb) -> jsonb (immutable SQL, SECURITY INVOKER,
+--      granted to no role): a box of exactly left, top, width, height, each a
+--      number between 0 and 1, rounded to 6 places; else NULL.
+--    - ocr.reading_corrections_append_only() (the trigger function, SECURITY
+--      INVOKER, granted to no role).
+--    Replaced (same signature, owner, ACL and attributes):
+--    - ocr.record_correction_observations(validation, observations) (0172):
+--      each observation is exactly 0172's three keys, or those and the five
+--      new ones (sourceHandwritten and doseSpecificFlag and hardPage boolean
+--      or null, readingConfidence clear | check_carefully | null, readBy
+--      first_pass | reread | null), stored in the new columns; every other
+--      rule as 0172.
+--    - ocr.purge_worker_source_document(document, versions, correlation id)
+--      (0112): also deletes the document's ocr.reading_corrections rows in the
+--      same transaction, after blanking its extractions, and adds
+--      readingCorrectionsDeleted (a count) to its audit row
+--      ocr.source.deleted_after_7d, which it now also writes when that count
+--      alone is above 0. Return columns, outcomes and every other step as
+--      0112. A document on legal hold is never claimed, so its rows stay
+--      while its content does.
+--
+-- 0. Preconditions (catalog reads only; each failure raises 55000 or 42501
+--    and nothing is applied): 0172 and 0173 applied; the two replaced bodies
+--    by md5 (0172's record command, 0112's purge); not applied yet; md5 of
+--    the session helpers, auth.membership_has_permission,
+--    auth.account_id_for_subject and auth.account_has_active_role (as 0172),
+--    and identity.sealed_demo_facility and identity.sealed_qa_facility, which
+--    the OCR functions' owner may execute;
+--    the permission ocr.validation.write and the role ocr_worker; the runtime
+--    roles hid_ocr_runtime, hid_ocr_api_runtime (a member of it) and
+--    hid_ocr_worker, where they exist, neither superuser nor BYPASSRLS;
+--    ocr.jobs, ocr.validations, ocr.extractions and the 0172 table share one
+--    owner, which may create in schema ocr; the applier is it or a member
+--    that inherits it and may SET ROLE to it.
+-- 4. Owners, policy, REVOKE FROM PUBLIC and grants (here when the roles
+--    exist, and in runtime-grants.sql, which gains the same 0174 block).
+-- 5. Post-checks: attributes, owners, ACLs, row-level security, trigger.
+--
+-- Locks: beyond ACCESS SHARE, the new table and its indexes, and ACCESS
+-- EXCLUSIVE on ocr.correction_observations (0172's table, which only the
+-- learning functions use) for the new columns; CREATE OR REPLACE FUNCTION
+-- takes no table lock; no row of an existing table is read or written.
+-- Behind a session holding a lock on ocr.correction_observations the runner
+-- stops after its 5 s lock_timeout with nothing applied.
+--
+-- Old services on this schema: today's ocr-api images never call the new
+-- function, and the replaced record command takes their three-key
+-- observations as before; today's ocr-worker calls the purge as before (same
+-- columns) and never calls the new sweep function. Applied migrations are
+-- immutable.
+
+do $$
+declare
+  mismatch text;
+  applier oid := (select oid from pg_roles where rolname = current_user);
+  ocr_owner oid;
+begin
+  -- a. 0172 and 0173 applied; the two bodies this migration replaces are as
+  -- 0172 and 0112 left them.
+  if to_regclass('ocr.correction_observations') is null
+     or to_regprocedure('ocr.learning_value_sensitive(text)') is null
+     or to_regprocedure('ocr.learning_after_validation(uuid,jsonb)') is null
+     or to_regclass('ocr.extractions') is null or to_regclass('ehr.documents') is null
+     or to_regclass('audit.events') is null then
+    raise exception using errcode = '55000', message = '0174: 0172 and 0173 must be applied first';
+  end if;
+  select string_agg(format('%s md5 %s', expected.proc, coalesce(md5(proc.prosrc), 'none (missing)')), '; ')
+    into mismatch
+    from (values
+      ('ocr.record_correction_observations(uuid,jsonb)', '911db547172c01a416044e1b5cd545a9'),
+      ('ocr.purge_worker_source_document(uuid,integer,text)', 'b72d21e81fa6f443294720ba896c6ec4'),
+      ('ocr.learning_value_sensitive(text)', '3872d12ae08003c4e4d7376c0f88b611'),
+      ('platform.current_account_id()', 'b715ffe72856836d13ab16656fa6e94a'),
+      ('platform.current_actor_subject()', 'cf14c2d4a16d44a79ea9dbef9dc79c2b'),
+      ('platform.current_facility_id()', 'c4a7c2989e83d9cedbf1f7b785a5aaed'),
+      ('platform.current_membership_id()', '641989704fea95f885fbc38c6feb5aa5'),
+      ('auth.membership_has_permission(text,uuid,uuid,text)', '65e3eaff93fe729fd5c5b986b80c9dd6'),
+      ('auth.account_id_for_subject(text)', '4678770cf6a210034740f09422fdfbaa'),
+      ('auth.account_has_active_role(uuid,text)', 'a3310b48da6ff8bcd3ecb9d7dbef900a'),
+      ('identity.sealed_demo_facility(uuid)', 'd91d91c1d3e1a455e49c5960f313a6e7'),
+      ('identity.sealed_qa_facility(uuid)', 'fe9846d94cd744bf37c3f72053d9931f'))
+         expected(proc, digest)
+    left join pg_proc proc on proc.oid = to_regprocedure(expected.proc)
+   where md5(proc.prosrc) is distinct from expected.digest;
+  -- b. Not applied yet (nor partly present).
+  if mismatch is null and (to_regclass('ocr.reading_corrections') is not null
+     or to_regprocedure('ocr.record_reading_corrections(uuid)') is not null
+     or to_regprocedure('ocr.purge_deleted_reading_corrections(integer)') is not null
+     or to_regprocedure('ocr.reading_box(jsonb)') is not null
+     or to_regprocedure('ocr.correction_capture_test_facility()') is not null
+     or to_regprocedure('ocr.reading_corrections_append_only()') is not null
+     or exists (select 1 from pg_attribute
+                 where attrelid = 'ocr.correction_observations'::regclass and not attisdropped
+                   and attname in ('source_handwritten', 'reading_confidence', 'dose_specific_flag', 'read_by',
+                     'hard_page'))) then
+    raise exception using errcode = '55000', message = '0174: already applied';
+  end if;
+  if mismatch is null and (not exists (select 1 from auth.permissions where code = 'ocr.validation.write')
+       or not exists (select 1 from auth.roles where code = 'ocr_worker')) then
+    mismatch := 'the permission ocr.validation.write or the role ocr_worker';
+  end if;
+  if mismatch is null then
+    select string_agg(role_row.rolname, ', ') into mismatch
+      from pg_roles role_row
+     where role_row.rolname in ('hid_ocr_worker', 'hid_ocr_runtime', 'hid_ocr_api_runtime')
+       and (role_row.rolsuper or role_row.rolbypassrls);
+    if mismatch is not null then mismatch := 'the runtime roles (superuser or BYPASSRLS) ' || mismatch; end if;
+  end if;
+  if mismatch is null
+     and exists (select 1 from pg_roles where rolname = 'hid_ocr_api_runtime')
+     and exists (select 1 from pg_roles where rolname = 'hid_ocr_runtime')
+     and not pg_has_role('hid_ocr_api_runtime', 'hid_ocr_runtime', 'USAGE') then
+    mismatch := 'hid_ocr_api_runtime must inherit hid_ocr_runtime';
+  end if;
+  if mismatch is not null then
+    raise exception using errcode = '55000',
+      message = format('0174: an object this migration relies on differs from what it expects: %s', mismatch);
+  end if;
+  -- c. One owner for the OCR tables and functions this relies on; it may
+  -- create in schema ocr; the applier is it, or a member that inherits it and
+  -- may SET ROLE to it.
+  ocr_owner := (select relowner from pg_class where oid = 'ocr.jobs'::regclass);
+  if exists (select 1 from pg_class where oid in ('ocr.validations'::regclass, 'ocr.extractions'::regclass,
+               'ocr.correction_observations'::regclass) and relowner <> ocr_owner)
+     or exists (select 1 from pg_proc where oid in ('ocr.record_correction_observations(uuid,jsonb)'::regprocedure,
+               'ocr.purge_worker_source_document(uuid,integer,text)'::regprocedure,
+               'ocr.learning_value_sensitive(text)'::regprocedure) and proowner <> ocr_owner) then
+    raise exception using errcode = '55000',
+      message = '0174: ocr.jobs, ocr.validations, ocr.extractions, the 0172 table and the replaced functions must share one owner';
+  end if;
+  if not has_schema_privilege(ocr_owner, 'ocr', 'CREATE') then
+    raise exception using errcode = '55000',
+      message = format('0174: %s may not create in schema ocr', pg_get_userbyid(ocr_owner));
+  end if;
+  if not has_function_privilege(ocr_owner, 'identity.sealed_demo_facility(uuid)', 'EXECUTE')
+     or not has_function_privilege(ocr_owner, 'identity.sealed_qa_facility(uuid)', 'EXECUTE') then
+    raise exception using errcode = '55000',
+      message = format('0174: %s may not execute identity.sealed_demo_facility and identity.sealed_qa_facility',
+        pg_get_userbyid(ocr_owner));
+  end if;
+  if applier <> ocr_owner
+     and not (pg_has_role(applier, ocr_owner, 'USAGE') and pg_has_role(applier, ocr_owner, 'SET')) then
+    raise exception using errcode = '42501',
+      message = format('0174: %s is not %s and may not act as it (INHERIT and SET)', current_user,
+        pg_get_userbyid(ocr_owner));
+  end if;
+  raise notice '0174: owners checked: ocr.jobs=%, applier=%', pg_get_userbyid(ocr_owner), current_user;
+end;
+$$;
+
+-- 1. The corrections table.
+create table ocr.reading_corrections (
+  id uuid primary key default gen_random_uuid(),
+  facility_id uuid not null,
+  document_id uuid not null,
+  job_id uuid not null,
+  extraction_id uuid not null,
+  validation_id uuid not null,
+  item_id text not null check (item_id ~ '^it-[0-9a-f]{16}(-[2-9]|-[1-9][0-9]+)?$'),
+  item_kind text not null check (item_kind in ('medicine', 'diagnosis', 'allergy', 'note', 'lab_result', 'vital')),
+  page integer check (page is null or page between 1 and 10000),
+  field text not null check (field in ('medicationText', 'strengthText', 'doseText', 'frequencyText', 'test',
+    'result', 'reading')),
+  value_read text check (value_read is null or length(value_read) <= 500),
+  value_saved text check (value_saved is null or length(value_saved) <= 500),
+  change_reason text check (change_reason is null or change_reason in ('misread', 'clinical_update')),
+  item_box jsonb check (item_box is null or jsonb_typeof(item_box) = 'object'),
+  line_boxes jsonb not null default '[]'::jsonb
+    check (jsonb_typeof(line_boxes) = 'array' and jsonb_array_length(line_boxes) <= 50),
+  source_handwritten boolean,
+  reading_confidence text check (reading_confidence is null or reading_confidence in ('clear', 'check_carefully')),
+  check_reasons text[] not null default '{}'::text[] check (cardinality(check_reasons) <= 30),
+  read_by text check (read_by is null or read_by in ('first_pass', 'reread')),
+  hard_page boolean,
+  reader_versions jsonb not null default '{}'::jsonb check (jsonb_typeof(reader_versions) = 'object'),
+  created_at timestamptz not null,
+  unique (validation_id, item_id, field)
+);
+create index ocr_reading_corrections_document_idx on ocr.reading_corrections (document_id);
+create index ocr_reading_corrections_extraction_idx on ocr.reading_corrections (facility_id, extraction_id);
+
+alter table ocr.reading_corrections enable row level security;
+alter table ocr.reading_corrections force row level security;
+revoke all on ocr.reading_corrections from public;
+
+comment on table ocr.reading_corrections is
+  '0174: one corrected field of a reviewed OCR reading item: the reader''s own value for the field (from the reading) and the value saved as the review sent it, with the item''s page-fraction boxes, flags and reader versions copied from the reading. No staff id, no image. Kept as long as the reading content: deleted with it by the 0112 purge. Only the 0174 SECURITY DEFINER functions touch it.';
+
+-- 2. The 0172 observations' content-free columns.
+alter table ocr.correction_observations
+  add column source_handwritten boolean,
+  add column reading_confidence text
+    check (reading_confidence is null or reading_confidence in ('clear', 'check_carefully')),
+  add column dose_specific_flag boolean,
+  add column read_by text check (read_by is null or read_by in ('first_pass', 'reread')),
+  add column hard_page boolean;
+
+-- 3. Functions.
+-- A page-fraction box as the reading holds it, or NULL. Granted to no role.
+create function ocr.reading_box(requested_box jsonb)
+returns jsonb
+language sql immutable
+set search_path = pg_catalog, pg_temp
+as $$
+  select case when jsonb_typeof(requested_box) = 'object' then
+    case when (select count(*) from jsonb_object_keys(requested_box)) = 4
+           and (select bool_and(jsonb_typeof(requested_box -> side) = 'number')
+                  from unnest(array['left', 'top', 'width', 'height']) side) then
+      case when (select bool_and((requested_box ->> side)::numeric between 0 and 1)
+                   from unnest(array['left', 'top', 'width', 'height']) side) then
+        jsonb_build_object('left', round((requested_box ->> 'left')::numeric, 6),
+          'top', round((requested_box ->> 'top')::numeric, 6),
+          'width', round((requested_box ->> 'width')::numeric, 6),
+          'height', round((requested_box ->> 'height')::numeric, 6))
+      end
+    end
+  end
+$$;
+
+-- Append-only, as 0013/0112: no UPDATE or TRUNCATE; a DELETE only by the OCR
+-- functions' owner of a row whose extraction's content is already deleted.
+create function ocr.reading_corrections_append_only()
+returns trigger
+language plpgsql
+set search_path = pg_catalog, ocr, pg_temp
+as $$
+begin
+  if tg_op = 'DELETE' then
+    if current_user = (select pg_get_userbyid(relowner) from pg_class
+                        where oid = 'ocr.reading_corrections'::regclass)
+       and exists (select 1 from ocr.extractions extraction
+                    where extraction.id = old.extraction_id and extraction.structured_payload = '{}'::jsonb) then
+      return old;
+    end if;
+  end if;
+  raise exception using errcode = '55000', message = 'OCR reading corrections are append-only';
+end
+$$;
+create trigger ocr_reading_corrections_append_only before update or delete on ocr.reading_corrections
+  for each row execute function ocr.reading_corrections_append_only();
+create trigger ocr_reading_corrections_no_truncate before truncate on ocr.reading_corrections
+  for each statement execute function ocr.reading_corrections_append_only();
+
+create function ocr.record_reading_corrections(requested_validation_id uuid)
+returns integer
+language plpgsql volatile security definer
+set search_path = pg_catalog, ocr, auth, platform, pg_temp
+as $$
+declare
+  actor_subject text := platform.current_actor_subject();
+  actor_account uuid := platform.current_account_id();
+  session_facility uuid := platform.current_facility_id();
+  session_membership uuid := platform.current_membership_id();
+  validation_row record;
+  reading jsonb;
+  reading_provenance jsonb;
+  items jsonb;
+  pages jsonb;
+  corrections jsonb;
+  versions jsonb;
+  hard_pages jsonb;
+  correction jsonb;
+  item jsonb;
+  item_reason text;
+  item_texts jsonb;
+  read_value text;
+  handwritten boolean;
+  boxes jsonb;
+  added integer := 0;
+  inserted integer;
+begin
+  if requested_validation_id is null or actor_account is null or session_facility is null
+     or session_membership is null
+     or not coalesce(auth.membership_has_permission(actor_subject, session_membership, session_facility,
+       'ocr.validation.write'), false) then
+    raise exception using errcode = '42501', message = 'OCR validation access is required';
+  end if;
+  select validation.id, validation.job_id, validation.extraction_id, validation.created_at,
+         validation.corrections, job.document_id
+    into validation_row
+    from ocr.validations validation
+    join ocr.jobs job on job.id = validation.job_id and job.facility_id = validation.facility_id
+   where validation.id = requested_validation_id and validation.facility_id = session_facility
+     and validation.validated_by_membership_id = session_membership
+     and validation.validated_by = actor_account and validation.disposition = 'validated'
+     and validation.created_at > clock_timestamp() - interval '10 minutes';
+  if validation_row.id is null then
+    raise exception using errcode = 'P0002', message = 'Validation not found';
+  end if;
+  select extraction.structured_payload, extraction.provenance into reading, reading_provenance
+    from ocr.extractions extraction
+   where extraction.id = validation_row.extraction_id and extraction.job_id = validation_row.job_id
+     and extraction.facility_id = session_facility;
+  items := case when jsonb_typeof(reading -> 'items') = 'array' then reading -> 'items' end;
+  pages := case when jsonb_typeof(reading -> 'pages') = 'array' then reading -> 'pages' else '[]'::jsonb end;
+  corrections := case when jsonb_typeof(validation_row.corrections) = 'array' then validation_row.corrections end;
+  -- Nothing to record: no reading items (none read, or the content was deleted) or no correction.
+  if items is null or jsonb_array_length(items) = 0 or corrections is null
+     or jsonb_array_length(corrections) = 0 then
+    return 0;
+  end if;
+  -- A reading or review touching a sensitive class records nothing (0172's list).
+  if exists (select 1 from jsonb_array_elements(items) item_entry
+               cross join lateral (
+                 select item_entry ->> 'asWritten' union all select item_entry ->> 'plain'
+                 union all select field_entry.value
+                   from jsonb_each_text(case when jsonb_typeof(item_entry -> 'fields') = 'object'
+                     then item_entry -> 'fields' else '{}'::jsonb end) field_entry) texts(value)
+              where ocr.learning_value_sensitive(texts.value))
+     or exists (select 1 from jsonb_array_elements(pages) page_entry
+                  cross join lateral (
+                    select page_entry ->> 'text'
+                    union all select line ->> 'text'
+                      from jsonb_array_elements(case when jsonb_typeof(page_entry -> 'lines') = 'array'
+                        then page_entry -> 'lines' else '[]'::jsonb end) line) texts(value)
+                 where ocr.learning_value_sensitive(texts.value))
+     or exists (select 1 from jsonb_array_elements(corrections) correction_entry
+                  cross join lateral (values (correction_entry ->> 'oldValue'), (correction_entry ->> 'newValue'),
+                    (correction_entry ->> 'originalValue'), (correction_entry ->> 'correctedValue')) texts(value)
+                 where jsonb_typeof(correction_entry) = 'object' and ocr.learning_value_sensitive(texts.value)) then
+    return 0;
+  end if;
+  reading_provenance := case when jsonb_typeof(reading_provenance) = 'object' then reading_provenance
+    else '{}'::jsonb end;
+  select coalesce(jsonb_object_agg(code.name, code.value), '{}'::jsonb) into versions
+    from (values
+      ('processingContract', reading_provenance ->> 'processingContract'),
+      ('promptVersion', reading_provenance -> 'reading' ->> 'promptVersion'),
+      ('listVersion', reading_provenance -> 'reading' ->> 'listVersion'),
+      ('schemaVersion', reading_provenance -> 'reading' ->> 'schemaVersion'),
+      ('firstPassModel', reading_provenance -> 'reading' ->> 'firstPassModel'),
+      ('rereadModel', reading_provenance -> 'reading' ->> 'rereadModel'),
+      ('imagePromptVersion', reading_provenance -> 'reading' ->> 'imagePromptVersion'),
+      ('hardPagePromptVersion', reading_provenance -> 'reading' ->> 'hardPagePromptVersion')) code(name, value)
+   where code.value ~ '^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,119}$';
+  hard_pages := case when jsonb_typeof(reading_provenance -> 'reading' -> 'hardPages') = 'array'
+    then reading_provenance -> 'reading' -> 'hardPages' end;
+  for correction in
+    select entry from jsonb_array_elements(corrections) with ordinality list(entry, ordinal)
+     where jsonb_typeof(entry) = 'object' and jsonb_typeof(entry -> 'itemId') = 'string'
+       and jsonb_typeof(entry -> 'field') = 'string'
+     order by list.ordinal
+     limit 1000
+  loop
+    select candidate into item
+      from jsonb_array_elements(items) candidate
+     where jsonb_typeof(candidate) = 'object' and candidate ->> 'id' = correction ->> 'itemId'
+     limit 1;
+    -- Only an item of the reading, and a field that fits its kind.
+    continue when item is null or not coalesce(
+      (item ->> 'id') ~ '^it-[0-9a-f]{16}(-[2-9]|-[1-9][0-9]+)?$'
+      and item ->> 'kind' in ('medicine', 'diagnosis', 'allergy', 'note', 'lab_result', 'vital')
+      and (correction ->> 'field' = 'reading'
+        or (item ->> 'kind' = 'medicine' and correction ->> 'field' in ('medicationText', 'strengthText',
+          'doseText', 'frequencyText'))
+        or (item ->> 'kind' = 'lab_result' and correction ->> 'field' in ('test', 'result'))), false);
+    -- The value read is the reader's own for that field, from the reading (its text values only); never the
+    -- browser's old value.
+    select coalesce(jsonb_object_agg(entry.key, entry.value), '{}'::jsonb) into item_texts
+      from jsonb_each(case when jsonb_typeof(item -> 'fields') = 'object' then item -> 'fields' else '{}'::jsonb end)
+           entry
+     where jsonb_typeof(entry.value) = 'string';
+    read_value := nullif(btrim(case correction ->> 'field'
+      when 'medicationText' then item_texts ->> 'name'
+      when 'strengthText' then item_texts ->> 'strength'
+      when 'frequencyText' then item_texts ->> 'frequency'
+      when 'test' then item_texts ->> 'test'
+      when 'result' then concat_ws(' ', nullif(btrim(item_texts ->> 'value'), ''),
+        nullif(btrim(item_texts ->> 'unit'), ''))
+      when 'reading' then coalesce(
+        nullif(btrim(case when jsonb_typeof(item -> 'plain') = 'string' then item ->> 'plain' end), ''),
+        case when jsonb_typeof(item -> 'asWritten') = 'string' then item ->> 'asWritten' end)
+    end), '');
+    item_reason := coalesce(
+      case when correction ->> 'changeReason' in ('misread', 'clinical_update') then correction ->> 'changeReason' end,
+      (select other ->> 'changeReason' from jsonb_array_elements(corrections) with ordinality others(other, ordinal)
+        where jsonb_typeof(other) = 'object' and other ->> 'itemId' = item ->> 'id'
+          and other ->> 'changeReason' in ('misread', 'clinical_update')
+        order by others.ordinal limit 1));
+    select bool_or(found.line -> 'handwritten' = 'true'::jsonb),
+           coalesce(jsonb_agg(ocr.reading_box(found.line -> 'box') order by cited.ordinal)
+             filter (where ocr.reading_box(found.line -> 'box') is not null), '[]'::jsonb)
+      into handwritten, boxes
+      from (select line_id, ordinal
+              from jsonb_array_elements_text(case when jsonb_typeof(item -> 'lineIds') = 'array'
+                then item -> 'lineIds' else '[]'::jsonb end) with ordinality cited_line(line_id, ordinal)
+             order by ordinal limit 50) cited
+      join lateral (select line
+                      from jsonb_array_elements(pages) page_entry
+                     cross join lateral jsonb_array_elements(case when jsonb_typeof(page_entry -> 'lines') = 'array'
+                       then page_entry -> 'lines' else '[]'::jsonb end) line
+                     where jsonb_typeof(line) = 'object' and line ->> 'id' = cited.line_id
+                     limit 1) found on true;
+    insert into ocr.reading_corrections (facility_id, document_id, job_id, extraction_id, validation_id, item_id,
+      item_kind, page, field, value_read, value_saved, change_reason, item_box, line_boxes, source_handwritten,
+      reading_confidence, check_reasons, read_by, hard_page, reader_versions, created_at)
+    values (session_facility, validation_row.document_id, validation_row.job_id, validation_row.extraction_id,
+      validation_row.id, item ->> 'id', item ->> 'kind',
+      case when jsonb_typeof(item -> 'page') = 'number' and (item ->> 'page') ~ '^[1-9][0-9]{0,4}$'
+             and (item ->> 'page')::integer <= 10000 then (item ->> 'page')::integer end,
+      correction ->> 'field',
+      left(read_value, 500),
+      case when jsonb_typeof(coalesce(correction -> 'newValue', correction -> 'correctedValue')) = 'string'
+        then left(coalesce(correction ->> 'newValue', correction ->> 'correctedValue'), 500) end,
+      item_reason, ocr.reading_box(item -> 'box'), boxes, handwritten,
+      case when item ->> 'confidence' in ('clear', 'check_carefully') then item ->> 'confidence' end,
+      coalesce(array(select reason from jsonb_array_elements_text(case when jsonb_typeof(item -> 'checkReasons') = 'array'
+          then item -> 'checkReasons' else '[]'::jsonb end) with ordinality reasons(reason, ordinal)
+         where reason ~ '^[a-z][a-z0-9_]{0,63}$' order by reasons.ordinal limit 30), '{}'::text[]),
+      case when item ->> 'readBy' in ('first_pass', 'reread') then item ->> 'readBy' end,
+      case when hard_pages is not null and jsonb_typeof(item -> 'page') = 'number'
+        then hard_pages @> jsonb_build_array(item -> 'page') end,
+      versions, validation_row.created_at)
+    on conflict (validation_id, item_id, field) do nothing;
+    get diagnostics inserted = row_count;
+    added := added + inserted;
+  end loop;
+  return added;
+end
+$$;
+
+create function ocr.purge_deleted_reading_corrections(requested_limit integer)
+returns integer
+language plpgsql volatile security definer
+set search_path = pg_catalog, ocr, auth, platform, pg_temp
+as $$
+declare
+  actor_account uuid := auth.account_id_for_subject(platform.current_actor_subject());
+  session_facility text;
+  facility uuid;
+  removed integer := 0;
+  deleted integer;
+begin
+  if actor_account is null or not auth.account_has_active_role(actor_account, 'ocr_worker') then
+    raise exception using errcode = '42501', message = 'Authorized OCR workload context is required';
+  end if;
+  if requested_limit is null or requested_limit not between 1 and 100000 then
+    raise exception using errcode = '22023', message = 'Invalid purge limit';
+  end if;
+  -- The extractions are read under their facility policy, one facility at a
+  -- time; the session is restored afterwards (as 0112's purge).
+  session_facility := current_setting('app.facility_id', true);
+  for facility in select distinct correction.facility_id from ocr.reading_corrections correction loop
+    exit when removed >= requested_limit;
+    perform set_config('app.facility_id', facility::text, true);
+    delete from ocr.reading_corrections old_row
+     where old_row.id in (
+       select correction.id from ocr.reading_corrections correction
+         join ocr.extractions extraction on extraction.id = correction.extraction_id
+        where correction.facility_id = facility and extraction.structured_payload = '{}'::jsonb
+        limit requested_limit - removed);
+    get diagnostics deleted = row_count;
+    removed := removed + deleted;
+  end loop;
+  perform set_config('app.facility_id', coalesce(session_facility, ''), true);
+  return removed;
+end
+$$;
+
+-- Whether the session's facility holds fictional records only: one of the
+-- sealed demo (0098) or sealed QA (0123) tenant's facilities. ocr-api asks it
+-- before recording anything in its test_facilities mode.
+create function ocr.correction_capture_test_facility()
+returns boolean
+language sql stable security definer
+set search_path = pg_catalog, ocr, identity, platform, pg_temp
+as $$
+  select coalesce(identity.sealed_demo_facility(platform.current_facility_id())
+    or identity.sealed_qa_facility(platform.current_facility_id()), false)
+$$;
+
+-- 0172's record command, taking the five content-free keys too.
+create or replace function ocr.record_correction_observations(requested_validation_id uuid,
+  requested_observations jsonb)
+returns integer
+language plpgsql volatile security definer
+set search_path = pg_catalog, ocr, auth, platform, pg_temp
+as $$
+declare
+  actor_subject text := platform.current_actor_subject();
+  actor_account uuid := platform.current_account_id();
+  session_facility uuid := platform.current_facility_id();
+  session_membership uuid := platform.current_membership_id();
+  learning_key bytea;
+  added integer;
+begin
+  if requested_validation_id is null or actor_account is null or session_facility is null
+     or session_membership is null
+     or not coalesce(auth.membership_has_permission(actor_subject, session_membership, session_facility,
+       'ocr.validation.write'), false) then
+    raise exception using errcode = '42501', message = 'OCR validation access is required';
+  end if;
+  if not exists (
+       select 1 from ocr.validations validation
+        where validation.id = requested_validation_id and validation.facility_id = session_facility
+          and validation.validated_by_membership_id = session_membership
+          and validation.validated_by = actor_account and validation.disposition = 'validated'
+          and validation.created_at > clock_timestamp() - interval '10 minutes') then
+    raise exception using errcode = 'P0002', message = 'Validation not found';
+  end if;
+  if requested_observations is null or jsonb_typeof(requested_observations) <> 'array'
+     or jsonb_array_length(requested_observations) > 200
+     or exists (
+       select 1 from jsonb_array_elements(requested_observations) entry
+        where jsonb_typeof(entry) <> 'object'
+           or coalesce((select array_agg(key order by key collate "C") from jsonb_object_keys(entry) key),
+                '{}'::text[]) not in (array['field', 'readDigest', 'suggestValue'],
+                array['doseSpecificFlag', 'field', 'hardPage', 'readBy', 'readDigest', 'readingConfidence',
+                  'sourceHandwritten', 'suggestValue'])
+           or jsonb_typeof(entry -> 'field') <> 'string'
+           or entry ->> 'field' not in ('name', 'strength', 'frequency', 'test', 'unit', 'diagnosis')
+           or jsonb_typeof(entry -> 'readDigest') <> 'string'
+           or entry ->> 'readDigest' !~ '^[0-9a-f]{64}$'
+           or jsonb_typeof(entry -> 'suggestValue') not in ('string', 'null')
+           or (jsonb_typeof(entry -> 'suggestValue') = 'string'
+               and (length(entry ->> 'suggestValue') not between 1 and 120
+                    or entry ->> 'suggestValue' !~ '^[A-Za-z0-9][A-Za-z0-9 .,+/%()''-]*$'
+                    or ocr.learning_value_sensitive(entry ->> 'suggestValue')))
+           or (entry ? 'sourceHandwritten' and jsonb_typeof(entry -> 'sourceHandwritten') not in ('boolean', 'null'))
+           or (entry ? 'doseSpecificFlag' and jsonb_typeof(entry -> 'doseSpecificFlag') not in ('boolean', 'null'))
+           or (entry ? 'hardPage' and jsonb_typeof(entry -> 'hardPage') not in ('boolean', 'null'))
+           or (entry ? 'readingConfidence' and jsonb_typeof(entry -> 'readingConfidence') <> 'null'
+               and coalesce(entry ->> 'readingConfidence', '') not in ('clear', 'check_carefully'))
+           or (entry ? 'readBy' and jsonb_typeof(entry -> 'readBy') <> 'null'
+               and coalesce(entry ->> 'readBy', '') not in ('first_pass', 'reread'))) then
+    raise exception using errcode = '22023', message = 'Invalid OCR correction observations';
+  end if;
+  select key_row.key into strict learning_key from ocr.learning_key key_row where key_row.id = 1;
+  insert into ocr.correction_observations
+    (facility_id, field_class, read_digest, suggest_value, staff_key, validation_key, source_handwritten,
+     reading_confidence, dose_specific_flag, read_by, hard_page)
+  select session_facility, entry ->> 'field',
+         public.hmac(decode(entry ->> 'readDigest', 'hex'), learning_key, 'sha256'), entry ->> 'suggestValue',
+         public.hmac(convert_to(actor_account::text, 'UTF8'), learning_key, 'sha256'),
+         public.hmac(convert_to(requested_validation_id::text, 'UTF8'), learning_key, 'sha256'),
+         case when jsonb_typeof(entry -> 'sourceHandwritten') = 'boolean'
+           then (entry ->> 'sourceHandwritten')::boolean end,
+         case when jsonb_typeof(entry -> 'readingConfidence') = 'string' then entry ->> 'readingConfidence' end,
+         case when jsonb_typeof(entry -> 'doseSpecificFlag') = 'boolean'
+           then (entry ->> 'doseSpecificFlag')::boolean end,
+         case when jsonb_typeof(entry -> 'readBy') = 'string' then entry ->> 'readBy' end,
+         case when jsonb_typeof(entry -> 'hardPage') = 'boolean' then (entry ->> 'hardPage')::boolean end
+    from jsonb_array_elements(requested_observations) entry
+  on conflict (validation_key, field_class, read_digest) do nothing;
+  get diagnostics added = row_count;
+  -- Retention: 180 days (the evidence window). The worker's sweep purges too.
+  delete from ocr.correction_observations old_row
+   where old_row.id in (select candidate.id from ocr.correction_observations candidate
+                         where candidate.observed_at < clock_timestamp() - interval '180 days'
+                         order by candidate.observed_at limit 1000);
+  return added;
+end
+$$;
+
+-- 0112's purge, deleting the document's reading corrections with its content.
+create or replace function ocr.purge_worker_source_document(
+  requested_document_id uuid, requested_deleted_versions integer, requested_correlation_id text
+) returns table (outcome text, extractions integer, validations integer, confirmations integer)
+language plpgsql volatile security definer
+set search_path = pg_catalog, ocr, ehr, audit, auth, platform, pg_temp
+as $$
+declare
+  actor_subject text := platform.current_actor_subject();
+  actor_account uuid := auth.account_id_for_subject(actor_subject);
+  document_row record;
+  due_job_count integer;
+  due_since timestamptz;
+  session_facility text;
+  blanked_extractions integer := 0;
+  blanked_validations integer := 0;
+  blanked_confirmations integer := 0;
+  deleted_corrections integer := 0;
+  already_deleted boolean;
+begin
+  if actor_account is null or not auth.account_has_active_role(actor_account, 'ocr_worker') then
+    raise exception using errcode = '42501', message = 'Authorized OCR workload context is required';
+  end if;
+  if requested_document_id is null or requested_deleted_versions is null
+     or requested_deleted_versions not between 0 and 100000
+     or requested_correlation_id is null or length(requested_correlation_id) not between 8 and 128 then
+    raise exception using errcode = '22023', message = 'Invalid OCR source deletion request';
+  end if;
+  select document.id, document.facility_id, document.patient_id, document.status
+    into document_row from ehr.documents document where document.id = requested_document_id for update;
+  if document_row.id is null then
+    raise exception using errcode = 'P0002', message = 'Document not found';
+  end if;
+  perform 1 from ocr.jobs job where job.document_id = document_row.id order by job.id for update;
+  already_deleted := document_row.status = 'source_deleted';
+  if not already_deleted then
+    -- Only a document this worker claimed (the S3 deletion ran under the claim).
+    if document_row.status is distinct from 'source_deleting' then
+      return query select 'not_claimed'::text, 0, 0, 0;
+      return;
+    end if;
+    select due.job_count, due.due_at into due_job_count, due_since
+      from ocr.source_deletion_due(document_row.id) due;
+    update ehr.documents set status = 'source_deleted', original_file_name = 'Source page deleted after 7 days',
+      row_version = row_version + 1
+     where id = document_row.id;
+  end if;
+  -- The OCR rows are read under their facility policies: name the document's
+  -- facility for the blanking and restore the session afterwards.
+  session_facility := current_setting('app.facility_id', true);
+  perform set_config('app.facility_id', document_row.facility_id::text, true);
+  update ocr.extractions extraction set raw_text = null, structured_payload = '{}'::jsonb
+   where extraction.document_id = document_row.id
+     and (extraction.raw_text is not null or extraction.structured_payload <> '{}'::jsonb);
+  get diagnostics blanked_extractions = row_count;
+  update ocr.validations validation set validated_payload = '{}'::jsonb, accepted_fields = '{}'::jsonb,
+         rejected_fields = '[]'::jsonb, corrections = '[]'::jsonb, reason = 'Content deleted after 7 days'
+    from ocr.jobs job
+   where job.id = validation.job_id and job.document_id = document_row.id
+     and (validation.validated_payload <> '{}'::jsonb or validation.accepted_fields <> '{}'::jsonb
+       or validation.rejected_fields <> '[]'::jsonb or validation.corrections <> '[]'::jsonb
+       or validation.reason <> 'Content deleted after 7 days');
+  get diagnostics blanked_validations = row_count;
+  update ocr.patient_confirmations confirmation set reason = 'Content deleted after 7 days', evidence_reference = null
+    from ocr.jobs job
+   where job.id = confirmation.job_id and job.document_id = document_row.id
+     and (confirmation.reason <> 'Content deleted after 7 days' or confirmation.evidence_reference is not null);
+  get diagnostics blanked_confirmations = row_count;
+  -- 0174: the document's reading corrections go with its content.
+  delete from ocr.reading_corrections reading_correction where reading_correction.document_id = document_row.id;
+  get diagnostics deleted_corrections = row_count;
+  perform set_config('app.facility_id', coalesce(session_facility, ''), true);
+  if not already_deleted
+     or blanked_extractions + blanked_validations + blanked_confirmations + deleted_corrections > 0 then
+    insert into audit.events (
+      correlation_id, actor_type, actor_subject, actor_account_id, facility_id,
+      patient_id, action, outcome, resource_type, resource_id, provenance, details
+    ) values (
+      requested_correlation_id, 'workload', actor_subject, actor_account,
+      document_row.facility_id, document_row.patient_id, 'ocr.source.deleted_after_7d', 'success',
+      'document', document_row.id::text, 'application',
+      jsonb_build_object('jobCount', coalesce(due_job_count,
+          (select count(*)::integer from ocr.jobs job where job.document_id = document_row.id)),
+        'objectVersionsDeleted', requested_deleted_versions,
+        'extractionsBlanked', blanked_extractions, 'validationsBlanked', blanked_validations,
+        'confirmationsBlanked', blanked_confirmations, 'readingCorrectionsDeleted', deleted_corrections,
+        'alreadyDeleted', already_deleted,
+        'secondsPastDue', case when due_since is null then null
+          else greatest(0, floor(extract(epoch from clock_timestamp() - due_since)))::bigint end)
+    );
+  end if;
+  return query select case when already_deleted then 'already_deleted' else 'deleted' end,
+    blanked_extractions, blanked_validations, blanked_confirmations;
+end
+$$;
+
+-- 4. Owners, policy, ACLs. New objects belong to the OCR functions' owner
+-- (the applier, or the owner it acts as), whose policy is the table's only one.
+do $$
+declare
+  ocr_owner name := (select pg_get_userbyid(relowner) from pg_class where oid = 'ocr.jobs'::regclass);
+begin
+  if ocr_owner <> current_user then
+    execute format('alter table ocr.reading_corrections owner to %I', ocr_owner);
+    execute format('alter function ocr.reading_box(jsonb) owner to %I', ocr_owner);
+    execute format('alter function ocr.reading_corrections_append_only() owner to %I', ocr_owner);
+    execute format('alter function ocr.record_reading_corrections(uuid) owner to %I', ocr_owner);
+    execute format('alter function ocr.purge_deleted_reading_corrections(integer) owner to %I', ocr_owner);
+    execute format('alter function ocr.correction_capture_test_facility() owner to %I', ocr_owner);
+  end if;
+  execute format('create policy reading_corrections_owner on ocr.reading_corrections for all '
+    || 'using (current_user = %L) with check (current_user = %L)', ocr_owner, ocr_owner);
+end
+$$;
+
+revoke all on function ocr.reading_box(jsonb), ocr.reading_corrections_append_only(),
+  ocr.record_reading_corrections(uuid), ocr.purge_deleted_reading_corrections(integer),
+  ocr.correction_capture_test_facility() from public;
+
+comment on function ocr.record_reading_corrections(uuid) is
+  '0174: ocr-api records the corrected fields of one accepted validation (its own, of the last 10 minutes), matched to the reading''s items by itemId, with the boxes, flags and versions taken from the reading; nothing for a sensitive reading or review; idempotent.';
+comment on function ocr.purge_deleted_reading_corrections(integer) is
+  '0174: the OCR worker deletes reading corrections whose extraction''s content is already deleted, up to the limit.';
+comment on function ocr.correction_capture_test_facility() is
+  '0174: whether the session''s facility is a sealed demo (0098) or sealed QA (0123) facility, which hold fictional records only; ocr-api records corrections in its test_facilities mode only where this is true.';
+comment on function ocr.reading_box(jsonb) is
+  '0174: a page-fraction box (left, top, width, height, each 0 to 1) or NULL. Granted to no role.';
+comment on function ocr.reading_corrections_append_only() is
+  '0174: ocr.reading_corrections is append-only; only the OCR functions'' owner deletes a row, once its extraction''s content is deleted.';
+comment on function ocr.record_correction_observations(uuid,jsonb) is
+  '0172 (0174: five content-free keys): ocr-api records the corrected fields of one validation (digest of the value read, closed-list value saved or NULL, staff HMAC, and whether the item was handwritten, its confidence, a dose-specific check, who read it and a hard page), after the validation committed, in its own transaction; purges rows older than 180 days.';
+comment on function ocr.purge_worker_source_document(uuid,integer,text) is
+  '0112 (0174: also deletes the document''s reading corrections): the OCR worker purges a claimed document''s OCR content after deleting its source in S3.';
+
+-- Grants (the same in runtime-grants.sql's 0174 block). A release applies only
+-- migrations, so the roles that already exist get them here; on a fresh
+-- database the role bootstrap makes them.
+do $$
+declare
+  wanted record;
+begin
+  for wanted in
+    select * from (values
+      ('hid_ocr_runtime', 'usage on schema ocr'),
+      ('hid_ocr_worker', 'usage on schema ocr'),
+      ('hid_ocr_runtime', 'execute on function ocr.record_reading_corrections(uuid)'),
+      ('hid_ocr_runtime', 'execute on function ocr.correction_capture_test_facility()'),
+      ('hid_ocr_worker', 'execute on function ocr.purge_deleted_reading_corrections(integer)'))
+      grant_row(grantee, privilege)
+     where exists (select 1 from pg_roles where rolname = grant_row.grantee)
+  loop
+    execute format('grant %s to %I', wanted.privilege, wanted.grantee);
+  end loop;
+end
+$$;
+
+-- 5. Post-checks.
+do $$
+declare
+  mismatch text;
+  ocr_owner oid := (select relowner from pg_class where oid = 'ocr.jobs'::regclass);
+begin
+  select string_agg(proc.oid::regprocedure::text, ', ') into mismatch
+    from pg_proc proc
+   where proc.oid in ('ocr.record_reading_corrections(uuid)'::regprocedure,
+       'ocr.purge_deleted_reading_corrections(integer)'::regprocedure,
+       'ocr.correction_capture_test_facility()'::regprocedure,
+       'ocr.record_correction_observations(uuid,jsonb)'::regprocedure,
+       'ocr.purge_worker_source_document(uuid,integer,text)'::regprocedure)
+     and (not proc.prosecdef or proc.proowner <> ocr_owner or proc.proconfig is null
+          or proc.proconfig[1] not like 'search_path=pg_catalog, ocr, %');
+  if mismatch is not null then mismatch := 'attributes of ' || mismatch; end if;
+  if mismatch is null and (select count(*) from pg_proc proc
+        where proc.oid in ('ocr.reading_box(jsonb)'::regprocedure,
+            'ocr.reading_corrections_append_only()'::regprocedure)
+          and not proc.prosecdef and proc.proowner = ocr_owner and proc.proconfig is not null) <> 2 then
+    mismatch := 'attributes of ocr.reading_box(jsonb) or ocr.reading_corrections_append_only()';
+  end if;
+  if mismatch is null then
+    select string_agg(format('%s to %s', proc.oid::regprocedure, coalesce(grantee.rolname, 'PUBLIC')), '; ')
+      into mismatch
+      from pg_proc proc, aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) privilege
+      left join pg_roles grantee on grantee.oid = privilege.grantee
+     where proc.pronamespace = 'ocr'::regnamespace
+       and proc.proname in ('record_reading_corrections', 'purge_deleted_reading_corrections', 'reading_box',
+         'reading_corrections_append_only', 'record_correction_observations', 'purge_worker_source_document',
+         'correction_capture_test_facility')
+       and privilege.grantee <> proc.proowner
+       and (proc.proname, coalesce(grantee.rolname, 'PUBLIC')) not in (
+         ('record_reading_corrections', 'hid_ocr_runtime'),
+         ('correction_capture_test_facility', 'hid_ocr_runtime'),
+         ('purge_deleted_reading_corrections', 'hid_ocr_worker'),
+         ('record_correction_observations', 'hid_ocr_runtime'),
+         ('purge_worker_source_document', 'hid_ocr_worker'));
+    if mismatch is not null then mismatch := 'unexpected EXECUTE: ' || mismatch; end if;
+  end if;
+  if mismatch is null and not exists (
+       select 1 from pg_class class_row
+        where class_row.oid = 'ocr.reading_corrections'::regclass
+          and class_row.relowner = ocr_owner and class_row.relrowsecurity and class_row.relforcerowsecurity
+          and (select count(*) from pg_policy policy_row where policy_row.polrelid = class_row.oid) = 1
+          and not exists (select 1 from aclexplode(coalesce(class_row.relacl, acldefault('r', class_row.relowner))) privilege
+                           where privilege.grantee <> class_row.relowner)) then
+    mismatch := 'the owner, row-level security, policy or ACL of ocr.reading_corrections';
+  end if;
+  if mismatch is null and (select count(*) from pg_trigger trigger_row
+        where trigger_row.tgrelid = 'ocr.reading_corrections'::regclass and not trigger_row.tgisinternal
+          and trigger_row.tgenabled = 'O'
+          and trigger_row.tgfoid = 'ocr.reading_corrections_append_only()'::regprocedure) <> 2 then
+    mismatch := 'the append-only triggers of ocr.reading_corrections';
+  end if;
+  if mismatch is not null then
+    raise exception using errcode = '55000', message = format('0174: post-check failed: %s', mismatch);
+  end if;
+end;
+$$;

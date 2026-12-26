@@ -7,6 +7,9 @@ const optionalUrl = z.preprocess(emptyToUndefined, z.string().url().optional());
 const optionalSecret = z.preprocess(emptyToUndefined, z.string().min(32).optional());
 const booleanString = z.enum(['true', 'false']).default('false').transform((value) => value === 'true');
 
+const CAPTURE_FACILITY_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const CAPTURE_APPROVAL_REF = /^[\x20-\x7e]{1,200}$/;
+
 function validProxy(value: string): boolean {
   const [address, prefix, extra] = value.split('/');
   if (!address || extra !== undefined) return false;
@@ -57,6 +60,14 @@ const environmentSchema = z.object({
   // flag only tells job creation whether a reading made with AI off ('ai_off') or one whose AI step failed
   // ('ai_failed') may be reused. With 'claude' such a reading is never reused, so a new job reads it again.
   OCR_AI_MODE: z.enum(['off', 'claude']).default('off'),
+  // Saving reviewers' corrections for measuring the reader (0172 observations and 0174 reading corrections; owner
+  // decision of 2026-12-26). 'off' (the default, also when unset) records nothing. 'test_facilities' records only at
+  // the facilities in OCR_CORRECTION_CAPTURE_FACILITY_IDS, which are for test and demo facilities holding fictional
+  // records only. 'on' records everywhere and needs OCR_CORRECTION_CAPTURE_APPROVAL_REF, the reference of the
+  // owner's written permission, which is logged once at start-up.
+  OCR_CORRECTION_CAPTURE: z.enum(['off', 'test_facilities', 'on']).default('off'),
+  OCR_CORRECTION_CAPTURE_FACILITY_IDS: optionalString,
+  OCR_CORRECTION_CAPTURE_APPROVAL_REF: optionalString,
 }).superRefine((environment, context) => {
   const modes = [
     ['IDENTITY_SERVICE_IDENTITY_MODE', 'IDENTITY_OCR_INTERNAL_SERVICE_TOKEN', 'IDENTITY_OCR_WORKLOAD_TOKEN_FILE'],
@@ -77,6 +88,25 @@ const environmentSchema = z.object({
     if (environment.NODE_ENV === 'production' && environment[secretKey]) {
       context.addIssue({ code: 'custom', path: [secretKey], message: 'Local shared-token authentication is forbidden in production' });
     }
+  }
+  const captureFacilities = (environment.OCR_CORRECTION_CAPTURE_FACILITY_IDS ?? '').split(',')
+    .map((value) => value.trim()).filter(Boolean);
+  if (captureFacilities.some((value) => !CAPTURE_FACILITY_ID.test(value))) {
+    context.addIssue({ code: 'custom', path: ['OCR_CORRECTION_CAPTURE_FACILITY_IDS'],
+      message: 'OCR_CORRECTION_CAPTURE_FACILITY_IDS must be comma-separated facility UUIDs' });
+  }
+  if (environment.OCR_CORRECTION_CAPTURE === 'test_facilities' && captureFacilities.length === 0) {
+    context.addIssue({ code: 'custom', path: ['OCR_CORRECTION_CAPTURE_FACILITY_IDS'],
+      message: 'OCR_CORRECTION_CAPTURE=test_facilities needs at least one facility id' });
+  }
+  if (environment.OCR_CORRECTION_CAPTURE === 'on' && !environment.OCR_CORRECTION_CAPTURE_APPROVAL_REF) {
+    context.addIssue({ code: 'custom', path: ['OCR_CORRECTION_CAPTURE_APPROVAL_REF'],
+      message: 'OCR_CORRECTION_CAPTURE=on needs the reference of the owner\'s written permission' });
+  }
+  if (environment.OCR_CORRECTION_CAPTURE_APPROVAL_REF !== undefined
+    && !CAPTURE_APPROVAL_REF.test(environment.OCR_CORRECTION_CAPTURE_APPROVAL_REF)) {
+    context.addIssue({ code: 'custom', path: ['OCR_CORRECTION_CAPTURE_APPROVAL_REF'],
+      message: 'OCR_CORRECTION_CAPTURE_APPROVAL_REF must be 1 to 200 printable characters' });
   }
   if (environment.NODE_ENV === 'production') {
     if (environment.NODE_TLS_REJECT_UNAUTHORIZED === '0') context.addIssue({ code: 'custom',

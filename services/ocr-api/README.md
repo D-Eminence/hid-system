@@ -106,6 +106,72 @@ name no visit (`encounterId` optional); a direct-care publisher of such a
 reading also lands it there. The publication audit events carry `basis`,
 `grantId`, `confirmedBy` and `publishedBy` (ids only).
 
+## Learning from reviews (phase 2: rules and suggestions)
+
+Migrations 0172 and 0173, owner decision Q43 (`docs/INTERFACE_CONTRACT.md`
+section 57). `src/ocr/learning/learning.ts` turns an accepted review into
+observations:
+- one per changed field of a linked Pharmacy medicine (name, strength,
+  frequency) or Lab result (test, unit);
+- each holds a SHA-256 digest of the value read and the saved value when it is
+  a closed-list value (else NULL, a conflict). Nothing from the paper leaves
+  this process.
+
+`OcrLearningService` sends them with whether each suggestion shown was taken.
+The database switches a rule on by itself: 5 identical corrections, 3 staff, no
+conflict; a platform rule needs 2 facilities. A rule retires itself after 3 not
+taken in its last 10 showings.
+
+On the extractions read, an item may carry `suggestion` ("Possibly X? Check
+the paper"). The saved value never changes and the suggestion never goes into
+the reader's prompt.
+
+A reading holding any item or page line of a sensitive class
+(`sensitive-classes.ts`, versioned) teaches nothing and shows nothing. A review
+that saves a sensitive value teaches nothing, and a sensitive value is never
+suggested.
+
+A field where a suggestion was shown is recorded only as a showing, never as
+evidence. The database stores read digests and validation ids only as HMACs
+under its own key.
+
+Learning from a review runs after the validation committed, in its own READ
+COMMITTED transaction, so it can neither abort nor delay a save. Suggestions on
+a read run in a savepoint; neither ever fails a save or a read. The drug, diagnosis and lab lists under
+`src/ocr/learning/lists` are byte-for-byte copies of the OCR worker's;
+`learning.spec.ts` checks it.
+
+## Saving reviewers' corrections (0174), off by default
+
+`OCR_CORRECTION_CAPTURE` decides whether anything of a review is recorded: the
+observations and showings above and the saved reading corrections of 0174
+(`docs/INTERFACE_CONTRACT.md` section 57.1). Not set in Terraform.
+
+| Variable | Meaning |
+| --- | --- |
+| `OCR_CORRECTION_CAPTURE` | `off` (default): nothing is recorded and no learning transaction is opened. `test_facilities`: only reviews saved at the listed facilities that the database confirms are sealed demo or QA facilities (fictional records only). `on`: every facility. |
+| `OCR_CORRECTION_CAPTURE_FACILITY_IDS` | comma-separated facility UUIDs, required (at least one) for `test_facilities`; for test and demo facilities holding fictional records only |
+| `OCR_CORRECTION_CAPTURE_APPROVAL_REF` | required for `on`: the reference of the owner's written permission to collect from real records, logged once at start-up |
+
+`OcrCorrectionCapture` (`src/ocr/learning/correction-capture.ts`) is read once
+at start-up and logs `ocr.correction_capture.configured` with the mode. When it
+allows the facility, after the validation committed, `OcrLearningService`
+first (in `test_facilities` only) asks `ocr.correction_capture_test_facility()`
+whether the session's facility is a sealed demo or QA facility and records
+nothing if it is not, or if the question fails
+(`ocr.correction_capture.not_test_facility { jobId }`,
+`ocr.correction_capture.test_facility_check_failed { code, jobId }`); then it
+records the observations (each with the reading's content-free facts:
+handwriting, confidence, a dose-specific check, who read it, hard page), then
+calls `ocr.record_reading_corrections(validationId)` in its own savepoint; the
+database matches the stored corrections to the reading by `itemId` and keeps
+the reader's own value for the field (from the reading, not the request), the
+value saved, the field, the item and line boxes (page fractions; no image) and
+the date, with no staff id. A sensitive reading or correction records nothing
+(`hid.ocr.sensitive/v3`). A failure is logged as
+`ocr.reading_corrections.record_failed { code, jobId }` and never fails the
+save. Rows go with the reading content at the 7-day deletion.
+
 ## Paper readings (`hid-paper-reading-v2`)
 
 The worker writes `provenance.processingContract` `hid-textract-v2` and a

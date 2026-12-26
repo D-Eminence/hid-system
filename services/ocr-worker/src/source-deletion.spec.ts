@@ -1,8 +1,8 @@
 import { DeleteObjectCommand, ListObjectVersionsCommand, S3Client } from '@aws-sdk/client-s3';
 import type { OcrWorkerConfig } from './config';
 import type { PaperReadingService } from './reading/reader';
-import { S3SourceObjectEraser, SourceDeletionError, SourceDeletionSweeper, type SourceClaimResult,
-  type SourcePurgeResult, type SourceDeletionCandidate,
+import { LEARNING_PURGE_BATCH, READING_CORRECTIONS_PURGE_BATCH, S3SourceObjectEraser, SourceDeletionError,
+  SourceDeletionSweeper, type SourceClaimResult, type SourcePurgeResult, type SourceDeletionCandidate,
   type SourceDeletionRepository, type SourceObjectEraser } from './source-deletion';
 import type { DocumentReader, WorkerOcrProvider, WorkerRepository } from './types';
 import { OcrWorker } from './worker';
@@ -143,7 +143,8 @@ describe('SourceDeletionSweeper', () => {
     expect(eraser.eraseAllVersions).toHaveBeenCalledWith('synthetic-bucket', one.storageKey, expect.anything());
     expect(repository.listSourceDeletions).toHaveBeenCalledWith(100, expect.stringMatching(/^ocr-source-deletion-/));
     expect(lines.filter((line) => line.event === 'ocr.source_deletion.done')).toHaveLength(2);
-    expect(lines.at(-1)).toEqual({ level: 'info', event: 'ocr.source_deletion.overdue', overdue: 1, due: 2, deleted: 2 });
+    expect(lines.at(-1)).toEqual({ level: 'info', event: 'ocr.source_deletion.overdue', overdue: 1, due: 2, deleted: 2,
+      readingCorrectionsPurgeFailed: false });
   });
 
   it('writes the overdue line with zeros when nothing is due', async () => {
@@ -151,7 +152,8 @@ describe('SourceDeletionSweeper', () => {
     repository.sourceDeletionBacklog.mockResolvedValue({ due: 0, overdue: 0 });
     repository.listSourceDeletions.mockResolvedValue([]);
     await sweeper.runRound(new AbortController().signal);
-    expect(lines).toEqual([{ level: 'info', event: 'ocr.source_deletion.overdue', overdue: 0, due: 0, deleted: 0 }]);
+    expect(lines).toEqual([{ level: 'info', event: 'ocr.source_deletion.overdue', overdue: 0, due: 0, deleted: 0,
+      readingCorrectionsPurgeFailed: false }]);
   });
 
   it('makes no S3 call when the claim is refused (a job, retry or legal hold came after the listing)', async () => {
@@ -229,7 +231,8 @@ describe('SourceDeletionSweeper', () => {
     await expect(sweeper.runRound(new AbortController().signal)).resolves.toMatchObject({ deleted: 0, failed: 0 });
     expect(eraser.eraseAllVersions).not.toHaveBeenCalled();
     expect(repository.purgeSourceDocument).toHaveBeenCalledWith(candidate(1).documentId, 0, expect.any(String));
-    expect(lines.at(-1)).toEqual({ level: 'info', event: 'ocr.source_deletion.overdue', overdue: 1, due: 2, deleted: 0 });
+    expect(lines.at(-1)).toEqual({ level: 'info', event: 'ocr.source_deletion.overdue', overdue: 1, due: 2, deleted: 0,
+      readingCorrectionsPurgeFailed: false });
   });
 
   it('logs a failure and no overdue line when the round cannot count or list (the alarm sees missing data)', async () => {
@@ -246,6 +249,18 @@ describe('SourceDeletionSweeper', () => {
     }
   });
 
+  it('still runs the retention purges in a round that cannot list', async () => {
+    const { repository, lines, sweeper } = sweeperMocks();
+    repository.listSourceDeletions.mockRejectedValue(Object.assign(new Error('x'), { code: '57014' }));
+    repository.purgeLearningObservations = jest.fn().mockResolvedValue(1);
+    repository.purgeDeletedReadingCorrections = jest.fn().mockResolvedValue(2);
+    await expect(sweeper.runRound(new AbortController().signal)).resolves.toBeNull();
+    expect(repository.purgeLearningObservations).toHaveBeenCalledTimes(1);
+    expect(repository.purgeDeletedReadingCorrections).toHaveBeenCalledTimes(1);
+    expect(lines.map((line) => line.event)).toEqual(['ocr.source_deletion.failed', 'ocr.learning.purged',
+      'ocr.reading_corrections.purged']);
+  });
+
   it('logs ids, codes and counts only: no text, file name, key or error message', async () => {
     const { repository, eraser, lines, sweeper } = sweeperMocks();
     eraser.eraseAllVersions.mockRejectedValueOnce(new Error(`S3 said: ${SECRET}`));
@@ -258,6 +273,73 @@ describe('SourceDeletionSweeper', () => {
     expect(logged).not.toContain('synthetic-bucket');
     expect(lines.filter((line) => line.event === 'ocr.source_deletion.failed').map((line) => line.code))
       .toEqual(['UNKNOWN', 'UNKNOWN']);
+  });
+});
+
+describe('SourceDeletionSweeper: OCR learning retention (0172)', () => {
+  it('purges correction observations older than 180 days in the same round, before the overdue line', async () => {
+    const { repository, lines, sweeper } = sweeperMocks();
+    repository.purgeLearningObservations = jest.fn().mockResolvedValue(3);
+    await sweeper.runRound(new AbortController().signal);
+    expect(repository.purgeLearningObservations).toHaveBeenCalledWith(LEARNING_PURGE_BATCH,
+      expect.stringMatching(/^ocr-source-deletion-/));
+    expect(lines.at(-2)).toMatchObject({ level: 'info', event: 'ocr.learning.purged', removed: 3 });
+    expect(lines.at(-1)).toMatchObject({ event: 'ocr.source_deletion.overdue' });
+  });
+
+  it('logs only a code when the purge fails (no 0172 yet) and still finishes the round', async () => {
+    const { repository, lines, sweeper } = sweeperMocks();
+    repository.purgeLearningObservations = jest.fn().mockRejectedValue(
+      Object.assign(new Error('function ocr.purge_correction_observations does not exist'), { code: '42883' }));
+    await expect(sweeper.runRound(new AbortController().signal)).resolves.toMatchObject({ deleted: 2 });
+    expect(lines.at(-2)).toEqual({ level: 'warn', event: 'ocr.learning.purge_failed',
+      correlationId: expect.stringMatching(/^ocr-source-deletion-/), code: '42883' });
+  });
+
+  it('writes no line when nothing was old enough', async () => {
+    const { repository, lines, sweeper } = sweeperMocks();
+    repository.purgeLearningObservations = jest.fn().mockResolvedValue(0);
+    await sweeper.runRound(new AbortController().signal);
+    expect(lines.at(-1)).toMatchObject({ event: 'ocr.source_deletion.overdue' });
+  });
+});
+
+describe('SourceDeletionSweeper: saved reading corrections backstop (0174)', () => {
+  it('deletes corrections whose reading content is already deleted, after the learning purge', async () => {
+    const { repository, lines, sweeper } = sweeperMocks();
+    const order: string[] = [];
+    repository.purgeLearningObservations = jest.fn(async () => { order.push('learning'); return 0; });
+    repository.purgeDeletedReadingCorrections = jest.fn(async () => { order.push('corrections'); return 4; });
+    await sweeper.runRound(new AbortController().signal);
+    expect(order).toEqual(['learning', 'corrections']);
+    expect(repository.purgeDeletedReadingCorrections).toHaveBeenCalledWith(READING_CORRECTIONS_PURGE_BATCH,
+      expect.stringMatching(/^ocr-source-deletion-/));
+    expect(lines.at(-2)).toMatchObject({ level: 'info', event: 'ocr.reading_corrections.purged', removed: 4 });
+    expect(lines.at(-1)).toMatchObject({ event: 'ocr.source_deletion.overdue', readingCorrectionsPurgeFailed: false });
+  });
+
+  it('logs only a code when the backstop fails (no 0174 yet), finishes the round and says so on the overdue line',
+    async () => {
+      const { repository, lines, sweeper } = sweeperMocks();
+      repository.purgeDeletedReadingCorrections = jest.fn().mockRejectedValue(
+        Object.assign(new Error('function ocr.purge_deleted_reading_corrections does not exist'), { code: '42883' }));
+      await expect(sweeper.runRound(new AbortController().signal)).resolves.toMatchObject({ deleted: 2 });
+      expect(lines.at(-2)).toEqual({ level: 'warn', event: 'ocr.reading_corrections.purge_failed',
+        correlationId: expect.stringMatching(/^ocr-source-deletion-/), code: '42883' });
+      expect(lines.at(-1)).toEqual({ level: 'info', event: 'ocr.source_deletion.overdue', overdue: 1, due: 2,
+        deleted: 2, readingCorrectionsPurgeFailed: true });
+    });
+
+  it('writes no line when there was nothing to delete, and skips an aborted round', async () => {
+    const { repository, lines, sweeper } = sweeperMocks();
+    repository.purgeDeletedReadingCorrections = jest.fn().mockResolvedValue(0);
+    await sweeper.runRound(new AbortController().signal);
+    expect(lines.at(-1)).toMatchObject({ event: 'ocr.source_deletion.overdue' });
+    const aborted = new AbortController();
+    aborted.abort();
+    (repository.purgeDeletedReadingCorrections as jest.Mock).mockClear();
+    await sweeper.runRound(aborted.signal);
+    expect(repository.purgeDeletedReadingCorrections).not.toHaveBeenCalled();
   });
 });
 

@@ -95,8 +95,8 @@
   ],
   "migration": {
     "first": "0001",
-    "last": "0171",
-    "count": 172,
+    "last": "0174",
+    "count": 175,
     "files": [
       {
         "name": "0001_platform_and_migration_control.sql",
@@ -785,6 +785,18 @@
       {
         "name": "0171_outreach_sensitive_tests.sql",
         "sha256": "5ba89e4f5de9555adab5ee667f7ac2ce2a311c280c3a79ddfec4cef2c58cf0a4"
+      },
+      {
+        "name": "0172_ocr_correction_observations.sql",
+        "sha256": "9835a392f8652e03f1f05d04ed15a447b6dd566b819882cbcd89f56214490517"
+      },
+      {
+        "name": "0173_ocr_learning_rules.sql",
+        "sha256": "81cca6962ab916012664173912cb9954528faba335b5d60753cc0d863a3240ab"
+      },
+      {
+        "name": "0174_ocr_reading_corrections.sql",
+        "sha256": "21d529b9ec6164cf86f99156396f4c9b5c513d147c884371b51bf609d5cec3fa"
       }
     ]
   },
