@@ -261,7 +261,7 @@ describe('SourceDeletionSweeper', () => {
   });
 });
 
-describe('SourceDeletionSweeper: OCR learning retention (0118)', () => {
+describe('SourceDeletionSweeper: OCR learning retention (0172)', () => {
   it('purges correction observations older than 180 days in the same round, after the overdue line', async () => {
     const { repository, lines, sweeper } = sweeperMocks();
     repository.purgeLearningObservations = jest.fn().mockResolvedValue(3);
@@ -272,7 +272,7 @@ describe('SourceDeletionSweeper: OCR learning retention (0118)', () => {
     expect(lines.at(-1)).toMatchObject({ level: 'info', event: 'ocr.learning.purged', removed: 3 });
   });
 
-  it('logs only a code when the purge fails (no 0118 yet) and still finishes the round', async () => {
+  it('logs only a code when the purge fails (no 0172 yet) and still finishes the round', async () => {
     const { repository, lines, sweeper } = sweeperMocks();
     repository.purgeLearningObservations = jest.fn().mockRejectedValue(
       Object.assign(new Error('function ocr.purge_correction_observations does not exist'), { code: '42883' }));

@@ -1,5 +1,5 @@
 \set ON_ERROR_STOP on
--- 0118: OCR correction observations. Rollback-only. Every person, facility
+-- 0172: OCR correction observations. Rollback-only. Every person, facility
 -- and document here is made up (Test Patient Ngozi Example, Learning Test
 -- Clinic A/B).
 --
@@ -43,7 +43,7 @@ begin
       expected(proc, config) on p.oid = expected.proc
    where not p.prosecdef or p.proconfig is distinct from expected.config or p.proowner <> ocr_owner;
   if mismatch is not null then
-    raise exception '0118 command security properties differ: %', mismatch;
+    raise exception '0172 command security properties differ: %', mismatch;
   end if;
   select string_agg(format('%s to %s', p.oid::regprocedure, coalesce(grantee.rolname, 'PUBLIC')), '; ')
     into mismatch
@@ -55,14 +55,14 @@ begin
      and (p.proname, coalesce(grantee.rolname, 'PUBLIC')) not in (
        ('record_correction_observations', 'hid_ocr_runtime'), ('purge_correction_observations', 'hid_ocr_worker'));
   if mismatch is not null then
-    raise exception 'unexpected EXECUTE grants on the 0118 commands: %', mismatch;
+    raise exception 'unexpected EXECUTE grants on the 0172 commands: %', mismatch;
   end if;
   if (select count(*) from pg_proc p, aclexplode(p.proacl) privilege
        where p.pronamespace = 'ocr'::regnamespace and privilege.privilege_type = 'EXECUTE'
          and (p.proname, privilege.grantee::regrole::text) in (
            ('record_correction_observations', 'hid_ocr_runtime'),
            ('purge_correction_observations', 'hid_ocr_worker'))) <> 2 then
-    raise exception 'the 0118 EXECUTE grants are incomplete';
+    raise exception 'the 0172 EXECUTE grants are incomplete';
   end if;
   select string_agg(format('%s %s %s', role_row.rolname, privilege, table_name), '; ') into mismatch
     from pg_roles role_row
@@ -72,7 +72,19 @@ begin
      and not pg_has_role(role_row.oid, (select relowner from pg_class where oid = table_name::regclass), 'MEMBER')
      and has_table_privilege(role_row.oid, table_name, privilege);
   if mismatch is not null then
-    raise exception 'a runtime role has a privilege on a 0118 table: %', mismatch;
+    raise exception 'a runtime role has a privilege on a 0172 table: %', mismatch;
+  end if;
+  -- Nor on the observations' identity sequence (runtime-grants.sql takes back
+  -- the schema-wide sequence grant for it).
+  select string_agg(format('%s %s', role_row.rolname, privilege), '; ') into mismatch
+    from pg_roles role_row
+    cross join unnest(array['USAGE', 'SELECT', 'UPDATE']) privilege
+   where role_row.rolname like 'hid\_%' and not role_row.rolsuper
+     and not pg_has_role(role_row.oid, (select relowner from pg_class
+                                         where oid = 'ocr.correction_observations_id_seq'::regclass), 'MEMBER')
+     and has_sequence_privilege(role_row.oid, 'ocr.correction_observations_id_seq', privilege);
+  if mismatch is not null then
+    raise exception 'a runtime role has a privilege on the 0172 identity sequence: %', mismatch;
   end if;
   if (select count(*) from pg_class c
        where c.oid in ('ocr.learning_key'::regclass, 'ocr.correction_observations'::regclass)
@@ -80,7 +92,7 @@ begin
          and not exists (select 1 from aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) a
                           where a.grantee <> c.relowner)
          and (select count(*) from pg_policy p where p.polrelid = c.oid) = 1) <> 2 then
-    raise exception 'the 0118 tables must force row-level security, grant nothing and have one owner policy';
+    raise exception 'the 0172 tables must force row-level security, grant nothing and have one owner policy';
   end if;
   if (select count(*) from ocr.learning_key where id = 1 and octet_length(key) = 32) <> 1 then
     raise exception 'ocr.learning_key must hold exactly one 32-byte key';
@@ -229,7 +241,7 @@ create function pg_temp.as_worker(subject text) returns void language sql as $$
   select set_config('app.actor_subject', subject, true), set_config('app.facility_id', '', true),
     set_config('app.membership_id', '', true), set_config('app.correlation_id', 'learning-suite-worker', true);
 $$;
--- The keyed forms 0118 stores (computed as the suite's owner).
+-- The keyed forms 0172 stores (computed as the suite's owner).
 create function pg_temp.vkey(validation text) returns bytea language sql as $$
   select public.hmac(convert_to(validation, 'UTF8'), (select key from ocr.learning_key where id = 1), 'sha256')
 $$;

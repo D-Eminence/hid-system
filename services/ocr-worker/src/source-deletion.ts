@@ -48,11 +48,11 @@ export interface SourceDeletionRepository {
   listSourceDeletions(limit: number, correlationId: string): Promise<readonly SourceDeletionCandidate[]>;
   claimSourceDeletion(documentId: string, correlationId: string): Promise<SourceClaimResult>;
   purgeSourceDocument(documentId: string, deletedVersions: number, correlationId: string): Promise<SourcePurgeResult>;
-  /** OCR correction observations (0118) and suggestion showings (0119) older than 180 days: how many were deleted. */
+  /** OCR correction observations (0172) and suggestion showings (0173) older than 180 days: how many were deleted. */
   purgeLearningObservations?(limit: number, correlationId: string): Promise<number>;
 }
 
-/** Correction observations deleted per round at most (0118's purge; it deletes the oldest first). */
+/** Correction observations deleted per round at most (0172's purge; it deletes the oldest first). */
 export const LEARNING_PURGE_BATCH = 10_000;
 
 export interface SourceObjectEraser {
@@ -194,7 +194,7 @@ export class SourceDeletionSweeper {
   }
 
   /**
-   * The 180-day retention of OCR learning evidence (0118), in the same round. A failure (on a database without 0118
+   * The 180-day retention of OCR learning evidence (0172), in the same round. A failure (on a database without 0172
    * the function is missing) is logged with its code and never stops the source deletion.
    */
   private async purgeLearning(correlationId: string, signal: AbortSignal): Promise<void> {

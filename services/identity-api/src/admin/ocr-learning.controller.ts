@@ -6,7 +6,7 @@ import { OcrLearningSwitchCommandDto, OcrQualitySummaryQueryDto } from './dto/oc
 import { AdminOcrLearningService } from './ocr-learning.service';
 
 /**
- * OCR learning in the admin console (migration 0119; owner decision Q43 of 2026-11-11). The same guards as
+ * OCR learning in the admin console (migration 0173; owner decision Q43 of 2026-11-11). The same guards as
  * AdminOcrUsageController: facility optional (a standalone platform administrator holds no membership), failures
  * audited here and successes by the database.
  */

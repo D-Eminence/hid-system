@@ -1,5 +1,5 @@
 \set ON_ERROR_STOP on
--- 0119: OCR learning rules. Rollback-only. Every person, facility and
+-- 0173: OCR learning rules. Rollback-only. Every person, facility and
 -- document here is made up (Rules Test Clinic A/B, fictional staff).
 --
 -- Proves, as the exact runtime roles (hid_ocr_api_runtime for the OCR API,
@@ -54,7 +54,7 @@ begin
    where p.prosecdef <> expected.definer or p.proowner <> ocr_owner
       or p.proconfig is null or p.proconfig[1] not like 'search_path=pg_catalog, ocr, %';
   if mismatch is not null then
-    raise exception '0119 command security properties differ: %', mismatch;
+    raise exception '0173 command security properties differ: %', mismatch;
   end if;
   select string_agg(format('%s to %s', p.oid::regprocedure, coalesce(grantee.rolname, 'PUBLIC')), '; ')
     into mismatch
@@ -69,7 +69,7 @@ begin
        ('set_learning_switch', 'hid_identity_runtime'), ('learning_overview', 'hid_identity_runtime'),
        ('review_outcome_summary', 'hid_identity_runtime'), ('purge_learning_showings', 'hid_ocr_worker'));
   if mismatch is not null then
-    raise exception 'unexpected EXECUTE grants on the 0119 commands: %', mismatch;
+    raise exception 'unexpected EXECUTE grants on the 0173 commands: %', mismatch;
   end if;
   if (select count(*) from pg_proc p, aclexplode(p.proacl) privilege
        where p.pronamespace = 'ocr'::regnamespace and privilege.privilege_type = 'EXECUTE'
@@ -77,7 +77,7 @@ begin
            ('learning_after_validation', 'hid_ocr_runtime'), ('reading_suggestions', 'hid_ocr_runtime'),
            ('set_learning_switch', 'hid_identity_runtime'), ('learning_overview', 'hid_identity_runtime'),
            ('review_outcome_summary', 'hid_identity_runtime'), ('purge_learning_showings', 'hid_ocr_worker'))) <> 6 then
-    raise exception 'the 0119 EXECUTE grants are incomplete';
+    raise exception 'the 0173 EXECUTE grants are incomplete';
   end if;
   select string_agg(format('%s %s %s', role_row.rolname, privilege, table_name), '; ') into mismatch
     from pg_roles role_row
@@ -87,7 +87,7 @@ begin
      and not pg_has_role(role_row.oid, (select relowner from pg_class where oid = table_name::regclass), 'MEMBER')
      and has_table_privilege(role_row.oid, table_name, privilege);
   if mismatch is not null then
-    raise exception 'a runtime role has a privilege on a 0119 table: %', mismatch;
+    raise exception 'a runtime role has a privilege on a 0173 table: %', mismatch;
   end if;
   if (select count(*) from pg_class c
        where c.oid in ('ocr.learning_rules'::regclass, 'ocr.learning_rule_showings'::regclass,
@@ -96,7 +96,7 @@ begin
          and not exists (select 1 from aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) a
                           where a.grantee <> c.relowner)
          and (select count(*) from pg_policy p where p.polrelid = c.oid) = 1) <> 3 then
-    raise exception 'the 0119 tables must force row-level security, grant nothing and have one owner policy';
+    raise exception 'the 0173 tables must force row-level security, grant nothing and have one owner policy';
   end if;
 end $$;
 
@@ -162,7 +162,7 @@ select ('d1195000-0000-4000-8000-00000000000' || n)::uuid, gen_random_uuid(),
 create function pg_temp.staff_key(account text) returns bytea language sql as $$
   select public.hmac(convert_to(account, 'UTF8'), (select key from ocr.learning_key where id = 1), 'sha256')
 $$;
--- The keyed digest 0118 stores for the key the OCR API sends as repeat(n, 64).
+-- The keyed digest 0172 stores for the key the OCR API sends as repeat(n, 64).
 create function pg_temp.k(n integer) returns bytea language sql as $$
   select public.hmac(decode(repeat(n::text, 64), 'hex'), (select key from ocr.learning_key where id = 1), 'sha256')
 $$;
@@ -518,28 +518,28 @@ select gen_random_uuid(), gen_random_uuid(),
 set local session_replication_role = origin;
 -- The summary runs as an owner that is neither superuser nor BYPASSRLS, as in
 -- production, where ocr.validations' staff policy admits no row to a platform
--- session and only 0119's summary-run policy lets the read through (review of
+-- session and only 0173's summary-run policy lets the read through (review of
 -- 2026-11-12). Where the OCR owner bypasses row-level security (CI and the
 -- acceptance runner migrate as a superuser) the function is lent, until the
 -- ROLLBACK, to a role made here with the privileges the owner uses in it, and
--- 0119's two policies name that role too (their expressions unchanged).
+-- 0173's two policies name that role too (their expressions unchanged).
 do $$
 declare
   owner_role oid := (select proowner from pg_proc where oid = 'ocr.review_outcome_summary(date,date)'::regprocedure);
 begin
   if (select rolsuper or rolbypassrls from pg_roles where oid = owner_role) then
-    create role ocr_0119_suite_owner nologin nosuperuser nobypassrls noinherit;
-    grant usage on schema ocr, audit, auth, platform, identity to ocr_0119_suite_owner;
-    grant select on ocr.validations to ocr_0119_suite_owner;
-    grant select, insert, delete on ocr.quality_summary_runs to ocr_0119_suite_owner;
-    grant insert on audit.events to ocr_0119_suite_owner;
-    grant execute on all functions in schema platform, auth to ocr_0119_suite_owner;
-    execute format('alter policy ocr_validations_quality_summary on ocr.validations to %I, ocr_0119_suite_owner',
+    create role ocr_0173_suite_owner nologin nosuperuser nobypassrls noinherit;
+    grant usage on schema ocr, audit, auth, platform, identity to ocr_0173_suite_owner;
+    grant select on ocr.validations to ocr_0173_suite_owner;
+    grant select, insert, delete on ocr.quality_summary_runs to ocr_0173_suite_owner;
+    grant insert on audit.events to ocr_0173_suite_owner;
+    grant execute on all functions in schema platform, auth to ocr_0173_suite_owner;
+    execute format('alter policy ocr_validations_quality_summary on ocr.validations to %I, ocr_0173_suite_owner',
       owner_role::regrole);
-    execute format('alter policy quality_summary_runs_owner on ocr.quality_summary_runs to %I, ocr_0119_suite_owner',
+    execute format('alter policy quality_summary_runs_owner on ocr.quality_summary_runs to %I, ocr_0173_suite_owner',
       owner_role::regrole);
-    alter function ocr.review_outcome_summary(date,date) owner to ocr_0119_suite_owner;
-    raise notice 'ocr-learning-rules: the summary is lent to ocr_0119_suite_owner (owner % bypasses RLS)',
+    alter function ocr.review_outcome_summary(date,date) owner to ocr_0173_suite_owner;
+    raise notice 'ocr-learning-rules: the summary is lent to ocr_0173_suite_owner (owner % bypasses RLS)',
       owner_role::regrole;
   else
     raise notice 'ocr-learning-rules: the summary runs as its owner %', owner_role::regrole;

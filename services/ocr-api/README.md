@@ -108,8 +108,8 @@ reading also lands it there. The publication audit events carry `basis`,
 
 ## Learning from reviews (phase 2: rules and suggestions)
 
-Migrations 0118 and 0119, owner decision Q43 (`docs/INTERFACE_CONTRACT.md`
-section 43). `src/ocr/learning/learning.ts` turns an accepted review into
+Migrations 0172 and 0173, owner decision Q43 (`docs/INTERFACE_CONTRACT.md`
+section 57). `src/ocr/learning/learning.ts` turns an accepted review into
 observations:
 - one per changed field of a linked Pharmacy medicine (name, strength,
   frequency) or Lab result (test, unit);

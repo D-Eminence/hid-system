@@ -1,5 +1,5 @@
 /**
- * OCR learning, phase 2 (owner decision Q43 of 2026-11-11; migrations 0118 and 0119). From an accepted review,
+ * OCR learning, phase 2 (owner decision Q43 of 2026-11-11; migrations 0172 and 0173). From an accepted review,
  * ocr-api derives one observation per corrected field of a linked reading item: a digest of the value the reading
  * gave (the text never leaves this process) and the value the reviewer saved when it is a value of a closed list
  * (else NULL: a conflict). The database switches a rule on by itself after 5 identical corrections from 3 staff with
@@ -21,7 +21,7 @@ export const LEARNING_DIGEST_PREFIX = 'hid.ocr.learning/v1';
 export const LEARNING_FIELDS = ['name', 'strength', 'frequency', 'test', 'unit', 'diagnosis'] as const;
 export type LearningField = (typeof LEARNING_FIELDS)[number];
 
-/** 0118's constraint on a stored value. */
+/** 0172's constraint on a stored value. */
 const STORED_VALUE = /^[A-Za-z0-9][A-Za-z0-9 .,+/%()'-]*$/;
 const STRENGTH = /^\d+(?:\.\d+)?(?:mcg|mg|g|ml|iu|%)(?:\/\d*(?:\.\d+)?(?:mcg|mg|g|ml))?$/;
 /** Lab units a value may be saved in (after normStrength's unit spellings; spaces removed). */
@@ -43,7 +43,7 @@ export function readKey(field: LearningField, value: unknown): string {
   }
 }
 
-/** SHA-256 hex of the prefix, the field and the normalised value read (0118's read_digest). */
+/** SHA-256 hex of the prefix, the field and the normalised value read (0172's read_digest). */
 export function readDigest(field: LearningField, key: string): string {
   return createHash('sha256').update(`${LEARNING_DIGEST_PREFIX}|${field}|${key}`, 'utf8').digest('hex');
 }
@@ -201,7 +201,7 @@ export function suggestionKeys(payload: unknown): SuggestionKey[] {
   return keys.slice(0, 500);
 }
 
-/** An active rule for a key, as ocr.reading_suggestions (0119) answers it. */
+/** An active rule for a key, as ocr.reading_suggestions (0173) answers it. */
 export interface RuleSuggestion { field: LearningField; readDigest: string; ruleId: string; scope: 'facility' | 'platform';
   value: string }
 

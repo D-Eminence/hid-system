@@ -51,7 +51,7 @@ const toCount = (value: string | number): number => {
   return number;
 };
 
-/** Rows of ocr.review_outcome_summary (0119) as groups: decisions per item group, counts per review group. */
+/** Rows of ocr.review_outcome_summary (0173) as groups: decisions per item group, counts per review group. */
 export function summaryGroups(rows: readonly SummaryRow[]) {
   const items = new Map<string, PlatformItemGroup>();
   const reviews = new Map<string, PlatformReviewGroup>();
@@ -75,7 +75,7 @@ export function summaryGroups(rows: readonly SummaryRow[]) {
 }
 
 /**
- * OCR learning in the admin console (migration 0119): the platform-wide review-outcome summary (every facility,
+ * OCR learning in the admin console (migration 0173): the platform-wide review-outcome summary (every facility,
  * aggregate only, suppressed in the database), the rule counts per rule set, and the owner kill switches. Every call
  * runs in a platform transaction with no facility or membership, and the database decides who may: platform.admin.access
  * for the overview, plus platform.operations.read for the summary, and only a platform super admin for a switch. The
@@ -131,7 +131,7 @@ export class AdminOcrLearningService {
   }
 }
 
-/** The 0119 commands want a platform-scoped session: no facility and no membership. */
+/** The 0173 commands want a platform-scoped session: no facility and no membership. */
 function platformScoped(context: PlatformAdminContext): PlatformAdminContext {
   const { facilityId: _facility, membershipId: _membership, ...platform } = context;
   return platform;

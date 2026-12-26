@@ -1,6 +1,6 @@
--- 0119 OCR learning rules (learning phase 2, part 2 of 2; Session B). Owner
+-- 0173 OCR learning rules (learning phase 2, part 2 of 2; Session B). Owner
 -- decision Q43 of 2026-11-11 and the coordinator's answers of the same day
--- (see 0118): a correction rule switches on by itself, with no approver, only
+-- (see 0172): a correction rule switches on by itself, with no approver, only
 -- after at least 5 identical corrections from at least 3 different staff and
 -- no conflicting correction (a facility rule: at that facility; a platform
 -- rule: across facilities combined, from at least 2 facilities); it is shown
@@ -10,7 +10,7 @@
 -- rule set (the platform's, and each facility's) has an owner kill switch, on
 -- by default; an item saved unchanged is neither support nor conflict. Also
 -- the platform-wide review-outcome summary that phase 1 left for this
--- migration (aggregate only, suppressed in SQL). It needs 0118. The
+-- migration (aggregate only, suppressed in SQL). It needs 0172. The
 -- declaration is signed separately (reviewed_by is empty until the owner
 -- signs). Provisional number: it gets the next free number at merge.
 --
@@ -18,14 +18,14 @@
 --    on and forced with one policy for the OCR functions' owner, as 0107;
 --    nothing from a page: a digest, a closed-list value, codes and counts):
 --    - ocr.learning_rules (id; scope facility | platform; facility_id (NULL
---      exactly for platform); field_class and read_digest as 0118;
---      suggest_value (0118's constraint, NOT NULL); status active | retired;
+--      exactly for platform); field_class and read_digest as 0172;
+--      suggest_value (0172's constraint, NOT NULL); status active | retired;
 --      activated_at; retired_at (NULL exactly while active); the evidence at
 --      activation: supporting_corrections, supporting_staff,
 --      supporting_facilities). At most one active rule per scope, facility
 --      and key (a partial unique index).
 --    - ocr.learning_rule_showings (rule_id -> learning_rules, validation_key
---      (the validation id's HMAC under 0118's key), facility_id ->
+--      (the validation id's HMAC under 0172's key), facility_id ->
 --      identity.facilities, outcome accepted | rejected, shown_at; unique
 --      (rule_id, validation_key)). Kept 180 days.
 --    - ocr.learning_switches (scope facility | platform, facility_id (NULL
@@ -51,7 +51,7 @@
 --    - ocr.learning_evaluate(field, digest): the switch-on reckoning for one
 --      key, facility rules then the platform rule (SECURITY INVOKER, granted
 --      to no role; called only by learning_after_validation as the owner).
---      Evidence: the key's 0118 observations of the last 180 days and after
+--      Evidence: the key's 0172 observations of the last 180 days and after
 --      the latest retirement of a rule of that scope (and facility) and key.
 --      A rule is made when there is no active one, the evidence has no
 --      conflict (no NULL suggest_value, one value only), at least 5
@@ -59,7 +59,7 @@
 --      facilities.
 --    - ocr.learning_after_validation(validation, showings jsonb) -> jsonb
 --      ({showings, retired, activated}), for ocr-api (hid_ocr_runtime): the
---      record command's session and validation checks (0118); showings a JSON
+--      record command's session and validation checks (0172); showings a JSON
 --      array of at most 200 {ruleId, outcome (accepted | rejected), field,
 --      readDigest}, each a rule of this facility or the platform whose own
 --      key is that field and read digest (the item it was shown on, which
@@ -67,7 +67,7 @@
 --      written), so no showing can name a rule the reading never had. Records
 --      them (a replay adds nothing), retires each rule shown whose last 10
 --      showings hold at least 3 rejected, then evaluates each key the
---      validation observed (0118), under a transaction advisory lock per key
+--      validation observed (0172), under a transaction advisory lock per key
 --      (and per rule for the showings, so concurrent showings count in turn).
 --      ocr-api calls it in its own READ COMMITTED transaction after the
 --      validation committed. Deletes up to 1000 showings older than 180 days.
@@ -75,7 +75,7 @@
 --      worker (an account holding ocr_worker): showings older than 180 days,
 --      with the 7-day sweep.
 --    - ocr.reading_suggestions(keys jsonb) -> table (field_class, read_digest
---      hex as the caller sent it (rules are stored under its HMAC, 0118),
+--      hex as the caller sent it (rules are stored under its HMAC, 0172),
 --      rule_id, scope, suggest_value), for ocr-api (hid_ocr_runtime): a
 --      session naming a facility and an active membership there holding
 --      ocr.job.read; keys a JSON array of at most 500 {field, readDigest}
@@ -110,7 +110,7 @@
 --      every facility's validations inside a summary run (section 1).
 --
 -- 0. Preconditions (catalog reads only; each failure raises 55000 or 42501
---    and nothing is applied): 0118 applied (its two command bodies by md5);
+--    and nothing is applied): 0172 applied (its two command bodies by md5);
 --    not applied yet; md5 of the bodies relied on (session helpers,
 --    auth.membership_has_permission, auth.account_has_platform_permission,
 --    audit.authorize_platform_event, as 0107 pins them); 0064's three audit
@@ -120,10 +120,10 @@
 --    roles hid_ocr_runtime, hid_ocr_api_runtime (a member of it) and
 --    hid_identity_runtime and hid_ocr_worker, where they exist, neither
 --    superuser nor BYPASSRLS;
---    the 0118 tables and ocr.jobs share one owner, which may create in schema
+--    the 0172 tables and ocr.jobs share one owner, which may create in schema
 --    ocr; the applier is it or a member that inherits it and may SET ROLE.
 -- 3. Owners, policies, REVOKE FROM PUBLIC and grants (here when the roles
---    exist, and in runtime-grants.sql, which gains the same 0119 block).
+--    exist, and in runtime-grants.sql, which gains the same 0173 block).
 -- 4. Post-checks: attributes, owners, ACLs, row-level security.
 --
 -- Locks: beyond ACCESS SHARE, only the four new tables and their indexes,
@@ -143,7 +143,7 @@ declare
   applier oid := (select oid from pg_roles where rolname = current_user);
   ocr_owner oid;
 begin
-  -- a. 0118 applied (its two command bodies are the marker).
+  -- a. 0172 applied (its two command bodies are the marker).
   if to_regclass('ocr.correction_observations') is null or to_regclass('ocr.learning_key') is null
      or (select md5(prosrc) from pg_proc
           where oid = to_regprocedure('ocr.record_correction_observations(uuid,jsonb)'))
@@ -152,7 +152,7 @@ begin
           where oid = to_regprocedure('ocr.purge_correction_observations(integer)'))
         is distinct from '496b287474cd30e3a0eeca5ff24ce7ca'
      or to_regclass('audit.events') is null then
-    raise exception using errcode = '55000', message = '0119: 0118 must be applied first';
+    raise exception using errcode = '55000', message = '0173: 0172 must be applied first';
   end if;
   -- b. Not applied yet (nor partly present).
   if to_regclass('ocr.learning_rules') is not null
@@ -166,7 +166,7 @@ begin
      or to_regprocedure('ocr.learning_overview()') is not null
      or to_regprocedure('ocr.review_outcome_summary(date,date)') is not null
      or to_regprocedure('ocr.purge_learning_showings(integer)') is not null then
-    raise exception using errcode = '55000', message = '0119: already applied';
+    raise exception using errcode = '55000', message = '0173: already applied';
   end if;
   -- c. The bodies relied on.
   select string_agg(format('%s md5 %s', expected.proc, coalesce(md5(proc.prosrc), 'none (missing)')), '; ')
@@ -228,7 +228,7 @@ begin
   end if;
   if mismatch is not null then
     raise exception using errcode = '55000',
-      message = format('0119: an object this migration relies on differs from what it expects: %s', mismatch);
+      message = format('0173: an object this migration relies on differs from what it expects: %s', mismatch);
   end if;
   -- ocr.validations' row-level security is 0013's: forced, and exactly its staff
   -- read and insert policies (the summary's policy is added beside them).
@@ -243,26 +243,26 @@ begin
           'ocr_validations_staff:r:true:{0}:(facility_id = platform.current_facility_id()):',
           'ocr_validations_staff_insert:a:true:{0}::(facility_id = platform.current_facility_id())'] then
     raise exception using errcode = '55000',
-      message = '0119: ocr.validations'' row-level security is not 0013''s';
+      message = '0173: ocr.validations'' row-level security is not 0013''s';
   end if;
-  -- d. One owner for ocr.jobs, ocr.validations and the 0118 tables.
+  -- d. One owner for ocr.jobs, ocr.validations and the 0172 tables.
   ocr_owner := (select relowner from pg_class where oid = 'ocr.jobs'::regclass);
   if exists (select 1 from pg_class where oid in ('ocr.validations'::regclass,
                'ocr.correction_observations'::regclass, 'ocr.learning_key'::regclass) and relowner <> ocr_owner) then
     raise exception using errcode = '55000',
-      message = '0119: ocr.jobs, ocr.validations and the 0118 tables must share one owner';
+      message = '0173: ocr.jobs, ocr.validations and the 0172 tables must share one owner';
   end if;
   if not has_schema_privilege(ocr_owner, 'ocr', 'CREATE') then
     raise exception using errcode = '55000',
-      message = format('0119: %s may not create in schema ocr', pg_get_userbyid(ocr_owner));
+      message = format('0173: %s may not create in schema ocr', pg_get_userbyid(ocr_owner));
   end if;
   if applier <> ocr_owner
      and not (pg_has_role(applier, ocr_owner, 'USAGE') and pg_has_role(applier, ocr_owner, 'SET')) then
     raise exception using errcode = '42501',
-      message = format('0119: %s is not %s and may not act as it (INHERIT and SET)', current_user,
+      message = format('0173: %s is not %s and may not act as it (INHERIT and SET)', current_user,
         pg_get_userbyid(ocr_owner));
   end if;
-  raise notice '0119: owners checked: ocr.jobs=%, applier=%', pg_get_userbyid(ocr_owner), current_user;
+  raise notice '0173: owners checked: ocr.jobs=%, applier=%', pg_get_userbyid(ocr_owner), current_user;
 end;
 $$;
 
@@ -332,13 +332,13 @@ revoke all on ocr.learning_rules, ocr.learning_rule_showings, ocr.learning_switc
   from public;
 
 comment on table ocr.learning_rules is
-  '0119: an OCR correction rule (key: field class and a digest of the value read; suggestion: a closed-list value). Switched on by learning_evaluate only (>= 5 identical corrections, >= 3 staff, no conflict; platform: >= 2 facilities); retired after 3 of its last 10 showings were not taken.';
+  '0173: an OCR correction rule (key: field class and a digest of the value read; suggestion: a closed-list value). Switched on by learning_evaluate only (>= 5 identical corrections, >= 3 staff, no conflict; platform: >= 2 facilities); retired after 3 of its last 10 showings were not taken.';
 comment on table ocr.learning_rule_showings is
-  '0119: whether staff took a rule''s suggestion (saved value = suggestion) on one validation. Kept 180 days.';
+  '0173: whether staff took a rule''s suggestion (saved value = suggestion) on one validation. Kept 180 days.';
 comment on table ocr.quality_summary_runs is
-  '0119: a platform quality-summary read in progress, one row for its transaction, written by ocr.review_outcome_summary just before its read of ocr.validations and deleted just after. The policy ocr_validations_quality_summary admits the OCR owner to every facility''s validations only while such a row exists.';
+  '0173: a platform quality-summary read in progress, one row for its transaction, written by ocr.review_outcome_summary just before its read of ocr.validations and deleted just after. The policy ocr_validations_quality_summary admits the OCR owner to every facility''s validations only while such a row exists.';
 comment on table ocr.learning_switches is
-  '0119: the owner kill switch of each rule set (the platform''s, each facility''s). No row: on.';
+  '0173: the owner kill switch of each rule set (the platform''s, each facility''s). No row: on.';
 
 -- 2. Functions.
 -- The switch-on reckoning for one key. Granted to no role.
@@ -491,7 +491,7 @@ begin
                      order by showing.shown_at desc, showing.validation_key limit 10) recent) >= 3;
     if found then retired := retired + 1; end if;
   end loop;
-  -- Evaluation of each key this validation observed (0118).
+  -- Evaluation of each key this validation observed (0172).
   for observed in
     select distinct observation.field_class, observation.read_digest
       from ocr.correction_observations observation
@@ -542,7 +542,7 @@ begin
     with learning_key as (
       select key_row.key from ocr.learning_key key_row where key_row.id = 1
     ), wanted as (
-      -- The caller's digest, and the keyed digest the rules are stored under (0118).
+      -- The caller's digest, and the keyed digest the rules are stored under (0172).
       select distinct entry ->> 'field' as field, decode(entry ->> 'readDigest', 'hex') as digest,
              public.hmac(decode(entry ->> 'readDigest', 'hex'), (select learning_key.key from learning_key), 'sha256')
                as keyed_digest
@@ -805,7 +805,7 @@ end
 $$;
 
 -- The OCR worker deletes showings older than 180 days with its 7-day sweep (as
--- ocr.purge_correction_observations does for 0118's rows), so they go even
+-- ocr.purge_correction_observations does for 0172's rows), so they go even
 -- where nobody validates any more.
 create function ocr.purge_learning_showings(requested_limit integer)
 returns integer
@@ -876,7 +876,7 @@ begin
     exception when lock_not_available then
       if attempt >= 500 then
         raise exception using errcode = '55P03',
-          message = '0119: ocr.validations stayed busy for 5 seconds; run the release again later';
+          message = '0173: ocr.validations stayed busy for 5 seconds; run the release again later';
       end if;
       perform pg_sleep(0.01);
     end;
@@ -887,28 +887,28 @@ begin
 end
 $$;
 comment on policy ocr_validations_quality_summary on ocr.validations is
-  '0119: the OCR functions'' owner reads every facility''s validations only while this transaction holds a row in ocr.quality_summary_runs, which only ocr.review_outcome_summary writes, for its read alone.';
+  '0173: the OCR functions'' owner reads every facility''s validations only while this transaction holds a row in ocr.quality_summary_runs, which only ocr.review_outcome_summary writes, for its read alone.';
 
 revoke all on function ocr.learning_evaluate(text,bytea), ocr.learning_after_validation(uuid,jsonb),
   ocr.reading_suggestions(jsonb), ocr.set_learning_switch(text,uuid,boolean,text), ocr.learning_overview(),
   ocr.review_outcome_summary(date,date), ocr.purge_learning_showings(integer) from public;
 
 comment on function ocr.purge_learning_showings(integer) is
-  '0119: the OCR worker deletes suggestion showings older than 180 days, oldest first, up to the limit.';
+  '0173: the OCR worker deletes suggestion showings older than 180 days, oldest first, up to the limit.';
 comment on function ocr.learning_evaluate(text,bytea) is
-  '0119: switches a correction rule on for one key (facility, then platform) when its evidence of the last 180 days, after any retirement, is >= 5 identical corrections from >= 3 staff with no conflict (platform: >= 2 facilities). Granted to no role.';
+  '0173: switches a correction rule on for one key (facility, then platform) when its evidence of the last 180 days, after any retirement, is >= 5 identical corrections from >= 3 staff with no conflict (platform: >= 2 facilities). Granted to no role.';
 comment on function ocr.learning_after_validation(uuid,jsonb) is
-  '0119: ocr-api records whether each suggestion shown was taken, retires a rule not taken in 3 of its last 10 showings, and evaluates the keys the validation observed (0118).';
+  '0173: ocr-api records whether each suggestion shown was taken, retires a rule not taken in 3 of its last 10 showings, and evaluates the keys the validation observed (0172).';
 comment on function ocr.reading_suggestions(jsonb) is
-  '0119: the active rule (facility first, then platform; a rule set switched off is left out) for each key of a reading, for staff holding ocr.job.read at the session facility.';
+  '0173: the active rule (facility first, then platform; a rule set switched off is left out) for each key of a reading, for staff holding ocr.job.read at the session facility.';
 comment on function ocr.set_learning_switch(text,uuid,boolean,text) is
-  '0119: a platform super admin turns the platform''s or a facility''s OCR suggestion rules off or on (the owner kill switch; on without a row). Audited.';
+  '0173: a platform super admin turns the platform''s or a facility''s OCR suggestion rules off or on (the owner kill switch; on without a row). Audited.';
 comment on function ocr.learning_overview() is
-  '0119: counts of OCR learning rules, switches and showings per rule set, for platform administrators.';
+  '0173: counts of OCR learning rules, switches and showings per rule set, for platform administrators.';
 comment on function ocr.review_outcome_summary(date,date) is
-  '0119: the phase-1 review outcomes of every facility summed by ISO week, facility, kind, prompt version (and decision); groups under 20 suppressed; for platform administrators holding platform.operations.read. Audited.';
+  '0173: the phase-1 review outcomes of every facility summed by ISO week, facility, kind, prompt version (and decision); groups under 20 suppressed; for platform administrators holding platform.operations.read. Audited.';
 
--- Grants (the same in runtime-grants.sql's 0119 block).
+-- Grants (the same in runtime-grants.sql's 0173 block).
 do $$
 declare
   wanted record;
@@ -975,7 +975,7 @@ begin
           and (select count(*) from pg_policy policy_row where policy_row.polrelid = class_row.oid) = 1
           and not exists (select 1 from aclexplode(coalesce(class_row.relacl, acldefault('r', class_row.relowner))) privilege
                            where privilege.grantee <> class_row.relowner)) <> 4 then
-    mismatch := 'the owner, row-level security, policy or ACL of the 0119 tables';
+    mismatch := 'the owner, row-level security, policy or ACL of the 0173 tables';
   end if;
   if mismatch is null and (
        (select count(*) from pg_policy policy_row where policy_row.polrelid = 'ocr.validations'::regclass) <> 3
@@ -995,7 +995,7 @@ begin
     mismatch := 'the policy ocr_validations_quality_summary or quality_summary_runs_owner';
   end if;
   if mismatch is not null then
-    raise exception using errcode = '55000', message = format('0119: post-check failed: %s', mismatch);
+    raise exception using errcode = '55000', message = format('0173: post-check failed: %s', mismatch);
   end if;
 end;
 $$;

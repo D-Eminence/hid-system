@@ -97,7 +97,7 @@ describe('OCR learning service', () => {
     }
   });
 
-  it('rolls back to its savepoint and never throws when the database refuses (e.g. no 0118 yet)', async () => {
+  it('rolls back to its savepoint and never throws when the database refuses (e.g. no 0172 yet)', async () => {
     const db = client((sql) => {
       if (sql.startsWith('select ocr.record')) throw Object.assign(new Error('function does not exist Amoxicilin'), { code: '42883' });
       return { rows: [] };

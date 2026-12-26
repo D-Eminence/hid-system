@@ -16,8 +16,8 @@ interface SuggestionRow { field_class: string; read_digest: string; rule_id: str
   suggest_value: string }
 
 /**
- * The database side of OCR learning (0118, 0119). Every call runs inside its own savepoint and never fails the
- * request: a review is saved and a reading is shown whether or not learning worked (on a database without 0118/0119
+ * The database side of OCR learning (0172, 0173). Every call runs inside its own savepoint and never fails the
+ * request: a review is saved and a reading is shown whether or not learning worked (on a database without 0172/0173
  * the functions are missing and nothing is learned or suggested). Logs carry a code and the job id only.
  */
 @Injectable()
@@ -39,8 +39,8 @@ export class OcrLearningService {
 
   /**
    * After an accepted review committed, in its own READ COMMITTED transaction (OcrService.validate): records its
-   * corrected fields (0118), whether each suggestion the website displayed was taken, and lets the database retire
-   * and switch rules on (0119). The suggestions shown are what the request says the reviewer was shown, never the
+   * corrected fields (0172), whether each suggestion the website displayed was taken, and lets the database retire
+   * and switch rules on (0173). The suggestions shown are what the request says the reviewer was shown, never the
    * rules found at save time. Nothing for a rejection, a sensitive reading or a review saving a sensitive value.
    * Learning never shares the validation's SERIALIZABLE transaction, so it can neither abort nor delay the save.
    */

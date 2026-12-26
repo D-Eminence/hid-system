@@ -1,7 +1,7 @@
 /**
  * Sensitive classes the OCR learning rules never cover (owner decision Q43 of 2026-11-11): ARVs and HIV, TB,
- * psychiatric, sickle cell. A reading holding any item of these classes stores no correction observation (0118) and
- * shows no suggestion (0119), for the whole document: the check is deliberately broad, and a false alarm only means
+ * psychiatric, sickle cell. A reading holding any item of these classes stores no correction observation (0172) and
+ * shows no suggestion (0173), for the whole document: the check is deliberately broad, and a false alarm only means
  * one document teaches nothing.
  *
  * This is the versioned default list (coordinator, 2026-11-11: "use your list as the versioned default file"; it goes
@@ -76,7 +76,7 @@ export const SENSITIVE_ICD_PREFIXES: Readonly<Record<SensitiveClass, readonly st
  * text or any field): regimens written as abbreviations (TDF/3TC/DTG, RHZE), the conditions, and their tests.
  */
 /**
- * The word patterns (regular-expression fragments, matched as whole words in any case). 0118's
+ * The word patterns (regular-expression fragments, matched as whole words in any case). 0172's
  * ocr.learning_value_sensitive holds the same three lists (generics, brands, these), checked by a spec.
  */
 export const SENSITIVE_WORD_PATTERNS: readonly string[] = [

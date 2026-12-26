@@ -138,7 +138,7 @@ export class OcrService {
     private readonly pharmacyApi: PharmacyApiService,
     private readonly publicationSwitch: OcrPublicationSwitch,
     private readonly readingSwitch: OcrReadingSwitch,
-    // OCR learning (0118/0119); tests that build the service by hand get one that answers nothing on their mocks.
+    // OCR learning (0172/0173); tests that build the service by hand get one that answers nothing on their mocks.
     private readonly learning: OcrLearningService = new OcrLearningService(),
   ) {}
 
@@ -306,7 +306,7 @@ export class OcrService {
       const items = [];
       for (const row of result.rows) {
         const view = projectExtraction(row, contentDeleted);
-        // Learning (0119): an active rule's suggestion beside an item's field, "Possibly X? Check the paper".
+        // Learning (0173): an active rule's suggestion beside an item's field, "Possibly X? Check the paper".
         // Never for a deleted source or a sensitive reading; nothing on failure.
         const suggestions = contentDeleted || view.paperReading.items.length === 0 ? new Map()
           : await this.learning.suggestionsFor(client, jobId, row.structuredPayload);
@@ -438,7 +438,7 @@ export class OcrService {
       return { ...this.project(row), validationId, validationVersion,
         disposition: input.disposition, targetDomain: input.targetDomain, candidateType: input.candidateType };
     }, { isolationLevel: 'SERIALIZABLE' });
-    // Learning (0118/0119) after the save committed, in its own READ COMMITTED transaction: corrected fields of
+    // Learning (0172/0173) after the save committed, in its own READ COMMITTED transaction: corrected fields of
     // linked items and the suggestions taken. It can neither abort nor delay the save; a failure is logged with a code.
     const review = learningReview;
     if (review) {

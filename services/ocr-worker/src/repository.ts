@@ -173,8 +173,8 @@ export class PostgresWorkerRepository implements WorkerRepository, SourceDeletio
     });
   }
 
-  // OCR learning evidence older than 180 days, with the source deletion round: correction observations (0118),
-  // then suggestion showings (0119), each in its own transaction.
+  // OCR learning evidence older than 180 days, with the source deletion round: correction observations (0172),
+  // then suggestion showings (0173), each in its own transaction.
   async purgeLearningObservations(limit: number, correlationId: string): Promise<number> {
     let removed = 0;
     for (const command of ['ocr.purge_correction_observations', 'ocr.purge_learning_showings']) {

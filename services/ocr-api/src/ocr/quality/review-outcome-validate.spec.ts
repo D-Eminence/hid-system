@@ -95,7 +95,7 @@ const body = (overrides: Partial<ValidateOcrJobDto> = {}): ValidateOcrJobDto => 
   purpose: 'healthcare-operations', reviewConfirmed: true, missedItems: 0,
   removedItems: [{ itemId: 'it-00000000000000b2', removalReason: 'not_on_paper' }], ...overrides });
 
-describe('OCR learning after the validation (0118/0119)', () => {
+describe('OCR learning after the validation (0172/0173)', () => {
   it('runs in its own READ COMMITTED transaction after the SERIALIZABLE save, never inside it', async () => {
     const { service, calls, database } = harness();
     await service.validate(jobId, body(), 'ocr-review-learning-key-0001', context);

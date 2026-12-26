@@ -1,4 +1,4 @@
--- 0118 OCR correction observations (learning phase 2, part 1 of 2; Session B).
+-- 0172 OCR correction observations (learning phase 2, part 1 of 2; Session B).
 -- Owner decision Q43 of 2026-11-11, relayed by the coordinator: the reading
 -- learns from the corrections staff already make, with no extra work for
 -- them; a correction rule switches on by itself only after at least 5
@@ -8,7 +8,7 @@
 -- day: an item saved unchanged is neither support nor conflict; 180 days for
 -- both the evidence window and the purge; the staff key is an HMAC made with a
 -- key the migration creates inside the database (no new deployment secret).
--- 0119 adds the rules, their showings, the kill switches and the
+-- 0173 adds the rules, their showings, the kill switches and the
 -- platform-wide quality summary. The declaration is signed separately
 -- (reviewed_by is empty until the owner signs). Provisional number: it gets
 -- the next free number at merge.
@@ -48,7 +48,7 @@
 --      foreign key: the purge of 0112 and this one stay independent),
 --      observed_at); unique (validation_key, field_class, read_digest), so a
 --      replay adds nothing; indexed by (field_class,
---      read_digest, observed_at) for 0119's evaluation and by observed_at for
+--      read_digest, observed_at) for 0173's evaluation and by observed_at for
 --      the purge.
 -- 2. Functions (SECURITY DEFINER, search_path pinned, owned by the OCR
 --    functions' owner, EXECUTE revoked from PUBLIC):
@@ -86,7 +86,7 @@
 --    ocr.validations share one owner, which may create in schema ocr, and the
 --    applier is it or a member that inherits it and may SET ROLE to it.
 -- 3. Owners, policies, REVOKE FROM PUBLIC and grants (here when the roles
---    exist, and in runtime-grants.sql, which gains the same 0118 block).
+--    exist, and in runtime-grants.sql, which gains the same 0172 block).
 -- 4. Post-checks: attributes, owners, ACLs, row-level security (the key row
 --    is not counted here: an applier acting for the owner sees no row of a
 --    table whose only policy is the owner's).
@@ -115,7 +115,7 @@ begin
      or to_regprocedure('public.hmac(bytea,bytea,text)') is null
      or to_regprocedure('public.gen_random_bytes(integer)') is null then
     raise exception using errcode = '55000',
-      message = '0118: ocr.validations, identity.facilities and pgcrypto (0001) must be present first';
+      message = '0172: ocr.validations, identity.facilities and pgcrypto (0001) must be present first';
   end if;
   -- b. Not applied yet (nor partly present).
   if to_regclass('ocr.learning_key') is not null
@@ -123,7 +123,7 @@ begin
      or to_regprocedure('ocr.record_correction_observations(uuid,jsonb)') is not null
      or to_regprocedure('ocr.purge_correction_observations(integer)') is not null
      or to_regprocedure('ocr.learning_value_sensitive(text)') is not null then
-    raise exception using errcode = '55000', message = '0118: already applied';
+    raise exception using errcode = '55000', message = '0172: already applied';
   end if;
   -- c. The bodies relied on (as 0107 pins them).
   select string_agg(format('%s md5 %s', expected.proc, coalesce(md5(proc.prosrc), 'none (missing)')), '; ')
@@ -158,26 +158,26 @@ begin
   end if;
   if mismatch is not null then
     raise exception using errcode = '55000',
-      message = format('0118: an object this migration relies on differs from what it expects: %s', mismatch);
+      message = format('0172: an object this migration relies on differs from what it expects: %s', mismatch);
   end if;
   -- d. One owner for ocr.jobs and ocr.validations; it may create in schema
   -- ocr; the applier is it, or a member that inherits it and may SET ROLE to
   -- it (never a superuser's bypass alone).
   ocr_owner := (select relowner from pg_class where oid = 'ocr.jobs'::regclass);
   if (select relowner from pg_class where oid = 'ocr.validations'::regclass) <> ocr_owner then
-    raise exception using errcode = '55000', message = '0118: ocr.jobs and ocr.validations must share one owner';
+    raise exception using errcode = '55000', message = '0172: ocr.jobs and ocr.validations must share one owner';
   end if;
   if not has_schema_privilege(ocr_owner, 'ocr', 'CREATE') then
     raise exception using errcode = '55000',
-      message = format('0118: %s may not create in schema ocr', pg_get_userbyid(ocr_owner));
+      message = format('0172: %s may not create in schema ocr', pg_get_userbyid(ocr_owner));
   end if;
   if applier <> ocr_owner
      and not (pg_has_role(applier, ocr_owner, 'USAGE') and pg_has_role(applier, ocr_owner, 'SET')) then
     raise exception using errcode = '42501',
-      message = format('0118: %s is not %s and may not act as it (INHERIT and SET)', current_user,
+      message = format('0172: %s is not %s and may not act as it (INHERIT and SET)', current_user,
         pg_get_userbyid(ocr_owner));
   end if;
-  raise notice '0118: owners checked: ocr.jobs=%, applier=%', pg_get_userbyid(ocr_owner), current_user;
+  raise notice '0172: owners checked: ocr.jobs=%, applier=%', pg_get_userbyid(ocr_owner), current_user;
 end;
 $$;
 
@@ -212,9 +212,9 @@ alter table ocr.correction_observations force row level security;
 revoke all on ocr.learning_key, ocr.correction_observations from public;
 
 comment on table ocr.learning_key is
-  '0118: the 32-byte key of the staff HMAC (made here with gen_random_bytes; no deployment secret). It only pseudonymises counts. Read only by the OCR functions'' owner.';
+  '0172: the 32-byte key of the staff HMAC (made here with gen_random_bytes; no deployment secret). It only pseudonymises counts. Read only by the OCR functions'' owner.';
 comment on table ocr.correction_observations is
-  '0118: one corrected field of a linked OCR reading item: a digest of the value read (never the text), the closed-list value saved (NULL: something else was saved, a conflict) and an HMAC of the staff account. Kept 180 days. Only the 0118/0119 SECURITY DEFINER functions touch it.';
+  '0172: one corrected field of a linked OCR reading item: a digest of the value read (never the text), the closed-list value saved (NULL: something else was saved, a conflict) and an HMAC of the staff account. Kept 180 days. Only the 0172/0173 SECURITY DEFINER functions touch it.';
 
 -- 2. Functions.
 -- Whether a value stands for a sensitive class (ARVs and HIV, TB, psychiatric,
@@ -384,13 +384,13 @@ revoke all on function ocr.record_correction_observations(uuid,jsonb),
   ocr.purge_correction_observations(integer), ocr.learning_value_sensitive(text) from public;
 
 comment on function ocr.record_correction_observations(uuid,jsonb) is
-  '0118: ocr-api records the corrected fields of one validation (digest of the value read, closed-list value saved or NULL, staff HMAC), after the validation committed, in its own transaction; purges rows older than 180 days.';
+  '0172: ocr-api records the corrected fields of one validation (digest of the value read, closed-list value saved or NULL, staff HMAC), after the validation committed, in its own transaction; purges rows older than 180 days.';
 comment on function ocr.learning_value_sensitive(text) is
-  '0118: whether a value stands for a sensitive class (ARVs and HIV, TB, psychiatric, sickle cell; ocr-api''s list hid.ocr.sensitive/v2: generic names anywhere, brand and word patterns as whole words). record_correction_observations refuses such a suggestValue. Granted to no role.';
+  '0172: whether a value stands for a sensitive class (ARVs and HIV, TB, psychiatric, sickle cell; ocr-api''s list hid.ocr.sensitive/v2: generic names anywhere, brand and word patterns as whole words). record_correction_observations refuses such a suggestValue. Granted to no role.';
 comment on function ocr.purge_correction_observations(integer) is
-  '0118: the OCR worker deletes correction observations older than 180 days, oldest first, up to the limit.';
+  '0172: the OCR worker deletes correction observations older than 180 days, oldest first, up to the limit.';
 
--- Grants (the same in runtime-grants.sql's 0118 block). A release applies only
+-- Grants (the same in runtime-grants.sql's 0172 block). A release applies only
 -- migrations, so the roles that already exist get them here; on a fresh
 -- database the role bootstrap makes them.
 do $$
@@ -450,10 +450,10 @@ begin
           and (select count(*) from pg_policy policy_row where policy_row.polrelid = class_row.oid) = 1
           and not exists (select 1 from aclexplode(coalesce(class_row.relacl, acldefault('r', class_row.relowner))) privilege
                            where privilege.grantee <> class_row.relowner)) <> 2 then
-    mismatch := 'the owner, row-level security, policy or ACL of the 0118 tables';
+    mismatch := 'the owner, row-level security, policy or ACL of the 0172 tables';
   end if;
   if mismatch is not null then
-    raise exception using errcode = '55000', message = format('0118: post-check failed: %s', mismatch);
+    raise exception using errcode = '55000', message = format('0172: post-check failed: %s', mismatch);
   end if;
 end;
 $$;

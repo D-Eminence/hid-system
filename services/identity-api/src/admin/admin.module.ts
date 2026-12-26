@@ -25,7 +25,7 @@ import { AdminOcrLearningService } from './ocr-learning.service';
     AdminOrderRouteReadsController, AdminOrderRouteCommandsController,
     // OCR page allowance and monthly use per facility (migration 0107).
     AdminOcrUsageController,
-    // OCR learning: platform-wide review outcomes, rule counts and the kill switches (migration 0119).
+    // OCR learning: platform-wide review outcomes, rule counts and the kill switches (migration 0173).
     AdminOcrLearningController],
   providers: [AdminService, AdminOperationsService, PricingService, IntegrationAdminService, AdminOrderRoutesService,
     AdminOcrUsageService, AdminOcrLearningService],

@@ -20,7 +20,7 @@ export class OcrQualitySummaryQueryDto {
   to?: string;
 }
 
-/** PUT /admin/ocr/learning-switches (platform super admin only; ocr.set_learning_switch, 0119). */
+/** PUT /admin/ocr/learning-switches (platform super admin only; ocr.set_learning_switch, 0173). */
 export class OcrLearningSwitchCommandDto {
   @IsIn(['platform', 'facility'], { message: 'scope must be platform or facility' })
   scope!: 'platform' | 'facility';

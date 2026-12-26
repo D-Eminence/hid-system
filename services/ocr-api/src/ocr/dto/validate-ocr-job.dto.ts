@@ -23,7 +23,7 @@ export class RemovedItemDto {
 }
 
 /**
- * A learning suggestion (0119) the website displayed beside an item's field while the reviewer worked: "Possibly X?
+ * A learning suggestion (0173) the website displayed beside an item's field while the reviewer worked: "Possibly X?
  * Check the paper". Only these are recorded as shown (taken when the saved value is the suggestion), and only their
  * fields are kept out of the evidence; a rule switched on or off between opening and saving changes nothing.
  */
@@ -133,7 +133,7 @@ export class ValidateOcrJobDto {
   @Type(() => RemovedItemDto)
   removedItems?: RemovedItemDto[];
 
-  /** The learning suggestions displayed on this reading (0119); absent: none was displayed. */
+  /** The learning suggestions displayed on this reading (0173); absent: none was displayed. */
   @IsOptionalButNotNull()
   @IsArray()
   @ArrayMaxSize(200)

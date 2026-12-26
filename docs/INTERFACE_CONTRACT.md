@@ -1542,7 +1542,7 @@ There are no per-reviewer figures. The read is audited as
 (`platform_admin` or `facility_manager`), `available` and counts only. Row-level security
 limits it to the facility named by `X-Facility-ID` (`scope: 'bound_facility'`);
 a cross-facility read needs a database change that is not part of this phase
-(0119 adds it: Identity's `GET /api/v1/admin/ocr/quality-summary`, section 43).
+(0173 adds it: Identity's `GET /api/v1/admin/ocr/quality-summary`, section 57).
 
 Patient confirmation is a separate idempotent command bound to the canonical
 Identity patient already governing the source document. The server rechecks
@@ -14643,7 +14643,7 @@ they are built at the recommended options and marked PENDING in the contract.
   keys: account creation, password resets, role and email changes wait on `auth.accounts`, ordinary sign-in, refresh
   and logout do not.
 
-## 43. OCR learning from reviews: correction rules and suggestions (0118, 0119)
+## 57. OCR learning from reviews: correction rules and suggestions (0172, 0173)
 
 Owner decision Q43 of 2026-11-11. The reading learns from the corrections staff
 already make. Staff do no extra work: there are no approvers, no check-box and
@@ -14692,10 +14692,10 @@ is learned from:
 
 A suggestion of a sensitive value is never shown, whatever a rule holds. The
 database checks too: `ocr.record_correction_observations` refuses (22023) a
-`suggestValue` that `ocr.learning_value_sensitive` (0118, the same list, kept
+`suggestValue` that `ocr.learning_value_sensitive` (0172, the same list, kept
 identical to ocr-api's by a spec) marks sensitive.
 
-The staff key is HMAC-SHA-256(account id) under a 32-byte key that 0118 creates
+The staff key is HMAC-SHA-256(account id) under a 32-byte key that 0172 creates
 inside the database (`ocr.learning_key`). The owner of the OCR functions alone
 reads it. It counts distinct staff, never who.
 
@@ -14774,7 +14774,7 @@ never put in the reader's prompt.
 
 **Failure never blocks.** Learning from a review runs after the validation
 committed, in a separate transaction. Suggestions run in their own savepoint
-of the read. On failure, including on a database without 0118/0119, the review
+of the read. On failure, including on a database without 0172/0173, the review
 is saved and the reading shown. ocr-api logs only `ocr.learning.review_failed` or
 `ocr.learning.suggestions_failed`, with the SQLSTATE and the job id. The OCR
 worker logs `ocr.learning.purged { removed }` or `ocr.learning.purge_failed { code }`.
