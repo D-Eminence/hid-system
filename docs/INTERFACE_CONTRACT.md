@@ -14687,7 +14687,8 @@ is learned from:
   are ARVs and HIV (PrEP and PEP included), TB, psychiatric and sickle cell,
   with generic and brand names, words, regimens and tests;
   `services/ocr-api/src/ocr/learning/sensitive-classes.ts` is the versioned
-  list, `hid.ocr.sensitive/v2` (v2 added the brand names, PrEP and PEP);
+  list, `hid.ocr.sensitive/v3` (v2 added the brand names, PrEP and PEP; v3
+  extended the word list with shorthand in common use on Nigerian records);
 - any review that saves a sensitive value.
 
 A suggestion of a sensitive value is never shown, whatever a rule holds. The
@@ -14831,7 +14832,7 @@ permission.
 | Value | What is recorded |
 | --- | --- |
 | `off` (default, also when unset) | nothing: no 0172 observation, no 0173 showing, no 0174 correction; ocr-api opens no learning transaction |
-| `test_facilities` | only reviews saved at the facilities in `OCR_CORRECTION_CAPTURE_FACILITY_IDS` (comma-separated UUIDs, at least one, else ocr-api refuses to start). For test and demo facilities holding fictional records only. |
+| `test_facilities` | only reviews saved at the facilities in `OCR_CORRECTION_CAPTURE_FACILITY_IDS` (comma-separated UUIDs, at least one, else ocr-api refuses to start), and only where the database confirms the facility is a sealed demo (0098) or sealed QA (0123) facility, which hold fictional records only (`ocr.correction_capture_test_facility()`, granted to `hid_ocr_runtime` only). A listed facility that is not one records nothing and logs `ocr.correction_capture.not_test_facility { jobId }` (or `ocr.correction_capture.test_facility_check_failed { code, jobId }`). |
 | `on` | every facility. ocr-api refuses to start unless `OCR_CORRECTION_CAPTURE_APPROVAL_REF` names the owner's written permission; the reference is logged once at start-up (`ocr.correction_capture.configured`). |
 
 The switch also governs the 0172 observations and 0173 showings above: while it
@@ -14847,10 +14848,16 @@ each entry to the reading by its `itemId`; it never takes the reading from the
 request. A row holds:
 - the ids of the facility, document, job, extraction and validation;
 - the item id, its kind and page; the field (`medicationText`, `strengthText`,
-  `frequencyText`, `test`, `result` or `reading`, as the website names it);
-- the value read and the value saved, as the website sent them
-  (`oldValue`/`newValue`, or `originalValue`/`correctedValue`), at most 500
-  characters each;
+  `doseText`, `frequencyText`, `test`, `result` or `reading`, as the website
+  names it);
+- the value read: the reader's own value for that field, taken from the
+  stored reading, never from the request (the medicine's `name`, `strength` or
+  `frequency`; none for `doseText`, as the reader keeps the amount in
+  `strength`; the lab result's `test`, or its `value` and `unit` joined by a
+  space; for `reading`, the item's `plain`, else its `asWritten`; none where
+  the reader read none);
+- the value saved, as the website sent it (`newValue`, or `correctedValue`);
+  each value at most 500 characters;
 - the change reason (`misread` or `clinical_update`) the website gave on the
   item's first correction, for each of its fields;
 - the image region as page fractions only: the item's box and the boxes of the
@@ -14869,7 +14876,10 @@ replay records nothing new (one row per validation, item and field). Nothing is
 recorded for a rejection, a validation older than 10 minutes, another
 facility's or another membership's validation (P0002), a membership without
 `ocr.validation.write` (42501), or a reading, correction or saved value in a
-sensitive class (the command answers 0; ocr-api does not call it).
+sensitive class (the command answers 0; ocr-api does not call it). The
+sensitive-class list is `hid.ocr.sensitive/v3` (v3 extended the word list with
+shorthand in common use on Nigerian records), the same in ocr-api and in
+`ocr.learning_value_sensitive`.
 
 **Observations carry the reading's facts.** Each 0172 observation may now carry
 five content-free keys, computed by ocr-api from the reviewed reading:
@@ -14889,8 +14899,10 @@ covers these rows: `ocr.purge_worker_source_document` deletes a document's rows
 when it deletes its reading content, and counts them in its audit row
 (`readingCorrectionsDeleted`). Each round of the OCR worker's sweep also calls
 `ocr.purge_deleted_reading_corrections(limit)` (granted to `hid_ocr_worker`
-only), which deletes rows whose reading content is already deleted. A document
-on legal hold is not due, so its rows stay while its reading does.
+only), which deletes rows whose reading content is already deleted; it runs in
+every round, also one that cannot list the documents due, and the round's
+`ocr.source_deletion.overdue` line carries `readingCorrectionsPurgeFailed`. A
+document on legal hold is not due, so its rows stay while its reading does.
 
 **Failure never blocks.** A failing call is rolled back to its savepoint and
 logged as `ocr.reading_corrections.record_failed { code, jobId }`; the review
