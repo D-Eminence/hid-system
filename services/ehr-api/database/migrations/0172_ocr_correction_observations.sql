@@ -67,7 +67,7 @@
 --      (22023) too.
 --    - ocr.learning_value_sensitive(value) -> boolean (immutable SQL,
 --      SECURITY INVOKER, granted to no role): ocr-api's sensitive-class list
---      (hid.ocr.sensitive/v2: generic names anywhere, brand and word patterns
+--      (hid.ocr.sensitive/v3: generic names anywhere, brand and word patterns
 --      as whole words, any case), the database's own check behind ocr-api's
 --      (review of 2026-11-12).
 --    - ocr.purge_correction_observations(limit 1-100000) -> integer, for the
@@ -218,7 +218,7 @@ comment on table ocr.correction_observations is
 
 -- 2. Functions.
 -- Whether a value stands for a sensitive class (ARVs and HIV, TB, psychiatric,
--- sickle cell; ocr-api's hid.ocr.sensitive/v2): one of the generic names
+-- sickle cell; ocr-api's hid.ocr.sensitive/v3): one of the generic names
 -- anywhere in it, or a brand or word pattern as a whole word, any case. The
 -- three lists are ocr-api's (services/ocr-api/src/ocr/learning/
 -- sensitive-classes.ts), kept identical by a spec there. ocr-api already
@@ -252,7 +252,9 @@ as $$
     'atv', 'tld', 'tle', 'ftc', 'tb', 'ptb', 'eptb', 'tuberculo[a-z]*', 'genexpert', 'gene xpert', 'afb',
     'acid[- ]fast', 'mantoux', 'tuberculin', 'rhze', 'rhz', 'rh', 'inh', 'dots', 'psych[a-z]*', 'schizo[a-z]*',
     'bipolar', 'depressi[a-z]*', 'mania', 'manic', 'anxiety', 'ssri', 'antipsychotic[a-z]*', 'sickle[a-z]*', 'scd',
-    'sca', 'hbss', 'hb ss', 'genotype', 'electrophoresis'
+    'sca', 'hbss', 'hb ss', 'genotype', 'electrophoresis', 'plwha', 'plwh', 'pmtct', 'koch[''’]?s?',
+    'anti[- ]?koch[a-z''’]*', 'akt[0-9]?', 'neuropsych[a-z]*', 'mental(?:ly)? ill[a-z]*', 'hb ?sc',
+    'hb ?s ?(?:beta|β)[a-z]*'
       ]::text[] || array(select regexp_replace(brand, '[ -]', '[ -]?', 'g') from unnest(array[ -- brands
     'atripla', 'truvada', 'descovy', 'kaletra', 'aluvia', 'biktarvy', 'triumeq', 'combivir', 'trizivir', 'symfi',
     'symfi lo', 'odefsey', 'genvoya', 'stribild', 'juluca', 'dovato', 'complera', 'eviplera', 'epzicom', 'kivexa',
@@ -386,7 +388,7 @@ revoke all on function ocr.record_correction_observations(uuid,jsonb),
 comment on function ocr.record_correction_observations(uuid,jsonb) is
   '0172: ocr-api records the corrected fields of one validation (digest of the value read, closed-list value saved or NULL, staff HMAC), after the validation committed, in its own transaction; purges rows older than 180 days.';
 comment on function ocr.learning_value_sensitive(text) is
-  '0172: whether a value stands for a sensitive class (ARVs and HIV, TB, psychiatric, sickle cell; ocr-api''s list hid.ocr.sensitive/v2: generic names anywhere, brand and word patterns as whole words). record_correction_observations refuses such a suggestValue. Granted to no role.';
+  '0172: whether a value stands for a sensitive class (ARVs and HIV, TB, psychiatric, sickle cell; ocr-api''s list hid.ocr.sensitive/v3: generic names anywhere, brand and word patterns as whole words). record_correction_observations refuses such a suggestValue. Granted to no role.';
 comment on function ocr.purge_correction_observations(integer) is
   '0172: the OCR worker deletes correction observations older than 180 days, oldest first, up to the limit.';
 

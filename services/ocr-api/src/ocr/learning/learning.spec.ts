@@ -280,7 +280,7 @@ describe('sensitive classes', () => {
   it('leaves ordinary items alone', () => {
     expect(readingMayLearn(payload([medicine(1, { name: 'Amoxicillin', strength: '500mg' }),
       lab(2, { test: 'FBC' }), { id: id(3), kind: 'diagnosis', asWritten: 'Malaria', fields: {} }]))).toBe(true);
-    expect(SENSITIVE_CLASSES_VERSION).toBe('hid.ocr.sensitive/v2');
+    expect(SENSITIVE_CLASSES_VERSION).toBe('hid.ocr.sensitive/v3');
   });
   it.each(['Atripla', 'Truvada 1 tab daily', 'TRUVADA', 'Kaletra 2 tabs bd', 'Aluvia', 'Descovy', 'Biktarvy',
     'Triumeq', 'Combivir', 'Trizivir', 'Symfi Lo', 'Odefsey', 'Genvoya', 'Stribild', 'Juluca', 'Dovato', 'Duovir-N',
@@ -301,4 +301,15 @@ describe('sensitive classes', () => {
     'Pepsi', 'Peptic ulcer disease', 'Truvadax'])('leaves %s alone (whole words only)', (value) => {
     expect(valueIsSensitive(value)).toBe(false);
   });
+  it.each(['PLWHA', 'PLWH on follow-up', 'PMTCT', 'Pulmonary Koch\'s', 'Pulmonary Koch’s', 'Kochs', 'Koch\'s disease',
+    'anti-Koch\'s', 'AntiKochs', 'AKT', 'AKT4', 'on AKT-4', 'HbSC', 'Hb SC', 'HbS beta thal', 'HbS β-thalassaemia',
+    'Mental illness', 'mentally ill', 'Neuropsychiatric review'])('marks the word %s sensitive (v3)', (value) => {
+    expect(valueIsSensitive(value)).toBe(true);
+    expect(readingMayLearn({ ...payload([medicine(1, { name: 'Paracetamol' })]),
+      pages: [{ page: 1, lines: [{ id: 'p1-l1', text: `Plan: ${value}` }] }] })).toBe(false);
+  });
+  it.each(['Hb 11.2', 'HbA1c', 'HBsAg', 'Mental status alert', 'Kochia', 'Haktan'])(
+    'leaves %s alone (v3 words are whole words)', (value) => {
+      expect(valueIsSensitive(value)).toBe(false);
+    });
 });

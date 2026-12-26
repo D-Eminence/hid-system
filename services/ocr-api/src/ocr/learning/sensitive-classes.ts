@@ -12,12 +12,13 @@
  * antidepressants, N06B psychostimulants; sickle cell disease: hydroxycarbamide, voxelotor, crizanlizumab,
  * L-glutamine; and their brand names in common use (v2, review of 2026-11-12: a reading that says only "Truvada 1 tab
  * daily" names no generic). Diagnoses by ICD-11 code: HIV 1C60-1C62, TB 1B10-1B14, chapter 06 (mental, behavioural or
- * neurodevelopmental), sickle cell 3A51.
+ * neurodevelopmental), sickle cell 3A51. v3 (2026-12-26) extended the word list with shorthand in common use on
+ * Nigerian records.
  */
 import { matchDiagnosisName, ICD11_TITLES } from './lists/diagnosis-list';
 import { matchDrugName } from './lists/drug-list';
 
-export const SENSITIVE_CLASSES_VERSION = 'hid.ocr.sensitive/v2';
+export const SENSITIVE_CLASSES_VERSION = 'hid.ocr.sensitive/v3';
 
 export type SensitiveClass = 'hiv' | 'tb' | 'psychiatric' | 'sickle_cell';
 
@@ -87,6 +88,11 @@ export const SENSITIVE_WORD_PATTERNS: readonly string[] = [
   'rhze', 'rhz', 'rh', 'inh', 'dots',
   'psych[a-z]*', 'schizo[a-z]*', 'bipolar', 'depressi[a-z]*', 'mania', 'manic', 'anxiety', 'ssri', 'antipsychotic[a-z]*',
   'sickle[a-z]*', 'scd', 'sca', 'hbss', 'hb ss', 'genotype', 'electrophoresis',
+  // v3: shorthand in common use on Nigerian records.
+  'plwha', 'plwh', 'pmtct',
+  'koch[\'’]?s?', 'anti[- ]?koch[a-z\'’]*', 'akt[0-9]?',
+  'neuropsych[a-z]*', 'mental(?:ly)? ill[a-z]*',
+  'hb ?sc', 'hb ?s ?(?:beta|β)[a-z]*',
 ];
 
 /** A brand as a pattern: its space or hyphen optional ("Duovir-N", "Duovir N", "DuovirN"). */

@@ -2380,13 +2380,17 @@ revoke all on ocr.learning_rules, ocr.learning_rule_showings, ocr.learning_switc
 -- step 2): the OCR API (hid_ocr_runtime, inherited by hid_ocr_api_runtime)
 -- records the corrected fields of an accepted validation, matched to its
 -- reading inside the database; the OCR worker deletes rows whose reading
--- content is already deleted. The table, the box helper and the append-only
--- trigger function are granted to no role (row-level security forced, the
--- owner's policy only). The replaced 0172 record command and 0112 purge keep
--- their grants above. 0174 makes the same grants.
+-- content is already deleted; the OCR API asks whether its session's facility
+-- is a sealed demo or QA facility (its test_facilities mode). The table, the
+-- box helper and the append-only trigger function are granted to no role
+-- (row-level security forced, the owner's policy only). The replaced 0172
+-- record command and 0112 purge keep their grants above. 0174 makes the same
+-- grants.
 grant usage on schema ocr to hid_ocr_runtime, hid_ocr_worker;
-grant execute on function ocr.record_reading_corrections(uuid) to hid_ocr_runtime;
+grant execute on function ocr.record_reading_corrections(uuid), ocr.correction_capture_test_facility()
+  to hid_ocr_runtime;
 grant execute on function ocr.purge_deleted_reading_corrections(integer) to hid_ocr_worker;
 revoke all on function ocr.record_reading_corrections(uuid), ocr.purge_deleted_reading_corrections(integer),
-  ocr.reading_box(jsonb), ocr.reading_corrections_append_only() from public;
+  ocr.reading_box(jsonb), ocr.reading_corrections_append_only(), ocr.correction_capture_test_facility()
+  from public;
 revoke all on ocr.reading_corrections from public;
