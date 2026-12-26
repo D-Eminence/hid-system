@@ -95,8 +95,8 @@
   ],
   "migration": {
     "first": "0001",
-    "last": "0173",
-    "count": 174,
+    "last": "0174",
+    "count": 175,
     "files": [
       {
         "name": "0001_platform_and_migration_control.sql",
@@ -793,6 +793,10 @@
       {
         "name": "0173_ocr_learning_rules.sql",
         "sha256": "81cca6962ab916012664173912cb9954528faba335b5d60753cc0d863a3240ab"
+      },
+      {
+        "name": "0174_ocr_reading_corrections.sql",
+        "sha256": "ba324c41496d25d6c27d020ac3414c73fea88c94696af387d8e13004554085d5"
       }
     ]
   },

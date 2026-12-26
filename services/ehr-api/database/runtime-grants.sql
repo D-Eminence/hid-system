@@ -2375,3 +2375,18 @@ revoke all on function ocr.learning_evaluate(text,bytea), ocr.learning_after_val
   ocr.reading_suggestions(jsonb), ocr.set_learning_switch(text,uuid,boolean,text), ocr.learning_overview(),
   ocr.review_outcome_summary(date,date), ocr.purge_learning_showings(integer) from public;
 revoke all on ocr.learning_rules, ocr.learning_rule_showings, ocr.learning_switches from public;
+
+-- OCR reading corrections (0174, owner decision of 2026-12-26: safe reader
+-- step 2): the OCR API (hid_ocr_runtime, inherited by hid_ocr_api_runtime)
+-- records the corrected fields of an accepted validation, matched to its
+-- reading inside the database; the OCR worker deletes rows whose reading
+-- content is already deleted. The table, the box helper and the append-only
+-- trigger function are granted to no role (row-level security forced, the
+-- owner's policy only). The replaced 0172 record command and 0112 purge keep
+-- their grants above. 0174 makes the same grants.
+grant usage on schema ocr to hid_ocr_runtime, hid_ocr_worker;
+grant execute on function ocr.record_reading_corrections(uuid) to hid_ocr_runtime;
+grant execute on function ocr.purge_deleted_reading_corrections(integer) to hid_ocr_worker;
+revoke all on function ocr.record_reading_corrections(uuid), ocr.purge_deleted_reading_corrections(integer),
+  ocr.reading_box(jsonb), ocr.reading_corrections_append_only() from public;
+revoke all on ocr.reading_corrections from public;

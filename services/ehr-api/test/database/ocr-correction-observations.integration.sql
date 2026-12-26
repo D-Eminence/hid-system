@@ -98,11 +98,17 @@ begin
     raise exception 'ocr.learning_key must hold exactly one 32-byte key';
   end if;
   -- Nothing can hold text from a page: the only text columns are field_class
-  -- (six codes) and suggest_value (a closed-list value), both constrained.
+  -- (six codes) and suggest_value (a closed-list value), both constrained, and
+  -- 0174's reading_confidence and read_by (two codes each).
   if exists (select 1 from information_schema.columns
               where table_schema = 'ocr' and table_name = 'correction_observations'
                 and data_type in ('text', 'jsonb', 'json', 'character varying')
-                and column_name not in ('suggest_value', 'field_class'))
+                and column_name not in ('suggest_value', 'field_class', 'reading_confidence', 'read_by'))
+     or (select count(*) from pg_constraint
+          where conrelid = 'ocr.correction_observations'::regclass and contype = 'c'
+            and pg_get_constraintdef(oid) in (
+              'CHECK (((reading_confidence IS NULL) OR (reading_confidence = ANY (ARRAY[''clear''::text, ''check_carefully''::text]))))',
+              'CHECK (((read_by IS NULL) OR (read_by = ANY (ARRAY[''first_pass''::text, ''reread''::text]))))')) <> 2
      or exists (select 1 from information_schema.columns
                  where table_schema = 'ocr' and table_name = 'correction_observations'
                    and column_name = 'validation_key' and data_type <> 'bytea') then
