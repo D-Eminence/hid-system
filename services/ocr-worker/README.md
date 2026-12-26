@@ -1905,14 +1905,17 @@ its provenance by job id.
   - `ocr.learning.purged { removed }` / `ocr.learning.purge_failed { code }`
     and `ocr.reading_corrections.purged { removed }` /
     `ocr.reading_corrections.purge_failed { code }` (no line when nothing was
-    deleted);
-  - exactly one `{"event":"ocr.source_deletion.overdue","overdue":n,"due":m,"deleted":k}`
+    deleted). Both purges run in every round, also one that cannot list, before
+    its overdue line;
+  - exactly one `{"event":"ocr.source_deletion.overdue","overdue":n,"due":m,"deleted":k,"readingCorrectionsPurgeFailed":b}`
     per completed round, also when all are 0 (with `timestamp` and `level` like
     every line): `overdue` = documents due (or claimed) for more than 2 hours
     (more than 7 days and 2 hours after their job finished), plus documents with a job
     stuck in `extracted` for more than 24 hours (counted, never deleted), `due`
     = due or claimed at the start of the round,
-    `deleted` = deleted this round. A round that cannot count or list logs
+    `deleted` = deleted this round, `readingCorrectionsPurgeFailed` = whether
+    this round's 0174 backstop failed (a metric filter on it can raise an alarm
+    when it keeps failing; none is defined yet). A round that cannot count or list logs
     `ocr.source_deletion.failed` (`stage: list`) instead and no overdue line,
     so the CloudWatch alarm (metric filter `{ $.event = "ocr.source_deletion.overdue" }`,
     value `$.overdue`, missing data breaching) also fires when the sweep stops.

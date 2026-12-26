@@ -173,7 +173,8 @@ export class SourceDeletionSweeper {
   /**
    * One round. A round that cannot count or list the documents due logs ocr.source_deletion.failed and no overdue
    * line (the alarm then sees missing data); every other round ends with exactly one ocr.source_deletion.overdue line,
-   * also when nothing is due.
+   * also when nothing is due. The retention purges (0172's 180 days, 0174's backstop) run in every round, the one that
+   * could not list included; the overdue line says whether the backstop failed (readingCorrectionsPurgeFailed).
    */
   async runRound(signal: AbortSignal): Promise<SourceDeletionRound | null> {
     const correlationId = `ocr-source-deletion-${randomUUID()}`;
@@ -184,6 +185,8 @@ export class SourceDeletionSweeper {
       candidates = await this.repository.listSourceDeletions(SOURCE_DELETION_BATCH, correlationId);
     } catch (error) {
       this.log('error', 'ocr.source_deletion.failed', { correlationId, stage: 'list', code: safeCode(error) });
+      await this.purgeLearning(correlationId, signal);
+      await this.purgeReadingCorrections(correlationId, signal);
       return null;
     }
     let deleted = 0;
@@ -194,11 +197,12 @@ export class SourceDeletionSweeper {
       if (outcome === 'deleted') deleted += 1;
       if (outcome === 'failed') failed += 1;
     }
+    await this.purgeLearning(correlationId, signal);
+    const readingCorrectionsPurgeFailed = await this.purgeReadingCorrections(correlationId, signal);
     // The CloudWatch alarm's line (dev Terraform): metric filter { $.event = "ocr.source_deletion.overdue" }, value
     // $.overdue, missing data breaching. Counts taken at the start of the round.
-    this.log('info', 'ocr.source_deletion.overdue', { overdue: backlog.overdue, due: backlog.due, deleted });
-    await this.purgeLearning(correlationId, signal);
-    await this.purgeReadingCorrections(correlationId, signal);
+    this.log('info', 'ocr.source_deletion.overdue', { overdue: backlog.overdue, due: backlog.due, deleted,
+      readingCorrectionsPurgeFailed });
     return { due: backlog.due, overdue: backlog.overdue, deleted, failed };
   }
 
@@ -218,16 +222,19 @@ export class SourceDeletionSweeper {
 
   /**
    * The backstop of the 7-day deletion for saved reading corrections (0174), in the same round. A failure (on a
-   * database without 0174 the function is missing) is logged with its code and never stops the source deletion.
+   * database without 0174 the function is missing) is logged with its code and never stops the source deletion; it
+   * answers true, which the round's overdue line carries.
    */
-  private async purgeReadingCorrections(correlationId: string, signal: AbortSignal): Promise<void> {
-    if (!this.repository.purgeDeletedReadingCorrections || signal.aborted) return;
+  private async purgeReadingCorrections(correlationId: string, signal: AbortSignal): Promise<boolean> {
+    if (!this.repository.purgeDeletedReadingCorrections || signal.aborted) return false;
     try {
       const removed = await this.repository.purgeDeletedReadingCorrections(READING_CORRECTIONS_PURGE_BATCH,
         correlationId);
       if (removed > 0) this.log('info', 'ocr.reading_corrections.purged', { correlationId, removed });
+      return false;
     } catch (error) {
       this.log('warn', 'ocr.reading_corrections.purge_failed', { correlationId, code: safeCode(error) });
+      return true;
     }
   }
 
