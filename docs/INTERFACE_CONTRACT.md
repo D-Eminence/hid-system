@@ -14817,3 +14817,82 @@ Problems:
 | 403 | `PERMISSION_DENIED` | the database refused the session (42501) |
 | 404 | `FACILITY_NOT_FOUND` | a switch for an unknown facility |
 | 503 | `OCR_LEARNING_UNAVAILABLE` | anything else |
+
+### 57.1 Saving reviewers' corrections (0174), switched off by default
+
+Owner decision of 2026-12-26 (safe reader, step 2). Every corrected field of an
+accepted review can be saved beside the reading it corrects, to measure the
+reader. Nothing is saved anywhere until the switch below allows it, and
+collection from real records stays off until the owner confirms written
+permission.
+
+**The switch** is ocr-api's `OCR_CORRECTION_CAPTURE` (not set in Terraform):
+
+| Value | What is recorded |
+| --- | --- |
+| `off` (default, also when unset) | nothing: no 0172 observation, no 0173 showing, no 0174 correction; ocr-api opens no learning transaction |
+| `test_facilities` | only reviews saved at the facilities in `OCR_CORRECTION_CAPTURE_FACILITY_IDS` (comma-separated UUIDs, at least one, else ocr-api refuses to start). For test and demo facilities holding fictional records only. |
+| `on` | every facility. ocr-api refuses to start unless `OCR_CORRECTION_CAPTURE_APPROVAL_REF` names the owner's written permission; the reference is logged once at start-up (`ocr.correction_capture.configured`). |
+
+The switch also governs the 0172 observations and 0173 showings above: while it
+is off, no correction is counted and no rule can switch on. Looking up and
+showing suggestions from existing rules is not recording and is not affected.
+
+**What is saved** (`ocr.reading_corrections`, one row per corrected field).
+After the validation committed, in the same READ COMMITTED transaction as the
+learning above, in its own savepoint, ocr-api calls
+`ocr.record_reading_corrections(validationId)` (granted to `hid_ocr_runtime`
+only). The database reads the stored validation's `corrections` and matches
+each entry to the reading by its `itemId`; it never takes the reading from the
+request. A row holds:
+- the ids of the facility, document, job, extraction and validation;
+- the item id, its kind and page; the field (`medicationText`, `strengthText`,
+  `frequencyText`, `test`, `result` or `reading`, as the website names it);
+- the value read and the value saved, as the website sent them
+  (`oldValue`/`newValue`, or `originalValue`/`correctedValue`), at most 500
+  characters each;
+- the change reason (`misread` or `clinical_update`) the website gave on the
+  item's first correction, for each of its fields;
+- the image region as page fractions only: the item's box and the boxes of the
+  lines it cites, in order (at most 50). No image, crop or pixel is stored,
+  here or anywhere else;
+- from the reading: whether a cited line was read as handwritten, the item's
+  confidence (`clear`/`check_carefully`), its check reasons (codes), who read
+  it (`first_pass`/`reread`), whether its page was a hard page, and the reader
+  versions from the extraction's provenance (codes only);
+- the date: the validation's `created_at`.
+
+No staff, account or membership id is stored, and there are no per-reviewer
+figures. A correction whose `itemId` is not in the reading, whose field does
+not fit the item's kind, or that has no `itemId` (older clients) is ignored. A
+replay records nothing new (one row per validation, item and field). Nothing is
+recorded for a rejection, a validation older than 10 minutes, another
+facility's or another membership's validation (P0002), a membership without
+`ocr.validation.write` (42501), or a reading, correction or saved value in a
+sensitive class (the command answers 0; ocr-api does not call it).
+
+**Observations carry the reading's facts.** Each 0172 observation may now carry
+five content-free keys, computed by ocr-api from the reviewed reading:
+`sourceHandwritten`, `readingConfidence`, `doseSpecificFlag` (the item had a
+strength, dose or frequency check: `strength_mismatch`,
+`strength_not_as_written`, `strength_missing`, `number_not_in_text_read`,
+`frequency_mismatch`, `frequency_missing` or `readings_disagree`), `readBy` and
+`hardPage`; each is a boolean or one of its codes, or null when the reading
+does not say. `ocr.record_correction_observations` takes either the three keys
+of section 57 or all eight (22023 otherwise), so older ocr-api images keep
+working.
+
+**Access and retention.** The table forces row-level security with the owner's
+policy only and is granted to no role; rows are append-only (UPDATE, DELETE
+and TRUNCATE refused, 55000). The signed 7-day deletion is unchanged and now
+covers these rows: `ocr.purge_worker_source_document` deletes a document's rows
+when it deletes its reading content, and counts them in its audit row
+(`readingCorrectionsDeleted`). Each round of the OCR worker's sweep also calls
+`ocr.purge_deleted_reading_corrections(limit)` (granted to `hid_ocr_worker`
+only), which deletes rows whose reading content is already deleted. A document
+on legal hold is not due, so its rows stay while its reading does.
+
+**Failure never blocks.** A failing call is rolled back to its savepoint and
+logged as `ocr.reading_corrections.record_failed { code, jobId }`; the review
+is saved either way. The worker logs `ocr.reading_corrections.purged { removed }`
+or `ocr.reading_corrections.purge_failed { code }`.
