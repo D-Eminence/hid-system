@@ -1877,7 +1877,13 @@ its provenance by job id.
      days`, blanks the text, reading and review content of its OCR rows and
      writes one audit row `ocr.source.deleted_after_7d` (ids and counts only;
      `objectVersionsDeleted` adds up every round of this worker process for the
-     document, not only the last).
+     document, not only the last). With 0174 it also deletes the document's
+     saved reading corrections and counts them (`readingCorrectionsDeleted`).
+  After the documents, each round deletes OCR learning evidence older than 180
+  days (0172/0173), then calls `ocr.purge_deleted_reading_corrections(10000)`
+  (0174), which deletes saved reading corrections whose reading content is
+  already deleted. Either failing is logged with its code and never stops the
+  round.
   A storage failure leaves the document `source_deleting`; the next round lists
   it first and finishes it. Claimed documents go least recently attempted
   first and take at most half of a batch while due documents wait, so claims
@@ -1896,6 +1902,10 @@ its provenance by job id.
     PostgreSQL SQLSTATE);
   - `ocr.source_deletion.skipped` (`SOURCE_NO_LONGER_DUE`) when a claim is
     refused;
+  - `ocr.learning.purged { removed }` / `ocr.learning.purge_failed { code }`
+    and `ocr.reading_corrections.purged { removed }` /
+    `ocr.reading_corrections.purge_failed { code }` (no line when nothing was
+    deleted);
   - exactly one `{"event":"ocr.source_deletion.overdue","overdue":n,"due":m,"deleted":k}`
     per completed round, also when all are 0 (with `timestamp` and `level` like
     every line): `overdue` = documents due (or claimed) for more than 2 hours

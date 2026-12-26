@@ -188,6 +188,16 @@ export class PostgresWorkerRepository implements WorkerRepository, SourceDeletio
     return removed;
   }
 
+  // Saved reading corrections (0174) whose reading content the 7-day deletion already deleted, in one transaction.
+  async purgeDeletedReadingCorrections(limit: number, correlationId: string): Promise<number> {
+    return this.transaction(correlationId, async (client) => {
+      const count = Number((await client.query<{ removed: number }>(
+        'select ocr.purge_deleted_reading_corrections($1) as removed', [limit])).rows[0]?.removed);
+      if (!Number.isSafeInteger(count) || count < 0) throw new Error('OCR reading corrections purge returned an invalid count');
+      return count;
+    });
+  }
+
   async purgeSourceDocument(documentId: string, deletedVersions: number, correlationId: string): Promise<SourcePurgeResult> {
     return this.transaction(correlationId, async (client) => {
       const row = (await client.query<{ outcome: string; extractions: number; validations: number; confirmations: number }>(

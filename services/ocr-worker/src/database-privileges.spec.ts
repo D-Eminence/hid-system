@@ -93,7 +93,7 @@ describe('OCR worker database privileges', () => {
     // Claims go only through the fair claim (0107); the unfair ocr.claim_worker_job stays granted but unused.
     expect([...called].sort()).toEqual(['ocr.claim_worker_job_fair', 'ocr.claim_worker_source_deletion',
       'ocr.complete_worker_job', 'ocr.fail_worker_job', 'ocr.list_worker_source_deletions',
-      'ocr.pause_worker_job_for_allowance',
+      'ocr.pause_worker_job_for_allowance', 'ocr.purge_deleted_reading_corrections',
       'ocr.purge_worker_source_document', 'ocr.record_worker_ai_usage', 'ocr.record_worker_pages',
       'ocr.renew_worker_claim', 'ocr.worker_page_allowance', 'ocr.worker_queue_metrics',
       'ocr.worker_source_deletion_backlog']);
@@ -110,6 +110,13 @@ describe('OCR worker database privileges', () => {
     }
     expect(defined.has('ocr.source_deletion_due')).toBe(true);
     expect(executable.has('ocr.source_deletion_due')).toBe(false);
+  });
+
+  it('may execute the saved reading corrections backstop (0174) but not record corrections', () => {
+    expect(defined.has('ocr.purge_deleted_reading_corrections')).toBe(true);
+    expect(executable.has('ocr.purge_deleted_reading_corrections')).toBe(true);
+    expect(defined.has('ocr.record_reading_corrections')).toBe(true);
+    expect(executable.has('ocr.record_reading_corrections')).toBe(false);
   });
 
   it('may not execute the facility usage reads or the page-limit command (Identity and ocr-api only)', () => {

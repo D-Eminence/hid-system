@@ -133,3 +133,29 @@ describe('PostgresWorkerRepository fair claim and AI use (migration 0107)', () =
   });
 });
 
+describe('PostgresWorkerRepository saved reading corrections backstop (0174)', () => {
+  beforeEach(() => { mockClientQuery.mockReset(); mockRelease.mockReset(); });
+
+  it('calls the worker command in its own transaction with the worker subject and answers its count', async () => {
+    mockClientQuery.mockImplementation(async (sql: string) =>
+      (sql.includes('purge_deleted_reading_corrections') ? { rows: [{ removed: 3 }] } : { rows: [] }));
+    const repository = new PostgresWorkerRepository(config);
+    await expect(repository.purgeDeletedReadingCorrections(10_000, 'ocr-source-deletion-test')).resolves.toBe(3);
+    const sqls = mockClientQuery.mock.calls.map(([sql]) => String(sql));
+    expect(sqls[0]).toBe('begin');
+    expect(mockClientQuery.mock.calls[1]?.[1]).toEqual(['workload:ocr-worker', 'ocr-source-deletion-test']);
+    expect(sqls[2]).toBe('select ocr.purge_deleted_reading_corrections($1) as removed');
+    expect(mockClientQuery.mock.calls[2]?.[1]).toEqual([10_000]);
+    expect(sqls.at(-1)).toBe('commit');
+    expect(mockRelease).toHaveBeenCalledTimes(1);
+  });
+
+  it('rolls back and fails on a count that is not a whole number', async () => {
+    mockClientQuery.mockImplementation(async (sql: string) =>
+      (sql.includes('purge_deleted_reading_corrections') ? { rows: [{ removed: -1 }] } : { rows: [] }));
+    const repository = new PostgresWorkerRepository(config);
+    await expect(repository.purgeDeletedReadingCorrections(10, 'ocr-source-deletion-test'))
+      .rejects.toThrow('OCR reading corrections purge returned an invalid count');
+    expect(mockClientQuery.mock.calls.map(([sql]) => String(sql)).at(-1)).toBe('rollback');
+  });
+});

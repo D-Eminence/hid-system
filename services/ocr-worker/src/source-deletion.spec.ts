@@ -1,8 +1,8 @@
 import { DeleteObjectCommand, ListObjectVersionsCommand, S3Client } from '@aws-sdk/client-s3';
 import type { OcrWorkerConfig } from './config';
 import type { PaperReadingService } from './reading/reader';
-import { LEARNING_PURGE_BATCH, S3SourceObjectEraser, SourceDeletionError, SourceDeletionSweeper, type SourceClaimResult,
-  type SourcePurgeResult, type SourceDeletionCandidate,
+import { LEARNING_PURGE_BATCH, READING_CORRECTIONS_PURGE_BATCH, S3SourceObjectEraser, SourceDeletionError,
+  SourceDeletionSweeper, type SourceClaimResult, type SourcePurgeResult, type SourceDeletionCandidate,
   type SourceDeletionRepository, type SourceObjectEraser } from './source-deletion';
 import type { DocumentReader, WorkerOcrProvider, WorkerRepository } from './types';
 import { OcrWorker } from './worker';
@@ -286,6 +286,41 @@ describe('SourceDeletionSweeper: OCR learning retention (0172)', () => {
     repository.purgeLearningObservations = jest.fn().mockResolvedValue(0);
     await sweeper.runRound(new AbortController().signal);
     expect(lines.at(-1)).toMatchObject({ event: 'ocr.source_deletion.overdue' });
+  });
+});
+
+describe('SourceDeletionSweeper: saved reading corrections backstop (0174)', () => {
+  it('deletes corrections whose reading content is already deleted, after the learning purge', async () => {
+    const { repository, lines, sweeper } = sweeperMocks();
+    const order: string[] = [];
+    repository.purgeLearningObservations = jest.fn(async () => { order.push('learning'); return 0; });
+    repository.purgeDeletedReadingCorrections = jest.fn(async () => { order.push('corrections'); return 4; });
+    await sweeper.runRound(new AbortController().signal);
+    expect(order).toEqual(['learning', 'corrections']);
+    expect(repository.purgeDeletedReadingCorrections).toHaveBeenCalledWith(READING_CORRECTIONS_PURGE_BATCH,
+      expect.stringMatching(/^ocr-source-deletion-/));
+    expect(lines.at(-1)).toMatchObject({ level: 'info', event: 'ocr.reading_corrections.purged', removed: 4 });
+  });
+
+  it('logs only a code when the backstop fails (no 0174 yet) and still finishes the round', async () => {
+    const { repository, lines, sweeper } = sweeperMocks();
+    repository.purgeDeletedReadingCorrections = jest.fn().mockRejectedValue(
+      Object.assign(new Error('function ocr.purge_deleted_reading_corrections does not exist'), { code: '42883' }));
+    await expect(sweeper.runRound(new AbortController().signal)).resolves.toMatchObject({ deleted: 2 });
+    expect(lines.at(-1)).toEqual({ level: 'warn', event: 'ocr.reading_corrections.purge_failed',
+      correlationId: expect.stringMatching(/^ocr-source-deletion-/), code: '42883' });
+  });
+
+  it('writes no line when there was nothing to delete, and skips an aborted round', async () => {
+    const { repository, lines, sweeper } = sweeperMocks();
+    repository.purgeDeletedReadingCorrections = jest.fn().mockResolvedValue(0);
+    await sweeper.runRound(new AbortController().signal);
+    expect(lines.at(-1)).toMatchObject({ event: 'ocr.source_deletion.overdue' });
+    const aborted = new AbortController();
+    aborted.abort();
+    (repository.purgeDeletedReadingCorrections as jest.Mock).mockClear();
+    await sweeper.runRound(aborted.signal);
+    expect(repository.purgeDeletedReadingCorrections).not.toHaveBeenCalled();
   });
 });
 

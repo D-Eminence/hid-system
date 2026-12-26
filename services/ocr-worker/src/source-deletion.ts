@@ -50,10 +50,18 @@ export interface SourceDeletionRepository {
   purgeSourceDocument(documentId: string, deletedVersions: number, correlationId: string): Promise<SourcePurgeResult>;
   /** OCR correction observations (0172) and suggestion showings (0173) older than 180 days: how many were deleted. */
   purgeLearningObservations?(limit: number, correlationId: string): Promise<number>;
+  /**
+   * Saved reading corrections (0174) whose reading content is already deleted: how many were deleted. The 0112 purge
+   * deletes a document's corrections with its content; this catches any recorded after that.
+   */
+  purgeDeletedReadingCorrections?(limit: number, correlationId: string): Promise<number>;
 }
 
 /** Correction observations deleted per round at most (0172's purge; it deletes the oldest first). */
 export const LEARNING_PURGE_BATCH = 10_000;
+
+/** Saved reading corrections deleted per round at most by the backstop (0174). */
+export const READING_CORRECTIONS_PURGE_BATCH = 10_000;
 
 export interface SourceObjectEraser {
   /** Deletes every version and delete marker whose key is exactly `key`; resolves with how many it deleted. */
@@ -190,6 +198,7 @@ export class SourceDeletionSweeper {
     // $.overdue, missing data breaching. Counts taken at the start of the round.
     this.log('info', 'ocr.source_deletion.overdue', { overdue: backlog.overdue, due: backlog.due, deleted });
     await this.purgeLearning(correlationId, signal);
+    await this.purgeReadingCorrections(correlationId, signal);
     return { due: backlog.due, overdue: backlog.overdue, deleted, failed };
   }
 
@@ -204,6 +213,21 @@ export class SourceDeletionSweeper {
       if (removed > 0) this.log('info', 'ocr.learning.purged', { correlationId, removed });
     } catch (error) {
       this.log('warn', 'ocr.learning.purge_failed', { correlationId, code: safeCode(error) });
+    }
+  }
+
+  /**
+   * The backstop of the 7-day deletion for saved reading corrections (0174), in the same round. A failure (on a
+   * database without 0174 the function is missing) is logged with its code and never stops the source deletion.
+   */
+  private async purgeReadingCorrections(correlationId: string, signal: AbortSignal): Promise<void> {
+    if (!this.repository.purgeDeletedReadingCorrections || signal.aborted) return;
+    try {
+      const removed = await this.repository.purgeDeletedReadingCorrections(READING_CORRECTIONS_PURGE_BATCH,
+        correlationId);
+      if (removed > 0) this.log('info', 'ocr.reading_corrections.purged', { correlationId, removed });
+    } catch (error) {
+      this.log('warn', 'ocr.reading_corrections.purge_failed', { correlationId, code: safeCode(error) });
     }
   }
 
