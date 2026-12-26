@@ -153,12 +153,17 @@ describe('OCR learning service', () => {
     expect(db.query).not.toHaveBeenCalled();
   });
 
-  it('records at the listed test facilities only', async () => {
+  const TEST_FACILITY_CHECK = 'select ocr.correction_capture_test_facility() as test_facility';
+  const confirming = (testFacility: boolean) => client((sql) =>
+    (sql === TEST_FACILITY_CHECK ? { rows: [{ test_facility: testFacility }] } : { rows: [] }));
+
+  it('records at the listed test facilities only, once the database confirms each holds fictional records', async () => {
     const service = new OcrLearningService(new OcrCorrectionCapture({ mode: 'test_facilities',
       facilityIds: [FACILITY.toUpperCase()] }));
-    const listed = client();
+    const listed = confirming(true);
     await service.learnFromReview(listed.client, withCorrections());
-    expect(listed.sqls()).toEqual(['savepoint ocr_learning_review',
+    expect(listed.sqls()).toEqual(['savepoint ocr_capture_test_facility', TEST_FACILITY_CHECK,
+      'release savepoint ocr_capture_test_facility', 'savepoint ocr_learning_review',
       'select ocr.record_correction_observations($1, $2::jsonb)', 'select ocr.learning_after_validation($1, $2::jsonb)',
       'release savepoint ocr_learning_review', 'savepoint ocr_reading_corrections',
       'select ocr.record_reading_corrections($1)', 'release savepoint ocr_reading_corrections']);
@@ -166,6 +171,32 @@ describe('OCR learning service', () => {
     expect(service.capturesAt(OTHER_FACILITY)).toBe(false);
     await service.learnFromReview(other.client, withCorrections({ facilityId: OTHER_FACILITY }));
     expect(other.query).not.toHaveBeenCalled();
+  });
+
+  it('records nothing at a listed facility the database does not confirm, or when it cannot ask', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const service = new OcrLearningService(new OcrCorrectionCapture({ mode: 'test_facilities',
+      facilityIds: [FACILITY] }));
+    const real = confirming(false);
+    await service.learnFromReview(real.client, withCorrections());
+    expect(real.sqls()).toEqual(['savepoint ocr_capture_test_facility', TEST_FACILITY_CHECK,
+      'release savepoint ocr_capture_test_facility']);
+    const missing = client((sql) => {
+      if (sql === TEST_FACILITY_CHECK) throw Object.assign(new Error('Fictional failure'), { code: '42883' });
+      return { rows: [] };
+    });
+    await service.learnFromReview(missing.client, withCorrections());
+    expect(missing.sqls()).toEqual(['savepoint ocr_capture_test_facility', TEST_FACILITY_CHECK,
+      'rollback to savepoint ocr_capture_test_facility']);
+    expect(warn.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([
+      { event: 'ocr.correction_capture.not_test_facility', jobId: 'job-1' },
+      { event: 'ocr.correction_capture.test_facility_check_failed', code: '42883', jobId: 'job-1' }]);
+  });
+
+  it('does not ask the test-facility question when capture is on (the owner\'s written permission)', async () => {
+    const db = client();
+    await capturing().learnFromReview(db.client, withCorrections());
+    expect(db.sqls()).not.toContain(TEST_FACILITY_CHECK);
   });
 
   it('refuses a test-facility switch with no facility and an on switch with no permission reference', () => {

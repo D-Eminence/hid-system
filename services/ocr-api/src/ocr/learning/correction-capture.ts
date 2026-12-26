@@ -13,8 +13,10 @@ export interface CorrectionCaptureSettings {
  * Whether a reviewer's corrections are saved at a facility (OCR_CORRECTION_CAPTURE; owner decision of 2026-12-26):
  * 0172's correction observations, 0173's showings and 0174's reading corrections are all recorded only where this
  * allows it. 'off' (the default) allows nothing; 'test_facilities' allows the listed facilities only (test and demo
- * facilities holding fictional records); 'on' allows every facility, and the configuration refuses it without the
- * reference of the owner's written permission. Looking suggestions up is not recording and is not affected.
+ * facilities holding fictional records), and OcrLearningService then also records nothing unless the database confirms
+ * the facility is a sealed demo or QA facility (0174 ocr.correction_capture_test_facility); 'on' allows every
+ * facility, and the configuration refuses it without the reference of the owner's written permission. Looking
+ * suggestions up is not recording and is not affected.
  * Provided once by OcrModule (a factory), so the configuration is read and logged once at start-up.
  */
 export class OcrCorrectionCapture {

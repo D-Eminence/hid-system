@@ -73,6 +73,8 @@ export class OcrLearningService {
    * and switch rules on (0173); then lets the database record each corrected field beside the reading (0174), which
    * it matches to the reading itself. The suggestions shown are what the request says the reviewer was shown, never
    * the rules found at save time. Nothing for a rejection, a sensitive reading or a review saving a sensitive value.
+   * In the test_facilities mode, nothing either unless the database confirms the facility is a sealed demo or QA
+   * facility (fictional records only), so a real facility listed by mistake records nothing.
    * Learning never shares the validation's SERIALIZABLE transaction, so it can neither abort nor delay the save.
    */
   async learnFromReview(client: PoolClient, review: LearningReview): Promise<void> {
@@ -81,8 +83,26 @@ export class OcrLearningService {
       || acceptedFieldsAreSensitive(review.acceptedFields) || correctionsAreSensitive(review.corrections)) return;
     const pairs = linkedFieldPairs(review.targetDomain, review.acceptedFields, review.payload);
     if (pairsAreSensitive(pairs)) return;
+    if (this.capture.mode === 'test_facilities' && !(await this.isTestFacility(client, review))) return;
     if (pairs.length > 0) await this.learnRules(client, review, pairs);
     if (hasItemCorrections(review.corrections)) await this.recordCorrections(client, review);
+  }
+
+  /**
+   * 0174: whether the session's facility is a sealed demo or QA facility. Anything else, a failure included (on a
+   * database without 0174 the function is missing), records nothing; logged with a code and the job id only.
+   */
+  private async isTestFacility(client: PoolClient, review: LearningReview): Promise<boolean> {
+    try {
+      const result = await this.inSavepoint(client, 'ocr_capture_test_facility', () =>
+        client.query<{ test_facility: boolean }>('select ocr.correction_capture_test_facility() as test_facility'));
+      if (result?.rows?.[0]?.test_facility === true) return true;
+      this.logger.warn(JSON.stringify({ event: 'ocr.correction_capture.not_test_facility', jobId: review.jobId }));
+    } catch (error) {
+      this.logger.warn(JSON.stringify({ event: 'ocr.correction_capture.test_facility_check_failed',
+        code: failureCode(error), jobId: review.jobId }));
+    }
+    return false;
   }
 
   /** 0172/0173: the observations of the linked fields and the showings, in one savepoint. */

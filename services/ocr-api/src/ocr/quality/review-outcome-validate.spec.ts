@@ -72,6 +72,8 @@ function harness(options: { extractionError?: Error; replay?: Record<string, unk
     if (/^select ocr\.(record_correction_observations|learning_after_validation|record_reading_corrections)\(/.test(sql)) {
       return rows([{}]);
     }
+    // The listed facility is a fictional (sealed demo or QA) one (0174).
+    if (sql === 'select ocr.correction_capture_test_facility() as test_facility') return rows([{ test_facility: true }]);
     throw new Error(`Unexpected SQL in test: ${sql}`);
   };
   const client = { query: jest.fn(async (sql: string, params?: unknown[]) => route(sql, params)) } as unknown as PoolClient;

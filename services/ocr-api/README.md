@@ -149,20 +149,26 @@ observations and showings above and the saved reading corrections of 0174
 
 | Variable | Meaning |
 | --- | --- |
-| `OCR_CORRECTION_CAPTURE` | `off` (default): nothing is recorded and no learning transaction is opened. `test_facilities`: only reviews saved at the listed facilities. `on`: every facility. |
+| `OCR_CORRECTION_CAPTURE` | `off` (default): nothing is recorded and no learning transaction is opened. `test_facilities`: only reviews saved at the listed facilities that the database confirms are sealed demo or QA facilities (fictional records only). `on`: every facility. |
 | `OCR_CORRECTION_CAPTURE_FACILITY_IDS` | comma-separated facility UUIDs, required (at least one) for `test_facilities`; for test and demo facilities holding fictional records only |
 | `OCR_CORRECTION_CAPTURE_APPROVAL_REF` | required for `on`: the reference of the owner's written permission to collect from real records, logged once at start-up |
 
 `OcrCorrectionCapture` (`src/ocr/learning/correction-capture.ts`) is read once
 at start-up and logs `ocr.correction_capture.configured` with the mode. When it
 allows the facility, after the validation committed, `OcrLearningService`
+first (in `test_facilities` only) asks `ocr.correction_capture_test_facility()`
+whether the session's facility is a sealed demo or QA facility and records
+nothing if it is not, or if the question fails
+(`ocr.correction_capture.not_test_facility { jobId }`,
+`ocr.correction_capture.test_facility_check_failed { code, jobId }`); then it
 records the observations (each with the reading's content-free facts:
 handwriting, confidence, a dose-specific check, who read it, hard page), then
 calls `ocr.record_reading_corrections(validationId)` in its own savepoint; the
 database matches the stored corrections to the reading by `itemId` and keeps
-the value read, the value saved, the field, the item and line boxes (page
-fractions; no image) and the date, with no staff id. A sensitive reading or
-correction records nothing. A failure is logged as
+the reader's own value for the field (from the reading, not the request), the
+value saved, the field, the item and line boxes (page fractions; no image) and
+the date, with no staff id. A sensitive reading or correction records nothing
+(`hid.ocr.sensitive/v3`). A failure is logged as
 `ocr.reading_corrections.record_failed { code, jobId }` and never fails the
 save. Rows go with the reading content at the 7-day deletion.
 
