@@ -501,6 +501,20 @@ the DPO's approval of recording sensitive results "under those safeguards"
   tests minus that facility's list. The trigger and outreach-api refuse a
   result for a test switched off there (`OUTREACH_SENSITIVE_TEST_OFF`);
   withdrawing a stored result as `not_done` stays possible.
+* **Declined (0225; waits for the DPO).** Not released before the DPO has
+  agreed the registration notice's wording. One of the clinical lead's three
+  outreach extras (#258): a person may refuse one test, and `not_done` reads as
+  still to do. Each of the seven tests also takes the result `declined`, which
+  needs no other field, blocks nothing and never needs follow-up. It is a value
+  of the same column, not a column of its own, so a correction in either
+  direction overwrites it, one row still says one thing about a test, and it
+  has a result's permissions, redaction and "Kept out" rules below. The
+  database's result check is all that 0225 changes: a test the owner switched
+  off is still only withdrawn as `not_done`, and a pregnancy test is still
+  refused for a registration recorded as male. The website shows the choice
+  only when outreach-api answers `offers.declined` (INTERFACE_CONTRACT §48.8).
+  0225 is a provisional number, renumbered to follow staging's last file at
+  integration; its declaration is unsigned.
 * **Kept out.** Never in exports, slips, notes, the screening's readings,
   the AI chat or error reports; audit rows name ids only. The website shows
   them only when a registration is opened, never in lists, cards or queue
