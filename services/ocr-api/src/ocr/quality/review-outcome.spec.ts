@@ -207,3 +207,18 @@ describe('review outcome', () => {
     expect(safeReviewOutcome(base({}))).toEqual(normal);
   });
 });
+
+describe('review outcome: dose check reasons', () => {
+  it('counts the dose check reasons per bucket like any other check reason', () => {
+    // Invented medicine and numbers; the reasons as the worker's dose checks add them (contract DOSE_CHECK_REASONS).
+    const flagged = medicine(4, { name: 'Fictamol', strength: '4g', frequency: 'tds' }, { confidence: 'check_carefully',
+      checkReasons: ['handwritten', 'dose_above_limit', 'daily_dose_above_limit', 'strength_not_listed'] });
+    const outcome = computeReviewOutcome(base({ structuredPayload: payload([flagged]),
+      acceptedFields: { medications: [kept(4, { medicationText: 'Fictamol', strengthText: '1g', frequencyText: 'tds' })] },
+      corrections: [{ itemId: id(4), fields: ['strength'], changeReason: 'misread' }] }));
+    const [bucket] = find(outcome, { kind: 'medicine', decision: 'kept_changed' });
+    expect(bucket!.checkReasons).toEqual({ handwritten: 1, dose_above_limit: 1, daily_dose_above_limit: 1,
+      strength_not_listed: 1 });
+    expect(JSON.stringify(outcome)).not.toMatch(/Fictamol|4g|1g/);
+  });
+});
