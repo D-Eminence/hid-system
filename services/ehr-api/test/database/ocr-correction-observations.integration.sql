@@ -325,7 +325,7 @@ select pg_temp.learning_try('a suggested value of 121 characters',
   format($q$select ocr.record_correction_observations('d1189000-0000-4000-8000-000000000001',
     '[{"field":"name","contextDigest":null,"readDigest":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","suggestValue":"%s"}]')$q$,
     repeat('a', 121)), '22023');
--- The database's own sensitive-class check (hid.ocr.sensitive/v3), behind ocr-api's.
+-- The database's own sensitive-class check (hid.ocr.sensitive/v4), behind ocr-api's.
 select pg_temp.learning_try('a sensitive generic as the suggested value',
   $q$select ocr.record_correction_observations('d1189000-0000-4000-8000-000000000001',
     '[{"field":"name","contextDigest":null,"readDigest":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","suggestValue":"Lamivudine"}]')$q$, '22023');
@@ -468,15 +468,104 @@ reset role;
 select pg_temp.learning_check('the 179-day row is kept',
   (select count(*) = 1 from ocr.correction_observations where observed_on < (clock_timestamp() at time zone 'UTC')::date - 178));
 
--- The database's sensitive check (as the owner, who alone may run it): whole words for brands and words, generics
--- anywhere, nothing for null; no runtime role may run it.
+-- The database's sensitive check (as the owner, who alone may run it), hid.ocr.sensitive/v4. The two lists below are
+-- also what ocr-api's copy is run against (services/ocr-api/src/ocr/learning/sensitive-classes-sql.spec.ts reads them
+-- from this file, by their two markers), so both dialects answer the same terms. Everything here is made up or an
+-- ordinary word.
 reset role;
-select pg_temp.learning_check('the sensitive check is whole-word for brands and words, generics anywhere',
-  (select bool_and(not ocr.learning_value_sensitive(v)) from unnest(array['Truvadax', 'Peptic ulcer',
-    'Preparation H', 'Amoxicillin', 'Panadol', 'Coartem']) v)
-  and (select bool_and(ocr.learning_value_sensitive(v)) from unnest(array['Duovir N', 'Duovir-N', 'PEP',
-    'Niprisan', 'Haldol 5mg', 'Tab lamivudine']) v)
-  and not coalesce(ocr.learning_value_sensitive(null), false));
+create temporary table sensitive_terms (term text, expected boolean) on commit drop;
+insert into sensitive_terms select term, true from unnest(array[ -- sensitive terms
+    -- The database review of 2026-12-27.
+    'Human immunodeficiency virus', 'H.I.V.', 'HIV1/2', 'CD 4', 'antiretroviral', 'T.B.', 'P.T.B', 'MDRTB',
+    -- The clinical review of 2026-12-27: other ways of writing the first four classes.
+    '2RHZE/4RH', 'Pott''s spine', 'MDR', 'TPT', '3HP', 'MTB', '4FDC', 'Retro +ve', 'seropositive',
+    'serodiscordant couple', 'HTS', 'VCT', 'VL', 'CD-4', 'Viral-load', 'TLD1', 'DTG50', 'Determine', 'Unigold',
+    'Stat-Pak', 'OCD', 'PTSD', 'ADHD', 'autism', 'dementia', 'benzhexol', 'Artane', 'carbamazepine', 'valproate',
+    'HbAS', 'HbAC', 'vaso-occlusive crisis', 'bone pain crisis', 'haemoglobinopathy',
+    'Retro+', 'retro -ve', 'Retro-positive', 'retro reactive', 'sero-negative', 'seroconversion', 'HTC', 'Uni-Gold',
+    'western blot', 'Kaposi''s sarcoma', 'cryptococcal meningitis', 'EID', 'H I V', 'T. B.', 'Viraload', 'R/V/D',
+    'antiretrovirals',
+    'XDR-TB', 'DR-TB', 'RRTB', 'LTBI', 'IPT', '1HP', '6HP', 'scrofula', 'miliary shadowing', '4 FDC', 'RHZ',
+    '2HRZE/4HR', 'RHE', 'RHZE 3 tabs', 'linezolid',
+    'autistic', 'panic attacks', 'low mood', 'hallucinations', 'delusional', 'ECT', 'trihexyphenidyl', 'donepezil',
+    'lamotrigine', 'Tegretol', 'sodium valproate', 'Epilim', 'valproic acid',
+    'Hb AS', 'Hb-SS', 'HbCC', 'Hb S+C', 'Hb A/S', 'Hb AC', 'hemoglobinopathy', 'VOC', 'bone pains crisis',
+    'acute chest syndrome', 'sickling test',
+    -- The six new classes.
+    'Hepatitis B', 'Hep C', 'hep-b', 'viral hepatitis', 'HBsAg', 'HBs Ag', 'HBeAg', 'HBV', 'HCV', 'anti-HCV',
+    'entecavir', 'sofosbuvir', 'daclatasvir', 'velpatasvir', 'ledipasvir',
+    'VDRL', 'TPHA', 'RPR', 'syphilis', 'gonorrhoea', 'gonorrhea', 'gonococcal', 'chlamydia', 'trichomoniasis', 'STI',
+    'STDs', 'STD', 'genital warts', 'genital herpes', 'genital ulcer', 'genital discharge', 'urethral discharge',
+    'vaginal discharge', 'HPV',
+    'pregnant', 'pregnancy', 'UPT', 'beta-hCG', 'bHCG', 'β-hCG', 'hCG', 'gravida 3', 'primigravida', 'G2P1', 'G2P1+0',
+    'G3 P2', 'abortion', 'miscarriage', 'MVA', 'evacuation', 'misoprostol', 'mifepristone', 'infertility', 'IVF',
+    'contraceptive', 'family planning', 'Implanon', 'Jadelle', 'IUCD', 'Depo-Provera', 'Depo Provera', 'Sayana Press',
+    'levonorgestrel', 'Postinor-2', 'Postinor2', 'COCP',
+    'rape', 'sexual assault', 'sexually abused', 'defilement', 'domestic violence', 'GBV', 'IPV', 'child abuse',
+    'FGM',
+    'alcoholic', 'alcoholism', 'alcohol use', 'alcohol abuse', 'alcohol dependence', 'alcohol withdrawal', 'cocaine',
+    'cannabis', 'heroin', 'opioid use', 'opioid dependence', 'addiction', 'substance abuse', 'substance misuse',
+    'drug abuse', 'drug dependence', 'methadone', 'buprenorphine', 'naltrexone', 'disulfiram',
+    'suicidal', 'suicide', 'parasuicide', 'para suicide', 'self-harm', 'selfharm', 'overdose',
+    -- Up to v3.
+    'HIV', 'AIDS', 'PLHIV', 'PVH', 'retroviral', 'RVS +ve', 'RVD', 'HAART', 'ART clinic', 'ARV', 'ARVs', 'CD4',
+    'viral load', 'PrEP', 'PEP', 'pre-exposure', 'post-exposure', 'TDF/3TC/DTG', '3TC', 'EFV', 'NVP', 'AZT', 'LPV',
+    'ATV', 'TLD', 'TLE', 'FTC', 'TB', 'PTB', 'EPTB', 'tuberculosis', 'GeneXpert', 'Gene Xpert', 'AFB', 'acid-fast',
+    'Mantoux', 'tuberculin', 'INH', 'DOTS', 'INH300', 'TDF300/3TC300/DTG50',
+    'psychiatric', 'schizophrenia', 'bipolar', 'depression', 'mania', 'manic', 'anxiety', 'SSRI', 'antipsychotics',
+    'sickle cell', 'SCD', 'SCA', 'HbSS', 'Hb SS', 'Hb genotype', 'electrophoresis', 'Truvada', 'DuovirN',
+    'Tab lamivudine', 'Haldol 5mg', 'Niprisan',
+    'PLWHA', 'PLWH', 'PMTCT', 'Pulmonary Koch''s', 'Kochs', 'Koch', 'anti-Koch''s', 'AntiKochs', 'AKT', 'AKT4',
+    'on AKT-4', 'HbSC', 'Hb SC', 'HbS beta thal', 'HbS β-thalassaemia', 'Mental illness', 'mentally ill',
+    'Neuropsychiatric review',
+    -- The same words as a scan, a phone or another language writes them.
+    'ＨＩＶ', 'CD₄', 'CD4⁺', 'viral  load', 'CD‑4', 'CD–4', 'Koch’s', 'Koch´s', 'Pott’s', 'Hépatite B',
+    'hépatitis', 'PRÉGNANCY', 'Β-HCG', 'kanjamau', 'ƙanjamau', 'Kọ̀gbọ́ọ̀gùn', 'kogboogun', 'Plan:TB',
+    '(HIV)', 'TB/HIV', '_HIV_'
+  ]::text[]) term;
+insert into sensitive_terms select term, false from unnest(array[ -- ordinary terms
+    'Amlodipine 5mg od', 'Malaria', 'Hb 11.2 g/dL', 'Hb 11.2', 'HbA1c', 'Hb1Ac', 'G6PD', 'Paracetamol 1g qds',
+    'Amoxicillin 500mg tds', 'Amoxil', 'Augmentin 625mg bd', 'Coartem', 'Lonart', 'Flagyl', 'Panadol',
+    'Emzor paracetamol', 'Metformin 500mg bd', 'Lisinopril 10mg', 'Artesunate', 'Artemether + lumefantrine',
+    'Atenolol 50mg', 'Vitamin B12', 'Vitamin C', 'Folic acid 5mg daily', 'Ferrous sulfate', 'Omeprazole 20mg nocte',
+    'Ibuprofen 400mg prn', 'Azithromycin', 'Acyclovir 200mg',
+    'FBC', 'Full blood count', 'PCV 33%', 'WBC 6.4', 'Platelets 250', 'ESR 20 mm/hr', 'E/U/Cr', 'Urea 4.5 mmol/L',
+    'LFT', 'ALT 32 u/l', 'Fasting blood sugar', 'RBS 5.6', 'Widal test', 'MP +', 'Malaria parasite ++', 'Urinalysis',
+    'Urine m/c/s', 'Lipid profile', 'PSA 2.1 ng/ml', 'TSH', 'INR 1.1', 'CA 125', 'H. pylori', 'Pack cell volume',
+    'T3', 'T4', 'C-reactive protein', 'Hepatic function',
+    'Hypertension', 'HTN', 'Type 2 diabetes mellitus', 'URTI', 'Typhoid fever', 'Peptic ulcer disease', 'Pneumonia',
+    'Asthma', 'Osteoarthritis', 'Cataract', 'Gastroenteritis', 'BP 130/80', 'Pulse 78/min', 'Temp 36.8', 'SpO2 98%',
+    'Weight 70 kg', 'Allergic to penicillin', 'Alcohol swab', 'Alcohol wipe', 'Retro-orbital pain',
+    'retrosternal pain', 'Grape juice', 'Addison''s disease', 'Mental status alert', 'uptake', 'started', 'party',
+    'heart', 'part 2', 'chart', 'warts and all', 'Stable', 'Startup', 'Pepsi', 'Preparation H', 'Truvadax', 'Kochia',
+    'Haktan', '4 hourly', '24 hr', 'every 4hr', 'b.d.', 'o.d.', 'p.o. b.d.', 'i.v. fluids', 'P.R.N.',
+    '1 tab tds x 5/7', '1-0-1', 'A.M.', 'vit. D3', 'O.D. 5mg', 'Kogi State', 'as directed',
+    'it-00000000000afb12', 'it-0cd4000000000000', 'it-0000000000000a01-2', '1afb2cd4-0cd4-4afb-8cd4-1cd41afb1cd4',
+    'p1-l1', 'afb1cd4afb1cd4afb1cd4afb1cd4afb11'
+  ]::text[]) term;
+do $$
+declare
+  wrong text;
+begin
+  select string_agg(format('%s (expected %s)', term, case when expected then 'sensitive' else 'ordinary' end), '; ')
+    into wrong
+    from sensitive_terms where ocr.learning_value_sensitive(term) is distinct from expected;
+  if wrong is not null then
+    raise exception 'the sensitive check answers wrongly for: %', wrong;
+  end if;
+end $$;
+select pg_temp.learning_check('every term of both reviews is sensitive, in the middle of a line and in capitals too',
+  (select bool_and(ocr.learning_value_sensitive('Plan: ' || term || ', review') and
+     ocr.learning_value_sensitive(upper(term))) from sensitive_terms where expected));
+select pg_temp.learning_check('no ordinary term is sensitive, in the middle of a line too',
+  (select count(*) >= 29 and not bool_or(ocr.learning_value_sensitive('Plan: ' || term || ', review'))
+     from sensitive_terms where not expected and term !~ '[0-9a-f]{16}|-0cd4-'));
+select pg_temp.learning_check('invisible characters and typographic spaces hide nothing',
+  ocr.learning_value_sensitive(U&'H\200BIV') and ocr.learning_value_sensitive(U&'T\00ADB')
+  and ocr.learning_value_sensitive(U&'viral\00A0load') and ocr.learning_value_sensitive(E'viral\n\tload'));
+select pg_temp.learning_check('nothing, an empty value and white space are not sensitive',
+  not ocr.learning_value_sensitive(null) and not ocr.learning_value_sensitive('')
+  and not ocr.learning_value_sensitive(E' \n\t'));
 select pg_temp.learning_check('no runtime role may run the sensitive check',
   not exists (select 1 from pg_roles role_row where role_row.rolname like 'hid\_%' and not role_row.rolsuper
                and role_row.oid <> (select proowner from pg_proc

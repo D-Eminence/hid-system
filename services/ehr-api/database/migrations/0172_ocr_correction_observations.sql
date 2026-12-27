@@ -50,7 +50,8 @@
 -- down.
 -- ocr-api writes nothing for an item saved unchanged, an unlinked item, an
 -- EHR note, or any document whose reading holds a sensitive item (ARVs and
--- HIV, TB, psychiatric, sickle cell: ocr-api's versioned class list).
+-- HIV, TB, psychiatric, sickle cell, and the six classes added in v4 of
+-- ocr-api's versioned list: section 2).
 --
 -- 1. Tables (no runtime role has any privilege on them; row-level security is
 --    on and forced with one policy for the OCR functions' owner, as 0107):
@@ -83,9 +84,9 @@
 --      (22023) too.
 --    - ocr.learning_value_sensitive(value) -> boolean (immutable SQL,
 --      SECURITY INVOKER, granted to no role): ocr-api's sensitive-class list
---      (hid.ocr.sensitive/v3: generic names anywhere, brand and word patterns
---      as whole words, any case), the database's own check behind ocr-api's
---      (review of 2026-11-12).
+--      (hid.ocr.sensitive/v4: generic names anywhere, brand and word patterns
+--      as whole words, any case or accent), the database's own check behind
+--      ocr-api's (review of 2026-11-12; v4: reviews of 2026-12-27).
 --    - ocr.purge_correction_observations(limit 1-100000) -> integer, for the
 --      OCR worker (hid_ocr_worker), which calls it with its 7-day source
 --      sweep: deletes up to that many rows older than 180 days, oldest first.
@@ -135,9 +136,10 @@ begin
      or to_regclass('identity.facilities') is null
      or to_regclass('auth.accounts') is null
      or to_regprocedure('public.hmac(bytea,bytea,text)') is null
-     or to_regprocedure('public.gen_random_bytes(integer)') is null then
+     or to_regprocedure('public.gen_random_bytes(integer)') is null
+     or current_setting('server_encoding') <> 'UTF8' then
     raise exception using errcode = '55000',
-      message = '0172: ocr.validations, identity.facilities and pgcrypto (0001) must be present first';
+      message = '0172: ocr.validations, identity.facilities and pgcrypto (0001) must be present first, in a UTF8 database';
   end if;
   -- b. Not applied yet (nor partly present).
   if to_regclass('ocr.learning_key') is not null
@@ -277,45 +279,77 @@ comment on table ocr.correction_observations is
   '0172: one corrected field of a linked OCR reading item: a keyed digest of the value read (never the text; for a strength, frequency or unit, together with its medicine or test), the closed-list value saved (NULL: something else was saved, a conflict), an HMAC of the staff account and the day. Pseudonymous, not anonymous: the key is in ocr.learning_key. Kept 180 days. Only the 0172/0173 SECURITY DEFINER functions touch it.';
 
 -- 2. Functions.
--- Whether a value stands for a sensitive class (ARVs and HIV, TB, psychiatric,
--- sickle cell; ocr-api's hid.ocr.sensitive/v3): one of the generic names
--- anywhere in it, or a brand or word pattern as a whole word, any case. The
--- three lists are ocr-api's (services/ocr-api/src/ocr/learning/
--- sensitive-classes.ts), kept identical by a spec there. ocr-api already
--- sends no such value; this is the database's own check. Granted to no role.
+-- Whether a value stands for a sensitive class (ocr-api's
+-- hid.ocr.sensitive/v4: ARVs and HIV, TB, psychiatric, sickle cell, and the
+-- six classes added in v4, which need the owner's and the DPO's agreement
+-- before this is signed: hepatitis B and C; sexually transmitted infections;
+-- pregnancy, pregnancy loss, fertility and contraception; sexual and domestic
+-- violence; alcohol and drug dependence; suicide and self-harm): one of the
+-- generic names anywhere in it, or a brand or word pattern as a whole word (no
+-- letter touches it; a digit may). The value is first written one plain way:
+-- no accents, invisible characters or typographic dashes and apostrophes,
+-- ASCII lower case whatever the locale, one space for white space, and no full
+-- stops inside an abbreviation. An id on its own is not text. The three lists
+-- and these steps are ocr-api's (services/ocr-api/src/ocr/learning/
+-- sensitive-classes.ts: comparable, textIsSensitive); specs there check that
+-- the lists are the same and run this file's suite's terms against its copy.
+-- ocr-api already sends no such value; this is the database's own check.
+-- Granted to no role.
 create function ocr.learning_value_sensitive(requested_value text)
 returns boolean
 language sql immutable
 set search_path = pg_catalog, pg_temp
 as $$
   select coalesce(
-    exists (select 1 from unnest(array[ -- generics
-    'abacavir', 'atazanavir', 'bictegravir', 'cabotegravir', 'darunavir', 'didanosine', 'dolutegravir',
-    'efavirenz', 'emtricitabine', 'etravirine', 'lamivudine', 'lopinavir', 'nevirapine', 'raltegravir',
-    'rilpivirine', 'ritonavir', 'stavudine', 'tenofovir', 'tenofovir disoproxil', 'tenofovir alafenamide',
-    'zidovudine', 'doravirine', 'fostemsavir', 'maraviroc', 'enfuvirtide', 'indinavir', 'saquinavir', 'nelfinavir',
-    'fosamprenavir', 'isoniazid', 'rifampicin', 'rifampin', 'rifapentine', 'rifabutin', 'pyrazinamide',
-    'ethambutol', 'streptomycin', 'bedaquiline', 'delamanid', 'pretomanid', 'cycloserine', 'terizidone',
-    'ethionamide', 'prothionamide', 'para-aminosalicylic acid', 'aminosalicylic acid', 'capreomycin', 'kanamycin',
-    'clofazimine', 'thioacetazone', 'haloperidol', 'chlorpromazine', 'fluphenazine', 'olanzapine', 'risperidone',
-    'quetiapine', 'aripiprazole', 'clozapine', 'trifluoperazine', 'flupentixol', 'zuclopenthixol', 'sulpiride',
-    'amisulpride', 'paliperidone', 'ziprasidone', 'pimozide', 'perphenazine', 'thioridazine', 'lithium',
-    'lithium carbonate', 'diazepam', 'lorazepam', 'alprazolam', 'bromazepam', 'chlordiazepoxide', 'clonazepam',
-    'nitrazepam', 'temazepam', 'zolpidem', 'zopiclone', 'amitriptyline', 'imipramine', 'clomipramine',
-    'nortriptyline', 'fluoxetine', 'sertraline', 'paroxetine', 'citalopram', 'escitalopram', 'fluvoxamine',
-    'mirtazapine', 'venlafaxine', 'duloxetine', 'trazodone', 'methylphenidate', 'atomoxetine', 'hydroxycarbamide',
-    'hydroxyurea', 'voxelotor', 'crizanlizumab', 'l-glutamine'
-      ]::text[]) generic where position(generic in lower(requested_value)) > 0)
-    or lower(requested_value) ~ ('(^|[^a-z0-9])(' || array_to_string(array[ -- words
-    'hiv', 'aids', 'plhiv', 'pvh', 'retroviral', 'rvs', 'r[/-]?v[/-]?d', 'haart', 'art', 'arvs?', 'cd4',
-    'viral load', 'prep', 'pep', 'pre-exposure', 'post-exposure', 'tdf', '3tc', 'dtg', 'efv', 'nvp', 'azt', 'lpv',
-    'atv', 'tld', 'tle', 'ftc', 'tb', 'ptb', 'eptb', 'tuberculo[a-z]*', 'genexpert', 'gene xpert', 'afb',
-    'acid[- ]fast', 'mantoux', 'tuberculin', 'rhze', 'rhz', 'rh', 'inh', 'dots', 'psych[a-z]*', 'schizo[a-z]*',
-    'bipolar', 'depressi[a-z]*', 'mania', 'manic', 'anxiety', 'ssri', 'antipsychotic[a-z]*', 'sickle[a-z]*', 'scd',
-    'sca', 'hbss', 'hb ss', 'genotype', 'electrophoresis', 'plwha', 'plwh', 'pmtct', 'koch[''’]?s?',
-    'anti[- ]?koch[a-z''’]*', 'akt[0-9]?', 'neuropsych[a-z]*', 'mental(?:ly)? ill[a-z]*', 'hb ?sc',
-    'hb ?s ?(?:beta|β)[a-z]*'
-      ]::text[] || array(select regexp_replace(brand, '[ -]', '[ -]?', 'g') from unnest(array[ -- brands
+    plain.value !~ '^(it-[0-9a-f]{16}(-[0-9]+)?|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{32,})$'
+    and (plain.value ~ array_to_string(array[ -- generics
+    'abacavir', 'atazanavir', 'bictegravir', 'cabotegravir', 'darunavir', 'didanosine', 'dolutegravir', 'efavirenz',
+    'emtricitabine', 'etravirine', 'lamivudine', 'lopinavir', 'nevirapine', 'raltegravir', 'rilpivirine', 'ritonavir',
+    'stavudine', 'tenofovir', 'tenofovir disoproxil', 'tenofovir alafenamide', 'zidovudine', 'doravirine',
+    'fostemsavir', 'maraviroc', 'enfuvirtide', 'indinavir', 'saquinavir', 'nelfinavir', 'fosamprenavir', 'isoniazid',
+    'rifampicin', 'rifampin', 'rifapentine', 'rifabutin', 'pyrazinamide', 'ethambutol', 'streptomycin', 'bedaquiline',
+    'delamanid', 'pretomanid', 'cycloserine', 'terizidone', 'ethionamide', 'prothionamide',
+    'para-aminosalicylic acid', 'aminosalicylic acid', 'capreomycin', 'kanamycin', 'clofazimine', 'thioacetazone',
+    'linezolid', 'haloperidol', 'chlorpromazine', 'fluphenazine', 'olanzapine', 'risperidone', 'quetiapine',
+    'aripiprazole', 'clozapine', 'trifluoperazine', 'flupentixol', 'zuclopenthixol', 'sulpiride', 'amisulpride',
+    'paliperidone', 'ziprasidone', 'pimozide', 'perphenazine', 'thioridazine', 'lithium', 'lithium carbonate',
+    'diazepam', 'lorazepam', 'alprazolam', 'bromazepam', 'chlordiazepoxide', 'clonazepam', 'nitrazepam', 'temazepam',
+    'zolpidem', 'zopiclone', 'amitriptyline', 'imipramine', 'clomipramine', 'nortriptyline', 'fluoxetine',
+    'sertraline', 'paroxetine', 'citalopram', 'escitalopram', 'fluvoxamine', 'mirtazapine', 'venlafaxine',
+    'duloxetine', 'trazodone', 'methylphenidate', 'atomoxetine', 'benzhexol', 'trihexyphenidyl', 'donepezil',
+    'lamotrigine', 'carbamazepine', 'valproate', 'valproic', 'valproex', 'hydroxycarbamide', 'hydroxyurea',
+    'voxelotor', 'crizanlizumab', 'l-glutamine', 'entecavir', 'sofosbuvir', 'daclatasvir', 'velpatasvir',
+    'ledipasvir', 'ribavirin', 'peginterferon', 'misoprostol', 'mifepristone', 'levonorgestrel',
+    'medroxyprogesterone', 'methadone', 'buprenorphine', 'naltrexone', 'disulfiram'
+      ]::text[], '|')
+    or plain.value ~ ('(^|[^a-z])(' || array_to_string(array[ -- words
+    'hiv', 'aids', 'plhiv', 'pvh', 'retroviral', 'rvs', 'r[/-]?v[/-]?d', 'haart', 'art', 'arvs?', 'cd4', 'viral load',
+    'prep', 'pep', 'pre-exposure', 'post-exposure', 'tdf', '3tc', 'dtg', 'efv', 'nvp', 'azt', 'lpv', 'atv', 'tld',
+    'tle', 'ftc', 'tb', 'ptb', 'eptb', 'tuberculo[a-z]*', 'genexpert', 'gene xpert', 'afb', 'acid[- ]fast', 'mantoux',
+    'tuberculin', 'rhze', 'rhz', 'rh', 'inh', 'dots', 'psych[a-z]*', 'schizo[a-z]*', 'bipolar', 'depressi[a-z]*',
+    'mania', 'manic', 'anxiety', 'ssri', 'antipsychotic[a-z]*', 'sickle[a-z]*', 'scd', 'sca', 'hbss', 'hb ss',
+    'genotype', 'electrophoresis', 'plwha', 'plwh', 'pmtct', 'koch''?s?', 'anti[- ]?koch[a-z'']*', 'akt[0-9]?',
+    'neuropsych[a-z]*', 'mental(?:ly)? ill[a-z]*', 'hb ?sc', 'hb ?s ?(?:beta|β)[a-z]*', 'h[ .-]{1,2}i[ .-]{1,2}v',
+    'immuno[- ]?deficien[a-z]*', '(?:anti[- ]?)?retrovir[a-z]*', 'cd[- ]?4', 'viral?[- ]?load', 'vl',
+    'retro[- ]?(?:[+](?: ?ve)?|- ?ve|pos[a-z]*|neg[a-z]*|reactive)',
+    'sero[- ]?(?:positiv|negativ|discordan|concordan|convers)[a-z]*', 'hts', 'htc', 'vct', 'eid', 'determine',
+    'uni[- ]?gold', 'stat[- ]?pak', 'western blot', 'kaposi[a-z'']*', 'cryptococc[a-z]*', 'k''?anjamau',
+    'ko[ -]?gbo+[ -]?o*gun', 't\. b', '[mx]dr(?:[- ]?tb)?', '(?:dr|ds|rr)[- ]?tb', 'mtb', 'ltbi', 'tpt', 'ipt',
+    '[136]hp', 'pott''?s', 'scrofula', 'miliary', '[2-5][- ]?fdc', 'hrze?', 'rhe', 'ocd', 'ptsd', 'adhd',
+    'autis[a-z]*', 'dementia', 'panic (?:disorder|attack)s?', 'low mood', 'hallucinat[a-z]*', 'delusion[a-z]*', 'ect',
+    'hb[- ]{0,2}[asc] ?[/+]? ?[sc]', 'ha?emoglobinopath[a-z]*', 'vaso[- ]?occlu[a-z]*', 'voc',
+    'bone pains? cris[ei]s', 'acute chest syndrome', 'sickling', 'hepatit[a-z]*', 'hep[- ]?[abcde]',
+    'h[ .]?b[ .]?[sce][ .-]?a[gb]', 'h[bc]v', 'anti[- ]?hcv', 'vdrl', 'tpha', 'rpr', 'syphil[a-z]*',
+    'gonor?rh?[a-z]*', 'gonococc[a-z]*', 'chlamyd[a-z]*', 'trichomon[a-z]*', 'st[id]s?',
+    'genital (?:warts?|herpes|ulcers?|discharge)', '(?:urethral|vaginal) discharge', 'hpv', 'pregnan[a-z]*', 'upt',
+    '(?:beta|b|β)?[- ]?hcg', '(?:primi|multi)?gravid[a-z]*', 'g[0-9]{1,2} ?p[0-9]{1,2}', 'abort[a-z]*',
+    'miscarr[a-z]*', 'mva', 'evacuation', '(?:in|sub)?fertil[a-z]*', 'ivf', 'contracept[a-z]*', 'family planning',
+    'iuc?d', 'cocp', 'rape[a-z]*', 'sexual(?:ly)? (?:assault|abuse)[a-z]*', 'defile[a-z]*', 'domestic violence',
+    'gbv', 'ipv', 'child abuse', 'fgm', 'alcoholi[a-z]*', 'alcohol (?:use|abuse|dependen[a-z]*|misuse|withdrawal)',
+    'cocaine', 'cannabis', 'heroin', 'opioid (?:use|dependen[a-z]*)', 'addict[a-z]*',
+    'substance (?:use|abuse|misuse)', 'drug (?:abuse|misuse|dependen[a-z]*)', '(?:para ?)?suicid[a-z]*',
+    'self[- ]?harm[a-z]*', 'overdose'
+      ]::text[], '|') || '|' || replace(translate(array_to_string(array[ -- brands
     'atripla', 'truvada', 'descovy', 'kaletra', 'aluvia', 'biktarvy', 'triumeq', 'combivir', 'trizivir', 'symfi',
     'symfi lo', 'odefsey', 'genvoya', 'stribild', 'juluca', 'dovato', 'complera', 'eviplera', 'epzicom', 'kivexa',
     'epivir', 'retrovir', 'viread', 'vemlidy', 'emtriva', 'ziagen', 'sustiva', 'stocrin', 'viramune', 'isentress',
@@ -323,15 +357,23 @@ as $$
     'celsentri', 'fuzeon', 'rukobia', 'cabenuva', 'vocabria', 'apretude', 'delstrigo', 'pifeltro', 'symtuza',
     'cimduo', 'temixys', 'triomune', 'duovir', 'duovir-n', 'lamivir', 'viraday', 'teevir', 'acriptega', 'avonza',
     'tenvir', 'tenvir-em', 'ricovir', 'ricovir-em', 'rifinah', 'rifater', 'rimactane', 'rifadin', 'myambutol',
-    'sirturo', 'deltyba', 'priftin', 'mycobutin', 'akurit', 'akurit-4', 'forecox', 'voractiv', 'rimstar',
-    'rifafour', 'dovprela', 'lamprene', 'trecator', 'largactil', 'haldol', 'serenace', 'modecate', 'zyprexa',
-    'risperdal', 'seroquel', 'abilify', 'clozaril', 'stelazine', 'depixol', 'fluanxol', 'clopixol', 'invega',
-    'geodon', 'orap', 'melleril', 'priadel', 'camcolit', 'valium', 'ativan', 'xanax', 'lexotan', 'librium',
-    'rivotril', 'klonopin', 'mogadon', 'restoril', 'stilnox', 'ambien', 'imovane', 'tryptizol', 'elavil',
-    'tofranil', 'anafranil', 'prozac', 'zoloft', 'paxil', 'seroxat', 'celexa', 'cipramil', 'lexapro', 'cipralex',
-    'luvox', 'faverin', 'remeron', 'effexor', 'cymbalta', 'desyrel', 'ritalin', 'concerta', 'strattera', 'hydrea',
-    'siklos', 'droxia', 'oxbryta', 'adakveo', 'endari', 'niprisan', 'nicosan', 'ciklavit'
-      ]::text[]) brand), '|') || ')($|[^a-z0-9])'), false)
+    'sirturo', 'deltyba', 'priftin', 'mycobutin', 'akurit', 'akurit-4', 'forecox', 'voractiv', 'rimstar', 'rifafour',
+    'dovprela', 'lamprene', 'trecator', 'largactil', 'haldol', 'serenace', 'modecate', 'zyprexa', 'risperdal',
+    'seroquel', 'abilify', 'clozaril', 'stelazine', 'depixol', 'fluanxol', 'clopixol', 'invega', 'geodon', 'orap',
+    'melleril', 'priadel', 'camcolit', 'valium', 'ativan', 'xanax', 'lexotan', 'librium', 'rivotril', 'klonopin',
+    'mogadon', 'restoril', 'stilnox', 'ambien', 'imovane', 'tryptizol', 'elavil', 'tofranil', 'anafranil', 'prozac',
+    'zoloft', 'paxil', 'seroxat', 'celexa', 'cipramil', 'lexapro', 'cipralex', 'luvox', 'faverin', 'remeron',
+    'effexor', 'cymbalta', 'desyrel', 'ritalin', 'concerta', 'strattera', 'artane', 'tegretol', 'epilim', 'hydrea',
+    'siklos', 'droxia', 'oxbryta', 'adakveo', 'endari', 'niprisan', 'nicosan', 'ciklavit', 'implanon', 'jadelle',
+    'sayana', 'postinor', 'depo-provera'
+      ]::text[], '|'), ' ', '-'), '-', '[ -]?') || ')($|[^a-z])')), false)
+    from (select regexp_replace(regexp_replace(translate(regexp_replace(
+           normalize(translate(requested_value, E'\u00b4\u0060\u02bc\u2018\u2019\u0198\u0199', '''''''''''kk'), NFKD),
+           '[\u0300-\u036f\u00ad\u200b-\u200d\u2060\ufeff]', '', 'g'),
+           E'\u2010\u2011\u2012\u2013\u2014\u2015\u2212\u0392ABCDEFGHIJKLMNOPQRSTUVWXYZ',
+           E'-------\u03b2abcdefghijklmnopqrstuvwxyz'),
+           '[ \t\n\r\f\v]+', ' ', 'g'),
+           '(?<![a-z0-9])([a-z])\.(?=[a-z](?![a-z]))', '\1', 'g') as value) plain
 $$;
 
 create function ocr.record_correction_observations(requested_validation_id uuid, requested_observations jsonb)
@@ -464,7 +506,7 @@ revoke all on function ocr.record_correction_observations(uuid,jsonb),
 comment on function ocr.record_correction_observations(uuid,jsonb) is
   '0172: ocr-api records the corrected fields of one validation (digest of the value read, with its medicine''s or test''s for a strength, frequency or unit; closed-list value saved or NULL; staff HMAC; the day), after the validation committed, in its own transaction; purges rows older than 180 days.';
 comment on function ocr.learning_value_sensitive(text) is
-  '0172: whether a value stands for a sensitive class (ARVs and HIV, TB, psychiatric, sickle cell; ocr-api''s list hid.ocr.sensitive/v3: generic names anywhere, brand and word patterns as whole words). record_correction_observations refuses such a suggestValue. Granted to no role.';
+  '0172: whether a value stands for a sensitive class (ocr-api''s list hid.ocr.sensitive/v4: generic names anywhere, brand and word patterns as whole words). record_correction_observations refuses such a suggestValue. Granted to no role.';
 comment on function ocr.purge_correction_observations(integer) is
   '0172: the OCR worker deletes correction observations older than 180 days, oldest first, up to the limit.';
 

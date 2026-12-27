@@ -74,6 +74,12 @@ describe('OCR environment', () => {
       expect(() => getEnvironment()).toThrow(/OCR_CORRECTION_CAPTURE_APPROVAL_REF/);
     });
 
+    it('refuses on with a facility list beside it, which it would not keep to', () => {
+      set({ OCR_CORRECTION_CAPTURE: 'on', OCR_CORRECTION_CAPTURE_APPROVAL_REF: 'Fictional permission reference',
+        OCR_CORRECTION_CAPTURE_FACILITY_IDS: '10000000-0000-4000-8000-000000000001' });
+      expect(() => getEnvironment()).toThrow(/OCR_CORRECTION_CAPTURE_FACILITY_IDS/);
+    });
+
     it('refuses any other mode', () => {
       set({ OCR_CORRECTION_CAPTURE: 'true' });
       expect(() => getEnvironment()).toThrow(/OCR_CORRECTION_CAPTURE/);

@@ -105,8 +105,33 @@ const READ_FIELDS: Readonly<Record<string, readonly (readonly [LearningField, st
   lab_result: [['test', 'test'], ['unit', 'unit']],
 };
 
-/** One field of a linked item: what the reading gave and what the reviewer saved. */
-export interface FieldPair { itemId: string; field: LearningField; read: unknown; saved: unknown }
+/**
+ * What a field of a reading is known by (0172): its class, the digest of the value read, and for a strength,
+ * frequency or unit the digest of the medicine or test it was read beside, so that "5 mg" of one medicine is never
+ * evidence about another's. contextDigest is null for a name, test or diagnosis, which stand on their own.
+ */
+export interface ReadingKey { field: LearningField; readDigest: string; contextDigest: string | null }
+
+/** The field a value was read beside, for the classes that mean nothing without it. */
+const CONTEXT_FIELD: Partial<Record<LearningField, 'name' | 'test'>> = { strength: 'name', frequency: 'name',
+  unit: 'test' };
+
+/** The key of one field of an item, or null when its value, or the name or test it belongs to, was not read. */
+function keyOf(field: LearningField, name: string, itemFields: Rec): ReadingKey | null {
+  const read = readKey(field, itemFields[name]);
+  if (!read) return null;
+  const contextField = CONTEXT_FIELD[field];
+  if (contextField === undefined) return { field, readDigest: readDigest(field, read), contextDigest: null };
+  const context = readKey(contextField, itemFields[contextField]);
+  if (!context) return null;
+  return { field, readDigest: readDigest(field, read), contextDigest: readDigest(contextField, context) };
+}
+
+const keyText = (key: ReadingKey) => `${key.field}|${key.readDigest}|${key.contextDigest ?? ''}`;
+
+/** One field of a linked item: its key, what the reading gave and what the reviewer saved. */
+export interface FieldPair { itemId: string; field: LearningField; key: ReadingKey | null; read: unknown;
+  saved: unknown }
 
 /** The linked field pairs of a review (Pharmacy medicines and Lab results with their itemId). */
 export function linkedFieldPairs(targetDomain: string, acceptedFields: unknown, payload: unknown): FieldPair[] {
@@ -115,21 +140,20 @@ export function linkedFieldPairs(targetDomain: string, acceptedFields: unknown, 
     .map((item) => [item.id as string, item]));
   const pairs: FieldPair[] = [];
   const entries = (list: unknown) => (Array.isArray(list) ? list.filter(isRecord) : []);
+  const add = (entry: Rec, kind: string, saved: Partial<Record<LearningField, string>>) => {
+    const item = typeof entry.itemId === 'string' ? items.get(entry.itemId) : undefined;
+    if (!item || item.kind !== kind) return;
+    for (const [field, name] of READ_FIELDS[kind] ?? []) {
+      pairs.push({ itemId: item.id as string, field, key: keyOf(field, name, item.fields), read: item.fields[name],
+        saved: entry[saved[field] as string] });
+    }
+  };
   if (targetDomain === 'PHARMACY') {
     for (const entry of entries(fields.medications)) {
-      const item = typeof entry.itemId === 'string' ? items.get(entry.itemId) : undefined;
-      if (!item || item.kind !== 'medicine') continue;
-      pairs.push({ itemId: item.id as string, field: 'name', read: item.fields.name, saved: entry.medicationText },
-        { itemId: item.id as string, field: 'strength', read: item.fields.strength, saved: entry.strengthText },
-        { itemId: item.id as string, field: 'frequency', read: item.fields.frequency, saved: entry.frequencyText });
+      add(entry, 'medicine', { name: 'medicationText', strength: 'strengthText', frequency: 'frequencyText' });
     }
   } else if (targetDomain === 'LAB') {
-    for (const entry of entries(fields.observations)) {
-      const item = typeof entry.itemId === 'string' ? items.get(entry.itemId) : undefined;
-      if (!item || item.kind !== 'lab_result') continue;
-      pairs.push({ itemId: item.id as string, field: 'test', read: item.fields.test, saved: entry.testName },
-        { itemId: item.id as string, field: 'unit', read: item.fields.unit, saved: entry.unit });
-    }
+    for (const entry of entries(fields.observations)) add(entry, 'lab_result', { test: 'testName', unit: 'unit' });
   }
   return pairs;
 }
@@ -197,13 +221,13 @@ function mergeFacts(a: ReadingFacts, b: ReadingFacts): ReadingFacts {
   };
 }
 
-export interface Observation extends ReadingFacts { field: LearningField; readDigest: string; suggestValue: string | null }
+export interface Observation extends ReadingFacts, ReadingKey { suggestValue: string | null }
 
 /**
- * Whether anything a review saved is sensitive: any text in its accepted fields, linked or not (an ARV the reviewer
- * typed in as a new line makes the whole document sensitive). Then the review teaches nothing.
+ * Whether anything a review holds is sensitive: any text in its accepted or rejected fields or its reason, linked or
+ * not (an ARV the reviewer typed in as a new line makes the whole document sensitive). Then the review teaches nothing.
  */
-export function acceptedFieldsAreSensitive(acceptedFields: unknown): boolean {
+export function reviewTextIsSensitive(...parts: readonly unknown[]): boolean {
   const texts: string[] = [];
   const walk = (value: unknown, depth: number): void => {
     if (texts.length > 2000 || depth > 6) return;
@@ -211,7 +235,7 @@ export function acceptedFieldsAreSensitive(acceptedFields: unknown): boolean {
     else if (Array.isArray(value)) value.forEach((entry) => walk(entry, depth + 1));
     else if (isRecord(value)) Object.values(value).forEach((entry) => walk(entry, depth + 1));
   };
-  walk(acceptedFields, 0);
+  parts.forEach((part) => walk(part, 0));
   return texts.some(valueIsSensitive);
 }
 
@@ -225,10 +249,16 @@ export function correctionsAreSensitive(corrections: unknown): boolean {
     [correction.oldValue, correction.newValue, correction.originalValue, correction.correctedValue].some(valueIsSensitive));
 }
 
-/** Whether a review has a correction 0174 may match to a reading item (an object with an itemId). */
-export function hasItemCorrections(corrections: unknown): boolean {
-  return Array.isArray(corrections)
-    && corrections.some((correction) => isRecord(correction) && typeof correction.itemId === 'string');
+/** The item kinds 0174 records corrections of. A 'note' is free text about the patient and is never recorded. */
+export const RECORDED_KINDS: ReadonlySet<string> = new Set(['medicine', 'diagnosis', 'allergy', 'lab_result', 'vital']);
+
+/** Whether a review has a correction 0174 may record: one naming an item of the reading that is not a note. */
+export function hasItemCorrections(corrections: unknown, payload: unknown): boolean {
+  if (!Array.isArray(corrections)) return false;
+  const recorded = new Set(learningItems(payload).filter((item) => RECORDED_KINDS.has(item.kind))
+    .map((item) => item.id));
+  return corrections.some((correction) => isRecord(correction) && typeof correction.itemId === 'string'
+    && recorded.has(correction.itemId));
 }
 
 /** Whether any value of a review is sensitive (what was read or what was saved): then the review teaches nothing. */
@@ -240,7 +270,8 @@ export function pairsAreSensitive(pairs: readonly FieldPair[]): boolean {
  * The observations of a review: each corrected field once per key. Not sent: a field saved unchanged (also when the
  * saved value is another spelling of the same list entry, a synonym), and a field where a suggestion was shown (an
  * accepted suggestion is a showing, not new evidence, so a rule never feeds itself). Two items with one key saved to
- * different values (or one to a value off the lists) are one conflict.
+ * different values (or one to a value off the lists) are one conflict. A strength, frequency or unit whose medicine or
+ * test was not read is not sent.
  */
 export function observationsFor(pairs: readonly FieldPair[],
   shown: ReadonlyMap<string, Pick<ShownSuggestion, 'field'>> = new Map(),
@@ -248,27 +279,24 @@ export function observationsFor(pairs: readonly FieldPair[],
   const byKey = new Map<string, Observation>();
   for (const pair of pairs) {
     if (shown.get(pair.itemId)?.field === pair.field) continue;
-    const key = readKey(pair.field, pair.read);
-    if (!key) continue;
-    if (readKey(pair.field, pair.saved) === key) continue;
+    if (pair.key === null || readKey(pair.field, pair.saved) === readKey(pair.field, pair.read)) continue;
     const readList = listValue(pair.field, pair.read);
     const suggestValue = listValue(pair.field, pair.saved);
     if (readList !== null && readList === suggestValue) continue;
-    const digest = readDigest(pair.field, key);
     const itemFacts = facts.get(pair.itemId) ?? NO_FACTS;
-    const previous = byKey.get(`${pair.field}|${digest}`);
+    const previous = byKey.get(keyText(pair.key));
     if (previous) {
       if (previous.suggestValue !== suggestValue) previous.suggestValue = null;
       Object.assign(previous, mergeFacts(previous, itemFacts));
       continue;
     }
-    byKey.set(`${pair.field}|${digest}`, { field: pair.field, readDigest: digest, suggestValue, ...itemFacts });
+    byKey.set(keyText(pair.key), { ...pair.key, suggestValue, ...itemFacts });
   }
   return [...byKey.values()].slice(0, 200);
 }
 
 /** One key of a reading to look a suggestion up for, with the item and field it belongs to. */
-export interface SuggestionKey { itemId: string; field: LearningField; readDigest: string }
+export interface SuggestionKey extends ReadingKey { itemId: string }
 
 /** The suggestion keys of a reading's items (medicines and lab results). */
 export function suggestionKeys(payload: unknown): SuggestionKey[] {
@@ -276,16 +304,15 @@ export function suggestionKeys(payload: unknown): SuggestionKey[] {
   for (const item of learningItems(payload)) {
     if (item.id === null) continue;
     for (const [field, name] of READ_FIELDS[item.kind] ?? []) {
-      const key = readKey(field, item.fields[name]);
-      if (key) keys.push({ itemId: item.id, field, readDigest: readDigest(field, key) });
+      const key = keyOf(field, name, item.fields);
+      if (key) keys.push({ itemId: item.id, ...key });
     }
   }
   return keys.slice(0, 500);
 }
 
 /** An active rule for a key, as ocr.reading_suggestions (0173) answers it. */
-export interface RuleSuggestion { field: LearningField; readDigest: string; ruleId: string; scope: 'facility' | 'platform';
-  value: string }
+export interface RuleSuggestion extends ReadingKey { ruleId: string; scope: 'facility' | 'platform'; value: string }
 
 /** The suggestion an item shows: one field, the list value, the sentence. */
 export interface ItemSuggestion { field: LearningField; value: string; text: string; ruleId: string;
@@ -296,12 +323,12 @@ const SHOW_ORDER: readonly LearningField[] = ['name', 'test', 'strength', 'frequ
 /** The one suggestion each item shows (name first, then test, strength, frequency, unit), by item id. */
 export function itemSuggestions(keys: readonly SuggestionKey[], rules: readonly RuleSuggestion[]):
   Map<string, ItemSuggestion> {
-  const byKey = new Map(rules.map((rule) => [`${rule.field}|${rule.readDigest}`, rule]));
+  const byKey = new Map(rules.map((rule) => [keyText(rule), rule]));
   const shown = new Map<string, ItemSuggestion>();
   const ordered = [...keys].sort((a, b) => SHOW_ORDER.indexOf(a.field) - SHOW_ORDER.indexOf(b.field));
   for (const key of ordered) {
     if (shown.has(key.itemId)) continue;
-    const rule = byKey.get(`${key.field}|${key.readDigest}`);
+    const rule = byKey.get(keyText(key));
     // A sensitive value is never suggested, whatever a rule holds.
     if (rule && !valueIsSensitive(rule.value)) {
       shown.set(key.itemId, { field: rule.field, value: rule.value, ruleId: rule.ruleId, scope: rule.scope,
@@ -314,8 +341,8 @@ export function itemSuggestions(keys: readonly SuggestionKey[], rules: readonly 
 /** A suggestion the website displayed beside one item's field (the validation request's shownSuggestions). */
 export interface ShownSuggestion { itemId: string; ruleId: string; field: LearningField; value: string }
 
-/** A displayed suggestion bound to the reading's own item key (field and read digest), which the database checks. */
-export interface BoundSuggestion extends ShownSuggestion { readDigest: string }
+/** A displayed suggestion bound to the reading's own item key (field and digests), which the database checks. */
+export interface BoundSuggestion extends ShownSuggestion { readDigest: string; contextDigest: string | null }
 
 /**
  * The displayed suggestions by item id (the first per item, as the website shows one per item), each bound to the
@@ -324,12 +351,13 @@ export interface BoundSuggestion extends ShownSuggestion { readDigest: string }
  * showings of, or retire, a rule its reading never had. A sensitive value is dropped, as it is never shown.
  */
 export function displayedSuggestions(list: readonly ShownSuggestion[], payload: unknown): Map<string, BoundSuggestion> {
-  const keyOf = new Map(suggestionKeys(payload).map((key) => [`${key.itemId}|${key.field}`, key.readDigest]));
+  const keys = new Map(suggestionKeys(payload).map((key) => [`${key.itemId}|${key.field}`, key]));
   const byItem = new Map<string, BoundSuggestion>();
   for (const suggestion of list.slice(0, 200)) {
-    const readDigest = keyOf.get(`${suggestion.itemId}|${suggestion.field}`);
-    if (readDigest === undefined || byItem.has(suggestion.itemId) || valueIsSensitive(suggestion.value)) continue;
-    byItem.set(suggestion.itemId, { ...suggestion, ruleId: suggestion.ruleId.toLowerCase(), readDigest });
+    const key = keys.get(`${suggestion.itemId}|${suggestion.field}`);
+    if (key === undefined || byItem.has(suggestion.itemId) || valueIsSensitive(suggestion.value)) continue;
+    byItem.set(suggestion.itemId, { ...suggestion, ruleId: suggestion.ruleId.toLowerCase(),
+      readDigest: key.readDigest, contextDigest: key.contextDigest });
   }
   return byItem;
 }
@@ -338,10 +366,11 @@ export function displayedSuggestions(list: readonly ShownSuggestion[], payload: 
  * Whether staff took each suggestion that was shown on a linked item: taken when the saved value is the suggested
  * list value. One outcome per rule (not taken wins: the database records one showing per rule and validation).
  */
-export interface Showing { ruleId: string; outcome: 'accepted' | 'rejected'; field: LearningField; readDigest: string }
+export interface Showing extends ReadingKey { ruleId: string; outcome: 'accepted' | 'rejected' }
 
 export function showingsFor(pairs: readonly FieldPair[],
-  shown: ReadonlyMap<string, Pick<BoundSuggestion, 'ruleId' | 'field' | 'value' | 'readDigest'>>): Showing[] {
+  shown: ReadonlyMap<string, Pick<BoundSuggestion, 'ruleId' | 'field' | 'value' | 'readDigest' | 'contextDigest'>>):
+  Showing[] {
   const outcomes = new Map<string, Showing>();
   for (const pair of pairs) {
     const suggestion = shown.get(pair.itemId);
@@ -349,7 +378,7 @@ export function showingsFor(pairs: readonly FieldPair[],
     const taken = listValue(pair.field, pair.saved) === suggestion.value;
     if (outcomes.get(suggestion.ruleId)?.outcome !== 'rejected') {
       outcomes.set(suggestion.ruleId, { ruleId: suggestion.ruleId, outcome: taken ? 'accepted' : 'rejected',
-        field: suggestion.field, readDigest: suggestion.readDigest });
+        field: suggestion.field, readDigest: suggestion.readDigest, contextDigest: suggestion.contextDigest });
     }
   }
   return [...outcomes.values()].slice(0, 200);
@@ -373,7 +402,17 @@ function pageTexts(payload: unknown): string[] {
   ]);
 }
 
-/** Whether a reading may teach and show suggestions (no sensitive item or page line on it). */
+/** Whether a stored payload is a reading at all: when it could not be loaded, nobody can say what it holds. */
+export function readingWasLoaded(payload: unknown): boolean {
+  return isRecord(payload) && Array.isArray(payload.items);
+}
+
+/** Whether a reading may teach and show suggestions (it was loaded, with no sensitive item or page line on it). */
 export function readingMayLearn(payload: unknown): boolean {
-  return !readingIsSensitive(learningItems(payload).map((item) => item.raw), pageTexts(payload));
+  return readingWasLoaded(payload) && !readingHoldsSensitive(payload);
+}
+
+/** Whether a reading holds a sensitive item or page line. */
+export function readingHoldsSensitive(payload: unknown): boolean {
+  return readingIsSensitive(learningItems(payload).map((item) => item.raw), pageTexts(payload));
 }

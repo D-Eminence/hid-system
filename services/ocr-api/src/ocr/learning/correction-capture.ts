@@ -15,8 +15,9 @@ export interface CorrectionCaptureSettings {
  * allows it. 'off' (the default) allows nothing; 'test_facilities' allows the listed facilities only (test and demo
  * facilities holding fictional records), and OcrLearningService then also records nothing unless the database confirms
  * the facility is a sealed demo or QA facility (0174 ocr.correction_capture_test_facility); 'on' allows every
- * facility, and the configuration refuses it without the reference of the owner's written permission. Looking
- * suggestions up is not recording and is not affected.
+ * facility, and the configuration refuses it without the reference of the owner's written permission, or with a list
+ * of facilities beside it (someone who lists facilities means those only). Suggestions are looked up and shown only
+ * where this allows recording too: where refusals are not recorded, a wrong rule could never be switched off.
  * Provided once by OcrModule (a factory), so the configuration is read and logged once at start-up.
  */
 export class OcrCorrectionCapture {
@@ -32,6 +33,9 @@ export class OcrCorrectionCapture {
     }
     if (this.mode === 'test_facilities' && this.facilityIds.size === 0) {
       throw new Error('OCR correction capture for test facilities needs at least one facility id');
+    }
+    if (this.mode === 'on' && this.facilityIds.size > 0) {
+      throw new Error('OCR correction capture on is for every facility and takes no list of facilities');
     }
     if (!settings) {
       // Once at start-up: the mode, how many facilities, and (when on) the permission's reference. No secrets.

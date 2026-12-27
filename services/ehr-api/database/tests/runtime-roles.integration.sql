@@ -1164,7 +1164,7 @@ declare
     "ocr.learning_overview()": "hid_identity_runtime",
     "ocr.review_outcome_summary(date,date)": "hid_identity_runtime",
     "ocr.purge_learning_showings(integer)": "hid_ocr_worker",
-    "ocr.record_reading_corrections(uuid)": "hid_ocr_runtime",
+    "ocr.record_reading_corrections(uuid,boolean)": "hid_ocr_runtime",
     "ocr.purge_deleted_reading_corrections(integer)": "hid_ocr_worker",
     "ocr.correction_capture_test_facility()": "hid_ocr_runtime",
     "ocr.reading_box(jsonb)": null,

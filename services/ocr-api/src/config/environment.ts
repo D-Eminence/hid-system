@@ -64,7 +64,8 @@ const environmentSchema = z.object({
   // decision of 2026-12-26). 'off' (the default, also when unset) records nothing. 'test_facilities' records only at
   // the facilities in OCR_CORRECTION_CAPTURE_FACILITY_IDS, which are for test and demo facilities holding fictional
   // records only. 'on' records everywhere and needs OCR_CORRECTION_CAPTURE_APPROVAL_REF, the reference of the
-  // owner's written permission, which is logged once at start-up.
+  // owner's written permission, which is logged once at start-up; it is refused with
+  // a facility list beside it, which it would ignore. Suggestions are looked up only where corrections are recorded.
   OCR_CORRECTION_CAPTURE: z.enum(['off', 'test_facilities', 'on']).default('off'),
   OCR_CORRECTION_CAPTURE_FACILITY_IDS: optionalString,
   OCR_CORRECTION_CAPTURE_APPROVAL_REF: optionalString,
@@ -102,6 +103,11 @@ const environmentSchema = z.object({
   if (environment.OCR_CORRECTION_CAPTURE === 'on' && !environment.OCR_CORRECTION_CAPTURE_APPROVAL_REF) {
     context.addIssue({ code: 'custom', path: ['OCR_CORRECTION_CAPTURE_APPROVAL_REF'],
       message: 'OCR_CORRECTION_CAPTURE=on needs the reference of the owner\'s written permission' });
+  }
+  if (environment.OCR_CORRECTION_CAPTURE === 'on' && captureFacilities.length > 0) {
+    context.addIssue({ code: 'custom', path: ['OCR_CORRECTION_CAPTURE_FACILITY_IDS'],
+      message: 'OCR_CORRECTION_CAPTURE=on is for every facility: remove OCR_CORRECTION_CAPTURE_FACILITY_IDS or use '
+        + 'test_facilities' });
   }
   if (environment.OCR_CORRECTION_CAPTURE_APPROVAL_REF !== undefined
     && !CAPTURE_APPROVAL_REF.test(environment.OCR_CORRECTION_CAPTURE_APPROVAL_REF)) {

@@ -112,7 +112,8 @@ Migrations 0172 and 0173, owner decision Q43 (`docs/INTERFACE_CONTRACT.md`
 section 57). `src/ocr/learning/learning.ts` turns an accepted review into
 observations:
 - one per changed field of a linked Pharmacy medicine (name, strength,
-  frequency) or Lab result (test, unit);
+  frequency) or Lab result (test, unit); a strength or frequency also carries
+  the digest of its medicine's name, and a unit that of its test;
 - each holds a SHA-256 digest of the value read and the saved value when it is
   a closed-list value (else NULL, a conflict). Nothing from the paper leaves
   this process.
@@ -128,17 +129,24 @@ the reader's prompt.
 
 A reading holding any item or page line of a sensitive class
 (`sensitive-classes.ts`, versioned) teaches nothing and shows nothing. A review
-that saves a sensitive value teaches nothing, and a sensitive value is never
-suggested.
+holding anything sensitive (accepted or refused fields, corrections, reason)
+teaches nothing, and a sensitive value is never suggested. v4 of the list adds
+six classes (hepatitis B and C, sexually transmitted infections, pregnancy and
+fertility, violence, dependence, self-harm) that need the owner's and the DPO's
+agreement before 0172 is signed. Change the list and 0172's copy together:
+`sensitive-classes-sql.spec.ts` compares them and runs the database suite's
+terms here too.
 
 A field where a suggestion was shown is recorded only as a showing, never as
 evidence. The database stores read digests and validation ids only as HMACs
 under its own key.
 
 Learning from a review runs after the validation committed, in its own READ
-COMMITTED transaction, so it can neither abort nor delay a save. Suggestions on
-a read run in a savepoint; neither ever fails a save or a read. The drug, diagnosis and lab lists under
-`src/ocr/learning/lists` are byte-for-byte copies of the OCR worker's;
+COMMITTED transaction that the answer does not wait for (lock wait 0.5 s,
+statement 3 s at most), so it can neither abort nor delay a save. Suggestions on
+a read run in a savepoint; neither ever fails a save or a read. They are looked
+up only where the review would be recorded (below). The drug, diagnosis and lab
+lists under `src/ocr/learning/lists` are byte-for-byte copies of the OCR worker's;
 `learning.spec.ts` checks it.
 
 ## Saving reviewers' corrections (0174), off by default
@@ -149,8 +157,8 @@ observations and showings above and the saved reading corrections of 0174
 
 | Variable | Meaning |
 | --- | --- |
-| `OCR_CORRECTION_CAPTURE` | `off` (default): nothing is recorded and no learning transaction is opened. `test_facilities`: only reviews saved at the listed facilities that the database confirms are sealed demo or QA facilities (fictional records only). `on`: every facility. |
-| `OCR_CORRECTION_CAPTURE_FACILITY_IDS` | comma-separated facility UUIDs, required (at least one) for `test_facilities`; for test and demo facilities holding fictional records only |
+| `OCR_CORRECTION_CAPTURE` | `off` (default): nothing is recorded and no learning transaction is opened. `test_facilities`: only reviews saved at the listed facilities that the database confirms are sealed demo or QA facilities (fictional records only). `on`: every facility. Suggestions are shown only where this records. |
+| `OCR_CORRECTION_CAPTURE_FACILITY_IDS` | comma-separated facility UUIDs, required (at least one) for `test_facilities`; for test and demo facilities holding fictional records only. Refused with `on` |
 | `OCR_CORRECTION_CAPTURE_APPROVAL_REF` | required for `on`: the reference of the owner's written permission to collect from real records, logged once at start-up |
 
 `OcrCorrectionCapture` (`src/ocr/learning/correction-capture.ts`) is read once
@@ -163,12 +171,15 @@ nothing if it is not, or if the question fails
 `ocr.correction_capture.test_facility_check_failed { code, jobId }`); then it
 records the observations (each with the reading's content-free facts:
 handwriting, confidence, a dose-specific check, who read it, hard page), then
-calls `ocr.record_reading_corrections(validationId)` in its own savepoint; the
-database matches the stored corrections to the reading by `itemId` and keeps
+calls `ocr.record_reading_corrections(validationId, false)` in its own
+savepoint; the database matches the stored corrections to the reading by `itemId` and keeps
 the reader's own value for the field (from the reading, not the request), the
 value saved, the field, the item and line boxes (page fractions; no image) and
-the date, with no staff id. A sensitive reading or correction records nothing
-(`hid.ocr.sensitive/v3`). A failure is logged as
+the date, with no staff id. A correction of a note is never recorded. For a
+sensitive reading or review it calls only that command, with `true`: nothing is
+recorded and the document's earlier rows are deleted. When the stored reading
+could not be loaded it records nothing (`ocr.learning.reading_not_loaded`). A
+failure is logged as
 `ocr.reading_corrections.record_failed { code, jobId }` and never fails the
 save. Rows go with the reading content at the 7-day deletion.
 

@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import {
   itemSuggestions, linkedFieldPairs, listValue, observationsFor, pairsAreSensitive, readDigest, readingMayLearn,
   readKey, showingsFor, suggestionKeys, displayedSuggestions, observationsAreSensitive, readingFacts,
-  correctionsAreSensitive, hasItemCorrections, DOSE_CHECK_REASONS,
+  correctionsAreSensitive, hasItemCorrections, DOSE_CHECK_REASONS, readingWasLoaded, reviewTextIsSensitive,
 } from './learning';
 import { itemIsSensitive, SENSITIVE_BRANDS, SENSITIVE_CLASSES_VERSION, valueIsSensitive } from './sensitive-classes';
 
@@ -74,8 +74,9 @@ describe('observations', () => {
     ] }, reading);
     const observations = observationsFor(pairs);
     expect(observations).toEqual([
-      { field: 'name', readDigest: readDigest('name', 'amoxicilin'), suggestValue: 'Amoxicillin', ...unknownFacts },
-      { field: 'strength', readDigest: readDigest('strength', '1g'), suggestValue: null, ...unknownFacts },
+      { field: 'name', readDigest: readDigest('name', 'amoxicilin'), contextDigest: null, suggestValue: 'Amoxicillin', ...unknownFacts },
+      { field: 'strength', readDigest: readDigest('strength', '1g'),
+        contextDigest: readDigest('name', 'paracetamol'), suggestValue: null, ...unknownFacts },
     ]);
     expect(JSON.stringify(observations)).not.toMatch(/Amoxicilin|Typed|one gram/);
   });
@@ -83,7 +84,7 @@ describe('observations', () => {
     const labPairs = linkedFieldPairs('LAB', { observations: [{ itemId: id(3), testName: 'Full blood count',
       unit: 'g/dL' }] }, reading);
     expect(observationsFor(labPairs)).toEqual([
-      { field: 'test', readDigest: readDigest('test', 'fcb'), suggestValue: 'Full blood count', ...unknownFacts }]);
+      { field: 'test', readDigest: readDigest('test', 'fcb'), contextDigest: null, suggestValue: 'Full blood count', ...unknownFacts }]);
     expect(linkedFieldPairs('EHR', { content: 'Amoxicillin' }, reading)).toEqual([]);
     expect(linkedFieldPairs('PHARMACY', { medicationText: 'Amoxicillin' }, reading)).toEqual([]);
     expect(linkedFieldPairs('PHARMACY', { medications: [{ itemId: id(3), medicationText: 'x' }] }, reading)).toEqual([]);
@@ -109,10 +110,48 @@ describe('what never becomes evidence', () => {
   it('two items with one key saved differently are one conflict', () => {
     expect(observationsFor(pairsOf([{ itemId: id(1), medicationText: 'Amoxicillin' },
       { itemId: id(2), medicationText: 'Ampicillin' }]))).toEqual([
-      { field: 'name', readDigest: readDigest('name', 'amoxicilin'), suggestValue: null, ...unknownFacts }]);
+      { field: 'name', readDigest: readDigest('name', 'amoxicilin'), contextDigest: null, suggestValue: null, ...unknownFacts }]);
     expect(observationsFor(pairsOf([{ itemId: id(1), medicationText: 'Amoxicillin' },
       { itemId: id(2), medicationText: 'amoxicillin' }]))).toEqual([
-      { field: 'name', readDigest: readDigest('name', 'amoxicilin'), suggestValue: 'Amoxicillin', ...unknownFacts }]);
+      { field: 'name', readDigest: readDigest('name', 'amoxicilin'), contextDigest: null, suggestValue: 'Amoxicillin', ...unknownFacts }]);
+  });
+});
+
+describe('a strength, frequency or unit counts with the medicine or test it was read beside', () => {
+  const reading = payload([medicine(1, { name: 'Amoxicilin', strength: '50 mg', frequency: 'od' }),
+    medicine(2, { name: 'Paracetamol', strength: '50 mg', frequency: 'od' }), medicine(3, { strength: '50 mg' }),
+    lab(4, { test: 'FCB', unit: 'g/l' })]);
+  it('keeps the same strength of two medicines apart, and gives a name or test no context', () => {
+    const observations = observationsFor(linkedFieldPairs('PHARMACY', { medications: [
+      { itemId: id(1), medicationText: 'Amoxicilin', strengthText: '500mg', frequencyText: 'od' },
+      { itemId: id(2), medicationText: 'Paracetamol', strengthText: '1g', frequencyText: 'bd' }] }, reading));
+    expect(observations).toEqual([
+      { field: 'strength', readDigest: readDigest('strength', '50mg'), contextDigest: readDigest('name', 'amoxicilin'),
+        suggestValue: '500mg', ...unknownFacts },
+      { field: 'strength', readDigest: readDigest('strength', '50mg'),
+        contextDigest: readDigest('name', 'paracetamol'), suggestValue: '1g', ...unknownFacts },
+      { field: 'frequency', readDigest: readDigest('frequency', 'od'),
+        contextDigest: readDigest('name', 'paracetamol'), suggestValue: 'bd', ...unknownFacts }]);
+    expect(observationsFor(linkedFieldPairs('LAB', { observations: [{ itemId: id(4), testName: 'FCB', unit: 'g/dL' }] },
+      reading))).toEqual([{ field: 'unit', readDigest: readDigest('unit', 'g/l'),
+      contextDigest: readDigest('test', 'fcb'), suggestValue: 'g/dl', ...unknownFacts }]);
+  });
+  it('sends and looks up nothing for a strength whose medicine was not read', () => {
+    expect(observationsFor(linkedFieldPairs('PHARMACY', { medications: [{ itemId: id(3), medicationText: 'Amoxicillin',
+      strengthText: '500mg' }] }, reading))).toEqual([]);
+    expect(suggestionKeys(reading).filter((key) => key.itemId === id(3))).toEqual([]);
+  });
+  it('shows a strength suggestion beside its own medicine only', () => {
+    const rule = { field: 'strength' as const, readDigest: readDigest('strength', '50mg'),
+      contextDigest: readDigest('name', 'amoxicilin'), ruleId: 'r', scope: 'facility' as const, value: '500mg' };
+    expect([...itemSuggestions(suggestionKeys(reading), [rule]).keys()]).toEqual([id(1)]);
+  });
+});
+
+describe('a reading that could not be loaded', () => {
+  it.each([undefined, null, 'text', {}, { items: 'none' }])('%p neither teaches nor shows anything', (stored) => {
+    expect(readingWasLoaded(stored)).toBe(false);
+    expect(readingMayLearn(stored)).toBe(false);
   });
 });
 
@@ -163,13 +202,14 @@ describe('what the reading says about each item (0174, content-free)', () => {
       { itemId: id(1), medicationText: 'Amoxicillin', strengthText: '500mg', frequencyText: 'tds' }] }, reading);
     const observations = observationsFor(pairs, new Map(), readingFacts(reading, provenance));
     expect(observations).toEqual([
-      { field: 'name', readDigest: readDigest('name', 'amoxicilin'), suggestValue: 'Amoxicillin',
+      { field: 'name', readDigest: readDigest('name', 'amoxicilin'), contextDigest: null, suggestValue: 'Amoxicillin',
         sourceHandwritten: true, readingConfidence: 'check_carefully', doseSpecificFlag: true, readBy: 'reread',
         hardPage: true },
-      { field: 'strength', readDigest: readDigest('strength', '50mg'), suggestValue: '500mg',
+      { field: 'strength', readDigest: readDigest('strength', '50mg'),
+        contextDigest: readDigest('name', 'amoxicilin'), suggestValue: '500mg',
         sourceHandwritten: true, readingConfidence: 'check_carefully', doseSpecificFlag: true, readBy: 'reread',
         hardPage: true }]);
-    expect(Object.keys(observations[0]!).sort()).toEqual(['doseSpecificFlag', 'field', 'hardPage', 'readBy',
+    expect(Object.keys(observations[0]!).sort()).toEqual(['contextDigest', 'doseSpecificFlag', 'field', 'hardPage', 'readBy',
       'readDigest', 'readingConfidence', 'sourceHandwritten', 'suggestValue']);
     expect(JSON.stringify(observations)).not.toMatch(/Fictional|Amoxicilin|p1-l1|0\.1/);
   });
@@ -179,7 +219,7 @@ describe('what the reading says about each item (0174, content-free)', () => {
       { itemId: id(1), medicationText: 'Amoxicillin' }, { itemId: id(2), medicationText: 'Amoxicillin' }] }, reading)
       .filter((pair) => pair.field === 'name');
     expect(observationsFor(pairs, new Map(), readingFacts(reading, provenance))).toEqual([
-      { field: 'name', readDigest: readDigest('name', 'amoxicilin'), suggestValue: 'Amoxicillin',
+      { field: 'name', readDigest: readDigest('name', 'amoxicilin'), contextDigest: null, suggestValue: 'Amoxicillin',
         sourceHandwritten: true, readingConfidence: 'check_carefully', doseSpecificFlag: true, readBy: 'reread',
         hardPage: true }]);
   });
@@ -194,10 +234,22 @@ describe('corrections of a review (0174)', () => {
       newValue: '500mg' }])).toBe(false);
     expect(correctionsAreSensitive(undefined)).toBe(false);
   });
-  it('only a correction naming an item can be matched to the reading', () => {
-    expect(hasItemCorrections([{ itemId: id(1), field: 'reading' }])).toBe(true);
-    expect(hasItemCorrections([{ field: 'reading', originalValue: 'a', correctedValue: 'b' }, 'x'])).toBe(false);
-    expect(hasItemCorrections({})).toBe(false);
+  it('so does a sensitive word in the fields refused or in the reason', () => {
+    expect(reviewTextIsSensitive({ medications: [] }, [{ field: 'name', value: 'Truvada' }], 'Checked')).toBe(true);
+    expect(reviewTextIsSensitive({}, [], 'Copied from the ART clinic card')).toBe(true);
+    expect(reviewTextIsSensitive({ medications: [{ medicationText: 'Amoxicillin' }] }, ['x'], 'Checked')).toBe(false);
+  });
+  it('only a correction naming an item of the reading can be recorded, and never one of a note', () => {
+    const reading = payload([medicine(1, { name: 'Amoxicilin' }), lab(2, { test: 'FBC' }),
+      { id: id(3), kind: 'note', asWritten: 'Fictional note', fields: {} }]);
+    expect(hasItemCorrections([{ itemId: id(1), field: 'reading' }], reading)).toBe(true);
+    expect(hasItemCorrections([{ itemId: id(3), field: 'reading' }, { itemId: id(2), field: 'result' }], reading))
+      .toBe(true);
+    expect(hasItemCorrections([{ itemId: id(3), field: 'reading' }], reading)).toBe(false);
+    expect(hasItemCorrections([{ itemId: id(9), field: 'reading' }], reading)).toBe(false);
+    expect(hasItemCorrections([{ field: 'reading', originalValue: 'a', correctedValue: 'b' }, 'x'], reading)).toBe(false);
+    expect(hasItemCorrections({}, reading)).toBe(false);
+    expect(hasItemCorrections([{ itemId: id(1), field: 'reading' }], undefined)).toBe(false);
   });
 });
 
@@ -206,8 +258,9 @@ describe('suggestions and showings', () => {
     medicine(2, { name: 'Paracetamol', strength: '1g' })]);
   const keys = suggestionKeys(reading);
   const rules = [
-    { field: 'strength' as const, readDigest: readDigest('strength', '500mg'), ruleId: 'r-strength', scope: 'facility' as const, value: '250mg' },
-    { field: 'name' as const, readDigest: readDigest('name', 'amoxicilin'), ruleId: 'r-name', scope: 'platform' as const, value: 'Amoxicillin' },
+    { field: 'strength' as const, readDigest: readDigest('strength', '500mg'),
+      contextDigest: readDigest('name', 'amoxicilin'), ruleId: 'r-strength', scope: 'facility' as const, value: '250mg' },
+    { field: 'name' as const, readDigest: readDigest('name', 'amoxicilin'), contextDigest: null, ruleId: 'r-name', scope: 'platform' as const, value: 'Amoxicillin' },
   ];
   it('never shows a sensitive suggestion, whatever a rule holds', () => {
     const sensitive = [{ ...rules[1]!, value: 'Lamivudine' }];
@@ -220,7 +273,7 @@ describe('suggestions and showings', () => {
     expect(shown.has(id(2))).toBe(false);
   });
   const ruleId = '33333333-3333-4333-8333-333333333333';
-  const nameKey = { field: 'name' as const, readDigest: readDigest('name', 'amoxicilin') };
+  const nameKey = { field: 'name' as const, readDigest: readDigest('name', 'amoxicilin'), contextDigest: null };
   it('counts a displayed suggestion taken when the saved value is the suggested list value', () => {
     const shown = displayedSuggestions([{ itemId: id(1), ruleId, field: 'name', value: 'Amoxicillin' }], reading);
     const taken = linkedFieldPairs('PHARMACY', { medications: [{ itemId: id(1), medicationText: 'amoxicillin' }] }, reading);
@@ -244,10 +297,10 @@ describe('suggestions and showings', () => {
     const observations = observationsFor(pairs);
     expect(observations).toHaveLength(1);
     expect(observationsAreSensitive(observations)).toBe(true);
-    expect(observationsAreSensitive([{ field: 'test', readDigest: 'x', suggestValue: 'Acid-fast bacilli (AFB)',
+    expect(observationsAreSensitive([{ field: 'test', readDigest: 'x', contextDigest: null, suggestValue: 'Acid-fast bacilli (AFB)',
       ...unknownFacts }])).toBe(true);
-    expect(observationsAreSensitive([{ field: 'name', readDigest: 'x', suggestValue: 'Amoxicillin', ...unknownFacts },
-      { field: 'name', readDigest: 'y', suggestValue: null, ...unknownFacts }])).toBe(false);
+    expect(observationsAreSensitive([{ field: 'name', readDigest: 'x', contextDigest: null, suggestValue: 'Amoxicillin', ...unknownFacts },
+      { field: 'name', readDigest: 'y', contextDigest: null, suggestValue: null, ...unknownFacts }])).toBe(false);
   });
 });
 
@@ -280,7 +333,7 @@ describe('sensitive classes', () => {
   it('leaves ordinary items alone', () => {
     expect(readingMayLearn(payload([medicine(1, { name: 'Amoxicillin', strength: '500mg' }),
       lab(2, { test: 'FBC' }), { id: id(3), kind: 'diagnosis', asWritten: 'Malaria', fields: {} }]))).toBe(true);
-    expect(SENSITIVE_CLASSES_VERSION).toBe('hid.ocr.sensitive/v3');
+    expect(SENSITIVE_CLASSES_VERSION).toBe('hid.ocr.sensitive/v4');
   });
   it.each(['Atripla', 'Truvada 1 tab daily', 'TRUVADA', 'Kaletra 2 tabs bd', 'Aluvia', 'Descovy', 'Biktarvy',
     'Triumeq', 'Combivir', 'Trizivir', 'Symfi Lo', 'Odefsey', 'Genvoya', 'Stribild', 'Juluca', 'Dovato', 'Duovir-N',
@@ -308,7 +361,7 @@ describe('sensitive classes', () => {
     expect(readingMayLearn({ ...payload([medicine(1, { name: 'Paracetamol' })]),
       pages: [{ page: 1, lines: [{ id: 'p1-l1', text: `Plan: ${value}` }] }] })).toBe(false);
   });
-  it.each(['Hb 11.2', 'HbA1c', 'HBsAg', 'Mental status alert', 'Kochia', 'Haktan'])(
+  it.each(['Hb 11.2', 'HbA1c', 'Mental status alert', 'Kochia', 'Haktan'])(
     'leaves %s alone (v3 words are whole words)', (value) => {
       expect(valueIsSensitive(value)).toBe(false);
     });

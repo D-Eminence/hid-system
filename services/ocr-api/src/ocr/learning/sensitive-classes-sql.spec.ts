@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { SENSITIVE_BRANDS, SENSITIVE_GENERICS, SENSITIVE_WORD_PATTERNS } from './sensitive-classes';
+import { comparable, itemIsSensitive, SENSITIVE_BRANDS, SENSITIVE_GENERICS, SENSITIVE_WORD_PATTERNS, textIsSensitive,
+  valueIsSensitive } from './sensitive-classes';
 
 /**
  * 0172's ocr.learning_value_sensitive is the database's own copy of this list (review of 2026-11-12: the database
@@ -28,5 +29,60 @@ describe('the database copy of the sensitive-class list (0172)', () => {
   });
   it('holds the same word patterns, in order', () => {
     expect(sqlArray('words')).toEqual([...SENSITIVE_WORD_PATTERNS]);
+  });
+});
+
+/**
+ * The terms of both reviews of 2026-12-27 and ordinary items, as 0172's database suite holds them. The suite runs them
+ * against ocr.learning_value_sensitive in PostgreSQL's regular expressions; this runs the very same list against
+ * ocr-api's copy in JavaScript's, so a pattern the two read differently fails one of them.
+ */
+const suite = readFileSync(join(__dirname,
+  '../../../../ehr-api/test/database/ocr-correction-observations.integration.sql'), 'utf8');
+
+function suiteTerms(marker: 'sensitive' | 'ordinary'): string[] {
+  const start = suite.indexOf(`array[ -- ${marker} terms`);
+  expect(start).toBeGreaterThan(-1);
+  const list = suite.slice(suite.indexOf('\n', start), suite.indexOf(']::text[]', start))
+    .split('\n').filter((line) => !line.trim().startsWith('--')).join('\n');
+  return [...list.matchAll(/'((?:[^']|'')*)'/g)].map((match) => match[1]!.replace(/''/g, "'"));
+}
+
+describe('the terms the database suite runs, against ocr-api\'s copy', () => {
+  const sensitive = suiteTerms('sensitive');
+  const ordinary = suiteTerms('ordinary');
+
+  it('has the terms of both reviews and more than 29 ordinary items', () => {
+    expect(sensitive).toEqual(expect.arrayContaining(['Human immunodeficiency virus', 'H.I.V.', 'HIV1/2', 'CD 4',
+      'antiretroviral', 'T.B.', 'P.T.B', 'MDRTB', '2RHZE/4RH', 'Pott\'s spine', '3HP', 'Retro +ve', 'TLD1', 'DTG50',
+      'HbAS', 'Artane']));
+    expect(ordinary).toEqual(expect.arrayContaining(['Amlodipine 5mg od', 'Malaria', 'Hb 11.2 g/dL']));
+    expect(ordinary.length).toBeGreaterThan(29);
+  });
+  it('finds every sensitive term, in the middle of a line and in capitals too', () => {
+    expect(sensitive.filter((term) => !textIsSensitive(term) || !textIsSensitive(`Plan: ${term}, review`)
+      || !textIsSensitive(term.toUpperCase()))).toEqual([]);
+  });
+  it('leaves every ordinary term alone, looked up on the medicine and diagnosis lists too', () => {
+    expect(ordinary.filter((term) => textIsSensitive(term) || valueIsSensitive(term))).toEqual([]);
+    expect(ordinary.filter((term) => itemIsSensitive({ id: 'it-00000000000afb12', kind: 'medicine', asWritten: term,
+      fields: { name: term } }))).toEqual([]);
+  });
+  it('has a term for every word pattern, so none is untested', () => {
+    const plain = sensitive.map(comparable);
+    expect(SENSITIVE_WORD_PATTERNS.filter((pattern) => {
+      const alone = new RegExp(`(?<![a-z])(?:${pattern})(?![a-z])`);
+      return !plain.some((term) => alone.test(term));
+    })).toEqual([]);
+  });
+  it('uses only what both dialects read alike', () => {
+    for (const pattern of SENSITIVE_WORD_PATTERNS) {
+      expect(pattern).toBe(pattern.toLowerCase());
+      expect(pattern.replace(/\\\./g, '')).not.toMatch(/\\|\(\?[^:]|\^|\$|\[\[/);
+    }
+  });
+  it('finds a term behind invisible characters and typographic spaces', () => {
+    expect(['H\u200bIV', 'T\u00adB', 'viral\u00a0load', 'viral\n\tload', '', ' \n\t'].map(textIsSensitive))
+      .toEqual([true, true, true, true, false, false]);
   });
 });

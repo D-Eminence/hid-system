@@ -307,9 +307,10 @@ export class OcrService {
       for (const row of result.rows) {
         const view = projectExtraction(row, contentDeleted);
         // Learning (0173): an active rule's suggestion beside an item's field, "Possibly X? Check the paper".
-        // Never for a deleted source or a sensitive reading; nothing on failure.
+        // Never for a deleted source or a sensitive reading, nor where the review would not be recorded; nothing on
+        // failure.
         const suggestions = contentDeleted || view.paperReading.items.length === 0 ? new Map()
-          : await this.learning.suggestionsFor(client, jobId, row.structuredPayload);
+          : await this.learning.suggestionsFor(client, jobId, context.facilityId, row.structuredPayload);
         items.push(suggestions.size === 0 ? view : { ...view, paperReading: { ...view.paperReading,
           items: view.paperReading.items.map((item) => {
             const suggestion = suggestions.get(item.id);
@@ -422,6 +423,7 @@ export class OcrService {
       if (!validationId) throw new DomainProblem(503, 'OCR_VALIDATION_NOT_CREATED', 'OCR validation could not be created');
       learningReview = { jobId, validationId, facilityId: context.facilityId, disposition: input.disposition,
         targetDomain: input.targetDomain, acceptedFields: input.acceptedFields, corrections: input.corrections,
+        rejectedFields: input.rejectedFields, reason: input.reason,
         payload: reviewedPayload, provenance: reviewedProvenance, shownSuggestions: input.shownSuggestions };
       const updated = await client.query<OcrJobRow>(
         `update ocr.jobs set status = $5, completed_at = clock_timestamp(),
@@ -442,17 +444,21 @@ export class OcrService {
     }, { isolationLevel: 'SERIALIZABLE' });
     // Learning (0172/0173) and the saved corrections (0174) after the save committed, in their own READ COMMITTED
     // transaction, only where OCR_CORRECTION_CAPTURE allows it for this facility (off by default: no transaction at
-    // all). It can neither abort nor delay the save; a failure is logged with a code.
+    // all). Not awaited: the clinician's answer neither waits for it nor fails with it.
     const review = learningReview;
-    if (review && this.learning.capturesAt(review.facilityId)) {
-      try {
-        await this.database.withTransaction(context, (client) => this.learning.learnFromReview(client, review),
-          { isolationLevel: 'READ COMMITTED' });
-      } catch {
-        this.logger.warn(JSON.stringify({ event: 'ocr.learning.review_failed', code: 'transaction_failed', jobId }));
-      }
-    }
+    if (review && this.learning.capturesAt(review.facilityId)) void this.learnAfterSave(review, context);
     return saved;
+  }
+
+  /** Never rejects: a failure is logged with a code and the job id, and the review stays saved. */
+  private async learnAfterSave(review: LearningReview, context: DataAccessContext): Promise<void> {
+    try {
+      await this.database.withTransaction(context, (client) => this.learning.learnFromReview(client, review),
+        { isolationLevel: 'READ COMMITTED' });
+    } catch {
+      this.logger.warn(JSON.stringify({ event: 'ocr.learning.review_failed', code: 'transaction_failed',
+        jobId: review.jobId }));
+    }
   }
 
   async listValidations(jobId: string, context: DataAccessContext) {

@@ -12,7 +12,7 @@ import { ValidateOcrJobDto } from '../dto/validate-ocr-job.dto';
 import type { OcrPublicationSwitch } from '../ocr-publication-switch';
 import type { OcrReadingSwitch } from '../ocr-reading-switch';
 import { OcrService } from '../ocr.service';
-import { OcrLearningService } from '../learning/learning.service';
+import { LEARNING_LIMITS_SQL, OcrLearningService } from '../learning/learning.service';
 import { OcrCorrectionCapture, type CorrectionCaptureSettings } from '../learning/correction-capture';
 
 // Fictional data only.
@@ -69,6 +69,7 @@ function harness(options: { extractionError?: Error; replay?: Record<string, unk
     if (sql.includes('coalesce(max(validation_version), 0) + 1')) return rows([{ version: 1 }]);
     if (sql.includes('insert into ocr.validations')) return rows([{ id: '90000000-0000-4000-8000-000000000001' }]);
     if (sql.includes('update ocr.jobs set status = $5')) return rows([{ ...job, status: 'validated', row_version: '5' }]);
+    if (sql === LEARNING_LIMITS_SQL) return rows([{}]);
     if (/^select ocr\.(record_correction_observations|learning_after_validation|record_reading_corrections)\(/.test(sql)) {
       return rows([{}]);
     }
@@ -104,6 +105,9 @@ const body = (overrides: Partial<ValidateOcrJobDto> = {}): ValidateOcrJobDto => 
   purpose: 'healthcare-operations', reviewConfirmed: true, missedItems: 0,
   removedItems: [{ itemId: 'it-00000000000000b2', removalReason: 'not_on_paper' }], ...overrides });
 
+/** The learning transaction is not awaited by validate(); the mocks answer at once, so a few turns finish it. */
+const learningDone = async () => { for (let turn = 0; turn < 5; turn += 1) await new Promise(setImmediate); };
+
 describe('OCR learning after the validation (0172/0173, 0174)', () => {
   const testFacility: CorrectionCaptureSettings = { mode: 'test_facilities', facilityIds: [context.facilityId] };
 
@@ -121,25 +125,27 @@ describe('OCR learning after the validation (0172/0173, 0174)', () => {
     const { service, database } = harness({ capture: { mode: 'test_facilities',
       facilityIds: ['10000000-0000-4000-8000-0000000000ff'] } });
     await service.validate(jobId, body(), 'ocr-review-learning-key-0003', context);
+    await learningDone();
     expect((database.withTransaction as jest.Mock).mock.calls).toHaveLength(1);
   });
 
   it('runs in its own READ COMMITTED transaction after the SERIALIZABLE save, never inside it', async () => {
     const { service, calls, database } = harness({ capture: testFacility });
     await service.validate(jobId, body(), 'ocr-review-learning-key-0001', context);
+    await learningDone();
     const options = (database.withTransaction as jest.Mock).mock.calls.map((call) => call[2]);
     expect(options).toEqual([{ isolationLevel: 'SERIALIZABLE' }, { isolationLevel: 'READ COMMITTED' }]);
     const update = calls.findIndex(([sql]) => sql.includes('update ocr.jobs set status = $5'));
     const learning = calls.findIndex(([sql]) => sql === 'savepoint ocr_learning_review');
-    const corrections = calls.findIndex(([sql]) => sql === 'select ocr.record_reading_corrections($1)');
+    const corrections = calls.findIndex(([sql]) => sql === 'select ocr.record_reading_corrections($1, $2)');
     expect(update).toBeGreaterThan(-1);
     expect(learning).toBeGreaterThan(update);
     expect(corrections).toBeGreaterThan(learning);
-    expect(calls[corrections]![1]).toEqual(['90000000-0000-4000-8000-000000000001']);
+    expect(calls[corrections]![1]).toEqual(['90000000-0000-4000-8000-000000000001', false]);
     // The observations carry the reading's content-free facts (the provenance's hard pages included).
     const observations = calls.find(([sql]) => sql.startsWith('select ocr.record_correction_observations'));
-    expect(Object.keys(JSON.parse(String(observations![1][1]))[0]).sort()).toEqual(['doseSpecificFlag', 'field',
-      'hardPage', 'readBy', 'readDigest', 'readingConfidence', 'sourceHandwritten', 'suggestValue']);
+    expect(Object.keys(JSON.parse(String(observations![1][1]))[0]).sort()).toEqual(['contextDigest',
+      'doseSpecificFlag', 'field', 'hardPage', 'readBy', 'readDigest', 'readingConfidence', 'sourceHandwritten', 'suggestValue']);
   });
 
   it('answers the saved validation when the reading corrections call fails', async () => {
@@ -147,12 +153,28 @@ describe('OCR learning after the validation (0172/0173, 0174)', () => {
     const client = (calls as unknown as { push: (call: [string, unknown[]]) => number });
     const push = client.push.bind(calls);
     client.push = (call) => {
-      if (call[0] === 'select ocr.record_reading_corrections($1)') throw Object.assign(new Error('x'), { code: '42883' });
+      if (call[0] === 'select ocr.record_reading_corrections($1, $2)') throw Object.assign(new Error('x'), { code: '42883' });
       return push(call);
     };
     await expect(service.validate(jobId, body(), 'ocr-review-learning-key-0004', context)).resolves.toMatchObject({
       validationId: '90000000-0000-4000-8000-000000000001', disposition: 'validated' });
+    await learningDone();
     expect(calls.map(([sql]) => sql)).toContain('rollback to savepoint ocr_reading_corrections');
+  });
+
+  it('answers without waiting for a learning transaction that hangs', async () => {
+    const { service, database } = harness({ capture: testFacility });
+    const original = (database.withTransaction as jest.Mock).getMockImplementation()!;
+    let started = false;
+    (database.withTransaction as jest.Mock).mockImplementation((c: DataAccessContext,
+      operation: (db: PoolClient) => Promise<unknown>, options?: { isolationLevel?: string }) => {
+      if (options?.isolationLevel !== 'READ COMMITTED') return original(c, operation, options);
+      started = true;
+      return new Promise(() => undefined);
+    });
+    await expect(service.validate(jobId, body(), 'ocr-review-learning-key-0005', context)).resolves.toMatchObject({
+      disposition: 'validated' });
+    expect(started).toBe(true);
   });
 
   it('answers the saved validation even when the learning transaction fails', async () => {

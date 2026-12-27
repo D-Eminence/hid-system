@@ -25,8 +25,9 @@
 --    doseText, frequencyText for a medicine, test and result for a lab
 --    result, reading for any item); value_read (the reader's own value for
 --    that field, from the stored reading, never from the browser: the
---    medicine's name, strength or frequency; NULL for doseText, as the reader
---    keeps the amount in strength and reads no dose apart from it; the lab
+--    medicine's name, the amount written (which may be a strength or a dose:
+--    the reader keeps both in one field, so it is the value read for
+--    strengthText, and doseText has none) or its frequency; the lab
 --    result's test, or its value and unit joined by a space; for reading, the
 --    item's plain reading, else its words as written; NULL where the reader
 --    read none) and value_saved (the review's accepted value for that field
@@ -70,7 +71,8 @@
 --    id beyond what 0172 already keyed.
 -- 3. Functions (SECURITY DEFINER, search_path pinned, owned by the OCR
 --    functions' owner, EXECUTE revoked from PUBLIC):
---    - ocr.record_reading_corrections(validation) -> integer (rows added),
+--    - ocr.record_reading_corrections(validation, sensitive) -> integer (rows
+--      added),
 --      for ocr-api (hid_ocr_runtime): 0172's session and validation checks (a
 --      session naming a facility and an active membership there holding
 --      ocr.validation.write; an accepted validation of that facility, made by
@@ -83,15 +85,18 @@
 --      a note, whose field is not one of the list above or does not fit the
 --      item's kind, or that changed nothing, is ignored. It records nothing
 --      (0) when the reading holds no item (also once its content was
---      deleted). When the document is sensitive by any of its readings or
---      reviews (ocr.reading_document_sensitive) it records nothing and, in
---      the same call, deletes the document's earlier rows here and the
---      ocr.correction_observations of its validations: so ocr-api calls it
---      for every accepted review it would record for, a sensitive one
---      included. Idempotent per validation, item and field; at most 1000
---      corrections are read. Where its owner does not bypass ehr.documents'
---      row-level security the 7-day deletion cannot find a document, so it
---      refuses (55000) rather than save what nothing would delete.
+--      deleted). When the document is sensitive, by any of its readings or
+--      reviews (ocr.reading_document_sensitive) or because ocr-api says so
+--      (sensitive true, or NULL: ocr-api's check also finds a sensitive
+--      medicine or diagnosis by looking its name up, which the one here
+--      cannot), it records nothing and, in the same call, deletes the
+--      document's earlier rows here and the ocr.correction_observations of
+--      its validations: so ocr-api calls it for every accepted review it would
+--      record for, a sensitive one included. Idempotent per validation, item
+--      and field; at most 1000 corrections are read. Where its owner does not
+--      bypass ehr.documents' row-level security the 7-day deletion cannot find
+--      a document, so it refuses (55000) rather than save what nothing would
+--      delete.
 --    - ocr.purge_deleted_reading_corrections(limit 1-100000) -> integer, for
 --      the OCR worker (an account holding ocr_worker), which calls it with
 --      its 7-day source sweep: deletes up to that many rows whose
@@ -182,7 +187,7 @@ declare
 begin
   -- a. Not applied yet (nor partly present); asked before the bodies below.
   if to_regclass('ocr.reading_corrections') is not null
-     or to_regprocedure('ocr.record_reading_corrections(uuid)') is not null
+     or to_regprocedure('ocr.record_reading_corrections(uuid,boolean)') is not null
      or to_regprocedure('ocr.purge_deleted_reading_corrections(integer)') is not null
      or to_regprocedure('ocr.reading_box(jsonb)') is not null
      or to_regprocedure('ocr.reading_document_sensitive(uuid)') is not null
@@ -209,7 +214,7 @@ begin
     from (values
       ('ocr.record_correction_observations(uuid,jsonb)', '54819046c5286311e65ebc5bfe31202d'),
       ('ocr.purge_worker_source_document(uuid,integer,text)', 'b72d21e81fa6f443294720ba896c6ec4'),
-      ('ocr.learning_value_sensitive(text)', '3872d12ae08003c4e4d7376c0f88b611'),
+      ('ocr.learning_value_sensitive(text)', '322fe4d34c180548464a582edaa6e821'),
       ('platform.current_account_id()', 'b715ffe72856836d13ab16656fa6e94a'),
       ('platform.current_actor_subject()', 'cf14c2d4a16d44a79ea9dbef9dc79c2b'),
       ('platform.current_facility_id()', 'c4a7c2989e83d9cedbf1f7b785a5aaed'),
@@ -428,8 +433,9 @@ $$;
 
 -- Append-only, as the OCR evidence tables: no UPDATE or TRUNCATE, and a
 -- DELETE only by the OCR functions' owner, of rows whose extraction's content
--- is already deleted or whose document is sensitive (checked once for the
--- statement, not for each row).
+-- is already deleted or whose document is sensitive (by the check above,
+-- asked once for the statement, not for each row, or as the record command
+-- names it for its own delete in app.ocr_sensitive_document).
 create function ocr.reading_corrections_append_only()
 returns trigger
 language plpgsql
@@ -453,6 +459,7 @@ begin
           where not exists (select 1 from ocr.extractions extraction
                              where extraction.id = removed.extraction_id
                                and extraction.structured_payload = '{}'::jsonb)
+            and removed.document_id::text is distinct from current_setting('app.ocr_sensitive_document', true)
             and not ocr.reading_document_sensitive(removed.document_id))) then
     raise exception using errcode = '55000', message = 'OCR reading corrections are append-only';
   end if;
@@ -467,7 +474,7 @@ create trigger ocr_reading_corrections_delete_check after delete on ocr.reading_
   referencing old table as removed_rows
   for each statement execute function ocr.reading_corrections_delete_check();
 
-create function ocr.record_reading_corrections(requested_validation_id uuid)
+create function ocr.record_reading_corrections(requested_validation_id uuid, requested_sensitive boolean)
 returns integer
 language plpgsql volatile security definer
 set search_path = pg_catalog, ocr, auth, platform, pg_temp
@@ -519,9 +526,13 @@ begin
     raise exception using errcode = 'P0002', message = 'Validation not found';
   end if;
   -- A document any reading or review of which touches a sensitive class keeps
-  -- nothing, whatever an earlier review recorded.
-  if ocr.reading_document_sensitive(validation_row.document_id) then
+  -- nothing, whatever an earlier review recorded. The caller's own check is
+  -- wider than the one here (it also looks names up on its lists), so it says
+  -- what it found; not said counts as sensitive.
+  if coalesce(requested_sensitive, true) or ocr.reading_document_sensitive(validation_row.document_id) then
+    perform set_config('app.ocr_sensitive_document', validation_row.document_id::text, true);
     delete from ocr.reading_corrections earlier where earlier.document_id = validation_row.document_id;
+    perform set_config('app.ocr_sensitive_document', '', true);
     select key_row.key into strict learning_key from ocr.learning_key key_row where key_row.id = 1;
     delete from ocr.correction_observations earlier
      where earlier.validation_key in (
@@ -931,7 +942,7 @@ begin
     execute format('alter function ocr.reading_document_sensitive(uuid) owner to %I', ocr_owner);
     execute format('alter function ocr.reading_corrections_append_only() owner to %I', ocr_owner);
     execute format('alter function ocr.reading_corrections_delete_check() owner to %I', ocr_owner);
-    execute format('alter function ocr.record_reading_corrections(uuid) owner to %I', ocr_owner);
+    execute format('alter function ocr.record_reading_corrections(uuid,boolean) owner to %I', ocr_owner);
     execute format('alter function ocr.purge_deleted_reading_corrections(integer) owner to %I', ocr_owner);
     execute format('alter function ocr.correction_capture_test_facility() owner to %I', ocr_owner);
   end if;
@@ -947,10 +958,10 @@ create policy reading_corrections_owner on ocr.reading_corrections for all
 
 revoke all on function ocr.reading_box(jsonb), ocr.reading_document_sensitive(uuid),
   ocr.reading_corrections_append_only(), ocr.reading_corrections_delete_check(),
-  ocr.record_reading_corrections(uuid), ocr.purge_deleted_reading_corrections(integer),
+  ocr.record_reading_corrections(uuid,boolean), ocr.purge_deleted_reading_corrections(integer),
   ocr.correction_capture_test_facility() from public;
 
-comment on function ocr.record_reading_corrections(uuid) is
+comment on function ocr.record_reading_corrections(uuid,boolean) is
   '0174: ocr-api records the corrected fields of one accepted validation (its own, of the last 10 minutes), matched to the reading''s items by itemId, with the value read, boxes, flags and versions taken from the reading and the value saved from the review''s accepted fields where they hold it; never a note or an unchanged field; for a sensitive document nothing, and its earlier rows and observations are deleted; refused (55000) where the owner does not bypass row-level security; idempotent.';
 comment on function ocr.purge_deleted_reading_corrections(integer) is
   '0174: the OCR worker deletes reading corrections whose extraction''s content is already deleted, up to the limit; 55000 when rows remain that the 7-day deletion cannot reach (an owner that does not bypass row-level security).';
@@ -980,7 +991,7 @@ begin
     select * from (values
       ('hid_ocr_runtime', 'usage on schema ocr'),
       ('hid_ocr_worker', 'usage on schema ocr'),
-      ('hid_ocr_runtime', 'execute on function ocr.record_reading_corrections(uuid)'),
+      ('hid_ocr_runtime', 'execute on function ocr.record_reading_corrections(uuid,boolean)'),
       ('hid_ocr_runtime', 'execute on function ocr.correction_capture_test_facility()'),
       ('hid_ocr_worker', 'execute on function ocr.purge_deleted_reading_corrections(integer)'))
       grant_row(grantee, privilege)
@@ -999,7 +1010,7 @@ declare
 begin
   select string_agg(proc.oid::regprocedure::text, ', ') into mismatch
     from pg_proc proc
-   where proc.oid in ('ocr.record_reading_corrections(uuid)'::regprocedure,
+   where proc.oid in ('ocr.record_reading_corrections(uuid,boolean)'::regprocedure,
        'ocr.purge_deleted_reading_corrections(integer)'::regprocedure,
        'ocr.correction_capture_test_facility()'::regprocedure,
        'ocr.record_correction_observations(uuid,jsonb)'::regprocedure,

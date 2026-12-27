@@ -2384,10 +2384,10 @@ revoke all on ocr.learning_rules, ocr.learning_rule_showings, ocr.learning_switc
 -- record command and 0112 purge keep their grants above. 0174 makes the same
 -- grants.
 grant usage on schema ocr to hid_ocr_runtime, hid_ocr_worker;
-grant execute on function ocr.record_reading_corrections(uuid), ocr.correction_capture_test_facility()
+grant execute on function ocr.record_reading_corrections(uuid,boolean), ocr.correction_capture_test_facility()
   to hid_ocr_runtime;
 grant execute on function ocr.purge_deleted_reading_corrections(integer) to hid_ocr_worker;
-revoke all on function ocr.record_reading_corrections(uuid), ocr.purge_deleted_reading_corrections(integer),
+revoke all on function ocr.record_reading_corrections(uuid,boolean), ocr.purge_deleted_reading_corrections(integer),
   ocr.reading_box(jsonb), ocr.reading_document_sensitive(uuid), ocr.reading_corrections_append_only(),
   ocr.reading_corrections_delete_check(), ocr.correction_capture_test_facility() from public;
 revoke all on ocr.reading_corrections from public;

@@ -14700,11 +14700,33 @@ is learned from:
 - rejections;
 - any document whose reading holds a sensitive item or page line. The classes
   are ARVs and HIV (PrEP and PEP included), TB, psychiatric and sickle cell,
-  with generic and brand names, words, regimens and tests;
+  and, since v4, hepatitis B and C; sexually transmitted infections; pregnancy,
+  pregnancy loss, fertility and contraception; sexual and domestic violence;
+  alcohol and drug dependence; suicide and self-harm, each with generic and
+  brand names, words, regimens and tests;
   `services/ocr-api/src/ocr/learning/sensitive-classes.ts` is the versioned
-  list, `hid.ocr.sensitive/v3` (v2 added the brand names, PrEP and PEP; v3
-  extended the word list with shorthand in common use on Nigerian records);
-- any review that saves a sensitive value.
+  list, `hid.ocr.sensitive/v4` (v2 added the brand names, PrEP and PEP; v3
+  shorthand in common use on Nigerian records; v4 the clinical and database
+  reviews of 2026-12-27: more ways of writing the first four classes and the six
+  new ones). **The six new classes need the owner's and the DPO's agreement
+  before 0172 is signed.** The list is deliberately broad: a false alarm (IVF
+  also means intravenous fluid, IPV also the polio vaccine) only means that one
+  document teaches nothing;
+- any review that holds anything sensitive: in the fields accepted or refused,
+  the corrections or the reason;
+- a reading ocr-api could not load again when the review was saved
+  (`ocr.learning.reading_not_loaded { jobId }`): nobody can then say whether it
+  is sensitive.
+
+A text is compared in one plain form, the same in ocr-api and the database:
+accents, full-width, raised and invisible characters, typographic dashes and
+apostrophes and repeated spaces are evened out, full stops inside an
+abbreviation dropped ("H.I.V.", "P.T.B"), and a word ends where the letters end,
+so digits may touch it ("HIV1/2", "2RHZE/4RH", "TLD1", "DTG50"). An id on its
+own is not text. One list of terms, in
+`services/ehr-api/test/database/ocr-correction-observations.integration.sql`, is
+run against both copies (PostgreSQL by that suite, JavaScript by
+`sensitive-classes-sql.spec.ts`), with ordinary items that must not match.
 
 A suggestion of a sensitive value is never shown, whatever a rule holds. The
 database checks too: `ocr.record_correction_observations` refuses (22023) a
@@ -14768,7 +14790,9 @@ Retention:
 - The facility's rule comes before the platform's. Nothing shows at a facility
   switched off, and no platform rule shows while the platform is switched off.
 - There is no suggestion for a deleted source, for a sensitive reading, or when
-  the lookup fails.
+  the lookup fails, nor anywhere the review would not be recorded
+  (`OCR_CORRECTION_CAPTURE`, section 57.1): a rule is switched off by staff not
+  taking it, so where that is not recorded a wrong rule would stay on.
 
 **What was shown** comes from the validation request, never from the rules
 found at save time (review of 2026-11-12): `POST /api/v1/ocr/jobs/:jobId/validate`
@@ -14797,8 +14821,11 @@ with `ocr.reading_suggestions([{ field, readDigest, contextDigest }])`, which
 answers `(field_class, read_digest, context_digest, rule_id, scope, suggest_value)`.
 
 **Failure never blocks.** Learning from a review runs after the validation
-committed, in a separate transaction. Suggestions run in their own savepoint
-of the read. On failure, including on a database without 0172/0173, the review
+committed, in a separate transaction that the answer does not wait for: the
+reviewer's save is neither delayed nor failed by it. That transaction waits at
+most 0.5 s for a lock and 3 s for a statement. A process stopped in between
+loses that one review's evidence, nothing else. Suggestions run in their own
+savepoint of the read. On failure, including on a database without 0172/0173, the review
 is saved and the reading shown. ocr-api logs only `ocr.learning.review_failed` or
 `ocr.learning.suggestions_failed`, with the SQLSTATE and the job id. The OCR
 worker logs `ocr.learning.purged { removed }` or `ocr.learning.purge_failed { code }`.
@@ -14857,19 +14884,21 @@ permission.
 | --- | --- |
 | `off` (default, also when unset) | nothing: no 0172 observation, no 0173 showing, no 0174 correction; ocr-api opens no learning transaction |
 | `test_facilities` | only reviews saved at the facilities in `OCR_CORRECTION_CAPTURE_FACILITY_IDS` (comma-separated UUIDs, at least one, else ocr-api refuses to start), and only where the database confirms the facility is a sealed demo (0098) or sealed QA (0123) facility, which hold fictional records only (`ocr.correction_capture_test_facility()`, granted to `hid_ocr_runtime` only). A listed facility that is not one records nothing and logs `ocr.correction_capture.not_test_facility { jobId }` (or `ocr.correction_capture.test_facility_check_failed { code, jobId }`). |
-| `on` | every facility. ocr-api refuses to start unless `OCR_CORRECTION_CAPTURE_APPROVAL_REF` names the owner's written permission; the reference is logged once at start-up (`ocr.correction_capture.configured`). |
+| `on` | every facility. ocr-api refuses to start unless `OCR_CORRECTION_CAPTURE_APPROVAL_REF` names the owner's written permission; the reference is logged once at start-up (`ocr.correction_capture.configured`). It also refuses to start with a list in `OCR_CORRECTION_CAPTURE_FACILITY_IDS`, which `on` would not keep to. |
 
 The switch also governs the 0172 observations and 0173 showings above: while it
-is off, no correction is counted and no rule can switch on. Looking up and
-showing suggestions from existing rules is not recording and is not affected.
+is off, no correction is counted and no rule can switch on. Suggestions follow
+it too: ocr-api looks up and shows them only at a facility whose reviews it
+records (in `test_facilities`, once the database confirms the facility is a
+sealed one).
 
 **What is saved** (`ocr.reading_corrections`, one row per corrected field).
 The value read and the value saved are PATIENT DATA: they are words from the
 paper and from the reviewer, not masked, and can hold a patient's details.
 After the validation committed, in the same READ COMMITTED transaction as the
 learning above, in its own savepoint, ocr-api calls
-`ocr.record_reading_corrections(validationId)` (granted to `hid_ocr_runtime`
-only). The database reads the stored validation's `corrections` and matches
+`ocr.record_reading_corrections(validationId, sensitive)` (granted to
+`hid_ocr_runtime` only; `sensitive` is ocr-api's own finding, below). The database reads the stored validation's `corrections` and matches
 each entry to the reading by its `itemId`; it never takes the reading from the
 request. A row holds:
 - the ids of the facility, document, job, extraction and validation;
@@ -14877,9 +14906,10 @@ request. A row holds:
   `doseText`, `frequencyText`, `test`, `result` or `reading`, as the website
   names it);
 - the value read: the reader's own value for that field, taken from the
-  stored reading, never from the request (the medicine's `name`, `strength` or
-  `frequency`; none for `doseText`, as the reader keeps the amount in
-  `strength`; the lab result's `test`, or its `value` and `unit` joined by a
+  stored reading, never from the request (the medicine's `name`; the amount
+  written, which may be a strength or a dose, for `strengthText`, as the reader
+  keeps both in its one field `strength`, so `doseText` has none; its
+  `frequency`; the lab result's `test`, or its `value` and `unit` joined by a
   space; for `reading`, the item's `plain`, else its `asWritten`; none where
   the reader read none);
 - the value saved: the review's accepted value for that field of that item, from
@@ -14916,9 +14946,13 @@ facility's or another membership's validation (P0002), a membership without
 For such a document the command answers 0 and, in the same call, deletes the
 document's earlier rows here and the section 57 observations of its
 validations, so a class that only a later review shows leaves nothing behind.
-ocr-api therefore calls it for a sensitive review too. The
-sensitive-class list is `hid.ocr.sensitive/v3` (v3 extended the word list with
-shorthand in common use on Nigerian records), the same in ocr-api and in
+ocr-api therefore calls it for a sensitive review too, with `sensitive` true: its
+own check is the wider one, as it also looks a medicine's or diagnosis's name up
+on its lists, so the database takes its word and does the same as when it finds
+the document sensitive itself. `sensitive` null counts as true. What only
+ocr-api's look-up shows is not remembered: a later review of the same document
+without it is judged on its own. The sensitive-class list is
+`hid.ocr.sensitive/v4` (section 57), the same in ocr-api and in
 `ocr.learning_value_sensitive`.
 
 **Observations carry the reading's facts.** Each 0172 observation may now carry

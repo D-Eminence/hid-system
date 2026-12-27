@@ -61,6 +61,8 @@ describe('OcrCorrectionCapture', () => {
     expect(() => new OcrCorrectionCapture()).toThrow(/OCR_CORRECTION_CAPTURE_APPROVAL_REF/);
     expect(() => new OcrCorrectionCapture({ mode: 'on' })).toThrow(/written permission/);
     expect(() => new OcrCorrectionCapture({ mode: 'test_facilities' })).toThrow(/facility/);
+    expect(() => new OcrCorrectionCapture({ mode: 'on', approvalRef: 'Fictional permission reference',
+      facilityIds: [A] })).toThrow(/no list of facilities/);
   });
 
   it('the hand-built switch for tests is off and logs nothing', () => {
