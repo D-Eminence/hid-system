@@ -19,8 +19,10 @@ import { OUTREACH_HEALTH_ID_CREATE_READ_BUDGET_MS, ReadBudgetExceeded, withinBud
 import type { OutreachCampaign, CampaignMember, CampaignRole, CampaignStaff } from './campaign.types';
 import { registrationCase, type OutreachRegistrationCase, type RegistrationRow } from './outreach.types';
 import { isOutreachTenant, OUTREACH_NOTES_LIMIT, outreachRuleProblem, tenantNoHealthIdLink } from './outreach-tenant';
-import { assertScreeningPlausible, normalizeScreening, registrationScreening, screeningRefusal,
-  type RegistrationScreening, type ScreeningRow } from './registration-screening';
+import { assertScreeningPlausible, givenChecks, mergeScreening, normalizeScreening, registrationScreening,
+  SCREENING_CHECKS_0170, screeningDigestPayload, screeningRefusal, type RegistrationScreening,
+  type ScreeningCheck0170, type ScreeningFields, type ScreeningRow } from './registration-screening';
+import { sensitiveTestsOffered, type SensitiveTestCode } from './registration-sensitive-tests';
 
 interface IdempotencyRow { request_sha256: string; registration_case_id: string }
 
@@ -33,7 +35,31 @@ export interface ScreeningSaveResult { status: 200 | 201; screening: Registratio
 
 const SCREENING_COLUMNS = `bp_systolic,bp_diastolic,pulse_bpm,temperature_c,weight_kg,height_cm,
   glucose_value,glucose_unit,glucose_timing,malaria_rdt,hearing_left,hearing_right,main_complaint,
-  seen_by_clinician,clinician_name,outcome,medicines_given,referred,referred_to`;
+  seen_by_clinician,clinician_name,outcome,medicines_given,referred,referred_to,
+  respiratory_rate,spo2_percent,haemoglobin_g_dl,haemoglobin_meter_limit,pcv_percent,urine_protein,urine_glucose,
+  cholesterol_value,cholesterol_unit,cholesterol_meter_limit,glucose_meter_limit`;
+
+/** The values of SCREENING_COLUMNS, in order (medicines as JSON text). */
+function screeningValues(fields: ScreeningFields): unknown[] {
+  return [fields.bpSystolic, fields.bpDiastolic, fields.pulseBpm, fields.temperatureC, fields.weightKg,
+    fields.heightCm, fields.glucoseValue, fields.glucoseUnit, fields.glucoseTiming, fields.malariaRdt,
+    fields.hearingLeft, fields.hearingRight, fields.mainComplaint, fields.seenByClinician, fields.clinicianName,
+    fields.outcome, JSON.stringify(fields.medicinesGiven), fields.referred, fields.referredTo,
+    fields.respiratoryRate, fields.spo2Percent, fields.haemoglobinGDl, fields.haemoglobinMeterLimit,
+    fields.pcvPercent, fields.urineProtein, fields.urineGlucose, fields.cholesterolValue, fields.cholesterolUnit,
+    fields.cholesterolMeterLimit, fields.glucoseMeterLimit];
+}
+
+/**
+ * What the screening routes offer (GET screening): the 0170 keys this API
+ * saves (a website draws their inputs only when listed, so it never sends
+ * them to an API that would refuse them), and the sensitive tests on
+ * at the session facility when the caller may read them (0171), else none.
+ */
+export interface ScreeningOffers {
+  fields: readonly ScreeningCheck0170[];
+  sensitiveTests: readonly SensitiveTestCode[];
+}
 
 /** 403 for anyone but a campaign's own admins (0111, ADR-045 option B). */
 function campaignAdminRequired(what: string): DomainProblem {
@@ -307,17 +333,21 @@ export class OutreachService {
   }
 
   /**
-   * The screening of a registration (0118), or null when none was recorded.
-   * 404 when the session cannot see the registration. One audit row (ids only).
+   * The screening of a registration (0118), or null when none was recorded,
+   * with what the routes offer (ScreeningOffers). 404 when the session cannot
+   * see the registration. One audit row (ids only).
    */
-  async getScreening(caseId: string, context: DataAccessContext): Promise<RegistrationScreening | null> {
+  async getScreening(caseId: string, context: DataAccessContext):
+  Promise<{ screening: RegistrationScreening | null; offers: ScreeningOffers }> {
     return this.database.withTransaction(context, async (client) => {
       await this.assertCaseVisible(client, caseId);
       const result = await client.query<ScreeningRow>(
         'select * from outreach.registration_screenings where registration_case_id=$1', [caseId]);
+      const sensitiveTests = await sensitiveTestsOffered(client, context);
       await this.audit.recordWithClient(client, context, 'outreach.registration-screening.read', caseId);
       const row = result.rows[0];
-      return row ? registrationScreening(row) : null;
+      return { screening: row ? registrationScreening(row) : null,
+        offers: { fields: SCREENING_CHECKS_0170, sensitiveTests } };
     });
   }
 
@@ -331,12 +361,9 @@ export class OutreachService {
   async saveScreening(caseId: string, input: SaveRegistrationScreeningDto, expectedVersion: number | undefined,
     idempotencyKey: string, context: DataAccessContext): Promise<ScreeningSaveResult> {
     const fields = normalizeScreening(input);
-    assertScreeningPlausible(fields);
-    const digest = requestDigest('registration_screening_save', { caseId, ...fields });
-    const values = [fields.bpSystolic, fields.bpDiastolic, fields.pulseBpm, fields.temperatureC, fields.weightKg,
-      fields.heightCm, fields.glucoseValue, fields.glucoseUnit, fields.glucoseTiming, fields.malariaRdt,
-      fields.hearingLeft, fields.hearingRight, fields.mainComplaint, fields.seenByClinician, fields.clinicianName,
-      fields.outcome, JSON.stringify(fields.medicinesGiven), fields.referred, fields.referredTo];
+    const given = givenChecks(input);
+    assertScreeningPlausible(fields, { storedGlucoseLimitPossible: !given.has('glucoseMeterLimit') });
+    const digest = requestDigest('registration_screening_save', screeningDigestPayload(caseId, fields, given));
     try {
       return await this.database.withTransaction(context, async (client): Promise<ScreeningSaveResult> => {
         await this.assertCaseVisible(client, caseId);
@@ -347,6 +374,10 @@ export class OutreachService {
             'The Idempotency-Key belongs to a different Outreach request');
           return { status: 200, screening: registrationScreening(current) };
         }
+        // The 0170 checks a save leaves out keep their stored values (INTERFACE_CONTRACT §48.2).
+        const merged = mergeScreening(fields, given, current);
+        assertScreeningPlausible(merged);
+        const values = screeningValues(merged);
         let row: ScreeningRow | undefined;
         if (!current) {
           if (expectedVersion !== undefined) throw new DomainProblem(412, 'VERSION_CONFLICT',
@@ -355,8 +386,9 @@ export class OutreachService {
             registration_case_id,facility_id,${SCREENING_COLUMNS},version,
             recorded_by_account_id,recorded_by_membership_id,updated_by_account_id,updated_by_membership_id,
             idempotency_key,request_sha256
-          ) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19::jsonb,$20,$21,1,
-            $22,$23,$22,$23,$24,$25) returning *`,
+          ) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19::jsonb,$20,$21,
+            $22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,1,
+            $33,$34,$33,$34,$35,$36) returning *`,
           [caseId, context.facilityId, ...values, context.actor.accountId, context.membershipId,
             idempotencyKey, digest])).rows[0];
         } else {
@@ -368,9 +400,12 @@ export class OutreachService {
             bp_systolic=$2,bp_diastolic=$3,pulse_bpm=$4,temperature_c=$5,weight_kg=$6,height_cm=$7,
             glucose_value=$8,glucose_unit=$9,glucose_timing=$10,malaria_rdt=$11,hearing_left=$12,hearing_right=$13,
             main_complaint=$14,seen_by_clinician=$15,clinician_name=$16,outcome=$17,medicines_given=$18::jsonb,
-            referred=$19,referred_to=$20,version=version+1,updated_by_account_id=$21,updated_by_membership_id=$22,
-            idempotency_key=$23,request_sha256=$24
-            where registration_case_id=$1 and version=$25 returning *`,
+            referred=$19,referred_to=$20,respiratory_rate=$21,spo2_percent=$22,haemoglobin_g_dl=$23,
+            haemoglobin_meter_limit=$24,pcv_percent=$25,urine_protein=$26,urine_glucose=$27,cholesterol_value=$28,
+            cholesterol_unit=$29,cholesterol_meter_limit=$30,glucose_meter_limit=$31,
+            version=version+1,updated_by_account_id=$32,updated_by_membership_id=$33,
+            idempotency_key=$34,request_sha256=$35
+            where registration_case_id=$1 and version=$36 returning *`,
           [caseId, ...values, context.actor.accountId, context.membershipId, idempotencyKey, digest,
             expectedVersion])).rows[0];
           if (!row) throw new DomainProblem(412, 'VERSION_CONFLICT', 'The screening changed; reload before saving');
