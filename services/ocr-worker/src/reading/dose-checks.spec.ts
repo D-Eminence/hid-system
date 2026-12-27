@@ -53,6 +53,14 @@ describe('dose checks: reading the fields', () => {
     for (const text of ['prn', 'tds prn', '5hrly', '0hrly', 'alternate (sign) days', '[?]', 'weekly', '']) {
       expect(timesPerDayOf(text)).toBeNull();
     }
+    expect(['8-hourly', '8 hrly', 'q 8 h', 'q8 h', '12 - hourly'].map(timesPerDayOf)).toEqual([3, 3, 3, 3, 2]);
+    // A range or a number that is not whole is never joined into one exact count ("1-2 hourly" is not 12 hourly).
+    for (const text of ['1-2 hourly', '2-4 hourly', '2 - 4 hourly', '2-4hrly', 'q2-4h', '4-6 hrly', '1.2 hrly',
+      '2\u20134 hourly', '2/4 hourly', 'q 2 4 h', '1 2 hourly', '6-8 hourly']) {
+      expect(timesPerDayOf(text)).toBeNull();
+    }
+    expect(frequenciesOf('2 - 4 hourly')).toEqual([]);
+    expect(frequenciesOf('q2-4h')).toEqual([]);
     expect(frequenciesOf('tds (three times a day)')).toEqual([3]);
     expect(frequenciesOf('tds? (or qds?)')).toEqual([3, 4]);
     expect(frequenciesOf('tds prn')).toEqual([]);
@@ -123,6 +131,12 @@ describe('dose checks: each check', () => {
     expect(reasons({ frequency: 'tds' })).toEqual([]);
     expect(reasons({ name: 'Examplin', strength: '3ml', frequency: 'tds' })).toEqual(['frequency_above_limit']);
     expect(reasons({ frequency: 'qds prn' })).toEqual([]);
+    // A range of hours cannot be checked: never a wrong exact count that hides a flag.
+    expect(reasons({ name: 'Examplin', strength: '3ml', frequency: '2 hourly' })).toEqual(['frequency_above_limit']);
+    expect(reasons({ name: 'Examplin', strength: '3ml', frequency: '2-4 hourly' })).toEqual([]);
+    expect(reasons({ strength: '500mg', frequency: '1 hourly' })).toEqual(['daily_dose_above_limit',
+      'frequency_above_limit']);
+    expect(reasons({ strength: '500mg', frequency: '1-2 hourly' })).toEqual([]);
   });
 
   it('cannot check units of another kind: nothing is added', () => {

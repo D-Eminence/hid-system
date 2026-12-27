@@ -198,8 +198,9 @@ export const readingCountsSchema = z.strictObject({
   hardPageDeadlineHits: count,
   hardReadFailures: z.partialRecord(failureCode, count),
   /**
-   * Items given each dose check reason (DOSE_CHECK_REASONS). Only where the dose checks ran (OCR_DOSE_CHECKS not
-   * off); optional, so counts written before it, and with the checks off, still read. A reason no item got is absent.
+   * Items given each dose check reason (DOSE_CHECK_REASONS). Only where the dose checks ran on items (OCR_DOSE_CHECKS
+   * not off and reading status 'read'); optional, so counts written before it, with the checks off, and for a reading
+   * with nothing checked, still read. A reason no item got is absent.
    */
   doseCheckReasons: z.partialRecord(z.enum(DOSE_CHECK_REASONS), count).optional(),
 });
@@ -207,7 +208,8 @@ export const readingCountsSchema = z.strictObject({
 export const listVersionSchema = z.string().regex(/^[0-9a-f]{16}$/);
 /**
  * provenance.reading.doseChecks: the dose checks' mode and the limits table's version and status, never its content.
- * Only where the checks ran (OCR_DOSE_CHECKS not off); readings made with the checks off carry no such field.
+ * Whenever the checks are on (OCR_DOSE_CHECKS not off), whatever the reading's status: the setting the reading was
+ * made under, which ocr-api compares before reusing a reading. Readings made with the checks off carry no such field.
  */
 export const doseChecksProvenanceSchema = z.strictObject({
   mode: z.enum(['fictional_test', 'on']),

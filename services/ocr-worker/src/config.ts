@@ -159,9 +159,9 @@ const schema = z.object({
   // dose limits table and given a check reason where a person should look again; they only add reasons. 'off'
   // (default; unset or empty): no table is read and readings are as before. 'on': the table at
   // OCR_DOSE_LIMITS_PATH must exist, be valid and be pharmacist_signed with its approval block, or the worker does
-  // not start. 'fictional_test': a table with invented medicines (status fictional_test), for tests and the accuracy
-  // kit only; refused with NODE_ENV=production or any HID_DEPLOYMENT_ENV (staging and production). Any other value
-  // fails startup.
+  // not start. 'fictional_test': a table with invented medicines (status fictional_test), for tests only; refused
+  // with NODE_ENV=production or any non-blank HID_DEPLOYMENT_ENV (deployments set staging or production). Any other
+  // value fails startup.
   OCR_DOSE_CHECKS: z.preprocess(emptyToUndefined, z.enum(['off', 'fictional_test', 'on']).default('off')),
   OCR_DOSE_LIMITS_PATH: optionalString,
   // The deployment profile ('staging' or 'production'), as the other services read it; here only to refuse

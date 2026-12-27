@@ -1724,8 +1724,9 @@ the worker logs `ocr.reading.provenance_field_omitted` with a code
 (`LIST_VERSION_UNAVAILABLE`, `READING_COUNTS_FAILED`,
 `READING_COUNTS_INVALID`). Older extractions carry neither field. The OCR
 HTTP service passes neither to the check screen (`publicProvenance` keeps a
-fixed list of scalar keys) and still matches readings for reuse on
-`reading.promptVersion` only.
+fixed list of scalar keys) and matches readings for reuse on
+`reading.promptVersion` and, for the dose checks, `reading.doseChecks` (see
+"Dose checks").
 
 ## Dose checks (off by default)
 
@@ -1737,9 +1738,9 @@ removed or cleared, and a dose is never corrected.
 
 | Setting | Values | Default | What it does |
 |---|---|---|---|
-| `OCR_DOSE_CHECKS` | `off`, `fictional_test`, `on` | `off` | `off`: no table is read and readings are exactly as without the setting. `on`: the table must exist, be valid and have status `pharmacist_signed` with a complete approval block, or the worker does not start. `fictional_test`: a table of invented medicines (status `fictional_test`) for tests and the accuracy kit; refused with `NODE_ENV=production` or any `HID_DEPLOYMENT_ENV`. |
+| `OCR_DOSE_CHECKS` | `off`, `fictional_test`, `on` | `off` | `off`: no table is read and readings are exactly as without the setting. `on`: the table must exist, be valid and have status `pharmacist_signed` with a complete approval block, or the worker does not start. `fictional_test`: a table of invented medicines (status `fictional_test`) for tests (the accuracy kit refuses any value but `off`); refused with `NODE_ENV=production` or any `HID_DEPLOYMENT_ENV`. |
 | `OCR_DOSE_LIMITS_PATH` | a file path | none | The table (JSON). Required when `OCR_DOSE_CHECKS` is not `off`; not read when it is `off`. |
-| `HID_DEPLOYMENT_ENV` | `staging`, `production` | none | Read only to refuse `fictional_test`. |
+| `HID_DEPLOYMENT_ENV` | any value (deployments set `staging` or `production`) | none | Read only to refuse `fictional_test`, which is refused for any non-blank value. |
 
 The table is read and validated once at start-up. The `ocr.worker.ready` log
 line carries `doseChecks` (the mode) and, when on, `doseLimitsVersion` and
@@ -1751,15 +1752,17 @@ tests use (invented medicines and numbers; never a dose reference).
 The table (schema `hid.ocr.dose-limits/v1`): `schema`, `version` (letters,
 digits, `.`, `_`, `-`), `status` (`pharmacist_signed` or `fictional_test`),
 `source` (`title`, `edition`, `pages`), `approval` (`pharmacistName`,
-`pcnRegistration`, `signedOn` as `YYYY-MM-DD`; required for
+`pcnRegistration`, `signedOn` as `YYYY-MM-DD`, not later than the day the
+worker starts (UTC); required for
 `pharmacist_signed`, refused for `fictional_test`), optional `notes`, and
 `entries`, one per medicine and population:
 
 * `medicine`: for `pharmacist_signed`, a name on the reader's drug list as
   written (generic, synonym or brand), keyed by its generic, so a misspelt
-  name stops the worker at start-up; for `fictional_test`, an invented name
-  that is not on the list or near a listed name. Two entries for one medicine
-  are refused.
+  name stops the worker at start-up; for `fictional_test`, a name that is not
+  on the reader's drug list or near a listed name (the check covers only the
+  reader's list; the people writing a fictional table keep its names
+  invented). Two entries for one medicine are refused.
 * `population`: `adult` (the only value in v1; the reader does not know the
   patient's age and does not guess it).
 * `forms` (optional), `strengths` (optional, `[{ value, unit, form? }]`),
@@ -1787,7 +1790,9 @@ generic, or as written without salt and form words); a strength only when it
 is a plain number and unit (`500mg`, `0.5 g`, `1,500 mg`); times a day only
 from a code with an exact number (`od`, `nocte`, `mane`, `stat`, `daily`: 1;
 `bd`, `12hrly`: 2; `tds`, `8hrly`: 3; `qds`, `6hrly`: 4; `N hrly` where N
-divides 24). `prn`, or anything as needed, gives no times a day. Where a field
+divides 24). `prn`, or anything as needed, gives no times a day; nor does a
+range of numbers or a number that is not whole (`1-2 hourly`, `q2-4h`,
+`4-6 hrly`, `1.2 hrly`). Where a field
 shows two readings (`500mg? (or 50mg?)`), or a brand with its generic, each is
 compared and a reason is added when any of them gives it; crossed-out writing
 is not compared; a name with a word cut short or a reading mark is not matched.
@@ -1796,10 +1801,15 @@ frequency cannot be read this way, or the units are of different kinds. A
 medicine read as stopped or past, and a value filled from context, are checked
 like any other.
 
-Provenance (only where the checks ran): `reading.doseChecks` (`mode`,
-`limitsVersion`, `limitsStatus`) and `reading.counts.doseCheckReasons` (items
-given each reason). The `ocr.job.completed` log line carries
-`doseCheckReasons`. With the checks off neither field is written.
+Provenance: `reading.doseChecks` (`mode`, `limitsVersion`, `limitsStatus`)
+on every reading made with the checks on, whatever its status (the setting it
+was made under; ocr-api compares it before reusing a reading, see the
+ocr-api README "Reuse", so ocr-api's `OCR_DOSE_CHECKS` and
+`OCR_DOSE_LIMITS_VERSION` must be set to match); and
+`reading.counts.doseCheckReasons` (items given each reason) only where the
+checks ran on items (status `read`). The `ocr.job.completed` log line carries
+`doseCheckReasons` on the same condition. With the checks off neither field
+is written.
 
 ## Fair claiming and call limits
 

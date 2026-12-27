@@ -1,0 +1,926 @@
+{
+  "typed": {
+    "payload": {
+      "contract": "hid-paper-reading-v2",
+      "pages": [
+        {
+          "page": 1,
+          "flagged": false,
+          "flagReasons": [],
+          "lines": [
+            {
+              "id": "p1-l1",
+              "text": "Name: Test Patient Adaeze Example  Folder: TEST-0001",
+              "box": {
+                "left": 0.1,
+                "top": 0.05,
+                "width": 0.5,
+                "height": 0.02
+              },
+              "confidence": 0.99,
+              "handwritten": false
+            },
+            {
+              "id": "p1-l2",
+              "text": "Fictamol 4g tds",
+              "box": {
+                "left": 0.1,
+                "top": 0.1,
+                "width": 0.5,
+                "height": 0.02
+              },
+              "confidence": 0.99,
+              "handwritten": false
+            },
+            {
+              "id": "p1-l3",
+              "text": "Fictamol 500mg bd",
+              "box": {
+                "left": 0.1,
+                "top": 0.15,
+                "width": 0.5,
+                "height": 0.02
+              },
+              "confidence": 0.99,
+              "handwritten": false
+            }
+          ]
+        }
+      ],
+      "identity": {
+        "nameAsWritten": "Test Patient Adaeze Example",
+        "dateOfBirthAsWritten": null,
+        "folderNumberAsWritten": "TEST-0001",
+        "sexAsWritten": null,
+        "lineIds": [
+          "p1-l1"
+        ],
+        "box": {
+          "left": 0.1,
+          "top": 0.05,
+          "width": 0.5,
+          "height": 0.02
+        }
+      },
+      "items": [
+        {
+          "id": "it-bb77707f6f94ddc2",
+          "kind": "medicine",
+          "asWritten": "Fictamol 4g tds",
+          "plain": "Fictamol 4g three times a day",
+          "dateAsWritten": null,
+          "page": 1,
+          "lineIds": [
+            "p1-l2"
+          ],
+          "box": {
+            "left": 0.1,
+            "top": 0.1,
+            "width": 0.5,
+            "height": 0.02
+          },
+          "confidence": "clear",
+          "checkReasons": [],
+          "checkReason": null,
+          "fields": {
+            "name": "Fictamol",
+            "strength": "4g",
+            "form": null,
+            "route": null,
+            "frequency": "tds",
+            "duration": null,
+            "status": "new"
+          },
+          "prescription": null,
+          "readBy": "first_pass"
+        },
+        {
+          "id": "it-5c24ea6b4aba2ba5",
+          "kind": "medicine",
+          "asWritten": "Fictamol 500mg bd",
+          "plain": "Fictamol 500mg twice a day",
+          "dateAsWritten": null,
+          "page": 1,
+          "lineIds": [
+            "p1-l3"
+          ],
+          "box": {
+            "left": 0.1,
+            "top": 0.15,
+            "width": 0.5,
+            "height": 0.02
+          },
+          "confidence": "clear",
+          "checkReasons": [],
+          "checkReason": null,
+          "fields": {
+            "name": "Fictamol",
+            "strength": "500mg",
+            "form": null,
+            "route": null,
+            "frequency": "bd",
+            "duration": null,
+            "status": "new"
+          },
+          "prescription": null,
+          "readBy": "first_pass"
+        }
+      ],
+      "reading": {
+        "status": "read",
+        "firstPassModel": "claude-sonnet-5-5",
+        "rereadModel": null,
+        "rereadPages": [],
+        "droppedUngrounded": 0,
+        "itemCount": 2,
+        "promptVersion": "hid-paper-reading-prompt-13",
+        "schemaVersion": "hid-paper-reading-schema-2+hid-paper-reading-model-schema-2",
+        "imageRereadPages": [],
+        "imageRereadSkipped": [],
+        "imageRereadFailedPages": []
+      }
+    },
+    "completion": {
+      "providerModel": "fake-textract",
+      "providerRequestReference": null,
+      "rawText": "Name: Test Patient Adaeze Example  Folder: TEST-0001\nFictamol 4g tds\nFictamol 500mg bd",
+      "structuredPayload": {
+        "contract": "hid-paper-reading-v2",
+        "pages": [
+          {
+            "page": 1,
+            "flagged": false,
+            "flagReasons": [],
+            "lines": [
+              {
+                "id": "p1-l1",
+                "text": "Name: Test Patient Adaeze Example  Folder: TEST-0001",
+                "box": {
+                  "left": 0.1,
+                  "top": 0.05,
+                  "width": 0.5,
+                  "height": 0.02
+                },
+                "confidence": 0.99,
+                "handwritten": false
+              },
+              {
+                "id": "p1-l2",
+                "text": "Fictamol 4g tds",
+                "box": {
+                  "left": 0.1,
+                  "top": 0.1,
+                  "width": 0.5,
+                  "height": 0.02
+                },
+                "confidence": 0.99,
+                "handwritten": false
+              },
+              {
+                "id": "p1-l3",
+                "text": "Fictamol 500mg bd",
+                "box": {
+                  "left": 0.1,
+                  "top": 0.15,
+                  "width": 0.5,
+                  "height": 0.02
+                },
+                "confidence": 0.99,
+                "handwritten": false
+              }
+            ]
+          }
+        ],
+        "identity": {
+          "nameAsWritten": "Test Patient Adaeze Example",
+          "dateOfBirthAsWritten": null,
+          "folderNumberAsWritten": "TEST-0001",
+          "sexAsWritten": null,
+          "lineIds": [
+            "p1-l1"
+          ],
+          "box": {
+            "left": 0.1,
+            "top": 0.05,
+            "width": 0.5,
+            "height": 0.02
+          }
+        },
+        "items": [
+          {
+            "id": "it-bb77707f6f94ddc2",
+            "kind": "medicine",
+            "asWritten": "Fictamol 4g tds",
+            "plain": "Fictamol 4g three times a day",
+            "dateAsWritten": null,
+            "page": 1,
+            "lineIds": [
+              "p1-l2"
+            ],
+            "box": {
+              "left": 0.1,
+              "top": 0.1,
+              "width": 0.5,
+              "height": 0.02
+            },
+            "confidence": "clear",
+            "checkReasons": [],
+            "checkReason": null,
+            "fields": {
+              "name": "Fictamol",
+              "strength": "4g",
+              "form": null,
+              "route": null,
+              "frequency": "tds",
+              "duration": null,
+              "status": "new"
+            },
+            "prescription": null,
+            "readBy": "first_pass"
+          },
+          {
+            "id": "it-5c24ea6b4aba2ba5",
+            "kind": "medicine",
+            "asWritten": "Fictamol 500mg bd",
+            "plain": "Fictamol 500mg twice a day",
+            "dateAsWritten": null,
+            "page": 1,
+            "lineIds": [
+              "p1-l3"
+            ],
+            "box": {
+              "left": 0.1,
+              "top": 0.15,
+              "width": 0.5,
+              "height": 0.02
+            },
+            "confidence": "clear",
+            "checkReasons": [],
+            "checkReason": null,
+            "fields": {
+              "name": "Fictamol",
+              "strength": "500mg",
+              "form": null,
+              "route": null,
+              "frequency": "bd",
+              "duration": null,
+              "status": "new"
+            },
+            "prescription": null,
+            "readBy": "first_pass"
+          }
+        ],
+        "reading": {
+          "status": "read",
+          "firstPassModel": "claude-sonnet-5-5",
+          "rereadModel": null,
+          "rereadPages": [],
+          "droppedUngrounded": 0,
+          "itemCount": 2,
+          "promptVersion": "hid-paper-reading-prompt-13",
+          "schemaVersion": "hid-paper-reading-schema-2+hid-paper-reading-model-schema-2",
+          "imageRereadPages": [],
+          "imageRereadSkipped": [],
+          "imageRereadFailedPages": []
+        }
+      },
+      "confidence": 0.9899999999999999,
+      "provenance": {
+        "processingContract": "hid-textract-v2",
+        "adapter": "test",
+        "pageCount": 1,
+        "lineCount": 3,
+        "reading": {
+          "contract": "hid-paper-reading-v2",
+          "status": "read",
+          "firstPassModel": "claude-sonnet-5-5",
+          "rereadModel": null,
+          "promptVersion": "hid-paper-reading-prompt-13",
+          "schemaVersion": "hid-paper-reading-schema-2+hid-paper-reading-model-schema-2",
+          "inferenceGeo": "us",
+          "servedInferenceGeo": "us",
+          "requests": 1,
+          "refusals": 0,
+          "pagesSent": 1,
+          "rereadPages": [],
+          "rereadFailedPages": 0,
+          "imageRereadPages": [],
+          "imageRereadSkipped": [],
+          "imageRereadFailedPages": [],
+          "imagePromptVersion": null,
+          "hardPages": [],
+          "hardPageReads": 0,
+          "hardPageSingleReadPages": [],
+          "hardPagePromptVersion": null,
+          "hardPageZoomPages": [],
+          "hardPageDeadlinePages": [],
+          "lastResortPages": [],
+          "lastResortFailedPages": [],
+          "lastResortSkipped": [],
+          "droppedUngrounded": 0,
+          "droppedUngroundedFirstPass": 0,
+          "itemCount": 2,
+          "flaggedPages": 0,
+          "maskedNumbers": 0,
+          "failureCode": null,
+          "usage": {
+            "inputTokens": 100,
+            "outputTokens": 50,
+            "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": 0
+          },
+          "counts": {
+            "version": 1,
+            "droppedByReason": {},
+            "droppedByReasonFirstPass": {},
+            "hardPageAgreement": {
+              "fieldsCompared": 0,
+              "fieldsAgreed": 0,
+              "itemsPaired": 0,
+              "itemsSingle": 0,
+              "drugSplits": 0,
+              "alternativesDropped": 0
+            },
+            "zoomCalls": 0,
+            "zoomLimited": 0,
+            "zoomFailed": 0,
+            "hardPageDeadlineHits": 0,
+            "hardReadFailures": {}
+          }
+        }
+      }
+    }
+  },
+  "handwritten": {
+    "payload": {
+      "contract": "hid-paper-reading-v2",
+      "pages": [
+        {
+          "page": 1,
+          "flagged": false,
+          "flagReasons": [],
+          "lines": [
+            {
+              "id": "p1-l1",
+              "text": "Name: Test Patient Adaeze Example  Folder: TEST-0001",
+              "box": {
+                "left": 0.1,
+                "top": 0.05,
+                "width": 0.5,
+                "height": 0.02
+              },
+              "confidence": 0.99,
+              "handwritten": false
+            },
+            {
+              "id": "p1-l2",
+              "text": "Fictamol 4g tds",
+              "box": {
+                "left": 0.1,
+                "top": 0.1,
+                "width": 0.5,
+                "height": 0.02
+              },
+              "confidence": 0.99,
+              "handwritten": true
+            },
+            {
+              "id": "p1-l3",
+              "text": "Fictamol 500mg bd",
+              "box": {
+                "left": 0.1,
+                "top": 0.15,
+                "width": 0.5,
+                "height": 0.02
+              },
+              "confidence": 0.99,
+              "handwritten": true
+            }
+          ]
+        }
+      ],
+      "identity": {
+        "nameAsWritten": "Test Patient Adaeze Example",
+        "dateOfBirthAsWritten": null,
+        "folderNumberAsWritten": "TEST-0001",
+        "sexAsWritten": null,
+        "lineIds": [
+          "p1-l1"
+        ],
+        "box": {
+          "left": 0.1,
+          "top": 0.05,
+          "width": 0.5,
+          "height": 0.02
+        }
+      },
+      "items": [
+        {
+          "id": "it-bb77707f6f94ddc2",
+          "kind": "medicine",
+          "asWritten": "Fictamol 4g tds",
+          "plain": "Fictamol 4g three times a day",
+          "dateAsWritten": null,
+          "page": 1,
+          "lineIds": [
+            "p1-l2"
+          ],
+          "box": {
+            "left": 0.1,
+            "top": 0.1,
+            "width": 0.5,
+            "height": 0.02
+          },
+          "confidence": "check_carefully",
+          "checkReasons": [
+            "handwritten"
+          ],
+          "checkReason": "This is handwritten; check it against the paper.",
+          "fields": {
+            "name": "Fictamol",
+            "strength": "4g",
+            "form": null,
+            "route": null,
+            "frequency": "tds",
+            "duration": null,
+            "status": "new"
+          },
+          "prescription": null,
+          "readBy": "first_pass"
+        },
+        {
+          "id": "it-5c24ea6b4aba2ba5",
+          "kind": "medicine",
+          "asWritten": "Fictamol 500mg bd",
+          "plain": "Fictamol 500mg twice a day",
+          "dateAsWritten": null,
+          "page": 1,
+          "lineIds": [
+            "p1-l3"
+          ],
+          "box": {
+            "left": 0.1,
+            "top": 0.15,
+            "width": 0.5,
+            "height": 0.02
+          },
+          "confidence": "check_carefully",
+          "checkReasons": [
+            "handwritten"
+          ],
+          "checkReason": "This is handwritten; check it against the paper.",
+          "fields": {
+            "name": "Fictamol",
+            "strength": "500mg",
+            "form": null,
+            "route": null,
+            "frequency": "bd",
+            "duration": null,
+            "status": "new"
+          },
+          "prescription": null,
+          "readBy": "first_pass"
+        }
+      ],
+      "reading": {
+        "status": "read",
+        "firstPassModel": "claude-sonnet-5-5",
+        "rereadModel": null,
+        "rereadPages": [],
+        "droppedUngrounded": 0,
+        "itemCount": 2,
+        "promptVersion": "hid-paper-reading-prompt-13",
+        "schemaVersion": "hid-paper-reading-schema-2+hid-paper-reading-model-schema-2",
+        "imageRereadPages": [],
+        "imageRereadSkipped": [],
+        "imageRereadFailedPages": []
+      }
+    },
+    "completion": {
+      "providerModel": "fake-textract",
+      "providerRequestReference": null,
+      "rawText": "Name: Test Patient Adaeze Example  Folder: TEST-0001\nFictamol 4g tds\nFictamol 500mg bd",
+      "structuredPayload": {
+        "contract": "hid-paper-reading-v2",
+        "pages": [
+          {
+            "page": 1,
+            "flagged": false,
+            "flagReasons": [],
+            "lines": [
+              {
+                "id": "p1-l1",
+                "text": "Name: Test Patient Adaeze Example  Folder: TEST-0001",
+                "box": {
+                  "left": 0.1,
+                  "top": 0.05,
+                  "width": 0.5,
+                  "height": 0.02
+                },
+                "confidence": 0.99,
+                "handwritten": false
+              },
+              {
+                "id": "p1-l2",
+                "text": "Fictamol 4g tds",
+                "box": {
+                  "left": 0.1,
+                  "top": 0.1,
+                  "width": 0.5,
+                  "height": 0.02
+                },
+                "confidence": 0.99,
+                "handwritten": true
+              },
+              {
+                "id": "p1-l3",
+                "text": "Fictamol 500mg bd",
+                "box": {
+                  "left": 0.1,
+                  "top": 0.15,
+                  "width": 0.5,
+                  "height": 0.02
+                },
+                "confidence": 0.99,
+                "handwritten": true
+              }
+            ]
+          }
+        ],
+        "identity": {
+          "nameAsWritten": "Test Patient Adaeze Example",
+          "dateOfBirthAsWritten": null,
+          "folderNumberAsWritten": "TEST-0001",
+          "sexAsWritten": null,
+          "lineIds": [
+            "p1-l1"
+          ],
+          "box": {
+            "left": 0.1,
+            "top": 0.05,
+            "width": 0.5,
+            "height": 0.02
+          }
+        },
+        "items": [
+          {
+            "id": "it-bb77707f6f94ddc2",
+            "kind": "medicine",
+            "asWritten": "Fictamol 4g tds",
+            "plain": "Fictamol 4g three times a day",
+            "dateAsWritten": null,
+            "page": 1,
+            "lineIds": [
+              "p1-l2"
+            ],
+            "box": {
+              "left": 0.1,
+              "top": 0.1,
+              "width": 0.5,
+              "height": 0.02
+            },
+            "confidence": "check_carefully",
+            "checkReasons": [
+              "handwritten"
+            ],
+            "checkReason": "This is handwritten; check it against the paper.",
+            "fields": {
+              "name": "Fictamol",
+              "strength": "4g",
+              "form": null,
+              "route": null,
+              "frequency": "tds",
+              "duration": null,
+              "status": "new"
+            },
+            "prescription": null,
+            "readBy": "first_pass"
+          },
+          {
+            "id": "it-5c24ea6b4aba2ba5",
+            "kind": "medicine",
+            "asWritten": "Fictamol 500mg bd",
+            "plain": "Fictamol 500mg twice a day",
+            "dateAsWritten": null,
+            "page": 1,
+            "lineIds": [
+              "p1-l3"
+            ],
+            "box": {
+              "left": 0.1,
+              "top": 0.15,
+              "width": 0.5,
+              "height": 0.02
+            },
+            "confidence": "check_carefully",
+            "checkReasons": [
+              "handwritten"
+            ],
+            "checkReason": "This is handwritten; check it against the paper.",
+            "fields": {
+              "name": "Fictamol",
+              "strength": "500mg",
+              "form": null,
+              "route": null,
+              "frequency": "bd",
+              "duration": null,
+              "status": "new"
+            },
+            "prescription": null,
+            "readBy": "first_pass"
+          }
+        ],
+        "reading": {
+          "status": "read",
+          "firstPassModel": "claude-sonnet-5-5",
+          "rereadModel": null,
+          "rereadPages": [],
+          "droppedUngrounded": 0,
+          "itemCount": 2,
+          "promptVersion": "hid-paper-reading-prompt-13",
+          "schemaVersion": "hid-paper-reading-schema-2+hid-paper-reading-model-schema-2",
+          "imageRereadPages": [],
+          "imageRereadSkipped": [],
+          "imageRereadFailedPages": []
+        }
+      },
+      "confidence": 0.9899999999999999,
+      "provenance": {
+        "processingContract": "hid-textract-v2",
+        "adapter": "test",
+        "pageCount": 1,
+        "lineCount": 3,
+        "reading": {
+          "contract": "hid-paper-reading-v2",
+          "status": "read",
+          "firstPassModel": "claude-sonnet-5-5",
+          "rereadModel": null,
+          "promptVersion": "hid-paper-reading-prompt-13",
+          "schemaVersion": "hid-paper-reading-schema-2+hid-paper-reading-model-schema-2",
+          "inferenceGeo": "us",
+          "servedInferenceGeo": "us",
+          "requests": 1,
+          "refusals": 0,
+          "pagesSent": 1,
+          "rereadPages": [],
+          "rereadFailedPages": 0,
+          "imageRereadPages": [],
+          "imageRereadSkipped": [],
+          "imageRereadFailedPages": [],
+          "imagePromptVersion": null,
+          "hardPages": [],
+          "hardPageReads": 0,
+          "hardPageSingleReadPages": [],
+          "hardPagePromptVersion": null,
+          "hardPageZoomPages": [],
+          "hardPageDeadlinePages": [],
+          "lastResortPages": [],
+          "lastResortFailedPages": [],
+          "lastResortSkipped": [],
+          "droppedUngrounded": 0,
+          "droppedUngroundedFirstPass": 0,
+          "itemCount": 2,
+          "flaggedPages": 0,
+          "maskedNumbers": 0,
+          "failureCode": null,
+          "usage": {
+            "inputTokens": 100,
+            "outputTokens": 50,
+            "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": 0
+          },
+          "counts": {
+            "version": 1,
+            "droppedByReason": {},
+            "droppedByReasonFirstPass": {},
+            "hardPageAgreement": {
+              "fieldsCompared": 0,
+              "fieldsAgreed": 0,
+              "itemsPaired": 0,
+              "itemsSingle": 0,
+              "drugSplits": 0,
+              "alternativesDropped": 0
+            },
+            "zoomCalls": 0,
+            "zoomLimited": 0,
+            "zoomFailed": 0,
+            "hardPageDeadlineHits": 0,
+            "hardReadFailures": {}
+          }
+        }
+      }
+    }
+  },
+  "aiOff": {
+    "payload": {
+      "contract": "hid-paper-reading-v2",
+      "pages": [
+        {
+          "page": 1,
+          "flagged": false,
+          "flagReasons": [],
+          "lines": [
+            {
+              "id": "p1-l1",
+              "text": "Name: Test Patient Adaeze Example  Folder: TEST-0001",
+              "box": {
+                "left": 0.1,
+                "top": 0.05,
+                "width": 0.5,
+                "height": 0.02
+              },
+              "confidence": 0.99,
+              "handwritten": false
+            },
+            {
+              "id": "p1-l2",
+              "text": "Fictamol 4g tds",
+              "box": {
+                "left": 0.1,
+                "top": 0.1,
+                "width": 0.5,
+                "height": 0.02
+              },
+              "confidence": 0.99,
+              "handwritten": false
+            },
+            {
+              "id": "p1-l3",
+              "text": "Fictamol 500mg bd",
+              "box": {
+                "left": 0.1,
+                "top": 0.15,
+                "width": 0.5,
+                "height": 0.02
+              },
+              "confidence": 0.99,
+              "handwritten": false
+            }
+          ]
+        }
+      ],
+      "identity": {
+        "nameAsWritten": null,
+        "dateOfBirthAsWritten": null,
+        "folderNumberAsWritten": null,
+        "sexAsWritten": null,
+        "lineIds": [],
+        "box": null
+      },
+      "items": [],
+      "reading": {
+        "status": "ai_off",
+        "firstPassModel": null,
+        "rereadModel": null,
+        "rereadPages": [],
+        "droppedUngrounded": 0,
+        "itemCount": 0,
+        "promptVersion": "hid-paper-reading-prompt-13",
+        "schemaVersion": "hid-paper-reading-schema-2+hid-paper-reading-model-schema-2",
+        "imageRereadPages": [],
+        "imageRereadSkipped": [],
+        "imageRereadFailedPages": []
+      }
+    },
+    "completion": {
+      "providerModel": "fake-textract",
+      "providerRequestReference": null,
+      "rawText": "Name: Test Patient Adaeze Example  Folder: TEST-0001\nFictamol 4g tds\nFictamol 500mg bd",
+      "structuredPayload": {
+        "contract": "hid-paper-reading-v2",
+        "pages": [
+          {
+            "page": 1,
+            "flagged": false,
+            "flagReasons": [],
+            "lines": [
+              {
+                "id": "p1-l1",
+                "text": "Name: Test Patient Adaeze Example  Folder: TEST-0001",
+                "box": {
+                  "left": 0.1,
+                  "top": 0.05,
+                  "width": 0.5,
+                  "height": 0.02
+                },
+                "confidence": 0.99,
+                "handwritten": false
+              },
+              {
+                "id": "p1-l2",
+                "text": "Fictamol 4g tds",
+                "box": {
+                  "left": 0.1,
+                  "top": 0.1,
+                  "width": 0.5,
+                  "height": 0.02
+                },
+                "confidence": 0.99,
+                "handwritten": false
+              },
+              {
+                "id": "p1-l3",
+                "text": "Fictamol 500mg bd",
+                "box": {
+                  "left": 0.1,
+                  "top": 0.15,
+                  "width": 0.5,
+                  "height": 0.02
+                },
+                "confidence": 0.99,
+                "handwritten": false
+              }
+            ]
+          }
+        ],
+        "identity": {
+          "nameAsWritten": null,
+          "dateOfBirthAsWritten": null,
+          "folderNumberAsWritten": null,
+          "sexAsWritten": null,
+          "lineIds": [],
+          "box": null
+        },
+        "items": [],
+        "reading": {
+          "status": "ai_off",
+          "firstPassModel": null,
+          "rereadModel": null,
+          "rereadPages": [],
+          "droppedUngrounded": 0,
+          "itemCount": 0,
+          "promptVersion": "hid-paper-reading-prompt-13",
+          "schemaVersion": "hid-paper-reading-schema-2+hid-paper-reading-model-schema-2",
+          "imageRereadPages": [],
+          "imageRereadSkipped": [],
+          "imageRereadFailedPages": []
+        }
+      },
+      "confidence": 0.9899999999999999,
+      "provenance": {
+        "processingContract": "hid-textract-v2",
+        "adapter": "test",
+        "pageCount": 1,
+        "lineCount": 3,
+        "reading": {
+          "contract": "hid-paper-reading-v2",
+          "status": "ai_off",
+          "firstPassModel": null,
+          "rereadModel": null,
+          "promptVersion": "hid-paper-reading-prompt-13",
+          "schemaVersion": "hid-paper-reading-schema-2+hid-paper-reading-model-schema-2",
+          "inferenceGeo": null,
+          "servedInferenceGeo": null,
+          "requests": 0,
+          "refusals": 0,
+          "pagesSent": 0,
+          "rereadPages": [],
+          "rereadFailedPages": 0,
+          "imageRereadPages": [],
+          "imageRereadSkipped": [],
+          "imageRereadFailedPages": [],
+          "imagePromptVersion": null,
+          "hardPages": [],
+          "hardPageReads": 0,
+          "hardPageSingleReadPages": [],
+          "hardPagePromptVersion": null,
+          "hardPageZoomPages": [],
+          "hardPageDeadlinePages": [],
+          "lastResortPages": [],
+          "lastResortFailedPages": [],
+          "lastResortSkipped": [],
+          "droppedUngrounded": 0,
+          "droppedUngroundedFirstPass": 0,
+          "itemCount": 0,
+          "flaggedPages": 0,
+          "maskedNumbers": 0,
+          "failureCode": null,
+          "usage": {
+            "inputTokens": 0,
+            "outputTokens": 0,
+            "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": 0
+          },
+          "counts": {
+            "version": 1,
+            "droppedByReason": {},
+            "droppedByReasonFirstPass": {},
+            "hardPageAgreement": {
+              "fieldsCompared": 0,
+              "fieldsAgreed": 0,
+              "itemsPaired": 0,
+              "itemsSingle": 0,
+              "drugSplits": 0,
+              "alternativesDropped": 0
+            },
+            "zoomCalls": 0,
+            "zoomLimited": 0,
+            "zoomFailed": 0,
+            "hardPageDeadlineHits": 0,
+            "hardReadFailures": {}
+          }
+        }
+      }
+    }
+  }
+}

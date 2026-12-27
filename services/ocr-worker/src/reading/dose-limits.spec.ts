@@ -133,6 +133,17 @@ describe('dose limits: table validation', () => {
       inventedList)).toThrow(/approval\.pharmacistName/);
   });
 
+  it('refuses a signature dated after today (UTC) and accepts one dated today', () => {
+    const today = new Date().toISOString().slice(0, 10);
+    const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+    for (const signedOn of ['2099-01-01', tomorrow]) {
+      expect(() => compileDoseLimits({ ...signed(), approval: { ...signed().approval, signedOn } }, inventedList))
+        .toThrow(/approval\.signedOn: must not be later than today/);
+    }
+    expect(compileDoseLimits({ ...signed(), approval: { ...signed().approval, signedOn: today } }, inventedList).status)
+      .toBe('pharmacist_signed');
+  });
+
   it('refuses a pharmacist_signed entry that is not on the drug list exactly', () => {
     expect(() => compileDoseLimits(signed())).toThrow(/not on the reader's drug list/);
     const misspelt = { ...signed(), entries: [{ medicine: 'Fictamoll', population: 'adult', maxTimesPerDay: 1 }] };

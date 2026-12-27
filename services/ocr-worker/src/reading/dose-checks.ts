@@ -83,9 +83,17 @@ const TIMES_PER_DAY: Readonly<Record<string, number>> = {
 };
 const HOURLY = /^(?:(\d{1,2})(?:hrly|hourly|hr|hrs)|q(\d{1,2})h)$/;
 
+/**
+ * Two numbers with only a separator between them ("1-2 hourly", "q2-4h", "2 - 4 hourly", "1.2 hrly", "4/6"): a range
+ * or a number that is not whole, never one exact count, so no times a day is taken from it.
+ */
+const NUMBER_RANGE = /\d[\s.,:;/\\~\-\u2010-\u2015]+\d/u;
+
 /** Times a day a written frequency gives exactly, or null ("prn", anything as needed, or not one of the codes). */
 export function timesPerDayOf(code: string): number | null {
-  const compact = withoutGuessMarks(code).toLowerCase().replace(/[\s.\-]/g, '');
+  const bare = withoutGuessMarks(code).toLowerCase();
+  if (NUMBER_RANGE.test(bare)) return null;
+  const compact = bare.replace(/[\s.\-]/g, '');
   if (compact === '' || compact.includes('prn')) return null;
   if (Object.hasOwn(TIMES_PER_DAY, compact)) return TIMES_PER_DAY[compact]!;
   const hourly = HOURLY.exec(compact);

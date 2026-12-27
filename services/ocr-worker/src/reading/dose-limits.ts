@@ -8,7 +8,7 @@ import { letterCount } from './list-match';
  * The dose limits table the dose checks (dose-checks.ts) read: a versioned JSON file, schema DOSE_LIMITS_SCHEMA,
  * validated here before the worker starts. The repository ships no table for real medicines: the table used with
  * OCR_DOSE_CHECKS=on is supplied separately, signed by a pharmacist (status pharmacist_signed with its approval
- * block). Tables with status fictional_test name only invented medicines and are for tests and the accuracy kit.
+ * block). Tables with status fictional_test name only invented medicines and are for tests.
  * Nothing in a table is ever logged or stored with a reading: only its version and status (provenance.reading
  * .doseChecks).
  *
@@ -127,6 +127,10 @@ export const doseLimitsFileSchema = z.strictObject({
   if (table.status === 'pharmacist_signed' && table.approval === undefined) {
     context.addIssue({ code: 'custom', path: ['approval'], message: 'a pharmacist_signed table needs its approval block' });
   }
+  // A signature dated after today (UTC, when the table is read at start-up) is not a signature yet.
+  if (table.approval !== undefined && table.approval.signedOn > new Date().toISOString().slice(0, 10)) {
+    context.addIssue({ code: 'custom', path: ['approval', 'signedOn'], message: 'must not be later than today (UTC)' });
+  }
   if (table.status === 'fictional_test' && table.approval !== undefined) {
     context.addIssue({ code: 'custom', path: ['approval'], message: 'a fictional_test table carries no approval block' });
   }
@@ -163,8 +167,8 @@ const quantity = (amount: { value: number; unit: string }) => quantityOf(String(
 /**
  * The key a table entry is matched on. A pharmacist_signed entry must name a medicine on the reader's drug list
  * exactly (generic, synonym or brand; no respelling), so a misspelt name is refused at start-up instead of never
- * matching; its key is the list's generic. A fictional_test entry must not be on the list or near a listed name, so
- * a fictional table can never carry limits for a real medicine; its key is its normalised name.
+ * matching; its key is the list's generic. A fictional_test entry cannot name a medicine on the reader's drug list or
+ * near one (only the reader's list is checked); its key is its normalised name.
  */
 export function entryKey(medicine: string, status: DoseLimitsStatus, drugList: DrugListLookup = matchDrugName):
   { key: string } | { error: string } {

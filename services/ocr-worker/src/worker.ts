@@ -142,8 +142,8 @@ export class OcrWorker {
         // needed it but were not sent it (no time left, or no picture). Counts only.
         lastResortReads: summary.lastResortPages.length, lastResortFailed: summary.lastResortFailedPages.length,
         lastResortSkipped: summary.lastResortSkipped.length,
-        // Items given each dose check reason, only where the dose checks are on (codes and counts).
-        ...(summary.doseChecks === null ? {} : { doseCheckReasons: { ...summary.doseCheckReasons } }),
+        // Items given each dose check reason, only where the dose checks ran on items (codes and counts).
+        ...(doseChecksRan(summary) ? { doseCheckReasons: { ...summary.doseCheckReasons } } : {}),
         inputTokens: summary.usage.inputTokens, outputTokens: summary.usage.outputTokens,
         cacheReadInputTokens: summary.usage.cacheReadInputTokens,
         cacheCreationInputTokens: summary.usage.cacheCreationInputTokens,
@@ -398,9 +398,17 @@ function delay(milliseconds: number, signal: AbortSignal): Promise<void> {
 export interface ReadingProvenanceExtras {
   listVersion?: string;
   counts?: ReadingCounts;
-  /** Only where the dose checks are on: their mode and the table's version and status. */
+  /**
+   * Whenever the dose checks are on (whatever the reading's status): their mode and the table's version and status,
+   * the setting the reading was made under. ocr-api compares it before reusing a reading.
+   */
   doseChecks?: DoseChecksProvenance;
   omitted: string[];
+}
+
+/** Whether the dose checks ran on this reading's items: on, and items were read (status 'read'). */
+function doseChecksRan(summary: ReadingOutcome['summary']): boolean {
+  return summary.doseChecks !== null && summary.status === 'read';
 }
 
 export function readingProvenanceExtras(summary: ReadingOutcome['summary'],
@@ -422,8 +430,9 @@ export function readingProvenanceExtras(summary: ReadingOutcome['summary'],
       zoomFailed: summary.zoomFailed,
       hardPageDeadlineHits: summary.hardPageDeadlinePages.length,
       hardReadFailures: countBy(summary.hardPageReadUsage.map((read) => read.failure)),
-      // Only where the dose checks are on, so a reading with them off carries the same counts as before.
-      ...(summary.doseChecks === null ? {} : { doseCheckReasons: { ...summary.doseCheckReasons } }),
+      // Only where the dose checks ran on items (on, and status 'read'), so a reading with them off carries the same
+      // counts as before and one with nothing checked (no_text, ai_off, ai_failed, ai_declined) has none.
+      ...(doseChecksRan(summary) ? { doseCheckReasons: { ...summary.doseCheckReasons } } : {}),
     };
     const checked = readingCountsSchema.safeParse(candidate);
     if (checked.success) extras.counts = checked.data;
