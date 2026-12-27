@@ -5139,7 +5139,8 @@ reached Health ID and the person who sent it. The names go to whoever may read t
 `PUT` body that carries any of these fields is refused as unknown fields (400 `VALIDATION_FAILED`).
 
 A name is `null` when it cannot be found, or could not be read just then: it is read after the save or the read has
-been committed, for 2 seconds at most, so nothing about a name can stop or undo a save.
+been committed, for 2 seconds at most, and each task of the API reads the names of one answer at a time, so nothing
+about a name can stop or undo a save, neither this one nor the next.
 
 **Campaigns nobody attends.** A campaign's registrations are seen by its members only, so when no one still active in it
 may read sensitive results, the people waiting there are in nobody's list. `unattendedCampaigns` on `GET

@@ -557,9 +557,13 @@ the DPO's approval of recording sensitive results "under those safeguards"
   can stop a save: outreach-api asks only after the save or the read has
   committed, in a transaction of its own, for 2 seconds at most, and on any
   failure (a database without 0224 included) answers without: a null name, or
-  no `unattendedCampaigns` at all, since "not checked" is not "none". Only the
-  kind of failure is logged. The follow-up list's audit row still holds
-  nothing that was answered.
+  no `unattendedCampaigns` at all, since "not checked" is not "none". Nor can
+  they stop the next save by holding the connections it needs: one task reads
+  the names of one answer at a time, and the unattended campaigns in the
+  list's own turn (above), and a turn ends when its query has ended, not when
+  the answer stops waiting. So even when every one of them hangs, two of the
+  task's five connections stay free. Only the kind of failure is logged. The
+  follow-up list's audit row still holds nothing that was answered.
 * **Age of consent.** 18, confirmed by the clinical lead: under 18 a parent or
   legal guardian gives permission (a caregiver who is not a legal guardian
   cannot), with no "mature minor" exception; an under-18 without a parent or

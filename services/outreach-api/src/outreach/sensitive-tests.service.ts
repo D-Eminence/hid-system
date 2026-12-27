@@ -7,7 +7,8 @@ import type { DataAccessContext } from '../common/request-context';
 import { DatabaseService } from '../database/database.service';
 import type { SaveRegistrationSensitiveTestsDto } from './dto/registration-sensitive-tests.dto';
 import { outreachRuleProblem } from './outreach-tenant';
-import { withRecordedByNames } from './recorded-by';
+import { ReadTurns } from './read-turns';
+import { NAME_READS_AT_ONCE, withRecordedByNames } from './recorded-by';
 import { assertSensitiveTestComplete, normalizeSensitiveTests, pregnancyTestNotApplicable,
   registrationSensitiveTests, sameSensitiveTest, sensitiveTestOff, sensitiveTestsEnabled, sensitiveTestsRefusal,
   type RegistrationSensitiveTests, type SensitiveTestCode, type SensitiveTestFields,
@@ -39,6 +40,9 @@ function entryValues(entry: SensitiveTestFields): unknown[] {
  */
 @Injectable()
 export class SensitiveTestsService {
+  /** Shared by reads and saves, so slow names never hold the connections the next saves need. */
+  private readonly nameTurns = new ReadTurns(NAME_READS_AT_ONCE);
+
   constructor(private readonly database: DatabaseService, private readonly audit: AuditService) {}
 
   /**
@@ -57,7 +61,8 @@ export class SensitiveTestsService {
       return { sensitiveTests: registrationSensitiveTests(caseId, rows), offers: { sensitiveTests: enabled } };
     });
     if (!answer.sensitiveTests) return answer;
-    return { ...answer, sensitiveTests: await withRecordedByNames(this.database, context, answer.sensitiveTests) };
+    return { ...answer,
+      sensitiveTests: await withRecordedByNames(this.database, context, this.nameTurns, answer.sensitiveTests) };
   }
 
   /**
@@ -72,7 +77,8 @@ export class SensitiveTestsService {
    * not_done. The Idempotency-Key and digest are kept on each row written: the
    * same key and body answer the current set (200), the same key with another
    * body 409 IDEMPOTENCY_CONFLICT. The names of who recorded the results are
-   * read once the save has committed, so nothing about them can undo it.
+   * read once the save has committed, so nothing about them can undo it, and
+   * one at a time per task, so nothing about them can stop the next save.
    */
   async save(caseId: string, input: SaveRegistrationSensitiveTestsDto, expectedVersion: number | undefined,
     idempotencyKey: string, context: DataAccessContext): Promise<SensitiveTestsSaveResult> {
@@ -150,7 +156,8 @@ export class SensitiveTestsService {
       }
       throw sensitiveTestsRefusal(error) ?? outreachRuleProblem(error) ?? error;
     }
-    return { ...saved, sensitiveTests: await withRecordedByNames(this.database, context, saved.sensitiveTests) };
+    return { ...saved,
+      sensitiveTests: await withRecordedByNames(this.database, context, this.nameTurns, saved.sensitiveTests) };
   }
 
   /** The registration's recorded sex; 404 unless the session can see the registration (its row-level security). */
