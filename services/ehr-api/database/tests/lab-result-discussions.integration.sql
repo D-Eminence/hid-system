@@ -343,13 +343,14 @@ select pg_temp.expect('A1g no runtime role is a member of the owner (MEMBER: wit
                and pg_has_role(role_row.oid, (select relowner from pg_class where oid = 'lab.work_items'::regclass),
                                'MEMBER')), 'none'));
 -- Releases H and I add seven codes to each of the two roles (0155's two appointment codes, 0157's billing.bill.defer
--- and 0164's four emergency board codes; their own suites check them); the counts here leave them out, as
--- role-permission-changes does.
+-- and 0164's four emergency board codes), and 0171 its two Outreach sensitive-test codes to clinician (their own suites
+-- check them); the counts here leave them out, as role-permission-changes does.
 create function pg_temp.later_role_code(code text) returns boolean language sql immutable as $f$
   select code in ('ehr.appointment.read', 'ehr.appointment.write') or code like 'billing.%' or code like 'ehr.ed.%'
+    or code like 'outreach.sensitive-test.%'
 $f$;
 select pg_temp.expect('A1h lab.result.discuss: active, for clinician and doctor only; each role''s codes those '
-  || '0001-0153 give it plus lab.result.discuss (releases H and I''s left out)',
+  || '0001-0153 give it plus lab.result.discuss (releases H and I''s and 0171''s left out)',
   'true | clinician,doctor | clinician 43 doctor 37',
   (select (select active::text from auth.permissions where code = 'lab.result.discuss') || ' | '
           || (select string_agg(role_code, ',' order by role_code) from auth.role_permissions
