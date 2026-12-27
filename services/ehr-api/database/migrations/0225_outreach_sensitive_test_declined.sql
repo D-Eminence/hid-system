@@ -44,10 +44,17 @@
 -- 'declined' included (23514 OUTREACH_PREGNANCY_TEST_NOT_APPLICABLE).
 -- runtime-grants.sql is unchanged.
 --
--- Older code: an outreach-api from before this file never writes 'declined',
--- refuses it with 400, and answers a stored one as it stands. The website
--- offers the choice only when GET sensitive-tests answers offers.declined
--- true (INTERFACE_CONTRACT §48.8).
+-- Release order (the declaration repeats it), once the DPO has agreed:
+--   1. a website build that can show 'declined', and that shows any result
+--      word it does not know as "Unknown result, reload the page", never as
+--      one of the test's results;
+--   2. only then this file and the outreach-api that saves 'declined' and
+--      answers offers.declined true (INTERFACE_CONTRACT §48.8).
+-- That outreach-api answers 'declined' only to a client that says it can show
+-- it (declined=true in the request's query), and 'not_done' to any other.
+-- Older code: an outreach-api from before this file never writes 'declined'
+-- and refuses it with 400, but answers a stored one as it stands to every
+-- client, so it is not put back while a row holds one.
 --
 -- Locks: ACCESS EXCLUSIVE on outreach.registration_sensitive_tests only (the
 -- replaced check scans the table once, which is small; that scan sees every
@@ -59,10 +66,10 @@
 -- applied; run the release again at a quieter time" at once. Both are the
 -- runner's retryable busy refusals.
 --
--- Undo (not in the ledger; a migration only if the owner signs it): put back
--- 0171's check once no row holds 'declined' (each such row saved again as
--- 'not_done'); an outreach-api from before this file goes first, so that none
--- is written after.
+-- Undo (not in the ledger; a migration only if the owner signs it): each row
+-- holding 'declined' is saved again as 'not_done'; an outreach-api from before
+-- this file goes back; any 'declined' written in between is saved again the
+-- same way; then 0171's check is put back.
 --
 -- 0. Precondition (55000, nothing applied): 0171 is applied.
 -- 1. The lock.

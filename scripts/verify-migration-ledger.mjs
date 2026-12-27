@@ -196,7 +196,7 @@ const acceptedMigrations = new Map([
   // Outreach "declined" for a sensitive test (one of the clinical lead's three outreach extras), booked as 0225
   // (provisional: renumbered to follow staging's last file at integration), unsigned; not released before the DPO has
   // agreed the registration notice's wording.
-  ['0225_outreach_sensitive_test_declined.sql', '51bd02c29c635012639f397ced784d7ccc89494af22d192d17f6e3277b46f89b'],
+  ['0225_outreach_sensitive_test_declined.sql', '81b6f1f5c8071379ef32f6c8ddb6a597a7d33460e968c5dcbfb420eee48d3eac'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))
