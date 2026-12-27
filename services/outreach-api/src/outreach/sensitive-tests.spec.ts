@@ -1,10 +1,12 @@
 import 'reflect-metadata';
+import { Logger } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { requestDigest } from '../common/idempotency';
 import type { DataAccessContext, HidRequest } from '../common/request-context';
 import { SaveRegistrationSensitiveTestsDto } from './dto/registration-sensitive-tests.dto';
 import { OutreachService } from './outreach.service';
+import { RECORDED_BY_READ_BUDGET_MS } from './recorded-by';
 import { assertSensitiveTestComplete, FOLLOW_UP_FIELDS, followUpMissing, normalizeSensitiveTests,
   registrationSensitiveTests, resultsOf, sameSensitiveTest, SENSITIVE_TESTS, sensitiveTestsRefusal,
   type FollowUpField, type SensitiveTestFields, type SensitiveTestRow } from './registration-sensitive-tests';
@@ -42,13 +44,23 @@ function row(entry: Partial<SensitiveTestRow> & Pick<SensitiveTestRow, 'test' | 
     tester_name: 'Counsellor Bisi', counsellor_name: 'Counsellor Bisi', tester_trained: true, version: 1,
     set_version: 1, recorded_at: new Date('2026-12-17T09:00:00.000Z'),
     recorded_by_membership_id: ids.membership, updated_at: new Date('2026-12-17T09:00:00.000Z'),
+    updated_by_membership_id: ids.membership,
     idempotency_key: 'another-key-000000001', request_sha256: 'f'.repeat(64), ...entry };
 }
 
 const audit = { recordWithClient: jest.fn() };
-function service(query: jest.Mock) {
+/**
+ * The read's or save's own transaction answers from `query`; the next one, after it has committed, answers the names of
+ * who recorded the results (0224) from `people`.
+ */
+function service(query: jest.Mock, people: jest.Mock = jest.fn(async () => ({ rows: [] }))) {
+  let committed = false;
   const database = { withTransaction: jest.fn(async (_context: unknown, operation: (client: unknown) => unknown,
-    _options?: unknown) => operation({ query })) };
+    _options?: unknown) => {
+    const answer = await operation({ query: committed ? people : query });
+    committed = true;
+    return answer;
+  }) };
   return { database, sensitive: new SensitiveTestsService(database as never, audit as never) };
 }
 const female = { rows: [{ sex: 'female' }] };
@@ -228,7 +240,8 @@ describe('Sensitive tests service (0171)', () => {
       hivPretestCounselled: true, repeatedAfterInvalid: false, resultGivenInPerson: true, posttestCounselled: true,
       referredTo: 'ART clinic', testerName: 'Counsellor Bisi', counsellorName: 'Counsellor Bisi', testerTrained: true,
       followUpNeeded: false, followUpMissing: [], version: 1, recordedAt: '2026-12-17T09:00:00.000Z',
-      recordedByMembershipId: ids.membership, updatedAt: '2026-12-17T09:00:00.000Z' });
+      recordedByMembershipId: ids.membership, recordedByName: null, updatedAt: '2026-12-17T09:00:00.000Z',
+      updatedByMembershipId: ids.membership, updatedByName: null });
   });
 
   it('answers 404 for a registration the session cannot see, without an audit row', async () => {
@@ -415,6 +428,107 @@ describe('Sensitive tests service (0171)', () => {
   });
 });
 
+describe('Recorded by (0224)', () => {
+  const former = '123e4567-e89b-42d3-a456-426614174009';
+  const stored = () => [
+    row({ test: 'hiv', result: 'reactive', version: 2, set_version: 2, recorded_by_membership_id: former,
+      updated_at: new Date('2026-12-17T10:00:00.000Z') }),
+    row({ test: 'genotype', result: 'AS', recorded_by_membership_id: former, updated_by_membership_id: former })];
+  const people = (...rows: [string, string][]) => jest.fn(async (sql: string, _values: unknown[]) => ({
+    rows: sql.includes('sensitive_test_people')
+      ? rows.map(([membership_id, display_name]) => ({ membership_id, display_name })) : [] }));
+  const readQuery = () => jest.fn().mockResolvedValueOnce(female).mockResolvedValueOnce({ rows: stored() })
+    .mockResolvedValueOnce(enabled('hiv', 'genotype'));
+  const firstSaveQuery = () => jest.fn().mockResolvedValueOnce(female).mockResolvedValueOnce({ rows: [] })
+    .mockResolvedValueOnce(enabled('hiv')).mockResolvedValueOnce({ rows: [row({ test: 'hiv', result: 'non_reactive' })] });
+  const namesOf = (tests: readonly { recordedByName: string | null; updatedByName: string | null }[] | undefined) =>
+    tests?.map((entry) => [entry.recordedByName, entry.updatedByName]);
+  let warned: jest.SpyInstance;
+  beforeEach(() => {
+    jest.clearAllMocks();
+    warned = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+  });
+  afterEach(() => { warned.mockRestore(); jest.useRealTimers(); });
+
+  it('names who first recorded and who last changed each result, someone who has left included', async () => {
+    const names = people([former, 'Ebun Former'], [ids.membership, 'Bayo Nurse']);
+    const { database, sensitive } = service(readQuery(), names);
+    const answer = await sensitive.read(ids.case, context);
+    expect(answer.sensitiveTests?.tests.map((entry) => [entry.test, entry.recordedByMembershipId, entry.recordedByName,
+      entry.recordedAt, entry.updatedByMembershipId, entry.updatedByName, entry.updatedAt])).toEqual([
+      ['hiv', former, 'Ebun Former', '2026-12-17T09:00:00.000Z', ids.membership, 'Bayo Nurse', '2026-12-17T10:00:00.000Z'],
+      ['genotype', former, 'Ebun Former', '2026-12-17T09:00:00.000Z', former, 'Ebun Former', '2026-12-17T09:00:00.000Z']]);
+    expect(answer.offers).toEqual({ sensitiveTests: ['hiv', 'genotype'] });
+    // Its own transaction in the caller's context, bounded, asking about this registration only.
+    expect(database.withTransaction.mock.calls.map((call) => call[0])).toEqual([context, context]);
+    expect(names.mock.calls).toEqual([[`set local statement_timeout=${RECORDED_BY_READ_BUDGET_MS}`],
+      ['select membership_id,display_name from outreach.sensitive_test_people($1)', [ids.case]]]);
+    expect(warned).not.toHaveBeenCalled();
+  });
+
+  it('leaves a name it cannot find null', async () => {
+    const answer = await service(readQuery(), people([ids.membership, 'Bayo Nurse'])).sensitive.read(ids.case, context);
+    expect(namesOf(answer.sensitiveTests?.tests)).toEqual([[null, 'Bayo Nurse'], [null, null]]);
+  });
+
+  it('asks for no name when there is no result', async () => {
+    const { database, sensitive } = service(jest.fn().mockResolvedValueOnce(female).mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce(enabled('hiv')));
+    await sensitive.read(ids.case, context);
+    expect(database.withTransaction).toHaveBeenCalledTimes(1);
+  });
+
+  it('answers a save with the names, read once the save has committed; a replay too', async () => {
+    const names = people([ids.membership, 'Bayo Nurse']);
+    const query = firstSaveQuery();
+    const { database, sensitive } = service(query, names);
+    const saved = await sensitive.save(ids.case, { tests: [hiv] }, undefined, key, context);
+    expect(saved.status).toBe(201);
+    expect(namesOf(saved.sensitiveTests.tests)).toEqual([['Bayo Nurse', 'Bayo Nurse']]);
+    expect(sqlOf(query).some((sql) => sql.includes('sensitive_test_people'))).toBe(false);
+    // The save alone is serializable: the names add nothing for another save to conflict with.
+    expect(database.withTransaction.mock.calls.map((call) => call[2])).toEqual([{ isolationLevel: 'SERIALIZABLE' }, undefined]);
+    const replayed = row({ test: 'hiv', result: 'non_reactive', idempotency_key: key,
+      request_sha256: query.mock.calls[3][1][20] as string });
+    const again = await service(jest.fn().mockResolvedValueOnce(female).mockResolvedValueOnce({ rows: [replayed] }), names)
+      .sensitive.save(ids.case, { tests: [hiv] }, undefined, key, context);
+    expect(again.status).toBe(200);
+    expect(namesOf(again.sensitiveTests.tests)).toEqual([['Bayo Nurse', 'Bayo Nurse']]);
+  });
+
+  it('answers a read and a written save without names when they cannot be read, and logs no person and no test', async () => {
+    // 42883 is a database without 0224, after a rollback.
+    const failure = () => jest.fn().mockResolvedValueOnce({ rows: [] }).mockRejectedValueOnce(Object.assign(
+      new Error('function outreach.sensitive_test_people(uuid) does not exist (hiv, reactive, Ebun Former)'), { code: '42883' }));
+    const answer = await service(readQuery(), failure()).sensitive.read(ids.case, context);
+    expect(namesOf(answer.sensitiveTests?.tests)).toEqual([[null, null], [null, null]]);
+    const saved = await service(firstSaveQuery(), failure()).sensitive.save(ids.case, { tests: [hiv] }, undefined, key, context);
+    expect(saved).toMatchObject({ status: 201, sensitiveTests: { version: 1, tests: [{ test: 'hiv', result: 'non_reactive' }] } });
+    expect(namesOf(saved.sensitiveTests.tests)).toEqual([[null, null]]);
+    expect(warned.mock.calls).toEqual(Array(2).fill([{ event: 'outreach.recorded-by.people.unavailable',
+      correlationId: context.correlationId, code: '42883', exceptionType: 'Error' }]));
+  });
+
+  it('never keeps a written save waiting: past the budget it is answered without names', async () => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
+    const never = jest.fn(() => new Promise(() => undefined));
+    const saving = service(firstSaveQuery(), never).sensitive.save(ids.case, { tests: [hiv] }, undefined, key, context);
+    await new Promise((resolve) => { setImmediate(resolve); });
+    expect(never).toHaveBeenCalledTimes(1);
+    jest.advanceTimersByTime(RECORDED_BY_READ_BUDGET_MS);
+    await expect(saving).resolves.toMatchObject({ status: 201, sensitiveTests: { tests: [{ recordedByName: null }] } });
+    expect(warned.mock.calls[0]?.[0]).toMatchObject({ exceptionType: 'ReadBudgetExceeded' });
+  });
+
+  it('asks for no name after a save that was refused', async () => {
+    const { database, sensitive } = service(jest.fn().mockResolvedValueOnce(female)
+      .mockResolvedValueOnce({ rows: [row({ test: 'hiv', result: 'non_reactive' })] }));
+    await expect(sensitive.save(ids.case, { tests: [hiv] }, undefined, key, context))
+      .rejects.toMatchObject({ status: 409, code: 'OUTREACH_SENSITIVE_TESTS_EXIST' });
+    expect(database.withTransaction).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('A screening save never touches the sensitive results', () => {
   it('names no sensitive table in any statement it runs', async () => {
     const query = jest.fn().mockResolvedValueOnce({ rows: [{ id: ids.case }] }).mockResolvedValueOnce({ rows: [] })
@@ -447,6 +561,9 @@ describe('SaveRegistrationSensitiveTestsDto', () => {
     // Derived on read, like version and recordedAt: never taken from a body.
     expect(await check({ tests: [{ ...hiv, followUpNeeded: false }] })).toEqual(['tests']);
     expect(await check({ tests: [{ ...hiv, followUpMissing: [] }] })).toEqual(['tests']);
+    for (const field of ['recordedByMembershipId', 'recordedByName', 'updatedByMembershipId', 'updatedByName']) {
+      expect([field, await check({ tests: [{ ...hiv, [field]: ids.membership }] })]).toEqual([field, ['tests']]);
+    }
     expect(await check({ tests: [{ ...hiv, testerName: 'x'.repeat(101) }] })).toEqual(['tests']);
     expect(await check({ tests: [{ ...hiv, counsellorName: 'x'.repeat(101) }] })).toEqual(['tests']);
     expect(await check({ tests: [{ ...hiv, counsellorName: 7 }] })).toEqual(['tests']);

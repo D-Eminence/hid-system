@@ -13,7 +13,8 @@ export class SensitiveFollowUpsController {
   constructor(private readonly followUps: SensitiveFollowUpsService) {}
 
   /**
-   * { items, total, nextCursor? }, longest waiting first. It never names a test, a result or how many are open.
+   * { items, total, nextCursor?, unattendedCampaigns? }, longest waiting first. It never names a test, a result or
+   * how many are open.
    * The website shows it online only and never keeps it on the phone.
    */
   @Get()

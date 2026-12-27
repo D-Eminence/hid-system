@@ -7,6 +7,7 @@ import type { DataAccessContext } from '../common/request-context';
 import { DatabaseService } from '../database/database.service';
 import type { SaveRegistrationSensitiveTestsDto } from './dto/registration-sensitive-tests.dto';
 import { outreachRuleProblem } from './outreach-tenant';
+import { withRecordedByNames } from './recorded-by';
 import { assertSensitiveTestComplete, normalizeSensitiveTests, pregnancyTestNotApplicable,
   registrationSensitiveTests, sameSensitiveTest, sensitiveTestOff, sensitiveTestsEnabled, sensitiveTestsRefusal,
   type RegistrationSensitiveTests, type SensitiveTestCode, type SensitiveTestFields,
@@ -43,10 +44,11 @@ export class SensitiveTestsService {
   /**
    * A registration's sensitive results, or null when none was recorded, and
    * the tests on at the session facility. 404 when the session cannot
-   * see the registration. One audit row (ids only).
+   * see the registration. One audit row (ids only). The names of who recorded
+   * them are read once that is committed.
    */
   async read(caseId: string, context: DataAccessContext): Promise<SensitiveTestsRead> {
-    return this.database.withTransaction(context, async (client) => {
+    const answer = await this.database.withTransaction(context, async (client): Promise<SensitiveTestsRead> => {
       await this.visibleCase(client, caseId);
       const rows = (await client.query<SensitiveTestRow>(
         'select * from outreach.registration_sensitive_tests where registration_case_id=$1', [caseId])).rows;
@@ -54,6 +56,8 @@ export class SensitiveTestsService {
       await this.audit.recordWithClient(client, context, 'outreach.registration-sensitive-tests.read', caseId);
       return { sensitiveTests: registrationSensitiveTests(caseId, rows), offers: { sensitiveTests: enabled } };
     });
+    if (!answer.sensitiveTests) return answer;
+    return { ...answer, sensitiveTests: await withRecordedByNames(this.database, context, answer.sensitiveTests) };
   }
 
   /**
@@ -67,15 +71,17 @@ export class SensitiveTestsService {
    * OUTREACH_SENSITIVE_TEST_OFF), except withdrawing a stored result as
    * not_done. The Idempotency-Key and digest are kept on each row written: the
    * same key and body answer the current set (200), the same key with another
-   * body 409 IDEMPOTENCY_CONFLICT.
+   * body 409 IDEMPOTENCY_CONFLICT. The names of who recorded the results are
+   * read once the save has committed, so nothing about them can undo it.
    */
   async save(caseId: string, input: SaveRegistrationSensitiveTestsDto, expectedVersion: number | undefined,
     idempotencyKey: string, context: DataAccessContext): Promise<SensitiveTestsSaveResult> {
     const entries = normalizeSensitiveTests(input.tests);
     entries.forEach(assertSensitiveTestComplete);
     const digest = requestDigest('registration_sensitive_tests_save', { caseId, tests: entries });
+    let saved: SensitiveTestsSaveResult;
     try {
-      return await this.database.withTransaction(context, async (client): Promise<SensitiveTestsSaveResult> => {
+      saved = await this.database.withTransaction(context, async (client): Promise<SensitiveTestsSaveResult> => {
         const sex = await this.visibleCase(client, caseId);
         const rows = (await client.query<SensitiveTestRow>(`select * from outreach.registration_sensitive_tests
           where registration_case_id=$1 for update`, [caseId])).rows;
@@ -144,6 +150,7 @@ export class SensitiveTestsService {
       }
       throw sensitiveTestsRefusal(error) ?? outreachRuleProblem(error) ?? error;
     }
+    return { ...saved, sensitiveTests: await withRecordedByNames(this.database, context, saved.sensitiveTests) };
   }
 
   /** The registration's recorded sex; 404 unless the session can see the registration (its row-level security). */
