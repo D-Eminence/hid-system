@@ -2,7 +2,7 @@
   "schema": "hid.native-runtime-evidence/v1",
   "reviewed_at": "2026-12-27",
   "scope": "Fresh re-check of the unchanged Node base gcr.io/distroless/nodejs22-debian13 sha256:18cfb30cddc42315df630272b093422e18cc692168fc5c0d46b201a1735c250b (libc6 2.41-12+deb13u6, GCC 14.2.0-19, Node 22.24.0) for renewing the four findings of production-runtime-assessment.json to 2027-01-26. No image, package or ELF hash changes; libc6-deb13u6-runtime-evidence.json still describes this base.",
-  "owner_approval": "PENDING OWNER APPROVAL (Q309): the owner has not yet approved carrying CVE-2026-146837 and CVE-2026-146838 past 2 Jan 2027.",
+  "owner_approval": "D-Eminence, verbatim in the coordinator's chat on 2026-12-27: \"Approve the expiring libc6 2.41-12+deb13u6 runtime assessments in hid-system#445 at 45960d91: CVE-2026-146837 and CVE-2026-146838 until 26 Jan 2027 (Q309 A)\"",
   "base_digest": "sha256:18cfb30cddc42315df630272b093422e18cc692168fc5c0d46b201a1735c250b",
   "tree": "88183f58593d44822abb0794801ca95a37d4ed1b",
   "base": {
