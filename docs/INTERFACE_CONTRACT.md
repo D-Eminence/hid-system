@@ -4911,7 +4911,8 @@ earlier per-facility switch-on and its conditions). `outreach.sensitive_test_set
 OFF list, one row per facility: `disabled_tests` (a subset of the seven tests), `reason` (1-500, required while
 any test is off) and `changed_at`; no row means every test on, and 0171 creates no row. Only the owner, as the
 schema owner, writes it (no runtime may read or write the table); no deploy is needed.
-`outreach.sensitive_tests_enabled(facility)` answers outreach-api the seven tests minus that facility's list.
+`outreach.sensitive_tests_enabled(facility)` answers outreach-api the seven tests minus that facility's list. While a
+test is off, the follow-up of a result already stored for it cannot be recorded either, only on paper (48.8.1).
 
 `GET /api/v1/outreach/registration-cases/:caseId/sensitive-tests` (permission `outreach.sensitive-test.read`):
 `200 { "sensitiveTests": null, "offers": { "sensitiveTests": [...] } }` when none was recorded, else
@@ -5015,7 +5016,16 @@ out from the stored rows on every read; nothing is stored for them and nothing b
 **The rule.** A stored result needs a follow-up when `result` is `reactive` or `positive` and any of these is not
 recorded: `resultGivenInPerson` is not `true`, `posttestCounselled` is not `true`, `referredTo` is `null` (`false` and
 `null` both count as missing). `non_reactive`, `negative`, `invalid`, `not_done` and every genotype result never need
-one. Record the missing fields, or correct or withdraw the result, with the same `PUT` as always.
+one. Record the missing fields, or correct or withdraw a wrong result, with the same `PUT` as always, except as
+follows.
+
+**When the follow-up cannot be saved.** While the owner has a test switched off at the facility (`offers.sensitiveTests`
+leaves it out), its follow-up cannot be recorded: a `PUT` that changes the entry is refused (409
+`OUTREACH_SENSITIVE_TEST_OFF`), and the one change taken is withdrawing the result as `not_done`. The person stays on
+the list, and their follow-up is kept on paper until the test is on again and it can be recorded. A paused outreach
+group can read the list but save nothing (423 `OUTREACH_ORGANISER_SUSPENDED`), so it too keeps paper until it is
+active again. Withdrawing is for a wrong result, never a way to clear the list: it would erase a true one, and the
+person would be forgotten.
 
 **On each entry.** Every entry of `SensitiveTests`, from `GET` and `PUT .../sensitive-tests`, also has:
 
@@ -5089,6 +5099,9 @@ For the website:
 2. Show "Follow-up not recorded" only inside the person's sensitive tests section and in this list. Never put it on a
    card or beside a name in the general registration list: there it would reveal that a result was reactive.
 3. Hide the list when the caller lacks `outreach.sensitive-test.read` or the route answers 404 (an API before it).
+4. When a follow-up is refused with 409 `OUTREACH_SENSITIVE_TEST_OFF` or 423 `OUTREACH_ORGANISER_SUSPENDED`, say that
+   it is to be kept on paper for now and that the person stays on the list. Never suggest `not_done`, or any other
+   result, as a way to take someone off it.
 
 Client: `listSensitiveFollowUps(query, context)` (types `OutreachSensitiveFollowUpQuery`, `OutreachSensitiveFollowUp`,
 `OutreachSensitiveFollowUpList`, `OutreachFollowUpField`); `followUpNeeded` and `followUpMissing` are optional on

@@ -500,7 +500,10 @@ the DPO's approval of recording sensitive results "under those safeguards"
   write it); `outreach.sensitive_tests_enabled(facility)` answers the seven
   tests minus that facility's list. The trigger and outreach-api refuse a
   result for a test switched off there (`OUTREACH_SENSITIVE_TEST_OFF`);
-  withdrawing a stored result as `not_done` stays possible.
+  withdrawing a stored result as `not_done` stays possible. The refusal
+  covers the follow-up of a result already stored: while a test is off, that
+  a person was told, counselled or referred is kept on paper, and they stay
+  on the "Follow-up needed" list (below) until it is on again and recorded.
 * **Kept out.** Never in exports, slips, notes, the screening's readings,
   the AI chat or error reports; audit rows name ids only. The website shows
   them only when a registration is opened, never in lists, cards or queue

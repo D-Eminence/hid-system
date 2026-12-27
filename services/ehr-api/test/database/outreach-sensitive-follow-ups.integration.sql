@@ -14,7 +14,8 @@
 --   2. the rule: every state of the three follow-up fields for a reactive and
 --      a positive result, and no other result;
 --   3. what clears it: all three recorded, a correction, a withdrawal, a
---      redaction; a test the owner switched off stays;
+--      redaction; a test the owner switched off stays, and so does a paused
+--      group's person, though neither follow-up can be saved meanwhile;
 --   4. one item per registration, however many of its tests are open;
 --   5. the order, paging and the total;
 --   6. no test and no result in an answer, and the audit row.
@@ -295,9 +296,21 @@ select pg_temp.outcome('3l with nothing recorded', '1|5:GCR', pg_temp.listed(1, 
 insert into outreach.sensitive_test_settings (facility_id, disabled_tests, reason)
 values (pg_temp.fid('00', 2), '{hiv,hbsag,anti_hcv,anti_hav_igm,syphilis,pregnancy,genotype}', 'Synthetic: emergency stop');
 select pg_temp.outcome('3m a test the owner has since switched off still needs its follow-up', '2|2:GCR,5:GCR', pg_temp.listed(1));
+select pg_temp.outcome('3m2 which cannot be recorded while the test is off (the contract: keep it on paper)',
+  '55000: OUTREACH_SENSITIVE_TEST_OFF', pg_temp.change(1, 5, 'hiv',
+    'result_given_in_person = true, posttest_counselled = true, referred_to = ''Fictional Clinic'''));
+select pg_temp.outcome('3m3 so the person stays on it', '2|2:GCR,5:GCR', pg_temp.listed(1));
 select pg_temp.outcome('3n withdrawn as not done', 'rows 1', pg_temp.change(1, 5, 'hiv', 'result = ''not_done'''));
 select pg_temp.outcome('3o off the list', '1|2:GCR', pg_temp.listed(1));
 delete from outreach.sensitive_test_settings where facility_id = pg_temp.fid('00', 2);
+-- (As the owner: Health ID pauses group G, and then makes it active again.)
+update identity.outreach_organisations set status = 'suspended', suspended_at = clock_timestamp(),
+  suspended_by_account_id = pg_temp.fid('01', 12), suspension_reason = 'Synthetic: paused' where facility_id = pg_temp.fid('00', 22);
+select pg_temp.outcome('3o2 a paused group still reads its list', '1|4:GCR', pg_temp.listed(8));
+select pg_temp.outcome('3o3 and can save no follow-up', '55000: OUTREACH_ORGANISER_SUSPENDED',
+  pg_temp.change(8, 4, 'pregnancy', 'posttest_counselled = true'));
+update identity.outreach_organisations set status = 'active', suspended_at = null, suspended_by_account_id = null,
+  suspension_reason = null where facility_id = pg_temp.fid('00', 22);
 -- Support redacts registration 4 (0116: an outreach group's unlinked registration).
 do $$
 begin
