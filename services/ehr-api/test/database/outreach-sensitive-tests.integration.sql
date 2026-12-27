@@ -12,7 +12,8 @@
 -- the trained tick, HIV counselling, the consent method and notice, the
 -- guardian's name and a reactive or positive result's follow-up are all
 -- optional), with each test's results, the lengths and HIV-only pre-test
--- counselling kept; no
+-- counselling kept; "declined" (0225: the person refused this test) for each
+-- of the seven tests, as sensitive as a result; no
 -- pregnancy test for a registration recorded as male (female, unknown and
 -- other are taken); versioned; never deleted by the
 -- runtime and deleted when the registration is redacted; the settings are the
@@ -462,6 +463,49 @@ select pg_temp.as_person('3y10 the tester may be the one who counselled, and a c
      replace(pg_temp.upd(2, 1, 'syphilis', 'counsellor_name = null'), 'sensitive-suite-key-0002',
        'sensitive-suite-key-0004')), false, 'statement');
 
+-- 3z. "declined" (0225): the person refused this test. Registration 5 (sex unknown) has no row, so each insert is
+-- taken or refused on its own; nothing but the test and its result is given (the consent answer, not null, is false).
+create function pg_temp.bare(c integer, n integer, test text, result text) returns text language sql as $$
+  select replace(replace(replace(pg_temp.ins(c, n, test, result, 'consented', 'false'), '''Counsellor Bisi''', 'null'),
+    'true, 1, 1,', 'false, 1, 1,'), '''Nurse Ama, HTS counsellor''', 'null') $$;
+grant execute on function pg_temp.bare(integer, integer, text, text) to public;
+select pg_temp.as_person('3z1 ' || test || ' takes declined with nothing else given', 'rows 1',
+  1, pg_temp.bare(5, 1, test, 'declined'), false, 'count')
+  from unnest(array['hiv', 'hbsag', 'anti_hcv', 'anti_hav_igm', 'syphilis', 'pregnancy', 'genotype']) test;
+-- Every value 0171 took is still taken, not_done among them (32 pairs).
+select pg_temp.as_person('3z2 ' || test || ' still takes ' || result, 'rows 1',
+  1, pg_temp.bare(5, 1, test, result), false, 'count')
+  from (values ('hiv', array['non_reactive', 'reactive', 'invalid', 'not_done']),
+               ('hbsag', array['non_reactive', 'reactive', 'invalid', 'not_done']),
+               ('anti_hcv', array['non_reactive', 'reactive', 'invalid', 'not_done']),
+               ('anti_hav_igm', array['non_reactive', 'reactive', 'invalid', 'not_done']),
+               ('syphilis', array['non_reactive', 'reactive', 'invalid', 'not_done']),
+               ('pregnancy', array['positive', 'negative', 'invalid', 'not_done']),
+               ('genotype', array['AA', 'AS', 'AC', 'SS', 'SC', 'CC', 'invalid', 'not_done'])) tests(test, results),
+       unnest(tests.results) result;
+select pg_temp.as_person('3z3 ' || test || ' takes no other word for it (' || result || ')',
+  pg_temp.check_message('registration_sensitive_tests_result_ck'),
+  1, pg_temp.bare(5, 1, test, result), false, 'statement')
+  from unnest(array['hiv', 'pregnancy', 'genotype']) test, unnest(array['Declined', 'refused', '']) result;
+select pg_temp.as_person('3z4 a declined pregnancy test is still not recorded for a person registered as male',
+  '23514: OUTREACH_PREGNANCY_TEST_NOT_APPLICABLE', 1, pg_temp.bare(2, 1, 'pregnancy', 'declined'), false, 'statement');
+select pg_temp.as_person('3z5 counselled, then declined: the counselling and the tester are kept as given', 'ok',
+  1, pg_temp.ins(5, 1, 'hiv', 'declined', 'consented, hiv_pretest_counselled', 'false, true'), false, 'statement');
+-- A correction overwrites the row, whichever way it goes (0171: no history). Registration 6 keeps the row.
+select pg_temp.as_person('3z6 a reactive result with its follow-up', 'rows 1',
+  1, pg_temp.ins(6, 1, 'syphilis', 'reactive', pg_temp.cc(:follow), pg_temp.cv(:follow_ok)), true, 'count');
+select pg_temp.as_person('3z7 saved again as declined by the nurse', 'rows 1',
+  2, pg_temp.upd(6, 2, 'syphilis', 'result = ''declined'', consented = false, consent_method = null, '
+     || 'consent_notice_version = null, result_given_in_person = null, posttest_counselled = null, referred_to = null'),
+  true, 'count');
+select pg_temp.as_person('3z8 leaves nothing of the earlier result', 'syphilis/declined/2/-/-/-',
+  2, $s$select concat_ws('/', test, result, version, coalesce(result_given_in_person::text, '-'),
+              coalesce(posttest_counselled::text, '-'), coalesce(referred_to, '-'))
+       from outreach.registration_sensitive_tests
+       where registration_case_id = '5e080000-0000-4000-8000-000000000006'$s$);
+select pg_temp.as_person('3z9 and the test may be done after all', 'rows 1',
+  2, pg_temp.upd(6, 2, 'syphilis', 'result = ''non_reactive'''), false, 'count');
+
 -- 4. Who reads and writes.
 select pg_temp.as_person('4a the nurse reads registration 1''s results', 'genotype/SS/1|hiv/reactive/1|pregnancy/positive/1',
   2, $s$select string_agg(concat_ws('/', test, result, version), '|' order by test) from outreach.registration_sensitive_tests
@@ -538,6 +582,16 @@ set local session_replication_role = replica;
 insert into auth.role_permissions select * from st_saved_write;
 set local session_replication_role = origin;
 
+-- Declined is as sensitive as a result: the same readers and writers.
+select pg_temp.as_person('4u the receptionist does not see that a test was declined', 'none', 3,
+  $s$select result from outreach.registration_sensitive_tests
+       where registration_case_id = '5e080000-0000-4000-8000-000000000006'$s$);
+select pg_temp.as_person('4v nor records it',
+  '42501: new row violates row-level security policy for table "registration_sensitive_tests"',
+  3, pg_temp.bare(5, 3, 'hiv', 'declined'), false, 'statement');
+select pg_temp.as_person('4w the volunteer of a group records it there', 'rows 1',
+  8, pg_temp.bare(4, 8, 'syphilis', 'declined'), false, 'count');
+
 -- 5. An outreach group: its organiser and its volunteer record with no switch-on step and no tester role (owner
 -- decisions, 17 December 2026).
 select pg_temp.as_person('5a the organiser reads none of the hospital''s results', 'none', 7,
@@ -593,6 +647,14 @@ select pg_temp.as_person('6c it can be withdrawn', 'rows 1',
 select pg_temp.as_person('6d no new row is taken', '55000: OUTREACH_SENSITIVE_TEST_OFF',
   2, pg_temp.ins(1, 2, 'syphilis', 'not_done', 'consented', 'false'), false, 'statement');
 
+select pg_temp.as_person('6e a stored result of a switched-off test is not changed to declined',
+  '55000: OUTREACH_SENSITIVE_TEST_OFF',
+  2, pg_temp.upd(1, 2, 'genotype', 'result = ''declined'''), false, 'statement');
+select pg_temp.as_person('6f nor is a declined one recorded', '55000: OUTREACH_SENSITIVE_TEST_OFF',
+  2, pg_temp.bare(5, 2, 'syphilis', 'declined'), false, 'statement');
+select pg_temp.as_person('6g a stored declined one may be withdrawn as not done', 'rows 1',
+  2, pg_temp.upd(6, 2, 'syphilis', 'result = ''not_done'''), false, 'count');
+
 -- 7. A screening save never touches these rows.
 select pg_temp.as_person('7a a screening of registration 1 is saved beside them', 'rows 1',
   1, $s$insert into outreach.registration_screenings (registration_case_id, facility_id, respiratory_rate, version,
@@ -617,7 +679,7 @@ select pg_temp.as_owner('8b its results are gone; the others stay', '1:3|2:2|4:0
 select pg_temp.as_person('8c nothing can be recorded for it again', '55000: OUTREACH_REGISTRATION_REDACTED',
   7, pg_temp.ins(4, 7, 'hiv', 'not_done', 'consented', 'false'), false, 'statement');
 select pg_temp.as_owner('8d the audit rows name ids and codes only', '10|0',
-  $s$select count(*) || '|' || count(*) filter (where details::text ~* 'reactive|positive|negative')
+  $s$select count(*) || '|' || count(*) filter (where details::text ~* 'reactive|positive|negative|declined')
        from audit.events where correlation_id = '0171-outreach-sensitive-tests'$s$);
 
 -- 9. Result.
