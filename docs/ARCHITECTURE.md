@@ -523,10 +523,12 @@ the DPO's approval of recording sensitive results "under those safeguards"
   listed (0171's read policy; the registration's facility and campaign
   membership); outreach-api runs the statement as its own runtime role, with
   no SECURITY DEFINER function, no new grant and no new permission. Each read
-  writes one audit row with the count and the campaign asked for. Online
-  only: the website never keeps the list on a phone. Its cost follows the
-  number of unfinished results, not the size of the facility, so it needs no
-  index of its own.
+  writes one audit row with the campaign asked for and nothing the list
+  answered, not even how many: administrators read the audit trail and may
+  not read these results, and a count that rose after a save would tell them
+  what was saved. Online only: the website never keeps the list on a phone.
+  Its cost follows the number of unfinished results, not the size of the
+  facility, so it needs no index of its own.
 * **Age of consent.** 18, confirmed by the clinical lead: under 18 a parent or
   legal guardian gives permission (a caregiver who is not a legal guardian
   cannot), with no "mature minor" exception; an under-18 without a parent or

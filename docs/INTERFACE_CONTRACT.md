@@ -5075,7 +5075,8 @@ redacted; a test the owner has since switched off stays on it. A campaign the se
 `total` 0), so a 404 always means that the API does not serve the list yet. Refusals: 400 `VALIDATION_FAILED` (a bad
 `limit` or `campaignId`, an unknown parameter), 400 `OUTREACH_LIST_CURSOR_INVALID` (a cursor the API did not give).
 One audit row per read (`outreach.sensitive-follow-ups.read`, resource type `outreach-sensitive-follow-ups`, the
-campaign asked for as the resource when given), with `{ count, campaignId }` only: the count answered, never who.
+campaign asked for as the resource when given), with `{ campaignId }` only: never who was listed nor how many, since
+the audit trail is open to people who may not read these results.
 
 For the website:
 

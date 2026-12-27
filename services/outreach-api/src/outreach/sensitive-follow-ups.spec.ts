@@ -17,7 +17,8 @@ import { decodeRegistrationCursor, encodeRegistrationCursor } from './outreach.s
 import { FOLLOW_UP_FIELDS, FOLLOW_UP_RESULTS, SENSITIVE_TEST_RESULTS, SENSITIVE_TESTS }
   from './registration-sensitive-tests';
 import { SensitiveFollowUpsController } from './sensitive-follow-ups.controller';
-import { SENSITIVE_FOLLOW_UPS_SQL, SensitiveFollowUpsService } from './sensitive-follow-ups.service';
+import { SENSITIVE_FOLLOW_UPS_SQL, type SensitiveFollowUpOptions, SensitiveFollowUpsService }
+  from './sensitive-follow-ups.service';
 
 // The "Follow-up needed" list. Synthetic identifiers, people and values only.
 const ids = {
@@ -110,19 +111,34 @@ describe('The "Follow-up needed" list', () => {
     }
   });
 
-  it('writes one audit row per read: ids, the count answered and the campaign asked for, never a name or a test', async () => {
+  it('writes one audit row per read: ids and the campaign asked for, never a name or a test', async () => {
     const { service, query } = setUp([row(1), row(2), row(3)]);
     await service.list(context, { limit: 2, campaignId: ids.campaign });
     expect(query).toHaveBeenCalledTimes(2);
     const [sql, values] = query.mock.calls[1] as [string, unknown[]];
     expect(sql).toContain("'outreach.sensitive-follow-ups.read','outreach-sensitive-follow-ups'");
     expect(values).toEqual([context.correlationId, 'staff:test', ids.account, ids.membership, ids.organization, ids.facility,
-      ids.campaign, JSON.stringify({ count: 2, campaignId: ids.campaign })]);
+      ids.campaign, JSON.stringify({ campaignId: ids.campaign })]);
     expect(`${sql} ${JSON.stringify(values)}`).not.toMatch(TEST_OR_RESULT);
     expect(JSON.stringify(values)).not.toContain('Fictional');
     const unfiltered = setUp([nobody(0)]);
     await unfiltered.service.list(context);
-    expect((unfiltered.query.mock.calls[1]?.[1] as unknown[]).slice(6)).toEqual([null, '{"count":0,"campaignId":null}']);
+    expect((unfiltered.query.mock.calls[1]?.[1] as unknown[]).slice(6)).toEqual([null, '{"campaignId":null}']);
+  });
+
+  it('writes the same audit row whether it answers nobody or many, so the audit trail never tells a result', async () => {
+    // Read by people who may not read these results: a row that changed after a save would tell them what was saved.
+    const audited = async (rows: unknown[], options: SensitiveFollowUpOptions) => {
+      const { service, query } = setUp(rows);
+      await service.list(context, options);
+      return query.mock.calls.slice(1);
+    };
+    for (const options of [{}, { campaignId: ids.campaign }, { limit: 1 }]) {
+      const none = await audited([nobody(0)], options);
+      expect(none).toHaveLength(1);
+      expect(await audited([row(1, { total: 1 })], options)).toEqual(none);
+      expect(await audited([row(1), row(2), row(3)], options)).toEqual(none);
+    }
   });
 
   it('answers nobody when its audit row cannot be written', async () => {

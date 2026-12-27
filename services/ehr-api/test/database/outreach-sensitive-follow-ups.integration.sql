@@ -366,18 +366,19 @@ select pg_temp.outcome('6a an answer names no test and no result', 'total,id,ful
 select pg_temp.outcome('6b the runtime writes the audit row of a read, with and without a campaign', 'rows 1/rows 1',
   pg_temp.as_person(1, format('select pg_temp.record_follow_ups_read(%L, %L, %L, %L, %L, %L, null, %L)',
       'outreach-follow-ups-suite', 'synthetic:fu-clinician', pg_temp.fid('01', 1), pg_temp.fid('03', 1), pg_temp.fid('00', 1),
-      pg_temp.fid('00', 2), '{"count":2,"campaignId":null}'), false) || '/'
+      pg_temp.fid('00', 2), '{"campaignId":null}'), false) || '/'
   || pg_temp.as_person(1, format('select pg_temp.record_follow_ups_read(%L, %L, %L, %L, %L, %L, %L, %L)',
       'outreach-follow-ups-suite', 'synthetic:fu-clinician', pg_temp.fid('01', 1), pg_temp.fid('03', 1), pg_temp.fid('00', 1),
-      pg_temp.fid('00', 2), pg_temp.fid('07', 1), json_build_object('count', 1, 'campaignId', pg_temp.fid('07', 1))), false));
-select pg_temp.outcome('6c it holds ids, the count and the campaign asked for', 'success/outreach-sensitive-follow-ups/-/2/-|'
-    || 'success/outreach-sensitive-follow-ups/5f070000-0000-4000-8000-000000000001/1/5f070000-0000-4000-8000-000000000001',
-  (select string_agg(concat_ws('/', outcome, resource_type, coalesce(resource_id, '-'), details ->> 'count',
+      pg_temp.fid('00', 2), pg_temp.fid('07', 1), json_build_object('campaignId', pg_temp.fid('07', 1))), false));
+select pg_temp.outcome('6c it holds ids and the campaign asked for, never how many it answered',
+  'success/outreach-sensitive-follow-ups/-/-|'
+    || 'success/outreach-sensitive-follow-ups/5f070000-0000-4000-8000-000000000001/5f070000-0000-4000-8000-000000000001',
+  (select string_agg(concat_ws('/', outcome, resource_type, coalesce(resource_id, '-'),
             coalesce(details ->> 'campaignId', '-')), '|' order by sequence_id)
      from audit.events where correlation_id = 'outreach-follow-ups-suite' and action = 'outreach.sensitive-follow-ups.read'
       and actor_account_id = pg_temp.fid('01', 1) and actor_membership_id = pg_temp.fid('03', 1)
       and facility_id = pg_temp.fid('00', 2) and organization_id = pg_temp.fid('00', 1) and patient_id is null
-      and (select count(*) from jsonb_object_keys(details)) = 2));
+      and (select count(*) from jsonb_object_keys(details)) = 1));
 
 -- 7. Result.
 do $$

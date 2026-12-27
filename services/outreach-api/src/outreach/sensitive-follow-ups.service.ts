@@ -105,7 +105,8 @@ export class SensitiveFollowUpsService {
 
   /**
    * The people the session may see, longest waiting first: a page of `limit` (default 50) after a cursor, optionally
-   * one campaign's. A campaign the session cannot see lists nobody. One audit row (ids and a count only).
+   * one campaign's. A campaign the session cannot see lists nobody. One audit row: the campaign asked for, never what
+   * was answered.
    */
   async list(context: DataAccessContext, options: SensitiveFollowUpOptions = {}): Promise<SensitiveFollowUpList> {
     const limit = options.limit ?? 50;
@@ -116,7 +117,7 @@ export class SensitiveFollowUpsService {
         [context.facilityId, campaignId, cursor?.micros ?? null, cursor?.id ?? null, limit + 1]);
       const listed = rows.filter((row): row is SensitiveFollowUpRow & { id: string } => row.id !== null);
       const page = listed.slice(0, limit);
-      await this.audit.recordFollowUpsReadWithClient(client, context, { count: page.length, campaignId });
+      await this.audit.recordFollowUpsReadWithClient(client, context, campaignId);
       const last = page[page.length - 1];
       return { items: page.map(sensitiveFollowUp), total: Number(rows[0]?.total ?? 0),
         ...(listed.length > limit && last ? { nextCursor: encodeRegistrationCursor(last.cursor_micros, last.id) } : {}) };
