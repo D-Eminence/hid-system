@@ -62,6 +62,26 @@ test('refuses without --i-confirm-fictional-documents, after printing the cost e
   assert.equal(existsSync(path.join(work, 'refused')), false);
 });
 
+test('refuses OCR_DOSE_CHECKS other than off, in fake and real mode, before reading anything', async () => {
+  const before = process.env.OCR_DOSE_CHECKS;
+  try {
+    for (const value of ['fictional_test', 'on']) {
+      process.env.OCR_DOSE_CHECKS = value;
+      for (const mode of [['--fake'], []]) {
+        const { lines, log } = capture();
+        const out = path.join(work, `dose-checks-${value}-${mode.length}`);
+        const code = await run(['--i-confirm-fictional-documents', ...mode, '--docs', docs, '--out', out,
+          '--limit', '10'], log);
+        assert.equal(code, 2);
+        assert.match(lines.join('\n'), /refused: (the kit does not apply dose checks|invalid worker configuration)/);
+        assert.equal(existsSync(out), false);
+      }
+    }
+  } finally {
+    if (before === undefined) delete process.env.OCR_DOSE_CHECKS; else process.env.OCR_DOSE_CHECKS = before;
+  }
+});
+
 test('real mode refuses PDFs without a versioned test bucket, before calling anything', async () => {
   const { lines, log } = capture();
   const code = await run(['--i-confirm-fictional-documents', '--docs', docs, '--out', path.join(work, 'real'),

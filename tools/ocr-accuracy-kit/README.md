@@ -365,6 +365,9 @@ font, `OFL-*.txt`). They were taken from the Google Fonts repository (`github.co
   `TextractOcrProvider`, `S3ExactDocumentReader` (PDFs are uploaded, then read back by exact version, size
   and sha256), `ClaudePageClient` and `PaperReadingService`, and validates every payload with
   `paperReadingPayloadSchema`. It does not touch the database, the page allowance or the job queue.
+- The kit does not apply the worker's dose checks (`OCR_DOSE_CHECKS`; worker README "Dose checks"): it
+  measures reading only, and the dose checks are tested in the worker's own tests. A run with
+  `OCR_DOSE_CHECKS` set to anything but `off` is refused (exit 2), in fake and real mode.
 - `--fake` patches the provider's Textract client with `lib/fake.mjs` (LINE and WORD blocks from the key,
   paged with `NextToken`) and replaces the Claude page client with one that answers from the key; everything
   in between is the real worker code.
