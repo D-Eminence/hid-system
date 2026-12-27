@@ -217,6 +217,16 @@ RegistrationSensitiveTests | null {
     tests: ordered.map(sensitiveTestEntry) };
 }
 
+/**
+ * The set as a client may be answered it: 'declined' (0225) only when the client says that it can show it, 'not_done'
+ * to any other, so no build meets a result word it does not know. Nothing else of the answer changes, nor the row.
+ */
+export function sensitiveTestsFor(set: RegistrationSensitiveTests, showsDeclined: boolean): RegistrationSensitiveTests {
+  if (showsDeclined) return set;
+  return { ...set, tests: set.tests.map((entry) => entry.result === 'declined'
+    ? { ...entry, result: 'not_done' } : entry) };
+}
+
 /** Whether a stored row already holds exactly this entry (an unchanged entry is not rewritten). */
 export function sameSensitiveTest(row: SensitiveTestRow, entry: SensitiveTestFields): boolean {
   const stored = sensitiveTestEntry(row);

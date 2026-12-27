@@ -95,12 +95,14 @@ describe('OutreachApiClient transport contract', () => {
     await expect(client.getRegistrationSensitiveTests(caseId, context))
       .resolves.toEqual({ sensitiveTests: null, offers: { sensitiveTests: ['hiv'] } });
     const [first, second, read] = fetchMock.mock.calls as [[string, RequestInit], [string, RequestInit], [string, RequestInit]];
-    expect(first[0]).toBe(`https://outreach.test/api/v1/outreach/registration-cases/${caseId}/sensitive-tests`);
+    // Both say that the client can show 'declined' (0225), whatever the tests hold.
+    expect(first[0]).toBe(
+      `https://outreach.test/api/v1/outreach/registration-cases/${caseId}/sensitive-tests?declined=true`);
     expect(first[1].method).toBe('PUT');
     expect(JSON.parse(String(first[1].body))).toEqual({ tests });
     expect(first[1].headers).toMatchObject({ 'idempotency-key': 'outreach-sensitive-key-1234', 'if-match': '"3"' });
     expect(second[1].headers).not.toHaveProperty('if-match');
-    expect(read[0]).toBe(`https://outreach.test/api/v1/outreach/registration-cases/${caseId}/sensitive-tests`);
+    expect(read[0]).toBe(first[0]);
     expect(read[1].method).toBe('GET');
   });
 

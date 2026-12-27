@@ -1,10 +1,12 @@
 import 'reflect-metadata';
+import { ValidationPipe } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import type { DataAccessContext, HidRequest } from '../common/request-context';
 import { SaveRegistrationSensitiveTestsDto } from './dto/registration-sensitive-tests.dto';
 import { OutreachService } from './outreach.service';
-import { assertSensitiveTestComplete, normalizeSensitiveTests, sensitiveTestsRefusal,
+import { assertSensitiveTestComplete, normalizeSensitiveTests, registrationSensitiveTests, sensitiveTestsRefusal,
   resultsOf, SENSITIVE_TESTS, type SensitiveTestFields, type SensitiveTestRow } from './registration-sensitive-tests';
 import { SensitiveTestsController } from './sensitive-tests.controller';
 import { SensitiveTestsService } from './sensitive-tests.service';
@@ -495,12 +497,12 @@ describe('The sensitive test routes', () => {
   });
 
   it('saves with the Idempotency-Key and If-Match, answering the status and ETag', async () => {
-    const sensitive = { save: jest.fn(async () => ({ status: 201, sensitiveTests: { version: 1 } })) };
+    const sensitive = { save: jest.fn(async () => ({ status: 201, sensitiveTests: { version: 1, tests: [] } })) };
     const controller = new SensitiveTestsController(sensitive as never);
     const answer = response();
     const body = { tests: [hiv] };
     await expect(controller.save(ids.case, body, request({ 'idempotency-key': key }), answer as never))
-      .resolves.toEqual({ sensitiveTests: { version: 1 } });
+      .resolves.toEqual({ sensitiveTests: { version: 1, tests: [] } });
     expect(sensitive.save).toHaveBeenCalledWith(ids.case, body, undefined, key, routed);
     expect(answer.status).toHaveBeenCalledWith(201);
     expect(answer.setHeader).toHaveBeenCalledWith('ETag', '"1"');
@@ -508,6 +510,42 @@ describe('The sensitive test routes', () => {
     expect(sensitive.save).toHaveBeenLastCalledWith(ids.case, body, 1, key, routed);
     await expect(controller.save(ids.case, body, request({}), response() as never))
       .rejects.toMatchObject({ code: 'IDEMPOTENCY_KEY_REQUIRED' });
+  });
+
+  // 0225, over HTTP: a build from before 'declined' would not know the word, so it is told what it could record itself.
+  it('answers declined only to a client that says it can show it, and not_done to any other', async () => {
+    const stored = registrationSensitiveTests(ids.case, [row({ test: 'hiv', result: 'declined', consented: false,
+      version: 2, set_version: 3 }), row({ test: 'pregnancy', result: 'declined' }),
+    row({ test: 'syphilis', result: 'reactive' }), row({ test: 'genotype', result: 'not_done' })]);
+    const older = { ...stored, tests: stored?.tests.map((entry) => entry.result === 'declined'
+      ? { ...entry, result: 'not_done' } : entry) };
+    const offers = { sensitiveTests: ['hiv'], declined: true };
+    const sensitive = { read: jest.fn(async () => ({ sensitiveTests: stored, offers })),
+      save: jest.fn(async () => ({ status: 200, sensitiveTests: stored })) };
+    const module = await Test.createTestingModule({ controllers: [SensitiveTestsController],
+      providers: [{ provide: SensitiveTestsService, useValue: sensitive }] }).compile();
+    const app = module.createNestApplication({ logger: false });
+    app.use((incoming: HidRequest, _response: unknown, next: () => void) => {
+      Object.assign(incoming, { actor: context.actor, facilityId: ids.facility, correlationId: context.correlationId });
+      next();
+    });
+    app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
+    try {
+      await app.listen(0, '127.0.0.1');
+      const url = `${await app.getUrl()}/outreach/registration-cases/${ids.case}/sensitive-tests`;
+      for (const [query, answered] of [['?declined=true', stored], ['', older], ['?declined=', older],
+        ['?declined=false', older], ['?declined=true&declined=true', older]] as const) {
+        const read = await fetch(`${url}${query}`);
+        expect([read.status, read.headers.get('etag'), await read.json()])
+          .toEqual([200, '"3"', { sensitiveTests: answered, offers }]);
+        const saved = await fetch(`${url}${query}`, { method: 'PUT', body: JSON.stringify({ tests: [genotype] }),
+          headers: { 'content-type': 'application/json', 'idempotency-key': key, 'if-match': '"2"' } });
+        expect([saved.status, saved.headers.get('etag'), await saved.json()])
+          .toEqual([200, '"3"', { sensitiveTests: answered }]);
+      }
+    } finally {
+      await app.close();
+    }
   });
 
   it('requires the sensitive-test permissions, never the registration ones', () => {

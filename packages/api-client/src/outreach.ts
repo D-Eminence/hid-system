@@ -194,7 +194,12 @@ export type OutreachSensitiveTestCode = 'hiv' | 'hbsag' | 'anti_hcv' | 'anti_hav
  * negative, invalid, not_done; genotype: AA, AS, AC, SS, SC, CC, invalid, not_done.
  * Every test: declined (0225), the person refused this test: it needs no other
  * field, never needs follow-up and is as sensitive as a result. Offer it only
- * when GET sensitive-tests answers offers.declined true. It waits for the DPO.
+ * when GET sensitive-tests answers offers.declined true. Send it with consented
+ * false and without consentMethod, guardianName, consentNoticeVersion,
+ * repeatedAfterInvalid, resultGivenInPerson, posttestCounselled and referredTo:
+ * a person who refused a test did not agree to it. After a clash (409 or 412),
+ * never send it again on its own over a stored result other than not_done; keep
+ * that result and let the volunteer decide. It waits for the DPO.
  */
 export type OutreachSensitiveTestResult = 'non_reactive' | 'reactive' | 'positive' | 'negative' | 'AA' | 'AS' | 'AC'
   | 'SS' | 'SC' | 'CC' | 'invalid' | 'not_done' | 'declined';
@@ -398,23 +403,25 @@ export class OutreachApiClient {
   /**
    * A registration's sensitive test results (0171): { sensitiveTests: null, offers } when none was recorded.
    * Needs outreach.sensitive-test.read. Keep the answer in memory only (never in IndexedDB, web storage or telemetry).
+   * declined=true says that the caller can show 'declined' (0225): without it the API answers 'not_done' for it.
+   * Show a result word you don't know as unknown, never as one of the test's results.
    */
   getRegistrationSensitiveTests(caseId: string, context: OutreachRequestContext, signal?: AbortSignal) {
     return this.request<OutreachRegistrationSensitiveTestsResult>(
-      `/api/v1/outreach/registration-cases/${encodeURIComponent(caseId)}/sensitive-tests`,
+      `/api/v1/outreach/registration-cases/${encodeURIComponent(caseId)}/sensitive-tests?declined=true`,
       'GET', undefined, context, undefined, signal);
   }
 
   /**
    * Saves the listed tests' results (0171). expectedVersion is omitted for the
    * first save and is the current set version after it (sent as If-Match). A
-   * stored test left out stays as it is.
+   * stored test left out stays as it is. declined=true as in getRegistrationSensitiveTests, whatever the tests hold.
    */
   saveRegistrationSensitiveTests(caseId: string, tests: readonly SaveOutreachSensitiveTest[],
     expectedVersion: number | undefined, context: OutreachRequestContext, idempotencyKey: string,
     signal?: AbortSignal) {
     return this.request<{ sensitiveTests: OutreachRegistrationSensitiveTests }>(
-      `/api/v1/outreach/registration-cases/${encodeURIComponent(caseId)}/sensitive-tests`,
+      `/api/v1/outreach/registration-cases/${encodeURIComponent(caseId)}/sensitive-tests?declined=true`,
       'PUT', { tests }, context, idempotencyKey, signal,
       expectedVersion === undefined ? undefined : `"${expectedVersion}"`);
   }
