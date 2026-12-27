@@ -66,7 +66,10 @@ On 2026-12-14 the base was repinned to libc6 2.41-12+deb13u6 and Node 22.24.0 (s
 "14 December 2026: base repinned to libc6 2.41-12+deb13u6 and Node 22.24.0" below):
 CVE-2026-84243 and CVE-2026-136270 are fixed there, so four High advisory IDs remain
 (ten package matches): CVE-2026-95619, CVE-2026-102010, CVE-2026-146837 and
-CVE-2026-146838, the last two PENDING OWNER APPROVAL on deb13u6.
+CVE-2026-146838. The last two were approved on deb13u6 until 2 January 2027 (Q306 A).
+On 2026-12-27 the assessment was re-checked on the same base for a renewal to
+26 January 2027 (see "27 December 2026: assessment re-checked for renewal" below); the
+owner approved it for the two libc6 entries the same day (Q309 A).
 
 | Advisory | Package(s) | Current scan result |
 |---|---|---|
@@ -77,8 +80,8 @@ CVE-2026-146838, the last two PENDING OWNER APPROVAL on deb13u6.
 | CVE-2026-102010 | GCC runtime packages including libstdc++6 | not-fixed |
 | CVE-2026-84243 | libc6 | gettext accepts LANGUAGE paths (added 2026-10-31; libc6 2.41-12+deb13u5 since 2026-12-03); fixed in 2.41-12+deb13u6 (OSV, 2026-12-08); base repinned and assessment removed 2026-12-14 |
 | CVE-2026-136270 | libc6 | OUTPUT_CHARSET passed to setuid programs (2026-12-09; entry on 2.41-12+deb13u5, Q305 A); fixed in 2.41-12+deb13u6; base repinned and assessment removed 2026-12-14 |
-| CVE-2026-146837 | libc6 | wont-fix; catopen accepts LANG paths (2026-12-09; entry on 2.41-12+deb13u5, Q305 A). Since 2026-12-14 the entry is on 2.41-12+deb13u6, expiring 2027-01-02, PENDING OWNER APPROVAL (the assessor refuses a match against an entry that reads PENDING OWNER APPROVAL, on staging and production, and the production runtime assessment test fails until a distinct owner approval later than Q305 is recorded) |
-| CVE-2026-146838 | libc6 | wont-fix; MB_CUR_MAX 1 for the CP1255 locale (2026-12-09; entry on 2.41-12+deb13u5, Q305 A). Since 2026-12-14 the entry is on 2.41-12+deb13u6, expiring 2027-01-02, PENDING OWNER APPROVAL |
+| CVE-2026-146837 | libc6 | wont-fix; catopen accepts LANG paths (2026-12-09; entry on 2.41-12+deb13u5, Q305 A). Since 2026-12-14 the entry is on 2.41-12+deb13u6, approved until 2027-01-02 (Q306 A); renewed until 2027-01-26 (Q309 A) |
+| CVE-2026-146838 | libc6 | wont-fix; MB_CUR_MAX 1 for the CP1255 locale (2026-12-09; entry on 2.41-12+deb13u5, Q305 A). Since 2026-12-14 the entry is on 2.41-12+deb13u6, approved until 2027-01-02 (Q306 A); renewed until 2027-01-26 (Q309 A). No Debian 13 fix; fixed in Debian 14 (glibc 2.43-10) |
 | CVE-2026-76844 | zlib1g | fixed in 1:1.3.dfsg+really1.3.1-1+deb13u1 (DSA-6613-1); base repinned and assessment removed 2026-11-12 (the gate still rejects any gz* write import) |
 | CVE-2026-95692 | libssl3t64 | not-fixed; AES-GCM-SIV IV length (added 2026-11-17); package removed from the Node images and assessment removed 2026-12-03 (Q304 A) |
 | CVE-2026-95691 | libssl3t64 | not-fixed; QUIC client CRYPTO frame use-after-free (added 2026-11-17); package removed from the Node images and assessment removed 2026-12-03 (Q304 A) |
@@ -529,6 +532,14 @@ minors 3, 5 and 6 of its security review).
   Until then this change refuses every Node image. The current base's
   CVE-2026-136270 entry (Q305 A) expires on 2026-12-23, after which the current
   base is refused instead.
+
+**27 December 2026: assessment re-checked for renewal.** The base is unchanged and still
+`:latest`. Its layers were fetched again by digest, all 277 kept ELFs equal the reviewed
+inventory for the twelve components, and the four justifications were derived again and
+hold. Debian 13 has a fix for none of the four. The policy and the two GCC entries move to
+26 January 2027 under Q303 A. The two libc6 entries were approved only until 2 January
+2027 (Q306 A); the owner approved them until 26 January 2027 on 27 December (Q309 A). No Grype scan was run for the re-check; the pull request build
+runs it. Evidence: `security/libc6-deb13u6-recheck-runtime-evidence.json`.
 
 On 2026-11-19 Grype began reporting CVE-2026-123864, CVE-2026-123865,
 CVE-2026-123866 and CVE-2026-123872 (High) against node 22.23.4 in every Node
