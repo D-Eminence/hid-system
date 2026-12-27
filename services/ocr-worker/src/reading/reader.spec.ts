@@ -5,7 +5,7 @@ import { paperReadingPayloadSchema } from './contract';
 import { LAST_RESORT_MAX_TOKENS, LAST_RESORT_SECONDS, PaperReadingService, ReadingInterruptedError, ReadingUnavailableError,
   type ReadingConfig } from './reader';
 import { checkReasonSentence } from './items';
-import { CLINIC_PAGE, fixtureExifSegment, fixtureJpeg, fixturePng, modelItem, modelPage, readPage, SOURCE_SHA,
+import { CLINIC_PAGE, fixtureExifBody, fixtureExifPng, fixtureExifSegment, fixtureJpeg, fixturePng, modelItem, modelPage, readPage, SOURCE_SHA,
   pngChunk, pngFromChunks, pngIhdr, syntheticJpeg, syntheticPng, withRepeatedScan } from './test-fixtures';
 import { IMAGE_MAX_BASE64_LENGTH, imageTierOf, resizedSize } from './page-image';
 import { hardPageMessage, type ModelPage } from './prompt';
@@ -640,6 +640,18 @@ describe('PaperReadingService', () => {
       expect(seen.map((call) => call.image !== undefined)).toEqual([false, false]);
       expect(summary.imageRereadSkipped).toEqual([{ page: 1, reason: 'image_orientation_unsupported' }]);
       const upright = { mediaType: 'image/jpeg', bytes: fixtureJpeg(1240, 1754, 3_000, fixtureExifSegment(1, 'II')) };
+      const again = pictureClient();
+      expect((await read(imageConfig, again.client, [hardPage], upright)).summary.imageRereadPages).toEqual([1]);
+    });
+
+    it('does not send a PNG turned by its eXIf orientation either, and says the page was turned', async () => {
+      const turned = { mediaType: 'image/png', bytes: fixtureExifPng(1240, 1754, fixtureExifBody(6)) };
+      const { client, seen } = pictureClient();
+      const { summary, payload } = await read(imageConfig, client, [hardPage], turned);
+      expect(seen.map((call) => call.image !== undefined)).toEqual([false, false]);
+      expect(summary.imageRereadSkipped).toEqual([{ page: 1, reason: 'image_orientation_unsupported' }]);
+      expect(payload.reading.imageRereadSkipped).toEqual([{ page: 1, reason: 'image_orientation_unsupported' }]);
+      const upright = { mediaType: 'image/png', bytes: fixtureExifPng(1240, 1754, fixtureExifBody(1)) };
       const again = pictureClient();
       expect((await read(imageConfig, again.client, [hardPage], upright)).summary.imageRereadPages).toEqual([1]);
     });

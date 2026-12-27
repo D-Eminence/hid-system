@@ -295,11 +295,15 @@ Each claimed job runs, in order:
    is the model's box clipped to the page.
 
    Scope (v1): PNG and JPEG only. PDF and TIFF pages get the text re-read
-   (`image_not_available_pdf`, `image_not_available_tiff`). A JPEG whose EXIF
-   Orientation (APP1 `Exif`, tag 0x0112, either byte order, read without a new
-   dependency) is not 1, or whose EXIF cannot be read, is not sent
-   (`image_orientation_unsupported`): the picture as the API shows it might be
-   turned relative to the line boxes. PNG `eXIf` orientation is not checked.
+   (`image_not_available_pdf`, `image_not_available_tiff`). A JPEG or PNG whose
+   EXIF Orientation (a JPEG's APP1 `Exif` or a PNG's `eXIf` chunk, tag 0x0112,
+   either byte order, read without a new dependency) is not 1, or whose EXIF
+   cannot be read, is not sent (`image_orientation_unsupported`): the picture as
+   the API shows it might be turned relative to the line boxes. A PNG's `eXIf` is
+   read more strictly: a second `eXIf` chunk, a second Orientation, or a first
+   directory that does not fit the chunk is unreadable. The website shows such a
+   page as turned from this same reason, so it knows of a turned page only where
+   the page was flagged and its picture was considered for a re-read.
 
    Masked numbers: the text sent hides 11-digit NIN-like and Nigerian phone
    numbers, but the picture shows them. By default
@@ -1882,8 +1886,8 @@ its provenance by job id.
   After the documents, each round deletes OCR learning evidence older than 180
   days (0172/0173), then calls `ocr.purge_deleted_reading_corrections(10000)`
   (0174), which deletes saved reading corrections whose reading content is
-  already deleted. Either failing is logged with its code and never stops the
-  round.
+  already deleted. Any of the three failing is logged with its code and stops
+  neither the others nor the round.
   A storage failure leaves the document `source_deleting`; the next round lists
   it first and finishes it. Claimed documents go least recently attempted
   first and take at most half of a batch while due documents wait, so claims

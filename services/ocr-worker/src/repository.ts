@@ -174,17 +174,20 @@ export class PostgresWorkerRepository implements WorkerRepository, SourceDeletio
   }
 
   // OCR learning evidence older than 180 days, with the source deletion round: correction observations (0172),
-  // then suggestion showings (0173), each in its own transaction.
+  // then suggestion showings (0173), each in its own transaction. One that fails never keeps the other from running;
+  // the first failure is thrown after both.
   async purgeLearningObservations(limit: number, correlationId: string): Promise<number> {
     let removed = 0;
+    const failures: unknown[] = [];
     for (const command of ['ocr.purge_correction_observations', 'ocr.purge_learning_showings']) {
-      removed += await this.transaction(correlationId, async (client) => {
+      await this.transaction(correlationId, async (client) => {
         const count = Number((await client.query<{ removed: number }>(
           `select ${command}($1) as removed`, [limit])).rows[0]?.removed);
         if (!Number.isSafeInteger(count) || count < 0) throw new Error('OCR learning purge returned an invalid count');
         return count;
-      });
+      }).then((count) => { removed += count; }, (error: unknown) => { failures.push(error); });
     }
+    if (failures.length > 0) throw failures[0];
     return removed;
   }
 

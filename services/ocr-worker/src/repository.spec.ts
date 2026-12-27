@@ -159,3 +159,31 @@ describe('PostgresWorkerRepository saved reading corrections backstop (0174)', (
     expect(mockClientQuery.mock.calls.map(([sql]) => String(sql)).at(-1)).toBe('rollback');
   });
 });
+
+describe('PostgresWorkerRepository 180-day purges (migrations 0172 and 0173)', () => {
+  const answering = (failing: RegExp | null) => async (sql: string) => {
+    if (failing?.test(sql)) throw Object.assign(new Error('Fictional failure'), { code: '57014' });
+    return { rows: /as removed/.test(sql) ? [{ removed: 2 }] : [] };
+  };
+  const purges = () => mockClientQuery.mock.calls.map(([sql]) => String(sql)).filter((sql) => /as removed/.test(sql));
+  const both = ['select ocr.purge_correction_observations($1) as removed',
+    'select ocr.purge_learning_showings($1) as removed'];
+  beforeEach(() => mockClientQuery.mockReset());
+
+  it('runs both and counts what they deleted', async () => {
+    mockClientQuery.mockImplementation(answering(null));
+    await expect(new PostgresWorkerRepository(config).purgeLearningObservations(100, 'round')).resolves.toBe(4);
+    expect(purges()).toEqual(both);
+  });
+
+  it.each([/purge_correction_observations/, /purge_learning_showings/])('runs the other when %p fails, then says so',
+    async (failing) => {
+      mockClientQuery.mockImplementation(answering(failing));
+      await expect(new PostgresWorkerRepository(config).purgeLearningObservations(100, 'round'))
+        .rejects.toMatchObject({ code: '57014' });
+      expect(purges()).toEqual(both);
+      const sqls = mockClientQuery.mock.calls.map(([sql]) => String(sql));
+      expect([sqls.filter((sql) => sql === 'commit').length, sqls.filter((sql) => sql === 'rollback').length])
+        .toEqual([1, 1]);
+    });
+});

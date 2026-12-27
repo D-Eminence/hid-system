@@ -1,7 +1,7 @@
 import { base64Length, HIGH_RESOLUTION_TIER, IMAGE_MAX_BASE64_LENGTH, imageTierOf, imageTokens, jpegDimensions,
-  jpegOrientation, pageImageFor, pngDimensions, resizedSize, STANDARD_TIER } from './page-image';
-import { FIXTURE_PNG_OVERHEAD, fixtureExifSegment, fixtureJpeg, fixturePng, pngChunk, pngFromChunks,
-  pngIhdr } from './test-fixtures';
+  jpegOrientation, pageImageFor, pngDimensions, pngOrientation, resizedSize, STANDARD_TIER } from './page-image';
+import { FIXTURE_PNG_OVERHEAD, fixtureExifBody, fixtureExifPng, fixtureExifSegment, fixtureJpeg, fixturePng, pngChunk,
+  pngFromChunks, pngIhdr } from './test-fixtures';
 
 describe('page picture for the image re-read', () => {
   it('reads the size from a PNG IHDR and a JPEG frame header, and nothing from other bytes', () => {
@@ -68,6 +68,67 @@ describe('page picture for the image re-read', () => {
       reason: 'image_orientation_unsupported' });
     expect(pageImageFor(jpeg(fixtureExifSegment(1)), 1, 1)).toMatchObject({ kind: 'image', width: 1240, height: 1754 });
     expect(pageImageFor(jpeg([]), 1, 1)).toMatchObject({ kind: 'image' });
+  });
+
+  it('reads the EXIF orientation of a PNG from its eXIf chunk in both byte orders, and none where there is none', () => {
+    for (const order of ['II', 'MM'] as const) {
+      for (let orientation = 1; orientation <= 8; orientation += 1) {
+        expect(pngOrientation(fixtureExifPng(1240, 1754, fixtureExifBody(orientation, order)))).toBe(orientation);
+      }
+    }
+    expect(pngOrientation(fixturePng(1240, 1754))).toBeNull();
+    expect(pngOrientation(fixtureJpeg(10, 10, 10, fixtureExifSegment(6)))).toBeNull();
+    // An eXIf chunk after the picture data counts too, and one without an Orientation says nothing.
+    expect(pngOrientation(pngFromChunks(pngIhdr(10, 10), pngChunk('IDAT', [1]), pngChunk('eXIf', fixtureExifBody(8)),
+      pngChunk('IEND')))).toBe(8);
+    const otherTag = fixtureExifBody(6);
+    otherTag[11] = 0x10;
+    expect(pngOrientation(fixtureExifPng(10, 10, otherTag))).toBeNull();
+    // Only the first directory is read, and the chunk may hold more after it.
+    expect(pngOrientation(fixtureExifPng(10, 10, [...fixtureExifBody(6), ...new Array<number>(50).fill(0xff)]))).toBe(6);
+  });
+
+  it('takes a PNG eXIf chunk that is not well formed as unreadable, never as upright', () => {
+    const body = fixtureExifBody(6);
+    const changed = (at: number, ...values: number[]) => { const copy = [...body]; copy.splice(at, values.length, ...values);
+      return copy; };
+    const twoOrientations = [...body.slice(0, 8), 0, 2, ...body.slice(10, 22), ...body.slice(10, 22), 0, 0, 0, 0];
+    for (const [name, exif] of Object.entries({ empty: [], jpegHeader: [0x45, 0x78, 0x69, 0x66, 0, 0, ...body],
+      byteOrder: changed(0, 0x4d, 0x49), notTiff: changed(2, 0, 43), directoryInHeader: changed(4, 0, 0, 0, 4),
+      directoryPastEnd: changed(4, 0xff, 0xff, 0xff, 0xff), entriesPastEnd: changed(8, 0xff, 0xff),
+      secondEntryPastEnd: changed(8, 0, 2), wrongType: changed(12, 0, 4), wrongCount: changed(14, 0, 0, 0, 2),
+      zero: fixtureExifBody(0), nine: fixtureExifBody(9), twoOrientations })) {
+      expect([name, pngOrientation(fixtureExifPng(10, 10, exif))]).toEqual([name, 'unreadable']);
+    }
+    // Two eXIf chunks, even alike.
+    expect(pngOrientation(fixtureExifPng(10, 10, fixtureExifBody(1), fixtureExifBody(1)))).toBe('unreadable');
+    // Cut anywhere before the end of the directory's one entry (22 bytes in).
+    for (let length = 0; length < 22; length += 1) {
+      expect(pngOrientation(fixtureExifPng(10, 10, body.slice(0, length)))).toBe('unreadable');
+    }
+  });
+
+  it('answers for any bytes in a PNG eXIf chunk, and never throws', () => {
+    let seed = 20_261_227;
+    const next = (below: number) => { seed = (Math.imul(seed, 1_103_515_245) + 12_345) >>> 0; return (seed >>> 8) % below; };
+    for (let round = 0; round < 5_000; round += 1) {
+      const exif = [...fixtureExifBody(1 + next(8), next(2) ? 'II' : 'MM')].slice(0, 1 + next(26));
+      for (let change = next(5); change > 0; change -= 1) exif[next(exif.length)] = next(256);
+      const bytes = fixtureExifPng(10, 10, exif);
+      const answer = pngOrientation(bytes);
+      expect(answer === null || answer === 'unreadable' || (answer >= 1 && answer <= 8)).toBe(true);
+      expect(pngOrientation(bytes.subarray(0, next(bytes.length)))).toBeNull();
+    }
+  });
+
+  it('sends a PNG only when it is upright: EXIF orientation 1 or none', () => {
+    const decide = (...exif: number[][]) => pageImageFor({ mediaType: 'image/png',
+      bytes: fixtureExifPng(1240, 1754, ...exif) }, 1, 1);
+    const turned = { kind: 'skip', reason: 'image_orientation_unsupported' };
+    expect([decide(fixtureExifBody(6)), decide(fixtureExifBody(3, 'II')), decide(fixtureExifBody(9)), decide([])])
+      .toEqual([turned, turned, turned, turned]);
+    expect(decide(fixtureExifBody(1))).toMatchObject({ kind: 'image', width: 1240, height: 1754 });
+    expect(decide()).toMatchObject({ kind: 'image' });
   });
 
   it('allows only a one-page PNG or JPEG by its detected type, within the Claude API image limits', () => {
