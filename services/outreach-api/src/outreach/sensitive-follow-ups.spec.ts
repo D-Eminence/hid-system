@@ -1,0 +1,248 @@
+import 'reflect-metadata';
+import { readFileSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
+import { Logger, ValidationPipe, type INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
+import type { NextFunction, Response } from 'express';
+import { AuditService } from '../audit/audit.service';
+import { REQUIRED_PERMISSIONS } from '../common/decorators';
+import { DomainProblem, ProblemDetailsFilter } from '../common/problem';
+import type { DataAccessContext, HidRequest } from '../common/request-context';
+import { DatabaseService } from '../database/database.service';
+import { ListSensitiveFollowUpsQueryDto } from './dto/list-sensitive-follow-ups.dto';
+import { decodeRegistrationCursor, encodeRegistrationCursor } from './outreach.service';
+import { FOLLOW_UP_FIELDS, FOLLOW_UP_RESULTS, SENSITIVE_TEST_RESULTS, SENSITIVE_TESTS }
+  from './registration-sensitive-tests';
+import { SensitiveFollowUpsController } from './sensitive-follow-ups.controller';
+import { SENSITIVE_FOLLOW_UPS_SQL, SensitiveFollowUpsService } from './sensitive-follow-ups.service';
+
+// The "Follow-up needed" list. Synthetic identifiers, people and values only.
+const ids = {
+  facility: '123e4567-e89b-42d3-a456-426614174001',
+  account: '123e4567-e89b-42d3-a456-426614174002',
+  membership: '123e4567-e89b-42d3-a456-426614174003',
+  organization: '123e4567-e89b-42d3-a456-426614174005',
+  campaign: '123e4567-e89b-42d3-a456-426614174006',
+};
+const caseId = (n: number) => `123e4567-e89b-42d3-a456-42661417410${n}`;
+const permissions = ['outreach.sensitive-test.read'];
+const facility = { id: ids.facility, membershipId: ids.membership, organizationId: ids.organization, name: 'Test',
+  roles: ['outreach_volunteer'], permissions, isPrimary: true };
+const context: DataAccessContext = {
+  correlationId: 'correlation-12345678', facilityId: ids.facility, membershipId: ids.membership,
+  purposeOfUse: 'direct-care', actor: { id: 'staff:test', subject: 'staff:test', accountId: ids.account,
+    authenticationMethod: 'local', roles: ['outreach_volunteer'], permissions, facilityIds: [ids.facility],
+    facilities: [facility], facility },
+};
+
+/** A row as the statement answers it, registration n waiting since n microseconds past nine. */
+function row(n: number, overrides: Record<string, unknown> = {}) {
+  return { total: 3, id: caseId(n), full_name: `Fictional Person ${n}`, age_years: 30 + n, phone: `+23480000000${n}`,
+    campaign_id: ids.campaign, waiting_since: new Date('2026-12-17T09:00:00.000Z'), result_not_given: true,
+    not_counselled: true, not_referred: true, cursor_micros: `179749800000000${n}`, ...overrides };
+}
+/** The one row of an empty page: the total and nothing else. */
+const nobody = (total: number) => Object.fromEntries(Object.keys(row(1)).map((key) => [key, key === 'total' ? total : null]));
+
+const words = (text: string) => text.replace(/\s+/g, ' ').trim();
+const TEST_OR_RESULT = new RegExp(`\\b(${[...SENSITIVE_TESTS, ...SENSITIVE_TEST_RESULTS].join('|')})\\b`);
+
+/** The list's statement answers `rows`; the audit insert is kept. */
+function setUp(rows: unknown[]) {
+  const query = jest.fn(async (sql: string, _values: unknown[]) => ({ rows: sql === SENSITIVE_FOLLOW_UPS_SQL ? rows : [] }));
+  const database = { withTransaction: jest.fn(async (_context: unknown, operation: (client: unknown) => unknown,
+    _options?: unknown) => operation({ query })) };
+  return { query, database, service: new SensitiveFollowUpsService(database as never, new AuditService()) };
+}
+
+describe('The "Follow-up needed" list', () => {
+  it('answers a person with what is missing, in the fixed order, and nothing about the test', async () => {
+    const { service, query, database } = setUp([
+      // The statement selects no test and no result; a column that did would still not be answered.
+      row(1, { test: 'hiv', result: 'reactive' }), row(2, { result_not_given: false, not_counselled: true, not_referred: false }),
+      row(3, { age_years: null, phone: null, campaign_id: null, result_not_given: false, not_counselled: false })]);
+    const answer = await service.list(context);
+    expect(answer).toEqual({ total: 3, items: [
+      { caseId: caseId(1), fullName: 'Fictional Person 1', ageYears: 31, phone: '+234800000001', campaignId: ids.campaign,
+        waitingSince: '2026-12-17T09:00:00.000Z', missing: ['resultGivenInPerson', 'posttestCounselled', 'referredTo'] },
+      { caseId: caseId(2), fullName: 'Fictional Person 2', ageYears: 32, phone: '+234800000002', campaignId: ids.campaign,
+        waitingSince: '2026-12-17T09:00:00.000Z', missing: ['posttestCounselled'] },
+      { caseId: caseId(3), fullName: 'Fictional Person 3', ageYears: null, phone: null, campaignId: null,
+        waitingSince: '2026-12-17T09:00:00.000Z', missing: ['referredTo'] }] });
+    expect(answer).not.toHaveProperty('nextCursor');
+    expect(JSON.stringify(answer)).not.toMatch(TEST_OR_RESULT);
+    expect(query.mock.calls[0]).toEqual([SENSITIVE_FOLLOW_UPS_SQL, [ids.facility, null, null, null, 51]]);
+    // One transaction with its audit row, so not a read-only one.
+    expect(database.withTransaction).toHaveBeenCalledTimes(1);
+    expect(database.withTransaction.mock.calls[0]?.[0]).toBe(context);
+    expect(database.withTransaction.mock.calls[0]?.[2]).toBeUndefined();
+  });
+
+  it('pages by a cursor: one more row is asked for, and nextCursor names the last one answered', async () => {
+    const first = setUp([row(1), row(2), row(3)]);
+    const page = await first.service.list(context, { limit: 2, campaignId: ids.campaign });
+    expect(page.items.map((item) => item.caseId)).toEqual([caseId(1), caseId(2)]);
+    expect(page.total).toBe(3);
+    expect(decodeRegistrationCursor(page.nextCursor ?? '')).toEqual({ micros: '1797498000000002', id: caseId(2) });
+    expect(first.query.mock.calls[0]?.[1]).toEqual([ids.facility, ids.campaign, null, null, 3]);
+    const next = setUp([row(3)]);
+    const last = await next.service.list(context, { limit: 2, campaignId: ids.campaign, before: page.nextCursor });
+    expect(last).toMatchObject({ total: 3, items: [{ caseId: caseId(3) }] });
+    expect(last).not.toHaveProperty('nextCursor');
+    expect(next.query.mock.calls[0]?.[1]).toEqual([ids.facility, ids.campaign, '1797498000000002', caseId(2), 3]);
+  });
+
+  it('answers nobody, and the whole count past the last page', async () => {
+    await expect(setUp([nobody(0)]).service.list(context)).resolves.toEqual({ items: [], total: 0 });
+    await expect(setUp([nobody(4)]).service.list(context, { before: encodeRegistrationCursor('1797498000000009', caseId(9)) }))
+      .resolves.toEqual({ items: [], total: 4 });
+  });
+
+  it('refuses a cursor it did not give (400) before the database', async () => {
+    for (const before of ['', 'not-a-cursor', 'has spaces', Buffer.from(`1.${ids.facility}x`).toString('base64url'),
+      Buffer.from(`9007199254740992.${ids.facility}`).toString('base64url')]) {
+      const { service, database } = setUp([]);
+      await expect(service.list(context, { before })).rejects.toMatchObject({ status: 400, code: 'OUTREACH_LIST_CURSOR_INVALID' });
+      expect(database.withTransaction).not.toHaveBeenCalled();
+    }
+  });
+
+  it('writes one audit row per read: ids, the count answered and the campaign asked for, never a name or a test', async () => {
+    const { service, query } = setUp([row(1), row(2), row(3)]);
+    await service.list(context, { limit: 2, campaignId: ids.campaign });
+    expect(query).toHaveBeenCalledTimes(2);
+    const [sql, values] = query.mock.calls[1] as [string, unknown[]];
+    expect(sql).toContain("'outreach.sensitive-follow-ups.read','outreach-sensitive-follow-ups'");
+    expect(values).toEqual([context.correlationId, 'staff:test', ids.account, ids.membership, ids.organization, ids.facility,
+      ids.campaign, JSON.stringify({ count: 2, campaignId: ids.campaign })]);
+    expect(`${sql} ${JSON.stringify(values)}`).not.toMatch(TEST_OR_RESULT);
+    expect(JSON.stringify(values)).not.toContain('Fictional');
+    const unfiltered = setUp([nobody(0)]);
+    await unfiltered.service.list(context);
+    expect((unfiltered.query.mock.calls[1]?.[1] as unknown[]).slice(6)).toEqual([null, '{"count":0,"campaignId":null}']);
+  });
+
+  it('answers nobody when its audit row cannot be written', async () => {
+    const { service, query } = setUp([row(1)]);
+    query.mockImplementationOnce(async () => ({ rows: [row(1)] })).mockRejectedValueOnce(new Error('audit refused'));
+    await expect(service.list(context)).rejects.toThrow('audit refused');
+  });
+});
+
+describe('The list\'s statement', () => {
+  const suite = readFileSync(
+    join(__dirname, '../../../ehr-api/test/database/outreach-sensitive-follow-ups.integration.sql'), 'utf8');
+  const suiteText = (name: string) => new RegExp(`create function pg_temp\\.${name}\\([\\s\\S]*?as \\$\\$([\\s\\S]*?)\\$\\$`)
+    .exec(suite)?.[1] ?? `pg_temp.${name} is missing`;
+
+  it('is run by the database suite word for word, and so is the audit row', async () => {
+    // The suite proves both as the runtime role under row-level security: who is listed, the rule, what clears it,
+    // one item per registration, order and paging. It must keep testing the texts this service sends.
+    const { service, query } = setUp([row(1)]);
+    await service.list(context);
+    expect(words(suiteText('sensitive_follow_ups'))).toBe(words(query.mock.calls[0]?.[0] ?? 'no list was read'));
+    expect(words(suiteText('record_follow_ups_read'))).toBe(words(query.mock.calls[1]?.[0] ?? 'no audit row was written'));
+  });
+
+  it('takes the results and the fields of followUpMissing\'s rule', () => {
+    const sql = words(SENSITIVE_FOLLOW_UPS_SQL);
+    expect(sql).toContain(`sensitive.result in (${FOLLOW_UP_RESULTS.map((result) => `'${result}'`).join(', ')})`);
+    expect(FOLLOW_UP_FIELDS).toEqual(['resultGivenInPerson', 'posttestCounselled', 'referredTo']);
+    const open = ['sensitive.result_given_in_person is not true', 'sensitive.posttest_counselled is not true',
+      'sensitive.referred_to is null'];
+    expect(sql).toContain(`and (${open.join(' or ')}) group by`);
+    for (const condition of open) expect(sql).toContain(`bool_or(${condition}) as`);
+  });
+});
+
+describe('ListSensitiveFollowUpsQueryDto', () => {
+  const refused = async (value: Record<string, unknown>) => (await validate(plainToInstance(ListSensitiveFollowUpsQueryDto,
+    value), { whitelist: true, forbidNonWhitelisted: true })).map((error) => error.property);
+
+  it('takes an empty query, a campaign, a limit of 1 to 100 and a cursor', async () => {
+    expect(await refused({})).toEqual([]);
+    expect(await refused({ campaignId: ids.campaign, limit: '1', before: encodeRegistrationCursor('1', caseId(1)) })).toEqual([]);
+    expect(plainToInstance(ListSensitiveFollowUpsQueryDto, { limit: '100' }).limit).toBe(100);
+    expect(await refused({ limit: '100' })).toEqual([]);
+  });
+
+  it('refuses anything else', async () => {
+    for (const limit of ['0', '101', '-1', '1.5', 'ten', '', '1000']) expect(await refused({ limit })).toEqual(['limit']);
+    expect(await refused({ campaignId: 'campaign-1' })).toEqual(['campaignId']);
+    expect(await refused({ before: 'x'.repeat(97) })).toEqual(['before']);
+    expect(await refused({ before: ['a', 'b'] })).toEqual(['before']);
+    expect(await refused({ test: 'hiv' })).toEqual(['test']);
+    expect(await refused({ result: 'reactive' })).toEqual(['result']);
+  });
+});
+
+describe('GET /outreach/sensitive-follow-ups', () => {
+  let app: INestApplication;
+  let logged: jest.SpyInstance[];
+  const withTransaction = jest.fn();
+
+  beforeAll(async () => {
+    logged = (['error', 'warn', 'log', 'debug', 'verbose'] as const).map((level) =>
+      jest.spyOn(Logger.prototype, level).mockImplementation(() => undefined));
+    const module = await Test.createTestingModule({ controllers: [SensitiveFollowUpsController],
+      providers: [SensitiveFollowUpsService, AuditService, { provide: DatabaseService, useValue: { withTransaction } }] })
+      .compile();
+    app = module.createNestApplication({ logger: false });
+    app.setGlobalPrefix('api/v1');
+    // What the security guard sets, and main.ts's pipe and filter.
+    app.use((request: HidRequest, _response: Response, next: NextFunction) => {
+      Object.assign(request, { actor: context.actor, facilityId: ids.facility, correlationId: context.correlationId });
+      next();
+    });
+    app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, forbidUnknownValues: true,
+      transform: true, transformOptions: { enableImplicitConversion: false },
+      exceptionFactory: (errors) => new DomainProblem(400, 'VALIDATION_FAILED', 'One or more request fields are invalid.',
+        errors.map((error) => ({ field: error.property, messages: Object.values(error.constraints ?? {}) }))) }));
+    app.useGlobalFilters(new ProblemDetailsFilter());
+    await app.listen(0, '127.0.0.1');
+  });
+  afterAll(async () => { await app.close(); logged.forEach((spy) => spy.mockRestore()); });
+  beforeEach(() => { withTransaction.mockReset(); logged.forEach((spy) => spy.mockClear()); });
+  const get = (query = '') => fetch(
+    `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}/api/v1/outreach/sensitive-follow-ups${query}`);
+
+  it('answers the list, never to be stored by the browser', async () => {
+    withTransaction.mockImplementation(async (_context: unknown, operation: (client: unknown) => unknown) => operation({
+      query: async (sql: string) => ({ rows: sql === SENSITIVE_FOLLOW_UPS_SQL ? [row(1), row(2)] : [] }) }));
+    const response = await get(`?campaignId=${ids.campaign}&limit=1`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(await response.json()).toEqual({ items: [expect.objectContaining({ caseId: caseId(1) })], total: 3,
+      nextCursor: encodeRegistrationCursor('1797498000000001', caseId(1)) });
+    expect(withTransaction.mock.calls[0]?.[0]).toMatchObject({ facilityId: ids.facility, membershipId: ids.membership,
+      purposeOfUse: 'direct-care' });
+  });
+
+  it('refuses a bad query (400) before the database', async () => {
+    for (const [query, code] of [['?limit=101', 'VALIDATION_FAILED'], ['?campaignId=x', 'VALIDATION_FAILED'],
+      ['?test=hiv', 'VALIDATION_FAILED'], ['?before=x', 'OUTREACH_LIST_CURSOR_INVALID']] as const) {
+      const response = await get(query);
+      expect([query, response.status, ((await response.json()) as { code: string }).code]).toEqual([query, 400, code]);
+    }
+    expect(withTransaction).not.toHaveBeenCalled();
+  });
+
+  it('says and logs nothing of what a failed read held', async () => {
+    withTransaction.mockRejectedValue(Object.assign(new Error('row (hiv, reactive, Fictional Person 1) failed'),
+      { detail: 'Failing row contains (hiv, reactive, Fictional Person 1).' }));
+    const response = await get();
+    expect(response.status).toBe(500);
+    const said = `${await response.text()} ${JSON.stringify(logged.flatMap((spy) => spy.mock.calls))}`;
+    expect(logged[0]).toHaveBeenCalledTimes(1);
+    expect(said).not.toMatch(TEST_OR_RESULT);
+    expect(said).not.toContain('Fictional');
+  });
+
+  it('needs outreach.sensitive-test.read, never a registration permission', () => {
+    expect(Reflect.getMetadata(REQUIRED_PERMISSIONS, SensitiveFollowUpsController.prototype.list))
+      .toEqual(['outreach.sensitive-test.read']);
+  });
+});

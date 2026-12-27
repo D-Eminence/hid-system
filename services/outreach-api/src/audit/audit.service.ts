@@ -30,4 +30,18 @@ export class AuditService {
       context.actor.facility?.organizationId ?? null, context.facilityId, details.campaignId,
       JSON.stringify(details)]);
   }
+
+  /** A read of the "Follow-up needed" list: how many people it answered and the campaign asked for, never who. */
+  async recordFollowUpsReadWithClient(client: PoolClient, context: DataAccessContext,
+    details: { count: number; campaignId: string | null }): Promise<void> {
+    await client.query(`insert into audit.events (
+      correlation_id,actor_type,actor_subject,actor_account_id,actor_membership_id,
+      organization_id,facility_id,action,resource_type,resource_id,outcome,
+      purpose_of_use,details,provenance,source_system
+    ) values ($1,'staff',$2,$3,$4,$5,$6,'outreach.sensitive-follow-ups.read','outreach-sensitive-follow-ups',$7,
+      'success','direct-care',$8::jsonb,'application','outreach-api')`,
+    [context.correlationId, context.actor.subject, context.actor.accountId, context.membershipId,
+      context.actor.facility?.organizationId ?? null, context.facilityId, details.campaignId,
+      JSON.stringify(details)]);
+  }
 }

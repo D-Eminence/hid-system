@@ -75,7 +75,7 @@ export const FOLLOW_UP_RESULTS: readonly SensitiveTestResult[] = Object.freeze([
  * Which follow-up fields a stored result still misses, in FOLLOW_UP_FIELDS order; [] for a result that needs none.
  * "No" and "not answered" both count as missing. Nothing left empty stops a save (the owner's decision of 17 December
  * 2026), so this is how an unfinished follow-up is noticed: derived on every read, never stored, never taken from a
- * body.
+ * body. The "Follow-up needed" list (SENSITIVE_FOLLOW_UPS_SQL) applies the same rule.
  */
 export function followUpMissing(entry: Pick<SensitiveTestFields, 'result' | FollowUpField>): FollowUpField[] {
   if (!FOLLOW_UP_RESULTS.includes(entry.result)) return [];
