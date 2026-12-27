@@ -4964,7 +4964,7 @@ registration's sex defaults to `unknown` and never changes, so `female`, `unknow
 
 `SensitiveTests`: `{ caseId, version, tests: [...] }`, `version` the set version (the highest row's), `tests` in
 the order above, each the entry's fields (`counsellorName` `null` when not given, `testerTrained` a boolean) plus `version` (the row's), `recordedAt`, `recordedByMembershipId` and
-`updatedAt`.
+`updatedAt`, and `followUpNeeded` and `followUpMissing` (48.8.1).
 
 Refusals (never with a result in them):
 
@@ -4993,7 +4993,8 @@ route; the runtime holds no DELETE. When a registration is redacted (the retenti
 transaction. Never exported: the export audit (48.x) counts registrations only, and the website keeps these
 results out of exports, slips, notes, the screening's readings, telemetry and the AI chat, and out of lists,
 cards and queue panels (shown only when a registration is opened; at most "Sensitive results waiting to send: N",
-with no values, as the clinical lead advised). Offline: on the
+with no values, as the clinical lead advised). The one list built from them, "Follow-up needed" (48.8.1), names no
+test and no result. Offline: on the
 Outreach site (volunteers' phones) the website saves a sensitive result on the device automatically when there is
 no signal, in its own IndexedDB database apart from the checks queue (14 days at most, removed once sent and on
 sign-out), and sends it later as an ordinary `PUT` with its `Idempotency-Key` and `If-Match`; on the hospital
@@ -5004,6 +5005,89 @@ expectedVersion | undefined, context, idempotencyKey)` (types `SaveOutreachSensi
 but `test` and `result` optional, `OutreachRegistrationSensitiveTests`, `OutreachRegistrationSensitiveTestsResult`,
 `OutreachSensitiveTestField`); `OutreachApiProblem.details`
 carries a problem's plain-value `details` (`{ test, field }` above, `{ test }` on `OUTREACH_SENSITIVE_TEST_OFF`).
+
+#### 48.8.1. Follow-up needed (no migration)
+
+Nothing left empty stops a save (above), so a `reactive` or `positive` result can be stored before the person was
+told, counselled or referred. Two reads show that it is unfinished, so that it is never forgotten. Both are worked
+out from the stored rows on every read; nothing is stored for them and nothing blocks a save.
+
+**The rule.** A stored result needs a follow-up when `result` is `reactive` or `positive` and any of these is not
+recorded: `resultGivenInPerson` is not `true`, `posttestCounselled` is not `true`, `referredTo` is `null` (`false` and
+`null` both count as missing). `non_reactive`, `negative`, `invalid`, `not_done` and every genotype result never need
+one. Record the missing fields, or correct or withdraw the result, with the same `PUT` as always.
+
+**On each entry.** Every entry of `SensitiveTests`, from `GET` and `PUT .../sensitive-tests`, also has:
+
+| Field | Type | Rule |
+|---|---|---|
+| `followUpNeeded` | boolean | whether anything is missing |
+| `followUpMissing` | array of `'resultGivenInPerson'` \| `'posttestCounselled'` \| `'referredTo'` | what is missing, in that order; `[]` when nothing is |
+
+They are answered only: like `version` and `recordedAt`, a `PUT` body that carries them is refused as unknown fields
+(400 `VALIDATION_FAILED`), so build a save from the entry fields above and never from a whole answered entry.
+
+**The list.** `GET /api/v1/outreach/sensitive-follow-ups` (permission `outreach.sensitive-test.read`;
+`Cache-Control: no-store`). Query, each optional:
+
+- `campaignId` (uuid): only that campaign's people;
+- `limit` (1-100, default 50): the page size;
+- `before` (opaque): the previous page's `nextCursor`.
+
+`200 { items, total, nextCursor? }`, longest waiting first, then by `caseId`:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `items[].caseId` | uuid | the registration; open its sensitive tests section from here |
+| `items[].fullName` | string | |
+| `items[].ageYears` | number \| null | |
+| `items[].phone` | string \| null | |
+| `items[].campaignId` | uuid \| null | |
+| `items[].waitingSince` | ISO time | when the earliest of their unfinished results was first recorded (for one saved offline, when it reached Health ID; a later correction does not restart it) |
+| `items[].missing` | array, as `followUpMissing` | everything any of their unfinished results misses, in the fixed order |
+| `total` | number | everyone waiting that the query admits, not only this page |
+| `nextCursor` | string | only when there are more; stop when it is absent |
+
+```json
+{
+  "items": [
+    {
+      "caseId": "123e4567-e89b-42d3-a456-426614174004",
+      "fullName": "Fictional Person",
+      "ageYears": 31,
+      "phone": "+2348000000001",
+      "campaignId": "123e4567-e89b-42d3-a456-426614174006",
+      "waitingSince": "2026-12-17T09:00:00.000Z",
+      "missing": ["posttestCounselled", "referredTo"]
+    }
+  ],
+  "total": 12,
+  "nextCursor": "MTc5NzQ5ODAwMDAwMDAwMC4xMjNlNDU2Ny1lODliLTQyZDMtYTQ1Ni00MjY2MTQxNzQwMDQ"
+}
+```
+
+There is one item per person, however many of their results are unfinished. An item never names the test or the
+result, nor says how many there are: the list may be open on a phone in a crowd, and the person's own page shows the
+detail to those who may read it. Row-level security decides who is listed: the session facility's registrations, a
+campaign's only to its members, a registration in no campaign to everyone there who holds the code. A person leaves
+the list by themselves once all three are recorded, the result is corrected or withdrawn, or the registration is
+redacted; a test the owner has since switched off stays on it. A campaign the session cannot see lists nobody (`200`,
+`total` 0), so a 404 always means that the API does not serve the list yet. Refusals: 400 `VALIDATION_FAILED` (a bad
+`limit` or `campaignId`, an unknown parameter), 400 `OUTREACH_LIST_CURSOR_INVALID` (a cursor the API did not give).
+One audit row per read (`outreach.sensitive-follow-ups.read`, resource type `outreach-sensitive-follow-ups`, the
+campaign asked for as the resource when given), with `{ count, campaignId }` only: the count answered, never who.
+
+For the website:
+
+1. Online only. Read the list when it is opened, keep it in memory, and never store it on the phone (no IndexedDB,
+   web storage or service worker cache) or put it in telemetry or an export.
+2. Show "Follow-up not recorded" only inside the person's sensitive tests section and in this list. Never put it on a
+   card or beside a name in the general registration list: there it would reveal that a result was reactive.
+3. Hide the list when the caller lacks `outreach.sensitive-test.read` or the route answers 404 (an API before it).
+
+Client: `listSensitiveFollowUps(query, context)` (types `OutreachSensitiveFollowUpQuery`, `OutreachSensitiveFollowUp`,
+`OutreachSensitiveFollowUpList`, `OutreachFollowUpField`); `followUpNeeded` and `followUpMissing` are optional on
+`OutreachSensitiveTest`, as an API before the list omits them.
 
 ### 48.x Recording an export (no migration)
 
