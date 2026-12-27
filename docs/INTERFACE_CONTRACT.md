@@ -14664,9 +14664,9 @@ the release. Nothing here is live until the owner signs the declaration that
 names the file. The database is 0179's header and `docs/MIGRATION_RUNBOOK.md`
 ("Before 0179"); this section is the services.
 
-Release order: after release J's files (0165-0174, #258 7424399546), in a
-release of its own. It follows ID-8b's 0173 and depends on its consent gate:
-0179 applies with the gate as 0001-0154 and 0166 leave it, or as 0173
+Release order: in a release of its own, after ID-8b's files (0174 and 0175,
+#361; 0170 and 0171 are Outreach's). It depends on ID-8b's consent gate:
+0179 applies with the gate as 0001-0154 and 0166 leave it, or as ID-8b's 0175
 replaces it, and no other. Under ID-8b's gate a record merged into another
 (a live link) is read on the kept record's grants, and mark and withdraw on
 a merged record answer 403 `PATIENT_ACCESS_DENIED` (a write on a merged
