@@ -8,6 +8,8 @@ import {
   PAPER_READING_CONTRACT, PAPER_READING_SCHEMA_VERSION, type FlagReason, type ImageRereadSkipReason, type PaperIdentity,
   type PaperItem, type PaperPage, type PaperReadingPayload, type ReadingStatus,
 } from './contract';
+import { applyDoseChecks, type DoseCheckCounts } from './dose-checks';
+import type { DoseChecks } from './dose-limits';
 import { mergeHardReadings, noAgreement, prepareHardAnswer, type HardPageAgreement } from './hard-page';
 import { blankIdentity, checkPage, checkReasonSentence, mergeReread, REVIEW_BELOW, uniqueItemIds,
   type PageCheck } from './items';
@@ -163,6 +165,12 @@ export interface ReadingSummary {
   lastResortPages: number[];
   lastResortFailedPages: number[];
   lastResortSkipped: LastResortSkip[];
+  /**
+   * The dose checks (dose-checks.ts; OCR_DOSE_CHECKS): null when off; otherwise the mode and the limits table's
+   * version and status (never its content), and how many items got each dose check reason. Codes and counts only.
+   */
+  doseChecks: { mode: DoseChecks['mode']; limitsVersion: string; limitsStatus: DoseChecks['table']['status'] } | null;
+  doseCheckReasons: DoseCheckCounts;
 }
 
 /**
@@ -313,7 +321,18 @@ function addUsage(total: TokenUsage, more: TokenUsage): void {
 }
 
 export class PaperReadingService {
-  constructor(private readonly config: ReadingConfig, private readonly client: PageModelClient | null) {}
+  /**
+   * `doseChecks`: the dose limits table read at start-up (dose-limits.ts loadDoseChecks), or null when
+   * OCR_DOSE_CHECKS is off (the default), in which case nothing about the reading changes.
+   */
+  constructor(private readonly config: ReadingConfig, private readonly client: PageModelClient | null,
+    private readonly doseChecks: DoseChecks | null = null) {}
+
+  /** The dose checks in force, for the start-up log: mode, and the table's version and status (never its content). */
+  doseChecksInUse(): ReadingSummary['doseChecks'] {
+    return this.doseChecks === null ? null : { mode: this.doseChecks.mode,
+      limitsVersion: this.doseChecks.table.version, limitsStatus: this.doseChecks.table.status };
+  }
 
   /** Whether the AI step runs for this facility at all (mode on, client built, facility allowed). */
   enabledFor(facilityId: string): boolean {
@@ -777,8 +796,11 @@ export class PaperReadingService {
       if (state.final !== null) state.final = tidyPage(state.final);
     }
 
-    // Ids are unique within the whole extraction, not only within a page.
-    const items = uniqueItemIds(states.flatMap((state) => state.final?.items ?? []));
+    // Ids are unique within the whole extraction, not only within a page. Then the dose checks, when on, on the
+    // finished items: they only add reasons (dose-checks.ts).
+    const unique = uniqueItemIds(states.flatMap((state) => state.final?.items ?? []));
+    const dosed = this.doseChecks === null ? null : applyDoseChecks(unique, this.doseChecks);
+    const items = dosed?.items ?? unique;
     const read = states.filter((state) => state.final !== null).length;
     const declined = states.filter((state) => state.declined).length;
     // Any page read: 'read' (declined or failed pages are flagged). None: declined only when every model
@@ -825,6 +847,7 @@ export class PaperReadingService {
     summary.lastResortPages = [...lastResortPages].sort((a, b) => a - b);
     summary.lastResortFailedPages = [...lastResortFailed].sort((a, b) => a - b);
     summary.lastResortSkipped = [...lastResortSkipped].sort((a, b) => a.page - b.page);
+    if (dosed !== null && status === 'read') summary.doseCheckReasons = { ...dosed.counts };
     return { payload: this.payload(pages, status === 'read' ? identity : blankIdentity(), kept, summary), summary };
   }
 
@@ -876,6 +899,7 @@ export class PaperReadingService {
       hardPageAgreement: noAgreement(), zoomCalls: 0, zoomLimited: 0, zoomFailed: 0, hardPageZoomPages: [],
       hardPageDeadlinePages: [], hardPageReadUsage: [], firstPassItemCount: 0, pageReadFailures: [],
       lastResortPages: [], lastResortFailedPages: [], lastResortSkipped: [],
+      doseChecks: this.doseChecksInUse(), doseCheckReasons: {},
     };
   }
 

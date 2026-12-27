@@ -171,6 +171,17 @@ export const READING_DROP_REASON_CODES = ['no_line_cited', 'line_not_on_page', '
   'uncited_share', 'not_anchored', 'heading', 'duplicate_of_order'] as const;
 export const HARD_READ_FAILURE_CODES = ['max_tokens', 'parse_error', 'schema_error', 'refusal', 'zoom_loop',
   'incomplete', 'deadline', 'api_error', 'api_rejected'] as const;
+/**
+ * The check reasons the dose checks add to a medicine item (ocr-worker dose-checks.ts; OCR_DOSE_CHECKS, off by
+ * default), compared with a dose limits table: the strength read is not one the table lists for the medicine
+ * (strength_not_listed); it is above the table's highest single dose (dose_above_limit); with how often it is given it
+ * is above the table's daily maximum (daily_dose_above_limit); it is given more times a day than the table allows
+ * (frequency_above_limit). They only ever add a reason: no value, field or other reason is changed.
+ */
+export const DOSE_CHECK_REASONS = ['dose_above_limit', 'daily_dose_above_limit', 'frequency_above_limit',
+  'strength_not_listed'] as const;
+/** A dose limits table's status: signed by a pharmacist, or invented for tests (never used in staging or production). */
+export const DOSE_LIMITS_STATUSES = ['pharmacist_signed', 'fictional_test'] as const;
 const dropCode = z.enum(READING_DROP_REASON_CODES);
 const failureCode = z.enum(HARD_READ_FAILURE_CODES);
 const count = z.number().int().min(0);
@@ -186,9 +197,23 @@ export const readingCountsSchema = z.strictObject({
   zoomFailed: count,
   hardPageDeadlineHits: count,
   hardReadFailures: z.partialRecord(failureCode, count),
+  /**
+   * Items given each dose check reason (DOSE_CHECK_REASONS). Only where the dose checks ran (OCR_DOSE_CHECKS not
+   * off); optional, so counts written before it, and with the checks off, still read. A reason no item got is absent.
+   */
+  doseCheckReasons: z.partialRecord(z.enum(DOSE_CHECK_REASONS), count).optional(),
 });
 /** provenance.reading.listVersion (list-version.ts): 16 hex characters. */
 export const listVersionSchema = z.string().regex(/^[0-9a-f]{16}$/);
+/**
+ * provenance.reading.doseChecks: the dose checks' mode and the limits table's version and status, never its content.
+ * Only where the checks ran (OCR_DOSE_CHECKS not off); readings made with the checks off carry no such field.
+ */
+export const doseChecksProvenanceSchema = z.strictObject({
+  mode: z.enum(['fictional_test', 'on']),
+  limitsVersion: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/),
+  limitsStatus: z.enum(DOSE_LIMITS_STATUSES),
+});
 
 export const paperReadingPayloadSchema = z.strictObject({
   contract: z.literal(PAPER_READING_CONTRACT),
@@ -245,4 +270,7 @@ export type ReadingStatus = (typeof READING_STATUSES)[number];
 export type ImageRereadSkipReason = (typeof IMAGE_REREAD_SKIP_REASONS)[number];
 export type PaperReading = z.infer<typeof readingSchema>;
 export type ReadingCounts = z.infer<typeof readingCountsSchema>;
+export type DoseCheckReason = (typeof DOSE_CHECK_REASONS)[number];
+export type DoseLimitsStatus = (typeof DOSE_LIMITS_STATUSES)[number];
+export type DoseChecksProvenance = z.infer<typeof doseChecksProvenanceSchema>;
 export type PaperReadingPayload = z.infer<typeof paperReadingPayloadSchema>;

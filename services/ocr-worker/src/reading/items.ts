@@ -16,6 +16,13 @@ const ACTIVE_STATUSES = new Set(['confirmed', 'current', 'new']);
 /** One plain sentence for the check screen, chosen from the item's reasons in this order. */
 const REASON_SENTENCES: ReadonlyArray<readonly [readonly string[], string]> = [
   [['strength_mismatch', 'strength_not_as_written'], "A dose on the paper doesn't match what was read."],
+  // The dose checks against the limits table (dose-checks.ts; OCR_DOSE_CHECKS, off by default): after a dose read
+  // differently from the paper, before every other reason, so a dose that needs a second look is said first, over
+  // the general handwriting and picture sentences. Most serious first.
+  [['dose_above_limit'], 'This dose is above the highest single dose on the approved list. Check it against the paper.'],
+  [['daily_dose_above_limit'], 'This dose, given this often, is more than the approved daily maximum. Check the dose and how often against the paper.'],
+  [['frequency_above_limit'], 'This is given more times a day than the approved list allows. Check how often against the paper.'],
+  [['strength_not_listed'], 'This strength is not on the approved list for this medicine. Check it against the paper.'],
   [['nkda_not_on_paper', 'nkda_conflicts'], "The paper doesn't clearly say there are no known allergies."],
   [['value_mismatch', 'reading_number_mismatch', 'plain_mismatch'], "A number on the paper doesn't match what was read."],
   [['number_not_in_text_read'], "A number read from the picture isn't in the text read from the page; check it against the paper."],

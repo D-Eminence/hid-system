@@ -1,6 +1,7 @@
 import { captureServerError, flushErrorReporting, initErrorReporting } from '@hid/server-telemetry';
 import { readOcrWorkerConfig } from './config';
 import { ClaudePageClient } from './reading/claude.client';
+import { loadDoseChecks } from './reading/dose-limits';
 import { PaperReadingService } from './reading/reader';
 import { PostgresWorkerRepository } from './repository';
 import { S3ExactDocumentReader } from './s3-document-reader';
@@ -20,8 +21,11 @@ async function bootstrap(): Promise<void> {
     ? new TextractOcrProvider(config) : new TestOcrProvider();
   // One provider and one Claude client for the whole process: their call limits (OCR_TEXTRACT_MAX_CONCURRENT,
   // OCR_AI_MAX_CONCURRENT_REQUESTS) are shared by every claim loop.
+  // The dose limits table, read and validated once (README "Dose checks"); null when OCR_DOSE_CHECKS is off. A table
+  // that is missing, invalid or of the wrong status stops the worker here.
+  const doseChecks = loadDoseChecks(config);
   const reading = new PaperReadingService(config,
-    config.OCR_AI_MODE === 'claude' ? new ClaudePageClient(config) : null);
+    config.OCR_AI_MODE === 'claude' ? new ClaudePageClient(config) : null, doseChecks);
   const repository = new PostgresWorkerRepository(config);
   // Source deletion 7 days after the job finished (migration 0112); OCR_SOURCE_DELETION_ENABLED=false stops it.
   const sourceDeletion = new SourceDeletionSweeper(repository, new S3SourceObjectEraser(config));

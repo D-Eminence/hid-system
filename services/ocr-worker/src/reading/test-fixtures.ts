@@ -4,12 +4,19 @@
  * comes from a real patient. Used only by *.spec.ts files.
  */
 import * as jpeg from 'jpeg-js';
+import path from 'node:path';
 import { crc32 } from 'node:zlib';
 import { PNG } from 'pngjs';
 import type { ReadLine, ReadPage } from '../types';
 import type { ModelItem, ModelPage } from './prompt';
 
 export const SOURCE_SHA = 'c'.repeat(64);
+
+/**
+ * The fictional dose limits table (status fictional_test): invented medicines ("Fictamol", "Testazole", "Examplin",
+ * "Mockacillin") with artificial numbers. Never a dose reference.
+ */
+export const FICTIONAL_DOSE_LIMITS_PATH = path.join(__dirname, '..', '..', 'fixtures', 'dose-limits.fictional.json');
 
 export function readLine(page: number, n: number, text: string, options: Partial<ReadLine> = {}): ReadLine {
   return { id: `p${page}-l${n}`, page, text, confidence: 0.99, handwritten: false,
