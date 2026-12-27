@@ -528,7 +528,12 @@ the DPO's approval of recording sensitive results "under those safeguards"
   not read these results, and a count that rose after a save would tell them
   what was saved. Online only: the website never keeps the list on a phone.
   Its cost follows the number of unfinished results, not the size of the
-  facility, so it needs no index of its own.
+  facility, so it needs no index of its own; the read policy is asked for
+  each of them. So that these reads never hold every database connection a
+  save needs, one task runs two of them at a time and the rest wait their
+  turn, 8 seconds at most (`OUTREACH_FOLLOW_UPS_BUSY`). Asking the permission
+  once for each query instead needs a later, signed migration of the read
+  policy.
 * **Age of consent.** 18, confirmed by the clinical lead: under 18 a parent or
   legal guardian gives permission (a caregiver who is not a legal guardian
   cannot), with no "mature minor" exception; an under-18 without a parent or

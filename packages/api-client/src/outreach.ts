@@ -452,8 +452,9 @@ export class OutreachApiClient {
 
   /**
    * The "Follow-up needed" list: whose reactive or positive result has an unfinished follow-up. Needs
-   * outreach.sensitive-test.read; an API before it answers 404 (hide the list then). Online only: keep the answer in
-   * memory (never in IndexedDB, web storage or telemetry).
+   * outreach.sensitive-test.read; an API before it answers 404 (hide the list then). Read it only when it is opened or
+   * asked for again, never on a timer or after each save (503 OUTREACH_FOLLOW_UPS_BUSY when too many read it at once).
+   * Online only: keep the answer in memory (never in IndexedDB, web storage or telemetry).
    */
   listSensitiveFollowUps(query: OutreachSensitiveFollowUpQuery, context: OutreachRequestContext, signal?: AbortSignal) {
     const search = new URLSearchParams();

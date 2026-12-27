@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
@@ -7,6 +8,7 @@ import { Test } from '@nestjs/testing';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import type { NextFunction, Response } from 'express';
+import { Pool } from 'pg';
 import { AuditService } from '../audit/audit.service';
 import { REQUIRED_PERMISSIONS } from '../common/decorators';
 import { DomainProblem, ProblemDetailsFilter } from '../common/problem';
@@ -17,8 +19,8 @@ import { decodeRegistrationCursor, encodeRegistrationCursor } from './outreach.s
 import { FOLLOW_UP_FIELDS, FOLLOW_UP_RESULTS, SENSITIVE_TEST_RESULTS, SENSITIVE_TESTS }
   from './registration-sensitive-tests';
 import { SensitiveFollowUpsController } from './sensitive-follow-ups.controller';
-import { SENSITIVE_FOLLOW_UPS_SQL, type SensitiveFollowUpOptions, SensitiveFollowUpsService }
-  from './sensitive-follow-ups.service';
+import { FOLLOW_UP_READS_AT_ONCE, FOLLOW_UP_TURN_WAIT_MS, SENSITIVE_FOLLOW_UPS_SQL, type SensitiveFollowUpOptions,
+  SensitiveFollowUpsService } from './sensitive-follow-ups.service';
 
 // The "Follow-up needed" list. Synthetic identifiers, people and values only.
 const ids = {
@@ -145,6 +147,75 @@ describe('The "Follow-up needed" list', () => {
     const { service, query } = setUp([row(1)]);
     query.mockImplementationOnce(async () => ({ rows: [row(1)] })).mockRejectedValueOnce(new Error('audit refused'));
     await expect(service.list(context)).rejects.toThrow('audit refused');
+  });
+});
+
+describe('Many people opening the list at once', () => {
+  /** One task as in production: pg's own pool of 5, over stand-in connections whose reads of the list last until let go. */
+  function oneTask() {
+    const reading: Array<() => void> = [];
+    class Connection extends EventEmitter {
+      /** What pg's pool looks at before it keeps a connection given back. */
+      readonly _queryable = true;
+      connect(done: () => void) { done(); }
+      end(done?: () => void) { done?.(); }
+      async query(sql: string) {
+        if (sql === SENSITIVE_FOLLOW_UPS_SQL) await new Promise<void>((resolve) => { reading.push(resolve); });
+        return { rows: sql === SENSITIVE_FOLLOW_UPS_SQL ? [nobody(0)] : [] };
+      }
+    }
+    const database = Object.create(DatabaseService.prototype) as DatabaseService;
+    Object.assign(database, { pool: new Pool({ max: 5, connectionTimeoutMillis: 200, idleTimeoutMillis: 0,
+      Client: Connection as never }) });
+    return { reading, database, service: new SensitiveFollowUpsService(database, new AuditService()) };
+  }
+  const settled = () => new Promise((resolve) => { setImmediate(resolve); });
+  afterEach(() => { jest.useRealTimers(); });
+
+  it('leaves connections for saves however many are reading, and every reader gets the list in turn', async () => {
+    const { reading, database, service } = oneTask();
+    const lists = Promise.allSettled(Array.from({ length: 25 }, () => service.list(context)));
+    await settled();
+    expect(reading).toHaveLength(FOLLOW_UP_READS_AT_ONCE);
+    // As a save's transaction runs. Without the turns the lists hold all five connections and these fail.
+    await expect(Promise.all(Array.from({ length: 5 }, () => database.withTransaction(context, async () => 'saved',
+      { isolationLevel: 'SERIALIZABLE' })))).resolves.toEqual(Array(5).fill('saved'));
+    for (let read = 0; read < 25; read += 1) {
+      expect(reading.length).toBe(Math.min(FOLLOW_UP_READS_AT_ONCE, 25 - read));
+      reading.shift()?.();
+      await settled();
+    }
+    expect(await lists).toEqual(Array(25).fill({ status: 'fulfilled', value: { items: [], total: 0 } }));
+  });
+
+  it('answers 503 to one that waits too long for its turn, never runs it, and serves the next', async () => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
+    const { reading, service } = oneTask();
+    const running = Array.from({ length: FOLLOW_UP_READS_AT_ONCE }, () => service.list(context));
+    const late = service.list(context);
+    const refused = expect(late).rejects.toMatchObject({ status: 503, code: 'OUTREACH_FOLLOW_UPS_BUSY',
+      message: 'Many people are opening this list right now. Try again in a moment.', problemOptions: { exposeDetail: true } });
+    await settled();
+    jest.advanceTimersByTime(FOLLOW_UP_TURN_WAIT_MS - 1);
+    const next = service.list(context);
+    jest.advanceTimersByTime(1);
+    await refused;
+    // The turn given back goes to the next reader, not to the one refused, who never reads.
+    reading.shift()?.();
+    await settled();
+    expect(reading).toHaveLength(FOLLOW_UP_READS_AT_ONCE);
+    reading.splice(0).forEach((letGo) => letGo());
+    await expect(Promise.all([...running, next])).resolves.toHaveLength(FOLLOW_UP_READS_AT_ONCE + 1);
+    expect(reading).toEqual([]);
+  });
+
+  it('gives a turn back when a read fails', async () => {
+    const { service, database } = setUp([nobody(0)]);
+    for (let read = 0; read < FOLLOW_UP_READS_AT_ONCE; read += 1) {
+      database.withTransaction.mockRejectedValueOnce(new Error('read failed'));
+      await expect(service.list(context)).rejects.toThrow('read failed');
+    }
+    await expect(service.list(context)).resolves.toEqual({ items: [], total: 0 });
   });
 });
 

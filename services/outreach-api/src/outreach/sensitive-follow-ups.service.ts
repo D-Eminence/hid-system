@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service';
+import { DomainProblem } from '../common/problem';
 import type { DataAccessContext } from '../common/request-context';
 import { DatabaseService } from '../database/database.service';
 import { decodeRegistrationCursor, encodeRegistrationCursor } from './outreach.service';
@@ -93,6 +94,41 @@ function sensitiveFollowUp(row: SensitiveFollowUpRow & { id: string }): Sensitiv
   };
 }
 
+/** The list's reads one task runs at once. Its pool has 5 connections (workloads.ts): the others stay free for saves. */
+export const FOLLOW_UP_READS_AT_ONCE = 2;
+/** How long another read waits for its turn: the website gives up on a request after 10 seconds. */
+export const FOLLOW_UP_TURN_WAIT_MS = 8_000;
+
+/**
+ * The turns of one task's reads. Each checks 0171's read policy on every unfinished result of the facility, so many
+ * at once would hold every connection of the pool and a save beside them would fail waiting for one. The rest wait
+ * here, in order and without a connection; one that waits too long is answered 503 and never runs.
+ */
+class ReadTurns {
+  private free = FOLLOW_UP_READS_AT_ONCE;
+  private readonly waiting: Array<() => void> = [];
+
+  async take(): Promise<void> {
+    if (this.free > 0) { this.free -= 1; return; }
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.waiting.splice(this.waiting.indexOf(turn), 1);
+        reject(new DomainProblem(503, 'OUTREACH_FOLLOW_UPS_BUSY',
+          'Many people are opening this list right now. Try again in a moment.', undefined, { exposeDetail: true }));
+      }, FOLLOW_UP_TURN_WAIT_MS);
+      const turn = () => { clearTimeout(timer); resolve(); };
+      this.waiting.push(turn);
+    });
+  }
+
+  /** A turn back: straight to the first read still waiting, else free. */
+  give(): void {
+    const next = this.waiting.shift();
+    if (next) next();
+    else this.free += 1;
+  }
+}
+
 /**
  * "Follow-up needed": the people whose reactive or positive result (0171) is saved with its follow-up unfinished.
  * Nothing left empty stops a save (the owner's decision of 17 December 2026), so this list is what keeps such a
@@ -101,17 +137,20 @@ function sensitiveFollowUp(row: SensitiveFollowUpRow & { id: string }): Sensitiv
  */
 @Injectable()
 export class SensitiveFollowUpsService {
+  private readonly turns = new ReadTurns();
+
   constructor(private readonly database: DatabaseService, private readonly audit: AuditService) {}
 
   /**
    * The people the session may see, longest waiting first: a page of `limit` (default 50) after a cursor, optionally
    * one campaign's. A campaign the session cannot see lists nobody. One audit row: the campaign asked for, never what
-   * was answered.
+   * was answered. 503 OUTREACH_FOLLOW_UPS_BUSY when too many are reading it at once (ReadTurns).
    */
   async list(context: DataAccessContext, options: SensitiveFollowUpOptions = {}): Promise<SensitiveFollowUpList> {
     const limit = options.limit ?? 50;
     const campaignId = options.campaignId ?? null;
     const cursor = options.before === undefined ? null : decodeRegistrationCursor(options.before);
+    await this.turns.take();
     return this.database.withTransaction(context, async (client) => {
       const { rows } = await client.query<SensitiveFollowUpRow>(SENSITIVE_FOLLOW_UPS_SQL,
         [context.facilityId, campaignId, cursor?.micros ?? null, cursor?.id ?? null, limit + 1]);
@@ -121,6 +160,6 @@ export class SensitiveFollowUpsService {
       const last = page[page.length - 1];
       return { items: page.map(sensitiveFollowUp), total: Number(rows[0]?.total ?? 0),
         ...(listed.length > limit && last ? { nextCursor: encodeRegistrationCursor(last.cursor_micros, last.id) } : {}) };
-    });
+    }).finally(() => this.turns.give());
   }
 }

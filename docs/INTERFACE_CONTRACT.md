@@ -5073,15 +5073,19 @@ campaign's only to its members, a registration in no campaign to everyone there 
 the list by themselves once all three are recorded, the result is corrected or withdrawn, or the registration is
 redacted; a test the owner has since switched off stays on it. A campaign the session cannot see lists nobody (`200`,
 `total` 0), so a 404 always means that the API does not serve the list yet. Refusals: 400 `VALIDATION_FAILED` (a bad
-`limit` or `campaignId`, an unknown parameter), 400 `OUTREACH_LIST_CURSOR_INVALID` (a cursor the API did not give).
+`limit` or `campaignId`, an unknown parameter), 400 `OUTREACH_LIST_CURSOR_INVALID` (a cursor the API did not give),
+503 `OUTREACH_FOLLOW_UPS_BUSY` ("Many people are opening this list right now. Try again in a moment."): each task of
+the API runs two of these reads at a time, so that they never hold every database connection a save needs; the others
+wait their turn, and one that has waited 8 seconds is answered this.
 One audit row per read (`outreach.sensitive-follow-ups.read`, resource type `outreach-sensitive-follow-ups`, the
 campaign asked for as the resource when given), with `{ campaignId }` only: never who was listed nor how many, since
 the audit trail is open to people who may not read these results.
 
 For the website:
 
-1. Online only. Read the list when it is opened, keep it in memory, and never store it on the phone (no IndexedDB,
-   web storage or service worker cache) or put it in telemetry or an export.
+1. Online only. Read the list only when it is opened or the person asks for it again, never on a timer or after each
+   save, and leave trying again after a 503 to the person. Keep it in memory, and never store it on the phone (no
+   IndexedDB, web storage or service worker cache) or put it in telemetry or an export.
 2. Show "Follow-up not recorded" only inside the person's sensitive tests section and in this list. Never put it on a
    card or beside a name in the general registration list: there it would reveal that a result was reactive.
 3. Hide the list when the caller lacks `outreach.sensitive-test.read` or the route answers 404 (an API before it).
