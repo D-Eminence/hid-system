@@ -4965,7 +4965,8 @@ registration's sex defaults to `unknown` and never changes, so `female`, `unknow
 
 `SensitiveTests`: `{ caseId, version, tests: [...] }`, `version` the set version (the highest row's), `tests` in
 the order above, each the entry's fields (`counsellorName` `null` when not given, `testerTrained` a boolean) plus `version` (the row's), `recordedAt`, `recordedByMembershipId` and
-`updatedAt`, and `followUpNeeded` and `followUpMissing` (48.8.1).
+`updatedAt`, `followUpNeeded` and `followUpMissing` (48.8.1), and `recordedByName`, `updatedByMembershipId` and
+`updatedByName` (48.8.2).
 
 Refusals (never with a result in them):
 
@@ -5044,7 +5045,7 @@ They are answered only: like `version` and `recordedAt`, a `PUT` body that carri
 - `limit` (1-100, default 50): the page size;
 - `before` (opaque): the previous page's `nextCursor`.
 
-`200 { items, total, nextCursor? }`, longest waiting first, then by `caseId`:
+`200 { items, total, nextCursor?, unattendedCampaigns? }`, longest waiting first, then by `caseId`:
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -5057,6 +5058,7 @@ They are answered only: like `version` and `recordedAt`, a `PUT` body that carri
 | `items[].missing` | array, as `followUpMissing` | everything any of their unfinished results misses, in the fixed order |
 | `total` | number | everyone waiting that the query admits, not only this page |
 | `nextCursor` | string | only when there are more; stop when it is absent |
+| `unattendedCampaigns` | array of `{ campaignId, name }` | campaigns with people waiting whom nobody still active in them can see (48.8.2) |
 
 ```json
 {
@@ -5072,7 +5074,8 @@ They are answered only: like `version` and `recordedAt`, a `PUT` body that carri
     }
   ],
   "total": 12,
-  "nextCursor": "MTc5NzQ5ODAwMDAwMDAwMC4xMjNlNDU2Ny1lODliLTQyZDMtYTQ1Ni00MjY2MTQxNzQwMDQ"
+  "nextCursor": "MTc5NzQ5ODAwMDAwMDAwMC4xMjNlNDU2Ny1lODliLTQyZDMtYTQ1Ni00MjY2MTQxNzQwMDQ",
+  "unattendedCampaigns": [{ "campaignId": "123e4567-e89b-42d3-a456-426614174007", "name": "Fictional Market Day" }]
 }
 ```
 
@@ -5106,6 +5109,55 @@ For the website:
 Client: `listSensitiveFollowUps(query, context)` (types `OutreachSensitiveFollowUpQuery`, `OutreachSensitiveFollowUp`,
 `OutreachSensitiveFollowUpList`, `OutreachFollowUpField`); `followUpNeeded` and `followUpMissing` are optional on
 `OutreachSensitiveTest`, as an API before the list omits them.
+
+#### 48.8.2. Recorded by, and campaigns nobody attends (0224)
+
+Migration 0224 (`0224_outreach_recorded_by.sql`, a provisional number) adds two functions and nothing else. Neither
+answer changes what may be saved, and an answer goes without either rather than fail.
+
+**Recorded by.** "Tested and counselled by" may be left empty, so each entry of `SensitiveTests`, from `GET` and `PUT
+.../sensitive-tests`, also says who saved it:
+
+| Field | Type | Rule |
+|---|---|---|
+| `recordedByName` | string \| null | the staff name behind `recordedByMembershipId`: who first saved this result |
+| `updatedByMembershipId` | uuid | the membership that saved the last change; `recordedByMembershipId` while `version` is 1 |
+| `updatedByName` | string \| null | the staff name behind it |
+
+Show, inside the person's sensitive tests section only:
+
+- "Recorded by `recordedByName`, `recordedAt`" on every entry;
+- "Last changed by `updatedByName`, `updatedAt`" under it when `version` is above 1 (somebody changed the entry after it
+  was first saved, perhaps the same person);
+- when the name is `null`, the date alone ("Recorded on ..."), never the membership id.
+
+It says who saved the result, not who did the test: someone may type in another's results, and `testerName` and
+`counsellorName` stay as they are, empty or not. Never fill them from these names, and never ask for a name because
+they are empty. Someone who has since left the hospital or group is still named. A result saved offline has the time it
+reached Health ID and the person who sent it. The names go to whoever may read the results
+(`outreach.sensitive-test.read`, for a registration the session can see) and to nobody else. They are answered only: a
+`PUT` body that carries any of these fields is refused as unknown fields (400 `VALIDATION_FAILED`).
+
+A name is `null` when it cannot be found, or could not be read just then: it is read after the save or the read has
+been committed, for 2 seconds at most, so nothing about a name can stop or undo a save.
+
+**Campaigns nobody attends.** A campaign's registrations are seen by its members only, so when no one still active in it
+may read sensitive results, the people waiting there are in nobody's list. `unattendedCampaigns` on `GET
+/api/v1/outreach/sensitive-follow-ups` names those campaigns to everyone at the facility who may read the list: closed
+campaigns too, whatever the query, on every page. A campaign is on it when it holds at least one unfinished follow-up
+(the rule in 48.8.1) and has no member who may read sensitive results there today: they have left, their account or
+staff record is not active, their membership is on hold, or their role does not have the code (a receptionist's does
+not). Its people are neither in `items` nor in `total`. It leaves by itself once someone who may read results is added,
+or nothing there is unfinished. It names the campaign only, never how many wait there, who, or for which test.
+
+- `[]`: every campaign with someone waiting has somebody.
+- Absent: it could not be checked just then, or the API is older. Say nothing; it does not mean that there is none.
+- Otherwise say so above the list, also when the list is empty, for example: "Nobody in Fictional Market Day can see its
+  follow-ups any more, and someone there is still waiting. Ask Health ID support to add someone to that campaign." An
+  admin of the campaign who is still active can add someone too.
+
+Client: `recordedByName`, `updatedByMembershipId` and `updatedByName` are optional on `OutreachSensitiveTest`, and
+`unattendedCampaigns` on `OutreachSensitiveFollowUpList` (`OutreachUnattendedCampaign`), as an API before 0224 omits them.
 
 ### 48.x Recording an export (no migration)
 
