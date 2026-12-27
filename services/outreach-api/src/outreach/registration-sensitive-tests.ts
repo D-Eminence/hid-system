@@ -64,8 +64,29 @@ export interface SensitiveTestFields {
   testerTrained: boolean;
 }
 
+/** The follow-up of a reactive or positive result, in the order it is answered. */
+export const FOLLOW_UP_FIELDS = Object.freeze(['resultGivenInPerson', 'posttestCounselled', 'referredTo'] as const);
+export type FollowUpField = typeof FOLLOW_UP_FIELDS[number];
+
+/** The results that need a follow-up. Never a genotype's: the website has no follow-up fields to clear one with. */
+export const FOLLOW_UP_RESULTS: readonly SensitiveTestResult[] = Object.freeze(['reactive', 'positive']);
+
+/**
+ * Which follow-up fields a stored result still misses, in FOLLOW_UP_FIELDS order; [] for a result that needs none.
+ * "No" and "not answered" both count as missing. Nothing left empty stops a save (the owner's decision of 17 December
+ * 2026), so this is how an unfinished follow-up is noticed: derived on every read, never stored, never taken from a
+ * body.
+ */
+export function followUpMissing(entry: Pick<SensitiveTestFields, 'result' | FollowUpField>): FollowUpField[] {
+  if (!FOLLOW_UP_RESULTS.includes(entry.result)) return [];
+  return FOLLOW_UP_FIELDS.filter((field) => field === 'referredTo' ? entry.referredTo === null : entry[field] !== true);
+}
+
 /** One test's result as the API answers it. */
 export interface SensitiveTestEntry extends SensitiveTestFields {
+  /** Whether followUpMissing names anything (derived on read). */
+  followUpNeeded: boolean;
+  followUpMissing: FollowUpField[];
   version: number;
   recordedAt: string;
   recordedByMembershipId: string;
@@ -181,6 +202,8 @@ export function assertSensitiveTestComplete(entry: SensitiveTestFields): void {
 }
 
 export function sensitiveTestEntry(row: SensitiveTestRow): SensitiveTestEntry {
+  const missing = followUpMissing({ result: row.result, resultGivenInPerson: row.result_given_in_person,
+    posttestCounselled: row.posttest_counselled, referredTo: row.referred_to });
   return {
     test: row.test,
     result: row.result,
@@ -196,6 +219,8 @@ export function sensitiveTestEntry(row: SensitiveTestRow): SensitiveTestEntry {
     testerName: row.tester_name,
     counsellorName: row.counsellor_name,
     testerTrained: row.tester_trained,
+    followUpNeeded: missing.length > 0,
+    followUpMissing: missing,
     version: Number(row.version),
     recordedAt: new Date(row.recorded_at).toISOString(),
     recordedByMembershipId: row.recorded_by_membership_id,
