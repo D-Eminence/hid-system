@@ -255,7 +255,16 @@ export interface OutreachSensitiveTest extends Required<SaveOutreachSensitiveTes
   version: number;
   recordedAt: string;
   recordedByMembershipId: string;
+  /**
+   * Who first saved this result ("Recorded by <name>, <recordedAt>"), someone who has since left included; not who
+   * tested, which testerName and counsellorName say. Null when the name is not found (show the date alone); absent from
+   * an API before 0224, like the two fields below. None of them is ever sent back.
+   */
+  recordedByName?: string | null;
   updatedAt: string;
+  updatedByMembershipId?: string;
+  /** Who saved the last change ("Last changed by <name>, <updatedAt>"): show it only when version is above 1. */
+  updatedByName?: string | null;
 }
 
 /** A registration's sensitive results: the set's version and one entry per recorded test (0171). */
@@ -296,6 +305,18 @@ export interface OutreachSensitiveFollowUpList {
   total: number;
   /** Only when there are more: pass it as `before`. */
   nextCursor?: string;
+  /**
+   * The facility's campaigns with someone waiting whom nobody still active in them can see (0224): those people are not
+   * in `items` nor in `total`. Say which campaigns, and to ask Health ID support to add someone to them. Whatever the
+   * query; absent when the API could not check, or is from before it, which is not the same as none.
+   */
+  unattendedCampaigns?: readonly OutreachUnattendedCampaign[];
+}
+
+/** A campaign by its id and name: never how many wait there, who, or for which test. */
+export interface OutreachUnattendedCampaign {
+  campaignId: string;
+  name: string;
 }
 
 export interface LinkOutreachExistingPatient {
