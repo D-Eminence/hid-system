@@ -125,6 +125,15 @@ older prompt are never reused. `OCR_AI_MODE` (`off` | `claude`, default
 never reused, so a new job reads the paper with AI. This API never calls
 Claude. The worker's `OCR_AI_FACILITY_IDS` off-switch is not mirrored: a
 switched-off facility gets a fresh Textract run instead of a reuse.
+`OCR_DOSE_CHECKS` (`off` | `fictional_test` | `on`, default `off`) and
+`OCR_DOSE_LIMITS_VERSION` (the `version` of the worker's dose limits table;
+required when `OCR_DOSE_CHECKS` is not `off`) mirror the worker's dose checks
+and must be set to the worker's values. An extraction is reused only when its
+`provenance.reading.doseChecks` has the same `mode` and `limitsVersion`, or,
+with `off`, when it has no `doseChecks`. So after the checks are turned on, or
+a table with a new version is loaded, a new job reads the paper again instead
+of returning a reading made without them or under another table. This API
+never reads the table. `fictional_test` is refused with `NODE_ENV=production`.
 
 **Extraction list.** `GET /api/v1/ocr/jobs/:jobId/extractions` answers
 `{ items: [...] }`; each item is `id`, `version`, `attempt`, `provider`,

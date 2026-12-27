@@ -1405,11 +1405,16 @@ These checks only add a code (the item becomes `check_carefully`, and its
 paper is also flagged); no value, field or other code is changed or removed.
 With `OCR_DOSE_CHECKS=off` (the default) no item carries them.
 
-Extraction provenance, only where the checks ran:
-`provenance.reading.doseChecks` = `{ mode, limitsVersion, limitsStatus }`
-(`doseChecksProvenanceSchema`; the table's content is never stored) and
-`provenance.reading.counts.doseCheckReasons` (items per code; optional in
-`readingCountsSchema`, so earlier counts still read). The review outcome
+Extraction provenance: `provenance.reading.doseChecks` =
+`{ mode, limitsVersion, limitsStatus }` (`doseChecksProvenanceSchema`; the
+table's content is never stored) on every reading made with the checks on,
+whatever its status, and `provenance.reading.counts.doseCheckReasons` (items
+per code; optional in `readingCountsSchema`, so earlier counts still read)
+only where the checks ran on items (status `read`). `POST /api/v1/ocr/jobs`
+reuses an earlier reading only when its `reading.doseChecks` mode and
+`limitsVersion` match ocr-api's `OCR_DOSE_CHECKS` and
+`OCR_DOSE_LIMITS_VERSION` (with `off`: no `doseChecks`), so turning the checks
+on, or a new table version, reads the paper again. The review outcome
 (`ocr.validations.provenance.reviewOutcome`) counts these codes per bucket like
 every other check reason. No database change.
 

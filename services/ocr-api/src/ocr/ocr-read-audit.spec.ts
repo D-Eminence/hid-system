@@ -57,6 +57,8 @@ interface Options {
   reusable?: boolean;
   /** OCR_AI_MODE=claude as the API sees it. */
   aiReadingOn?: boolean;
+  /** OCR_DOSE_CHECKS and OCR_DOSE_LIMITS_VERSION as the API sees them; absent means a switch without the field. */
+  doseChecks?: { mode: 'fictional_test' | 'on'; limitsVersion: string } | null;
   /** Rows the extraction list returns. */
   extractionRows?: Record<string, unknown>[];
   outboxError?: Error;
@@ -160,7 +162,8 @@ function harness(options: Options = {}) {
   const service = new OcrService(database, identity, audit, ehrApi,
     (options.labApi ?? {}) as LabApiService, {} as PharmacyApiService,
     { enabled: options.publicationPaused !== true } as OcrPublicationSwitch,
-    { aiReadingOn: options.aiReadingOn === true } as OcrReadingSwitch);
+    { aiReadingOn: options.aiReadingOn === true,
+      ...(options.doseChecks === undefined ? {} : { doseChecks: options.doseChecks }) } as OcrReadingSwitch);
   return { service, clients, database, audit, identity, ehrApi, order };
 }
 
@@ -349,7 +352,27 @@ describe('extraction reuse follows the paper-reading contract and prompt version
     expect(sql).toMatch(/extraction\.structured_payload ->> 'contract' = \$7/);
     expect(sql).toMatch(/extraction\.provenance #>> '\{reading,promptVersion\}' = \$8/);
     expect(sql).toMatch(/coalesce\(extraction\.provenance #>> '\{reading,status\}', ''\) = any\(\$9::text\[\]\)/);
-    expect(params.slice(5)).toEqual(['hid-textract-v2', 'hid-paper-reading-v2', 'hid-paper-reading-prompt-13', []]);
+    expect(sql).toMatch(/coalesce\(extraction\.provenance #>> '\{reading,doseChecks,mode\}', 'off'\) = \$10/);
+    expect(sql).toMatch(/coalesce\(extraction\.provenance #>> '\{reading,doseChecks,limitsVersion\}', ''\) = \$11/);
+    expect(params.slice(5)).toEqual(['hid-textract-v2', 'hid-paper-reading-v2', 'hid-paper-reading-prompt-13', [],
+      'off', '']);
+  });
+
+  // The query compares provenance.reading.doseChecks (absent with the checks off, so 'off' and '') with the switch:
+  // a reading made with the checks off has neither, so it never matches 'on' and a table version.
+  it('with dose checks off, reuses only a reading made with them off (a switch without the field is off)', async () => {
+    for (const doseChecks of [null, undefined]) {
+      const { service, clients } = harness({ doseChecks });
+      await create(service, 'ocr-create-key-000014');
+      expect(reuseQuery(clients)[1].slice(9)).toEqual(['off', '']);
+    }
+  });
+
+  it('with dose checks on, never reuses a reading made with them off or under another table version', async () => {
+    const on = { mode: 'on' as const, limitsVersion: 'signed-2' };
+    const { service, clients } = harness({ doseChecks: on });
+    await create(service, 'ocr-create-key-000015');
+    expect(reuseQuery(clients)[1].slice(9)).toEqual(['on', 'signed-2']);
   });
 
   it('never reuses an ai_off or ai_failed reading while AI reading is on', async () => {
