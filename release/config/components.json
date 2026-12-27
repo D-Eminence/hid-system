@@ -788,15 +788,15 @@
       },
       {
         "name": "0172_ocr_correction_observations.sql",
-        "sha256": "9835a392f8652e03f1f05d04ed15a447b6dd566b819882cbcd89f56214490517"
+        "sha256": "cfc13b5a2c27bafb864bb3b8e7059870720420f7dde063eb56436369fe6ae63e"
       },
       {
         "name": "0173_ocr_learning_rules.sql",
-        "sha256": "81cca6962ab916012664173912cb9954528faba335b5d60753cc0d863a3240ab"
+        "sha256": "e5e4f799bc2718cdc386abe8db9ccc0087cd39b77d22a6983de93aa95fc0e936"
       },
       {
         "name": "0174_ocr_reading_corrections.sql",
-        "sha256": "21d529b9ec6164cf86f99156396f4c9b5c513d147c884371b51bf609d5cec3fa"
+        "sha256": "91f6b2265df2b0b0158864be66e879133d6ce4343eb25d82d0afe0ee82656c0b"
       }
     ]
   },

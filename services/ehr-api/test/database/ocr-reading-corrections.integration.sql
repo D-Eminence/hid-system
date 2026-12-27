@@ -18,13 +18,25 @@
 --     reason of the item applied to each of its fields, values cut to 500
 --     characters, created_at the validation's; a replay adds nothing; a
 --     correction whose itemId is not in the reading, whose field does not fit
---     the item, or that is not an object with an itemId is ignored; no staff
---     or membership id is stored anywhere in a row;
+--     the item, or that is not an object with an itemId is ignored; a note is
+--     never recorded, and the table refuses one; no staff or membership id is
+--     stored anywhere in a row;
+--   - the value saved is the one the review accepted for that item and field,
+--     where accepted_fields holds it (saved_value_checked), else the
+--     correction's own; a field saved as it was read is not recorded;
 --   - the value read is the reader's own field from the reading, not the old
 --     value the browser sent (a summary sentence, an abbreviation); a Dose
 --     correction is recorded with no value read (the reader reads none);
 --   - nothing is recorded for a sensitive reading or a sensitive value saved,
---     including the shorthand added in hid.ocr.sensitive/v3;
+--     including the shorthand added in hid.ocr.sensitive/v3; when a later
+--     review shows a document is sensitive, its earlier rows and its
+--     observations go in the same call, and no later review adds any;
+--   - where the owner of the functions does not bypass row-level security (so
+--     the 7-day deletion finds no document) nothing is saved, and the source
+--     purge and the backstop say so (55000) instead of leaving rows without a
+--     word. The suite proves that under such an owner on every database (its
+--     own, or one made here), then runs the rest under an owner that bypasses
+--     (its own, or its own made to until the ROLLBACK);
 --   - ocr.correction_capture_test_facility is true only for a sealed demo or
 --     QA facility, and only the OCR API may ask it;
 --   - refused: another facility's, another membership's, an older (10
@@ -34,13 +46,12 @@
 --   - append-only: UPDATE, TRUNCATE and a DELETE of a row whose reading
 --     content is kept are refused (55000);
 --   - the 0112 purge deletes the document's rows with its content and counts
---     them in its audit row (only where the commands' owner sees documents,
---     as in ocr-source-deletion.integration.sql); a document on legal hold is
---     not due, so its rows stay;
+--     them in its audit row; a document on legal hold is not due, so its rows
+--     stay;
 --   - the worker's backstop deletes rows whose extraction content is already
 --     deleted, up to its limit, and nothing else; it is the worker's only;
 --   - 0172's record command takes the five content-free keys, stores them,
---     still takes the three-key form, and refuses bad values (22023).
+--     still takes its own four-key form, and refuses bad values (22023).
 begin;
 
 -- Security properties.
@@ -65,7 +76,10 @@ begin
       ('ocr.correction_capture_test_facility()'::regprocedure,
        '{"search_path=pg_catalog, ocr, identity, platform, pg_temp"}'::text[], true),
       ('ocr.reading_box(jsonb)'::regprocedure, '{"search_path=pg_catalog, pg_temp"}'::text[], false),
+      ('ocr.reading_document_sensitive(uuid)'::regprocedure, '{"search_path=pg_catalog, ocr, pg_temp"}'::text[], false),
       ('ocr.reading_corrections_append_only()'::regprocedure,
+       '{"search_path=pg_catalog, ocr, pg_temp"}'::text[], false),
+      ('ocr.reading_corrections_delete_check()'::regprocedure,
        '{"search_path=pg_catalog, ocr, pg_temp"}'::text[], false))
       expected(proc, config, definer) on p.oid = expected.proc
    where p.prosecdef <> expected.definer or p.proconfig is distinct from expected.config or p.proowner <> ocr_owner;
@@ -78,7 +92,8 @@ begin
     left join pg_roles grantee on grantee.oid = privilege.grantee
    where p.pronamespace = 'ocr'::regnamespace
      and p.proname in ('record_reading_corrections', 'purge_deleted_reading_corrections', 'reading_box',
-       'reading_corrections_append_only', 'record_correction_observations', 'purge_worker_source_document',
+       'reading_document_sensitive', 'reading_corrections_append_only', 'reading_corrections_delete_check',
+       'record_correction_observations', 'purge_worker_source_document',
        'correction_capture_test_facility')
      and privilege.privilege_type = 'EXECUTE' and privilege.grantee <> p.proowner
      and (p.proname, coalesce(grantee.rolname, 'PUBLIC')) not in (
@@ -128,6 +143,21 @@ begin
                                      where a.grantee <> c.relowner)
                     and (select count(*) from pg_policy p where p.polrelid = c.oid) = 1) then
     raise exception 'ocr.reading_corrections must force row-level security, grant nothing and have one owner policy';
+  end if;
+  -- The policy follows the table's owner; no function body names a migration number.
+  if not exists (select 1 from pg_policy p
+                  where p.polrelid = 'ocr.reading_corrections'::regclass
+                    and pg_get_expr(p.polqual, p.polrelid) like '%relowner%'
+                    and pg_get_expr(p.polqual, p.polrelid) = pg_get_expr(p.polwithcheck, p.polrelid)) then
+    raise exception 'the 0174 policy must compare the running role with the table''s owner';
+  end if;
+  select string_agg(p.oid::regprocedure::text, ', ') into mismatch from pg_proc p
+   where p.pronamespace = 'ocr'::regnamespace and p.prosrc ~ '\m0[0-9]{3}\M'
+     and p.proname in ('record_reading_corrections', 'purge_deleted_reading_corrections', 'reading_box',
+       'reading_document_sensitive', 'reading_corrections_append_only', 'reading_corrections_delete_check',
+       'record_correction_observations', 'purge_worker_source_document', 'correction_capture_test_facility');
+  if mismatch is not null then
+    raise exception 'a function body names a migration number: %', mismatch;
   end if;
   -- No staff or membership id: the only uuid columns are the five record ids.
   select string_agg(column_name, ', ') into mismatch
@@ -354,37 +384,116 @@ $$;
 grant execute on function pg_temp.corrections_try(text, text, text), pg_temp.corrections_check(text, boolean),
   pg_temp.as_staff(text, text, text), pg_temp.as_worker(text) to public;
 
--- Can the commands' owner see the fixture documents (the 0112 purge reads them)? The purge cases run only where it
--- does, as in ocr-source-deletion.integration.sql.
+-- 0. An owner that row-level security limits (should-fix 3 of the review of 2026-12-27): the suite's own where it is
+-- one, else a role made here that the functions and the table are lent to, with the privileges they use. Everything
+-- in the block is undone; what it found is kept in its variables.
 do $$
 declare
   owner_role name := (select pg_get_userbyid(relowner) from pg_class where oid = 'ocr.jobs'::regclass);
-  visible boolean;
+  owner_bypasses boolean := (select rolsuper or rolbypassrls from pg_roles where rolname = owner_role);
+  recorded text;
+  purged text;
+  swept text;
+  swept_empty text;
+  swept_blank integer;
 begin
-  execute format('set local role %I', owner_role);
-  visible := exists (select 1 from ehr.documents where id = 'd1746000-0000-4000-8000-000000000005');
-  reset role;
-  perform set_config('ocr_corrections.owner_sees', visible::text, true);
+  begin
+    if owner_bypasses then
+      create role ocr_0174_suite_owner nologin nosuperuser nobypassrls noinherit;
+      grant usage, create on schema ocr to ocr_0174_suite_owner;
+      grant usage on schema ehr, audit, auth, platform, identity, public to ocr_0174_suite_owner;
+      grant execute on all functions in schema ocr, ehr, auth, platform, identity, public to ocr_0174_suite_owner;
+      -- (What the policies of ehr.documents read, too.)
+      grant select on all tables in schema ehr, auth, identity to ocr_0174_suite_owner;
+      grant select, update on ocr.jobs, ocr.validations, ocr.extractions, ehr.documents to ocr_0174_suite_owner;
+      alter table ocr.reading_corrections owner to ocr_0174_suite_owner;
+      alter function ocr.record_reading_corrections(uuid) owner to ocr_0174_suite_owner;
+      alter function ocr.purge_deleted_reading_corrections(integer) owner to ocr_0174_suite_owner;
+      alter function ocr.purge_worker_source_document(uuid,integer,text) owner to ocr_0174_suite_owner;
+      raise notice 'ocr-reading-corrections: lent to ocr_0174_suite_owner for the owner cases (owner % bypasses RLS)', owner_role;
+    else
+      raise notice 'ocr-reading-corrections: the owner cases run under the owner % itself', owner_role;
+    end if;
+    set local role hid_ocr_api_runtime;
+    perform pg_temp.as_staff('staff:corrections-doctor', 'd1740000-0000-4000-8000-00000000000a',
+      'd1743000-0000-4000-8000-000000000001');
+    begin
+      perform ocr.record_reading_corrections('d1749000-0000-4000-8000-000000000001');
+      recorded := 'ok';
+    exception when others then recorded := sqlstate || ' ' || sqlerrm;
+    end;
+    reset role;
+    set local role hid_ocr_worker;
+    perform pg_temp.as_worker('workload:corrections-worker');
+    begin
+      perform * from ocr.purge_worker_source_document('d1746000-0000-4000-8000-000000000005', 2, 'corrections-suite-owner');
+      purged := 'ok';
+    exception when others then purged := sqlstate || ' ' || sqlerrm;
+    end;
+    begin
+      swept_empty := ocr.purge_deleted_reading_corrections(10)::text;
+    exception when others then swept_empty := sqlstate;
+    end;
+    reset role;
+    -- Rows saved while the owner still bypassed: one whose reading content is deleted (8), one whose is kept (1).
+    set local session_replication_role = replica;
+    update ocr.extractions set structured_payload = '{}'::jsonb where id = 'd1748000-0000-4000-8000-000000000008';
+    insert into ocr.reading_corrections (facility_id, document_id, job_id, extraction_id, validation_id, item_id,
+      item_kind, field, saved_value_checked, created_at)
+    select 'd1740000-0000-4000-8000-00000000000a', ('d1746000-0000-4000-8000-00000000000' || n)::uuid,
+           ('d1747000-0000-4000-8000-00000000000' || n)::uuid, ('d1748000-0000-4000-8000-00000000000' || n)::uuid,
+           ('d1749000-0000-4000-8000-00000000000' || n)::uuid, 'it-0000000000000a01', 'medicine', 'strengthText',
+           false, clock_timestamp()
+      from unnest(array[1, 8]) n;
+    set local session_replication_role = origin;
+    set local role hid_ocr_worker;
+    swept_blank := ocr.purge_deleted_reading_corrections(10);
+    begin
+      perform ocr.purge_deleted_reading_corrections(10);
+      swept := 'ok';
+    exception when others then swept := sqlstate || ' ' || sqlerrm;
+    end;
+    reset role;
+    raise exception using errcode = 'ZZ174', message = 'undo the owner cases';
+  exception when sqlstate 'ZZ174' then null;
+  end;
+  perform pg_temp.corrections_check('an owner RLS limits: nothing is saved, and it says why',
+    recorded like '55000 %does not bypass row-level security%');
+  perform pg_temp.corrections_check('an owner RLS limits: the source purge says why it finds no document',
+    purged like '55000 %does not bypass row-level security%');
+  perform pg_temp.corrections_check('an owner RLS limits: the backstop with no row answers 0', swept_empty = '0');
+  perform pg_temp.corrections_check('an owner RLS limits: the backstop still deletes a row whose content is deleted',
+    swept_blank = 1);
+  perform pg_temp.corrections_check('an owner RLS limits: a row left that no deletion reaches is refused loudly',
+    swept like '55000 %does not bypass row-level security%');
+  -- The rest runs under an owner that bypasses row-level security, as the 7-day deletion needs.
+  if not owner_bypasses then
+    execute format('alter role %I bypassrls', owner_role);
+    raise notice 'ocr-reading-corrections: % bypasses row-level security until the ROLLBACK', owner_role;
+  end if;
 end $$;
+select pg_temp.corrections_check('the owner cases left nothing behind',
+  not exists (select 1 from ocr.reading_corrections)
+  and not exists (select 1 from pg_roles where rolname = 'ocr_0174_suite_owner'));
 
 -- 1. The OCR API records.
 set local role hid_ocr_api_runtime;
 select pg_temp.as_staff('staff:corrections-doctor', 'd1740000-0000-4000-8000-00000000000a',
   'd1743000-0000-4000-8000-000000000001');
-select pg_temp.corrections_check('V1: seven corrected fields recorded, the rest ignored',
-  ocr.record_reading_corrections('d1749000-0000-4000-8000-000000000001') = 7);
+select pg_temp.corrections_check('V1: six corrected fields recorded, the note and the rest ignored',
+  ocr.record_reading_corrections('d1749000-0000-4000-8000-000000000001') = 6);
 select pg_temp.corrections_check('a replay of V1 adds nothing',
   ocr.record_reading_corrections('d1749000-0000-4000-8000-000000000001') = 0);
 select pg_temp.corrections_check('a sensitive reading (V3) records nothing',
   ocr.record_reading_corrections('d1749000-0000-4000-8000-000000000003') = 0);
 select pg_temp.corrections_check('a sensitive value saved (V9) records nothing',
   ocr.record_reading_corrections('d1749000-0000-4000-8000-000000000009') = 0);
-select pg_temp.corrections_check('V4 (legal hold) records its seven',
-  ocr.record_reading_corrections('d1749000-0000-4000-8000-000000000004') = 7);
-select pg_temp.corrections_check('V5 (claimed for deletion) records its seven',
-  ocr.record_reading_corrections('d1749000-0000-4000-8000-000000000005') = 7);
-select pg_temp.corrections_check('V8 records its seven',
-  ocr.record_reading_corrections('d1749000-0000-4000-8000-000000000008') = 7);
+select pg_temp.corrections_check('V4 (legal hold) records its six',
+  ocr.record_reading_corrections('d1749000-0000-4000-8000-000000000004') = 6);
+select pg_temp.corrections_check('V5 (claimed for deletion) records its six',
+  ocr.record_reading_corrections('d1749000-0000-4000-8000-000000000005') = 6);
+select pg_temp.corrections_check('V8 records its six',
+  ocr.record_reading_corrections('d1749000-0000-4000-8000-000000000008') = 6);
 select pg_temp.corrections_try('V2 is older than 10 minutes',
   $q$select ocr.record_reading_corrections('d1749000-0000-4000-8000-000000000002')$q$, 'P0002');
 select pg_temp.corrections_try('V7 is a rejection',
@@ -411,7 +520,7 @@ select pg_temp.corrections_try('the OCR API cannot run the backstop',
 select pg_temp.as_staff('staff:corrections-doctor', 'd1740000-0000-4000-8000-00000000000b',
   'd1743000-0000-4000-8000-000000000004');
 select pg_temp.corrections_check('the doctor at B records V6',
-  ocr.record_reading_corrections('d1749000-0000-4000-8000-000000000006') = 7);
+  ocr.record_reading_corrections('d1749000-0000-4000-8000-000000000006') = 6);
 select pg_temp.corrections_try('the doctor at B cannot record clinic A''s V1',
   $q$select ocr.record_reading_corrections('d1749000-0000-4000-8000-000000000001')$q$, 'P0002');
 -- The pharmacist's membership has no ocr.validation.write.
@@ -449,14 +558,14 @@ begin
       where validation_id = 'd1749000-0000-4000-8000-000000000001')
     = array['it-0000000000000a01:doseText', 'it-0000000000000a01:frequencyText',
             'it-0000000000000a01:medicationText', 'it-0000000000000a01:strengthText', 'it-0000000000000a02:result',
-            'it-0000000000000a03:reading', 'it-0000000000000a04:reading']);
+            'it-0000000000000a04:reading']);
   perform pg_temp.corrections_check('the ids are the validation''s, its job''s, extraction''s and document''s',
     strength.facility_id = 'd1740000-0000-4000-8000-00000000000a'
     and strength.document_id = 'd1746000-0000-4000-8000-000000000001'
     and strength.job_id = 'd1747000-0000-4000-8000-000000000001'
     and strength.extraction_id = 'd1748000-0000-4000-8000-000000000001');
   perform pg_temp.corrections_check('the first correction of a field is kept (a repeated field adds nothing)',
-    strength.value_read = '50mg' and strength.value_saved = '500mg');
+    strength.value_read = '50mg' and strength.value_saved = '500mg' and not strength.saved_value_checked);
   perform pg_temp.corrections_check('kind, page, reason and the reading''s flags',
     strength.item_kind = 'medicine' and strength.page = 1 and strength.change_reason = 'misread'
     and strength.reading_confidence = 'check_carefully' and strength.read_by = 'reread'
@@ -481,9 +590,7 @@ begin
         and field = 'doseText'));
   perform pg_temp.corrections_check('a reading correction''s value read is the item''s plain reading',
     (select value_read = 'Blood pressure 120/80' and value_saved = 'BP 130/80' from ocr.reading_corrections
-      where validation_id = 'd1749000-0000-4000-8000-000000000001' and item_id = 'it-0000000000000a04')
-    and (select value_read = 'Review in clinic' from ocr.reading_corrections
-      where validation_id = 'd1749000-0000-4000-8000-000000000001' and item_id = 'it-0000000000000a03'));
+      where validation_id = 'd1749000-0000-4000-8000-000000000001' and item_id = 'it-0000000000000a04'));
   perform pg_temp.corrections_check('the item''s change reason applies to each of its fields',
     (select change_reason = 'misread' from ocr.reading_corrections
       where validation_id = 'd1749000-0000-4000-8000-000000000001' and item_id = 'it-0000000000000a01'
@@ -494,11 +601,8 @@ begin
             and value_read = '11.2 g/dl' and value_saved = '12.2 g/dL'
        from ocr.reading_corrections
       where validation_id = 'd1749000-0000-4000-8000-000000000001' and item_id = 'it-0000000000000a02'));
-  perform pg_temp.corrections_check('a note whose line has no box: no line box, value cut to 500 characters',
-    (select line_boxes = '[]'::jsonb and length(value_saved) = 500 and change_reason is null
-            and source_handwritten = false
-       from ocr.reading_corrections
-      where validation_id = 'd1749000-0000-4000-8000-000000000001' and item_id = 'it-0000000000000a03'));
+  perform pg_temp.corrections_check('no note is recorded, for any validation',
+    not exists (select 1 from ocr.reading_corrections where item_kind = 'note' or item_id = 'it-0000000000000a03'));
   perform pg_temp.corrections_check('page 2 is not a hard page; a box outside the page is not kept',
     (select page = 2 and hard_page = false and source_handwritten and item_box is null
             and line_boxes = '[{"left":0.333333,"top":0.1,"width":0.2,"height":0.05}]'::jsonb
@@ -512,9 +616,18 @@ begin
       'd1749000-0000-4000-8000-000000000003', 'd1749000-0000-4000-8000-000000000007',
       'd1749000-0000-4000-8000-000000000009')));
   perform pg_temp.corrections_check('V6 recorded at clinic B',
-    (select count(*) = 7 and bool_and(facility_id = 'd1740000-0000-4000-8000-00000000000b')
+    (select count(*) = 6 and bool_and(facility_id = 'd1740000-0000-4000-8000-00000000000b')
        from ocr.reading_corrections where validation_id = 'd1749000-0000-4000-8000-000000000006'));
 end $$;
+
+-- The table itself refuses a note (as its owner's superuser, past the record command).
+set local session_replication_role = replica;
+select pg_temp.corrections_try('a note row is refused by the table',
+  $q$insert into ocr.reading_corrections (facility_id, document_id, job_id, extraction_id, validation_id, item_id,
+       item_kind, field, saved_value_checked, created_at)
+     values ('d1740000-0000-4000-8000-00000000000a', gen_random_uuid(), gen_random_uuid(), gen_random_uuid(),
+       gen_random_uuid(), 'it-0000000000000a03', 'note', 'reading', false, now())$q$, '23514');
+set local session_replication_role = origin;
 
 -- 3. Append-only (as the suite's superuser: not the OCR functions' owner where the owner is another role, and
 -- the reading content of these rows is kept either way).
@@ -537,17 +650,13 @@ begin
   reset role;
 end $$;
 
--- 4. The 0112 purge deletes a document's rows with its content (where the owner sees documents).
+-- 4. The 0112 purge deletes a document's rows with its content.
 set local role hid_ocr_worker;
 select pg_temp.as_worker('workload:corrections-worker');
 do $$
 declare
   purge record;
 begin
-  if not current_setting('ocr_corrections.owner_sees')::boolean then
-    raise notice 'ocr-reading-corrections: the commands'' owner does not bypass row-level security; purge cases skipped';
-    return;
-  end if;
   select * into purge from ocr.purge_worker_source_document('d1746000-0000-4000-8000-000000000005', 2,
     'corrections-suite-purge');
   perform pg_temp.corrections_check('the purge of 5 answers as 0112 (deleted, one extraction, one validation)',
@@ -564,12 +673,11 @@ end $$;
 reset role;
 do $$
 begin
-  if not current_setting('ocr_corrections.owner_sees')::boolean then return; end if;
   perform pg_temp.corrections_check('the purge deleted document 5''s rows, and only those',
     not exists (select 1 from ocr.reading_corrections where document_id = 'd1746000-0000-4000-8000-000000000005')
-    and (select count(*) from ocr.reading_corrections) = 28);
+    and (select count(*) from ocr.reading_corrections) = 24);
   perform pg_temp.corrections_check('one audit row, with the count of rows deleted (ids and counts only)',
-    (select count(*) = 1 and bool_and(details ->> 'readingCorrectionsDeleted' = '7'
+    (select count(*) = 1 and bool_and(details ->> 'readingCorrectionsDeleted' = '6'
             and details ->> 'extractionsBlanked' = '1' and details ->> 'objectVersionsDeleted' = '2'
             and position('Fictional' in details::text) = 0 and position('mg' in details::text) = 0)
        from audit.events where action = 'ocr.source.deleted_after_7d'
@@ -588,7 +696,7 @@ set local role hid_ocr_worker;
 select pg_temp.as_worker('workload:corrections-worker');
 select pg_temp.corrections_check('the backstop honours its limit', ocr.purge_deleted_reading_corrections(2) = 2);
 select pg_temp.corrections_check('then deletes the rest of document 8''s rows',
-  ocr.purge_deleted_reading_corrections(100) = 5);
+  ocr.purge_deleted_reading_corrections(100) = 4);
 select pg_temp.corrections_check('and then finds nothing more', ocr.purge_deleted_reading_corrections(100) = 0);
 select pg_temp.corrections_try('a backstop limit of 0', $q$select ocr.purge_deleted_reading_corrections(0)$q$, '22023');
 select pg_temp.corrections_try('a NULL backstop limit',
@@ -599,9 +707,9 @@ select pg_temp.corrections_try('a staff subject cannot run the backstop',
 reset role;
 select pg_temp.corrections_check('the backstop kept every row whose reading content is kept (legal hold included)',
   not exists (select 1 from ocr.reading_corrections where document_id = 'd1746000-0000-4000-8000-000000000008')
-  and (select count(*) from ocr.reading_corrections where document_id = 'd1746000-0000-4000-8000-000000000004') = 7
-  and (select count(*) from ocr.reading_corrections where document_id = 'd1746000-0000-4000-8000-000000000001') = 7
-  and (select count(*) from ocr.reading_corrections where document_id = 'd1746000-0000-4000-8000-000000000006') = 7);
+  and (select count(*) from ocr.reading_corrections where document_id = 'd1746000-0000-4000-8000-000000000004') = 6
+  and (select count(*) from ocr.reading_corrections where document_id = 'd1746000-0000-4000-8000-000000000001') = 6
+  and (select count(*) from ocr.reading_corrections where document_id = 'd1746000-0000-4000-8000-000000000006') = 6);
 select pg_temp.corrections_check('the worker''s session facility is restored after the backstop',
   current_setting('app.facility_id', true) = '');
 
@@ -609,35 +717,40 @@ select pg_temp.corrections_check('the worker''s session facility is restored aft
 set local role hid_ocr_api_runtime;
 select pg_temp.as_staff('staff:corrections-doctor', 'd1740000-0000-4000-8000-00000000000a',
   'd1743000-0000-4000-8000-000000000001');
-select pg_temp.corrections_check('eight keys are recorded',
+select pg_temp.corrections_check('nine keys are recorded',
   ocr.record_correction_observations('d1749000-0000-4000-8000-000000000001',
-    '[{"field":"strength","readDigest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","suggestValue":"500mg",
+    '[{"field":"strength","contextDigest":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","readDigest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","suggestValue":"500mg",
        "sourceHandwritten":true,"readingConfidence":"check_carefully","doseSpecificFlag":true,"readBy":"reread",
        "hardPage":true},
-      {"field":"name","readDigest":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","suggestValue":null,
+      {"field":"name","contextDigest":null,"readDigest":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","suggestValue":null,
        "sourceHandwritten":null,"readingConfidence":null,"doseSpecificFlag":false,"readBy":null,"hardPage":null}]') = 2);
-select pg_temp.corrections_check('the three-key form of older ocr-api images is still recorded',
+select pg_temp.corrections_check('0172''s own four-key form is still recorded',
   ocr.record_correction_observations('d1749000-0000-4000-8000-000000000001',
-    '[{"field":"frequency","readDigest":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","suggestValue":"bd"}]') = 1);
+    '[{"field":"frequency","contextDigest":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","readDigest":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","suggestValue":"bd"}]') = 1);
 select pg_temp.corrections_try('a readBy outside its two codes',
   $q$select ocr.record_correction_observations('d1749000-0000-4000-8000-000000000001',
-    '[{"field":"name","readDigest":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","suggestValue":null,
+    '[{"field":"name","contextDigest":null,"readDigest":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","suggestValue":null,
        "sourceHandwritten":true,"readingConfidence":"clear","doseSpecificFlag":true,"readBy":"third_pass","hardPage":true}]')$q$,
   '22023');
 select pg_temp.corrections_try('a readingConfidence that is text from a page',
   $q$select ocr.record_correction_observations('d1749000-0000-4000-8000-000000000001',
-    '[{"field":"name","readDigest":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","suggestValue":null,
+    '[{"field":"name","contextDigest":null,"readDigest":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","suggestValue":null,
        "sourceHandwritten":true,"readingConfidence":"Amoxil","doseSpecificFlag":true,"readBy":"reread","hardPage":true}]')$q$,
   '22023');
 select pg_temp.corrections_try('a hardPage that is not a boolean',
   $q$select ocr.record_correction_observations('d1749000-0000-4000-8000-000000000001',
-    '[{"field":"name","readDigest":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","suggestValue":null,
+    '[{"field":"name","contextDigest":null,"readDigest":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","suggestValue":null,
        "sourceHandwritten":true,"readingConfidence":"clear","doseSpecificFlag":true,"readBy":"reread","hardPage":"yes"}]')$q$,
   '22023');
 select pg_temp.corrections_try('some of the new keys only',
   $q$select ocr.record_correction_observations('d1749000-0000-4000-8000-000000000001',
-    '[{"field":"name","readDigest":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","suggestValue":null,
+    '[{"field":"name","contextDigest":null,"readDigest":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","suggestValue":null,
        "hardPage":true}]')$q$, '22023');
+select pg_temp.corrections_try('a strength without its medicine, in the nine-key form',
+  $q$select ocr.record_correction_observations('d1749000-0000-4000-8000-000000000001',
+    '[{"field":"strength","contextDigest":null,"readDigest":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","suggestValue":null,
+       "sourceHandwritten":true,"readingConfidence":"clear","doseSpecificFlag":true,"readBy":"reread","hardPage":true}]')$q$,
+  '22023');
 select pg_temp.corrections_try('an empty object',
   $q$select ocr.record_correction_observations('d1749000-0000-4000-8000-000000000001', '[{}]')$q$, '22023');
 reset role;
@@ -654,7 +767,7 @@ begin
     (select count(*) = 1 from ocr.correction_observations
       where validation_key = vkey and field_class = 'name' and source_handwritten is null
         and reading_confidence is null and dose_specific_flag = false and read_by is null and hard_page is null));
-  perform pg_temp.corrections_check('a three-key observation leaves the five columns empty',
+  perform pg_temp.corrections_check('a four-key observation leaves the five columns empty',
     (select count(*) = 1 from ocr.correction_observations
       where validation_key = vkey and field_class = 'frequency' and source_handwritten is null
         and reading_confidence is null and dose_specific_flag is null and read_by is null and hard_page is null));
@@ -671,9 +784,10 @@ select pg_temp.corrections_check('reading_box keeps a well-formed box and refuse
   and ocr.reading_box('{"left":-0.1,"top":0.2,"width":0.3,"height":0.4}') is null
   and ocr.reading_box('[0.1,0.2,0.3,0.4]') is null
   and ocr.reading_box(null) is null);
-select pg_temp.corrections_check('no runtime role may run the box helper or the trigger function',
+select pg_temp.corrections_check('no runtime role may run the helpers or the trigger functions',
   not exists (select 1 from pg_roles role_row cross join unnest(array['ocr.reading_box(jsonb)',
-                'ocr.reading_corrections_append_only()']) fn
+                'ocr.reading_document_sensitive(uuid)', 'ocr.reading_corrections_append_only()',
+                'ocr.reading_corrections_delete_check()']) fn
                where role_row.rolname like 'hid\_%' and not role_row.rolsuper
                  and not pg_has_role(role_row.oid, (select relowner from pg_class where oid = 'ocr.jobs'::regclass),
                    'MEMBER')
@@ -713,6 +827,80 @@ reset role;
 set local role hid_ehr_api_runtime;
 select pg_temp.corrections_try('the EHR API may not ask',
   $q$select ocr.correction_capture_test_facility()$q$, '42501');
+reset role;
+
+-- 10. The value saved, and a document found sensitive later. Validations of document 1's reading (a1: past
+-- medicines; a2: past lab results) and of document 2's (b1 an ordinary review, b2 a later one that names an ARV in the
+-- fields it accepted and nowhere else, b3 an ordinary one after that).
+create function pg_temp.corrections_review(which text[]) returns void language sql as $$
+insert into ocr.validations (id, job_id, facility_id, extraction_id, validation_version, validated_payload,
+  corrections, reason, validated_by, validated_by_membership_id, disposition, target_domain, candidate_type,
+  accepted_fields, rejected_fields, provenance, idempotency_key, request_sha256)
+select ('d1749000-0000-4000-8000-0000000000' || v.id)::uuid, ('d1747000-0000-4000-8000-00000000000' || v.n)::uuid,
+       'd1740000-0000-4000-8000-00000000000a', ('d1748000-0000-4000-8000-00000000000' || v.n)::uuid, v.version,
+       '{}'::jsonb, v.corrections, 'Reviewer checked the fictional page', 'd1741000-0000-4000-8000-000000000001',
+       'd1743000-0000-4000-8000-000000000001', 'validated', v.domain, v.candidate, v.accepted, '[]'::jsonb,
+       '{"source":"human_review"}'::jsonb, 'corrections-validation-' || v.id || 'xxxxx', repeat('b', 64)
+  from (values
+    ('a1', 1, 2, 'PHARMACY', 'historical_medication_evidence',
+     '{"medications":[{"itemId":"it-0000000000000a01","medicationText":" AMOXIL","strengthText":"500mg","frequencyText":"tds"}],
+       "items":[{"itemId":"it-0000000000000a01","reading":"Amoxil 500mg tds"},
+                {"itemId":"it-0000000000000a04","reading":"BP 130/80"}]}'::jsonb,
+     '[{"itemId":"it-0000000000000a01","field":"medicationText","oldValue":"Something else","newValue":"Amoxicillin"},
+       {"itemId":"it-0000000000000a01","field":"strengthText","oldValue":"50mg","newValue":"5000mg","changeReason":"misread"},
+       {"itemId":"it-0000000000000a01","field":"frequencyText","oldValue":"bd","newValue":"tds"},
+       {"itemId":"it-0000000000000a01","field":"doseText","oldValue":"","newValue":"1 tab"},
+       {"itemId":"it-0000000000000a04","field":"reading","oldValue":"BP 120/80","newValue":"BP 130/80"}]'::jsonb),
+    ('a2', 1, 3, 'LAB', 'lab_document',
+     '{"observations":[{"itemId":"it-0000000000000a02","testName":"Hb","valueText":"12.2 g/dL"}]}'::jsonb,
+     '[{"itemId":"it-0000000000000a02","field":"test","oldValue":"HB1","newValue":"hb "},
+       {"itemId":"it-0000000000000a02","field":"result","oldValue":"11.2 g/dl","newValue":"99 g/dL"}]'::jsonb),
+    ('b1', 2, 2, 'DOCUMENT_ONLY', 'document_only', '{"items":[]}'::jsonb,
+     '[{"itemId":"it-0000000000000a01","field":"strengthText","oldValue":"50mg","newValue":"500mg"}]'::jsonb),
+    ('b2', 2, 3, 'PHARMACY', 'historical_medication_evidence',
+     '{"medications":[{"medicationText":"Truvada"}]}'::jsonb, '[]'::jsonb),
+    ('b3', 2, 4, 'DOCUMENT_ONLY', 'document_only', '{"items":[]}'::jsonb,
+     '[{"itemId":"it-0000000000000a01","field":"strengthText","oldValue":"50mg","newValue":"500mg"}]'::jsonb))
+    v(id, n, version, domain, candidate, accepted, corrections)
+ where v.id = any (which)
+$$;
+set local session_replication_role = replica;
+select pg_temp.corrections_review(array['a1', 'a2', 'b1']);
+set local session_replication_role = origin;
+set local role hid_ocr_api_runtime;
+select pg_temp.as_staff('staff:corrections-doctor', 'd1740000-0000-4000-8000-00000000000a',
+  'd1743000-0000-4000-8000-000000000001');
+select pg_temp.corrections_check('a1: the name and frequency saved as read are not corrections',
+  ocr.record_reading_corrections('d1749000-0000-4000-8000-0000000000a1') = 3);
+select pg_temp.corrections_check('a2: the test saved as read is not a correction',
+  ocr.record_reading_corrections('d1749000-0000-4000-8000-0000000000a2') = 1);
+select pg_temp.corrections_check('b1: an ordinary review of document 2 records its field and an observation',
+  ocr.record_reading_corrections('d1749000-0000-4000-8000-0000000000b1') = 1
+  and ocr.record_correction_observations('d1749000-0000-4000-8000-0000000000b1', jsonb_build_array(jsonb_build_object(
+    'field', 'name', 'contextDigest', null, 'readDigest', repeat('7', 64), 'suggestValue', 'Amoxicillin'))) = 1);
+reset role;
+select pg_temp.corrections_check('the value saved is the accepted one, not the one the correction claims; a dose nothing holds is marked unchecked',
+  (select array_agg(item_id || ':' || field || ':' || value_saved || ':' || saved_value_checked order by item_id, field)
+     from ocr.reading_corrections where validation_id in ('d1749000-0000-4000-8000-0000000000a1',
+       'd1749000-0000-4000-8000-0000000000a2'))
+  = array['it-0000000000000a01:doseText:1 tab:false', 'it-0000000000000a01:strengthText:500mg:true',
+          'it-0000000000000a02:result:12.2 g/dL:true', 'it-0000000000000a04:reading:BP 130/80:true']);
+create temporary table corrections_before on commit drop as
+  select (select count(*) from ocr.reading_corrections) as rows, (select count(*) from ocr.correction_observations) as seen;
+set local session_replication_role = replica;
+select pg_temp.corrections_review(array['b2', 'b3']);
+set local session_replication_role = origin;
+set local role hid_ocr_api_runtime;
+select pg_temp.corrections_check('b2: a later review that names an ARV records nothing',
+  ocr.record_reading_corrections('d1749000-0000-4000-8000-0000000000b2') = 0);
+reset role;
+select pg_temp.corrections_check('and takes document 2''s earlier row and observation with it, and no others',
+  not exists (select 1 from ocr.reading_corrections where document_id = 'd1746000-0000-4000-8000-000000000002')
+  and (select count(*) from ocr.reading_corrections) = (select rows - 1 from corrections_before)
+  and (select count(*) from ocr.correction_observations) = (select seen - 1 from corrections_before));
+set local role hid_ocr_api_runtime;
+select pg_temp.corrections_check('b3: an ordinary review after it records nothing either',
+  ocr.record_reading_corrections('d1749000-0000-4000-8000-0000000000b3') = 0);
 reset role;
 
 do $$

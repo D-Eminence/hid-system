@@ -22,6 +22,15 @@
 --     and the database stores HMAC-SHA-256 of that digest under the key below,
 --     so a stored digest cannot be checked against guessed text without the
 --     key;
+--   - a strength, a frequency or a lab unit means nothing apart from the
+--     medicine or the test it was written for ("50mg" is right for one
+--     medicine and a misreading for another), so for those three fields the
+--     HMAC is of two digests: the value's and, after it, the context digest,
+--     which is the same SHA-256 of the item's own medicine name (field name)
+--     or test (field test) as read. A correction of one medicine's strength
+--     is therefore never evidence, a conflict or a suggestion for another's
+--     (review of 2026-12-27). An item whose name or test was not read sends
+--     nothing for these fields;
 --   - suggest_value is the value the reviewer saved, and only when it is a
 --     value of a closed list (the drug list's generic or brand spelling, a
 --     strength in number-and-unit form, a frequency code, a lab test name or
@@ -30,9 +39,15 @@
 --   - staff_key is HMAC-SHA-256(account id, a 32-byte key made here with
 --     gen_random_bytes and readable only by the OCR functions' owner): enough
 --     to count distinct staff, never who; validation_key is the HMAC of the
---     validation id, so a row cannot be joined to a validation (and through
---     it to a patient) without the key. Dumps carry the key with the rows;
---     the key only pseudonymises (declaration evidence).
+--     validation id;
+--   - observed_on is the day (UTC) only, and id is random: neither says when
+--     in the day, nor in which order, a row was written.
+-- What that protects. No runtime role can read a row, and a row names no
+-- person, validation or patient. It is pseudonymous, not anonymous: whoever
+-- can read these tables as their owner, or holds a dump, has the key too and
+-- can recompute which account and which validation a row belongs to; and at a
+-- facility with few reviews on a day, the facility and the day alone narrow it
+-- down.
 -- ocr-api writes nothing for an item saved unchanged, an unlinked item, an
 -- EHR note, or any document whose reading holds a sensitive item (ARVs and
 -- HIV, TB, psychiatric, sickle cell: ocr-api's versioned class list).
@@ -42,14 +57,14 @@
 --    - ocr.learning_key (one row: id 1, key bytea of 32 bytes, created_at);
 --    - ocr.correction_observations (id, facility_id -> identity.facilities,
 --      field_class name | strength | frequency | test | unit | diagnosis,
---      read_digest bytea of 32 bytes, suggest_value NULL or 1-120 characters
+--      read_digest bytea of 32 bytes (the HMAC above, with the context for
+--      strength, frequency and unit), suggest_value NULL or 1-120 characters
 --      of ^[A-Za-z0-9][A-Za-z0-9 .,+/%()'-]*$, staff_key bytea of 32 bytes,
 --      validation_key bytea of 32 bytes (the validation id's HMAC; no
 --      foreign key: the purge of 0112 and this one stay independent),
---      observed_at); unique (validation_key, field_class, read_digest), so a
---      replay adds nothing; indexed by (field_class,
---      read_digest, observed_at) for 0173's evaluation and by observed_at for
---      the purge.
+--      observed_on date); unique (validation_key, field_class, read_digest),
+--      so a replay adds nothing; indexed by (field_class, read_digest,
+--      observed_on) for 0173's evaluation and by observed_on for the purge.
 -- 2. Functions (SECURITY DEFINER, search_path pinned, owned by the OCR
 --    functions' owner, EXECUTE revoked from PUBLIC):
 --    - ocr.record_correction_observations(validation, observations jsonb)
@@ -59,10 +74,11 @@
 --      validated) of that facility, made by that membership and account in
 --      the last 10 minutes (the same request; else P0002); the
 --      observations a JSON array of at most 200 objects with exactly
---      field, readDigest (64 hex digits) and suggestValue (NULL or as the
---      column) (else 22023, nothing written). The read digest and the
---      validation id are stored as HMACs under the key. It also deletes up to 1000 rows
---      older than 180 days (any facility).
+--      contextDigest (64 hex digits for strength, frequency and unit; NULL
+--      for name, test and diagnosis), field, readDigest (64 hex digits) and
+--      suggestValue (NULL or as the column) (else 22023, nothing written).
+--      The digests and the validation id are stored as HMACs under the key.
+--      It also deletes up to 1000 rows older than 180 days (any facility).
 --      A suggestValue that ocr.learning_value_sensitive marks is refused
 --      (22023) too.
 --    - ocr.learning_value_sensitive(value) -> boolean (immutable SQL,
@@ -85,17 +101,23 @@
 --    where they exist, neither superuser nor BYPASSRLS; ocr.jobs and
 --    ocr.validations share one owner, which may create in schema ocr, and the
 --    applier is it or a member that inherits it and may SET ROLE to it.
--- 3. Owners, policies, REVOKE FROM PUBLIC and grants (here when the roles
+-- 0b. The lock (NOWAIT, at most 5 seconds; one attempt when this transaction
+--    already holds an earlier migration's locks, as in a dry run): SHARE ROW
+--    EXCLUSIVE on identity.facilities, which the foreign key needs.
+-- 3. Owners, policies (each compares the running role with the table's owner
+--    as it is now, so it still holds after a change of owner), REVOKE FROM
+--    PUBLIC and grants (here when the roles
 --    exist, and in runtime-grants.sql, which gains the same 0172 block).
 -- 4. Post-checks: attributes, owners, ACLs, row-level security (the key row
 --    is not counted here: an applier acting for the owner sees no row of a
 --    table whose only policy is the owner's).
 --
 -- Locks: beyond ACCESS SHARE, only the two new tables and their indexes and
--- SHARE ROW EXCLUSIVE on identity.facilities (the foreign key); no row of an
--- existing table is read or written. Behind a session holding ACCESS
--- EXCLUSIVE on identity.facilities the runner stops after its 5 s
--- lock_timeout with nothing applied.
+-- SHARE ROW EXCLUSIVE on identity.facilities, taken in section 0b and held to
+-- the end of this migration's transaction (readers are not held up; writers
+-- of a facility wait for it); no row of an existing table is read or written.
+-- While another session keeps that table busy the file refuses with 55P03
+-- and one of the two endings the dry run retries, with nothing applied.
 --
 -- Old services on this schema: nothing existing changes; today's ocr-api,
 -- ocr-worker and identity-api images never call the new functions.
@@ -181,6 +203,44 @@ begin
 end;
 $$;
 
+-- 0b. The lock.
+do $locks$
+declare
+  attempt integer := 0;
+  holding boolean := exists (
+    select 1 from pg_locks held
+      join pg_class relation on relation.oid = held.relation
+      join pg_namespace namespace on namespace.oid = relation.relnamespace
+     where held.pid = pg_backend_pid() and held.locktype = 'relation' and held.granted
+       and held.database = (select database_row.oid from pg_database database_row
+                             where database_row.datname = current_database())
+       and held.mode in ('ShareLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock')
+       and namespace.nspname <> 'migration');
+begin
+  loop
+    attempt := attempt + 1;
+    begin
+      lock table identity.facilities in share row exclusive mode nowait;
+      exit;
+    exception when lock_not_available then
+      -- Both endings are the runner's busy refusal (dry-run-attempts.mjs), so a dry run tries again.
+      if holding then
+        raise exception using errcode = '55P03',
+          message = '0172: identity.facilities is busy, and this transaction '
+            || 'already holds an earlier migration''s locks, so it does not wait; nothing applied; run the release '
+            || 'again at a quieter time';
+      end if;
+      if attempt >= 50 then
+        raise exception using errcode = '55P03',
+          message = '0172: identity.facilities stayed busy for 5 seconds; '
+            || 'nothing applied; run the release again at a quieter time';
+      end if;
+      perform pg_sleep(0.1);
+    end;
+  end loop;
+end
+$locks$;
+
 -- 1. Tables.
 create table ocr.learning_key (
   id smallint primary key check (id = 1),
@@ -190,7 +250,7 @@ create table ocr.learning_key (
 insert into ocr.learning_key (id, key) values (1, public.gen_random_bytes(32));
 
 create table ocr.correction_observations (
-  id bigint generated always as identity primary key,
+  id uuid primary key default gen_random_uuid(),
   facility_id uuid not null references identity.facilities(id) on delete restrict,
   field_class text not null check (field_class in ('name', 'strength', 'frequency', 'test', 'unit', 'diagnosis')),
   read_digest bytea not null check (octet_length(read_digest) = 32),
@@ -198,12 +258,12 @@ create table ocr.correction_observations (
     and suggest_value ~ '^[A-Za-z0-9][A-Za-z0-9 .,+/%()''-]*$')),
   staff_key bytea not null check (octet_length(staff_key) = 32),
   validation_key bytea not null check (octet_length(validation_key) = 32),
-  observed_at timestamptz not null default clock_timestamp(),
+  observed_on date not null default (clock_timestamp() at time zone 'UTC')::date,
   unique (validation_key, field_class, read_digest)
 );
 create index ocr_correction_observations_key_idx
-  on ocr.correction_observations (field_class, read_digest, observed_at);
-create index ocr_correction_observations_observed_idx on ocr.correction_observations (observed_at);
+  on ocr.correction_observations (field_class, read_digest, observed_on);
+create index ocr_correction_observations_observed_idx on ocr.correction_observations (observed_on);
 
 alter table ocr.learning_key enable row level security;
 alter table ocr.learning_key force row level security;
@@ -214,7 +274,7 @@ revoke all on ocr.learning_key, ocr.correction_observations from public;
 comment on table ocr.learning_key is
   '0172: the 32-byte key of the staff HMAC (made here with gen_random_bytes; no deployment secret). It only pseudonymises counts. Read only by the OCR functions'' owner.';
 comment on table ocr.correction_observations is
-  '0172: one corrected field of a linked OCR reading item: a digest of the value read (never the text), the closed-list value saved (NULL: something else was saved, a conflict) and an HMAC of the staff account. Kept 180 days. Only the 0172/0173 SECURITY DEFINER functions touch it.';
+  '0172: one corrected field of a linked OCR reading item: a keyed digest of the value read (never the text; for a strength, frequency or unit, together with its medicine or test), the closed-list value saved (NULL: something else was saved, a conflict), an HMAC of the staff account and the day. Pseudonymous, not anonymous: the key is in ocr.learning_key. Kept 180 days. Only the 0172/0173 SECURITY DEFINER functions touch it.';
 
 -- 2. Functions.
 -- Whether a value stands for a sensitive class (ARVs and HIV, TB, psychiatric,
@@ -306,12 +366,17 @@ begin
      or exists (
        select 1 from jsonb_array_elements(requested_observations) entry
         where jsonb_typeof(entry) <> 'object'
-           or (select array_agg(key order by key) from jsonb_object_keys(entry) key)
-              <> array['field', 'readDigest', 'suggestValue']
+           or (select array_agg(key order by key collate "C") from jsonb_object_keys(entry) key)
+              is distinct from array['contextDigest', 'field', 'readDigest', 'suggestValue']
            or jsonb_typeof(entry -> 'field') <> 'string'
            or entry ->> 'field' not in ('name', 'strength', 'frequency', 'test', 'unit', 'diagnosis')
            or jsonb_typeof(entry -> 'readDigest') <> 'string'
            or entry ->> 'readDigest' !~ '^[0-9a-f]{64}$'
+           -- A strength, frequency or unit names the medicine or test it was read beside; nothing else does.
+           or case when entry ->> 'field' in ('strength', 'frequency', 'unit')
+                then coalesce(jsonb_typeof(entry -> 'contextDigest') <> 'string'
+                  or entry ->> 'contextDigest' !~ '^[0-9a-f]{64}$', true)
+                else coalesce(jsonb_typeof(entry -> 'contextDigest') <> 'null', true) end
            or jsonb_typeof(entry -> 'suggestValue') not in ('string', 'null')
            or (jsonb_typeof(entry -> 'suggestValue') = 'string'
                and (length(entry ->> 'suggestValue') not between 1 and 120
@@ -323,7 +388,9 @@ begin
   insert into ocr.correction_observations
     (facility_id, field_class, read_digest, suggest_value, staff_key, validation_key)
   select session_facility, entry ->> 'field',
-         public.hmac(decode(entry ->> 'readDigest', 'hex'), learning_key, 'sha256'), entry ->> 'suggestValue',
+         public.hmac(decode(entry ->> 'readDigest', 'hex')
+           || coalesce(decode(entry ->> 'contextDigest', 'hex'), ''::bytea), learning_key, 'sha256'),
+         entry ->> 'suggestValue',
          public.hmac(convert_to(actor_account::text, 'UTF8'), learning_key, 'sha256'),
          public.hmac(convert_to(requested_validation_id::text, 'UTF8'), learning_key, 'sha256')
     from jsonb_array_elements(requested_observations) entry
@@ -332,8 +399,8 @@ begin
   -- Retention: 180 days (the evidence window). The worker's sweep purges too.
   delete from ocr.correction_observations old_row
    where old_row.id in (select candidate.id from ocr.correction_observations candidate
-                         where candidate.observed_at < clock_timestamp() - interval '180 days'
-                         order by candidate.observed_at limit 1000);
+                         where candidate.observed_on < (clock_timestamp() at time zone 'UTC')::date - 180
+                         order by candidate.observed_on limit 1000);
   return added;
 end
 $$;
@@ -355,8 +422,8 @@ begin
   end if;
   delete from ocr.correction_observations old_row
    where old_row.id in (select candidate.id from ocr.correction_observations candidate
-                         where candidate.observed_at < clock_timestamp() - interval '180 days'
-                         order by candidate.observed_at limit requested_limit);
+                         where candidate.observed_on < (clock_timestamp() at time zone 'UTC')::date - 180
+                         order by candidate.observed_on limit requested_limit);
   get diagnostics removed = row_count;
   return removed;
 end
@@ -375,18 +442,27 @@ begin
     execute format('alter function ocr.purge_correction_observations(integer) owner to %I', ocr_owner);
     execute format('alter function ocr.learning_value_sensitive(text) owner to %I', ocr_owner);
   end if;
-  execute format('create policy learning_key_owner on ocr.learning_key for all '
-    || 'using (current_user = %L) with check (current_user = %L)', ocr_owner, ocr_owner);
-  execute format('create policy correction_observations_owner on ocr.correction_observations for all '
-    || 'using (current_user = %L) with check (current_user = %L)', ocr_owner, ocr_owner);
 end
 $$;
+
+-- The owner's policies compare the running role with the table's owner, not
+-- with a name written here.
+create policy learning_key_owner on ocr.learning_key for all
+  using (current_user = (select pg_get_userbyid(relation.relowner) from pg_class relation
+                          where relation.oid = 'ocr.learning_key'::regclass))
+  with check (current_user = (select pg_get_userbyid(relation.relowner) from pg_class relation
+                               where relation.oid = 'ocr.learning_key'::regclass));
+create policy correction_observations_owner on ocr.correction_observations for all
+  using (current_user = (select pg_get_userbyid(relation.relowner) from pg_class relation
+                          where relation.oid = 'ocr.correction_observations'::regclass))
+  with check (current_user = (select pg_get_userbyid(relation.relowner) from pg_class relation
+                               where relation.oid = 'ocr.correction_observations'::regclass));
 
 revoke all on function ocr.record_correction_observations(uuid,jsonb),
   ocr.purge_correction_observations(integer), ocr.learning_value_sensitive(text) from public;
 
 comment on function ocr.record_correction_observations(uuid,jsonb) is
-  '0172: ocr-api records the corrected fields of one validation (digest of the value read, closed-list value saved or NULL, staff HMAC), after the validation committed, in its own transaction; purges rows older than 180 days.';
+  '0172: ocr-api records the corrected fields of one validation (digest of the value read, with its medicine''s or test''s for a strength, frequency or unit; closed-list value saved or NULL; staff HMAC; the day), after the validation committed, in its own transaction; purges rows older than 180 days.';
 comment on function ocr.learning_value_sensitive(text) is
   '0172: whether a value stands for a sensitive class (ARVs and HIV, TB, psychiatric, sickle cell; ocr-api''s list hid.ocr.sensitive/v3: generic names anywhere, brand and word patterns as whole words). record_correction_observations refuses such a suggestValue. Granted to no role.';
 comment on function ocr.purge_correction_observations(integer) is

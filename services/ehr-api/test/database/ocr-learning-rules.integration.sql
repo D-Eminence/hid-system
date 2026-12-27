@@ -13,6 +13,11 @@
 --     180 days; a platform rule from 5 corrections, 3 staff and 2 facilities
 --     combined (and no facility rule from the part at one facility); a
 --     replay switches nothing on twice;
+--   - the seal: made-up corrections at sealed QA or demo facilities neither
+--     make a platform rule nor stand in its way, a sealed facility is shown
+--     no platform rule and may not report one, its own rules work, and its
+--     showings do not retire a platform rule;
+--   - a strength rule learnt on one medicine is shown for that medicine only;
 --   - suggestions: the facility's rule first, else the platform's; another
 --     facility sees only the platform's; a rule set switched off is left
 --     out (a facility switched off shows nothing, the platform's rules
@@ -20,7 +25,7 @@
 --     without ocr.job.read are refused;
 --   - showings: recorded once per rule and validation; a rule retires when 3
 --     of its last 10 showings were not taken; it re-arms only from evidence
---     after its retirement; showings of an unknown rule, another facility's
+--     of a day after its retirement; showings of an unknown rule, another facility's
 --     rule, a rule shown on an item whose key (field, read digest) is not the
 --     rule's own, a bad outcome or shape are refused with nothing written;
 --   - the kill switch: only a platform super admin in a platform session
@@ -49,10 +54,11 @@ begin
       ('ocr.learning_overview()'::regprocedure, true),
       ('ocr.review_outcome_summary(date,date)'::regprocedure, true),
       ('ocr.purge_learning_showings(integer)'::regprocedure, true),
-      ('ocr.learning_evaluate(text,bytea)'::regprocedure, false))
+      ('ocr.learning_evaluate(text,bytea)'::regprocedure, false),
+      ('ocr.learning_sealed_facility(uuid)'::regprocedure, false))
       expected(proc, definer) on p.oid = expected.proc
    where p.prosecdef <> expected.definer or p.proowner <> ocr_owner
-      or p.proconfig is null or p.proconfig[1] not like 'search_path=pg_catalog, ocr, %';
+      or p.proconfig is null or p.proconfig[1] not like 'search_path=pg_catalog, %';
   if mismatch is not null then
     raise exception '0173 command security properties differ: %', mismatch;
   end if;
@@ -61,8 +67,8 @@ begin
     from pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) privilege
     left join pg_roles grantee on grantee.oid = privilege.grantee
    where p.pronamespace = 'ocr'::regnamespace
-     and p.proname in ('learning_evaluate', 'learning_after_validation', 'reading_suggestions',
-       'set_learning_switch', 'learning_overview', 'review_outcome_summary', 'purge_learning_showings')
+     and p.proname in ('learning_sealed_facility', 'learning_evaluate', 'learning_after_validation',
+       'reading_suggestions', 'set_learning_switch', 'learning_overview', 'review_outcome_summary', 'purge_learning_showings')
      and privilege.privilege_type = 'EXECUTE' and privilege.grantee <> p.proowner
      and (p.proname, coalesce(grantee.rolname, 'PUBLIC')) not in (
        ('learning_after_validation', 'hid_ocr_runtime'), ('reading_suggestions', 'hid_ocr_runtime'),
@@ -88,6 +94,31 @@ begin
      and has_table_privilege(role_row.oid, table_name, privilege);
   if mismatch is not null then
     raise exception 'a runtime role has a privilege on a 0173 table: %', mismatch;
+  end if;
+  -- Days only: no table of rules or showings keeps a time of day.
+  if exists (select 1 from information_schema.columns
+              where table_schema = 'ocr' and table_name in ('learning_rules', 'learning_rule_showings')
+                and data_type like 'time%')
+     or (select count(*) from information_schema.columns
+          where table_schema = 'ocr' and table_name in ('learning_rules', 'learning_rule_showings')
+            and data_type = 'date') <> 3 then
+    raise exception 'the 0173 rules and showings must keep days only';
+  end if;
+  -- The policies follow the tables' owner, but for the two the summary uses (named in 0173's header).
+  if (select count(*) from pg_policy p
+       where p.polrelid in ('ocr.learning_rules'::regclass, 'ocr.learning_rule_showings'::regclass,
+                            'ocr.learning_switches'::regclass)
+         and pg_get_expr(p.polqual, p.polrelid) like '%relowner%'
+         and pg_get_expr(p.polqual, p.polrelid) = pg_get_expr(p.polwithcheck, p.polrelid)) <> 3 then
+    raise exception 'the 0173 policies must compare the running role with the table''s owner';
+  end if;
+  select string_agg(p.oid::regprocedure::text, ', ') into mismatch from pg_proc p
+   where p.pronamespace = 'ocr'::regnamespace and p.prosrc ~ '\m0[0-9]{3}\M'
+     and p.proname in ('learning_sealed_facility', 'learning_evaluate', 'learning_after_validation',
+       'reading_suggestions', 'set_learning_switch', 'learning_overview', 'review_outcome_summary',
+       'purge_learning_showings');
+  if mismatch is not null then
+    raise exception 'a function body names a migration number: %', mismatch;
   end if;
   if (select count(*) from pg_class c
        where c.oid in ('ocr.learning_rules'::regclass, 'ocr.learning_rule_showings'::regclass,
@@ -170,32 +201,32 @@ create function pg_temp.vkey(validation text) returns bytea language sql as $$
   select public.hmac(convert_to(validation, 'UTF8'), (select key from ocr.learning_key where id = 1), 'sha256')
 $$;
 insert into ocr.correction_observations (facility_id, field_class, read_digest, suggest_value, staff_key,
-  validation_key, observed_at)
+  validation_key, observed_on)
 select ('d1190000-0000-4000-8000-00000000000' || e.facility)::uuid, 'name', pg_temp.k(e.k), e.value,
        pg_temp.staff_key('d1191000-0000-4000-8000-00000000000' || e.staff),
        public.digest(gen_random_uuid()::text, 'sha256'),
-       clock_timestamp() - e.age
+       (clock_timestamp() at time zone 'UTC')::date - e.age
   from (values
     -- K1: 4 at A from nurse (2), lab, clinician: with the doctor's, a facility rule.
-    (1, 'a', 2, 'Amoxicillin', interval '1 day'), (1, 'a', 2, 'Amoxicillin', interval '2 days'),
-    (1, 'a', 3, 'Amoxicillin', interval '1 day'), (1, 'a', 4, 'Amoxicillin', interval '1 day'),
+    (1, 'a', 2, 'Amoxicillin', 1), (1, 'a', 2, 'Amoxicillin', 2),
+    (1, 'a', 3, 'Amoxicillin', 1), (1, 'a', 4, 'Amoxicillin', 1),
     -- K2: enough, but one conflicting correction.
-    (2, 'a', 2, 'Amoxicillin', interval '1 day'), (2, 'a', 3, 'Amoxicillin', interval '1 day'),
-    (2, 'a', 4, 'Amoxicillin', interval '1 day'), (2, 'a', 2, 'Amoxicillin', interval '2 days'),
-    (2, 'a', 3, null, interval '1 day'),
+    (2, 'a', 2, 'Amoxicillin', 1), (2, 'a', 3, 'Amoxicillin', 1),
+    (2, 'a', 4, 'Amoxicillin', 1), (2, 'a', 2, 'Amoxicillin', 2),
+    (2, 'a', 3, null, 1),
     -- K3: two different values.
-    (3, 'a', 2, 'Amoxicillin', interval '1 day'), (3, 'a', 3, 'Amoxicillin', interval '1 day'),
-    (3, 'a', 4, 'Ampicillin', interval '1 day'), (3, 'a', 2, 'Ampicillin', interval '2 days'),
+    (3, 'a', 2, 'Amoxicillin', 1), (3, 'a', 3, 'Amoxicillin', 1),
+    (3, 'a', 4, 'Ampicillin', 1), (3, 'a', 2, 'Ampicillin', 2),
     -- K4: 5 from the nurse alone (2 staff with the doctor's).
-    (4, 'a', 2, 'Amoxicillin', interval '1 day'), (4, 'a', 2, 'Amoxicillin', interval '2 days'),
-    (4, 'a', 2, 'Amoxicillin', interval '3 days'), (4, 'a', 2, 'Amoxicillin', interval '4 days'),
-    (4, 'a', 2, 'Amoxicillin', interval '5 days'),
+    (4, 'a', 2, 'Amoxicillin', 1), (4, 'a', 2, 'Amoxicillin', 2),
+    (4, 'a', 2, 'Amoxicillin', 3), (4, 'a', 2, 'Amoxicillin', 4),
+    (4, 'a', 2, 'Amoxicillin', 5),
     -- K5: enough, but older than 180 days.
-    (5, 'a', 2, 'Amoxicillin', interval '181 days'), (5, 'a', 3, 'Amoxicillin', interval '181 days'),
-    (5, 'a', 4, 'Amoxicillin', interval '181 days'), (5, 'a', 2, 'Amoxicillin', interval '182 days'),
+    (5, 'a', 2, 'Amoxicillin', 181), (5, 'a', 3, 'Amoxicillin', 181),
+    (5, 'a', 4, 'Amoxicillin', 181), (5, 'a', 2, 'Amoxicillin', 182),
     -- K6: 2 at A and 2 at B: with the doctor's, a platform rule only.
-    (6, 'a', 2, 'Paracetamol', interval '1 day'), (6, 'a', 3, 'Paracetamol', interval '1 day'),
-    (6, 'b', 6, 'Paracetamol', interval '1 day'), (6, 'b', 6, 'Paracetamol', interval '2 days'))
+    (6, 'a', 2, 'Paracetamol', 1), (6, 'a', 3, 'Paracetamol', 1),
+    (6, 'b', 6, 'Paracetamol', 1), (6, 'b', 6, 'Paracetamol', 2))
     e(k, facility, staff, value, age);
 set local session_replication_role = origin;
 
@@ -234,11 +265,13 @@ language sql as $$
 $$;
 -- The key list of a reading, as the OCR API sends it.
 create function pg_temp.keys(variadic ks integer[]) returns jsonb language sql as $$
-  select coalesce(jsonb_agg(jsonb_build_object('field', 'name', 'readDigest', repeat(k::text, 64))), '[]'::jsonb)
+  select coalesce(jsonb_agg(jsonb_build_object('field', 'name', 'readDigest', repeat(k::text, 64),
+           'contextDigest', null)), '[]'::jsonb)
     from unnest(ks) k
 $$;
 create function pg_temp.observations(value text, variadic ks integer[]) returns jsonb language sql as $$
-  select jsonb_agg(jsonb_build_object('field', 'name', 'readDigest', repeat(k::text, 64), 'suggestValue', value))
+  select jsonb_agg(jsonb_build_object('field', 'name', 'readDigest', repeat(k::text, 64), 'contextDigest', null,
+           'suggestValue', value))
     from unnest(ks) k
 $$;
 -- (SECURITY DEFINER: the suite's owner looks the rule up for the runtime-role sections.)
@@ -248,11 +281,13 @@ security definer as $$
    where learning_rules.scope = rule_of.scope and read_digest = pg_temp.k(k) and status = 'active'
      and facility_id is not distinct from ('d1190000-0000-4000-8000-00000000000' || facility)::uuid
 $$;
--- One showing as ocr-api sends it: the rule, the outcome, and the rule's own key (field and the raw read digest of
--- the item it was shown on; key k's digest is k repeated 64 times, as pg_temp.keys sends it).
+-- One showing as ocr-api sends it: the rule, the outcome, and the rule's own key (field, the raw read digest of the
+-- item it was shown on and, for a strength, the digest of its medicine; key k's digest is k repeated 64 times, as
+-- pg_temp.keys sends it).
 create function pg_temp.shown(rule uuid, outcome text, k integer, field text default 'name') returns jsonb
 language sql as $$
-  select jsonb_build_object('ruleId', rule, 'outcome', outcome, 'field', field, 'readDigest', repeat(k::text, 64))
+  select jsonb_build_object('ruleId', rule, 'outcome', outcome, 'field', field, 'readDigest', repeat(k::text, 64),
+    'contextDigest', case when field = 'strength' then repeat('e', 64) end)
 $$;
 grant execute on all functions in schema pg_temp to public;
 
@@ -300,10 +335,10 @@ select pg_temp.rules_check('at A: K1 the facility rule, K6 the platform rule, K2
 select pg_temp.rules_check('no key, no suggestion', not exists (select 1 from ocr.reading_suggestions('[]')));
 select pg_temp.rules_try('keys not an array', $q$select * from ocr.reading_suggestions('{}')$q$, '22023');
 select pg_temp.rules_try('a key with an extra member',
-  $q$select * from ocr.reading_suggestions('[{"field":"name","readDigest":"1111111111111111111111111111111111111111111111111111111111111111","text":"x"}]')$q$,
+  $q$select * from ocr.reading_suggestions('[{"field":"name","contextDigest":null,"readDigest":"1111111111111111111111111111111111111111111111111111111111111111","text":"x"}]')$q$,
   '22023');
 select pg_temp.rules_try('501 keys',
-  $q$select * from ocr.reading_suggestions((select jsonb_agg(jsonb_build_object('field','name','readDigest',lpad(to_hex(n),64,'0'))) from generate_series(1,501) n))$q$,
+  $q$select * from ocr.reading_suggestions((select jsonb_agg(jsonb_build_object('field','name','contextDigest',null,'readDigest',lpad(to_hex(n),64,'0'))) from generate_series(1,501) n))$q$,
   '22023');
 select pg_temp.as_staff(5, 'b');
 select pg_temp.rules_check('at B: K1 the platform rule only, K6 the platform rule',
@@ -386,10 +421,10 @@ select pg_temp.rules_check('four switch audit rows, platform-scoped, no text but
 -- C. Showings and retirement of the K1 facility rule (R1): 9 earlier
 -- showings, 2 of them not taken.
 set local session_replication_role = replica;
-insert into ocr.learning_rule_showings (rule_id, validation_key, facility_id, outcome, shown_at)
+insert into ocr.learning_rule_showings (rule_id, validation_key, facility_id, outcome, showing_no)
 select pg_temp.rule_of('facility', 1, 'a'), public.digest(gen_random_uuid()::text, 'sha256'),
        'd1190000-0000-4000-8000-00000000000a',
-       case when n in (2, 5) then 'rejected' else 'accepted' end, clock_timestamp() - n * interval '1 hour'
+       case when n in (2, 5) then 'rejected' else 'accepted' end, n
   from generate_series(1, 9) n;
 set local session_replication_role = origin;
 create temporary table rules_r1 on commit drop as select pg_temp.rule_of('facility', 1, 'a') as id;
@@ -414,18 +449,22 @@ select pg_temp.rules_check('a replay records nothing',
   ->> 'showings' = '0');
 select pg_temp.rules_check('at A K1 is now the platform rule',
   (select scope = 'platform' from ocr.reading_suggestions(pg_temp.keys(1))));
--- Re-arm only from evidence after the retirement: one more correction is not enough.
+-- Re-arm only from evidence of a day after the retirement: not the same day's.
 select pg_temp.rules_check('V4 records K1 again',
   ocr.record_correction_observations('d1195000-0000-4000-8000-000000000004', pg_temp.observations('Amoxicillin', 1)) = 1);
 select pg_temp.rules_check('old evidence does not re-arm it',
   ocr.learning_after_validation('d1195000-0000-4000-8000-000000000004', '[]') ->> 'activated' = '0');
 reset role;
 set local session_replication_role = replica;
+-- (A day later: the retirement and every correction so far are yesterday's.)
+update ocr.learning_rules set retired_on = (clock_timestamp() at time zone 'UTC')::date - 1 where id = (select id from rules_r1);
+update ocr.correction_observations set observed_on = (clock_timestamp() at time zone 'UTC')::date - 1
+ where read_digest = pg_temp.k(1) and observed_on = (clock_timestamp() at time zone 'UTC')::date;
 insert into ocr.correction_observations (facility_id, field_class, read_digest, suggest_value, staff_key,
   validation_key)
 select 'd1190000-0000-4000-8000-00000000000a', 'name', pg_temp.k(1), 'Amoxicillin',
        pg_temp.staff_key('d1191000-0000-4000-8000-00000000000' || staff), public.digest(gen_random_uuid()::text, 'sha256')
-  from unnest(array[2, 3, 4]) staff;
+  from unnest(array[2, 3, 4, 2]) staff;
 set local session_replication_role = origin;
 set local role hid_ocr_api_runtime;
 select pg_temp.as_staff(1, 'a');
@@ -474,12 +513,151 @@ select pg_temp.rules_check('V6 wrote no showing',
   not exists (select 1 from ocr.learning_rule_showings
                where validation_key = pg_temp.vkey('d1195000-0000-4000-8000-000000000006')));
 
+-- C2. The seal (review of 2026-12-27, must-fix 1). QA clinic C and demo clinic D are sealed: they hold made-up
+-- records. K8: 4 made-up corrections there from 4 staff, none anywhere else. K9: 4 real ones at A and B, and a
+-- made-up conflict at C. The doctor at A then corrects both.
+set local session_replication_role = replica;
+insert into identity.facilities (id, organization_id, name, code, timezone, active, lifecycle_status) values
+  ('d1190000-0000-4000-8000-00000000000c', 'd1190000-0000-4000-8000-000000000001', 'Rules Sealed QA Clinic C',
+   'RULES-C', 'Africa/Lagos', true, 'verified'),
+  ('d1190000-0000-4000-8000-00000000000d', 'd1190000-0000-4000-8000-000000000001', 'Rules Sealed Demo Clinic D',
+   'RULES-D', 'Africa/Lagos', true, 'verified');
+insert into identity.sealed_qa_members (member_kind, member_id) values ('facility', 'd1190000-0000-4000-8000-00000000000c');
+insert into identity.sealed_demo_members (member_kind, member_id) values ('facility', 'd1190000-0000-4000-8000-00000000000d');
+-- The doctor of clinic B works at C too.
+insert into identity.staff_facility_memberships (id, staff_id, account_id, organization_id, facility_id,
+  membership_role, app_role, active) values
+  ('d1193000-0000-4000-8000-000000000055', 'd1192000-0000-4000-8000-000000000005', 'd1191000-0000-4000-8000-000000000005',
+   'd1190000-0000-4000-8000-000000000001', 'd1190000-0000-4000-8000-00000000000c', 'doctor', 'doctor', true);
+insert into auth.account_roles (id, account_id, role_code, scope_type, membership_id, facility_id, grant_reason) values
+  ('d1194000-0000-4000-8000-000000000055', 'd1191000-0000-4000-8000-000000000005', 'doctor', 'facility',
+   'd1193000-0000-4000-8000-000000000055', 'd1190000-0000-4000-8000-00000000000c', 'Synthetic rules test');
+insert into ocr.validations (id, job_id, facility_id, extraction_id, validation_version, validated_payload,
+  corrections, reason, validated_by, validated_by_membership_id, disposition, target_domain, candidate_type,
+  accepted_fields, rejected_fields, provenance, idempotency_key, request_sha256)
+select ('d1195000-0000-4000-8000-0000000000' || v.id)::uuid, gen_random_uuid(),
+       ('d1190000-0000-4000-8000-00000000000' || v.facility)::uuid, gen_random_uuid(), 1, '{}'::jsonb, '[]'::jsonb,
+       'Reviewer checked the fictional page', ('d1191000-0000-4000-8000-0000000000' || v.staff)::uuid,
+       ('d1193000-0000-4000-8000-0000000000' || v.membership)::uuid, 'validated', 'PHARMACY',
+       'historical_medication_evidence', '{}'::jsonb, '[]'::jsonb, '{"source":"human_review"}'::jsonb,
+       'rules-validation-' || v.id || 'xxxxxx', repeat('b', 64)
+  from (values ('c1', 'c', '05', '55'), ('c2', 'c', '05', '55'), ('a1', 'a', '01', '01')) v(id, facility, staff, membership);
+insert into ocr.correction_observations (facility_id, field_class, read_digest, suggest_value, staff_key, validation_key)
+select ('d1190000-0000-4000-8000-00000000000' || e.facility)::uuid, 'name', pg_temp.k(e.k), e.value,
+       pg_temp.staff_key('d1191000-0000-4000-8000-00000000000' || e.staff), public.digest(gen_random_uuid()::text, 'sha256')
+  from (values (8, 'c', 5, 'Ibuprofen'), (8, 'c', 6, 'Ibuprofen'), (8, 'd', 2, 'Ibuprofen'), (8, 'd', 3, 'Ibuprofen'),
+               (9, 'a', 2, 'Metformin'), (9, 'a', 3, 'Metformin'), (9, 'b', 5, 'Metformin'), (9, 'b', 6, 'Metformin'),
+               (9, 'c', 5, null)) e(k, facility, staff, value);
+set local session_replication_role = origin;
+set local role hid_ocr_api_runtime;
+select pg_temp.as_staff(1, 'a');
+select pg_temp.rules_check('V7 records K8 and K9',
+  ocr.record_correction_observations('d1195000-0000-4000-8000-000000000007',
+    pg_temp.observations('Ibuprofen', 8) || pg_temp.observations('Metformin', 9)) = 2);
+select pg_temp.rules_check('one rule switches on, not two',
+  ocr.learning_after_validation('d1195000-0000-4000-8000-000000000007', '[]') ->> 'activated' = '1');
+select pg_temp.as_staff(5, 'b');
+select pg_temp.rules_check('made-up corrections at sealed facilities make no platform rule (K8), nor block one (K9)',
+  (select count(*) = 1 and bool_and(read_digest = repeat('9', 64) and scope = 'platform' and suggest_value = 'Metformin')
+     from ocr.reading_suggestions(pg_temp.keys(8, 9))));
+select set_config('app.facility_id', 'd1190000-0000-4000-8000-00000000000c', true),
+  set_config('app.membership_id', 'd1193000-0000-4000-8000-000000000055', true);
+select pg_temp.rules_check('a sealed facility is shown no platform rule',
+  not exists (select 1 from ocr.reading_suggestions(pg_temp.keys(1, 6, 9))));
+select pg_temp.rules_try('nor may it say one was shown',
+  format($q$select ocr.learning_after_validation('d1195000-0000-4000-8000-0000000000c1', %L)$q$,
+    jsonb_build_array(pg_temp.shown(pg_temp.rule_of('platform', 9), 'rejected', 9))::text), '22023');
+reset role;
+select pg_temp.rules_check('K9''s evidence is the 5 real corrections of 5 staff at 2 facilities',
+  (select supporting_corrections = 5 and supporting_staff = 5 and supporting_facilities = 2
+     from ocr.learning_rules where id = pg_temp.rule_of('platform', 9)));
+-- A sealed facility's own rule: 2 more made-up corrections at C and the doctor's there.
+set local session_replication_role = replica;
+insert into ocr.correction_observations (facility_id, field_class, read_digest, suggest_value, staff_key, validation_key)
+select 'd1190000-0000-4000-8000-00000000000c', 'name', pg_temp.k(8), 'Ibuprofen',
+       pg_temp.staff_key('d1191000-0000-4000-8000-00000000000' || staff), public.digest(gen_random_uuid()::text, 'sha256')
+  from unnest(array[2, 3]) staff;
+set local session_replication_role = origin;
+set local role hid_ocr_api_runtime;
+select pg_temp.rules_check('the doctor at C records K8',
+  ocr.record_correction_observations('d1195000-0000-4000-8000-0000000000c1', pg_temp.observations('Ibuprofen', 8)) = 1);
+select pg_temp.rules_check('C''s own rule switches on, and no platform rule',
+  ocr.learning_after_validation('d1195000-0000-4000-8000-0000000000c1', '[]') ->> 'activated' = '1');
+select pg_temp.rules_check('C sees its own rule',
+  (select count(*) = 1 and bool_and(scope = 'facility' and suggest_value = 'Ibuprofen')
+     from ocr.reading_suggestions(pg_temp.keys(8, 9))));
+select pg_temp.rules_check('and may say it was shown',
+  ocr.learning_after_validation('d1195000-0000-4000-8000-0000000000c2',
+    jsonb_build_array(pg_temp.shown(pg_temp.rule_of('facility', 8, 'c'), 'accepted', 8))) ->> 'showings' = '1');
+reset role;
+-- Showings a facility recorded before it was sealed do not retire a platform rule.
+set local session_replication_role = replica;
+insert into ocr.learning_rule_showings (rule_id, validation_key, facility_id, outcome, showing_no)
+select pg_temp.rule_of('platform', 9), public.digest(gen_random_uuid()::text, 'sha256'),
+       'd1190000-0000-4000-8000-00000000000c', 'rejected', n from generate_series(1, 5) n;
+set local session_replication_role = origin;
+set local role hid_ocr_api_runtime;
+select pg_temp.as_staff(1, 'a');
+select pg_temp.rules_check('a sealed facility''s old refusals do not retire a platform rule',
+  ocr.learning_after_validation('d1195000-0000-4000-8000-000000000007',
+    jsonb_build_array(pg_temp.shown(pg_temp.rule_of('platform', 9), 'rejected', 9)))
+  = '{"showings":1,"retired":0,"activated":0}'::jsonb);
+reset role;
+select pg_temp.rules_check('a rule''s showings are numbered on',
+  (select showing_no = 6 from ocr.learning_rule_showings where rule_id = pg_temp.rule_of('platform', 9)
+      and validation_key = pg_temp.vkey('d1195000-0000-4000-8000-000000000007')));
+
+-- C3. A strength belongs to its medicine (should-fix 7). Medicine M1 (digest 1..1) read "50mg" (digest 5..5) was
+-- corrected to 500mg four times; the doctor at A does so again. Medicine M2 (digest 2..2) is another.
+create function pg_temp.strength_keys(variadic medicines integer[]) returns jsonb language sql as $$
+  select jsonb_agg(jsonb_build_object('field', 'strength', 'readDigest', repeat('5', 64),
+           'contextDigest', repeat(m::text, 64))) from unnest(medicines) m
+$$;
+grant execute on function pg_temp.strength_keys(integer[]) to public;
+set local session_replication_role = replica;
+insert into ocr.correction_observations (facility_id, field_class, read_digest, suggest_value, staff_key, validation_key)
+select 'd1190000-0000-4000-8000-00000000000a', 'strength',
+       public.hmac(decode(repeat('5', 64) || repeat('1', 64), 'hex'), (select key from ocr.learning_key where id = 1), 'sha256'),
+       '500mg', pg_temp.staff_key('d1191000-0000-4000-8000-00000000000' || staff),
+       public.digest(gen_random_uuid()::text, 'sha256')
+  from unnest(array[2, 2, 3, 4]) staff;
+set local session_replication_role = origin;
+set local role hid_ocr_api_runtime;
+select pg_temp.as_staff(1, 'a');
+select pg_temp.rules_check('the doctor corrects medicine 1''s strength',
+  ocr.record_correction_observations('d1195000-0000-4000-8000-0000000000a1', jsonb_build_array(
+    jsonb_build_object('field', 'strength', 'readDigest', repeat('5', 64), 'contextDigest', repeat('1', 64),
+      'suggestValue', '500mg'))) = 1);
+select pg_temp.rules_check('its rule switches on',
+  ocr.learning_after_validation('d1195000-0000-4000-8000-0000000000a1', '[]') ->> 'activated' = '1');
+select pg_temp.rules_check('"50mg" is questioned on medicine 1 and never on medicine 2',
+  (select count(*) = 1 and bool_and(field_class = 'strength' and suggest_value = '500mg'
+            and read_digest = repeat('5', 64) and context_digest = repeat('1', 64))
+     from ocr.reading_suggestions(pg_temp.strength_keys(1, 2))));
+select pg_temp.rules_try('a strength key without its medicine',
+  $q$select * from ocr.reading_suggestions(jsonb_build_array(jsonb_build_object('field', 'strength', 'readDigest',
+    repeat('5', 64), 'contextDigest', null)))$q$, '22023');
+select pg_temp.rules_try('a name key with a medicine',
+  $q$select * from ocr.reading_suggestions(jsonb_build_array(jsonb_build_object('field', 'name', 'readDigest',
+    repeat('5', 64), 'contextDigest', repeat('1', 64))))$q$, '22023');
+create temporary table rules_strength on commit drop as
+  select rule_id from ocr.reading_suggestions(pg_temp.strength_keys(1));
+select pg_temp.rules_try('a showing of medicine 1''s rule on medicine 2',
+  format($q$select ocr.learning_after_validation('d1195000-0000-4000-8000-0000000000a1', %L)$q$,
+    jsonb_build_array(jsonb_build_object('ruleId', (select rule_id from rules_strength), 'outcome', 'rejected',
+      'field', 'strength', 'readDigest', repeat('5', 64), 'contextDigest', repeat('2', 64)))::text), '22023');
+select pg_temp.rules_check('a showing on medicine 1 is recorded',
+  ocr.learning_after_validation('d1195000-0000-4000-8000-0000000000a1',
+    jsonb_build_array(jsonb_build_object('ruleId', (select rule_id from rules_strength), 'outcome', 'accepted',
+      'field', 'strength', 'readDigest', repeat('5', 64), 'contextDigest', repeat('1', 64)))) ->> 'showings' = '1');
+reset role;
+
 -- D. The worker purges showings older than 180 days (and only those).
 set local session_replication_role = replica;
-insert into ocr.learning_rule_showings (rule_id, validation_key, facility_id, outcome, shown_at)
+insert into ocr.learning_rule_showings (rule_id, validation_key, facility_id, outcome, shown_on, showing_no)
 select pg_temp.rule_of('platform', 6), public.digest(gen_random_uuid()::text, 'sha256'),
-       'd1190000-0000-4000-8000-00000000000a', 'accepted', clock_timestamp() - interval '181 days'
-  from generate_series(1, 2);
+       'd1190000-0000-4000-8000-00000000000a', 'accepted', (clock_timestamp() at time zone 'UTC')::date - 181, 100 + n
+  from generate_series(1, 2) n;
 set local session_replication_role = origin;
 create temporary table rules_showings_before on commit drop as select count(*) as n from ocr.learning_rule_showings;
 grant select on rules_showings_before to public;

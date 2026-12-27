@@ -1129,6 +1129,110 @@ begin
 end
 $$;
 
+-- OCR learning and reading corrections (0172, 0173 and 0174, which are
+-- released together), once they are applied: exactly the grants the three
+-- files and their blocks of runtime-grants.sql give. The bootstrap revokes
+-- every runtime grant in schema ocr before it applies a file, so a grants file
+-- without those blocks run after 0174 would take away the OCR worker's three
+-- deletions (180 days, and the reading's own) and the OCR API's record
+-- commands without a word (review of 2026-12-27). Here that bootstrap fails
+-- instead. Before 0172 nothing is asked, and a database with only part of the
+-- three fails (a missing function or table).
+do $$
+declare
+  runtimes constant text[] := array['hid_identity_runtime', 'hid_ehr_runtime', 'hid_pharmacy_runtime', 'hid_lab_runtime',
+    'hid_ocr_runtime', 'hid_ocr_worker', 'hid_outreach_runtime', 'hid_notification_runtime', 'hid_event_dispatcher',
+    'hid_schema_test_runtime'];
+  tables constant text[] := array['ocr.learning_key', 'ocr.correction_observations', 'ocr.learning_rules',
+    'ocr.learning_rule_showings', 'ocr.learning_switches', 'ocr.quality_summary_runs', 'ocr.reading_corrections'];
+  -- Each function and the one runtime role that may execute it (NULL: none).
+  granted record;
+  role_name text;
+  table_name text;
+  grantee_names text[];
+  expected_names text[];
+  present integer;
+  expected_functions constant jsonb := '{
+    "ocr.record_correction_observations(uuid,jsonb)": "hid_ocr_runtime",
+    "ocr.purge_correction_observations(integer)": "hid_ocr_worker",
+    "ocr.learning_value_sensitive(text)": null,
+    "ocr.learning_sealed_facility(uuid)": null,
+    "ocr.learning_evaluate(text,bytea)": null,
+    "ocr.learning_after_validation(uuid,jsonb)": "hid_ocr_runtime",
+    "ocr.reading_suggestions(jsonb)": "hid_ocr_runtime",
+    "ocr.set_learning_switch(text,uuid,boolean,text)": "hid_identity_runtime",
+    "ocr.learning_overview()": "hid_identity_runtime",
+    "ocr.review_outcome_summary(date,date)": "hid_identity_runtime",
+    "ocr.purge_learning_showings(integer)": "hid_ocr_worker",
+    "ocr.record_reading_corrections(uuid)": "hid_ocr_runtime",
+    "ocr.purge_deleted_reading_corrections(integer)": "hid_ocr_worker",
+    "ocr.correction_capture_test_facility()": "hid_ocr_runtime",
+    "ocr.reading_box(jsonb)": null,
+    "ocr.reading_document_sensitive(uuid)": null,
+    "ocr.reading_corrections_append_only()": null,
+    "ocr.reading_corrections_delete_check()": null}'::jsonb;
+begin
+  select (select count(*) from unnest(tables) name where to_regclass(name) is not null)
+       + (select count(*) from jsonb_object_keys(expected_functions) name where to_regprocedure(name) is not null)
+    into present;
+  if present = 0 then
+    return;
+  end if;
+  foreach table_name in array tables loop
+    if to_regclass(table_name) is null then
+      raise exception 'OCR learning: % is missing (only part of 0172, 0173 and 0174 applied?)', table_name;
+    end if;
+  end loop;
+
+  for granted in select key as signature, value #>> '{}' as grantee from jsonb_each(expected_functions) loop
+    if to_regprocedure(granted.signature) is null then
+      raise exception 'OCR learning: % is missing (only part of 0172, 0173 and 0174 applied?)', granted.signature;
+    end if;
+    -- The grant itself.
+    if granted.grantee is not null
+       and not has_function_privilege(granted.grantee, granted.signature, 'EXECUTE') then
+      raise exception 'OCR learning: % cannot execute % (a runtime-grants.sql without the blocks of 0172, 0173 and 0174, after 0174?)',
+        granted.grantee, granted.signature;
+    end if;
+    -- And no one else: no other direct EXECUTE grant (PUBLIC included), and no other runtime through membership.
+    select coalesce(array_agg(names.name order by names.name), '{}'::text[]) into grantee_names
+      from (select case when acl.grantee = 0 then 'PUBLIC' else acl.grantee::regrole::text end as name
+              from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
+             where proc.oid = granted.signature::regprocedure and acl.privilege_type = 'EXECUTE'
+               and acl.grantee <> proc.proowner) names;
+    expected_names := case when granted.grantee is null then '{}'::text[] else array[granted.grantee] end;
+    if grantee_names is distinct from expected_names then
+      raise exception 'OCR learning: EXECUTE on % is held by %, not by % as 0172, 0173 and 0174 grant it',
+        granted.signature, grantee_names, expected_names;
+    end if;
+    foreach role_name in array runtimes loop
+      if not role_name = any (expected_names) and has_function_privilege(role_name, granted.signature, 'EXECUTE') then
+        raise exception 'OCR learning: % may execute %, which 0172, 0173 and 0174 do not grant it', role_name,
+          granted.signature;
+      end if;
+    end loop;
+  end loop;
+
+  -- The replaced source purge keeps the grant of 0112.
+  if not has_function_privilege('hid_ocr_worker', 'ocr.purge_worker_source_document(uuid,integer,text)', 'EXECUTE') then
+    raise exception 'OCR learning: hid_ocr_worker cannot execute ocr.purge_worker_source_document(uuid,integer,text)';
+  end if;
+
+  -- The tables: only the functions read and write them, as their owner.
+  foreach table_name in array tables loop
+    select string_agg(role_row.rolname, ', ') into role_name
+      from pg_roles role_row
+     where role_row.rolname like 'hid\_%' and not role_row.rolsuper
+       and not pg_has_role(role_row.oid, (select relowner from pg_class where oid = table_name::regclass), 'MEMBER')
+       and has_table_privilege(role_row.oid, table_name, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER');
+    if role_name is not null then
+      raise exception 'OCR learning: a runtime role (%) holds a privilege on %, which only its functions'' owner uses',
+        role_name, table_name;
+    end if;
+  end loop;
+end
+$$;
+
 select
   rolname,
   rolcanlogin,

@@ -4304,7 +4304,7 @@ without the document check).
 | `ocr.list_worker_source_deletions(limit 1-500)` returns `(document_id, facility_id, storage_bucket, storage_key, due_seconds)` | `source_deleting` documents first (least recently attempted first, at most half the limit while due documents wait), then oldest due first. 22023 for a bad limit. |
 | `ocr.worker_source_deletion_backlog()` returns `(due, overdue)` | Due or claimed now; overdue = those due for more than 2 hours (7 days and 2 hours after the finish), plus `uploaded` documents with a job stuck in `extracted` for more than 24 hours or in `queued` or `processing` for more than 48 hours, not counting a job parked by the page allowance (counted, never deleted). |
 | `ocr.claim_worker_source_deletion(document_id, correlation_id 8-128)` returns `(outcome, storage_bucket, storage_key)` | `claimed` (now `source_deleting`; audit `ocr.source.deletion_claimed`), `already_claimed`, `already_deleted` or `not_due` (nothing changed; bucket and key NULL); P0002, 22023. |
-| `ocr.purge_worker_source_document(document_id, versions_deleted 0-100000, correlation_id 8-128)` returns `(outcome, extractions, validations, confirmations)` | `deleted`, `already_deleted` or `not_claimed` (not `source_deleting`; nothing changed); P0002 for an unknown document; 22023 for bad input. |
+| `ocr.purge_worker_source_document(document_id, versions_deleted 0-100000, correlation_id 8-128)` returns `(outcome, extractions, validations, confirmations)` | `deleted`, `already_deleted` or `not_claimed` (not `source_deleting`; nothing changed); P0002 for an unknown document; 22023 for bad input; since 0174, 55000 when the functions' owner does not bypass row-level security and so sees no document (it answered P0002 before). |
 
 **Services.**
 - ehr-api: `GET /api/v1/ehr/documents/:id/download` for a
@@ -4328,7 +4328,10 @@ without the document check).
 
 Under an owner that neither is a superuser nor bypasses row-level security
 (release checklist P8) the worker commands see no document, as every OCR
-worker command sees no job. 0112 has no down migration; the declaration is
+worker command sees no job: the listing and the backlog answer nothing, so the
+7-day deletion would do nothing and count nothing overdue. Since 0174 the purge
+of a document, and the saving of reading corrections (section 57.1), are
+refused with 55000 and that reason under such an owner. 0112 has no down migration; the declaration is
 signed separately. Suite:
 `services/ehr-api/test/database/ocr-source-deletion.integration.sql`.
 
@@ -4339,14 +4342,16 @@ BYPASSRLS): the owner of the OCR tables and of their SECURITY DEFINER commands
 row-level security, as every OCR write needs (`ocr.job_events` has no INSERT
 policy, so a non-bypass owner refuses every job insert and status change); the
 owner of the outreach tables (`outreach.campaign_members`) does not (0110 fixed
-the campaign check for that owner). These are expected, not verified; the owner
+the campaign check for that owner). These are expected, not verified (still so
+on 2026-12-27: nothing in this repository shows which it is); the owner
 confirms them on production with this read-only query (also in the sealed QA
 tenant migration's pre-sign header):
 `select c.oid::regclass, c.relowner::regrole, r.rolsuper, r.rolbypassrls from pg_class c join pg_roles r on r.oid = c.relowner where c.oid in ('ocr.jobs'::regclass, 'ocr.validations'::regclass, 'ocr.job_events'::regclass, 'outreach.campaign_members'::regclass);`.
 The suites treat that owner, the
-migration login, as not a runtime role whatever its name, and
-`ocr-source-deletion` runs the cases that need an owner who sees the source
-document only when it does.
+migration login, as not a runtime role whatever its name.
+`ocr-source-deletion` and `ocr-reading-corrections` first prove what such an
+owner gets, and then make it bypass row-level security until their ROLLBACK, so
+every case runs whichever owner the database has.
 
 ## 42. Records processing: publishing a reading as a draft (0113)
 
@@ -14656,8 +14661,14 @@ looks at each linked reading item:
   `frequency`;
 - a Lab result saved with its `itemId`: fields `test` and `unit`.
 
-For each field the reviewer changed, ocr-api sends `ocr.record_correction_observations(validationId, [{ field, readDigest, suggestValue }])`:
+For each field the reviewer changed, ocr-api sends `ocr.record_correction_observations(validationId, [{ field, readDigest, contextDigest, suggestValue }])`:
 - `readDigest` is the SHA-256 of `hid.ocr.learning/v1|<field>|<normalised value read>`.
+- `contextDigest` ties a `strength` or `frequency` to its medicine and a `unit`
+  to its test: it is the `readDigest` of that item's `name` or `test` as read.
+  It is required for those three (where the name or test was not read, nothing
+  is sent for them) and JSON null for `name`, `test` and `diagnosis`; anything
+  else is refused (22023). So "50mg" corrected to "500mg" on one medicine never
+  questions "50mg" on another (review of 2026-12-27).
 - `suggestValue` is the saved value when it is a closed-list value, else NULL (a
   conflict). Closed-list values are:
   - the drug list's generic or brand spelling, exact match only;
@@ -14667,9 +14678,13 @@ For each field the reviewer changed, ocr-api sends `ocr.record_correction_observ
   - a lab unit from the `LAB_UNITS` list.
 
 Nothing from the paper reaches the database: only a digest and list values.
-The database stores the digest only as its HMAC under its own key, and the
+The database stores the two digests only as one HMAC under its own key, and the
 validation id likewise, so a row can be neither checked against guessed text
-nor joined to a validation without the key.
+nor joined to a validation without the key. The rows are pseudonymous, not
+anonymous: whoever holds the key (the functions' owner, or a backup) can do
+both. A row keeps a random id and the day (UTC), never the time of day, so the
+order and minute of a row do not point to a validation; a facility with few
+reviews in a day still narrows it.
 
 These are not sent:
 - a field saved unchanged (neither support nor conflict), including another
@@ -14712,10 +14727,18 @@ A facility rule switches on when, at that facility, the evidence holds:
 
 A platform rule switches on on the same terms with every facility combined,
 from at least 2 facilities. The evidence counted is from the last 180 days and
-after the rule's last retirement.
+from a day after the rule's last retirement.
 
-A rule retires itself when 3 of its last 10 showings were not taken. It re-arms
-only from new evidence.
+**The seal** (review of 2026-12-27). The sealed demo (0098) and sealed QA (0123)
+facilities hold made-up records. Their corrections neither support nor block a
+platform rule and their showings do not retire one; a platform rule is never
+suggested there, and a showing of one from there is refused (22023). Their own
+facility rules work as anywhere, so the feature can be tried there. The check is
+`ocr.learning_sealed_facility`, inside the database.
+
+A rule retires itself when 3 of its last 10 showings were not taken (for a
+platform rule, showings at facilities that are not sealed). It re-arms only from
+corrections of a later day than its retirement.
 
 The owner kill switch exists per rule set: one for the platform and one per
 facility. It is on when there is no row. The platform's switch off hides the
@@ -14758,20 +14781,20 @@ evidence. Absent, nothing was shown: no showing is recorded and every
 corrected field is evidence. A sensitive `value` is ignored. Each claim is
 bound to the reviewed reading's own key for that item and field (a claim for
 an item or field the reading has no key for is dropped), and
-`ocr.learning_after_validation` accepts a showing only for a rule whose own
-key is exactly that (else 22023), so a client cannot record showings of, or
+`ocr.learning_after_validation(validationId, [{ ruleId, outcome, field, readDigest, contextDigest }])`
+accepts a showing only for a rule whose own key (field, read digest and
+context digest) is exactly that (else 22023), so a client cannot record showings of, or
 retire, a rule its reading never had. A review whose saved synonym stands for
 a sensitive list entry (lab "ZN stain" is "Acid-fast bacilli (AFB)") teaches
 nothing.
 
 The website shows `text` as a plain hint beside the field: no click, no dismiss,
 and never prefilled. The saved value is whatever the reviewer leaves. The
-client sends nothing back: at validation ocr-api works out whether each
-suggestion shown was taken (saved list value equals `value`). The
-suggestions are worked out again at save time, so a rule that switched on,
-retired or was switched off while the reviewer had the page open is counted as
-it stands at the save. The suggestion is
-never put in the reader's prompt.
+client says only which suggestions it displayed (`shownSuggestions`, above),
+never whether one was taken: ocr-api works that out from the saved value. The
+suggestion is never put in the reader's prompt. ocr-api asks for suggestions
+with `ocr.reading_suggestions([{ field, readDigest, contextDigest }])`, which
+answers `(field_class, read_digest, context_digest, rule_id, scope, suggest_value)`.
 
 **Failure never blocks.** Learning from a review runs after the validation
 committed, in a separate transaction. Suggestions run in their own savepoint
@@ -14800,9 +14823,10 @@ worker logs `ocr.learning.purged { removed }` or `ocr.learning.purge_failed { co
   validations inside a "summary run": a row in `ocr.quality_summary_runs` for its
   own transaction, written just before the read and deleted just after. The
   policy `ocr_validations_quality_summary` admits the OCR functions' owner, and
-  no other role, only while such a row exists (review of 2026-11-12; production's
-  migration owner is neither superuser nor BYPASSRLS, and without the policy
-  the summary read nothing).
+  no other role, only while such a row exists (review of 2026-11-12: without the
+  policy the summary reads nothing under an owner that is neither superuser nor
+  BYPASSRLS. Which kind production's owner is, is not verified; section 41
+  expects one that bypasses, and has the query that settles it).
 
 `GET /api/v1/admin/ocr/learning` (`platform.admin.access`) answers
 `{ ruleSets: [{ scope, facilityId, enabled, activeRules, retiredRules, showingsLast180Days, notTakenLast180Days }] }`.
@@ -14822,8 +14846,8 @@ Problems:
 ### 57.1 Saving reviewers' corrections (0174), switched off by default
 
 Owner decision of 2026-12-26 (safe reader, step 2). Every corrected field of an
-accepted review can be saved beside the reading it corrects, to measure the
-reader. Nothing is saved anywhere until the switch below allows it, and
+accepted review, except a note's, can be saved beside the reading it corrects,
+to measure the reader. Nothing is saved anywhere until the switch below allows it, and
 collection from real records stays off until the owner confirms written
 permission.
 
@@ -14840,6 +14864,8 @@ is off, no correction is counted and no rule can switch on. Looking up and
 showing suggestions from existing rules is not recording and is not affected.
 
 **What is saved** (`ocr.reading_corrections`, one row per corrected field).
+The value read and the value saved are PATIENT DATA: they are words from the
+paper and from the reviewer, not masked, and can hold a patient's details.
 After the validation committed, in the same READ COMMITTED transaction as the
 learning above, in its own savepoint, ocr-api calls
 `ocr.record_reading_corrections(validationId)` (granted to `hid_ocr_runtime`
@@ -14856,10 +14882,16 @@ request. A row holds:
   `strength`; the lab result's `test`, or its `value` and `unit` joined by a
   space; for `reading`, the item's `plain`, else its `asWritten`; none where
   the reader read none);
-- the value saved, as the website sent it (`newValue`, or `correctedValue`);
-  each value at most 500 characters;
+- the value saved: the review's accepted value for that field of that item, from
+  the validation's `acceptedFields` by `itemId` (`medications[]`: the four
+  medicine fields; `observations[]`: `testName`, and `valueText` or `value` and
+  `unit`; `items[]`: `reading`); where `acceptedFields` has none, the
+  correction's own `newValue` (or `correctedValue`). `saved_value_checked` says
+  which: true for the first, false for the second. Each value is at most 500
+  characters;
 - the change reason (`misread` or `clinical_update`) the website gave on the
-  item's first correction, for each of its fields;
+  item's first correction, for each of its fields. It is the reviewer's choice
+  as the website sent it; nothing checks it;
 - the image region as page fractions only: the item's box and the boxes of the
   lines it cites, in order (at most 50). No image, crop or pixel is stored,
   here or anywhere else;
@@ -14870,13 +14902,21 @@ request. A row holds:
 - the date: the validation's `created_at`.
 
 No staff, account or membership id is stored, and there are no per-reviewer
-figures. A correction whose `itemId` is not in the reading, whose field does
-not fit the item's kind, or that has no `itemId` (older clients) is ignored. A
+figures; the row holds the validation's id, and the validation names its
+reviewer. A correction whose `itemId` is not in the reading, whose field does
+not fit the item's kind, or that has no `itemId` (older clients) is ignored, and
+so is one whose saved value is the value read (but for case and spaces). An item
+of kind `note` is never recorded: a note is free writing about the patient. The
+record command skips it and the table refuses the kind. A
 replay records nothing new (one row per validation, item and field). Nothing is
 recorded for a rejection, a validation older than 10 minutes, another
 facility's or another membership's validation (P0002), a membership without
-`ocr.validation.write` (42501), or a reading, correction or saved value in a
-sensitive class (the command answers 0; ocr-api does not call it). The
+`ocr.validation.write` (42501), or a document any of whose readings or reviews
+(accepted, rejected or corrected values, or the reason) is in a sensitive class.
+For such a document the command answers 0 and, in the same call, deletes the
+document's earlier rows here and the section 57 observations of its
+validations, so a class that only a later review shows leaves nothing behind.
+ocr-api therefore calls it for a sensitive review too. The
 sensitive-class list is `hid.ocr.sensitive/v3` (v3 extended the word list with
 shorthand in common use on Nigerian records), the same in ocr-api and in
 `ocr.learning_value_sensitive`.
@@ -14888,14 +14928,17 @@ strength, dose or frequency check: `strength_mismatch`,
 `strength_not_as_written`, `strength_missing`, `number_not_in_text_read`,
 `frequency_mismatch`, `frequency_missing` or `readings_disagree`), `readBy` and
 `hardPage`; each is a boolean or one of its codes, or null when the reading
-does not say. `ocr.record_correction_observations` takes either the three keys
-of section 57 or all eight (22023 otherwise), so older ocr-api images keep
-working.
+does not say. `ocr.record_correction_observations` takes either the four keys
+of section 57 or all nine (22023 otherwise).
 
 **Access and retention.** The table forces row-level security with the owner's
-policy only and is granted to no role; rows are append-only (UPDATE, DELETE
-and TRUNCATE refused, 55000). The signed 7-day deletion is unchanged and now
-covers these rows: `ocr.purge_worker_source_document` deletes a document's rows
+policy only and is granted to no role; rows are append-only (UPDATE and
+TRUNCATE refused, and every DELETE but the functions' own of rows whose reading
+content is deleted or whose document is sensitive, 55000). A row is kept with
+its reading, which is not always 7 days: the reading's content is deleted in the
+first worker round after the 7 days, later if a deletion is held up, and not
+while the document is on legal hold. The signed 7-day deletion is unchanged and
+now covers these rows: `ocr.purge_worker_source_document` deletes a document's rows
 when it deletes its reading content, and counts them in its audit row
 (`readingCorrectionsDeleted`). Each round of the OCR worker's sweep also calls
 `ocr.purge_deleted_reading_corrections(limit)` (granted to `hid_ocr_worker`
@@ -14903,6 +14946,20 @@ only), which deletes rows whose reading content is already deleted; it runs in
 every round, also one that cannot list the documents due, and the round's
 `ocr.source_deletion.overdue` line carries `readingCorrectionsPurgeFailed`. A
 document on legal hold is not due, so its rows stay while its reading does.
+
+**The owner of the functions** must bypass row-level security, or be a
+superuser, for the 7-day deletion to find a document at all (section 41). Where
+it does not, nothing is left without a word: `ocr.record_reading_corrections`
+and `ocr.purge_worker_source_document` answer 55000 with that reason, and so
+does `ocr.purge_deleted_reading_corrections` when rows remain that it cannot
+reach. Whether production's owner bypasses is not verified: section 41's query
+settles it, and 0174 prints it in its first notice at every dry run and apply.
+Settle it before `OCR_CORRECTION_CAPTURE` is anything but `off`.
+
+**After an earlier `runtime-grants.sql`.** `bootstrap-database-roles` revokes
+every runtime grant in schema `ocr` before it applies the file, so a file from
+before 0172 would take away the record and deletion grants without a word.
+`runtime-roles.integration.sql` now fails on such a database.
 
 **Failure never blocks.** A failing call is rolled back to its savepoint and
 logged as `ocr.reading_corrections.record_failed { code, jobId }`; the review

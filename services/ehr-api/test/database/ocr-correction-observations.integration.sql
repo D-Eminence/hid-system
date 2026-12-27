@@ -9,6 +9,8 @@
 --   - the security properties, EXECUTE grants, forced row-level security, the
 --     absence of any table privilege for a runtime role, one 32-byte key and
 --     no column that could hold text from a page beyond the closed-list value;
+--     a random row id and the day only, no time of day; policies that follow
+--     the tables' owner; no migration number inside a function body;
 --   - staff holding ocr.validation.write record the observations of their own
 --     accepted validation of the last 10 minutes; a replay adds nothing; the
 --     staff key is HMAC-SHA-256 of the account id with the stored key (the
@@ -17,7 +19,9 @@
 --   - refused: a membership without ocr.validation.write (42501), a session
 --     without a membership (42501), another facility's or another
 --     membership's validation, one older than 10 minutes and a rejected one
---     (P0002), and every malformed observation list (22023, nothing written);
+--     (P0002), and every malformed observation list (22023, nothing written),
+--     a strength, frequency or unit without its medicine or test included;
+--   - one strength read beside two medicines is stored as two keys;
 --   - no runtime role reads or writes the tables directly;
 --   - rows older than 180 days are purged by the record command (up to 1000)
 --     and by the worker's purge; the purge is the worker's only (42501 for
@@ -74,17 +78,28 @@ begin
   if mismatch is not null then
     raise exception 'a runtime role has a privilege on a 0172 table: %', mismatch;
   end if;
-  -- Nor on the observations' identity sequence (runtime-grants.sql takes back
-  -- the schema-wide sequence grant for it).
-  select string_agg(format('%s %s', role_row.rolname, privilege), '; ') into mismatch
-    from pg_roles role_row
-    cross join unnest(array['USAGE', 'SELECT', 'UPDATE']) privilege
-   where role_row.rolname like 'hid\_%' and not role_row.rolsuper
-     and not pg_has_role(role_row.oid, (select relowner from pg_class
-                                         where oid = 'ocr.correction_observations_id_seq'::regclass), 'MEMBER')
-     and has_sequence_privilege(role_row.oid, 'ocr.correction_observations_id_seq', privilege);
+  -- The rows' order and time of day are not kept: a random id, and the day.
+  if (select array_agg(column_name || ':' || data_type order by column_name) from information_schema.columns
+       where table_schema = 'ocr' and table_name = 'correction_observations'
+         and (column_name in ('id', 'observed_on') or data_type like 'timestamp%'))
+     is distinct from array['id:uuid', 'observed_on:date']
+     or pg_get_serial_sequence('ocr.correction_observations', 'id') is not null then
+    raise exception 'ocr.correction_observations must keep a random id and the day only';
+  end if;
+  -- The policies follow the tables' owner (no role name written in them).
+  if (select count(*) from pg_policy p
+       where p.polrelid in ('ocr.learning_key'::regclass, 'ocr.correction_observations'::regclass)
+         and pg_get_expr(p.polqual, p.polrelid) like '%relowner%'
+         and pg_get_expr(p.polqual, p.polrelid) = pg_get_expr(p.polwithcheck, p.polrelid)) <> 2 then
+    raise exception 'the 0172 policies must compare the running role with the table''s owner';
+  end if;
+  -- No function body names a migration number, so a renumbering cannot move a
+  -- body that a later file pins by md5.
+  select string_agg(p.oid::regprocedure::text, ', ') into mismatch from pg_proc p
+   where p.pronamespace = 'ocr'::regnamespace and p.prosrc ~ '\m0[0-9]{3}\M'
+     and p.proname in ('record_correction_observations', 'purge_correction_observations', 'learning_value_sensitive');
   if mismatch is not null then
-    raise exception 'a runtime role has a privilege on the 0172 identity sequence: %', mismatch;
+    raise exception 'a function body names a migration number: %', mismatch;
   end if;
   if (select count(*) from pg_class c
        where c.oid in ('ocr.learning_key'::regclass, 'ocr.correction_observations'::regclass)
@@ -212,11 +227,11 @@ select ('d1189000-0000-4000-8000-00000000000' || v.n)::uuid, ('d1187000-0000-400
        v(n, facility, staff, membership, disposition, age);
 -- An old observation (181 days) at A and one of 179 days, for the purges.
 insert into ocr.correction_observations (facility_id, field_class, read_digest, suggest_value, staff_key,
-  validation_key, observed_at)
+  validation_key, observed_on)
 select 'd1180000-0000-4000-8000-00000000000a', 'name', decode(repeat(to_hex(n), 64 / length(to_hex(n))), 'hex'),
        'Amoxicillin', decode(repeat('f', 64), 'hex'), public.digest(gen_random_uuid()::text, 'sha256'),
-       clock_timestamp() - age
-  from (values (1, interval '181 days'), (2, interval '181 days'), (3, interval '179 days')) old(n, age);
+       (clock_timestamp() at time zone 'UTC')::date - age
+  from (values (1, 181), (2, 181), (3, 179)) old(n, age);
 set local session_replication_role = origin;
 
 create temporary table learning_cases (name text primary key, expected text, actual text) on commit drop;
@@ -266,11 +281,11 @@ do $$
 begin
   perform pg_temp.learning_check('doctor records two observations of V1',
     ocr.record_correction_observations('d1189000-0000-4000-8000-000000000001',
-      '[{"field":"name","readDigest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","suggestValue":"Amoxicillin"},
-        {"field":"strength","readDigest":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","suggestValue":null}]') = 2);
+      '[{"field":"name","contextDigest":null,"readDigest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","suggestValue":"Amoxicillin"},
+        {"field":"strength","contextDigest":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","readDigest":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","suggestValue":null}]') = 2);
   perform pg_temp.learning_check('a replay adds nothing',
     ocr.record_correction_observations('d1189000-0000-4000-8000-000000000001',
-      '[{"field":"name","readDigest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","suggestValue":"Amoxicillin"}]') = 0);
+      '[{"field":"name","contextDigest":null,"readDigest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","suggestValue":"Amoxicillin"}]') = 0);
   perform pg_temp.learning_check('an empty list records nothing',
     ocr.record_correction_observations('d1189000-0000-4000-8000-000000000001', '[]') = 0);
 end $$;
@@ -293,44 +308,61 @@ select pg_temp.learning_try('NULL list',
   $q$select ocr.record_correction_observations('d1189000-0000-4000-8000-000000000001', null)$q$, '22023');
 select pg_temp.learning_try('an extra key',
   $q$select ocr.record_correction_observations('d1189000-0000-4000-8000-000000000001',
-    '[{"field":"name","readDigest":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","suggestValue":"Amoxicillin","text":"Ngozi"}]')$q$, '22023');
+    '[{"field":"name","contextDigest":null,"readDigest":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","suggestValue":"Amoxicillin","text":"Ngozi"}]')$q$, '22023');
 select pg_temp.learning_try('a missing key',
   $q$select ocr.record_correction_observations('d1189000-0000-4000-8000-000000000001',
-    '[{"field":"name","readDigest":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}]')$q$, '22023');
+    '[{"field":"name","contextDigest":null,"readDigest":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}]')$q$, '22023');
 select pg_temp.learning_try('an unknown field class',
   $q$select ocr.record_correction_observations('d1189000-0000-4000-8000-000000000001',
-    '[{"field":"patientName","readDigest":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","suggestValue":null}]')$q$, '22023');
+    '[{"field":"patientName","contextDigest":null,"readDigest":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","suggestValue":null}]')$q$, '22023');
 select pg_temp.learning_try('a digest that is not 64 lower-case hex digits',
   $q$select ocr.record_correction_observations('d1189000-0000-4000-8000-000000000001',
-    '[{"field":"name","readDigest":"CCCC","suggestValue":null}]')$q$, '22023');
+    '[{"field":"name","contextDigest":null,"readDigest":"CCCC","suggestValue":null}]')$q$, '22023');
 select pg_temp.learning_try('a suggested value with a line break',
   $q$select ocr.record_correction_observations('d1189000-0000-4000-8000-000000000001',
-    '[{"field":"name","readDigest":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","suggestValue":"Amoxicillin\nNgozi"}]')$q$, '22023');
+    '[{"field":"name","contextDigest":null,"readDigest":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","suggestValue":"Amoxicillin\nNgozi"}]')$q$, '22023');
 select pg_temp.learning_try('a suggested value of 121 characters',
   format($q$select ocr.record_correction_observations('d1189000-0000-4000-8000-000000000001',
-    '[{"field":"name","readDigest":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","suggestValue":"%s"}]')$q$,
+    '[{"field":"name","contextDigest":null,"readDigest":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","suggestValue":"%s"}]')$q$,
     repeat('a', 121)), '22023');
 -- The database's own sensitive-class check (hid.ocr.sensitive/v3), behind ocr-api's.
 select pg_temp.learning_try('a sensitive generic as the suggested value',
   $q$select ocr.record_correction_observations('d1189000-0000-4000-8000-000000000001',
-    '[{"field":"name","readDigest":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","suggestValue":"Lamivudine"}]')$q$, '22023');
+    '[{"field":"name","contextDigest":null,"readDigest":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","suggestValue":"Lamivudine"}]')$q$, '22023');
 select pg_temp.learning_try('an ARV brand as the suggested value, any case',
   $q$select ocr.record_correction_observations('d1189000-0000-4000-8000-000000000001',
-    '[{"field":"name","readDigest":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","suggestValue":"TRUVADA"}]')$q$, '22023');
+    '[{"field":"name","contextDigest":null,"readDigest":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","suggestValue":"TRUVADA"}]')$q$, '22023');
 select pg_temp.learning_try('a sensitive test name as the suggested value',
   $q$select ocr.record_correction_observations('d1189000-0000-4000-8000-000000000001',
-    '[{"field":"test","readDigest":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","suggestValue":"Hb genotype"}]')$q$, '22023');
+    '[{"field":"test","contextDigest":null,"readDigest":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","suggestValue":"Hb genotype"}]')$q$, '22023');
 select pg_temp.learning_try('PrEP among ordinary values refuses the whole list',
   $q$select ocr.record_correction_observations('d1189000-0000-4000-8000-000000000001',
-    '[{"field":"name","readDigest":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","suggestValue":"Amoxicillin"},
-      {"field":"name","readDigest":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","suggestValue":"PrEP"}]')$q$, '22023');
+    '[{"field":"name","contextDigest":null,"readDigest":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","suggestValue":"Amoxicillin"},
+      {"field":"name","contextDigest":null,"readDigest":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","suggestValue":"PrEP"}]')$q$, '22023');
 select pg_temp.learning_try('a numeric suggested value',
   $q$select ocr.record_correction_observations('d1189000-0000-4000-8000-000000000001',
-    '[{"field":"name","readDigest":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","suggestValue":5}]')$q$, '22023');
+    '[{"field":"name","contextDigest":null,"readDigest":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","suggestValue":5}]')$q$, '22023');
 select pg_temp.learning_try('201 observations',
   format($q$select ocr.record_correction_observations('d1189000-0000-4000-8000-000000000001', %L)$q$,
-    (select jsonb_agg(jsonb_build_object('field', 'name', 'readDigest', lpad(to_hex(n), 64, '0'), 'suggestValue', null))
+    (select jsonb_agg(jsonb_build_object('field', 'name', 'contextDigest', null, 'readDigest', lpad(to_hex(n), 64, '0'), 'suggestValue', null))
        from generate_series(1, 201) n)::text), '22023');
+-- A strength, frequency or unit needs its medicine or test; nothing else may name one.
+select pg_temp.learning_try('a strength without its medicine',
+  $q$select ocr.record_correction_observations('d1189000-0000-4000-8000-000000000001',
+    '[{"field":"strength","contextDigest":null,"readDigest":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","suggestValue":"500mg"}]')$q$, '22023');
+select pg_temp.learning_try('a unit whose context is not a digest',
+  $q$select ocr.record_correction_observations('d1189000-0000-4000-8000-000000000001',
+    '[{"field":"unit","contextDigest":"Haemoglobin","readDigest":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","suggestValue":"g/dl"}]')$q$, '22023');
+select pg_temp.learning_try('a name with a context',
+  $q$select ocr.record_correction_observations('d1189000-0000-4000-8000-000000000001',
+    '[{"field":"name","contextDigest":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","readDigest":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","suggestValue":"Amoxicillin"}]')$q$, '22023');
+select pg_temp.learning_try('the shape without a context',
+  $q$select ocr.record_correction_observations('d1189000-0000-4000-8000-000000000001',
+    '[{"field" : "name","readDigest":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","suggestValue":"Amoxicillin"}]')$q$, '22023');
+select pg_temp.learning_check('one strength read beside two medicines is two rows',
+  ocr.record_correction_observations('d1189000-0000-4000-8000-000000000001',
+    '[{"field":"strength","contextDigest":"1111111111111111111111111111111111111111111111111111111111111111","readDigest":"9999999999999999999999999999999999999999999999999999999999999999","suggestValue":"500mg"},
+      {"field":"strength","contextDigest":"2222222222222222222222222222222222222222222222222222222222222222","readDigest":"9999999999999999999999999999999999999999999999999999999999999999","suggestValue":null}]') = 2);
 -- No direct table access.
 select pg_temp.learning_try('the OCR API reads no observation',
   $q$select count(*) from ocr.correction_observations$q$, '42501');
@@ -342,7 +374,7 @@ select pg_temp.as_staff('staff:learning-doctor', 'd1180000-0000-4000-8000-000000
   'd1183000-0000-4000-8000-000000000004');
 select pg_temp.learning_check('doctor at B records V6',
   ocr.record_correction_observations('d1189000-0000-4000-8000-000000000006',
-    '[{"field":"name","readDigest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","suggestValue":"Amoxicillin"}]') = 1);
+    '[{"field":"name","contextDigest":null,"readDigest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","suggestValue":"Amoxicillin"}]') = 1);
 select pg_temp.learning_try('the doctor at B cannot record clinic A''s V1',
   $q$select ocr.record_correction_observations('d1189000-0000-4000-8000-000000000001', '[]')$q$, 'P0002');
 -- The nurse records V3.
@@ -350,7 +382,7 @@ select pg_temp.as_staff('staff:learning-nurse', 'd1180000-0000-4000-8000-0000000
   'd1183000-0000-4000-8000-000000000002');
 select pg_temp.learning_check('nurse records V3',
   ocr.record_correction_observations('d1189000-0000-4000-8000-000000000003',
-    '[{"field":"name","readDigest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","suggestValue":"Amoxicillin"}]') = 1);
+    '[{"field":"name","contextDigest":null,"readDigest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","suggestValue":"Amoxicillin"}]') = 1);
 -- The pharmacist's membership has no ocr.validation.write.
 select pg_temp.as_staff('staff:learning-pharmacist', 'd1180000-0000-4000-8000-00000000000a',
   'd1183000-0000-4000-8000-000000000003');
@@ -378,12 +410,13 @@ declare
     (select key from ocr.learning_key where id = 1), 'sha256');
 begin
   perform pg_temp.learning_check('V1 stored once per field, with the facility and values given',
-    (select count(*) = 2 and count(*) filter (where field_class = 'name' and suggest_value = 'Amoxicillin') = 1
-            and count(*) filter (where field_class = 'strength' and suggest_value is null) = 1
+    (select count(*) = 4 and count(*) filter (where field_class = 'name' and suggest_value = 'Amoxicillin') = 1
+            and count(*) filter (where field_class = 'strength' and suggest_value is null) = 2
+            and bool_and(observed_on = (clock_timestamp() at time zone 'UTC')::date)
             and bool_and(facility_id = 'd1180000-0000-4000-8000-00000000000a')
        from ocr.correction_observations where validation_key = pg_temp.vkey('d1189000-0000-4000-8000-000000000001')));
   perform pg_temp.learning_check('the staff key is the HMAC of the doctor''s account, at A and at B',
-    (select bool_and(staff_key = doctor_key) and count(*) = 3 from ocr.correction_observations
+    (select bool_and(staff_key = doctor_key) and count(*) = 5 from ocr.correction_observations
       where validation_key in (pg_temp.vkey('d1189000-0000-4000-8000-000000000001'),
                                pg_temp.vkey('d1189000-0000-4000-8000-000000000006'))));
   perform pg_temp.learning_check('the nurse has another staff key',
@@ -393,26 +426,31 @@ begin
     doctor_key <> public.digest('d1181000-0000-4000-8000-000000000001', 'sha256')
     and doctor_key <> public.digest(convert_to('d1181000-0000-4000-8000-000000000001', 'UTF8'), 'sha256'));
   perform pg_temp.learning_check('the record command purged the rows older than 180 days only',
-    (select count(*) = 1 from ocr.correction_observations where observed_at < clock_timestamp() - interval '178 days'));
+    (select count(*) = 1 from ocr.correction_observations where observed_on < (clock_timestamp() at time zone 'UTC')::date - 178));
   perform pg_temp.learning_check('no malformed list wrote anything',
     not exists (select 1 from ocr.correction_observations
                  where read_digest = pg_temp.dkey(repeat('c', 64)) or read_digest = decode(repeat('c', 64), 'hex')));
   perform pg_temp.learning_check('the read digest is stored as its HMAC under the key, never as sent',
     exists (select 1 from ocr.correction_observations where read_digest = pg_temp.dkey(repeat('a', 64)))
     and not exists (select 1 from ocr.correction_observations where read_digest = decode(repeat('a', 64), 'hex')));
+  perform pg_temp.learning_check('a strength is stored under the digest of its value and its medicine',
+    (select count(*) = 2 from ocr.correction_observations where read_digest in (
+      pg_temp.dkey(repeat('9', 64) || repeat('1', 64)), pg_temp.dkey(repeat('9', 64) || repeat('2', 64))))
+    and not exists (select 1 from ocr.correction_observations where read_digest = pg_temp.dkey(repeat('9', 64))));
   perform pg_temp.learning_check('no row holds a validation id',
     not exists (select 1 from information_schema.columns where table_schema = 'ocr'
-                 and table_name = 'correction_observations' and data_type = 'uuid' and column_name <> 'facility_id'));
+                 and table_name = 'correction_observations' and data_type = 'uuid'
+                 and column_name not in ('id', 'facility_id')));
   if learning_key is null then raise exception 'no key'; end if;
 end $$;
 
 -- The worker purges (add two more old rows first).
 set local session_replication_role = replica;
 insert into ocr.correction_observations (facility_id, field_class, read_digest, suggest_value, staff_key,
-  validation_key, observed_at)
+  validation_key, observed_on)
 select 'd1180000-0000-4000-8000-00000000000a', 'unit', decode(lpad(to_hex(n), 64, '0'), 'hex'), null,
        decode(repeat('f', 64), 'hex'), public.digest(gen_random_uuid()::text, 'sha256'),
-       clock_timestamp() - interval '200 days'
+       (clock_timestamp() at time zone 'UTC')::date - 200
   from generate_series(1, 2) n;
 set local session_replication_role = origin;
 set local role hid_ocr_worker;
@@ -428,7 +466,7 @@ select pg_temp.learning_try('a staff subject cannot purge',
   $q$select ocr.purge_correction_observations(10)$q$, '42501');
 reset role;
 select pg_temp.learning_check('the 179-day row is kept',
-  (select count(*) = 1 from ocr.correction_observations where observed_at < clock_timestamp() - interval '178 days'));
+  (select count(*) = 1 from ocr.correction_observations where observed_on < (clock_timestamp() at time zone 'UTC')::date - 178));
 
 -- The database's sensitive check (as the owner, who alone may run it): whole words for brands and words, generics
 -- anywhere, nothing for null; no runtime role may run it.

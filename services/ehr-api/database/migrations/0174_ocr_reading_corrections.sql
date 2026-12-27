@@ -1,20 +1,26 @@
 -- 0174 OCR reading corrections (safe reader, step 2). Owner decision of
 -- 2026-12-26 ("approved, start step 2; keep 7-day deletion, no images,
--- extend #383"): every correction a reviewer makes to a reading item is kept
--- beside the reading, as long as the reading itself is kept, so the reader can
--- be measured later; collection stays switched off in ocr-api
+-- extend #383"): every correction a reviewer makes to a reading item, except
+-- a note, is kept beside the reading and goes with it, so the reader can be
+-- measured later. "With the reading" is not always 7 days: the content goes
+-- in the first worker round after the 7 days (later if the deletion is held
+-- up), and a document on legal hold keeps its content, and so these rows; collection stays switched off in ocr-api
 -- (OCR_CORRECTION_CAPTURE, off by default) until the owner confirms written
 -- permission. It needs 0172 and 0173. The declaration is signed separately
 -- (reviewed_by is empty until the owner signs).
 --
 -- What it adds.
 -- 1. ocr.reading_corrections: one row per corrected field of a reviewed
---    reading item, any kind of item. No runtime role has any privilege on it;
+--    reading item, of any kind but note (a note's text is free writing about
+--    the patient, so it is never recorded, and the table refuses the kind).
+--    PATIENT DATA: value_read and value_saved are words from the paper and
+--    from the reviewer, not masked; they can hold a patient's details. No
+--    runtime role has any privilege on it;
 --    row-level security is on and forced with one policy for the OCR
 --    functions' owner (as 0172). Columns: id; facility_id, document_id,
 --    job_id, extraction_id, validation_id (ids only, no foreign key: rows are
 --    made only by the record function below, from existing rows); item_id
---    (the reading's item id); item_kind (the reading's six kinds); page;
+--    (the reading's item id); item_kind (the reading's kinds but note); page;
 --    field (the website's correction fields: medicationText, strengthText,
 --    doseText, frequencyText for a medicine, test and result for a lab
 --    result, reading for any item); value_read (the reader's own value for
@@ -23,11 +29,19 @@
 --    keeps the amount in strength and reads no dose apart from it; the lab
 --    result's test, or its value and unit joined by a space; for reading, the
 --    item's plain reading, else its words as written; NULL where the reader
---    read none) and value_saved (the correction's new value as the website
---    sent it in ocr.validations.corrections); each at most 500 characters,
---    longer values cut to 500; change_reason (misread |
---    clinical_update | NULL; the item's reason, which the website sends on the
---    item's first correction only, applies to each of its fields); item_box
+--    read none) and value_saved (the review's accepted value for that field
+--    of that item, from ocr.validations.accepted_fields: medications,
+--    observations or items by itemId, and saved_value_checked is then true;
+--    where accepted_fields has none, as for a medicine's fields in an EHR
+--    note, the correction's own new value, and saved_value_checked is
+--    false); each at most 500 characters, longer values cut to 500;
+--    change_reason (misread | clinical_update | NULL; the reviewer's choice
+--    as the website sent it, on the item's first correction only, applied to
+--    each of its fields). accepted_fields, the new value and the reason all
+--    come from the reviewer's request; only the value read, and what follows
+--    here, come from the reading. A correction whose saved value is the value
+--    read (but for case and spaces) is no correction and is not recorded.
+--    item_box
 --    and line_boxes (page-fraction boxes copied from the reading: the item's
 --    box and the boxes of the lines it cites, in citation order, at most 50;
 --    numbers between 0 and 1 only); source_handwritten (any cited line read
@@ -42,11 +56,12 @@
 --    created_at). No reviewer or staff id and no image or crop: only
 --    page-fraction coordinates. Unique (validation_id, item_id, field), so a
 --    replay adds nothing.
---    Append-only: a trigger refuses every UPDATE and TRUNCATE, and every
+--    Append-only: triggers refuse every UPDATE and TRUNCATE, and every
 --    DELETE except one made by the OCR functions' owner (so only inside its
---    SECURITY DEFINER functions) of a row whose extraction's content is
+--    SECURITY DEFINER functions) of rows whose extraction's content is
 --    already deleted (structured_payload '{}', which only the 0112 purge
---    writes), as 0013/0112 do for the OCR evidence tables.
+--    writes) or whose document is sensitive (section 3), as 0013/0112 do
+--    for the OCR evidence tables.
 -- 2. ocr.correction_observations (0172) gains five content-free columns, NULL
 --    for rows written before and by ocr-api images that do not send them:
 --    source_handwritten, reading_confidence (clear | check_carefully),
@@ -62,20 +77,29 @@
 --      that membership and account in the last 10 minutes; else 42501 or
 --      P0002). It reads the validation's corrections and the linked
 --      extraction's structured_payload and provenance itself and matches each
---      correction to a reading item by itemId; the box, flags, handwriting
---      and versions come from the reading, never from the caller. A
---      correction whose itemId is not in the reading, whose field is not one
---      of the list above or does not fit the item's kind, is ignored. It
---      records nothing (0) when the reading holds no item (also once its
---      content was deleted) or when any item, page line or correction value
---      is sensitive by ocr.learning_value_sensitive (0172). Idempotent per
---      validation, item and field; at most 1000 corrections are read.
+--      correction to a reading item by itemId; the value read, box, flags,
+--      handwriting and versions come from the reading, never from the
+--      caller. A correction whose itemId is not in the reading, whose item is
+--      a note, whose field is not one of the list above or does not fit the
+--      item's kind, or that changed nothing, is ignored. It records nothing
+--      (0) when the reading holds no item (also once its content was
+--      deleted). When the document is sensitive by any of its readings or
+--      reviews (ocr.reading_document_sensitive) it records nothing and, in
+--      the same call, deletes the document's earlier rows here and the
+--      ocr.correction_observations of its validations: so ocr-api calls it
+--      for every accepted review it would record for, a sensitive one
+--      included. Idempotent per validation, item and field; at most 1000
+--      corrections are read. Where its owner does not bypass ehr.documents'
+--      row-level security the 7-day deletion cannot find a document, so it
+--      refuses (55000) rather than save what nothing would delete.
 --    - ocr.purge_deleted_reading_corrections(limit 1-100000) -> integer, for
 --      the OCR worker (an account holding ocr_worker), which calls it with
 --      its 7-day source sweep: deletes up to that many rows whose
 --      extraction's content is already deleted. The purge below deletes a
 --      document's rows with its content; this keeps any other row from
---      outliving it.
+--      outliving it. Rows left when its owner does not bypass ehr.documents'
+--      row-level security (an owner changed since) are refused loudly
+--      (55000) once nothing more can be deleted, never left without a word.
 --    - ocr.correction_capture_test_facility() -> boolean, for ocr-api
 --      (hid_ocr_runtime): whether the session's facility is in the sealed
 --      demo tenant (0098) or the sealed QA tenant (0123), the facilities that
@@ -85,11 +109,17 @@
 --    - ocr.reading_box(jsonb) -> jsonb (immutable SQL, SECURITY INVOKER,
 --      granted to no role): a box of exactly left, top, width, height, each a
 --      number between 0 and 1, rounded to 6 places; else NULL.
---    - ocr.reading_corrections_append_only() (the trigger function, SECURITY
---      INVOKER, granted to no role).
+--    - ocr.reading_document_sensitive(document) -> boolean (SECURITY
+--      INVOKER, granted to no role; its owner reads the session facility's
+--      rows): whether any of the document's readings (items and page lines)
+--      or reviews (accepted, rejected and corrected values and the reason)
+--      holds a sensitive value by ocr.learning_value_sensitive (0172).
+--    - ocr.reading_corrections_append_only() and
+--      ocr.reading_corrections_delete_check() (the trigger functions,
+--      SECURITY INVOKER, granted to no role).
 --    Replaced (same signature, owner, ACL and attributes):
 --    - ocr.record_correction_observations(validation, observations) (0172):
---      each observation is exactly 0172's three keys, or those and the five
+--      each observation is exactly 0172's four keys, or those and the five
 --      new ones (sourceHandwritten and doseSpecificFlag and hardPage boolean
 --      or null, readingConfidence clear | check_carefully | null, readBy
 --      first_pass | reread | null), stored in the new columns; every other
@@ -99,13 +129,23 @@
 --      same transaction, after blanking its extractions, and adds
 --      readingCorrectionsDeleted (a count) to its audit row
 --      ocr.source.deleted_after_7d, which it now also writes when that count
---      alone is above 0. Return columns, outcomes and every other step as
---      0112. A document on legal hold is never claimed, so its rows stay
---      while its content does.
+--      alone is above 0. A document it cannot see because its owner does not
+--      bypass row-level security is refused with 55000 and that reason, where
+--      0112 answered "not found" (P0002, now only for a document that does
+--      not exist). Return columns, outcomes and every other step as 0112. A
+--      document on legal hold is never claimed, so its rows stay while its
+--      content does.
+--
+-- The owner. 0112's 7-day deletion, and with it these rows' deletion, works
+-- only where the OCR functions' owner is a superuser or bypasses row-level
+-- security. Production's owner is expected to (section 41 of the interface
+-- contract) but that is not verified: the query there settles it, and this
+-- file's first notice prints it at every dry run and apply.
 --
 -- 0. Preconditions (catalog reads only; each failure raises 55000 or 42501
---    and nothing is applied): 0172 and 0173 applied; the two replaced bodies
---    by md5 (0172's record command, 0112's purge); not applied yet; md5 of
+--    and nothing is applied): not applied yet (asked first, so a second run
+--    says so); 0172 and 0173 applied; the two replaced bodies by md5 (0172's
+--    record command, 0112's purge); md5 of
 --    the session helpers, auth.membership_has_permission,
 --    auth.account_id_for_subject and auth.account_has_active_role (as 0172),
 --    and identity.sealed_demo_facility and identity.sealed_qa_facility, which
@@ -116,22 +156,23 @@
 --    ocr.jobs, ocr.validations, ocr.extractions and the 0172 table share one
 --    owner, which may create in schema ocr; the applier is it or a member
 --    that inherits it and may SET ROLE to it.
+-- 0b. The lock (NOWAIT, at most 5 seconds; one attempt when this transaction
+--    already holds an earlier migration's locks, as in a dry run): ACCESS
+--    EXCLUSIVE on ocr.correction_observations, for the new columns.
 -- 4. Owners, policy, REVOKE FROM PUBLIC and grants (here when the roles
 --    exist, and in runtime-grants.sql, which gains the same 0174 block).
 -- 5. Post-checks: attributes, owners, ACLs, row-level security, trigger.
 --
--- Locks: beyond ACCESS SHARE, the new table and its indexes, and ACCESS
--- EXCLUSIVE on ocr.correction_observations (0172's table, which only the
--- learning functions use) for the new columns; CREATE OR REPLACE FUNCTION
--- takes no table lock; no row of an existing table is read or written.
--- Behind a session holding a lock on ocr.correction_observations the runner
--- stops after its 5 s lock_timeout with nothing applied.
+-- Locks: beyond ACCESS SHARE, the new table and its indexes, and section
+-- 0b's on 0172's table, which only the learning functions use, held to the
+-- end of this migration's transaction; CREATE OR REPLACE FUNCTION takes no
+-- table lock; no row of an existing table is read or written. While another
+-- session keeps that table busy the file refuses with 55P03 and one of the
+-- two endings the dry run retries, with nothing applied.
 --
--- Old services on this schema: today's ocr-api images never call the new
--- function, and the replaced record command takes their three-key
--- observations as before; today's ocr-worker calls the purge as before (same
--- columns) and never calls the new sweep function. Applied migrations are
--- immutable.
+-- Old services on this schema: today's ocr-api images never call these
+-- functions, and today's ocr-worker calls the purge as before (same columns)
+-- and never calls the new sweep function. Applied migrations are immutable.
 
 do $$
 declare
@@ -139,7 +180,22 @@ declare
   applier oid := (select oid from pg_roles where rolname = current_user);
   ocr_owner oid;
 begin
-  -- a. 0172 and 0173 applied; the two bodies this migration replaces are as
+  -- a. Not applied yet (nor partly present); asked before the bodies below.
+  if to_regclass('ocr.reading_corrections') is not null
+     or to_regprocedure('ocr.record_reading_corrections(uuid)') is not null
+     or to_regprocedure('ocr.purge_deleted_reading_corrections(integer)') is not null
+     or to_regprocedure('ocr.reading_box(jsonb)') is not null
+     or to_regprocedure('ocr.reading_document_sensitive(uuid)') is not null
+     or to_regprocedure('ocr.correction_capture_test_facility()') is not null
+     or to_regprocedure('ocr.reading_corrections_append_only()') is not null
+     or to_regprocedure('ocr.reading_corrections_delete_check()') is not null
+     or exists (select 1 from pg_attribute
+                 where attrelid = to_regclass('ocr.correction_observations') and not attisdropped
+                   and attname in ('source_handwritten', 'reading_confidence', 'dose_specific_flag', 'read_by',
+                     'hard_page')) then
+    raise exception using errcode = '55000', message = '0174: already applied';
+  end if;
+  -- b. 0172 and 0173 applied; the two bodies this migration replaces are as
   -- 0172 and 0112 left them.
   if to_regclass('ocr.correction_observations') is null
      or to_regprocedure('ocr.learning_value_sensitive(text)') is null
@@ -151,7 +207,7 @@ begin
   select string_agg(format('%s md5 %s', expected.proc, coalesce(md5(proc.prosrc), 'none (missing)')), '; ')
     into mismatch
     from (values
-      ('ocr.record_correction_observations(uuid,jsonb)', '911db547172c01a416044e1b5cd545a9'),
+      ('ocr.record_correction_observations(uuid,jsonb)', '54819046c5286311e65ebc5bfe31202d'),
       ('ocr.purge_worker_source_document(uuid,integer,text)', 'b72d21e81fa6f443294720ba896c6ec4'),
       ('ocr.learning_value_sensitive(text)', '3872d12ae08003c4e4d7376c0f88b611'),
       ('platform.current_account_id()', 'b715ffe72856836d13ab16656fa6e94a'),
@@ -166,19 +222,6 @@ begin
          expected(proc, digest)
     left join pg_proc proc on proc.oid = to_regprocedure(expected.proc)
    where md5(proc.prosrc) is distinct from expected.digest;
-  -- b. Not applied yet (nor partly present).
-  if mismatch is null and (to_regclass('ocr.reading_corrections') is not null
-     or to_regprocedure('ocr.record_reading_corrections(uuid)') is not null
-     or to_regprocedure('ocr.purge_deleted_reading_corrections(integer)') is not null
-     or to_regprocedure('ocr.reading_box(jsonb)') is not null
-     or to_regprocedure('ocr.correction_capture_test_facility()') is not null
-     or to_regprocedure('ocr.reading_corrections_append_only()') is not null
-     or exists (select 1 from pg_attribute
-                 where attrelid = 'ocr.correction_observations'::regclass and not attisdropped
-                   and attname in ('source_handwritten', 'reading_confidence', 'dose_specific_flag', 'read_by',
-                     'hard_page'))) then
-    raise exception using errcode = '55000', message = '0174: already applied';
-  end if;
   if mismatch is null and (not exists (select 1 from auth.permissions where code = 'ocr.validation.write')
        or not exists (select 1 from auth.roles where code = 'ocr_worker')) then
     mismatch := 'the permission ocr.validation.write or the role ocr_worker';
@@ -228,9 +271,49 @@ begin
       message = format('0174: %s is not %s and may not act as it (INHERIT and SET)', current_user,
         pg_get_userbyid(ocr_owner));
   end if;
-  raise notice '0174: owners checked: ocr.jobs=%, applier=%', pg_get_userbyid(ocr_owner), current_user;
+  raise notice '0174: owners checked: ocr.jobs=%, applier=%; the owner bypasses row-level security: % (where it does not, the 7-day deletion finds no document and no reading correction is saved)',
+    pg_get_userbyid(ocr_owner), current_user,
+    (select case when rolsuper or rolbypassrls then 'yes' else 'NO' end from pg_roles where oid = ocr_owner);
 end;
 $$;
+
+-- 0b. The lock.
+do $locks$
+declare
+  attempt integer := 0;
+  holding boolean := exists (
+    select 1 from pg_locks held
+      join pg_class relation on relation.oid = held.relation
+      join pg_namespace namespace on namespace.oid = relation.relnamespace
+     where held.pid = pg_backend_pid() and held.locktype = 'relation' and held.granted
+       and held.database = (select database_row.oid from pg_database database_row
+                             where database_row.datname = current_database())
+       and held.mode in ('ShareLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock')
+       and namespace.nspname <> 'migration');
+begin
+  loop
+    attempt := attempt + 1;
+    begin
+      lock table ocr.correction_observations in access exclusive mode nowait;
+      exit;
+    exception when lock_not_available then
+      -- Both endings are the runner's busy refusal (dry-run-attempts.mjs), so a dry run tries again.
+      if holding then
+        raise exception using errcode = '55P03',
+          message = '0174: ocr.correction_observations is busy, and this transaction '
+            || 'already holds an earlier migration''s locks, so it does not wait; nothing applied; run the release '
+            || 'again at a quieter time';
+      end if;
+      if attempt >= 50 then
+        raise exception using errcode = '55P03',
+          message = '0174: ocr.correction_observations stayed busy for 5 seconds; '
+            || 'nothing applied; run the release again at a quieter time';
+      end if;
+      perform pg_sleep(0.1);
+    end;
+  end loop;
+end
+$locks$;
 
 -- 1. The corrections table.
 create table ocr.reading_corrections (
@@ -241,12 +324,13 @@ create table ocr.reading_corrections (
   extraction_id uuid not null,
   validation_id uuid not null,
   item_id text not null check (item_id ~ '^it-[0-9a-f]{16}(-[2-9]|-[1-9][0-9]+)?$'),
-  item_kind text not null check (item_kind in ('medicine', 'diagnosis', 'allergy', 'note', 'lab_result', 'vital')),
+  item_kind text not null check (item_kind in ('medicine', 'diagnosis', 'allergy', 'lab_result', 'vital')),
   page integer check (page is null or page between 1 and 10000),
   field text not null check (field in ('medicationText', 'strengthText', 'doseText', 'frequencyText', 'test',
     'result', 'reading')),
   value_read text check (value_read is null or length(value_read) <= 500),
   value_saved text check (value_saved is null or length(value_saved) <= 500),
+  saved_value_checked boolean not null,
   change_reason text check (change_reason is null or change_reason in ('misread', 'clinical_update')),
   item_box jsonb check (item_box is null or jsonb_typeof(item_box) = 'object'),
   line_boxes jsonb not null default '[]'::jsonb
@@ -268,7 +352,9 @@ alter table ocr.reading_corrections force row level security;
 revoke all on ocr.reading_corrections from public;
 
 comment on table ocr.reading_corrections is
-  '0174: one corrected field of a reviewed OCR reading item: the reader''s own value for the field (from the reading) and the value saved as the review sent it, with the item''s page-fraction boxes, flags and reader versions copied from the reading. No staff id, no image. Kept as long as the reading content: deleted with it by the 0112 purge. Only the 0174 SECURITY DEFINER functions touch it.';
+  '0174: one corrected field of a reviewed OCR reading item (never a note): the reader''s own value for the field (from the reading) and the value the review saved, with the item''s page-fraction boxes, flags and reader versions copied from the reading. PATIENT DATA: value_read and value_saved are not masked and can hold a patient''s details. No staff id, no image. Kept as long as the reading content, which the 0112 purge deletes in its first round after 7 days, and not while the document is on legal hold; the rows are deleted with it. Only the 0174 SECURITY DEFINER functions touch it.';
+comment on column ocr.reading_corrections.saved_value_checked is
+  '0174: true where value_saved is the review''s accepted value for the item (ocr.validations.accepted_fields); false where only the correction''s own new value was there.';
 
 -- 2. The 0172 observations' content-free columns.
 alter table ocr.correction_observations
@@ -301,29 +387,85 @@ as $$
   end
 $$;
 
--- Append-only, as 0013/0112: no UPDATE or TRUNCATE; a DELETE only by the OCR
--- functions' owner of a row whose extraction's content is already deleted.
+-- Whether any reading or review of a document touches a sensitive class. The
+-- OCR functions' owner reads the session facility's rows. Granted to no role.
+create function ocr.reading_document_sensitive(requested_document_id uuid)
+returns boolean
+language sql stable
+set search_path = pg_catalog, ocr, pg_temp
+as $$
+  select exists (
+    select 1
+      from ocr.extractions extraction
+      cross join lateral (
+        select texts.value
+          from jsonb_array_elements(case when jsonb_typeof(extraction.structured_payload -> 'items') = 'array'
+                 then extraction.structured_payload -> 'items' else '[]'::jsonb end) item
+          cross join lateral (
+            select item ->> 'asWritten' union all select item ->> 'plain'
+            union all select field.value
+              from jsonb_each_text(case when jsonb_typeof(item -> 'fields') = 'object'
+                then item -> 'fields' else '{}'::jsonb end) field) texts(value)
+        union all
+        select texts.value
+          from jsonb_array_elements(case when jsonb_typeof(extraction.structured_payload -> 'pages') = 'array'
+                 then extraction.structured_payload -> 'pages' else '[]'::jsonb end) page
+          cross join lateral (
+            select page ->> 'text'
+            union all select line ->> 'text'
+              from jsonb_array_elements(case when jsonb_typeof(page -> 'lines') = 'array'
+                then page -> 'lines' else '[]'::jsonb end) line) texts(value)) read_text(value)
+     where extraction.document_id = requested_document_id and ocr.learning_value_sensitive(read_text.value))
+  or exists (
+    select 1
+      from ocr.validations validation
+      join ocr.jobs job on job.id = validation.job_id
+      cross join lateral jsonb_path_query(jsonb_build_array(validation.accepted_fields, validation.rejected_fields,
+        validation.corrections, validation.reason), 'strict $.**') entry
+     where job.document_id = requested_document_id and jsonb_typeof(entry) = 'string'
+       and ocr.learning_value_sensitive(entry #>> '{}'))
+$$;
+
+-- Append-only, as the OCR evidence tables: no UPDATE or TRUNCATE, and a
+-- DELETE only by the OCR functions' owner, of rows whose extraction's content
+-- is already deleted or whose document is sensitive (checked once for the
+-- statement, not for each row).
 create function ocr.reading_corrections_append_only()
 returns trigger
 language plpgsql
 set search_path = pg_catalog, ocr, pg_temp
 as $$
 begin
-  if tg_op = 'DELETE' then
-    if current_user = (select pg_get_userbyid(relowner) from pg_class
-                        where oid = 'ocr.reading_corrections'::regclass)
-       and exists (select 1 from ocr.extractions extraction
-                    where extraction.id = old.extraction_id and extraction.structured_payload = '{}'::jsonb) then
-      return old;
-    end if;
-  end if;
   raise exception using errcode = '55000', message = 'OCR reading corrections are append-only';
 end
 $$;
-create trigger ocr_reading_corrections_append_only before update or delete on ocr.reading_corrections
+create function ocr.reading_corrections_delete_check()
+returns trigger
+language plpgsql
+set search_path = pg_catalog, ocr, pg_temp
+as $$
+begin
+  if exists (select 1 from removed_rows)
+     and (current_user <> (select pg_get_userbyid(relation.relowner) from pg_class relation
+                            where relation.oid = 'ocr.reading_corrections'::regclass)
+       or exists (
+         select 1 from (select distinct removed_rows.document_id, removed_rows.extraction_id from removed_rows) removed
+          where not exists (select 1 from ocr.extractions extraction
+                             where extraction.id = removed.extraction_id
+                               and extraction.structured_payload = '{}'::jsonb)
+            and not ocr.reading_document_sensitive(removed.document_id))) then
+    raise exception using errcode = '55000', message = 'OCR reading corrections are append-only';
+  end if;
+  return null;
+end
+$$;
+create trigger ocr_reading_corrections_append_only before update on ocr.reading_corrections
   for each row execute function ocr.reading_corrections_append_only();
 create trigger ocr_reading_corrections_no_truncate before truncate on ocr.reading_corrections
   for each statement execute function ocr.reading_corrections_append_only();
+create trigger ocr_reading_corrections_delete_check after delete on ocr.reading_corrections
+  referencing old table as removed_rows
+  for each statement execute function ocr.reading_corrections_delete_check();
 
 create function ocr.record_reading_corrections(requested_validation_id uuid)
 returns integer
@@ -348,6 +490,11 @@ declare
   item_reason text;
   item_texts jsonb;
   read_value text;
+  saved_value text;
+  saved_checked boolean;
+  accepted jsonb;
+  accepted_entry jsonb;
+  learning_key bytea;
   handwritten boolean;
   boxes jsonb;
   added integer := 0;
@@ -360,7 +507,7 @@ begin
     raise exception using errcode = '42501', message = 'OCR validation access is required';
   end if;
   select validation.id, validation.job_id, validation.extraction_id, validation.created_at,
-         validation.corrections, job.document_id
+         validation.corrections, validation.accepted_fields, job.document_id
     into validation_row
     from ocr.validations validation
     join ocr.jobs job on job.id = validation.job_id and job.facility_id = validation.facility_id
@@ -371,6 +518,19 @@ begin
   if validation_row.id is null then
     raise exception using errcode = 'P0002', message = 'Validation not found';
   end if;
+  -- A document any reading or review of which touches a sensitive class keeps
+  -- nothing, whatever an earlier review recorded.
+  if ocr.reading_document_sensitive(validation_row.document_id) then
+    delete from ocr.reading_corrections earlier where earlier.document_id = validation_row.document_id;
+    select key_row.key into strict learning_key from ocr.learning_key key_row where key_row.id = 1;
+    delete from ocr.correction_observations earlier
+     where earlier.validation_key in (
+       select public.hmac(convert_to(validation.id::text, 'UTF8'), learning_key, 'sha256')
+         from ocr.validations validation
+         join ocr.jobs job on job.id = validation.job_id
+        where job.document_id = validation_row.document_id);
+    return 0;
+  end if;
   select extraction.structured_payload, extraction.provenance into reading, reading_provenance
     from ocr.extractions extraction
    where extraction.id = validation_row.extraction_id and extraction.job_id = validation_row.job_id
@@ -378,31 +538,18 @@ begin
   items := case when jsonb_typeof(reading -> 'items') = 'array' then reading -> 'items' end;
   pages := case when jsonb_typeof(reading -> 'pages') = 'array' then reading -> 'pages' else '[]'::jsonb end;
   corrections := case when jsonb_typeof(validation_row.corrections) = 'array' then validation_row.corrections end;
+  accepted := case when jsonb_typeof(validation_row.accepted_fields) = 'object' then validation_row.accepted_fields
+    else '{}'::jsonb end;
   -- Nothing to record: no reading items (none read, or the content was deleted) or no correction.
   if items is null or jsonb_array_length(items) = 0 or corrections is null
      or jsonb_array_length(corrections) = 0 then
     return 0;
   end if;
-  -- A reading or review touching a sensitive class records nothing (0172's list).
-  if exists (select 1 from jsonb_array_elements(items) item_entry
-               cross join lateral (
-                 select item_entry ->> 'asWritten' union all select item_entry ->> 'plain'
-                 union all select field_entry.value
-                   from jsonb_each_text(case when jsonb_typeof(item_entry -> 'fields') = 'object'
-                     then item_entry -> 'fields' else '{}'::jsonb end) field_entry) texts(value)
-              where ocr.learning_value_sensitive(texts.value))
-     or exists (select 1 from jsonb_array_elements(pages) page_entry
-                  cross join lateral (
-                    select page_entry ->> 'text'
-                    union all select line ->> 'text'
-                      from jsonb_array_elements(case when jsonb_typeof(page_entry -> 'lines') = 'array'
-                        then page_entry -> 'lines' else '[]'::jsonb end) line) texts(value)
-                 where ocr.learning_value_sensitive(texts.value))
-     or exists (select 1 from jsonb_array_elements(corrections) correction_entry
-                  cross join lateral (values (correction_entry ->> 'oldValue'), (correction_entry ->> 'newValue'),
-                    (correction_entry ->> 'originalValue'), (correction_entry ->> 'correctedValue')) texts(value)
-                 where jsonb_typeof(correction_entry) = 'object' and ocr.learning_value_sensitive(texts.value)) then
-    return 0;
+  -- Under an owner that row-level security limits, the 7-day deletion finds no
+  -- document in a worker session: nothing is saved that nothing would delete.
+  if row_security_active('ehr.documents') then
+    raise exception using errcode = '55000',
+      message = 'OCR reading corrections are not saved: the owner of the OCR functions does not bypass row-level security, so the 7-day deletion would not find them';
   end if;
   reading_provenance := case when jsonb_typeof(reading_provenance) = 'object' then reading_provenance
     else '{}'::jsonb end;
@@ -430,10 +577,10 @@ begin
       from jsonb_array_elements(items) candidate
      where jsonb_typeof(candidate) = 'object' and candidate ->> 'id' = correction ->> 'itemId'
      limit 1;
-    -- Only an item of the reading, and a field that fits its kind.
+    -- Only an item of the reading, never a note, and a field that fits its kind.
     continue when item is null or not coalesce(
       (item ->> 'id') ~ '^it-[0-9a-f]{16}(-[2-9]|-[1-9][0-9]+)?$'
-      and item ->> 'kind' in ('medicine', 'diagnosis', 'allergy', 'note', 'lab_result', 'vital')
+      and item ->> 'kind' in ('medicine', 'diagnosis', 'allergy', 'lab_result', 'vital')
       and (correction ->> 'field' = 'reading'
         or (item ->> 'kind' = 'medicine' and correction ->> 'field' in ('medicationText', 'strengthText',
           'doseText', 'frequencyText'))
@@ -455,6 +602,32 @@ begin
         nullif(btrim(case when jsonb_typeof(item -> 'plain') = 'string' then item ->> 'plain' end), ''),
         case when jsonb_typeof(item -> 'asWritten') = 'string' then item ->> 'asWritten' end)
     end), '');
+    -- The value saved is what the review accepted for that field of that item, where accepted_fields has it;
+    -- otherwise the correction's own new value, which nothing here can check.
+    select candidate into accepted_entry
+      from jsonb_array_elements(case
+        when correction ->> 'field' in ('medicationText', 'strengthText', 'doseText', 'frequencyText')
+          and jsonb_typeof(accepted -> 'medications') = 'array' then accepted -> 'medications'
+        when correction ->> 'field' in ('test', 'result')
+          and jsonb_typeof(accepted -> 'observations') = 'array' then accepted -> 'observations'
+        when correction ->> 'field' = 'reading'
+          and jsonb_typeof(accepted -> 'items') = 'array' then accepted -> 'items'
+        else '[]'::jsonb end) candidate
+     where jsonb_typeof(candidate) = 'object' and candidate ->> 'itemId' = item ->> 'id'
+     limit 1;
+    saved_value := nullif(btrim(case correction ->> 'field'
+      when 'test' then accepted_entry ->> 'testName'
+      when 'result' then coalesce(nullif(btrim(accepted_entry ->> 'valueText'), ''),
+        concat_ws(' ', nullif(btrim(accepted_entry ->> 'value'), ''), nullif(btrim(accepted_entry ->> 'unit'), '')))
+      else accepted_entry ->> (correction ->> 'field') end), '');
+    saved_checked := saved_value is not null;
+    if not saved_checked and jsonb_typeof(coalesce(correction -> 'newValue', correction -> 'correctedValue')) = 'string'
+    then
+      saved_value := coalesce(correction ->> 'newValue', correction ->> 'correctedValue');
+    end if;
+    -- The value read, saved again: not a correction.
+    continue when lower(regexp_replace(btrim(coalesce(saved_value, '')), '\s+', ' ', 'g'))
+      = lower(regexp_replace(btrim(coalesce(read_value, '')), '\s+', ' ', 'g'));
     item_reason := coalesce(
       case when correction ->> 'changeReason' in ('misread', 'clinical_update') then correction ->> 'changeReason' end,
       (select other ->> 'changeReason' from jsonb_array_elements(corrections) with ordinality others(other, ordinal)
@@ -476,17 +649,15 @@ begin
                      where jsonb_typeof(line) = 'object' and line ->> 'id' = cited.line_id
                      limit 1) found on true;
     insert into ocr.reading_corrections (facility_id, document_id, job_id, extraction_id, validation_id, item_id,
-      item_kind, page, field, value_read, value_saved, change_reason, item_box, line_boxes, source_handwritten,
-      reading_confidence, check_reasons, read_by, hard_page, reader_versions, created_at)
+      item_kind, page, field, value_read, value_saved, saved_value_checked, change_reason, item_box, line_boxes,
+      source_handwritten, reading_confidence, check_reasons, read_by, hard_page, reader_versions, created_at)
     values (session_facility, validation_row.document_id, validation_row.job_id, validation_row.extraction_id,
       validation_row.id, item ->> 'id', item ->> 'kind',
       case when jsonb_typeof(item -> 'page') = 'number' and (item ->> 'page') ~ '^[1-9][0-9]{0,4}$'
              and (item ->> 'page')::integer <= 10000 then (item ->> 'page')::integer end,
       correction ->> 'field',
       left(read_value, 500),
-      case when jsonb_typeof(coalesce(correction -> 'newValue', correction -> 'correctedValue')) = 'string'
-        then left(coalesce(correction ->> 'newValue', correction ->> 'correctedValue'), 500) end,
-      item_reason, ocr.reading_box(item -> 'box'), boxes, handwritten,
+      left(saved_value, 500), saved_checked, item_reason, ocr.reading_box(item -> 'box'), boxes, handwritten,
       case when item ->> 'confidence' in ('clear', 'check_carefully') then item ->> 'confidence' end,
       coalesce(array(select reason from jsonb_array_elements_text(case when jsonb_typeof(item -> 'checkReasons') = 'array'
           then item -> 'checkReasons' else '[]'::jsonb end) with ordinality reasons(reason, ordinal)
@@ -522,7 +693,7 @@ begin
     raise exception using errcode = '22023', message = 'Invalid purge limit';
   end if;
   -- The extractions are read under their facility policy, one facility at a
-  -- time; the session is restored afterwards (as 0112's purge).
+  -- time; the session is restored afterwards (as the source purge does).
   session_facility := current_setting('app.facility_id', true);
   for facility in select distinct correction.facility_id from ocr.reading_corrections correction loop
     exit when removed >= requested_limit;
@@ -537,6 +708,11 @@ begin
     removed := removed + deleted;
   end loop;
   perform set_config('app.facility_id', coalesce(session_facility, ''), true);
+  -- Rows no 7-day deletion will ever reach are never left without a word.
+  if removed = 0 and row_security_active('ehr.documents') and exists (select 1 from ocr.reading_corrections) then
+    raise exception using errcode = '55000',
+      message = 'OCR reading corrections cannot be deleted with their reading: the owner of the OCR functions does not bypass row-level security, so the 7-day deletion finds no document';
+  end if;
   return removed;
 end
 $$;
@@ -588,13 +764,18 @@ begin
        select 1 from jsonb_array_elements(requested_observations) entry
         where jsonb_typeof(entry) <> 'object'
            or coalesce((select array_agg(key order by key collate "C") from jsonb_object_keys(entry) key),
-                '{}'::text[]) not in (array['field', 'readDigest', 'suggestValue'],
-                array['doseSpecificFlag', 'field', 'hardPage', 'readBy', 'readDigest', 'readingConfidence',
-                  'sourceHandwritten', 'suggestValue'])
+                '{}'::text[]) not in (array['contextDigest', 'field', 'readDigest', 'suggestValue'],
+                array['contextDigest', 'doseSpecificFlag', 'field', 'hardPage', 'readBy', 'readDigest',
+                  'readingConfidence', 'sourceHandwritten', 'suggestValue'])
            or jsonb_typeof(entry -> 'field') <> 'string'
            or entry ->> 'field' not in ('name', 'strength', 'frequency', 'test', 'unit', 'diagnosis')
            or jsonb_typeof(entry -> 'readDigest') <> 'string'
            or entry ->> 'readDigest' !~ '^[0-9a-f]{64}$'
+           -- A strength, frequency or unit names the medicine or test it was read beside; nothing else does.
+           or case when entry ->> 'field' in ('strength', 'frequency', 'unit')
+                then coalesce(jsonb_typeof(entry -> 'contextDigest') <> 'string'
+                  or entry ->> 'contextDigest' !~ '^[0-9a-f]{64}$', true)
+                else coalesce(jsonb_typeof(entry -> 'contextDigest') <> 'null', true) end
            or jsonb_typeof(entry -> 'suggestValue') not in ('string', 'null')
            or (jsonb_typeof(entry -> 'suggestValue') = 'string'
                and (length(entry ->> 'suggestValue') not between 1 and 120
@@ -614,7 +795,9 @@ begin
     (facility_id, field_class, read_digest, suggest_value, staff_key, validation_key, source_handwritten,
      reading_confidence, dose_specific_flag, read_by, hard_page)
   select session_facility, entry ->> 'field',
-         public.hmac(decode(entry ->> 'readDigest', 'hex'), learning_key, 'sha256'), entry ->> 'suggestValue',
+         public.hmac(decode(entry ->> 'readDigest', 'hex')
+           || coalesce(decode(entry ->> 'contextDigest', 'hex'), ''::bytea), learning_key, 'sha256'),
+         entry ->> 'suggestValue',
          public.hmac(convert_to(actor_account::text, 'UTF8'), learning_key, 'sha256'),
          public.hmac(convert_to(requested_validation_id::text, 'UTF8'), learning_key, 'sha256'),
          case when jsonb_typeof(entry -> 'sourceHandwritten') = 'boolean'
@@ -630,8 +813,8 @@ begin
   -- Retention: 180 days (the evidence window). The worker's sweep purges too.
   delete from ocr.correction_observations old_row
    where old_row.id in (select candidate.id from ocr.correction_observations candidate
-                         where candidate.observed_at < clock_timestamp() - interval '180 days'
-                         order by candidate.observed_at limit 1000);
+                         where candidate.observed_on < (clock_timestamp() at time zone 'UTC')::date - 180
+                         order by candidate.observed_on limit 1000);
   return added;
 end
 $$;
@@ -667,6 +850,10 @@ begin
   select document.id, document.facility_id, document.patient_id, document.status
     into document_row from ehr.documents document where document.id = requested_document_id for update;
   if document_row.id is null then
+    if row_security_active('ehr.documents') then
+      raise exception using errcode = '55000',
+        message = 'The OCR source purge cannot see the document: the owner of the OCR functions does not bypass row-level security';
+    end if;
     raise exception using errcode = 'P0002', message = 'Document not found';
   end if;
   perform 1 from ocr.jobs job where job.document_id = document_row.id order by job.id for update;
@@ -704,7 +891,7 @@ begin
    where job.id = confirmation.job_id and job.document_id = document_row.id
      and (confirmation.reason <> 'Content deleted after 7 days' or confirmation.evidence_reference is not null);
   get diagnostics blanked_confirmations = row_count;
-  -- 0174: the document's reading corrections go with its content.
+  -- The document's reading corrections go with its content.
   delete from ocr.reading_corrections reading_correction where reading_correction.document_id = document_row.id;
   get diagnostics deleted_corrections = row_count;
   perform set_config('app.facility_id', coalesce(session_facility, ''), true);
@@ -741,34 +928,46 @@ begin
   if ocr_owner <> current_user then
     execute format('alter table ocr.reading_corrections owner to %I', ocr_owner);
     execute format('alter function ocr.reading_box(jsonb) owner to %I', ocr_owner);
+    execute format('alter function ocr.reading_document_sensitive(uuid) owner to %I', ocr_owner);
     execute format('alter function ocr.reading_corrections_append_only() owner to %I', ocr_owner);
+    execute format('alter function ocr.reading_corrections_delete_check() owner to %I', ocr_owner);
     execute format('alter function ocr.record_reading_corrections(uuid) owner to %I', ocr_owner);
     execute format('alter function ocr.purge_deleted_reading_corrections(integer) owner to %I', ocr_owner);
     execute format('alter function ocr.correction_capture_test_facility() owner to %I', ocr_owner);
   end if;
-  execute format('create policy reading_corrections_owner on ocr.reading_corrections for all '
-    || 'using (current_user = %L) with check (current_user = %L)', ocr_owner, ocr_owner);
 end
 $$;
+-- The policy compares the running role with the table's owner, not with a
+-- name written here.
+create policy reading_corrections_owner on ocr.reading_corrections for all
+  using (current_user = (select pg_get_userbyid(relation.relowner) from pg_class relation
+                          where relation.oid = 'ocr.reading_corrections'::regclass))
+  with check (current_user = (select pg_get_userbyid(relation.relowner) from pg_class relation
+                               where relation.oid = 'ocr.reading_corrections'::regclass));
 
-revoke all on function ocr.reading_box(jsonb), ocr.reading_corrections_append_only(),
+revoke all on function ocr.reading_box(jsonb), ocr.reading_document_sensitive(uuid),
+  ocr.reading_corrections_append_only(), ocr.reading_corrections_delete_check(),
   ocr.record_reading_corrections(uuid), ocr.purge_deleted_reading_corrections(integer),
   ocr.correction_capture_test_facility() from public;
 
 comment on function ocr.record_reading_corrections(uuid) is
-  '0174: ocr-api records the corrected fields of one accepted validation (its own, of the last 10 minutes), matched to the reading''s items by itemId, with the boxes, flags and versions taken from the reading; nothing for a sensitive reading or review; idempotent.';
+  '0174: ocr-api records the corrected fields of one accepted validation (its own, of the last 10 minutes), matched to the reading''s items by itemId, with the value read, boxes, flags and versions taken from the reading and the value saved from the review''s accepted fields where they hold it; never a note or an unchanged field; for a sensitive document nothing, and its earlier rows and observations are deleted; refused (55000) where the owner does not bypass row-level security; idempotent.';
 comment on function ocr.purge_deleted_reading_corrections(integer) is
-  '0174: the OCR worker deletes reading corrections whose extraction''s content is already deleted, up to the limit.';
+  '0174: the OCR worker deletes reading corrections whose extraction''s content is already deleted, up to the limit; 55000 when rows remain that the 7-day deletion cannot reach (an owner that does not bypass row-level security).';
+comment on function ocr.reading_document_sensitive(uuid) is
+  '0174: whether any reading or review of the document holds a value of a sensitive class (ocr.learning_value_sensitive). Granted to no role.';
+comment on function ocr.reading_corrections_delete_check() is
+  '0174: a delete from ocr.reading_corrections is refused unless the OCR functions'' owner makes it and each row''s reading content is already deleted or its document is sensitive.';
 comment on function ocr.correction_capture_test_facility() is
   '0174: whether the session''s facility is a sealed demo (0098) or sealed QA (0123) facility, which hold fictional records only; ocr-api records corrections in its test_facilities mode only where this is true.';
 comment on function ocr.reading_box(jsonb) is
   '0174: a page-fraction box (left, top, width, height, each 0 to 1) or NULL. Granted to no role.';
 comment on function ocr.reading_corrections_append_only() is
-  '0174: ocr.reading_corrections is append-only; only the OCR functions'' owner deletes a row, once its extraction''s content is deleted.';
+  '0174: ocr.reading_corrections is append-only: refuses every update and truncate.';
 comment on function ocr.record_correction_observations(uuid,jsonb) is
   '0172 (0174: five content-free keys): ocr-api records the corrected fields of one validation (digest of the value read, closed-list value saved or NULL, staff HMAC, and whether the item was handwritten, its confidence, a dose-specific check, who read it and a hard page), after the validation committed, in its own transaction; purges rows older than 180 days.';
 comment on function ocr.purge_worker_source_document(uuid,integer,text) is
-  '0112 (0174: also deletes the document''s reading corrections): the OCR worker purges a claimed document''s OCR content after deleting its source in S3.';
+  '0112 (0174: also deletes the document''s reading corrections, and says so with 55000 when its owner cannot see the document): the OCR worker purges a claimed document''s OCR content after deleting its source in S3.';
 
 -- Grants (the same in runtime-grants.sql's 0174 block). A release applies only
 -- migrations, so the roles that already exist get them here; on a fresh
@@ -810,9 +1009,11 @@ begin
   if mismatch is not null then mismatch := 'attributes of ' || mismatch; end if;
   if mismatch is null and (select count(*) from pg_proc proc
         where proc.oid in ('ocr.reading_box(jsonb)'::regprocedure,
-            'ocr.reading_corrections_append_only()'::regprocedure)
-          and not proc.prosecdef and proc.proowner = ocr_owner and proc.proconfig is not null) <> 2 then
-    mismatch := 'attributes of ocr.reading_box(jsonb) or ocr.reading_corrections_append_only()';
+            'ocr.reading_document_sensitive(uuid)'::regprocedure,
+            'ocr.reading_corrections_append_only()'::regprocedure,
+            'ocr.reading_corrections_delete_check()'::regprocedure)
+          and not proc.prosecdef and proc.proowner = ocr_owner and proc.proconfig is not null) <> 4 then
+    mismatch := 'attributes of ocr.reading_box(jsonb), ocr.reading_document_sensitive(uuid) or a trigger function';
   end if;
   if mismatch is null then
     select string_agg(format('%s to %s', proc.oid::regprocedure, coalesce(grantee.rolname, 'PUBLIC')), '; ')
@@ -821,7 +1022,8 @@ begin
       left join pg_roles grantee on grantee.oid = privilege.grantee
      where proc.pronamespace = 'ocr'::regnamespace
        and proc.proname in ('record_reading_corrections', 'purge_deleted_reading_corrections', 'reading_box',
-         'reading_corrections_append_only', 'record_correction_observations', 'purge_worker_source_document',
+         'reading_document_sensitive', 'reading_corrections_append_only', 'reading_corrections_delete_check',
+         'record_correction_observations', 'purge_worker_source_document',
          'correction_capture_test_facility')
        and privilege.grantee <> proc.proowner
        and (proc.proname, coalesce(grantee.rolname, 'PUBLIC')) not in (
@@ -844,7 +1046,10 @@ begin
   if mismatch is null and (select count(*) from pg_trigger trigger_row
         where trigger_row.tgrelid = 'ocr.reading_corrections'::regclass and not trigger_row.tgisinternal
           and trigger_row.tgenabled = 'O'
-          and trigger_row.tgfoid = 'ocr.reading_corrections_append_only()'::regprocedure) <> 2 then
+          and (trigger_row.tgname, trigger_row.tgfoid) in (
+            ('ocr_reading_corrections_append_only', 'ocr.reading_corrections_append_only()'::regprocedure),
+            ('ocr_reading_corrections_no_truncate', 'ocr.reading_corrections_append_only()'::regprocedure),
+            ('ocr_reading_corrections_delete_check', 'ocr.reading_corrections_delete_check()'::regprocedure))) <> 3 then
     mismatch := 'the append-only triggers of ocr.reading_corrections';
   end if;
   if mismatch is not null then
