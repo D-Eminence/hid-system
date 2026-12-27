@@ -5090,6 +5090,9 @@ redacted; a test the owner has since switched off stays on it. A campaign the se
 503 `OUTREACH_FOLLOW_UPS_BUSY` ("Many people are opening this list right now. Try again in a moment."): each task of
 the API runs two of these reads at a time, so that they never hold every database connection a save needs; the others
 wait their turn, and one that has waited 8 seconds is answered this.
+Through the gateway the browser gets the gateway's own 503 `UPSTREAM_UNAVAILABLE` instead, as for every 503 from
+Outreach (`gateway/nginx.conf.template`), so a website goes by the status and says that many people may be opening
+the list.
 One audit row per read (`outreach.sensitive-follow-ups.read`, resource type `outreach-sensitive-follow-ups`, the
 campaign asked for as the resource when given), with `{ campaignId }` only: never who was listed nor how many, since
 the audit trail is open to people who may not read these results.
@@ -5154,8 +5157,9 @@ or nothing there is unfinished. It names the campaign only, never how many wait 
 - `[]`: every campaign with someone waiting has somebody.
 - Absent: it could not be checked just then, or the API is older. Say nothing; it does not mean that there is none.
 - Otherwise say so above the list, also when the list is empty, for example: "Nobody in Fictional Market Day can see its
-  follow-ups any more, and someone there is still waiting. Ask Health ID support to add someone to that campaign." An
-  admin of the campaign who is still active can add someone too.
+  follow-ups any more, and someone there is still waiting. Ask an admin of that campaign, or Health ID support, to add
+  someone to it." An admin of the campaign who is still active can add someone at once; support's own command
+  (`identity.admin_appoint_outreach_campaign_admin`, 0115) is for outreach groups' campaigns only.
 
 Client: `recordedByName`, `updatedByMembershipId` and `updatedByName` are optional on `OutreachSensitiveTest`, and
 `unattendedCampaigns` on `OutreachSensitiveFollowUpList` (`OutreachUnattendedCampaign`), as an API before 0224 omits them.
