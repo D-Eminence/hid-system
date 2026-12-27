@@ -1,0 +1,359 @@
+\set ON_ERROR_STOP on
+-- Outreach "Recorded by" (0224): who first recorded and last changed a
+-- registration's sensitive results, by name (outreach.sensitive_test_people),
+-- and which campaigns have nobody left who can see their unfinished
+-- follow-ups (outreach.sensitive_follow_ups_unattended). Rollback-only.
+-- Fictional people and places only; ids start 5d0.
+--   1. who gets the names: a member of the campaign who may read the results,
+--      or anyone who may for a registration in no campaign; not a non-member,
+--      another facility, or anyone without the code. Someone who has left is
+--      still named;
+--   2. a campaign is unattended when nobody still active in it may read the
+--      results: left, taken off the staff, disabled, on hold, without the
+--      role, or only a receptionist; a closed campaign too; never one with
+--      nothing open;
+--   3. what counts as open is the "Follow-up needed" list's rule: every state
+--      of the three follow-up fields (outreach-sensitive-follow-ups suite);
+--   4. who may call them, and the retention run left closed;
+--   5. the same people refused by the functions' own checks, under an owner
+--      whom row-level security does not hold (a database migrated by a
+--      superuser), where the policies refuse nobody.
+--
+-- Both functions are SECURITY DEFINER over tables that force row-level
+-- security on their owner too. In production that owner is neither a superuser
+-- nor BYPASSRLS, so a function that forgot it would answer nothing there and
+-- say nothing. To prove them wherever the suite runs, they run here under an
+-- owner that bypasses nothing: the database's own when it is one, otherwise
+-- (CI migrates as a superuser) a role made in this transaction with what they
+-- use, to which they are lent until the ROLLBACK.
+--
+-- Fixtures are inserted with session_replication_role = replica. Every case
+-- then runs as the production Outreach runtime role in the context
+-- outreach-api's transactions set. The suite fails at the end listing every
+-- case whose outcome differs.
+begin;
+
+-- 0. The functions' owner: neither a superuser nor BYPASSRLS.
+do $$
+declare
+  owner_role oid := (select proowner from pg_proc where oid = 'outreach.sensitive_follow_ups_unattended()'::regprocedure);
+begin
+  if (select proowner from pg_proc where oid = 'outreach.sensitive_test_people(uuid)'::regprocedure) <> owner_role
+     or (select relowner from pg_class where oid = 'outreach.campaigns'::regclass) <> owner_role then
+    raise exception 'the functions of 0224 are not owned as the outreach tables are';
+  end if;
+  if (select rolsuper or rolbypassrls from pg_roles where oid = owner_role) then
+    create role outreach_0224_suite_owner nologin nosuperuser nobypassrls noinherit;
+    grant usage on schema outreach, platform, auth, identity to outreach_0224_suite_owner;
+    grant select on outreach.campaigns, outreach.campaign_members, outreach.registration_cases,
+      outreach.registration_sensitive_tests, identity.staff, identity.staff_facility_memberships, auth.accounts
+      to outreach_0224_suite_owner;
+    grant select, insert, delete on outreach.privileged_runs to outreach_0224_suite_owner;
+    grant execute on function outreach.context_allows(uuid, text), outreach.session_campaign_pairs(),
+      outreach.privileged_run_active(text), outreach.begin_privileged_run(text), outreach.end_privileged_run(),
+      auth.membership_has_permission(text, uuid, uuid, text) to outreach_0224_suite_owner;
+    alter function outreach.sensitive_test_people(uuid) owner to outreach_0224_suite_owner;
+    alter function outreach.sensitive_follow_ups_unattended() owner to outreach_0224_suite_owner;
+    raise notice 'outreach-recorded-by: the functions are lent to outreach_0224_suite_owner (owner % bypasses RLS)',
+      owner_role::regrole;
+  else
+    raise notice 'outreach-recorded-by: the functions run as their owner %', owner_role::regrole;
+  end if;
+end $$;
+
+-- Fixtures. Hospital H (5d00...02): campaign 1 with clinician A (n=1), nurse B (n=2), receptionist C (n=3) and nurse E
+-- (n=5), who has left; clinician D (n=4), in no campaign. Hospital H2 (5d00...12): clinician F (n=6) in campaign 2.
+-- Hospital U (5d00...22), for the unattended campaigns: clinician G (n=7), in none of them, receptionist H (n=8), nurse I
+-- (n=9), and six nurses who can no longer read a result (n=10-15). Outreach group O (5d00...32): organiser J (n=16) and
+-- volunteer K (n=17), who has left. Clinic L (5d00...42), for the rule: clinician L (n=18).
+set local session_replication_role = replica;
+create function pg_temp.fid(kind text, n integer) returns uuid language sql immutable as $$
+  select ('5d' || kind || '0000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
+grant execute on function pg_temp.fid(text, integer) to public;
+insert into identity.organizations (id, name, slug)
+select pg_temp.fid('00', n), 'Recorded By ' || name, 'recorded-by-' || slug
+  from (values (1, 'Hospital Group', 'hospital'), (11, 'Other Hospital Group', 'other-hospital'),
+               (21, 'Third Hospital Group', 'third-hospital'), (31, 'Outreach Group', 'outreach-group'),
+               (41, 'Clinic Group', 'clinic')) made(n, name, slug);
+insert into identity.facilities (id, organization_id, name, code, timezone, active, lifecycle_status)
+select pg_temp.fid('00', n + 1), pg_temp.fid('00', n), 'Recorded By Place ' || n, 'RECORDED-BY-' || n, 'Africa/Lagos', true,
+       'verified' from (values (1), (11), (21), (31), (41)) made(n);
+insert into identity.outreach_organisations (organization_id, facility_id, kind, display_name, organiser_account_id,
+  contact_phone_lookup_hmac, contact_phone_ciphertext, contact_key_version, origin, terms_version, terms_accepted_at,
+  status) values
+  (pg_temp.fid('00', 31), pg_temp.fid('00', 32), 'group', 'Recorded By Outreach Group', pg_temp.fid('01', 16),
+   repeat('d', 64), decode(repeat('de', 32), 'hex'), 'k1', 'existing_account', '2026-11-01', clock_timestamp(), 'active');
+create temporary table rb_people (n integer primary key, name text, role_code text, place integer) on commit drop;
+insert into rb_people values
+  (1, 'Ada Clinician', 'clinician', 1), (2, 'Bayo Nurse', 'nurse', 1), (3, 'Chika Receptionist', 'receptionist', 1),
+  (4, 'Dayo Clinician', 'clinician', 1), (5, 'Ebun Former', 'nurse', 1), (6, 'Femi Clinician', 'clinician', 11),
+  (7, 'Gozie Clinician', 'clinician', 21), (8, 'Halima Receptionist', 'receptionist', 21), (9, 'Ife Nurse', 'nurse', 21),
+  (10, 'Jide Left', 'nurse', 21), (11, 'Kemi Off Staff', 'nurse', 21), (12, 'Lola Disabled', 'nurse', 21),
+  (13, 'Musa On Hold', 'nurse', 21), (14, 'Ngozi No Role', 'nurse', 21), (15, 'Obi Unverified', 'nurse', 21),
+  (16, 'Pelumi Organiser', 'outreach_organiser', 31), (17, 'Rita Left', 'outreach_volunteer', 31),
+  (18, 'Sade Clinician', 'clinician', 41);
+insert into auth.accounts (id, subject, email, display_name, status)
+select pg_temp.fid('01', n), 'synthetic:rb-' || n, 'rb-' || n || '@example.invalid', name,
+       case when n in (5, 12) then 'disabled' else 'active' end from rb_people;
+insert into identity.staff (id, account_id, full_name, email, verification_status, default_role, active)
+select pg_temp.fid('02', n), pg_temp.fid('01', n), name, 'rb-' || n || '@example.invalid',
+       case when n = 15 then 'pending' else 'verified' end, role_code, n not in (5, 11) from rb_people;
+insert into identity.staff_facility_memberships (id, staff_id, account_id, organization_id, facility_id,
+  membership_role, app_role, is_primary, active, migration_hold_reason)
+select pg_temp.fid('03', n), pg_temp.fid('02', n), pg_temp.fid('01', n), pg_temp.fid('00', place), pg_temp.fid('00', place + 1),
+       role_code, role_code, true, n not in (5, 10, 17), case when n = 13 then 'Synthetic: on hold' end from rb_people;
+insert into auth.account_roles (id, account_id, role_code, scope_type, membership_id, facility_id, grant_reason,
+  granted_at, revoked_at, revoked_by, revocation_reason)
+select gen_random_uuid(), pg_temp.fid('01', n), role_code, 'facility', pg_temp.fid('03', n), pg_temp.fid('00', place + 1),
+       'Synthetic recorded-by suite role', now() - interval '1 day', case when n in (5, 14) then now() end,
+       case when n in (5, 14) then pg_temp.fid('01', n) end, case when n in (5, 14) then 'Synthetic: role taken back' end
+  from rb_people;
+
+-- A campaign c at a place with these members; a registration c in it, or in none, with one result.
+create function pg_temp.campaign(c integer, at_place integer, campaign_name text, campaign_status text, variadic members integer[])
+returns void language sql as $$
+  insert into outreach.campaigns (id, facility_id, created_by_account_id, created_by_membership_id, name, services, status, starts_at)
+  select pg_temp.fid('07', c), pg_temp.fid('00', at_place + 1), pg_temp.fid('01', n), pg_temp.fid('03', n), campaign_name,
+         array['registration']::text[], campaign_status, now() - interval '1 day'
+    from (select min(n) as n from pg_temp.rb_people where place = at_place) creator;
+  insert into outreach.campaign_members (campaign_id, facility_id, membership_id, role, added_by_account_id, added_by_membership_id)
+  select pg_temp.fid('07', c), pg_temp.fid('00', at_place + 1), pg_temp.fid('03', n), 'enumerator', pg_temp.fid('01', n), pg_temp.fid('03', n)
+    from unnest(members) member(n) where n is not null $$;
+create function pg_temp.register(c integer, at_place integer, campaign integer) returns void language sql as $$
+  insert into outreach.registration_cases (id, facility_id, created_by_account_id, created_by_membership_id, local_command_id,
+    temporary_patient_id, full_name, sex, age_years, phone, campaign_id, created_at)
+  select pg_temp.fid('08', c), pg_temp.fid('00', at_place + 1), pg_temp.fid('01', n), pg_temp.fid('03', n), gen_random_uuid(),
+         'tmp_' || gen_random_uuid(), 'Fictional Person ' || c, 'female', 30, '+23480000' || lpad(c::text, 5, '0'),
+         pg_temp.fid('07', campaign), now() - interval '2 hours'
+    from (select min(n) as n from pg_temp.rb_people where place = at_place) creator $$;
+create function pg_temp.tested(c integer, by_person integer, changed_by integer, test text, result text,
+  given boolean default null, counselled boolean default null, referred text default null) returns void language sql as $$
+  insert into outreach.registration_sensitive_tests (registration_case_id, facility_id, test, result, consented,
+    result_given_in_person, posttest_counselled, referred_to, version, set_version, recorded_by_account_id,
+    recorded_by_membership_id, updated_by_account_id, updated_by_membership_id, idempotency_key, request_sha256)
+  select pg_temp.fid('08', c), pg_temp.fid('00', place + 1), test, result, false, given, counselled, referred, 1, 1,
+         pg_temp.fid('01', by_person), pg_temp.fid('03', by_person), pg_temp.fid('01', changed_by), pg_temp.fid('03', changed_by),
+         'recorded-by-suite-key-01', repeat('a', 64) from pg_temp.rb_people where n = by_person $$;
+select pg_temp.campaign(1, 1, 'Campaign H', 'active', 1, 2, 3, 5), pg_temp.campaign(2, 11, 'Campaign H2', 'active', 6) \g /dev/null
+-- Registration 1 (campaign 1): HIV recorded by nurse E and changed by nurse B, syphilis by clinician A. Registration 2 (no
+-- campaign): by clinician A. Registration 3 at H2: by clinician F. Registration 4 (campaign 1): no result.
+select pg_temp.register(1, 1, 1), pg_temp.register(2, 1, null), pg_temp.register(3, 11, 2), pg_temp.register(4, 1, 1) \g /dev/null
+select pg_temp.tested(1, 5, 2, 'hiv', 'reactive'), pg_temp.tested(1, 1, 1, 'syphilis', 'non_reactive'),
+       pg_temp.tested(2, 1, 1, 'genotype', 'AS'), pg_temp.tested(3, 6, 6, 'hiv', 'non_reactive') \g /dev/null
+set local session_replication_role = origin;
+
+create temporary table rb_cases (seq serial, name text primary key, expected text not null, actual text) on commit drop;
+create function pg_temp.outcome(case_name text, expected text, actual text) returns void language sql as $$
+  insert into pg_temp.rb_cases (name, expected, actual) values (case_name, expected, actual) $$;
+-- A statement as person n through the Outreach runtime, in the context outreach-api's transactions set: its one value
+-- (query) or its row count (else), or the SQLSTATE and message.
+create function pg_temp.as_person(person integer, statement text, at_place integer default null,
+  purpose text default 'direct-care', query boolean default true, runs_as text default 'hid_outreach_api_runtime')
+returns text language plpgsql as $$
+declare answer text; affected bigint;
+begin
+  perform set_config('app.actor_subject', 'synthetic:rb-' || person, true),
+          set_config('app.facility_id', pg_temp.fid('00', 1 + coalesce(at_place,
+            (select place from pg_temp.rb_people where n = person)))::text, true),
+          set_config('app.membership_id', pg_temp.fid('03', person)::text, true),
+          set_config('app.correlation_id', 'outreach-recorded-by-suite', true),
+          set_config('app.purpose_of_use', purpose, true);
+  execute format('set local role %I', runs_as);
+  begin
+    if query then execute statement into answer;
+    else execute statement; get diagnostics affected = row_count; answer := 'rows ' || affected; end if;
+  exception when others then answer := sqlstate || ': ' || sqlerrm; end;
+  reset role;
+  return answer;
+end $$;
+-- The names registration c's results answer person n, and the campaigns answered as unattended, in the order answered.
+create function pg_temp.names(person integer, c integer, at_place integer default null, purpose text default 'direct-care')
+returns text language sql as $$
+  select pg_temp.as_person(person, format('select coalesce(string_agg(right(membership_id::text, 2) || '' '' || display_name, '', ''
+      order by display_name), ''none'') from outreach.sensitive_test_people(%L)', pg_temp.fid('08', c)), at_place, purpose) $$;
+create function pg_temp.unattended(person integer, at_place integer default null, purpose text default 'direct-care')
+returns text language sql as $$
+  select pg_temp.as_person(person, 'select coalesce(string_agg(campaign_name, '', '' order by position), ''none'')
+    from (select row_number() over () as position, page.* from outreach.sensitive_follow_ups_unattended() page) answered',
+    at_place, purpose) $$;
+
+-- 1. Who gets the names.
+select pg_temp.outcome('1a a clinician of the campaign: who first recorded and who last changed each result, one row a person, '
+    || 'the nurse who has left still named', '01 Ada Clinician, 02 Bayo Nurse, 05 Ebun Former', pg_temp.names(1, 1));
+select pg_temp.outcome('1b so does its nurse', '01 Ada Clinician, 02 Bayo Nurse, 05 Ebun Former', pg_temp.names(2, 1));
+select pg_temp.outcome('1c its receptionist, without the code: nobody', 'none', pg_temp.names(3, 1));
+select pg_temp.outcome('1d a clinician outside the campaign: nobody', 'none', pg_temp.names(4, 1));
+select pg_temp.outcome('1e but the names of a registration in no campaign', '01 Ada Clinician', pg_temp.names(4, 2));
+select pg_temp.outcome('1f which the receptionist does not get either', 'none', pg_temp.names(3, 2));
+select pg_temp.outcome('1g another hospital''s clinician: nobody', 'none/none',
+  pg_temp.names(6, 1) || '/' || pg_temp.names(6, 2));
+select pg_temp.outcome('1h nor when naming hospital H', 'none/none', pg_temp.names(6, 1, 1) || '/' || pg_temp.names(6, 2, 1));
+select pg_temp.outcome('1i but its own campaign''s', '06 Femi Clinician', pg_temp.names(6, 3));
+select pg_temp.outcome('1j the nurse who has left: nobody', 'none', pg_temp.names(5, 1));
+select pg_temp.outcome('1k outside direct care: nobody', 'none', pg_temp.names(1, 1, purpose => 'healthcare-operations'));
+select pg_temp.outcome('1l a registration with no result, one that does not exist and none at all', 'none/none/none',
+  pg_temp.names(1, 4) || '/' || pg_temp.names(1, 99) || '/' || pg_temp.names(1, null));
+select pg_temp.outcome('1m a clinician of the campaign changes the HIV result', 'rows 1', pg_temp.as_person(1, format(
+  'update outreach.registration_sensitive_tests set result_given_in_person = true, version = version + 1,
+     set_version = set_version + 1, updated_by_account_id = %L, updated_by_membership_id = %L, idempotency_key = %L,
+     request_sha256 = %L where registration_case_id = %L and test = ''hiv''', pg_temp.fid('01', 1), pg_temp.fid('03', 1),
+  'recorded-by-suite-key-02', repeat('b', 64), pg_temp.fid('08', 1)), query => false));
+select pg_temp.outcome('1n who first recorded it stays named, and who last changed it is now that clinician',
+  '01 Ada Clinician, 05 Ebun Former', pg_temp.names(1, 1));
+
+-- 2. Which campaigns are unattended, at hospital U: one registration each (the campaign's number), its result reactive with
+-- nothing recorded after it, but for 31 (finished), 32 (non-reactive) and 33 (nobody registered).
+set local session_replication_role = replica;
+select pg_temp.campaign(c, 21, name, status, variadic members) from (values
+  (21, 'C01 a nurse', 'active', array[9]), (22, 'C02 a receptionist and a nurse', 'active', array[8, 9]),
+  (23, 'C03 only a receptionist', 'active', array[8]), (24, 'C04 all have left', 'active', array[10]),
+  (25, 'C05 off the staff', 'active', array[11]), (26, 'C06 account disabled', 'active', array[12]),
+  (27, 'C07 on hold', 'active', array[13]), (28, 'C08 role taken back', 'active', array[14]),
+  (29, 'C09 not verified', 'active', array[15]), (30, 'c10 closed, all have left', 'closed', array[8, 10, 11, 12, 13, 14, 15]),
+  (31, 'C11 nothing open: finished', 'active', array[10]), (32, 'C12 nothing open: not reactive', 'active', array[10]),
+  (33, 'C13 nobody registered', 'active', array[10]), (34, 'C14 closed, with a nurse', 'closed', array[9]),
+  (35, 'C15 no member at all', 'active', array[null::integer])) made(c, name, status, members) \g /dev/null
+select pg_temp.register(c, 21, c) from generate_series(21, 35) c where c <> 33 \g /dev/null
+select pg_temp.tested(c, 7, 7, 'hiv', 'reactive') from generate_series(21, 35) c where c not in (31, 32, 33) \g /dev/null
+select pg_temp.tested(31, 7, 7, 'hiv', 'reactive', true, true, 'Fictional Clinic'),
+       pg_temp.tested(32, 7, 7, 'hiv', 'non_reactive') \g /dev/null
+-- One in no campaign, unfinished too: everyone with the code sees it, so it is nobody's to report.
+select pg_temp.register(36, 21, null), pg_temp.tested(36, 7, 7, 'hiv', 'reactive') \g /dev/null
+set local session_replication_role = origin;
+create function pg_temp.at_u() returns text language sql immutable as $$
+  select 'C03 only a receptionist, C04 all have left, C05 off the staff, C06 account disabled, C07 on hold, '
+    || 'C08 role taken back, C09 not verified, c10 closed, all have left, C15 no member at all' $$;
+select pg_temp.outcome('2a a clinician in none of the campaigns: those with nobody who may read a result, by name',
+  pg_temp.at_u(), pg_temp.unattended(7));
+select pg_temp.outcome('2b so does the nurse who attends some', pg_temp.at_u(), pg_temp.unattended(9));
+select pg_temp.outcome('2c none of whose registrations that clinician can see', '0', pg_temp.as_person(7,
+  'select count(*) from outreach.registration_cases where campaign_id is not null'));
+select pg_temp.outcome('2d the receptionist, without the code: nothing', 'none', pg_temp.unattended(8));
+select pg_temp.outcome('2e nor do those who have left, are off the staff, disabled, on hold, without the role or not verified',
+  'none none none none none none', concat_ws(' ', pg_temp.unattended(10), pg_temp.unattended(11), pg_temp.unattended(12),
+    pg_temp.unattended(13), pg_temp.unattended(14), pg_temp.unattended(15)));
+select pg_temp.outcome('2f another hospital''s clinician: nothing of U, by its own facility or by naming U', 'none/none',
+  pg_temp.unattended(6) || '/' || pg_temp.unattended(6, 21));
+select pg_temp.outcome('2g outside direct care: nothing', 'none', pg_temp.unattended(7, purpose => 'healthcare-operations'));
+select pg_temp.outcome('2h hospital H''s campaign is attended', 'none', pg_temp.unattended(4));
+select pg_temp.outcome('2i an answer holds a campaign''s id and name only', 'campaign_id,campaign_name|'
+    || '5d070000-0000-4000-8000-000000000023', pg_temp.as_person(7,
+  $q$select (select string_agg(key, ',' order by position) from json_object_keys((array_agg(row_to_json(page)))[1])
+        with ordinality keys(key, position)) || '|' || min(campaign_id::text)
+      from outreach.sensitive_follow_ups_unattended() page$q$));
+set local session_replication_role = replica;
+insert into outreach.campaign_members (campaign_id, facility_id, membership_id, role, added_by_account_id, added_by_membership_id)
+values (pg_temp.fid('07', 23), pg_temp.fid('00', 22), pg_temp.fid('03', 9), 'health_worker', pg_temp.fid('01', 9), pg_temp.fid('03', 9));
+set local session_replication_role = origin;
+select pg_temp.outcome('2j someone who may read results is added to one: it is attended',
+  replace(pg_temp.at_u(), 'C03 only a receptionist, ', ''), pg_temp.unattended(7));
+select pg_temp.outcome('2k and sees who waits there', '1', pg_temp.as_person(9, format(
+  'select count(*) from outreach.registration_sensitive_tests where registration_case_id = %L', pg_temp.fid('08', 23))));
+set local session_replication_role = replica;
+update identity.staff_facility_memberships set active = false where id = pg_temp.fid('03', 9);
+set local session_replication_role = origin;
+select pg_temp.outcome('2l until they leave, with every campaign they were the last in',
+  'C01 a nurse, C02 a receptionist and a nurse, ' || replace(pg_temp.at_u(), 'C15 no member', 'C14 closed, with a nurse, C15 no member'),
+  pg_temp.unattended(7));
+-- An outreach group: its volunteer has left, and the organiser is in another campaign.
+set local session_replication_role = replica;
+select pg_temp.campaign(51, 31, 'Campaign O one', 'active', 17), pg_temp.campaign(52, 31, 'Campaign O two', 'active', 16),
+       pg_temp.register(51, 31, 51), pg_temp.register(52, 31, 52), pg_temp.tested(51, 17, 17, 'pregnancy', 'positive'),
+       pg_temp.tested(52, 16, 16, 'pregnancy', 'positive') \g /dev/null
+set local session_replication_role = origin;
+select pg_temp.outcome('2m an outreach group''s organiser: the campaign its volunteer left', 'Campaign O one', pg_temp.unattended(16));
+
+-- 3. The rule, at the clinic: a campaign with no member for every state of the three fields of a reactive (101-118) and a
+-- positive result (201-218), and for every other result with nothing recorded (301-313).
+create temporary table rb_states (n integer primary key, given boolean, counselled boolean, referred text) on commit drop;
+insert into rb_states
+select row_number() over (order by given.v desc nulls last, counselled.v desc nulls last, referred.v nulls last), given.v,
+       counselled.v, referred.v
+  from (values (true), (false), (null)) given(v), (values (true), (false), (null)) counselled(v),
+       (values ('Fictional Clinic'), (null)) referred(v);
+set local session_replication_role = replica;
+select pg_temp.campaign(c, 41, 'Rule ' || c, 'active', variadic array[null::integer]), pg_temp.register(c, 41, c),
+       pg_temp.tested(c, 18, 18, test, result, given, counselled, referred)
+  from (select 100 + n, 'anti_hcv', 'reactive', given, counselled, referred from rb_states
+        union all select 200 + n, 'pregnancy', 'positive', given, counselled, referred from rb_states
+        union all select 300 + n, test, result, null, null, null
+          from (values (1, 'hiv', 'non_reactive'), (2, 'hbsag', 'invalid'), (3, 'syphilis', 'not_done'),
+                       (4, 'pregnancy', 'negative'), (5, 'pregnancy', 'invalid'), (6, 'pregnancy', 'not_done'),
+                       (7, 'genotype', 'AA'), (8, 'genotype', 'AS'), (9, 'genotype', 'AC'), (10, 'genotype', 'SS'),
+                       (11, 'genotype', 'SC'), (12, 'genotype', 'CC'), (13, 'genotype', 'invalid')) other(n, test, result))
+       made(c, test, result, given, counselled, referred) \g /dev/null
+set local session_replication_role = origin;
+select pg_temp.outcome('3a open unless given in person, counselled after and referred, for a reactive and a positive result only',
+  (select string_agg('Rule ' || base + n, ', ' order by base, n) from rb_states cross join (values (100), (200)) result(base)
+    where not (given is true and counselled is true and referred is not null)), pg_temp.unattended(18));
+select pg_temp.outcome('3b which is every state but one of each', '34 of 36', (select count(*) from unnest(
+  string_to_array(pg_temp.unattended(18), ', '))) || ' of ' || (select 2 * count(*) from rb_states));
+
+-- 4. Row-level security is in force for the functions' owner, the run is closed again, and who may call them.
+select pg_temp.outcome('4a the functions'' owner itself sees none of the clinic''s registrations outside its run', '0 0',
+  pg_temp.as_person(18, 'select (select count(*) from outreach.registration_cases) || '' ''
+      || (select count(*) from outreach.registration_sensitive_tests)',
+    runs_as => (select pg_get_userbyid(proowner) from pg_proc where oid = 'outreach.sensitive_follow_ups_unattended()'::regprocedure)));
+select pg_temp.outcome('4b the run is closed when the function returns, and a second call in one transaction answers the same',
+  '34 34 f 0', pg_temp.as_person(18, $q$select concat_ws(' ', (select count(*) from outreach.sensitive_follow_ups_unattended()),
+    (select count(*) from outreach.sensitive_follow_ups_unattended()), outreach.privileged_run_active('retention'),
+    (select count(*) from outreach.registration_cases))$q$));
+select pg_temp.outcome('4c no run is left', '0', (select count(*)::text from outreach.privileged_runs
+  where transaction_id = pg_current_xact_id()));
+select pg_temp.outcome('4d only the Outreach runtime (and its login role, a member) may call either', 'hid_outreach_api_runtime,hid_outreach_runtime',
+  (select string_agg(rolname, ',' order by rolname) from pg_roles
+    where rolname like 'hid\_%' and not rolsuper
+      and (has_function_privilege(oid, 'outreach.sensitive_test_people(uuid)', 'EXECUTE')
+           or has_function_privilege(oid, 'outreach.sensitive_follow_ups_unattended()', 'EXECUTE'))
+      and not pg_has_role(oid, (select relowner from pg_class where relname = 'campaigns' and relnamespace = 'outreach'::regnamespace), 'MEMBER')));
+select pg_temp.outcome('4e which still reads no staff name and opens no run by itself',
+  '42501: permission denied for table staff|42501: permission denied for function begin_privileged_run',
+  pg_temp.as_person(1, 'select full_name from identity.staff limit 1') || '|'
+    || pg_temp.as_person(1, 'select outreach.begin_privileged_run(''retention'')'));
+-- It writes the run's row, so outreach-api never calls it in a read-only transaction.
+select pg_temp.outcome('4f in a read-only transaction the unattended campaigns are refused, the names are not',
+  '25006: cannot execute INSERT in a read-only transaction|rows 2', pg_temp.as_person(18,
+    'set local transaction_read_only = on; select * from outreach.sensitive_follow_ups_unattended()', query => false) || '|'
+  || pg_temp.as_person(1, format('select * from outreach.sensitive_test_people(%L)', pg_temp.fid('08', 1)), query => false));
+-- Without these two codes the functions would answer nothing and say nothing.
+select pg_temp.outcome('4g every role that may read sensitive results may read registrations and campaigns', 'none',
+  (select coalesce(string_agg(reader.role_code || ' ' || needed.code, ', '), 'none')
+     from auth.role_permissions reader cross join (values ('outreach.registration.read'), ('outreach.campaign.read')) needed(code)
+    where reader.permission_code = 'outreach.sensitive-test.read'
+      and not exists (select 1 from auth.role_permissions held
+                       where held.role_code = reader.role_code and held.permission_code = needed.code)));
+
+-- 5. The functions' own checks, without the policies: under the suite's user, when it is a superuser.
+select rolsuper as superuser from pg_roles where rolname = current_user \gset
+\if :superuser
+alter function outreach.sensitive_test_people(uuid) owner to current_user;
+alter function outreach.sensitive_follow_ups_unattended() owner to current_user;
+select pg_temp.outcome('5a the names: a clinician of the campaign, and for a registration in none any clinician there',
+  '01 Ada Clinician, 05 Ebun Former|01 Ada Clinician', pg_temp.names(1, 1) || '|' || pg_temp.names(4, 2));
+select pg_temp.outcome('5b not the receptionist, a clinician outside the campaign, or one who has left', 'none none none none',
+  concat_ws(' ', pg_temp.names(3, 1), pg_temp.names(3, 2), pg_temp.names(4, 1), pg_temp.names(5, 1)));
+select pg_temp.outcome('5c nor another hospital''s clinician, by either facility, or anyone outside direct care',
+  'none none none none none', concat_ws(' ', pg_temp.names(6, 1), pg_temp.names(6, 2), pg_temp.names(6, 1, 1),
+    pg_temp.names(6, 2, 1), pg_temp.names(1, 1, purpose => 'healthcare-operations')));
+select pg_temp.outcome('5d the unattended campaigns of the caller''s own facility only', 'Campaign O one|none',
+  pg_temp.unattended(16) || '|' || pg_temp.unattended(4));
+select pg_temp.outcome('5e not to a receptionist, another hospital''s clinician by either facility, or outside direct care',
+  'none none none none', concat_ws(' ', pg_temp.unattended(8), pg_temp.unattended(6), pg_temp.unattended(6, 21),
+    pg_temp.unattended(7, purpose => 'healthcare-operations')));
+\else
+\echo the suite''s user is no superuser: section 5 is left out
+\endif
+
+-- 6. Result.
+do $$
+declare failed text;
+begin
+  select string_agg(format('%s: expected [%s] got [%s]', name, expected, coalesce(actual, 'null')), E'\n' order by seq)
+    into failed from pg_temp.rb_cases where actual is distinct from expected;
+  if failed is not null then
+    raise exception E'Outreach recorded-by suite failed:\n%', failed;
+  end if;
+  raise notice 'Outreach recorded-by suite: % cases passed', (select count(*) from pg_temp.rb_cases);
+end $$;
+
+rollback;

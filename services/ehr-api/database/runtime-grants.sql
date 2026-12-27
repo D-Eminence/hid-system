@@ -2336,3 +2336,12 @@ revoke all on outreach.registration_sensitive_tests, outreach.sensitive_test_set
 revoke all on function outreach.validate_registration_sensitive_tests(),
   outreach.registration_case_sensitive_tests_redact(), outreach.sensitive_test_settings_stamp(),
   outreach.sensitive_tests_enabled(uuid) from public;
+
+-- Outreach "Recorded by" (0224), exactly as 0224 grants them: the Outreach
+-- runtime may ask who first recorded and last changed a registration's
+-- sensitive results, by name, and which campaigns have nobody left who can see
+-- their unfinished follow-ups. Both check the caller themselves, and no other
+-- runtime may call either.
+grant execute on function outreach.sensitive_test_people(uuid), outreach.sensitive_follow_ups_unattended()
+  to hid_outreach_runtime;
+revoke all on function outreach.sensitive_test_people(uuid), outreach.sensitive_follow_ups_unattended() from public;

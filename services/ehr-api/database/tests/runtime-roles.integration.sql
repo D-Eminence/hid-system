@@ -1129,6 +1129,53 @@ begin
 end
 $$;
 
+-- Outreach "Recorded by" (0224), once 0224 is applied: exactly the grants 0224
+-- and its block of runtime-grants.sql give. The bootstrap revokes every runtime
+-- grant in schema outreach before it applies a file, so a grants file without
+-- that block run after 0224 would take the two functions away from the Outreach
+-- runtime; outreach-api goes on without them, with no name beside a result and
+-- no unattended campaign named, and nobody would be told. Here that bootstrap
+-- fails instead. Before 0224 nothing is asked, and a database with only one of
+-- the two fails.
+do $$
+declare
+  runtimes constant text[] := array['hid_identity_runtime', 'hid_ehr_runtime', 'hid_pharmacy_runtime', 'hid_lab_runtime',
+    'hid_ocr_runtime', 'hid_ocr_worker', 'hid_notification_runtime', 'hid_event_dispatcher', 'hid_schema_test_runtime'];
+  functions constant text[] := array['outreach.sensitive_test_people(uuid)', 'outreach.sensitive_follow_ups_unattended()'];
+  role_name text;
+  signature text;
+  grantee_names text[];
+begin
+  if not exists (select 1 from unnest(functions) as name where to_regprocedure(name) is not null) then
+    return;
+  end if;
+  foreach signature in array functions loop
+    if to_regprocedure(signature) is null then
+      raise exception 'outreach recorded by: % is missing (only part of 0224 applied?)', signature;
+    end if;
+    if not has_function_privilege('hid_outreach_runtime', signature, 'EXECUTE') then
+      raise exception 'outreach recorded by: hid_outreach_runtime cannot execute % (a runtime-grants.sql without 0224''s block, after 0224?)',
+        signature;
+    end if;
+    -- And no one else: no other direct EXECUTE grant (PUBLIC included), and no other runtime through membership.
+    select coalesce(array_agg(names.name order by names.name), '{}'::text[]) into grantee_names
+      from (select case when acl.grantee = 0 then 'PUBLIC' else acl.grantee::regrole::text end as name
+              from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
+             where proc.oid = signature::regprocedure and acl.privilege_type = 'EXECUTE'
+               and acl.grantee <> proc.proowner) names;
+    if grantee_names is distinct from array['hid_outreach_runtime'] then
+      raise exception 'outreach recorded by: EXECUTE on % is held by %, not by hid_outreach_runtime alone as 0224 grants it',
+        signature, grantee_names;
+    end if;
+    foreach role_name in array runtimes loop
+      if has_function_privilege(role_name, signature, 'EXECUTE') then
+        raise exception 'outreach recorded by: % may execute %, which 0224 does not grant it', role_name, signature;
+      end if;
+    end loop;
+  end loop;
+end
+$$;
+
 select
   rolname,
   rolcanlogin,
