@@ -192,9 +192,12 @@ export type OutreachSensitiveTestCode = 'hiv' | 'hbsag' | 'anti_hcv' | 'anti_hav
 /**
  * Rapid tests: non_reactive, reactive, invalid, not_done; pregnancy: positive,
  * negative, invalid, not_done; genotype: AA, AS, AC, SS, SC, CC, invalid, not_done.
+ * Every test: declined (0225), the person refused this test: it needs no other
+ * field, never needs follow-up and is as sensitive as a result. Offer it only
+ * when GET sensitive-tests answers offers.declined true. It waits for the DPO.
  */
 export type OutreachSensitiveTestResult = 'non_reactive' | 'reactive' | 'positive' | 'negative' | 'AA' | 'AS' | 'AC'
-  | 'SS' | 'SC' | 'CC' | 'invalid' | 'not_done';
+  | 'SS' | 'SC' | 'CC' | 'invalid' | 'not_done' | 'declined';
 
 /**
  * One test's result as saved (0171). Only the test and its result are required: nothing a person leaves empty stops
@@ -256,7 +259,12 @@ export interface OutreachRegistrationSensitiveTests {
 
 export interface OutreachRegistrationSensitiveTestsResult {
   sensitiveTests: OutreachRegistrationSensitiveTests | null;
-  offers: { sensitiveTests: readonly OutreachSensitiveTestCode[] };
+  offers: {
+    /** The tests on at the facility. */
+    sensitiveTests: readonly OutreachSensitiveTestCode[];
+    /** True when the API saves 'declined' as a result (0225); absent from an API before it. */
+    declined?: boolean;
+  };
 }
 
 export interface LinkOutreachExistingPatient {

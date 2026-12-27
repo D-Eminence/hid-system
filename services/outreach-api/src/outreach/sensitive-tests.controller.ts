@@ -20,8 +20,9 @@ export class SensitiveTestsController {
   constructor(private readonly sensitiveTests: SensitiveTestsService) {}
 
   /**
-   * { sensitiveTests: null | { caseId, version, tests }, offers: { sensitiveTests } } with ETag "<version>" when
-   * any result is recorded; offers.sensitiveTests lists the tests on at the session facility.
+   * { sensitiveTests: null | { caseId, version, tests }, offers: { sensitiveTests, declined: true } } with ETag
+   * "<version>" when any result is recorded; offers.sensitiveTests lists the tests on at the session facility,
+   * offers.declined says that a result may be 'declined' (0225).
    */
   @Get(':caseId/sensitive-tests')
   @RequirePermissions('outreach.sensitive-test.read')

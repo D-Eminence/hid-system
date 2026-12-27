@@ -15,10 +15,13 @@ import { assertSensitiveTestComplete, normalizeSensitiveTests, pregnancyTestNotA
 /** A save's answer: 201 for the first save of a registration's results, 200 for an update or a replay. */
 export interface SensitiveTestsSaveResult { status: 200 | 201; sensitiveTests: RegistrationSensitiveTests }
 
-/** GET's answer: the results (null when none) and the tests on at the session facility. */
+/**
+ * GET's answer: the results (null when none), the tests on at the session facility, and that each test's result may be
+ * 'declined' (0225), so a website offers that choice only to an API that saves it.
+ */
 export interface SensitiveTestsRead {
   sensitiveTests: RegistrationSensitiveTests | null;
-  offers: { sensitiveTests: readonly SensitiveTestCode[] };
+  offers: { sensitiveTests: readonly SensitiveTestCode[]; declined: true };
 }
 
 const ENTRY_COLUMNS = `result,consented,consent_method,guardian_name,consent_notice_version,hiv_pretest_counselled,
@@ -52,7 +55,8 @@ export class SensitiveTestsService {
         'select * from outreach.registration_sensitive_tests where registration_case_id=$1', [caseId])).rows;
       const enabled = await sensitiveTestsEnabled(client, context.facilityId);
       await this.audit.recordWithClient(client, context, 'outreach.registration-sensitive-tests.read', caseId);
-      return { sensitiveTests: registrationSensitiveTests(caseId, rows), offers: { sensitiveTests: enabled } };
+      return { sensitiveTests: registrationSensitiveTests(caseId, rows),
+        offers: { sensitiveTests: enabled, declined: true } };
     });
   }
 
@@ -65,9 +69,9 @@ export class SensitiveTestsService {
    * first (nothing to write), and only then is a new or changed result for a
    * test the owner switched off at the session facility refused (409
    * OUTREACH_SENSITIVE_TEST_OFF), except withdrawing a stored result as
-   * not_done. The Idempotency-Key and digest are kept on each row written: the
-   * same key and body answer the current set (200), the same key with another
-   * body 409 IDEMPOTENCY_CONFLICT.
+   * not_done (not as declined, 0225). The Idempotency-Key and digest are kept
+   * on each row written: the same key and body answer the current set (200),
+   * the same key with another body 409 IDEMPOTENCY_CONFLICT.
    */
   async save(caseId: string, input: SaveRegistrationSensitiveTestsDto, expectedVersion: number | undefined,
     idempotencyKey: string, context: DataAccessContext): Promise<SensitiveTestsSaveResult> {

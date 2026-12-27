@@ -12,21 +12,26 @@ import type { SaveSensitiveTestDto } from './dto/registration-sensitive-tests.dt
  * owner's emergency OFF list; no row means every test on). Never exported,
  * never in a note, a slip, the AI chat
  * or an error report: nothing here logs or echoes a result.
+ *
+ * Every test also takes 'declined' (0225): the person refused this test, where
+ * 'not_done' reads as still to do. It needs no other field, never needs
+ * follow-up, and is as sensitive as a result. Not released before the DPO has
+ * agreed the registration notice's wording.
  */
 export const SENSITIVE_TESTS = Object.freeze(['hiv', 'hbsag', 'anti_hcv', 'anti_hav_igm', 'syphilis', 'pregnancy',
   'genotype'] as const);
 export type SensitiveTestCode = typeof SENSITIVE_TESTS[number];
 
 /** The rapid tests' results (HIV, HBsAg, anti-HCV, hepatitis A IgM, syphilis). */
-export const RAPID_TEST_RESULTS = ['non_reactive', 'reactive', 'invalid', 'not_done'] as const;
-export const PREGNANCY_TEST_RESULTS = ['positive', 'negative', 'invalid', 'not_done'] as const;
-export const GENOTYPE_RESULTS = ['AA', 'AS', 'AC', 'SS', 'SC', 'CC', 'invalid', 'not_done'] as const;
+export const RAPID_TEST_RESULTS = ['non_reactive', 'reactive', 'invalid', 'not_done', 'declined'] as const;
+export const PREGNANCY_TEST_RESULTS = ['positive', 'negative', 'invalid', 'not_done', 'declined'] as const;
+export const GENOTYPE_RESULTS = ['AA', 'AS', 'AC', 'SS', 'SC', 'CC', 'invalid', 'not_done', 'declined'] as const;
 export const SENSITIVE_TEST_RESULTS = Object.freeze([...new Set([...RAPID_TEST_RESULTS, ...PREGNANCY_TEST_RESULTS,
   ...GENOTYPE_RESULTS])]);
 export type SensitiveTestResult = typeof SENSITIVE_TEST_RESULTS[number];
 export const CONSENT_METHODS = ['self', 'guardian'] as const;
 
-/** Each test's results (0171's registration_sensitive_tests_result_ck). */
+/** Each test's results (registration_sensitive_tests_result_ck: 0171's, with 'declined' since 0225). */
 export function resultsOf(test: SensitiveTestCode): readonly SensitiveTestResult[] {
   if (test === 'pregnancy') return PREGNANCY_TEST_RESULTS;
   if (test === 'genotype') return GENOTYPE_RESULTS;

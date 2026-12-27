@@ -104,6 +104,19 @@ describe('OutreachApiClient transport contract', () => {
     expect(read[1].method).toBe('GET');
   });
 
+  it('sends a declined test with nothing else and reads that the API takes it (0225)', async () => {
+    const caseId = '123e4567-e89b-42d3-a456-426614174004';
+    const answer = { sensitiveTests: null, offers: { sensitiveTests: ['hiv', 'syphilis'], declined: true } };
+    global.fetch = jest.fn().mockImplementation(async () => new Response(JSON.stringify(answer),
+      { status: 200, headers: { 'content-type': 'application/json' } }));
+    const client = new OutreachApiClient({ baseUrl: 'https://outreach.test' });
+    await expect(client.getRegistrationSensitiveTests(caseId, context)).resolves.toEqual(answer);
+    await client.saveRegistrationSensitiveTests(caseId, [{ test: 'syphilis', result: 'declined' }], undefined, context,
+      'outreach-sensitive-key-3456');
+    expect(JSON.parse(String((global.fetch as jest.Mock).mock.calls[1][1].body)))
+      .toEqual({ tests: [{ test: 'syphilis', result: 'declined' }] });
+  });
+
   it('reads an incomplete sensitive test refusal\'s test and field, and sends a result with nothing else (0171)',
     async () => {
       const payload = { code: 'OUTREACH_SENSITIVE_TEST_INCOMPLETE', status: 422,
