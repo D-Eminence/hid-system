@@ -400,7 +400,7 @@ export interface ReadingProvenanceExtras {
   counts?: ReadingCounts;
   /**
    * Whenever the dose checks are on (whatever the reading's status): their mode and the table's version and status,
-   * the setting the reading was made under. ocr-api compares it before reusing a reading.
+   * the setting the reading was made under. The OCR API compares it before reusing a reading.
    */
   doseChecks?: DoseChecksProvenance;
   omitted: string[];

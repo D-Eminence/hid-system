@@ -85,7 +85,7 @@ const HOURLY = /^(?:(\d{1,2})(?:hrly|hourly|hr|hrs)|q(\d{1,2})h)$/;
 
 /**
  * Two numbers with only a separator between them ("1-2 hourly", "q2-4h", "2 - 4 hourly", "1.2 hrly", "4/6"): a range
- * or a number that is not whole, never one exact count, so no times a day is taken from it.
+ * or a number that is not whole, never one exact count, so it gives no times a day.
  */
 const NUMBER_RANGE = /\d[\s.,:;/\\~\-\u2010-\u2015]+\d/u;
 

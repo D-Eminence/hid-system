@@ -209,7 +209,7 @@ export const listVersionSchema = z.string().regex(/^[0-9a-f]{16}$/);
 /**
  * provenance.reading.doseChecks: the dose checks' mode and the limits table's version and status, never its content.
  * Whenever the checks are on (OCR_DOSE_CHECKS not off), whatever the reading's status: the setting the reading was
- * made under, which ocr-api compares before reusing a reading. Readings made with the checks off carry no such field.
+ * made under, which the OCR API compares before reusing a reading. Readings made with the checks off carry no such field.
  */
 export const doseChecksProvenanceSchema = z.strictObject({
   mode: z.enum(['fictional_test', 'on']),
