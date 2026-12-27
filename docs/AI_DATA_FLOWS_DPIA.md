@@ -47,16 +47,16 @@ Three related places are outside this inventory:
 
 **Trigger and who triggers it**
 - A patient, signed in to their own record, calls `POST ehr/me/chat` (`patient-records.controller.ts:38-44`).
-- The service checks `AI_ENABLED` first, and refuses with 503 `PATIENT_CHAT_DISABLED` when it is off (`patient-chat.service.ts:66`).
-- The question must be 1 to 500 characters (`patient-chat.service.ts:68`).
+- The service checks `AI_ENABLED` first, and refuses with 503 `PATIENT_CHAT_DISABLED` when it is off (`patient-chat.service.ts:69`).
+- The question must be 1 to 500 characters (`patient-chat.service.ts:71`).
 - Each question makes one or two Claude calls:
-  - a "plan" call (`patient-chat.service.ts:97`);
-  - an "answer" call, only when the plan says records are needed (`patient-chat.service.ts:188`).
+  - a "plan" call (`patient-chat.service.ts:100`);
+  - an "answer" call, only when the plan says records are needed (`patient-chat.service.ts:192`).
 - The whole turn has 60 s (`patient-chat.service.ts:30`).
-- Limits are held in memory, per process (`patient-chat.service.ts:154-168`):
+- Limits are held in memory, per process (`patient-chat.service.ts:157-172`):
   - 10 questions per patient per 5 minutes;
   - one question at a time per patient;
-  - 50 questions in 5 minutes overall, and 4 at once;
+  - 150 questions in 5 minutes overall, and 8 at once, for patients and staff together (`patient-chat.service.ts:31-33`);
   - at most 1000 tracked keys.
 
 **Endpoint and model**
@@ -84,8 +84,8 @@ Three related places are outside this inventory:
   - `authorizedRecords`: each source's `number`, `title` and `content`, and, for records, `kind`, `provenance`, `quality`, `recordedAt`, `effectiveAt` and an `origin` label (`claude-ai.service.ts:136-142`);
   - `currentDate`, `relatedEvidence` (sources from the same encounter), `coverage`, `labComparisons` and `availability`.
 - **How many sources:**
-  - the semantic search keeps at most 12 (`patient-chat.service.ts:266`);
-  - a dated question also adds the earliest and latest records of the kinds it asks about (`patient-chat.service.ts:183-184`);
+  - the semantic search keeps at most 12 (`patient-chat.service.ts:270`);
+  - a dated question also adds the earliest and latest records of the kinds it asks about (`patient-chat.service.ts:187-188`);
   - the hard cap is 60 sources and 90,000 characters (`claude-ai.service.ts:133`).
 - **`content`** is the canonical JSON of the record's title, dates, provenance, quality and fields (`patient-evidence.types.ts:88-89`).
 - **Which records:** they come from the patient variant of the evidence query (`patient-evidence.query.ts:15-58,99-133`), the Lab service (up to 10 pages, `patient-evidence.service.ts:77-85`) and documents (`patient-evidence.service.ts:93`). They are then filtered by `patientEvidence()` (`patient-evidence.policy.ts:1071-1095`):
@@ -103,7 +103,7 @@ Three related places are outside this inventory:
 
 **Which patient**
 - Only the signed-in patient. Row-level security limits rows to that patient, and a row for any other patient stops the request (`patient-evidence.service.ts:30-43`, refusal at `:35`).
-- Every authorization in a turn must be for the same patient (`patient-chat.service.ts:76-83`).
+- Every authorization in a turn must be for the same patient (`patient-chat.service.ts:79-86`).
 - Other people's data can still go out inside free text: clinicians' or relatives' names in notes, imported records and extracted document text.
 
 **Identifiers and redaction**
@@ -117,7 +117,7 @@ Three related places are outside this inventory:
   - the patient's date of birth in many formats (`:373`, patterns at `:318-342`);
   - the patient's own full, first and last names (`:374-386`).
 - It is applied to:
-  - the question and the replayed history (`patient-chat.service.ts:91-94,132-138`);
+  - the question and the replayed history (`patient-chat.service.ts:94-97,135-141`);
   - free-text record fields: note `text`, document and attachment `text`, import `record`, `notes`, `structuredData` and `transcriptionText`, and health profile `medical_notes` or `medicalNotes` (`patient-evidence.policy.ts:46-51,1086-1087`);
   - the titles of notes and imports (`patient-evidence.policy.ts:52`).
 - Name and date of birth are fetched only to drive this redaction (`patient-evidence.service.ts:44-61`).
@@ -134,20 +134,20 @@ Three related places are outside this inventory:
   - encounter type and vital `source`;
   - diagnosis and medication display text, and those records' titles.
   - None of these is in `FREE_TEXT_FIELDS` (`patient-evidence.policy.ts:46-51`). The list comes from #177; that each field reaches the model was **unverified** field by field.
-- Answers saved before questions were cleaned are cleaned only when they are replayed (`patient-chat.service.ts:88-94`).
+- Answers saved before questions were cleaned are cleaned only when they are replayed (`patient-chat.service.ts:91-97`).
 
 **Images:** none are sent. Only text.
 
 **What comes back and where it is stored**
 - The plan comes back as JSON (`claude-ai.service.ts:108-129`). The answer comes back as JSON blocks with citations (`claude-ai.service.ts:175-185`).
 - The response is capped at 100,000 bytes (`claude-ai.service.ts:217`). A patient answer is capped at 3800 characters (`patient-chat-safety.ts:15`, `claude-ai.service.ts:183`).
-- The server adds the follow-up lines for what the answer cites; the model does not (`patient-chat-safety.ts:8-13`, `patient-chat.service.ts:205-210`).
+- The server adds the follow-up lines for what the answer cites; the model does not (`patient-chat-safety.ts:8-13`, `patient-chat.service.ts:209-214`).
 - Saved to `ehr.patient_chat_messages` (`patient-chat-history.service.ts:84-85`; table at `0066_patient_chat_history.sql:8-20`):
   - `question` (the cleaned question);
   - `reply` jsonb (answer, source metadata, coverage);
   - `source_bindings` (ids, versions, hashes).
-- Audit rows store counts only (`patient-chat.service.ts:195-198`).
-- A failure is logged as its category only, with no patient data (`patient-chat.service.ts:116-119`).
+- Audit rows store counts only (`patient-chat.service.ts:199-202`).
+- A failure is logged as its category only, with no patient data (`patient-chat.service.ts:119-122`).
 
 **Retention**
 - Each patient keeps at most the last 10 messages, and nothing older than 30 days (`patient-chat-history.service.ts:34-38`).
@@ -178,7 +178,7 @@ Three related places are outside this inventory:
 **What is sent**
 - The same structure as path A, with the staff rules (`claude-ai.service.ts:65-69`).
 - **No patient-chat policy and no redaction:**
-  - the question and history are sent as typed (`patient-chat.service.ts:133`);
+  - the question and history are sent as typed (`patient-chat.service.ts:136`);
   - records come from the staff variant of the evidence query (`patient-evidence.query.ts:93-97`). It keeps what the patient variant removes (`:110-122`): diagnosis notes, prescription instructions, and the test request's clinical reason and priority (base query at `:29-35`);
   - staff also keep refuted diagnoses, cancelled items (labelled by their status), restricted documents, file names, and the patient's name and date of birth (`staff-evidence.service.ts:14-19`);
   - lab fields include `correctionReason`, and every released current version is read, sensitive or not (`services/lab-api/src/lab/patient-results.service.ts:12-18`);
@@ -210,7 +210,7 @@ Three related places are outside this inventory:
 
 ## C. Patient chat → AWS Bedrock embeddings (ehr-api)
 
-**Trigger:** inside path A, when the plan picks `recordIntent = 'search'` and the patient has records (`patient-chat.service.ts:180`).
+**Trigger:** inside path A, when the plan picks `recordIntent = 'search'` and the patient has records (`patient-chat.service.ts:184`).
 
 **Endpoint, model and region**
 - `BedrockRuntimeClient({ maxAttempts: 1 })`, with **no region in code** (`bedrock-ai.service.ts:8`).
@@ -221,18 +221,18 @@ Three related places are outside this inventory:
 - Input is capped at 6500 characters (`bedrock-ai.service.ts:12`). The timeout is `AI_REQUEST_TIMEOUT_MS` (`bedrock-ai.service.ts:18`).
 
 **What is sent**
-- Up to 4 new record chunks per question (`patient-chat.service.ts:230`). Each is up to 2800 characters of the cleaned record `content`, cut at a 2400-character step (`patient-evidence.types.ts:98-102`).
-- The cleaned question (`patient-chat.service.ts:246`).
-- The profile record (age and sex) is never embedded (`patient-chat.service.ts:216-219`).
+- Up to 4 new record chunks per question (`patient-chat.service.ts:234`). Each is up to 2800 characters of the cleaned record `content`, cut at a 2400-character step (`patient-evidence.types.ts:98-102`).
+- The cleaned question (`patient-chat.service.ts:250`).
+- The profile record (age and sex) is never embedded (`patient-chat.service.ts:220-223`).
 - The records are the same cleaned ones as in path A, with the same redaction and the same remaining risks, and since 0179 they can include discussed results (section G).
 - One patient only. No images.
 
 **What comes back and where it is stored**
 - A 1024-number vector (`bedrock-ai.service.ts:19-27`).
-- Saved to `ehr.patient_evidence_chunks` with **no text** (`patient-chat.service.ts:235-238`; table at `0067_patient_chat_evidence.sql:27-37`). Each row holds `embedding vector(1024)`, `patient_id`, the source kind and id, its version and hash, `chunk_no` and `model_id`.
+- Saved to `ehr.patient_evidence_chunks` with **no text** (`patient-chat.service.ts:239-242`; table at `0067_patient_chat_evidence.sql:27-37`). Each row holds `embedding vector(1024)`, `patient_id`, the source kind and id, its version and hash, `chunk_no` and `model_id`.
 
 **Retention**
-- On every patient search, vectors that no longer match the current cleaned records are deleted (`patient-chat.service.ts:245,271-291`). That includes records now withheld from the patient, for example after a withdrawn mark.
+- On every patient search, vectors that no longer match the current cleaned records are deleted (`patient-chat.service.ts:249,275-295`). That includes records now withheld from the patient, for example after a withdrawn mark.
   - A kind is purged in full only when its coverage is complete. During a Lab outage only stale versions of listed records go.
 - Otherwise vectors are kept until the patient record is deleted (cascade, `0067_patient_chat_evidence.sql:28`). There is no age limit and no scheduled job.
 
@@ -242,19 +242,19 @@ Three related places are outside this inventory:
 
 ## D. Staff chat → AWS Bedrock embeddings (ehr-api)
 
-**Trigger:** inside path B, on a search-type question (`patient-chat.service.ts:180`).
+**Trigger:** inside path B, on a search-type question (`patient-chat.service.ts:184`).
 
 **Endpoint, model and region:** the same client and model key as path C (`bedrock-ai.service.ts:8-18`). The region is not set in code.
 
 **What is sent**
-- Up to 4 chunks per question from the **unredacted** staff records (`patient-chat.service.ts:230`). They include the profile record (name and date of birth), because only patient chat leaves it out (`patient-chat.service.ts:219`).
-- The staff question as typed (`patient-chat.service.ts:246`).
+- Up to 4 chunks per question from the **unredacted** staff records (`patient-chat.service.ts:234`). They include the profile record (name and date of birth), because only patient chat leaves it out (`patient-chat.service.ts:223`).
+- The staff question as typed (`patient-chat.service.ts:250`).
 - One patient only. No images.
 
-**What is stored:** vectors only, in `ehr.staff_evidence_chunks` (`patient-chat.service.ts:235-238`; table at `0070_staff_patient_chat.sql:40-50`).
+**What is stored:** vectors only, in `ehr.staff_evidence_chunks` (`patient-chat.service.ts:239-242`; table at `0070_staff_patient_chat.sql:40-50`).
 
 **Retention**
-- When a record changes, its old-version vectors are deleted (`patient-chat.service.ts:240-242`).
+- When a record changes, its old-version vectors are deleted (`patient-chat.service.ts:244-246`).
 - Otherwise vectors are kept until the patient is deleted (`0070_staff_patient_chat.sql:46`). There is no age limit and no scheduled job.
 
 **Provider-side retention:** **not visible in code**.
@@ -264,7 +264,7 @@ Three related places are outside this inventory:
 ## E. Chat document reading → AWS Textract (ehr-api)
 
 **Trigger**
-- During a records answer in path A or B, `prepareDocuments()` runs (`patient-chat.service.ts:175`, `patient-evidence.service.ts:22-28`). Staff chat runs it only when the user has both document and attachment permissions (`staff-evidence.service.ts:64`).
+- During a records answer in path A or B, `prepareDocuments()` runs (`patient-chat.service.ts:179`, `patient-evidence.service.ts:22-28`). Staff chat runs it only when the user has both document and attachment permissions (`staff-evidence.service.ts:64`).
 - It starts or polls at most 2 documents per question (`patient-attachment-text.service.ts:104-105`).
 - Patient chat reads the patient's imported attachments and their documents classified `phi` (`patient-attachment-text.service.ts:52`).
 - Staff chat reads documents of any classification from completed visits (`patient-attachment-text.service.ts:47-50`).
@@ -384,7 +384,7 @@ Three related places are outside this inventory:
 - **The widening: a marked sensitive result can therefore be sent to Anthropic (path A) and embedded by Bedrock (path C).** It goes with the same cleaning and limits as any other lab result, without `correctionReason`.
 - **Since #426 (staging `0e506f02`, merged into this branch on 8 Dec 2026), the widening covers more results.** #426 holds back a released result whose own value text, unit, reference range (read without the pregnancy words) or specimen type names a sensitive test, and a result of a test with no code (0166's name-only path). Ola's call (#258, 8 Dec 2026): each of these is gated as a sensitive name is, and released only while a clinician's mark is active on its last released version (`services/lab-api/src/lab/patient-results.service.ts:444-451`, `patient-evidence.policy.ts:1044-1064`). So a marked result of that kind can be sent to Anthropic (path A) and embedded by Bedrock (path C), as a marked sensitive result can; unmarked, it is sent nowhere, as #426 leaves it. A test request with no code is never sent, marked or not.
 - **The narrowing:** a critical result is sent only while a mark on its last released version is active (before 0179 it was sent unmarked), and a result from an unfinished visit (an encounter not completed, an Imported paper records visit, a request cancelled or entered in error, or a route that ended wrong patient or entered in error) is not sent at all, marked or not (`0179_lab_result_discussions.sql:1409-1427`, `lab.result_visit_finished`; lab-api's query keeps only rows whose visit is finished, `services/lab-api/src/lab/patient-results.service.ts:480`).
-- The server, not the model, adds "Talk to your doctor about what this result means." to an answer that cites it, and to a later reply in the same conversation (`patient-chat-safety.ts:8,55-76`, `patient-chat.service.ts:99-103,205-210`).
+- The server, not the model, adds "Talk to your doctor about what this result means." to an answer that cites it, and to a later reply in the same conversation (`patient-chat-safety.ts:8,55-76`, `patient-chat.service.ts:102-106,209-214`).
 - Staff chat (paths B and D) is unchanged. Staff already read every released result (`services/lab-api/src/lab/patient-results.service.ts:12,377`).
 
 **Who marks:** a clinician with `lab.result.discuss` and care access to the patient, through `POST lab/patients/:patientId/results/:resultId/discussion`. The mark is withdrawn through `.../discussion/withdrawal`. Clinicians with `lab.result.released.read` list the marks through `GET lab/patients/:patientId/result-discussions` (`services/lab-api/src/lab/result-discussions.controller.ts:22-49`). Since Ola's call 1 on the review of the merge with #426 (8 Dec 2026), the list also offers a result held back only by its own text: for the facility's own results, lab-api asks the database, under the clinician's own read grant, whether the value's text, unit, range or specimen names a sensitive test, and gets the answer only, never the text (`result-discussions.service.ts:68-100`). Nothing new is sent to a provider, and the list's response and audit row carry no result text.
@@ -399,8 +399,8 @@ Three related places are outside this inventory:
 
 **When a mark is withdrawn or the result changes:**
 - The result is held back again.
-- Saved exchanges bound to it are hidden (`patient-chat.service.ts:110-111`).
-- Its patient vectors are deleted at the patient's next search, when Lab coverage is complete (`patient-chat.service.ts:271-291`).
+- Saved exchanges bound to it are hidden (`patient-chat.service.ts:113-114`).
+- Its patient vectors are deleted at the patient's next search, when Lab coverage is complete (`patient-chat.service.ts:275-295`).
 - What Anthropic or Bedrock already received cannot be recalled from HID. Provider-side retention is as in paths A and C: **not visible in code**.
 
 ---
