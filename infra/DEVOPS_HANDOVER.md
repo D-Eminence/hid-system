@@ -430,12 +430,15 @@ aws s3 cp s3://health-identity-tfstate-a9a5ea0aaedf638c8a164acb43/health-identit
 - **`SERVICE_ROLLED_BACK`**: a service did not start on its new version and AWS
   put the old one back, so patients still have the old one. Read that service's
   log group for the cause before anyone applies it again. Terraform still wants
-  the new version, so this job answers `CHANGES_NEED_CLOUDSHELL` until `dev` has
-  a fix, or no longer has the change: either one makes a new revision, which the
-  plan shows. The page then says `an older revision runs now, so what the newer
-  one changed comes back too`: check that this is what you want. Do it before the
-  next backend release of that service. After that release the running revision is
-  the newest, and the page can no longer tell.
+  the new version, so this job answers `CHANGES_NEED_CLOUDSHELL` to every plan
+  until `dev` changes that service's task definition: with a fix, or by taking
+  the change out. Either one makes a new revision, which the plan shows. The page
+  then says `an older revision runs now, so what the newer one changed comes back
+  too, unless this plan removes it`: check that this is what you want. Do it
+  before the next backend release of that service. After that release the running
+  revision is the newest, and the page can no longer tell. A fix somewhere else,
+  such as the target group's health check, makes no new revision, so it needs
+  CloudShell.
 - **It names `errored.tfstate`**: Terraform changed AWS but could not save its
   record. Nobody should plan or apply until that copy has been looked at.
 

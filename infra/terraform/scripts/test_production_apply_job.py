@@ -504,6 +504,18 @@ class PlanThenApply(JobTestCase):
         self.assertEqual(code, 1)
         for text in ('TERRAFORM_FAILED', 'Do not re-run', 'could not be saved'): self.assertIn(text, public)
 
+    def test_a_cancel_while_saving_the_state_does_not_lose_it(self):
+        self.prepared(); self.world(fail_apply=True, errored_state=True)
+        real, tried = c.AWS.call, []
+        def interrupted(aws, service, operation, *args, **options):
+            if (service, operation) == ('s3api', 'put-object'):
+                tried.append(1)
+                if len(tried) == 1: raise KeyboardInterrupt
+            return real(aws, service, operation, *args, **options)
+        with patch.object(c.AWS, 'call', interrupted): code, public = self.run_job('apply')
+        self.assertEqual(code, 1); self.assertNotIn('could NOT be saved', public)
+        self.assertEqual(self.world()['saved'][job.STATE_BUCKET+'/'+job.RUNS_PREFIX+'42/errored.tfstate'], 'SECRET-state')
+
     def test_a_failing_apply_is_reported_as_failing(self):
         self.world(fail_apply=True, errored_state=True); self.prepared()
         code, public = self.run_job('apply')
@@ -537,6 +549,8 @@ class Prepare(JobTestCase):
         gone = row('module.old.aws_s3_bucket.SECRET', 'aws_s3_bucket', ['delete'], {'bucket': 'SECRET'})
         public = self.stops('CHANGES_NEED_CLOUDSHELL', plans=[{'resource_changes': [*KEPT, service(desired_count=2), KMS, gone]}])
         self.assertIn('Changes that need CloudShell: 2 (not listed', public)
+        # After a rollback, CloudShell would start the failed version again. So first the reasons.
+        self.assertIn('The reasons are at the end of the private file named on this page. Read them before anyone applies this commit from CloudShell.', public)
         for name in ('aws_kms_key', 'aws_s3_bucket', 'module.old'): self.assertNotIn(name, public)
         self.assertEqual(self.world()['lease'], {})
         saved = self.world()['saved'][job.STATE_BUCKET+'/'+job.RUNS_PREFIX+'42/plan.txt']
@@ -550,7 +564,9 @@ class Prepare(JobTestCase):
         self.assertNotIn(SERVICE, public)
 
     def test_a_service_on_an_older_revision_is_named_on_the_page(self):
-        said = SERVICE+': desired_count, task_definition, an older revision runs now, so what the newer one changed comes back too\n'
+        said = SERVICE+': desired_count, task_definition, an older revision runs now, so what the newer one changed comes back too, unless this plan removes it\n'
+        handover = ' '.join((REPO/'infra/DEVOPS_HANDOVER.md').read_text().split())
+        self.assertIn('`'+job.OLDER_RUNS+'`', handover)
         self.assertNotIn('older revision', self.prepared())
         self.world(plans=[{'resource_changes': [task(), released(1, REVISION+'3', desired_count=2)]}])
         self.assertIn(said, self.prepared())
@@ -705,6 +721,12 @@ class AllowedChanges(unittest.TestCase):
         legacy = service(desired_count=2); legacy['change']['before']['name'] = legacy['change']['after']['name'] = 'hid-staging-gateway'
         self.refuses(other, legacy)
 
+    def test_another_aws_region_is_refused(self):
+        # The provider writes the region of every resource into the plan. The role may write in one only.
+        self.accepts(log_filter(region='eu-west-1'), 'log_group_name', 'name', 'pattern', 'region')
+        elsewhere = alarm(); elsewhere['change']['before']['region'] = elsewhere['change']['after']['region'] = 'us-east-1'
+        self.refuses(alarm(('create',), region='us-east-1'), log_filter(region='us-east-1'), log_filter(unknown={'region': True}), elsewhere)
+
     def test_a_new_filter_does_not_write_to_a_metric_that_an_alarm_measures(self):
         new = lambda name, space='n': log_filter(metric_transformation=[{'namespace': space, 'name': name, 'value': '0'}])
         self.accepts(new('m', 'other'), 'log_group_name', 'metric_transformation', 'name', 'pattern')
@@ -827,6 +849,7 @@ class AllowedChanges(unittest.TestCase):
         for kind, rules in re.findall(r'^    (\w+)\s+= \[\n(.*?)^    \]$', block, re.M | re.S):
             for text in re.findall(r'Resource\s+= "arn:[^"]*?(?::log-group:|:alarm:|:service/hid-production/|:s3:::)([^"]+)"', rules):
                 limits.setdefault(kind, set()).add(text)
+        self.assertEqual(re.search(r'arn_suffix\s+= "([^:"]+):', roles).group(1), c.REGION)
         self.assertEqual(limits, {kind: {prefix+'*'} for kind, (_, prefix) in job.WRITABLE.items()})
         for environment in (job.PLAN_ENVIRONMENT, job.APPLY_ENVIRONMENT): self.assertIn('"'+environment+'"', roles)
         for key, arn in job.ROLES.items():

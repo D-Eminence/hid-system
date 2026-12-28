@@ -25,7 +25,7 @@ import signal
 import sys
 import tempfile
 import production_release_infrastructure as helper
-from production_deployment_core import (ACCOUNT, AWS, OWNER_ID, GitHub, Lease, ReleaseError, canonical, now,
+from production_deployment_core import (ACCOUNT, AWS, OWNER_ID, REGION, GitHub, Lease, ReleaseError, canonical, now,
                                         require, sha, timestamp)
 
 # The GitHub user ID of the one person whose Approve counts. None keeps the job off.
@@ -76,7 +76,7 @@ ONE_OFF = ('database-migration', 'identity-promotion')
 STEERING = re.compile(r'(NODE|NGINX|LD|OPENSSL|SSL_CERT|AWS)_.*|.*_PROXY|PATH', re.IGNORECASE)
 # The data sources that run a program while planning. Any other one is refused.
 EXTERNAL = {'data.external.release_state', 'data.external.production_ownership'}
-OLDER_RUNS = 'an older revision runs now, so what the newer one changed comes back too'
+OLDER_RUNS = 'an older revision runs now, so what the newer one changed comes back too, unless this plan removes it'
 FEWER_TASKS = 'would run fewer tasks'
 ADDRESS = re.compile(r'[A-Za-z0-9_.-]+(?:\[(?:[0-9]+|"[A-Za-z0-9_.:/-]+")\][A-Za-z0-9_.-]*)*')
 VARIABLE = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
@@ -100,7 +100,8 @@ HELP = {
     'DEV_BRANCH_NOT_LOCKED': 'Branch dev needs a ruleset: pull request with a code owner approval, stale approvals dismissed on a new push, no force push, no deletion.',
     'APPROVAL_NOT_RECORDED': 'GitHub has no approval of this run by the approver.',
     'PLAN_EXPIRED': 'The approved plan is more than 4 hours old. Start a new run.',
-    'CHANGES_NEED_CLOUDSHELL': 'The plan has changes this job may not make. Nothing was changed. The owner applies this commit from CloudShell.',
+    'CHANGES_NEED_CLOUDSHELL': 'The plan has changes this job may not make. Nothing was changed. The reasons are at the end of the private file named on this page. '
+                               'Read them before anyone applies this commit from CloudShell.',
     'SERVICE_WOULD_RUN_FEWER_TASKS': 'The plan would stop tasks that a service runs now. Nothing was changed.',
     'INFRASTRUCTURE_PLAN_CHANGED_REVIEW_REQUIRED': 'The plan made after Approve differs from the approved one.',
     'UNEXPECTED_FAILURE': 'The end of the private log names the error.',
@@ -228,6 +229,7 @@ def judge(row, index):
     differs = {k for k in {*before, *after}-hidden if filled({k: before.get(k)}) != filled({k: after.get(k)})}
     if name == 'update': differs |= hidden
     allow(allowed[name] is None or differs <= allowed[name], 'other settings change: '+', '.join(sorted(differs-(allowed[name] or set()))))
+    allow(after.get('region') in (None, REGION), 'the AWS role of this job may write only in '+REGION)
     if row['type'] in WRITABLE:
         key, prefix = WRITABLE[row['type']]
         allow((after.get(key) or '').startswith(prefix), 'the AWS role of this job may not write that name')
@@ -511,7 +513,8 @@ def apply(folder):
         say('## Cancelled', '', 'Nothing was changed.' if unchanged else '**Do not re-run this.** Part of the change may be live.', '',
             *([STATE_NOT_SAVED, ''] if broken.is_file() else []), 'The release lease may still be held. Check it: '+LEASE_STEPS, '',
             'The full report follows, if GitHub leaves enough time.')
-    kept = broken.is_file() and save_private(broken, 'errored.tfstate')
+    # The only record of what Terraform changed, so a second try if a cancel cuts the first one off.
+    kept = broken.is_file() and any(save_private(broken, 'errored.tfstate') for _ in range(2))
     saved = transcript.is_file() and save_private(transcript, 'apply.txt')
     log = 'Full log (private, owner only): '+('`'+private_name('apply.txt')+'`' if saved else 'could not be saved')
     if failure is None:
