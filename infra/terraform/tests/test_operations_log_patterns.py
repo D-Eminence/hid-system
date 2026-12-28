@@ -101,6 +101,8 @@ class ServerProblemFilter(unittest.TestCase):
             '{"event":"hid.server_problem","status":503,"code":"PLATFORM_CONTROL_UNAVAILABLE"}',
             '{"event":"hid.server_problem","status":500,"code":"INTERNAL_ERROR"}',
             '{"event":"hid.server_problem","status":502,"code":"NOVU_PROVIDER_FAILED"}',
+            # support-api failure-reporting.mjs, for each chat message it answers 503.
+            '{"event":"hid.server_problem","status":503,"code":"SUPPORT_BOT_UNAVAILABLE"}',
             '{"event":"hid.server_problem","status":503,"code":"UNCODED_SERVER_PROBLEM"}',
             '{"event":"hid.server_problem","status":500,"code":"UNCODED_SERVER_PROBLEM"}',
         ]:

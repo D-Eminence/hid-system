@@ -37,9 +37,10 @@ locals {
   # The gateway is nginx and writes no application lines.
   abnormality_log_groups = { for name, group in var.service_log_groups : name => group if name != "gateway" }
 
-  # Services that write hid.server_problem: the six ProblemDetails filters and
-  # notification-api's ServerErrorReportingFilter. support-api writes none.
-  problem_services   = ["identity-api", "ehr-api", "lab-api", "pharmacy-api", "ocr-api", "outreach-api", "notification-api"]
+  # Services that write hid.server_problem: the six ProblemDetails filters,
+  # notification-api's ServerErrorReportingFilter and support-api's
+  # failure-reporting.mjs (each chat message it answers 503).
+  problem_services   = ["identity-api", "ehr-api", "lab-api", "pharmacy-api", "ocr-api", "outreach-api", "notification-api", "support-api"]
   problem_log_groups = { for name, group in var.service_log_groups : name => group if contains(local.problem_services, name) }
 
   # One sweep filter per log group that carries at least one monitored sweep.
