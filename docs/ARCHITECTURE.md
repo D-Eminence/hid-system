@@ -500,7 +500,10 @@ the DPO's approval of recording sensitive results "under those safeguards"
   write it); `outreach.sensitive_tests_enabled(facility)` answers the seven
   tests minus that facility's list. The trigger and outreach-api refuse a
   result for a test switched off there (`OUTREACH_SENSITIVE_TEST_OFF`);
-  withdrawing a stored result as `not_done` stays possible.
+  withdrawing a stored result as `not_done` stays possible. The refusal
+  covers the follow-up of a result already stored: while a test is off, that
+  a person was told, counselled or referred is kept on paper, and they stay
+  on the "Follow-up needed" list (below) until it is on again and recorded.
 * **Declined (0225; waits for the DPO).** Not released before the DPO has
   agreed the registration notice's wording. One of the clinical lead's three
   outreach extras (#258): a person may refuse one test, and `not_done` reads as
@@ -532,7 +535,35 @@ the DPO's approval of recording sensitive results "under those safeguards"
   the AI chat or error reports; audit rows name ids only. The website shows
   them only when a registration is opened, never in lists, cards or queue
   panels (at most "Sensitive results waiting to send: N", with no values),
-  as the clinical lead advised.
+  as the clinical lead advised. The one list built from them, "Follow-up
+  needed" (next), names no test and no result.
+* **Follow-up needed (no migration).** Because nothing left empty stops a
+  save, a reactive or positive result can be stored before the person was
+  told, counselled or referred. `GET /outreach/sensitive-follow-ups`
+  (`outreach.sensitive-test.read`) lists those people, longest waiting first,
+  so that none is forgotten, and every entry of a registration's results says
+  what is still missing (`followUpNeeded`, `followUpMissing`;
+  INTERFACE_CONTRACT §48.8.1). The rule is one function (`followUpMissing`)
+  and the same rule in the list's one statement; nothing is stored, so a
+  recorded follow-up, a correction, a withdrawal or a redaction takes a
+  person off the list by itself, and a test the owner switched off stays on
+  it. The list answers who, since when and which of the three fields is
+  missing, and never the test, the result or how many there are, because it
+  may be open on a phone in a crowd. Row-level security alone decides who is
+  listed (0171's read policy; the registration's facility and campaign
+  membership); outreach-api runs the statement as its own runtime role, with
+  no SECURITY DEFINER function, no new grant and no new permission. Each read
+  writes one audit row with the campaign asked for and nothing the list
+  answered, not even how many: administrators read the audit trail and may
+  not read these results, and a count that rose after a save would tell them
+  what was saved. Online only: the website never keeps the list on a phone.
+  Its cost follows the number of unfinished results, not the size of the
+  facility, so it needs no index of its own; the read policy is asked for
+  each of them. So that these reads never hold every database connection a
+  save needs, one task runs two of them at a time and the rest wait their
+  turn, 8 seconds at most (`OUTREACH_FOLLOW_UPS_BUSY`). Asking the permission
+  once for each query instead needs a later, signed migration of the read
+  policy.
 * **Age of consent.** 18, confirmed by the clinical lead: under 18 a parent or
   legal guardian gives permission (a caregiver who is not a legal guardian
   cannot), with no "mature minor" exception; an under-18 without a parent or
