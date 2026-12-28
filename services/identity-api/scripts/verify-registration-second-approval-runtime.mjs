@@ -237,20 +237,67 @@ try {
   assert.deepEqual([withNewest.version, withNewest.candidates.length, withNewest.candidates[0].patientId], [3, 61, newest]);
   assert.equal((await decide('approver', withNewest, 201)).version, 4);
 
+  // 5. A listed patient gets one verified NIN: of two registrations linked to them at once, one is, and the other stays
+  //    open. It is still so on another try, and it can be registered as a new patient.
+  const twin = { firstName: 'Taiwo', lastName: `Linked${letters}`, dateOfBirth: '1988-05-06' };
+  const onRecord = randomUUID(), merged = randomUUID();
+  await pool.query(`insert into identity.patients (id, hid_code, first_name, last_name, full_name, dob, status, source_system)
+    select id, code, 'Taiwo', $3, 'Taiwo ' || $3, $4::date, 'active', 'hid'
+      from (values ($1::uuid, $5), ($2::uuid, $6)) patient(id, code)`,
+    [onRecord, merged, twin.lastName, twin.dateOfBirth, hid('RT'), hid('RT')]);
+  const twins = [];
+  for (let n = 0; n < 2; n += 1) twins.push(await open('approver', (await withNin('desk', twin)).caseId));
+  for (const view of twins) assert.deepEqual([view.status, listed(view)], ['review_required', [onRecord, merged].sort()]);
+  const verifiedNins = async (patientId) => Number((await pool.query(`select count(*) from identity.patient_identifiers
+    where patient_id = $1 and identifier_type = 'nin' and verified and revoked_at is null`, [patientId])).rows[0].count);
+  const both = await Promise.all(twins.map((view, n) => as(['approver', 'colleague'][n], 'post', `/${view.caseId}/link-existing`)
+    .set('Idempotency-Key', `runtime-approval-${run}-link-${n}`).send({ patientId: onRecord, expectedVersion: view.version,
+      reason: 'The same person as the one listed', purpose: 'healthcare-operations' })));
+  assert.deepEqual(both.map(({ status }) => status).sort(), [201, 409]);
+  assert.equal(both.find(({ status }) => status === 409).body.code, 'PATIENT_ALREADY_HAS_NIN');
+  assert.equal(await verifiedNins(onRecord), 1);
+  const left = twins[both.findIndex(({ status }) => status === 409)];
+  assert.equal((await link('approver', left, onRecord, 409)).code, 'PATIENT_ALREADY_HAS_NIN');
+  //    Nor to a listed patient who is no longer active.
+  await pool.query("update identity.patients set status = 'inactive' where id = $1", [merged]);
+  assert.equal((await link('approver', left, merged, 409)).code, 'PATIENT_NOT_A_REVIEW_CANDIDATE');
+  assert.equal(await verifiedNins(merged), 0);
+  const stillOpen = await open('approver', left.caseId);
+  assert.deepEqual([stillOpen.status, stillOpen.version], ['review_required', left.version]);
+  assert.equal((await decide('approver', stillOpen, 201)).status, 'approved_new_identity');
+
+  // 6. Two registrations of one person, nobody listed for either, approved at once: the second finds the patient
+  //    the first made, and opening it lists them.
+  const same = { firstName: 'Zainab', lastName: `Twice${letters}`, dateOfBirth: '1996-09-10' };
+  const pair = [await withNin('desk', same), await withNin('desk', same)];
+  for (const registration of pair) assert.equal(registration.status, 'pending_new_identity_approval');
+  const decided = await Promise.all(pair.map((registration, n) => as(['approver', 'colleague'][n], 'post', `/${registration.caseId}/approve-new`)
+    .set('Idempotency-Key', `runtime-approval-${run}-pair-${n}`).send({ expectedVersion: registration.version,
+      reason: 'Seen with their card at the desk', purpose: 'healthcare-operations' })));
+  assert.deepEqual(decided.map(({ status }) => status).sort(), [201, 409]);
+  assert.equal(decided.find(({ status }) => status === 409).body.code, 'REGISTRATION_NEW_MATCH_FOUND');
+  assert.equal(await active(same), 1);
+  const waiting = await open('approver', pair[decided.findIndex(({ status }) => status === 409)].caseId);
+  assert.deepEqual([waiting.status, waiting.version, listed(waiting)],
+    ['review_required', 2, [decided.find(({ status }) => status === 201).body.patient.patientId]]);
+
   // On record: each refusal with the case, and who listed whom.
   const refusals = (await pool.query(`select details ->> 'code' as code, count(*)::integer as n from audit.events
     where action = 'identity.registration-case.approve-new' and facility_id = $1 and outcome = 'denied' group by 1 order by 1`,
     [ids.facility])).rows;
-  assert.deepEqual(refusals, [{ code: 'REGISTRATION_NEW_MATCH_FOUND', n: 6 }, { code: 'REGISTRATION_REVIEW_SECOND_PERSON_REQUIRED', n: 1 }]);
+  assert.deepEqual(refusals, [{ code: 'REGISTRATION_NEW_MATCH_FOUND', n: 7 }, { code: 'REGISTRATION_REVIEW_SECOND_PERSON_REQUIRED', n: 1 }]);
   const events = (await pool.query(`select case_id::text as "caseId", details from identity.registration_case_events
     where facility_id = $1 and event_type = 'review_required' and details ? 'newlyListed' order by id`, [ids.facility])).rows;
   assert.deepEqual(events, [{ caseId: started.caseId, details: { newlyListed: 1, candidateCount: 2 } },
     { caseId: alone.caseId, details: { newlyListed: 1, candidateCount: 1 } },
     { caseId: crowded.caseId, details: { newlyListed: 40, candidateCount: 60 } },
-    { caseId: crowded.caseId, details: { newlyListed: 1, candidateCount: 61 } }]);
+    { caseId: crowded.caseId, details: { newlyListed: 1, candidateCount: 61 } },
+    { caseId: waiting.caseId, details: { newlyListed: 1, candidateCount: 1 } }]);
 
   process.stdout.write(JSON.stringify({ status: 'passed', scope: 'local-synthetic-only', role: 'hid_identity_api_runtime',
     registered_since: { refused_until_opened: true, listed_once: true, older_reading_refused: true, linked: true },
     nobody_listed: { refused_until_opened: true, under_review: true, second_person: true },
-    nobody_new: 'unchanged', many_listed: { all_listed: true, registered_since: 'listed first' }, refusals }) + '\n');
+    nobody_new: 'unchanged', many_listed: { all_listed: true, registered_since: 'listed first' },
+    one_nin_each: { linked_at_once: true, another_refused: true, no_longer_active_refused: true, still_open: true },
+    approved_at_once: { one_registered: true, the_other_listed: true }, refusals }) + '\n');
 } finally { if (app) await app.close(); await pool.end(); }

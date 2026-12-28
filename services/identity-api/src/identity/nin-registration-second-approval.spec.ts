@@ -12,6 +12,7 @@ import { NinRegistrationService } from './nin-registration.service';
  * together, over HTTP, in verify-registration-second-approval-runtime.mjs.
  * Fictional people only.
  */
+const withoutNin = readFileSync(join(__dirname, '../../../ehr-api/database/migrations/0130_desk_registration_without_nin.sql'), 'utf8');
 const suite = readFileSync(join(__dirname, '../../../ehr-api/test/database/registration-second-approval.integration.sql'), 'utf8')
   .replace(/\s+/g, ' ');
 /** The people with the case's date of birth, as findNewMatches reads them. */
@@ -147,6 +148,26 @@ describe('approving a NIN registration under review as a new patient (0177)', ()
     }
   });
 
+  it('searches after 0130\'s lock on the date of birth, as a desk registration without a NIN does', async () => {
+    const { service, statements } = setup({});
+    await service.approveNew(caseId, input, key, context(approver));
+    const locked = statements.findIndex(({ sql }) => sql.includes("pg_advisory_xact_lock(hashtextextended('no-nin-registration-dob:'"));
+    expect(statements[locked]!.values).toEqual(['1990-03-04']);
+    expect(statements.findIndex(({ sql }) => PEOPLE.test(sql))).toBe(locked + 1);
+    // 0130 takes it with the same key.
+    expect(withoutNin).toContain("pg_advisory_xact_lock(hashtextextended('no-nin-registration-dob:' || requested_dob::text, 0))");
+  });
+
+  it.each([
+    ['under review', {}],
+    ['with nobody listed', { status: 'pending_new_identity_approval', candidate_count: '0' }],
+  ])('gives the new patient the contact the desk recorded, for a case %s', async (_case, row) => {
+    const { service, wrote } = setup({ ...row, has_contact: true });
+    await service.approveNew(caseId, input, key, context(approver));
+    const copies = wrote().filter(({ sql }) => sql.startsWith('insert into identity.patient_facility_contacts'));
+    expect(copies.map(({ values }) => values)).toEqual([[wrote()[0]!.values[0], caseId, approver, 'membership']]);
+  });
+
   it('dates its events with the version the decision gives the case', async () => {
     const { service, wrote } = setup({ row_version: '4' });
     await service.approveNew(caseId, { ...input, expectedVersion: 4 }, key, context(approver));
@@ -159,6 +180,67 @@ describe('approving a NIN registration under review as a new patient (0177)', ()
     const { service, wrote } = setup({ status });
     await expect(service.approveNew(caseId, input, key, context(approver))).rejects.toMatchObject({ status: 409 });
     expect(wrote()).toEqual([]);
+  });
+});
+
+describe('linking a NIN registration to a listed patient', () => {
+  const caseId = '7d3b6a52-6f1e-4a8e-9b0c-1d2e3f4a5b6d';
+  const patientId = '0f9e8d7c-6b5a-4c3d-8e2f-1a0b9c8d7e6f';
+  const input = { patientId, expectedVersion: 4, reason: 'The same person as the one listed', purpose: 'healthcare-operations' as const };
+  const context = { actor: { subject: 'synthetic:approver', accountId: 'account', permissions: ['identity.registration.approve'],
+    facility: { organizationId: 'organization' } }, facilityId: 'facility', membershipId: 'membership', correlationId: 'correlation',
+    purposeOfUse: 'healthcare-operations' } as unknown as DataAccessContext;
+
+  function setup(chosen: { active: boolean; has_another_nin: boolean } | undefined) {
+    const statements: Array<{ sql: string; values: unknown[] }> = [];
+    let stored: Record<string, unknown> = { id: caseId, status: 'review_required', row_version: '4', resolved_patient_id: null,
+      resolved_hid_code: null, candidate_count: '2', nin_ciphertext: Buffer.alloc(32), nin_lookup_hmac: 'a'.repeat(64),
+      nin_last4: '8901', nin_key_version: 'k1', verification_provider: 'deterministic-test', verification_reference: 'ref',
+      verified_at: new Date(), nin_verified: true, has_contact: false, review_idempotency_key: null, review_request_sha256: null };
+    const query = jest.fn(async (sql: string, values: unknown[] = []) => {
+      const text = sql.replace(/\s+/g, ' ').trim();
+      statements.push({ sql: text, values });
+      if (/^select 1 from identity\.patient_identifiers/.test(text)) return { rows: [], rowCount: 0 };
+      if (text.includes('has_another_nin')) return { rows: chosen ? [chosen] : [], rowCount: chosen ? 1 : 0 };
+      if (/^update identity\.registration_cases/.test(text)) {
+        stored = { ...stored, status: 'linked_existing', row_version: '5', resolved_patient_id: values[0], resolved_hid_code: 'HID-QX2K2M' };
+      }
+      return { rows: [stored], rowCount: 1 };
+    });
+    const database = { withTransaction: jest.fn(async (_context: unknown, action: (client: unknown) => unknown) => action({ query })) };
+    const audit = { recordWithClient: jest.fn(async () => undefined), record: jest.fn(async () => undefined) };
+    const service = new NinRegistrationService(database as never, audit as never, {} as never, {} as never, {} as never);
+    return { service, statements, audit };
+  }
+  const at = (statements: Array<{ sql: string }>, start: string) => statements.findIndex(({ sql }) => sql.startsWith(start));
+
+  it('links an active patient without another NIN, and dates its events with the version the decision gives the case', async () => {
+    const { service, statements } = setup({ active: true, has_another_nin: false });
+    await expect(service.linkExisting(caseId, input, 'link-key-000000000001', context)).resolves.toMatchObject({
+      status: 'linked_existing', version: 5, patient: { patientId, hid: 'HID-QX2K2M' } });
+    const events = statements.filter(({ sql }) => sql.startsWith('insert into identity.outbox_events'));
+    expect(events).toHaveLength(2);
+    for (const { values } of events) expect(values).toContain(5);
+    // Asked once the NIN is written: that waits for whoever is changing this patient, and the question then sees it.
+    const [locked, added, asked] = [at(statements, "select pg_advisory_xact_lock(hashtextextended('registration-link:'"),
+      at(statements, 'insert into identity.patient_identifiers'), statements.findIndex(({ sql }) => sql.includes('has_another_nin'))];
+    expect(statements[locked]!.values).toEqual([patientId]);
+    expect(statements[asked]!.values).toEqual([patientId, 'a'.repeat(64)]);
+    expect([added, asked]).toEqual([locked + 1, locked + 2]);
+  });
+
+  it.each([
+    ['who has another verified NIN', { active: true, has_another_nin: true }, 'PATIENT_ALREADY_HAS_NIN', 'This patient already has a verified NIN.'],
+    ['who is no longer active', { active: false, has_another_nin: false }, 'PATIENT_NOT_A_REVIEW_CANDIDATE', 'The selected patient was not a reviewed candidate'],
+    ['who can no longer be read', undefined, 'PATIENT_NOT_A_REVIEW_CANDIDATE', 'The selected patient was not a reviewed candidate'],
+  ])('refuses a patient %s, and leaves the case as it is', async (_who, chosen, code, message) => {
+    const { service, statements, audit } = setup(chosen);
+    const refusal = await service.linkExisting(caseId, input, 'link-key-000000000002', context).catch((error: unknown) => error);
+    expect(refusal).toMatchObject({ code, message });
+    expect((refusal as { getStatus(): number }).getStatus()).toBe(409);
+    expect(at(statements, 'update identity.registration_cases')).toBe(-1);
+    expect(at(statements, 'insert into identity.outbox_events')).toBe(-1);
+    expect(audit.recordWithClient).not.toHaveBeenCalled();
   });
 });
 
@@ -178,7 +260,7 @@ describe('reading a registration under review by its reference (0177)', () => {
   const fields = [...Object.keys(shown), 'createdByMe', 'gender'];
 
   async function read(accountId: string, permissions: string[], row: Record<string, unknown> = {}, people: unknown[] = [],
-    meanwhile: Record<string, unknown> = {}) {
+    meanwhile: Record<string, unknown> = {}, gone: string[] = []) {
     const statements: string[] = [];
     const written: Array<{ sql: string; values: unknown[] }> = [];
     let stored: Record<string, unknown> = { id: caseId, status: 'review_required', row_version: '1', resolved_patient_id: null,
@@ -188,6 +270,7 @@ describe('reading a registration under review by its reference (0177)', () => {
       const text = sql.replace(/\s+/g, ' ').trim();
       statements.push(text);
       if (/^(insert|update)/.test(text)) written.push({ sql: text, values });
+      if (text.startsWith('insert into identity.registration_case_candidates')) return { rows: [], rowCount: gone.includes(String(values[1])) ? 0 : 1 };
       if (text.endsWith('for update')) stored = { ...stored, ...meanwhile };
       if (/^update identity\.registration_cases/.test(text)) {
         stored = { ...stored, status: 'review_required', row_version: String(Number(stored.row_version) + 1), candidate_count: '2' };
@@ -263,8 +346,9 @@ describe('reading a registration under review by its reference (0177)', () => {
       { sql: expect.stringMatching(/^insert into identity\.registration_case_events .*'review_required'/), values: [caseId, account,
         'membership', 'facility', JSON.stringify({ newlyListed: 1, candidateCount })] },
     ]);
-    // The database suite sends the same two writes, word for word.
-    expect(suite).toContain(written[0]!.sql.replace(/^.*?(insert into)/, '$1').replace(/ values .*/, ''));
+    // The database suite sends the same two writes.
+    expect(suite).toContain(written[0]!.sql.replace(/ select .*/, ''));
+    expect(written[0]!.sql).toMatch(/from identity\.patients patient where patient\.id = \$2::uuid and patient\.status = 'active'$/);
     expect(suite).toContain("set status = 'review_required', row_version = row_version + 1, updated_at = clock_timestamp()");
     // The case is locked before the search, so two approvers list a match once.
     expect(statements.findIndex((sql) => sql.endsWith('for update'))).toBeLessThan(statements.findIndex((sql) => PEOPLE.test(sql)));
@@ -277,6 +361,18 @@ describe('reading a registration under review by its reference (0177)', () => {
     expect(written.map(({ values }) => values[1]).slice(0, 2)).toEqual(['since', 'namesake']);
     expect(written[3]!.values[4]).toBe(JSON.stringify({ newlyListed: 2, candidateCount: 3 }));
     expect(audited.details).toMatchObject({ newlyListed: 2 });
+  });
+
+  it('leaves out a patient who is no longer active by the time they are listed', async () => {
+    const people = [...found, human('namesake', 'Tunde', 'Fictional')];
+    const one = await read(reader, [write, approve], {}, people, {}, ['since']);
+    expect(one.answer).toMatchObject({ status: 'review_required', version: 2 });
+    expect(one.written.at(-1)!.values[4]).toBe(JSON.stringify({ newlyListed: 1, candidateCount: 2 }));
+    expect(one.audited.details).toMatchObject({ newlyListed: 1 });
+    const none = await read(reader, [write, approve], {}, people, {}, ['since', 'namesake']);
+    expect(none.answer).toMatchObject({ status: 'review_required', version: 1 });
+    expect(none.written.filter(({ sql }) => !sql.startsWith('insert into identity.registration_case_candidates'))).toEqual([]);
+    expect(none.audited.details).not.toHaveProperty('newlyListed');
   });
 
   it('writes nothing when everyone who matches is listed', async () => {
