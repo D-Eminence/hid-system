@@ -229,3 +229,20 @@ export function withdrawnPatientEntryChunksSql(chunksTable: string): string {
 export function withdrawnPatientEntryDocumentChunksSql(chunksTable: string): string {
   return `delete from ${chunksTable} chunk where chunk.patient_id = $1 and chunk.source_kind = 'patient_entry_document' and not exists (select 1 from ehr.patient_entry_documents_effective file where file.id = chunk.source_id and file.patient_id = chunk.patient_id and file.status = 'available')`;
 }
+
+/** How many of the 12 pieces a search question reads may come from the patient's files before the others have their place. */
+const PATIENT_FILE_PIECES = 4;
+
+/**
+ * The patient's search question while the snapshot holds a photo or file they
+ * added (0183): the 12 pieces closest to the question, as the search without
+ * files, but at most PATIENT_FILE_PIECES of them from files until every other
+ * record's piece has its place. A file can hold up to 200,000 characters of
+ * text, so without this one long file could take all 12. Where the others
+ * leave room, files fill it. $1 patient, $2 model, $3 the current bindings, $4
+ * the question's vector. The database suite
+ * (patient-entry-documents.integration.sql) runs this exact text.
+ */
+export function nearestChunksWithPatientFilesSql(chunksTable: string): string {
+  return `select source_kind,source_id,chunk_no from (select source_kind,source_id,chunk_no,embedding<=>$4::vector distance,row_number() over(partition by source_kind='patient_entry_document' order by embedding<=>$4::vector) place from ${chunksTable} where patient_id=$1 and model_id=$2 and normalizer_version=1 and source_kind||':'||source_id::text||':'||source_version||':'||source_hash=any($3::text[])) nearest order by (source_kind='patient_entry_document' and place>${PATIENT_FILE_PIECES}),distance limit 12`;
+}

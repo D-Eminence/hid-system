@@ -16,7 +16,7 @@ import { PatientChatHistoryService, type ChatReply } from './patient-chat-histor
 import { citedNumbers,conversationLines,patientLines,withPatientLines } from './patient-chat-safety';
 import { redactIdentifiers } from './patient-evidence.policy';
 import { patientEntriesEnabled } from '../patient-entries/patient-entries.flag';
-import { withdrawnPatientEntryChunksSql, withdrawnPatientEntryDocumentChunksSql } from '../patient-entries/patient-entries.query';
+import { nearestChunksWithPatientFilesSql, withdrawnPatientEntryChunksSql, withdrawnPatientEntryDocumentChunksSql } from '../patient-entries/patient-entries.query';
 import { patientEntryFilesEnabled } from '../patient-entries/patient-entry-files.flag';
 
 const NO_GROUNDED_ANSWER = 'I could not verify an answer from the available records.';
@@ -254,7 +254,10 @@ export class PatientChatService {
     if(patient)await this.purgePatientChunks(request,access,records,currentKeys,all,coverage);
     const vector=await this.bedrock.embed(question,signal);
     const current=await access.authorize(request);
+    // With a file the patient added (0183) in the snapshot, files take at most their share of the 12 pieces until every
+    // other record's has its place; without one, the statement is as it was.
     const ranked=await access.transaction(current,request.correlationId,async client=>(await client.query(
+      records.some(r=>r.kind==='patient_entry_document')?nearestChunksWithPatientFilesSql(access.chunksTable):
       `select source_kind,source_id,chunk_no from ${access.chunksTable}
        where patient_id=$1 and model_id=$2 and normalizer_version=1
        and source_kind||':'||source_id::text||':'||source_version||':'||source_hash=any($3::text[])

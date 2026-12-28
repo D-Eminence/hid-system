@@ -50,7 +50,9 @@
 --      patient_entry_document is a source kind of both chunk
 --      tables; ehr-api's cleanup statement (withdrawnPatientEntryDocumentChunksSql)
 --      deletes a removed record's file vectors under the patient's
---      row-level security and keeps an available file's.
+--      row-level security and keeps an available file's; a search question's
+--      closest pieces (nearestChunksWithPatientFilesSql) hold at most 4 of
+--      files until the other records have their place.
 --  11. Audit: action names, the patient actor, numbers only (never a name). The
 --      doctor's download is a view in the patient's access log.
 set plpgsql.variable_conflict = error;
@@ -245,13 +247,17 @@ end $$;
 create function pg_temp.vector() returns public.vector language sql as $$
   select ('[' || array_to_string(array_fill(0::real, array[1024]), ',') || ']')::public.vector;
 $$;
+-- A vector at this distance from the first axis, for the closest pieces.
+create function pg_temp.vector_near(off_axis numeric) returns public.vector language sql as $$
+  select ('[1,' || off_axis || ',' || array_to_string(array_fill(0::real, array[1022]), ',') || ']')::public.vector;
+$$;
 create temporary table e7_ids (name text primary key, id uuid not null);
 grant all on e7_ids to public;
 grant execute on function pg_temp.as_ehr_patient(text, text, text, text, text),
   pg_temp.as_staff(text, text, text, text, text), pg_temp.as_scanner(text), pg_temp.sqlstate_of(text),
   pg_temp.as_p(integer, text), pg_temp.add_entry(text, text),
   pg_temp.intent(uuid, text, text, bigint, text, text, text, text), pg_temp.open_file(uuid, integer, integer),
-  pg_temp.complete(uuid, uuid, text, bigint, text), pg_temp.vector() to public;
+  pg_temp.complete(uuid, uuid, text, bigint, text), pg_temp.vector(), pg_temp.vector_near(numeric) to public;
 
 -- Fixtures. Accounts e7a1...: 1 patient S, 2 patient N (the limits), 4 another
 -- patient O, 6 the doctor D. The scanner's account is 0105's seed.
@@ -980,6 +986,55 @@ begin
        where source_kind = 'patient_entry_document') is distinct from file_s::text then
     raise exception 'The cleanup did not delete exactly the removed record''s file vectors';
   end if;
+end $$;
+
+-- 10 (cont.) A search question's closest pieces (ehr-api's
+-- nearestChunksWithPatientFilesSql, this exact text) as S, with a file of 35
+-- pieces that are all closer to the question than any letter: at most 4 of
+-- the 12 are the file's until every letter has its place, and the file fills
+-- what is left; nothing for another patient.
+do $$
+declare
+  nearest constant text := $q$select source_kind,source_id,chunk_no from (select source_kind,source_id,chunk_no,embedding<=>$4::vector distance,row_number() over(partition by source_kind='patient_entry_document' order by embedding<=>$4::vector) place from ehr.patient_evidence_chunks where patient_id=$1 and model_id=$2 and normalizer_version=1 and source_kind||':'||source_id::text||':'||source_version||':'||source_hash=any($3::text[])) nearest order by (source_kind='patient_entry_document' and place>4),distance limit 12$q$;
+  patient_s constant uuid := 'e7b10000-0000-4000-8000-000000000001';
+  file_s uuid := (select id from e7_ids where name = 'file_s');
+  question text := pg_temp.vector_near(0)::text;
+  current_keys text[];
+  answered text;
+begin
+  perform pg_temp.as_p(1, 'e7-chunks-0002');
+  insert into ehr.patient_evidence_chunks (patient_id, source_kind, source_id, source_version, source_hash, chunk_no,
+    model_id, embedding)
+  select patient_s, 'patient_entry_document', file_s, '1', repeat('b', 64), piece, 'e7-nearest',
+    pg_temp.vector_near(0.30 + piece * 0.001) from generate_series(0, 34) piece
+  union all
+  select patient_s, 'note', ('e7f90000-0000-4000-8000-0000000000' || lpad(letter::text, 2, '0'))::uuid, '1', repeat('c', 64),
+    0, 'e7-nearest', pg_temp.vector_near(0.50 + letter * 0.001) from generate_series(1, 10) letter;
+  -- Six letters are current: 4 of the file, the six, then 2 more of the file.
+  select array_agg(distinct source_kind || ':' || source_id || ':' || source_version || ':' || source_hash) into current_keys
+    from ehr.patient_evidence_chunks where model_id = 'e7-nearest'
+     and (source_kind <> 'note' or right(source_id::text, 2)::integer <= 6);
+  execute 'select string_agg(case source_kind when ''note'' then ''letter '' || right(source_id::text, 2)::integer
+      else ''file '' || chunk_no end, '', '' order by ordinality) from (select picked.*, row_number() over () ordinality from ('
+    || nearest || ') picked) numbered' into answered using patient_s, 'e7-nearest', current_keys, question;
+  if answered is distinct from
+       'file 0, file 1, file 2, file 3, letter 1, letter 2, letter 3, letter 4, letter 5, letter 6, file 4, file 5' then
+    raise exception 'The closest pieces with six letters: %', answered;
+  end if;
+  -- All ten: the file keeps its 4, the closest eight letters take the rest.
+  select array_agg(distinct source_kind || ':' || source_id || ':' || source_version || ':' || source_hash) into current_keys
+    from ehr.patient_evidence_chunks where model_id = 'e7-nearest';
+  execute 'select string_agg(source_kind || '' '' || pieces, '', '' order by source_kind) from (select source_kind, count(*) pieces from ('
+    || nearest || ') picked group by source_kind) counted' into answered using patient_s, 'e7-nearest', current_keys, question;
+  if answered is distinct from 'note 8, patient_entry_document 4' then
+    raise exception 'The closest pieces with ten letters: %', answered;
+  end if;
+  perform pg_temp.as_p(4, 'e7-chunks-0003');
+  execute 'select count(*)::text from (' || nearest || ') picked' into answered
+    using patient_s, 'e7-nearest', current_keys, question;
+  if answered <> '0' then raise exception 'O ranks % of S''s pieces', answered; end if;
+  perform pg_temp.as_p(1, 'e7-chunks-0004');
+  delete from ehr.patient_evidence_chunks where model_id = 'e7-nearest';
 end $$;
 reset role;
 
