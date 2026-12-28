@@ -2,11 +2,15 @@
 // checking, and counted in every other case. The worker's own lists are used, so services/ocr-worker must be built.
 // Fictional text only; each case gives the name and the shown text as the worker builds them.
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import path from 'node:path';
 import { test } from 'node:test';
+import { DEFAULT_WORKER_DIR } from '../lib/kit.mjs';
+import { loadListNames, wordsBehindListName } from '../lib/list-names.mjs';
 import { renderMarkdown, scoreDocument, scoreRun } from '../score.mjs';
 
 const LINES = ['DEMO HOSPITAL', 'Working diagnosis: HTN', 'Hb: 9.3 g/dL', 'Tab Ferrous sulphate 200mg tds', 'Tab Flagyl 400mg ON',
-  'Hypertension', 'UTI', 'Inj Adrenaline 1mg stat'];
+  'Dx: Hypertension', 'Dx: UTI', 'Inj Adrenaline 1mg stat'];
 const boxAt = (line) => ({ left: 0.1, top: 0.05 * line, width: 0.5, height: 0.02 });
 const medicine = (name, strength, frequency, form = 'Tab') => ({ name, strength, form, route: null, frequency, duration: null, status: 'new' });
 const KEY_FIELDS = [[2, 'diagnosis', 'Working diagnosis: HTN', { name: 'HTN', status: 'suspected' }],
@@ -101,6 +105,96 @@ test('a list name for another condition, test or medicine than the paper says is
     // Another reading of the word, even a listed one, is not a list name.
     [2, 'HTN? (or DM?)', 'Working diagnosis: HTN? (or DM?)'],
   ]);
+});
+
+const FIELD = { medicine: 'name', diagnosis: 'name', lab_result: 'test' };
+/** Whether a list name is left out of the count: the paper's lines, the item's own words, its name and its shown text. */
+const leftOut = (kind, paper, asWritten, name, plain) => wordsBehindListName({ kind, asWritten, plain, fields: { [FIELD[kind]]: name },
+  checkReasons: PICTURE }, [paper].flat()) !== null;
+
+test('a list name for a part of the name on the paper is counted', () => {
+  const HTN_NAME = 'hypertension? (Hypertensive diseases)';
+  const DIABETES = 'Diabetes? (Diabetes mellitus)';
+  const HB = 'Hb? (haemoglobin)';
+  for (const [kind, paper, asWritten, name, plain] of [
+    ['diagnosis', 'Dx: Threatened miscarriage', 'Threatened miscarriage', 'miscarriage? (Spontaneous abortion)',
+      'Threatened miscarriage? (Spontaneous abortion)'],
+    ['diagnosis', 'Dx: Threatened miscarriage', 'miscarriage', 'miscarriage? (Spontaneous abortion)', 'miscarriage? (Spontaneous abortion)'],
+    ['diagnosis', 'Dx: Diabetes insipidus', 'Dx: Diabetes insipidus', DIABETES, 'Dx: Diabetes? (Diabetes mellitus) insipidus'],
+    ['diagnosis', 'Dx: Diabetes insipidus', 'Dx: Diabetes', DIABETES, 'Dx: Diabetes? (Diabetes mellitus)'],
+    ['diagnosis', 'Dx: Diabetes, insipidus', 'Diabetes', DIABETES, DIABETES],
+    ['diagnosis', 'Dx: Diabetes (insipidus)', 'Diabetes', DIABETES, DIABETES],
+    ['diagnosis', ['Dx: Diabetes', 'insipidus'], 'Dx: Diabetes', DIABETES, 'Dx: Diabetes? (Diabetes mellitus)'],
+    ['diagnosis', ['Dx: Diabetes', 'Insipidus'], 'Dx: Diabetes', DIABETES, 'Dx: Diabetes? (Diabetes mellitus)'],
+    ['diagnosis', ['Dx: Diabetes', 'type 2, on diet'], 'Dx: Diabetes', DIABETES, 'Dx: Diabetes? (Diabetes mellitus)'],
+    ['diagnosis', 'Gestational hypertension', 'hypertension', HTN_NAME, HTN_NAME],
+    ['diagnosis', ['Dx: Gestational', 'hypertension'], 'hypertension', HTN_NAME, HTN_NAME],
+    // The same words twice on the page, once in a longer name: which one was read is not certain.
+    ['diagnosis', ['Dx: hypertension', 'PMH: Gestational hypertension'], 'hypertension', HTN_NAME, HTN_NAME],
+    ['lab_result', 'Hb genotype: AS', 'Hb genotype: AS', HB, 'Hb? (haemoglobin) genotype: AS'],
+    ['lab_result', 'Hb genotype: AS', 'Hb: AS', HB, 'Hb? (haemoglobin) AS'],
+    ['lab_result', 'Hb: genotype AS', 'Hb: genotype AS', HB, 'Hb? (haemoglobin) genotype AS'],
+    ['lab_result', 'Hb electrophoresis: AS', 'Hb electrophoresis: AS', HB, 'Hb? (haemoglobin) electrophoresis: AS'],
+    ['lab_result', 'Stool M/C/S: nil', 'Stool M/C/S: nil', 'M/C/S? (microscopy, culture and sensitivity)',
+      'Stool M/C/S? (microscopy, culture and sensitivity) nil'],
+    ['lab_result', ['STOOL', 'M/C/S: nil'], 'M/C/S: nil', 'M/C/S? (microscopy, culture and sensitivity)',
+      'M/C/S? (microscopy, culture and sensitivity) nil'],
+    ['medicine', 'Tab Panadol Extra 500mg tds', 'Tab Panadol Extra 500mg tds', 'Panadol (paracetamol)',
+      'Tab Panadol (paracetamol) Extra 500mg tds'],
+    ['medicine', 'Tab Panadol 500mg Extra tds', 'Tab Panadol 500mg tds', 'Panadol (paracetamol)', 'Tab Panadol (paracetamol) 500mg tds'],
+    ['medicine', 'Tab Panadol 500mg + 65mg tds', 'Tab Panadol 500mg tds', 'Panadol (paracetamol)', 'Tab Panadol (paracetamol) 500mg tds'],
+  ]) assert.equal(leftOut(kind, paper, asWritten, name, plain), false, `${[paper].flat().join(' / ')} read as ${name}`);
+  // The same names where they are all that the paper says.
+  assert.ok(leftOut('diagnosis', 'Dx: Threatened miscarriage', 'Threatened miscarriage', 'Threatened miscarriage? (Threatened abortion)',
+    'Threatened miscarriage? (Threatened abortion)'));
+  assert.ok(leftOut('diagnosis', ['Dx: Diabetes', 'Rx'], 'Dx: Diabetes', DIABETES, 'Dx: Diabetes? (Diabetes mellitus)'));
+  assert.ok(leftOut('lab_result', ['HAEMATOLOGY', 'Hb: 9.3 g/dL (12.0-16.0) L'], 'Hb: 9.3 g/dL', HB, 'Hb? (haemoglobin) 9.3 g/dL'));
+  assert.ok(leftOut('medicine', '2. Tab Panadol 500mg po tds x5/7', 'Tab Panadol 500mg po tds', 'Panadol (paracetamol)',
+    'Tab Panadol (paracetamol) 500mg po tds'));
+});
+
+test('every listed name: left out where it is the whole name, counted where the paper has more words or a longer listed name', () => {
+  const require = createRequire(import.meta.url);
+  const list = (file) => require(path.join(DEFAULT_WORKER_DIR, 'dist', 'reading', file));
+  const kinds = { medicine: [list('drug-list.js').DRUG_ENTRIES, (text) => `Tab ${text} 5mg od`],
+    diagnosis: [list('diagnosis-list.js').DIAGNOSIS_ENTRIES, (text) => `Dx: ${text}`],
+    lab_result: [list('lab-list.js').LAB_ENTRIES, (text) => `${text}: 5 g/dL`] };
+  for (const [kind, [entries, line]] of Object.entries(kinds)) {
+    const match = loadListNames()[kind];
+    const keys = [...new Set(entries.map((entry) => entry.key))];
+    let parts = 0;
+    for (const key of keys) {
+      const { shown, target } = match(key);
+      if (shown !== key) {
+        assert.ok(leftOut(kind, line(key), line(key), shown, line(shown)), `${kind} ${key}`);
+        for (const longer of [`Example ${key}`, `${key} example`]) {
+          assert.equal(leftOut(kind, line(longer), line(key), shown, line(shown)), false, `${kind} ${longer}`);
+          assert.equal(leftOut(kind, line(longer), line(longer), shown, line(longer.replace(key, shown))), false, `${kind} ${longer}`);
+        }
+      }
+      const words = key.split(' ');
+      for (let start = 0; start < words.length; start += 1) for (let end = start + 1; end <= words.length; end += 1) {
+        const part = words.slice(start, end).join(' ');
+        const found = match(part);
+        if (!found || found.target === target) continue;
+        parts += 1;
+        assert.equal(leftOut(kind, line(key), line(key), found.shown, line(key.replace(part, found.shown))), false, `${kind} ${key}: ${part}`);
+        assert.equal(leftOut(kind, line(key), line(part), found.shown, line(found.shown)), false, `${kind} ${key}: ${part}`);
+      }
+    }
+    assert.ok(kind === 'medicine' || parts > 0, kind);
+  }
+});
+
+test('a name the worker did not put in the place of the words as written is counted', () => {
+  const name = 'Augmentin? (amoxicillin + clavulanic acid)';
+  const added = (written) => `Tab ${written} 400mg tds (three times a day) ${name}`;
+  for (const [paper, read] of [['Augmentin', 'Augmentin'], ['Augmentin', 'Augmentim'], ['Augmentim', 'Augmentim']]) {
+    assert.equal(leftOut('medicine', `Tab ${paper} 400mg tds`, `Tab ${read} 400mg tds`, name, added(read)), false, `${paper} read ${read}`);
+    // The worker's own: the list's name stands where the words were.
+    assert.ok(leftOut('medicine', `Tab ${paper} 400mg tds`, `Tab ${read} 400mg tds`, name, `Tab ${name} 400mg tds (three times a day)`));
+  }
+  assert.equal(leftOut('medicine', 'Inj Adrenaline 1mg stat', 'Inj Adrenaline 1mg stat', 'Epinephrine?', 'Inj Adrenaline 1mg stat Epinephrine?'), false);
 });
 
 test('anything else on the item that is not on the paper is still counted', () => {

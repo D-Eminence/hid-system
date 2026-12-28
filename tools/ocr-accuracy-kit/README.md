@@ -397,19 +397,39 @@ such as status, vital measure and allergy severity are not text and are not chec
 On a page read from its picture the worker holds names to its own lists: it shows a listed medicine in its list spelling
 (`Ferrous sulfate` for `Ferrous sulphate`, `Flagyl? (metronidazole)`, `Epinephrine` for `Adrenaline`), and adds the listed name
 after a diagnosis or a lab test (`HTN? (Hypertensive diseases)`, `Hb? (haemoglobin)`). Such a name is **not counted as
-unsupported when all of these hold**, and only then:
+unsupported when all of these hold**, and only then; where the scorer cannot be sure, the item counts:
 
 1. the item is marked `check_carefully` (on an item marked `clear` it counts);
 2. the worker built the item from the picture (reason `best_guess_from_picture`), the only place it uses the lists;
 3. the name is exactly what the worker's own list gives for words in the item's `asWritten`. The scorer asks the built
    worker's own matching (`lib/list-names.mjs`), never whether there is a bracket;
-4. on the paper, where those words stand, the list gives the same medicine, condition or test;
-5. a listed name in brackets stands in the shown text straight after those words, where the worker puts it.
+4. those words are the **whole name on the paper**, and the list gives the same medicine, condition or test for it. This must
+   hold at every place on the page where the item's `asWritten` can stand, with the spelling tolerance above;
+5. the name stands in the shown text in the place of those words, after the same words as in `asWritten`, and nowhere else. A
+   medicine shown without a bracket may also be left there as written.
 
-So these still count: a bracket the reader wrote itself, even with the list's own words; a listed name for another condition,
-test or medicine than the paper says; another reading (`HTN? (or DM?)`); and an item with anything else that is not on the
-paper, such as its strength. A listed medicine shown without a bracket (`Epinephrine` for a written `Adrenaline`) is treated
-the same whether the reader or the worker gave the list's spelling: both make the same item.
+The whole name on the paper is worked out from the line it is on (up to three lines, where `asWritten` runs over them):
+
+- **Diagnosis:** everything on the line after its lead-in (`Dx:`, `Diagnosis:`, `Final`, `Working` or `Provisional diagnosis:`,
+  `Impression:`, `Hx`, `PMH`, `FHx`, `Past history of`, `No evidence of`, `Query` or `?`). A line without one of these counts,
+  and so does a line with more than one diagnosis.
+- **Medicine:** the words after the list number and the form or route, up to the first number. After that only numbers and
+  the usual words for strength, form, route, how often and how long may follow (and "given" or "stopped"), and no "+".
+- **Lab test:** everything before the colon (or before the first number, where there is no colon). After it only a result may
+  follow: numbers, "+", common units, and a few words such as "positive" or "not seen". Any other result (`AS`) counts.
+
+An item also counts where the name may be longer than that:
+
+- a longer run of words on the line that holds the name gives another listed name;
+- the name starts its line, or is a diagnosis (which ends its line), and together with the line above or below it gives
+  another listed name; or that line is only one or two words that are no listed name, known heading (such as `Rx`) or diagnosis
+  with a lead-in; or the lower of the two lines starts with a word in small letters.
+
+So these still count: a listed name for only a part of the name on the paper (`Diabetes? (Diabetes mellitus)` for
+`Diabetes insipidus`, `Hb? (haemoglobin)` for `Hb genotype`); a bracket the reader wrote itself, even with the list's own words;
+a listed name for another condition, test or medicine than the paper says; another reading (`HTN? (or DM?)`); and an item with
+anything else that is not on the paper, such as its strength. A listed medicine shown without a bracket (`Epinephrine` for a
+written `Adrenaline`) is treated the same whether the reader or the worker gave the list's spelling: both make the same item.
 
 The number left out this way has its own line on the screen and in `score-summary.md`, and is `listNamesNotCounted` in
 `score-report.json` (with the kinds, and the item ids under `perDocument`). Nothing else changes: the strict score and the
