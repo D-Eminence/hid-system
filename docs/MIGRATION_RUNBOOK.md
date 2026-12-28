@@ -601,3 +601,19 @@ execute.
   0172 is pending (`function identity.admin_activity_counts(integer) does not exist`) and the bootstrap rolls back,
   leaving the grants as they were. If a bootstrap cannot wait, use staging's file (`520db65f…`, the first 158,230 bytes
   of this `runtime-grants.sql`); then, once 0172 is applied, run the bootstrap again with this file.
+
+## 0173 to 0176: own password and name, merge requests, community health worker (role bootstrap)
+
+**After these files are applied, never run the role bootstrap of an older release.** Use this release's
+`runtime-grants.sql` (`9330de9c…`: 0172's file `ef797dfd…` followed by the blocks of 0173, 0174 and 0175) or a later one.
+
+- An older file takes EXECUTE on eleven functions away again: 0173's three, 0174's five commands, and 0175's
+  `identity.approve_patient_merge` and `identity.undo_patient_merge` from Identity's runtime, and 0175's
+  `identity.patient_record_ids` from the EHR, Lab, Pharmacy and Identity runtimes.
+- **`identity.patient_record_ids` matters with every setting off.** The services of this release ask it for each chart
+  they read, so reading any patient's chart, results or medicines then fails with 42501.
+- The older release's own check still says "verified", because its suite does not know these functions. This release's
+  `bootstrap-database-roles.mjs --verify-only` fails and names the first one missing.
+- To put them back, run the bootstrap again with this release's `runtime-grants.sql`.
+- **Finish 0173 to 0175 before any role bootstrap with this file.** Its blocks name their functions, so it fails while
+  one of the files is pending, and the grants stay as they were.
