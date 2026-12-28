@@ -17,6 +17,9 @@
 --      emails a day across patients is not emailed, recorded ended as
 --      not_sent and replaces no live link; the new-link email to the patient
 --      queued; another patient's session cannot end it; ending is idempotent.
+--      A sealed tenant's patient (0098's demo, 0123's QA) sends only to an
+--      address identity.sealed_demo_contact_allowed allowed in the same
+--      transaction; anything else is refused and nothing is written.
 --   3. Codes: unknown, ended and expired tokens answer the same 'ended'; a
 --      code a minute, 3 an hour, 6 a Lagos day; a new code ends the old one.
 --   4. Verify: wrong tries, a right code from another browser is wrong, 5
@@ -28,7 +31,9 @@
 --      minutes share one notice (unread again), a later one makes another.
 --   5. EHR context: a live view reads its own patient's completed visits,
 --      signed notes and their current revision, the imported history and
---      profile, the reported health information and active entries only;
+--      profile, the reported health information and active entries only; the
+--      "Imported paper records" visit (0113) only once it holds a signed
+--      note, as the patient's own read shows it;
 --      "Card only" reads the reported health information only; nothing for
 --      another patient, an ended, expired or replaced view, an ended link, an
 --      inactive patient, a deletion-due login, or with a patient, account,
@@ -600,6 +605,85 @@ begin
   end if;
 end $$;
 
+-- Sealed tenants (0098, 0123): patient A as the demo's, patient B as QA's, undone after. Another address is refused
+-- without a trace, also with the HMAC of an allowed one recorded, or recorded for the other tenant.
+savepoint e8_sealed;
+insert into identity.sealed_demo_members (member_kind, member_id) values ('patient', 'e8b10000-0000-4000-8000-000000000001');
+insert into identity.sealed_qa_members (member_kind, member_id) values ('patient', 'e8b10000-0000-4000-8000-000000000002');
+create temporary table e8_sealed_counts as
+  select (select count(*) from identity.card_shares) as shares, (select count(*) from audit.events) as audited,
+         (select count(*) from identity.card_share_patient_emails) as emails;
+grant select on e8_sealed_counts to public;
+create function pg_temp.sealed_check(n integer, address text) returns boolean language plpgsql as $$
+begin
+  perform pg_temp.as_patient('patient:e8a10000-0000-4000-8000-00000000000' || n, 'e8-sealed-000' || n);
+  return identity.sealed_demo_contact_allowed('patient:e8a10000-0000-4000-8000-00000000000' || n,
+    ('e8f10000-0000-4000-8000-00000000000' || n)::uuid, 'email', address, pg_temp.h('address:' || address));
+end $$;
+grant execute on function pg_temp.sealed_check(integer, text) to public;
+set local role hid_identity_api_runtime;
+do $$
+declare
+  answer text;
+  n integer;
+  allowed text;
+  wrong text;
+begin
+  foreach n in array array[1, 2] loop
+    allowed := case n when 1 then 'patientdemo2@healthidentitydirectory.com' else 'qa.friend@healthidentitydirectory.com' end;
+    wrong := 'someone@example.com';
+    perform set_config('hid.sealed_demo_contact_hmac', '', true), set_config('hid.sealed_qa_contact_hmac', '', true);
+    answer := pg_temp.send(n, gen_random_uuid(), allowed, 'sealed-a' || n, 'card', 'e8-idem-sealed-00a' || n, 'sealed');
+    if answer not like '42501 CARD_SHARE_DESTINATION_NOT_ALLOWED%' then
+      raise exception 'Sealed patient % sent without the check: %', n, answer;
+    end if;
+    if pg_temp.sealed_check(n, wrong) then raise exception 'Sealed patient % may mail anyone', n; end if;
+    answer := pg_temp.send(n, gen_random_uuid(), wrong, 'sealed-b' || n, 'card', 'e8-idem-sealed-00b' || n, 'sealed');
+    if answer not like '42501 CARD_SHARE_DESTINATION_NOT_ALLOWED%' then
+      raise exception 'Sealed patient % mailed another address: %', n, answer;
+    end if;
+    -- The other tenant's record does not open this one's.
+    perform set_config(case n when 1 then 'hid.sealed_qa_contact_hmac' else 'hid.sealed_demo_contact_hmac' end,
+      pg_temp.h('address:' || wrong), true);
+    answer := pg_temp.send(n, gen_random_uuid(), wrong, 'sealed-c' || n, 'card', 'e8-idem-sealed-00c' || n, 'sealed');
+    if answer not like '42501 CARD_SHARE_DESTINATION_NOT_ALLOWED%' then
+      raise exception 'Sealed patient % used the other tenant''s check: %', n, answer;
+    end if;
+    if not pg_temp.sealed_check(n, allowed) then raise exception 'Sealed patient %: % refused', n, allowed; end if;
+    answer := pg_temp.send(n, gen_random_uuid(), wrong, 'sealed-d' || n, 'card', 'e8-idem-sealed-00d' || n, 'sealed');
+    if answer not like '42501 CARD_SHARE_DESTINATION_NOT_ALLOWED%' then
+      raise exception 'Sealed patient % mailed another address after an allowed check: %', n, answer;
+    end if;
+  end loop;
+end $$;
+reset role;
+do $$
+begin
+  if (select (shares, audited, emails) from e8_sealed_counts) is distinct from
+     ((select count(*) from identity.card_shares), (select count(*) from audit.events),
+      (select count(*) from identity.card_share_patient_emails)) then
+    raise exception 'A refused sealed send wrote something';
+  end if;
+end $$;
+-- B's links of today were sent two days ago, so a new one is under the daily limits.
+set local session_replication_role = replica;
+update identity.card_shares set created_at = created_at - interval '2 days', expires_at = expires_at - interval '2 days'
+ where patient_id = 'e8b10000-0000-4000-8000-000000000002';
+set local session_replication_role = origin;
+set local role hid_identity_api_runtime;
+do $$
+declare answer text;
+begin
+  if not pg_temp.sealed_check(2, 'qa.friend@healthidentitydirectory.com') then raise exception 'QA check'; end if;
+  answer := pg_temp.send(2, 'e8510000-0000-4000-8000-0000000000a2', 'qa.friend@healthidentitydirectory.com', 'sealed-e2',
+    'card', 'e8-idem-sealed-00e2', 'sealed');
+  if answer not like 'created|e8510000-0000-4000-8000-0000000000a2|%' then
+    raise exception 'A QA patient''s link to the tenant''s own address: %', answer;
+  end if;
+end $$;
+reset role;
+rollback to savepoint e8_sealed;
+
 -- 3 and 4. Codes and verify on link 2 (t2).
 set local role hid_identity_api_runtime;
 do $$
@@ -863,6 +947,47 @@ begin
     raise exception 'The identity runtime may open the EHR view context';
   end if;
 end $$;
+
+-- "Imported paper records" (0113): the visit that holds what came from paper files is hidden until it holds a signed
+-- note, from the card as from the patient; undone after.
+savepoint e8_paper;
+do $$ begin perform pg_temp.as_staff('e8-fixture-0002'); end $$;
+set local session_replication_role = replica;
+insert into ehr.encounters (id, patient_id, facility_id, created_by, created_by_membership_id, encounter_type, status,
+  started_at, ended_at, chief_complaint, imported_paper_records)
+values ('e8e10000-0000-4000-8000-000000000004', 'e8b10000-0000-4000-8000-000000000001',
+  'e8d10000-0000-4000-8000-000000000002', 'e8a10000-0000-4000-8000-000000000006', 'e8d30000-0000-4000-8000-000000000001',
+  'other', 'completed', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'Imported paper records (Migrate)', true);
+insert into ehr.clinical_notes (id, encounter_id, patient_id, facility_id, created_by, created_by_membership_id,
+  note_type, title, status, current_revision_no)
+values ('e8e20000-0000-4000-8000-000000000004', 'e8e10000-0000-4000-8000-000000000004',
+  'e8b10000-0000-4000-8000-000000000001', 'e8d10000-0000-4000-8000-000000000002', 'e8a10000-0000-4000-8000-000000000006',
+  'e8d30000-0000-4000-8000-000000000001', 'progress', 'Synthetic paper note', 'draft', 1);
+insert into ehr.clinical_note_revisions (clinical_note_id, patient_id, facility_id, revision_no, content, change_reason,
+  created_by, created_by_membership_id)
+values ('e8e20000-0000-4000-8000-000000000004', 'e8b10000-0000-4000-8000-000000000001',
+  'e8d10000-0000-4000-8000-000000000002', 1, 'Synthetic paper content', 'Synthetic fixture create',
+  'e8a10000-0000-4000-8000-000000000006', 'e8d30000-0000-4000-8000-000000000001');
+set local session_replication_role = origin;
+set local role hid_ehr_api_runtime;
+do $$
+declare answer text := pg_temp.reads('s6');
+begin
+  if answer <> '1,1,1,0,0,1,1' then raise exception 'Unsigned paper records reached the card: %', answer; end if;
+end $$;
+reset role;
+set local session_replication_role = replica;
+update ehr.clinical_notes set status = 'signed', signed_at = clock_timestamp(),
+  signed_by = 'e8a10000-0000-4000-8000-000000000006' where id = 'e8e20000-0000-4000-8000-000000000004';
+set local session_replication_role = origin;
+set local role hid_ehr_api_runtime;
+do $$
+declare answer text := pg_temp.reads('s6');
+begin
+  if answer <> '2,2,2,0,0,1,1' then raise exception 'Signed paper records missing from the card: %', answer; end if;
+end $$;
+reset role;
+rollback to savepoint e8_paper;
 
 -- A second open of link 6 ends the first view (one view per link); then the
 -- link's end, an expired view, an inactive patient and a deletion-due login read nothing.

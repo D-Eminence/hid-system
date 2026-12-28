@@ -119,7 +119,8 @@ describe('Card links (0182): routes', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     calls.length = 0;
-    answers = {};
+    // True for every patient outside the sealed demo and QA tenants (0098, 0123).
+    answers = { 'identity.sealed_demo_contact_allowed': () => ({ rows: [{ allowed: true }] }) };
     tokens.verify.mockResolvedValue({ actor: patient, claims: {} });
     tokens.verifyCsrf.mockReturnValue(true);
     audit.record.mockResolvedValue(undefined);
@@ -266,6 +267,34 @@ describe('Card links (0182): routes', () => {
       expect(commandCalls('identity.create_my_card_share')).toEqual([]);
     });
 
+    it('asks whether a sealed patient may mail the address, with the values the link is written with, before writing it', async () => {
+      await start('true');
+      answers['identity.current_patient_account'] = () => ({ rows: [{ email: 'ada@example.com' }] });
+      answers['identity.create_my_card_share'] = created;
+      const answer = await patientCall('post', '').set('Idempotency-Key', 'card-share-key-000007').send(create);
+      expect(answer.status).toBe(201);
+      const asked = commandCalls('identity.sealed_demo_contact_allowed');
+      expect(asked.map((call) => call.values)).toEqual([[patient.subject, patient.sessionId, 'email',
+        'kemi.doctor@example.com', protector.recipientHmac('kemi.doctor@example.com')]]);
+      const written = commandCalls('identity.create_my_card_share')[0]!;
+      expect(calls.indexOf(asked[0]!)).toBeLessThan(calls.indexOf(written));
+      expect(written.values[3]).toBe(asked[0]!.values[4]);
+    });
+
+    it.each([[false], [null], [undefined]])('refuses a sealed demo or QA patient\'s link to any other address (%s): 400, nothing written, no email',
+      async (allowed) => {
+        await start('true');
+        answers['identity.current_patient_account'] = () => ({ rows: [{ email: 'ada@example.com' }] });
+        answers['identity.sealed_demo_contact_allowed'] = () => ({ rows: allowed === undefined ? [] : [{ allowed }] });
+        answers['identity.create_my_card_share'] = created;
+        const answer = await patientCall('post', '').set('Idempotency-Key', 'card-share-key-000008').send(create);
+        expect(answer.status).toBe(400);
+        expect(answer.body).toMatchObject({ code: 'CARD_SHARE_DESTINATION_NOT_ALLOWED',
+          detail: 'A demo or QA test account can only send its card to the Health ID test mailboxes.' });
+        expect(commandCalls('identity.create_my_card_share')).toEqual([]);
+        expect(notification.deliverCardShareLink).not.toHaveBeenCalled();
+      });
+
     it('requires an Idempotency-Key and a recent sign-in', async () => {
       await start('true');
       let answer = await patientCall('post', '').send(create);
@@ -283,6 +312,7 @@ describe('Card links (0182): routes', () => {
       ['55000', 'CARD_SHARE_LIVE_LIMIT', 409, 'CARD_SHARE_LIVE_LIMIT'],
       ['55000', 'IDEMPOTENCY_KEY_REUSED', 409, 'IDEMPOTENCY_KEY_REUSED'],
       ['42501', 'Patient self session is required', 403, 'PATIENT_SESSION_REQUIRED'],
+      ['42501', 'CARD_SHARE_DESTINATION_NOT_ALLOWED', 400, 'CARD_SHARE_DESTINATION_NOT_ALLOWED'],
     ])('maps the database refusal %s %s to %i %s', async (sqlstate, message, status, code) => {
       await start('true');
       answers['identity.current_patient_account'] = () => ({ rows: [{ email: 'ada@example.com' }] });

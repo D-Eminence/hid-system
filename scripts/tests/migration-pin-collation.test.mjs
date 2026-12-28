@@ -9,7 +9,7 @@ import { readFile } from 'node:fs/promises';
 // image the database-migration CI job uses, and the usual RDS default)
 // ignores underscores at the first level and puts
 // ehr.imported_medical_records before ehr.imported_medical_record_versions,
-// where C puts it after. The same 27 policies then hash differently and the
+// where C puts it after. The same policies then hash differently and the
 // pin refuses a correct database. Every ordered string_agg in these
 // migrations therefore orders by collate "C", the order the pins were
 // measured in, on every key.

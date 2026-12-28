@@ -25,7 +25,9 @@ export function cardShareViewEnded(): DomainProblem {
  * audits the read, then the transaction turns read only) where
  * only ehr.card_share_read_context's policies admit rows: "Card only" the
  * blood group, genotype and allergies the patient entered; "Card and records"
- * also completed visits, signed notes (current revision), the imported
+ * also completed visits (the "Imported paper records" one, labelled, only
+ * once it holds a signed note: 0113, as the patient's own read), signed notes
+ * (current revision), the imported
  * history and profile, all the health information the patient entered, and
  * the records the patient added (while PATIENT_ENTRIES_ENABLED is on). Every
  * key is always present; imported files carry a name and type only (no
@@ -70,8 +72,11 @@ export class CardShareRecordsService {
 
   private async records(client: PoolClient, patientId: string) {
     const encounters = await client.query(`select id, facility_id as "facilityId", encounter_type as "encounterType",
-      status, started_at as "startedAt", ended_at as "endedAt" from ehr.encounters
-      where patient_id = $1 and status = 'completed' order by started_at desc, id desc limit 50`, [patientId]);
+      status, started_at as "startedAt", ended_at as "endedAt",
+      imported_paper_records as "importedPaperRecords" from ehr.encounters
+      where patient_id = $1 and status = 'completed'
+        and (not imported_paper_records or ehr.imported_paper_records_signed(id, patient_id, facility_id))
+      order by started_at desc, id desc limit 50`, [patientId]);
     const notes = await client.query(`select n.id, n.encounter_id as "encounterId", n.facility_id as "facilityId",
       n.note_type as "noteType", n.title, n.status, n.current_revision_no as "revisionNo", r.content, n.signed_at as "signedAt"
       from ehr.clinical_notes n join ehr.clinical_note_revisions r

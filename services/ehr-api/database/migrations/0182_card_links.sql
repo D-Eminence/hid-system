@@ -4,18 +4,28 @@
 -- recommended"). ON BY DEFAULT since the owner's decision of 4 Nov 2026,
 -- after legal approval (NDPA, D13): identity-api, ehr-api and
 -- notification-api serve it unless CARD_LINKS_ENABLED=false, which switches
--- a service off. The declaration is signed separately. Written on 0181
--- (claude/patient-entries-0181, on 0103 34d69557), then released on 0108 and
--- 0181 (0001-0108, then 0181, then this file): it uses nothing 0104-0115 or
--- 0117 add, and every object it reads is of 0001-0103 or 0181, unchanged by
--- 0104-0108 (the pins below were re-measured on a 0001-0108 and 0181
--- database; 0104 replaced identity.has_active_consent_grant, which nothing
--- here calls or pins; 0106 only seeds the OCR worker's account; 0107 changes
--- only objects in schema ocr; 0108 replaces only the body of
--- identity.records_processing_direct_care_cover, which nothing here calls
--- or pins).
+-- a service off. The declaration is signed separately. Written on 0108 as
+-- 0118, before staging gave 0118 to outreach screening; numbers are given in
+-- release order at integration (hid-system#258), so it was renumbered to
+-- 0182. It needs 0181 (records patients add themselves), whose table it
+-- reads. Every body, CHECK, policy, trigger and attribute it relies on was
+-- measured again on 28 December 2026 on staging 4569fbf8, whose chain head
+-- is 0171 (0001-0171 installed), plus 0181; 0172-0180 are booked by other
+-- files and not on staging, so they are measured once more when this file's
+-- turn comes. What 0109-0171 changed under it, and what this file does:
+--   - the patient's access log is 0138's body now (0132's found_in_
+--     emergency_search and 0138's nin_added): section 5 keeps both;
+--   - the "Imported paper records" visit (0113) is shown to the patient only
+--     once it holds a signed note: the card shows it by the same rule;
+--   - the owner reads on ehr.encounters (0131) and ehr.clinical_notes (0145)
+--     make the policy set of the eleven tables 29;
+--   - a sealed tenant's patient (0098's demo, 0123's QA) mails only the
+--     tenant's own addresses: a card link from one keeps to that (section 3).
+-- A person recorded as unknown (0145) never has a login, so sends no link;
+-- a patient who is inactive, merged, deceased or deleted, or whose login is
+-- not active, has no live link (identity.card_share_patient_state).
 -- No migration number appears in a function body, so a renumber touches
--- file names and ledgers only.
+-- file names, comments, refusals and ledgers only.
 --
 -- What a patient can do: send a link to any email address (no Health ID
 -- account needed), for 24 hours or 7 days, choosing "Card only" (the card
@@ -31,10 +41,13 @@
 -- emailed on every new link, and can end any link at once.
 --
 -- 0. Preconditions (catalog reads only; each failure raises 55000 or 42501
---    and nothing is applied): 0181 applied (ehr.create_my_patient_entry's
---    body and the patient_entries_read policy are the marker); nothing of
---    this file exists (else 55000 "0182: already applied"); the bodies the
---    new ones call or rely on are byte for byte those of 0001-0108 and 0181
+--    and nothing is applied): 0001-0171 applied (0171's outreach.
+--    registration_sensitive_tests and outreach.sensitive_tests_enabled are
+--    the marker: that they exist, never their bodies, which this file does
+--    not use) and 0181 (ehr.create_my_patient_entry's body and the
+--    patient_entries_read policy); nothing of this file exists (else 55000
+--    "0182: already applied"); the bodies the new ones call or rely on are
+--    byte for byte the ones measured on 0001-0171 and 0181
 --    (md5 of pg_proc.prosrc): identity.patient_self_session and
 --    identity.patient_account_deletion_due (0096),
 --    identity.current_patient_account (0096, which identity-api calls for the
@@ -44,12 +57,12 @@
 --    (0061), identity.complete_patient_account_deletion (0096, which sets
 --    auth.accounts.status = 'deleted' and so fires section 4's trigger), the
 --    platform.current_* readers, platform.reject_mutation,
---    audit.authorize_platform_event, and the body section 5 replaces
---    (identity.patient_self_access_log, 0093); the inbox CHECKs the new
---    codes pass (0037), the audit.events CHECKs the new rows pass (0064) with
---    the authority trigger; the policy set of the eleven EHR tables that get
---    a card-link read policy (27 policies, 0030, 0061, 0062, 0094, 0181); the
---    two triggers on auth.accounts (0096, 0097); and the applying role, which
+--    audit.authorize_platform_event, ehr.imported_paper_records_signed
+--    (0113), identity.sealed_demo_patient (0098), identity.sealed_qa_
+--    patient (0123) and identity.sealed_demo_contact_allowed (0123's body,
+--    which identity-api calls for a sealed patient), and the body section 5
+--    replaces
+--    (identity.patient_self_access_log, 0138's); and the applying role, which
 --    will own every new table and function, owns identity.patients,
 --    identity.patient_identifiers, auth.accounts (the trigger), the eleven
 --    EHR tables (CREATE POLICY) and the replaced function, holds INSERT on
@@ -57,7 +70,12 @@
 --    notices' grouping and the hint's erasure) and CREATE on schemas identity
 --    and ehr, and may run every
 --    function the new bodies call, never through a superuser's bypass.
--- 1. Locks (see Locks).
+-- 1. The locks (see Locks), before anything is changed or printed; then,
+--    under them, the inbox CHECKs the new codes pass (0037), the audit.events
+--    CHECKs the new rows pass (0064) with the authority trigger, the policy
+--    set of the eleven EHR tables that get a card-link read policy (29
+--    policies: 0030, 0061, 0062, 0094, 0113, 0131, 0145, 0181) and the two
+--    triggers on auth.accounts (0096, 0097) (55000 as above).
 -- 2. Tables, each with row-level security forced, one policy for its owner
 --    and no grant (only the SECURITY DEFINER commands touch them), never
 --    deleted or truncated (platform.reject_mutation):
@@ -93,7 +111,11 @@
 --    address, hint, label, code or token):
 --    a. the patient's (bound to identity.patient_self_session):
 --       create_my_card_share, list_my_card_shares, end_my_card_share,
---       record_my_card_share_delivery;
+--       record_my_card_share_delivery. A sealed tenant's patient sends only
+--       to an address identity.sealed_demo_contact_allowed (0098, 0123)
+--       allowed in the same transaction, which records its HMAC there; else
+--       42501 CARD_SHARE_DESTINATION_NOT_ALLOWED and nothing is written (as
+--       0098's G7 and 0123's G7q for emergency contacts);
 --    b. the receiver's (system:auth, identity-api's public routes):
 --       issue_card_share_code, record_card_share_code_delivery,
 --       verify_card_share_code, card_share_view, end_card_share_view,
@@ -112,7 +134,7 @@
 --    (account_deleted) and is anonymised at once (hint, address HMAC and
 --    network data erased, the hint also from the patient's card-link
 --    notices), and pending emails are suppressed.
--- 5. identity.patient_self_access_log (0093), replaced: 0093's body plus
+-- 5. identity.patient_self_access_log, replaced: 0138's body plus
 --    three kinds, card_opened (actorKind card_recipient), card_shared (with
 --    reason not_sent when the link was not emailed) and card_ended (every
 --    ending with its reason: the patient's, patient_ended or replaced, and
@@ -127,20 +149,47 @@
 --    DEFINER and search_path, the replaced function's attributes and new
 --    body.
 -- 8. Last: a SELECT-only policy <table>_card_share_read on each of the eleven
---    EHR tables, copying the patient's own read: completed visits, signed or
---    amended notes and their current revision, the imported history (0061,
---    0062), and active patient entries (0181) for "Card and records"; the
+--    EHR tables, copying the patient's own read: completed visits (the
+--    "Imported paper records" one only once it holds a signed note, 0113),
+--    signed or amended notes and their current revision, the imported history
+--    (0061, 0062), and active patient entries (0181) for "Card and records"; the
 --    patient-reported health information (0094) for both scopes. No existing
 --    policy or function body of those tables changes.
 --
--- Locks: SHARE ROW EXCLUSIVE on auth.accounts (the trigger) and then
--- identity.patients (the foreign keys), taken first, NOWAIT every 10 ms for
--- at most 5 seconds (then 55P03 and nothing applied), held to commit: sign-up,
--- sign-in's account updates and profile writes wait for the apply, reads do
--- not. Last, ACCESS EXCLUSIVE on the eleven EHR tables in a fixed order
--- (CREATE POLICY), taken the same way and held to commit: every chart read
--- and write waits for the rest of the apply. Measured on a copy (see the
--- declaration); measure again on a production-sized copy before release.
+-- Locks, taken first (section 1), NOWAIT, in one attempt: SHARE ROW EXCLUSIVE
+-- on auth.accounts (the trigger) and identity.patients (the foreign keys),
+-- ACCESS EXCLUSIVE on the eleven EHR tables (CREATE POLICY), ACCESS SHARE on
+-- audit.events and notification.inbox_items (their CHECKs are printed). Held
+-- to commit: sign-up, sign-in's account updates, profile writes and every
+-- chart read and write of those eleven tables wait for the apply; reads of
+-- identity.patients and auth.accounts, audit writes and the inbox do not. An
+-- attempt that finds one of them busy gives back what it took and is made
+-- again after 10 ms, 500 times (about 5 seconds), then 55P03 "0182: ...
+-- stayed busy for 5 seconds; nothing applied; run the release again at a
+-- quieter time". When this transaction already holds an earlier migration's
+-- locks that stop other sessions (the runner's dry run of every pending
+-- file; this file's own temporary table aside), one attempt and no sleep:
+-- 55P03 "0182: ... so it does not wait; nothing applied; ...". Both are the
+-- runner's busy refusal, so a dry run rolls back and tries again
+-- (dry-run-attempts.mjs). Until 28 December 2026 this file took the eleven
+-- EHR tables last, in a second wait while it held auth.accounts and
+-- identity.patients, and printed CHECKs before any lock; one attempt up front
+-- holds nothing while it waits and refuses before anything is changed, as
+-- the files since 0128 do.
+-- Measured on copies of a database with 0001-0171 and 0181 installed, on
+-- PostgreSQL 16, once with a superuser applier and once with a NOSUPERUSER
+-- NOBYPASSRLS one, with the same answers. pg_locks before commit, on
+-- existing tables: SHARE ROW EXCLUSIVE on auth.accounts and
+-- identity.patients, ACCESS EXCLUSIVE on the eleven EHR tables, ACCESS SHARE
+-- on identity.patients, identity.patient_identifiers, ehr.clinical_notes,
+-- audit.events and notification.inbox_items; no other existing table. The
+-- whole file took 50 to 61 ms; it scans no existing table, so their size
+-- does not change that. With a write held open on identity.patients or
+-- auth.accounts, or a read held open on ehr.encounters or
+-- ehr.patient_entries, it stopped after 5.1 to 5.2 s with 55P03; with an
+-- earlier lock held in its own transaction, at once; nothing applied each
+-- time. A read of 3,000 visits as the owner and as the EHR runtime took no
+-- longer with the new policies than without them.
 --
 -- Old services on this schema: every change is additive. Today's images call
 -- none of the new functions; the new read policies are false outside a
@@ -148,7 +197,13 @@
 -- website drop unknown Activity kinds. The new images touch the new objects
 -- while CARD_LINKS_ENABLED is on, which is the default, so they run before
 -- this migration only with CARD_LINKS_ENABLED=false. Applied migrations
--- 0001-0108 and 0181 are immutable.
+-- 0001-0171 and 0181 are immutable.
+--
+-- Undo: CARD_LINKS_ENABLED=false on identity-api, ehr-api and
+-- notification-api answers 404 on every route at once and stops the sweeper;
+-- the links stay, and none can be opened. Older images also run on this
+-- schema as it is. The tables are never dropped here: only the owner signs
+-- that, as a new migration.
 
 -- 0. Preconditions. Whether holder holds a privilege on an object by
 -- ownership, membership (direct or through other roles) or grant (also to
@@ -170,16 +225,19 @@ as $$
                   and (acl.grantee = 0 or acl.grantee in (select held.role_id from held)))
 $$;
 
--- The eleven EHR tables that get a card-link read policy, in lock order.
+-- The eleven EHR tables that get a card-link read policy, in lock order
+-- (plpgsql: the names are looked up when it runs, after section 0's marker).
 create function pg_temp.card_links_tables()
 returns regclass[]
-language sql immutable
+language plpgsql immutable
 set search_path = pg_catalog, pg_temp
 as $$
-  select array['ehr.encounters', 'ehr.clinical_notes', 'ehr.clinical_note_revisions', 'ehr.imported_medical_records',
+begin
+  return array['ehr.encounters', 'ehr.clinical_notes', 'ehr.clinical_note_revisions', 'ehr.imported_medical_records',
     'ehr.imported_medical_record_versions', 'ehr.imported_medical_record_files', 'ehr.imported_patient_health_profiles',
     'ehr.imported_attachment_bindings', 'ehr.imported_attachment_scan_events', 'ehr.patient_reported_health_profiles',
-    'ehr.patient_entries']::regclass[]
+    'ehr.patient_entries']::regclass[];
+end
 $$;
 
 create temporary table card_links_replaced as
@@ -194,12 +252,15 @@ declare
   mismatch text;
   applier oid := (select oid from pg_roles where rolname = current_user);
 begin
-  -- a. Prerequisites: 0181 (its create command's body and read policy).
-  if to_regclass('ehr.patient_entries') is null
+  -- a. Prerequisites: 0171 (that its table and function exist) and 0181 (its
+  -- create command's body and read policy).
+  if to_regclass('outreach.registration_sensitive_tests') is null
+     or to_regprocedure('outreach.sensitive_tests_enabled(uuid)') is null
+     or to_regclass('ehr.patient_entries') is null
      or to_regprocedure('ehr.create_my_patient_entry(text,text,text,date,text,text,text)') is null
      or (select md5(proc.prosrc) from pg_proc proc
-          where proc.oid = 'ehr.create_my_patient_entry(text,text,text,date,text,text,text)'::regprocedure)
-        is distinct from '280b73ca5151f73ffac6256bf81110af'
+          where proc.oid = to_regprocedure('ehr.create_my_patient_entry(text,text,text,date,text,text,text)'))
+        is distinct from 'b63ff4ec7b714415a029ae4cbb617f7a'
      or not exists (select 1 from pg_policies policy
                      where policy.schemaname = 'ehr' and policy.tablename = 'patient_entries'
                        and policy.policyname = 'patient_entries_read')
@@ -207,7 +268,7 @@ begin
      or to_regclass('auth.accounts') is null or to_regclass('audit.events') is null
      or to_regclass('notification.inbox_items') is null
      or to_regprocedure('identity.patient_self_access_log(text,uuid,integer,timestamptz,bigint)') is null then
-    raise exception using errcode = '55000', message = '0182: 0001-0108 and 0181 must be applied first';
+    raise exception using errcode = '55000', message = '0182: 0001-0171 and 0181 must be applied first';
   end if;
   -- b. Not applied yet.
   if to_regclass('identity.card_shares') is not null
@@ -226,7 +287,7 @@ begin
     raise exception using errcode = '55000', message = '0182: already applied';
   end if;
   -- c. The bodies the new ones call or rely on, and the one section 5
-  -- replaces, as 0001-0108 and 0181 left them.
+  -- replaces, as 0001-0171 and 0181 left them.
   select string_agg(format('%s md5 %s', expected.proc, coalesce(md5(proc.prosrc), 'none (missing)')), '; ')
     into mismatch
     from (values
@@ -244,12 +305,17 @@ begin
       ('platform.current_purpose_of_use()', '74f7f2ea17dbbe825f7cfe543ad3e83f'),
       ('platform.reject_mutation()', '398738f39f6eebed2c54da5009495def'),
       ('audit.authorize_platform_event()', '41e4102669ab23df53ac4d73badc8a8c'),
-      ('identity.patient_self_access_log(text,uuid,integer,timestamptz,bigint)', '774de1706eef07e5cb52af783be47401'))
+      ('ehr.imported_paper_records_signed(uuid,uuid,uuid)', '25df452520faabbc27aceb93f32ec6ef'),
+      ('identity.sealed_demo_patient(uuid)', '18fc6ced32fbc0803f56b4870b1de762'),
+      ('identity.sealed_qa_patient(uuid)', '1728c2ed495d2255accfba6260571a97'),
+      ('identity.sealed_demo_contact_allowed(text,uuid,text,text,character)', 'f7bd015c0053621e2e18689abe886139'),
+      ('identity.patient_self_access_log(text,uuid,integer,timestamptz,bigint)', '5c90ad906fc73ddf25a8eef4d1f19129'))
          expected(proc, digest)
     left join pg_proc proc on proc.oid = to_regprocedure(expected.proc)
    where md5(proc.prosrc) is distinct from expected.digest;
-  -- Their security attributes: the session, deletion and recipient checks
-  -- and the inbox writer run as their owner.
+  -- Their security attributes: the session, deletion, recipient and sealed
+  -- tenant checks, the paper-records check and the inbox writer run as their
+  -- owner.
   if mismatch is null then
     select string_agg(expected.proc, '; ') into mismatch
       from (values
@@ -257,17 +323,133 @@ begin
         ('identity.patient_account_deletion_due(uuid)', '{"search_path=pg_catalog, pg_temp"}'),
         ('notification.enqueue_patient_inbox_item(uuid,text,text,uuid,jsonb)',
          '{"search_path=pg_catalog, notification, identity, auth, pg_temp"}'),
-        ('integration.verified_notification_recipient(uuid)', '{search_path=pg_catalog}'))
+        ('integration.verified_notification_recipient(uuid)', '{search_path=pg_catalog}'),
+        ('ehr.imported_paper_records_signed(uuid,uuid,uuid)', '{"search_path=pg_catalog, pg_temp"}'),
+        ('identity.sealed_demo_patient(uuid)', '{"search_path=pg_catalog, pg_temp"}'),
+        ('identity.sealed_qa_patient(uuid)', '{"search_path=pg_catalog, pg_temp"}'),
+        ('identity.sealed_demo_contact_allowed(text,uuid,text,text,character)', '{"search_path=pg_catalog, pg_temp"}'))
            expected(proc, config)
      where not exists (select 1 from pg_proc proc
                         where proc.oid = to_regprocedure(expected.proc)
                           and proc.prosecdef and proc.proconfig = expected.config::text[]);
     if mismatch is not null then mismatch := 'attributes of ' || mismatch; end if;
   end if;
-  -- d. The inbox CHECKs the new codes pass (0037) and the audit rules the
+  if mismatch is not null then
+    raise exception using errcode = '55000',
+      message = format('0182: an object this migration relies on differs from 0001-0171 and 0181: %s', mismatch);
+  end if;
+  -- d. Privileges, never through a superuser's bypass (production's
+  -- migrator has none).
+  select string_agg(missing.what, '; ') into mismatch
+    from (
+      select format('%s lacks %s on %s', holder.rolname, wanted.privilege, relation.oid::regclass) as what
+        from (values ('identity.patients', 'OWNER'), ('identity.patient_identifiers', 'OWNER'),
+                     ('auth.accounts', 'OWNER'), ('audit.events', 'INSERT'), ('notification.inbox_items', 'SELECT'),
+                     ('notification.inbox_items', 'UPDATE')) wanted(relation_name, privilege)
+        join pg_class relation on relation.oid = wanted.relation_name::regclass
+        join pg_roles holder on holder.oid = applier
+       where case when wanted.privilege = 'OWNER'
+               then not pg_temp.card_links_holds(applier, relation.relowner, null::aclitem[], 'r', 'OWNER')
+               else not pg_temp.card_links_holds(applier, relation.relowner, relation.relacl, 'r', wanted.privilege) end
+      union all
+      select format('%s does not own %s', holder.rolname, relation.oid::regclass)
+        from pg_class relation
+        join pg_roles holder on holder.oid = applier
+       where relation.oid = any (pg_temp.card_links_tables())
+         and not pg_temp.card_links_holds(applier, relation.relowner, null::aclitem[], 'r', 'OWNER')
+      union all
+      select format('%s lacks CREATE on schema %s', holder.rolname, namespace.nspname)
+        from pg_namespace namespace
+        join pg_roles holder on holder.oid = applier
+       where namespace.nspname in ('identity', 'ehr')
+         and not pg_temp.card_links_holds(applier, namespace.nspowner, namespace.nspacl, 'n', 'CREATE')
+      union all
+      select format('%s lacks EXECUTE on %s', holder.rolname, proc.oid::regprocedure)
+        from (values
+          ('identity.patient_self_session(text,uuid)'), ('identity.patient_account_deletion_due(uuid)'),
+          ('notification.enqueue_patient_inbox_item(uuid,text,text,uuid,jsonb)'),
+          ('integration.verified_notification_recipient(uuid)'), ('platform.current_correlation_id()'),
+          ('platform.current_actor_subject()'), ('platform.current_purpose_of_use()'),
+          ('platform.reject_mutation()'), ('ehr.imported_paper_records_signed(uuid,uuid,uuid)'),
+          ('identity.sealed_demo_patient(uuid)'), ('identity.sealed_qa_patient(uuid)')) wanted(proc_name)
+        join pg_proc proc on proc.oid = wanted.proc_name::regprocedure
+        join pg_roles holder on holder.oid = applier
+       where not pg_temp.card_links_holds(applier, proc.proowner, proc.proacl, 'f', 'EXECUTE')
+      union all
+      select format('%s is not the owner of %s (owner %s)', current_user, replaced.what, pg_get_userbyid(replaced.proowner))
+        from card_links_replaced replaced
+       where replaced.proowner <> applier) missing;
+  if mismatch is not null then
+    raise exception using errcode = '42501', message = format('0182: missing privileges: %s', mismatch);
+  end if;
+  if (select count(*) from card_links_replaced) <> 1 then
+    raise exception using errcode = '55000', message = '0182: the replaced function was not recorded';
+  end if;
+  raise notice '0182: owners checked: %', (
+    select string_agg(format('%s=%s', owned.what, owned.owner), ', ' order by owned.what collate "C")
+      from (select relation.oid::regclass::text as what, pg_get_userbyid(relation.relowner)::text as owner
+              from pg_class relation
+             where relation.oid in ('identity.patients'::regclass, 'auth.accounts'::regclass)
+            union all
+            select 'new tables and functions', current_user::text) owned);
+end
+$$;
+
+-- 1. The locks, up front, in one attempt of its own subtransaction, so an
+-- attempt that finds a table busy gives back what it took: auth.accounts (the
+-- trigger) and identity.patients (the foreign keys), the eleven EHR tables
+-- (section 8's policies), audit.events and notification.inbox_items (their
+-- CHECKs are printed below, which opens them). The temporary table made above
+-- is this session's own, so it does not count as an earlier file's lock.
+do $lock0182$
+declare
+  attempt integer := 0;
+  holding boolean := exists (
+    select 1 from pg_locks held
+      join pg_class relation on relation.oid = held.relation
+      join pg_namespace namespace on namespace.oid = relation.relnamespace
+     where held.pid = pg_backend_pid() and held.locktype = 'relation' and held.granted
+       and held.database = (select database_row.oid from pg_database database_row
+                             where database_row.datname = current_database())
+       and held.mode in ('ShareLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock')
+       and namespace.nspname <> 'migration' and relation.relpersistence <> 't');
+begin
+  loop
+    attempt := attempt + 1;
+    begin
+      lock table auth.accounts, identity.patients in share row exclusive mode nowait;
+      lock table ehr.encounters, ehr.clinical_notes, ehr.clinical_note_revisions, ehr.imported_medical_records,
+        ehr.imported_medical_record_versions, ehr.imported_medical_record_files, ehr.imported_patient_health_profiles,
+        ehr.imported_attachment_bindings, ehr.imported_attachment_scan_events, ehr.patient_reported_health_profiles,
+        ehr.patient_entries in access exclusive mode nowait;
+      lock table audit.events, notification.inbox_items in access share mode nowait;
+      exit;
+    exception when lock_not_available then
+      if holding then
+        raise exception using errcode = '55P03',
+          message = '0182: auth.accounts, identity.patients, audit.events, notification.inbox_items or an EHR record table '
+            || 'is busy, and this transaction already holds an earlier migration''s locks, so it does not wait; '
+            || 'nothing applied; run the release again at a quieter time';
+      end if;
+      if attempt >= 500 then
+        raise exception using errcode = '55P03',
+          message = '0182: auth.accounts, identity.patients, audit.events, notification.inbox_items or an EHR record table '
+            || 'stayed busy for 5 seconds; nothing applied; run the release again at a quieter time';
+      end if;
+      perform pg_sleep(0.01);
+    end;
+  end loop;
+end
+$lock0182$;
+
+-- 1b. Under the locks: the CHECKs the new rows pass, the policies of the
+-- eleven tables and the triggers on auth.accounts, as measured.
+do $$
+declare mismatch text;
+begin
+  -- a. The inbox CHECKs the new codes pass (0037) and the audit rules the
   -- new rows pass (0064).
-  if mismatch is null
-     and (select count(*) from pg_constraint constraint_row
+  if (select count(*) from pg_constraint constraint_row
            where constraint_row.conrelid = 'notification.inbox_items'::regclass and constraint_row.contype = 'c'
              and constraint_row.convalidated
              and (constraint_row.conname, pg_get_constraintdef(constraint_row.oid)) in (
@@ -301,8 +483,8 @@ begin
                || 'FOR EACH ROW EXECUTE FUNCTION audit.authorize_platform_event()') <> 1 then
     mismatch := 'the trigger audit_platform_authority';
   end if;
-  -- e. The policy set of the eleven tables (27 policies, as 0030, 0061,
-  -- 0062, 0094 and 0181 left them). Ordered by collate "C", the order the
+  -- b. The policy set of the eleven tables (29 policies, as 0030, 0061,
+  -- 0062, 0094, 0113, 0131, 0145 and 0181 left them). Ordered by collate "C", the order the
   -- pin was measured in, so the md5 does not follow the database's default
   -- collation (en_US.utf8 ignores underscores and puts
   -- imported_medical_records before imported_medical_record_versions).
@@ -314,10 +496,10 @@ begin
               '^\(CURRENT_USER = ''[^'']*''::name\)$', 'owner')), E'\n'
             order by policy.polrelid::regclass::text collate "C", policy.polname::text collate "C"))
            from pg_policy policy where policy.polrelid = any (pg_temp.card_links_tables()))
-        is distinct from 'e7a425cab84af02c5d288224cdd65111' then
+        is distinct from '4c8c8145d3d18a723c8d421f183c84c5' then
     mismatch := 'the read policies of the eleven EHR tables';
   end if;
-  -- f. The two triggers on auth.accounts (0096's terminal guard, 0097's
+  -- c. The two triggers on auth.accounts (0096's terminal guard, 0097's
   -- deletion clause, which section 4 copies).
   if mismatch is null
      and (select string_agg(pg_get_triggerdef(trigger_row.oid), E'\n' order by trigger_row.tgname::text collate "C")
@@ -333,82 +515,8 @@ begin
   end if;
   if mismatch is not null then
     raise exception using errcode = '55000',
-      message = format('0182: an object this migration relies on differs from 0001-0108 and 0181: %s', mismatch);
+      message = format('0182: an object this migration relies on differs from 0001-0171 and 0181: %s', mismatch);
   end if;
-  -- g. Privileges, never through a superuser's bypass (production's
-  -- migrator has none).
-  select string_agg(missing.what, '; ') into mismatch
-    from (
-      select format('%s lacks %s on %s', holder.rolname, wanted.privilege, relation.oid::regclass) as what
-        from (values ('identity.patients', 'OWNER'), ('identity.patient_identifiers', 'OWNER'),
-                     ('auth.accounts', 'OWNER'), ('audit.events', 'INSERT'), ('notification.inbox_items', 'SELECT'),
-                     ('notification.inbox_items', 'UPDATE')) wanted(relation_name, privilege)
-        join pg_class relation on relation.oid = wanted.relation_name::regclass
-        join pg_roles holder on holder.oid = applier
-       where case when wanted.privilege = 'OWNER'
-               then not pg_temp.card_links_holds(applier, relation.relowner, null::aclitem[], 'r', 'OWNER')
-               else not pg_temp.card_links_holds(applier, relation.relowner, relation.relacl, 'r', wanted.privilege) end
-      union all
-      select format('%s does not own %s', holder.rolname, relation.oid::regclass)
-        from pg_class relation
-        join pg_roles holder on holder.oid = applier
-       where relation.oid = any (pg_temp.card_links_tables())
-         and not pg_temp.card_links_holds(applier, relation.relowner, null::aclitem[], 'r', 'OWNER')
-      union all
-      select format('%s lacks CREATE on schema %s', holder.rolname, namespace.nspname)
-        from pg_namespace namespace
-        join pg_roles holder on holder.oid = applier
-       where namespace.nspname in ('identity', 'ehr')
-         and not pg_temp.card_links_holds(applier, namespace.nspowner, namespace.nspacl, 'n', 'CREATE')
-      union all
-      select format('%s lacks EXECUTE on %s', holder.rolname, proc.oid::regprocedure)
-        from (values
-          ('identity.patient_self_session(text,uuid)'), ('identity.patient_account_deletion_due(uuid)'),
-          ('notification.enqueue_patient_inbox_item(uuid,text,text,uuid,jsonb)'),
-          ('integration.verified_notification_recipient(uuid)'), ('platform.current_correlation_id()'),
-          ('platform.current_actor_subject()'), ('platform.current_purpose_of_use()'),
-          ('platform.reject_mutation()')) wanted(proc_name)
-        join pg_proc proc on proc.oid = wanted.proc_name::regprocedure
-        join pg_roles holder on holder.oid = applier
-       where not pg_temp.card_links_holds(applier, proc.proowner, proc.proacl, 'f', 'EXECUTE')
-      union all
-      select format('%s is not the owner of %s (owner %s)', current_user, replaced.what, pg_get_userbyid(replaced.proowner))
-        from card_links_replaced replaced
-       where replaced.proowner <> applier) missing;
-  if mismatch is not null then
-    raise exception using errcode = '42501', message = format('0182: missing privileges: %s', mismatch);
-  end if;
-  if (select count(*) from card_links_replaced) <> 1 then
-    raise exception using errcode = '55000', message = '0182: the replaced function was not recorded';
-  end if;
-  raise notice '0182: owners checked: %', (
-    select string_agg(format('%s=%s', owned.what, owned.owner), ', ' order by owned.what collate "C")
-      from (select relation.oid::regclass::text as what, pg_get_userbyid(relation.relowner)::text as owner
-              from pg_class relation
-             where relation.oid in ('identity.patients'::regclass, 'auth.accounts'::regclass)
-            union all
-            select 'new tables and functions', current_user::text) owned);
-end
-$$;
-
--- 1. The locks the trigger and the foreign keys take, up front and bounded:
--- auth.accounts, then identity.patients (registration's order).
-do $$
-declare attempt integer := 0;
-begin
-  loop
-    attempt := attempt + 1;
-    begin
-      lock table auth.accounts, identity.patients in share row exclusive mode nowait;
-      exit;
-    exception when lock_not_available then
-      if attempt >= 500 then
-        raise exception using errcode = '55P03',
-          message = '0182: auth.accounts or identity.patients stayed busy for 5 seconds; run the release again later';
-      end if;
-      perform pg_sleep(0.01);
-    end;
-  end loop;
 end
 $$;
 
@@ -910,6 +1018,14 @@ begin
      or coalesce(requested_idempotency_key !~ '^[A-Za-z0-9][A-Za-z0-9._:-]{15,127}$', true)
      or coalesce(requested_request_sha256 !~ hex, true) then
     raise exception using errcode = '22023', message = 'CARD_SHARE_REQUEST_INVALID';
+  end if;
+  -- A sealed tenant's patient mails only the tenant's own addresses: identity-api asks
+  -- identity.sealed_demo_contact_allowed of the address first, which records its HMAC in this transaction.
+  if (identity.sealed_demo_patient(patient_id_value)
+        and current_setting('hid.sealed_demo_contact_hmac', true) is distinct from requested_recipient_hmac)
+     or (identity.sealed_qa_patient(patient_id_value)
+        and current_setting('hid.sealed_qa_contact_hmac', true) is distinct from requested_recipient_hmac) then
+    raise exception using errcode = '42501', message = 'CARD_SHARE_DESTINATION_NOT_ALLOWED';
   end if;
   select patient.account_id into account_id_value from identity.patients patient where patient.id = patient_id_value;
   perform pg_advisory_xact_lock(hashtextextended('card-share:' || patient_id_value::text, 0));
@@ -1728,7 +1844,7 @@ create trigger accounts_deleted_card_shares
   for each row when (new.status = 'deleted' and old.status is distinct from 'deleted')
   execute function identity.close_card_shares_for_deleted_account();
 
--- 5. The access log (0093), replaced: card links in Activity.
+-- 5. The patient's access log: 0138's text plus the card links.
 create or replace function identity.patient_self_access_log(
   requested_subject text, requested_session uuid, requested_limit integer,
   before_occurred_at timestamptz, before_sequence_id bigint
@@ -1756,7 +1872,9 @@ begin
     select event.sequence_id, event.event_id, event.occurred_at, event.action, event.outcome,
            event.provenance, event.actor_type, event.actor_account_id, event.actor_membership_id,
            event.facility_id, event.resource_id,
-           -- Card links only: why a link ended, or that it was not emailed.
+           -- 0138: a desk link's outcome (nin_linked, or already_linked).
+           case when event.action = 'identity.patient.nin-link' then event.details ->> 'outcome' end as link_outcome,
+           -- Card links only (0182): why a link ended, or that it was not emailed.
            case when event.action = 'identity.card-share.replace' then 'replaced'
                 when event.action = 'identity.card-share.expire' then 'expired'
                 when event.action = 'identity.card-share.end' then event.details->>'reason'
@@ -1778,6 +1896,13 @@ begin
         -- chart's rows, without a regular expression.
         when raw.action like 'api.%' or raw.action like '%.request'
           or raw.action = 'identity.authorization.check' then null
+        when raw.actor_type = 'staff' and raw.action = 'identity.break-glass.activate' then 'emergency_access'
+        -- 0132 (owner Q104 of 18 November 2026): "Found in an emergency search at <facility>".
+        when raw.actor_type = 'staff' and raw.action = 'identity.patient.emergency-search.shown'
+          then 'found_in_emergency_search'
+        -- 0138 (ID-6): "NIN added at <facility>", when a desk linked the NIN.
+        when raw.actor_type = 'staff' and raw.action = 'identity.patient.nin-link'
+          and raw.link_outcome = 'nin_linked' then 'nin_added'
         -- Card links (0182): opens by the person the link went to, the
         -- patient's sends, and every ending, the patient's (ended, replaced by
         -- a new link to the same address) and the system's (expired, a second
@@ -1788,7 +1913,6 @@ begin
           then 'card_ended'
         when raw.actor_type = 'system' and raw.action in ('identity.card-share.end', 'identity.card-share.expire')
           then 'card_ended'
-        when raw.actor_type = 'staff' and raw.action = 'identity.break-glass.activate' then 'emergency_access'
         when raw.actor_type = 'patient' and raw.action = 'identity.access-request.approve' then 'access_granted'
         when raw.actor_type = 'staff' and raw.action = 'identity.patient-access-pin.verify' then 'access_granted'
         when raw.actor_type = 'staff' and raw.action = 'identity.consent-grant.close' then 'access_ended'
@@ -1911,6 +2035,8 @@ begin
                        'sequenceId', split_part(next_cursor #>> '{}', '|', 2)::bigint) end);
 end
 $$;
+comment on function identity.patient_self_access_log(text,uuid,integer,timestamptz,bigint) is
+  '0093, 0132, 0138, 0182: who viewed or changed the live patient session''s record, newest first, from its successful audit events; since 0132 also each emergency search that found the patient (found_in_emergency_search, owner Q104), since 0138 each NIN a facility''s desk linked (nin_added, ID-6), and since 0182 the patient''s card links: sent, opened and ended (card_shared, card_opened, card_ended), each with the masked address while it is kept and the ending''s reason; no record contents.';
 
 -- 6. Grants (here and in runtime-grants.sql).
 revoke all on function
@@ -2008,7 +2134,7 @@ begin
            (replaced.proowner, replaced.proacl::text, replaced.prolang, replaced.provolatile, replaced.prosecdef,
             replaced.proconfig::text, replaced.prorettype, replaced.proretset, replaced.proargnames::text,
             replaced.proallargtypes::text)
-        or md5(proc.prosrc) <> 'd88bbd9bb0a231d655f7f8a34f2a0f9c';
+        or md5(proc.prosrc) <> '3ba24eb771cd67a6a6ea91f4ba3bceb6';
   end if;
   if mismatch is null
      and (select pg_get_triggerdef(trigger_row.oid) from pg_trigger trigger_row
@@ -2025,31 +2151,10 @@ begin
 end
 $$;
 
--- 8. Last: the read policies, under ACCESS EXCLUSIVE on the eleven tables,
--- taken up front in a fixed order and bounded.
-do $$
-declare attempt integer := 0;
-begin
-  loop
-    attempt := attempt + 1;
-    begin
-      lock table ehr.encounters, ehr.clinical_notes, ehr.clinical_note_revisions, ehr.imported_medical_records,
-        ehr.imported_medical_record_versions, ehr.imported_medical_record_files, ehr.imported_patient_health_profiles,
-        ehr.imported_attachment_bindings, ehr.imported_attachment_scan_events, ehr.patient_reported_health_profiles,
-        ehr.patient_entries in access exclusive mode nowait;
-      exit;
-    exception when lock_not_available then
-      if attempt >= 500 then
-        raise exception using errcode = '55P03',
-          message = '0182: the EHR record tables stayed busy for 5 seconds; run the release again later';
-      end if;
-      perform pg_sleep(0.01);
-    end;
-  end loop;
-end
-$$;
+-- 8. Last: the read policies, under section 1's ACCESS EXCLUSIVE locks.
 create policy encounters_card_share_read on ehr.encounters
-  for select using (status = 'completed' and ehr.card_share_read_context(patient_id, 'records'));
+  for select using (status = 'completed' and ehr.card_share_read_context(patient_id, 'records')
+    and (not imported_paper_records or ehr.imported_paper_records_signed(id, patient_id, facility_id)));
 create policy clinical_notes_card_share_read on ehr.clinical_notes
   for select using (status in ('signed', 'amended') and ehr.card_share_read_context(patient_id, 'records'));
 create policy clinical_note_revisions_card_share_read on ehr.clinical_note_revisions
@@ -2075,7 +2180,7 @@ create policy patient_reported_health_profiles_card_share_read on ehr.patient_re
 create policy patient_entries_card_share_read on ehr.patient_entries
   for select using (status = 'active' and ehr.card_share_read_context(patient_id, 'records'));
 
--- The eleven new policies as written, and the 27 before them unchanged.
+-- The eleven new policies as written, and the 29 before them unchanged.
 do $$
 begin
   if (select count(*) from pg_policy policy
@@ -2089,7 +2194,7 @@ begin
             order by policy.polrelid::regclass::text collate "C", policy.polname::text collate "C"))
            from pg_policy policy
           where policy.polrelid = any (pg_temp.card_links_tables()) and policy.polname not like '%\_card\_share\_read')
-        is distinct from 'e7a425cab84af02c5d288224cdd65111' then
+        is distinct from '4c8c8145d3d18a723c8d421f183c84c5' then
     raise exception using errcode = '55000', message = '0182: post-check failed: the read policies of the eleven EHR tables';
   end if;
 end

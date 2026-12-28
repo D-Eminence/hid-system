@@ -31,6 +31,7 @@ const STOP_TOKEN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 export const CARD_SHARE_DETAIL = {
   emailInvalid: 'Enter an email address like name@example.com.',
   ownEmail: 'That\'s your own email address. To see your card, open it in Health ID.',
+  destinationNotAllowed: 'A demo or QA test account can only send its card to the Health ID test mailboxes.',
   recentAuth: 'For your security, sign out, sign in again, and send it within 10 minutes.',
   keyReused: 'Something changed while sending. Check your shared links before trying again.',
   liveLimit: 'You have 20 card links open. End one to send another.',
@@ -153,11 +154,20 @@ export class CardLinksService implements BeforeApplicationShutdown {
         if (own && own.trim().toLowerCase() === email) {
           throw new DomainProblem(400, 'CARD_SHARE_OWN_EMAIL', CARD_SHARE_DETAIL.ownEmail);
         }
+        // 0098 and 0123: a sealed demo or QA patient mails only the owner's test mailboxes, as for their emergency
+        // contacts. The database holds only ciphertext and an HMAC of the address, so Identity asks with the
+        // normalized one and its HMAC; true for every other patient. It records that HMAC for this transaction, and
+        // 0182 refuses a sealed patient's link without it.
+        const recipientHmac = this.protector.recipientHmac(email);
+        const sealed = (await client.query<{ allowed: boolean | null }>(
+          'select identity.sealed_demo_contact_allowed($1, $2, $3, $4, $5) as allowed',
+          [actor.subject, actor.sessionId, 'email', email, recipientHmac])).rows[0];
+        if (sealed?.allowed !== true) throw destinationNotAllowed();
         return (await client.query<CreatedRow>(
           `select outcome, share_id::text, reference, created_at, expires_at, replaced_share_id::text, send_email,
              address_cap_reached
            from identity.create_my_card_share($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
-          [actor.subject, actor.sessionId, shareId, this.protector.recipientHmac(email), hint,
+          [actor.subject, actor.sessionId, shareId, recipientHmac, hint,
             this.protector.encrypt(shareId, { email, label }), this.protector.keyVersion, tokenHmac, input.scope,
             input.duration, CARD_SHARE_CONSENT_VERSION, idempotencyKey,
             requestDigest('identity.card-share.create', body)])).rows[0];
@@ -175,6 +185,7 @@ export class CardLinksService implements BeforeApplicationShutdown {
           : new DomainProblem(429, 'CARD_SHARE_CREATE_LIMITED', CARD_SHARE_DETAIL.createLimited),
         '55000': (message) => message === 'CARD_SHARE_LIVE_LIMIT'
           ? new DomainProblem(409, 'CARD_SHARE_LIVE_LIMIT', CARD_SHARE_DETAIL.liveLimit) : undefined,
+        '42501': (message) => message === 'CARD_SHARE_DESTINATION_NOT_ALLOWED' ? destinationNotAllowed() : undefined,
       });
     }
     if (!row) throw cardLinksUnavailable();
@@ -433,6 +444,10 @@ function cardBody(card: CardRow) {
 
 function linkInvalid(): DomainProblem {
   return new DomainProblem(400, 'CARD_SHARE_LINK_INVALID', CARD_SHARE_DETAIL.linkInvalid);
+}
+
+function destinationNotAllowed(): DomainProblem {
+  return new DomainProblem(400, 'CARD_SHARE_DESTINATION_NOT_ALLOWED', CARD_SHARE_DETAIL.destinationNotAllowed);
 }
 
 function ended(): DomainProblem {

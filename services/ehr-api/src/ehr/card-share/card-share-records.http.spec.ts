@@ -33,6 +33,7 @@ let settings: Array<[string, unknown[]]>;
 let scope: 'card' | 'card_and_records';
 let viewContext: () => unknown;
 let transactions: number;
+let statements: string[];
 
 const profileRow = { blood_group: 'O+', genotype: 'AA', allergies: 'Synthetic allergy', current_medications: 'Synthetic medicine',
   chronic_conditions: 'Synthetic condition', medical_notes: 'Synthetic note' };
@@ -45,14 +46,16 @@ async function start(enabled: string | undefined, entries?: string): Promise<voi
   resetEnvironmentForTests();
   settings = [];
   transactions = 0;
+  statements = [];
   scope = 'card_and_records';
   viewContext = () => ({ rows: [{ patient_id: PATIENT_ID, share_id: '5e100000-0000-4000-8000-000000000001',
     view_id: VIEW_ID, scope }] });
   authenticate = jest.fn();
   const client = {
     query: jest.fn(async (sql: string) => {
+      statements.push(sql);
       if (sql.includes('ehr.card_share_view_context')) return viewContext();
-      if (sql.includes('from ehr.encounters')) return { rows: [{ id: 'e1', status: 'completed' }] };
+      if (sql.includes('from ehr.encounters')) return { rows: [{ id: 'e1', status: 'completed', importedPaperRecords: false }] };
       if (sql.includes('from ehr.clinical_notes')) return { rows: [{ id: 'n1', content: 'Synthetic note' }] };
       if (sql.includes('from ehr.imported_medical_records')) {
         return { rows: [{ id: 'r1', files: [{ id: 'f1', fileName: 'synthetic.pdf', mediaType: 'application/pdf',
@@ -178,6 +181,18 @@ describe('The card-link records read (0182) while on', () => {
       { id: 'f1', fileName: 'synthetic.pdf', mediaType: 'application/pdf' }]);
     expect(JSON.stringify(answer.body)).not.toMatch(/download|url/i);
   });
+
+  it('labels the "Imported paper records" visit and asks for it only once it holds a signed note, as the patient sees it',
+    async () => {
+      await start('true');
+      const answer = await get({ cookie: COOKIE, 'x-card-view': VIEW_ID });
+      expect(answer.body.encounters).toEqual([{ id: 'e1', status: 'completed', importedPaperRecords: false }]);
+      const visits = statements.filter((sql) => sql.includes('from ehr.encounters')).map((sql) => sql.replace(/\s+/g, ' '));
+      expect(visits).toHaveLength(1);
+      expect(visits[0]).toContain('imported_paper_records as "importedPaperRecords"');
+      expect(visits[0]).toContain("status = 'completed'"
+        + ' and (not imported_paper_records or ehr.imported_paper_records_signed(id, patient_id, facility_id))');
+    });
 
   it('keeps patientEntries [] while PATIENT_ENTRIES_ENABLED is off, and reads them while on', async () => {
     await start('true');
