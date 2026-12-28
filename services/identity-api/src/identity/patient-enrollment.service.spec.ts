@@ -5,6 +5,7 @@ const PASSWORD_HASH = `$argon2id$v=19$m=65536,t=3,p=1$${'c'.repeat(22)}$${'d'.re
 const PLACEHOLDER_HASH = `$argon2id$v=19$m=65536,t=3,p=1$${'e'.repeat(22)}$${'f'.repeat(43)}`;
 jest.mock('argon2', () => ({ argon2id: 2, hash: jest.fn() }));
 
+import { randomUUID } from 'node:crypto';
 import * as argon2 from 'argon2';
 import type { PoolClient } from 'pg';
 import { DomainProblem } from '../common/problem';
@@ -38,9 +39,16 @@ const identity = {
 type RecordedQuery = { sql: string; values: readonly unknown[] };
 /** `auth.otp_rate_limits` rows by `scope:bucket`; fixtures given one map share the table. */
 type OtpRateRow = { request_count: number; window_started_at: Date; blocked_until: Date | null };
+/**
+ * `identity.public_patient_enrollment_rates` rows by `scope:bucket`. Without a
+ * map the fixture answers every rate read with `rateCount` (unkeyed); with one,
+ * it keeps the rows as consumeRate writes them, and fixtures given one map
+ * share the table, as people behind one network share it.
+ */
+type EnrollmentRateRow = { request_count: number; window_started_at: Date };
 
 function fixture(otpRates = new Map<string, OtpRateRow>(),
-  identityProvider?: PublicPatientIdentityProvider) {
+  identityProvider?: PublicPatientIdentityProvider, enrollmentRates?: Map<string, EnrollmentRateRow>) {
   let enrollment: Record<string, unknown> | undefined;
   const challenges: Record<string, unknown>[] = [];
   let bound = false;
@@ -76,6 +84,17 @@ function fixture(otpRates = new Map<string, OtpRateRow>(),
       return { rows: [{ patient_id: 'patient-8', account_id: 'account-8', hid_code: values[4], replayed: false }] };
     }
     if (sql.includes('public_patient_contact_already_bound')) return { rows: [{ bound: contactBound }] };
+    if (enrollmentRates && sql.includes('from identity.public_patient_enrollment_rates')) {
+      const row = enrollmentRates.get(`${values[0]}:${values[1]}`);
+      return { rows: row ? [{ ...row }] : [] };
+    }
+    if (enrollmentRates && sql.includes('insert into identity.public_patient_enrollment_rates')) {
+      const key = `${values[0]}:${values[1]}`;
+      const row = enrollmentRates.get(key);
+      enrollmentRates.set(key, { request_count: Number(values[2]),
+        window_started_at: values[3] || !row ? new Date() : row.window_started_at });
+      return { rows: [], rowCount: 1 };
+    }
     if (sql.includes('from identity.public_patient_enrollment_rates')) return { rows: rateCount
       ? [{ request_count: rateCount, window_started_at: new Date() }] : [] };
     // The shared keyed windows of rate-limit.ts, as its statements read and write them.
@@ -1343,6 +1362,105 @@ describe('PatientEnrollmentService', () => {
       await f.service.signup(declared, requestKey, '203.0.113.10', correlationId, () => undefined);
       await expect(f.service.start(nin, requestKey, '203.0.113.10', correlationId))
         .rejects.toMatchObject({ status: 409, code: 'IDEMPOTENCY_KEY_REUSED' });
+    });
+
+    // Many people behind one shared public address (owner, 18 Dec 2026).
+    describe('the per-network budget when many people share one address', () => {
+      const sharedIp = '198.51.100.20';
+      const person = (index: number) => ({ ...declared, email: `person${index}@example.test`,
+        phone: `08031234${String(index).padStart(3, '0')}` });
+      const buckets = (rates: Map<string, EnrollmentRateRow>, scope: string) => [...rates]
+        .filter(([key]) => key.startsWith(`${scope}:`)).map(([, row]) => row.request_count).sort((a, b) => a - b);
+      const signUp = (rates: Map<string, EnrollmentRateRow>, index: number, ip = sharedIp) =>
+        fixture(undefined, undefined, rates).service.signup(person(index), randomUUID(), ip, correlationId,
+          () => undefined);
+
+      it('lets 50 sign-ups from one address in one window through, with the default settings', async () => {
+        expect(getEnvironment().PATIENT_SIGNUP_NETWORK_MAX).toBe(1000);
+        const rates = new Map<string, EnrollmentRateRow>();
+        for (let index = 0; index < 50; index += 1) {
+          await expect(signUp(rates, index)).resolves.toMatchObject({ progress: { stage: 'verify_contact' } });
+        }
+        // One bucket for the address: each sign-up and its first code count once.
+        expect(buckets(rates, 'ip')).toEqual([100]);
+      });
+
+      it('admits 500 sign-ups from one address in a window by default, and refuses the next', async () => {
+        const rates = new Map<string, EnrollmentRateRow>();
+        for (let index = 0; index < 500; index += 1) await signUp(rates, index);
+        expect(buckets(rates, 'ip')).toEqual([1000]);
+        const next = fixture(undefined, undefined, rates);
+        await expect(next.service.signup(person(500), randomUUID(), sharedIp, correlationId, () => undefined))
+          .rejects.toMatchObject({ status: 429, code: 'ENROLLMENT_RATE_LIMITED' });
+        expect(signupCalls(next)).toHaveLength(0);
+      });
+
+      it('refuses the PATIENT_SIGNUP_NETWORK_MAX+1-th charge, at the sign-up or at its code; other addresses go on', async () => {
+        process.env.PATIENT_SIGNUP_NETWORK_MAX = '3';
+        resetEnvironmentForTests();
+        const rates = new Map<string, EnrollmentRateRow>();
+        await signUp(rates, 1);
+        expect(buckets(rates, 'ip')).toEqual([2]);
+        // The third charge (the sign-up) passes; the fourth (its code) is refused.
+        const second = fixture(undefined, undefined, rates);
+        await expect(second.service.signup(person(2), randomUUID(), sharedIp, correlationId, () => undefined))
+          .rejects.toMatchObject({ status: 429, code: 'ENROLLMENT_RATE_LIMITED' });
+        expect(signupCalls(second)).toHaveLength(1);
+        expect(second.notification.deliver).not.toHaveBeenCalled();
+        // The fifth is refused before anything is written.
+        const third = fixture(undefined, undefined, rates);
+        await expect(third.service.signup(person(3), randomUUID(), sharedIp, correlationId, () => undefined))
+          .rejects.toMatchObject({ status: 429, code: 'ENROLLMENT_RATE_LIMITED' });
+        expect(signupCalls(third)).toHaveLength(0);
+        expect(buckets(rates, 'ip')).toEqual([5]);
+        await expect(signUp(rates, 4, '192.0.2.44')).resolves.toMatchObject({ progress: { stage: 'verify_contact' } });
+      });
+
+      it('keeps sign-ups and the NIN start in separate network budgets, the NIN one as tight as before', async () => {
+        const rates = new Map<string, EnrollmentRateRow>();
+        for (let index = 0; index < 20; index += 1) await signUp(rates, index);
+        // After many sign-ups, the NIN start from the same address is not refused for the network.
+        const nin1 = fixture(undefined, undefined, rates);
+        const started = await nin1.service.start(nin, randomUUID(), sharedIp, correlationId);
+        expect(nin1.provider.verifyNin).toHaveBeenCalledTimes(1);
+        await nin1.service.startContact(started.cookie, 'email', 'patient@example.test', sharedIp, correlationId);
+        // The NIN start and its code are charged to the NIN path's bucket, not the sign-up one.
+        expect(buckets(rates, 'ip')).toEqual([2, 40]);
+        // The NIN start still allows OTP_RATE_MAX_REQUESTS (5) charges per network per
+        // window, its code counting in the same bucket: three more starts, then a refusal.
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          await fixture(undefined, undefined, rates).service.start(nin, randomUUID(), sharedIp, correlationId);
+        }
+        const refused = fixture(undefined, undefined, rates);
+        await expect(refused.service.start(nin, randomUUID(), sharedIp, correlationId))
+          .rejects.toMatchObject({ status: 429, code: 'ENROLLMENT_RATE_LIMITED' });
+        expect(refused.provider.verifyNin).not.toHaveBeenCalled();
+        // A spent NIN budget does not stop a sign-up from that address.
+        await expect(signUp(rates, 99)).resolves.toMatchObject({ progress: { stage: 'verify_contact' } });
+        expect(buckets(rates, 'ip')).toEqual([6, 42]);
+      });
+
+      it('still refuses a sixth code to one email within the window (per-email limit unchanged)', async () => {
+        const rates = new Map<string, EnrollmentRateRow>();
+        for (let attempt = 0; attempt < 5; attempt += 1) {
+          await expect(fixture(undefined, undefined, rates).service.signup(declared, randomUUID(), sharedIp,
+            correlationId, () => undefined)).resolves.toMatchObject({ progress: { stage: 'verify_contact' } });
+        }
+        const sixth = fixture(undefined, undefined, rates);
+        await expect(sixth.service.signup(declared, randomUUID(), sharedIp, correlationId, () => undefined))
+          .rejects.toMatchObject({ status: 429, code: 'ENROLLMENT_RATE_LIMITED' });
+        expect(sixth.notification.deliver).not.toHaveBeenCalled();
+        expect(buckets(rates, 'recipient')).toEqual([6]);
+        expect(buckets(rates, 'ip')).toEqual([12]);
+      });
+
+      it.each([undefined, '', 'not-an-address'])('refuses a sign-up without a usable client address (%p) with 503, writing nothing',
+        async (ip) => {
+          const f = fixture();
+          await expect(f.service.signup(declared, requestKey, ip, correlationId, () => undefined))
+            .rejects.toMatchObject({ status: 503, code: 'ENROLLMENT_RATE_LIMIT_UNAVAILABLE' });
+          expect(f.queries).toEqual([]);
+        });
     });
   });
 
