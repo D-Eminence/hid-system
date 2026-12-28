@@ -7,7 +7,7 @@ export const PATIENT_DOCUMENT_MAX_BYTES = 10_485_760;
 export const PATIENT_DOCUMENT_MAX_NAME = 255;
 
 export const PATIENT_DOCUMENT_MESSAGES = {
-  fileName: 'Use a file name of 1 to 255 characters.',
+  fileName: 'Use a file name of 1 to 255 characters, on one line.',
   mediaType: 'Use a JPG or PNG photo, or a PDF.',
   sizeBytes: 'Each file can be up to 10 MB.',
   sha256Hex: 'Send the file\'s SHA-256 as 64 hexadecimal characters.',

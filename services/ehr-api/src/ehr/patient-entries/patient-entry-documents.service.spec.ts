@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { requestDigest } from '../../common/idempotency';
 import { DomainProblem } from '../../common/problem';
@@ -86,12 +87,28 @@ describe('A file\'s request', () => {
     ['an empty name', { fileName: '   ' }, 'fileName'],
     ['a name over 255 characters', { fileName: 'x'.repeat(256) }, 'fileName'],
     ['a name with a control character', { fileName: 'scan\u0000.jpg' }, 'fileName'],
+    ['a name over 255 UTF-16 units, which the website\'s reader would drop', { fileName: `${'\u{1f4f7}'.repeat(126)}.jpg` }, 'fileName'],
+    ['a name of nothing that shows', { fileName: '\u200b\u200b' }, 'fileName'],
+    ['a name of direction marks alone', { fileName: '\u202e\u2069' }, 'fileName'],
+    ['a name with a line separator', { fileName: 'a\u2028b.jpg' }, 'fileName'],
   ])('refuses %s (400 VALIDATION_FAILED naming the field)', (_name, change, field) => {
     let refused: unknown;
     try { normalizePatientDocument({ ...body, ...change } as never); } catch (error) { refused = error; }
     expect(refused).toBeInstanceOf(DomainProblem);
     expect([(refused as DomainProblem).getStatus(), (refused as DomainProblem).code]).toEqual([400, 'VALIDATION_FAILED']);
     expect((refused as DomainProblem).errors?.map(error => error.field)).toEqual([field]);
+  });
+
+  it('reads the name as a record\'s title is read: without direction marks, at most 255 UTF-16 units', () => {
+    // Shown with the mark, this name reads "labexe.jpg".
+    expect(normalizePatientDocument({ ...body, fileName: 'lab\u202egpj.exe' }).fileName).toBe('labgpj.exe');
+    expect(normalizePatientDocument({ ...body, fileName: ' \u2067scan.jpg\u2069 ' }).fileName).toBe('scan.jpg');
+    const longest = `${'\u{1f4f7}'.repeat(125)}a.jpg`;
+    expect(longest.length).toBe(255);
+    expect(normalizePatientDocument({ ...body, fileName: longest }).fileName).toBe(longest);
+    // Other scripts and joined emoji stay as they are.
+    expect(normalizePatientDocument({ ...body, fileName: 'Ìwé àyẹ̀wò \u{1f469}\u200d\u2695\ufe0f.pdf' }).fileName)
+      .toBe('Ìwé àyẹ̀wò \u{1f469}\u200d\u2695\ufe0f.pdf');
   });
 
   it('reads the leading bytes of each type, and nothing else as one', () => {
@@ -259,6 +276,22 @@ describe('Confirming a file', () => {
     expect(s.query).toHaveBeenCalledTimes(1);
   });
 
+  it('logs whether storage refused the read or holds nothing, without the key or the name', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    try {
+      for (const [failure, storageAnswer] of [
+        [{ name: 'Forbidden', $metadata: { httpStatusCode: 403 } }, 'refused'], [{ name: 'AccessDenied' }, 'refused'],
+        [{ name: 'NotFound', $metadata: { httpStatusCode: 404 } }, 'absent'], [{ name: 'NoSuchKey' }, 'absent']] as const) {
+        warn.mockClear();
+        const s = setup([{ rows: [stored()] }]);
+        s.storage.inspect.mockRejectedValueOnce(Object.assign(new Error(`Access Denied ${KEY}`), failure));
+        expect((await problem(s.service.complete(request, ENTRY_ID, DOCUMENT_ID))).code).toBe('PATIENT_DOCUMENT_UPLOAD_INCOMPLETE');
+        expect(warn.mock.calls).toEqual([[{ message: 'Patient file not read in storage at the confirm', storageAnswer,
+          correlationId: 'patient-documents-test' }]]);
+      }
+    } finally { warn.mockRestore(); }
+  });
+
   it('lets any other storage failure through, confirming nothing', async () => {
     const s = setup([{ rows: [stored()] }]);
     const failure = Object.assign(new Error('SlowDown'), { name: 'SlowDown', $metadata: { httpStatusCode: 503 } });
@@ -318,10 +351,23 @@ describe('A clinician opens a file', () => {
   it('refuses a file not scanned clean (409) and one the clinician cannot see (404)', async () => {
     const pending = stored({ status: 'uploaded', object_version_id: 'version-1' });
     const s = setup([{ rows: [pending] }, { rows: [pending] }, { rows: [] }]);
-    expect((await problem(s.service.staffDownload('patient-id', ENTRY_ID, DOCUMENT_ID, context))).code)
-      .toBe('PATIENT_DOCUMENT_NOT_AVAILABLE');
+    const waiting = await problem(s.service.staffDownload('patient-id', ENTRY_ID, DOCUMENT_ID, context));
+    expect([waiting.getStatus(), waiting.code, waiting.message]).toEqual([409, 'PATIENT_DOCUMENT_NOT_AVAILABLE',
+      'This file is not available yet.']);
     expect((await problem(s.service.staffDownload('patient-id', ENTRY_ID, DOCUMENT_ID, context))).code)
       .toBe('CLINICAL_RESOURCE_NOT_FOUND');
+    expect(s.storage.createDownload).not.toHaveBeenCalled();
+  });
+});
+
+describe('A clinician and a file the scan rejected', () => {
+  it('is told it can\'t be opened (the same 409 code), never that it isn\'t available yet', async () => {
+    const rejected = stored({ status: 'rejected', scan_status: 'rejected', object_version_id: 'version-1' });
+    const s = setup([{ rows: [rejected] }, { rows: [rejected] }]);
+    const refused = await problem(s.service.staffDownload('patient-id', ENTRY_ID, DOCUMENT_ID,
+      { purposeOfUse: 'direct-care', facilityId: 'facility' } as DataAccessContext));
+    expect([refused.getStatus(), refused.code, refused.message]).toEqual([409, 'PATIENT_DOCUMENT_NOT_AVAILABLE',
+      'This file did not pass its safety check and can\'t be opened.']);
     expect(s.storage.createDownload).not.toHaveBeenCalled();
   });
 });

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Inject, Injectable, ServiceUnavailableException } from '@nestjs/common';
+import { Inject, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { requestDigest, requireIdempotencyKey } from '../../common/idempotency';
 import { DomainProblem } from '../../common/problem';
@@ -10,12 +10,13 @@ import { IdentityApiService } from '../../integrations/identity-api.service';
 import { STORAGE_PROVIDER, type PresignedUpload, type StorageProvider } from '../../storage/storage.types';
 import { ClinicalRepository } from '../shared/clinical.repository';
 import { patientDocumentScanStatus, type PatientEntryDocumentItem } from './patient-entries.query';
+import { ONE_LINE, readText } from './patient-entries.service';
 import {
   PATIENT_DOCUMENT_MAX_BYTES, PATIENT_DOCUMENT_MAX_NAME, PATIENT_DOCUMENT_MEDIA_TYPES, PATIENT_DOCUMENT_MESSAGES,
   type CreatePatientEntryDocumentUploadDto, type PatientDocumentMediaType,
 } from './patient-entry-documents.dto';
 
-/** A file's request as it is digested and saved: the name trimmed, the SHA-256 in lower case. */
+/** A file's request as it is digested and saved: the name as a record's title is read, the SHA-256 in lower case. */
 export interface NormalizedPatientDocument {
   fileName: string;
   mediaType: PatientDocumentMediaType;
@@ -39,22 +40,24 @@ export interface PatientDocumentUploadIntent {
 export const PATIENT_DOCUMENT_UPLOAD_SECONDS = 300;
 /** The first bytes of each type the confirm reads (JPEG FF D8 FF, PNG's eight, PDF %PDF-). */
 const LEADING_BYTES = 8;
-const CONTROL = /[\u0000-\u001f\u007f-\u009f]/u;
 const SHA256 = /^[0-9a-fA-F]{64}$/;
 
 /**
  * The file's fields as they are digested and saved, or 400 VALIDATION_FAILED
- * listing every field that is not acceptable. The website checks the same
- * before it sends anything; the database checks again.
+ * listing every field that is not acceptable. The name is read as a record's
+ * title is (normalizePatientEntry): trimmed, without direction marks, on one
+ * line, some of it showing, and at most 255 UTF-16 units, as the website's
+ * reader counts, so that every file accepted is also listed. The website
+ * checks the type and size before it sends anything; the database checks
+ * every field again.
  */
 export function normalizePatientDocument(input: CreatePatientEntryDocumentUploadDto): NormalizedPatientDocument {
   const errors: { field: string; messages: string[] }[] = [];
   const refuse = (field: keyof typeof PATIENT_DOCUMENT_MESSAGES) => {
     errors.push({ field, messages: [PATIENT_DOCUMENT_MESSAGES[field]] });
   };
-  const fileName = typeof input.fileName === 'string' ? input.fileName.trim() : '';
-  const nameLength = Array.from(fileName).length;
-  if (nameLength < 1 || nameLength > PATIENT_DOCUMENT_MAX_NAME || CONTROL.test(fileName)) refuse('fileName');
+  const fileName = typeof input.fileName === 'string' ? readText(input.fileName) : '';
+  if (fileName === '' || fileName.length > PATIENT_DOCUMENT_MAX_NAME || ONE_LINE.test(fileName)) refuse('fileName');
   const mediaType = (PATIENT_DOCUMENT_MEDIA_TYPES as readonly unknown[]).includes(input.mediaType)
     ? input.mediaType as PatientDocumentMediaType : undefined;
   if (!mediaType) refuse('mediaType');
@@ -80,12 +83,15 @@ export function leadingBytesMatch(prefix: Uint8Array, mediaType: PatientDocument
  * s3:ListBucket on staging only, so in production a PUT that never arrived
  * reads as 403. Used only on the confirm path, for the row's own server-made
  * key, where ehr-api may otherwise read: there a 403 means nothing is stored.
+ * The confirm logs which of the two it was, so that ehr-api losing its read
+ * access, which answers 403 for every file, can be told apart. Null for any
+ * other failure.
  */
-export function missingObject(error: unknown): boolean {
-  if (typeof error !== 'object' || error === null) return false;
+export function missingObject(error: unknown): 'absent' | 'refused' | null {
+  if (typeof error !== 'object' || error === null) return null;
   const { name, $metadata } = error as { name?: unknown; $metadata?: { httpStatusCode?: unknown } };
-  return name === 'NotFound' || name === 'NoSuchKey' || name === 'Forbidden' || name === 'AccessDenied'
-    || $metadata?.httpStatusCode === 404 || $metadata?.httpStatusCode === 403;
+  if (name === 'Forbidden' || name === 'AccessDenied' || $metadata?.httpStatusCode === 403) return 'refused';
+  return name === 'NotFound' || name === 'NoSuchKey' || $metadata?.httpStatusCode === 404 ? 'absent' : null;
 }
 
 interface IntentRow {
@@ -182,11 +188,12 @@ function state(id: string, status: string | null, scanStatus: string | null): Pa
  * commands check the patient, the record, the key, the day's and the
  * record's limits and audit each write. A clinician reads a file only as they
  * read the record (ClinicalRepository.run, read_records, the patient's
- * consent), audited as ehr.document.download, which the patient's activity
- * shows as "Your records were opened".
+ * consent), audited as ehr.document.download, which the patient's Activity
+ * shows as a view ("Viewed your record") with the clinician and the facility.
  */
 @Injectable()
 export class PatientEntryDocumentsService {
+  private readonly logger = new Logger(PatientEntryDocumentsService.name);
   constructor(private readonly database: DatabaseService, private readonly identity: IdentityApiService,
     private readonly clinical: ClinicalRepository, @Inject(STORAGE_PROVIDER) private readonly storage: StorageProvider) {}
 
@@ -262,8 +269,12 @@ export class PatientEntryDocumentsService {
     try {
       metadata = await this.storage.inspect(stored.storage_key);
     } catch (error) {
-      if (missingObject(error)) throw uploadIncomplete();
-      throw error;
+      const storageAnswer = missingObject(error);
+      if (!storageAnswer) throw error;
+      // Never the error, the key or the file's name.
+      this.logger.warn({ message: 'Patient file not read in storage at the confirm', storageAnswer,
+        correlationId: request.correlationId });
+      throw uploadIncomplete();
     }
     if (metadata.sizeBytes !== Number(stored.size_bytes) || metadata.sha256Hex !== stored.sha256_hex.trim()) {
       throw uploadIncomplete();
@@ -298,7 +309,8 @@ export class PatientEntryDocumentsService {
    * A clinician opens one file: with the patient's access currently granted
    * (403 CONSENT_REQUIRED otherwise), a file the clinician's row-level security
    * shows (confirmed, its record active; 404 CLINICAL_RESOURCE_NOT_FOUND
-   * otherwise), scanned clean (409 PATIENT_DOCUMENT_NOT_AVAILABLE otherwise).
+   * otherwise), scanned clean (409 PATIENT_DOCUMENT_NOT_AVAILABLE otherwise,
+   * in other words for one the scan rejected, which never becomes available).
    * A 60-second link to that exact version, served as the scanned type.
    * Audited as ehr.document.download on patient-entry-document, a view in the
    * patient's activity.
@@ -311,7 +323,8 @@ export class PatientEntryDocumentsService {
       const document = (await client.query<StoredDocumentRow>(STAFF_DOCUMENT, [documentId, entryId, patientId])).rows[0];
       if (!document || document.status !== 'available' || document.scan_status !== 'clean' || !document.object_version_id
         || !(PATIENT_DOCUMENT_MEDIA_TYPES as readonly string[]).includes(document.detected_media_type ?? '')) {
-        throw new DomainProblem(409, 'PATIENT_DOCUMENT_NOT_AVAILABLE', 'This file is not available yet.');
+        throw new DomainProblem(409, 'PATIENT_DOCUMENT_NOT_AVAILABLE', document?.scan_status === 'rejected'
+          ? 'This file did not pass its safety check and can\'t be opened.' : 'This file is not available yet.');
       }
       if (document.storage_bucket !== this.storage.bucket()) throw storageMismatch();
       const mediaType = document.detected_media_type as PatientDocumentMediaType;

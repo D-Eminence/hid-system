@@ -37,8 +37,8 @@ export interface WithdrawnPatientEntry {
   replayed: boolean;
 }
 
-/** Every control character and Unicode's line and paragraph separators; a title and a place are one line. */
-const ONE_LINE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u;
+/** Every control character and Unicode's line and paragraph separators; a title, a place and a file's name (0183) are one line. */
+export const ONE_LINE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u;
 /** Control characters other than the newline (notes). */
 const PLAIN_TEXT = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/u;
 /** What notes read as a newline. */
@@ -53,7 +53,7 @@ const BLANK = /[\s\p{Default_Ignorable_Code_Point}]/gu;
 /** How many characters of a text show (code points, as the database's CHECKs count). */
 const shown = (text: string) => Array.from(text.replace(BLANK, '')).length;
 /** A field's text as it is read: without direction marks, trimmed, and empty when nothing of it shows. */
-const readText = (value: string) => {
+export const readText = (value: string) => {
   const text = value.replace(DIRECTION_MARKS, '').trim();
   return shown(text) === 0 ? '' : text;
 };
