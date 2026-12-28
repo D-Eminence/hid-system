@@ -14984,7 +14984,10 @@ round goes on from there. What is pending is tried again in every round until it
 done, also after the reading's content is gone. The cost is accepted: a document with
 a review from before the switch was turned on, two reviews within seconds, or a paper
 read again teaches nothing more, and loses what it had taught; so does one whose
-patient confirmation came after the last round before its 7-day deletion.
+patient confirmation came after the last round before its 7-day deletion. So may one
+reviewed a second time while a round holds it after asking about its confirmation, and,
+under an owner that row-level security limits (section 41), every one with a new
+confirmation: the word check then cannot see the document and answers sensitive.
 
 A text is compared in one plain form, the same in ocr-api and the database:
 accents, full-width, raised and invisible characters, typographic dashes and
