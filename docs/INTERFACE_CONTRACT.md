@@ -5625,8 +5625,8 @@ email is at the owner's domain (G8q, the coordinator's Q2, option (b)), so
 `SEALED_QA_ORGANISER_REFUSED`, "Test groups can be started only from Health ID's
 own test addresses.", and writes nothing; a real login's group is not affected.
 A QA helper login sets and resets its password
-with Forgot password (release J's 0171 refuses a sealed QA login's own password
-and name changes). An existing login stays on its side: a QA login accepting a
+with Forgot password (SX-6, hid-system #349, refuses a sealed QA login's own
+password and name changes). An existing login stays on its side: a QA login accepting a
 real group's invitation, or a real login accepting a QA group's, is refused by
 the seal on memberships, and both accept routes answer 409
 `SEALED_QA_MEMBERSHIP_REFUSED`: "This login can't join this outreach group.
