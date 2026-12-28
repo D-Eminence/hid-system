@@ -673,7 +673,7 @@ export class NinRegistrationService {
             this.assertReviewReplay(row, idempotencyKey, requestSha256, 'approved_new_identity');
             return this.auditAndProject(client, context, row, 'identity.registration-case.approve-new.replay');
           }
-          // 0226: a case under review may be decided "a new patient" by an approver who did not start it. The database
+          // 0177: a case under review may be decided "a new patient" by an approver who did not start it. The database
           // holds the same rule (the case trigger and the two insert policies).
           const underReview = row.status === 'review_required';
           if (underReview && row.created_by_account_id === context.actor.accountId) {

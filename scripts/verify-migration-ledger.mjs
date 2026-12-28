@@ -193,8 +193,8 @@ const acceptedMigrations = new Map([
   // booked as 0222 and 0223 and renumbered to follow staging's last file (0169), unsigned.
   ['0170_outreach_more_health_checks.sql', '9734bcefd1ab09dd24fe18a016502d5abde5d30fca9801c3f96d9ad27e87073f'],
   ['0171_outreach_sensitive_tests.sql', '5ba89e4f5de9555adab5ee667f7ac2ce2a311c280c3a79ddfec4cef2c58cf0a4'],
-  // A second approver may register a NIN case under review as a new patient (number provisional), unsigned.
-  ['0226_registration_second_approval.sql', '1eecd47fd364ac27eb08cbc268c43693543aa45ccd7b9e534b8d5c62171582d6'],
+  // A second approver may register a NIN case under review as a new patient, unsigned.
+  ['0177_registration_second_approval.sql', '1e9ddf247018f35a8d9735562e4e79c415e3f0a7419558008dc23d6dccbbbf6f'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

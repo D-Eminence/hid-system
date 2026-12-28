@@ -1,5 +1,5 @@
 \set ON_ERROR_STOP on
--- 0226: a second approver registers the person in a NIN registration under
+-- 0177: a second approver registers the person in a NIN registration under
 -- review as a new patient. Rollback-only. Every write runs as Identity's
 -- runtime role, with the statements and the context Identity uses. Fictional
 -- people, places and identifiers only; ids start e2260.
@@ -245,8 +245,8 @@ declare failures text;
 begin
   select string_agg(format('%s: expected %s, got %s', name, expected, actual), E'\n' order by seq) into failures
     from pg_temp.second_outcomes where actual is distinct from expected;
-  if failures is not null then raise exception E'0226 registration second approval:\n%', failures; end if;
-  raise notice '0226 registration second approval: % cases passed', (select count(*) from pg_temp.second_outcomes);
+  if failures is not null then raise exception E'0177 registration second approval:\n%', failures; end if;
+  raise notice '0177 registration second approval: % cases passed', (select count(*) from pg_temp.second_outcomes);
 end
 $$;
 rollback;

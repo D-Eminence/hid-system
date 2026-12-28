@@ -3,11 +3,11 @@ import { requestDigest } from '../common/idempotency';
 import { NinRegistrationService } from './nin-registration.service';
 
 /**
- * 0226: approve-new on a NIN case under review, by an approver who did not
+ * 0177: approve-new on a NIN case under review, by an approver who did not
  * start it, with a written reason. The database's own rules are in
  * registration-second-approval.integration.sql. Fictional people only.
  */
-describe('approving a NIN registration under review as a new patient (0226)', () => {
+describe('approving a NIN registration under review as a new patient (0177)', () => {
   const caseId = '7d3b6a52-6f1e-4a8e-9b0c-1d2e3f4a5b6d';
   const starter = '0b0e0f10-0000-4000-8000-000000000101';
   const approver = '0b0e0f10-0000-4000-8000-000000000103';

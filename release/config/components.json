@@ -95,7 +95,7 @@
   ],
   "migration": {
     "first": "0001",
-    "last": "0226",
+    "last": "0177",
     "count": 173,
     "files": [
       {
@@ -787,8 +787,8 @@
         "sha256": "5ba89e4f5de9555adab5ee667f7ac2ce2a311c280c3a79ddfec4cef2c58cf0a4"
       },
       {
-        "name": "0226_registration_second_approval.sql",
-        "sha256": "1eecd47fd364ac27eb08cbc268c43693543aa45ccd7b9e534b8d5c62171582d6"
+        "name": "0177_registration_second_approval.sql",
+        "sha256": "1e9ddf247018f35a8d9735562e4e79c415e3f0a7419558008dc23d6dccbbbf6f"
       }
     ]
   },

@@ -1092,7 +1092,7 @@ identity mutation occurred. `linked_existing` requires explicit review of a
 stored candidate. `approved_new_identity` is the only transition that may issue
 a new canonical UUID and HID.
 
-For a case with a NIN, `approve-new` decides two states (0226).
+For a case with a NIN, `approve-new` decides two states (0177).
 `pending_new_identity_approval` (nobody is listed for the case) is decided as
 before. `review_required` (one or more patients are listed) is decided a new
 patient only by an approver who did not start the case. An approver who started

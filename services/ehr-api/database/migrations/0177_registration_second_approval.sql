@@ -1,14 +1,15 @@
--- 0226 NOT SIGNED (number provisional; the coordinator gives the final one):
--- a second approver may register the person in a NIN registration case under
--- review as a new patient. Written on staging-novu-ci-20261005 at 9d10eec7
--- (0001-0171 applied); nothing here reads or replaces what 0172-0225 add. The
--- declaration in config/production-schema-compatibility.json is signed
--- separately: its reviewed_by stays empty until the owner signs.
+-- 0177: a second approver may register the person in a NIN registration case
+-- under review as a new patient. Written on staging-novu-ci-20261005 at
+-- 9d10eec7 (0001-0171 applied) as provisional 0226; numbered 0177 on 28
+-- December 2026 (#258), after #430's 0172, SX-6's 0173, ID-8's 0174-0175 and
+-- CHW-1's 0176. Nothing here reads or replaces what those files add. The owner
+-- signs in config/production-schema-compatibility.json (reviewed_by).
 --
 -- Today a NIN case in review_required (0011) can only be linked to one of the
--- patients listed for it, rejected or cancelled. A registration without a NIN
--- (0130) can also be decided "a new patient", by an approver who did not start
--- it and with a written reason. This file gives a NIN case the same decision.
+-- patients listed for it: identity-api offers nothing else, and the trigger
+-- also lets it be rejected or cancelled. A registration without a NIN (0130)
+-- can also be decided "a new patient", by an approver who did not start it and
+-- with a written reason. This file gives a NIN case the same decision.
 --
 -- WHAT IT DOES (nothing else)
 -- 1. identity.validate_registration_case_write() (0011, 0130): one more
@@ -54,11 +55,11 @@ do $migration$
 declare
   validate constant regprocedure := to_regprocedure('identity.validate_registration_case_write()');
   body_before constant text := '608b7518739c3abbba5bb88a10fed59d';
-  body_after constant text := '950e3940fc1d29a2d2c8062147dc160d';
+  body_after constant text := '5a97cdd4fe41c2842852658e97975ebe';
   old_part constant text := $old$or (old.status = 'review_required' and new.status in ('linked_existing', 'rejected', 'cancelled'))
      )$old$;
   new_part constant text := $new$or (old.status = 'review_required' and new.status in ('linked_existing', 'rejected', 'cancelled'))
-       -- 0226: or a new patient, decided by someone other than the person who started the case: an active patient
+       -- 0177: or a new patient, decided by someone other than the person who started the case: an active patient
        -- registered with a NIN, who holds this case's checked NIN and no identifier from anywhere else, and is not
        -- one of the patients listed for it.
        or (old.status = 'review_required' and new.status = 'approved_new_identity'
@@ -92,19 +93,19 @@ declare
 begin
   -- 0. Preconditions (catalog reads only; 55000 and nothing applied).
   if validate is null or to_regclass('identity.unknown_patients') is null then
-    raise exception using errcode = '55000', message = '0226: 0001-0171 must be applied first';
+    raise exception using errcode = '55000', message = '0177: 0001-0171 must be applied first';
   end if;
   if (select md5(proc.prosrc) from pg_proc proc where proc.oid = validate) = body_after then
-    raise exception using errcode = '55000', message = '0226: already applied';
+    raise exception using errcode = '55000', message = '0177: already applied';
   end if;
   if (select md5(proc.prosrc) from pg_proc proc where proc.oid = validate) <> body_before then
     raise exception using errcode = '55000',
-      message = '0226: identity.validate_registration_case_write is not as 0130 left it; nothing applied';
+      message = '0177: identity.validate_registration_case_write is not as 0130 left it; nothing applied';
   end if;
   if not exists (select 1 from pg_trigger trigger_row
                   where trigger_row.tgrelid = 'identity.registration_cases'::regclass and trigger_row.tgfoid = validate
                     and trigger_row.tgname = 'registration_cases_validate_write' and trigger_row.tgenabled = 'O') then
-    raise exception using errcode = '55000', message = '0226: registration_cases_validate_write is not as 0011 made it';
+    raise exception using errcode = '55000', message = '0177: registration_cases_validate_write is not as 0011 made it';
   end if;
   select string_agg(expected.policy_name, ', ') into mismatch
     from (values
@@ -116,7 +117,7 @@ begin
                         and policy.polcmd = 'a' and policy.polpermissive and policy.polroles = '{0}'
                         and md5(pg_get_expr(policy.polwithcheck, policy.polrelid)) = expected.check_md5);
   if mismatch is not null then
-    raise exception using errcode = '55000', message = '0226: these policies are not as 0011 made them: ' || mismatch;
+    raise exception using errcode = '55000', message = '0177: these policies are not as 0011 made them: ' || mismatch;
   end if;
   select format('%s|%s|%s|%s|%s', proc.proowner, proc.proacl, proc.prosecdef, proc.provolatile, proc.proconfig)
     into attributes_before from pg_proc proc where proc.oid = validate;
@@ -130,7 +131,7 @@ begin
     exception when lock_not_available then
       if holding or attempt >= 50 then
         raise exception using errcode = '55P03',
-          message = '0226: identity.patients or identity.patient_identifiers is busy; nothing applied; run the release again at a quieter time';
+          message = '0177: identity.patients or identity.patient_identifiers is busy; nothing applied; run the release again at a quieter time';
       end if;
       perform pg_sleep(0.1);
     end;
@@ -140,7 +141,7 @@ begin
   source := pg_get_functiondef(validate);
   if length(source) - length(replace(source, old_part, '')) <> length(old_part) then
     raise exception using errcode = '55000',
-      message = '0226: identity.validate_registration_case_write is not as 0130 wrote it; nothing applied';
+      message = '0177: identity.validate_registration_case_write is not as 0130 wrote it; nothing applied';
   end if;
   execute replace(source, old_part, new_part);
 
@@ -179,7 +180,7 @@ begin
                 where candidate.case_id = registration.id
               )
             )
-            -- 0226: decided by someone other than the person who started the case.
+            -- 0177: decided by someone other than the person who started the case.
             or (
               registration.status = 'review_required'
               and registration.identity_evidence = 'nin_verified'
@@ -210,7 +211,7 @@ begin
               and coalesce(patient_row.gender, 'unknown') = coalesce(registration.gender, 'unknown')
               and (
                 registration.status = 'pending_new_identity_approval'
-                -- 0226: decided by someone other than the person who started the case.
+                -- 0177: decided by someone other than the person who started the case.
                 or (
                   registration.status = 'review_required'
                   and registration.created_by_account_id <> auth.account_id_for_subject(platform.current_actor_subject())
@@ -241,7 +242,7 @@ begin
        select format('%s|%s|%s|%s|%s', proc.proowner, proc.proacl, proc.prosecdef, proc.provolatile, proc.proconfig)
          from pg_proc proc where proc.oid = validate) then
     raise exception using errcode = '55000',
-      message = '0226: the post-check of identity.validate_registration_case_write failed; nothing applied';
+      message = '0177: the post-check of identity.validate_registration_case_write failed; nothing applied';
   end if;
 end
 $migration$;
