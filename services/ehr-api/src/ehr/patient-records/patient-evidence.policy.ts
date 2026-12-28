@@ -906,12 +906,11 @@ function sensitive(record: Evidence): boolean {
       || isSensitiveDiagnosisCode(f.code, f.codeSystem);
     case 'prescription': return SENSITIVE_MEDICINE.test(text(f.medication)) || SENSITIVE_MEDICINE.test(record.title);
     // A record the patient added (0181) names its test, scan, medicine or condition in its title, whatever
-    // type the patient chose; the same lists apply, so the patient chat treats it as a clinician's. The notes of a test
-    // or of a scan or X-ray hold its result, so they are read with the test list, as a Lab result's own text is. The
+    // type the patient chose, or in its place or notes; the same three lists read all three texts of every type. The
     // name-only rule above does not apply: no record the patient adds carries a code, so it would leave out every test
     // they add.
-    case 'patient_entry': return isSensitiveTest(record.title) || SENSITIVE_CONDITION.test(record.title) || SENSITIVE_MEDICINE.test(record.title)
-      || ((f.type === 'test' || f.type === 'imaging') && isSensitiveTest(f.notes));
+    case 'patient_entry': return [record.title, text(f.place), text(f.notes)].some(value =>
+      isSensitiveTest(value) || SENSITIVE_CONDITION.test(value) || SENSITIVE_MEDICINE.test(value));
     default: return false;
   }
 }

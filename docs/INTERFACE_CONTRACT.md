@@ -1917,7 +1917,9 @@ Every command requires `Idempotency-Key` and a reason of 8–500 characters.
 Versioned commands also require `If-Match: "<positive-version>"`. Exact
 replays return `replayed: true`; a reused key with a different digest returns
 409, stale versions return 409, missing `If-Match` returns 428, and last-admin
-protection returns 409. Cookie mutations keep the existing exact Origin and
+protection returns 409. A platform role for a QA test login (0123 G3q) returns
+409 `SEALED_QA_PLATFORM_ROLE_REFUSED` ("A QA test login can't hold a platform
+role") and changes nothing. Cookie mutations keep the existing exact Origin and
 CSRF contract. Problem Details and correlation IDs remain the only error
 surface.
 
@@ -5701,9 +5703,12 @@ anyone outside the owner's domain.
 
 Kept off for QA (coordinator, 2026-11-12): QoreID (a QA account consumes no
 QoreID quota, so no paid lookup; 42501 `QOREID_QUOTA_PERMISSION_DENIED`), a QA
-patient's phone (so no SMS; 400 `PATIENT_CONTACT_CHANGE_INVALID`), platform roles,
-and the platform overview's counts. A QA patient's share invitations, emergency
-contacts and email changes go to `@healthidentitydirectory.com` addresses only
+patient's phone (so no SMS; a phone change answers 409
+`QA_PATIENT_PHONE_NOT_ALLOWED`, "Test (QA) patients can't hold a phone number.",
+with a `phone` field error), platform roles (409
+`SEALED_QA_PLATFORM_ROLE_REFUSED`, section 19), and the platform overview's
+counts. A QA patient's share invitations, emergency contacts and email changes
+go to `@healthidentitydirectory.com` addresses only
 (plus-addresses allowed); any other domain is refused as the demo refuses a
 non-demo address (400 `SHARE_INVITATION_EMAIL_INVALID`, 409
 `CONTACT_UNAVAILABLE`, `EMERGENCY_CONTACT_DESTINATION_NOT_ALLOWED`).
@@ -9030,7 +9035,10 @@ the owner ruled out. The NIN route and outreach and patient self sign-up are unc
 
 `GET identity/registration-capabilities` now answers
 `withoutNin: { enabled: true, phoneRequiredUnlessChild: true, reasons: [...] }` and
-`newPatientRegistrationRequiresNin: false`. No new setting or platform control.
+`newPatientRegistrationRequiresNin: false`. No new setting or platform control. `withoutNin.enabled` is `false` at a
+sealed demo or QA facility, whose desk the database refuses (403 `REGISTRATION_WITHOUT_NIN_NOT_AVAILABLE`, "This
+facility can't register patients without a NIN."); when that read fails it stays `true` and the database still
+decides.
 
 `POST identity/registration-cases/without-nin` (permission `identity.registration.write`, `Idempotency-Key` required)
 
@@ -14405,7 +14413,17 @@ cancel), and the patient's money beyond what the live lines still need is its
 while a refund is due the work item's `bill` keeps `dispensingReversed: true`
 with `refundDueKobo` ("Refund due"). Own pharmacy
 work items (list and read) gain `bill` and `stock` when the facility uses
-billing (nothing otherwise, as before). Lab specimen collection answers 409
+billing (nothing otherwise, as before). Lab work items (`GET /lab/work-items`
+and `GET /lab/work-items/:id`, own and route-backed) gain the same `bill`
+badge (`{billId, status, dueKobo, pendingCheckKobo, dispensingReversed,
+refundDueKobo, deferred, receiptNumber}`, from
+`commercial.work_item_bills('lab', ids)` in a savepoint of the read's own
+transaction; it names no patient and writes no audit row), only when the work
+item has a live bill line: absent means "Not billed", or billing is not set up
+or cannot be read, and the list or read answers as before (owner decision 3A,
+2 December 2026). Today only this facility's own tests get a line (0162); a
+route-backed test gets one only once the 3A follow-up for referred tests
+ships. Lab specimen collection answers 409
 `PAYMENT_REQUIRED` or `PAYMENT_PENDING_CHECK` with pay-before on for lab. The
 check-in answer is unchanged (0162 opens the visit bill with the check-in
 charge when one is set).
@@ -14783,19 +14801,24 @@ session, `Cache-Control: no-store`). Optional `Idempotency-Key` (16 to 128 of
 | Field | Rule |
 |---|---|
 | `kind` | `visit`, `test`, `imaging` (a scan or X-ray), `medicine`, `diagnosis`, `vaccination` or `other` |
-| `title` | trimmed, 2 to 160 characters, one line |
+| `title` | trimmed, 2 to 160 characters, at least two of them ones that show, one line |
 | `facilityName` | trimmed; blank or `null` is none; else at most 160 characters, one line |
 | `occurredOn` | `YYYY-MM-DD`, a real date from 1900-01-01 to today in Africa/Lagos |
-| `notes` | CRLF and CR read as a newline; trimmed; blank or `null` is none; at most 1000 characters, the newline the only control character |
+| `notes` | CRLF, CR, U+2028 and U+2029 read as a newline; trimmed; blank or `null` is none; at most 1000 characters, the newline the only control character |
 | `attachments`, `fileIds` | absent or `[]`; a non-empty list answers 422 `PATIENT_ENTRY_FILES_NOT_READY` |
 
 The upper limits (160, 160 and 1000) count UTF-16 units, as a browser's
 `maxLength` and JavaScript's `length` do, so every record the API accepts is
 one the website shows (an emoji counts two). A title also needs at least two
-characters as the database counts them (code points). The table's CHECKs
-count code points (title 2 to 160, place 1 to 160, notes 1 to 1000), so they
-hold whatever the API accepts. With these limits a saved record's JSON stays
-far under the edge's 8 KB request limit.
+characters that show: white space and what Unicode has fonts leave blank (a
+zero-width space or joiner, a soft hyphen) do not count, and a place or note
+made only of those is none. In all three texts the marks that turn the
+direction of the text around them (U+202A to U+202E, U+2066 to U+2069) are
+left out, not refused: a number copied from a phone's contacts carries them.
+U+2028 and U+2029 are line breaks, so a title or place with one is refused.
+The table's CHECKs count code points (title 2 to 160, place 1 to 160, notes 1
+to 1000), so they hold whatever the API accepts. With these limits a saved
+record's JSON stays far under the edge's 8 KB request limit.
 
 Answers:
 
@@ -14803,7 +14826,11 @@ Answers:
 - 200 `{ entry, replayed: true }` for the same key and the same saved values,
   or, without a key, the same saved values as an active record added in the
   last 60 seconds (a double tap). A replay is never limited. A replayed key
-  whose record has since been removed still answers that record.
+  whose record has since been removed still answers that record, whole, and
+  nothing in the answer says it was removed: a replay says the save was made
+  once, not that the record is still in the list. A client loads the list
+  again after a replay and shows what the list holds, never the replayed
+  `entry` as an active record.
 - `entry` is `{ id, source: 'patient', kind, title, facilityName, occurredOn,
   notes, createdAt, documents: [] }` (`occurredOn` as entered, `createdAt`
   ISO 8601).
@@ -14812,9 +14839,11 @@ Answers:
 |---|---|---|
 | 400 | `VALIDATION_FAILED` | "One or more request fields are invalid.", with `errors[{field, messages}]`: title "Use 2 to 160 characters, on one line."; facilityName "Use at most 160 characters, on one line."; occurredOn "Use a real date from 1 January 1900 to today."; notes "Use at most 1000 characters of plain text."; kind "Choose visit, test, scan or X-ray, medicine, diagnosis, vaccination or other." |
 | 400 | `IDEMPOTENCY_KEY_REQUIRED` | a malformed key |
+| 400 | `VALIDATION_FAILED` | `attachments` or `fileIds` that is not a list: `errors` names the field, with "Photos can't be added yet. Save the record without them." |
 | 400 | `PATIENT_ENTRY_INVALID` | "Check the record's details and try again." (the database refused a value) |
 | 403 | `PATIENT_SESSION_REQUIRED`, `PATIENT_ACCESS_DENIED` | as the other patient routes |
 | 409 | `IDEMPOTENCY_KEY_REUSED` | "This request was already used for a different record. Please try again." |
+| 409 | `REQUEST_IN_PROGRESS` | "This record is already being saved. Try again in a moment." (the table's unique key; the command takes one save of a patient at a time, so it is not expected) |
 | 422 | `PATIENT_ENTRY_FILES_NOT_READY` | "Photos can't be added yet. Save the record without them." |
 | 429 | `PATIENT_ENTRY_LIMITED` | "You've added a lot of records today. Try again tomorrow." (30 added in the last 24 hours, removed ones included) |
 
@@ -14825,7 +14854,7 @@ body, `no-store`): 200 `{ entry: { id, status: 'withdrawn', withdrawnAt },
 replayed }`; a repeat answers the first `withdrawnAt` with `replayed: true`.
 An entry that is not the patient's, or does not exist, answers 404
 `PATIENT_ENTRY_NOT_FOUND` ("This record could not be found."), never the
-plain 404. The row is kept and hidden from the records answer, the lists,
+plain 404; an `entryId` that is not a UUID answers 400 `BAD_REQUEST`. The row is kept and hidden from the records answer, the lists,
 the staff read, both chats and saved chat answers that cite it (D7). The
 patient's own chat vectors of it are deleted at once. Neither chat ranks it
 again, and each chat deletes its remaining vectors of it (the staff chat's,
@@ -14868,13 +14897,20 @@ that chat's next search.
   `notes`. A `medicine` record answers medicine questions, and a `test` or
   an `imaging` record questions about results and scans; a `diagnosis` record
   answers general questions about diagnoses, and `visit` records count among
-  the visits of a dated question ("my last visit"). The patient chat's safety rules (#167, patient
+  the visits of a dated question ("my last visit"), whatever the date, back to
+  1900. A summary, or a question about medicines, results, a condition or the
+  first or latest of something, reads at most 60 records: these records take
+  only the room the others leave, so none of the others is left out for one,
+  and the answer's `coverage.complete` is `false` when any did not fit. Any
+  other question reads the records closest to its words, these among them. A
+  `medicine` record is ordered by the date the patient gave, not by the day it
+  was added. The patient chat's safety rules (#167, patient
   chat safety PR 1, `patient-evidence.policy.ts`) apply to it as to every
   kind: only those four fields reach the chat; the patient's identifiers are removed
   from its title, place and notes before anything reaches a model, the index
-  or saved history; a record whose title names a sensitive test, condition
-  or medicine (the same lists as the clinician's records), or a `test` or
-  `imaging` record whose notes name a sensitive test, stays out of the
+  or saved history; a record of any type whose title, place or notes name a
+  sensitive test, condition or medicine (the same lists as the clinician's
+  records) stays out of the
   patient chat (the patient still reads it in their list, and clinicians and
   the staff chat still read it); a cited `diagnosis` record, or one stating a result (an
   `imaging` record exactly as a `test` one), gets the server's follow-up
@@ -14920,10 +14956,11 @@ down migration; `docs/MIGRATION_RUNBOOK.md`, "0181", says how to switch the
 feature off. It applies on 0001-0171. Its preconditions pin the bodies it
 relies on as measured there on 28 December 2026, all as on 0103 except
 `identity.has_active_consent_grant`, which is 0104's (md5
-`732d11892dd4e27e1ff9093ae3b7de5a`); they are measured again when its turn
-comes. The records-processing cover (0104, 0108) answers only for
-`healthcare-operations`; the staff read and the staff chat take `direct-care`
-only, so it never opens these records.
+`732d11892dd4e27e1ff9093ae3b7de5a`), and behind it
+`identity.records_processing_direct_care_cover`, which is 0108's (md5
+`6928763d3b69f0e4b4acf96a6a255736`); they are measured again when its turn
+comes. That cover answers only for `healthcare-operations`; the staff read and
+the staff chat take `direct-care` only, so it never opens these records.
 
 ### Release order checks
 
@@ -14932,13 +14969,16 @@ this ehr-api image is what turns it on. Each check below must hold before the
 image is released to production.
 
 1. The owner signs the 0181 declaration and it is applied.
-2. Deploy order: the health website release whose chat parser
-   (`packages/contracts/src/stagingChat.ts`) accepts the kind
-   `patient_entry` (health#363) is live in production before this ehr-api
-   image. The parser on the website's main (28 December 2026) rejects that
-   kind ("Record chat returned invalid sources."), so releasing this image
-   first makes every chat answer, and every saved conversation, that cites a
-   record a patient added unreadable, for the patient and for staff. If the image must ship first, production sets
+2. Deploy order: the health website release whose two chat parsers accept the
+   kind `patient_entry` (health#363) is live in production before this ehr-api
+   image: the one that reads the answers and saved conversations
+   (`packages/contracts/src/stagingChat.ts`) and the one that reads a cited
+   source for the source viewer (`packages/contracts/src/novuPatientChat.ts`).
+   On the website's main (28 December 2026) neither knows that kind; the first
+   refuses it ("Record chat returned invalid sources."), so releasing this
+   image first makes every chat answer, and every saved conversation, that
+   cites a record a patient added unreadable, for the patient and for staff.
+   If the image must ship first, production sets
    `PATIENT_ENTRIES_ENABLED=false` for ehr-api until the website is live.
 3. The website reads `patientEntries` in the records answer as "text records
    are served", and offers photos and files only once that answer carries

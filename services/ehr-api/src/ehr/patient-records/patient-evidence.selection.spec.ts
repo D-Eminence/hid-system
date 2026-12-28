@@ -32,6 +32,60 @@ it('selects a record the patient added as a medicine for medicine questions, and
  expect(selectEvidence(records,'summary','history').sources).toHaveLength(4);
  expect(records.every(r=>r.origin==='patient')).toBe(true);
 });
+describe('records the patient added beside the others (0181)',()=>{
+ const added=(id:string,type:string,date:string,recordedAt='2026-12-20T09:00:00.000Z',notes:string|null=null)=>evidence({kind:'patient_entry',id,version:'1',
+  title:'Synthetic '+id,recordedAt,effectiveAt:`${date}T00:00:00.000Z`,provenance:'Record added by the patient, not checked by a health worker',
+  quality:'patient reported',fields:{type,place:null,date,notes}});
+ const condition=evidence({kind:'diagnosis',id:'dx',version:'1',title:'Synthetic asthma',recordedAt:'2026-03-01',effectiveAt:'2026-03-01',
+  provenance:'Clinician recorded condition',quality:'confirmed',fields:{condition:'Synthetic asthma'}});
+ const active=record('prescription','rx','2026-03-01',{medication:'Synthetic inhaler',status:'active'});
+ it.each([58,59,60,200])('keeps every other record of a summary when the patient added %i newer ones, still newest first',count=>{
+  const own=Array.from({length:count},(_,i)=>added(`own${i}`,'visit','2026-06-01'));
+  const selection=selectEvidence([...own,condition,active],'summary','summary');
+  const ids=selection.sources.map(s=>s.id);
+  expect(ids.slice(-2).sort()).toEqual(['dx','rx']);
+  expect(ids).toHaveLength(Math.min(60,count+2));
+  expect(selection.partial).toBe(count>58);
+ });
+ it('never cuts another record for one the patient added: the others are the ones selected without them',()=>{
+  const others=[...Array.from({length:20},(_,i)=>record('note',`n${i}`,`2020-01-${String(i+1).padStart(2,'0')}`,{text:'x'.repeat(5000)})),condition,active];
+  const own=Array.from({length:100},(_,i)=>added(`own${i}`,'medicine','2026-06-01','2026-12-20T09:00:00.000Z','y'.repeat(1000)));
+  for(const intent of ['summary','medications','search'] as const) {
+   const without=selectEvidence(others,intent,'').sources.map(s=>s.id);
+   expect(selectEvidence([...own,...others],intent,'').sources.filter(s=>s.kind!=='patient_entry').map(s=>s.id)).toEqual(without);
+  }
+ });
+ it('orders a medicine the patient added by the date they gave, not by the day they typed it',()=>{
+  const own=Array.from({length:60},(_,i)=>added(`own${i}`,'medicine','1995-06-01'));
+  const recent=added('recent','medicine','2026-05-01','2026-12-01T09:00:00.000Z');
+  const selection=selectEvidence([...own,active,recent],'medications','what medicines is she on');
+  expect(selection.sources.map(s=>s.id).slice(0,3)).toEqual(['recent','rx','own0']);
+  expect(selection.partial).toBe(true);
+ });
+ it.each([['when was my first visit','visit'],['what was my first diagnosis','diagnosis'],['when was my first scan','imaging'],
+  ['what was my first medicine','medicine']])('reads dates before 1970 for %j',(question,type)=>{
+  const records=['1971-04-05','1962-04-05','1970-01-01','1969-12-31'].map(date=>added(date,type,date));
+  const result=withTemporalEvidence(records,[],question,false);
+  expect(result.sources.map(s=>s.id)).toEqual(['1962-04-05','1969-12-31','1970-01-01','1971-04-05']);
+  expect(selectEvidence(records,'summary','summary').sources.map(s=>s.id)).toEqual(['1971-04-05','1970-01-01','1969-12-31','1962-04-05']);
+ });
+ it('puts a record without a date last, whatever the order asked for and however old the others are',()=>{
+  const undated=evidence({kind:'attachment',id:'undated',version:'1',title:'Imported attachment',recordedAt:null,effectiveAt:null,
+   provenance:'Scanned',quality:'recorded',fields:{text:'Synthetic result'}});
+  const old=added('old','test','1962-04-05'),later=added('later','test','2020-04-05');
+  expect(withTemporalEvidence([undated,later,old],[undated],'my first test',false).sources.map(s=>s.id)).toEqual(['old','later','undated']);
+  expect(withTemporalEvidence([undated,later,old],[undated],'my latest test',false).sources.map(s=>s.id)).toEqual(['later','old','undated']);
+  expect(selectEvidence([undated,old,later],'summary','summary').sources.map(s=>s.id)).toEqual(['later','old','undated']);
+ });
+ it('adds the first and latest of the other records to a dated question, however many the patient added around them',()=>{
+  const own=[...Array.from({length:8},(_,i)=>added(`old${i}`,'medicine',`2001-06-0${i+1}`)),...Array.from({length:8},(_,i)=>added(`new${i}`,'medicine',`2026-06-0${i+1}`))];
+  const latest=withTemporalEvidence([...own,active],[],'what is my latest medicine',false);
+  expect(latest.sources.map(s=>s.id).slice(0,7)).toEqual(['new7','new6','new5','new4','new3','new2','rx']);
+  expect(latest.partial).toBe(false);
+  const first=withTemporalEvidence([...own,active],[],'what was my first medicine',false);
+  expect(first.sources.map(s=>s.id).slice(0,7)).toEqual(['old0','old1','old2','old3','old4','old5','rx']);
+ });
+});
 describe('dated questions (first, earliest, latest)',()=>{
  const diagnosis=(id:string,date:string,condition:string)=>evidence({kind:'diagnosis',id,version:'1',title:condition,recordedAt:date,effectiveAt:date,
   provenance:'Clinician recorded condition',quality:'confirmed',fields:{condition,clinicalStatus:'active',verificationStatus:'confirmed'}});
