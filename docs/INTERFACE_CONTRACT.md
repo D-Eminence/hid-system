@@ -4043,12 +4043,16 @@ what they miss.
   `[Health ID]` (with its label and separators) before the text goes to Lex.
 - The answer to the browser is the same shape whether or not anything was
   replaced.
+- **At most 200 candidates in one message.** support-api answers a message
+  that holds more with `400 TOO_MANY_POSSIBLE_HEALTH_IDS` and sends nothing to
+  identity-api or Lex. Each message is counted on its own (a request carries no
+  earlier ones), so the same chat goes on with a shorter message.
 - **Fail closed.** support-api answers `503 SUPPORT_BOT_UNAVAILABLE` (the same
   as a Lex failure) and sends nothing to Lex when any of these happen:
-  - `IDENTITY_API_URL` or the workload token is missing (for every message);
+  - `IDENTITY_API_URL` or the workload token is missing (for every message not
+    already refused with 400);
   - identity-api does not answer 200 with a valid answer within 2 s;
-  - the answer names anything not asked;
-  - a message holds more than 200 candidates.
+  - the answer names anything not asked.
 - **Settings:** `IDENTITY_API_URL` (identity-api's internal HTTPS origin),
   `IDENTITY_SERVICE_IDENTITY_MODE` (`jwt`; `local-secret` only outside
   production) and `IDENTITY_SUPPORT_WORKLOAD_TOKEN_FILE`, which the
