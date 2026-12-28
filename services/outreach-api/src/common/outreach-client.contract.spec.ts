@@ -104,6 +104,34 @@ describe('OutreachApiClient transport contract', () => {
     expect(read[1].method).toBe('GET');
   });
 
+  it('reads the "Follow-up needed" list, with a campaign, a page size and a cursor when given', async () => {
+    const campaignId = '123e4567-e89b-42d3-a456-426614174006';
+    const list = { items: [{ caseId: '123e4567-e89b-42d3-a456-426614174004', fullName: 'Fictional Person', ageYears: 30,
+      phone: null, campaignId, waitingSince: '2026-12-17T09:00:00.000Z', missing: ['posttestCounselled', 'referredTo'] }],
+    total: 3, nextCursor: 'MTc5NzQ5ODAwMDAwMDAwMQ' };
+    const fetchMock = jest.fn().mockImplementation(async () => new Response(JSON.stringify(list),
+      { status: 200, headers: { 'content-type': 'application/json' } }));
+    global.fetch = fetchMock;
+    const client = new OutreachApiClient({ baseUrl: 'https://outreach.test' });
+    await expect(client.listSensitiveFollowUps({}, context)).resolves.toEqual(list);
+    await client.listSensitiveFollowUps({ campaignId, limit: 20, before: list.nextCursor }, context);
+    const [first, second] = fetchMock.mock.calls as [[string, RequestInit], [string, RequestInit]];
+    expect(first[0]).toBe('https://outreach.test/api/v1/outreach/sensitive-follow-ups');
+    expect(first[1].method).toBe('GET');
+    expect(first[1].headers).toMatchObject({ 'x-facility-id': context.facilityId, 'x-purpose-of-use': 'direct-care' });
+    expect(first[1].headers).not.toHaveProperty('idempotency-key');
+    expect(second[0]).toBe('https://outreach.test/api/v1/outreach/sensitive-follow-ups'
+      + `?campaignId=${campaignId}&limit=20&before=MTc5NzQ5ODAwMDAwMDAwMQ`);
+  });
+
+  it('answers a 404 for the list from an API that does not serve it yet', async () => {
+    global.fetch = jest.fn().mockResolvedValue(new Response(JSON.stringify({ code: 'NOT_FOUND', status: 404 }),
+      { status: 404, headers: { 'content-type': 'application/problem+json' } }));
+    const client = new OutreachApiClient({ baseUrl: 'https://outreach.test' });
+    await expect(client.listSensitiveFollowUps({}, context))
+      .rejects.toMatchObject<Partial<OutreachApiProblem>>({ status: 404, code: 'NOT_FOUND', retryable: false });
+  });
+
   it('reads an incomplete sensitive test refusal\'s test and field, and sends a result with nothing else (0171)',
     async () => {
       const payload = { code: 'OUTREACH_SENSITIVE_TEST_INCOMPLETE', status: 422,
