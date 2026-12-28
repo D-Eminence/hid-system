@@ -193,6 +193,8 @@ const acceptedMigrations = new Map([
   // booked as 0222 and 0223 and renumbered to follow staging's last file (0169), unsigned.
   ['0170_outreach_more_health_checks.sql', '9734bcefd1ab09dd24fe18a016502d5abde5d30fca9801c3f96d9ad27e87073f'],
   ['0171_outreach_sensitive_tests.sql', '5ba89e4f5de9555adab5ee667f7ac2ce2a311c280c3a79ddfec4cef2c58cf0a4'],
+  // QA desk registration without a NIN (QA item 1), provisional 0215 (#258), unsigned.
+  ['0215_qa_desk_registration_without_nin.sql', 'd9a6ecbb00c64f1b619da911bd566108ec5b934d53f7d659134ba656dee8a80b'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

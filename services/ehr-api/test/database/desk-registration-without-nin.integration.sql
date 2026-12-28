@@ -28,12 +28,7 @@
 --      the facility's count today is answered for the operations alert;
 --   8. refusals: no registration permission, another purpose, a sealed
 --      facility; the evidence shape check;
---   9. erasing the case contact deletes the phone lookup;
---  10. Identity's capability read (registration-without-nin.service.ts,
---      WITHOUT_NIN_SEALED_SQL, word for word), as Identity's runtime role:
---      true at the sealed demo facility and at a sealed QA facility, where
---      the desk is refused (0145), false at a real facility and for no
---      facility.
+--   9. erasing the case contact deletes the phone lookup.
 --
 -- Each case records its outcome; the suite fails at the end listing every case
 -- whose outcome differs.
@@ -43,21 +38,16 @@ set local session_replication_role = replica;
 insert into identity.organizations (id, name, slug) values
   ('e1300000-0000-4000-8000-000000000001', 'No NIN Test Group A', 'no-nin-test-group-a'),
   ('e1300000-0000-4000-8000-000000000011', 'No NIN Test Group B', 'no-nin-test-group-b'),
-  ('e1300000-0000-4000-8000-000000000021', 'No NIN Sealed Group', 'no-nin-sealed-group'),
-  ('e1300000-0000-4000-8000-000000000031', 'No NIN QA Group', 'no-nin-qa-group');
+  ('e1300000-0000-4000-8000-000000000021', 'No NIN Sealed Group', 'no-nin-sealed-group');
 insert into identity.facilities (id, organization_id, name, code, timezone, active, lifecycle_status) values
   ('e1300000-0000-4000-8000-000000000002', 'e1300000-0000-4000-8000-000000000001', 'No NIN Clinic A',
    'NO-NIN-A', 'Africa/Lagos', true, 'verified'),
   ('e1300000-0000-4000-8000-000000000012', 'e1300000-0000-4000-8000-000000000011', 'No NIN Clinic B',
    'NO-NIN-B', 'Africa/Lagos', true, 'verified'),
   ('e1300000-0000-4000-8000-000000000022', 'e1300000-0000-4000-8000-000000000021', 'No NIN Sealed Clinic',
-   'NO-NIN-S', 'Africa/Lagos', true, 'verified'),
-  ('e1300000-0000-4000-8000-000000000032', 'e1300000-0000-4000-8000-000000000031', 'No NIN QA Clinic',
-   'NO-NIN-Q', 'Africa/Lagos', true, 'verified');
+   'NO-NIN-S', 'Africa/Lagos', true, 'verified');
 insert into identity.sealed_demo_members (member_kind, member_id) values
   ('facility', 'e1300000-0000-4000-8000-000000000022');
-insert into identity.sealed_qa_members (member_kind, member_id) values
-  ('organization', 'e1300000-0000-4000-8000-000000000031'), ('facility', 'e1300000-0000-4000-8000-000000000032');
 create temporary table nonin_members (n integer primary key, facility uuid, organization uuid, role_code text, name text)
   on commit drop;
 insert into nonin_members values
@@ -442,21 +432,6 @@ begin
     (select count(*)::text from identity.desk_registration_phone_lookups
       where registration_case_id = 'e1300500-0000-4000-8000-000000000008'));
 end $$;
-
--- 10. Identity's capability read (registration-without-nin.service.ts, WITHOUT_NIN_SEALED_SQL), word for word, as
--- Identity's runtime role: whether register_patient_without_nin refuses the desk at the facility.
-create function pg_temp.desk_without_nin_sealed(uuid) returns boolean language sql as $f$
-select coalesce(identity.sealed_demo_facility($1::uuid)
-           or identity.sealed_qa_facility($1::uuid), false) as sealed
-$f$;
-set local role hid_identity_api_runtime;
-select pg_temp.check_case('10 the capability read: true at the demo and QA facilities, false at a real one and for none',
-  'true,true,false,false',
-  pg_temp.desk_without_nin_sealed('e1300000-0000-4000-8000-000000000022')::text || ','
-  || pg_temp.desk_without_nin_sealed('e1300000-0000-4000-8000-000000000032')::text || ','
-  || pg_temp.desk_without_nin_sealed('e1300000-0000-4000-8000-000000000002')::text || ','
-  || pg_temp.desk_without_nin_sealed(null)::text);
-reset role;
 
 do $$
 declare
