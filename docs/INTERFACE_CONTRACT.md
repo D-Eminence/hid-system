@@ -14867,7 +14867,14 @@ that chat's next search.
   `notes`. A `medicine` record answers medicine questions, and a `test` or
   an `imaging` record questions about results and scans; a `diagnosis` record
   answers general questions about diagnoses, and `visit` records count among
-  the visits of a dated question ("my last visit"). The patient chat's safety rules (#167, patient
+  the visits of a dated question ("my last visit"), whatever the date, back to
+  1900. A summary, or a question about medicines, results, a condition or the
+  first or latest of something, reads at most 60 records: these records take
+  only the room the others leave, so none of the others is left out for one,
+  and the answer's `coverage.complete` is `false` when any did not fit. Any
+  other question reads the records closest to its words, these among them. A
+  `medicine` record is ordered by the date the patient gave, not by the day it
+  was added. The patient chat's safety rules (#167, patient
   chat safety PR 1, `patient-evidence.policy.ts`) apply to it as to every
   kind: only those four fields reach the chat; the patient's identifiers are removed
   from its title, place and notes before anything reaches a model, the index
