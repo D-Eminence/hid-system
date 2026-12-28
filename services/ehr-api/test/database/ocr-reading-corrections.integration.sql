@@ -44,7 +44,10 @@
 --     deletion leaves a flag on the marks); one that fails is counted as
 --     pending, keeps no other from its turn and goes in the next round; a page
 --     of documents at a time, each page after the last one's; the worker only,
---     and its limit is checked;
+--     and its limit is checked. In the website's order, review first and
+--     patient confirmation after, a sensitive confirmation takes what the
+--     review recorded (on legal hold too, and also when the 7-day deletion
+--     came first); a clean one loses nothing and is asked about once;
 --   - misread is true only for that reason, so a count of the reader's
 --     mistakes never takes in a paper out of date or a reason nobody gave, nor
 --     a value ocr-api says is only spelled another way;
@@ -61,7 +64,8 @@
 --     ocr.validation.write and a NULL validation (42501); the worker and every
 --     direct table access (42501);
 --   - append-only: UPDATE, TRUNCATE and a DELETE of a row whose reading
---     content is kept are refused (55000);
+--     content is kept are refused (55000); rows whose reading content is
+--     deleted go without the word check;
 --   - the 0112 purge deletes the document's rows with its content and counts
 --     them in its audit row; a document on legal hold is not due, so its rows
 --     stay;
@@ -1378,6 +1382,106 @@ select pg_temp.corrections_check('N1: "50 MG" for "50mg", "Tds." for "tds": noth
   ocr.learning_review_check('d1749000-0000-4000-8000-00000000f101', true)
   and ocr.record_reading_corrections('d1749000-0000-4000-8000-00000000f101', '[]') = 0);
 reset role;
+
+-- 12. The website's order: the review is saved, checked and recorded, then the patient is confirmed. f2 is on legal hold
+-- and its reason is sensitive; so is f3's evidence reference, saved while the check of its review ran; f4's and f6's
+-- are clean; f5's reason is sensitive and the 7-day deletion comes before the sweep.
+set local session_replication_role = replica;
+select pg_temp.paper(paper), pg_temp.review_of(paper, 1) from unnest(array['f2', 'f3', 'f4', 'f5', 'f6']) paper;
+update ehr.documents set legal_hold = true where id = 'd1746000-0000-4000-8000-0000000000f2';
+set local session_replication_role = origin;
+set local role hid_ocr_api_runtime;
+select pg_temp.corrections_check('12: recorded before the confirmation: ' || paper,
+    ocr.learning_review_check(review, true) and ocr.record_reading_corrections(review, '[]') = 1
+    and ocr.record_correction_observations(review, pg_temp.observation(null, '7')) = 1)
+  from (select paper, ('d1749000-0000-4000-8000-00000000' || paper || '01')::uuid as review
+          from unnest(array['f2', 'f3', 'f4', 'f5', 'f6']) paper) saved;
+insert into ocr.patient_confirmations (job_id, facility_id, patient_id, confirmation_version, method, reason,
+  evidence_reference, confirmed_by, confirmed_by_membership_id, idempotency_key, request_sha256)
+select ('d1747000-0000-4000-8000-0000000000' || paper)::uuid, 'd1740000-0000-4000-8000-00000000000a',
+       'd1745000-0000-4000-8000-000000000001', 1, 'source_document', reason, reference, 'd1741000-0000-4000-8000-000000000001',
+       'd1743000-0000-4000-8000-000000000001', 'corrections-confirmation-' || paper, repeat('c', 64)
+  from (values ('f2', 'Fictional: known at the HIV clinic', null), ('f3', 'Name and date of birth agree', 'ART card 12'),
+    ('f4', 'Name and date of birth agree', 'Folder 12'), ('f5', 'Fictional: known at the HIV clinic', null),
+    ('f6', 'Name and date of birth agree', 'Folder 12')) confirmed(paper, reason, reference);
+reset role;
+select pg_temp.corrections_check('12: a confirmation alone changes nothing yet: ' || paper, pg_temp.held(paper) = '1 1 0 1')
+  from unnest(array['f2', 'f3', 'f4', 'f5', 'f6']) paper;
+-- f3's was saved 5 seconds before its mark; f4's and f6's 20 minutes ago, 5 minutes after theirs.
+set local session_replication_role = replica;
+update ocr.patient_confirmations confirmation set created_at = mark.checked_at - interval '5 seconds'
+  from ocr.learning_checked_reviews mark
+ where mark.document_id = 'd1746000-0000-4000-8000-0000000000f3' and confirmation.job_id = 'd1747000-0000-4000-8000-0000000000f3';
+update ocr.learning_checked_reviews set checked_at = clock_timestamp() - interval '25 minutes' where document_id::text ~ '0000000000f[46]$';
+update ocr.patient_confirmations set created_at = clock_timestamp() - interval '20 minutes' where job_id::text ~ '0000000000f[46]$';
+update ehr.documents set status = 'source_deleting' where id = 'd1746000-0000-4000-8000-0000000000f5';
+update ocr.jobs set completed_at = clock_timestamp() - interval '8 days' where id = 'd1747000-0000-4000-8000-0000000000f5';
+set local session_replication_role = origin;
+set local role hid_ocr_worker;
+select pg_temp.as_worker('workload:corrections-worker');
+select pg_temp.corrections_check('12: f5''s content is deleted, its confirmation blanked',
+  (select outcome = 'deleted' and confirmations = 1 from ocr.purge_worker_source_document(
+    'd1746000-0000-4000-8000-0000000000f5', 2, 'corrections-suite-f5')));
+reset role;
+select pg_temp.corrections_check('12: its mark stays for the sweep, and says why', pg_temp.held('f5') = '0 1 0 1'
+  and (select reading_unchecked from ocr.learning_checked_reviews where document_id = 'd1746000-0000-4000-8000-0000000000f5'));
+set local role hid_ocr_worker;
+select pg_temp.corrections_check('12: the sweep takes the three, and no other',
+  (select documents = 3 and pending = 0 from ocr.purge_unchecked_learning(100, null)));
+reset role;
+select pg_temp.corrections_check('12: a sensitive reason takes what the review recorded, on legal hold too (f2)', pg_temp.held('f2') = '0 0 0 0');
+select pg_temp.corrections_check('12: its reading stays', (select structured_payload <> '{}'::jsonb from ocr.extractions
+  where id = 'd1748000-0000-4000-8000-0000000000f2'));
+select pg_temp.corrections_check('12: so does a sensitive reference saved while the check ran (f3)', pg_temp.held('f3') = '0 0 0 0');
+select pg_temp.corrections_check('12: also when its content is deleted since (f5)', pg_temp.held('f5') = '0 0 0 0');
+select pg_temp.corrections_check('12: a clean confirmation loses nothing (' || paper || ')', pg_temp.held(paper) = '1 1 0 1')
+  from unnest(array['f4', 'f6']) paper;
+create temporary table corrections_marks on commit drop as
+  select document_id, checked_at from ocr.learning_checked_reviews where document_id::text ~ '0000000000f[46]$';
+select pg_temp.corrections_check('12: their marks take the time of this check',
+  (select count(*) = 2 and bool_and(checked_at > clock_timestamp() - interval '5 minutes') from corrections_marks));
+set local role hid_ocr_worker;
+select pg_temp.corrections_check('12: the next round takes nothing',
+  (select documents = 0 and pending = 0 from ocr.purge_unchecked_learning(100, null)));
+reset role;
+select pg_temp.corrections_check('12: and does not ask about them again', (select count(*) = 2 from corrections_marks
+  join ocr.learning_checked_reviews mark using (document_id, checked_at)));
+set local session_replication_role = replica;
+update ehr.documents set status = 'source_deleting' where id = 'd1746000-0000-4000-8000-0000000000f6';
+update ocr.jobs set completed_at = clock_timestamp() - interval '8 days' where id = 'd1747000-0000-4000-8000-0000000000f6';
+set local session_replication_role = origin;
+set local role hid_ocr_worker;
+select pg_temp.corrections_check('12: f6''s content is deleted',
+  (select outcome = 'deleted' and confirmations = 1 from ocr.purge_worker_source_document(
+    'd1746000-0000-4000-8000-0000000000f6', 2, 'corrections-suite-f6')));
+reset role;
+select pg_temp.corrections_check('12: a confirmation already asked about leaves no mark, and what was learned stays (f6)',
+  pg_temp.held('f6') = '0 1 0 0');
+
+-- 13. The check on a delete asks for the word check only of a document with a reading that still has content: here it
+-- fails as soon as it is asked (until the ROLLBACK). Document 4's content is blanked as in 5; document 1's is kept.
+set local session_replication_role = replica;
+update ocr.extractions set raw_text = null, structured_payload = '{}'::jsonb
+ where id = 'd1748000-0000-4000-8000-000000000004';
+set local session_replication_role = origin;
+create or replace function ocr.reading_document_sensitive(requested_document_id uuid) returns boolean
+language plpgsql stable set search_path = pg_catalog, ocr, pg_temp as $$
+begin
+  raise exception using errcode = 'P0001', message = 'asked for the test';
+end $$;
+do $$
+declare
+  owner_role name := (select pg_get_userbyid(relowner) from pg_class where oid = 'ocr.reading_corrections'::regclass);
+begin
+  perform pg_temp.as_staff('staff:corrections-doctor', 'd1740000-0000-4000-8000-00000000000a',
+    'd1743000-0000-4000-8000-000000000001');
+  execute format('set local role %I', owner_role);
+  perform pg_temp.corrections_try('13: rows whose reading content is deleted go without the word check',
+    $q$delete from ocr.reading_corrections where document_id = 'd1746000-0000-4000-8000-000000000004'$q$, 'ok');
+  perform pg_temp.corrections_try('13: with rows of a kept reading in the same delete it is asked',
+    $q$delete from ocr.reading_corrections$q$, 'P0001');
+  reset role;
+end $$;
 
 do $$
 declare

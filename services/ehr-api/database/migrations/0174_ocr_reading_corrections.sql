@@ -4,7 +4,9 @@
 -- a note, is kept beside the reading and goes with it, so the reader can be
 -- measured later. "With the reading" is not always 7 days: the content goes
 -- in the first worker round after the 7 days (later if the deletion is held
--- up), and a document on legal hold keeps its content, and so these rows; collection stays switched off in ocr-api
+-- up), and a document on legal hold keeps its content, and so these rows.
+-- Sooner, on legal hold too, when the document is found sensitive (section 3):
+-- its reading stays as it is, these rows go. Collection stays switched off in ocr-api
 -- (OCR_CORRECTION_CAPTURE, off by default) until the owner confirms written
 -- permission. It needs 0172 and 0173. The declaration is signed separately
 -- (reviewed_by is empty until the owner signs).
@@ -118,17 +120,25 @@
 --      was too busy, the database refused or timed out, the switch was turned
 --      off, the review was too large), nor was one with a reading that has
 --      content and no marked review (it was read again since), so what it has
---      is deleted as above, without asking the word list. A call looks at one
---      page of the marked documents, those after the one named (NULL: from
+--      is deleted as above, without asking the word list. A patient
+--      confirmation is saved after the review and its check, so of a document
+--      with one newer than its marks (or up to 10 minutes older: saved while
+--      the check ran) it asks ocr.reading_document_sensitive: a sensitive one
+--      loses what it has, as above, and the marks of a clean one take the time
+--      of this check, so it is not asked again until the next confirmation
+--      (one of the last 10 minutes is, in each round until they are over). A
+--      call looks at one page of the marked documents, those after the one named (NULL: from
 --      the start) in the order of their ids, and stops early after 20 busy
---      ones or 10 seconds; the worker calls it again, each time in a
+--      ones or 10 seconds (looked at between documents, never within a word
+--      check); the worker calls it again, each time in a
 --      transaction of its own, until last_document is NULL. documents is how
 --      many were deleted from; pending how many could not be (busy, or an
 --      error): they are tried again in a later round, and in every one until
 --      it is done. It waits at most half a second for a lock. It needs no
 --      content, so it also works after the 7-day deletion, which flags the
 --      marks (0172's reading_unchecked) of a document that had such a
---      reading.
+--      reading, or a confirmation the sweep had still to ask about: what that
+--      document has goes too, as nobody can look any more.
 --    - ocr.learning_reading_unchecked(document, except) -> boolean (SECURITY
 --      INVOKER, granted to no role): whether the document has a reading with
 --      content, but for the one named, that no marked review was made of.
@@ -195,8 +205,8 @@
 --    - ocr.purge_worker_source_document(document, versions, correlation id)
 --      (0112): also deletes the document's ocr.reading_corrections rows in the
 --      same transaction, after blanking its extractions, and the marks of a
---      document all of whose reviews and readings were looked at (those of any other document
---      stay, flagged where it was a reading, until ocr.purge_unchecked_learning has dealt with it), and adds
+--      document all of whose reviews, readings and confirmations were looked at (those of any other document
+--      stay, flagged where it was a reading or a confirmation, until ocr.purge_unchecked_learning has dealt with it), and adds
 --      readingCorrectionsDeleted (a count) to its audit row
 --      ocr.source.deleted_after_7d, which it now also writes when that count
 --      alone is above 0. A document it cannot see because its owner does not
@@ -204,7 +214,8 @@
 --      0112 answered "not found" (P0002, now only for a document that does
 --      not exist). Return columns, outcomes and every other step as 0112. A
 --      document on legal hold is never claimed, so its rows stay while its
---      content does.
+--      content does, unless it is found sensitive: a check or the sweep then
+--      deletes them, on legal hold too.
 --
 -- The owner. 0112's 7-day deletion, and with it these rows' deletion, works
 -- only where the OCR functions' owner is a superuser or bypasses row-level
@@ -435,7 +446,7 @@ alter table ocr.reading_corrections force row level security;
 revoke all on ocr.reading_corrections from public;
 
 comment on table ocr.reading_corrections is
-  '0174: one corrected field of a reviewed OCR reading item (never a note): the reader''s own value for the field (from the reading) and the value the review saved, with the item''s page-fraction boxes, flags and reader versions copied from the reading. PATIENT DATA: value_read and value_saved are not masked and can hold a patient''s details. No staff id, no image. Kept as long as the reading content, which the 0112 purge deletes in its first round after 7 days, and not while the document is on legal hold; the rows are deleted with it. Only the 0174 SECURITY DEFINER functions touch it.';
+  '0174: one corrected field of a reviewed OCR reading item (never a note): the reader''s own value for the field (from the reading) and the value the review saved, with the item''s page-fraction boxes, flags and reader versions copied from the reading. PATIENT DATA: value_read and value_saved are not masked and can hold a patient''s details. No staff id, no image. Kept as long as the reading content, which the 0112 purge deletes in its first round after 7 days, and not while the document is on legal hold; the rows are deleted with it, or sooner, on legal hold too, when the document is found sensitive. Only the 0174 SECURITY DEFINER functions touch it.';
 comment on column ocr.reading_corrections.saved_value_checked is
   '0174: true where value_saved is the review''s accepted value for the item (ocr.validations.accepted_fields); false where only the correction''s own new value was there.';
 
@@ -580,9 +591,10 @@ $$;
 
 -- Append-only, as the OCR evidence tables: no UPDATE or TRUNCATE, and a
 -- DELETE only by the OCR functions' owner, of rows whose extraction's content
--- is already deleted or whose document is sensitive (by the check above,
--- asked once for the statement, not for each row, or as the record command
--- names it for its own delete in app.ocr_sensitive_document).
+-- is already deleted or whose document is sensitive (by the check above, or
+-- as the record command names it for its own delete in
+-- app.ocr_sensitive_document). The check above is slow, so it is asked once
+-- for each document, and only of one with a reading that still has content.
 create function ocr.reading_corrections_append_only()
 returns trigger
 language plpgsql
@@ -602,12 +614,16 @@ begin
      and (current_user <> (select pg_get_userbyid(relation.relowner) from pg_class relation
                             where relation.oid = 'ocr.reading_corrections'::regclass)
        or exists (
-         select 1 from (select distinct removed_rows.document_id, removed_rows.extraction_id from removed_rows) removed
-          where not exists (select 1 from ocr.extractions extraction
-                             where extraction.id = removed.extraction_id
-                               and extraction.structured_payload = '{}'::jsonb)
-            and removed.document_id::text is distinct from current_setting('app.ocr_sensitive_document', true)
-            and not ocr.reading_document_sensitive(removed.document_id))) then
+         select 1 from (
+           -- offset 0: the planner may not move the slow check in here, where it would run for every row.
+           select reading.document_id, bool_and(exists (select 1 from ocr.extractions extraction
+                                                         where extraction.id = reading.extraction_id
+                                                           and extraction.structured_payload = '{}'::jsonb)) as blanked
+             from (select distinct removed_rows.document_id, removed_rows.extraction_id from removed_rows) reading
+            group by reading.document_id offset 0) removed
+          where case when removed.blanked
+                       or removed.document_id::text = current_setting('app.ocr_sensitive_document', true) then false
+                     else not ocr.reading_document_sensitive(removed.document_id) end)) then
     raise exception using errcode = '55000', message = 'OCR reading corrections are append-only';
   end if;
   return null;
@@ -1001,7 +1017,8 @@ end
 $$;
 
 -- What a check could not do, done: a document with a mark and a review or a
--- reading nobody looked at loses what it has. One page of the marked
+-- reading nobody looked at loses what it has, and so does one that a patient
+-- confirmation saved after its check makes sensitive. One page of the marked
 -- documents a call, in the order of their ids, so that each call is short
 -- and commits on its own. Its owner's limits: half a second for a lock.
 create function ocr.purge_unchecked_learning(requested_limit integer, requested_after uuid)
@@ -1016,6 +1033,7 @@ declare
   session_facility text;
   seen integer := 0;
   candidate record;
+  unchecked boolean;
 begin
   if actor_account is null or not auth.account_has_active_role(actor_account, 'ocr_worker') then
     raise exception using errcode = '42501', message = 'Authorized OCR workload context is required';
@@ -1029,7 +1047,8 @@ begin
   -- document's facility at a time; the session is restored afterwards.
   session_facility := current_setting('app.facility_id', true);
   for candidate in
-    select mark.document_id, min(mark.facility_id::text) as facility, bool_or(mark.reading_unchecked) as flagged
+    select mark.document_id, min(mark.facility_id::text) as facility, bool_or(mark.reading_unchecked) as flagged,
+           max(mark.checked_at) as checked_at
       from ocr.learning_checked_reviews mark
      where requested_after is null or mark.document_id > requested_after
      group by mark.document_id
@@ -1042,17 +1061,30 @@ begin
     last_document := candidate.document_id;
     perform set_config('app.facility_id', candidate.facility, true);
     begin
-      if candidate.flagged
+      unchecked := candidate.flagged
          or exists (select 1 from ocr.jobs job join ocr.validations validation on validation.job_id = job.id
                      where job.document_id = candidate.document_id
                        and validation.created_at < clock_timestamp() - interval '10 minutes'
                        and not exists (select 1 from ocr.learning_checked_reviews mark
                                         where mark.validation_id = validation.id))
-         or ocr.learning_reading_unchecked(candidate.document_id, null) then
+         or ocr.learning_reading_unchecked(candidate.document_id, null);
+      -- The website asks for the patient confirmation once a review is saved: after the check, or while it runs
+      -- (hence the 10 minutes).
+      if unchecked
+         or exists (select 1 from ocr.jobs job join ocr.patient_confirmations confirmation on confirmation.job_id = job.id
+                     where job.document_id = candidate.document_id
+                       and confirmation.created_at > candidate.checked_at - interval '10 minutes') then
         if pg_catalog.pg_try_advisory_xact_lock(
              pg_catalog.hashtextextended('hid.ocr.learning.document:' || candidate.document_id, 0)) then
-          perform ocr.learning_forget_document(candidate.document_id);
-          documents := documents + 1;
+          -- The word check is slow, so only a new confirmation asks for it; a clean document's marks take the time of
+          -- this check, so that later rounds do not ask again.
+          if unchecked or ocr.reading_document_sensitive(candidate.document_id) then
+            perform ocr.learning_forget_document(candidate.document_id);
+            documents := documents + 1;
+          else
+            update ocr.learning_checked_reviews mark set checked_at = clock_timestamp()
+             where mark.document_id = candidate.document_id;
+          end if;
         else
           pending := pending + 1;
         end if;
@@ -1233,9 +1265,14 @@ begin
   -- facility for the blanking and restore the session afterwards.
   session_facility := current_setting('app.facility_id', true);
   perform set_config('app.facility_id', document_row.facility_id::text, true);
-  -- A reading nobody looked at is about to lose its content: the document's marks remember that there was one.
+  -- A reading nobody looked at, or a patient confirmation ocr.purge_unchecked_learning has still to ask about, is
+  -- about to lose its content: the document's marks remember that there was one.
   if exists (select 1 from ocr.learning_checked_reviews mark where mark.document_id = document_row.id)
-     and ocr.learning_reading_unchecked(document_row.id, null) then
+     and (ocr.learning_reading_unchecked(document_row.id, null)
+       or exists (select 1 from ocr.jobs job join ocr.patient_confirmations confirmation on confirmation.job_id = job.id
+                   where job.document_id = document_row.id
+                     and confirmation.created_at > (select max(mark.checked_at) from ocr.learning_checked_reviews mark
+                                                     where mark.document_id = document_row.id) - interval '10 minutes')) then
     update ocr.learning_checked_reviews mark set reading_unchecked = true where mark.document_id = document_row.id;
   end if;
   update ocr.extractions extraction set raw_text = null, structured_payload = '{}'::jsonb
@@ -1258,8 +1295,8 @@ begin
   -- The document's reading corrections go with its content.
   delete from ocr.reading_corrections reading_correction where reading_correction.document_id = document_row.id;
   get diagnostics deleted_corrections = row_count;
-  -- Its marks too, now that nobody can review it again; not where a review or a reading of it was never looked at,
-  -- which is how ocr.purge_unchecked_learning finds the document.
+  -- Its marks too, now that nobody can review it again; not where a review, a reading or a
+  -- confirmation of it was never looked at, which is how ocr.purge_unchecked_learning finds the document.
   delete from ocr.learning_checked_reviews mark
    where mark.document_id = document_row.id and not mark.reading_unchecked
      and not exists (select 1 from ocr.validations validation join ocr.jobs job on job.id = validation.job_id
@@ -1334,7 +1371,7 @@ comment on function ocr.learning_review_check(uuid,boolean) is
 comment on function ocr.learning_forget_document(uuid) is
   '0174: deletes the corrections, observations, showings and marks of every review of a document and judges the rules they helped again. Granted to no role.';
 comment on function ocr.purge_unchecked_learning(integer,uuid) is
-  '0174: the OCR worker deletes what a document has when one of its reviews was never checked or one of its readings was never looked at; one page of the marked documents, after the document named; answers how many documents, how many are left for a later round, and the last one looked at (NULL at the end).';
+  '0174: the OCR worker deletes what a document has when one of its reviews was never checked or one of its readings was never looked at, or a patient confirmation saved after its check makes it sensitive; one page of the marked documents, after the document named; answers how many documents, how many are left for a later round, and the last one looked at (NULL at the end).';
 comment on function ocr.learning_reading_unchecked(uuid,uuid) is
   '0174: whether a document has a reading with content, but for the one named, that no review marked as checked was made of. Granted to no role.';
 comment on function ocr.record_reading_corrections(uuid,jsonb) is

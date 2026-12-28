@@ -14965,9 +14965,17 @@ failed, timed out or never ran, too many were waiting, or the switch was turned 
 has no mark, and that is the marker: every round of the OCR worker's sweep
 (`ocr.purge_unchecked_learning(limit, after)`, `hid_ocr_worker`) deletes, as above,
 what a document has when it has a mark and also a review older than 10 minutes without
-one, or a reading with content that no marked review looked at. The 7-day deletion
-blanks readings, so it first writes that second case on the document's marks
-(`reading_unchecked`). The command looks at one page of marked documents, in the order
+one, or a reading with content that no marked review looked at. **A patient
+confirmation is saved after the review**, so after its check: of a document with a
+confirmation newer than its marks, or at most 10 minutes older (saved while the check
+ran), the sweep asks the database's word check again. A sensitive document loses, as
+above, what it has; a clean one keeps it, and its marks take the time of this check
+(`checked_at`), so that later rounds do not ask again (only in the 10 minutes after a
+confirmation can a round ask once more). Until that round, what the review recorded is
+still there. The 7-day deletion blanks readings and confirmations, so it first writes on
+the document's marks (`reading_unchecked`) that it had a reading nobody looked at or a
+confirmation the sweep had still to ask about; the sweep then deletes what is left
+without asking. The command looks at one page of marked documents, in the order
 of their ids, after the id `after` (null: from the first), and answers
 `(documents, pending, last_document)`, `last_document` null when none is left. A page
 stops early after 20 documents it could not have, or 10 seconds. The worker asks for
@@ -14975,7 +14983,8 @@ page after page, each its own transaction, for up to 60 seconds a round, and the
 round goes on from there. What is pending is tried again in every round until it is
 done, also after the reading's content is gone. The cost is accepted: a document with
 a review from before the switch was turned on, two reviews within seconds, or a paper
-read again teaches nothing more, and loses what it had taught.
+read again teaches nothing more, and loses what it had taught; so does one whose
+patient confirmation came after the last round before its 7-day deletion.
 
 A text is compared in one plain form, the same in ocr-api and the database:
 accents, full-width, raised and invisible characters, typographic dashes and
@@ -15287,7 +15296,9 @@ TRUNCATE refused, and every DELETE but the functions' own of rows whose reading
 content is deleted or whose document is sensitive, 55000). A row is kept with
 its reading, which is not always 7 days: the reading's content is deleted in the
 first worker round after the 7 days, later if a deletion is held up, and not
-while the document is on legal hold. The signed 7-day deletion is unchanged and
+while the document is on legal hold. A document found sensitive (section 57) loses its
+rows as soon as a check or the sweep finds it so, on legal hold too; its reading stays.
+The signed 7-day deletion is unchanged and
 now covers these rows: `ocr.purge_worker_source_document` deletes a document's rows
 when it deletes its reading content, and counts them in its audit row
 (`readingCorrectionsDeleted`). Each round of the OCR worker's sweep also calls
@@ -15298,8 +15309,9 @@ every round, also one that cannot list the documents due, and the round's
 `uncheckedLearningPurgeFailed` and `uncheckedLearningPending` for section 57's
 unchecked documents (no alarm watches these fields yet). The 7-day deletion also
 removes the marks of a document all of whose reviews have one and all of whose
-readings were looked at; those of any other stay until the sweep has dealt with it. A
-document on legal hold is not due, so its rows stay while its reading does.
+readings and patient confirmations were looked at; those of any other stay until the sweep has dealt with it.
+A document on legal hold is not due, so its rows stay while its reading does, unless it is
+found sensitive.
 
 **The owner of the functions** must bypass row-level security, or be a
 superuser, for the 7-day deletion to find a document at all (section 41). Where

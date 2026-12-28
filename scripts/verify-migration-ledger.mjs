@@ -199,7 +199,7 @@ const acceptedMigrations = new Map([
   ['0173_ocr_learning_rules.sql', '75bf99e887d422295c89b5d65342f87ce3fd6d402a65a393e6e78d5329cecb57'],
   // Safe reader step 2 (owner decision of 2026-12-26): 0174 saved reading corrections, extending #383's 0172
   // observations, switched off in ocr-api by default (OCR_CORRECTION_CAPTURE), unsigned.
-  ['0174_ocr_reading_corrections.sql', 'd4ccda8c6045ffd59c85f9ce6947536d867e215c70c6be379b2e64b4d7d07f37'],
+  ['0174_ocr_reading_corrections.sql', '1bf3c0324fb93838109128e4bf1185b9c3c20230d8e47c1754ffbc07759e188f'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))
