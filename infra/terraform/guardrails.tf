@@ -148,8 +148,25 @@ resource "terraform_data" "deployment_guard" {
     }
 
     precondition {
-      condition     = local.deployment_profile == "sleep" || local.normal_database_connection_demand <= local.profile.database_connection_budget
-      error_message = "Workload scaling ceilings exceed the selected profile's database connection budget."
+      condition     = local.deployment_profile == "sleep" || local.normal_database_connection_demand <= local.allowed_database_connections
+      error_message = "Workload scaling ceilings exceed the allowed database connection budget."
+    }
+
+    precondition {
+      condition     = local.allowed_database_connections <= local.profile.emergency_connection_budget
+      error_message = "production_connection_budget must stay within the database's emergency connection budget."
+    }
+
+    precondition {
+      condition = var.promote_existing_staging || (
+        length(var.production_capacity) == 0 && var.production_connection_budget == null
+      )
+      error_message = "production_capacity and production_connection_budget are for the adopted production stack only."
+    }
+
+    precondition {
+      condition     = alltrue([for name in keys(var.production_capacity) : contains(keys(local.workloads), name)])
+      error_message = "production_capacity may only name services that exist in this environment."
     }
 
     precondition {

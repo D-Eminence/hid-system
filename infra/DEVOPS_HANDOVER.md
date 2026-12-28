@@ -94,10 +94,42 @@ staging environment requires separate state, ownership and data isolation.
 
 ### Capacity
 
-The last verified baseline was one task per service: 3.75 vCPU and 7.5 GiB
-aggregate task capacity, including configured sidecars. Automatic shutdown and
-startup were explicitly excluded. Inspect autoscaling settings before changing
-capacity; task counts alone do not describe the full scaling policy.
+`production_capacity` in `environments/production.tfvars` holds the fewest and
+most tasks of each service that needs more than the usual one to two (owner,
+28 December 2026, for many sign-ups at once):
+
+| Service | Fewest | Most |
+| --- | --- | --- |
+| identity-api, gateway | 2 | 6 |
+| ehr-api | 2 | 4 |
+| ocr-worker | 1 | 4 |
+| every other service | 1 | 2 |
+
+- **Change it there, not in the AWS console.** An apply puts back whatever
+  this file says.
+- **Never plan or apply a tree without `production_capacity`:** it takes this
+  room away. That is `dev` until this change is merged there, so merge it
+  straight after its apply. The CI production plan reads its settings from the
+  `TFVARS` secret, so add both settings there too, or ignore its scaling lines.
+- **Quiet size:** 15 tasks, 4.75 vCPU and 9.5 GiB, sidecars included (it was
+  12 tasks, 3.75 vCPU and 7.5 GiB).
+- **Database connections:** all services at their most may open 152. The plan
+  refuses more than `production_connection_budget` (152), which itself may not
+  pass the database's emergency budget of 180. The usual budget is 120, and
+  the connections alarm still fires above 102: when it does, look at the
+  database before raising anything.
+- **A release or apply can double the connections.** Every service it changes
+  starts its new tasks before the old ones stop, all services at the same
+  time: up to 132 from the quiet size, and up to 304 with every service at its
+  most, which is more than this database allows. Start one only when
+  `DatabaseConnections` is below 90 and services are at their fewest tasks.
+  The connections alarm may ring during one.
+- **Never apply during a busy event.** An apply sets each service back to its
+  fewest tasks before scaling raises it again.
+- `hid-production-<service>-running-tasks` alarms when a service has fewer
+  tasks than its fewest.
+- identity-api and ehr-api run each background sweep in every task, so one bad
+  round can count twice in `hid-staging-<sweep>-failing`.
 
 ## 4. Terraform setup and state
 
@@ -1076,7 +1108,7 @@ only while there is work, so idle periods would still have no data and still
 block scale-in, and a total backlog does not fall as tasks are added, which
 target tracking needs. They would also cost USD 0.60 a month (2 custom metrics
 at USD 0.30). Without the policies both services scale on CPU and memory, 1 to
-2 tasks, as every scale-out already did, and scale back in again. This saves
+2 tasks (ocr-worker 1 to 4 since 28 December 2026, section 3 "Capacity"), as every scale-out already did, and scale back in again. This saves
 the 4 alarms (USD 0.40 a month) and, whenever a second task was stuck, that
 task (0.5 vCPU and 1 GB on Fargate ARM, about USD 14 a month each). The
 notification-worker keeps its SQS backlog policy, which AWS publishes. The
@@ -1522,7 +1554,7 @@ What Terraform adds (`modules/operations/ops_health.tf`,
 | `hid-staging-abnormalities` | `{"event":"hid.abnormality",...}` in every service log group but the gateway; metric `Abnormalities`, no dimension (a second filter on the same lines counts `AbnormalitiesByCode`, dimension `Code`, for the admin page's breakdown; no alarm) | 3 or more in 5 minutes |
 | `hid-staging-<sweep>-missed` | `{"event":"hid.sweep.completed","sweep":...}`; metric `SweepCompleted`, dimension `Sweep` | no completed run in the window (missing data breaches) |
 | `hid-staging-<sweep>-failing` | `{"event":"hid.sweep.failed",...}`; metric `SweepFailures`, dimension `Sweep` | 3 (patient lifecycle), 2 (10-minute sweeps) or 1 (hourly sweeps) failures in the window |
-| `hid-staging-<api>-server-problems` | `{"event":"hid.server_problem","status":5xx,"code":...}` from identity, ehr, lab, pharmacy, ocr, outreach and notification APIs (deliberate "switched off" 503s are not written) | 3 or more in 15 minutes |
+| `hid-staging-<api>-server-problems` | `{"event":"hid.server_problem","status":5xx,"code":...}` from identity, ehr, lab, pharmacy, ocr, outreach, notification and support APIs (deliberate "switched off" 503s are not written) | 3 or more in 15 minutes |
 | `hid-staging-event-delivery-failed-terminal`, `-event-dispatcher-loop-errors`, `-event-dispatcher-persistence-failures` | event-dispatcher's existing lines | 1, 3 and 1 in 5 minutes |
 | `hid-staging-ocr-worker-internal-errors` | `ocr.job.failed` with `WORKER_INTERNAL_ERROR` | 1 in 5 minutes |
 | `hid-staging-ocr-worker-startup-failed` | `ocr.worker.startup_failed` (code `STARTUP_FAILED` or `INVALID_CONFIGURATION`, on stderr); metric `WorkerStartupFailures` | 1 in 5 minutes |
@@ -1541,7 +1573,7 @@ problems), `HID/staging/Events` and `HID/staging/OCR`.
 
 The `hid.abnormality`, `hid.sweep.*` and `hid.server_problem` lines are
 written by `@hid/server-telemetry` (`ops-log.ts`) in the backend release that
-also narrows Sentry to crashes (branch `feature/backend-crash-reporting`).
+also narrows Sentry to crashes (#430, branch `feature/release-monitoring`).
 Before that release is deployed these alarms see nothing: coded 5xx then
 still go to Sentry, and the `-server-problems` alarms are not yet coverage.
 Deploy that backend release only together with, or after, apply 1 below, so
@@ -1667,8 +1699,8 @@ its DSN never sent anything.
 
 Plan through the production release helper as in section 4. From this branch:
 
-- `module.operations`: 38 log metric filters (11 of them
-  `-abnormalities-by-code`), 28 metric alarms, the RDS
+- `module.operations`: 39 log metric filters (11 of them
+  `-abnormalities-by-code`), 29 metric alarms, the RDS
   event subscription, 2 EventBridge rules and 2 targets added;
   `aws_kms_key.alerts` and `aws_sns_topic_policy.alerts` updated in place
   (three statements added at the end).
@@ -1677,19 +1709,37 @@ Plan through the production release helper as in section 4. From this branch:
   `aws_cloudwatch_metric_alarm.notification_queue_age[0]`
   (`hid-staging-notification-queue-age`) destroyed, a duplicate of
   `hid-staging-notification-backlog-age`.
+- `module.operations`: `runtime_tasks` for identity-api, gateway and ehr-api
+  updated in place (threshold 1 to 2, the fewest tasks of each; section 3
+  "Capacity").
+- **No `aws_appautoscaling_target` change.** `production_capacity` holds the
+  numbers already live. If the plan lowers a minimum or a maximum, stop: it
+  would take away the room for sign-ups.
 
-No task definition changes at all: not identity-api while the two Cloudflare
-tags are empty, and no Sentry change in this apply. Anything else comes from dev commits not yet applied: review it in the
+If a backend release has run since the last apply, the plan also records that
+release: it replaces all 26 task definitions (the live service images from the
+release index, and empty lists written differently) and updates the twelve
+services, which all restart at about the same time (section 3 "Capacity" says
+when that is safe). The plan of 28 December 2026 showed this. That is expected only if no `environment` or `secrets` entry
+changes: this apply changes no setting, not identity-api's while the two
+Cloudflare tags are empty, and nothing for Sentry. Expected totals are then
+105 to add, 17 to change and 27 to destroy; without a release in between, 79,
+5 and 1. Every later apply after a release shows the same extra 26 to add, 12 to
+change and 26 to destroy.
+
+Anything else comes from dev commits not yet applied: review it in the
 same plan; stop and report any other change to these resources.
 
 #### Order and checks
 
-1. Apply 1 is the tree at the parent of the last commit (the commit before
-   "Production: event-dispatcher leaves Sentry") of
-   `feature/ops-health-alarms`: every commit of this branch but the last,
-   with `sentry_dsns` unchanged. Check out that commit by its hash and plan
-   it; do not plan the branch head, which is apply 2. The last commit's
-   version of this step names the hash.
+1. Apply 1 is this commit, the head of `feature/ops-apply1-on-dev`:
+   operations health with `sentry_dsns` unchanged, dev with #405, the support
+   chat alarm and the sign-up capacity. `feature/ops-health-alarms` names it
+   by its hash. Do not plan the older
+   `36dcabd118e3c3911ccb8477dd13f09e3a0cb0b3` or
+   `8ca1e30496b2c3721937abdf7966493f68b1b35f`: both take away the room for
+   sign-ups. Merge this branch into dev straight after the apply; until then
+   do not plan or apply dev.
 2. Prove delivery before anything leaves Sentry, not only that the alarms
    exist. Tell the operations mailbox first. Each `set-alarm-state` brings an
    ALARM email and, at the next evaluation, an OK email; nothing touches a
@@ -1769,7 +1819,9 @@ same plan; stop and report any other change to these resources.
    dashboard (it sends page addresses, including record ids, to Cloudflare);
    keep it only on `healthidentitydirectory.com`.
 
-Rollback: revert this branch's commits on dev and apply. The alarms, rule,
+Rollback: revert this branch's operations-health commits on dev and apply. Keep
+the commit "Production: keep the sign-up capacity set by hand on 18 December",
+and check that the plan changes no `aws_appautoscaling_target`. The alarms, rule,
 subscription, grants and statements go; the parameter and the secret are
 deleted (the secret after its 30-day recovery window).
 

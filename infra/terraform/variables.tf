@@ -56,6 +56,30 @@ variable "staging_worker_min_capacity" {
   }
 }
 
+variable "production_capacity" {
+  description = "Adopted production only: the fewest and most tasks for a named service. A service left out keeps the profile's one task and ceiling of two."
+  type = map(object({
+    min = number
+    max = number
+  }))
+  default = {}
+
+  validation {
+    condition = alltrue([
+      for capacity in values(var.production_capacity) :
+      floor(capacity.min) == capacity.min && floor(capacity.max) == capacity.max &&
+      capacity.min >= 1 && capacity.min <= capacity.max && capacity.max <= 12
+    ])
+    error_message = "production_capacity needs whole numbers with 1 <= min <= max <= 12."
+  }
+}
+
+variable "production_connection_budget" {
+  description = "Adopted production only: the database connections the scaling ceilings may need together. Null keeps the profile's budget. The connections alarm keeps the profile's budget either way."
+  type        = number
+  default     = null
+}
+
 variable "availability_zones" {
   description = "Explicit AZ names: two for development/staging, three for production."
   type        = list(string)
