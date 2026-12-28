@@ -233,9 +233,9 @@ export class PatientEnrollmentService implements BeforeApplicationShutdown {
       await client.query('select identity.prune_expired_public_patient_enrollments()');
       // A start the short window refuses is not counted for the day.
       const limited = await this.consumeRate(client, 'ip', ipHmac, this.env.NIN_START_NETWORK_MAX)
-        ? 'window' as const
-        : await this.consumeRate(client, 'ip', ipDayHmac, this.env.NIN_START_NETWORK_DAILY_MAX, DAY_SECONDS)
-          ? 'day' as const : undefined;
+        || await this.consumeRate(client, 'ip', ipDayHmac, this.env.NIN_START_NETWORK_DAILY_MAX, DAY_SECONDS);
+      // Whichever limit refused, a spent day is what the answer says.
+      const daySecondsLeft = limited ? await this.daySecondsLeft(client, ipDayHmac) : undefined;
       const bound = await client.query<{ bound: boolean }>(
         'select identity.public_patient_nin_already_bound($1) as bound', [lookupHmac]);
       const readiness = await client.query<{ ready: boolean }>(
@@ -244,11 +244,11 @@ export class PatientEnrollmentService implements BeforeApplicationShutdown {
         'select * from identity.public_patient_enrollments where nin_lookup_hmac = $1', [lookupHmac]);
       const keyed = await client.query<EnrollmentRow>(
         'select * from identity.public_patient_enrollments where request_hmac = $1', [requestHmac]);
-      return { limited, ready: readiness.rows[0]?.ready === true,
+      return { limited, daySecondsLeft, ready: readiness.rows[0]?.ready === true,
         bound: bound.rows[0]?.bound === true, existing: query.rows[0],
         keyed: keyed.rows[0] };
     });
-    if (preflight.limited) throw this.rateLimited(preflight.limited);
+    if (preflight.limited) throw this.rateLimited(preflight.daySecondsLeft);
     if (!preflight.ready) throw this.reconciliationRequired();
     // The key of an enrollment already activated is refused as reused, before
     // the duplicate checks: only the page that holds it can send it, and the
@@ -368,19 +368,21 @@ export class PatientEnrollmentService implements BeforeApplicationShutdown {
     const code = randomInt(0, 1_000_000).toString().padStart(6, '0');
     const challengeId = randomUUID();
     const preflight = await this.database.withSystemTransaction(correlationId, async (client) => {
-      // A sign-up's code is charged to the sign-up network bucket; a NIN
-      // enrollment's to the NIN path's code bucket. Neither spends the other's
-      // budget, nor that of the NIN start (paid per QoreID check).
-      const ipLimited = signup
-        ? await this.consumeRate(client, 'ip', this.networkHmac(remoteIp, 'patient-signup-ip'),
-          this.env.PATIENT_SIGNUP_NETWORK_MAX)
-        : await this.consumeRate(client, 'ip', this.networkHmac(remoteIp),
-          this.env.NIN_START_NETWORK_MAX * 3);
       const recipientLimited = await this.consumeRate(client, 'recipient', recipientHmac,
         this.env.OTP_RATE_MAX_REQUESTS);
       const enrollmentLimited = await this.consumeRate(client, 'enrollment',
         this.hmac('patient-enrollment-id', enrollment.id),
         this.env.OTP_RATE_MAX_REQUESTS * 3);
+      // A sign-up's code is charged to the sign-up network bucket; a NIN
+      // enrollment's to the NIN path's code bucket. Neither spends the other's
+      // budget, nor that of the NIN start (paid per QoreID check). A request
+      // the contact's or the enrollment's own limit refuses takes nothing from
+      // the network, which many people may share.
+      const ipLimited = !recipientLimited && !enrollmentLimited && (signup
+        ? await this.consumeRate(client, 'ip', this.networkHmac(remoteIp, 'patient-signup-ip'),
+          this.env.PATIENT_SIGNUP_NETWORK_MAX)
+        : await this.consumeRate(client, 'ip', this.networkHmac(remoteIp, 'patient-nin-code-ip'),
+          this.env.NIN_START_NETWORK_MAX * 3));
       // A recipient whose code failure budget is spent gets no code: none
       // could be verified before the block ends. A read; it takes no lock.
       const failureBlocked = await rateLimitBlocked(client, 'recipient',
@@ -761,6 +763,16 @@ export class PatientEnrollmentService implements BeforeApplicationShutdown {
     return next > limit;
   }
 
+  /** Seconds until a network whose NIN starts for the day are spent may start again; undefined while some are left. Counts nothing. */
+  private async daySecondsLeft(client: PoolClient, bucket: string) {
+    const row = (await client.query<{ window_started_at: Date; request_count: number }>(
+      `select window_started_at,request_count from identity.public_patient_enrollment_rates
+       where scope=$1 and bucket_hmac=$2`, ['ip', bucket])).rows[0];
+    if (!row || row.request_count < this.env.NIN_START_NETWORK_DAILY_MAX) return undefined;
+    const seconds = Math.ceil((row.window_started_at.getTime() + DAY_SECONDS * 1000 - Date.now()) / 1000);
+    return seconds > 0 ? seconds : undefined;
+  }
+
   /**
    * The contact-code failure bucket in `auth.otp_rate_limits` (scope
    * `recipient`): its own HMAC domain over the recipient HMAC, so it matches
@@ -790,13 +802,14 @@ export class PatientEnrollmentService implements BeforeApplicationShutdown {
   /**
    * The network bucket of a client address, one per budget: the NIN start
    * ('patient-nin-start-ip', and 'patient-nin-start-ip-day' per 24 hours), the
-   * NIN path's codes ('patient-enrollment-ip', also stored with each code) and
-   * sign-up without a NIN ('patient-signup-ip'). An IPv6 client counts by its /64, as in the other
-   * public network limits; an IPv4 address counts as it is.
+   * NIN path's codes ('patient-nin-code-ip') and sign-up without a NIN
+   * ('patient-signup-ip'). 'patient-enrollment-ip' is only stored with each
+   * code. An IPv6 client counts by its /64, as for provider sign-up, staff
+   * invitations and outreach (quotaNetwork); an IPv4 address counts as it is.
    */
   private networkHmac(remoteIp: string | undefined,
     domain: 'patient-enrollment-ip' | 'patient-nin-start-ip' | 'patient-nin-start-ip-day'
-      | 'patient-signup-ip' = 'patient-enrollment-ip') {
+      | 'patient-nin-code-ip' | 'patient-signup-ip' = 'patient-enrollment-ip') {
     const network = quotaNetwork(remoteIp);
     if (!network) throw new DomainProblem(503,
       'ENROLLMENT_RATE_LIMIT_UNAVAILABLE', 'Enrollment is temporarily unavailable');
@@ -940,10 +953,11 @@ export class PatientEnrollmentService implements BeforeApplicationShutdown {
     return first.length === second.length && first.length === 32 && timingSafeEqual(first, second);
   }
   private invalidCode() { return new DomainProblem(422, 'OTP_INVALID', 'The verification code is invalid or expired'); }
-  /** `limit: 'day'` is sent when a network's NIN starts for 24 hours are spent: waiting 15 minutes does not help then. */
-  private rateLimited(limit: 'window' | 'day' = 'window') { return new DomainProblem(429, 'ENROLLMENT_RATE_LIMITED',
+  /** With `daySecondsLeft`, a network's NIN starts for the day are spent: waiting 15 minutes does not help then. */
+  private rateLimited(daySecondsLeft?: number) { return new DomainProblem(429, 'ENROLLMENT_RATE_LIMITED',
     'Too many enrollment requests; try again later', undefined,
-    limit === 'day' ? { extensions: { limit } } : undefined); }
+    daySecondsLeft === undefined ? undefined
+      : { extensions: { limit: 'day', retryAfterSeconds: daySecondsLeft } }); }
   private duplicate() { return new DomainProblem(409, 'NIN_ALREADY_REGISTERED',
     'This identity already has a Health ID or a pending enrollment'); }
   private contactAlreadyRegistered() { return new DomainProblem(409, 'CONTACT_ALREADY_REGISTERED',

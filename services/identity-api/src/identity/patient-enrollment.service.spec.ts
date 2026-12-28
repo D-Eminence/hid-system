@@ -1457,7 +1457,7 @@ describe('PatientEnrollmentService', () => {
         age(15 * 60_000 + 1);
         const refused = ninStart(rates);
         await expect(refused.started).rejects.toMatchObject({ status: 429, code: 'ENROLLMENT_RATE_LIMITED',
-          extensions: { limit: 'day' } });
+          extensions: { limit: 'day', retryAfterSeconds: expect.any(Number) } });
         expect(refused.f.provider.verifyNin).not.toHaveBeenCalled();
         // Sign-up without a NIN goes on there, and so do NIN starts elsewhere.
         await expect(signUp(rates, 1)).resolves.toMatchObject({ progress: { stage: 'verify_contact' } });
@@ -1465,6 +1465,60 @@ describe('PatientEnrollmentService', () => {
         // 24 hours after the day's first start, the address starts again.
         age(24 * 60 * 60_000);
         await expect(ninStart(rates).started).resolves.toMatchObject({ progress: { stage: 'verify_contact' } });
+      });
+
+      it('says the day is spent whichever limit refuses, with the time left, for 24 hours from the first start', async () => {
+        process.env.NIN_START_NETWORK_MAX = '2';
+        process.env.NIN_START_NETWORK_DAILY_MAX = '3';
+        resetEnvironmentForTests();
+        const rates = new Map<string, EnrollmentRateRow>();
+        const age = (milliseconds: number) => rates.forEach((row) => {
+          row.window_started_at = new Date(row.window_started_at.getTime() - milliseconds); });
+        const refusal = async (ip?: string) => {
+          const { f, started } = ninStart(rates, ip);
+          const error = await started.then(() => undefined, (thrown: unknown) => thrown);
+          expect(error).toMatchObject({ status: 429, code: 'ENROLLMENT_RATE_LIMITED' });
+          expect(f.provider.verifyNin).not.toHaveBeenCalled();
+          return (error as { extensions?: { limit: string; retryAfterSeconds: number } }).extensions;
+        };
+        await ninStart(rates).started;
+        await ninStart(rates).started;
+        // The quarter hour is spent, the day is not.
+        await expect(refusal()).resolves.toBeUndefined();
+        age(15 * 60_000 + 1);
+        await ninStart(rates).started;
+        // The day is spent: the first refusal comes from the day, the next ones from the quarter hour too.
+        for (let attempt = 0; attempt < 4; attempt += 1) {
+          const extensions = await refusal();
+          expect(extensions?.limit).toBe('day');
+          expect(extensions!.retryAfterSeconds).toBeGreaterThan(24 * 3600 - 15 * 60 - 60);
+          expect(extensions!.retryAfterSeconds).toBeLessThanOrEqual(24 * 3600 - 15 * 60);
+        }
+        // Refused starts do not move the window: still closed at 23 hours, open after 24.
+        age(23 * 60 * 60_000 - 15 * 60_000);
+        const late = await refusal();
+        expect(late?.limit).toBe('day');
+        expect(late!.retryAfterSeconds).toBeLessThanOrEqual(3600);
+        age(60 * 60_000 + 1);
+        await expect(ninStart(rates).started).resolves.toMatchObject({ progress: { stage: 'verify_contact' } });
+      });
+
+      it('takes nothing from the shared network when the email\'s own limit refuses the code', async () => {
+        process.env.PATIENT_SIGNUP_NETWORK_MAX = '100';
+        process.env.NIN_START_NETWORK_MAX = '100';
+        resetEnvironmentForTests();
+        const rates = new Map<string, EnrollmentRateRow>();
+        const code = async (index: number) => {
+          const f = fixture(undefined, undefined, rates);
+          const { cookie } = await f.service.start(nin, randomUUID(), `192.0.2.${index}`, correlationId);
+          return f.service.startContact(cookie, 'email', 'patient@example.test', sharedIp, correlationId);
+        };
+        for (let index = 1; index <= 5; index += 1) await code(index);
+        const before = buckets(rates, 'ip');
+        expect(before.at(-1)).toBe(5);
+        await expect(code(6)).rejects.toMatchObject({ status: 429, code: 'ENROLLMENT_RATE_LIMITED' });
+        // The sixth start made its own two rows; the shared address still stands at five codes.
+        expect(buckets(rates, 'ip')).toEqual([1, 1, ...before]);
       });
 
       it('keeps sign-ups, NIN starts and NIN codes in separate network budgets', async () => {
@@ -1517,6 +1571,25 @@ describe('PatientEnrollmentService', () => {
         await expect(signUp(rates, 2, '2001:db8:1:2:cccc::3')).rejects.toMatchObject({ status: 429, code: 'ENROLLMENT_RATE_LIMITED' });
       });
 
+      it('shares the day and the codes across one IPv6 /64', async () => {
+        process.env.NIN_START_NETWORK_MAX = '1';
+        process.env.NIN_START_NETWORK_DAILY_MAX = '1';
+        resetEnvironmentForTests();
+        const rates = new Map<string, EnrollmentRateRow>();
+        await ninStart(rates, '2001:db8:1:2::1').started;
+        rates.forEach((row) => { row.window_started_at = new Date(row.window_started_at.getTime() - 15 * 60_000 - 1); });
+        await expect(ninStart(rates, '2001:db8:1:2:aaaa::7').started).rejects
+          .toMatchObject({ status: 429, extensions: { limit: 'day' } });
+        const code = (index: number, ip: string) => {
+          const f = fixture(undefined, undefined, rates);
+          return f.service.start(nin, randomUUID(), `192.0.2.${index}`, correlationId).then(({ cookie }) =>
+            f.service.startContact(cookie, 'email', `code${index}@example.test`, ip, correlationId));
+        };
+        for (let index = 1; index <= 3; index += 1) await code(index, `2001:db8:1:2::${index}`);
+        await expect(code(4, '2001:db8:1:2:cccc::4')).rejects.toMatchObject({ status: 429, code: 'ENROLLMENT_RATE_LIMITED' });
+        await expect(code(5, '2001:db8:1:3::5')).resolves.toHaveProperty('challengeId');
+      });
+
       it('leaves the NIN path at five codes per email, whatever the network budget', async () => {
         const rates = new Map<string, EnrollmentRateRow>();
         const code = async () => {
@@ -1538,7 +1611,8 @@ describe('PatientEnrollmentService', () => {
           .rejects.toMatchObject({ status: 429, code: 'ENROLLMENT_RATE_LIMITED' });
         expect(sixth.notification.deliver).not.toHaveBeenCalled();
         expect(buckets(rates, 'recipient')).toEqual([6]);
-        expect(buckets(rates, 'ip')).toEqual([12]);
+        // Six sign-ups and five codes: the refused code takes nothing from the network.
+        expect(buckets(rates, 'ip')).toEqual([11]);
       });
 
       it.each([undefined, '', 'not-an-address'])('refuses a sign-up without a usable client address (%p) with 503, writing nothing',
