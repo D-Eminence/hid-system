@@ -72,3 +72,21 @@ test('EARN-1 E1 provisional 0210: the last file below it is exactly the pinned f
   configuration.components.migration.files.find(f => f.name === '0210_partner_codes_and_schema.sql').name = '0210_partner_codes_and_schema_x.sql';
   await assert.rejects(verifyMachineConfiguration(configuration));
 });
+test('EARN-1 E2 provisional 0211: E1\'s 0210 is still required, and E2 is accepted only by its own name', async () => {
+  for (const mutation of [
+    // Without E1's file 0210 is a missing prefix (0209's own exception ends at 0208).
+    c => { c.migration.files.splice(c.migration.files.findIndex(f => f.name === '0210_partner_codes_and_schema.sql'), 1); c.migration.count--; },
+    // E2's file under another name.
+    c => { c.migration.files.find(f => f.name === '0211_partner_members_and_agreements.sql').name = '0211_partner_members_x.sql'; },
+    // E2's file without its record.
+    c => { c.migration.files.splice(c.migration.files.findIndex(f => f.name === '0211_partner_members_and_agreements.sql'), 1); c.migration.count--; c.migration.last = '0210'; },
+  ]) {
+    const configuration = await loadConfiguration(); mutation(configuration.components);
+    await assert.rejects(verifyMachineConfiguration(configuration));
+  }
+  const configuration = await loadConfiguration();
+  configuration.components.migration.files.splice(
+    configuration.components.migration.files.findIndex(f => f.name === '0210_partner_codes_and_schema.sql'), 1);
+  configuration.components.migration.count--;
+  await assert.rejects(verifyMachineConfiguration(configuration), /missing migration prefix/);
+});
