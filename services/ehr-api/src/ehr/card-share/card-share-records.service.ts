@@ -11,6 +11,8 @@ import { cardLinksEnabled } from './card-links.flag';
 
 const VIEW_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const VIEW_SECRET = /^[A-Za-z0-9_-]{43}$/;
+/** Rows shown of each list; one more is read, so the answer says when there are more. */
+const LIST_LIMIT = 50;
 
 export type CardShareScope = 'card' | 'card_and_records';
 
@@ -30,8 +32,14 @@ export function cardShareViewEnded(): DomainProblem {
  * (current revision), the imported
  * history and profile, all the health information the patient entered, and
  * the records the patient added (while PATIENT_ENTRIES_ENABLED is on). Every
- * key is always present; imported files carry a name and type only (no
- * downloads in v1).
+ * key is always present, each list says when it has more than is shown, and
+ * imported files carry a name and type only (no downloads in v1).
+ *
+ * Under "Card only" the row policy admits the whole health-information row,
+ * so the three fields are this service's to choose. Each statement sees the
+ * view as it is then, so one that ends during the reads would leave a record
+ * with parts missing: the view is checked again last, and the answer is then
+ * 410, never part of a record.
  */
 @Injectable()
 export class CardShareRecordsService {
@@ -48,9 +56,13 @@ export class CardShareRecordsService {
     try {
       return await this.database.withCardShareTransaction(digest, request.correlationId, async (client, context) => {
         if (context.view_id !== viewId) throw cardShareViewEnded();
-        return context.scope === 'card_and_records'
-          ? this.records(client, context.patient_id)
-          : this.cardOnly(client, context.patient_id);
+        const answer = context.scope === 'card_and_records'
+          ? await this.records(client, context.patient_id)
+          : await this.cardOnly(client, context.patient_id);
+        const open = (await client.query<{ open: boolean }>('select ehr.card_share_read_context($1, $2) as open',
+          [context.patient_id, context.scope === 'card_and_records' ? 'records' : 'card'])).rows[0]?.open;
+        if (open !== true) throw cardShareViewEnded();
+        return answer;
       });
     } catch (error) {
       if (error instanceof DomainProblem) throw error;
@@ -64,7 +76,8 @@ export class CardShareRecordsService {
     const profile = (await client.query<{ blood_group: string | null; genotype: string | null; allergies: string | null }>(
       `select blood_group, genotype, allergies from ehr.patient_reported_health_profiles where patient_id = $1`,
       [patientId])).rows[0];
-    return { scope: 'card' as const, encounters: [], notes: [], importedRecords: [], importedHealthProfile: null,
+    return { scope: 'card' as const, encounters: [], encountersMore: false, notes: [], notesMore: false,
+      importedRecords: [], importedRecordsMore: false, importedHealthProfile: null,
       healthProfile: profile ? { bloodGroup: profile.blood_group, genotype: profile.genotype, allergies: profile.allergies }
         : null,
       patientEntries: [], patientEntriesMore: false, ...EMPTY };
@@ -76,15 +89,15 @@ export class CardShareRecordsService {
       imported_paper_records as "importedPaperRecords" from ehr.encounters
       where patient_id = $1 and status = 'completed'
         and (not imported_paper_records or ehr.imported_paper_records_signed(id, patient_id, facility_id))
-      order by started_at desc, id desc limit 50`, [patientId]);
+      order by started_at desc, id desc limit $2`, [patientId, LIST_LIMIT + 1]);
     const notes = await client.query(`select n.id, n.encounter_id as "encounterId", n.facility_id as "facilityId",
       n.note_type as "noteType", n.title, n.status, n.current_revision_no as "revisionNo", r.content, n.signed_at as "signedAt"
       from ehr.clinical_notes n join ehr.clinical_note_revisions r
         on r.clinical_note_id = n.id and r.revision_no = n.current_revision_no
         and r.patient_id = n.patient_id and r.facility_id = n.facility_id
       where n.patient_id = $1 and n.status in ('signed', 'amended')
-      order by n.signed_at desc, n.id desc limit 50`, [patientId]);
-    const imported = (await readImportedRecords(client, patientId)) as Array<Record<string, unknown>>;
+      order by n.signed_at desc, n.id desc limit $2`, [patientId, LIST_LIMIT + 1]);
+    const imported = (await readImportedRecords(client, patientId, 51)) as Array<Record<string, unknown>>;
     const profile = (await client.query<{ blood_group: string | null; genotype: string | null; allergies: string | null;
       current_medications: string | null; chronic_conditions: string | null; medical_notes: string | null }>(
       `select blood_group, genotype, allergies, current_medications, chronic_conditions, medical_notes
@@ -92,11 +105,14 @@ export class CardShareRecordsService {
     const entries = patientEntriesEnabled() ? await readPatientEntries(client, patientId) : undefined;
     return {
       scope: 'card_and_records' as const,
-      encounters: encounters.rows,
-      notes: notes.rows,
-      importedRecords: imported.map((record) => ({ ...record,
+      encounters: encounters.rows.slice(0, LIST_LIMIT),
+      encountersMore: encounters.rows.length > LIST_LIMIT,
+      notes: notes.rows.slice(0, LIST_LIMIT),
+      notesMore: notes.rows.length > LIST_LIMIT,
+      importedRecords: imported.slice(0, LIST_LIMIT).map((record) => ({ ...record,
         files: (Array.isArray(record.files) ? record.files as Array<Record<string, unknown>> : [])
           .map((file) => ({ id: file.id, fileName: file.fileName, mediaType: file.mediaType })) })),
+      importedRecordsMore: imported.length > LIST_LIMIT,
       importedHealthProfile: await readImportedHealthProfile(client, patientId),
       healthProfile: profile ? { bloodGroup: profile.blood_group, genotype: profile.genotype, allergies: profile.allergies,
         chronicConditions: profile.chronic_conditions, medications: profile.current_medications,
@@ -109,4 +125,4 @@ export class CardShareRecordsService {
 }
 
 /** Kept for the answer's shape: card links never show these in v1. */
-const EMPTY = { diagnoses: [], prescriptions: [], labRequests: [], vitals: [], documents: [], limit: 50 } as const;
+const EMPTY = { diagnoses: [], prescriptions: [], labRequests: [], vitals: [], documents: [], limit: LIST_LIMIT } as const;

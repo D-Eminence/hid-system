@@ -34,6 +34,9 @@ let scope: 'card' | 'card_and_records';
 let viewContext: () => unknown;
 let transactions: number;
 let statements: string[];
+/** What the last check of the view answers, and how many rows each list holds. */
+let stillOpen: boolean;
+let rowCount: number;
 
 const profileRow = { blood_group: 'O+', genotype: 'AA', allergies: 'Synthetic allergy', current_medications: 'Synthetic medicine',
   chronic_conditions: 'Synthetic condition', medical_notes: 'Synthetic note' };
@@ -47,6 +50,8 @@ async function start(enabled: string | undefined, entries?: string): Promise<voi
   settings = [];
   transactions = 0;
   statements = [];
+  stillOpen = true;
+  rowCount = 1;
   scope = 'card_and_records';
   viewContext = () => ({ rows: [{ patient_id: PATIENT_ID, share_id: '5e100000-0000-4000-8000-000000000001',
     view_id: VIEW_ID, scope }] });
@@ -55,11 +60,15 @@ async function start(enabled: string | undefined, entries?: string): Promise<voi
     query: jest.fn(async (sql: string) => {
       statements.push(sql);
       if (sql.includes('ehr.card_share_view_context')) return viewContext();
-      if (sql.includes('from ehr.encounters')) return { rows: [{ id: 'e1', status: 'completed', importedPaperRecords: false }] };
-      if (sql.includes('from ehr.clinical_notes')) return { rows: [{ id: 'n1', content: 'Synthetic note' }] };
+      if (sql.includes('select ehr.card_share_read_context(')) return { rows: [{ open: stillOpen }] };
+      const list = (row: (id: number) => object) => ({ rows: Array.from({ length: rowCount }, (_, index) => row(index + 1)) });
+      if (sql.includes('from ehr.encounters')) {
+        return list((id) => ({ id: `e${id}`, status: 'completed', importedPaperRecords: false }));
+      }
+      if (sql.includes('from ehr.clinical_notes')) return list((id) => ({ id: `n${id}`, content: 'Synthetic note' }));
       if (sql.includes('from ehr.imported_medical_records')) {
-        return { rows: [{ id: 'r1', files: [{ id: 'f1', fileName: 'synthetic.pdf', mediaType: 'application/pdf',
-          sizeBytes: 10, accessStatus: 'available', downloadUrl: 'https://should-never-appear.example' }] }] };
+        return list((id) => ({ id: `r${id}`, files: [{ id: 'f1', fileName: 'synthetic.pdf', mediaType: 'application/pdf',
+          sizeBytes: 10, accessStatus: 'available', downloadUrl: 'https://should-never-appear.example' }] }));
       }
       if (sql.includes('from ehr.imported_patient_health_profiles')) return { rows: [] };
       if (sql.includes('from ehr.patient_reported_health_profiles')) return { rows: [profileRow] };
@@ -138,8 +147,8 @@ function get(headers: Record<string, string>): Promise<Answer> {
   });
 }
 
-const RECORD_KEYS = ['diagnoses', 'documents', 'encounters', 'healthProfile', 'importedHealthProfile', 'importedRecords',
-  'labRequests', 'limit', 'notes', 'patientEntries', 'patientEntriesMore', 'prescriptions', 'scope', 'vitals'];
+const RECORD_KEYS = ['diagnoses', 'documents', 'encounters', 'encountersMore', 'healthProfile', 'importedHealthProfile',
+  'importedRecords', 'importedRecordsMore', 'labRequests', 'limit', 'notes', 'notesMore', 'patientEntries', 'patientEntriesMore', 'prescriptions', 'scope', 'vitals'];
 
 describe('The card-link records read (0182) while CARD_LINKS_ENABLED is false (switched off)', () => {
   it('answers the plain 404, before any guard or database', async () => {
@@ -211,9 +220,47 @@ describe('The card-link records read (0182) while on', () => {
     const answer = await get({ cookie: COOKIE, 'x-card-view': VIEW_ID });
     expect(answer.status).toBe(200);
     expect(Object.keys(answer.body).sort()).toEqual(RECORD_KEYS);
-    expect(answer.body).toEqual({ scope: 'card', encounters: [], notes: [], importedRecords: [], importedHealthProfile: null,
+    expect(answer.body).toEqual({ scope: 'card', encounters: [], encountersMore: false, notes: [], notesMore: false,
+      importedRecords: [], importedRecordsMore: false, importedHealthProfile: null,
       healthProfile: { bloodGroup: 'O+', genotype: 'AA', allergies: 'Synthetic allergy' }, patientEntries: [],
       patientEntriesMore: false, diagnoses: [], prescriptions: [], labRequests: [], vitals: [], documents: [], limit: 50 });
+  });
+
+  it('never reads the medicines, long-term conditions or notes under "Card only": the row policy admits the whole row', async () => {
+    await start('true');
+    scope = 'card';
+    const answer = await get({ cookie: COOKIE, 'x-card-view': VIEW_ID });
+    const profile = statements.filter((sql) => sql.includes('ehr.patient_reported_health_profiles'));
+    expect(profile).toHaveLength(1);
+    expect(profile[0]).toMatch(/^\s*select blood_group, genotype, allergies from /);
+    expect(statements.join(' ')).not.toMatch(/current_medications|chronic_conditions|medical_notes|select \*/);
+    expect(JSON.stringify(answer.body)).not.toMatch(/Synthetic (medicine|condition|note)/);
+  });
+
+  it('says when a list has more than the 50 rows shown, so nothing is left out in silence', async () => {
+    await start('true');
+    rowCount = 50;
+    let answer = await get({ cookie: COOKIE, 'x-card-view': VIEW_ID });
+    expect(answer.body).toMatchObject({ encountersMore: false, notesMore: false, importedRecordsMore: false });
+    await app.close();
+    await start('true');
+    rowCount = 51;
+    answer = await get({ cookie: COOKIE, 'x-card-view': VIEW_ID });
+    expect(answer.body).toMatchObject({ encountersMore: true, notesMore: true, importedRecordsMore: true, limit: 50 });
+    for (const list of ['encounters', 'notes', 'importedRecords']) expect(answer.body[list]).toHaveLength(50);
+  });
+
+  it.each(['card', 'card_and_records'] as const)('answers 410 when the view ends while its records are read (%s): '
+    + 'later statements see the end, so what was read may be part of a record', async (part) => {
+    await start('true');
+    scope = part;
+    stillOpen = false;
+    const answer = await get({ cookie: COOKIE, 'x-card-view': VIEW_ID });
+    expect(answer.status).toBe(410);
+    expect(answer.body).toMatchObject({ code: 'CARD_SHARE_VIEW_ENDED' });
+    expect(JSON.stringify(answer.body)).not.toContain('Synthetic');
+    // Asked last, after every read.
+    expect(statements.at(-1)).toContain('select ehr.card_share_read_context(');
   });
 
   it.each([
