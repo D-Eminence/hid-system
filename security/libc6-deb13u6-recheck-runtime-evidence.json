@@ -1,0 +1,457 @@
+{
+  "schema": "hid.native-runtime-evidence/v1",
+  "reviewed_at": "2026-12-27",
+  "scope": "Fresh re-check of the unchanged Node base gcr.io/distroless/nodejs22-debian13 sha256:18cfb30cddc42315df630272b093422e18cc692168fc5c0d46b201a1735c250b (libc6 2.41-12+deb13u6, GCC 14.2.0-19, Node 22.24.0) for renewing the four findings of production-runtime-assessment.json to 2027-01-26. No image, package or ELF hash changes; libc6-deb13u6-runtime-evidence.json still describes this base.",
+  "owner_approval": "D-Eminence, verbatim in the coordinator's chat on 2026-12-27: \"Approve the expiring libc6 2.41-12+deb13u6 runtime assessments in hid-system#445 at 45960d91: CVE-2026-146837 and CVE-2026-146838 until 26 Jan 2027 (Q309 A)\"",
+  "base_digest": "sha256:18cfb30cddc42315df630272b093422e18cc692168fc5c0d46b201a1735c250b",
+  "tree": "88183f58593d44822abb0794801ca95a37d4ed1b",
+  "base": {
+    "image": "gcr.io/distroless/nodejs22-debian13",
+    "index": "sha256:18cfb30cddc42315df630272b093422e18cc692168fc5c0d46b201a1735c250b",
+    "still_latest_2026_12_27": true,
+    "arm64_manifest": "sha256:d83d8e699481e3aff09c1cff9674d95253a1321a2d43e161c49ed17dfb24745b",
+    "config": "sha256:c429f46d033b21bb5ed571e43ecba6524e6b8b410be8e8f21c8813bd74947c69",
+    "layers": [
+      "sha256:51e6e4c56634f5c3470c8eccf503409d2fedd4af67c64c1dc051553803bcda89",
+      "sha256:c172f21841dff4c8cf45cde46589c1c2616cefe7e819965e92e6d3475c428aa0",
+      "sha256:fc4330146a1cc76e06ce6def693f5da42c16e2615be6f49e1ea5b6e249ff8262",
+      "sha256:777e9d0975e474519f4f14ff87e547cbb8f9fff4cfc4f1a147ac81906880e503",
+      "sha256:d6b1b89eccacc15c2420b2776d72c1dae334a00805ed9af54bf2f71e4d536f28",
+      "sha256:2780920e5dbfbe103d03a583ed75345306e572ec5a48cb10361f046767d9f29a",
+      "sha256:7c12895b777bcaa8ccae0605b4de635b68fc32d60fa08f421dc3818bf55ee212",
+      "sha256:3214acf345c0cc6bbdb56b698a41ccdefc624a09d6beb0d38b5de0b2303ecaf4",
+      "sha256:52630fc75a18675c530ed9eba5f55eca09b03e91bd5bc15307918bbc1a7e7296",
+      "sha256:dd64bf2dd177757451a98fcdc999a339c35dee5d9872d8f4dc69c8f3c4dd0112",
+      "sha256:b839dfae01f66e15c6a8b63520557ed315bdfe036342fa7a0c537259f10d7a9a",
+      "sha256:c3c9c2f21e6c3293a061cee538a81f4cb29ea224f43d075750ec702b923b77d7",
+      "sha256:5689407c3340e75a085703d3366e55b6105152a2574d971cb884f24228292c1d",
+      "sha256:3a973fba246a147b9d68af66b589c980a64a79be9751dfd0b9f1f6b3a217ce20",
+      "sha256:4a761fa51915cbcf718b99f1e67deadf65e131913af743e14e41a0160d3548c2",
+      "sha256:dee9abade56d34645ebe5101e180a86b0fe385f704da6dccae4b86d3b1de596f",
+      "sha256:18656c54523ea8303dfb34216bfcf4d06533690992d351c1be3a3137ba2b96e4",
+      "sha256:77d3479ca1b97dd6df1f9324298c7813520a9b09a961564ba9196f648803ee5a",
+      "sha256:35d8e5f294cf94c1f251ca338d7558e62e820d945ff4603833cdfaed4abc7ccf",
+      "sha256:ff43311d121db6d09786fed4a9233aadcf961479170e9da96f21ee71a6fce1dd",
+      "sha256:278aecde295e501a4fd778a510306c47ff8862395c98a7bbb9f2cc41d2c89e64",
+      "sha256:76bfe1e966c26f9f737fbd5e0c39d4ceb7a869896a7feabfea823cdac840fadd"
+    ],
+    "digests_and_diff_ids_verified": true,
+    "image_env": [
+      "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+      "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt"
+    ],
+    "packages": {
+      "base-files": "13.8+deb13u8",
+      "ca-certificates": "20250419+deb13u1",
+      "gcc-14-base": "14.2.0-19",
+      "libc6": "2.41-12+deb13u6",
+      "libgcc-s1": "14.2.0-19",
+      "libgomp1": "14.2.0-19",
+      "libssl3t64": "3.5.10-1~deb13u1",
+      "libstdc++6": "14.2.0-19",
+      "libzstd1": "1.5.7+dfsg-1+deb13u1",
+      "media-types": "13.0.0",
+      "netbase": "6.5",
+      "tzdata": "2026f-0+deb13u1",
+      "tzdata-legacy": "2026f-0+deb13u1",
+      "zlib1g": "1:1.3.dfsg+really1.3.1-1+deb13u1"
+    }
+  },
+  "inventory": {
+    "elf_in_base": 283,
+    "deleted_by_node_runtime": [
+      "usr/lib/aarch64-linux-gnu/engines-3/afalg.so",
+      "usr/lib/aarch64-linux-gnu/engines-3/loader_attic.so",
+      "usr/lib/aarch64-linux-gnu/libcrypto.so.3",
+      "usr/lib/aarch64-linux-gnu/libssl.so.3",
+      "usr/lib/aarch64-linux-gnu/libz.so.1.3.1",
+      "usr/lib/aarch64-linux-gnu/libzstd.so.1.5.7"
+    ],
+    "deleted_paths": 29,
+    "kept_elf": 277,
+    "components": {
+      "identity-api": {
+        "inventory": 285,
+        "base": 277,
+        "app": 8,
+        "equal": 277,
+        "mismatch": [],
+        "missing": [],
+        "extra": []
+      },
+      "ehr-api": {
+        "inventory": 285,
+        "base": 277,
+        "app": 8,
+        "equal": 277,
+        "mismatch": [],
+        "missing": [],
+        "extra": []
+      },
+      "lab-api": {
+        "inventory": 277,
+        "base": 277,
+        "app": 0,
+        "equal": 277,
+        "mismatch": [],
+        "missing": [],
+        "extra": []
+      },
+      "pharmacy-api": {
+        "inventory": 277,
+        "base": 277,
+        "app": 0,
+        "equal": 277,
+        "mismatch": [],
+        "missing": [],
+        "extra": []
+      },
+      "ocr-api": {
+        "inventory": 277,
+        "base": 277,
+        "app": 0,
+        "equal": 277,
+        "mismatch": [],
+        "missing": [],
+        "extra": []
+      },
+      "ocr-worker": {
+        "inventory": 277,
+        "base": 277,
+        "app": 0,
+        "equal": 277,
+        "mismatch": [],
+        "missing": [],
+        "extra": []
+      },
+      "outreach-api": {
+        "inventory": 277,
+        "base": 277,
+        "app": 0,
+        "equal": 277,
+        "mismatch": [],
+        "missing": [],
+        "extra": []
+      },
+      "notification-api": {
+        "inventory": 277,
+        "base": 277,
+        "app": 0,
+        "equal": 277,
+        "mismatch": [],
+        "missing": [],
+        "extra": []
+      },
+      "notification-worker": {
+        "inventory": 277,
+        "base": 277,
+        "app": 0,
+        "equal": 277,
+        "mismatch": [],
+        "missing": [],
+        "extra": []
+      },
+      "event-dispatcher": {
+        "inventory": 277,
+        "base": 277,
+        "app": 0,
+        "equal": 277,
+        "mismatch": [],
+        "missing": [],
+        "extra": []
+      },
+      "support-api": {
+        "inventory": 277,
+        "base": 277,
+        "app": 0,
+        "equal": 277,
+        "mismatch": [],
+        "missing": [],
+        "extra": []
+      },
+      "database-migration": {
+        "inventory": 285,
+        "base": 277,
+        "app": 8,
+        "equal": 277,
+        "mismatch": [],
+        "missing": [],
+        "extra": []
+      }
+    },
+    "setid_or_capability_entries": 0,
+    "locale_or_catalog_files": 0
+  },
+  "argon2": {
+    "version": "0.44.0",
+    "tarball_sha512_equals_lock": [
+      "identity-api",
+      "ehr-api"
+    ],
+    "elfs": 8,
+    "equal_in": [
+      "identity-api",
+      "ehr-api",
+      "database-migration"
+    ],
+    "other_app_elfs_in_inventories": 0,
+    "node-addon-api 8.9.1 and node-gyp-build 4.8.4": "integrity equals ehr-api lock, no ELF"
+  },
+  "imports": {
+    "files": 285,
+    "nonempty_undefined_symbols": 4918,
+    "catopen_catgets_catclose_importers": [],
+    "wcsrtombs_importers": [],
+    "wcrtomb_importers": [
+      "libstdc++.so.6.0.33"
+    ],
+    "setlocale_importers": [
+      "nodejs/bin/node",
+      "libstdc++.so.6.0.33"
+    ],
+    "aligned_alloc_importers": [],
+    "posix_memalign_importers": [
+      "nodejs/bin/node",
+      "libstdc++.so.6.0.33"
+    ],
+    "gate_forbidden": 0,
+    "gate_gzfile": 0,
+    "named_or_byname_locale_or_locale_global_importers": []
+  },
+  "CVE-2026-95619": {
+    "holds": true,
+    "facts": [
+      "libstdc++ defines the aligned new operators; its only posix_memalign call is at 0xaa218 in operator new(size_t, align_val_t); no aligned_alloc or memalign call and no size rounding",
+      "no other ELF defines or imports an align_val_t operator; node has 0 align_val_t names in .dynsym and .symtab"
+    ]
+  },
+  "CVE-2026-102010": {
+    "holds": true,
+    "facts": [
+      "0 of 285 ELFs contain pb_ds, __gnu_pbds or binary_heap",
+      "node-v22.24.0 source (sha256 matches policy): 11707 source files inspected, 0 pattern hits, 0 in other files"
+    ]
+  },
+  "CVE-2026-146837": {
+    "holds": true,
+    "facts": [
+      "no importer of catopen, catgets or catclose in 285 ELFs; 0 occurrences in node's bytes",
+      "no .cat, .mo or locale files in the base"
+    ]
+  },
+  "CVE-2026-146838": {
+    "holds": true,
+    "facts": [
+      "node's only setlocale call is 0x2651ff4 in uprv_getDefaultLocaleID_78 with w0=5, x1=0 (LC_MESSAGES, NULL)",
+      "libstdc++ calls setlocale only in std::locale::global, which no ELF imports; its direct newlocale call (std::from_chars) passes the literal \"C\"",
+      "wcrtomb and wcsnrtombs are called only in libstdc++ codecvt<wchar_t,char>::do_out",
+      "no compiled locale in the base"
+    ]
+  },
+  "node": {
+    "binary_sha256": "1c6d564647e74cc38562d7d7b163a7bd81261a67a2adbe2b535129f0b560a7a4",
+    "byte_identical_to_release_member": true,
+    "source_sha256": "96126a642227a60dc2c2b30d8ded771141da9e126903618e6ce2a6ac6d452102",
+    "shasums_sha256": "cca1065fd6c115a5e36949bce2f9a9f4902580a953e23e5f35a9af274452ebae",
+    "signature_verified_in_this_run": false,
+    "newest_22": "v22.24.0 (2026-12-07, security release); none newer in nodejs.org/dist/index.json"
+  },
+  "source_changes_since_f38f5dbc": {
+    "service_or_server_telemetry_lockfiles_or_package_json": 0,
+    "service_dockerfiles": 0,
+    "new_native_addons": 0,
+    "locale_or_resolver_variables_added": 0,
+    "dev_terraform": "one commit, #441 40e4fc85, OTP_RATE_MAX_REQUESTS=60; no LANG, LANGUAGE, LC_*, NLSPATH, LOCPATH, RES_OPTIONS or DNS option in infra on dev"
+  },
+  "osv": {
+    "feed_sha256": "e93ecfe959a1ac04e3f95f0a45dd42076cec4e49c0874456a56cdc740533bcbe",
+    "downloaded": "2026-12-27T22:20Z",
+    "method": "Debian:13 records matched with dpkg --compare-versions; CVSS v3 base scores computed from the vectors",
+    "debian_13_fix_for_the_four_findings": "none",
+    "records_modified_since_2026_12_14": [
+      {
+        "id": "DEBIAN-CVE-2026-102010",
+        "pkg": "gcc-14",
+        "published": "2026-09-28T19:16:48.830Z",
+        "modified": "2026-12-22T10:00:07.986225056Z",
+        "fixed": null,
+        "score": 7.0,
+        "cvss": [
+          "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:H"
+        ],
+        "fixed_elsewhere": [
+          [
+            "Debian:14",
+            "14.4.0-3"
+          ]
+        ]
+      },
+      {
+        "id": "DEBIAN-CVE-2026-114690",
+        "pkg": "gcc-14",
+        "published": "2026-10-30T08:16:55.047Z",
+        "modified": "2026-12-24T22:00:08.074352620Z",
+        "fixed": null,
+        "score": 6.2,
+        "cvss": [
+          "CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+        ],
+        "fixed_elsewhere": [
+          [
+            "Debian:14",
+            "14.4.0-4"
+          ]
+        ]
+      },
+      {
+        "id": "DEBIAN-CVE-2026-114691",
+        "pkg": "gcc-14",
+        "published": "2026-10-30T08:16:55.257Z",
+        "modified": "2026-12-24T22:00:08.086309426Z",
+        "fixed": null,
+        "score": 5.9,
+        "cvss": [
+          "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+        ],
+        "fixed_elsewhere": [
+          [
+            "Debian:14",
+            "14.4.0-4"
+          ]
+        ]
+      },
+      {
+        "id": "DEBIAN-CVE-2026-115455",
+        "pkg": "gcc-14",
+        "published": "2026-10-30T08:16:55.463Z",
+        "modified": "2026-12-24T22:00:08.026695082Z",
+        "fixed": null,
+        "score": 6.5,
+        "cvss": [
+          "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:H"
+        ],
+        "fixed_elsewhere": [
+          [
+            "Debian:14",
+            "14.4.0-4"
+          ]
+        ]
+      },
+      {
+        "id": "DEBIAN-CVE-2026-115456",
+        "pkg": "gcc-14",
+        "published": "2026-10-30T09:17:14.413Z",
+        "modified": "2026-12-17T15:47:35.587255611Z",
+        "fixed": null,
+        "score": 3.7,
+        "cvss": [
+          "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:L"
+        ],
+        "fixed_elsewhere": [
+          [
+            "Debian:14",
+            "14.4.0-4"
+          ]
+        ]
+      },
+      {
+        "id": "DEBIAN-CVE-2026-125709",
+        "pkg": "gcc-14",
+        "published": "2026-11-10T12:17:18.407Z",
+        "modified": "2026-12-27T22:00:07.146167260Z",
+        "fixed": null,
+        "score": 4.2,
+        "cvss": [
+          "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:N/I:L/A:L"
+        ],
+        "fixed_elsewhere": [
+          [
+            "Debian:14",
+            "14.4.0-6"
+          ]
+        ]
+      },
+      {
+        "id": "DEBIAN-CVE-2026-145112",
+        "pkg": "glibc",
+        "published": "2026-12-08T22:19:36.383Z",
+        "modified": "2026-12-22T16:00:09.814420131Z",
+        "fixed": null,
+        "score": 3.7,
+        "cvss": [
+          "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:L"
+        ],
+        "fixed_elsewhere": [
+          [
+            "Debian:14",
+            "2.43-10"
+          ]
+        ]
+      },
+      {
+        "id": "DEBIAN-CVE-2026-146837",
+        "pkg": "glibc",
+        "published": "2026-12-08T22:19:36.537Z",
+        "modified": "2026-12-19T09:47:40.443626678Z",
+        "fixed": null,
+        "score": 7.0,
+        "cvss": [
+          "CVSS:3.1/AV:L/AC:H/PR:L/UI:N/S:U/C:H/I:H/A:H"
+        ],
+        "fixed_elsewhere": []
+      },
+      {
+        "id": "DEBIAN-CVE-2026-146838",
+        "pkg": "glibc",
+        "published": "2026-12-08T23:18:29.590Z",
+        "modified": "2026-12-22T16:00:09.958347520Z",
+        "fixed": null,
+        "score": 7.4,
+        "cvss": [
+          "CVSS:3.1/AV:L/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H"
+        ],
+        "fixed_elsewhere": [
+          [
+            "Debian:14",
+            "2.43-10"
+          ]
+        ]
+      },
+      {
+        "id": "DEBIAN-CVE-2026-148716",
+        "pkg": "glibc",
+        "published": "2026-12-11T22:18:18.610Z",
+        "modified": "2026-12-22T16:00:16.498642024Z",
+        "fixed": null,
+        "score": 3.1,
+        "cvss": [
+          "CVSS:3.1/AV:A/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:L"
+        ],
+        "fixed_elsewhere": [
+          [
+            "Debian:14",
+            "2.43-10"
+          ]
+        ]
+      },
+      {
+        "id": "DEBIAN-CVE-2026-95619",
+        "pkg": "gcc-14",
+        "published": "2026-09-22T13:17:13.300Z",
+        "modified": "2026-12-22T10:00:51.602139439Z",
+        "fixed": null,
+        "score": 7.7,
+        "cvss": [
+          "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:H/A:H"
+        ],
+        "fixed_elsewhere": [
+          [
+            "Debian:14",
+            "14.4.0-3"
+          ]
+        ]
+      }
+    ]
+  },
+  "not_verified_here": "No Grype or Syft scan was run: the vulnerability database host is not reachable from this re-check, so severities are OSV CVSS scores and the scan is left to the pull request build. No image was built or run; the libraries the node-runtime stage deletes were removed from the comparison by each package's own file list. The runtime TLS, AES and Argon2 checks were not repeated. The amd64 image, the running AWS tasks and the Debian security tracker were not read. The signature on the Node SHASUMS256.txt was not re-verified; its sha256 equals the one recorded on 2026-12-14."
+}
