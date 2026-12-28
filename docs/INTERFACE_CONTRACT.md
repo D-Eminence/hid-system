@@ -14770,9 +14770,9 @@ they are built at the recommended options and marked PENDING in the contract.
 ## 58. Records patients add themselves (0181)
 
 Akos handover step 6 (owner decision 25 of 2026-11-01; D7: a record the
-patient removes is hidden everywhere and kept). Text only: photos and files
-come with a later migration. 0181 is unsigned until the owner signs its
-declaration.
+patient removes is hidden everywhere and kept). Text only here: photos and
+files on these records are section 59 (0183). 0181 is unsigned until the owner
+signs its declaration.
 
 Switch: `PATIENT_ENTRIES_ENABLED` (ehr-api, default `true` since the owner's decision of 4 Nov 2026 after legal approval; production sets no key; `false` switches it off). While it is off:
 
@@ -14832,7 +14832,8 @@ Answers:
   `entry` as an active record.
 - `entry` is `{ id, source: 'patient', kind, title, facilityName, occurredOn,
   notes, createdAt, documents: [] }` (`occurredOn` as entered, `createdAt`
-  ISO 8601).
+  ISO 8601; `documents` always `[]` in this answer, the record's files in the
+  reads below, section 59).
 
 | Status | Code | Message |
 |---|---|---|
@@ -14981,7 +14982,7 @@ image is released to production.
    `PATIENT_ENTRIES_ENABLED=false` for ehr-api until the website is live.
 3. The website reads `patientEntries` in the records answer as "text records
    are served", and offers photos and files only once that answer carries
-   `patientEntryFiles: true`, which this image never sends.
+   `patientEntryFiles: true` (section 59).
 4. On by default (the owner's decision of 4 Nov 2026, after legal approval).
    `PATIENT_ENTRIES_ENABLED=false` for ehr-api switches it off again, which
    hides the records everywhere and keeps them.
@@ -14989,8 +14990,9 @@ image is released to production.
 ## 59. Photos and files on the records patients add (0183)
 
 The website's contract: health main `BACKEND-NEEDS.md` section 1,
-"Patient-added records, with photos and files". Stacked on 0181 (section 58).
-0183 is unsigned until the owner signs its declaration.
+"Patient-added records, with photos and files". Built on 0181 (section 58): up
+to 5 files on a record of any kind, a scan or X-ray (`imaging`) included. 0183
+is unsigned until the owner signs its declaration.
 
 Switch: `PATIENT_ENTRY_FILES_ENABLED` (ehr-api, default `true`, the
 coordinator's decision of 4 Nov 2026; `false` switches it off). Files are
@@ -15002,8 +15004,13 @@ served only while `PATIENT_ENTRIES_ENABLED` is on too. Text records (section
   validation or audit;
 - `GET /api/v1/ehr/me/records` carries no `patientEntryFiles` key and every
   record's `documents` is `[]`; the patient's list and the staff list the same;
-- no chat and no scanner route reads the new objects, so the image may run
-  before 0183 is applied.
+- no chat and no scanner route reads the new objects (a scan result for a
+  patient's file is answered `Document not found`, as for an unknown key), so
+  the image may run before 0183 is applied. Switched on again, every file is
+  back, and the ones still waiting for a scan are on the scanner's work list.
+
+This switch is the files' own, in an incident too: the platform control
+`uploads_enabled` is the staff uploads' and is not asked here.
 
 While it is on, `GET /api/v1/ehr/me/records` carries `patientEntryFiles: true`
 next to `patientEntries`.
@@ -15109,8 +15116,23 @@ SHA-256 must be the declared ones, and the bytes the declared type's (JPEG
   file as it reads documents: source kind `patient_entry_document`, origin
   `patient`, title "File you added" (never the file name), provenance
   "Patient provided file; machine extracted, not clinician verified", field
-  `text` (identifiers removed). The staff chat does not read the files. A
-  removed record's file vectors are deleted at the chat's next search
+  `text` (identifiers removed, as in a clinician's document). `effectiveAt` is
+  the date the patient gave for the record, `recordedAt` when the file was
+  added, so an old result uploaded today is not the latest one. The source
+  viewer shows it as "File you added". The staff chat does not read the files.
+- A file follows the record it is on. Where section 58 keeps a record out of
+  the patient chat (its title, place or notes name a sensitive test, condition
+  or medicine), its files are out too: not sent for machine reading, not read,
+  not counted as pending, not cited, and a saved answer that cited one is no
+  longer shown. A file whose record is not in the same snapshot is left out as
+  well. The patient still sees the file in their list, and clinicians in
+  theirs.
+- Files take only the room the others leave, as section 58's records do. An
+  answer reads at most 8 documents and starts or continues the machine reading
+  of at most 2 a turn, clinicians' and imported documents first, the patient's
+  files after them; in a selected answer they are among the records the patient
+  added. What did not fit makes `coverage.complete` `false`.
+- A removed record's file vectors are deleted at the chat's next search
   (`withdrawnPatientEntryDocumentChunksSql`).
 
 ### The virus scanner
@@ -15125,8 +15147,10 @@ the full limit and audits every id it returned (0105's `returned` and
 `document_ids`), so with limit N the two audit rows can name up to 2N ids
 while the bridge receives N: an id in the audit was read by ehr-api, not
 necessarily sent to the bridge. Asking the patient list for the remainder
-only would starve patient files behind a staff backlog. A clean result's detected
-type must be one of the three types.
+only would starve patient files behind a staff backlog. A clean result's
+detected type must be one of the three types. The list holds every confirmed
+file still without a final result, a removed record's too: the object is kept,
+so it is scanned, and nobody reads it.
 
 ### Audit
 
@@ -15143,6 +15167,10 @@ file name):
 The scanner's commands audit as 0105 and 0009 do for staff documents
 (`ehr.document.scan-target.resolve`, `ehr.document.scan-target.list`,
 `ehr.document.scan.<event>`), resource type `patient-entry-document`.
+
+In the patient's Activity (`identity.patient_self_access_log`) a clinician's
+download is one "viewed" entry with their name and facility, as any document
+download is; the patient's own uploads and the virus scan make no entry.
 
 ### Database (0183)
 
@@ -15164,18 +15192,37 @@ never deleted and change only from initiated to uploaded. Patient commands
 `ehr.patient_entry_documents`, by its owner, whose FOR ALL policy admits it.
 The chunk tables' source-kind CHECK gains `patient_entry_document`. The suite
 is `services/ehr-api/test/database/patient-entry-documents.integration.sql`.
-0183 has no down migration.
+The suite also runs the exact text of the chat's document query
+(`attachmentTextQuery('patient', true)`). 0183 has no down migration;
+`docs/MIGRATION_RUNBOOK.md`, "0183", says how to switch the files off. It
+applies on 0001-0171 with 0181 (0182 is another change's number and is not
+needed). Its preconditions pin the bodies it relies on as measured there on
+28 December 2026: 0181's two commands and guard, and otherwise the ones the
+file was first written on, with `identity.records_processing_direct_care_cover`
+(0108's) behind the consent check pinned as well; they are measured again when
+its turn comes.
 
 ### Release order checks
 
+With both switches on by default, releasing this ehr-api image is what turns
+the files on. Each check below must hold before the image is released to
+production.
+
 1. 0181 is signed and applied, then the owner signs the 0183 declaration and
    it is applied.
-2. The health website release whose chat parser
-   (`packages/contracts/src/stagingChat.ts`) accepts the kind
-   `patient_entry_document` is live before this ehr-api image, as for
-   `patient_entry` (section 58). Today's parser rejects an unknown kind, so a
-   chat answer citing a patient's file would be unreadable. If the image must
-   ship first, production sets `PATIENT_ENTRY_FILES_ENABLED=false` for ehr-api
-   until the website is live.
-3. The documents bucket's CORS allows the PUT from the patient host (app.)
+2. The health website release whose two chat parsers accept the kind
+   `patient_entry_document` as well as `patient_entry` (section 58) is live in
+   production before this ehr-api image: `packages/contracts/src/stagingChat.ts`
+   (answers and saved conversations) and
+   `packages/contracts/src/novuPatientChat.ts` (the source viewer). On 28
+   December 2026 neither the website's main nor health#363 (6aee9348), which
+   adds `patient_entry`, knows `patient_entry_document`: it still has to be
+   added there. Without it, a chat answer or saved conversation that cites a
+   patient's file is refused as a whole. If the image must ship first,
+   production sets `PATIENT_ENTRY_FILES_ENABLED=false` for ehr-api until the
+   website is live, then removes the key.
+3. The website's upload drawer is on its main already and waits for
+   `patientEntryFiles: true`, so the files appear with this image and not
+   before.
+4. The documents bucket's CORS allows the PUT from the patient host (app.)
    and its staging and development hosts (infrastructure, not this change).
