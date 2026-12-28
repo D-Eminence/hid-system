@@ -1863,9 +1863,9 @@ No agreement acceptances and no invitations are imported.
   probe finds no function and the patient login's partner term is off from the first sign-in (4.5).
 - Its own backend release; the slot is requested from the coordinator. Its frontend ships in the next production
   frontend run, adding the ninth site (`hid-partner-<env>`).
-- A date to watch, whatever EARN does: the gateway VEX and the runtime assessment both expire on **12 December 2026**
-  (2026-12-12). After that every backend build is refused until they are renewed, so EARN-1's release (or any other)
-  cannot be built past that date without the renewal.
+- A date to watch, whatever EARN does: the runtime assessment (`security/production-runtime-assessment.json`) is renewed
+  for at most 30 days at a time. After its `expires_at` every Node image build is refused until it is renewed, so EARN-1's
+  release (or any other) cannot be built past that date without the renewal.
 - `PARTNER_HUB_ENABLED` stays false until staging acceptance passes, an agreement version is active and the DPIA is
   updated (PENDING Q-D8 (recommended option assumed)).
 
