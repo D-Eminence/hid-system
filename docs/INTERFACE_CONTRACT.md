@@ -15029,32 +15029,45 @@ Live links and links ended in the last 30 days, newest first, at most 50.
 erased); `recipientHint` (`k•••@gmail.com`; a domain that is not a common
 provider is masked too, `a•••@l•••.ng`) is null 12 months after the end.
 `delivery` reads `not_sent` alike for a blocked address, an address past its
-daily limit across patients and a failed send (the reason is in the audit
-only). A link that is not emailed because the address is blocked or past its
-daily limit is recorded already ended (`status: 'ended'`, `endedReason:
-'not_sent'`, its address erased): nobody holds its token, so it never
-replaces a live link and never counts as live.
+daily limit across patients and an email refused for good (the reason is in
+the audit only). Such a link is ended at once (`status: 'ended'`,
+`endedReason: 'not_sent'`, `endedAt` its `createdAt`, its address erased):
+nobody holds its token, so it never replaces a live link and never counts as
+live. `pending`: the email's outcome is not known (a timeout, or it could not
+be recorded). The link stays `active` and may have arrived; it reads `sent`
+from the first code asked for with it, and otherwise expires unused.
 
 `POST /api/v1/identity/me/card-shares`, header `Idempotency-Key` (16 to 128
 of `A-Z a-z 0-9 . _ : -`), body (unknown fields refused):
 
 | Field | Rule |
 |---|---|
-| `email` | at most 254 characters; trimmed and lower-cased; one `@` and a dot in the domain |
+| `email` | one plain address of at most 254 characters, 64 before the `@`; trimmed and lower-cased; letters, digits and the usual signs without quotes, a domain name with a dot. A display name, comment, bracket, list or other alphabet is refused (`CARD_SHARE_EMAIL_INVALID`) |
 | `label` | optional, at most 80 characters, a person's name ("Who is this? (only you see this)"); encrypted with the address, never emailed |
 | `scope` | `card` (card face, blood group, genotype, allergies) or `card_and_records` (also visits, signed notes, older records, all the health information they entered, the records they added; anything added while the link is open is included) |
 | `duration` | `24h` (the website's default) or `7d` |
 
 Needs a sign-in within 10 minutes and no account recovery in the last 24
-hours. Answers 201 `{ share: CardShare, delivery: 'sent' | 'not_sent',
-replacedId: string | null, replayed: false }` (the link email E5 is sent
-before answering); 200 with `replayed: true` for the same key and body. A
-live link to the same address is ended (`replaced`) and named in
-`replacedId`, only when the new link is emailed (a link that is not emailed
-replaces nothing: `replacedId: null`). The patient is also emailed E8 ("You
-sent your Health ID card to k•••@…", or, when the link was not emailed,
-"Someone signed in to your Health ID tried to send your card to k•••@…. We
-couldn't email it, so nobody can open it.").
+hours. Answers 201 `{ share: CardShare, delivery: 'sent' | 'not_sent' |
+'pending', replacedId: string | null, replayed: false }` (the link email E5 is
+sent before answering); 200 with `replayed: true` for the same key and body.
+A live link to the same address is ended (`replaced`) and named in
+`replacedId` only once the new link's email is accepted. With `not_sent` it
+stays as it was; with `pending` it stays until the new link is first used
+(`replacedId: null` in both), so for that time both may work.
+
+The email goes to the address as typed. The limits, "Stop these emails", the
+earlier link and the check for the patient's own address go by the mailbox:
+without a `+tag`, and for Gmail without dots and with `googlemail.com` as
+`gmail.com`. The 2 a day to an address and the 50 a day across patients count
+emails that went out or may have; the 5 a day count every link.
+
+The patient is also emailed E8 ("You sent your Health ID card to k•••@…",
+or, when the link was not emailed, "Someone signed in to your Health ID tried
+to send your card to k•••@…. We couldn't email it, so nobody can open it.").
+It is a security notice, so it goes to the login's verified email whatever
+the notification settings are. A patient whose login has no verified email
+gets neither E8 nor E7; their list and Activity show every link.
 
 | Status | Code | `detail` |
 |---|---|---|
@@ -15076,6 +15089,8 @@ couldn't email it, so nobody can open it.").
 `CARD_SHARE_NOT_FOUND` ("We couldn't find that link. It may have ended
 already.") for another patient's or an unknown id; 400 for a malformed id.
 Ending tells the receiver nothing; an open view stops at its next request.
+While a login is not active, or is disabled for a time, none of the patient's
+links opens and an open view stops.
 
 ### The person the link went to (public, `/api/v1/card-share/*`)
 
@@ -15142,7 +15157,7 @@ the earlier view.
 | 400 | `CARD_SHARE_CODE_FORMAT` | Enter the 6-digit code from the email. (no try used) |
 | 400 | `CARD_SHARE_CODE_WRONG` + `attemptsLeft` | That code isn't right. Check the email and try again. {n} tries left. (also the right code from another browser) |
 | 410 | `CARD_SHARE_CODE_EXPIRED` | That code has stopped working. Ask for a new one. (expired, used, or 5 wrong tries) |
-| 429 | `CARD_SHARE_LOCKED` + `retryAfterSeconds` | Too many wrong codes. Try again in {n} minutes. (3 dead codes: 1 hour; the patient is told) |
+| 429 | `CARD_SHARE_LOCKED` + `retryAfterSeconds` | Too many wrong codes. Try again in {n} minutes. (3 dead codes: 1 hour; the patient is told). The lock stops new codes and new views; a view already open goes on until its 30 minutes end. |
 | 410 | `CARD_SHARE_ENDED` | This card is no longer shared. (also when a second lock ends the link; the patient is told once) |
 
 `GET /api/v1/card-share/view`, header `X-Card-View: <viewId>` → 200 the same
@@ -15162,29 +15177,34 @@ told). 400 `CARD_SHARE_LINK_INVALID` for a malformed token.
 view's cookie → 200, every key always present:
 
 ```
-{ scope, encounters, notes, importedRecords, importedHealthProfile,
-  healthProfile: { bloodGroup, genotype, allergies[, chronicConditions, medications, notes] } | null,
+{ scope, encounters, encountersMore, notes, notesMore, importedRecords, importedRecordsMore,
+  importedHealthProfile, healthProfile: { bloodGroup, genotype, allergies[, chronicConditions, medications, notes] } | null,
   patientEntries, patientEntriesMore, diagnoses: [], prescriptions: [], labRequests: [],
   vitals: [], documents: [], limit: 50 }
 ```
 
+Each list holds the newest 50; its `…More` is true when there are more, which
+the page has to say, so nobody takes the list for the whole record.
+
 "Card only": `healthProfile` has the blood group, genotype and allergies and
-every other list is empty. "Card and records": completed visits (each with
-`importedPaperRecords`, as `GET /api/v1/ehr/me/records` gives it; the
-"Imported paper records" visit is listed only once it holds a signed note, as
-for the patient), signed or amended notes (current revision), the imported
-history (files carry `id`, `fileName` and `mediaType` only: nothing opens in
-v1), the imported profile,
-all six health-information fields, and the records the patient added
-(`[]` while `PATIENT_ENTRIES_ENABLED` is off; on by default, §58), active
-ones only (the read policy and the query both take `status = 'active'`, so a
-record the patient removed is never shown). The view has no chat: nothing it
-reads reaches the AI, the search index, either chat's history or the chat
-source viewer, so #167's patient-chat rules are unaffected; it shows no
-diagnoses, prescriptions, lab results, vitals or documents. 410 `CARD_SHARE_VIEW_ENDED`
+every other list is empty. (The database admits the patient's whole
+health-information row to the read; ehr-api is what selects these three.)
+"Card and records": completed visits (each with `importedPaperRecords`, as
+`GET /api/v1/ehr/me/records` gives it; the "Imported paper records" visit is
+listed only once it holds a signed note, as for the patient), signed or
+amended notes (current revision), the imported history (files carry `id`,
+`fileName` and `mediaType` only: nothing opens in v1), the imported profile,
+all six health-information fields, and the records the patient added (`[]`
+while `PATIENT_ENTRIES_ENABLED` is off; on by default, §58), active ones only
+(the read policy and the query both take `status = 'active'`, so a record the
+patient removed is never shown). The view has no chat: nothing it reads
+reaches the AI, the search index, either chat's history or the chat source
+viewer, so #167's patient-chat rules are unaffected; it shows no diagnoses,
+prescriptions, lab results, vitals or documents. 410 `CARD_SHARE_VIEW_ENDED`
 otherwise. The read names the live view first (`ehr.card_share_view_context`,
 which writes the audit row `ehr.card-share.records.read`); only then does the
-transaction turn read only for the reads.
+transaction turn read only for the reads. After the last one it checks the
+view again: one that ended meanwhile is 410, never part of a record.
 
 ### Emails (notification-api, from identity-api only)
 
@@ -15202,16 +15222,16 @@ notification-api's `CARD_LINKS_ENABLED` is `false`.
 
 ### Inbox and Activity
 
-Inbox codes, resource type `card-share`, metadata `{ recipientHint,
-reference }`: `SHARED_CARD_OPENED` (opens, metadata also `opens`),
-`SHARED_CARD_LOCKED` (the first lock), `SHARED_CARD_ENDED` (`reason:
-'too_many_wrong_codes'`, the second lock), `SHARED_CARD_STOPPED` (the address
-asked to stop). Opens of one link within 30 minutes of its notice count into
-that notice (`opens` grows, and it is unread again) instead of making a new
-one, so a link causes at most one push per 30 minutes (0097 pushes for new
-items only). `recipientHint` is removed from a link's notices when the link
-is anonymised (12 months after it ends) and from all card-link notices when
-the login is deleted.
+Inbox codes, resource type `card-share`, metadata `{ recipientHint, reference
+}`: `SHARED_CARD_OPENED` (opens, metadata also `opens`), `SHARED_CARD_LOCKED`
+(the first lock; it is no Activity entry, and the list shows the link as
+`locked`), `SHARED_CARD_ENDED` (`reason: 'too_many_wrong_codes'`, the second
+lock), `SHARED_CARD_STOPPED` (the address asked to stop). Opens of one link
+within 30 minutes of its notice count into that notice (`opens` grows, and it
+is unread again) instead of making a new one, so a link causes at most one
+push per 30 minutes (0097 pushes for new items only). `recipientHint` is
+removed from a link's notices when the link is anonymised (12 months after it
+ends) and from all card-link notices when the login is deleted.
 
 Activity, `GET /api/v1/identity/me/access-log`, gains three actions beside
 the ones it has (0138's list is unchanged) and the actor kind
@@ -15228,7 +15248,7 @@ the ones it has (0138's list is unchanged) and the actor kind
 | `card_shared` | `patient` | null | absent when it was emailed; `not_sent` when it was not |
 | `card_opened` (every open) | `card_recipient` | the masked address | absent |
 | `card_ended` | `patient` | null | `patient_ended`, `replaced` |
-| `card_ended` | `system` | null | `expired`, `too_many_wrong_codes`, `address_blocked`, `patient_inactive`, `account_deleted` |
+| `card_ended` | `system` | null | `expired`, `too_many_wrong_codes`, `address_blocked`, `patient_inactive`, `account_deleted`, `replaced` (the new link's `pending` email turned out to have arrived) |
 
 `recipientHint` is the masked address the link went to, never a full one:
 where the link went, not who acted ("Someone opened your card using the link
@@ -15253,7 +15273,10 @@ false whenever a patient, account, session, facility or membership is set.
 Retention: the address is erased when a link ends; network data after 30
 days; the hint and address hash 12 months after the end, or at once when the
 login is deleted (the hint also from the patient's card-link notices). The
-suite is
+keyed hash of an address whose owner pressed "Stop these emails" is kept
+longer, on its own and without the address, because the stop works by it; it
+stays until that person asks for card emails again
+(`docs/MIGRATION_RUNBOOK.md`, "0182"). The suite is
 `services/ehr-api/test/database/card-links.integration.sql`. 0182 has no down
 migration.
 
