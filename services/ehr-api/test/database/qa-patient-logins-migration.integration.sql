@@ -57,7 +57,7 @@
 --      owner's role, one that inherits it but may not SET ROLE to it);
 --   6. nothing real changes: every row of the five tables that is not QA's,
 --      and every audit row but 0217's, byte for byte; the platform overview
---      and 0170's three counts answer the same before and after;
+--      and, where applied, #397's three counts answer the same before and after;
 --   7. the callers: no function, privilege or policy changes; no runtime
 --      role holds any privilege on identity.sealed_qa_members.
 -- Run as a superuser and as the NOSUPERUSER migrator that owns the schema.
@@ -812,7 +812,8 @@ set local role e217_applier;
 :run0217
 reset role;
 select pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') as no_role_answer, pg_temp.made() as no_role_made \gset
-grant relb_migrator to e217_applier with inherit true, set false;
+select relowner::regrole::text as members_owner from pg_class where oid = 'identity.sealed_qa_members'::regclass \gset
+grant :members_owner to e217_applier with inherit true, set false;
 set local role e217_applier;
 :run0217
 reset role;
@@ -832,15 +833,27 @@ select pg_temp.expect('5z3 an applier that inherits the owner but may not SET RO
 \echo 'qa patient logins suite: not a superuser, so 5z1-5z3 (another owner, an applier without the owner''s role) are skipped'
 \endif
 
--- 6. Nothing real changes: the five tables' other rows and every other audit row; the platform overview and 0170's
--- three counts, as a platform administrator (0123's R8 and 0170 leave sealed QA patients and accounts out).
-create function pg_temp.counts() returns text language sql as $$
-  select (select row(overview.*)::text from identity.admin_platform_overview() overview) || ' '
-      || (select md5(string_agg(row(activity.*)::text, ',' order by activity.day))
-            from identity.admin_activity_counts(7) activity) || ' '
-      || (select md5(coalesce(string_agg(row(failure.*)::text, ',' order by failure.code), ''))
-            from identity.admin_message_failures(24) failure) || ' '
-      || (select md5(string_agg(row(summary.*)::text, ',')) from identity.admin_activity_summary(7) summary);
+-- 6. Nothing real changes: the five tables' other rows and every other audit row; the platform overview and, where
+-- hid-system #397's admin dashboard counts are applied, its three counts, as a platform administrator (0123's R8 and
+-- those counts leave sealed QA patients and accounts out).
+create function pg_temp.counts() returns text language plpgsql as $$
+declare
+  answer text;
+  dashboard text;
+begin
+  select row(overview.*)::text into answer from identity.admin_platform_overview() overview;
+  if to_regprocedure('identity.admin_activity_counts(integer)') is not null then
+    execute $q$
+      select (select md5(string_agg(row(activity.*)::text, ',' order by activity.day))
+                from identity.admin_activity_counts(7) activity) || ' '
+          || (select md5(coalesce(string_agg(row(failure.*)::text, ',' order by failure.code), ''))
+                from identity.admin_message_failures(24) failure) || ' '
+          || (select md5(string_agg(row(summary.*)::text, ',')) from identity.admin_activity_summary(7) summary)
+    $q$ into dashboard;
+    answer := answer || ' ' || coalesce(dashboard, 'unreadable');
+  end if;
+  return answer;
+end
 $$;
 savepoint s6;
 select set_config('app.actor_subject', 'synthetic:qa4-suite:platform', true),
@@ -852,7 +865,7 @@ select pg_temp.real_print() as real_before_6, pg_temp.counts() as counts_before_
 select pg_temp.expect('6a 0217 applied; every row of the five tables that is not QA''s, and every audit row but 0217''s, unchanged',
   'applied | 36 rows, 6 audit rows | ' || :'real_before_6',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made() || ' | ' || pg_temp.real_print());
-select pg_temp.expect('6b the platform overview and 0170''s three counts answer the same (the six are sealed)',
+select pg_temp.expect('6b the platform overview and the dashboard''s counts, where applied, answer the same (the six are sealed)',
   :'counts_before_6', pg_temp.counts());
 -- The same counts move for a real patient and a real account made today (so 6b would see an unsealed one).
 insert into auth.accounts (id, subject, email, display_name, status) values
