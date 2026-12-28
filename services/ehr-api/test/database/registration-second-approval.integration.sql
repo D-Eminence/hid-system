@@ -1,8 +1,9 @@
 \set ON_ERROR_STOP on
 -- 0177: a second approver registers the person in a NIN registration under
--- review as a new patient. Rollback-only. Every write runs as Identity's
--- runtime role, with the statements and the context Identity uses. Fictional
--- people, places and identifiers only; ids start e2260.
+-- review as a new patient, on the patients who match it now. Rollback-only.
+-- Every write runs as Identity's runtime role, with the statements and the
+-- context Identity uses. Fictional people, places and identifiers only; ids
+-- start e2260.
 --
 --   1. an approver who did not start the case: the patient, their NIN, the
 --      decision with its reason and the event are written;
@@ -18,7 +19,14 @@
 --      command only;
 --   6. Identity's read of one case under review: the person it is about and who
 --      started it (nin-registration-second-approval.spec.ts checks that this is
---      the read the service sends, word for word).
+--      the read the service sends, word for word);
+--   7. the search again: a patient registered after the case was started is
+--      found and listed by the approver before anything is decided; then the
+--      case is linked, or decided by someone who did not start it;
+--   8. the same for a case with nobody listed, which is then under review;
+--   9. who lists a patient, and when: nobody without the permission or from
+--      another facility, not on a decided case or one without a NIN, and the
+--      case is not put back under review without a newly listed patient.
 --
 -- Each case records its outcome; the suite fails at the end listing every case
 -- whose outcome differs.
@@ -78,9 +86,9 @@ select ('e2260500-0000-4000-8000-' || lpad(c.n::text, 12, '0'))::uuid, 'e2260000
   repeat(to_hex(c.n), 64), lpad(c.n::text, 4, '0'), 'k1', 'deterministic-test', 'second-ref-' || c.n, clock_timestamp(),
   'second-suite-key-' || lpad(c.n::text, 4, '0'), repeat('e', 64)
 from second_cases c;
-insert into identity.registration_case_candidates (case_id, patient_id, match_score, match_reasons)
+insert into identity.registration_case_candidates (case_id, patient_id, match_score, match_reasons, created_at)
 select ('e2260500-0000-4000-8000-' || lpad(c.n::text, 12, '0'))::uuid, ('e2260400-0000-4000-8000-00000000000' || p)::uuid, 75,
-  '["date_of_birth"]'
+  '["date_of_birth"]', transaction_timestamp() - interval '1 hour'
 from second_cases c cross join generate_series(1, 2) p where c.status = 'review_required';
 -- Case 10: a registration without a NIN under review, started by desk 1.
 insert into identity.registration_cases (id, facility_id, created_by_account_id, created_by_membership_id, status,
@@ -88,6 +96,31 @@ insert into identity.registration_cases (id, facility_id, created_by_account_id,
   ('e2260500-0000-4000-8000-000000000010', 'e2260000-0000-4000-8000-000000000002', 'e2260100-0000-4000-8000-000000000001',
    'e2260300-0000-4000-8000-000000000001', 'review_required', 'New', 'Person 10', 'New Person 10', '1980-01-02', 'female',
    'none', 'no_nin', 'second-suite-key-0010', repeat('e', 64));
+-- 7 and 8: two people at the desk, 'Ngozi Since' (case 21) and 'Bukola Alone'
+-- (case 23), and a patient already registered who may be the first, listed for
+-- her case an hour ago. Nobody is listed for the second.
+insert into identity.patients (id, hid_code, first_name, last_name, full_name, dob, gender, status, source_system, created_at) values
+  ('e2260400-0000-4000-8000-000000000003', 'HID-SCND6C7', 'Ngozika', 'Since', 'Ngozika Since', '1986-07-08', 'female', 'active', 'hid',
+   clock_timestamp() - interval '1 year'),
+  -- 9: a patient who is not active.
+  ('e2260400-0000-4000-8000-000000000004', 'HID-SCND7D8', 'Ngozi', 'Before', 'Ngozi Before', '1986-07-08', 'female', 'inactive', 'hid',
+   clock_timestamp() - interval '1 year');
+insert into identity.registration_cases (id, facility_id, created_by_account_id, created_by_membership_id, status,
+  first_name, last_name, full_name, dob, gender, nin_ciphertext, nin_lookup_hmac, nin_last4, nin_key_version,
+  verification_provider, verification_reference, verified_at, idempotency_key, request_sha256)
+select ('e2260500-0000-4000-8000-0000000000' || c.n)::uuid, 'e2260000-0000-4000-8000-000000000002',
+  ('e2260100-0000-4000-8000-00000000000' || c.member)::uuid, ('e2260300-0000-4000-8000-00000000000' || c.member)::uuid,
+  c.status, c.first_name, c.last_name, c.first_name || ' ' || c.last_name, c.dob, 'female', decode(repeat('ab', 32), 'hex'),
+  repeat(c.n::text, 32), '00' || c.n, 'k1', 'deterministic-test', 'second-ref-' || c.n, clock_timestamp(),
+  'second-suite-key-00' || c.n, repeat('e', 64)
+from (values (21, 1, 'review_required', 'Ngozi', 'Since', date '1986-07-08'),
+             (23, 3, 'pending_new_identity_approval', 'Bukola', 'Alone', date '1979-11-12'),
+             (24, 1, 'review_required', 'Ngozi', 'Later', date '1986-07-08')) c(n, member, status, first_name, last_name, dob);
+insert into identity.registration_case_candidates (case_id, patient_id, match_score, match_reasons, created_at) values
+  ('e2260500-0000-4000-8000-000000000021', 'e2260400-0000-4000-8000-000000000003', 95, '["date_of_birth", "first_name", "last_name"]',
+   transaction_timestamp() - interval '1 hour'),
+  ('e2260500-0000-4000-8000-000000000024', 'e2260400-0000-4000-8000-000000000003', 95, '["date_of_birth"]',
+   transaction_timestamp() + interval '1 day');
 set local session_replication_role = origin;
 
 create temporary table second_outcomes (seq serial, name text primary key, expected text not null, actual text)
@@ -120,6 +153,16 @@ begin
 exception when others then return sqlstate || ' ' || sqlerrm;
 end
 $f$;
+create function pg_temp.add_patient_named(member integer, case_n integer, patient uuid, first text, last text, born date) returns text
+language plpgsql as $f$
+begin
+  perform pg_temp.as_member(member);
+  insert into identity.patients (id, hid_code, first_name, last_name, full_name, dob, gender, status, source_system)
+  values (patient, 'HID-SCNDX' || case_n || 'M' || member + 1, first, last, first || ' ' || last, born, 'female', 'active', 'hid-nin-registration');
+  return 'added';
+exception when others then return sqlstate || ' ' || sqlerrm;
+end
+$f$;
 create function pg_temp.add_nin(member integer, case_n integer, patient uuid, nin_case integer default null) returns text
 language plpgsql as $f$
 begin
@@ -127,21 +170,22 @@ begin
   insert into identity.patient_identifiers (id, patient_id, identifier_type, value_ciphertext, lookup_hmac,
     encryption_key_version, display_hint, verified, verified_at, verification_provider, verification_reference,
     registration_case_id)
-  values (gen_random_uuid(), patient, 'nin', decode(repeat('ab', 32), 'hex'), repeat(to_hex(coalesce(nin_case, case_n)), 64),
+  values (gen_random_uuid(), patient, 'nin', decode(repeat('ab', 32), 'hex'), rpad('', 64, case when coalesce(nin_case, case_n) < 16 then to_hex(coalesce(nin_case, case_n)) else coalesce(nin_case, case_n)::text end),
     'k1', '****' || lpad(case_n::text, 4, '0'), true, clock_timestamp(), 'deterministic-test', 'second-ref-' || case_n,
     ('e2260500-0000-4000-8000-' || lpad(case_n::text, 12, '0'))::uuid);
   return 'added';
 exception when others then return sqlstate || ' ' || sqlerrm;
 end
 $f$;
-create function pg_temp.decide(member integer, case_n integer, patient uuid, target text, given_reason text) returns text
+create function pg_temp.decide(member integer, case_n integer, patient uuid, target text, given_reason text,
+  reviewer integer default null) returns text
 language plpgsql as $f$
 declare changed integer;
 begin
   perform pg_temp.as_member(member);
   update identity.registration_cases set status = target, resolved_patient_id = patient,
-      reviewed_by_account_id = ('e2260100-0000-4000-8000-00000000000' || member)::uuid,
-      reviewed_by_membership_id = ('e2260300-0000-4000-8000-00000000000' || member)::uuid,
+      reviewed_by_account_id = ('e2260100-0000-4000-8000-00000000000' || coalesce(reviewer, member))::uuid,
+      reviewed_by_membership_id = ('e2260300-0000-4000-8000-00000000000' || coalesce(reviewer, member))::uuid,
       review_reason = given_reason, review_idempotency_key = 'second-review-key-' || case_n || '-' || member,
       review_request_sha256 = repeat('d', 64), row_version = row_version + 1, updated_at = clock_timestamp()
     where id = ('e2260500-0000-4000-8000-' || lpad(case_n::text, 12, '0'))::uuid;
@@ -267,6 +311,121 @@ select pg_temp.check_case('6 a NIN case, read by an approver', 'New Person 9/198
   concat_ws('/', :'nin_full_name', :'nin_dob', :'nin_gender', right(:'nin_created_by_membership_id', 1), :'nin_created_by_name'));
 select pg_temp.check_case('6 a case without a NIN', 'New Person 10/1980-01-02/female/1/Ada Desk',
   concat_ws('/', :'none_full_name', :'none_dob', :'none_gender', right(:'none_created_by_membership_id', 1), :'none_created_by_name'));
+
+-- 7. The search again, as Identity sends it (word for word, checked by the same spec).
+prepare people_now as select patient.id::text, patient.first_name, patient.last_name, patient.full_name, patient.dob::text,
+              exists (select 1 from identity.registration_case_candidates candidate
+                       where candidate.case_id = $2 and candidate.patient_id = patient.id) as listed
+         from identity.patients patient
+        where patient.status = 'active' and patient.dob = $1::date
+        order by patient.created_at desc, patient.id;
+create function pg_temp.people(member integer, case_n integer, born date) returns text language plpgsql as $f$
+declare found_people text;
+begin
+  perform pg_temp.as_member(member);
+  execute format('create temporary table people_found on commit drop as execute people_now(%L, %L)', born,
+    'e2260500-0000-4000-8000-' || lpad(case_n::text, 12, '0'));
+  select string_agg(full_name || case when listed then ' (listed)' else ' (not listed)' end, ', ' order by full_name desc)
+    into found_people from people_found;
+  drop table people_found;
+  return coalesce(found_people, 'nobody');
+end
+$f$;
+create function pg_temp.list_match(member integer, case_n integer, patient uuid) returns text language plpgsql as $f$
+begin
+  perform pg_temp.as_member(member);
+  insert into identity.registration_case_candidates (case_id, patient_id, match_score, match_reasons)
+  values (('e2260500-0000-4000-8000-' || lpad(case_n::text, 12, '0'))::uuid, patient, 100, '["date_of_birth", "first_name", "last_name"]');
+  return 'listed';
+exception when others then return sqlstate || ' ' || sqlerrm;
+end
+$f$;
+create function pg_temp.back_to_review(member integer, case_n integer, started_later interval default '0') returns text language plpgsql as $f$
+declare changed integer;
+begin
+  perform pg_temp.as_member(member);
+  update identity.registration_cases
+    set status = 'review_required', row_version = row_version + 1, updated_at = clock_timestamp(), created_at = created_at + started_later
+    where id = ('e2260500-0000-4000-8000-' || lpad(case_n::text, 12, '0'))::uuid;
+  get diagnostics changed = row_count;
+  return 'moved ' || changed;
+exception when others then return sqlstate || ' ' || sqlerrm;
+end
+$f$;
+create function pg_temp.as_kept(case_n integer) returns text language sql as $f$
+  select format('%s/%s/%s', status, row_version, (select count(*) from identity.registration_case_candidates candidate
+    where candidate.case_id = registration.id)) from identity.registration_cases registration
+   where id = ('e2260500-0000-4000-8000-' || lpad(case_n::text, 12, '0'))::uuid
+$f$;
+--    One patient is listed, and nobody else matches.
+select pg_temp.check_case('7 one patient listed', 'Ngozika Since (listed)', pg_temp.people(3, 21, '1986-07-08'));
+--    Another registration is approved (0130, 0145): one more patient who matches.
+select pg_temp.as_member(2);
+select case_status, subject_patient_id is null as undecided from identity.register_patient_without_nin(
+  'e2260500-0000-4000-8000-000000000031', 'Ngozi', 'Since', '1986-07-08', 'female', 'not_carried', repeat('7', 64),
+  decode(repeat('ab', 40), 'hex'), decode(repeat('ab', 40), 'hex'), 'k1', null, 'second-suite-key-0031', repeat('a', 64), 'HID-SCND8D9') \gset
+select pg_temp.check_case('7 sent for review', 'review_required/t', :'case_status' || '/' || :'undecided');
+select pg_temp.as_member(3);
+select case_status, subject_patient_id::text as since_id from identity.review_patient_without_nin(
+  'e2260500-0000-4000-8000-000000000031', 1, 'create_new', null, 'Seen with their card: another person',
+  'second-review-key-31-3', repeat('d', 64), 'HID-SCND8D9') \gset
+select pg_temp.check_case('7 approved as a new patient', 'approved_new_identity', :'case_status');
+--    The search finds that patient too, and says who is listed.
+select pg_temp.check_case('7 the case as kept', 'review_required/1/1', pg_temp.as_kept(21));
+select pg_temp.check_case('7 the search now', 'Ngozika Since (listed), Ngozi Since (not listed)', pg_temp.people(3, 21, '1986-07-08'));
+--    They are listed before the case is decided (Identity's refusal until then is in the spec and the runtime check).
+select pg_temp.check_case('7 the case is not moved without a newly listed patient', '42501 Registration review transition is invalid',
+  pg_temp.back_to_review(3, 21));
+select pg_temp.check_case('7 the approver lists them', 'listed', pg_temp.list_match(3, 21, :'since_id'));
+select pg_temp.check_case('7 and the version moves', 'moved 1 review_required/2/2', pg_temp.back_to_review(3, 21) || ' ' || pg_temp.as_kept(21));
+select pg_temp.check_case('7 nobody is left out', 'Ngozika Since (listed), Ngozi Since (listed)', pg_temp.people(4, 21, '1986-07-08'));
+select pg_temp.check_case('7 the case can be linked to them', 'added decided 1',
+  pg_temp.add_nin(3, 21, :'since_id', 21) || ' ' || pg_temp.decide(3, 21, :'since_id', 'linked_existing', 'The same person as the one listed'));
+
+-- 8. The same for a case approver 3 started, with nobody listed.
+select pg_temp.as_member(1);
+select case_status, subject_patient_id::text as alone_id from identity.register_patient_without_nin(
+  'e2260500-0000-4000-8000-000000000032', 'Bukola', 'Alone', '1979-11-12', 'female', 'not_carried', repeat('8', 64),
+  decode(repeat('ab', 40), 'hex'), decode(repeat('ab', 40), 'hex'), 'k1', null, 'second-suite-key-0032', repeat('a', 64), 'HID-SCNDAE2') \gset
+select pg_temp.check_case('8 registered at the desk', 'approved_new_identity', :'case_status');
+select pg_temp.check_case('8 the search now', 'Bukola Alone (not listed)', pg_temp.people(3, 23, '1979-11-12'));
+select pg_temp.check_case('8 not under review without a listed patient', '42501 Registration review transition is invalid',
+  pg_temp.back_to_review(3, 23));
+select pg_temp.check_case('8 who started it lists them', 'listed', pg_temp.list_match(3, 23, :'alone_id'));
+select pg_temp.check_case('8 no longer a case with nobody listed',
+  '42501 new row violates row-level security policy for table "patients"',
+  pg_temp.add_patient_named(4, 23, pg_temp.new_patient(23), 'Bukola', 'Alone', '1979-11-12'));
+select pg_temp.check_case('8 under review', 'moved 1 review_required/2/1', pg_temp.back_to_review(3, 23) || ' ' || pg_temp.as_kept(23));
+select pg_temp.check_case('8 not a new patient by who started it', '42501 new row violates row-level security policy for table "patients"',
+  pg_temp.add_patient_named(3, 23, pg_temp.new_patient(23), 'Bukola', 'Alone', '1979-11-12'));
+select pg_temp.check_case('8 a new patient by another approver', 'added added decided 1',
+  pg_temp.add_patient_named(4, 23, pg_temp.new_patient(23), 'Bukola', 'Alone', '1979-11-12') || ' '
+    || pg_temp.add_nin(4, 23, pg_temp.new_patient(23), 23) || ' '
+    || pg_temp.decide(4, 23, pg_temp.new_patient(23), 'approved_new_identity', 'Seen with their card: another person'));
+
+-- 9. Who lists a patient, and when.
+select pg_temp.check_case('9 another desk member', '42501 new row violates row-level security policy for table "registration_case_candidates"',
+  pg_temp.list_match(2, 9, :'since_id'));
+select pg_temp.check_case('9 an approver elsewhere', '42501 new row violates row-level security policy for table "registration_case_candidates"',
+  pg_temp.list_match(5, 9, :'since_id'));
+select pg_temp.check_case('9 a decided case', '42501 new row violates row-level security policy for table "registration_case_candidates"',
+  pg_temp.list_match(4, 1, :'since_id'));
+select pg_temp.check_case('9 a case without a NIN', '42501 new row violates row-level security policy for table "registration_case_candidates"',
+  pg_temp.list_match(4, 10, :'since_id'));
+select pg_temp.check_case('9 a patient who is not active', '42501 new row violates row-level security policy for table "registration_case_candidates"',
+  pg_temp.list_match(4, 9, 'e2260400-0000-4000-8000-000000000004'));
+select pg_temp.check_case('9 the case is not moved by a patient listed for a later time', '42501 Registration review transition is invalid',
+  pg_temp.back_to_review(4, 24));
+select pg_temp.check_case('9 twice', 'listed 23505', pg_temp.list_match(4, 9, :'since_id') || ' ' || left(pg_temp.list_match(3, 9, :'since_id'), 5));
+select pg_temp.check_case('9 when the case was started does not change', '42501 Registration review transition is invalid',
+  pg_temp.back_to_review(4, 9, interval '1 day'));
+select pg_temp.check_case('9 a desk member does not move the case', 'moved 0', pg_temp.back_to_review(1, 9));
+select pg_temp.check_case('9 nor an approver elsewhere', 'moved 0', pg_temp.back_to_review(5, 9));
+select pg_temp.check_case('9 a decided case stays decided', '42501 Registration review transition is invalid', pg_temp.back_to_review(4, 1));
+select pg_temp.check_case('9 also one with a patient listed just before', '42501 Registration review transition is invalid', pg_temp.back_to_review(4, 21));
+select pg_temp.check_case('9 whoever decides is named', '42501 Registration review transition is invalid',
+  pg_temp.decide(4, 9, null, 'rejected', 'Decided in the name of another', 3));
+select pg_temp.check_case('9 no reviewer is named', '23514 check', pg_temp.decide(4, 9, null, 'review_required', 'Not a decision at all'));
 reset role;
 
 do $$

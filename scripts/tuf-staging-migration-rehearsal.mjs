@@ -571,6 +571,10 @@ try {
   evidence.checks.desk_registration_own_facility_runtime = JSON.parse(command(
     'exact-role registration without a NIN and own-facility opening', process.execPath,
     [join(repository, 'services/identity-api/scripts/verify-desk-registration-own-facility-runtime.mjs')], workflowEnvironment));
+  // 0177: a registration with a NIN decided on the patients who match it now, by a second approver.
+  evidence.checks.registration_second_approval_runtime = JSON.parse(command(
+    'exact-role second approval of a registration with a NIN', process.execPath,
+    [join(repository, 'services/identity-api/scripts/verify-registration-second-approval-runtime.mjs')], workflowEnvironment));
   // P4c: Identity, EHR, Lab and Pharmacy booted from their own code, each as its exact runtime role.
   evidence.checks.order_routes_runtime = JSON.parse(command('exact-role cross-facility lab requests and prescriptions',
     process.execPath, [join(repository, 'services/ehr-api/scripts/verify-order-routes-runtime.mjs')], workflowEnvironment));

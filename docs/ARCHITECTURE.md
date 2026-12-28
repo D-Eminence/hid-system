@@ -890,7 +890,9 @@ case. A verified but unmatched NIN creates either a `review_required` or
 `pending_new_identity_approval` case; it never creates a patient during
 resolution. A `review_required` case is linked to one of the patients listed for
 it, or registered as a new patient by an approver who did not start it, with a
-written reason.
+written reason. The candidate search runs again when an approver opens an
+undecided case, which lists whoever it finds, and before its person is registered
+as a new patient, which waits until everyone it finds is listed.
 
 ### 11.3 NIN Verification
 

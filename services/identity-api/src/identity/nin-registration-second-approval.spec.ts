@@ -6,9 +6,19 @@ import { NinRegistrationService } from './nin-registration.service';
 
 /**
  * 0177: approve-new on a NIN case under review, by an approver who did not
- * start it, with a written reason. The database's own rules are in
- * registration-second-approval.integration.sql. Fictional people only.
+ * start it, with a written reason, and the search that runs again when an
+ * approver opens an undecided NIN case and when they decide it. The database's
+ * own rules are in registration-second-approval.integration.sql, and both
+ * together, over HTTP, in verify-registration-second-approval-runtime.mjs.
+ * Fictional people only.
  */
+const suite = readFileSync(join(__dirname, '../../../ehr-api/test/database/registration-second-approval.integration.sql'), 'utf8')
+  .replace(/\s+/g, ' ');
+/** The people with the case's date of birth, as findNewMatches reads them. */
+const PEOPLE = /from identity\.patients patient where patient\.status = 'active'/;
+const human = (id: string, first: string, last: string, listed = false) =>
+  ({ id, first_name: first, last_name: last, full_name: `${first} ${last}`, dob: '1990-03-04', listed });
+
 describe('approving a NIN registration under review as a new patient (0177)', () => {
   const caseId = '7d3b6a52-6f1e-4a8e-9b0c-1d2e3f4a5b6d';
   const starter = '0b0e0f10-0000-4000-8000-000000000101';
@@ -19,7 +29,7 @@ describe('approving a NIN registration under review as a new patient (0177)', ()
     permissions: ['identity.registration.approve'], facility: { organizationId: 'organization' } }, facilityId: 'facility',
     membershipId: 'membership', correlationId: 'correlation', purposeOfUse: 'healthcare-operations' }) as unknown as DataAccessContext;
 
-  function setup(row: Record<string, unknown>, ninHeld = false) {
+  function setup(row: Record<string, unknown>, ninHeld = false, people: unknown[] = []) {
     const statements: Array<{ sql: string; values: unknown[] }> = [];
     let stored: Record<string, unknown> = { id: caseId, status: 'review_required', row_version: '1', resolved_patient_id: null,
       resolved_hid_code: null, candidate_count: '2', created_by_account_id: starter, first_name: 'Ngozi', last_name: 'Fictional',
@@ -30,6 +40,7 @@ describe('approving a NIN registration under review as a new patient (0177)', ()
       const text = sql.replace(/\s+/g, ' ').trim();
       statements.push({ sql: text, values });
       if (/^select 1 from identity\.patient_identifiers/.test(text)) return { rows: [], rowCount: ninHeld ? 1 : 0 };
+      if (PEOPLE.test(text)) return { rows: people, rowCount: people.length };
       if (/^update identity\.registration_cases/.test(text)) {
         stored = { ...stored, status: 'approved_new_identity', row_version: '2', resolved_patient_id: values[0], resolved_hid_code: 'HID-QX2K2M' };
       }
@@ -78,8 +89,9 @@ describe('approving a NIN registration under review as a new patient (0177)', ()
   });
 
   it('refuses a case that changed since it was read', async () => {
-    const { service, wrote } = setup({ row_version: '3' });
+    const { service, statements, wrote } = setup({ row_version: '3' }, false, [human('since', 'Ngozi', 'Fictional')]);
     await expect(service.approveNew(caseId, input, key, context(approver))).rejects.toMatchObject({ code: 'VERSION_CONFLICT' });
+    expect(statements.some(({ sql }) => PEOPLE.test(sql))).toBe(false);
     expect(wrote()).toEqual([]);
   });
 
@@ -96,6 +108,51 @@ describe('approving a NIN registration under review as a new patient (0177)', ()
     const { service, wrote } = setup({}, true);
     await expect(service.approveNew(caseId, input, key, context(approver))).rejects.toMatchObject({ status: 409 });
     expect(wrote()).toEqual([]);
+  });
+
+  it.each([
+    ['under review', {}, approver],
+    ['with nobody listed', { status: 'pending_new_identity_approval', candidate_count: '0' }, approver],
+    ['with nobody listed, for the person who started it', { status: 'pending_new_identity_approval', candidate_count: '0' }, starter],
+  ])('refuses a case %s while someone who matches is not listed', async (_case, row, account) => {
+    const { service, audit, wrote } = setup(row, false, [human('listed', 'Ngozika', 'Fictional', true), human('since', 'Ngozi', 'Fictional')]);
+    const refusal = await service.approveNew(caseId, input, key, context(account)).catch((error: unknown) => error);
+    expect(refusal).toMatchObject({ code: 'REGISTRATION_NEW_MATCH_FOUND',
+      message: 'Someone already registered may be this person. Open this registration again to see them, then decide.' });
+    expect((refusal as { getStatus(): number }).getStatus()).toBe(409);
+    // Nothing is written, so it stays refused until the case is opened.
+    expect(wrote()).toEqual([]);
+    expect(audit.recordWithClient).not.toHaveBeenCalled();
+    expect(audit.record).toHaveBeenCalledTimes(1);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'identity.registration-case.approve-new',
+      resourceId: caseId, outcome: 'denied', actorAccountId: account, details: { code: 'REGISTRATION_NEW_MATCH_FOUND' } }));
+  });
+
+  it('decides a case whose matches are all listed, whoever else has that date of birth', async () => {
+    const { service, statements } = setup({}, false, [human('listed', 'Ngozi', 'Fictional', true), human('someone', 'Tunde', 'Other')]);
+    await expect(service.approveNew(caseId, input, key, context(approver))).resolves.toMatchObject({ status: 'approved_new_identity' });
+    const search = statements.find(({ sql }) => PEOPLE.test(sql))!;
+    expect(search.values).toEqual(['1990-03-04', caseId]);
+    // The database suite runs the same search, word for word, as the approver.
+    expect(suite).toContain(`prepare people_now as ${search.sql};`);
+    expect(search.sql).not.toMatch(/ limit /);
+  });
+
+  it('finds whoever is not listed, however many are and however well they match', async () => {
+    const many = (count: number) => Array.from({ length: count }, (_, n) => human(`listed-${n}`, 'Ngozi', 'Fictional', true));
+    for (const people of [[human('since', 'Ngozi', 'Fictional'), ...many(60)], [...many(60), human('since', 'Tunde', 'Fictional')]]) {
+      const { service, wrote } = setup({}, false, people);
+      await expect(service.approveNew(caseId, input, key, context(approver))).rejects.toMatchObject({ code: 'REGISTRATION_NEW_MATCH_FOUND' });
+      expect(wrote()).toEqual([]);
+    }
+  });
+
+  it('dates its events with the version the decision gives the case', async () => {
+    const { service, wrote } = setup({ row_version: '4' });
+    await service.approveNew(caseId, { ...input, expectedVersion: 4 }, key, context(approver));
+    const events = wrote().filter(({ sql }) => sql.startsWith('insert into identity.outbox_events'));
+    expect(events).toHaveLength(2);
+    for (const { values } of events) expect(values).toContain(5);
   });
 
   it.each(['linked_existing', 'rejected', 'cancelled', 'resolved_existing_identity'])('refuses a case that is %s', async (status) => {
@@ -120,21 +177,31 @@ describe('reading a registration under review by its reference (0177)', () => {
   const shown = { fullName: 'Ngozi Fictional', dateOfBirth: '1990-03-04', createdByMembershipId: membership, createdByName: 'Ada Desk' };
   const fields = [...Object.keys(shown), 'createdByMe', 'gender'];
 
-  async function read(accountId: string, permissions: string[], row: Record<string, unknown> = {}) {
+  async function read(accountId: string, permissions: string[], row: Record<string, unknown> = {}, people: unknown[] = [],
+    meanwhile: Record<string, unknown> = {}) {
     const statements: string[] = [];
-    const query = jest.fn(async (sql: string) => {
-      statements.push(sql.replace(/\s+/g, ' ').trim());
+    const written: Array<{ sql: string; values: unknown[] }> = [];
+    let stored: Record<string, unknown> = { id: caseId, status: 'review_required', row_version: '1', resolved_patient_id: null,
+      resolved_hid_code: null, candidate_count: '1', contact_recorded: false, nin_verified: true, identity_evidence: 'nin_verified',
+      created_by_account_id: starter, first_name: 'Ngozi', last_name: 'Fictional', dob: '1990-03-04', ...row };
+    const query = jest.fn(async (sql: string, values: unknown[] = []) => {
+      const text = sql.replace(/\s+/g, ' ').trim();
+      statements.push(text);
+      if (/^(insert|update)/.test(text)) written.push({ sql: text, values });
+      if (text.endsWith('for update')) stored = { ...stored, ...meanwhile };
+      if (/^update identity\.registration_cases/.test(text)) {
+        stored = { ...stored, status: 'review_required', row_version: String(Number(stored.row_version) + 1), candidate_count: '2' };
+      }
+      if (PEOPLE.test(text)) return { rows: people };
       if (sql.includes('"fullName"')) return { rows: [{ patientId: 'listed', fullName: 'Listed First', dateOfBirth: '1990-03-04' }] };
-      if (sql.includes('registration.full_name')) return { rows: [person] };
-      return { rows: [{ id: caseId, status: 'review_required', row_version: '1', resolved_patient_id: null, resolved_hid_code: null,
-        candidate_count: '1', contact_recorded: false, nin_verified: true, identity_evidence: 'nin_verified',
-        created_by_account_id: starter, ...row }] };
+      if (sql.includes('registration.full_name') && !sql.includes('registration.nin_ciphertext')) return { rows: [person] };
+      return { rows: [stored] };
     });
     const database = { withTransaction: jest.fn(async (_context: unknown, action: (client: unknown) => unknown) => action({ query })) };
     const audit = { recordWithClient: jest.fn(async () => undefined) };
     const service = new NinRegistrationService(database as never, audit as never, {} as never, {} as never, {} as never);
     const answer = await service.getCase(caseId, context(accountId, permissions));
-    return { answer, statements, audited: (audit.recordWithClient.mock.calls as unknown[][])[0]![1] as { details: unknown } };
+    return { answer, statements, written, audited: (audit.recordWithClient.mock.calls as unknown[][])[0]![1] as { details: unknown } };
   }
 
   it('gives an approver the person and who started it, beside the patients listed', async () => {
@@ -169,16 +236,72 @@ describe('reading a registration under review by its reference (0177)', () => {
   ])('gives %s nothing more than before', async (_who, account, permissions, row) => {
     const { answer, statements, audited } = await read(account, permissions, row);
     for (const field of fields) expect(answer).not.toHaveProperty(field);
-    expect(statements.some((sql) => sql.includes('registration.full_name'))).toBe(false);
+    expect(statements.some((sql) => sql.includes('registration.full_name') && !sql.includes('registration.nin_ciphertext'))).toBe(false);
     expect(audited.details).toMatchObject({ personShown: false });
   });
 
   it('sends the read the database suite runs, word for word', async () => {
     const { statements } = await read(reader, [write, approve]);
-    const sent = statements.find((sql) => sql.includes('registration.full_name'))!;
-    const suite = readFileSync(join(__dirname, '../../../ehr-api/test/database/registration-second-approval.integration.sql'), 'utf8')
-      .replace(/\s+/g, ' ');
+    const sent = statements.find((sql) => sql.includes('registration.full_name') && !sql.includes('registration.nin_ciphertext'))!;
     expect(suite).toContain(`prepare case_person as ${sent};`);
     expect(sent).not.toMatch(/nin_|phone|email|licen[cs]e/);
+  });
+
+  const found = [human('listed', 'Ngozika', 'Fictional', true), human('since', 'Ngozi', 'Fictional'), human('someone', 'Tunde', 'Other')];
+  it.each([
+    ['a case under review', reader, {}, 2],
+    ['a case with nobody listed', reader, { status: 'pending_new_identity_approval', candidate_count: '0' }, 1],
+    ['a case with nobody listed that they started', starter, { status: 'pending_new_identity_approval', candidate_count: '0' }, 1],
+  ])('lists whoever matches now when an approver opens %s', async (_case, account, row, candidateCount) => {
+    const { answer, statements, written, audited } = await read(account, [write, approve], row, found);
+    expect(answer).toMatchObject({ status: 'review_required', version: 2, candidates: [{ patientId: 'listed' }], ...shown });
+    expect(written).toEqual([
+      { sql: expect.stringMatching(/^insert into identity\.registration_case_candidates /), values: [caseId, 'since', 100,
+        '["date_of_birth","first_name","last_name"]'] },
+      { sql: "update identity.registration_cases set status = 'review_required', row_version = row_version + 1, "
+        + 'updated_at = clock_timestamp() where id = $1', values: [caseId] },
+      { sql: expect.stringMatching(/^insert into identity\.registration_case_events .*'review_required'/), values: [caseId, account,
+        'membership', 'facility', JSON.stringify({ newlyListed: 1, candidateCount })] },
+    ]);
+    // The database suite sends the same two writes, word for word.
+    expect(suite).toContain(written[0]!.sql.replace(/^.*?(insert into)/, '$1').replace(/ values .*/, ''));
+    expect(suite).toContain("set status = 'review_required', row_version = row_version + 1, updated_at = clock_timestamp()");
+    // The case is locked before the search, so two approvers list a match once.
+    expect(statements.findIndex((sql) => sql.endsWith('for update'))).toBeLessThan(statements.findIndex((sql) => PEOPLE.test(sql)));
+    expect(audited.details).toMatchObject({ status: 'review_required', candidatesShown: true, newlyListed: 1 });
+  });
+
+  it('lists everyone who matches and is not listed, on a last name and date of birth too', async () => {
+    const { answer, written, audited } = await read(reader, [write, approve], {}, [...found, human('namesake', 'Tunde', 'Fictional')]);
+    expect(answer).toMatchObject({ status: 'review_required', version: 2 });
+    expect(written.map(({ values }) => values[1]).slice(0, 2)).toEqual(['since', 'namesake']);
+    expect(written[3]!.values[4]).toBe(JSON.stringify({ newlyListed: 2, candidateCount: 3 }));
+    expect(audited.details).toMatchObject({ newlyListed: 2 });
+  });
+
+  it('writes nothing when everyone who matches is listed', async () => {
+    const { answer, written, audited } = await read(reader, [write, approve], {}, [found[0], found[2]]);
+    expect(answer).toMatchObject({ status: 'review_required', version: 1 });
+    expect(written).toEqual([]);
+    expect(audited.details).not.toHaveProperty('newlyListed');
+  });
+
+  it('answers what another approver changed while it waited for the case', async () => {
+    const listed = await read(reader, [write, approve], {}, [found[0], { ...found[1], listed: true }], { row_version: '2', candidate_count: '2' });
+    expect(listed.answer).toMatchObject({ status: 'review_required', version: 2, candidateCount: 2 });
+    const decided = await read(reader, [write, approve], {}, found, { status: 'linked_existing', row_version: '2' });
+    expect(decided.answer).toMatchObject({ status: 'linked_existing', version: 2, candidates: [] });
+    expect(decided.statements.some((sql) => PEOPLE.test(sql))).toBe(false);
+    expect([...listed.written, ...decided.written]).toEqual([]);
+  });
+
+  it.each([
+    ['the desk opens it', starter, [write], {}],
+    ['it has no NIN', reader, [write, approve], { identity_evidence: 'none', nin_verified: false }],
+    ['it is decided', reader, [write, approve], { status: 'approved_new_identity' }],
+  ])('does not search again when %s', async (_when, account, permissions, row) => {
+    const { statements, written } = await read(account, permissions, row, found);
+    expect(statements.some((sql) => PEOPLE.test(sql) || sql.endsWith('for update'))).toBe(false);
+    expect(written).toEqual([]);
   });
 });

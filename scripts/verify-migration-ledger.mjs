@@ -194,7 +194,7 @@ const acceptedMigrations = new Map([
   ['0170_outreach_more_health_checks.sql', '9734bcefd1ab09dd24fe18a016502d5abde5d30fca9801c3f96d9ad27e87073f'],
   ['0171_outreach_sensitive_tests.sql', '5ba89e4f5de9555adab5ee667f7ac2ce2a311c280c3a79ddfec4cef2c58cf0a4'],
   // A second approver may register a NIN case under review as a new patient, unsigned.
-  ['0177_registration_second_approval.sql', 'd79fe75db1c3cc69eb7e606b99511d799bc6696276721dfef0a6d6ba0c266b10'],
+  ['0177_registration_second_approval.sql', '4622587938f443ebf3ed09e2536b4708da3fd7803a646bccb890fc6da79b810a'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))
