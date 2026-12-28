@@ -2,12 +2,13 @@
 // Hand-labelled sets for the launch check (LABELLING.md): checks a person's labels against the kit's key format,
 // and seals the set with a manifest (each file's sha256 and the labels' sha256) so run.mjs and score.mjs accept it.
 //   node label.mjs check --keys DIR --docs DIR
-//   node label.mjs seal  --keys DIR --docs DIR [--name NAME]
+//   node label.mjs seal  --keys DIR --docs DIR [--name NAME] --use held_out|tuning   (--use the first time a set is sealed)
 // Prints codes, ids and counts only, never label or document text.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseArgs, sha256Hex } from './lib/kit.mjs';
+import { KitError, parseArgs, sha256Hex } from './lib/kit.mjs';
+import { chooseUse, loadSealedPages, recordSealed, SEALED_PAGES_FILE, useCheck } from './lib/set-use.mjs';
 import { onPage as writtenOn } from './lib/normalise.mjs';
 
 /** The fields of each kind, as in keys/keys.jsonl and the reading contract hid-paper-reading-v2. */
@@ -67,12 +68,16 @@ export function checkLabels(keysText, docsDir) {
       page.lines.forEach((entry, lineIndex) => {
         if (entry?.n !== lineIndex + 1) bad('LINE_NUMBER', `page ${pageIndex + 1} line ${lineIndex + 1}: n must count from 1`);
         if (typeof entry?.text !== 'string' || !entry.text.trim()) bad('LINE_TEXT', `page ${pageIndex + 1} line ${lineIndex + 1}`);
-        if (entry?.handwritten !== undefined && typeof entry.handwritten !== 'boolean') {
+        // Handwritten and typed are scored apart by this flag, so every line says which it is.
+        if (typeof entry?.handwritten !== 'boolean') {
           bad('LINE_HANDWRITTEN', `page ${pageIndex + 1} line ${lineIndex + 1}: true or false`);
         }
       });
       return new Set(page.lines.map((entry) => entry?.n));
     });
+    if (/^handwritten/.test(key.difficulty ?? '') && !key.text.some((page) => page?.lines?.some?.((line) => line?.handwritten === true))) {
+      bad('NO_HANDWRITTEN_LINE', 'difficulty says handwritten, but no line is marked handwritten: true');
+    }
     const onPage = (page, refs, where) => {
       if (!Number.isInteger(page) || page < 1 || page > key.pages) { bad('PAGE', where); return; }
       if (!Array.isArray(refs) || refs.length === 0) { bad('LINES', `${where}: at least one line`); return; }
@@ -156,17 +161,19 @@ export function checkLabels(keysText, docsDir) {
 }
 
 /** The manifest run.mjs and score.mjs check a keys directory against (lib/kit.mjs loadKeys, readKitDocument). */
-export function sealLabels(keysText, docsDir, name) {
+export function sealLabels(keysText, docsDir, name, { use, previous = null, sealedPages } = {}) {
   const keys = keysText.split('\n').filter((line) => line.trim() !== '').map((line) => JSON.parse(line));
   const files = Object.fromEntries(keys.map((key) => [key.file, sha256Hex(readFileSync(path.join(docsDir, key.file)))]));
-  return { count: keys.length, seed: name, handLabelled: true, files, keysSha256: sha256Hex(Buffer.from(keysText, 'utf8')) };
+  const keysSha256 = sha256Hex(Buffer.from(keysText, 'utf8'));
+  const chosen = chooseUse(use, files, previous, { sealedPages });
+  return { count: keys.length, seed: name, handLabelled: true, use: chosen, useCheck: useCheck(chosen, keysSha256, files), files, keysSha256 };
 }
 
-export function main(argv, log = console.log) {
+export function main(argv, log = console.log, sealedPagesFile = SEALED_PAGES_FILE) {
   const [command, ...rest] = argv;
-  const args = parseArgs(rest, { strings: ['keys', 'docs', 'name'] });
+  const args = parseArgs(rest, { strings: ['keys', 'docs', 'name', 'use'] });
   if (!['check', 'seal'].includes(command) || !args.keys || !args.docs) {
-    log('usage: node label.mjs check|seal --keys DIR --docs DIR [--name NAME]');
+    log('usage: node label.mjs check|seal --keys DIR --docs DIR [--name NAME] [--use held_out|tuning]');
     return 2;
   }
   const keysDir = path.resolve(args.keys);
@@ -178,9 +185,19 @@ export function main(argv, log = console.log) {
   for (const problem of problems) log(problem);
   if (problems.length > 0) { log(`${problems.length} problem(s) in ${count} document(s); nothing sealed.`); return 1; }
   if (command === 'check') { log(`ok: ${count} document(s) labelled in the kit's format.`); return 0; }
-  const manifest = sealLabels(keysText, docsDir, args.name ?? path.basename(keysDir));
-  writeFileSync(path.join(keysDir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
-  log(`sealed: ${count} document(s); manifest.json written. Change keys.jsonl or a file and seal again.`);
+  const manifestPath = path.join(keysDir, 'manifest.json');
+  let manifest;
+  try {
+    const previous = existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, 'utf8')) : null;
+    manifest = sealLabels(keysText, docsDir, args.name ?? path.basename(keysDir), { use: args.use, previous,
+      sealedPages: loadSealedPages(sealedPagesFile) });
+  } catch (error) {
+    log(error instanceof KitError ? error.message : 'the existing manifest.json cannot be read; nothing sealed');
+    return 1;
+  }
+  recordSealed(manifest.use, manifest.files, sealedPagesFile); // first, so that no sealed page is ever missing from it
+  writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
+  log(`sealed: ${count} document(s) as ${manifest.use === 'held_out' ? 'held_out (test only, never for training or tuning)' : 'tuning (its score is never a result)'}; manifest.json written, and the pages added to ${path.basename(sealedPagesFile)}. Change keys.jsonl or a file and seal again.`);
   return 0;
 }
 

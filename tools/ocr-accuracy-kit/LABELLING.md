@@ -148,10 +148,12 @@ Its line in `keys.jsonl` (spread out here):
   a medicine.
 - `documentKind` and `difficulty` are your own words (for example `prescription`, `lab_result`, `clinic_note`;
   `typed`, `handwritten`, `faint_photo`); the report breaks results down by them.
-- **Handwriting**: give each line in `text` `"handwritten": true` or `false` (true for handwritten lines, false
-  for a printed letterhead, headings and footer), as the kit's keys do. The offline test mode (`--fake`) uses
-  the flag; where no line of a document carries `"handwritten": true`, it treats every line as handwriting if
-  `difficulty` starts with `handwritten`, and none otherwise. The real run never reads the flag.
+- **Handwriting**: give **every** line in `text` `"handwritten": true` or `false` (true for handwritten lines, false
+  for a printed letterhead, headings and footer), as the kit's keys do. The score reports handwritten and typed
+  medicines apart by this flag, line by line, so a medicine printed on a form and one written in by hand below it are
+  counted in different groups. A line with both printing and handwriting ("Dose: ____" filled in) is `true`. `check`
+  refuses a line without the flag, and a document whose `difficulty` starts with `handwritten` but has no line marked
+  true. The offline test mode (`--fake`) uses the flag too. The real run never reads it.
 - **Dates**: each item's `dateAsWritten` is the date the page gives for it, copied exactly from that page
   (`check` refuses one that is not on the item's page), or `null` where its page gives none; it is optional
   and null when left out. Use the visit or prescription date for everything recorded under it; in a discharge
@@ -176,7 +178,7 @@ These follow what `generate.py` writes in the kit's own keys, so hand labels and
 generator has no example, the rule is the one that suits how `score.mjs` compares (said below). `check` tests the
 ones marked *(checked)*.
 
-1. **Handwriting**: the per-line `"handwritten"` flag, above. *(checked: true or false)*
+1. **Handwriting**: the per-line `"handwritten"` flag, above. *(checked: true or false on every line)*
 2. **Traps**: item `trap` and document `traps`, above. *(checked)*
 3. **What `asWritten` keeps**: the run of text that is this item, keeping the words that give its status or
    meaning ("?", "Query", "Hx", "PMH", "FHx", "Past history of", "No evidence of", "Working diagnosis:",
@@ -222,12 +224,33 @@ own lines *(checked: `VALUE_NOT_ON_LINES`)*.
 ```bash
 cd tools/ocr-accuracy-kit
 node label.mjs check --keys my-set/keys --docs my-set/documents
-node label.mjs seal  --keys my-set/keys --docs my-set/documents --name lekan-first-pass
+node label.mjs seal  --keys my-set/keys --docs my-set/documents --name lekan-first-pass --use held_out
 ```
 
 `check` lists every problem by document id, code and line (never the text) and changes nothing. `seal` checks
 again and writes `keys/manifest.json`: the sha256 of each file and of `keys.jsonl`. The runner reads only files
 whose sha256 is in it, so if you change a label or a file, **seal again**.
+
+### Held out, or for tuning?
+
+Every sealed set is one of two things, written in its manifest as `use`. Say which with `--use` the first time you seal it:
+
+- **`held_out`**: test pages. Never use them to train or tune anything.
+  Only their score can be called a result.
+- **`tuning`**: pages you will look at to improve the reader. Seal them with `--use tuning`. The scorer prints
+  `NOT A RESULT (tuning set)` for them, however good the numbers are.
+
+```bash
+node label.mjs seal --keys my-set/keys --docs my-set/documents --name practice-pages --use tuning
+```
+
+Decide **before** you look at how the pages were read. The choice stays: sealing again keeps it, a page sealed for tuning
+cannot be sealed as held out later (nor the other way round) in this folder or any other, and a manifest changed by hand
+is refused. `seal` knows from `SEALED-PAGES.json` in the kit folder, where it adds the sha256 of every page it seals (never
+the page or its text). Commit that file with the kit and do not delete it. To list a held-out set by name as well, add it
+to `handLabelledSets` in `TEST-ONLY.json`: `{ "name": "...", "files": [the sha256 values from its manifest] }`. Files are recognised by their exact bytes, so a new photograph of the same page is not recognised.
+
+A set sealed before this mark existed is scored, but the score says that the set is not marked. Seal it again.
 
 ## 4. Run and score
 
@@ -236,10 +259,10 @@ Exactly as in README.md steps 3 to 5, with `--keys` and `--docs` pointing at you
 ```bash
 node run.mjs --i-confirm-fictional-documents --fake --keys my-set/keys --docs my-set/documents --out results/my-set-fake
 node run.mjs --i-confirm-fictional-documents        --keys my-set/keys --docs my-set/documents --out results/my-set-1 \
-  --s3-bucket <versioned-test-bucket> --concurrency 2
+  --s3-bucket <versioned-test-bucket> --concurrency 2 --max-usd <the amount approved>
 node score.mjs --results results/my-set-1 --keys my-set/keys
 ```
 
 The score uses your `text` for "unsupported items" (a value read that is not in your transcript of the page) and
-your items for "medicines right after checking". A set of 20 pages gives a first reading of accuracy; the launch
+your items for "medicines right after checking" and "wrong doses that were not flagged" (README.md explains both). A set of 20 pages gives a first reading of accuracy; the launch
 pass itself is the kit's full 200-document run.

@@ -1,0 +1,5 @@
+{
+  "rule": "The sha256 of every hand-labelled page ever sealed, by what it was sealed for. label.mjs adds to it and never takes one out. Keep it with the kit: without it a tuning page could be sealed as a test page in another folder.",
+  "held_out": [],
+  "tuning": []
+}

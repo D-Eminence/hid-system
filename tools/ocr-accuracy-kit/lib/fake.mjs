@@ -3,7 +3,10 @@
 // item checks and the contract) runs unchanged on what these return.
 //
 // FakeTextractClient answers the provider's own SDK commands with LINE and WORD blocks made from the key's
-// page text. FakePageModelClient answers each page with the key's items for that page.
+// page text. FakePageModelClient answers each page with the key's items for that page; asked with the page's picture,
+// it also gives each item's place and, for a hard page, the extra fields that answer has, as the real client does.
+
+import { keyBox } from './writing.mjs';
 
 const PRINTED_CONFIDENCE = 99.2;
 const HANDWRITTEN_CONFIDENCE = 93.5;
@@ -100,6 +103,19 @@ export function modelItemFromKey(item) {
   };
 }
 
+/** What an answer read from the picture adds to an item: its place (that of its lines) and a hard page's extras. */
+function pictureParts(key, item, answer, hardPage) {
+  const box = keyBox(key, item);
+  if (!hardPage) return { ...answer, ...(box ? { box } : {}) };
+  const medicine = item.kind === 'medicine';
+  const [, dose = '', doseUnit = ''] = medicine ? /^\s*([\d./]+)\s*([a-z%]+)\s*$/i.exec(answer.strength) ?? [] : [];
+  const basis = (value) => (value === '' ? 'empty' : 'letters');
+  return { ...answer, ...(box ? { box } : {}), hard: { dose, doseUnit, crossedOut: '', basis: {
+    name: basis(answer.name || answer.test), dose: basis(dose), unit: basis(medicine ? doseUnit : answer.unit),
+    route: basis(answer.route), frequency: basis(answer.frequency), duration: basis(answer.duration),
+    value: basis(answer.value), other: 'letters' } } };
+}
+
 /** Stands in for ClaudePageClient: the same readPage contract, deterministic token usage. */
 export class FakePageModelClient {
   constructor(key) {
@@ -108,7 +124,8 @@ export class FakePageModelClient {
   }
 
   async readPage(request) {
-    const items = this.key.items.filter((item) => item.page === request.page).map(modelItemFromKey);
+    const items = this.key.items.filter((item) => item.page === request.page).map((item) => (request.image
+      ? pictureParts(this.key, item, modelItemFromKey(item), request.hardPage) : modelItemFromKey(item)));
     const id = this.key.identity;
     const identity = id && id.page === request.page
       ? { name: blank(id.nameAsWritten), dateOfBirth: blank(id.dateOfBirthAsWritten),

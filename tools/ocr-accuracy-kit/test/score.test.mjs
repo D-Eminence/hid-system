@@ -213,6 +213,18 @@ test('an invented "nocte" is not supported by the everyday word "on" elsewhere o
   assert.equal(supported('frequency', 'daily', lines, 'Amlodipine'), true, 'daily for a written od');
 });
 
+test('a frequency written with dots supports the same code without them, and no other code', () => {
+  const lines = ['Tab Examplol 200mg po b.d.', 'Seen by Dr T. Testperson', 'Samplomycin 1g T.D.S', 'Testazine 5mg p.r.n.'];
+  for (const value of ['bd', 'BD', 'bid', 'b.d.', 'twice daily', '12 hourly']) {
+    assert.equal(supported('frequency', value, lines, 'Examplol'), true, value);
+  }
+  assert.equal(supported('frequency', 'tds', lines, 'Samplomycin'), true);
+  assert.equal(supported('frequency', 'prn', lines, 'Testazine'), true);
+  for (const value of ['od', 'qds', 'nocte', 'stat']) assert.equal(supported('frequency', value, lines, 'Examplol'), false, value);
+  assert.equal(supported('frequency', 'nocte', ['Seen o.n. by the nurse'], 'Examplol'), false, '"o.n." still counts only after the name');
+  assert.equal(supported('frequency', 'bd', ['Tab Examplol 200mg b/d'], 'Examplol'), false);
+});
+
 // ----- Other readings accepted (Ola's pre-check) and dates -----
 
 const RX_LINES = ['DEMO HOSPITAL', 'Date: 03/04/2026', 'Inh Salbutamol 100mcg 2 puffs prn',

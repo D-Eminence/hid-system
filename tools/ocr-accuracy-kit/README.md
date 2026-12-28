@@ -25,6 +25,8 @@ step, grounding and checks) on the documents and compares what comes out with th
 | `keys/manifest.json` | The sha256 fingerprint of every generated file for seed 20261103 (committed). |
 | `run.mjs` | Reads every document with the real pipeline and saves one result per document. |
 | `score.mjs` | Compares the results with the answer keys and writes the report. |
+| `TEST-ONLY.json` | The rule that the kit's pages, and every hand-labelled set sealed as held out, are for testing only. |
+| `SEALED-PAGES.json` | The fingerprint of every hand-labelled page ever sealed, by what it was sealed for. `label.mjs seal` keeps it. |
 | `label.mjs`, `LABELLING.md` | For a set of pages someone labels by hand: the label format with a worked example, a checker, and `seal`, which writes the set's manifest. A hand-labelled set gives a first reading, never the launch pass. |
 | `fonts/` | The fonts used to draw the documents, with their licences. |
 | `test/` | Automatic tests (they run offline). |
@@ -122,9 +124,15 @@ node run.mjs --i-confirm-fictional-documents --fake --docs generated/documents -
 node score.mjs --results results/fake
 ```
 
-`--fake` uses stand-ins for Textract and Claude built from the answer keys, so it must score 100% on both
-measures. It prints `NOT A LAUNCH RESULT (fake mode; thresholds met ...)` and exits with code 3, never 0: it
-proves the kit and the pipeline are wired up and says nothing about real accuracy.
+`--fake` uses stand-ins for Textract and Claude built from the answer keys. It checks that the kit and the pipeline are
+wired up, second readings from the picture included, and says nothing about real accuracy. It never gives a `PASS`. On
+all 200 documents it must give exactly this:
+
+- medicines right after checking 100.0% (559 of 559), and no wrong dose, flagged or not;
+- strict 97.5% and unsupported items 1.3% (48 of 3,561), so it prints `FAIL` and exits with code 1. On a page read from
+  its picture the worker shows a listed name in its list spelling, or adds the list's name in brackets
+  (`HTN? (Hypertensive diseases)`; worker README), marked for checking. The scorer counts words that are not on the
+  paper, whoever added them. All 48 are of this kind, and all are marked `check_carefully`.
 
 ### 4. Run it for real, in Demo Hospital's test setup
 
@@ -155,8 +163,11 @@ export OCR_AI_US_PROCESSING_APPROVED=true   # the worker reads only with US proc
 export OCR_TEXTRACT_FEATURES=text          # or layout (better reading order, costs more)
 export ANTHROPIC_API_KEY=...               # test key, from the secret store
 node run.mjs --i-confirm-fictional-documents --docs generated/documents --out results/real-1 \
-  --s3-bucket <versioned-test-bucket> --concurrency 2
+  --s3-bucket <versioned-test-bucket> --concurrency 2 --max-usd <the amount approved>
 ```
+
+`--max-usd` is the most this run may spend, in US dollars ("A cheaper run, and a spending limit" below). A real run
+without it is refused; `--max-usd none` says on purpose that there is no limit.
 
 The runner prints the cost estimate before it starts, then one line per document with only its id, pages,
 status, item counts and token usage (never any text from the document). Each document's result is saved as
@@ -179,10 +190,40 @@ node score.mjs --results results/real-1
 This writes `results/real-1/score-summary.md` (plain English: read this one) and
 `results/real-1/score-report.json` (every number), prints `PASS` or `FAIL`, and exits with code 0 on pass
 and 1 on fail. Documents without a result count as missed, so a launch decision always needs all 200; use
-`--partial` only to look at a few documents. Only a full, real run can `PASS`: a `--partial` run or a fake
+`--partial` only to look at a few documents (it leaves out, and names, a document the spending limit stopped: that one
+was not read). Only a full, real run can `PASS`: a `--partial` run or a fake
 run whose numbers meet both thresholds prints `NOT A LAUNCH RESULT` and exits with code 3 (the report has
 `pass: false`, `thresholdsMet: true`). A results directory that mixes fake and real records is refused
-(code 2).
+(code 2). It also prints which kind of set was scored (held out or tuning), handwritten and typed apart, and the
+document and item id of every wrong dose that was not flagged. A set sealed for tuning prints
+`NOT A RESULT (tuning set)` and exits with code 3, whatever its numbers.
+
+To see what the worker's dose checks would have added to a saved run, give a dose limits file:
+
+```bash
+node score.mjs --results results/real-1 --dose-limits path/to/limits.json
+```
+
+This is explained under "Dose checks on saved readings" below.
+
+## Test pages are never used for training
+
+All 200 documents of this kit are for testing only: nothing (a model, a prompt, a word list, a limit) may be trained
+or tuned on them. The same holds for every hand-labelled set sealed as **held out**. The rule is written in
+`TEST-ONLY.json`, and it is checked:
+
+- The first `seal` of a set must say what it is for: `--use held_out` or `--use tuning`.
+- `seal --use tuning` refuses a file that is one of the kit's 200 documents, or that is in a set listed in
+  `TEST-ONLY.json`.
+- A page once sealed for tuning cannot be sealed again as held out, nor the other way round, in any folder: every page
+  sealed is kept by its sha256 in `SEALED-PAGES.json`. The scorer refuses a held-out set with a page on that record as
+  tuning, and a manifest whose mark was edited by hand.
+- `score.mjs` says which kind of set it scored. The score of a tuning set is never called a result.
+
+What the check cannot see: files are recognised by their exact bytes, so a second photograph of the same page is a new
+file to it. It knows only the pages on this copy of `SEALED-PAGES.json`, so keep that file with the kit, commit it, and
+do not delete it. And it cannot know what was done with a page outside this kit. That part rests on the people using it. Train
+and tune only on labels a person has confirmed.
 
 ## What pass means
 
@@ -252,6 +293,87 @@ counts every one of its medicines as missed.
 Also reported: medicines with the right name, strength and frequency but another status (for example
 "stopped" read as current; these are not counted as exact), and the score on each trap.
 
+### Handwritten and typed
+
+The report gives medicines right after checking, the strict score and unsupported items for **handwritten** and for
+**typed** lines, each on its own. An item is handwritten when any line it is written on is marked `"handwritten": true`
+in the answer key. The document's difficulty does not decide it: on a printed form filled in by hand, the printed
+medicine counts as typed and the one written in by hand as handwritten. The kit's keys hold 243 handwritten and 316
+typed medicines. An item the reader added counts by the line it lies on; where the labels do not say, the item is
+counted under "not stated", never guessed. The breakdowns by difficulty and by kind of document stay.
+
+### Wrong doses that were not flagged
+
+This section answers one question: how often is a dose read wrongly with nothing on that item telling the person
+checking to look again? It does not change the two launch measures.
+
+A **wrong dose** states another strength, or another time or number of times, than the paper. "Flagged" means the item
+itself is marked `check_carefully`. A flag on the page alone does not count; the report says how many of the unflagged
+ones stood on a flagged page. Each row gives how many were found, how many were flagged and how many were not:
+
+| Row | What it counts |
+|---|---|
+| Wrong dose | Wrong strength, wrong how often, or both; each medicine once. The main number. |
+| Wrong strength, wrong how often | `50mg` for `5mg`; `80mg` for `80/480mg`; `100mg` for `100mcg`; `od` for `bd`; `od` for `nocte`. |
+| Left out | The paper gives it and the reading has nothing. |
+| Given where the paper has none | The reading states a strength or how often that the paper does not. |
+| How long differs | Another number of days or weeks, or it is left out or added; `x7/7` and `1 week` are the same. |
+| Medicine name wrong | The medicine was paired but its name differs. |
+| Medicine missed altogether | Nothing was read for it. There is no item to flag, so it always counts as not flagged. |
+| Only a person can tell | They differ, but a program cannot say if it is another dose: `5` for `5mg`, or `40mg then 20mg`. |
+| Medicine added, with a dose | A medicine that pairs with nothing on the page and states a dose. Counted out of the medicines read. |
+
+Counted apart, because they are **not** wrong doses:
+
+- the same amount written another way: `1 g` and `1000 mg`, `.5 mg` and `0.5 mg`, `bd` and `12 hourly`. (The launch
+  measure is stricter here: it does not convert units, so `1000 mg` for `1 g` is not exact there.)
+- a dose read into the wrong field (`5mg od` as how often, strength empty). The amounts are compared wherever they stand.
+- the right dose with another status, such as a stopped medicine read as current. The launch measure counts that.
+
+Where the reading shows two options, `500mg? (or 50mg?)`, the first one is compared.
+
+Two medicines of one name on a page (a taper, or `500mg` next to `1g`) are paired by the line each stands on. So if their
+doses were swapped, both are wrong doses. Only where the line cannot tell them apart (both on one line, or a set without
+positions) does the dose decide; a swap then shows under "How long differs" if how long is written, and cannot be seen
+if it is not. This pairing is the section's own. The launch measures pair by the dose, so there a swap counts as right.
+
+The headline and the screen give three more unflagged counts beside the number of wrong doses: medicines added with a
+dose (and how many of them repeat a medicine on the page), doses only a person can compare, and how long. **A 0 for wrong
+doses means little while one of those is not 0.**
+
+**False alarms** are medicines read right (name, strength, how often, how long and status) but marked `check_carefully`. Read this
+number next to the others: if everything is flagged, no wrong dose is "not flagged", but the flag tells the person
+nothing. The summary also says how many wrong doses were flagged only for something else, such as an unclear date.
+
+The screen and the summary give ids only. The JSON report has the paper's dose and the dose read, under `notFlagged`.
+
+### The range after each share
+
+Each share is given with its count, what it is out of, and a range: *on pages like these, the true rate most likely lies
+in this range (about 95 times in 100)*. Medicines on one page tend to be right or wrong together, so they count for less than
+the same number spread over many pages, and the range is wider for it (`lib/intervals.mjs`: Wilson's interval with a
+design effect worked out between documents). Nothing in it is random. Where mistakes are strongly bunched, so that whole
+documents tend to be right or wrong, the range is a little too narrow: in simulations it then held the true rate as
+rarely as 87 times in 100.
+
+**None seen does not mean none.** Where a count is 0, the report gives the largest rate still possible, worked out from
+the number of documents: with nothing seen on 149 documents (those of the 200 that hold a medicine) the true rate could
+still be up to 2.0%. The range says nothing about pages of another kind. These are fictional documents, with
+handwriting drawn from fonts; real paper can be harder.
+
+### Dose checks on saved readings
+
+`--dose-limits FILE` applies the worker's own dose checks (worker README "Dose checks") to the saved readings and gives
+the wrong doses not flagged, and the false alarms, **before and after**. The checks only add a warning: no value and no
+saved file is changed, nothing is sent anywhere, and the launch measures and the exit code stay as they are without
+them. The worker must be built.
+
+- A **fictional** limits file (status `fictional_test`) is named as such in the report and is never a result. It may
+  only hold invented medicines, so on the kit's documents it changes nothing.
+- An **unsigned** limits file is refused, as the worker refuses it.
+- For a file that says a pharmacist signed it, the report says that the kit cannot prove the signature. It counts as a
+  result only with a full real run on a held-out set.
+
 ### (b) Unsupported items
 
 > The share of **all items the pipeline produced** (every kind) that state something that is not on the
@@ -263,7 +385,7 @@ and unit; note text), its date and its prescriber. A value is **on the paper** w
 are found, in order, within three consecutive lines of that page. Numbers must match exactly; words may
 differ by one letter (two for words of 8 letters or more), so a small reading slip such as `Amlodipme` is
 not counted, while `Hydralazine` for a written `Hydroxyzine`, or `50` for a written `5`, is. A frequency
-also counts as on the paper when another spelling of the same code is (`daily` for a written `od`); a spelling
+also counts as on the paper when another spelling of the same code is (`daily` for a written `od`, `bd` for `b.d.`); a spelling
 that is also an everyday word (`on`, `now`) only counts on the same line as the medicine's name, after it,
 so an invented `nocte` is not supported by "seen on 3 Nov". Choices
 such as status, vital measure and allergy severity are not text and are not checked here.
@@ -309,26 +431,80 @@ by kind of document.
 
 ## Cost of a real run (200 documents, 392 pages)
 
-Planning prices: Textract `DetectDocumentText` about $1.50 per 1,000 pages (`layout` about $4 per 1,000);
-Claude Opus 5.5 $4 / $20 per million input / output tokens. Cached prompt reads cost a tenth of input. The kit
-runs the worker with its own defaults: Opus 5.5 at high effort for the first pass (owner decision of
-2026-11-05), and two reads of the picture for every hard page (handwriting or low confidence).
+`node run.mjs --estimate-only` prints this estimate, and every real run prints it again before it starts. It takes
+`--sample`, `--only` and `--limit` too, and always shows handwritten and typed documents apart.
 
-| Part | Estimate |
-|---|---|
-| Textract, 392 pages (`text`) | about $0.59 (`layout`: about $1.57) |
-| First pass, 392 pages, Opus 5.5 | about $33 |
-| Hard pages, two reads each, Opus 5.5 (about 35% of pages) | about $49 |
-| **Expected total** | **about $82** |
-| If every page were a hard page | about $172 |
-| Hard ceiling (every page a hard page, each read using its full 32,000-token output cap) | about $549 |
+| | Documents | Pages | Likely | Low | High | Ceiling |
+|---|---:|---:|---:|---:|---:|---:|
+| Handwritten | 82 | 152 | $31 | $11 | $103 | $521 |
+| Typed | 118 | 240 | $27 | $10 | $109 | $796 |
+| **All** | **200** | **392** | **$57** | **$22** | **$212** | **$1,317** |
 
-Assumptions per page: about 2,000 cached prompt tokens and 900 page tokens in, about 4,000 tokens out on the
-first pass (thinking and the answer); on a hard page two reads, each about 4,000 page and picture tokens in and
-8,000 out (`lib/cost.mjs`). The first live hard page (2026-11-10) cost about $0.45 for its two reads, a little
-above this estimate's $0.35, so allow for the upper end. `node run.mjs --estimate-only` prints the estimate,
-and every real run prints it again before starting and the measured cost (from the recorded token usage) at
-the end, in `run-summary.json`. Check the current AWS and Anthropic price pages before a large run.
+**These are estimates, not measurements.** No full run has been made. The sizes of the prompt, the pages and the
+pictures are counted from the worker's own text and the answer keys. Three things are assumed, and they decide most of
+the cost: how many pages are flagged for another reading, how much the model thinks before it answers, and how many
+tokens the text comes to (about 2.7 characters each, which may be a quarter out either way). The assumptions are listed
+in `SCENARIOS` in `lib/cost.mjs`. One live hard page (2026-11-10) cost about $0.45; the likely figure for a page like it
+is about the same. One page is a weak check.
+
+**Ceiling** means every request on the dearest path uses every output token it is allowed, once, with the input of the
+high figure. It is not expected, but it is not a strict upper limit: more input could add about 5%, and it does not
+include requests sent again after a failure. So also set a spending limit on the test API key.
+
+What the likely $57 is made of:
+
+| Part | Pages | Estimate |
+|---|---:|---:|
+| Textract (`text`; `layout` adds about $1) | 392 | $0.59 |
+| First pass, text only | 392 | $26 |
+| Hard pages: two reads each, with the picture | about 46 | $20 |
+| Other second readings, one each | about 166 | $11 |
+
+Only a single-page PNG or JPEG is ever sent as a picture: 105 of the 392 pages (46 handwritten, 59 typed). A flagged page
+of a PDF is read again from its text.
+
+**Prices.** Read on Anthropic's pricing page on 2026-12-28, for the kit's default model, per million tokens: $4 input, $20
+output, $5 to write the 5-minute cache and $0.20 to read it. The worker asks for processing in the US only, which costs
+1.1 times as much on all of these, and the estimate includes it. Anthropic's half-price batch service is not used: the
+worker reads page by page and asks follow-up questions, which a batch cannot do. The AWS price page could not be opened
+for this check. $1.50 per 1,000 pages is the price in US West (Oregon) as shown by a search; the price in Ireland and
+the `layout` price ($4) are **not checked**. Textract is about 1% of the total.
+
+### A cheaper run, and a spending limit
+
+```bash
+node run.mjs --estimate-only --sample handwritten=20,typed=10      # what would it cost?
+node run.mjs --i-confirm-fictional-documents --docs generated/documents --out results/real-1 \
+  --s3-bucket <versioned-test-bucket> --sample handwritten=20,typed=10 --max-usd 20
+```
+
+`--sample handwritten=N,typed=N` (a number or `all`) picks a fixed, balanced set: each difficulty and file type in its
+share, with and without medicines. The same numbers always give the same documents, and a larger sample contains the
+smaller one. So a run can start small and go on in the same `--out` directory without paying twice. Decide the final size
+before looking at the scores; stopping when the numbers look good would make them look better than they are.
+
+| Choice | Documents | Pages | Medicines, handwritten + typed | Likely | High |
+|---|---:|---:|---:|---:|---:|
+| `--sample handwritten=20,typed=10` | 30 | 58 | 69 + 29 | $10 | $35 |
+| `--sample handwritten=40,typed=20` | 60 | 118 | 132 + 49 | $20 | $69 |
+| `--sample handwritten=all` | 82 | 152 | 243 + 0 | $31 | $103 |
+| `--sample handwritten=all,typed=20` | 102 | 195 | 243 + 49 | $36 | $122 |
+| the whole set | 200 | 392 | 243 + 316 | $57 | $212 |
+
+Any choice smaller than the whole set is marked partial, in what the runner prints and in `run-summary.json`. It can
+never be a launch pass; score it with `--partial`.
+
+`--max-usd N`, which every real run needs, is the most to spend on the `--out` directory, over every time it is run, failed and repeated documents
+included. Before a document starts, the runner sets aside what it could cost at the high estimate (about $0.70 to $2), and
+starts it only if everything spent and set aside stays within N. So it usually stops with a dollar or two unused. If the
+recorded use still reaches N, no new request is sent, and a document caught half way is not kept. Requests already on
+their way are finished and paid for, so N can be passed by the cost of those few. Exit code 4 means the limit stopped the
+run: the same command with a higher `--max-usd` goes on from there. The record is `spend.jsonl` in the `--out` directory;
+do not delete it, or the money already spent on failed documents is forgotten. Do not run two copies on one directory.
+
+The measured cost, from the tokens the API reported, is printed at the end and saved in `run-summary.json`. The API does
+not report the output of a request that was cut off, so the runner also gives the most those can have cost. The bill
+itself is on the Anthropic and AWS usage pages.
 
 ## Tests
 
@@ -338,8 +514,8 @@ npm test    # in tools/ocr-accuracy-kit, after building services/ocr-worker
 
 The Node tests (`node --test`) check the scorer on small hand-made cases, that the committed keys and
 manifest agree and are fictional, and run the whole kit end to end offline: generate 10 documents, prove they
-match the committed manifest byte for byte, read them with the real worker code in `--fake` mode and score
-100%. They also check that the runner refuses to start without the confirmation flag, refuses a file that is
+match the committed manifest byte for byte, read them with the real worker code in `--fake` mode (a hard page through to
+its merged reading from the picture) and score them. They also check that the runner refuses to start without the confirmation flag, refuses a file that is
 not the kit's, resumes, and never prints document text. The Python test (`unittest`) checks that the same
 seed gives byte-identical files and that they match the committed keys and manifest.
 
@@ -365,8 +541,9 @@ font, `OFL-*.txt`). They were taken from the Google Fonts repository (`github.co
   `TextractOcrProvider`, `S3ExactDocumentReader` (PDFs are uploaded, then read back by exact version, size
   and sha256), `ClaudePageClient` and `PaperReadingService`, and validates every payload with
   `paperReadingPayloadSchema`. It does not touch the database, the page allowance or the job queue.
-- The kit does not apply the worker's dose checks (`OCR_DOSE_CHECKS`; worker README "Dose checks"): it
-  measures reading only, and the dose checks are tested in the worker's own tests. A run with
+- The runner does not apply the worker's dose checks (`OCR_DOSE_CHECKS`; worker README "Dose checks"): it
+  measures reading only, and the dose checks are tested in the worker's own tests. `score.mjs --dose-limits` applies
+  them afterwards, to a copy of the saved readings (`applyDoseChecks` in the worker is a pure function). A run with
   `OCR_DOSE_CHECKS` set to anything but `off` is refused (exit 2), in fake and real mode.
 - `--fake` patches the provider's Textract client with `lib/fake.mjs` (LINE and WORD blocks from the key,
   paged with `NextToken`) and replaces the Claude page client with one that answers from the key; everything
