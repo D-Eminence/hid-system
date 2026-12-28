@@ -28,6 +28,9 @@ const AGE_OR_SEX = /\b(?:age|aged|old|older|born|birthday|sex|gender|male|female
  * route, so a slow turn ends here, with this service's own answer and a logged reason, not at the gateway.
  */
 const TURN_LIMIT_MS: Record<ChatAudience, number> = { patient: 60_000, staff: 48_000 };
+/** Questions in progress at once, and per 5 minutes, across all patients and staff of one task (owner, 18 Dec 2026: a sign-up rush means many first-time questions at once). */
+const GLOBAL_CHAT_IN_PROGRESS_MAX = 8;
+const GLOBAL_CHAT_WINDOW_MAX = 150;
 
 /**
  * Why a turn failed, as fixed words only: never the error's message, the question, record text, the
@@ -157,7 +160,8 @@ export class PatientChatService {
     }
     const value = this.admissions.get(patientId) ?? { until: now + 300_000, count: 0, busy: false };
     if (this.globalWindow.until <= now) { this.globalWindow.until = now + 300_000; this.globalWindow.count = 0; }
-    if (value.busy || value.count >= 10 || this.globalWindow.busy >= 4 || this.globalWindow.count >= 50
+    if (value.busy || value.count >= 10 || this.globalWindow.busy >= GLOBAL_CHAT_IN_PROGRESS_MAX
+      || this.globalWindow.count >= GLOBAL_CHAT_WINDOW_MAX
       || (!this.admissions.has(patientId) && this.admissions.size >= 1000)) {
       throw new DomainProblem(429, 'PATIENT_CHAT_RATE_LIMITED', 'Please wait before asking another question');
     }

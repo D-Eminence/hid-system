@@ -62,6 +62,14 @@ so eleven High advisory IDs remained (seventeen package matches). On 2026-12-03
 and zlib1g were removed from the Node images (see "3 December 2026: newer base
 without the system OpenSSL, zlib and zstd" below), so three High advisory IDs
 remain (nine package matches): CVE-2026-84243, CVE-2026-95619 and CVE-2026-102010.
+On 2026-12-14 the base was repinned to libc6 2.41-12+deb13u6 and Node 22.24.0 (see
+"14 December 2026: base repinned to libc6 2.41-12+deb13u6 and Node 22.24.0" below):
+CVE-2026-84243 and CVE-2026-136270 are fixed there, so four High advisory IDs remain
+(ten package matches): CVE-2026-95619, CVE-2026-102010, CVE-2026-146837 and
+CVE-2026-146838. The last two were approved on deb13u6 until 2 January 2027 (Q306 A).
+On 2026-12-27 the assessment was re-checked on the same base for a renewal to
+26 January 2027 (see "27 December 2026: assessment re-checked for renewal" below); the
+owner approved it for the two libc6 entries the same day (Q309 A).
 
 | Advisory | Package(s) | Current scan result |
 |---|---|---|
@@ -70,7 +78,10 @@ remain (nine package matches): CVE-2026-84243, CVE-2026-95619 and CVE-2026-10201
 | CVE-2026-19499 | libc6 | fixed in 2.41-12+deb13u5; base repinned and assessment removed 2026-12-03 (Q304 A) |
 | CVE-2026-95619 | GCC runtime packages including libstdc++6 | not-fixed |
 | CVE-2026-102010 | GCC runtime packages including libstdc++6 | not-fixed |
-| CVE-2026-84243 | libc6 | not-fixed; gettext accepts LANGUAGE paths (added 2026-10-31; libc6 2.41-12+deb13u5 since 2026-12-03) |
+| CVE-2026-84243 | libc6 | gettext accepts LANGUAGE paths (added 2026-10-31; libc6 2.41-12+deb13u5 since 2026-12-03); fixed in 2.41-12+deb13u6 (OSV, 2026-12-08); base repinned and assessment removed 2026-12-14 |
+| CVE-2026-136270 | libc6 | OUTPUT_CHARSET passed to setuid programs (2026-12-09; entry on 2.41-12+deb13u5, Q305 A); fixed in 2.41-12+deb13u6; base repinned and assessment removed 2026-12-14 |
+| CVE-2026-146837 | libc6 | wont-fix; catopen accepts LANG paths (2026-12-09; entry on 2.41-12+deb13u5, Q305 A). Since 2026-12-14 the entry is on 2.41-12+deb13u6, approved until 2027-01-02 (Q306 A); renewed until 2027-01-26 (Q309 A) |
+| CVE-2026-146838 | libc6 | wont-fix; MB_CUR_MAX 1 for the CP1255 locale (2026-12-09; entry on 2.41-12+deb13u5, Q305 A). Since 2026-12-14 the entry is on 2.41-12+deb13u6, approved until 2027-01-02 (Q306 A); renewed until 2027-01-26 (Q309 A). No Debian 13 fix; fixed in Debian 14 (glibc 2.43-10) |
 | CVE-2026-76844 | zlib1g | fixed in 1:1.3.dfsg+really1.3.1-1+deb13u1 (DSA-6613-1); base repinned and assessment removed 2026-11-12 (the gate still rejects any gz* write import) |
 | CVE-2026-95692 | libssl3t64 | not-fixed; AES-GCM-SIV IV length (added 2026-11-17); package removed from the Node images and assessment removed 2026-12-03 (Q304 A) |
 | CVE-2026-95691 | libssl3t64 | not-fixed; QUIC client CRYPTO frame use-after-free (added 2026-11-17); package removed from the Node images and assessment removed 2026-12-03 (Q304 A) |
@@ -85,6 +96,9 @@ Sources: [zlib](https://security-tracker.debian.org/tracker/CVE-2026-85091),
 [GCC allocation](https://security-tracker.debian.org/tracker/CVE-2026-95619),
 [GCC queue](https://security-tracker.debian.org/tracker/CVE-2026-102010),
 [glibc gettext](https://security-tracker.debian.org/tracker/CVE-2026-84243),
+[glibc OUTPUT_CHARSET](https://security-tracker.debian.org/tracker/CVE-2026-136270),
+[glibc catopen](https://security-tracker.debian.org/tracker/CVE-2026-146837),
+[glibc CP1255](https://security-tracker.debian.org/tracker/CVE-2026-146838),
 [zlib gz_write](https://security-tracker.debian.org/tracker/CVE-2026-76844),
 [OpenSSL GCM-SIV IV](https://security-tracker.debian.org/tracker/CVE-2026-95692),
 [OpenSSL QUIC client](https://security-tracker.debian.org/tracker/CVE-2026-95691),
@@ -221,7 +235,8 @@ the same way each month until a permanent fix ships.
 The owner approved, verbatim in the coordinator's chat on 3 Dec 2026: "Approve removing the unused OpenSSL, zlib and zstd libraries from the backend images and moving to the newer base, re-checked before release (Q304 A)".
 
 - Base: every service Dockerfile (all eleven, support-api included) and the EHR
-  migration target now start `FROM node-runtime`, a stage built from
+  migration target now start `FROM node-runtime`, a stage then built from (repinned
+  on 14 December 2026, see below)
   `gcr.io/distroless/nodejs22-debian13@sha256:ac59d472876898dec74a0299bda277f68805a6db49236f46157ed2c330b2db34`
   (pushed 2026-11-25; arm64 manifest `90088702...`, amd64 `08c6dd07...`). Versus
   `af2e7dd3...` it moves libc6 to 2.41-12+deb13u5, base-files to 13.8+deb13u8,
@@ -464,6 +479,68 @@ minors 3, 5 and 6 of its security review).
   change (copy the parent from `production-dependencies`), after which the check
   expects 0700.
 
+**14 December 2026: base repinned to libc6 2.41-12+deb13u6 and Node 22.24.0.**
+- Base: `node-runtime` in all eleven service Dockerfiles (and so the EHR migration
+  target) now starts from
+  `gcr.io/distroless/nodejs22-debian13@sha256:18cfb30cddc42315df630272b093422e18cc692168fc5c0d46b201a1735c250b`,
+  the `:latest` index uploaded 2026-12-09 21:24 UTC (arm64 manifest `d83d8e69...`,
+  amd64 `31ba7a7b...`). `scripts/verify-node-runtime-base.mjs` holds the digest; the
+  strip step and the busybox digest are unchanged.
+- What changed versus `ac59d472...`: three of the 22 layers. libc6 2.41-12+deb13u5 to
+  deb13u6 (DSA-6693-1; fixes CVE-2026-84243, CVE-2026-136270 and six other glibc
+  CVEs), libssl3t64 3.5.9-1~deb13u1 to 3.5.10-1~deb13u1 (still deleted by
+  `node-runtime`), and `nodejs/bin/node` 22.23.5 to 22.24.0 (the 2026-12-07 security
+  release, bundled OpenSSL 3.5.10, byte-identical to the signed linux-arm64
+  release). The GCC 14.2.0-19, zlib1g, libzstd1, tzdata 2026f, base-files,
+  ca-certificates and other layers are byte-identical, the config is unchanged and
+  no path is added or removed.
+- Re-checked on the new base: no setuid, setgid or file-capability entry, no locale
+  data or message catalogs, no shell; no ELF imports catopen, catgets, catclose or
+  wcsrtombs; node 22.24.0's only `setlocale` call is still the ICU query
+  `setlocale(LC_MESSAGES, NULL)`; node has no aligned new or PBDS content and its
+  checksum-verified source no forbidden pattern. The `node-runtime` stage was built
+  for linux/arm64 with BuildKit (QEMU): its export has 277 ELFs, equal to the pinned
+  layers less the six deleted, and node 22.24.0 in it, as uid 65532 with no network
+  and a read-only root, completed TLS 1.3 with a test CA (and refused without it),
+  AES-256-GCM and loaded the Argon2 prebuild, with no libssl, libcrypto, libz or
+  libzstd mapped.
+- Assessment: `elf_inventory` changes in eight base ELFs of every component
+  (`nodejs/bin/node`, `libc.so.6`, `ld-linux-aarch64.so.1`, `libmvec.so.1` and the
+  IBM1390, IBM1399, ISO-2022-CN-EXT and UHC gconv modules). CVE-2026-84243 and
+  CVE-2026-136270 are removed (fixed in deb13u6; Grype's 2026-12-09 report also gives
+  both as fixed in deb13u6). CVE-2026-146837 and CVE-2026-146838 (no Debian fix)
+  move to deb13u6 with the same basis and expiry (2027-01-02) and read PENDING OWNER
+  APPROVAL, so the gate refuses every image until the owner approves them (a quoted
+  decision later than Q305, which
+  `scripts/assess_production_runtime_test.py` requires). CVE-2026-95619 and
+  CVE-2026-102010 keep GCC 14.2.0-19. Details, commands and hashes are in
+  `security/libc6-deb13u6-runtime-evidence.json`.
+- Not done here: no Grype scan (its database host is not reachable from the
+  re-check), so the replay of the 2026-12-09 Grype rows stands in for it, and the CI
+  run of this change is the image-level re-check. OSV now also lists
+  CVE-2026-148716 (glibc RES_NOAAAA DNS read, crash only, published 2026-12-12, no
+  Debian fix, not rated in OSV) against both deb13u5 and deb13u6; if Grype rates it
+  High the gate refuses it, and it has no assessment. The resolver is in the
+  execution path (node imports `getaddrinfo`), so the only basis would be that
+  `RES_NOAAAA` is never set: nothing in this tree sets `RES_OPTIONS` or a
+  `resolv.conf` option, but a running task's `/etc/resolv.conf` has not been read.
+  The `CVE-2026-148716` section of the evidence file records what was checked and
+  what an entry would need. The build stages still use
+  `node:22-bookworm-slim` with Node 22.23.5 (same major); repinning them is separate.
+- Before merging: the owner must record a quoted decision later than Q305 for the
+  two deb13u6 entries (and for CVE-2026-148716 if CI's Grype scan rates it High).
+  Until then this change refuses every Node image. The current base's
+  CVE-2026-136270 entry (Q305 A) expires on 2026-12-23, after which the current
+  base is refused instead.
+
+**27 December 2026: assessment re-checked for renewal.** The base is unchanged and still
+`:latest`. Its layers were fetched again by digest, all 277 kept ELFs equal the reviewed
+inventory for the twelve components, and the four justifications were derived again and
+hold. Debian 13 has a fix for none of the four. The policy and the two GCC entries move to
+26 January 2027 under Q303 A. The two libc6 entries were approved only until 2 January
+2027 (Q306 A); the owner approved them until 26 January 2027 on 27 December (Q309 A). No Grype scan was run for the re-check; the pull request build
+runs it. Evidence: `security/libc6-deb13u6-recheck-runtime-evidence.json`.
+
 On 2026-11-19 Grype began reporting CVE-2026-123864, CVE-2026-123865,
 CVE-2026-123866 and CVE-2026-123872 (High) against node 22.23.4 in every Node
 image (for example the ehr-api job of PR #280), all fixed in the Node 22.23.5
@@ -600,6 +677,17 @@ expiry; the owner approved that re-binding (Q302 A). The current
 nginx-unprivileged images still ship 1.37.0-r31. If Alpine replaces -r32, the
 build fails with `unable to select packages` and the pin must move, as for
 libxml2 above.
+
+On 2026-12-17 the build scan began reporting CVE-2026-38753 and CVE-2026-38754
+(High, Alpine 3.24 data) against busybox, busybox-binsh and ssl_client
+1.37.0-r32, fixed in 1.37.0-r33 and 1.37.0-r34 (hid-system#439's gateway build).
+The owner approved pinning 1.37.0-r34 (Q307 A), but Alpine 3.24 published the
+fixed builds for x86_64 first, and the gateway builds for arm64; aarch64 served
+only -r32 until 1.37.0-r35 appeared on 2026-12-20. `gateway/Dockerfile` pins all three at
+1.37.0-r35, the newest fixed build Alpine publishes for aarch64, and
+`security/gateway-runtime.vex.json` is re-bound to the new `gateway/Dockerfile`
+hash (version 11) with no change to its statements, purls or expiry; the owner
+approved that re-binding (Q308 A).
 
 **3 December 2026: the gateway OpenVEX is not renewed (Q303 A).** Q303 A (quoted
 in full under "3 December 2026" above) allows renewing the gateway OpenVEX for up
@@ -867,7 +955,8 @@ cost about USD 63 a month (703 initial scans), and the release gate above
 already scans every image before publication; Inspector's one unique value was
 rescanning images already in production when a new vulnerability is published.
 `Daily image rescan` (`.github/workflows/daily-image-rescan.yml`) replaces that,
-at no AWS cost beyond a few S3 and ECR reads.
+at no AWS cost beyond a few S3 and ECR reads and the private findings report
+(well under USD 1 a month).
 
 Each day it:
 
@@ -904,15 +993,25 @@ The repository is public, so its issues, run summaries, logs and artifacts are
 too. The issue and the run summary therefore carry the status only (clean,
 findings or incomplete), the run link, the components scanned or not scanned and
 why, and the scanner version: never a component's findings, CVE, package,
-version or digest. The logs name the images, not their findings.
+version or digest. Why an image was not scanned is one of a fixed set of
+reasons (for example "ECR refused the pull" or "the image was not found in
+ECR"), never the tool's own error text, which can carry image references, paths
+or package names; that text is only in the private report. The logs name the
+images and give the same fixed reasons, not their findings.
 
 The findings, with the reason each is not covered, are in `report.md`. It is
-kept only encrypted: the job puts the report, results, live digests, scans and
-SBOMs into a tar file and encrypts it with `openssl cms` for the certificate in
-the repository variable `DAILY_RESCAN_REPORT_CERT`, then uploads only the
-encrypted file as the artifact `daily-image-rescan-report-<run id>-<attempt>`
-(30 days). Without that variable nothing detailed is kept, and the issue says so.
-To set it up once, keep the key off GitHub:
+kept encrypted in two places: the private AWS bucket and the encrypted artifact.
+The job puts the report, results, live digests, scans and SBOMs into one tar
+file on the runner. It encrypts that file with `openssl cms` for the
+certificate in the repository variable `DAILY_RESCAN_REPORT_CERT` and uploads
+only the encrypted file as the artifact
+`daily-image-rescan-report-<run id>-<attempt>` (30 days). It also saves the same
+tar file, `report.md` and an admin-shaped findings record to the private bucket
+(see "Private findings report (AWS)", 90 days). Without the certificate the run
+keeps no encrypted artifact; without the bucket nothing goes to AWS; without
+either nothing detailed is kept, and the issue says so. The plaintext tar file
+and findings record are removed from the runner before the job ends.
+To set up the artifact once, keep the key off GitHub:
 
 ```sh
 openssl req -x509 -newkey rsa:4096 -nodes -days 730 -subj '/CN=hid daily image rescan' \
@@ -928,7 +1027,7 @@ repository secret `DAILY_RESCAN_FINDINGS_KEY` (any long random value): the issue
 then holds a keyed hash of the findings, which nobody without the key can match
 against a guessed list. Without it, the issue comments only when the status
 changes, and new findings in a run already failing for findings show only in
-that run's encrypted report.
+the private findings report and that run's encrypted artifact.
 
 ### How to read a finding
 
@@ -949,7 +1048,7 @@ each image's own revision next to the rules' revision so the two can be told apa
 
 ### Access
 
-The job's only AWS role is the read-only release-read role
+The scan's only AWS role is the read-only release-read role
 (`vars.PRODUCTION_RELEASE_READ_ROLE_ARN`, default
 `hid-staging-github-release-read`), assumed once for both of its AWS calls: it
 reads the release index (`s3:GetObject` and `s3:GetObjectVersion` on
@@ -961,7 +1060,10 @@ workflow also needs, names the key) and pulls the images
 `staging/hid/*` workload repositories). It cannot push an image, write the
 release state or deploy. It trusts the backend repository's
 `staging-novu-ci-20261005` branch and the frontend repository's `main` branch.
-No build or deploy role is used, and no session policy is involved.
+No build or deploy role is used, and no session policy is involved. The only
+other role, assumed after the scan, is the status writer, which may only write:
+the status record and heartbeat, and the private findings report (see "Status
+record for the admin page (AWS)" and "Private findings report (AWS)").
 
 The ECR pull permission is an IAM change on `dev`, branch
 `claude/release-read-ecr-pull`, which adds those four ECR actions to the
@@ -971,9 +1073,10 @@ rescan"). It must be applied to production before the rescan can pull: until
 then the ECR login step is refused, and the run reports itself incomplete,
 with the tracking issue saying no assurance was given.
 
-The rescan job has `id-token: write` for its one `configure-aws-credentials`
-step. The workflow starts every `run` step without the OIDC request variables,
-so no tool picks the token up from its environment, but that is a mitigation,
+The rescan job has `id-token: write` for its two `configure-aws-credentials`
+steps (the release-read role here, and the status-writer role below); no other
+job in the workflow has it. The workflow starts every `run` step without the
+OIDC request variables, so no tool picks the token up from its environment, but that is a mitigation,
 not a boundary: a step that is taken over (a scanner, the Grype database, image
 content) runs as a user with passwordless sudo on the runner and can reach the
 token through it. The gate's own scanners run in a job without `id-token`.
@@ -990,6 +1093,117 @@ build role's trust to its own workflows (for example by adding
 `job_workflow_ref` to the OIDC subject it trusts, so only
 `production-backend-images.yml` and `staging-backend-images.yml` can assume
 it).
+
+### Status record for the admin page (AWS)
+
+After publishing the status, the rescan job writes a counts-only status record
+to the SSM String parameter `/hid/production/ops/daily-image-rescan`, which the
+admin System health page reads. When the rescan completed (status `clean` or
+`findings`, not `incomplete`), it also puts the CloudWatch metric `HID/Ops`
+`DailyImageRescanCompleted` (value 1) as a heartbeat; its alarm treats missing
+data as breaching over 36 hours, so it pages when no completed rescan has
+reported for 36 hours, including when every run since was incomplete. The record is
+`{"status","generatedAt","scannedCount","notScannedCount","grypeDbBuilt","approvalsExpireAt","findingsHigh","findingsCritical"}`:
+no image names, digests, CVEs or reasons. `approvalsExpireAt` is the earliest
+expiry among the approvals the gates enforce that are still in force at the
+run's `generatedAt`: the production runtime assessment's `expires_at` and, while
+it is in force, any per-finding `expires_at`, the gateway OpenVEX
+`hid_expires_at`, and each npm audit exception's `expires_at`. An approval that
+has already lapsed, or whose expiry cannot be read, approves nothing and is left
+out (so after 2026-12-12 the lapsed gateway OpenVEX no longer pins the date to
+the past); the rescan reports any finding it no longer covers. It is null when
+no approval is in force.
+
+The uncovered High and Critical counts are not public. The record is built from
+`results.json` inside the rescan job into a file on the runner, and goes only to
+AWS: it is not in the job outputs, the run summary, any step's environment or
+the log (the step prints only that it wrote the record). The public summary and
+the issue carry the status alone, as before.
+
+The job assumes the role in the repository variable `RESCAN_STATUS_ROLE_ARN`
+(Terraform role `hid-production-rescan-status-writer` on `dev`, which may only
+put that parameter, metric data in the `HID/Ops` namespace (IAM can limit
+`cloudwatch:PutMetricData` by namespace, not by metric name) and the private
+findings report's objects (below), and trusts only this workflow's
+`job_workflow_ref` on `staging-novu-ci-20261005`), with its credentials in step
+outputs held only by the write step. While the variable is empty, the step is
+skipped with a notice. A failed write is a warning and does not change the
+job's result; the heartbeat alarm notices it instead. A run that never reaches
+the rescan job's steps writes no record, so the admin page shows the previous
+one, which it reports as missed after 36 hours. The write happens in the
+rescan job, which already holds an OIDC token, so the report job keeps no
+`id-token` and the workflow adds no job to those that could use the build role
+(see "Access"). The rescan job runs the scanners before this write, so a step
+taken over there could also forge this record and the latest findings report
+(below); it cannot read either, and gains nothing else from the status-writer
+role.
+
+### Private findings report (AWS)
+
+So the owner and the admin page can see the findings without the certificate's
+key, the rescan job also saves the detail to a private S3 bucket, named in the
+repository variable `RESCAN_REPORT_BUCKET` (in production
+`hid-production-rescan-reports-659225405023-eu-west-1`, created by Terraform on
+`dev`). Each run writes, after the status record is built:
+
+- `reports/daily/<YYYY/MM/DD>/<run id>-<attempt>/findings.json`: the findings
+  record (schema `hid.daily-image-rescan-findings/v1`). It has the status and
+  the same counts as the status record; each image, whether it was scanned (with
+  a fixed code if not), its revision and digest prefix; and each uncovered High
+  or Critical finding: the service, CVE or GHSA id, severity, package and its
+  type, installed version, fix state and fixed-in versions, a fixed code for why
+  it is not covered (for example `NOT_ASSESSED` or `ASSESSMENT_EXPIRED`) and an
+  advisory link (https on a short list of advisory sites only, otherwise none).
+  Critical findings come first; at most 1000 rows and 1 MB, with the total. A
+  finding the admin page could not read (no recognised id, package or installed
+  version) is counted in the total but not listed, so the page says the list is
+  incomplete. It has no tool error text, image references, full digests, purls or task
+  definitions; those are in the other two files;
+- `reports/daily/<YYYY/MM/DD>/<run id>-<attempt>/report.md`: the report, as in
+  the artifact;
+- `reports/daily/<YYYY/MM/DD>/<run id>-<attempt>/evidence.tar.gz`: the same tar
+  file the artifact encrypts (results, live digests, scans, SBOMs and
+  assessments);
+- `reports/latest.json`: a copy of that run's `findings.json`, replaced every
+  run, and only once the three files above are saved. It is the only object the
+  admin page reads.
+
+The dated files are written once: each upload sends `If-None-Match: *`, and the
+bucket policy refuses any other write there. Every object is encrypted with
+SSE-KMS under the release KMS key (`RELEASE_KMS_KEY_ARN`, with the S3 bucket
+key), and every upload checks that the bucket belongs to account
+`659225405023`. The dated files expire after 90 days, and earlier versions of
+`latest.json` are kept for 30 days. The artifact is still kept for 30 days.
+
+Who can read it:
+
+- the owner, in the AWS console: S3, the bucket, `reports/daily/`, the day and
+  run, then Open `report.md` or `findings.json`, or Download `evidence.tar.gz`;
+- identity-api, for the admin System health page (platform admins only), reads
+  `reports/latest.json` and nothing else;
+- the status writer may put these objects but cannot read or list the bucket,
+  so a step taken over in the rescan job cannot read past reports; the bucket
+  policy also denies reads to the release-read role. Nothing on GitHub can read
+  it.
+
+Nothing of the report reaches the public run. The output of every `aws` call is
+discarded, because AWS error text can carry ARNs, keys and the account; the log
+shows only a fixed warning when the save fails. The report's files and their
+contents are never printed, and the report job has no AWS access. The bucket
+name, the KMS key ARN and the account are not secret: they are published here,
+and the save step's environment shows them in the run log.
+
+To turn it on, once Terraform has created the bucket and the grants:
+
+```sh
+gh variable set RESCAN_REPORT_BUCKET --body hid-production-rescan-reports-659225405023-eu-west-1
+```
+
+While the variable is empty, the step is skipped with a notice and only the
+status record is written. A failed save is a warning and does not change the
+job's result or stop the status record; `latest.json` then stays at the last
+run that saved, and the admin page shows that run's date. The bucket holds a
+few GB at most and uses no new KMS key, so it costs about USD 0.10 a month.
 
 ### Schedule and gaps
 
