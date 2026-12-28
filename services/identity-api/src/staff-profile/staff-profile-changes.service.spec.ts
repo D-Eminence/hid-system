@@ -1,4 +1,5 @@
 jest.mock('jose', () => ({ createRemoteJWKSet: jest.fn(), jwtVerify: jest.fn(), SignJWT: jest.fn() }));
+import * as telemetry from '@hid/server-telemetry';
 import { Logger, UnauthorizedException } from '@nestjs/common';
 import type { AuthSessionAuditService } from '../auth/auth-session-audit.service';
 import type { LocalAuthProvider } from '../auth/local-auth.provider';
@@ -175,6 +176,20 @@ describe('StaffProfileChangesService.changePassword (SX-6)', () => {
     expect(changed.answer.changed).toBe(true);
     expect(s.tokens.renewSignIn).toHaveBeenCalledTimes(1);
   });
+
+  it.each([['refused', async () => ({ outcome: 'definitive_failure' }), [['PASSWORD_UPDATED_EMAIL_SEND_FAILED']]],
+    ['failing', async () => { throw new Error('notification down'); }, [['PASSWORD_UPDATED_EMAIL_SEND_FAILED', { sqlstate: undefined }]]],
+    ['accepted', async () => ({ outcome: 'accepted' }), []]] as const)(
+    'a %s password-updated email leaves the change as it is; only a failed one is logged, under its fixed code', async (_case, deliver, reported) => {
+      spyOnLogs();
+      const report = jest.spyOn(telemetry, 'reportAbnormality').mockImplementation(() => undefined);
+      const s = setup();
+      s.notification.deliverPasswordUpdated.mockImplementationOnce(deliver as never);
+      await expect(s.service.changePassword(request(), { currentPassword: CURRENT, newPassword: NEW }, KEY)).resolves.toBeDefined();
+      await s.service.settleConfirmations();
+      expect(report.mock.calls).toEqual(reported);
+      report.mockRestore();
+    });
 
   it('no password in any log, in a success and in each refusal', async () => {
     const logged = spyOnLogs();

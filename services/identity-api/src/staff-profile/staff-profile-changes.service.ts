@@ -76,7 +76,8 @@ function iso(value: Date | string): string {
 export class StaffProfileChangesService implements BeforeApplicationShutdown {
   private readonly logger = new Logger(StaffProfileChangesService.name);
   /** "Your Health ID password was updated": sent after the change answers, never waited for. */
-  private readonly confirmations = new AfterResponseTasks(this.logger, 'Password-updated email could not be sent');
+  private readonly confirmations = new AfterResponseTasks(this.logger,
+    'Password-updated email could not be sent', 'PASSWORD_UPDATED_EMAIL_SEND_FAILED');
 
   constructor(
     private readonly database: DatabaseService,
@@ -275,6 +276,7 @@ export class StaffProfileChangesService implements BeforeApplicationShutdown {
       const delivery = await this.notification.deliverPasswordUpdated({
         challengeId: changeId, recipient, ...(firstName ? { firstName } : {}), correlationId,
       });
+      this.confirmations.reportDelivery(delivery);
       if (delivery.outcome !== 'accepted') {
         this.logger.warn(`Password-updated email was not accepted (correlation ${correlationId}, `
           + `outcome ${delivery.outcome}${delivery.safeCode ? `, code ${delivery.safeCode}` : ''})`);
