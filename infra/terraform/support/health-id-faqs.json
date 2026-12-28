@@ -85,7 +85,7 @@
         "register as health worker",
         "sign up as receptionist"
       ],
-      "answer": "Staff accounts are created by invitation, not by self sign-up. 1. Ask your facility administrator to invite you: they open Staff & access, choose Invite staff and enter your name, work email and role. 2. Open the link in the invitation email. It opens Accept invitation on your product site, for example https://ehr.staging.healthidentitydirectory.com/provider/invitation, where you set your password (you can also enter your email and the 6-digit invitation code there). 3. Sign in and set up an authenticator app when asked. Already work at another Health ID facility? Sign in and accept with your existing account. If your facility is not on Health ID yet, it registers first with Set up your facility, for example https://ehr.staging.healthidentitydirectory.com/provider/enroll.",
+      "answer": "Staff accounts are created by invitation, not by self sign-up. 1. Ask your facility administrator to invite you: they open Staff & access, choose Invite staff and enter your name, work email and role. 2. Open the link in the invitation email. It opens Accept invitation on your product site, for example https://ehr.staging.healthidentitydirectory.com/provider/invitation, where you set your password (you can also enter your email and the 6-digit invitation code there). 3. Sign in with your work email and that password. Already work at another Health ID facility? Sign in and accept with your existing account. If your facility is not on Health ID yet, it registers first with Set up your facility, for example https://ehr.staging.healthidentitydirectory.com/provider/enroll.",
       "action_url": "https://ehr.staging.healthidentitydirectory.com/provider/invitation",
       "source": "health apps/patient-web ehr-blue/departments/staff/InviteCard.tsx; BlueStaffInvitation; BlueSignIn.tsx",
       "confirmation_required": null
@@ -461,7 +461,7 @@
         "Change my profile information",
         "Update my Health ID details"
       ],
-      "answer": "Open Profile to review your current details. The patient profile shows identity information rather than offering unrestricted editing. Contact Health ID support for identity or contact corrections; the care facility handles clinical-record corrections. Your Access PIN, emergency contacts and account deletion are also on Profile. Open: https://staging.healthidentitydirectory.com/profile",
+      "answer": "Open Profile to review your current details. You can change your own email and phone number there; have your password ready. Contact Health ID support to correct your name or date of birth; the care facility handles clinical-record corrections. Your Access PIN, emergency contacts and account deletion are also on Profile. Open: https://staging.healthidentitydirectory.com/profile",
       "action_url": "https://staging.healthidentitydirectory.com/profile",
       "source": "frontend ProfilePage and SettingsPage",
       "confirmation_required": null
@@ -478,7 +478,7 @@
         "login",
         "how to signin"
       ],
-      "answer": "Patients sign in at https://staging.healthidentitydirectory.com/sign-in with email, phone or Health ID and password, or with Google. Staff sign in on the site of the product they use, for example https://ehr.staging.healthidentitydirectory.com/provider/sign-in for Health ID EHR (Lab, Pharmacy, Migrate and Outreach have their own), with their work email and password and then a code from their authenticator app. A patient account and a staff account are separate: use the page for yours.",
+      "answer": "Patients sign in at https://staging.healthidentitydirectory.com/sign-in with email, phone or Health ID and password, or with Google. Staff sign in on the site of the product they use, for example https://ehr.staging.healthidentitydirectory.com/provider/sign-in for Health ID EHR (Lab, Pharmacy, Migrate and Outreach have their own), with their work email and password. A patient account and a staff account are separate: use the page for yours.",
       "action_url": "https://staging.healthidentitydirectory.com/sign-in",
       "source": "health apps/patient-web ehr-blue/frame/auth/BlueSignIn.tsx; productHostname.ts; routes/SignIn.tsx",
       "confirmation_required": null
@@ -497,7 +497,7 @@
         "my work account is locked",
         "cant login as staff"
       ],
-      "answer": "Use the staff sign-in page of the site your facility uses, for example https://ehr.staging.healthidentitydirectory.com/provider/sign-in, with your work email, not a patient Health ID. Wrong password: choose Forgot password? on that page. If it says your account has no active facility, your facility administrator must invite you or restore your access in Staff & access. If the authenticator code is refused, set your phone clock to automatic and use the newest code, or use a recovery code. Still stuck? Email support from your work email.",
+      "answer": "Use the staff sign-in page of the site your facility uses, for example https://ehr.staging.healthidentitydirectory.com/provider/sign-in, with your work email, not a patient Health ID. Wrong password: choose Forgot password? on that page. If it says your account has no active facility, your facility administrator must invite you or restore your access in Staff & access. After several wrong tries, wait 15 minutes. You don't need an authenticator app. Still stuck? Email support from your work email.",
       "action_url": "https://ehr.staging.healthidentitydirectory.com/provider/sign-in",
       "source": "health apps/patient-web ehr-blue/frame/auth/BlueSignIn.tsx; productHostname.ts; staff/routes/SignIn.tsx NO_ACTIVE_FACILITY_MEMBERSHIP",
       "confirmation_required": null
@@ -556,7 +556,7 @@
         "new phone authenticator",
         "2 step verification"
       ],
-      "answer": "Staff accounts need a code from an authenticator app at sign-in. The first time, the sign-in page shows a QR code to scan with your authenticator app (you may first get a code by email), then shows recovery codes: store them offline. If a code is refused, set your phone clock to automatic and use the newest code. Lost or changed your phone? Sign in with one of your recovery codes; each works once. With none left, ask your facility administrator or email Health ID support from your work email. Never share codes in this chat.",
+      "answer": "You don't need an authenticator app for Health ID now. Staff sign in with their work email and password on the site their facility uses. Patients sign in with email, phone or Health ID and password, or with Google. If a page asks for a 6-digit code, for example to reset a password, the code comes by email: check spam or junk and use only the newest one. If you lost a phone or computer where you were signed in, change your password and email Health ID support. Never share codes or passwords in this chat.",
       "action_url": null,
       "source": "health apps/patient-web staff/routes/SignIn.tsx STAFF_MFA_NOTICE; mfa/RecoveryCodes.tsx",
       "confirmation_required": null
@@ -574,7 +574,7 @@
         "no sms code",
         "email code not received"
       ],
-      "answer": "Codes go to the email or phone on the account (for staff, the verified work contact). Wait a minute, check spam or junk, check the email or phone you typed, then ask for a new code and use only the newest one; codes expire after a short time. Authenticator app codes are made on your phone, not sent. Never share a code with anyone, including this chat. If codes still do not arrive, email Health ID support.",
+      "answer": "Codes come by email, to the email on the account (for staff, the work email). Health ID doesn't send codes by text message now. Wait a minute, check spam or junk, check what you typed, then ask for a new code and use only the newest one; codes expire after a short time. Never share a code with anyone, including this chat. If codes still do not arrive, email Health ID support.",
       "action_url": null,
       "source": "health routes/Recovery.tsx; BlueRecovery.tsx; Enrollment.tsx",
       "confirmation_required": null
