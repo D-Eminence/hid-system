@@ -126,3 +126,21 @@ test('EARN-1 E4 provisional 0213: E3\'s 0212 is still required, and E4 is accept
   configuration.components.migration.count--;
   await assert.rejects(verifyMachineConfiguration(configuration), /missing migration prefix/);
 });
+test('EARN-1 E5 provisional 0214: E4\'s 0213 is still required, and E5 is accepted only by its own name', async () => {
+  for (const mutation of [
+    // Without E4's file 0213 is a missing prefix inside EARN-1's block (it is not in the gap before 0210).
+    c => { c.migration.files.splice(c.migration.files.findIndex(f => f.name === '0213_partner_commission_ledger.sql'), 1); c.migration.count--; },
+    // E5's file under another name.
+    c => { c.migration.files.find(f => f.name === '0214_partner_payments_and_reports.sql').name = '0214_partner_payments_x.sql'; },
+    // E5's file without its record.
+    c => { c.migration.files.splice(c.migration.files.findIndex(f => f.name === '0214_partner_payments_and_reports.sql'), 1); c.migration.count--; c.migration.last = '0213'; },
+  ]) {
+    const configuration = await loadConfiguration(); mutation(configuration.components);
+    await assert.rejects(verifyMachineConfiguration(configuration));
+  }
+  const configuration = await loadConfiguration();
+  configuration.components.migration.files.splice(
+    configuration.components.migration.files.findIndex(f => f.name === '0213_partner_commission_ledger.sql'), 1);
+  configuration.components.migration.count--;
+  await assert.rejects(verifyMachineConfiguration(configuration), /missing migration prefix/);
+});
