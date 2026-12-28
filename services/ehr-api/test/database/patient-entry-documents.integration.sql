@@ -42,7 +42,9 @@
 --      table a new command locks has the owner's FOR ALL policy, and the
 --      locking commands ran above under this database's owner (which the
 --      suite names); the runtime cannot lock a file row.
---  10. Chat evidence: patient_entry_document is a source kind of both chunk
+--  10. Chat evidence: the chat's document query, as ehr-api sends it, answers
+--      a file with its record, after every other document;
+--      patient_entry_document is a source kind of both chunk
 --      tables; ehr-api's cleanup statement (withdrawnPatientEntryDocumentChunksSql)
 --      deletes a removed record's file vectors under the patient's
 --      row-level security and keeps an available file's.
@@ -738,6 +740,75 @@ begin
      or exists (select 1 from ehr.patient_entry_document_scan_events) then
     raise exception 'O reads S''s file''s reading or scan';
   end if;
+end $$;
+reset role;
+
+-- 8 (cont.) The chat's document query (attachmentTextQuery('patient', true),
+-- this exact text) as S: the file with the record it is on and the date S
+-- gave for it, after every other document (an imported one that is years
+-- older); nothing of it for another patient.
+insert into migration.runs (id, source_system, source_snapshot, mode, status, started_by) values
+  ('e7e10000-0000-4000-8000-000000000001', 'files-test', 'files-test', 'stage', 'running', 'synthetic-test');
+insert into ehr.imported_medical_records (id, patient_id, author_account_id, origin, current_version_id, source_run_id,
+  source_payload, source_sha256, source_created_at, source_updated_at) values
+  ('e7e20000-0000-4000-8000-000000000001', 'e7b10000-0000-4000-8000-000000000001', 'e7a10000-0000-4000-8000-000000000001',
+   'patient-provided', 'e7e20000-0000-4000-8000-000000000002', 'e7e10000-0000-4000-8000-000000000001',
+   '{"title": "Imported letter", "info_type": "other"}', repeat('a', 64), '2019-01-01', '2019-01-01');
+insert into ehr.imported_medical_record_versions (id, record_id, patient_id, version_no, author_account_id, origin,
+  source_payload, source_sha256, source_created_at) values
+  ('e7e20000-0000-4000-8000-000000000002', 'e7e20000-0000-4000-8000-000000000001', 'e7b10000-0000-4000-8000-000000000001', 1,
+   'e7a10000-0000-4000-8000-000000000001', 'patient-provided', '{"record": "Imported letter"}', repeat('b', 64), '2019-01-01');
+insert into ehr.imported_medical_record_files (id, record_id, patient_id, uploader_account_id, source_payload,
+  source_sha256, source_created_at) values
+  ('e7e30000-0000-4000-8000-000000000001', 'e7e20000-0000-4000-8000-000000000001', 'e7b10000-0000-4000-8000-000000000001',
+   'e7a10000-0000-4000-8000-000000000001', '{"original_file_name": "letter.pdf"}', repeat('a', 64), '2019-01-01');
+set local role hid_ehr_api_runtime;
+do $$
+declare
+  document_query constant text := $q$with files as (select 'attachment' kind,null::uuid facility_id,f.id,f.patient_id,f.source_created_at,
+ f.source_payload->>'original_file_name' title,b.storage_bucket,b.storage_key,b.object_version_id,b.sha256_hex,b.size_bytes,
+ s.result scan_result,s.detected_media_type,s.sequence_id scan_sequence,
+ x.status,x.job_id,x.next_token,x.extracted_text,x.minimum_confidence,x.unclear_lines,x.page_count,x.started_at,x.updated_at,x.updated_at::text updated_at_token
+ from ehr.imported_medical_record_files f left join ehr.imported_attachment_bindings b on b.file_id=f.id and b.patient_id=f.patient_id
+ left join lateral(select result,detected_media_type,sequence_id from ehr.imported_attachment_scan_events
+ where file_id=b.file_id and patient_id=b.patient_id and sha256_hex=b.sha256_hex and object_version_id=b.object_version_id
+ order by sequence_id desc limit 1) s on true
+ left join ehr.patient_attachment_extractions x on x.file_id=b.file_id and x.patient_id=b.patient_id
+ and x.object_version_id=b.object_version_id and x.sha256_hex=b.sha256_hex and x.extractor_version=1
+ where f.patient_id=$1
+ union all select 'document' kind,d.facility_id,d.id,d.patient_id,d.created_at,d.original_file_name,
+ d.storage_bucket,d.storage_key,d.object_version_id,d.sha256_hex,d.size_bytes,
+ case when d.scan_status='clean' then 'clean' else d.scan_status end,d.detected_media_type,null::bigint,
+ x.status,x.job_id,x.next_token,x.extracted_text,x.minimum_confidence,x.unclear_lines,x.page_count,x.started_at,x.updated_at,x.updated_at::text
+ from ehr.documents_effective d left join ehr.patient_document_extractions x on x.file_id=d.id and x.patient_id=d.patient_id
+ and x.object_version_id=d.object_version_id and x.sha256_hex=d.sha256_hex and x.extractor_version=1
+ where d.patient_id=$1 and d.status='available' and d.classification='phi'
+ union all select 'patient_entry_document' kind,null::uuid facility_id,d.id,d.patient_id,d.created_at,d.original_file_name,
+ d.storage_bucket,d.storage_key,d.object_version_id,d.sha256_hex,d.size_bytes,
+ d.scan_status,d.detected_media_type,null::bigint,
+ x.status,x.job_id,x.next_token,x.extracted_text,x.minimum_confidence,x.unclear_lines,x.page_count,x.started_at,x.updated_at,x.updated_at::text
+ from ehr.patient_entry_documents_effective d left join ehr.patient_entry_document_extractions x on x.file_id=d.id and x.patient_id=d.patient_id
+ and x.object_version_id=d.object_version_id and x.sha256_hex=d.sha256_hex and x.extractor_version=1
+ where d.patient_id=$1 and d.status='available') select files.*,entry.* from files left join lateral(select pe.id entry_id,pe.title entry_title,
+ pe.facility_name entry_place,pe.notes entry_notes,(pe.occurred_on::timestamp at time zone 'UTC') entry_date
+ from ehr.patient_entry_documents f join ehr.patient_entries pe on pe.id=f.entry_id and pe.patient_id=f.patient_id and pe.status='active'
+ where files.kind='patient_entry_document' and f.id=files.id) entry on true where($2::uuid[] is null or id=any($2::uuid[])) order by (kind='patient_entry_document'),source_created_at desc,kind,id desc limit 201$q$;
+  document_row record;
+  answered text := '';
+begin
+  perform pg_temp.as_p(1, 'e7-chat-documents-1');
+  for document_row in execute document_query using 'e7b10000-0000-4000-8000-000000000001'::uuid, null::uuid[] loop
+    answered := answered || format('%s|%s|%s|%s|%s|%s;', document_row.kind, document_row.status, document_row.entry_id,
+      document_row.entry_title, (document_row.entry_date at time zone 'UTC')::date, document_row.extracted_text);
+  end loop;
+  if answered <> format('attachment|||||;patient_entry_document|ready|%s|Malaria test|2026-10-20|Page 1: Malaria RDT positive;',
+       (select id from e7_ids where name = 'entry_s')) then
+    raise exception 'The chat''s documents: %', answered;
+  end if;
+  perform pg_temp.as_p(4, 'e7-chat-documents-2');
+  for document_row in execute document_query using 'e7b10000-0000-4000-8000-000000000001'::uuid, null::uuid[] loop
+    raise exception 'O reads S''s documents for the chat';
+  end loop;
 end $$;
 reset role;
 

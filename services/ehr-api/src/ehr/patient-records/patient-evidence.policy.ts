@@ -885,6 +885,18 @@ export function isSensitiveDiagnosisCode(code: unknown, codeSystem: unknown): bo
  */
 const withoutCode = (f: Record<string, unknown>) => text(f.code).trim() === '';
 
+/**
+ * Whether a record the patient added (0181) stays out of their chat: it names its test, scan, medicine or condition in
+ * its title, whatever type the patient chose, or in its place or notes; the same three lists read all three texts of
+ * every type. The name-only rule above does not apply: no record the patient adds carries a code, so it would leave out
+ * every test they add. A photo or file on such a record (0183) follows it: patient-attachment-text.service.ts asks this
+ * before a file is read by machine, and patientEvidence() before one is shown.
+ */
+export function isSensitivePatientEntry(entry: { title: unknown; place: unknown; notes: unknown }): boolean {
+  return [entry.title, entry.place, entry.notes].map(text).some(value =>
+    isSensitiveTest(value) || SENSITIVE_CONDITION.test(value) || SENSITIVE_MEDICINE.test(value));
+}
+
 function sensitive(record: Evidence): boolean {
   const f = record.fields;
   if ((record.kind === 'lab_result' || record.kind === 'investigation') && withoutCode(f)) return true;
@@ -905,12 +917,8 @@ function sensitive(record: Evidence): boolean {
     case 'diagnosis': return SENSITIVE_CONDITION.test(text(f.condition)) || SENSITIVE_CONDITION.test(record.title)
       || isSensitiveDiagnosisCode(f.code, f.codeSystem);
     case 'prescription': return SENSITIVE_MEDICINE.test(text(f.medication)) || SENSITIVE_MEDICINE.test(record.title);
-    // A record the patient added (0181) names its test, scan, medicine or condition in its title, whatever
-    // type the patient chose, or in its place or notes; the same three lists read all three texts of every type. The
-    // name-only rule above does not apply: no record the patient adds carries a code, so it would leave out every test
-    // they add.
-    case 'patient_entry': return [record.title, text(f.place), text(f.notes)].some(value =>
-      isSensitiveTest(value) || SENSITIVE_CONDITION.test(value) || SENSITIVE_MEDICINE.test(value));
+    case 'patient_entry': return isSensitivePatientEntry({ title: record.title, place: f.place, notes: f.notes });
+    // A photo or file on such a record (0183) goes with its record (patientEvidence); its own text is a document's.
     default: return false;
   }
 }
@@ -1052,8 +1060,11 @@ export function profileFields(profile: PatientProfileInput, today: Date) {
 
 export function patientEvidence(records: Evidence[], profile: PatientProfileInput, today: Date): Evidence[] {
   const result: Evidence[] = [];
+  // A photo or file the patient added (0183) is shown only with the record it is on: left out when that record is left
+  // out, and when it is not in this snapshot at all (removed meanwhile, or beyond the snapshot's page limit).
+  const entries = new Set(records.filter(r => r.kind === 'patient_entry' && !excluded(r)).map(r => r.id));
   for (const record of records) {
-    if (excluded(record)) continue;
+    if (excluded(record) || (record.kind === 'patient_entry_document' && !entries.has(text(record.fields._entryId)))) continue;
     let fields = internal(record.fields);
     let { title, provenance, quality } = record;
     const allowed = PATIENT_FIELDS[record.kind];
