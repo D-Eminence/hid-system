@@ -346,7 +346,7 @@ describe('scrubEvent tag rules', () => {
     '/api/v1/patients/HID12345678', '/api/v1/patients?nin=12345678901', 'api/v1/patients', '/api/v1/patients/',
     '/api/v1//x', '/api/v1/patients/:pid with Adaeze', '/api/v1/cards/abc 123', '/api/v1/*splat', `/${'a'.repeat(201)}`,
     '/api/v1/patients/+2348031234567', '/api/v1/:1', '/api/v1/adaeze@example.com',
-    // Rahman's review of #396 (4 Dec): each of these passed the earlier rule.
+    // A review of #396 (4 Dec): each of these passed the earlier rule.
     '/api/v1/patients/HID-7K9M2PQR', '/api/v1/search/Adaeze', '/api/v1/search/adaeze.okonkwo',
     '/api/v1/patients/HID-7K9M2PQR/notes', '/api/v1/patients/abc12', '/api/v1/lab_results', '/api/v1/report.csv',
     // UUIDs of every version and variant, either case, including the all-letter max UUID.
