@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { comparable, itemIsSensitive, SENSITIVE_BRANDS, SENSITIVE_GENERICS, SENSITIVE_WORD_PATTERNS, textIsSensitive,
-  valueIsSensitive } from './sensitive-classes';
+import { comparable, itemIsSensitive, SENSITIVE_BRANDS, SENSITIVE_GENERICS, SENSITIVE_WORD_PATTERNS, SENSITIVE_WORDS,
+  textIsSensitive, valueIsSensitive } from './sensitive-classes';
 
 /**
  * 0172's ocr.learning_value_sensitive is the database's own copy of this list (review of 2026-11-12: the database
@@ -77,6 +77,9 @@ describe('the terms the database suite runs, against ocr-api\'s copy', () => {
       const alone = new RegExp(`(?<![a-z])(?:${pattern})(?![a-z])`);
       return !plain.some((term) => alone.test(term));
     })).toEqual([]);
+  });
+  it('is in pieces short enough for Node to optimise', () => {
+    expect(SENSITIVE_WORDS.filter((words) => words.source.length > 16_000)).toEqual([]);
   });
   it('uses only what both dialects read alike', () => {
     for (const pattern of SENSITIVE_WORD_PATTERNS) {

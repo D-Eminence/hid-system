@@ -363,7 +363,7 @@ describe('sensitive classes', () => {
   it('leaves ordinary items alone', async () => {
     expect(await readingMayLearn(payload([medicine(1, { name: 'Amoxicillin', strength: '500mg' }),
       lab(2, { test: 'FBC' }), { id: id(3), kind: 'diagnosis', asWritten: 'Malaria', fields: {} }]))).toBe(true);
-    expect(SENSITIVE_CLASSES_VERSION).toBe('hid.ocr.sensitive/v6');
+    expect(SENSITIVE_CLASSES_VERSION).toBe('hid.ocr.sensitive/v7');
   });
   it.each(['Atripla', 'Truvada 1 tab daily', 'TRUVADA', 'Kaletra 2 tabs bd', 'Aluvia', 'Descovy', 'Biktarvy',
     'Triumeq', 'Combivir', 'Trizivir', 'Symfi Lo', 'Odefsey', 'Genvoya', 'Stribild', 'Juluca', 'Dovato', 'Duovir-N',

@@ -279,7 +279,7 @@ begin
     from (values
       ('ocr.record_correction_observations(uuid,jsonb)', '6e8a1d048b4c8ca6afb687bc9e696e60'),
       ('ocr.purge_worker_source_document(uuid,integer,text)', 'b72d21e81fa6f443294720ba896c6ec4'),
-      ('ocr.learning_value_sensitive(text)', '4d0935ca875c6cec9fa23ab3eeda008b'),
+      ('ocr.learning_value_sensitive(text)', '24fe56f360e614f7b4c7de00bee0fa2d'),
       ('ocr.learning_plain_value(text)', 'baa4043dc12d783c978c1972caeeac2b'),
       ('ocr.learning_item_teaches(uuid,text,text)', '80f5de37ae4fc7350ba3cfdda94ace41'),
       ('ocr.learning_review_document(uuid)', '29e6213b68ff8f182edeccdde76b358f'),
@@ -491,15 +491,18 @@ as $$
                         where validation.job_id = job.id and validation.extraction_id = extraction.id))
 $$;
 
--- Whether any reading or review of a document touches a sensitive class. The
--- OCR functions' owner reads the session facility's rows. Granted to no role.
+-- Whether any reading or review of a document touches a sensitive class. Each
+-- different text is looked at once (union, materialized): every review repeats
+-- its reading, and six reviews of 100 items took longer than the 3 seconds
+-- ocr-api allows. The OCR functions' owner reads the session facility's rows.
+-- Granted to no role.
 create function ocr.reading_document_sensitive(requested_document_id uuid)
 returns boolean
 language sql stable
 set search_path = pg_catalog, ocr, pg_temp
 as $$
-  select exists (
-    select 1
+  with texts as materialized (
+    select read_text.value
       from ocr.jobs job
       join ocr.extractions extraction on extraction.job_id = job.id
       cross join lateral (
@@ -520,15 +523,15 @@ as $$
             union all select line ->> 'text'
               from jsonb_array_elements(case when jsonb_typeof(page -> 'lines') = 'array'
                 then page -> 'lines' else '[]'::jsonb end) line) texts(value)) read_text(value)
-     where job.document_id = requested_document_id and ocr.learning_value_sensitive(read_text.value))
-  or exists (
-    select 1
+     where job.document_id = requested_document_id
+    union
+    select entry #>> '{}'
       from ocr.validations validation
       join ocr.jobs job on job.id = validation.job_id
       cross join lateral jsonb_path_query(jsonb_build_array(validation.accepted_fields, validation.rejected_fields,
         validation.corrections, validation.reason, validation.validated_payload), 'strict $.**') entry
-     where job.document_id = requested_document_id and jsonb_typeof(entry) = 'string'
-       and ocr.learning_value_sensitive(entry #>> '{}'))
+     where job.document_id = requested_document_id and jsonb_typeof(entry) = 'string')
+  select exists (select 1 from texts where ocr.learning_value_sensitive(texts.value))
 $$;
 
 -- Append-only, as the OCR evidence tables: no UPDATE or TRUNCATE, and a

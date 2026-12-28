@@ -35,6 +35,12 @@
  * disease, molested, beaten by, alcohol itself, amphetamines and poison taken. Every name of these classes on the reading
  * lists is now found by the word list alone, inside a line too, so the database finds it as well (a spec checks that).
  * And the plain words of the conditions ("pregnancy", "tuberculosis", "suicide") are looked for one letter out.
+ * v7 (2026-12-28, two clinical reviews of v6): the everyday Nigerian ways of writing all ten classes that v6 missed
+ * (RVI, Retro: NR, Tenolam-E, G4P2A1, in labour, C/S x2, FNPH, hears voices, G/type, the local-language names, poisons by
+ * name), and an exclusion after words that also say something ordinary (O Rh positive, IVF N/S, salbutamol inh, ANC as
+ * a neutrophil count, hit by a car). A word that is also a place, a person or a hospital is never listed alone (Idu,
+ * Ngu, Venerable, Immaculate Conception): it would silence every page of that hospital.
+ * Left out as too ambiguous: LAM and p24 alone, HCT, ASD, NVD, OPP, OCP, BTL, PET, CPD, IOL, "paracetamol OD".
  * Some words are broad on purpose ("determine", "evacuation", "IVF", which is also intravenous fluid): a false alarm
  * means one document teaches nothing, a miss keeps something private. Never add AS, SS or AC alone: "as" is an
  * ordinary word, and "genotype" covers them on a laboratory form.
@@ -45,7 +51,7 @@ import { withoutSalts } from './listed-names';
 import { LAB_ENTRIES } from './lists/lab-list';
 import { letterCount } from './lists/list-match';
 
-export const SENSITIVE_CLASSES_VERSION = 'hid.ocr.sensitive/v6';
+export const SENSITIVE_CLASSES_VERSION = 'hid.ocr.sensitive/v7';
 
 export type SensitiveClass = 'hiv' | 'tb' | 'psychiatric' | 'sickle_cell'
   // v4: these six, agreed by the owner and the DPO, 28 December 2026 (above).
@@ -56,7 +62,7 @@ export const SENSITIVE_GENERICS: Readonly<Record<SensitiveClass, readonly string
   hiv: ['abacavir', 'atazanavir', 'bictegravir', 'cabotegravir', 'darunavir', 'didanosine', 'dolutegravir',
     'efavirenz', 'emtricitabine', 'etravirine', 'lamivudine', 'lopinavir', 'nevirapine', 'raltegravir', 'rilpivirine',
     'ritonavir', 'stavudine', 'tenofovir', 'tenofovir disoproxil', 'tenofovir alafenamide', 'zidovudine',
-    'doravirine', 'fostemsavir', 'maraviroc', 'enfuvirtide', 'indinavir', 'saquinavir', 'nelfinavir', 'fosamprenavir'],
+    'doravirine', 'fostemsavir', 'maraviroc', 'enfuvirtide', 'indinavir', 'saquinavir', 'nelfinavir', 'fosamprenavir', 'elvitegravir', 'lenacapavir', 'islatravir', 'tipranavir', 'dapivirine'],
   tb: ['isoniazid', 'rifampicin', 'rifampin', 'rifapentine', 'rifabutin', 'pyrazinamide', 'ethambutol', 'streptomycin',
     'bedaquiline', 'delamanid', 'pretomanid', 'cycloserine', 'terizidone', 'ethionamide', 'prothionamide',
     'para-aminosalicylic acid', 'aminosalicylic acid', 'capreomycin', 'kanamycin', 'clofazimine', 'thioacetazone',
@@ -68,13 +74,13 @@ export const SENSITIVE_GENERICS: Readonly<Record<SensitiveClass, readonly string
     'amitriptyline', 'imipramine', 'clomipramine', 'nortriptyline', 'fluoxetine', 'sertraline', 'paroxetine',
     'citalopram', 'escitalopram', 'fluvoxamine', 'mirtazapine', 'venlafaxine', 'duloxetine', 'trazodone',
     'methylphenidate', 'atomoxetine', 'benzhexol', 'trihexyphenidyl', 'donepezil', 'lamotrigine', 'carbamazepine',
-    'valproate', 'valproic', 'valproex'],
+    'valproate', 'valproic', 'valproex', 'midazolam', 'bupropion', 'buspirone', 'dosulepin', 'dothiepin', 'doxepin', 'maprotiline', 'mianserin', 'vortioxetine', 'memantine', 'rivastigmine', 'galantamine', 'biperiden'],
   sickle_cell: ['hydroxycarbamide', 'hydroxyurea', 'voxelotor', 'crizanlizumab', 'l-glutamine'],
-  hepatitis: ['entecavir', 'sofosbuvir', 'daclatasvir', 'velpatasvir', 'ledipasvir', 'ribavirin', 'peginterferon'],
+  hepatitis: ['entecavir', 'sofosbuvir', 'daclatasvir', 'velpatasvir', 'ledipasvir', 'ribavirin', 'peginterferon', 'adefovir', 'telbivudine', 'voxilaprevir', 'glecaprevir', 'pibrentasvir', 'elbasvir', 'grazoprevir', 'simeprevir', 'ravidasvir'],
   sexual_infection: [],
-  pregnancy: ['misoprostol', 'mifepristone', 'levonorgestrel', 'medroxyprogesterone', 'clomiphene', 'clomifene'],
+  pregnancy: ['misoprostol', 'mifepristone', 'levonorgestrel', 'medroxyprogesterone', 'clomiphene', 'clomifene', 'oxytocin', 'carbetocin', 'ergometrine', 'dinoprostone', 'letrozole', 'dydrogesterone', 'norethisterone'],
   violence: [],
-  dependence: ['methadone', 'buprenorphine', 'naltrexone', 'disulfiram'],
+  dependence: ['methadone', 'buprenorphine', 'naltrexone', 'disulfiram', 'acamprosate', 'naloxone'],
   self_harm: [],
 };
 
@@ -89,21 +95,21 @@ export const SENSITIVE_BRANDS: Readonly<Record<SensitiveClass, readonly string[]
     'tivicay', 'prezista', 'prezcobix', 'reyataz', 'evotaz', 'norvir', 'intelence', 'edurant', 'selzentry',
     'celsentri', 'fuzeon', 'rukobia', 'cabenuva', 'vocabria', 'apretude', 'delstrigo', 'pifeltro', 'symtuza',
     'cimduo', 'temixys', 'triomune', 'duovir', 'duovir-n', 'lamivir', 'viraday', 'teevir', 'acriptega', 'avonza',
-    'tenvir', 'tenvir-em', 'ricovir', 'ricovir-em'],
+    'tenvir', 'tenvir-em', 'ricovir', 'ricovir-em', 'tenolam', 'tenolam-e', 'lazid', 'lazid-n', 'zidolam', 'zidolam-n', 'nevimune', 'lopimune', 'synthivan', 'abamune', 'zidovir', 'efavir', 'telura', 'atroiza', 'odimune', 'sunlenca', 'yeztugo', 'q-tib'],
   tb: ['rifinah', 'rifater', 'rimactane', 'rifadin', 'myambutol', 'sirturo', 'deltyba', 'priftin', 'mycobutin',
-    'akurit', 'akurit-4', 'forecox', 'voractiv', 'rimstar', 'rifafour', 'dovprela', 'lamprene', 'trecator'],
+    'akurit', 'akurit-4', 'forecox', 'voractiv', 'rimstar', 'rifafour', 'dovprela', 'lamprene', 'trecator', 'rimactazid', 'r-cinex', 'myrin', 'myrin-p'],
   psychiatric: ['largactil', 'haldol', 'serenace', 'modecate', 'zyprexa', 'risperdal', 'seroquel', 'abilify',
     'clozaril', 'stelazine', 'depixol', 'fluanxol', 'clopixol', 'invega', 'geodon', 'orap', 'melleril', 'priadel',
     'camcolit', 'valium', 'ativan', 'xanax', 'lexotan', 'librium', 'rivotril', 'klonopin', 'mogadon', 'restoril',
     'stilnox', 'ambien', 'imovane', 'tryptizol', 'elavil', 'tofranil', 'anafranil', 'prozac', 'zoloft', 'paxil',
     'seroxat', 'celexa', 'cipramil', 'lexapro', 'cipralex', 'luvox', 'faverin', 'remeron', 'effexor', 'cymbalta',
-    'desyrel', 'ritalin', 'concerta', 'strattera', 'artane', 'tegretol', 'epilim'],
-  sickle_cell: ['hydrea', 'siklos', 'droxia', 'oxbryta', 'adakveo', 'endari', 'niprisan', 'nicosan', 'ciklavit'],
-  hepatitis: [],
+    'desyrel', 'ritalin', 'concerta', 'strattera', 'artane', 'tegretol', 'epilim', 'lexotanil', 'rohypnol', 'dormicum', 'oleanz', 'sizodon', 'nexito', 'prodep', 'qutipin', 'lonazep', 'wellbutrin', 'aricept', 'exelon', 'ebixa', 'lexo', 'swinol', 'refnol', 'exol', 'exol-5'],
+  sickle_cell: ['hydrea', 'siklos', 'droxia', 'oxbryta', 'adakveo', 'endari', 'niprisan', 'nicosan', 'ciklavit', 'paludrine'],
+  hepatitis: ['baraclude', 'zeffix', 'hepsera', 'sovaldi', 'harvoni', 'epclusa', 'maviret', 'mavyret', 'zepatier', 'vosevi', 'pegasys'],
   sexual_infection: [],
-  pregnancy: ['cytotec', 'implanon', 'jadelle', 'sayana', 'postinor', 'depo-provera', 'noristerat', 'microgynon', 'clomid'],
+  pregnancy: ['cytotec', 'implanon', 'jadelle', 'sayana', 'postinor', 'depo-provera', 'noristerat', 'microgynon', 'clomid', 'pregnacare', 'pregnavit', 'elevit', 'syntocinon', 'syntometrine', 'pitocin', 'misoclear', 'miso-fem', 'mistol', 'mifepack', 'mariprist', 'evabon', 'medabon', 'vanprazol', 'cyclogest', 'utrogestan', 'duphaston', 'nexplanon', 'levoplant', 'norplant', 'mirena', 'primolut', 'levofem', 'microlut', 'postpill', 'rhogam', 'gravindex'],
   violence: [],
-  dependence: [],
+  dependence: ['suboxone', 'subutex', 'antabuse', 'campral'],
   self_harm: [],
 };
 
@@ -132,11 +138,11 @@ export const SENSITIVE_ICD_PREFIXES: Readonly<Record<SensitiveClass, readonly st
  */
 export const SENSITIVE_WORD_PATTERNS: readonly string[] = [
   '(?:anti)?hiv(?:a[bg]|s|pos[a-z]*|neg[a-z]*)?', 'aids', 'plw?hiv', 'pvh', 'retroviral', 'rvs',
-  'r[ ./-]{0,2}v[ ./-]{0,2}d', 'haart', 'c?art', 'arvs?', 'cd4', 'viral load',
-  'prep', 'pep', 'pre-exposure', 'post-exposure',
+  'r[ ./-]{0,2}v[ ./-]{0,2}d', 'haart', 'c?art', 'arvs?(?! vaccin)', 'cd4', 'viral load',
+  'prep(?! (?:with (?:povidone|chlorhex|betadine|iodine|savlon|spirit)|done, drap|and drap|for (?:surgery|theatre|colonoscopy|endoscopy)))', 'pep', 'pre-exposure', 'post-exposure',
   'tdf', '3tc', 'dtg', 'efv', 'nvp', 'azt', 'lpv', 'atv', 'tld', 'tle', 'ftc',
-  '(?:anti)?tb', 'ptb', 'eptb', '(?:anti[- ]?)?tuberc[a-z]*', 'genexpert', 'gene xpert', 'a?afb', 'acid[- ]fast', 'mantoux',
-  'rhze', 'rhz', 'rh', 'inh', 'dots',
+  '(?:anti)?tb(?![-: ]{0,3}[0-9.]+ ?(?:umol|μmol|mg/dl))', 'ptb', 'eptb', '(?:anti[- ]?)?tuberc[a-z]*', 'genexpert', 'gene xpert', 'a?afb', 'acid[- ]fast', 'mantoux',
+  'rhze', 'rhz', 'rh(?![-:;.,=(")\' ]{0,4}(?:(?:d[-:;.,=(")\' ]{0,4})?(?:pos|neg|[+-] ?ve|[+-](?! ?[a-z0-9]))|factor|typ|d(?![a-z0-9/])))', 'inh(?![-: ]{0,3}(?:[0-9]+ ?puffs?|puffs?|[0-9/.]+ ?mcg|prn))', 'dots',
   'psych[a-z]*', 'schizo[a-z]*', 'bipolar', 'depres[a-z]*', 'mania', 'manic', 'anxiety', 's[sn]ris?', 'antipsychotic[a-z]*',
   'sickle[a-z]*', 'scd', 'sca', 'hbss', 'hb ss', 'genotype', 'electrophoresis',
   // v3: shorthand in common use on Nigerian records.
@@ -150,10 +156,10 @@ export const SENSITIVE_WORD_PATTERNS: readonly string[] = [
   'retro[-: ]{0,3}(?:[+](?: ?ve)?|- ?ve|pos[a-z]*|neg[a-z]*|(?:non[- ]?)?reactive|screen[a-z]*|test[a-z]*|status|clinic)',
   'sero[- ]{0,2}(?:[+](?: ?ve)?|- ?ve)',
   'sero[- ]?(?:pos|neg|discordan|concordan|convers)[a-z]*',
-  'hts', 'htc', 'vct', 'eid', 'determine', 'uni[- ]?gold', 'stat[- ]?pak', 'western blot',
+  'hts', 'htc', 'vct', 'eid(?![- ](?:el|al|ul)[- ]|[- ](?:holiday|break|mubarak|fitr|adha|kabir))', 'determine', 'uni[- ]?gold', 'stat[- ]?pak', 'western blot',
   'kaposi[a-z\']*', 'cryptococc[a-z]*',
   // Hausa and Yoruba for HIV, as the clinical list of 7 December has them.
-  'k\'?anjamau', 'ko[ -]?gbo+[ -]?o*gun',
+  'k[\' -]?anjamau', 'ko[ -]{0,3}g[ -]{0,3}b[ -]{0,3}o[o -]{0,5}gun',
   // v4, TB: resistant TB, preventive treatment, sites, and the regimens (2RHZE/4RH is rhze and rh beside digits).
   't\\. b', '[mx]dr(?:[- ]?tb)?', '(?:dr|ds|rr)[- ]?tb', 'mtb', 'ltbi', 'tpt', 'ipt', '[136]hp', 'pott\'?s', 'scrofula',
   'miliary',
@@ -172,11 +178,11 @@ export const SENSITIVE_WORD_PATTERNS: readonly string[] = [
   'st[id]s?', 'genital (?:warts?|herpes|ulcers?|discharge)', '(?:urethral|vaginal|penile) discharge', 'hpv',
   // v4, pregnancy, pregnancy loss, fertility and contraception (new class).
   'pregnan[a-z]*', 'upt', '(?:beta|b|β)?[- ]?hcg', '(?:primi|multi)?gravid[a-z]*', 'g[0-9]{1,2} ?p[0-9]{1,2}',
-  'abort[a-z]*', 'miscarr[a-z]*', 'mva', 'evacuation', '(?:in|sub)?fertil[a-z]*', 'ivf',
+  'abort[a-z]*', 'miscarr[a-z]*', 'mva', 'evacuation(?! (?:enema|of (?:bowel|haematoma|abscess|pus)))', '(?:in|sub)?fertil[a-z]*', 'ivf(?![-:; ]{0,3}(?:n/?s|r/?l|d/?s|d5(?! ?(?:et|transfer|embryo|blast))|fluids?|normal|ringer|dextrose|darrow|[0-9.]+ ?(?:%|mls?|l|lit(?:re|er)s?)(?![a-z])))',
   'contracept[a-z]*', 'family planning', 'iuc?d', 'cocp',
   // v4, sexual and domestic violence (new class).
   'rape[a-z]*', 'sexual(?:ly)? (?:assault|abuse|violen|violat)[a-z]*', 'defile[a-z]*', 'domestic violence', 's?gbv',
-  'ipv', 'child abuse', 'fgm',
+  'ipv(?! ?[12](?! ?(?:ep|time|yr|year|x|case))|[,/ ]{1,3}(?:opv|penta|pcv|rota|vaccin))', 'child abuse', 'fgm',
   // v4, alcohol and drug dependence (new class).
   'alcoholi[a-z]*', 'alcohol (?:use|abuse|dependen[a-z]*|misuse|withdrawal)', 'cocaine', 'cannabis', 'heroin',
   'opi(?:oid|ate)s? (?:use|dependen[a-z]*)', 'addict[a-z]*', 'substance (?:use|abuse|misuse)',
@@ -190,9 +196,9 @@ export const SENSITIVE_WORD_PATTERNS: readonly string[] = [
   // v5, hepatitis: antibodies to one antigen (HBs on its own is also haemoglobin S).
   '(?:anti[- ]?)?hb[sce]',
   // v5, sexually transmitted infections.
-  'venereal[a-z]*', 'hsv(?:[- ]?[12])?', 'pid',
+  'venereal[a-z]*', 'hsv(?:[- ]?[12])?', 'pid(?![-:# ]{0,3}(?!(?:19|20)[0-9]{2}(?![0-9/-]))[0-9]{3})',
   // v5, pregnancy and contraception. "Para" is also short for paracetamol, so only a number alone, or n+m, after it.
-  'anc', '(?:ante|post)[- ]?natal[a-z]*', 'cyesis', 'preg(?:[- ]?test)?', 'ega', 'lmp', 'edd', 'ectopic[a-z]*',
+  'anc(?![-: ]{0,3}[0-9]{1,4}(?:[.][0-9]{1,2})? ?(?:x ?10|[*] ?10|10(?![0-9a-z/. -])|10[39] ?/|cells|/(?:ul|mm)))', '(?:ante|post)[- ]?natal[a-z]*', 'cyesis', 'preg(?:[- ]?test)?', 'ega', 'lmp', 'edd', 'ectopic[a-z]*',
   'para ?[0-9]{1,2}(?: ?[+]|(?! ?[0-9a-z/-]|[.][0-9]))', 'depo(?![- ]?medrol)',
   // v5, violence.
   'intimate partner violence', 'gender[- ]?based violence',
@@ -213,12 +219,185 @@ export const SENSITIVE_WORD_PATTERNS: readonly string[] = [
   'ga[: ]{0,2}[0-9]{1,2}', 'fhr', 'fo?etal', 'primip[a-z]*', 'multip(?:ar(?:a|ous|ity))?', 'p[0-9]{1,2} ?[+] ?[0-9]',
   'trimester', 'labou?r (?:ward|room|pains?)',
   // v6, violence.
-  'molest[a-z]*', '(?:beaten|battered|hit) by', 'assault[a-z]*',
+  'molest[a-z]*', 'beaten by(?! rain)', 'hit by(?! (?:(?:an?|the|another|moving|speeding|commercial|on-?coming|unknown|articulated|heavy|stray) ){0,3}(?:car|vehicle|motor|bike|okada|keke|tricycle|truck|lorry|bus|trailer|train|taxi|ball|football|falling|stone|bullet|object|cow|tree|machine|plank|door))', 'assault[a-z]*',
   // v6, dependence: alcohol itself, but not on a swab or a wipe.
   'alcohol(?![- ]?(?:swab|wipe|gel|rub|pad|based|free|spirit))', 'etoh', '(?:meth)?amphetamines?',
   // v6, self-harm: a poison taken, and the pesticide by the name it is sold under.
   '(?:took|drank|drunk|swallowed|ingested|ingestion of) (?:[a-z0-9]+ ){0,3}(?:poison|pesticide|insecticide|rodenticide|bleach)',
   'sniper',
+  // v7, HIV: every ending of the word (never "hives"), the letters misread, and the shorthand for retroviral.
+  'hiv(?!e)[a-z]*', 'h[1l]v', '(?:rapid|unigold|statpak|oraquick)(?:hiv|hcv)[a-z]*', 'cd[ ./-]{1,3}4',
+  'c[ .-]{1,2}d[ .-]{1,2}4', 'rv(?:i|t|st)', 'r[.-]v[.-](?:i|s|t|st)', 'rv[- ](?:screen[a-z]*|test[a-z]*|status)',
+  'retro(?![- ]{0,3}[a-z])', 'retro[- ]{1,3}(?:n/?r|r|ve|pts?|patients?)', 'sero[- ]?status', 'vls',
+  'determine(?:h[a-z]*|tb[a-z]*|tp|syph[a-z]*|r)',
+  'determined[-:( ]{1,3}(?:(?:non|weak[a-z]*|strong[a-z]*)[- ]?)?(?:reactive|pos[a-z]*|neg[a-z]*|nr|r|[+-] ?ve|results?|1/2|rdt|rapid|test|kit|combo|strip)',
+  'ora[- .]?quick', 'uni[.]gold', 'stat[- .]?pac?k', 'double check gold', 'recency', 'cd4[a-z]*',
+  'pre[- ]?marital[a-z]*', 'pitc', 'pict', 'heart[- ]to[- ]heart',
+  'hct (?:unit|cent(?:re|er)|clinic|counsel[a-z]*|offered)', 'hei(?![-: ]{0,3}[0-9])', 'exposed (?:infant|baby)',
+  'p(?:re|ost)[- ]?exposure', 'dna[- ]?pcr', 'dbs', 'dried blood spots?', '(?:infants?|bab(?:y|ies))(?:\'?s)? pcr',
+  'early infant diagnosis', 'who[- ]?(?:clinical )?stage', 'immuno[- ]?(?:compromis|suppress(?:ed|ion))[a-z]*',
+  'index (?:(?:case|client|contact) )?testing', 'enhanced adherence', 'eac sessions?', 'cr[- ]?ag(?! of)',
+  'crypto(?:coccal)? ?(?:ag|antigen|mening[a-z]*)', 'india ink',
+  'p[- ]?24 ?(?:ag|antigen|pos|neg|combo|reactive)[a-z]*',
+  'pcp(?!:(?! ?(?:pos|neg|[+-]))| (?:dr|name|facility|code|hosp|provider|refer))', 'pjp', 'pneumocyst[a-z]*', 'ahd',
+  '(?:septrin|co-?trimoxazole|ctx) prophyl[a-z]*', 'zdv', 'drv', 'rpv', 'pdtg', 'pald', 'cab[- ]?la',
+  'lam[a-z]{0,2}v[a-z]{0,2}din[a-z]?', 'nascp', 'pepfar', 'karya garkuwa[a-z]*', 'mminwu', 'obiri ?n[a\']{0,2} ?aja',
+  'ori nchekwa ahu', 'vir(?:al|ologic[a-z]*)[- ](?:suppress|fail|rebound)[a-z]*', 'npep', 'slim disease',
+  // v7, TB.
+  'anti[- ]?tbs?', 'x-?pert', 'scroful[a-z]*', 'tbm', 'tb ?lam', 'lf[- ]?lam', '(?:urine|alere)[- ]?lam',
+  'lipoarabino[a-z]*', 'ppd', 'igra', 'quanti ?feron', 'heaf', 'line probe', 'rif(?:ampicin)?[- ]resist[a-z]*',
+  'bpalm?', 'bdq', 'cfz', 'sputum (?:smear|pos[a-z]*|neg[a-z]*|for tb)', 'contact tracing', 'caseat[a-z]*',
+  'cold abscess[a-z]*', 'ntblcp', 'lupus vulgaris', 'tarin fuka', 'cutar fuka', 'tarin tibi', 'iko[- ](?:ife|awugbe)',
+  'ukwara nta', 'truenat', '(?:r[/ ]h|h[/ ]r)[/ ]z(?:[/ ]e)?', '(?:intensive|continuation) phase',
+  'lam[-: ]{1,3}(?:pos[a-z]*|neg[a-z]*|[+] ?ve|- ?ve|test)',
+  // v7, mental health.
+  'scz', 'hear(?:s|ing) voices', 'talk(?:s|ing) to (?:him|her|them|one)?sel(?:f|ves)', 'irrational[a-z]*',
+  'paranoi[a-z]*', 'persecutory', 'hypomani[a-z]*', 'elated', 'flight of ideas',
+  'see(?:s|ing) things (?:others|people|that|no)[a-z]*', '(?:poor|no|partial) insight',
+  'insight[-: ]{1,3}(?:poor|absent|partial|nil)', 'disorgani[sz]ed (?:speech|thought|behav)[a-z]*', 'sad mood',
+  'loss of interest', 'pressured? (?:of )?speech', 'grandios[a-z]*', 'phq(?:[- ]?[29])?', 'hads', 'epds', 'mmse',
+  'mse',
+  'mental(?:ly)?[- ](?:stat(?:e|us) exam[a-z]*|retard[a-z]*|patients?|unstable|challenged|subnormal[a-z]*|case|hospital|impair[a-z]*|behaviou?r[a-z]*|or behaviou?r[a-z]*)',
+  'mental, behaviou?ral', 'obsessi[a-z]*', 'compulsi[a-z]*', 'post[- ]?traumatic stress',
+  'attention[- ]deficit[a-z]*', 'asperger[a-z\']*', 'intellectual disab[a-z]*', 'learning (?:disab|difficult)[a-z]*',
+  '(?:personality|conduct|conversion|dissociative|adjustment|eating|behaviou?ral) disorders?', 'somatoform',
+  'somati[sz]ation', 'hysteri(?:a|cal)', 'alzheimer[a-z\']*', 'nervous breakdown', 'insan(?:e|ity)', 'lunati[a-z]*',
+  'anorexia nervosa', 'bulimi[a-z]*', 'cataton[a-z]*', 'neuros[ei]s', 'phobi[a-z]*', 'cbt',
+  'cognitive behaviou?r[a-z]*', 'fnph', 'anti[- ]?depress[a-z]*', 'neuroleptic[a-z]*', 'benzodiazepin[a-z]*',
+  'hypnotics?', 'mood stabili[sz][a-z]*', 'cpz', 'li[- ]level', 'serum li', 'p[- ]t[- ]s[- ]d',
+  'am[iy]t?r[iy]p[a-z]*', 'f[0-9]{2}[.][0-9]', 'hauka', 'tabin hankali', 'arun opolo', 'isi mgbaka', 'craz(?:e|y)',
+  'head no correct', 'mental(?:ly)? derang[a-z]*', 'madness', 'talk(?:s|ing) alone', 'hall?uc[a-z]*nat[a-z]*',
+  'anhedoni[a-z]*', 'baby blues', '(?:bizarre|abnormal) behaviou?r', 'bromaz', 'diaz ?[0-9]{1,2} ?mg',
+  // v7, sickle cell.
+  'g[-/ .]?types?', 'geno(?:t[a-z]*)?', 'gen[.:]{0,2} ?(?:aa|as|ac|ss|sc|cc)',
+  'phenotype[-: ]{1,3}(?:aa|as|ac|ss|sc|cc)', 'h(?:a?emoglobin|g?b)[- ]?(?:phenotype?s?|typing|variants?|hplc)',
+  's[sc] (?:in cris[ei]s|lady|man|boy|girl|male|female|child|adult)', '(?:as|ac) (?:trait|carriers?)',
+  'carrier ?[-:] ?(?:as|ac)', 'hg?b[-:. ]{0,3}aa', 'solubility (?:test|screen)[a-z]*', 'sickling',
+  's[iy](?:c|k|ck)[a-z]{0,3}[- ]?cells?', 'cicle[- ]?cells?',
+  '(?:hyper[- ]?)?(?:ha?emolytic|sequestration|aplastic|painful|infarctive) cris[ei]s', 'dactylit[a-z]*',
+  'hand[- ](?:and[- ])?foot syndrome', 'drepanocyt[a-z]*', 'hu [0-9]+ ?mg', 'tcd velocit[a-z]*', 'steady state',
+  'known ss', 'thalass[a-z]*', 'proguanil (?:[0-9]+ ?mg )?(?:od|daily|dly)', 'sikila', 'amosanin jini',
+  'f?\'?oniku ?-?f?\'?ola ?-?dide', 's[sc] cris[ei]s', 'gt ?[-:=] ?(?:aa|as|ac|ss|sc|cc)', 'gt (?:aa|ac|ss|sc)',
+  'h(?:a?emoglobin|g?b)[- ]?elec[a-z]*', 'bon(?:e|y) cris[ei]s',
+  // v7, hepatitis: the words cut short or misread, all five viruses, and the drugs written short.
+  'hepat(?!i[ck]|o)[a-z]*', 'h[ae]?p[a-z]{0,3}tit[iy]s', 'viral hep', 'hep[-. ]{0,3}b[-. ]?[sce][-. ]?(?:a[bg])?',
+  'h[b8]s[ .-]?a[bgq69]?', 'h[- ]b[- ]v', '(?:anti[- ]?)?h[ade]v(?:[- ]?(?:a[bg]|ig[gm]|rna))?', 'viral markers',
+  'hbig', 'australia[- ]?(?:antigen|ag)', 'sof[/ +-]{1,3}(?:vel|dac|dcv|led|ldv)',
+  'peg[- ]?(?:ylated )?(?:ifn|interferon|intron)[a-z]*', 'ciwon hanta', 'jedo ?jedo',
+  'surface (?:antigen|antibod[a-z]*|ag|ab)', 'aust[.]? ?(?:antigen|ag)',
+  // v7, sexually transmitted infections.
+  'vdrls?', 'vdr[i1]', 'treponem[a-z]*', 'pallidum', 'fta[- ]?abs', 'tp[- .]?pa', 'tppa', 'syph[a-z]*',
+  's[iy](?:ph|f)[iy]l[a-z]*', 'gnid', 'intracellular diplococc[a-z]*', 'gono', 'ct/ng', 'ng/ct', 'urethritis',
+  'cervicitis', 'k?c?lamyd[a-z]*', 'clamid[a-z]*', '(?:c[ .]{0,2})?trachomatis', 't[ .]{0,2}vaginalis',
+  'tr?icomon[a-z]*', 'tv[-: ]{0,3}(?:seen|[+]|pos[a-z]*|neg[a-z]*|nil|ag)', '(?:for|positive for) tv',
+  'sexually[- ]transmi[a-z]*', 'vener(?!ab|at)[a-z]*', 'vd[.]? screen[a-z]*', 'tv wet (?:mount|prep)',
+  'wet (?:mount|prep) (?:for tv|[(]hvs)',
+  '(?:ano)?(?:genital|penile|vulval?r?|vaginal|perianal)[- ](?:warts?|herpes|ulcers?|sores?|discharge|blisters?|d/c)',
+  'gud', 'herpes genitalis', 'condylom[a-z]*', 'chancr[a-z]*', 'lgv', 'donovanosis', 'granuloma inguinale', 'buboe?s',
+  '(?:inguinal|groin) bubo', 'salpingitis', 'tubo-?ovarian abscess[a-z]*',
+  'discharge (?:p/?v|per (?:vagin|urethr)[a-z]*|from (?:the )?(?:penis|vagina|urethra))',
+  '(?:p/?v|vag[.]?|urethral|penile) (?:d/c|discharge)', 'urethral (?:swabs?|smears?)',
+  '(?:warts?|ulcers?|sores?|discharge|blisters?) (?:on|from|in|over) (?:the |her |his )?(?:penis|vulva|vagina|genital[a-z]*|labia|glans|scrotum|anus)',
+  'partner (?:notif|treat|test)[a-z]*', 'treat (?:the )?partner', 'sexual partners?',
+  'unprotected (?:sex[a-z]*|intercourse|s/?i)', 'upsi', 'toilet infection', 'pubic lice', 'ciwon sanyi', 'atosi',
+  'tunjere', 'gc (?:culture|infection|rx|treat)[a-z]*', 'pus (?:from|per) (?:the |his )?(?:penis|urethra)',
+  // v7, pregnancy, birth and loss.
+  'preg(?!ab|nen)[a-z]*', 'pr[ae]g?n?[ae]n?cy[a-z]*', 'g ?[0-9]{1,2}[ ,/]{0,2}p ?[0-9]{1,2}[a-z0-9]*',
+  'g(?:i{1,3}|iv|vi{0,3})p(?:o|0|i{1,3}|iv|vi{0,3})', 'p[0-9]{1,2}a[0-9]{1,2}',
+  '(?:nulli|secundi|grand ?multi|primi)(?:p|par|grav)[a-z]*', 'ga[-:=. ]{1,4}[0-9]{1,2}',
+  'ga by (?:scan|dates|lmp|uss)', '(?:1[1-9]|2[1-9]|3[0-9]|4[0-2])(?: ?[+] ?[0-6])?/40(?![0-9]| ?mm)',
+  'p/?t[-:=]{0,2} ?(?:[+] ?ve|- ?ve|pos(?:itive)?|neg(?:ative)?)(?! (?:for|to|on|mp|rdt))', 'p/?t ?[(]urine',
+  '(?:serum|urine)(?: for)? p/?t', 'sfh[-:= ]{0,3}[0-9]{1,2} ?(?:cm|w|/)[a-z]*', 'fh[ht]',
+  'fo?etus(?:es)?(?! or newborn)', 'fund(?:al|us) (?:height|ht)', '(?:pres|presentation)[-: ]{1,3}ceph[a-z]*',
+  'cephalic presentation', 'breech', 'quickening', 'unbooked',
+  'booking ?(?:visit|bloods?|labs?|tests?|profile|bp|weight)', 'booked (?:at|@) ?[0-9]{1,2}', 'labou?r',
+  '(?:cx|cervix|os)[-:= ]{0,3}[0-9]{1,2} ?cm', '(?:fully|cx|cervix) effaced', 'srom',
+  'ruptured? (?:of )?(?:the )?(?:membranes?|uterus)', 'liquor', '(?:oligo|poly)[- ]?hydramnios',
+  'chorio[- ]?amnion[a-z]*', 'iptp?', 'pre[- ]?natal[a-z]*', 'peri[- ]?natal[a-z]*',
+  'obstetric (?:scan|hist|exam|uss|ultra|panel|profile|compl|emerg|patient)[a-z]*', 'obs (?:scan|uss|hx|history)',
+  'sl?iu[fpg]', 'iup', 'intra[- ]?uterine', 'efw', 'bpd',
+  'afi(?![-: ]{0,3}[0-9]+ ?/ ?(?:7|12|52)(?![0-9]))[-: ]{0,3}[0-9]', 'amnio[a-z]*', 'placenta[a-z]*',
+  'abruptio[a-z]*', 'ctg', 'biophysical profile', 'cord (?:prolapse|round)', 'nuchal cord', 'hyperemesis', 'heg',
+  'hellp', 'mgso4 (?:loading|maintenance)', 'nsvd',
+  '(?:vaginal|vacuum|forceps|instrumental|assisted|breech|normal|post|abdominal)[- ]?deliver[a-z]*(?! of (?:drug|goods|item))',
+  'delivered of', 'live (?:male|female|baby|birth)[a-z]*',
+  '[0-9]{1,2} ?w(?:ee)?ks? (?:by (?:dates|lmp|scan|uss)|size)', 'apgar[a-z]*', 'e[ml]?lscs', 'e[ml]cs',
+  '(?:post|prev(?:ious)?[.]?|emergency|elective) ?c[/.]?s', 'c/?s x ?[0-9](?! (?:sample|spec|bottle|day))',
+  'c[- /.]?section', 'c[ae]{1,3}s[ae]{1,2}r[aei]{1,3}ns?', 'episiotom[a-z]*', 'perineal tears?', 'vbac', 'iol at',
+  'partogra[a-z]*', 'puerper[a-z]*', 'lochia', 'pnc', 'iugr', '[mf]sb', 'post[- ]?dates',
+  'anti[- ]d (?:ig|given|inj|immuno|prophyl)[a-z]*', '(?:missed|threatened|incomplete|inevitable|septic|induced) ab',
+  '(?:previous|prior|[0-9]) tops?', 'top (?:x ?[0-9]|at [0-9]{1,2} ?w[a-z]*)', 'termination x ?[0-9]', 'd ?& ?c',
+  'd and c (?:x|done|[0-9])', 'curett?age', 'erpc', 'rpocs?', 'products of conception', 'blighted', 'anembryonic',
+  'embryo[a-z]*', 'hydatidiform', 'nipt', '(?:urine|serum)hcg', 'papp-?a',
+  '(?:triple|quad(?:ruple)?) (?:test|screen)', 'malpresentation', 'missed (?:her )?(?:period|menses)',
+  'amenorrh[a-z]*', '[0-9] ?(?:months?|/12) (?:gone|pregnant)', 'expectant mother', 'still[- ]?born[a-z]*',
+  'cervical dilat[a-z]*', 'cx os', 'cephalo[- ]?pelvic',
+  'c/?s (?:on account|o/a|for (?:cpd|fo?etal|fail|breech|prev))[a-z]*',
+  '(?:had|by|via|through) c/?s(?! (?:done|result|sent))', 'edc[-: ]{0,3}[0-9]{1,2}/', 'yolk sac', 'morning sickness',
+  '(?:p/?v|vaginal|per vagin[a-z]*) bleed[a-z]*', 'bleed[a-z]* (?:p/?v|per vagin[a-z]*)',
+  '(?:wants?|requests?|requesting|had) top(?![- ]?up)',
+  // v7, fertility and contraception.
+  'ttc', 'conceiv[a-z]*',
+  '(?:assisted|natural|spontaneous|delayed|desir[a-z]*|for|of|in|no|since|before|after) conception',
+  'pre[- ]?conception[a-z]*', 'semen', 'seminal', 'sfa', '[a-z]*sperm(?!atic)[a-z]*', 'hsg', 'hysterosalping[a-z]*',
+  'tubal (?:block|occlu|paten|factor|ligat)[a-z]*', 'follic[a-z]* (?:track|stud)[a-z]*', 'ovulat[a-z]*', 'pcos',
+  'iui', 'icsi', 'clomi[a-z]*', '(?:chorio)?gonadotro[a-z]*', 'progest[a-z]*', 'miso',
+  'fp(?::| (?:client|method|commod|counsel|clinic|unit|card)[a-z]*)', 'f/p', 'child[- ]spacing', 'dmpa',
+  'copper[- ]?t', 'cu[- ]t', 'ius', 'coil (?:in situ|insert|remov|thread|check)[a-z]*',
+  'ocps? (?:x|for|use|[0-9])[a-z]*', '(?:on|takes|taking|stopped|started) ocps?', 'combination[- ]?3',
+  '(?:emergency|morning[- ]after) pills?', 'condoms?', 'btl done', '(?:for|post|had) btl', 'vasectom[a-z]*',
+  'birth control', '(?:get|carry|carrying|commot|remove|removed) belle', 'juna biyu', '(?:mai|zubar da) ciki',
+  '(?:il|ab|l)?oyun(?!,? (?:lga|local|kwara))', '(?:di|afo) ime', 'cocs',
+  // v7, violence.
+  'sarc', 'violence', 'mirabel cent(?:re|er)', 'forc(?:ed|ible|ibly) (?:sex[a-z]*|intercourse|penetrat[a-z]*)',
+  'non[- ]?consen[a-z]*', 'carnal[a-z]*', 'coerced?', 'inappropriate(?:ly)? touch[a-z]*', 'touched inappropriately',
+  'incest[a-z]*', 'hymen[a-z]*', 'forensic (?:swab|sample|exam|medical|nurs|evid)[a-z]*',
+  '(?:wife|spousal|spouse|domestic) batter[a-z]*', 'battered',
+  '(?:slapped|punched|kicked|strangled|choked|beaten|beat|hit|pushed|stabbed|burnt|bitten|attacked|attack) (?:[a-z0-9]+ ){0,4}by (?:(?:her|his|ex)[- ]?)?(?:husband|(?:co-?)?wife|spouse|partner|boyfriend|girlfriend|step ?(?:mother|father)|in-?laws?)',
+  '(?:husband|wife|spouse|partner|boyfriend) (?:beats?|has beaten|hits?|slaps?|slapped|punche[sd]|kick(?:s|ed)|dey beat|batters)',
+  'child neglect', 'nai', 'non[- ]?accidental', 'maltreat[a-z]*',
+  'female (?:genital )?(?:circumcis|mutilat|cutting)[a-z]*', 'genital (?:mutilat|cutting)[a-z]*',
+  'traffick(?:ed|ers?)', '(?:human|sex|child) traffick[a-z]*', 'sodom[a-z]*', 'anal penetrat[a-z]*',
+  'dv (?:case|survivor|desk)', 'sexual(?:ly)?[- ](?:harass|exploit|coerc|touch)[a-z]*', 'harassed sexually', 'fyade',
+  'ifipabanilopo', 'idina n\'? ?ike', 'forced marriage', 'neglected child', 'circumci[sz]ed (?:female|woman|girl)',
+  // v7, dependence.
+  'alch[a-z]*', '(?:heavy|chronic|binge|occasional|social|problem|habitual) drink(?:er|ers|ing)',
+  'drinks? (?:heavily|gin|beer|stout|[0-9]+ (?:bottles?|shots?|sachets?|cans?))',
+  'bottles? of (?:beer|stout|gin|spirits?|wine)', 'drunk(?:ard|en)?[a-z]*',
+  'ogogoro(?! (?:primary|phc|basic|health|clinic|ward|village|community))', 'paraga', 'burukutu', 'local gin',
+  'shan giya', 'ald', 'dts', 'wernicke[a-z\']*', 'korsakof[a-z]*', 'cage(?: score)?[: ]{1,2}[0-4]',
+  'audit(?:-c)?(?: score)?[: ]{1,2}[0-9]{1,2}(?![0-9a-z])', 'aud', 'p?sud', 'weed',
+  'smok(?:es?|ing|ed) (?:igbo|loud|skunk|colorado|kush|ganja)', 'igbo smok[a-z]*', 'wee[- ]?wee', 'wiwi', 'skunk',
+  'loud and colorado', 'ganja(?! (?:primary|phc|basic|health|clinic|ward|village|community))', 'thc',
+  'cann?abi[a-z]*', 'meth(?![.]| ?blue)', 'mkpuru ?mmiri',
+  '(?:tramadol|codeine|pentazocine|pethidine|morphine|fortwin|opi(?:oid|ate)s?|nicotine|tobacco|benzo[a-z]*) (?:depend|addict|withdraw|crav|seek|user)[a-z]*',
+  'depend(?:ent|ant|ence) on (?:tramadol|codeine|pentazocine|pethidine|morphine|opi[a-z]*|drugs|alcohol|cannabis)',
+  '(?:ab|mis)uses', 'substance[- ](?:induced|related)',
+  'drug (?:users?|rehab[a-z]*|habit|seeking|screen[a-z]*|dependan[a-z]*)',
+  'rehab(?:ilitation)? (?:cent(?:re|er)|for drugs?)', 'ndlea', 'get(?:s|ting)? high', 'detox[a-z]*',
+  'inject(?:s|ing) drugs?', '(?:iv|intravenous) drug (?:us|ab|mis)[a-z]*', 'pw[iu]ds?', 'idus',
+  '(?:an|known|active|current|ex|hx of|h/o) idu', 'uds',
+  '(?:opiates?|thc|cannabis|cocaine|benzo[a-z]*) (?:test|screen)[a-z]*', 'urine (?:drug|tox)[a-z]*',
+  'toxicolog[a-z]*', 'intoxicat[a-z]*', 'sniff(?:s|ing|ed)? (?:glue|petrol|solution|gum)', 'shaye[- ]?shaye',
+  'withdraw[a-z]* (?:symptoms?|seizures?|syndrome)', 'hard drugs?',
+  'poly[- ]?(?:drug|substance) (?:use|abuse|misuse|user)[a-z]*',
+  // v7, self-harm.
+  '(?:para ?)?s[ui]{1,2}cid[a-z]*', 'si/hi', 'self[- ]?(?:inflict|injur|mutilat|immolat|hang|cut)[a-z]*', 'snipper',
+  'ddvp', 'dichlorvos', 'ota ?pia ?pia', 'rat poison[a-z]*', 'gammalin[a-z]*', 'paraquat', 'organo[- ]?phosph[a-z]*',
+  '(?:intentional|deliberate|op|pesticide|insecticide|drug) (?:self )?(?:poison|ingest|overdos)[a-z]*',
+  '(?:poisoning|ingestion)[-,:( ]{1,3}(?:intent|deliber)[a-z]*',
+  '(?:drank|drunk|swallowed|ingested) (?:[a-z]+ ){0,2}(?:izal|hypo|jik|harpic|detergent|battery|kerosene|acid)',
+  '(?:took|swallowed|ingested) [1-9][0-9] (?:tab|cap|pill)[a-z]*', 'over[- ]dos[a-z]*',
+  'hanging(?! (?:drop|drip|scale|in ?situ|and running|well|on (?:drip|stand)|at [0-9])|,? ?[0-9]+ ?(?:dpm|drops|mls?))',
+  'hang(?:ed)? (?:him|her|them|my)sel(?:f|ves)',
+  '(?:kill|killed|killing|harm|harmed|harming|hurt|hurting|poisoned?|stabbed) (?:him|her|them|my)sel(?:f|ves)',
+  'end(?:ing)? (?:his|her|my|their) (?:own )?life', 'wants? to die', 'wish(?:es|ed)? to (?:die|be dead)',
+  'death wish(?:es)?', 'life (?:is )?(?:not|no longer) worth', 'tired of (?:life|living)', 'end it all',
+  'jumped (?:off|from|into) (?:a |the )?(?:bridge|lagoon|balcony|roof|building|well|[0-9][a-z]{0,2} (?:floor|store?y))',
+  '(?:cut|slashed?|slit) (?:(?:his|her|both|my) )?wrists?', 'kashe kan(?:sa|ta)', 'igbu onwe', 'rat killer',
+  'od of (?:pcm|paracetamol|panadol|tabs?|tablets|pills?|drugs?)',
+  'took (?:many|several|plenty|a lot of|handful of) (?:tab|pill|cap|drug|med)[a-z]*',
+  'thoughts? of (?:death|dying|ending)', 'no (?:wish|desire|will) to live', '(?:not|no longer) want(?:s|ed)? to live',
 ];
 
 /** A brand as a pattern: its space or hyphen optional ("Duovir-N", "Duovir N", "DuovirN"). */
@@ -228,9 +407,14 @@ const brandPattern = (brand: string): string => brand.replace(/[.*+?^${}()|[\]\\
  * A whole word: no letter touches it. A digit may ("DTG50", "2RHZE", "HIV1/2"): since v4 only a letter on either side
  * makes it another word.
  */
-const SENSITIVE_WORDS = new RegExp('(?<![a-z])(?:' + [
-  ...SENSITIVE_WORD_PATTERNS, ...Object.values(SENSITIVE_BRANDS).flat().map(brandPattern),
-].join('|') + ')(?![a-z])');
+const WHOLE_WORDS = [...SENSITIVE_WORD_PATTERNS, ...Object.values(SENSITIVE_BRANDS).flat().map(brandPattern)];
+/**
+ * In pieces: past about 20,000 characters Node stops optimising a regular expression (v7 as one took 60 to 100 times
+ * longer). A text matches one of the pieces exactly when it matches them all joined.
+ */
+const PIECE_WORDS = 250;
+export const SENSITIVE_WORDS: readonly RegExp[] = Array.from({ length: Math.ceil(WHOLE_WORDS.length / PIECE_WORDS) },
+  (_, at) => new RegExp(`(?<![a-z])(?:${WHOLE_WORDS.slice(at * PIECE_WORDS, (at + 1) * PIECE_WORDS).join('|')})(?![a-z])`));
 
 /** An id on its own (a reading item's, a UUID, a digest) is not text: "it-00000000000afb12" says nothing about AFB. */
 const ID_ALONE = /^(?:it-[0-9a-f]{16}(?:-[0-9]+)?|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{32,})$/;
@@ -260,7 +444,7 @@ const GENERIC_NAMES: readonly string[] = [...new Set(Object.values(SENSITIVE_GEN
 export function textIsSensitive(text: string): boolean {
   const plain = comparable(text);
   if (ID_ALONE.test(plain)) return false;
-  return GENERIC_NAMES.some((generic) => plain.includes(generic)) || SENSITIVE_WORDS.test(plain);
+  return GENERIC_NAMES.some((generic) => plain.includes(generic)) || SENSITIVE_WORDS.some((words) => words.test(plain));
 }
 
 /*

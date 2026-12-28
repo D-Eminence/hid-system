@@ -14872,7 +14872,7 @@ always counts against it. Nothing is learned from:
   alcohol and drug dependence; suicide and self-harm, each with generic and
   brand names, words, regimens and tests;
   `services/ocr-api/src/ocr/learning/sensitive-classes.ts` is the versioned
-  list, `hid.ocr.sensitive/v6` (v2 added the brand names, PrEP and PEP; v3
+  list, `hid.ocr.sensitive/v7` (v2 added the brand names, PrEP and PEP; v3
   shorthand in common use on Nigerian records; v4 the clinical and database
   reviews of 2026-12-27: more ways of writing the first four classes and the six
   new ones; v5 the second database review of 2026-12-28: more ways again, among
@@ -15205,7 +15205,7 @@ nothing behind. ocr-api's own check is the wider one, as it also looks a medicin
 diagnosis's name up on its lists and finds a sensitive medicine a letter out, so the
 database takes its word. That is remembered without any content: the review keeps no
 mark, and a later review of the same document then records nothing either. The
-sensitive-class list is `hid.ocr.sensitive/v6` (section 57), the same in ocr-api and
+sensitive-class list is `hid.ocr.sensitive/v7` (section 57), the same in ocr-api and
 in `ocr.learning_value_sensitive`.
 
 **Observations carry the reading's facts.** Each 0172 observation may now carry
