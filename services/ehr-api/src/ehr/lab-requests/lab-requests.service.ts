@@ -363,7 +363,7 @@ export class LabRequestsService {
 
   /**
    * ORD-6: the tests of a group inside a transaction the caller already holds
-   * (the group route's, or ORD-8's order set, 0180), as
+   * (the group route's, or ORD-8's order set), as
    * DiagnosesService.createInTransaction is for a diagnosis. Each test is
    * saved as the single create saves it, under the caller's Idempotency-Key
    * with the caller's part name (`partOperation(index)`, from 0): the group
@@ -380,7 +380,7 @@ export class LabRequestsService {
    * with fewer tests (the first ones of the stored group) replays them all and
    * answers the smaller set. The group route's whole-call digest refuses that
    * first; ORD-8's must too (Rahman's review of #350).
-   * The caller's duties (ORD-8, 0180): this method enforces none of the group
+   * The caller's duties (ORD-8): this method enforces none of the group
    * route's body checks (CreateLabRequestGroupBodyPipe), so the caller applies
    * them first: 1 to LAB_REQUEST_GROUP_MAX_TESTS (20) tests; each test's code
    * pair both or neither (LAB_TEST_CODE_INCOMPLETE), and a test by name only
@@ -479,7 +479,7 @@ export class LabRequestsService {
    * facility in force, read in the caller's transaction) is `not_sent`
    * ORDER_ROUTED, as PATCH answers it. Without lab.work-item.accept a test is
    * `not_sent` LAB_PERMISSION_ABSENT, as an activation is (defensive: every
-   * seeded role with ehr.lab-request.write has it). Public for ORD-8 (0180),
+   * seeded role with ehr.lab-request.write has it). Public for ORD-8,
    * which sends the tests createInTransaction saved after its own commit.
    */
   async sendGroup(context: DataAccessContext, rows: readonly CreatedLabRequestRow[], deadline: number,

@@ -622,7 +622,7 @@ describe('ORD-6: one deadline for the sends, 25 s after the request reached ehr-
   });
 });
 
-describe('ORD-6 option (b): createInTransaction as ORD-8 (0180) calls it', () => {
+describe('ORD-6 option (b): createInTransaction as ORD-8 calls it', () => {
   // ORD-8's own part names, inside its own transaction; it sends to Lab after its own commit.
   const orderSetPart = (index: number) => `order-set.apply.lab-request.${index + 1}`;
 

@@ -55,6 +55,14 @@ describe('The patient evidence query', () => {
   const completed = (alias: string) =>
     `join ehr.encounters e on e.id=${alias}.encounter_id and e.patient_id=${alias}.patient_id and e.facility_id=${alias}.facility_id and e.status='completed'`;
 
+  it('reads the patient\'s own record only: no merge link is followed (0175, Q3; 0180, D-C)', () => {
+    for (const query of [PATIENT_EVIDENCE_QUERY, attachmentTextQuery('patient')]) {
+      expect(query).not.toMatch(/patient_record_ids|patient_merges|merged/i);
+      expect(query).toMatch(/patient_id\s*=\s*\$1/);
+    }
+    expect(STAFF_EVIDENCE_QUERY).toContain('identity.patient_record_ids($1::uuid)');
+  });
+
   it('reads notes, prescriptions and requests only from a completed visit (A4)', () => {
     expect(branch(PATIENT_EVIDENCE_QUERY, 'note')).toContain(completed('n'));
     expect(branch(PATIENT_EVIDENCE_QUERY, 'prescription')).toContain(completed('p'));
@@ -137,9 +145,9 @@ describe('EHR-C8b: readings entered in error leave the record evidence (0142)', 
   });
 });
 
-// Ola's decision of 7 Dec 2026 (#258, 7496653943), the same in lab-api's patient query and in the policy: a request
-// with no code (0166's name-only path, both codes null) is kept out of the patient's reads until 0179's mark is live.
-describe("Ola's decision of 7 Dec 2026: a request with no code is kept out until 0179 (S4)", () => {
+// The clinical owner's decision of 7 Dec 2026 (#258, 7496653943), the same in the policy: a request with no code (0166's name-only
+// path, both codes null) is kept out of the patient's reads, marked or not; a mark releases a result, a request never (8 Dec).
+describe("The clinical owner's decision of 7 Dec 2026: a request with no code is kept out, marked or not (S4)", () => {
   it('leaves out a request whose test code is null, in the patient query only', () => {
     const l = branch(PATIENT_EVIDENCE_QUERY, 'investigation');
     expect(l).toContain(`in (${SENSITIVE_LOINC_SQL_LIST})) and l.test_code is not null\n`);

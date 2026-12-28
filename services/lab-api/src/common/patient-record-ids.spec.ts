@@ -56,6 +56,7 @@ const NOT_CHART_READS: Readonly<Record<string, string>> = {
   LAB_IMPORT_OBSERVATIONS_QUERY: 'the observations of the imports a chart read already found, by their ids and own patients',
   WORK_LIST_QUERY: 'the Lab work list at the session facility, by facility, never one patient\'s chart',
   PATIENT_SELF_LAB_QUERY: 'the patient\'s own released results in the portal, which shows no linked record (Q3)',
+  RESULT_DISCUSSION_OWN_TEXT_QUERY: 'the text of the results lab.list_result_discussions (0180) already listed, by their ids',
 };
 
 /** Every string constant exported by a Lab module (not a spec, not main.ts), by name. */

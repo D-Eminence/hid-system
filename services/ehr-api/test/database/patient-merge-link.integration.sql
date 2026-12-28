@@ -2652,6 +2652,8 @@ insert into chart_catalogue values
   ('lab.specimen_requirements', true, 'not a chart read', 'the lab''s collection step'),
   ('lab.specimen_command_idempotency', true, 'not a chart read', 'the command replay store'),
   ('lab.outbox_events', true, 'not a chart read', 'the outbox'),
+  ('lab.result_discussion_events', true, 'not a chart read',
+   'the marks "discussed with the patient" (0180), read only by its functions'),
   -- Pharmacy (pharmacy-api).
   ('pharmacy.work_items', true, 'helper read', 'work item progress'),
   ('pharmacy.dispensings', true, 'helper read', 'work item progress'),
@@ -2681,8 +2683,9 @@ select pg_temp.expect('10a every table in ehr, lab and pharmacy with a patient_i
 select pg_temp.expect('10b ... and every classified table is one (the lanes'' tables only where their release is applied)', '',
   coalesce((select string_agg(listed.table_name, ', ' order by listed.table_name) from chart_catalogue listed
              where to_regclass(listed.table_name) is null
-               and listed.table_name not in ('ehr.ed_attendances', 'ehr.ed_attendance_events')), ''));
-select pg_temp.expect('10c the forced tables classified here', '36 ehr, 20 lab, 7 pharmacy forced; 29 helper reads',
+               and listed.table_name not in ('ehr.ed_attendances', 'ehr.ed_attendance_events',
+                                             'lab.result_discussion_events')), ''));
+select pg_temp.expect('10c the forced tables classified here', '36 ehr, 21 lab, 7 pharmacy forced; 29 helper reads',
   (select count(*) filter (where table_name like 'ehr.%' and forced) || ' ehr, '
           || count(*) filter (where table_name like 'lab.%' and forced) || ' lab, '
           || count(*) filter (where table_name like 'pharmacy.%' and forced) || ' pharmacy forced; '

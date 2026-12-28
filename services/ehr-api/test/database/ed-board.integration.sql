@@ -1073,7 +1073,9 @@ select pg_temp.check_case('11 every shown row names its patient', '0',
 select pg_temp.check_case('11 no name, date of birth, Health ID, complaint, referral name or reason in any ED audit row', '0',
   (select count(*)::text from audit.events
     where (action like 'ehr.ed.%' or (action = 'ehr.visit-queue.check-in' and details ->> 'by' = 'emergency_department'))
-      and (details::text ~* 'ed(one|two|three|four|five|six|seven|person)|amaka|bayo|chika|tunde|HID-ED|1980-|1986-|chest pain|motorcycle|unresponsive|teaching hospital|mistake|arrested|no inpatient bed'
+      -- An id is random and can hold "1980-": every UUID is taken out, whatever key holds it, and the rest is read.
+      and (regexp_replace(details::text, '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', '', 'gi')
+             ~* 'ed(one|two|three|four|five|six|seven|person)|amaka|bayo|chika|tunde|HID-ED|1980-|1986-|chest pain|motorcycle|unresponsive|teaching hospital|mistake|arrested|no inpatient bed'
            or coalesce(reason, '') <> '')));
 
 select pg_temp.check_case('11 every cancel kept its waiting-list row (waitingListRowKept), moved or made by the arrival',
