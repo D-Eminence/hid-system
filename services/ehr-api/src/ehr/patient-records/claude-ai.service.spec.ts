@@ -1,5 +1,5 @@
 import { ClaudeAiService } from './claude-ai.service';
-import { evidence } from './patient-evidence.types';
+import { evidence, MERGED_RECORD_LABEL } from './patient-evidence.types';
 import { selectEvidence } from './patient-evidence.selection';
 const mockEnvironment = { ANTHROPIC_API_KEY: 'synthetic-key-never-a-real-credential', ANTHROPIC_PROCESSING_APPROVED: true,
   AI_GENERATION_MODEL_ID: 'claude-sonnet-4-6', AI_REQUEST_TIMEOUT_MS: 20000 };
@@ -50,6 +50,23 @@ describe('Direct Claude generation contract', () => {
     fetchMock.mockResolvedValue(payload(JSON.stringify({ blocks: [{ kind: 'record', text: 'Fact.', references: [1] }] })));
     await new ClaudeAiService().answer('What?', [{ title: 'Synthetic note', content: 'Synthetic' }], [], AbortSignal.timeout(1000));
     expect(JSON.parse(JSON.parse(fetchMock.mock.calls[2][1].body).messages.at(-1).content).authorizedRecords[0]).not.toHaveProperty('origin');
+  });
+  it('ID-8b (F8): tells the model which records are of a record merged into this one, and asks it to say so', async () => {
+    const own = evidence({ kind: 'prescription', id: '22222222-2222-4222-8222-222222222211', version: '1', title: 'Own tablet',
+      recordedAt: '2026-10-03T00:00:00Z', effectiveAt: null, provenance: 'Clinician prescription', quality: 'active', fields: {} });
+    const merged = evidence({ kind: 'prescription', id: '22222222-2222-4222-8222-222222222212', version: '1',
+      title: 'Merged record tablet', recordedAt: '2026-10-04T00:00:00Z', effectiveAt: null, provenance: 'Clinician prescription',
+      quality: 'active', fields: {}, fromMergedRecord: true });
+    fetchMock.mockResolvedValue(payload(JSON.stringify({ blocks: [{ kind: 'record', text: 'Facts.', references: [1, 2] }] })));
+    await new ClaudeAiService().answer('What does the patient take?', [own, merged], [], AbortSignal.timeout(1000), undefined,
+      'staff');
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    const records = JSON.parse(body.messages.at(-1).content).authorizedRecords;
+    expect(records[0]).not.toHaveProperty('mergedRecord');
+    expect(records[1].mergedRecord).toBe(MERGED_RECORD_LABEL);
+    expect(body.system).toContain('A record with mergedRecord was recorded in another record of this patient');
+    // Kept out of the content and hash, as origin is.
+    expect(merged.content).not.toContain('merged');
   });
   it('interprets a natural purpose question and sends bounded prior turns to the fixed first-party API', async () => {
     fetchMock.mockResolvedValue(payload(JSON.stringify({ intent: 'conversation', answer: 'I can explain your released notes.', query: '' })));

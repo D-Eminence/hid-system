@@ -154,7 +154,7 @@ describe('ORD-11 client and routes over HTTP', () => {
       needsSeen: true, seenAt: null, order: { type: 'lab_request', id: orderId, routeId,
         encounterId: 'a0000000-0000-4000-8000-000000000001', display: 'Synthetic potassium' },
       patient: { patientId: '60000000-0000-4000-8000-000000000001', fullName: 'Ada Notice', sex: 'female',
-        dateOfBirth: '1984-04-04', healthIdLast4: 'A2B3' }, accessEnded: false,
+        dateOfBirth: '1984-04-04', healthIdLast4: 'A2B3' }, fromMergedRecord: false, accessEnded: false,
       message: 'Critical result: Synthetic potassium. Open it and mark it Seen.' } satisfies EhrOrderNotice);
     expect(page.items[1]).toMatchObject({ accessEnded: true, patient: null, order: { display: null, encounterId: null } });
     expect(audited).toEqual([{ action: 'api.get./api/v1/ehr/me/order-notices', outcome: 'success' },
@@ -189,6 +189,15 @@ describe('ORD-11 client and routes over HTTP', () => {
       { action: 'api.post./api/v1/ehr/me/order-notices/:noticeId/seen', outcome: 'failure' },
     ]);
   });
+
+  it('ID-8b (Q9): Seen of a notice on a merged record\'s order names the kept record, fromMergedRecord through the client',
+    async () => {
+      await start(true);
+      answers.set(ORDER_NOTICE_SEEN_SQL, [noticeRow({ read_at: new Date('2026-11-26T10:00:00Z'),
+        seen_at: new Date('2026-11-26T10:00:00Z'), version: '3', from_merged_record: true })]);
+      await expect(client.markOrderNoticeSeen(noticeA, context)).resolves.toMatchObject({ noticeId: noticeA,
+        fromMergedRecord: true, accessEnded: false, patient: { patientId: '60000000-0000-4000-8000-000000000001' } });
+    });
 
   it('validation: 400 before any database call (a bad state, 101 pairs, a notice id that is not a UUID)', async () => {
     await start(true);

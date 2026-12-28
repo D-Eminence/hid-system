@@ -6,8 +6,49 @@ import type { DataAccessContext, HidRequest } from '../../common/request-context
 import { DatabaseService } from '../../database/database.service';
 import { IdentityApiService } from '../../integrations/identity-api.service';
 import { ClinicalRepository } from '../shared/clinical.repository';
-import { emergencyAllergies } from '../allergies/allergy-reader';
+import { chartRecordIds, chartRecordSql, mergedReadDetails } from '../shared/patient-record-ids';
+import { emergencyAllergiesWithRecords } from '../allergies/allergy-reader';
 import { readImportedRecords, readImportedHealthProfile } from './imported-records.query';
+
+const ENCOUNTER_COLUMNS = `id,facility_id as "facilityId",encounter_type as "encounterType",
+      status,started_at as "startedAt",ended_at as "endedAt",imported_paper_records as "importedPaperRecords"`;
+
+/*
+ * EHR-C8a: a note of a visit entered in error is left out wherever that visit
+ * can be seen (the emergency read). The patient-self policy on ehr.encounters
+ * shows the patient only completed visits, so for the patient this filter
+ * changes nothing: notes of open visits are listed as before. A completed
+ * visit is entered in error only after its signed notes are
+ * (VISIT_HAS_SIGNED_NOTES), so its notes never reach the patient.
+ */
+const NOTE_COLUMNS = `n.id,n.encounter_id as "encounterId",n.facility_id as "facilityId",
+      n.note_type as "noteType",n.title,n.status,n.current_revision_no as "revisionNo",r.content,n.signed_at as "signedAt"`;
+const NOTE_FROM = `from ehr.clinical_notes n join ehr.clinical_note_revisions r
+        on r.clinical_note_id=n.id and r.revision_no=n.current_revision_no
+        and r.patient_id=n.patient_id and r.facility_id=n.facility_id`;
+const NOTE_VISIT_NOT_IN_ERROR = `not exists(select 1 from ehr.encounters e where e.id=n.encounter_id and e.patient_id=n.patient_id
+          and e.facility_id=n.facility_id and e.status='entered_in_error')`;
+
+/**
+ * The emergency read's completed visits at this facility ($1 the chart
+ * patient, $2 facility): ID-8b, a record linked to the chart by a merge too,
+ * as chart-summary's emergency visits (EMERGENCY_VISITS_SQL).
+ */
+export const EMERGENCY_RECORD_VISITS_SQL = `select ${ENCOUNTER_COLUMNS},patient_id::text as "patientId",
+      patient_id <> $1::uuid as "fromMergedRecord" from ehr.encounters
+      where patient_id = any(${chartRecordIds(1)}) and status='completed' and facility_id=$2
+      order by started_at desc,id desc limit 50`;
+
+/**
+ * The emergency read's signed notes at this facility ($1 the chart patient,
+ * $2 facility): ID-8b, a record linked to the chart by a merge too.
+ */
+export const EMERGENCY_RECORD_NOTES_SQL = `select ${NOTE_COLUMNS},n.patient_id::text as "patientId",
+      n.patient_id <> $1::uuid as "fromMergedRecord"
+      ${NOTE_FROM}
+      where n.patient_id = any(${chartRecordIds(1)}) and n.status in ('signed','amended') and n.facility_id=$2
+        and ${NOTE_VISIT_NOT_IN_ERROR}
+      order by n.signed_at desc,n.id desc limit 50`;
 
 @Injectable()
 export class PatientRecordsService {
@@ -42,16 +83,34 @@ export class PatientRecordsService {
     });
   }
 
+  /**
+   * The emergency (break-glass) read. ID-8b: its completed visits, signed
+   * notes and allergies are the chart patient's and those of a record linked
+   * to the chart by a merge (`fromMergedRecord`), as chart-summary's emergency
+   * mode reads them; its imported records and health profile stay the chart
+   * patient's own. The audit carries counts, and `viaMerge` with the linked
+   * records read.
+   */
   emergency(patientId: string, context: DataAccessContext) {
     return this.clinical.run(context, patientId, 'read_records', {
       action: 'ehr.emergency.records.read', resourceType: 'patient-record-summary', breakGlassOnly: true,
     }, async (client) => {
-      const value = await this.read(client, patientId, context.facilityId);
+      const visits = await client.query<{ patientId: string; fromMergedRecord: boolean | null }>(
+        chartRecordSql(client, EMERGENCY_RECORD_VISITS_SQL), [patientId, context.facilityId]);
+      const notes = await client.query<{ patientId: string; fromMergedRecord: boolean | null }>(
+        chartRecordSql(client, EMERGENCY_RECORD_NOTES_SQL), [patientId, context.facilityId]);
       // 0117: the allergies, read-only and labelled by source. The audit carries counts only.
-      const allergies = await emergencyAllergies(client, patientId, context.facilityId);
-      return { value: { ...value, allergies },
+      const { allergies, mergedRead: allergiesRead } = await emergencyAllergiesWithRecords(client, patientId,
+        context.facilityId);
+      const encounters = visits.rows.map(withoutPatient);
+      const signedNotes = notes.rows.map(withoutPatient);
+      const imported = { importedRecords: await readImportedRecords(client, patientId),
+        importedHealthProfile: await readImportedHealthProfile(client, patientId), limit: 50 };
+      return { value: { encounters, notes: signedNotes, ...imported, allergies },
         details: { recordedAllergyCount: allergies.recorded.length,
-          patientReportedAllergies: allergies.patientReported.allergies !== null } };
+          patientReportedAllergies: allergies.patientReported.allergies !== null,
+          ...mergedReadDetails([...visits.rows, ...notes.rows,
+            ...(allergiesRead.sourcePatientIds ?? []).map((id) => ({ patientId: id }))], patientId) } };
     });
   }
 
@@ -62,33 +121,29 @@ export class PatientRecordsService {
       importedHealthProfile: await readImportedHealthProfile(client, patientId), limit: 50 } }));
   }
 
-  private async read(client: PoolClient, patientId: string, facilityId?: string) {
-    const values = facilityId ? [patientId, facilityId] : [patientId];
-    const facility = facilityId ? ' and facility_id=$2' : '';
-    // 0113: the "Imported paper records" encounter is labelled; the patient
-    // (no facility: the patient-self read) sees it only once it holds a signed
-    // note, which the patient-self row-level security policy also requires.
-    const importedHidden = facilityId ? ''
-      : ' and (not imported_paper_records or ehr.imported_paper_records_signed(id,patient_id,facility_id))';
-    const encounters = await client.query(`select id,facility_id as "facilityId",encounter_type as "encounterType",
-      status,started_at as "startedAt",ended_at as "endedAt",imported_paper_records as "importedPaperRecords" from ehr.encounters
-      where patient_id=$1 and status='completed'${facility}${importedHidden} order by started_at desc,id desc limit 50`,values);
-    // EHR-C8a: a note of a visit entered in error is left out wherever that
-    // visit can be seen (the emergency read). The patient-self policy on
-    // ehr.encounters shows the patient only completed visits, so for the
-    // patient this filter changes nothing: notes of open visits are listed as
-    // before. A completed visit is entered in error only after its signed notes
-    // are (VISIT_HAS_SIGNED_NOTES), so its notes never reach the patient.
-    const notes = await client.query(`select n.id,n.encounter_id as "encounterId",n.facility_id as "facilityId",
-      n.note_type as "noteType",n.title,n.status,n.current_revision_no as "revisionNo",r.content,n.signed_at as "signedAt"
-      from ehr.clinical_notes n join ehr.clinical_note_revisions r
-        on r.clinical_note_id=n.id and r.revision_no=n.current_revision_no
-        and r.patient_id=n.patient_id and r.facility_id=n.facility_id
-      where n.patient_id=$1 and n.status in ('signed','amended')${facilityId ? ' and n.facility_id=$2' : ''}
-        and not exists(select 1 from ehr.encounters e where e.id=n.encounter_id and e.patient_id=n.patient_id
-          and e.facility_id=n.facility_id and e.status='entered_in_error')
-      order by n.signed_at desc,n.id desc limit 50`,values);
+  /**
+   * The patient's own read (patient-self): the patient's own record only, never
+   * a record linked to it by a merge (Q3). 0113: the "Imported paper records"
+   * encounter shows only once it holds a signed note, which the patient-self
+   * row-level security policy also requires.
+   */
+  private async read(client: PoolClient, patientId: string) {
+    const encounters = await client.query(`select ${ENCOUNTER_COLUMNS} from ehr.encounters
+      where patient_id=$1 and status='completed'
+        and (not imported_paper_records or ehr.imported_paper_records_signed(id,patient_id,facility_id))
+      order by started_at desc,id desc limit 50`,[patientId]);
+    const notes = await client.query(`select ${NOTE_COLUMNS}
+      ${NOTE_FROM}
+      where n.patient_id=$1 and n.status in ('signed','amended')
+        and ${NOTE_VISIT_NOT_IN_ERROR}
+      order by n.signed_at desc,n.id desc limit 50`,[patientId]);
     return { encounters: encounters.rows, notes: notes.rows, importedRecords: await readImportedRecords(client,patientId),
       importedHealthProfile: await readImportedHealthProfile(client,patientId), limit: 50 };
   }
+}
+
+/** A row as the emergency read answers it: fromMergedRecord, never the patient id (read for the audit only). */
+function withoutPatient<Row extends { patientId: string; fromMergedRecord: boolean | null }>(row: Row) {
+  const { patientId: _patientId, ...rest } = row;
+  return { ...rest, fromMergedRecord: row.fromMergedRecord === true };
 }

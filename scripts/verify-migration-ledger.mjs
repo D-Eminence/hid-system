@@ -199,6 +199,10 @@ const acceptedMigrations = new Map([
   // SX-6 (own password and name), numbered 0171 in release J and renumbered 0173 (#258, 17-18 December 2026) after lane D
   // 0165-0169, the Outreach health checks' 0170-0171 and #430's 0172, unsigned.
   ['0173_own_password_and_name.sql', '7a514f8472f6200af42eedbe77120c59cd273db8d362c740c39e2904100d19a0'],
+  // ID-8a (merge requests and the review list), numbered 0172 in release J and renumbered 0174 (#258, 17-18 December 2026), unsigned.
+  ['0174_patient_merge_requests.sql', 'f412d878123421f296850777276a45ece28199580352936741a863f722f645a7'],
+  // ID-8b (a merge links two records), numbered 0173 in release J and renumbered 0175 (#258, 17-18 December 2026), unsigned.
+  ['0175_patient_merge_link.sql', '235092b46a9f33202e80e14841482ad3c4ad90b748ad8a322096bc2e22acc4bb'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))
