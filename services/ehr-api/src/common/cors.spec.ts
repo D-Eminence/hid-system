@@ -5,10 +5,10 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { corsOptions } from './cors';
 
-// The CORS answer main.ts gives, through Nest's own CORS handling. The patient
-// site (app.healthidentitydirectory.com) calls the API on another origin, so
-// every custom header it sends needs a preflight that names it: the card-link
-// routes (0182) send X-Card-View on GET view, POST end-view and GET records.
+// The CORS answer main.ts gives, through Nest's own CORS handling. Where the
+// page and the API are on different origins, every custom header the page sends
+// needs a preflight that names it: the card-link routes (0182) send X-Card-View
+// on GET view, POST end-view and GET records.
 const site = 'https://app.healthidentitydirectory.com';
 
 @Controller('card-share')
@@ -34,7 +34,7 @@ describe('CORS (main.ts)', () => {
   });
   afterAll(() => app.close());
 
-  it('allows X-Card-View in a preflight from the patient site, with credentials', async () => {
+  it('allows X-Card-View in a preflight from an allowed origin, with credentials', async () => {
     const answer = await request(app.getHttpServer()).options('/api/v1/card-share/view')
       .set('Origin', site).set('Access-Control-Request-Method', 'GET')
       .set('Access-Control-Request-Headers', 'x-card-view');

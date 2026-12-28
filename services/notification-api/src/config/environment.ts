@@ -54,13 +54,13 @@ const schema = z.object({
   // anything missing, invalid or mismatched is off (N1 answers 404). The
   // private key is an ECS secret (webPushVapidPrivateKey in the
   // notification-provider secret) and never appears in a log or answer.
+  WEB_PUSH_VAPID_PUBLIC_KEY: optional,
+  WEB_PUSH_VAPID_PRIVATE_KEY: optional,
+  WEB_PUSH_SUBJECT: optional,
   // Card links (0182): a code default, on since the owner's decision of 4 Nov
   // 2026 after legal approval (NDPA, D13). false switches it off: the four
   // card-link email routes answer 404 and send nothing.
   CARD_LINKS_ENABLED: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
-  WEB_PUSH_VAPID_PUBLIC_KEY: optional,
-  WEB_PUSH_VAPID_PRIVATE_KEY: optional,
-  WEB_PUSH_SUBJECT: optional,
 }).superRefine((value, context) => {
   if (value.NOTIFICATION_PROVIDER_MODE === 'test' && value.NODE_ENV !== 'test') {
     context.addIssue({ code: 'custom', path: ['NOTIFICATION_PROVIDER_MODE'], message: 'Deterministic notification providers are test-only' });
