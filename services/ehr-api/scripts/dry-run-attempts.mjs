@@ -25,12 +25,27 @@ export class MigrationFileError extends Error {
   }
 }
 
-/** Whether a file's failure is that file's own busy-table refusal (55P03, its number, its wording). */
+// EARN-1's five files begin their refusals with a tag, not their number, so that renumbering them at integration
+// changes no body (docs/PARTNER_HUB_CONTRACT.md, section 16). Each file's tag is fixed by its name after the number.
+const NEUTRAL_PREFIXES = new Map([
+  ['partner_codes_and_schema.sql', 'earn1a'],
+  ['partner_members_and_agreements.sql', 'earn1b'],
+  ['partner_leads_and_catalogue.sql', 'earn1c'],
+  ['partner_commission_ledger.sql', 'earn1d'],
+  ['partner_payments_and_reports.sql', 'earn1e'],
+]);
+
+/** The prefix a file's own refusals begin with: its number, or the tag of an EARN-1 file. */
+export function ownRefusalPrefix(version) {
+  return NEUTRAL_PREFIXES.get(version.slice(5)) ?? version.slice(0, 4);
+}
+
+/** Whether a file's failure is that file's own busy-table refusal (55P03, its number or tag, its wording). */
 export function isBusyRefusal(error) {
   if (!(error instanceof MigrationFileError)) return false;
   const cause = error.cause;
   return cause?.code === '55P03' && typeof cause.message === 'string'
-    && cause.message.startsWith(`${error.version.slice(0, 4)}: `) && BUSY_REFUSAL.test(cause.message);
+    && cause.message.startsWith(`${ownRefusalPrefix(error.version)}: `) && BUSY_REFUSAL.test(cause.message);
 }
 
 /**

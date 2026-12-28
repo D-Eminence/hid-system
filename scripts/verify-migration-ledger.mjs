@@ -195,6 +195,9 @@ const acceptedMigrations = new Map([
   ['0171_outreach_sensitive_tests.sql', '5ba89e4f5de9555adab5ee667f7ac2ce2a311c280c3a79ddfec4cef2c58cf0a4'],
   // The no-self-grant rule in auth.admin_change_platform_role (owner, 7 Dec), provisional 0209 (#258), unsigned.
   ['0209_platform_role_no_self_change.sql', '385d8eda1bea0a8415533b137a078b39dcee17b6b6201f485e6fafc5d0191378'],
+  // EARN-1 E1 (Partner Hub codes, roles and schema), number provisional (EARN-1's block 0210-0214, renumbered at
+  // integration in release order: #258), unsigned.
+  ['0210_partner_codes_and_schema.sql', '76969c24debc1bb1118521aa5921daeaad2a200d2f537f1409772b904647f926'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))
