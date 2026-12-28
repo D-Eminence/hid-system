@@ -53,10 +53,10 @@ insert into auth.account_roles (id, account_id, role_code, scope_type, membershi
 select gen_random_uuid(), ('e2260100-0000-4000-8000-00000000000' || n)::uuid, role_code, 'facility',
   ('e2260300-0000-4000-8000-00000000000' || n)::uuid, facility, 'Synthetic second approval suite role'
 from second_members;
--- Two patients the cases list.
-insert into identity.patients (id, hid_code, first_name, last_name, full_name, dob, gender, status) values
-  ('e2260400-0000-4000-8000-000000000001', 'HID-SCND2A3', 'Listed', 'First', 'Listed First', '1980-01-02', 'female', 'active'),
-  ('e2260400-0000-4000-8000-000000000002', 'HID-SCND4B5', 'Listed', 'Second', 'Listed Second', '1980-01-02', 'female', 'active');
+-- Two patients the cases list, one of them registered with a NIN.
+insert into identity.patients (id, hid_code, first_name, last_name, full_name, dob, gender, status, source_system) values
+  ('e2260400-0000-4000-8000-000000000001', 'HID-SCND2A3', 'Listed', 'First', 'Listed First', '1980-01-02', 'female', 'active', 'hid-nin-registration'),
+  ('e2260400-0000-4000-8000-000000000002', 'HID-SCND4B5', 'Listed', 'Second', 'Listed Second', '1980-01-02', 'female', 'active', 'hid');
 -- Cases, all at clinic A: 1-7 and 9 under review with both patients listed;
 -- 8 with nobody listed; 11 to 13 under review too, 11 and 12 with the same
 -- details. Approver 3 started 2 and desk 1 the others.

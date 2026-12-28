@@ -1095,10 +1095,11 @@ a new canonical UUID and HID.
 For a case with a NIN, `approve-new` decides two states (0226).
 `pending_new_identity_approval` (nobody is listed for the case) is decided as
 before. `review_required` (one or more patients are listed) is decided a new
-patient only by an approver who did not start the case: 403
-`REGISTRATION_REVIEW_SECOND_PERSON_REQUIRED` ("Another approver must decide this
-registration, because you started it.") otherwise. A screen offers it to a caller
-with `identity.registration.approve` when the list item's `createdByMe` is false.
+patient only by an approver who did not start the case. An approver who started
+it gets 403 `REGISTRATION_REVIEW_SECOND_PERSON_REQUIRED` ("Another approver must
+decide this registration, because you started it."), audited with outcome
+`denied`. A screen offers it to a caller with `identity.registration.approve`
+when the list item's `createdByMe` is false.
 The request does not change: `expectedVersion`, `purpose` and the written
 `reason` (8 to 500 characters), which the case and its event keep. After a
 review, the audit row keeps the reason too, and the event and the audit row say
