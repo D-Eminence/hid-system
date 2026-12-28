@@ -9015,7 +9015,7 @@ route that reads it today:
 | `allergies` | `ehr.note.read` | active recorded allergies (any facility, most serious first, `recordedHere`) and the patient's own allergy text, as the emergency read answers them | 200 |
 | `latestVitals` | `ehr.vital.read` | exactly the EHR-C3 answer (`facilityId`, `measures`) | 7 measures |
 | `recentVisits` | `ehr.encounter.read` | this facility's visits, newest first | 10 |
-| `openLabRequests` | `ehr.lab-request.read` | lab requests `active` or `on_hold`, newest first, each with `ownProgress` (ORD-3) | 50 |
+| `openLabRequests` | `ehr.lab-request.read` | lab requests `active` or `on_hold`, newest first, each with `ownProgress` (ORD-3) and `orderRoute` (below) | 50 |
 | `recentResults` | `lab.result.released.read` | the newest, by release time, of the released results the summary reads from Lab (see `complete` below) | 10 |
 
 Lists answer `{ "items": [...], "more": true | false }`; `more` says there
@@ -9038,6 +9038,14 @@ prescription, lab request and vital recorded in it; a diagnosis or allergy
 entered in error; a prescription or lab request entered in error, cancelled
 or completed.
 
+Each `openLabRequests` item carries `orderRoute`, its latest route to another
+laboratory, exactly as the visit's own list of lab requests answers it: the
+route's summary, `null` when it has none, and no field at all when the routes
+could not be read. So `ownProgress.status` `not_received` with `orderRoute`
+`null` on an `active` request means that no laboratory has it; without the
+field, a client must not say so. A route read that fails never fails the
+chart, and is not listed in `leftOut`.
+
 Answer `200`:
 
 ```json
@@ -9053,7 +9061,7 @@ Answer `200`:
     "allergies": { "recorded": [{ "source": "recorded", "id": "<uuid>", "substance": "...", "reaction": "...", "severity": "severe", "recordedHere": true, "recordedOn": "..." }], "patientReported": { "source": "patient_reported", "allergies": null, "updatedAt": null } },
     "latestVitals": { "facilityId": "<uuid>", "measures": { "pulseBpm": { "value": 76, "recordedAt": "...", "vitalId": "<uuid>", "encounterId": "<uuid>", "corrected": false } } },
     "recentVisits": { "items": [{ "id": "<uuid>", "encounterNumber": "...", "encounterType": "ambulatory", "status": "in_progress", "startedAt": "...", "endedAt": null, "chiefComplaint": "...", "importedPaperRecords": false }], "more": false },
-    "openLabRequests": { "items": [{ "id": "<uuid>", "encounterId": "<uuid>", "testCodeSystem": "HID-LAB", "testCode": "MP-SMEAR", "testDisplay": "...", "priority": "routine", "status": "active", "specimenTypeCode": null, "clinicalInformation": null, "createdAt": "...", "ownProgress": { "status": "received", "receivedAt": "...", "collectedAt": null, "lastResultAt": null } }], "more": false },
+    "openLabRequests": { "items": [{ "id": "<uuid>", "encounterId": "<uuid>", "testCodeSystem": "HID-LAB", "testCode": "MP-SMEAR", "testDisplay": "...", "priority": "routine", "status": "active", "specimenTypeCode": null, "clinicalInformation": null, "createdAt": "...", "ownProgress": { "status": "received", "receivedAt": "...", "collectedAt": null, "lastResultAt": null }, "orderRoute": null }], "more": false },
     "recentResults": { "items": [{ "id": "<uuid>", "version": "...", "title": "...", "recordedAt": "...", "effectiveAt": "...", "fields": {} }], "more": false, "complete": true }
   },
   "leftOut": [
