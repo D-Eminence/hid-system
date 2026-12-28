@@ -1,11 +1,13 @@
 import 'reflect-metadata';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
+import { requestDigest } from '../common/idempotency';
 import type { DataAccessContext, HidRequest } from '../common/request-context';
 import { SaveRegistrationSensitiveTestsDto } from './dto/registration-sensitive-tests.dto';
 import { OutreachService } from './outreach.service';
-import { assertSensitiveTestComplete, normalizeSensitiveTests, sensitiveTestsRefusal,
-  type SensitiveTestFields, type SensitiveTestRow } from './registration-sensitive-tests';
+import { assertSensitiveTestComplete, FOLLOW_UP_FIELDS, followUpMissing, normalizeSensitiveTests,
+  registrationSensitiveTests, resultsOf, sameSensitiveTest, SENSITIVE_TESTS, sensitiveTestsRefusal,
+  type FollowUpField, type SensitiveTestFields, type SensitiveTestRow } from './registration-sensitive-tests';
 import { SensitiveTestsController } from './sensitive-tests.controller';
 import { SensitiveTestsService } from './sensitive-tests.service';
 
@@ -143,6 +145,62 @@ describe('Sensitive test entries (0171)', () => {
   });
 });
 
+describe('Follow-up needed (nothing left empty stops a save, so an unfinished follow-up is named instead)', () => {
+  const [given, counselled, referred] = FOLLOW_UP_FIELDS;
+  const clinic = 'Fictional Clinic';
+  // Every stored state of the three fields (yes, no, not answered; a clinic or none) and what is then missing.
+  const states: [boolean | null, boolean | null, string | null, FollowUpField[]][] = [
+    [true, true, clinic, []], [true, true, null, [referred]],
+    [true, false, clinic, [counselled]], [true, false, null, [counselled, referred]],
+    [true, null, clinic, [counselled]], [true, null, null, [counselled, referred]],
+    [false, true, clinic, [given]], [false, true, null, [given, referred]],
+    [false, false, clinic, [given, counselled]], [false, false, null, [given, counselled, referred]],
+    [false, null, clinic, [given, counselled]], [false, null, null, [given, counselled, referred]],
+    [null, true, clinic, [given]], [null, true, null, [given, referred]],
+    [null, false, clinic, [given, counselled]], [null, false, null, [given, counselled, referred]],
+    [null, null, clinic, [given, counselled]], [null, null, null, [given, counselled, referred]],
+  ];
+  const missingOf = (result: SensitiveTestFields['result'], [resultGivenInPerson, posttestCounselled, referredTo]:
+    typeof states[number]) => followUpMissing({ result, resultGivenInPerson, posttestCounselled, referredTo });
+
+  it('names the fields a reactive or positive result misses, in order (every combination)', () => {
+    expect([given, counselled, referred]).toEqual(['resultGivenInPerson', 'posttestCounselled', 'referredTo']);
+    for (const result of ['reactive', 'positive'] as const) {
+      for (const state of states) expect([result, state, missingOf(result, state)]).toEqual([result, state, state[3]]);
+    }
+  });
+
+  it('never asks one of any other result: invalid, not done, non-reactive, negative or a genotype', () => {
+    const others = [...new Set(SENSITIVE_TESTS.flatMap((test) => resultsOf(test)))]
+      .filter((result) => result !== 'reactive' && result !== 'positive').sort();
+    expect(others).toEqual(['AA', 'AC', 'AS', 'CC', 'SC', 'SS', 'invalid', 'negative', 'non_reactive', 'not_done']);
+    for (const result of others) for (const state of states) expect(missingOf(result, state)).toEqual([]);
+  });
+
+  it('answers it on every entry, derived from the stored row', () => {
+    const answered = registrationSensitiveTests(ids.case, [
+      row({ test: 'hiv', result: 'reactive', result_given_in_person: true, posttest_counselled: false }),
+      row({ test: 'syphilis', result: 'reactive', result_given_in_person: true, posttest_counselled: true,
+        referred_to: 'Fictional Clinic' }),
+      row({ test: 'pregnancy', result: 'positive' }), row({ test: 'genotype', result: 'SS' })]);
+    expect(answered?.tests.map((entry) => [entry.test, entry.followUpNeeded, entry.followUpMissing])).toEqual([
+      ['hiv', true, ['posttestCounselled', 'referredTo']], ['syphilis', false, []],
+      ['pregnancy', true, ['resultGivenInPerson', 'posttestCounselled', 'referredTo']], ['genotype', false, []]]);
+  });
+
+  it('is no part of what a save compares or of its digest', () => {
+    const [bare] = normalizeSensitiveTests([{ test: 'syphilis', result: 'reactive' }]) as [SensitiveTestFields];
+    expect(bare).not.toHaveProperty('followUpNeeded');
+    expect(bare).not.toHaveProperty('followUpMissing');
+    expect(sameSensitiveTest(row({ test: 'syphilis', result: 'reactive', consented: false, consent_method: null,
+      consent_notice_version: null, tester_name: null, counsellor_name: null, tester_trained: false }), bare)).toBe(true);
+    // The digest a build before these fields stores for this save, so a retry across the release still replays.
+    expect(requestDigest('registration_sensitive_tests_save', { caseId: ids.case,
+      tests: normalizeSensitiveTests([{ test: 'hiv', result: 'reactive' }]) }))
+      .toBe('ef541e75daaea698ecf2b46ace7c2304413a219a97e0797c4b8c09fbd66478b4');
+  });
+});
+
 describe('Sensitive tests service (0171)', () => {
   beforeEach(() => jest.clearAllMocks());
 
@@ -169,7 +227,7 @@ describe('Sensitive tests service (0171)', () => {
       consentMethod: 'self', guardianName: null, consentNoticeVersion: 'sensitive-notice-2026-12-17',
       hivPretestCounselled: true, repeatedAfterInvalid: false, resultGivenInPerson: true, posttestCounselled: true,
       referredTo: 'ART clinic', testerName: 'Counsellor Bisi', counsellorName: 'Counsellor Bisi', testerTrained: true,
-      version: 1, recordedAt: '2026-12-17T09:00:00.000Z',
+      followUpNeeded: false, followUpMissing: [], version: 1, recordedAt: '2026-12-17T09:00:00.000Z',
       recordedByMembershipId: ids.membership, updatedAt: '2026-12-17T09:00:00.000Z' });
   });
 
@@ -272,7 +330,8 @@ describe('Sensitive tests service (0171)', () => {
         tester_trained: false })] });
     await expect(service(query).sensitive.save(ids.case, { tests: [bare] }, undefined, key, context))
       .resolves.toMatchObject({ status: 201, sensitiveTests: { tests: [{ test: 'hiv', testerName: null,
-        consented: false }] } });
+        consented: false, followUpNeeded: true,
+        followUpMissing: ['resultGivenInPerson', 'posttestCounselled', 'referredTo'] }] } });
     expect(query.mock.calls[3][1].slice(0, 5)).toEqual([ids.case, ids.facility, 'hiv', 'reactive', false]);
   });
 
@@ -385,6 +444,9 @@ describe('SaveRegistrationSensitiveTestsDto', () => {
     expect(await check({ tests: [{ ...hiv, test: 'aids' }] })).toEqual(['tests']);
     expect(await check({ tests: [{ ...hiv, result: 'maybe' }] })).toEqual(['tests']);
     expect(await check({ tests: [{ ...hiv, diagnosis: 'HIV' }] })).toEqual(['tests']);
+    // Derived on read, like version and recordedAt: never taken from a body.
+    expect(await check({ tests: [{ ...hiv, followUpNeeded: false }] })).toEqual(['tests']);
+    expect(await check({ tests: [{ ...hiv, followUpMissing: [] }] })).toEqual(['tests']);
     expect(await check({ tests: [{ ...hiv, testerName: 'x'.repeat(101) }] })).toEqual(['tests']);
     expect(await check({ tests: [{ ...hiv, counsellorName: 'x'.repeat(101) }] })).toEqual(['tests']);
     expect(await check({ tests: [{ ...hiv, counsellorName: 7 }] })).toEqual(['tests']);
