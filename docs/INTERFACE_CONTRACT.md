@@ -15025,7 +15025,7 @@ as a patient, a classification or a retention, answers 400):
 
 | Field | Rule |
 |---|---|
-| `fileName` | trimmed, 1 to 255 characters, no control character |
+| `fileName` | read as a record's title is (section 58): direction marks left out, trimmed, then 1 to 255 UTF-16 units on one line (no control character, U+2028 or U+2029), at least one of them one that shows |
 | `mediaType` | `image/jpeg`, `image/png` or `application/pdf` |
 | `sizeBytes` | integer, 1 to 10485760 |
 | `sha256Hex` | 64 hexadecimal characters (stored in lower case) |
@@ -15070,7 +15070,11 @@ daily limit and never counted.
 
 `PUT upload.url` with exactly `upload.requiredHeaders` and the hashed bytes.
 S3 refuses other bytes (the size and checksum are signed). The Content-Type
-is not trusted: the confirm reads the object's first bytes.
+is not trusted: the confirm reads the object's first bytes. The server keeps
+and serves exactly these bytes and takes nothing out of them. A photo's
+metadata (where it was taken, the phone) is taken out by the website before it
+hashes the file (`BACKEND-NEEDS.md` section 1), from photos and not from PDFs;
+any other client does that itself.
 
 ### Confirm
 
@@ -15084,7 +15088,12 @@ SHA-256 must be the declared ones, and the bytes the declared type's (JPEG
 - 200 `{ document: { id, status: 'uploaded', scanStatus: 'pending' } }`; a
   repeat answers the document as it is now, without reading the object again.
 - 409 `PATIENT_DOCUMENT_UPLOAD_INCOMPLETE`: no object, or another size or
-  SHA-256. Nothing is written; Try again may send it again.
+  SHA-256. Nothing is written; Try again may send it again. Storage answering
+  403 reads as no object too: S3 answers that, not 404, for a missing key to a
+  caller that may not list the bucket. ehr-api logs which it was (`Patient file
+  not read in storage at the confirm`, `storageAnswer` `absent` or `refused`),
+  never the key or the name; `docs/MIGRATION_RUNBOOK.md`, "0183", says what a
+  run of `refused` means.
 - 409 `PATIENT_DOCUMENT_TYPE_MISMATCH`: the first bytes are not the declared
   type's ("This file isn't a JPEG, PNG or PDF.").
 - 404 `PATIENT_DOCUMENT_NOT_FOUND`: not this account's file, not on that
@@ -15101,17 +15110,23 @@ SHA-256 must be the declared ones, and the bytes the declared type's (JPEG
 - `GET /api/v1/ehr/patients/:patientId/patient-entries/:entryId/documents/:documentId/download`
   (staff; `ehr.note.read` and `ehr.document.read`, `X-Facility-ID`,
   `X-Purpose-Of-Use: direct-care`, the patient's read access at that
-  facility, as the imported history: a share, an approved access request,
-  the desk PIN or emergency access; a deny overrides it; revoking or expiry
-  ends it): 200 `{ url, expiresInSeconds: 60 }`, a link to exactly the
-  confirmed version, served inline as the scanned type. 403
-  `CONSENT_REQUIRED`; 404 `CLINICAL_RESOURCE_NOT_FOUND` (not a confirmed file
-  of an active record the clinician may read); 409
-  `PATIENT_DOCUMENT_NOT_AVAILABLE` (not scanned clean). Audited
+  facility: a share, an approved access request or the desk PIN; a deny
+  overrides it; revoking or expiry ends it): 200 `{ url, expiresInSeconds: 60
+  }`, a link to exactly the confirmed version, served inline as the scanned
+  type. 403 `CONSENT_REQUIRED`; 404 `CLINICAL_RESOURCE_NOT_FOUND` (not a
+  confirmed file of an active record the clinician may read); 409
+  `PATIENT_DOCUMENT_NOT_AVAILABLE` (not scanned clean: "This file is not
+  available yet." until the scan's result, "This file did not pass its safety
+  check and can't be opened." once it is rejected, which is final). Audited
   `ehr.document.download` on resource type `patient-entry-document`, which
-  the patient's activity shows as "Your records were opened". The facility
-  name the patient typed gives that facility nothing. Nobody but the patient
-  writes.
+  the patient's Activity shows as "Viewed your record" (see Audit). The
+  facility name the patient typed gives that facility nothing. Nobody but the
+  patient writes.
+- Emergency access opens neither the records nor their files: this route and
+  section 58's staff list take `direct-care` only (any other purpose answers
+  400 `PURPOSE_OF_USE_REQUIRED`), where an emergency grant does not count, and
+  the emergency read carries neither. The website's `BACKEND-NEEDS.md` section
+  1 still names emergency access for them.
 - The patient's chat reads each live (record active), confirmed, scan-clean
   file as it reads documents: source kind `patient_entry_document`, origin
   `patient`, title "File you added" (never the file name), provenance
@@ -15130,8 +15145,13 @@ SHA-256 must be the declared ones, and the bytes the declared type's (JPEG
 - Files take only the room the others leave, as section 58's records do. An
   answer reads at most 8 documents and starts or continues the machine reading
   of at most 2 a turn, clinicians' and imported documents first, the patient's
-  files after them; in a selected answer they are among the records the patient
-  added. What did not fit makes `coverage.complete` `false`.
+  files after them; in a selected answer (a summary, or a question about
+  medicines, results, a condition or the first or latest of something) they are
+  among the records the patient added. Any other question reads the 12 pieces of
+  text closest to its words, section 58's typed records among them: at most 4 of
+  the 12 are from the patient's files until every other record's piece has its
+  place, so one long file cannot keep the other records out; files fill what the
+  others leave. What did not fit makes `coverage.complete` `false`.
 - A removed record's file vectors are deleted at the chat's next search
   (`withdrawnPatientEntryDocumentChunksSql`).
 
@@ -15169,8 +15189,11 @@ The scanner's commands audit as 0105 and 0009 do for staff documents
 `ehr.document.scan.<event>`), resource type `patient-entry-document`.
 
 In the patient's Activity (`identity.patient_self_access_log`) a clinician's
-download is one "viewed" entry with their name and facility, as any document
-download is; the patient's own uploads and the virus scan make no entry.
+download is a "viewed" entry ("Viewed your record") with their name and
+facility, as any document download is; it does not say that a file was opened,
+and consecutive reads by the same clinician there, each within 10 minutes of
+the next, are one entry. The patient's own uploads and the virus scan make no
+entry.
 
 ### Database (0183)
 
@@ -15215,14 +15238,25 @@ production.
    production before this ehr-api image: `packages/contracts/src/stagingChat.ts`
    (answers and saved conversations) and
    `packages/contracts/src/novuPatientChat.ts` (the source viewer). On 28
-   December 2026 neither the website's main nor health#363 (6aee9348), which
-   adds `patient_entry`, knows `patient_entry_document`: it still has to be
-   added there. Without it, a chat answer or saved conversation that cites a
-   patient's file is refused as a whole. If the image must ship first,
-   production sets `PATIENT_ENTRY_FILES_ENABLED=false` for ehr-api until the
-   website is live, then removes the key.
-3. The website's upload drawer is on its main already and waits for
+   December 2026 neither the website's main nor health#363 (6aee9348) nor
+   health#442 (0790733b), which both add `patient_entry`, knows
+   `patient_entry_document`: it still has to be added. Without it, a chat
+   answer or saved conversation that cites a patient's file is refused as a
+   whole. If the image must ship first, production sets
+   `PATIENT_ENTRY_FILES_ENABLED=false` for ehr-api until the website is live,
+   then removes the key.
+3. That website release's staff chart shows a record's files (the item's
+   `documents`) under the record, each with the label "Added by the patient.
+   Not checked by a health worker." and by its `scanStatus`, or at least says
+   that the record has files. The file item and the download carry no origin of
+   their own, so the label is the website's. On 28 December 2026 main has no
+   staff section for these records, and the one health#363 and health#442 add
+   reads the records' text only: a patient could add a photo of a result
+   believing that the hospital sees it, while the clinician sees no sign of a
+   file. Until this is live too, production keeps
+   `PATIENT_ENTRY_FILES_ENABLED=false`.
+4. The website's upload drawer is on its main already and waits for
    `patientEntryFiles: true`, so the files appear with this image and not
    before.
-4. The documents bucket's CORS allows the PUT from the patient host (app.)
+5. The documents bucket's CORS allows the PUT from the patient host (app.)
    and its staging and development hosts (infrastructure, not this change).

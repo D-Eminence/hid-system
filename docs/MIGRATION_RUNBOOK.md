@@ -624,13 +624,20 @@ measurements; the routes are in `docs/INTERFACE_CONTRACT.md` section 59.
   file's locks (0181's, applied in the same dry run). The dry run tries again; the apply does not, so run the release
   again at a quieter time.
 - **Order.** 0181, 0183, then the website whose two chat parsers accept the kind `patient_entry_document` (health#363
-  adds only `patient_entry` as of 28 December 2026), then ehr-api: `PATIENT_ENTRY_FILES_ENABLED` is on unless it is
-  exactly `false`, so that image goes live with the files on. Where ehr-api has to ship before either of the others,
+  and health#442 add only `patient_entry` as of 28 December 2026) and whose staff chart shows that a record has files,
+  then ehr-api: `PATIENT_ENTRY_FILES_ENABLED` is on unless it is exactly `false`, so that image goes live with the files
+  on. Where ehr-api has to ship before either of the others,
   set `PATIENT_ENTRY_FILES_ENABLED=false` first and remove it after; the records themselves (0181) do not need it.
   The documents bucket's CORS has to allow the PUT from the patient host before the first upload.
 - **Role bootstrap.** Run it with this release's `runtime-grants.sql`. A file without 0183's block takes the runtime's
   grants on the files away, and the bootstrap's own check then fails and names 0183's block: run it again with the
   right file.
+- **Files that do not confirm.** A patient's confirm answers 409 `PATIENT_DOCUMENT_UPLOAD_INCOMPLETE` when storage has
+  no object for it, and when storage refuses ehr-api the read, because S3 can answer 403 for a missing object. No 5xx is
+  logged then. ehr-api logs `Patient file not read in storage at the confirm` with `storageAnswer` `absent` or `refused`.
+  Where ehr-api may list the bucket, `refused` is a permission fault. Where it may not, single ones are uploads that did
+  not arrive; a run of them with no file confirmed in between means that ehr-api cannot read the bucket: check its
+  object read and key permissions, not the patients' phones.
 - **Switching off,** or before an ehr-api image rollback: `PATIENT_ENTRY_FILES_ENABLED=false`. The three routes answer
   a plain 404, the records carry no files and no `patientEntryFiles`, the chat reads none, and scan results for these
   files are answered as for an unknown key. Nothing is deleted; switched on again, every file is back and the scanner's
