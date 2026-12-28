@@ -1,0 +1,123 @@
+# Applies infra/terraform to production after the owner presses Approve.
+# Off by default. infra/DEVOPS_HANDOVER.md, section 4, "GitHub apply job".
+#
+# Only terraform.yml calls this, and only for a manual run. The AWS roles
+# (infra/github-apply) trust this file, on dev, in these two environments.
+# This repository is public: never run terraform, or print a plan, in a step
+# here. production_apply_job.py keeps Terraform's output private.
+name: Production infrastructure
+
+on:
+  workflow_call:
+    inputs:
+      commit:
+        type: string
+        required: true
+
+permissions: {}
+
+env:
+  COMMIT: ${{ inputs.commit }}
+  APPLY_ENABLED: ${{ vars.PRODUCTION_INFRASTRUCTURE_APPLY_ENABLED }}
+  PLAN_ROLE_ARN: ${{ vars.PRODUCTION_INFRASTRUCTURE_PLAN_ROLE_ARN }}
+  APPLY_ROLE_ARN: ${{ vars.PRODUCTION_INFRASTRUCTURE_APPLY_ROLE_ARN }}
+  RELEASE_BUCKET: hid-staging-releases-659225405023-eu-west-1
+  RELEASE_KMS_KEY_ARN: arn:aws:kms:eu-west-1:659225405023:key/2d4e52a0-14fb-4165-921a-f78b95f4b710
+  RELEASE_LEASE_TABLE: hid-staging-deployment-leases
+  TERRAFORM_VERSION: "1.13.4"
+  TERRAFORM_SHA256: 98aa516201e948306698efd9954ab4cc0d1227c2578ba56245898b5f679e590b
+
+defaults:
+  run:
+    working-directory: infra/terraform
+
+jobs:
+  # Names no environment: GitHub would create a missing one without any rules.
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      deployments: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - name: Check every switch and setting
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: exec python scripts/production_apply_job.py gate
+
+  prepare:
+    needs: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: production-infrastructure-plan
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      outcome: ${{ steps.plan.outputs.outcome }}
+      review_sha256: ${{ steps.plan.outputs.review_sha256 }}
+      prepared_at: ${{ steps.plan.outputs.prepared_at }}
+      manifest: ${{ steps.plan.outputs.manifest }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - name: Install the checksum-verified Terraform CLI
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/terraform.zip" "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+          echo "${TERRAFORM_SHA256}  $RUNNER_TEMP/terraform.zip" | sha256sum -c -
+          unzip -q -o "$RUNNER_TEMP/terraform.zip" -d "$RUNNER_TEMP/terraform-cli"
+          echo "$RUNNER_TEMP/terraform-cli" >> "$GITHUB_PATH"
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a
+        with:
+          role-to-assume: ${{ env.PLAN_ROLE_ARN }}
+          role-session-name: infrastructure-plan-${{ github.run_id }}
+          role-duration-seconds: 3600
+          aws-region: eu-west-1
+      # exec: a cancelled run then interrupts the helper itself, which frees the lease.
+      - name: Plan
+        id: plan
+        run: exec python scripts/production_apply_job.py prepare
+
+  # Waits for the owner's Approve on the environment before any step runs.
+  apply:
+    needs: prepare
+    if: needs.prepare.outputs.outcome == 'ready'
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    environment: production-infrastructure-apply
+    permissions:
+      contents: read
+      actions: read
+      deployments: read
+      id-token: write
+    env:
+      MANIFEST: ${{ needs.prepare.outputs.manifest }}
+      REVIEW_SHA256: ${{ needs.prepare.outputs.review_sha256 }}
+      PREPARED_AT: ${{ needs.prepare.outputs.prepared_at }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - name: Check the approval and every switch again
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: exec python scripts/production_apply_job.py check
+      - name: Install the checksum-verified Terraform CLI
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/terraform.zip" "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+          echo "${TERRAFORM_SHA256}  $RUNNER_TEMP/terraform.zip" | sha256sum -c -
+          unzip -q -o "$RUNNER_TEMP/terraform.zip" -d "$RUNNER_TEMP/terraform-cli"
+          echo "$RUNNER_TEMP/terraform-cli" >> "$GITHUB_PATH"
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a
+        with:
+          role-to-assume: ${{ env.APPLY_ROLE_ARN }}
+          role-session-name: infrastructure-apply-${{ github.run_id }}
+          role-duration-seconds: 7200
+          aws-region: eu-west-1
+      - name: Apply
+        run: exec python scripts/production_apply_job.py apply

@@ -34,7 +34,7 @@ The test suite uses a mocked AWS provider. It plans both the development foundat
 After applying `../bootstrap`, initialize each environment with its own state key:
 
 ```powershell
-terraform init -reconfigure `
+terraform init -reconfigure -lockfile=readonly `
   -backend-config="bucket=<state-bucket>" `
   -backend-config="key=health-identity/development/terraform.tfstate" `
   -backend-config="region=eu-west-1" `
