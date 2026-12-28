@@ -132,4 +132,36 @@ describe('ordinary notification worker', () => {
       'claim-1', expect.objectContaining({ outcome: 'accepted' }));
   });
 
+  it.each([
+    ['its outcome could not be stored', 'complete', '57P01'],
+    ['its failure could not be stored', 'fail', '57P01'],
+    ['the queue refused the delete', 'delete', 'unknown'],
+  ])('keeps receiving after a message when %s, and leaves that one on the queue', async (_why, failing, code) => {
+    const { worker, repository, sqs } = harness(failing === 'fail' ? 'unknown' : 'accepted');
+    const lost = Object.assign(new Error('driver message for ada@example.test'), code === 'unknown' ? {} : { code, severity: 'FATAL' });
+    if (failing !== 'delete') (repository[failing as 'complete' | 'fail'] as jest.Mock).mockRejectedValueOnce(lost);
+    let receives = 0;
+    let deletes = 0;
+    (sqs.send as jest.Mock).mockImplementation(async (command: { constructor: { name: string } }) => {
+      if (command.constructor.name === 'DeleteMessageCommand') {
+        deletes += 1;
+        if (failing === 'delete' && deletes === 1) throw lost;
+        return {};
+      }
+      receives += 1;
+      if (receives === 3) worker.stop();
+      return { Messages: receives < 3 ? [message] : [] };
+    });
+    const written = jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      await expect(worker.run()).resolves.toBeUndefined();
+      expect(receives).toBe(3);
+      expect(deletes).toBe({ complete: 1, fail: 0, delete: 2 }[failing]);
+      expect(written.mock.calls.map(([line]) => { const { timestamp, ...rest } = JSON.parse(line as string) as { timestamp: string };
+        expect(Number.isNaN(Date.parse(timestamp))).toBe(false); return rest; }))
+        .toEqual([{ level: 'error', event: 'notification_worker.message_failed', code }]);
+    } finally {
+      written.mockRestore();
+    }
+  });
 });
