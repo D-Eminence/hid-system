@@ -293,8 +293,12 @@ prepare case_person as select
     registration.gender,
     registration.created_by_membership_id::text as created_by_membership_id,
     case when starter_account.status = 'deleted' then null
-      else coalesce(nullif(btrim(starter_account.display_name), ''),
-                    nullif(btrim(starter.full_name), '')) end as created_by_name
+      when nullif(btrim(starter.full_name), '') is null then nullif(btrim(starter_account.display_name), '')
+      when nullif(btrim(starter_account.display_name), '') is null
+        or normalize(btrim(starter_account.display_name), nfc) = normalize(btrim(starter.full_name), nfc)
+        then btrim(starter.full_name)
+      else btrim(starter_account.display_name) || ' (registered as ' || btrim(starter.full_name) || ')'
+      end as created_by_name
   from identity.registration_cases registration
   left join identity.staff_facility_memberships starter_membership
     on starter_membership.id = registration.created_by_membership_id
