@@ -1,9 +1,12 @@
 limit_req_zone $binary_remote_addr zone=hid_chat:1m rate=6r/m;
 # Card links (0182): the receiver's public routes, per client address. A flood
-# guard only: carrier NAT shares addresses, so the per-link limits in the
-# database are the real control.
-limit_req_zone $binary_remote_addr zone=hid_card_code:1m rate=10r/m;
-limit_req_zone $binary_remote_addr zone=hid_card_view:1m rate=30r/m;
+# guard only, as wide as patient sign-up's network limit (1,000 in 15 minutes):
+# a hospital's network and carrier NAT share addresses, so the per-link limits
+# in the database (1 code a minute, 3 an hour, 6 a day; 5 tries a code) and
+# Turnstile are the real control. Opening one card takes 2 of the first zone;
+# an open card takes 2 a minute of the second.
+limit_req_zone $binary_remote_addr zone=hid_card_code:1m rate=60r/m;
+limit_req_zone $binary_remote_addr zone=hid_card_view:1m rate=120r/m;
 # The access log keeps the path, never the query string: $request (the stock
 # "main" format's request line) would keep a patient's Health ID or a search a
 # browser sent in a GET query (CODEX §26). This file is included in the http
@@ -56,7 +59,8 @@ server {
     return 200 '{"status":"ready"}';
   }
 
-  # Every location that proxies to ehr-api (EHR, patient chat and Billing)
+  # Every location that proxies to ehr-api (EHR, patient chat, a card link's
+  # records and Billing)
   # sets its own "error_page 502 504" instead (Q299 A): a location's
   # error_page replaces this one, so ehr-api's own 503 and problem code
   # (APPOINTMENTS_NOT_AVAILABLE, PATIENT_CHAT_DISABLED, BILLING_UNAVAILABLE,
@@ -147,11 +151,11 @@ server {
     error_page 502 504 = @upstream_unavailable;
   }
   # Card links (0182): every receiver route sits under /api/v1/card-share/,
-  # the view cookie's Path. The link's token travels only in a POST body and
-  # the code request's in a POST body too; nothing secret is in a path.
+  # the view cookie's Path. The link's token and the code travel only in POST
+  # bodies; nothing secret is in a path.
   location = /api/v1/card-share/code {
     limit_except POST { deny all; }
-    limit_req zone=hid_card_code burst=3 nodelay;
+    limit_req zone=hid_card_code burst=20 nodelay;
     limit_req_status 429;
     client_max_body_size 1k;
     include /etc/nginx/hid-proxy-headers.conf;
@@ -159,7 +163,7 @@ server {
   }
   location = /api/v1/card-share/verify {
     limit_except POST { deny all; }
-    limit_req zone=hid_card_code burst=3 nodelay;
+    limit_req zone=hid_card_code burst=20 nodelay;
     limit_req_status 429;
     client_max_body_size 1k;
     include /etc/nginx/hid-proxy-headers.conf;
@@ -167,7 +171,7 @@ server {
   }
   location = /api/v1/card-share/records {
     limit_except GET { deny all; }
-    limit_req zone=hid_card_view burst=10 nodelay;
+    limit_req zone=hid_card_view burst=30 nodelay;
     limit_req_status 429;
     include /etc/nginx/hid-proxy-headers.conf;
     proxy_pass $hid_ehr_upstream;
@@ -177,7 +181,7 @@ server {
     # Express also accepts mixed case and a trailing slash; the exact
     # locations above win, so refuse their aliases before the limit below.
     if ($uri ~* "^/api/v1/card-share/(code|verify|records)/?$") { return 404; }
-    limit_req zone=hid_card_view burst=10 nodelay;
+    limit_req zone=hid_card_view burst=30 nodelay;
     limit_req_status 429;
     client_max_body_size 1k;
     include /etc/nginx/hid-proxy-headers.conf;
