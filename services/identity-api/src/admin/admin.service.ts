@@ -509,6 +509,7 @@ export class AdminService {
     if (message.includes('ADMIN_VERSION_CONFLICT')) return new DomainProblem(409, 'VERSION_CONFLICT', 'The resource changed; reload before retrying');
     if (message.includes('ADMIN_IDEMPOTENCY_CONFLICT')) return new DomainProblem(409, 'IDEMPOTENCY_CONFLICT', 'The idempotency key was used for a different command');
     if (message.includes('ADMIN_LAST_SUPER_ADMIN')) return new DomainProblem(409, 'LAST_SUPER_ADMIN', 'At least one active platform Super Admin must remain');
+    if (message.includes('ADMIN_SELF_ROLE_CHANGE_REFUSED')) return new DomainProblem(403, 'SELF_ROLE_CHANGE_REFUSED', 'Your own platform roles can be changed only by another Super Admin');
     if (message.includes('NOT_FOUND') || message.includes('NOT_ACTIVE')) return new DomainProblem(404, 'ADMIN_RESOURCE_NOT_FOUND', 'The requested administration resource was not found');
     if (message.includes('ALREADY_ACTIVE') || message.includes('NO_STATE_CHANGE')) return new DomainProblem(409, 'ADMIN_STATE_CONFLICT', 'The requested state is already active');
     if (message.includes('ADMIN_INVALID_FACILITY_PHONE')) return invalidFacilityPhone();

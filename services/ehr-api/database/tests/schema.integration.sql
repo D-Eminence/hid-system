@@ -2824,16 +2824,56 @@ begin
     'schema-admin-facility-command-0004', repeat('4', 64)::character(64)
   );
 
+  -- No administrator changes their own platform roles (the no-self-grant
+  -- rule): revoking the bound account's own Super Admin role is refused
+  -- before the last Super Admin guard. That guard is now reached only when two
+  -- administrators revoke each other at the same time, which one session
+  -- cannot show.
   begin
     perform auth.admin_change_platform_role(
       '20000000-0000-4000-8000-000000000001',
       (select row_version from auth.accounts
         where id = '20000000-0000-4000-8000-000000000001'),
-      'platform_super_admin', 'revoke', 'Schema last-admin revocation check',
+      'platform_super_admin', 'revoke', 'Schema self revocation check',
       'schema-admin-role-command-0001', repeat('f', 64)::character(64)
     );
-    raise exception 'last platform Super Admin role was revoked';
-  exception when check_violation then null;
+    raise exception 'an administrator revoked their own platform Super Admin role';
+  exception when insufficient_privilege then
+    if sqlerrm <> 'ADMIN_SELF_ROLE_CHANGE_REFUSED' then raise; end if;
+  end;
+
+  -- The guard's path is still taken when another administrator's Super Admin
+  -- role is revoked; the bound administrator remains, so it passes. Rolled
+  -- back, so the cases below see one administrator again.
+  begin
+    insert into auth.accounts (id, subject, email, display_name, status) values (
+      '20000000-0000-4000-8000-000000000009', 'staff:test-second-admin',
+      'second-admin@test.invalid', 'Schema Second Administrator', 'active'
+    );
+    insert into auth.account_roles (
+      id, account_id, role_code, scope_type, grant_reason
+    ) values (
+      '60000000-0000-4000-8000-000000000009',
+      '20000000-0000-4000-8000-000000000009',
+      'platform_super_admin', 'platform', 'Schema second administrator assignment'
+    );
+    select * into command_result from auth.admin_change_platform_role(
+      '20000000-0000-4000-8000-000000000009', 1,
+      'platform_super_admin', 'revoke', 'Schema other administrator revocation',
+      'schema-admin-role-command-0003', repeat('9', 64)::character(64)
+    );
+    if command_result.active or command_result.replayed
+       or command_result.account_version <> 2
+       or not exists (
+         select 1 from auth.account_roles assignment
+         where assignment.id = '60000000-0000-4000-8000-000000000009'
+           and assignment.revoked_by = '20000000-0000-4000-8000-000000000001'
+       ) then
+      raise exception 'another administrator''s Super Admin role was not revoked';
+    end if;
+    raise exception using message = 'schema-other-admin-revocation-rolled-back';
+  exception when raise_exception then
+    if sqlerrm <> 'schema-other-admin-revocation-rolled-back' then raise; end if;
   end;
 
   begin

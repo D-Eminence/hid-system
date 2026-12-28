@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadConfiguration, verifyMachineConfiguration } from '../scripts/verify-release-contract.mjs';
 
-test('release accepts 172 retained filenames through 0171, including duplicate prefixes and the unused 0065 slot', async () => {
+test('release accepts 173 retained filenames through 0209, including duplicate prefixes and the unused 0065 slot', async () => {
   const configuration = await loadConfiguration();
-  assert.equal(configuration.components.migration.count, 172);
-  assert.equal(configuration.components.migration.last, '0171');
+  assert.equal(configuration.components.migration.count, 173);
+  assert.equal(configuration.components.migration.last, '0209');
   assert.ok(!configuration.components.migration.files.some(file => file.name.startsWith('0065_')));
   await verifyMachineConfiguration(configuration);
 });
@@ -18,5 +18,29 @@ test('release rejects omission, checksum substitution and duplicate retained fil
   ]) {
     const configuration = await loadConfiguration(); mutation(configuration.components);
     await assert.rejects(verifyMachineConfiguration(configuration));
+  }
+});
+// Fictional records (name and a sha256 of zeros) before 0209: the prefix rule refuses before any file is read.
+function addBefore0209(components, prefixes) {
+  const at = components.migration.files.findIndex(f => f.name === '0209_platform_role_no_self_change.sql');
+  components.migration.files.splice(at, 0, ...prefixes.map(p => ({ name: `${p}_fictional_earlier_file.sql`, sha256: '0'.repeat(64) })));
+  components.migration.count += prefixes.length;
+}
+test('the no-self-grant rule\'s provisional 0209: only the numbers after the pinned floor 0171 may be absent, and only by name', async () => {
+  for (const mutation of [
+    // The last earlier file is still required (it is not absorbed into the gap before 0209).
+    c => { c.migration.files.splice(c.migration.files.findIndex(f => f.name === '0171_outreach_sensitive_tests.sql'), 1); c.migration.count--; },
+    // A middle file too.
+    c => { c.migration.files.splice(c.migration.files.findIndex(f => f.name === '0170_outreach_more_health_checks.sql'), 1); c.migration.count--; },
+    // Another name at 0209 gets no exception.
+    c => { c.migration.files.find(f => f.name === '0209_platform_role_no_self_change.sql').name = '0209_platform_role_no_self_change_x.sql'; },
+    // The floor is pinned at 0171: later files below 0209 are refused until NOSELF_BASE_LAST is raised on purpose.
+    c => addBefore0209(c, ['0172']),
+    c => addBefore0209(c, ['0172', '0173', '0174', '0175']),
+    // A file inside the gap alone is refused too.
+    c => addBefore0209(c, ['0205']),
+  ]) {
+    const configuration = await loadConfiguration(); mutation(configuration.components);
+    await assert.rejects(verifyMachineConfiguration(configuration), /missing migration prefix/);
   }
 });

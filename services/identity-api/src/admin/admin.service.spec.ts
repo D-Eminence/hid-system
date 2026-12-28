@@ -115,6 +115,23 @@ describe('AdminService governed commands', () => {
     }));
   });
 
+  // The no-self-grant rule: the database refuses a change to the caller's own platform roles (42501
+  // ADMIN_SELF_ROLE_CHANGE_REFUSED). Without its own mapping it would fall through to 503 ADMIN_COMMAND_UNAVAILABLE.
+  it.each([
+    ['grant', 'support_admin'],
+    ['revoke', 'platform_super_admin'],
+  ] as const)('maps a refused %s of the caller\'s own %s to 403 SELF_ROLE_CHANGE_REFUSED', async (action, roleCode) => {
+    const { service, client, audit } = harness({});
+    client.query.mockRejectedValue(Object.assign(new Error('ADMIN_SELF_ROLE_CHANGE_REFUSED'), { code: '42501' }));
+    const error = await service.changePlatformRole(context, '20000000-0000-4000-8000-000000000001', 4,
+      { roleCode, action, reason: `Own platform role ${action} test` }, `admin-role-self-${action}-0001`)
+      .catch((failure: unknown) => failure);
+    expect(error).toBeInstanceOf(DomainProblem);
+    expect([(error as DomainProblem).getStatus(), (error as DomainProblem).code, (error as DomainProblem).message])
+      .toEqual([403, 'SELF_ROLE_CHANGE_REFUSED', 'Your own platform roles can be changed only by another Super Admin']);
+    expect(audit.recordWithClient).not.toHaveBeenCalled();
+  });
+
 
   it('exports principals with audited writable transaction semantics and CSV escaping', async () => {
     const client = { query: jest.fn().mockResolvedValue({

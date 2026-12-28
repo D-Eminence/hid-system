@@ -193,6 +193,8 @@ const acceptedMigrations = new Map([
   // booked as 0222 and 0223 and renumbered to follow staging's last file (0169), unsigned.
   ['0170_outreach_more_health_checks.sql', '9734bcefd1ab09dd24fe18a016502d5abde5d30fca9801c3f96d9ad27e87073f'],
   ['0171_outreach_sensitive_tests.sql', '5ba89e4f5de9555adab5ee667f7ac2ce2a311c280c3a79ddfec4cef2c58cf0a4'],
+  // The no-self-grant rule in auth.admin_change_platform_role (owner, 7 Dec), provisional 0209 (#258), unsigned.
+  ['0209_platform_role_no_self_change.sql', '385d8eda1bea0a8415533b137a078b39dcee17b6b6201f485e6fafc5d0191378'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))
