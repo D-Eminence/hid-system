@@ -96,8 +96,9 @@ and npm log folder (usually `~/.npm`). `--prepare` cannot be combined with
 `--check-only`.
 
 The rehearsal migrates a fresh database and runs every database suite. Each
-suite is one transaction that ends in `ROLLBACK`, judged by psql's exit
-status. Two kinds of schema owner meet the suites: the rehearsal's superuser,
+suite leaves the database as it found it (its cases run in a transaction that
+ends in `ROLLBACK`; a few add the `dblink` extension first and drop it
+afterwards), and is judged by psql's exit status. Two kinds of schema owner meet the suites: the rehearsal's superuser,
 which owns everything it migrates, and a role that is neither a superuser nor
 allowed to bypass row-level security, given the schemas, tables, functions and
 owner policies of a copy. Production is expected to have both kinds

@@ -613,7 +613,7 @@ try {
       ['-X', '-d', database, '-v', 'ON_ERROR_STOP=1', '-f', join(service, 'database/tests', name)]);
   }
   evidence.checks.additional_schema_suites = additionalSuites;
-  // The services' database suites (services/ehr-api/test/database): each is one transaction that ends in ROLLBACK,
+  // The services' database suites (services/ehr-api/test/database): each rolls its cases back,
   // judged by psql's exit status, so CI and npm run check:db run them all (coordinator, hid-system #258,
   // 20 November 2026). They run twice, under two schema owners that their commands meet differently (review of
   // hid-system #310):
