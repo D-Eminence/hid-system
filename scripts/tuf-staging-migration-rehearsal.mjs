@@ -815,21 +815,32 @@ try {
       // are the worst case, 0176 under today's image. One key holds every change to this verifier (a second key
       // would replace the first): BILL-5's two for a live tree before 0157, then the community health worker
       // after the billing roles, both as release I and later write that line and as BILL-5's guard leaves it.
+      // A third element is the migration that changes the shape: at a point before it the live line holds as it is
+      // (0176's role is not in the list after 0173, 0174 or 0175).
       'services/identity-api/scripts/verify-provider-enrollment-runtime.mjs': [[
         "{ code: 'pharmacist', licenceBody: 'PCN' }, { code: 'receptionist', licenceBody: null }]);",
-        "{ code: 'pharmacist', licenceBody: 'PCN' }, { code: 'receptionist', licenceBody: null }, { code: 'cashier', licenceBody: null }, { code: 'billing_officer', licenceBody: null }]);"], [
+        "{ code: 'pharmacist', licenceBody: 'PCN' }, { code: 'receptionist', licenceBody: null }, { code: 'cashier', licenceBody: null }, { code: 'billing_officer', licenceBody: null }]);", '0157'], [
         'assert.equal(governedView.permissions.length, 9);',
-        'assert.equal(governedView.permissions.length, 19);'], [
+        'assert.equal(governedView.permissions.length, 19);', '0157'], [
         "    { code: 'cashier', licenceBody: null }, { code: 'billing_officer', licenceBody: null }]);",
-        "    { code: 'cashier', licenceBody: null }, { code: 'billing_officer', licenceBody: null }, { code: 'community_health_worker', licenceBody: null }]);"], [
+        "    { code: 'cashier', licenceBody: null }, { code: 'billing_officer', licenceBody: null }, { code: 'community_health_worker', licenceBody: null }]);", '0176'], [
         "{ code: 'receptionist', licenceBody: null }, { code: 'cashier', licenceBody: null }, { code: 'billing_officer', licenceBody: null }]);",
-        "{ code: 'receptionist', licenceBody: null }, { code: 'cashier', licenceBody: null }, { code: 'billing_officer', licenceBody: null }, { code: 'community_health_worker', licenceBody: null }]);"]],
+        "{ code: 'receptionist', licenceBody: null }, { code: 'cashier', licenceBody: null }, { code: 'billing_officer', licenceBody: null }, { code: 'community_health_worker', licenceBody: null }]);", '0176']],
       'services/identity-api/scripts/verify-desk-registration-own-facility-runtime.mjs': [
         'assert.equal(registrationAudits, 3);',
         "const replays = (await pool.query(`select count(*)::integer as n from audit.events where action in ('identity.registration.without-nin', 'identity.registration.without-nin.review') and facility_id = $1 and outcome = 'success' and details ? 'replayed'`, [ids.facA])).rows[0].n; assert(replays <= 1, 'At most the one replay is audited as a replay'); assert.equal(registrationAudits - replays, 3);"],
     };
     const guardsChanged = [];
-    const liveScript = async (verifier) => {
+    // What changed at each point, once for points in a row with the same answer.
+    const noteGuards = (verifier, note, last) => {
+      const previous = guardsChanged.findLast((entry) => entry.verifier === verifier);
+      if (previous) {
+        const { from: _from, ...before } = previous;
+        if (JSON.stringify(before) === JSON.stringify(note)) return;
+      }
+      guardsChanged.push({ ...note, from: last });
+    };
+    const liveScript = async (verifier, last) => {
       const entry = liveGuards[verifier];
       if (!entry) return join(live, verifier);
       // One [before, after] pair, or a list of them (BILL-1's 0157 changes two lines of one verifier).
@@ -840,6 +851,7 @@ try {
       let changed = original;
       const applied = [];
       for (const guard of guards) {
+        if (guard[2] && last < guard[2]) continue;
         const occurrences = changed.split(guard[0]).length - 1;
         if (occurrences === 0) continue;
         assert.equal(occurrences, 1, `the live ${basename(verifier)} guard is not as expected`);
@@ -847,17 +859,14 @@ try {
         applied.push({ line_before: guard[0], line_after: guard[1] });
       }
       if (applied.length === 0) {
-        if (!guardsChanged.some((entry) => entry.verifier === verifier)) {
-          guardsChanged.push({ verifier, live_sha256: sha256(original), unchanged: 'the live verifier has no pre-0128 line' });
-        }
+        noteGuards(verifier, { verifier, live_sha256: sha256(original),
+          unchanged: 'the live verifier has no line that a file up to this point changes' }, last);
         return join(live, verifier);
       }
       const copy = join(live, verifier.replace(/[^/]+$/, (name) => `rehearsal-copy-${name}`));
       await writeFile(copy, changed);
-      if (!guardsChanged.some((entry) => entry.verifier === verifier)) {
-        guardsChanged.push(applied.length === 1 ? { verifier, live_sha256: sha256(original), ...applied[0] }
-          : { verifier, live_sha256: sha256(original), lines: applied });
-      }
+      noteGuards(verifier, applied.length === 1 ? { verifier, live_sha256: sha256(original), ...applied[0] }
+        : { verifier, live_sha256: sha256(original), lines: applied }, last);
       return copy;
     };
     const liveFiles = (await readdir(join(liveService, 'database/migrations'))).filter((name) => /^\d{4}_.+\.sql$/.test(name)).sort();
@@ -914,7 +923,7 @@ try {
             const name = basename(verifier, '.mjs');
             try {
               verified[name] = JSON.parse(command(`live ${basename(verifier)} after ${last}`,
-                process.execPath, [await liveScript(verifier)], liveEnvironment)).status ?? 'passed';
+                process.execPath, [await liveScript(verifier, last)], liveEnvironment)).status ?? 'passed';
             } catch (error) {
               const message = String(error?.message ?? error).split('\n').find((line) => /Assertion|Error/.test(line))
                 ?? String(error?.message ?? error).slice(0, 300);

@@ -655,8 +655,11 @@ select pg_temp.expect('8f nor run a helper', '42501 42501',
 reset role;
 select pg_temp.expect('8g no hid_ role holds a privilege on the table, nor EXECUTE on a helper; the Identity runtime alone on the five',
   '0 0 hid_identity_runtime',
+  -- Not a superuser (the rehearsal's is named hid_rehearsal_admin; no runtime role is one), nor the owner, the
+  -- migration login, whatever its name (hid_synthetic_schema_owner on the rehearsal's copy).
   (select count(*)::text from pg_roles role_row
-    where role_row.rolname like 'hid\_%'
+    where role_row.rolname like 'hid\_%' and not role_row.rolsuper
+      and role_row.oid <> (select relation.relowner from pg_class relation where relation.oid = 'identity.patient_merges'::regclass)
       and (has_table_privilege(role_row.oid, 'identity.patient_merges', 'SELECT')
            or has_table_privilege(role_row.oid, 'identity.patient_merges', 'INSERT')
            or has_table_privilege(role_row.oid, 'identity.patient_merges', 'UPDATE')
@@ -666,7 +669,9 @@ select pg_temp.expect('8g no hid_ role holds a privilege on the table, nor EXECU
                             'identity.patient_merge_source_state(uuid,uuid)', 'identity.patient_merge_target(text,uuid,uuid,uuid)',
                             'identity.patient_merge_items(uuid[],uuid)',
                             'identity.patient_merge_refusal(text,text,uuid,uuid,uuid)']) helper(signature)
-              where role_row.rolname like 'hid\_%' and has_function_privilege(role_row.oid, helper.signature, 'EXECUTE'))
+              where role_row.rolname like 'hid\_%' and not role_row.rolsuper
+                and role_row.oid <> (select proc.proowner from pg_proc proc where proc.oid = helper.signature::regprocedure)
+                and has_function_privilege(role_row.oid, helper.signature, 'EXECUTE'))
   || ' ' || (select string_agg(distinct pg_get_userbyid(acl.grantee), ',') from pg_proc proc,
                lateral aclexplode(proc.proacl) acl
               where proc.oid in ('identity.request_patient_merge(uuid,text,text,text,text)'::regprocedure,
