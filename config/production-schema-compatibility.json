@@ -3,7 +3,7 @@
   "backward_compatible": true,
   "reviewed_by": "",
   "review_reference": "UNSIGNED DRAFT: reviewed_by stays empty until the owner signs 0206_staff_preferences_and_shortcuts.sql at 65dd0436aafdd9d7e2f6c9d7e509b6dc3ec1ef69ca283cb7f55c3280840fa6f0, runtime-grants.sql at 63c3ecc8c2826dec0459c0115b55216f19b7ef1898d5f700d35b735d8960547f and this declaration. SX-7 staff language and Home shortcuts, provisional 0206 (hid-system#348; the final number is given at release, then only the number changes and the hashes are taken again).",
-  "evidence": "Declared on the merge with staging-novu-ci-20261005 at 16a24c12. The check:db result for this tree is added here after the run.",
+  "evidence": "Rahman's npm run check:db (#261's local-db-check.mjs) passed at 5329cc26 (7m 50s, evidence 397a01ca) with HID_REHEARSAL_LIVE_TREE at 26161b42 (0001-0171 live), so 0206 was the one pending file; every live verifier passed after it. The later commits on this branch change no database file. Not covered by check:db: test/database suites (they ran separately; see the PR).",
   "files": {
     "services/ehr-api/database/migrations/0206_staff_preferences_and_shortcuts.sql": "65dd0436aafdd9d7e2f6c9d7e509b6dc3ec1ef69ca283cb7f55c3280840fa6f0",
     "services/ehr-api/database/runtime-grants.sql": "63c3ecc8c2826dec0459c0115b55216f19b7ef1898d5f700d35b735d8960547f"
