@@ -1479,6 +1479,39 @@ describe('checkPage flags a dose after a decimal point, and how often left out o
       expect(dosed(line)).toEqual([]);
     });
 
+    it.each(['3. 125 mg', '3.  125mg', '1. 375 mg', '1. 625 mg', '1. 875 mg'])('flags "%s" read as its last three digits', (written) => {
+      const strength = `${/(\d{3})/.exec(written)![1]} mg`;
+      expect(dosed(`Tab Fictamol ${written} od`, strength)).toEqual(['strength_not_as_written']);
+      expect(dosed(`Give ${written} Fictamol od`, strength)).toEqual(['strength_not_as_written']);
+      expect(dosed(`${written} Fictamol od`, strength)).toEqual([]);
+    });
+
+    it.each(['100 mg', '200 mg', '250 mg', '500 mg', '750 mg'])('leaves "%s" after a list number alone', (strength) => {
+      expect(dosed(`Tab Fictamol 1. ${strength} od`, strength)).toEqual([]);
+      expect(dosed(`Tab Fictamol 1..${strength} od`, strength)).toEqual([]);
+    });
+
+    it.each(['0..5 mg', '2..5 mg', 'O.5 mg', 'O. 5 mg', 'o·5 mg', '0•5 mg', '0 • 5 mg', '2•5 mg', '0∙5 mg', '0⋅5 mg', '2˙5 mg',
+      '2‧5 mg'])('flags "%s" read as "5 mg"', (written) => {
+      expect(dosed(`Tab Fictamol ${written} od`)).toEqual(['strength_not_as_written']);
+    });
+
+    it.each(['Fictamol • 5 mg • od', 'Fictamol •5 mg od', '• 5 mg Fictamol od', 'Fictamol ..5 mg od', 'Fictamol 10...5 mg od'])(
+      'leaves "5 mg" alone after a bullet or a row of dots in "%s"', (line) => {
+        expect(dosed(line)).toEqual([]);
+      });
+
+    it('leaves "5 mg" alone after a route written with points', () => {
+      for (const route of ['P.O.', 'P.O', 'p. o.', 'PO.', 'P O.']) {
+        expect(dosed(`Tab Fictamol ${route} 5 mg od`)).not.toContain('strength_not_as_written');
+      }
+    });
+
+    it('leaves a three-digit dose after a list number of two digits alone', () => {
+      expect(dosed('Tab Fictamol po 10. 125 mg od', '125 mg')).not.toContain('strength_not_as_written');
+      expect(dosed('Tab 10. 125 mg Fictamol od', '125 mg')).toEqual([]);
+    });
+
     it('leaves whole decimals, larger numbers, ranges and a number in the name alone', () => {
       expect(dosed('Fictamol 0.5 mg od', '0.5 mg')).toEqual([]);
       expect(dosed('Fictamol 2.5 mg od', '2.5 mg')).toEqual([]);
@@ -1499,6 +1532,9 @@ describe('checkPage flags a dose after a decimal point, and how often left out o
     it.each(['daily', 'once daily', 'twice daily', '3 times daily', 'o.d.', 'o.d', 'b.d.', 'b.d', 'b. d.', 'bds', 'b.i.d',
       't.d.s', 't.d.s.', 't d s', 't.i.d.', 'q.d.s', 'q.i.d', 'qd', '12hrly', '8 hrly', '6 hourly', '6-hourly', '4-6 hourly',
       'q8h', 'q 6 h', 'q4-6h', 'q6hrly', 'every 8 hours', 'every 4 to 6 hours', 'every six hours', 'every other day',
+      'per day', 'a day', 'a day after food', '1 tab a week', 'per week', '/day', '8hly', '12hly', '8 hly', '6-8 hly', '8 hrs', '8hrs', '6 hours', '4-6 hrs', 'q8hly',
+      'noct', 'x3', 'x 3', '1x3', '1 x 3', '2x2', 'three times', '3 times', '2ce daily', '2ce', 'every 3rd day', 'every 2nd night',
+      'wkly', 'once wkly', 'once/wk', '1—0—1', '1–0–1', '1−0−1', '1-O-1', '5-5-5', '10-0-10', '1/2-0-1/2', '½-0-½', '0.5-0-0.5',
       'every 2 weeks', 'every day', 'every night', 'each morning', 'alt days', 'alternate days', 'on alternate nights',
       'weekly', 'once weekly', 'once a week', 'twice a day', '2x/day', '1 tab a day', '1 per day', 'fortnightly', '3 monthly',
       'nightly', 'at night', 'at bedtime', 'in the morning', 'as needed', 'when required', '1-0-1', '1 - 0 - 1',
@@ -1514,7 +1550,16 @@ describe('checkPage flags a dose after a decimal point, and how often left out o
       'Tab Fictamol 5 mg for 3 days', 'Tab Fictamol 5 mg 28-12-2026', 'Tab Fictamol 5 mg 1-2-26', 'Tab Fictamol 5 mg 2026-1-2',
       'Tab Fictamol 5 mg over 8 hours', 'Fictamol 5 mg 1-2 tabs', 'Fictamol 5 mg BP weekly',
       'Fictamol 5 mg max daily 20 mg', 'Fictamol 5 mg review weekly', 'Fictamol 5 mg from day 2',
-      'Fictamol 5 mg seen by Dr Bidemi'])('leaves an empty field alone in "%s"', (line) => {
+      'Fictamol 5 mg seen by Dr Bidemi', 'Fictamol 5 mg Dr B. D. Example', 'Fictamol 5 mg Dr O. D. Example',
+      'Fictamol 5 mg Dr. A. B. D. Example', 'Fictamol 5 mg signed B. D. Example', 'Fictamol 5 mg Dr Example B. D.',
+      'Fictamol 5 mg follow up monthly', 'Fictamol 5 mg follow-up in clinic every 2 weeks', 'Fictamol 5 mg F/U 3 monthly',
+      'Fictamol 5 mg see every 2 weeks', 'Fictamol 5 mg given, vitals 4 hourly', 'Fictamol 5 mg vitals to be done every 4 hours',
+      'Fictamol 5 mg, RBS 6 hourly', 'Fictamol 5 mg RBS: q6h', 'Fictamol 5 mg check BP and pulse twice daily',
+      'Fictamol 5 mg HbA1c monthly', 'Fictamol 5 mg HbA1c every 3 months', 'Fictamol 5 mg urine test weekly', 'Fictamol 5 mg physio twice weekly', 'Fictamol 5 mg max 20 mg daily',
+      'Fictamol 5 mg max 4 tabs per day', 'Fictamol 5 mg max 20 mg/day', 'Fictamol 5 mg max 4 tabs in 24 hours',
+      'Fictamol 5 mg over 8 hrs', 'Fictamol 5 mg over 6-8 hrs', 'Fictamol 5 mg 6 hrs ago', 'Fictamol 5 mg a day before theatre',
+      'Fictamol 5 mg for a day', 'Fictamol 5 mg x3/7', 'Fictamol 5 mg x 3 days', 'Fictamol 5 mg x 3 doses', 'Fictamol 5 mg x3 amps',
+      'Fictamol 5 mg x 30', 'Fictamol 5 mg 5-5-26'])('leaves an empty field alone in "%s"', (line) => {
       expect(blank(line)).toEqual([]);
     });
 
@@ -1522,6 +1567,10 @@ describe('checkPage flags a dose after a decimal point, and how often left out o
       expect(blank('Tab Fictamol 5 mg p.r.n.')).toContain('frequency_missing');
       expect(blank('Tab Fictamol 5 mg daily review 2/52')).toEqual(['frequency_missing']);
       expect(blank('Tab Fictamol 5 mg weekly BP daily')).toEqual(['frequency_missing']);
+      expect(blank('Tab Fictamol 5 mg RBS 6 hourly, daily')).toEqual(['frequency_missing']);
+      expect(blank('Tab Fictamol 5 mg for BP daily')).toEqual(['frequency_missing']);
+      expect(blank('Tab Fictamol 5 mg max 20 mg daily, 8hly')).toEqual(['frequency_missing']);
+      expect(blank('Tab Fictamol 5 mg by mouth b.d.')).toContain('frequency_missing');
     });
 
     it('does not count words of the name, and leaves a field that was read alone', () => {
@@ -1530,6 +1579,19 @@ describe('checkPage flags a dose after a decimal point, and how often left out o
       for (const often of ['daily', 'twice daily', 'b.d.', '12hrly', 'q8h', 'every 8 hours', '1-0-1', 'at night']) {
         expect(read(`Tab Fictamol 5 mg ${often}`, { strength: '5 mg', frequency: often }).checkReasons).toEqual([]);
       }
+    });
+
+    it('does not count words that were read as the dose or as how long', () => {
+      expect(read('Fictamol 50 mg per day', { strength: '50 mg per day' }).checkReasons).not.toContain('frequency_missing');
+      expect(read('Fictamol 5 mg x 3', { strength: '5 mg', duration: 'x 3' }).checkReasons).toEqual([]);
+    });
+
+    it('does not count how often written at the end of the medicine before', () => {
+      expect(blank('mg twice daily x 5/7, Tab Fictamol 5 mg')).toEqual([]);
+      expect(blank('10 mg 8hly 2. Tab Fictamol 5 mg')).toEqual([]);
+      expect(blank('hourly; 10. Fictamol 5 mg')).toEqual([]);
+      expect(blank('2. At night: Tab Fictamol 5 mg')).toEqual(['frequency_missing']);
+      expect(blank('6 hourly Fictamol 5 mg')).toEqual(['frequency_missing']);
     });
 
     it('does not count how often written for the next listed medicine', () => {
@@ -1550,7 +1612,10 @@ describe('checkPage flags a dose after a decimal point, and how often left out o
       ['twice weekly', 'weekly'], ['twice a week', 'a week'], ['6 hourly', 'hourly'], ['6-hourly', 'hourly'],
       ['8hrly', 'hrly'], ['six hourly', 'hourly'], ['3 monthly', 'monthly'], ['once weekly', 'once'], ['once a week', 'once'],
       ['once monthly', 'once'], ['once every 2 weeks', 'once'], ['once every other day', 'once'], ['twice weekly', 'twice'],
-      ['3 times a week', '3 times'], ['once/week', 'once'],
+      ['3 times a week', '3 times'], ['once/week', 'once'], ['once wkly', 'once'], ['twice wkly', 'wkly'], ['once a wk', 'once'],
+      ['2ce daily', 'daily'], ['1x3 daily', 'daily'], ['8hly', 'hly'], ['once or twice daily', 'once'], ['once every 3rd day', 'once'],
+      ['mane & nocte', 'mane'], ['mane and nocte', 'mane'], ['mane + nocte', 'mane'], ['mane/nocte', 'mane'], ['mane nocte', 'mane'],
+      ['in the morning and at night', 'in the morning'], ['in the morning and at night', 'at night'], ['morning and night', 'night'],
     ])('flags "%s" read as "%s"', (written, frequency) => {
       const item = often(written, frequency);
       expect(item.checkReasons).toEqual(['frequency_mismatch']);
@@ -1564,13 +1629,55 @@ describe('checkPage flags a dose after a decimal point, and how often left out o
       ['6 hourly', '6 hourly'], ['hourly', 'hourly'], ['1 hourly', 'hourly'], ['3 monthly', '3 monthly'], ['once', 'once'],
       ['once only', 'once'], ['1 tab daily', 'daily'], ['2 tabs daily', 'daily'], ['2 daily', 'daily'], ['x 5/7 daily', 'daily'],
       ['x3/7 daily', 'daily'], ['once a day', 'once a day'], ['twice, daily review', 'twice'],
-      ['daily then twice daily in May', 'daily'],
+      ['daily then twice daily in May', 'daily'], ['x 5/7 hourly', 'hourly'], ['x 1/12 monthly', 'monthly'], ['x 5/ 7 hourly', 'hourly'], ['x 30 monthly', 'monthly'],
+      ['mane & nocte', 'mane & nocte'], ['mane', 'mane'], ['nocte', 'nocte'], ['in the morning', 'in the morning'],
+      ['every morning', 'morning'], ['mane, review at night', 'mane'], ['2ce daily', '2ce daily'], ['8hly', '8hly'],
     ])('leaves "%s" read as "%s" alone', (written, frequency) => {
       expect(often(written, frequency).checkReasons).toEqual([]);
     });
 
+    it('does not count a number read as how long', () => {
+      const lasting = (written: string, duration: string) => read(`Tab Fictamol 5 mg ${written}`,
+        { strength: '5 mg', frequency: 'daily', duration }).checkReasons;
+      expect(lasting('x 7 daily', 'x 7')).toEqual([]);
+      expect(lasting('x 7 daily', '')).toEqual(['frequency_mismatch']);
+      expect(lasting('x3 daily', 'x3')).toEqual(['frequency_mismatch']);
+    });
+
     it('does not count words of the name', () => {
       expect(often('daily', 'daily', 'Fictavite Twice').checkReasons).toEqual([]);
+      expect(read('Fictamix 30 hourly', { name: 'Fictamix 30', frequency: 'hourly' }).checkReasons).toEqual([]);
+    });
+  });
+
+  describe('a line break, with the next medicine on the second line', () => {
+    const wrapped = (first: string, second: string, fields: Parameters<typeof modelItem>[0], between = ', ') =>
+      read(`${first}\n${second}${between}Testazole 5 mg daily`,
+      { asWritten: `${first} ${second}`, ...fields }, [modelItem({ kind: 'medicine', asWritten: 'Testazole 5 mg daily',
+        lineIds: ['p1-l2'], name: 'Testazole', strength: '5 mg', frequency: 'daily', status: 'current' })]).checkReasons;
+
+    it.each([
+      ['Fictamol 0.', '5 mg od', { strength: '5 mg', frequency: 'od' }, 'strength_not_as_written'],
+      ['Fictamol 2', '.5 mg od', { strength: '5 mg', frequency: 'od' }, 'strength_not_as_written'],
+      ['Fictamol 5 mg twice', 'daily', { strength: '5 mg', frequency: 'daily' }, 'frequency_mismatch'],
+      ['Fictamol 5 mg 6', 'hourly', { strength: '5 mg', frequency: 'hourly' }, 'frequency_mismatch'],
+      ['Fictamol 5 mg', '3 times daily', { strength: '5 mg', frequency: 'daily' }, 'frequency_mismatch'],
+      ['Fictamol 5 mg once', 'weekly', { strength: '5 mg', frequency: 'once' }, 'frequency_mismatch'],
+      ['Fictamol 5 mg mane &', 'nocte', { strength: '5 mg', frequency: 'mane' }, 'frequency_mismatch'],
+      ['Fictamol 5 mg every', '8 hours', { strength: '5 mg' }, 'frequency_missing'],
+      ['Fictamol 5 mg at', 'night', { strength: '5 mg' }, 'frequency_missing'],
+    ])('flags "%s" / "%s" read as %j', (first, second, fields, reason) => {
+      expect(wrapped(first, second, fields)).toContain(reason);
+      expect(wrapped(first, second, fields, ' ')).toContain(reason);
+      expect(wrapped(first, `${second} max 20 mg daily`, fields)).toContain(reason);
+    });
+
+    it('leaves what was read whole alone', () => {
+      for (const [first, second, fields] of [['Fictamol', '5 mg od', { strength: '5 mg', frequency: 'od' }],
+        ['Fictamol 5 mg', 'daily', { strength: '5 mg', frequency: 'daily' }],
+        ['Fictamol 5 mg', 'x 5/7', { strength: '5 mg', duration: 'x 5/7' }]] as const) {
+        expect(wrapped(first, second, fields).filter((reason) => reason !== 'lines_not_together')).toEqual([]);
+      }
     });
   });
 
