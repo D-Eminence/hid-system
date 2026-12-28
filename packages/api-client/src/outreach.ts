@@ -307,8 +307,9 @@ export interface OutreachSensitiveFollowUpList {
   nextCursor?: string;
   /**
    * The facility's campaigns with someone waiting whom nobody still active in them can see (0224): those people are not
-   * in `items` nor in `total`. Say which campaigns, and to ask an admin of theirs, or support, to add someone. Whatever the
-   * query; absent when the API could not check, or is from before it, which is not the same as none.
+   * in `items` nor in `total`. Say which campaigns, and whom to ask to add someone: at a hospital its own admin, never
+   * support; in an outreach group, Health ID support. Whatever the query; absent when the API could not check, or is
+   * from before it, which is not the same as none.
    */
   unattendedCampaigns?: readonly OutreachUnattendedCampaign[];
 }

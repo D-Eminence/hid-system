@@ -5156,10 +5156,15 @@ or nothing there is unfinished. It names the campaign only, never how many wait 
 
 - `[]`: every campaign with someone waiting has somebody.
 - Absent: it could not be checked just then, or the API is older. Say nothing; it does not mean that there is none.
-- Otherwise say so above the list, also when the list is empty, for example: "Nobody in Fictional Market Day can see its
-  follow-ups any more, and someone there is still waiting. Ask an admin of that campaign, or Health ID support, to add
-  someone to it." An admin of the campaign who is still active can add someone at once; support's own command
-  (`identity.admin_appoint_outreach_campaign_admin`, 0115) is for outreach groups' campaigns only.
+- Otherwise say so above the list, also when the list is empty. The first two sentences are the same everywhere:
+  "Nobody in Fictional Market Day can see its follow-ups any more, and someone there is still waiting." Then:
+  - at a hospital: "Ask your hospital's admin to add a clinician or nurse to that campaign." Health ID support does not
+    add people to a hospital's campaign (the owner's decision of 28 December 2026);
+  - in an outreach group: "Ask Health ID support to add someone from your group to that campaign." Everyone in a group
+    may read sensitive results, so nobody active is left in that campaign to do it, and support appoints a campaign
+    admin there (`identity.admin_appoint_outreach_campaign_admin`, 0115, for outreach groups only).
+
+  Only a campaign's own admins can add people to it (section 40), so at a hospital the admin asked must be one of them.
 
 Client: `recordedByName`, `updatedByMembershipId` and `updatedByName` are optional on `OutreachSensitiveTest`, and
 `unattendedCampaigns` on `OutreachSensitiveFollowUpList` (`OutreachUnattendedCampaign`), as an API before 0224 omits them.
