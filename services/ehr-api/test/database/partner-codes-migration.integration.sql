@@ -181,7 +181,9 @@ delete from auth.role_permissions
  where role_code in ('partner_admin', 'partner_finance_admin') or permission_code like 'platform.partner.%';
 delete from auth.roles where code in ('partner_admin', 'partner_finance_admin');
 delete from auth.permissions where code like 'platform.partner.%';
-drop schema partner;
+-- With CASCADE: on a database where E2-E5 are applied, their tables and functions go with the schema in this
+-- transaction (cases 6 and 7 below run after 4, on E1's schema alone).
+drop schema partner cascade;
 do $$
 declare
   definition text := pg_get_functiondef(
