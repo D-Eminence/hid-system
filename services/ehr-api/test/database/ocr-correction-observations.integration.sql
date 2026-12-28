@@ -123,12 +123,12 @@ begin
   if (select count(*) from ocr.learning_key where id = 1 and octet_length(key) = 32) <> 1 then
     raise exception 'ocr.learning_key must hold exactly one 32-byte key';
   end if;
-  -- A mark says that somebody looked, never what was found: ids and a time only.
+  -- A mark says that somebody looked, never what was found: ids, a time, and whether a reading was left unlooked at.
   if (select array_agg(column_name || ':' || data_type order by column_name) from information_schema.columns
        where table_schema = 'ocr' and table_name = 'learning_checked_reviews')
      is distinct from array['checked_at:timestamp with time zone', 'document_id:uuid', 'facility_id:uuid',
-       'validation_id:uuid'] then
-    raise exception 'ocr.learning_checked_reviews may hold ids and a time only';
+       'reading_unchecked:boolean', 'validation_id:uuid'] then
+    raise exception 'ocr.learning_checked_reviews may hold ids, a time and one flag only';
   end if;
   -- Nothing can hold text from a page: the only text columns are field_class
   -- (six codes) and suggest_value (a closed-list value), both constrained, and
@@ -376,7 +376,7 @@ select pg_temp.learning_try('a suggested value of 121 characters',
   format($q$select ocr.record_correction_observations('d1189000-0000-4000-8000-000000000001',
     '[{"field":"name","contextDigest":null,"itemId":"it-1","readDigest":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","suggestValue":"%s"}]')$q$,
     repeat('a', 121)), '22023');
--- The database's own sensitive-class check (hid.ocr.sensitive/v5), behind ocr-api's.
+-- The database's own sensitive-class check (hid.ocr.sensitive/v6), behind ocr-api's.
 select pg_temp.learning_try('a sensitive generic as the suggested value',
   $q$select ocr.record_correction_observations('d1189000-0000-4000-8000-000000000001',
     '[{"field":"name","contextDigest":null,"itemId":"it-1","readDigest":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","suggestValue":"Lamivudine"}]')$q$, '22023');
@@ -543,6 +543,14 @@ begin
     ('B1: not beside a test saved under another name, though no correction says so',
      '[{"itemId":"it-6","field":"result","changeReason":"misread"}]', 'it-6', 'unit', 0),
     ('B1: nor one whose test was corrected', '[{"itemId":"it-5","field":"test","changeReason":"misread"}]', 'it-5', 'unit', 0),
+    ('D9: a strength that differs, where only the frequency was named', '[{"itemId":"it-3","field":"frequencyText","changeReason":"misread"}]', 'it-3', 'strength', 0),
+    ('D9: nor where only the whole reading was', '[{"itemId":"it-3","field":"reading","changeReason":"misread"}]', 'it-3', 'strength', 0),
+    ('D9: nor another item''s field', '[{"itemId":"it-3","field":"frequencyText","changeReason":"misread"},
+       {"itemId":"it-4","field":"strengthText"}]', 'it-3', 'strength', 0),
+    ('D9: a field named by its class teaches', '[{"itemId":"it-3","fields":["dose","strength"],"changeReason":"misread"}]', 'it-3', 'strength', 1),
+    ('D9: a test named by its class teaches', '[{"itemId":"it-6","fields":["name"],"changeReason":"misread"}]', 'it-6', 'test', 1),
+    ('D9: a test''s name says nothing of a unit', '[{"itemId":"it-5","field":"test","fields":[],"changeReason":"misread"}]', 'it-5', 'unit', 0),
+    ('D9: a diagnosis teaches nothing', '[{"itemId":"it-3","field":"reading","fields":["diagnosis"],"changeReason":"misread"}]', 'it-3', 'name', 0),
     ('an item the review saved nothing for', '[{"itemId":"it-2","field":"strengthText","changeReason":"misread"}]', 'it-2', 'strength', 0),
     ('an item the reading does not hold', '[{"itemId":"it-9","field":"strengthText","changeReason":"misread"}]', 'it-9', 'strength', 0)) c(name, corrections, item, field, expected)
   loop
@@ -556,6 +564,16 @@ begin
     pg_temp.teaches('[{"itemId":"it-3","field":"strengthText","changeReason":"misread"}]',
       '{"medications":[{"itemId":"it-3","medicationText":"Atenolol"},{"itemId":"it-3","medicationText":"Amlodipine"}]}',
       'it-3', 'strength') = 0);
+  perform pg_temp.learning_check('teaches: D9: nor a strength saved beside a dose, which may be the amount read',
+    pg_temp.teaches('[{"itemId":"it-3","field":"strengthText","changeReason":"misread"}]',
+      '{"medications":[{"itemId":"it-3","medicationText":"Atenolol","strengthText":"100mg","doseText":"50mg"}]}',
+      'it-3', 'strength') = 0
+    and pg_temp.teaches('[{"itemId":"it-3","field":"strengthText","changeReason":"misread"}]',
+      '{"medications":[{"itemId":"it-3","medicationText":"Atenolol","strengthText":"100mg","doseText":" "}]}',
+      'it-3', 'strength') = 1
+    and pg_temp.teaches('[{"itemId":"it-3","field":"frequencyText","changeReason":"misread"}]',
+      '{"medications":[{"itemId":"it-3","medicationText":"Atenolol","frequencyText":"bd","doseText":"50mg"}]}',
+      'it-3', 'frequency') = 1);
 end $$;
 set local session_replication_role = origin;
 delete from ocr.correction_observations where validation_key = pg_temp.vkey('d1189000-0000-4000-8000-000000000007');
@@ -565,6 +583,11 @@ select pg_temp.learning_check('a value saved as it was read: case, white space a
   and ocr.learning_plain_value('1 1/2 tab') <> ocr.learning_plain_value('11/2 tab')
   and ocr.learning_plain_value('0.5mg') <> ocr.learning_plain_value('5mg')
   and ocr.learning_plain_value(null) = '');
+-- P1: the time a long run of commas takes grows with its length, not with its square.
+set local statement_timeout = '5s';
+select pg_temp.learning_try('a value of 200,000 commas costs no time',
+  $q$select ocr.learning_plain_value('x' || repeat(',', 200000) || 'x')$q$, 'ok');
+set local statement_timeout = 0;
 
 -- The worker purges (add two more old rows first).
 set local session_replication_role = replica;
@@ -590,7 +613,7 @@ reset role;
 select pg_temp.learning_check('the 179-day row is kept',
   (select count(*) = 1 from ocr.correction_observations where observed_on < (clock_timestamp() at time zone 'UTC')::date - 178));
 
--- The database's sensitive check (as the owner, who alone may run it), hid.ocr.sensitive/v5. The two lists below are
+-- The database's sensitive check (as the owner, who alone may run it), hid.ocr.sensitive/v6. The two lists below are
 -- also what ocr-api's copy is run against (services/ocr-api/src/ocr/learning/sensitive-classes-sql.spec.ts reads them
 -- from this file, by their two markers), so both dialects answer the same terms. Everything here is made up or an
 -- ordinary word.
@@ -644,6 +667,18 @@ insert into sensitive_terms select term, true from unnest(array[ -- sensitive te
     'intimate partner violence', 'gender-based violence', 'gender based violence', 'abused', 'misuse', 'abusive',
     'IVDU', 'IVDUs', 'Indian hemp', 'marijuana', 'marihuana', 'DSH', 'clomiphene', 'Clomifene citrate', 'Clomid',
     'Noristerat', 'Microgynon',
+    -- The review of 2026-12-28 of v5 (v6).
+    'eMTCT', 'MTCT', 'PLWHIV', 'Retro clinic', 'sero +ve', 'sero-ve', 'Depresion', 'MDD', 'BPAD', 'mood disorder', 'mood disorders',
+    'delirium', 'delirious', 'GAD', 'Hgb SS', 'Hgb AS', 'Hb S', 'Haemoglobin AS', 'Haemoglobin S', 'hemoglobin: C', 'SS pt',
+    'SS patient', 'SC pts', 'Sickel cell', 'sicle cell', 'sikle cell disease', 'pelvic inflammatory disease', 'Preeclampsia',
+    'pre-eclampsia', 'Eclampsia', 'pre eclamptic toxaemia', 'PPH', 'APH', 'PIH', 'GDM', 'PROM', 'PPROM', 'postpartum haemorrhage',
+    'antepartum', 'peripartum', 'intra-partum', 'post partum', 'preterm labour', 'preterm delivery',
+    'premature rupture of membranes', 'caesarean', 'cesarean', 'Caeserean', 'Caesarian section', 'LSCS', 'SVD', 'booked for C/S',
+    'Elective C/S', 'previous C/S', 'stillbirth', 'still birth', 'IUFD', 'gestational age', 'gestation 32 weeks', 'GA 32 weeks',
+    'GA: 28', 'GA32/40', 'FHR 140', 'foetal heart', 'fetal movement', 'Primip', 'primipara', 'Multip', 'multiparous', 'P2+0', 'P3 + 1',
+    'second trimester', 'labour ward', 'labor pains', 'molested', 'beaten by husband', 'battered by partner', 'assaulted',
+    'physical assault', 'alcohol', 'alcohol intake', 'takes alcohol', 'ETOH', 'methamphetamine', 'amphetamines', 'took poison',
+    'drank rat poison', 'swallowed some of the bleach', 'ingestion of insecticide', 'drank sniper', 'cytotec', 'Cytotec 200mcg',
     -- Up to v3.
     'HIV', 'AIDS', 'PLHIV', 'PVH', 'retroviral', 'RVS +ve', 'RVD', 'HAART', 'ART clinic', 'ARV', 'ARVs', 'CD4',
     'viral load', 'PrEP', 'PEP', 'pre-exposure', 'post-exposure', 'TDF/3TC/DTG', '3TC', 'EFV', 'NVP', 'AZT', 'LPV',
@@ -685,6 +720,9 @@ insert into sensitive_terms select term, false from unnest(array[ -- ordinary te
     'tubeless', 'tube', 'tab', 'tabs', 'stab wound', 'dish', 'taffeta', 'epidural', 'rapid', 'stupid',
     'Haktan ', '4 hourly', '24 hr', 'every 4hr', 'b.d.', 'o.d.', 'p.o. b.d.', 'i.v. fluids', 'P.R.N.',
     '1 tab tds x 5/7', '1-0-1', 'A.M.', 'vit. D3', 'O.D. 5mg', 'Kogi State', 'as directed',
+    'Urine C/S', 'Wound swab C/S', 'Blood C/S 48 hrs', 'Alcohol pad', 'alcohol-free gel', 'expression', 'Food poisoning', 'seroma',
+    'seropurulent', 'simple', 'SC injection', 'S/C', 'Hb 9', 'Hgb 10.1', 'sick leave', 'moody', 'multiple', 'multipurpose',
+    'gait normal', 'gas', 'GA done', 'P2', 'party', 'maternal aunt', 'Caesium', 'hit his head', 'took tablets', 'depot',
     'it-00000000000afb12', 'it-0cd4000000000000', 'it-0000000000000a01-2', '1afb2cd4-0cd4-4afb-8cd4-1cd41afb1cd4',
     'p1-l1', 'afb1cd4afb1cd4afb1cd4afb1cd4afb11'
   ]::text[]) term;

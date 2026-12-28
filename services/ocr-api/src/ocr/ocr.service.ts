@@ -423,7 +423,7 @@ export class OcrService {
       if (!validationId) throw new DomainProblem(503, 'OCR_VALIDATION_NOT_CREATED', 'OCR validation could not be created');
       learningReview = { jobId, validationId, facilityId: context.facilityId, disposition: input.disposition,
         targetDomain: input.targetDomain, acceptedFields: input.acceptedFields, corrections: input.corrections,
-        rejectedFields: input.rejectedFields, reason: input.reason,
+        validatedPayload: input.validatedPayload, rejectedFields: input.rejectedFields, reason: input.reason,
         payload: reviewedPayload, provenance: reviewedProvenance, shownSuggestions: input.shownSuggestions };
       const updated = await client.query<OcrJobRow>(
         `update ocr.jobs set status = $5, completed_at = clock_timestamp(),

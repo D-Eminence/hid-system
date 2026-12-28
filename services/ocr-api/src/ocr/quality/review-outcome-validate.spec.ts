@@ -138,11 +138,11 @@ describe('OCR learning after the validation (0172/0173, 0174)', () => {
     expect(options).toEqual([{ isolationLevel: 'SERIALIZABLE' }, { isolationLevel: 'READ COMMITTED' }]);
     const update = calls.findIndex(([sql]) => sql.includes('update ocr.jobs set status = $5'));
     const learning = calls.findIndex(([sql]) => sql === 'savepoint ocr_learning_review');
-    const corrections = calls.findIndex(([sql]) => sql === 'select ocr.record_reading_corrections($1)');
+    const corrections = calls.findIndex(([sql]) => sql === 'select ocr.record_reading_corrections($1, $2::jsonb)');
     expect(update).toBeGreaterThan(-1);
     expect(learning).toBeGreaterThan(update);
     expect(corrections).toBeGreaterThan(learning);
-    expect(calls[corrections]![1]).toEqual(['90000000-0000-4000-8000-000000000001']);
+    expect(calls[corrections]![1]).toEqual(['90000000-0000-4000-8000-000000000001', '[]']);
     const check = calls.findIndex(([sql]) => sql.startsWith('select ocr.learning_review_check('));
     expect(check).toBeGreaterThan(update);
     expect(learning).toBeGreaterThan(check);
@@ -169,7 +169,7 @@ describe('OCR learning after the validation (0172/0173, 0174)', () => {
     const client = (calls as unknown as { push: (call: [string, unknown[]]) => number });
     const push = client.push.bind(calls);
     client.push = (call) => {
-      if (call[0] === 'select ocr.record_reading_corrections($1)') throw Object.assign(new Error('x'), { code: '42883' });
+      if (call[0] === 'select ocr.record_reading_corrections($1, $2::jsonb)') throw Object.assign(new Error('x'), { code: '42883' });
       return push(call);
     };
     await expect(service.validate(jobId, body(), 'ocr-review-learning-key-0004', context)).resolves.toMatchObject({

@@ -5,8 +5,12 @@
 -- no conflicting correction (a facility rule: at that facility; a platform
 -- rule: across facilities combined, from at least 2 facilities); it is shown
 -- as a suggestion only ("Possibly X? Check the paper"), the saved value never
--- changes; it retires itself when staff did not take it in 3 of its last 10
--- showings, and re-arms only from evidence of a day after its retirement; each
+-- changes, and never for a strength or a frequency (review of 2026-12-28:
+-- such a rule is only counted, because the same "5mg" may be right on the
+-- next paper; whether that ever changes is the owner's to decide); it retires
+-- itself when staff did not take it in 3 of its last 10 showings, or as soon
+-- as a correction of its key saves anything else, and re-arms only from
+-- evidence of a day after its retirement; each
 -- rule set (the platform's, and each facility's) has an owner kill switch, on
 -- by default; an item saved unchanged is neither support nor conflict. Also
 -- the platform-wide review-outcome summary that phase 1 left for this
@@ -70,7 +74,15 @@
 --      facilities. The platform's evidence leaves out every sealed demo and
 --      sealed QA facility: made-up corrections neither support a platform
 --      rule nor stand in its way (review of 2026-12-27). Such a facility's own
---      rules work there as anywhere.
+--      rules work there as anywhere. A facility's corrections up to the day
+--      its own rule for the key retired count against a platform rule, where
+--      they saved another value, but never for one (review of 2026-12-28).
+--    - ocr.learning_retire_contradicted(field, digest) -> integer (how many):
+--      retires each active rule of the key, a facility's or the platform's,
+--      once a correction since its last retirement saved another value, or
+--      one of no list (SECURITY INVOKER, granted to no role; called before
+--      each evaluation, under the same locks). Support that only grew older
+--      than 180 days retires nothing.
 --    - ocr.learning_sealed_facility(facility) -> boolean: whether it is a
 --      facility of the sealed demo (0098) or sealed QA (0123) tenant
 --      (SECURITY INVOKER, granted to no role).
@@ -86,16 +98,21 @@
 --      ({showings, retired, activated}), for ocr-api (hid_ocr_runtime): the
 --      record command's session and validation checks and its mark (0172: a
 --      review nobody checked is refused, 55000); showings a JSON
---      array of at most 200 {ruleId, outcome (accepted | rejected), field,
---      readDigest, contextDigest (as 0172)}, each a rule of this facility or,
+--      array of at most 200 {ruleId, savedValue (the list value saved, as
+--      0172's suggest_value, or NULL), countsIfTaken, field (never strength
+--      or frequency), readDigest, contextDigest (as 0172)}, each a rule of this facility or,
 --      except at a sealed facility, of the platform, whose own key is that
 --      field, read digest and context (the item it was shown on, which
 --      ocr-api computes from the reviewed reading; else 22023, nothing
---      written), so no showing can name a rule the reading never had. Records
---      them (a replay adds nothing), retires each rule shown whose last 10
+--      written), so no showing can name a rule the reading never had. The
+--      database itself decides whether a suggestion was taken: the value
+--      saved is the rule's own. One taken with countsIfTaken false (the paper
+--      is out of date, or the name it was read beside was corrected) is not
+--      recorded. Records
+--      the others (a replay adds nothing), retires each rule shown whose last 10
 --      showings hold at least 3 rejected (a platform rule's without those of
---      sealed facilities), then evaluates each key the
---      validation observed (0172), under a transaction advisory lock per key
+--      sealed facilities), then, for each key the validation observed (0172),
+--      retires the rules it speaks against and evaluates the key, under a transaction advisory lock per key
 --      (and per rule for the showings, so concurrent showings count in turn).
 --      ocr-api calls it in its own READ COMMITTED transaction after the
 --      validation committed. Deletes up to 1000 showings older than 180 days.
@@ -109,7 +126,9 @@
 --      membership there holding ocr.job.read; keys a JSON array of at most
 --      500 {field, readDigest, contextDigest (as 0172)} (else 22023). For
 --      each key the facility's active rule, else the platform's; at a sealed
---      facility the platform's never. The capture setting
+--      facility the platform's never, nor where the facility's own rule of
+--      the same key and value has retired. Nothing is answered for a strength
+--      or a frequency. The capture setting
 --      (OCR_CORRECTION_CAPTURE) is ocr-api's and not known here: ocr-api
 --      asks for suggestions only where it also records what staff do with
 --      them, so a rule can always retire. The platform switch off hides the
@@ -197,6 +216,7 @@ begin
      or to_regprocedure('ocr.learning_sealed_facility(uuid)') is not null
      or to_regprocedure('ocr.learning_evaluate(text,bytea)') is not null
      or to_regprocedure('ocr.learning_rejudge(uuid,boolean)') is not null
+     or to_regprocedure('ocr.learning_retire_contradicted(text,bytea)') is not null
      or to_regprocedure('ocr.learning_after_validation(uuid,jsonb)') is not null
      or to_regprocedure('ocr.reading_suggestions(jsonb)') is not null
      or to_regprocedure('ocr.set_learning_switch(text,uuid,boolean,text)') is not null
@@ -446,9 +466,9 @@ revoke all on ocr.learning_rules, ocr.learning_rule_showings, ocr.learning_switc
   from public;
 
 comment on table ocr.learning_rules is
-  '0173: an OCR correction rule (key: field class and a digest of the value read; suggestion: a closed-list value). Switched on by learning_evaluate only (>= 5 identical corrections, >= 3 staff, no conflict; platform: >= 2 facilities, none of them sealed); retired after 3 of its last 10 showings were not taken.';
+  '0173: an OCR correction rule (key: field class and a digest of the value read; suggestion: a closed-list value). Switched on by learning_evaluate only (>= 5 identical corrections, >= 3 staff, no conflict; platform: >= 2 facilities, none of them sealed); retired after 3 of its last 10 showings were not taken, or once a correction speaks against it.';
 comment on table ocr.learning_rule_showings is
-  '0173: whether staff took a rule''s suggestion (saved value = suggestion) on one validation, by the day and the rule''s own count. Pseudonymous, not anonymous, as ocr.correction_observations. Kept 180 days.';
+  '0173: whether staff took a rule''s suggestion (saved value = the rule''s) on one validation, by the day and the rule''s own count. Pseudonymous, not anonymous, as ocr.correction_observations. Kept 180 days.';
 comment on table ocr.quality_summary_runs is
   '0173: a platform quality-summary read in progress, one row for its transaction, written by ocr.review_outcome_summary just before its read of ocr.validations and deleted just after. The policy ocr_validations_quality_summary admits the OCR owner to every facility''s validations only while such a row exists.';
 comment on table ocr.learning_switches is
@@ -509,20 +529,31 @@ begin
     end if;
   end loop;
   -- The platform rule: every facility combined, but for the sealed ones,
-  -- whose made-up corrections are neither evidence nor a conflict.
-  select min(observation.suggest_value) as suggest_value, count(*)::integer as corrections,
-         count(distinct observation.staff_key)::integer as staff,
-         count(distinct observation.facility_id)::integer as facilities,
-         count(*) filter (where observation.suggest_value is null) as conflicts,
-         count(distinct observation.suggest_value) as values_seen
+  -- whose made-up corrections are neither evidence nor a conflict. Every other
+  -- value counts against it, but corrections of a facility made up to the day
+  -- its own rule for the key retired do not count for it: staff there refused
+  -- what those corrections taught.
+  select min(evidence.suggest_value) as suggest_value,
+         count(*) filter (where evidence.supports)::integer as corrections,
+         count(distinct evidence.staff_key) filter (where evidence.supports)::integer as staff,
+         count(distinct evidence.facility_id) filter (where evidence.supports)::integer as facilities,
+         count(*) filter (where evidence.suggest_value is null) as conflicts,
+         count(distinct evidence.suggest_value) as values_seen
     into candidate
-    from ocr.correction_observations observation
-   where observation.field_class = requested_field and observation.read_digest = requested_digest
-     and not ocr.learning_sealed_facility(observation.facility_id)
-     and observation.observed_on > greatest(before_window, coalesce((
-           select max(rule.retired_on) from ocr.learning_rules rule
-            where rule.scope = 'platform' and rule.field_class = requested_field
-              and rule.read_digest = requested_digest), '-infinity'::date));
+    from (
+      select observation.suggest_value, observation.staff_key, observation.facility_id,
+             observation.observed_on > coalesce((
+               select max(refused.retired_on) from ocr.learning_rules refused
+                where refused.scope = 'facility' and refused.facility_id = observation.facility_id
+                  and refused.field_class = requested_field and refused.read_digest = requested_digest),
+               '-infinity'::date) as supports
+        from ocr.correction_observations observation
+       where observation.field_class = requested_field and observation.read_digest = requested_digest
+         and not ocr.learning_sealed_facility(observation.facility_id)
+         and observation.observed_on > greatest(before_window, coalesce((
+               select max(rule.retired_on) from ocr.learning_rules rule
+                where rule.scope = 'platform' and rule.field_class = requested_field
+                  and rule.read_digest = requested_digest), '-infinity'::date))) evidence;
   if candidate.conflicts = 0 and candidate.values_seen = 1 and candidate.corrections >= 5 and candidate.staff >= 3
      and candidate.facilities >= 2
      and not exists (select 1 from ocr.learning_rules rule
@@ -535,6 +566,48 @@ begin
     activated := activated + 1;
   end if;
   return activated;
+end
+$$;
+
+-- The active rules of one key that a correction speaks against: another value
+-- (or none of a list) saved for it since the key's last retirement. Any one is
+-- enough, as it would have been before the rule switched on; support that only
+-- grew old retires no rule. Answers how many. Granted to no role.
+create function ocr.learning_retire_contradicted(requested_field text, requested_digest bytea)
+returns integer
+language plpgsql volatile
+set search_path = pg_catalog, ocr, pg_temp
+as $$
+declare
+  contradicted record;
+  retired integer := 0;
+begin
+  for contradicted in
+    select rule.id from ocr.learning_rules rule
+     where rule.status = 'active' and rule.field_class = requested_field and rule.read_digest = requested_digest
+       and exists (
+         select 1 from ocr.correction_observations observation
+          where observation.field_class = requested_field and observation.read_digest = requested_digest
+            and observation.suggest_value is distinct from rule.suggest_value
+            and case rule.scope when 'facility' then observation.facility_id = rule.facility_id
+                  else not ocr.learning_sealed_facility(observation.facility_id) end
+            and observation.observed_on > greatest((clock_timestamp() at time zone 'UTC')::date - 181, coalesce((
+                  select max(earlier.retired_on) from ocr.learning_rules earlier
+                   where earlier.scope = rule.scope and earlier.facility_id is not distinct from rule.facility_id
+                     and earlier.field_class = requested_field and earlier.read_digest = requested_digest),
+                  '-infinity'::date)))
+     order by rule.id
+  loop
+    -- The caller holds the lock of every rule that was active before it took the key's; one switched on in between
+    -- is left to the key's next correction where another session is judging it.
+    if pg_catalog.pg_try_advisory_xact_lock(
+         pg_catalog.hashtextextended('hid.ocr.learning.rule:' || contradicted.id, 0)) then
+      update ocr.learning_rules rule set status = 'retired', retired_on = (clock_timestamp() at time zone 'UTC')::date
+       where rule.id = contradicted.id and rule.status = 'active';
+      if found then retired := retired + 1; end if;
+    end if;
+  end loop;
+  return retired;
 end
 $$;
 
@@ -563,11 +636,18 @@ begin
       return false;
     end if;
     -- The switch-on terms (ocr.learning_evaluate), for this rule's own value.
-    select count(*)::integer as corrections, count(distinct observation.staff_key)::integer as staff,
-           count(distinct observation.facility_id)::integer as facilities,
+    select count(*) filter (where supports.counts)::integer as corrections,
+           count(distinct observation.staff_key) filter (where supports.counts)::integer as staff,
+           count(distinct observation.facility_id) filter (where supports.counts)::integer as facilities,
            count(*) filter (where observation.suggest_value is distinct from rule_row.suggest_value) as others
       into now_holds
       from ocr.correction_observations observation
+     cross join lateral (
+       select rule_row.scope = 'facility' or observation.observed_on > coalesce((
+                select max(refused.retired_on) from ocr.learning_rules refused
+                 where refused.scope = 'facility' and refused.facility_id = observation.facility_id
+                   and refused.field_class = rule_row.field_class and refused.read_digest = rule_row.read_digest),
+                '-infinity'::date) as counts) supports
      where observation.field_class = rule_row.field_class and observation.read_digest = rule_row.read_digest
        and case rule_row.scope when 'facility' then observation.facility_id = rule_row.facility_id
              else not ocr.learning_sealed_facility(observation.facility_id) end
@@ -604,6 +684,7 @@ declare
   recorded integer := 0;
   retired integer := 0;
   activated integer := 0;
+  judged record;
   shown record;
   observed record;
   keyed_validation bytea;
@@ -640,16 +721,20 @@ begin
        select 1 from jsonb_array_elements(requested_showings) entry
         where jsonb_typeof(entry) <> 'object'
            or (select array_agg(key order by key collate "C") from jsonb_object_keys(entry) key)
-              is distinct from array['contextDigest', 'field', 'outcome', 'readDigest', 'ruleId']
+              is distinct from array['contextDigest', 'countsIfTaken', 'field', 'readDigest', 'ruleId', 'savedValue']
            or jsonb_typeof(entry -> 'ruleId') <> 'string'
            or entry ->> 'ruleId' !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-           or jsonb_typeof(entry -> 'outcome') <> 'string'
-           or entry ->> 'outcome' not in ('accepted', 'rejected')
+           or jsonb_typeof(entry -> 'countsIfTaken') <> 'boolean'
+           or jsonb_typeof(entry -> 'savedValue') not in ('string', 'null')
+           or (jsonb_typeof(entry -> 'savedValue') = 'string'
+               and (length(entry ->> 'savedValue') not between 1 and 120
+                    or entry ->> 'savedValue' !~ '^[A-Za-z0-9][A-Za-z0-9 .,+/%()''-]*$'))
            or jsonb_typeof(entry -> 'field') <> 'string'
-           or entry ->> 'field' not in ('name', 'strength', 'frequency', 'test', 'unit', 'diagnosis')
+           -- A strength or a frequency is never shown (ocr.reading_suggestions).
+           or entry ->> 'field' not in ('name', 'test', 'unit', 'diagnosis')
            or jsonb_typeof(entry -> 'readDigest') <> 'string'
            or entry ->> 'readDigest' !~ '^[0-9a-f]{64}$'
-           or case when entry ->> 'field' in ('strength', 'frequency', 'unit')
+           or case when entry ->> 'field' = 'unit'
                 then coalesce(jsonb_typeof(entry -> 'contextDigest') <> 'string'
                   or entry ->> 'contextDigest' !~ '^[0-9a-f]{64}$', true)
                 else coalesce(jsonb_typeof(entry -> 'contextDigest') <> 'null', true) end
@@ -665,14 +750,33 @@ begin
     raise exception using errcode = '22023', message = 'Invalid OCR suggestion showings';
   end if;
   keyed_validation := public.hmac(convert_to(requested_validation_id::text, 'UTF8'), learning_key, 'sha256');
-  -- Showings, then retirement of each rule shown (3 of its last 10 not taken).
-  for shown in
-    select distinct on ((entry ->> 'ruleId')::uuid) (entry ->> 'ruleId')::uuid as rule_id, entry ->> 'outcome' as outcome
-      from jsonb_array_elements(requested_showings) entry
-     order by (entry ->> 'ruleId')::uuid, entry ->> 'outcome' desc
+  -- One rule at a time (concurrent showings of the same rule count in turn), and each in one order for everybody:
+  -- the rules shown and the active ones of a key this validation observed, then, below, those keys.
+  for judged in
+    select rule.id from ocr.learning_rules rule
+     where rule.id in (select (entry ->> 'ruleId')::uuid from jsonb_array_elements(requested_showings) entry)
+        or (rule.status = 'active' and exists (
+             select 1 from ocr.correction_observations observation
+              where observation.validation_key = keyed_validation and observation.field_class = rule.field_class
+                and observation.read_digest = rule.read_digest))
+     order by rule.id
   loop
-    -- One rule at a time: concurrent showings of the same rule count in turn.
-    perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('hid.ocr.learning.rule:' || shown.rule_id, 0));
+    perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('hid.ocr.learning.rule:' || judged.id, 0));
+  end loop;
+  -- Showings, then retirement of each rule shown (3 of its last 10 not taken). A suggestion was taken where the value
+  -- saved is the rule's own, whatever the caller says it showed; one taken where the reviewer said the paper is out of
+  -- date, or corrected the name it was read beside (countsIfTaken false), is no word for the rule.
+  for shown in
+    select showing.rule_id, case when showing.refused then 'rejected' else 'accepted' end as outcome
+      from (select rule.id as rule_id,
+                   bool_or(entry ->> 'savedValue' is distinct from rule.suggest_value) as refused,
+                   bool_or((entry ->> 'countsIfTaken')::boolean) as counts
+              from jsonb_array_elements(requested_showings) entry
+              join ocr.learning_rules rule on rule.id = (entry ->> 'ruleId')::uuid
+             group by rule.id) showing
+     where showing.refused or showing.counts
+     order by showing.rule_id
+  loop
     insert into ocr.learning_rule_showings (rule_id, validation_key, facility_id, outcome, showing_no)
     values (shown.rule_id, keyed_validation, session_facility, shown.outcome,
       (select coalesce(max(earlier.showing_no), 0) + 1 from ocr.learning_rule_showings earlier
@@ -689,7 +793,7 @@ begin
                      order by showing.showing_no desc limit 10) recent) >= 3;
     if found then retired := retired + 1; end if;
   end loop;
-  -- Evaluation of each key this validation observed.
+  -- Each key this validation observed: the rules it speaks against, then the switch-on reckoning.
   for observed in
     select distinct observation.field_class, observation.read_digest
       from ocr.correction_observations observation
@@ -698,6 +802,7 @@ begin
   loop
     perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
       'hid.ocr.learning:' || observed.field_class || ':' || encode(observed.read_digest, 'hex'), 0));
+    retired := retired + ocr.learning_retire_contradicted(observed.field_class, observed.read_digest);
     activated := activated + ocr.learning_evaluate(observed.field_class, observed.read_digest);
   end loop;
   -- Retention: 180 days.
@@ -743,7 +848,9 @@ begin
                 else coalesce(jsonb_typeof(entry -> 'contextDigest') <> 'null', true) end) then
     raise exception using errcode = '22023', message = 'Invalid OCR suggestion keys';
   end if;
-  -- No platform rule crosses the seal: a sealed facility sees only its own.
+  -- No platform rule crosses the seal: a sealed facility sees only its own. Nor does one come back to a facility whose
+  -- staff refused the same value for the same key. And a strength or a frequency is never answered: a right "5mg" and a
+  -- misread one are the same key, so a rule would question a right dose (review of 2026-12-28).
   sealed_session := ocr.learning_sealed_facility(session_facility);
   return query
     with learning_key as (
@@ -769,10 +876,15 @@ begin
         from wanted
         join ocr.learning_rules rule
           on rule.field_class = wanted.field and rule.read_digest = wanted.keyed_digest and rule.status = 'active'
-       where (rule.scope = 'facility' and rule.facility_id = session_facility
-              and (select facility_on.enabled from facility_on))
+       where rule.field_class not in ('strength', 'frequency')
+         and (select facility_on.enabled from facility_on)
+         and ((rule.scope = 'facility' and rule.facility_id = session_facility)
           or (rule.scope = 'platform' and not sealed_session and (select platform_on.enabled from platform_on)
-              and (select facility_on.enabled from facility_on))
+              and not exists (
+                select 1 from ocr.learning_rules refused
+                 where refused.scope = 'facility' and refused.facility_id = session_facility
+                   and refused.status = 'retired' and refused.field_class = rule.field_class
+                   and refused.read_digest = rule.read_digest and refused.suggest_value = rule.suggest_value)))
     )
     select candidates.field, candidates.digest, candidates.context, candidates.id, candidates.scope,
            candidates.suggest_value
@@ -1064,6 +1176,7 @@ begin
     execute format('alter function ocr.learning_sealed_facility(uuid) owner to %I', ocr_owner);
     execute format('alter function ocr.learning_evaluate(text,bytea) owner to %I', ocr_owner);
     execute format('alter function ocr.learning_rejudge(uuid,boolean) owner to %I', ocr_owner);
+    execute format('alter function ocr.learning_retire_contradicted(text,bytea) owner to %I', ocr_owner);
     execute format('alter function ocr.learning_after_validation(uuid,jsonb) owner to %I', ocr_owner);
     execute format('alter function ocr.reading_suggestions(jsonb) owner to %I', ocr_owner);
     execute format('alter function ocr.set_learning_switch(text,uuid,boolean,text) owner to %I', ocr_owner);
@@ -1109,7 +1222,7 @@ comment on policy ocr_validations_quality_summary on ocr.validations is
   '0173: the OCR functions'' owner reads every facility''s validations only while this transaction holds a row in ocr.quality_summary_runs, which only ocr.review_outcome_summary writes, for its read alone.';
 
 revoke all on function ocr.learning_sealed_facility(uuid), ocr.learning_evaluate(text,bytea),
-  ocr.learning_rejudge(uuid,boolean),
+  ocr.learning_rejudge(uuid,boolean), ocr.learning_retire_contradicted(text,bytea),
   ocr.learning_after_validation(uuid,jsonb), ocr.reading_suggestions(jsonb),
   ocr.set_learning_switch(text,uuid,boolean,text), ocr.learning_overview(),
   ocr.review_outcome_summary(date,date), ocr.purge_learning_showings(integer) from public;
@@ -1119,13 +1232,15 @@ comment on function ocr.purge_learning_showings(integer) is
 comment on function ocr.learning_sealed_facility(uuid) is
   '0173: whether a facility is a sealed demo (0098) or sealed QA (0123) one, whose made-up corrections never count for a platform rule and which sees none. Granted to no role.';
 comment on function ocr.learning_evaluate(text,bytea) is
-  '0173: switches a correction rule on for one key (facility, then platform) when its evidence of the last 180 days, after any retirement, is >= 5 identical corrections from >= 3 staff with no conflict (platform: >= 2 facilities, sealed facilities left out altogether). Granted to no role.';
+  '0173: switches a correction rule on for one key (facility, then platform) when its evidence of the last 180 days, after any retirement, is >= 5 identical corrections from >= 3 staff with no conflict (platform: >= 2 facilities, sealed facilities left out altogether, and a facility''s corrections up to the day its own rule for the key retired no support). Granted to no role.';
 comment on function ocr.learning_rejudge(uuid,boolean) is
   '0173: judges an active rule again after a sensitive document''s showings or observations were deleted (0174): retires it when 3 of its last 10 showings were not taken or its corrections no longer reach the switch-on terms, else takes the counts as they are now. Granted to no role.';
+comment on function ocr.learning_retire_contradicted(text,bytea) is
+  '0173: retires each active rule of one key that a correction since its last retirement speaks against (another value saved, or none of a list). Granted to no role.';
 comment on function ocr.learning_after_validation(uuid,jsonb) is
-  '0173: ocr-api records whether each suggestion shown was taken, retires a rule not taken in 3 of its last 10 showings, and evaluates the keys the validation observed (0172).';
+  '0173: ocr-api says what was saved where a suggestion was shown; taken means the rule''s own value. Retires a rule not taken in 3 of its last 10 showings and each one a correction speaks against, and evaluates the keys the validation observed (0172).';
 comment on function ocr.reading_suggestions(jsonb) is
-  '0173: the active rule (facility first, then platform; no platform rule at a sealed facility; a rule set switched off is left out) for each key of a reading, for staff holding ocr.job.read at the session facility.';
+  '0173: the active rule (facility first, then platform; no platform rule at a sealed facility; a rule set switched off is left out, as is a platform rule whose value the facility''s own retired rule had; never a strength or a frequency) for each key of a reading, for staff holding ocr.job.read at the session facility.';
 comment on function ocr.set_learning_switch(text,uuid,boolean,text) is
   '0173: a platform super admin turns the platform''s or a facility''s OCR suggestion rules off or on (the owner kill switch; on without a row). Audited.';
 comment on function ocr.learning_overview() is
@@ -1177,9 +1292,11 @@ begin
        select 1 from pg_proc proc
         where proc.oid in ('ocr.learning_evaluate(text,bytea)'::regprocedure,
             'ocr.learning_rejudge(uuid,boolean)'::regprocedure,
+            'ocr.learning_retire_contradicted(text,bytea)'::regprocedure,
             'ocr.learning_sealed_facility(uuid)'::regprocedure)
           and (proc.prosecdef or proc.proowner <> ocr_owner or proc.proconfig is null)) then
-    mismatch := 'attributes of ocr.learning_evaluate(text,bytea), ocr.learning_rejudge(uuid,boolean) or '
+    mismatch := 'attributes of ocr.learning_evaluate(text,bytea), ocr.learning_rejudge(uuid,boolean), '
+      || 'ocr.learning_retire_contradicted(text,bytea) or '
       || 'ocr.learning_sealed_facility(uuid)';
   end if;
   if mismatch is null then
@@ -1189,6 +1306,7 @@ begin
       left join pg_roles grantee on grantee.oid = privilege.grantee
      where proc.pronamespace = 'ocr'::regnamespace
        and proc.proname in ('learning_sealed_facility', 'learning_evaluate', 'learning_rejudge',
+         'learning_retire_contradicted',
          'learning_after_validation', 'reading_suggestions',
          'set_learning_switch', 'learning_overview', 'review_outcome_summary', 'purge_learning_showings')
        and privilege.grantee <> proc.proowner

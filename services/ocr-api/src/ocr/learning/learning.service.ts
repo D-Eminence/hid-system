@@ -2,8 +2,8 @@ import { Injectable, Logger } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import {
   displayedSuggestions, hasItemCorrections, itemReviews, itemSuggestions, linkedFieldPairs, observationsFor, readingFacts,
-  readingWasLoaded, showingsFor, suggestionKeys, type ItemSuggestion, type LearningField, type Observation,
-  type ReadingKey, type RuleSuggestion, type Showing, type ShownSuggestion,
+  readingWasLoaded, respelledFields, showingsFor, suggestionKeys, type CorrectedField, type ItemSuggestion,
+  type LearningField, type Observation, type ReadingKey, type RuleSuggestion, type Showing, type ShownSuggestion,
 } from './learning';
 import { Pacer, readingParts, sensitivityOf } from './sensitivity-check';
 import { OcrCorrectionCapture } from './correction-capture';
@@ -43,6 +43,8 @@ export interface LearningReview {
   disposition: string;
   targetDomain: string;
   acceptedFields: unknown;
+  /** The payload as the reviewer validated it: stored with the review, so looked at for sensitive words with it. */
+  validatedPayload?: unknown;
   /** The fields the reviewer refused and the reason they gave: looked at for sensitive words only. */
   rejectedFields?: unknown;
   reason?: unknown;
@@ -114,14 +116,19 @@ export class OcrLearningService {
    * What a saved review, accepted or rejected, means for learning; only where OCR_CORRECTION_CAPTURE allows it for the
    * review's facility. In this order:
    *
-   * 1. Whether anything the review or its reading holds is sensitive, a few milliseconds at a time and before any
+   * 1. What an accepted review teaches is worked out (a rejected one teaches nothing, so nothing of it is compared),
+   *    and whether anything the review or its reading holds is sensitive, a few milliseconds at a time and before any
    *    transaction is opened. A reading that could not be loaded, or more text than can be looked at, is not clean.
    * 2. The database is told (0174's ocr.learning_review_check). It looks at the whole document itself, and answers
-   *    whether the review may teach. Where it may not, it deletes everything the document's reviews recorded, its
-   *    observations and showings included, and judges again every rule they helped; nothing below then runs.
-   * 3. An accepted review records its corrected fields (0172) with the reading's content-free facts (0174) and whether
-   *    each suggestion the website displayed was taken, and the database retires and switches rules on (0173).
-   * 4. The database records each corrected field beside the reading (0174), which it matches to the reading itself.
+   *    whether the review may teach: not where another reading of the document was never reviewed and checked, which
+   *    only this process could look at in full. Where it may not, it deletes everything the document's reviews
+   *    recorded, its observations and showings included, and judges again every rule they helped; nothing below then
+   *    runs.
+   * 3. An accepted review records its corrected fields (0172) with the reading's content-free facts (0174) and what was
+   *    saved where the website displayed a suggestion, and the database decides whether it was taken, and retires and
+   *    switches rules on (0173).
+   * 4. The database records each corrected field beside the reading (0174), which it matches to the reading itself; it
+   *    is told which of them only write the same value another way.
    *
    * All in one READ COMMITTED transaction with short limits, 3 and 4 each in a savepoint. When it fails, or never runs,
    * the review stays unchecked, and the OCR worker's sweep then deletes what its document had: a deletion is never
@@ -134,15 +141,24 @@ export class OcrLearningService {
     try {
       const pacer = new Pacer(0);
       await pacer.pause(); // the answer to the reviewer goes out first
-      const pairs = linkedFieldPairs(review.targetDomain, review.acceptedFields, review.payload);
-      const said = itemReviews(review.corrections);
-      const shown = displayedSuggestions(review.shownSuggestions ?? [], review.payload);
-      const observations = observationsFor(pairs, said, shown, readingFacts(review.payload, review.provenance));
+      const accepted = review.disposition === 'validated';
+      const pairs = accepted ? linkedFieldPairs(review.targetDomain, review.acceptedFields, review.payload) : [];
+      await pacer.pause();
+      const said = itemReviews(accepted ? review.corrections : []);
+      const shown = displayedSuggestions(accepted ? review.shownSuggestions ?? [] : [], review.payload);
+      await pacer.pause();
+      const observations = observationsFor(pairs, said, shown,
+        pairs.length > 0 ? readingFacts(review.payload, review.provenance) : undefined);
+      await pacer.pause();
       const showings = showingsFor(pairs, said, shown);
+      const recorded = accepted && hasItemCorrections(review.corrections, review.payload);
+      await pacer.pause();
+      const respelled = recorded ? respelledFields(review.corrections, review.acceptedFields, review.payload) : [];
       await pacer.pause();
       const loaded = readingWasLoaded(review.payload);
       const found = await sensitivityOf([...readingParts(review.payload), review.acceptedFields, review.rejectedFields,
-        review.reason, review.corrections, observations.map((observation) => observation.suggestValue)]);
+        review.validatedPayload, review.reason, review.corrections,
+        observations.map((observation) => observation.suggestValue)]);
       if (!loaded || found === 'too_large') {
         this.logger.warn(JSON.stringify({ event: loaded ? 'ocr.learning.review_too_large'
           : 'ocr.learning.reading_not_loaded', jobId: review.jobId }));
@@ -152,9 +168,9 @@ export class OcrLearningService {
         if (this.capture.mode === 'test_facilities' && !(await this.isTestFacility(client, review.jobId))) return;
         const checked = await client.query<{ may_learn: boolean }>(
           'select ocr.learning_review_check($1, $2) as may_learn', [review.validationId, loaded && found === 'clean']);
-        if (checked.rows[0]?.may_learn !== true || review.disposition !== 'validated') return;
+        if (checked.rows[0]?.may_learn !== true || !accepted) return;
         if (observations.length > 0 || showings.length > 0) await this.learnRules(client, review, observations, showings);
-        if (hasItemCorrections(review.corrections, review.payload)) await this.recordCorrections(client, review);
+        if (recorded) await this.recordCorrections(client, review, respelled);
       });
     } catch (error) {
       this.logger.warn(JSON.stringify({ event: 'ocr.learning.review_failed', code: failureCode(error),
@@ -195,11 +211,16 @@ export class OcrLearningService {
     }
   }
 
-  /** 0174: the database records each corrected field from the stored validation and its reading, in its savepoint. */
-  private async recordCorrections(client: PoolClient, review: LearningReview): Promise<void> {
+  /**
+   * 0174: the database records each corrected field from the stored validation and its reading, in its savepoint; the
+   * fields named here are kept too, but never counted as misread (respelledFields).
+   */
+  private async recordCorrections(client: PoolClient, review: LearningReview, respelled: readonly CorrectedField[]):
+    Promise<void> {
     try {
       await this.inSavepoint(client, 'ocr_reading_corrections', () =>
-        client.query('select ocr.record_reading_corrections($1)', [review.validationId]));
+        client.query('select ocr.record_reading_corrections($1, $2::jsonb)',
+          [review.validationId, JSON.stringify(respelled)]));
     } catch (error) {
       this.logger.warn(JSON.stringify({ event: 'ocr.reading_corrections.record_failed', code: failureCode(error),
         jobId: review.jobId }));

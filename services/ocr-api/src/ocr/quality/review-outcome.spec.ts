@@ -67,13 +67,21 @@ describe('review outcome', () => {
     expect(changed).toHaveLength(1);
     expect(changed[0]).toMatchObject({ kind: 'medicine', confidence: 'check_carefully', readBy: 'reread',
       hardPage: false, items: 1, checkReasons: { strength_unsure: 1, handwritten: 1 },
-      fieldChanges: { strength: 1, frequency: 1, dose: 1 } });
+      fieldChanges: { strength: 1, frequency: 1, dose: 1 } }); // the dose has no value of its own to compare
     expect(find(outcome, { decision: 'kept_unchanged' })[0]).toMatchObject({ confidence: 'clear', fieldChanges: {} });
     expect(find(outcome, { decision: 'added_by_reviewer' })[0]).toMatchObject({ confidence: 'none', readBy: 'none' });
     expect(find(outcome, { decision: 'not_in_target' })[0]).toMatchObject({ kind: 'diagnosis' });
     expect(outcome.reviewer).toEqual({ reviewConfirmed: true, missedItems: 1, corrections: 1,
       correctionFields: { strength: 1, dose: 1 }, changeReasons: { misread: 1 }, removalReasons: { duplicate: 1 },
       rejectionReasonCode: null });
+  });
+
+  it('D8: a field named as corrected whose value means the same counts as unchanged', () => {
+    const same = computeReviewOutcome(base({
+      acceptedFields: { medications: [kept(1, { medicationText: 'Zentoprilax', strengthText: '5 MG', frequencyText: 'OD' })] },
+      corrections: [{ itemId: id(1), fields: ['name', 'strength', 'frequency'], changeReason: 'misread' }] }));
+    expect(same.totals).toMatchObject({ keptUnchanged: 1, keptChanged: 0 });
+    expect(find(same, { decision: 'kept_unchanged' })[0]).toMatchObject({ fieldChanges: {} });
   });
 
   it('counts an item changed because the paper is out of date apart: no field the reader got wrong', () => {

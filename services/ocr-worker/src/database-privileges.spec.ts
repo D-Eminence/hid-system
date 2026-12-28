@@ -122,7 +122,7 @@ describe('OCR worker database privileges', () => {
   it('may execute the deletion of unchecked documents\' learning (0174) but not check a review itself', () => {
     expect(defined.has('ocr.purge_unchecked_learning')).toBe(true);
     expect(executable.has('ocr.purge_unchecked_learning')).toBe(true);
-    for (const name of ['ocr.learning_review_check', 'ocr.learning_forget_document']) {
+    for (const name of ['ocr.learning_review_check', 'ocr.learning_forget_document', 'ocr.learning_reading_unchecked']) {
       expect(defined.has(name)).toBe(true);
       expect(executable.has(name)).toBe(false);
     }

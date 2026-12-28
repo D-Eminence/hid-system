@@ -57,12 +57,17 @@ export interface SourceDeletionRepository {
   purgeDeletedReadingCorrections?(limit: number, correlationId: string): Promise<number>;
   /**
    * What learning kept of documents that were not looked at in full for sensitive content (0174): how many documents
-   * it was deleted from, and how many are left because they were busy or failed.
+   * it was deleted from, and how many are left because they were busy or failed. One page of documents, in their order,
+   * after the last one of the page before (null: from the first).
    */
-  purgeUncheckedLearning?(limit: number, correlationId: string): Promise<UncheckedLearningPurge>;
+  purgeUncheckedLearning?(limit: number, after: string | null, correlationId: string): Promise<UncheckedLearningPurge>;
 }
 
-export interface UncheckedLearningPurge { documents: number; pending: number }
+/** last: the last document the page looked at; null when no document is left after it. */
+export interface UncheckedLearningPurge { documents: number; pending: number; last: string | null }
+
+/** What a round's pages came to; complete: false when it stopped before the last document. */
+interface UncheckedLearningRound { documents: number; pending: number; complete: boolean }
 
 /** Correction observations deleted per round at most (0172's purge; it deletes the oldest first). */
 export const LEARNING_PURGE_BATCH = 10_000;
@@ -70,8 +75,11 @@ export const LEARNING_PURGE_BATCH = 10_000;
 /** Saved reading corrections deleted per round at most by the backstop (0174). */
 export const READING_CORRECTIONS_PURGE_BATCH = 10_000;
 
-/** Documents whose learning rows are deleted per round at most, because one of their reviews was never checked (0174). */
+/** Documents looked at per page (one transaction) for a review or a reading nobody checked (0174). */
 export const UNCHECKED_LEARNING_PURGE_BATCH = 200;
+
+/** No further page is started after this long in one round; the next round goes on after its last document. */
+export const UNCHECKED_LEARNING_PURGE_MS = 60_000;
 
 export interface SourceObjectEraser {
   /** Deletes every version and delete marker whose key is exactly `key`; resolves with how many it deleted. */
@@ -177,6 +185,9 @@ export class SourceDeletionSweeper {
    */
   private readonly pendingVersions = new Map<string, number>();
 
+  /** The document the last page of the unchecked learning purge ended with; null: the next page starts at the first. */
+  private uncheckedAfter: string | null = null;
+
   constructor(private readonly repository: SourceDeletionRepository, private readonly eraser: SourceObjectEraser,
     private readonly log: SourceDeletionLog = jsonLog) {}
 
@@ -255,20 +266,33 @@ export class SourceDeletionSweeper {
 
   /**
    * Deletes what learning kept of a document that turned out sensitive when the OCR API could not finish its check
-   * (stopped, too busy, the database refused, or the switch was turned off), or of one read again since (0174). It is
-   * tried in every round until nothing is pending. A failure (on a database without 0174 the function is missing) is
-   * logged with its code and never stops the source deletion; it answers null.
+   * (stopped, too busy, the database refused, or the switch was turned off), or of one read again since (0174). It goes
+   * page by page, each in its own transaction, through every document learning kept something of; a round that runs out
+   * of time stops, and the next one goes on after its last page. A failure (on a database without 0174 the function is missing)
+   * is logged with its code and never stops the source deletion; it answers null, and the next round tries that page again.
    */
-  private async purgeUnchecked(correlationId: string, signal: AbortSignal): Promise<UncheckedLearningPurge | null> {
-    if (!this.repository.purgeUncheckedLearning || signal.aborted) return { documents: 0, pending: 0 };
-    try {
-      const purge = await this.repository.purgeUncheckedLearning(UNCHECKED_LEARNING_PURGE_BATCH, correlationId);
-      if (purge.documents > 0 || purge.pending > 0) {
-        this.log(purge.pending > 0 ? 'warn' : 'info', 'ocr.learning.unchecked_purged',
-          { correlationId, documents: purge.documents, pending: purge.pending });
+  private async purgeUnchecked(correlationId: string, signal: AbortSignal): Promise<UncheckedLearningRound | null> {
+    const round: UncheckedLearningRound = { documents: 0, pending: 0, complete: false };
+    const report = () => {
+      if (round.documents > 0 || round.pending > 0 || !round.complete) {
+        this.log(round.pending > 0 ? 'warn' : 'info', 'ocr.learning.unchecked_purged', { correlationId, ...round });
       }
-      return purge;
+    };
+    if (!this.repository.purgeUncheckedLearning || signal.aborted) return round;
+    const until = Date.now() + UNCHECKED_LEARNING_PURGE_MS;
+    try {
+      do {
+        const page = await this.repository.purgeUncheckedLearning(UNCHECKED_LEARNING_PURGE_BATCH, this.uncheckedAfter,
+          correlationId);
+        round.documents += page.documents;
+        round.pending += page.pending;
+        round.complete = page.last === null;
+        this.uncheckedAfter = page.last;
+      } while (!round.complete && !signal.aborted && Date.now() < until);
+      report();
+      return round;
     } catch (error) {
+      if (round.documents > 0 || round.pending > 0) report();
       this.log('warn', 'ocr.learning.unchecked_purge_failed', { correlationId, code: safeCode(error) });
       return null;
     }

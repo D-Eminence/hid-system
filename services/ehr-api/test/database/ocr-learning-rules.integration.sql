@@ -319,13 +319,15 @@ security definer as $$
    where learning_rules.scope = rule_of.scope and read_digest = pg_temp.k(k) and status = 'active'
      and facility_id is not distinct from ('d1190000-0000-4000-8000-00000000000' || facility)::uuid
 $$;
--- One showing as ocr-api sends it: the rule, the outcome, and the rule's own key (field, the raw read digest of the
--- item it was shown on and, for a strength, the digest of its medicine; key k's digest is k repeated 64 times, as
--- pg_temp.keys sends it).
+-- One showing as ocr-api sends it: the rule, what was saved (the rule's own value for "taken"; none of a list for "not
+-- taken"), and the rule's own key (field, the raw read digest of the item it was shown on and, for a unit, the digest
+-- of its test; key k's digest is k repeated 64 times, as pg_temp.keys sends it). SECURITY DEFINER, as rule_of.
 create function pg_temp.shown(rule uuid, outcome text, k integer, field text default 'name') returns jsonb
-language sql as $$
-  select jsonb_build_object('ruleId', rule, 'outcome', outcome, 'field', field, 'readDigest', repeat(k::text, 64),
-    'contextDigest', case when field = 'strength' then repeat('e', 64) end)
+language sql security definer as $$
+  select jsonb_build_object('ruleId', rule, 'countsIfTaken', true, 'field', field, 'readDigest', repeat(k::text, 64),
+    'savedValue', case outcome when 'accepted' then coalesce((select suggest_value from ocr.learning_rules where id = rule),
+      'Amoxicillin') when 'rejected' then null else E'not a\nlist value' end,
+    'contextDigest', case when field in ('strength', 'unit') then repeat('e', 64) end)
 $$;
 grant execute on all functions in schema pg_temp to public;
 
@@ -514,7 +516,7 @@ select pg_temp.rules_check('5 new corrections from 4 staff after the retirement 
 select pg_temp.rules_try('an unknown rule',
   format($q$select ocr.learning_after_validation('d1195000-0000-4000-8000-000000000006', %L)$q$,
     jsonb_build_array(pg_temp.shown(gen_random_uuid(), 'accepted', 1))::text), '22023');
-select pg_temp.rules_try('a bad outcome',
+select pg_temp.rules_try('a saved value that is of no list',
   format($q$select ocr.learning_after_validation('d1195000-0000-4000-8000-000000000006', %L)$q$,
     jsonb_build_array(pg_temp.shown((select id from rules_r1), 'maybe', 1))::text), '22023');
 select pg_temp.rules_try('a rule shown on an item whose key is not the rule''s (another read digest)',
@@ -523,6 +525,16 @@ select pg_temp.rules_try('a rule shown on an item whose key is not the rule''s (
 select pg_temp.rules_try('a rule shown on another field than its own',
   format($q$select ocr.learning_after_validation('d1195000-0000-4000-8000-000000000006', %L)$q$,
     jsonb_build_array(pg_temp.shown((select id from rules_r1), 'rejected', 1, 'strength'))::text), '22023');
+select pg_temp.rules_try('D6: an outcome of the caller''s own (the shape before the review of 2026-12-28)',
+  format($q$select ocr.learning_after_validation('d1195000-0000-4000-8000-000000000006', %L)$q$,
+    jsonb_build_array((pg_temp.shown((select id from rules_r1), 'accepted', 1) - 'savedValue' - 'countsIfTaken')
+      || '{"outcome":"accepted"}')::text), '22023');
+select pg_temp.rules_try('D6: a saved value that is a number',
+  format($q$select ocr.learning_after_validation('d1195000-0000-4000-8000-000000000006', %L)$q$,
+    jsonb_build_array(pg_temp.shown((select id from rules_r1), 'accepted', 1) || '{"savedValue":5}')::text), '22023');
+select pg_temp.rules_try('D6: countsIfTaken a text',
+  format($q$select ocr.learning_after_validation('d1195000-0000-4000-8000-000000000006', %L)$q$,
+    jsonb_build_array(pg_temp.shown((select id from rules_r1), 'accepted', 1) || '{"countsIfTaken":"true"}')::text), '22023');
 select pg_temp.rules_try('a showing without its key (the old shape)',
   format($q$select ocr.learning_after_validation('d1195000-0000-4000-8000-000000000006', '[{"ruleId":"%s","outcome":"rejected"}]')$q$,
     (select id from rules_r1)), '22023');
@@ -652,7 +664,8 @@ select pg_temp.rules_check('a rule''s showings are numbered on',
       and validation_key = pg_temp.vkey('d1195000-0000-4000-8000-000000000007')));
 
 -- C3. A strength belongs to its medicine (should-fix 7). Medicine M1 (digest 1..1) read "50mg" (digest 5..5) was
--- corrected to 500mg four times; the doctor at A does so again. Medicine M2 (digest 2..2) is another.
+-- corrected to 500mg four times; the doctor at A does so again. Medicine M2 (digest 2..2) is another. The rule is
+-- counted, and never shown (review of 2026-12-28, D3): the same "50mg" may be right on the next paper.
 create function pg_temp.strength_keys(variadic medicines integer[]) returns jsonb language sql as $$
   select jsonb_agg(jsonb_build_object('field', 'strength', 'readDigest', repeat('5', 64),
            'contextDigest', repeat(m::text, 64))) from unnest(medicines) m
@@ -674,26 +687,34 @@ select pg_temp.rules_check('the doctor corrects medicine 1''s strength',
       'contextDigest', repeat('1', 64), 'suggestValue', '500mg'))) = 1);
 select pg_temp.rules_check('its rule switches on',
   ocr.learning_after_validation('d1195000-0000-4000-8000-0000000000a1', '[]') ->> 'activated' = '1');
-select pg_temp.rules_check('"50mg" is questioned on medicine 1 and never on medicine 2',
-  (select count(*) = 1 and bool_and(field_class = 'strength' and suggest_value = '500mg'
-            and read_digest = repeat('5', 64) and context_digest = repeat('1', 64))
-     from ocr.reading_suggestions(pg_temp.strength_keys(1, 2))));
+select pg_temp.rules_check('D3: "50mg" is questioned on no medicine, whatever rule there is',
+  not exists (select 1 from ocr.reading_suggestions(pg_temp.strength_keys(1, 2))));
 select pg_temp.rules_try('a strength key without its medicine',
   $q$select * from ocr.reading_suggestions(jsonb_build_array(jsonb_build_object('field', 'strength', 'readDigest',
     repeat('5', 64), 'contextDigest', null)))$q$, '22023');
 select pg_temp.rules_try('a name key with a medicine',
   $q$select * from ocr.reading_suggestions(jsonb_build_array(jsonb_build_object('field', 'name', 'readDigest',
     repeat('5', 64), 'contextDigest', repeat('1', 64))))$q$, '22023');
-create temporary table rules_strength on commit drop as
-  select rule_id from ocr.reading_suggestions(pg_temp.strength_keys(1));
-select pg_temp.rules_try('a showing of medicine 1''s rule on medicine 2',
+select pg_temp.rules_try('D3: nor can it be said to have been shown',
   format($q$select ocr.learning_after_validation('d1195000-0000-4000-8000-0000000000a1', %L)$q$,
-    jsonb_build_array(jsonb_build_object('ruleId', (select rule_id from rules_strength), 'outcome', 'rejected',
-      'field', 'strength', 'readDigest', repeat('5', 64), 'contextDigest', repeat('2', 64)))::text), '22023');
-select pg_temp.rules_check('a showing on medicine 1 is recorded',
-  ocr.learning_after_validation('d1195000-0000-4000-8000-0000000000a1',
-    jsonb_build_array(jsonb_build_object('ruleId', (select rule_id from rules_strength), 'outcome', 'accepted',
-      'field', 'strength', 'readDigest', repeat('5', 64), 'contextDigest', repeat('1', 64)))) ->> 'showings' = '1');
+    jsonb_build_array(jsonb_build_object('ruleId', gen_random_uuid(), 'savedValue', '500mg', 'countsIfTaken', true,
+      'field', 'strength', 'readDigest', repeat('5', 64), 'contextDigest', repeat('1', 64)))::text), '22023');
+reset role;
+select pg_temp.rules_check('the strength rule belongs to medicine 1 alone, and is counted',
+  (select count(*) = 1 and bool_and(suggest_value = '500mg' and status = 'active' and supporting_corrections = 5
+            and read_digest = public.hmac(decode(repeat('5', 64) || repeat('1', 64), 'hex'),
+              (select key from ocr.learning_key where id = 1), 'sha256'))
+     from ocr.learning_rules where field_class = 'strength'));
+set local session_replication_role = replica;
+insert into ocr.learning_rules (scope, facility_id, field_class, read_digest, suggest_value,
+  supporting_corrections, supporting_staff, supporting_facilities)
+select 'platform', null, 'frequency', public.hmac(decode(repeat('5', 64) || repeat('1', 64), 'hex'), key, 'sha256'), 'bd', 5, 3, 2
+  from ocr.learning_key where id = 1;
+set local session_replication_role = origin;
+set local role hid_ocr_api_runtime;
+select pg_temp.rules_check('D3: nor is a frequency questioned',
+  not exists (select 1 from ocr.reading_suggestions(jsonb_build_array(jsonb_build_object('field', 'frequency',
+    'readDigest', repeat('5', 64), 'contextDigest', repeat('1', 64))))));
 reset role;
 
 -- C4. A review nobody checked (a2, no mark), and rules judged again (0174 does it after it deletes a sensitive
@@ -758,6 +779,117 @@ end $$;
 delete from ocr.learning_rule_showings showing using ocr.learning_rules earlier
  where earlier.id = showing.rule_id and earlier.read_digest = pg_temp.k(10);
 delete from ocr.learning_rules where read_digest = pg_temp.k(10);
+
+-- C5. Evidence against a rule, and what a refusal means (review of 2026-12-28: D2, D5 and D6). Each key here is one hex
+-- letter. Clinic A's rule for key a switched on from 5 corrections of 5 days ago and retired 3 days ago.
+create function pg_temp.kl(letter text) returns bytea language sql as $$
+  select public.hmac(decode(repeat(letter, 64), 'hex'), (select key from ocr.learning_key where id = 1), 'sha256')
+$$;
+create function pg_temp.key_of(letter text) returns jsonb language sql as $$
+  select jsonb_build_array(jsonb_build_object('field', 'name', 'readDigest', repeat(letter, 64), 'contextDigest', null))
+$$;
+-- A review's correction of one key, saved as a value (NULL: one of no list), and what the rules make of it.
+create function pg_temp.corrects(validation text, letter text, saved text, showings jsonb default '[]') returns jsonb
+language plpgsql as $$
+begin
+  perform ocr.record_correction_observations(validation::uuid, jsonb_build_array(jsonb_build_object('field', 'name',
+    'itemId', 'it-1', 'readDigest', repeat(letter, 64), 'contextDigest', null, 'suggestValue', saved)));
+  return ocr.learning_after_validation(validation::uuid, showings);
+end $$;
+grant execute on all functions in schema pg_temp to public;
+set local session_replication_role = replica;
+insert into ocr.correction_observations (facility_id, field_class, read_digest, suggest_value, staff_key, validation_key,
+  observed_on)
+select ('d1190000-0000-4000-8000-00000000000' || e.facility)::uuid, 'name', pg_temp.kl(e.letter), e.value,
+       pg_temp.staff_key('d1191000-0000-4000-8000-00000000000' || e.staff), public.digest(gen_random_uuid()::text, 'sha256'),
+       (clock_timestamp() at time zone 'UTC')::date - e.age
+  from (values
+    -- a: A's rule retired since; nothing against it was saved. b: after A's rule retired, 4 more there.
+    ('a', 'a', 2, 'Amlodipine', 5), ('a', 'a', 3, 'Amlodipine', 5), ('a', 'a', 4, 'Amlodipine', 5),
+    ('a', 'a', 2, 'Amlodipine', 4), ('a', 'a', 3, 'Amlodipine', 4),
+    ('b', 'a', 2, 'Amlodipine', 5), ('b', 'a', 3, 'Amlodipine', 2), ('b', 'a', 4, 'Amlodipine', 2),
+    ('b', 'a', 2, 'Amlodipine', 1), ('b', 'a', 3, 'Amlodipine', 1),
+    -- c: as b, but one of the old ones at A saved another value.
+    ('c', 'a', 2, 'Nifedipine', 5), ('c', 'a', 3, 'Amlodipine', 2), ('c', 'a', 4, 'Amlodipine', 2),
+    ('c', 'a', 2, 'Amlodipine', 1), ('c', 'a', 3, 'Amlodipine', 1),
+    -- d: what A's active rule and the platform's stand on; one of the sealed clinic C speaks against it.
+    ('d', 'a', 2, 'Amlodipine', 5), ('d', 'a', 3, 'Amlodipine', 5), ('d', 'a', 4, 'Amlodipine', 5),
+    ('d', 'b', 5, 'Amlodipine', 5), ('d', 'b', 6, 'Amlodipine', 5), ('d', 'c', 5, 'Nifedipine', 1)) e(letter, facility, staff, value, age);
+insert into ocr.learning_rules (scope, facility_id, field_class, read_digest, suggest_value, status, activated_on, retired_on,
+  supporting_corrections, supporting_staff, supporting_facilities)
+select r.scope, ('d1190000-0000-4000-8000-00000000000' || r.facility)::uuid, 'name', pg_temp.kl(r.letter), 'Amlodipine',
+       case when r.retired is null then 'active' else 'retired' end, (clock_timestamp() at time zone 'UTC')::date - 5,
+       (clock_timestamp() at time zone 'UTC')::date - r.retired, 5, 3, case r.scope when 'platform' then 2 else 1 end
+  from (values ('facility', 'a', 'a', 3), ('facility', 'a', 'b', 3), ('facility', 'a', 'c', 3),
+               ('facility', 'a', 'd', null), ('platform', null, 'd', null),
+               ('facility', 'a', 'e', 3), ('platform', null, 'e', null)) r(scope, facility, letter, retired);
+set local session_replication_role = origin;
+set local role hid_ocr_api_runtime;
+select pg_temp.as_staff(5, 'b');
+select pg_temp.rules_check('D2: what clinic A''s staff refused does not switch on a platform rule with one correction at B',
+  pg_temp.corrects('d1195000-0000-4000-8000-000000000009', 'a', 'Amlodipine') = '{"showings":0,"retired":0,"activated":0}'::jsonb);
+select pg_temp.rules_check('D2: what they saved after it retired counts',
+  pg_temp.corrects('d1195000-0000-4000-8000-000000000009', 'b', 'Amlodipine') ->> 'activated' = '1');
+select pg_temp.rules_check('D2: but another value they saved before still stands against it',
+  pg_temp.corrects('d1195000-0000-4000-8000-000000000009', 'c', 'Amlodipine') ->> 'activated' = '0');
+select pg_temp.rules_check('D2: a platform rule is shown at B',
+  (select count(*) = 1 and bool_and(scope = 'platform') from ocr.reading_suggestions(pg_temp.key_of('e'))));
+select pg_temp.as_staff(1, 'a');
+select pg_temp.rules_check('D2: and not at A, whose own rule with the same value retired',
+  not exists (select 1 from ocr.reading_suggestions(pg_temp.key_of('e'))));
+reset role;
+select pg_temp.rules_check('D2: the platform rule''s counts leave out what came before the refusal',
+  (select supporting_corrections = 5 and supporting_staff = 4 and supporting_facilities = 2
+     from ocr.learning_rules where scope = 'platform' and read_digest = pg_temp.kl('b')));
+set local role hid_ocr_api_runtime;
+select pg_temp.as_staff(1, 'a');
+select pg_temp.rules_check('D5: one more correction that agrees retires nothing, nor does a sealed clinic''s that does not',
+  pg_temp.corrects('d1195000-0000-4000-8000-0000000000a1', 'd', 'Amlodipine') = '{"showings":0,"retired":0,"activated":0}'::jsonb
+  and (select count(*) = 1 and bool_and(scope = 'facility') from ocr.reading_suggestions(pg_temp.key_of('d'))));
+select pg_temp.rules_check('D5: one that saves another value retires A''s rule and the platform''s',
+  pg_temp.corrects('d1195000-0000-4000-8000-000000000008', 'd', 'Nifedipine') = '{"showings":0,"retired":2,"activated":0}'::jsonb);
+select pg_temp.rules_check('D5: and key d is shown at A no more',
+  not exists (select 1 from ocr.reading_suggestions(pg_temp.key_of('d'))));
+select pg_temp.as_staff(5, 'b');
+select pg_temp.rules_check('D5: so does one that saves a value of no list',
+  pg_temp.corrects('d1195000-0000-4000-8000-000000000009', 'e', null) ->> 'retired' = '1');
+select pg_temp.rules_check('D5: and key e is shown at B no more',
+  not exists (select 1 from ocr.reading_suggestions(pg_temp.key_of('e'))));
+reset role;
+-- D6: the platform rule of key b, shown at B. What was saved decides, not what the request says was shown.
+create function pg_temp.showing_of(letter text, saved text, counts boolean) returns jsonb language sql security definer as $$
+  select jsonb_build_object('ruleId', (select id from ocr.learning_rules where scope = 'platform' and status = 'active'
+      and read_digest = pg_temp.kl(letter)), 'savedValue', saved, 'countsIfTaken', counts, 'field', 'name',
+    'readDigest', repeat(letter, 64), 'contextDigest', null)
+$$;
+grant execute on function pg_temp.showing_of(text, text, boolean) to public;
+create function pg_temp.outcome_of(showings jsonb) returns text language plpgsql as $$
+begin
+  delete from ocr.learning_rule_showings where validation_key = pg_temp.vkey('d1195000-0000-4000-8000-000000000009');
+  execute 'set local role hid_ocr_api_runtime';
+  perform pg_temp.as_staff(5, 'b');
+  perform ocr.learning_after_validation('d1195000-0000-4000-8000-000000000009', showings);
+  execute 'reset role';
+  return (select string_agg(outcome, ',') from ocr.learning_rule_showings
+           where validation_key = pg_temp.vkey('d1195000-0000-4000-8000-000000000009'));
+end $$;
+do $$
+begin
+  perform pg_temp.rules_check('D6: the rule''s own value saved: taken',
+    pg_temp.outcome_of(jsonb_build_array(pg_temp.showing_of('b', 'Amlodipine', true))) = 'accepted');
+  perform pg_temp.rules_check('D6: another list value, or none, saved: not taken',
+    pg_temp.outcome_of(jsonb_build_array(pg_temp.showing_of('b', 'Nifedipine', true))) = 'rejected'
+    and pg_temp.outcome_of(jsonb_build_array(pg_temp.showing_of('b', null, true))) = 'rejected');
+  perform pg_temp.rules_check('D6: taken where the paper is out of date: no word for the rule; not taken there: one against it',
+    pg_temp.outcome_of(jsonb_build_array(pg_temp.showing_of('b', 'Amlodipine', false))) is null
+    and pg_temp.outcome_of(jsonb_build_array(pg_temp.showing_of('b', 'Nifedipine', false))) = 'rejected');
+  perform pg_temp.rules_check('D6: of two showings of one rule, the refusal counts',
+    pg_temp.outcome_of(jsonb_build_array(pg_temp.showing_of('b', 'Amlodipine', true), pg_temp.showing_of('b', null, false)))
+      = 'rejected');
+end $$;
+delete from ocr.learning_rule_showings showing using ocr.learning_rules earlier
+ where earlier.id = showing.rule_id and earlier.read_digest in (pg_temp.kl('b'), pg_temp.kl('d'), pg_temp.kl('e'));
+delete from ocr.learning_rules where read_digest in (pg_temp.kl('a'), pg_temp.kl('b'), pg_temp.kl('c'), pg_temp.kl('d'), pg_temp.kl('e'));
 delete from ocr.correction_observations where read_digest = pg_temp.k(10);
 set local session_replication_role = origin;
 

@@ -165,6 +165,14 @@ function readItems(payload: unknown): ReadItem[] {
 /** One reviewer entry taken from (or typed in place of) a reading item, in the shape the comparison needs. */
 interface KeptEntry { itemId: string | null; page: number | null; compare: (item: ReadItem) => FieldClass[] }
 
+/**
+ * The field classes the comparison settles by itself, per kind. A reviewer's client names every field whose text changed
+ * ("5mg" to "5 mg"), so for these a class named in corrections[].fields adds nothing: only a real difference counts. The
+ * others (a dose, a route, a duration) the reading has no field for, or the entry has none, so the name is all there is.
+ */
+const COMPARED: Partial<Record<Kind, readonly FieldClass[]>> = { medicine: ['name', 'strength', 'frequency'],
+  lab_result: ['name', 'value', 'unit', 'date'] };
+
 function differs(normalise: (value: unknown) => string, read: unknown, kept: unknown): boolean {
   return normalise(read) !== normalise(kept);
 }
@@ -335,7 +343,8 @@ export function computeReviewOutcome(input: ReviewOutcomeInput): ReviewOutcome {
           continue;
         }
         used.add(entry.itemId as string);
-        const changes = [...entry.compare(item), ...(namedChanges.get(entry.itemId as string) ?? [])];
+        const changes = [...entry.compare(item), ...(namedChanges.get(entry.itemId as string) ?? [])
+          .filter((field) => !COMPARED[item.kind]?.includes(field))];
         add(item.kind, changes.length ? 'kept_changed' : 'kept_unchanged', item, item.page, changes,
           changes.length ? reasons.get(entry.itemId as string) : undefined);
       }

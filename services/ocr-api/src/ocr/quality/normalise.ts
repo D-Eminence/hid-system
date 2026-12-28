@@ -11,8 +11,13 @@
  */
 export function normText(value: unknown): string {
   if (value === null || value === undefined) return '';
-  return String(value).normalize('NFKC').toLowerCase().replace(/[µμ]/g, 'u')
-    .replace(/\s+/g, ' ').trim().replace(/^(?:[\s,;:()\-]|\.(?!\d))+|[\s.,;:()\-]+$/g, '');
+  const text = String(value).normalize('NFKC').toLowerCase().replace(/[µμ]/g, 'u')
+    .replace(/\s+/g, ' ').trim().replace(/^(?:[\s,;:()\-]|\.(?!\d))+/, '');
+  // A loop, not the kit's /[\s.,;:()\-]+$/ (the same answer): that one's time grows with the square of a run of commas
+  // in the middle of a text, and one long value held the whole service.
+  let end = text.length;
+  while (end > 0 && ' .,;:()-'.includes(text.charAt(end - 1))) end -= 1;
+  return text.slice(0, end);
 }
 
 /** A number written with no digit before its decimal point (".5") as the same number with one ("0.5"). */

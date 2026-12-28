@@ -43,8 +43,13 @@
 --    here, come from the reading. A correction whose saved value is the value
 --    read, but for case, white space (not between two digits) and a full stop
 --    or comma at the end (ocr.learning_plain_value, 0172), is no correction
---    and is not recorded. misread (made from change_reason, never written)
---    is true only where the reviewer said the reading was wrong: the one
+--    and is not recorded. respelled is ocr-api's word that the value saved only
+--    writes the value read another way ("bd" as "twice daily", "5mg" as
+--    "5 milligrams", the reader's own guess mark taken off): one reason
+--    stands for the whole item, so such a field says nothing about the
+--    reader. misread (made from change_reason and respelled, never written)
+--    is true only where the reviewer said the reading was wrong and the value
+--    is another one: the one
 --    column a count of the reader's mistakes may use. A row with
 --    clinical_update is kept, as every corrected field is, but says the paper
 --    was out of date, not that it was misread; a row with no reason says
@@ -87,8 +92,11 @@
 --      here cannot. Under the document's lock (0172) it answers true, and
 --      marks the review as checked, only when ocr-api found it clean, the
 --      reading's content is still there, no reading or review of the document
---      is sensitive (ocr.reading_document_sensitive) and every other review
---      of the document has its mark. Otherwise it answers false and, in the
+--      is sensitive (ocr.reading_document_sensitive), every other review of
+--      the document has its mark, and so has a review of every other reading
+--      of it that still has content (ocr.learning_reading_unchecked): this
+--      check knows the words but not the misspellings and the lists, and
+--      ocr-api sees only the reading reviewed (review of 2026-12-28). Otherwise it answers false and, in the
 --      same call, deletes everything the document's reviews recorded
 --      (ocr.learning_forget_document). ocr-api records nothing of a review
 --      without a true answer, and the three record commands refuse a review
@@ -102,20 +110,29 @@
 --      own value made by the day it switched on. The session must name the
 --      document's facility. Locks, in this order: the document's, each
 --      rule's, each key's.
---    - ocr.purge_unchecked_learning(limit 1-1000) -> (documents, pending),
---      for the OCR worker (an account holding ocr_worker), with every round
---      of its sweep: finishes what a check could not do. A document with a
---      mark and a review of more than 10 minutes ago without one was not
---      looked at in full (ocr-api stopped or was too busy, the database
---      refused or timed out, the switch was turned off, the review was too
---      large), so what it has is deleted as above. A document read again
---      since its last mark is looked at here once, by
---      ocr.reading_document_sensitive. documents is how many were deleted
---      from; pending how many could not be (busy, or an error): they are
---      tried again in the next round, and in every one until it is done. It
---      waits at most half a second for a lock. It needs no content, so it
---      also works after the 7-day deletion.
---    - ocr.record_reading_corrections(validation) -> integer (rows added),
+--    - ocr.purge_unchecked_learning(limit 1-1000, after) -> (documents,
+--      pending, last_document), for the OCR worker (an account holding
+--      ocr_worker), with every round of its sweep: finishes what a check
+--      could not do. A document with a mark and a review of more than 10
+--      minutes ago without one was not looked at in full (ocr-api stopped or
+--      was too busy, the database refused or timed out, the switch was turned
+--      off, the review was too large), nor was one with a reading that has
+--      content and no marked review (it was read again since), so what it has
+--      is deleted as above, without asking the word list. A call looks at one
+--      page of the marked documents, those after the one named (NULL: from
+--      the start) in the order of their ids, and stops early after 20 busy
+--      ones or 10 seconds; the worker calls it again, each time in a
+--      transaction of its own, until last_document is NULL. documents is how
+--      many were deleted from; pending how many could not be (busy, or an
+--      error): they are tried again in a later round, and in every one until
+--      it is done. It waits at most half a second for a lock. It needs no
+--      content, so it also works after the 7-day deletion, which flags the
+--      marks (0172's reading_unchecked) of a document that had such a
+--      reading.
+--    - ocr.learning_reading_unchecked(document, except) -> boolean (SECURITY
+--      INVOKER, granted to no role): whether the document has a reading with
+--      content, but for the one named, that no marked review was made of.
+--    - ocr.record_reading_corrections(validation, respelled) -> integer (rows added),
 --      for ocr-api (hid_ocr_runtime): 0172's session and validation checks (a
 --      session naming a facility and an active membership there holding
 --      ocr.validation.write; an accepted validation of that facility, made by
@@ -129,7 +146,10 @@
 --      a note, whose field is not one of the list above or does not fit the
 --      item's kind, or that changed nothing, is ignored. It records nothing
 --      (0) when the reading holds no item (also once its content was
---      deleted). Idempotent per validation, item
+--      deleted). respelled is a JSON array of at most 1000 {itemId, field}
+--      (else 22023): the corrected fields that only write the value read
+--      another way, which ocr-api knows from its lists; they are kept, marked.
+--      Idempotent per validation, item
 --      and field; at most 1000 corrections are read. Where its owner does not
 --      bypass ehr.documents' row-level security the 7-day deletion cannot find
 --      a document, so it refuses (55000) rather than save what nothing would
@@ -154,7 +174,8 @@
 --    - ocr.reading_document_sensitive(document) -> boolean (SECURITY
 --      INVOKER, granted to no role; its owner reads the session facility's
 --      rows): whether any of the document's readings (items and page lines)
---      or reviews (accepted, rejected and corrected values and the reason)
+--      or reviews (accepted, rejected and corrected values, the payload
+--      validated and the reason)
 --      holds a sensitive value by ocr.learning_value_sensitive (0172).
 --    - ocr.reading_corrections_append_only() and
 --      ocr.reading_corrections_delete_check() (the trigger functions,
@@ -169,8 +190,8 @@
 --    - ocr.purge_worker_source_document(document, versions, correlation id)
 --      (0112): also deletes the document's ocr.reading_corrections rows in the
 --      same transaction, after blanking its extractions, and the marks of a
---      document all of whose reviews have one (those of any other document
---      stay until ocr.purge_unchecked_learning has dealt with it), and adds
+--      document all of whose reviews and readings were looked at (those of any other document
+--      stay, flagged where it was a reading, until ocr.purge_unchecked_learning has dealt with it), and adds
 --      readingCorrectionsDeleted (a count) to its audit row
 --      ocr.source.deleted_after_7d, which it now also writes when that count
 --      alone is above 0. A document it cannot see because its owner does not
@@ -226,13 +247,14 @@ declare
 begin
   -- a. Not applied yet (nor partly present); asked before the bodies below.
   if to_regclass('ocr.reading_corrections') is not null
-     or to_regprocedure('ocr.record_reading_corrections(uuid)') is not null
+     or to_regprocedure('ocr.record_reading_corrections(uuid,jsonb)') is not null
      or to_regprocedure('ocr.learning_review_check(uuid,boolean)') is not null
      or to_regprocedure('ocr.learning_forget_document(uuid)') is not null
-     or to_regprocedure('ocr.purge_unchecked_learning(integer)') is not null
+     or to_regprocedure('ocr.purge_unchecked_learning(integer,uuid)') is not null
      or to_regprocedure('ocr.purge_deleted_reading_corrections(integer)') is not null
      or to_regprocedure('ocr.reading_box(jsonb)') is not null
      or to_regprocedure('ocr.reading_document_sensitive(uuid)') is not null
+     or to_regprocedure('ocr.learning_reading_unchecked(uuid,uuid)') is not null
      or to_regprocedure('ocr.correction_capture_test_facility()') is not null
      or to_regprocedure('ocr.reading_corrections_append_only()') is not null
      or to_regprocedure('ocr.reading_corrections_delete_check()') is not null
@@ -257,11 +279,11 @@ begin
     from (values
       ('ocr.record_correction_observations(uuid,jsonb)', '6e8a1d048b4c8ca6afb687bc9e696e60'),
       ('ocr.purge_worker_source_document(uuid,integer,text)', 'b72d21e81fa6f443294720ba896c6ec4'),
-      ('ocr.learning_value_sensitive(text)', '2cbda840eccc4f24473005c90002b69e'),
-      ('ocr.learning_plain_value(text)', 'bdd6e4f1b1e91e2190423e2f80e534b6'),
-      ('ocr.learning_item_teaches(uuid,text,text)', 'eaef77e335a6e0dd8b789d75ef8192b4'),
+      ('ocr.learning_value_sensitive(text)', '4d0935ca875c6cec9fa23ab3eeda008b'),
+      ('ocr.learning_plain_value(text)', 'baa4043dc12d783c978c1972caeeac2b'),
+      ('ocr.learning_item_teaches(uuid,text,text)', '80f5de37ae4fc7350ba3cfdda94ace41'),
       ('ocr.learning_review_document(uuid)', '29e6213b68ff8f182edeccdde76b358f'),
-      ('ocr.learning_rejudge(uuid,boolean)', '4b5c3e80378e6cb15b33f66df866d747'),
+      ('ocr.learning_rejudge(uuid,boolean)', 'a56705d68063d6313bd2a3dbe81b198c'),
       ('platform.current_account_id()', 'b715ffe72856836d13ab16656fa6e94a'),
       ('platform.current_actor_subject()', 'cf14c2d4a16d44a79ea9dbef9dc79c2b'),
       ('platform.current_facility_id()', 'c4a7c2989e83d9cedbf1f7b785a5aaed'),
@@ -385,7 +407,9 @@ create table ocr.reading_corrections (
   value_saved text check (value_saved is null or length(value_saved) <= 500),
   saved_value_checked boolean not null,
   change_reason text check (change_reason is null or change_reason in ('misread', 'clinical_update')),
-  misread boolean not null generated always as (change_reason is not null and change_reason = 'misread') stored,
+  respelled boolean not null default false,
+  misread boolean not null
+    generated always as (change_reason is not null and change_reason = 'misread' and not respelled) stored,
   item_box jsonb check (item_box is null or jsonb_typeof(item_box) = 'object'),
   line_boxes jsonb not null default '[]'::jsonb
     check (jsonb_typeof(line_boxes) = 'array' and jsonb_array_length(line_boxes) <= 50),
@@ -410,8 +434,10 @@ comment on table ocr.reading_corrections is
 comment on column ocr.reading_corrections.saved_value_checked is
   '0174: true where value_saved is the review''s accepted value for the item (ocr.validations.accepted_fields); false where only the correction''s own new value was there.';
 
+comment on column ocr.reading_corrections.respelled is
+  '0174: ocr-api''s word that the value saved only writes the value read another way (bd as twice daily, 5mg as 5 milligrams, the reader''s own guess mark taken off).';
 comment on column ocr.reading_corrections.misread is
-  '0174: true only where the reviewer said the reading was wrong. Count the reader''s mistakes by this alone: a clinical_update is a paper out of date, and no reason says nothing.';
+  '0174: true only where the reviewer said the reading was wrong and the value saved is another one (not respelled). Count the reader''s mistakes by this alone: a clinical_update is a paper out of date, and no reason says nothing.';
 
 -- 2. The 0172 observations' content-free columns.
 alter table ocr.correction_observations
@@ -444,6 +470,27 @@ as $$
   end
 $$;
 
+-- Whether a document has a reading, but for the one named, that still has
+-- content and that no review marked as checked was made of: nobody looked at
+-- it with ocr-api's lists, which find what the word list here cannot.
+-- Extractions are reached through the document's jobs, which have an index.
+-- Granted to no role.
+create function ocr.learning_reading_unchecked(requested_document_id uuid, requested_except uuid)
+returns boolean
+language sql stable
+set search_path = pg_catalog, ocr, pg_temp
+as $$
+  select exists (
+    select 1
+      from ocr.jobs job
+      join ocr.extractions extraction on extraction.job_id = job.id
+     where job.document_id = requested_document_id and extraction.id is distinct from requested_except
+       and (extraction.structured_payload <> '{}'::jsonb or extraction.raw_text is not null)
+       and not exists (select 1 from ocr.validations validation
+                         join ocr.learning_checked_reviews mark on mark.validation_id = validation.id
+                        where validation.job_id = job.id and validation.extraction_id = extraction.id))
+$$;
+
 -- Whether any reading or review of a document touches a sensitive class. The
 -- OCR functions' owner reads the session facility's rows. Granted to no role.
 create function ocr.reading_document_sensitive(requested_document_id uuid)
@@ -453,7 +500,8 @@ set search_path = pg_catalog, ocr, pg_temp
 as $$
   select exists (
     select 1
-      from ocr.extractions extraction
+      from ocr.jobs job
+      join ocr.extractions extraction on extraction.job_id = job.id
       cross join lateral (
         select texts.value
           from jsonb_array_elements(case when jsonb_typeof(extraction.structured_payload -> 'items') = 'array'
@@ -472,13 +520,13 @@ as $$
             union all select line ->> 'text'
               from jsonb_array_elements(case when jsonb_typeof(page -> 'lines') = 'array'
                 then page -> 'lines' else '[]'::jsonb end) line) texts(value)) read_text(value)
-     where extraction.document_id = requested_document_id and ocr.learning_value_sensitive(read_text.value))
+     where job.document_id = requested_document_id and ocr.learning_value_sensitive(read_text.value))
   or exists (
     select 1
       from ocr.validations validation
       join ocr.jobs job on job.id = validation.job_id
       cross join lateral jsonb_path_query(jsonb_build_array(validation.accepted_fields, validation.rejected_fields,
-        validation.corrections, validation.reason), 'strict $.**') entry
+        validation.corrections, validation.reason, validation.validated_payload), 'strict $.**') entry
      where job.document_id = requested_document_id and jsonb_typeof(entry) = 'string'
        and ocr.learning_value_sensitive(entry #>> '{}'))
 $$;
@@ -616,7 +664,7 @@ begin
        'ocr.validation.write'), false) then
     raise exception using errcode = '42501', message = 'OCR validation access is required';
   end if;
-  select validation.id, job.document_id,
+  select validation.id, job.document_id, validation.extraction_id,
          coalesce(jsonb_typeof(extraction.structured_payload -> 'items') = 'array', false) as readable
     into review_row
     from ocr.validations validation
@@ -638,6 +686,7 @@ begin
                  where job.document_id = review_row.document_id and other.id <> review_row.id
                    and not exists (select 1 from ocr.learning_checked_reviews mark
                                     where mark.validation_id = other.id))
+     or ocr.learning_reading_unchecked(review_row.document_id, review_row.extraction_id)
      or ocr.reading_document_sensitive(review_row.document_id) then
     perform ocr.learning_forget_document(review_row.document_id);
     return false;
@@ -649,7 +698,7 @@ begin
 end
 $$;
 
-create function ocr.record_reading_corrections(requested_validation_id uuid)
+create function ocr.record_reading_corrections(requested_validation_id uuid, requested_respelled jsonb)
 returns integer
 language plpgsql volatile security definer
 set search_path = pg_catalog, ocr, auth, platform, pg_temp
@@ -701,6 +750,16 @@ begin
   end if;
   if ocr.learning_review_document(requested_validation_id) is null then
     raise exception using errcode = '55000', message = 'The OCR review was not checked for sensitive classes';
+  end if;
+  if requested_respelled is null or jsonb_typeof(requested_respelled) <> 'array'
+     or jsonb_array_length(requested_respelled) > 1000
+     or exists (
+       select 1 from jsonb_array_elements(requested_respelled) entry
+        where jsonb_typeof(entry) <> 'object'
+           or (select array_agg(key order by key collate "C") from jsonb_object_keys(entry) key)
+              is distinct from array['field', 'itemId']
+           or jsonb_typeof(entry -> 'field') <> 'string' or jsonb_typeof(entry -> 'itemId') <> 'string') then
+    raise exception using errcode = '22023', message = 'Invalid OCR respelled fields';
   end if;
   select extraction.structured_payload, extraction.provenance into reading, reading_provenance
     from ocr.extractions extraction
@@ -819,7 +878,7 @@ begin
                      where jsonb_typeof(line) = 'object' and line ->> 'id' = cited.line_id
                      limit 1) found on true;
     insert into ocr.reading_corrections (facility_id, document_id, job_id, extraction_id, validation_id, item_id,
-      item_kind, page, field, value_read, value_saved, saved_value_checked, change_reason, item_box, line_boxes,
+      item_kind, page, field, value_read, value_saved, saved_value_checked, change_reason, respelled, item_box, line_boxes,
       source_handwritten, reading_confidence, check_reasons, read_by, hard_page, reader_versions, created_at)
     values (session_facility, validation_row.document_id, validation_row.job_id, validation_row.extraction_id,
       validation_row.id, item ->> 'id', item ->> 'kind',
@@ -827,7 +886,9 @@ begin
              and (item ->> 'page')::integer <= 10000 then (item ->> 'page')::integer end,
       correction ->> 'field',
       left(read_value, 500),
-      left(saved_value, 500), saved_checked, item_reason, ocr.reading_box(item -> 'box'), boxes, handwritten,
+      left(saved_value, 500), saved_checked, item_reason,
+      requested_respelled @> jsonb_build_array(jsonb_build_object('itemId', item ->> 'id', 'field', correction ->> 'field')),
+      ocr.reading_box(item -> 'box'), boxes, handwritten,
       case when item ->> 'confidence' in ('clear', 'check_carefully') then item ->> 'confidence' end,
       coalesce(array(select reason from jsonb_array_elements_text(case when jsonb_typeof(item -> 'checkReasons') = 'array'
           then item -> 'checkReasons' else '[]'::jsonb end) with ordinality reasons(reason, ordinal)
@@ -887,18 +948,21 @@ begin
 end
 $$;
 
--- What a check could not do, done: a document with a mark and a review
--- without one loses what it has. Its owner's limits: half a second for a lock.
-create function ocr.purge_unchecked_learning(requested_limit integer)
-returns table (documents integer, pending integer)
+-- What a check could not do, done: a document with a mark and a review or a
+-- reading nobody looked at loses what it has. One page of the marked
+-- documents a call, in the order of their ids, so that each call is short
+-- and commits on its own. Its owner's limits: half a second for a lock.
+create function ocr.purge_unchecked_learning(requested_limit integer, requested_after uuid)
+returns table (documents integer, pending integer, last_document uuid)
 language plpgsql volatile security definer
 set search_path = pg_catalog, ocr, auth, platform, pg_temp
 set lock_timeout = '500ms'
 as $$
 declare
   actor_account uuid := auth.account_id_for_subject(platform.current_actor_subject());
+  started timestamptz := clock_timestamp();
   session_facility text;
-  facility uuid;
+  seen integer := 0;
   candidate record;
 begin
   if actor_account is null or not auth.account_has_active_role(actor_account, 'ocr_worker') then
@@ -910,47 +974,47 @@ begin
   documents := 0;
   pending := 0;
   -- The reviews and readings are read under their facility policy, one
-  -- facility at a time; the session is restored afterwards.
+  -- document's facility at a time; the session is restored afterwards.
   session_facility := current_setting('app.facility_id', true);
-  for facility in select distinct mark.facility_id from ocr.learning_checked_reviews mark loop
-    perform set_config('app.facility_id', facility::text, true);
-    for candidate in
-      select marked.document_id, coalesce(unchecked.found, false) as unchecked
-        from (select mark.document_id, max(mark.checked_at) as checked_at
-                from ocr.learning_checked_reviews mark where mark.facility_id = facility
-               group by mark.document_id) marked
-        left join lateral (
-          select true as found from ocr.validations validation join ocr.jobs job on job.id = validation.job_id
-           where job.document_id = marked.document_id
-             and validation.created_at < clock_timestamp() - interval '10 minutes'
-             and not exists (select 1 from ocr.learning_checked_reviews mark
-                              where mark.validation_id = validation.id) limit 1) unchecked on true
-       where unchecked.found or exists (
-               select 1 from ocr.extractions extraction
-                where extraction.document_id = marked.document_id and extraction.created_at > marked.checked_at
-                  and extraction.structured_payload <> '{}'::jsonb)
-       order by unchecked.found nulls last, marked.checked_at
-       limit requested_limit
-    loop
-      exit when documents + pending >= requested_limit;
-      begin
-        if not pg_catalog.pg_try_advisory_xact_lock(
+  for candidate in
+    select mark.document_id, min(mark.facility_id::text) as facility, bool_or(mark.reading_unchecked) as flagged
+      from ocr.learning_checked_reviews mark
+     where requested_after is null or mark.document_id > requested_after
+     group by mark.document_id
+     order by mark.document_id
+     limit requested_limit
+  loop
+    -- A call that waited for many busy documents, or ran for 10 seconds, stops here; the next one goes on from it.
+    exit when pending >= 20 or clock_timestamp() > started + interval '10 seconds';
+    seen := seen + 1;
+    last_document := candidate.document_id;
+    perform set_config('app.facility_id', candidate.facility, true);
+    begin
+      if candidate.flagged
+         or exists (select 1 from ocr.jobs job join ocr.validations validation on validation.job_id = job.id
+                     where job.document_id = candidate.document_id
+                       and validation.created_at < clock_timestamp() - interval '10 minutes'
+                       and not exists (select 1 from ocr.learning_checked_reviews mark
+                                        where mark.validation_id = validation.id))
+         or ocr.learning_reading_unchecked(candidate.document_id, null) then
+        if pg_catalog.pg_try_advisory_xact_lock(
              pg_catalog.hashtextextended('hid.ocr.learning.document:' || candidate.document_id, 0)) then
-          pending := pending + 1;
-        elsif candidate.unchecked or ocr.reading_document_sensitive(candidate.document_id) then
           perform ocr.learning_forget_document(candidate.document_id);
           documents := documents + 1;
         else
-          update ocr.learning_checked_reviews mark set checked_at = clock_timestamp()
-           where mark.document_id = candidate.document_id;
+          pending := pending + 1;
         end if;
-      exception when others then
-        -- One document that fails keeps no other from its turn; it is tried again in the next round.
-        pending := pending + 1;
-      end;
-    end loop;
+      end if;
+    exception when others then
+      -- One document that fails keeps no other from its turn; it is tried again in a later round.
+      pending := pending + 1;
+    end;
   end loop;
   perform set_config('app.facility_id', coalesce(session_facility, ''), true);
+  -- NULL once no marked document is left after these.
+  if seen = 0 or not exists (select 1 from ocr.learning_checked_reviews mark where mark.document_id > last_document) then
+    last_document := null;
+  end if;
   return next;
 end
 $$;
@@ -1117,6 +1181,11 @@ begin
   -- facility for the blanking and restore the session afterwards.
   session_facility := current_setting('app.facility_id', true);
   perform set_config('app.facility_id', document_row.facility_id::text, true);
+  -- A reading nobody looked at is about to lose its content: the document's marks remember that there was one.
+  if exists (select 1 from ocr.learning_checked_reviews mark where mark.document_id = document_row.id)
+     and ocr.learning_reading_unchecked(document_row.id, null) then
+    update ocr.learning_checked_reviews mark set reading_unchecked = true where mark.document_id = document_row.id;
+  end if;
   update ocr.extractions extraction set raw_text = null, structured_payload = '{}'::jsonb
    where extraction.document_id = document_row.id
      and (extraction.raw_text is not null or extraction.structured_payload <> '{}'::jsonb);
@@ -1137,10 +1206,10 @@ begin
   -- The document's reading corrections go with its content.
   delete from ocr.reading_corrections reading_correction where reading_correction.document_id = document_row.id;
   get diagnostics deleted_corrections = row_count;
-  -- Its marks too, now that nobody can review it again; not where a review of it was never checked, which is how
-  -- ocr.purge_unchecked_learning finds the document.
+  -- Its marks too, now that nobody can review it again; not where a review or a reading of it was never looked at,
+  -- which is how ocr.purge_unchecked_learning finds the document.
   delete from ocr.learning_checked_reviews mark
-   where mark.document_id = document_row.id
+   where mark.document_id = document_row.id and not mark.reading_unchecked
      and not exists (select 1 from ocr.validations validation join ocr.jobs job on job.id = validation.job_id
                       where job.document_id = document_row.id
                         and not exists (select 1 from ocr.learning_checked_reviews other
@@ -1180,12 +1249,13 @@ begin
     execute format('alter table ocr.reading_corrections owner to %I', ocr_owner);
     execute format('alter function ocr.reading_box(jsonb) owner to %I', ocr_owner);
     execute format('alter function ocr.reading_document_sensitive(uuid) owner to %I', ocr_owner);
+    execute format('alter function ocr.learning_reading_unchecked(uuid,uuid) owner to %I', ocr_owner);
     execute format('alter function ocr.reading_corrections_append_only() owner to %I', ocr_owner);
     execute format('alter function ocr.reading_corrections_delete_check() owner to %I', ocr_owner);
     execute format('alter function ocr.learning_forget_document(uuid) owner to %I', ocr_owner);
     execute format('alter function ocr.learning_review_check(uuid,boolean) owner to %I', ocr_owner);
-    execute format('alter function ocr.purge_unchecked_learning(integer) owner to %I', ocr_owner);
-    execute format('alter function ocr.record_reading_corrections(uuid) owner to %I', ocr_owner);
+    execute format('alter function ocr.purge_unchecked_learning(integer,uuid) owner to %I', ocr_owner);
+    execute format('alter function ocr.record_reading_corrections(uuid,jsonb) owner to %I', ocr_owner);
     execute format('alter function ocr.purge_deleted_reading_corrections(integer) owner to %I', ocr_owner);
     execute format('alter function ocr.correction_capture_test_facility() owner to %I', ocr_owner);
   end if;
@@ -1200,20 +1270,23 @@ create policy reading_corrections_owner on ocr.reading_corrections for all
                                where relation.oid = 'ocr.reading_corrections'::regclass));
 
 revoke all on function ocr.reading_box(jsonb), ocr.reading_document_sensitive(uuid),
+  ocr.learning_reading_unchecked(uuid,uuid),
   ocr.reading_corrections_append_only(), ocr.reading_corrections_delete_check(),
   ocr.learning_forget_document(uuid), ocr.learning_review_check(uuid,boolean),
-  ocr.purge_unchecked_learning(integer),
-  ocr.record_reading_corrections(uuid), ocr.purge_deleted_reading_corrections(integer),
+  ocr.purge_unchecked_learning(integer,uuid),
+  ocr.record_reading_corrections(uuid,jsonb), ocr.purge_deleted_reading_corrections(integer),
   ocr.correction_capture_test_facility() from public;
 
 comment on function ocr.learning_review_check(uuid,boolean) is
-  '0174: ocr-api asks before anything of one of its own reviews (accepted or rejected, of the last 10 minutes) is recorded: true, with a mark, when ocr-api found it clean and no reading or review of the document is sensitive or unchecked; else false, and everything the document''s reviews recorded is deleted.';
+  '0174: ocr-api asks before anything of one of its own reviews (accepted or rejected, of the last 10 minutes) is recorded: true, with a mark, when ocr-api found it clean and no reading or review of the document is sensitive and none was left unlooked at; else false, and everything the document''s reviews recorded is deleted.';
 comment on function ocr.learning_forget_document(uuid) is
   '0174: deletes the corrections, observations, showings and marks of every review of a document and judges the rules they helped again. Granted to no role.';
-comment on function ocr.purge_unchecked_learning(integer) is
-  '0174: the OCR worker deletes what a document has when one of its reviews was never checked, or a reading made since is sensitive; answers how many documents, and how many are left for the next round.';
-comment on function ocr.record_reading_corrections(uuid) is
-  '0174: ocr-api records the corrected fields of one accepted validation (its own, of the last 10 minutes), matched to the reading''s items by itemId, with the value read, boxes, flags and versions taken from the reading and the value saved from the review''s accepted fields where they hold it; never a note or an unchanged field; refused (55000) for a review not marked as checked, and where the owner does not bypass row-level security; idempotent.';
+comment on function ocr.purge_unchecked_learning(integer,uuid) is
+  '0174: the OCR worker deletes what a document has when one of its reviews was never checked or one of its readings was never looked at; one page of the marked documents, after the document named; answers how many documents, how many are left for a later round, and the last one looked at (NULL at the end).';
+comment on function ocr.learning_reading_unchecked(uuid,uuid) is
+  '0174: whether a document has a reading with content, but for the one named, that no review marked as checked was made of. Granted to no role.';
+comment on function ocr.record_reading_corrections(uuid,jsonb) is
+  '0174: ocr-api records the corrected fields of one accepted validation (its own, of the last 10 minutes), matched to the reading''s items by itemId, with the value read, boxes, flags and versions taken from the reading and the value saved from the review''s accepted fields where they hold it; never a note or an unchanged field; the fields ocr-api names as only written another way are kept but never counted as misread; refused (55000) for a review not marked as checked, and where the owner does not bypass row-level security; idempotent.';
 comment on function ocr.purge_deleted_reading_corrections(integer) is
   '0174: the OCR worker deletes reading corrections whose extraction''s content is already deleted, up to the limit; 55000 when rows remain that the 7-day deletion cannot reach (an owner that does not bypass row-level security).';
 comment on function ocr.reading_document_sensitive(uuid) is
@@ -1243,8 +1316,8 @@ begin
       ('hid_ocr_runtime', 'usage on schema ocr'),
       ('hid_ocr_worker', 'usage on schema ocr'),
       ('hid_ocr_runtime', 'execute on function ocr.learning_review_check(uuid,boolean)'),
-      ('hid_ocr_runtime', 'execute on function ocr.record_reading_corrections(uuid)'),
-      ('hid_ocr_worker', 'execute on function ocr.purge_unchecked_learning(integer)'),
+      ('hid_ocr_runtime', 'execute on function ocr.record_reading_corrections(uuid,jsonb)'),
+      ('hid_ocr_worker', 'execute on function ocr.purge_unchecked_learning(integer,uuid)'),
       ('hid_ocr_runtime', 'execute on function ocr.correction_capture_test_facility()'),
       ('hid_ocr_worker', 'execute on function ocr.purge_deleted_reading_corrections(integer)'))
       grant_row(grantee, privilege)
@@ -1263,9 +1336,9 @@ declare
 begin
   select string_agg(proc.oid::regprocedure::text, ', ') into mismatch
     from pg_proc proc
-   where proc.oid in ('ocr.record_reading_corrections(uuid)'::regprocedure,
+   where proc.oid in ('ocr.record_reading_corrections(uuid,jsonb)'::regprocedure,
        'ocr.learning_review_check(uuid,boolean)'::regprocedure,
-       'ocr.purge_unchecked_learning(integer)'::regprocedure,
+       'ocr.purge_unchecked_learning(integer,uuid)'::regprocedure,
        'ocr.purge_deleted_reading_corrections(integer)'::regprocedure,
        'ocr.correction_capture_test_facility()'::regprocedure,
        'ocr.record_correction_observations(uuid,jsonb)'::regprocedure,
@@ -1276,11 +1349,13 @@ begin
   if mismatch is null and (select count(*) from pg_proc proc
         where proc.oid in ('ocr.reading_box(jsonb)'::regprocedure,
             'ocr.reading_document_sensitive(uuid)'::regprocedure,
+            'ocr.learning_reading_unchecked(uuid,uuid)'::regprocedure,
             'ocr.learning_forget_document(uuid)'::regprocedure,
             'ocr.reading_corrections_append_only()'::regprocedure,
             'ocr.reading_corrections_delete_check()'::regprocedure)
-          and not proc.prosecdef and proc.proowner = ocr_owner and proc.proconfig is not null) <> 5 then
+          and not proc.prosecdef and proc.proowner = ocr_owner and proc.proconfig is not null) <> 6 then
     mismatch := 'attributes of ocr.reading_box(jsonb), ocr.reading_document_sensitive(uuid), '
+      || 'ocr.learning_reading_unchecked(uuid,uuid), '
       || 'ocr.learning_forget_document(uuid) or a trigger function';
   end if;
   if mismatch is null then
@@ -1293,7 +1368,7 @@ begin
          'reading_document_sensitive', 'reading_corrections_append_only', 'reading_corrections_delete_check',
          'record_correction_observations', 'purge_worker_source_document',
          'correction_capture_test_facility', 'learning_forget_document', 'learning_review_check',
-         'purge_unchecked_learning')
+         'purge_unchecked_learning', 'learning_reading_unchecked')
        and privilege.grantee <> proc.proowner
        and (proc.proname, coalesce(grantee.rolname, 'PUBLIC')) not in (
          ('record_reading_corrections', 'hid_ocr_runtime'),

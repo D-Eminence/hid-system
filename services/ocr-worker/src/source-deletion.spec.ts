@@ -1,7 +1,8 @@
 import { DeleteObjectCommand, ListObjectVersionsCommand, S3Client } from '@aws-sdk/client-s3';
 import type { OcrWorkerConfig } from './config';
 import type { PaperReadingService } from './reading/reader';
-import { LEARNING_PURGE_BATCH, READING_CORRECTIONS_PURGE_BATCH, UNCHECKED_LEARNING_PURGE_BATCH, S3SourceObjectEraser, SourceDeletionError,
+import { LEARNING_PURGE_BATCH, READING_CORRECTIONS_PURGE_BATCH, UNCHECKED_LEARNING_PURGE_BATCH, UNCHECKED_LEARNING_PURGE_MS,
+  S3SourceObjectEraser, SourceDeletionError,
   SourceDeletionSweeper, type SourceClaimResult, type SourcePurgeResult, type SourceDeletionCandidate,
   type SourceDeletionRepository, type SourceObjectEraser } from './source-deletion';
 import type { DocumentReader, WorkerOcrProvider, WorkerRepository } from './types';
@@ -254,7 +255,7 @@ describe('SourceDeletionSweeper', () => {
     repository.listSourceDeletions.mockRejectedValue(Object.assign(new Error('x'), { code: '57014' }));
     repository.purgeLearningObservations = jest.fn().mockResolvedValue(1);
     repository.purgeDeletedReadingCorrections = jest.fn().mockResolvedValue(2);
-    repository.purgeUncheckedLearning = jest.fn().mockResolvedValue({ documents: 1, pending: 0 });
+    repository.purgeUncheckedLearning = jest.fn().mockResolvedValue({ documents: 1, pending: 0, last: null });
     await expect(sweeper.runRound(new AbortController().signal)).resolves.toBeNull();
     expect(repository.purgeUncheckedLearning).toHaveBeenCalledTimes(1);
     expect(repository.purgeLearningObservations).toHaveBeenCalledTimes(1);
@@ -388,13 +389,13 @@ describe('OcrWorker source deletion loop', () => {
 describe('SourceDeletionSweeper: documents learning could not check (0174)', () => {
   it('deletes what they taught in every round, last, and says on the overdue line how many are left', async () => {
     const { repository, lines, sweeper } = sweeperMocks();
-    repository.purgeUncheckedLearning = jest.fn().mockResolvedValueOnce({ documents: 2, pending: 1 })
-      .mockResolvedValueOnce({ documents: 1, pending: 0 }).mockResolvedValue({ documents: 0, pending: 0 });
+    repository.purgeUncheckedLearning = jest.fn().mockResolvedValueOnce({ documents: 2, pending: 1, last: null })
+      .mockResolvedValueOnce({ documents: 1, pending: 0, last: null }).mockResolvedValue({ documents: 0, pending: 0, last: null });
     await sweeper.runRound(new AbortController().signal);
-    expect(repository.purgeUncheckedLearning).toHaveBeenCalledWith(UNCHECKED_LEARNING_PURGE_BATCH,
+    expect(repository.purgeUncheckedLearning).toHaveBeenCalledWith(UNCHECKED_LEARNING_PURGE_BATCH, null,
       expect.stringMatching(/^ocr-source-deletion-/));
     expect(lines.at(-2)).toEqual({ level: 'warn', event: 'ocr.learning.unchecked_purged',
-      correlationId: expect.stringMatching(/^ocr-source-deletion-/), documents: 2, pending: 1 });
+      correlationId: expect.stringMatching(/^ocr-source-deletion-/), documents: 2, pending: 1, complete: true });
     expect(lines.at(-1)).toMatchObject({ event: 'ocr.source_deletion.overdue', uncheckedLearningPurgeFailed: false,
       uncheckedLearningPending: 1 });
     await sweeper.runRound(new AbortController().signal);
@@ -414,6 +415,49 @@ describe('SourceDeletionSweeper: documents learning could not check (0174)', () 
     expect(lines.at(-1)).toMatchObject({ uncheckedLearningPurgeFailed: true, uncheckedLearningPending: 0 });
     await sweeper.runRound(new AbortController().signal);
     expect(repository.purgeUncheckedLearning).toHaveBeenCalledTimes(2);
+  });
+
+  it('P3: goes through every page in one round, each after the one before', async () => {
+    const { repository, lines, sweeper } = sweeperMocks();
+    const purge = repository.purgeUncheckedLearning = jest.fn()
+      .mockResolvedValueOnce({ documents: 0, pending: 0, last: 'document-1' })
+      .mockResolvedValueOnce({ documents: 2, pending: 1, last: 'document-2' })
+      .mockResolvedValue({ documents: 1, pending: 0, last: null });
+    await sweeper.runRound(new AbortController().signal);
+    expect(purge.mock.calls.map(([, after]) => after)).toEqual([null, 'document-1', 'document-2']);
+    expect(lines.at(-2)).toMatchObject({ event: 'ocr.learning.unchecked_purged', documents: 3, pending: 1, complete: true });
+    expect(lines.at(-1)).toMatchObject({ uncheckedLearningPending: 1 });
+    await sweeper.runRound(new AbortController().signal);
+    expect(purge.mock.calls.map(([, after]) => after).slice(3)).toEqual([null]);
+  });
+
+  it('P3: a round out of time stops and the next goes on from there; so does one after a failure', async () => {
+    const { repository, lines, sweeper } = sweeperMocks();
+    let now = 1_000;
+    const clock = jest.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      const purge = repository.purgeUncheckedLearning = jest.fn()
+        .mockResolvedValueOnce({ documents: 0, pending: 0, last: 'document-1' })
+        .mockImplementationOnce(async () => { now += UNCHECKED_LEARNING_PURGE_MS; return { documents: 0, pending: 0, last: 'document-2' }; })
+        .mockResolvedValueOnce({ documents: 1, pending: 0, last: 'document-3' })
+        .mockRejectedValueOnce(Object.assign(new Error('Fictional failure'), { code: '57014' }))
+        .mockResolvedValue({ documents: 0, pending: 0, last: null });
+      await sweeper.runRound(new AbortController().signal);
+      expect(lines.at(-2)).toMatchObject({ event: 'ocr.learning.unchecked_purged', documents: 0, complete: false });
+      await sweeper.runRound(new AbortController().signal);
+      expect(lines.slice(-3)).toMatchObject([{ event: 'ocr.learning.unchecked_purged', documents: 1, complete: false },
+        { event: 'ocr.learning.unchecked_purge_failed' }, { uncheckedLearningPurgeFailed: true }]);
+      await sweeper.runRound(new AbortController().signal);
+      expect(purge.mock.calls.map(([, after]) => after)).toEqual([null, 'document-1', 'document-2', 'document-3', 'document-3']);
+    } finally { clock.mockRestore(); }
+  });
+
+  it('starts no further page once the worker is stopping', async () => {
+    const { repository, sweeper } = sweeperMocks();
+    const stopping = new AbortController();
+    repository.purgeUncheckedLearning = jest.fn(async () => { stopping.abort(); return { documents: 0, pending: 0, last: 'document-1' }; });
+    await sweeper.runRound(stopping.signal);
+    expect(repository.purgeUncheckedLearning).toHaveBeenCalledTimes(1);
   });
 
   it('does nothing in an aborted round', async () => {

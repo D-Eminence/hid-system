@@ -201,15 +201,20 @@ export class PostgresWorkerRepository implements WorkerRepository, SourceDeletio
     });
   }
 
-  // What learning kept of documents not looked at in full for sensitive content (0174), in one transaction: a document
-  // that is busy or fails is counted as pending there, and tried again in the next round.
-  async purgeUncheckedLearning(limit: number, correlationId: string): Promise<UncheckedLearningPurge> {
+  // What learning kept of documents not looked at in full for sensitive content (0174), one page in one transaction: a
+  // document that is busy or fails is counted as pending there, and tried again in the next round.
+  async purgeUncheckedLearning(limit: number, after: string | null,
+    correlationId: string): Promise<UncheckedLearningPurge> {
     return this.transaction(correlationId, async (client) => {
-      const row = (await client.query<{ documents: number; pending: number }>(
-        'select documents, pending from ocr.purge_unchecked_learning($1)', [limit])).rows[0];
-      const purge = { documents: Number(row?.documents), pending: Number(row?.pending) };
+      const row = (await client.query<{ documents: number; pending: number; last_document: string | null }>(
+        'select documents, pending, last_document from ocr.purge_unchecked_learning($1, $2)', [limit, after])).rows[0];
+      const purge = { documents: Number(row?.documents), pending: Number(row?.pending), last: row?.last_document ?? null };
       if (![purge.documents, purge.pending].every((count) => Number.isSafeInteger(count) && count >= 0)) {
         throw new Error('OCR unchecked learning purge returned an invalid count');
+      }
+      // Each page ends after the one before (lower-case hexadecimal, as uuid sorts), so a round always comes to an end.
+      if (purge.last !== null && after !== null && purge.last <= after) {
+        throw new Error('OCR unchecked learning purge went back');
       }
       return purge;
     });

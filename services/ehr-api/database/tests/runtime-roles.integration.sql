@@ -1163,6 +1163,7 @@ declare
     "ocr.learning_sealed_facility(uuid)": null,
     "ocr.learning_evaluate(text,bytea)": null,
     "ocr.learning_rejudge(uuid,boolean)": null,
+    "ocr.learning_retire_contradicted(text,bytea)": null,
     "ocr.learning_after_validation(uuid,jsonb)": "hid_ocr_runtime",
     "ocr.reading_suggestions(jsonb)": "hid_ocr_runtime",
     "ocr.set_learning_switch(text,uuid,boolean,text)": "hid_identity_runtime",
@@ -1171,12 +1172,13 @@ declare
     "ocr.purge_learning_showings(integer)": "hid_ocr_worker",
     "ocr.learning_review_check(uuid,boolean)": "hid_ocr_runtime",
     "ocr.learning_forget_document(uuid)": null,
-    "ocr.purge_unchecked_learning(integer)": "hid_ocr_worker",
-    "ocr.record_reading_corrections(uuid)": "hid_ocr_runtime",
+    "ocr.purge_unchecked_learning(integer,uuid)": "hid_ocr_worker",
+    "ocr.record_reading_corrections(uuid,jsonb)": "hid_ocr_runtime",
     "ocr.purge_deleted_reading_corrections(integer)": "hid_ocr_worker",
     "ocr.correction_capture_test_facility()": "hid_ocr_runtime",
     "ocr.reading_box(jsonb)": null,
     "ocr.reading_document_sensitive(uuid)": null,
+    "ocr.learning_reading_unchecked(uuid,uuid)": null,
     "ocr.reading_corrections_append_only()": null,
     "ocr.reading_corrections_delete_check()": null}'::jsonb;
 begin

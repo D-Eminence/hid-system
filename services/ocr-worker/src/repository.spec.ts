@@ -161,25 +161,34 @@ describe('PostgresWorkerRepository saved reading corrections backstop (0174)', (
 });
 
 describe('PostgresWorkerRepository unchecked learning purge (0174)', () => {
+  const FIRST = '00000000-0000-4000-8000-00000000000a';
+  const SECOND = '00000000-0000-4000-8000-00000000000b';
   beforeEach(() => { mockClientQuery.mockReset(); mockRelease.mockReset(); });
 
-  it('calls the worker command in its own transaction with the worker subject and answers both counts', async () => {
+  it('calls the worker command in its own transaction with the worker subject and answers both counts and where it stopped', async () => {
     mockClientQuery.mockImplementation(async (sql: string) =>
-      (sql.includes('purge_unchecked_learning') ? { rows: [{ documents: 3, pending: 1 }] } : { rows: [] }));
-    await expect(new PostgresWorkerRepository(config).purgeUncheckedLearning(200, 'ocr-source-deletion-test'))
-      .resolves.toEqual({ documents: 3, pending: 1 });
+      (sql.includes('purge_unchecked_learning') ? { rows: [{ documents: 3, pending: 1, last_document: SECOND }] } : { rows: [] }));
+    await expect(new PostgresWorkerRepository(config).purgeUncheckedLearning(200, FIRST, 'ocr-source-deletion-test'))
+      .resolves.toEqual({ documents: 3, pending: 1, last: SECOND });
     const sqls = mockClientQuery.mock.calls.map(([sql]) => String(sql));
     expect(mockClientQuery.mock.calls[1]?.[1]).toEqual(['workload:ocr-worker', 'ocr-source-deletion-test']);
-    expect(sqls[2]).toBe('select documents, pending from ocr.purge_unchecked_learning($1)');
-    expect(mockClientQuery.mock.calls[2]?.[1]).toEqual([200]);
+    expect(sqls[2]).toBe('select documents, pending, last_document from ocr.purge_unchecked_learning($1, $2)');
+    expect(mockClientQuery.mock.calls[2]?.[1]).toEqual([200, FIRST]);
     expect(sqls.at(-1)).toBe('commit');
+  });
+
+  it.each([FIRST, SECOND])('refuses a page that ends no further than the one before (%s)', async (after) => {
+    mockClientQuery.mockImplementation(async (sql: string) =>
+      (sql.includes('purge_unchecked_learning') ? { rows: [{ documents: 0, pending: 0, last_document: FIRST }] } : { rows: [] }));
+    await expect(new PostgresWorkerRepository(config).purgeUncheckedLearning(200, after, 'round'))
+      .rejects.toThrow('OCR unchecked learning purge went back');
   });
 
   it.each([[[]], [[{ documents: -1, pending: 0 }]], [[{ documents: 1, pending: 'x' }]]])(
     'rolls back and fails on %j, which is no count', async (rows) => {
       mockClientQuery.mockImplementation(async (sql: string) =>
         ({ rows: sql.includes('purge_unchecked_learning') ? rows : [] }));
-      await expect(new PostgresWorkerRepository(config).purgeUncheckedLearning(10, 'round'))
+      await expect(new PostgresWorkerRepository(config).purgeUncheckedLearning(10, null, 'round'))
         .rejects.toThrow('OCR unchecked learning purge returned an invalid count');
       expect(mockClientQuery.mock.calls.map(([sql]) => String(sql)).at(-1)).toBe('rollback');
     });

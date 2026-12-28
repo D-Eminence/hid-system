@@ -29,6 +29,12 @@
  * ANC, EGA/LMP/EDD, Para 2, ectopic, SGBV, AntiHBs, HSV-2, PID, IVDU, DSH and the rest below), and in ocr-api alone the
  * slips of the pen: a medicine or a listed diagnosis of these classes one letter out ("Zidovudin", "Rifampicn") anywhere
  * in a text (misspeltSensitive, below).
+ * v6 (2026-12-28, the review of v5): the words of a page line both lists still missed: more of pregnancy and birth
+ * (eclampsia, PPH, PIH, GDM, caesarean, SVD, primip, gestation, GA 32, FHR), mental health (MDD, BPAD, mood disorder,
+ * delirium), sickle cell on a haemoglobin line ("Hgb AS", "SS pt"), eMTCT, "Retro clinic", "sero +ve", pelvic inflammatory
+ * disease, molested, beaten by, alcohol itself, amphetamines and poison taken. Every name of these classes on the reading
+ * lists is now found by the word list alone, inside a line too, so the database finds it as well (a spec checks that).
+ * And the plain words of the conditions ("pregnancy", "tuberculosis", "suicide") are looked for one letter out.
  * Some words are broad on purpose ("determine", "evacuation", "IVF", which is also intravenous fluid): a false alarm
  * means one document teaches nothing, a miss keeps something private. Never add AS, SS or AC alone: "as" is an
  * ordinary word, and "genotype" covers them on a laboratory form.
@@ -39,7 +45,7 @@ import { withoutSalts } from './listed-names';
 import { LAB_ENTRIES } from './lists/lab-list';
 import { letterCount } from './lists/list-match';
 
-export const SENSITIVE_CLASSES_VERSION = 'hid.ocr.sensitive/v5';
+export const SENSITIVE_CLASSES_VERSION = 'hid.ocr.sensitive/v6';
 
 export type SensitiveClass = 'hiv' | 'tb' | 'psychiatric' | 'sickle_cell'
   // v4: these six, agreed by the owner and the DPO, 28 December 2026 (above).
@@ -95,7 +101,7 @@ export const SENSITIVE_BRANDS: Readonly<Record<SensitiveClass, readonly string[]
   sickle_cell: ['hydrea', 'siklos', 'droxia', 'oxbryta', 'adakveo', 'endari', 'niprisan', 'nicosan', 'ciklavit'],
   hepatitis: [],
   sexual_infection: [],
-  pregnancy: ['implanon', 'jadelle', 'sayana', 'postinor', 'depo-provera', 'noristerat', 'microgynon', 'clomid'],
+  pregnancy: ['cytotec', 'implanon', 'jadelle', 'sayana', 'postinor', 'depo-provera', 'noristerat', 'microgynon', 'clomid'],
   violence: [],
   dependence: [],
   self_harm: [],
@@ -125,23 +131,24 @@ export const SENSITIVE_ICD_PREFIXES: Readonly<Record<SensitiveClass, readonly st
  * 0172's database suite are run against both.
  */
 export const SENSITIVE_WORD_PATTERNS: readonly string[] = [
-  '(?:anti)?hiv(?:a[bg]|s|pos[a-z]*|neg[a-z]*)?', 'aids', 'plhiv', 'pvh', 'retroviral', 'rvs',
+  '(?:anti)?hiv(?:a[bg]|s|pos[a-z]*|neg[a-z]*)?', 'aids', 'plw?hiv', 'pvh', 'retroviral', 'rvs',
   'r[ ./-]{0,2}v[ ./-]{0,2}d', 'haart', 'c?art', 'arvs?', 'cd4', 'viral load',
   'prep', 'pep', 'pre-exposure', 'post-exposure',
   'tdf', '3tc', 'dtg', 'efv', 'nvp', 'azt', 'lpv', 'atv', 'tld', 'tle', 'ftc',
   '(?:anti)?tb', 'ptb', 'eptb', '(?:anti[- ]?)?tuberc[a-z]*', 'genexpert', 'gene xpert', 'a?afb', 'acid[- ]fast', 'mantoux',
   'rhze', 'rhz', 'rh', 'inh', 'dots',
-  'psych[a-z]*', 'schizo[a-z]*', 'bipolar', 'depress[a-z]*', 'mania', 'manic', 'anxiety', 's[sn]ris?', 'antipsychotic[a-z]*',
+  'psych[a-z]*', 'schizo[a-z]*', 'bipolar', 'depres[a-z]*', 'mania', 'manic', 'anxiety', 's[sn]ris?', 'antipsychotic[a-z]*',
   'sickle[a-z]*', 'scd', 'sca', 'hbss', 'hb ss', 'genotype', 'electrophoresis',
   // v3: shorthand in common use on Nigerian records.
-  'plwha', 'plwh', 'pmtct',
+  'plwha', 'plwh', '(?:pm|em|m)tct',
   'koch\'?s?', 'anti[- ]?koch[a-z\']*', 'akt[0-9]?',
   'neuropsych[a-z]*', 'mental(?:ly)? (?:ill|disorder|health)[a-z]*',
   'hb ?sc', 'hb ?s ?(?:beta|β)[a-z]*',
   // v4, HIV: other spellings, the counselling and testing words, the rapid tests by name.
   'h[ ./-]{1,2}i[ ./-]{1,2}v', 'immuno[- ]?deficien[a-z]*', '(?:anti[- ]?)?retrovir[a-z]*', 'cd[- ]?4',
   'viral?[- ]?load', 'vl',
-  'retro[-: ]{0,3}(?:[+](?: ?ve)?|- ?ve|pos[a-z]*|neg[a-z]*|(?:non[- ]?)?reactive|screen[a-z]*|test[a-z]*|status)',
+  'retro[-: ]{0,3}(?:[+](?: ?ve)?|- ?ve|pos[a-z]*|neg[a-z]*|(?:non[- ]?)?reactive|screen[a-z]*|test[a-z]*|status|clinic)',
+  'sero[- ]{0,2}(?:[+](?: ?ve)?|- ?ve)',
   'sero[- ]?(?:pos|neg|discordan|concordan|convers)[a-z]*',
   'hts', 'htc', 'vct', 'eid', 'determine', 'uni[- ]?gold', 'stat[- ]?pak', 'western blot',
   'kaposi[a-z\']*', 'cryptococc[a-z]*',
@@ -155,7 +162,7 @@ export const SENSITIVE_WORD_PATTERNS: readonly string[] = [
   'ocd', 'ptsd', 'adhd', 'autis[a-z]*', 'dementia', 'panic (?:disorder|attack)s?', 'low mood', 'hallucinat[a-z]*',
   'delusion[a-z]*', 'ect',
   // v4, sickle cell.
-  'hb[-:. ]{0,3}[asc] ?[/+]? ?[sc]', 'ha?emoglobinopath[a-z]*', 'vaso[- ]?occlu[a-z]*', 'voc', 'bone pains? cris[ei]s',
+  'hg?b[-:. ]{0,3}[asc] ?[/+]? ?[sc]', 'ha?emoglobinopath[a-z]*', 'vaso[- ]?occlu[a-z]*', 'voc', 'bone pains? cris[ei]s',
   'acute chest syndrome', 'sickling',
   // v4, hepatitis (new class).
   'hepatit[a-z]*', 'hep[-. ]{0,3}[abcde]', '(?:anti[- ]?)?h[ .]?b[ .]?[sce][ .-]?a[gb]',
@@ -179,7 +186,7 @@ export const SENSITIVE_WORD_PATTERNS: readonly string[] = [
   // v5, HIV and TB: single drugs by their short names, drugs and tests by theirs.
   'd4t', 'ddi', 'taf', 'rtv', 't[ /]b', 'zn stain[a-z]*', 'ziehl[- ]?neelsen',
   // v5, sickle cell: written on a haemoglobin line, or as the disease alone.
-  'ha?emoglobin[-: ]{1,3}s[sc]', 'hb[-:. ]{0,3}type[-: ]{1,3}[asc][sc]', 's[sc] disease',
+  'ha?emoglobin[-: ]{1,3}[asc]?[sc]', 'hb[-:. ]{0,3}type[-: ]{1,3}[asc][sc]', 's[sc] (?:disease|pts?|patients?)',
   // v5, hepatitis: antibodies to one antigen (HBs on its own is also haemoglobin S).
   '(?:anti[- ]?)?hb[sce]',
   // v5, sexually transmitted infections.
@@ -193,6 +200,25 @@ export const SENSITIVE_WORD_PATTERNS: readonly string[] = [
   '(?:ab|mis)us(?:e|ed|er|ers|ing|ive)', 'ivdus?', 'indian hemp', 'mari[jh]uana',
   // v5, self-harm.
   'dsh',
+  // v6, mental health.
+  'mdd', 'bpad', 'mood disorders?', 'deliri[a-z]*', 'gad',
+  // v6, sickle cell: haemoglobin S alone, and the ways the word is misspelt.
+  'hg?b[-:. ]{0,3}s', 'si(?:ckel|cle|kle)[a-z]*',
+  // v6, sexually transmitted infections.
+  'pelvic inflam[a-z]*',
+  // v6, pregnancy and birth. "C/S" alone is also culture and sensitivity, so only beside a word that says which.
+  '(?:pre[- ]?)?eclamp[a-z]*', 'pph', 'aph', 'pih', 'gdm', 'p?prom', '(?:ante|post|peri|intra)[- ]?part(?:um|al)',
+  'preterm (?:labou?r|deliver[a-z]*|birth)', 'premature rupture', 'ca?es[ae]r[a-z]*', 'lscs', 'svd',
+  '(?:booked for|elective|emergency|previous|repeat) c/s', 'still[- ]?birth[a-z]*', 'iufd', 'gestation[a-z]*',
+  'ga[: ]{0,2}[0-9]{1,2}', 'fhr', 'fo?etal', 'primip[a-z]*', 'multip(?:ar(?:a|ous|ity))?', 'p[0-9]{1,2} ?[+] ?[0-9]',
+  'trimester', 'labou?r (?:ward|room|pains?)',
+  // v6, violence.
+  'molest[a-z]*', '(?:beaten|battered|hit) by', 'assault[a-z]*',
+  // v6, dependence: alcohol itself, but not on a swab or a wipe.
+  'alcohol(?![- ]?(?:swab|wipe|gel|rub|pad|based|free|spirit))', 'etoh', '(?:meth)?amphetamines?',
+  // v6, self-harm: a poison taken, and the pesticide by the name it is sold under.
+  '(?:took|drank|drunk|swallowed|ingested|ingestion of) (?:[a-z0-9]+ ){0,3}(?:poison|pesticide|insecticide|rodenticide|bleach)',
+  'sniper',
 ];
 
 /** A brand as a pattern: its space or hyphen optional ("Duovir-N", "Duovir N", "DuovirN"). */
@@ -243,8 +269,8 @@ export function textIsSensitive(text: string): boolean {
  * generics and brands above, and every name the reading lists know that stands for one of them, medicine or diagnosis)
  * are indexed once by what is left when one letter is dropped, so a text is looked up word by word in a few
  * microseconds, whatever the size of the lists: one letter dropped, added or changed, or two neighbours swapped, is
- * found. Names under 7 letters are too short to guess at, and a word or name the lists know as something else (an
- * ordinary medicine, diagnosis or test) is never taken for a slip.
+ * found. The plain words of the conditions are there too. Names under 7 letters are too short to guess at, and a word or
+ * name the lists know as something else (an ordinary medicine, diagnosis or test) is never taken for a slip.
  */
 const NEAR_MIN_LETTERS = 7;
 /** The longest name looked up whole; every listed name is shorter. */
@@ -299,14 +325,22 @@ const SENSITIVE_LISTED = LISTED.filter((entry) => entry.sensitive).map((entry) =
 const ORDINARY_LISTED = LISTED.filter((entry) => !entry.sensitive).map((entry) => entry.key);
 
 /**
- * Ordinary words one slip away from a brand (Modecate, Abilify, Ambien, Stocrin, Ritalin, Concerta, Complera): with
- * every ordinary word of the lists, no slip is guessed for them.
+ * Ordinary words one slip away from a brand or a condition (Modecate, Abilify, Ambien, Stocrin, Ritalin, Concerta,
+ * Complera, depression): with every ordinary word of the lists, no slip is guessed for them.
  */
-const ORDINARY_LOOKALIKES = ['moderate', 'ability', 'ambient', 'storing', 'italian', 'concert', 'compiler'];
+const ORDINARY_LOOKALIKES = ['moderate', 'ability', 'ambient', 'storing', 'italian', 'concert', 'compiler',
+  'expression', 'repression'];
 const ORDINARY_WORDS = new Set([...ORDINARY_LOOKALIKES,
   ...ORDINARY_LISTED.flatMap((name) => name.split(/[^a-z]+/)).filter((word) => !textIsSensitive(word))]);
 
-const NEAR_WORDS = new NearIndex([...GENERIC_NAMES, ...Object.values(SENSITIVE_BRANDS).flat(),
+/** The plain words of the conditions (v6), as they are written in full; one slip away from no ordinary word. */
+const CONDITION_WORDS = ['pregnancy', 'pregnant', 'miscarriage', 'abortion', 'eclampsia', 'caesarean', 'postpartum',
+  'antenatal', 'postnatal', 'stillbirth', 'contraceptive', 'contraception', 'depression', 'schizophrenia', 'psychosis',
+  'psychiatric', 'dementia', 'delirium', 'tuberculosis', 'retroviral', 'antiretroviral', 'hepatitis', 'chlamydia',
+  'syphilis', 'gonorrhoea', 'gonorrhea', 'trichomoniasis', 'genotype', 'cannabis', 'marijuana', 'cocaine', 'alcoholic',
+  'alcoholism', 'suicide', 'suicidal', 'overdose', 'assault'];
+
+const NEAR_WORDS = new NearIndex([...GENERIC_NAMES, ...CONDITION_WORDS, ...Object.values(SENSITIVE_BRANDS).flat(),
   ...SENSITIVE_LISTED].filter((name) => /^[a-z]+$/.test(name)), ORDINARY_WORDS);
 const NEAR_NAMES = new NearIndex(SENSITIVE_LISTED.flatMap((name) => [name, compact(name)]),
   new Set(ORDINARY_LISTED.flatMap((name) => [name, compact(name)])));

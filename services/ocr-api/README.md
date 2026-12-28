@@ -115,8 +115,11 @@ section 57). `src/ocr/learning/learning.ts` turns an accepted review into
 observations:
 - one per changed field of a linked Pharmacy medicine (name, strength,
   frequency) or Lab result (test, unit); a strength or frequency also carries
-  the digest of its medicine's name with the dosage form read beside it, and a
-  unit that of its test;
+  the digest of its medicine's name with the dosage form and route read beside
+  it, and a unit that of its test;
+- never for a value the reader could not read (`[dose?]`, `[unreadable]`, a word
+  cut off), nor for one beside such a name;
+- only for a field a correction names;
 - only for an item the reviewer says was `misread`. A `clinical_update`, an
   unknown reason or none teaches nothing, and an item whose name was corrected
   teaches the name alone: a dose read beside the wrong medicine is no evidence.
@@ -125,10 +128,13 @@ observations:
   a closed-list value (else NULL, a conflict). Nothing from the paper leaves
   this process.
 
-`OcrLearningService` sends them with whether each suggestion shown was taken.
-The database switches a rule on by itself: 5 identical corrections, 3 staff, no
-conflict; a platform rule needs 2 facilities. A rule retires itself after 3 not
-taken in its last 10 showings.
+`OcrLearningService` sends them with the value saved where a suggestion was
+shown; the database decides whether it was taken. It switches a rule on by
+itself: 5 identical corrections, 3 staff, no conflict; a platform rule needs 2
+facilities. A rule retires itself after 3 not taken in its last 10 showings, or
+at one correction of its key to another value. Rules for a strength or a
+frequency are counted and never shown (`SHOWN_FIELDS`): a rule does not know how
+often the same reading was right.
 
 On the extractions read, an item may carry `suggestion` ("Possibly X? Check
 the paper"). The saved value never changes and the suggestion never goes into
@@ -136,10 +142,11 @@ the reader's prompt.
 
 A reading holding any item or page line of a sensitive class
 (`sensitive-classes.ts`, versioned) teaches nothing and shows nothing. A review
-holding anything sensitive (accepted or refused fields, corrections, reason)
-teaches nothing, and a sensitive value is never suggested. A listed sensitive
-medicine is found one letter out or split in two as well, on page lines too.
-v5 widens the word list after the review of 2026-12-28; v4 added
+holding anything sensitive (accepted or refused fields, the validated payload,
+corrections, reason) teaches nothing, and a sensitive value is never suggested. A listed sensitive
+medicine is found one letter out or split in two as well, on page lines too, and
+so are the plain words of the conditions one letter out.
+v5 and v6 widen the word list after the reviews of 2026-12-28; v4 added
 six classes (hepatitis B and C, sexually transmitted infections, pregnancy and
 fertility, violence, dependence, self-harm), agreed by the owner and the DPO,
 28 December 2026. The check (`sensitivity-check.ts`) looks at every text of the
@@ -149,8 +156,8 @@ the list and 0172's copy together:
 `sensitive-classes-sql.spec.ts` compares them and runs the database suite's
 terms here too.
 
-A field where a suggestion was shown is recorded only as a showing, never as
-evidence. The database stores read digests and validation ids only as HMACs
+A field where a suggestion was shown and taken is recorded only as a showing,
+never as evidence. The database stores read digests and validation ids only as HMACs
 under its own key.
 
 Learning from a review runs after the validation committed, in its own READ
@@ -191,8 +198,9 @@ check that fails or never runs leaves the review without its mark, and the OCR
 worker's sweep then makes that deletion. For an accepted review it then
 records the observations (each with the reading's content-free facts:
 handwriting, confidence, a dose-specific check, who read it, hard page), then
-calls `ocr.record_reading_corrections(validationId)` in its own
-savepoint; the database matches the stored corrections to the reading by `itemId` and keeps
+calls `ocr.record_reading_corrections(validationId, respelled)` in its own
+savepoint (`respelled`: the corrections that only write the value read another
+way, `respelledFields`; they are kept and never count as misread); the database matches the stored corrections to the reading by `itemId` and keeps
 the reader's own value for the field (from the reading, not the request), the
 value saved, the field, the item and line boxes (page fractions; no image) and
 the date, with no staff id. Every corrected field is kept with its reason, but

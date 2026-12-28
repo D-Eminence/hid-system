@@ -19,7 +19,7 @@ const review = (payload: unknown, overrides: Record<string, unknown> = {}) => ({
     fields: ['name'], changeReason: 'misread' }], payload, ...overrides });
 
 const TEST_FACILITY_CHECK = 'select ocr.correction_capture_test_facility() as test_facility';
-const RECORD = 'select ocr.record_reading_corrections($1)';
+const RECORD = 'select ocr.record_reading_corrections($1, $2::jsonb)';
 const CHECK = 'select ocr.learning_review_check($1, $2) as may_learn';
 const OBSERVE = 'select ocr.record_correction_observations($1, $2::jsonb)';
 const AFTER = 'select ocr.learning_after_validation($1, $2::jsonb)';
@@ -64,16 +64,17 @@ describe('OCR learning service', () => {
       'release savepoint ocr_learning_review', 'savepoint ocr_reading_corrections', RECORD,
       'release savepoint ocr_reading_corrections']);
     expect(db.json(OBSERVE)).toEqual([]);
-    expect(db.json(AFTER)).toEqual([{ ruleId: '22222222-2222-4222-8222-222222222222', outcome: 'accepted',
-      field: 'name', readDigest: readDigest('name', 'amoxicilin'), contextDigest: null }]);
+    expect(db.json(AFTER)).toEqual([{ ruleId: '22222222-2222-4222-8222-222222222222', savedValue: 'Amoxicillin',
+      countsIfTaken: true, field: 'name', readDigest: readDigest('name', 'amoxicilin'), contextDigest: null }]);
   });
 
-  it('records a displayed suggestion not taken as rejected', async () => {
+  it('records what was saved where a suggestion was not taken, and the correction as evidence against it (D2)', async () => {
     const db = client();
     await capturing().learnFromReview(db.transaction,
       { ...review(reading('Amoxicilin')), shownSuggestions: displayed('Ampicillin') });
-    expect(db.json(AFTER)).toEqual([{ ruleId: '22222222-2222-4222-8222-222222222222', outcome: 'rejected',
-      field: 'name', readDigest: readDigest('name', 'amoxicilin'), contextDigest: null }]);
+    expect(db.json(AFTER)).toEqual([{ ruleId: '22222222-2222-4222-8222-222222222222', savedValue: 'Amoxicillin',
+      countsIfTaken: true, field: 'name', readDigest: readDigest('name', 'amoxicilin'), contextDigest: null }]);
+    expect(db.json(OBSERVE)).toEqual([expect.objectContaining({ field: 'name', suggestValue: 'Amoxicillin' })]);
   });
 
   it('judges only what was displayed: a rule active at save time but not shown is no showing, its field is evidence',
@@ -83,7 +84,7 @@ describe('OCR learning service', () => {
       const db = client((sql) => (sql.includes('reading_suggestions') ? { rows: [rule] } : undefined));
       await capturing().learnFromReview(db.transaction, review(reading('Amoxicilin')));
       expect(db.sqls().some((sql) => sql.includes('reading_suggestions'))).toBe(false);
-        expect(db.json(OBSERVE)).toHaveLength(1);
+      expect(db.json(OBSERVE)).toHaveLength(1);
       expect(db.json(AFTER)).toEqual([]);
     });
 
@@ -140,7 +141,9 @@ describe('OCR learning service', () => {
   it('B1: a strength beside a corrected medicine name is no observation', async () => {
     const db = client();
     await capturing().learnFromReview(db.transaction, review(reading('Atenolol'), { acceptedFields: { medications: [
-      { itemId: id(1), medicationText: 'Amoxicillin', strengthText: '250mg', frequencyText: 'bd' }] } }));
+      { itemId: id(1), medicationText: 'Amoxicillin', strengthText: '250mg', frequencyText: 'bd' }] },
+    corrections: ['medicationText', 'strengthText', 'frequencyText'].map((field) => ({ itemId: id(1), field,
+      changeReason: 'misread' })) }));
     expect((db.json(OBSERVE) as { field: string }[]).map((sent) => sent.field)).toEqual(['name']);
   });
 
@@ -214,10 +217,7 @@ describe('OCR learning service', () => {
     expect(shown.get(id(1))).toMatchObject({ text: 'Possibly Amoxicillin? Check the paper', scope: 'platform' });
     const [, params] = db.query.mock.calls[1] as unknown as [string, [string]];
     expect(JSON.parse(params[0])).toEqual([
-      { field: 'name', readDigest: readDigest('name', 'amoxicilin'), contextDigest: null },
-      { field: 'strength', readDigest: readDigest('strength', '500mg'), contextDigest: readDigest('name', 'amoxicilin|form:') },
-      { field: 'frequency', readDigest: readDigest('frequency', 'tds'),
-        contextDigest: readDigest('name', 'amoxicilin|form:') }]);
+      { field: 'name', readDigest: readDigest('name', 'amoxicilin'), contextDigest: null }]);
     const sensitive = client(() => ({ rows: [rule] }));
     expect((await capturing().suggestionsFor(sensitive.client, 'job-1', FACILITY, reading('Tenofovir'))).size).toBe(0);
     expect(sensitive.query).not.toHaveBeenCalled();
@@ -245,8 +245,10 @@ describe('OCR learning service', () => {
 
   // OCR_CORRECTION_CAPTURE (owner decision of 2026-12-26): off unless configured.
   const withCorrections = (overrides: Record<string, unknown> = {}) => review(reading('Amoxicilin'), {
-    corrections: [{ itemId: id(1), kind: 'medicine', page: 1, field: 'strengthText', oldValue: '50mg',
-      newValue: '500mg', fields: ['strength'], changeReason: 'misread' }], ...overrides });
+    corrections: [{ itemId: id(1), kind: 'medicine', page: 1, field: 'medicationText', oldValue: 'Amoxicilin',
+      newValue: 'Amoxicillin', fields: ['name'], changeReason: 'misread' }, { itemId: id(1), kind: 'medicine', page: 1,
+      field: 'strengthText', oldValue: '50mg', newValue: '500mg', fields: ['strength'], changeReason: 'misread' }],
+    ...overrides });
 
   it('records nothing by default: neither observations nor reading corrections', async () => {
     const db = client();
@@ -313,13 +315,52 @@ describe('OCR learning service', () => {
     expect(() => new OcrCorrectionCapture({ mode: 'on', approvalRef: '  ' })).toThrow(/written permission/);
   });
 
-  it('sends the reading corrections command the validation id alone; the database reads the rest itself', async () => {
+  it('sends the reading corrections command no value: the validation, and which fields are only written another way (D7)', async () => {
     const db = client();
     await capturing().learnFromReview(db.transaction, withCorrections({ targetDomain: 'EHR', acceptedFields: {
-      content: 'Fictional note' } }));
+      content: 'Fictional note' }, corrections: [{ itemId: id(1), field: 'strengthText', newValue: '50mg',
+      changeReason: 'misread' }] }));
     expect(db.sqls()).toEqual([LEARNING_LIMITS_SQL, CHECK, 'savepoint ocr_reading_corrections', RECORD,
       'release savepoint ocr_reading_corrections']);
-    expect(db.sent(RECORD)).toEqual([[VALIDATION]]);
+    expect(db.sent(RECORD)).toEqual([[VALIDATION, '[]']]);
+    const respelled = client(); // read as "500 mg", saved as "500mg"
+    await capturing().learnFromReview(respelled.transaction, withCorrections());
+    expect(respelled.json(RECORD)).toEqual([{ itemId: id(1), field: 'strengthText' }]);
+  });
+
+  it('P1: works nothing out for a rejected review, and is done with a hostile one at once', async () => {
+    const hostile = `x${','.repeat(200_000)}x`;
+    const started = performance.now();
+    for (const disposition of ['rejected', 'validated']) {
+      const db = client();
+      await capturing().learnFromReview(db.transaction, review(reading(hostile), { disposition,
+        acceptedFields: { medications: [{ itemId: id(1), medicationText: hostile, strengthText: hostile }] },
+        shownSuggestions: displayed(hostile) }));
+      expect(db.sent(OBSERVE)).toEqual([]);
+      expect(db.sent(CHECK)).toHaveLength(1);
+    }
+    expect(performance.now() - started).toBeLessThan(5_000);
+  });
+
+  it('P5: looks at the payload the reviewer validated too', async () => {
+    const db = client();
+    await capturing().learnFromReview(db.transaction, withCorrections({ validatedPayload: { note: 'HIV clinic' } }));
+    expect(db.sent(CHECK)).toEqual([[VALIDATION, false]]);
+  });
+
+  it('P6: a review of thousands of items never holds the process for long', async () => {
+    const items = Array.from({ length: 3_000 }, (_, n) => ({ id: id(n), kind: 'medicine', asWritten: `Zentoprilax ${n}`,
+      plain: `Zentoprilax ${n}`, fields: { name: `Zentoprilax ${n}`, strength: '5 mg', frequency: 'tds' } }));
+    const db = client();
+    let last = performance.now();
+    let longest = 0;
+    const tick = setInterval(() => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; }, 1);
+    await capturing().learnFromReview(db.transaction, review({ contract: 'hid-paper-reading-v2', items }, {
+      acceptedFields: { medications: items.map((item) => ({ itemId: item.id, medicationText: 'Amoxicillin' })) },
+      corrections: items.map((item) => ({ itemId: item.id, field: 'medicationText', changeReason: 'misread' })) }));
+    clearInterval(tick);
+    expect(db.sent(CHECK)).toHaveLength(1);
+    expect(longest).toBeLessThan(500);
   });
 
   it('a failing reading corrections call rolls back its own savepoint, is logged with a code and never throws',

@@ -1886,10 +1886,13 @@ its provenance by job id.
   After the documents, each round deletes OCR learning evidence older than 180
   days (0172/0173), then calls `ocr.purge_deleted_reading_corrections(10000)`
   (0174), which deletes saved reading corrections whose reading content is
-  already deleted, and `ocr.purge_unchecked_learning(200)` (0174), which deletes
-  everything the reviews of a document recorded for learning when one of them was
-  never found free of the sensitive classes (interface contract, section 57). What
-  it could not delete it counts as pending and tries again in the next round.
+  already deleted, and `ocr.purge_unchecked_learning(200, after)` (0174), which
+  deletes everything the reviews of a document recorded for learning when one of
+  them was never found free of the sensitive classes, or one of its readings was
+  never looked at (interface contract, section 57). It goes through the documents
+  200 at a time, each page in its own transaction, for up to 60 seconds; the next
+  round goes on from there. What it could not delete it counts as pending and
+  tries again in a later round.
   Any of these failing is logged with its code and stops neither the others nor
   the round.
   A storage failure leaves the document `source_deleting`; the next round lists
@@ -1913,8 +1916,8 @@ its provenance by job id.
   - `ocr.learning.purged { removed }` / `ocr.learning.purge_failed { code }`
     and `ocr.reading_corrections.purged { removed }` /
     `ocr.reading_corrections.purge_failed { code }` (no line when nothing was
-    deleted), and `ocr.learning.unchecked_purged { documents, pending }` (a
-    warning while any is pending) / `ocr.learning.unchecked_purge_failed { code }`.
+    deleted), and `ocr.learning.unchecked_purged { documents, pending, complete }`
+    (a warning while any is pending; `complete` false when time ran out before the last document) / `ocr.learning.unchecked_purge_failed { code }`.
     These purges run in every round, also one that cannot list, before
     its overdue line;
   - exactly one `{"event":"ocr.source_deletion.overdue","overdue":n,"due":m,"deleted":k,"readingCorrectionsPurgeFailed":b,"uncheckedLearningPurgeFailed":b,"uncheckedLearningPending":p}`
