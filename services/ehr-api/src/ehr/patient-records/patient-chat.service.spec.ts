@@ -551,6 +551,17 @@ describe('The result line for results outside Lab (health profile, notes that st
   const s=summary([note],'Your haemoglobin was 9.2 g/dL [1].');
   expect((await s.service.answer(request,'What was my haemoglobin?')).answer).toBe('Your haemoglobin was 9.2 g/dL [1].\n\n'+RESULT_LINE);
  });
+ // A scan or X-ray the patient added (0181, kind imaging) owes the line exactly where a test they added does.
+ it.each(['test','imaging'])('adds the result line to an answer citing a record of kind %s the patient added that states a result, and none when it states none',async type=>{
+  const stated=item('patient_entry',9,{type,place:'Lagoon Imaging',date:'2026-10-01',notes:'Report: nothing abnormal detected.'});
+  const s=setup([stated,item('patient_entry',10,{type:'visit',place:null,date:'2026-10-02',notes:null})]);
+  s.plan.mockResolvedValue({intent:'records',recordIntent:'labs',query:'scan results'});s.answer.mockResolvedValue('You added this: nothing abnormal detected [1].');
+  const reply=await s.service.answer(request,'What did my scan show?');
+  expect((s.answer.mock.calls[0][1] as Evidence[])[0]!.id).toBe(stated.id);
+  expect(reply.answer).toBe('You added this: nothing abnormal detected [1].\n\n'+RESULT_LINE);
+  const plain=summary([item('patient_entry',11,{type,place:null,date:'2026-10-01',notes:null})],'You added a record on 1 October 2026 [1].');
+  expect((await plain.service.answer(request,'Summarise')).answer).toBe('You added a record on 1 October 2026 [1].');
+ });
  it('adds no result line for a note without any result, nor for a health profile without genotype or blood group',async()=>{
   const note=item('note',8,{noteType:'consultation',text:'Synthetic review; advised rest and fluids. Return in one week.'});
   const hp=evidence({kind:'health_profile',id:patientId,version:'2026-10-01',title:'Imported health profile',recordedAt:null,effectiveAt:null,

@@ -53,6 +53,8 @@ const ROWS = [
   row('patient_entry', 'Malaria test', { type: 'test', place: 'Okafor family pharmacy', date: '2026-09-06',
     notes: 'Done for Adaeze Okafor, call 0803 123 4567.', _internal: 'created_by' }),
   row('patient_entry', 'HIV self-test', { type: 'test', place: null, date: '2026-09-07', notes: null }),
+  row('patient_entry', 'Chest X-ray', { type: 'imaging', place: 'Lagoon Imaging', date: '2026-09-08', notes: 'Clear, told to Adaeze Okafor.' }),
+  row('patient_entry', 'Pregnancy ultrasound scan', { type: 'imaging', place: null, date: '2026-09-09', notes: null }),
 ];
 const PROFILE = { patientId, version: 5, firstName: 'Adaeze', lastName: 'Okafor', fullName: 'Adaeze Okafor', dateOfBirth: '1994-03-12', gender: 'female',
   country: 'NG', state: 'Lagos' };
@@ -121,8 +123,10 @@ describe('The patient chat still answers normally with what the policy leaves', 
     const titles = sources.map(source => `${source.kind}:${source.title}`).sort();
     expect(titles).toEqual(['diagnosis:Essential hypertension', 'document:Clinical document', 'investigation:Full blood count',
       'lab_result:Fasting blood sugar', 'lab_result:Haemoglobin', 'note:Blood pressure review', 'prescription:Amlodipine 5 mg tablets',
-      'patient_entry:Malaria test', 'profile:Age and sex', 'vital:Vital measurements'].sort());
-    expect(sources.find(source => source.kind === 'patient_entry')!.fields).toEqual({ type: 'test', place: '[name removed] family pharmacy',
+      'patient_entry:Malaria test', 'patient_entry:Chest X-ray', 'profile:Age and sex', 'vital:Vital measurements'].sort());
+    expect(sources.find(source => source.title === 'Chest X-ray')!.fields).toEqual({ type: 'imaging', place: 'Lagoon Imaging',
+      date: '2026-09-08', notes: 'Clear, told to the patient.' });
+    expect(sources.find(source => source.title === 'Malaria test')!.fields).toEqual({ type: 'test', place: '[name removed] family pharmacy',
       date: '2026-09-06', notes: 'Done for the patient, call [phone removed].' });
     expect(sources.find(source => source.kind === 'note')!.fields.text)
       .toBe('Blood pressure reviewed with the patient. Emergency contact: [name removed], [phone removed].');

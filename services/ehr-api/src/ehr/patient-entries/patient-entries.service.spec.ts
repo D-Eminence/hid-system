@@ -164,12 +164,12 @@ describe('Records patients add: what is accepted', () => {
     expect(invalid({ occurredOn: '2026-11-03' }, new Date('2026-11-02T22:30:00Z')).code).toBe('VALIDATION_FAILED');
   });
 
-  it('takes the six kinds, and reports every invalid field at once', () => {
-    expect(PATIENT_ENTRY_KINDS).toEqual(['visit', 'test', 'medicine', 'diagnosis', 'vaccination', 'other']);
+  it('takes the seven kinds, and reports every invalid field at once', () => {
+    expect(PATIENT_ENTRY_KINDS).toEqual(['visit', 'test', 'imaging', 'medicine', 'diagnosis', 'vaccination', 'other']);
     for (const kind of PATIENT_ENTRY_KINDS) expect(normalizePatientEntry(body({ kind })).kind).toBe(kind);
     const refused = invalid({ kind: 'vaccine' as never, title: 'X', occurredOn: '2099-01-01' });
     expect(refused.errors).toEqual([
-      { field: 'kind', messages: ['Choose visit, test, medicine, diagnosis, vaccination or other.'] },
+      { field: 'kind', messages: ['Choose visit, test, scan or X-ray, medicine, diagnosis, vaccination or other.'] },
       { field: 'title', messages: ['Use 2 to 160 characters, on one line.'] },
       { field: 'occurredOn', messages: ['Use a real date from 1 January 1900 to today.'] },
     ]);

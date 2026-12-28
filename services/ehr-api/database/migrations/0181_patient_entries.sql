@@ -14,8 +14,8 @@
 -- pinned.
 --
 -- A patient adds a record of their own from anywhere: a visit, a test, a
--- medicine, a diagnosis, a vaccination or something else, with a title,
--- the place, the date and notes. The patient reads it on their records page
+-- scan or X-ray (kind imaging), a medicine, a diagnosis, a vaccination or
+-- something else, with a title, the place, the date and notes. The patient reads it on their records page
 -- and in their chat as "You added this"; a clinician with access reads it,
 -- read only, as added by the patient and not checked by a health worker.
 -- It is never mixed into the clinician's own records. The patient may
@@ -46,7 +46,7 @@
 --    the same name), and the audit.events CHECKs the new rows must pass,
 --    with 0064's authority trigger (55000 as above).
 -- 2. ehr.patient_entries: per entry the patient, the kind (visit, test,
---    medicine, diagnosis, vaccination, other), a title (2-160 characters on
+--    imaging, medicine, diagnosis, vaccination, other), a title (2-160 characters on
 --    one line), the place (1-160 on one line, or none), the date (from
 --    1 January 1900; not after today in Lagos, which the command checks),
 --    notes (1-1000 characters, newlines the only control characters, or
@@ -376,7 +376,8 @@ $$;
 create table ehr.patient_entries (
   id uuid primary key default gen_random_uuid(),
   patient_id uuid not null references identity.patients(id) on delete restrict,
-  kind text not null check (kind in ('visit', 'test', 'medicine', 'diagnosis', 'vaccination', 'other')),
+  kind text not null check (kind in ('visit', 'test', 'imaging', 'medicine', 'diagnosis', 'vaccination',
+    'other')),
   title text not null check (length(title) between 2 and 160 and title !~ '[\u0001-\u001f\u007f-\u009f]'),
   facility_name text check (facility_name is null
     or (length(facility_name) between 1 and 160 and facility_name !~ '[\u0001-\u001f\u007f-\u009f]')),
@@ -466,7 +467,7 @@ begin
   end if;
   patient_id_value := claimed_patient::uuid;
   if requested_kind is null
-     or requested_kind not in ('visit', 'test', 'medicine', 'diagnosis', 'vaccination', 'other')
+     or requested_kind not in ('visit', 'test', 'imaging', 'medicine', 'diagnosis', 'vaccination', 'other')
      or requested_title is null or length(requested_title) not between 2 and 160
      or requested_title ~ one_line or requested_title <> btrim(requested_title)
      or (requested_facility_name is not null
@@ -629,7 +630,7 @@ begin
     select string_agg(format('%s md5 %s', expected.proc, coalesce(md5(proc.prosrc), 'none (missing)')), '; ')
       into mismatch
       from (values
-        ('ehr.create_my_patient_entry(text,text,text,date,text,text,text)', true, '280b73ca5151f73ffac6256bf81110af'),
+        ('ehr.create_my_patient_entry(text,text,text,date,text,text,text)', true, 'b63ff4ec7b714415a029ae4cbb617f7a'),
         ('ehr.withdraw_my_patient_entry(uuid)', true, '172d17d8abb9d237ba4fa6fd06ddeb21'),
         ('ehr.patient_entries_guard()', false, 'f04a4337f2d2be151d2483af0ba0207c'))
            expected(proc, definer, digest)

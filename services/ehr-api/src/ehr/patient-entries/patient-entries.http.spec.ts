@@ -163,6 +163,20 @@ describe('Records patients add while the setting is on', () => {
     expect(authorizeSelf).toHaveBeenCalled();
   });
 
+  it('takes a scan or X-ray as kind imaging, and no other word for one', async () => {
+    await start('true');
+    transactionRows = [{ ...(transactionRows[0] as Record<string, unknown>), entry_kind: 'imaging', entry_title: 'Chest X-ray' }];
+    const answer = await call('POST', 'me/patient-entries', { ...entry, kind: 'imaging', title: 'Chest X-ray' });
+    expect(answer.status).toBe(201);
+    expect(answer.body).toMatchObject({ entry: { kind: 'imaging', title: 'Chest X-ray' }, replayed: false });
+    const before = transactions;
+    for (const kind of ['xray', 'scan', 'Imaging', 'Scan or X-ray']) {
+      const refused = await call('POST', 'me/patient-entries', { ...entry, kind });
+      expect([kind, refused.status, refused.body.code]).toEqual([kind, 400, 'VALIDATION_FAILED']);
+    }
+    expect(transactions).toBe(before);
+  });
+
   it('answers a replayed save (the same key and values, or a double tap) 200, not 201, with the same entry', async () => {
     await start('true');
     transactionRows = [{ ...(transactionRows[0] as Record<string, unknown>), outcome: 'replayed' }];

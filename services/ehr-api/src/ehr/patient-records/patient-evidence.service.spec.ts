@@ -1,7 +1,8 @@
 import type { PoolClient } from 'pg';
 import { PatientEvidenceService } from './patient-evidence.service';
 import { PATIENT_EVIDENCE_QUERY } from './patient-evidence.query';
-import { NOT_CHECKED_LINE, sourceView } from './patient-chat-safety';
+import { NOT_CHECKED_LINE, RESULT_LINE, sourceView } from './patient-chat-safety';
+import { evidence } from './patient-evidence.types';
 
 // PATIENT_ENTRIES_ENABLED (0181), off unless a test turns it on.
 let mockEntriesEnabled=false;
@@ -100,6 +101,14 @@ describe('PatientEvidenceService patient policy', () => {
     expect(record).toMatchObject({origin:'patient',provenance:'Synthetic provenance',fields:{type:'test',place:'Lagoon Lab',date:'2026-10-01',notes:null}});
     expect(sourceView(record)).toMatchObject({kindLabel:'Record you added',originLabel:'You added this'});
     expect(sourceView(record).notices).toContain(NOT_CHECKED_LINE);
+    // A scan or X-ray is shown in the words the patient chose it by, never the stored code; a result it states
+    // carries the same line as a test's.
+    const shown=(type:string)=>sourceView(evidence({kind:'patient_entry',id:entry,version:'1',title:'Chest X-ray',recordedAt:null,effectiveAt:null,
+      provenance:'Synthetic provenance',quality:'patient reported',fields:{type,place:null,date:'2026-10-01',notes:'Result: clear'}}));
+    expect(shown('imaging').items[0]).toEqual({label:'Type',value:'Scan or X-ray'});
+    expect(shown('test').items[0]).toEqual({label:'Type',value:'test'});
+    expect(shown('imaging').notices).toEqual(shown('test').notices);
+    expect(shown('imaging').notices).toContain(RESULT_LINE);
   });
 
   it('applies the patient-chat policy to the records the patient added: refuses another patient\'s, cleans identifiers, hides sensitive ones', async () => {
@@ -111,6 +120,7 @@ describe('PatientEvidenceService patient policy', () => {
       entry('22222222-2222-4222-8222-000000000022','Clinic visit with Adaeze Okafor',{type:'visit',place:'Okafor family clinic',date:'2026-10-01',
         notes:'Adaeze Okafor, born 12/03/1994, call 0803 123 4567, HID-AB2CD3EF.',extra:'Synthetic extra field',_internal:'x'}),
       entry('22222222-2222-4222-8222-000000000023','HIV test',{type:'test',place:null,date:'2026-10-02',notes:null}),
+      entry('22222222-2222-4222-8222-000000000026','CT scan for hepatitis B',{type:'imaging',place:null,date:'2026-10-02',notes:null}),
       entry('22222222-2222-4222-8222-000000000024','Tenofovir',{type:'medicine',place:null,date:'2026-10-02',notes:null}),
       entry('22222222-2222-4222-8222-000000000025','Breast cancer',{type:'other',place:null,date:'2026-10-02',notes:null}),
     ],profile);
@@ -120,6 +130,6 @@ describe('PatientEvidenceService patient policy', () => {
     expect(entries.map(r=>r.id)).toEqual(['22222222-2222-4222-8222-000000000022']);
     expect(Object.keys(entries[0]!.fields).sort()).toEqual(['date','notes','place','type']);
     expect(JSON.stringify(entries[0])).not.toMatch(/Adaeze|Okafor|1994|0803|AB2CD3EF|Synthetic extra field/);
-    expect(JSON.stringify(snapshot)).not.toMatch(/HIV|Tenofovir|Breast cancer/);
+    expect(JSON.stringify(snapshot)).not.toMatch(/HIV|hepatitis|Tenofovir|Breast cancer/);
   });
 });

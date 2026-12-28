@@ -14782,7 +14782,7 @@ session, `Cache-Control: no-store`). Optional `Idempotency-Key` (16 to 128 of
 
 | Field | Rule |
 |---|---|
-| `kind` | `visit`, `test`, `medicine`, `diagnosis`, `vaccination` or `other` |
+| `kind` | `visit`, `test`, `imaging` (a scan or X-ray), `medicine`, `diagnosis`, `vaccination` or `other` |
 | `title` | trimmed, 2 to 160 characters, one line |
 | `facilityName` | trimmed; blank or `null` is none; else at most 160 characters, one line |
 | `occurredOn` | `YYYY-MM-DD`, a real date from 1900-01-01 to today in Africa/Lagos |
@@ -14810,7 +14810,7 @@ Answers:
 
 | Status | Code | Message |
 |---|---|---|
-| 400 | `VALIDATION_FAILED` | "One or more request fields are invalid.", with `errors[{field, messages}]`: title "Use 2 to 160 characters, on one line."; facilityName "Use at most 160 characters, on one line."; occurredOn "Use a real date from 1 January 1900 to today."; notes "Use at most 1000 characters of plain text."; kind "Choose visit, test, medicine, diagnosis, vaccination or other." |
+| 400 | `VALIDATION_FAILED` | "One or more request fields are invalid.", with `errors[{field, messages}]`: title "Use 2 to 160 characters, on one line."; facilityName "Use at most 160 characters, on one line."; occurredOn "Use a real date from 1 January 1900 to today."; notes "Use at most 1000 characters of plain text."; kind "Choose visit, test, scan or X-ray, medicine, diagnosis, vaccination or other." |
 | 400 | `IDEMPOTENCY_KEY_REQUIRED` | a malformed key |
 | 400 | `PATIENT_ENTRY_INVALID` | "Check the record's details and try again." (the database refused a value) |
 | 403 | `PATIENT_SESSION_REQUIRED`, `PATIENT_ACCESS_DENIED` | as the other patient routes |
@@ -14865,16 +14865,17 @@ that chat's next search.
   chat (staff need `ehr.note.read`): origin `patient`, "You added this" /
   "Added by the patient"; provenance "Record added by the patient, not
   checked by a health worker"; fields `type` (the kind), `place`, `date`,
-  `notes`. A `medicine` record answers medicine questions and a `test`
-  record result questions. The patient chat's safety rules (#167, patient
+  `notes`. A `medicine` record answers medicine questions, and a `test` or
+  an `imaging` record questions about results and scans. The patient chat's safety rules (#167, patient
   chat safety PR 1, `patient-evidence.policy.ts`) apply to it as to every
   kind: only those four fields reach the chat; the patient's identifiers are removed
   from its title, place and notes before anything reaches a model, the index
   or saved history; a record whose title names a sensitive test, condition
   or medicine (the same lists as the clinician's records) stays out of the
-  patient chat; a cited `diagnosis` record, or one stating a result, gets
-  the server's follow-up line; the source viewer shows it as "Record you
-  added" with "Not checked by a clinician."; its vectors are purged with the
+  patient chat; a cited `diagnosis` record, or one stating a result (an
+  `imaging` record exactly as a `test` one), gets the server's follow-up
+  line; the source viewer shows it as "Record you added" with "Not checked by
+  a clinician.", an `imaging` record's type as "Scan or X-ray"; its vectors are purged with the
   other local kinds. The staff chat reads it unchanged, and its one-patient
   rule covers it: a row for any other patient refuses the whole read.
 
