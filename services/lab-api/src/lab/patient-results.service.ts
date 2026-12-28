@@ -5,6 +5,7 @@ import { LabWorkloadIdentityService } from '../auth/lab-workload-identity.servic
 import { getEnvironment } from '../config/environment';
 import { DatabaseService } from '../database/database.service';
 import { DomainProblem } from '../common/problem';
+import type { PoolClient } from 'pg';
 import { requireRequestContext } from '../common/request-context';
 import type { HidRequest } from '../common/request-context';
 
@@ -360,42 +361,76 @@ export const SENSITIVE_LOINC_SQL_LIST=SENSITIVE_LOINC_CODES.map(code=>`'${code}'
  * less the lab's correction reason. When a correction is pending (the current
  * version is not released yet), the patient gets a placeholder that says the
  * lab is correcting the result and carries no value. A result whose current or
- * last released version was entered in error is left out, and so is a
- * sensitive test.
+ * last released version was entered in error is left out.
  *
- * A test is sensitive by its name, by a listed LOINC code, or (Ola's decision
- * of 7 Dec 2026, #258, 7496653943) by the result's own text: a released result
- * is left out when the text of any of its values for the released version, or
- * its specimen type, matches the test list. So a vague or missed name cannot
- * carry a result that names the disease ("Rapid test" with the value "HIV-1/2
- * antibodies: REACTIVE", "Infant PCR" on a DBS specimen). Since Ola's call 2
- * for round 2, the unit and the reference range of those values are read the
- * same way: they reach the patient too and are free text (up to 80 and 240
- * characters, 0020), so a range that reads "Non-reactive (HIV-1/2)" leaves the
- * result out. One matching value leaves the whole result out (not exists over
- * the version's values); a numeric value has no text, but may have a unit and
- * a range. The whole test list is read in the value, the unit and the
- * specimen, so a few ordinary words leave a result out too ("P 24%" in a
- * differential reads as p24, "Hb as expected" as Hb AS): the safe side, which
- * Ola kept. Since Ola's call 2 for round 3 the range is read without the
- * pregnancy words (SENSITIVE_RANGE_SQL_PATTERN), so an Hb, TSH or prolactin
- * range with a pregnancy row ("Women (non-pregnant): 12-16 g/dL") no longer
- * leaves the result out; a range with HIV, hepatitis or any other word of the
- * list still does. "Could not be determined" is shown since Ola's call 3 for
- * round 2. ehr-api's policy reads the same four fields again.
+ * "Discussed with the patient" (0179; owner Q24): lab.patient_self_result_gates
+ * gives, for each of the patient's results among the ids it is given, its last
+ * released version, whether its visit is finished and whether a clinician's
+ * mark is active on that version. Only results from a finished visit are read
+ * (D-F: a completed encounter that is not an Imported paper records visit, a
+ * request that is active, on hold or completed, and a route that did not end
+ * wrong_patient or entered_in_error). A gated result is read only while that
+ * version is marked discussed; a mark changes only whether a gated result is
+ * read, never which results are gated. `_discussed` tells ehr-api's policy so,
+ * which strips it. Before 0179 is applied the gate function does not exist and
+ * this query fails, so the patient chat treats Lab as unavailable (0179's
+ * release order). The staff query is unchanged and keeps full access.
  *
- * A result of a test with no code is left out too (Ola's decision of the same
- * day): a test ordered by name only (0166; both codes null) is kept out of the
+ * A result is gated, judged on its last released version `v`, when it is a
+ * critical result (critical_candidate) or a sensitive test. A test is
+ * sensitive by its name, by a listed LOINC code, or (Ola's decision of 7 Dec
+ * 2026, #258, 7496653943; #426) by the result's own text: the text of its
+ * value for the released version, or its specimen type, matches the test
+ * list. So a vague or missed name cannot carry a result that names the
+ * disease ("Rapid test" with the value "HIV-1/2 antibodies: REACTIVE",
+ * "Infant PCR" on a DBS specimen). Since Ola's call 2 for round 2, the unit and
+ * the reference range of that value are read the same way: they reach the
+ * patient too and are free text (up to 80 and 240 characters, 0020), so a
+ * range that reads "Non-reactive (HIV-1/2)" gates the result. A version has
+ * one value (unique (result_id, version), 0020), so `v` is the row #426's
+ * `not exists` over the version's values read; a numeric value has no text,
+ * but may have a unit and a range. The whole test list is read in the value,
+ * the unit and the specimen, so a few ordinary words gate a result too ("P
+ * 24%" in a differential reads as p24, "Hb as expected" as Hb AS): the safe
+ * side, which Ola kept. Since Ola's call 2 for round 3 the range is read
+ * without the pregnancy words (SENSITIVE_RANGE_SQL_PATTERN), so an Hb, TSH or
+ * prolactin range with a pregnancy row ("Women (non-pregnant): 12-16 g/dL")
+ * does not gate the result; a range with HIV, hepatitis or any other word of
+ * the list still does. "Could not be determined" is shown since Ola's call 3
+ * for round 2. ehr-api's policy reads the same four fields again.
+ *
+ * A result of a test with no code is gated too (Ola's decision of the same
+ * day): a test ordered by name only (0166; both codes null), since no list can
+ * foresee every typo, local term or vague name. #426 kept it out of the
  * patient's record chat until 0179's "Discussed with the patient" mark is
- * live, since no list can foresee every typo, local term or vague name. 0179
- * is where this rule is to be relaxed. Only that path gives a requested test a
- * null code: before 0166 code and code_system were NOT NULL (0018), and both
- * writers copy the EHR request's pair (accept-ehr-order, and 0086's acceptance
- * of a routed order). Lab imports, whose code may be null, are kept in other
- * tables that no patient read touches. So nothing a patient sees today is
- * hidden by it.
+ * live, and named 0179 as where the rule is relaxed. Only that path gives a
+ * requested test a null code: before 0166 code and code_system were NOT NULL
+ * (0018), and both writers copy the EHR request's pair (accept-ehr-order, and
+ * 0086's acceptance of a routed order). Lab imports, whose code may be null,
+ * are kept in other tables that no patient read touches.
+ *
+ * Ola's call when #426 met 0179 (#258, 8 Dec 2026): a result #426 holds back
+ * (by its name, its value's text, specimen, unit or range, or because it has
+ * no code) is released once a clinician marks it "Discussed with the
+ * patient", as a result with a sensitive name is. So each of #426's rules is a
+ * part of `gated`, not a filter of its own: a result that is not marked stays
+ * out for every one of them, exactly as #426 leaves it out, and a marked one
+ * is read with its fields whole. The critical-result gate is unchanged.
+ *
+ * The page is bounded (Ola's call S2): the gate runs for the page's
+ * candidates only, never for every result of the patient. One statement takes
+ * the next $3 candidates after $2 (r.id::text order, as before: the results
+ * that pass every other condition), runs the gate once for their ids, and
+ * answers the ones it lets through (`shown`), with `scanned` (how many
+ * candidates it took) and `last_key` (the last one's sort key) on every row; a
+ * batch that lets none through answers one row of nulls with the two. Each
+ * step from a result to its release, revision, verification, execution, test
+ * and specimen is a lookup by its key (limit 1: each is a unique key), so the
+ * work follows the batch, not the patient's history. readPatientLabPage takes
+ * batches until the page has its 201 rows or the candidates run out; the page,
+ * its order and its rows are exactly those of the one statement before it.
  */
-export const PATIENT_SELF_LAB_QUERY = `select r.id,
+export const PATIENT_SELF_LAB_QUERY = `with page as materialized (select r.id,
  case when rel.result_version=r.current_version then r.current_version::text||':'||rel.id::text
  else r.current_version::text||':pending:'||rel.id::text end version,t.name title,
  rel.released_at as "recordedAt",s.collected_at as "effectiveAt",
@@ -405,30 +440,123 @@ export const PATIENT_SELF_LAB_QUERY = `select r.id,
  'revisionKind',v.revision_kind,
  'collectedAt',s.collected_at,'releasedAt',rel.released_at,'verification','exact-version manually verified and released')
  else jsonb_build_object('test',t.name,'codeSystem',t.code_system,'code',t.code,'specimen',s.specimen_type,
- 'collectedAt',s.collected_at,'correctionPending',true,'status','The lab is correcting this result.') end fields
- from lab.results r
+ 'collectedAt',s.collected_at,'correctionPending',true,'status','The lab is correcting this result.') end fields,
+ r.sort_key,rel.result_version released_version,
+ (coalesce(t.name,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}'
+ or (btrim(coalesce(t.code_system,'')) ~* '${LOINC_SYSTEM_SQL_PATTERN}' and btrim(coalesce(t.code,'')) in (${SENSITIVE_LOINC_SQL_LIST}))
+ or coalesce(v.text_value,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}' or coalesce(v.unit,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}'
+ or coalesce(v.reference_range,'') ~* '${SENSITIVE_RANGE_SQL_PATTERN}'
+ or coalesce(s.specimen_type,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}'
+ or t.code is null
+ or v.abnormal_flag='critical_candidate') gated
+ from (select r.id,r.current_version,r.execution_id,r.patient_id,r.facility_id,r.id::text sort_key from lab.results r
+ where r.patient_id=$1 and r.id::text>$2 order by r.id::text) r
  join lateral(select x.id,x.result_version,x.released_at,x.verification_id from lab.result_releases x
  where x.result_id=r.id and x.patient_id=r.patient_id and x.facility_id=r.facility_id
  order by x.result_version desc limit 1) rel on true
- join lab.result_revisions v on v.result_id=r.id and v.version=rel.result_version
- and v.patient_id=r.patient_id and v.facility_id=r.facility_id
- join lab.result_verifications ver on ver.id=rel.verification_id and ver.result_id=r.id and ver.result_version=rel.result_version
- and ver.patient_id=r.patient_id and ver.facility_id=r.facility_id
- join lab.test_executions e on e.id=r.execution_id and e.patient_id=r.patient_id and e.facility_id=r.facility_id
- join lab.work_item_requested_tests t on t.id=e.requested_test_id and t.patient_id=r.patient_id and t.facility_id=r.facility_id
- join lab.specimens s on s.id=e.specimen_id and s.patient_id=r.patient_id and s.facility_id=r.facility_id
- where r.patient_id=$1 and r.id::text>$2 and not exists(select 1 from lab.result_invalidations i
+ join lateral(select v.result_type,v.numeric_value,v.text_value,v.unit,v.reference_range,v.abnormal_flag,v.revision_kind
+ from lab.result_revisions v where v.result_id=r.id and v.version=rel.result_version
+ and v.patient_id=r.patient_id and v.facility_id=r.facility_id limit 1) v on true
+ join lateral(select 1 from lab.result_verifications ver where ver.id=rel.verification_id and ver.result_id=r.id
+ and ver.result_version=rel.result_version and ver.patient_id=r.patient_id and ver.facility_id=r.facility_id limit 1) ver on true
+ join lateral(select e.requested_test_id,e.specimen_id from lab.test_executions e
+ where e.id=r.execution_id and e.patient_id=r.patient_id and e.facility_id=r.facility_id limit 1) e on true
+ join lateral(select t.name,t.code_system,t.code from lab.work_item_requested_tests t
+ where t.id=e.requested_test_id and t.patient_id=r.patient_id and t.facility_id=r.facility_id limit 1) t on true
+ join lateral(select s.specimen_type,s.collected_at from lab.specimens s
+ where s.id=e.specimen_id and s.patient_id=r.patient_id and s.facility_id=r.facility_id limit 1) s on true
+ where not exists(select 1 from lab.result_invalidations i
  where i.result_id=r.id and i.result_version=r.current_version and i.patient_id=r.patient_id)
  and not exists(select 1 from lab.result_invalidations i
  where i.result_id=r.id and i.result_version=rel.result_version and i.patient_id=r.patient_id)
- and coalesce(t.name,'') !~* '${SENSITIVE_TEST_SQL_PATTERN}'
- and not (btrim(coalesce(t.code_system,'')) ~* '${LOINC_SYSTEM_SQL_PATTERN}' and btrim(coalesce(t.code,'')) in (${SENSITIVE_LOINC_SQL_LIST}))
- and not exists(select 1 from lab.result_revisions x where x.result_id=r.id and x.version=rel.result_version
- and x.patient_id=r.patient_id and x.facility_id=r.facility_id and (coalesce(x.text_value,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}'
- or coalesce(x.unit,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}' or coalesce(x.reference_range,'') ~* '${SENSITIVE_RANGE_SQL_PATTERN}'))
- and coalesce(s.specimen_type,'') !~* '${SENSITIVE_TEST_SQL_PATTERN}'
- and t.code is not null
- order by r.id::text limit 201`;
+ order by r.sort_key limit $3),
+ g as materialized (select g.result_id,g.released_version,g.finished_visit,g.discussed
+ from lab.patient_self_result_gates($1,array(select page.id from page)) g)
+ select shown.id,shown.version,shown.title,shown."recordedAt",shown."effectiveAt",shown.fields,batch.scanned,batch.last_key
+ from (select count(*)::integer scanned,max(page.sort_key) last_key from page) batch
+ left join lateral(select page.id,page.version,page.title,page."recordedAt",page."effectiveAt",
+ page.fields||jsonb_build_object('_discussed',g.discussed) fields,page.sort_key
+ from page join g on g.result_id=page.id and g.released_version=page.released_version
+ where g.finished_visit and (g.discussed or not page.gated)) shown on true
+ order by shown.sort_key`;
+
+const SENSITIVE_TEST=new RegExp(SENSITIVE_TEST_SQL_PATTERN,'i');
+const LOINC_SYSTEM=new RegExp(LOINC_SYSTEM_SQL_PATTERN,'i');
+const LOINC_CODES=new Set<string>(SENSITIVE_LOINC_CODES);
+const text=(value:unknown)=>typeof value==='string'?value:'';
+/** A facility's own test (0165): code system HID-FACILITY and the item's id, a UUID that means nothing. */
+const FACILITY_ITEM_CODE=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/**
+ * Whether a released result is held back from the patient chat until a
+ * clinician marks it "Discussed with the patient" (0179, D-B): a sensitive
+ * test or a critical result (abnormal flag critical_candidate), judged on the
+ * last released version. The test is read as ehr-api's isSensitiveTest reads
+ * it under 0165's rule (#347, in this tree since release J), so the two
+ * services agree on names and codes: the name, then the code against the same
+ * names, except a facility test's UUID code under HID-FACILITY, which is never
+ * read as a name ("cd4a" in a UUID is not CD4), and a listed LOINC code under
+ * LOINC. A test with no code (0166's name-only path; a blank code counts as
+ * none, as ehr-api counts it) is sensitive too: #426 holds it back, and Ola's
+ * call of 8 Dec 2026 (#258) releases it with a mark, as a sensitive name is
+ * released. The list is the patient query's, unchanged.
+ */
+export function isGatedLabResult(name:unknown,code:unknown,codeSystem:unknown,abnormalFlag:unknown):{sensitive:boolean;critical:boolean} {
+  const facilityItemCode=text(codeSystem).trim().toUpperCase()==='HID-FACILITY'&&FACILITY_ITEM_CODE.test(text(code).trim());
+  const sensitive=text(code).trim()===''||SENSITIVE_TEST.test(text(name))||(!facilityItemCode&&SENSITIVE_TEST.test(text(code)))
+    ||(LOINC_SYSTEM.test(text(codeSystem).trim())&&LOINC_CODES.has(text(code).trim()));
+  return {sensitive,critical:abnormalFlag==='critical_candidate'};
+}
+
+/** The patient's page: 200 records and the one more that says another page follows (as before 0179). */
+export const PATIENT_LAB_PAGE_ROWS=201;
+/**
+ * Candidates the first statement takes: the page and about a tenth more, so a
+ * page with a few results held back (gated and not marked, or from an
+ * unfinished visit) needs no second statement, which would sort the patient's
+ * results again.
+ */
+export const PATIENT_LAB_FIRST_BATCH=225;
+/** The most candidates one statement takes (each costs a few milliseconds of row-level security). */
+export const PATIENT_LAB_BATCH_MAX=1608;
+export interface PatientLabRecord {id:string;version:string;title:string|null;recordedAt:Date|string|null;effectiveAt:Date|string|null;fields:Record<string,unknown>}
+interface PatientLabBatchRow {id:string|null;version:string|null;title:string|null;recordedAt:Date|string|null;effectiveAt:Date|string|null;
+  fields:Record<string,unknown>|null;scanned:number|string;last_key:string|null}
+/**
+ * The next statement's candidates: as many as the page still needs at the
+ * rate the candidates so far were let through, with a quarter more and 8 to
+ * spare (at least 32); twice as many as so far when none was let through.
+ */
+export function nextPatientLabBatch(needed:number,scanned:number,shown:number):number {
+  const wanted=shown===0?scanned*2:Math.ceil(needed*scanned/shown*1.25)+8;
+  return Math.min(PATIENT_LAB_BATCH_MAX,Math.max(32,wanted));
+}
+/**
+ * The first 201 results after the cursor (r.id::text order) that the patient
+ * may read: batches of candidates, each gated in the statement that reads it,
+ * until the page is full or the candidates run out. A batch that took fewer
+ * candidates than it asked for was the last. When nothing commits between the
+ * batches, the page is exactly what one unbounded statement would give. Each
+ * batch is its own READ COMMITTED statement, so a release or a mark committed
+ * between two batches is seen by the later one only; every row is still gated
+ * when it is read, so no gated row is shown early (the backend review of #404,
+ * nit).
+ */
+export async function readPatientLabPage(client:{query:PoolClient['query']},patientId:string,cursor:string):Promise<PatientLabRecord[]> {
+  const records:PatientLabRecord[]=[];
+  let after=cursor,batch=PATIENT_LAB_FIRST_BATCH,scanned=0;
+  for(;;) {
+    const rows=(await client.query<PatientLabBatchRow>(PATIENT_SELF_LAB_QUERY,[patientId,after,batch])).rows;
+    for(const {scanned:_scanned,last_key:_lastKey,...row} of rows) {
+      if(row.id===null) continue;
+      records.push(row as PatientLabRecord);
+      if(records.length===PATIENT_LAB_PAGE_ROWS) return records;
+    }
+    const taken=Number(rows[0]?.scanned??0),lastKey=rows[0]?.last_key??null;
+    if(taken<batch||lastKey===null) return records;
+    scanned+=taken;after=lastKey;
+    batch=nextPatientLabBatch(PATIENT_LAB_PAGE_ROWS-records.length,scanned,records.length);
+  }
+}
 
 @Injectable()
 export class PatientResultsService {
@@ -471,7 +599,7 @@ export class PatientResultsService {
     if(auth.patientId!==actor.patientId||auth.accountId!==actor.accountId||auth.subject!==actor.subject||auth.sessionId!==actor.sessionId)
       throw new DomainProblem(403,'PATIENT_ACCESS_DENIED','Patient authorization changed');
     return this.database.withPatientTransaction(auth,request.correlationId,async client=>{
-      const rows=(await client.query(PATIENT_SELF_LAB_QUERY,[auth.patientId,cursor])).rows;
+      const rows=await readPatientLabPage(client,auth.patientId,cursor);
       const records=rows.slice(0,200);
       await this.audit.recordWithClient(client,{correlationId:request.correlationId,actorType:'patient',actorSubject:auth.subject,
         actorAccountId:auth.accountId,patientId:auth.patientId,action:'lab.patient.released-results.read',resourceType:'released-result-collection',
