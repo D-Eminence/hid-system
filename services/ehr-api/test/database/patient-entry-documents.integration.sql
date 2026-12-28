@@ -37,11 +37,14 @@
 --      view the same.
 --   8. The scanner: resolve, list and append by key and id, with 0105's and
 --      0009's refusals word for word; available once clean; the patient's
---      extraction only of an available file; the scanner context alone.
+--      extraction only of an available file, never of one waiting, rejected or
+--      failed; the scanner context alone, for each of the three commands; the
+--      work list takes its age and limit and is audited with what it returned.
 --   9. No row locks on FORCE-RLS tables without an UPDATE policy: every
 --      table a new command locks has the owner's FOR ALL policy, and the
 --      locking commands ran above under this database's owner (which the
---      suite names); the runtime cannot lock a file row.
+--      suite names); the runtime cannot lock a file row. Both patient commands
+--      take 0181's lock before they read the files.
 --  10. Chat evidence: the chat's document query, as ehr-api sends it, answers
 --      a file with its record, after every other document;
 --      patient_entry_document is a source kind of both chunk
@@ -743,6 +746,104 @@ begin
 end $$;
 reset role;
 
+-- 8 (cont.) A file that is not clean is never available. O's record holds one
+-- waiting for its scan, one rejected and one whose scan failed: O reads each
+-- with its state, and no reading of any of them can be stored. A file another
+-- account opened is not O's to confirm. The scanner's commands ask for the
+-- scanner's own context, each of them, and the work list takes its age and its
+-- limit and records what it returned.
+insert into ehr.patient_entry_documents (patient_id, entry_id, created_by_account_id, idempotency_key, request_sha256,
+  original_file_name, storage_bucket, storage_key, declared_media_type, size_bytes, sha256_hex)
+values ('e7b10000-0000-4000-8000-000000000004', (select id from e7_ids where name = 'entry_o'),
+  'e7a10000-0000-4000-8000-000000000001', 'e7-key-other-account-1', repeat('7', 64), 'other-account.jpg', 'hid-e7-documents',
+  'clinical/objects/e7000007-0000-4000-8000-000000000001', 'image/jpeg', 2048, repeat('a', 64));
+set local role hid_ehr_api_runtime;
+do $$
+declare
+  entry_o uuid := (select id from e7_ids where name = 'entry_o');
+  names text[] := array['o_waiting', 'o_rejected', 'o_failed'];
+  answer text;
+  opened uuid;
+begin
+  for n in 1..3 loop
+    perform pg_temp.as_p(4, 'e7-unclean-000' || n);
+    answer := pg_temp.open_file(entry_o, 4, n);
+    if answer !~ '^created\|' then raise exception 'O opens file %: %', n, answer; end if;
+    opened := split_part(answer, '|', 2)::uuid;
+    insert into e7_ids values (names[n], opened);
+    answer := pg_temp.complete(entry_o, opened, 'e7-version-o' || n, 2048, repeat('a', 64));
+    if answer <> 'uploaded|uploaded|pending' then raise exception 'O confirms file %: %', n, answer; end if;
+  end loop;
+  select id into opened from ehr.patient_entry_documents where idempotency_key = 'e7-key-other-account-1';
+  if pg_temp.complete(entry_o, opened, 'e7-version-x', 2048, repeat('a', 64)) is distinct from 'not_found||' then
+    raise exception 'A file another account opened was confirmed';
+  end if;
+end $$;
+reset role;
+set local role hid_document_scanner;
+do $$
+declare
+  waiting uuid := (select id from e7_ids where name = 'o_waiting');
+  listed uuid[];
+begin
+  -- Another subject with the transaction's own correlation id runs none of the three.
+  perform pg_temp.as_scanner('e7-scan-0003');
+  perform set_config('app.actor_subject', 'staff:e7-doctor', true);
+  if pg_temp.sqlstate_of(format($q$select ehr.append_patient_entry_document_scan_event(%L, 'e7-version-o1', %L, 'clean',
+       'image/jpeg', 'aws-guardduty-malware-protection-s3', '1.0', null, 'e7-scan-forged-0000001', 'e7-scan-0003')$q$,
+       waiting, repeat('a', 64))) <> '42501 Authorized document scanner context is required'
+     or pg_temp.sqlstate_of($q$select * from ehr.list_patient_entry_documents_awaiting_scan(0, 100, 'e7-scan-0003')$q$)
+       <> '42501 Authorized document scanner context is required' then
+    raise exception 'Another subject recorded a scan or read the work list';
+  end if;
+  perform pg_temp.as_scanner('e7-scan-0004');
+  perform ehr.append_patient_entry_document_scan_event((select id from e7_ids where name = 'o_rejected'), 'e7-version-o2',
+    repeat('a', 64), 'rejected', null, 'aws-guardduty-malware-protection-s3', '1.0', 'malware', 'e7-scan-o-rejected-001',
+    'e7-scan-0004');
+  perform ehr.append_patient_entry_document_scan_event((select id from e7_ids where name = 'o_failed'), 'e7-version-o3',
+    repeat('a', 64), 'failed', null, 'aws-guardduty-malware-protection-s3', '1.0', 'unsupported', 'e7-scan-o-failed-00001',
+    'e7-scan-0004');
+  -- The waiting one is the oldest of the two still to scan; none is an hour old.
+  select array_agg(document_id) into listed from ehr.list_patient_entry_documents_awaiting_scan(0, 1, 'e7-scan-0004');
+  if listed is distinct from array[waiting] then raise exception 'The work list of one: %', listed; end if;
+  if exists (select 1 from ehr.list_patient_entry_documents_awaiting_scan(3600, 100, 'e7-scan-0004')) then
+    raise exception 'The work list offers a file younger than asked for';
+  end if;
+end $$;
+reset role;
+do $$
+begin
+  if (select string_agg(details::text, ';' order by sequence_id) from audit.events
+       where correlation_id = 'e7-scan-0004' and action = 'ehr.document.scan-target.list' and outcome = 'success'
+         and actor_type = 'workload')
+     is distinct from (select jsonb_build_object('older_than_seconds', 0, 'max_rows', 1, 'returned', 1, 'document_ids',
+         jsonb_build_array(id))::text || ';' || jsonb_build_object('older_than_seconds', 3600, 'max_rows', 100, 'returned', 0,
+         'document_ids', '[]'::jsonb)::text from e7_ids where name = 'o_waiting') then
+    raise exception 'The work list is not audited with what it returned';
+  end if;
+end $$;
+set local role hid_ehr_api_runtime;
+do $$
+declare
+  file_row record;
+begin
+  perform pg_temp.as_p(4, 'e7-unclean-0004');
+  if (select string_agg(format('%s:%s|%s', ids.name, file.status, file.scan_status), ',' order by ids.name)
+        from ehr.patient_entry_documents_effective file join e7_ids ids on ids.id = file.id)
+     is distinct from 'o_failed:uploaded|failed,o_rejected:rejected|rejected,o_waiting:uploaded|pending' then
+    raise exception 'A file that is not clean reads as something else';
+  end if;
+  for file_row in select ids.name, file.id, file.object_version_id from ehr.patient_entry_documents file
+                    join e7_ids ids on ids.id = file.id loop
+    if pg_temp.sqlstate_of(format($q$insert into ehr.patient_entry_document_extractions (file_id, patient_id,
+         object_version_id, sha256_hex, status, job_id) values (%L, 'e7b10000-0000-4000-8000-000000000004', %L, %L,
+         'processing', 'e7-job-unclean')$q$, file_row.id, file_row.object_version_id, repeat('a', 64))) not like '42501%' then
+      raise exception 'The chat stored a reading of a file that is not clean: %', file_row.name;
+    end if;
+  end loop;
+end $$;
+reset role;
+
 -- 8 (cont.) The chat's document query (attachmentTextQuery('patient', true),
 -- this exact text) as S: the file with the record it is on and the date S
 -- gave for it, after every other document (an imported one that is years
@@ -961,6 +1062,21 @@ begin
   if mismatch is not null then raise exception 'A locked table has no UPDATE policy for its owner: %', mismatch; end if;
   raise notice 'Patient entry documents: the commands ran under their owner %, superuser %, bypassrls %', owner_role,
     (select rolsuper from pg_roles where rolname = owner_role), (select rolbypassrls from pg_roles where rolname = owner_role);
+end $$;
+
+-- 9 (cont.) Both patient commands take 0181's lock for the patient before they
+-- read the files, so two of one patient's uploads, confirms or removals never
+-- count, confirm or remove side by side (the limits hold with two at once).
+do $$
+declare mismatch text;
+begin
+  select string_agg(proc.proname, ', ') into mismatch from pg_proc proc
+   where proc.pronamespace = 'ehr'::regnamespace
+     and proc.proname in ('create_my_patient_entry_document_intent', 'complete_my_patient_entry_document')
+     and coalesce(nullif(position('perform pg_advisory_xact_lock(hashtextextended(''patient-entry:'' || patient_id_value::text, 0));'
+           in proc.prosrc), 0), 1000000)
+         > position('from ehr.patient_entry_documents' in proc.prosrc);
+  if mismatch is not null then raise exception 'A patient command reads the files before the patient''s lock: %', mismatch; end if;
 end $$;
 
 -- 11. Audit: one row per new file and per confirm, the patient actor, no file
