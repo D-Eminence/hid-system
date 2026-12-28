@@ -3,7 +3,7 @@
   "backward_compatible": true,
   "reviewed_by": "",
   "review_reference": "UNSIGNED DRAFT: reviewed_by stays empty until the owner signs 0217_qa_patient_logins.sql at e2937b53e3cd3085639c57f181b731ea98aa58a4d0598194f683be872ef5d5b2 and this declaration. QA class A item 4 (#258 7427965685), provisional 0217: six fictional patient logins in the sealed QA tenant, patient3@ to patient8@healthidentitydirectory.com, seeded as 0123 seeded patient1@ and patient2@, each a sealed QA account and patient, pending_reset with no password, with a ZQA Health ID; written only where 0123 installed the tenant. No function, grant or policy changes; runtime-grants.sql does not change.",
-  "evidence": "Rahman's npm run check:db (#261's local-db-check.mjs) passed at 09348e0f (12m 54s, evidence e3056544) with HID_REHEARSAL_LIVE_TREE at staging dc90a888 (0001-0169 live), so 0217 was the one pending file; this commit adds only this declaration. Not covered by check:db: test/database suites (0217's own suite ran separately as a superuser and as the NOSUPERUSER migrator; see the PR).",
+  "evidence": "Rahman's npm run check:db (#261's local-db-check.mjs) passed at f4aee6e2 (7m 41s, evidence e0838ae8) with HID_REHEARSAL_LIVE_TREE at 26161b42 (0001-0171 live), so 0217 was the one pending file; every live verifier passed after it. The later commits on this branch change no database file. Not covered by check:db: test/database suites (0217's own suite ran separately as a superuser and as the NOSUPERUSER migrator; see the PR).",
   "files": {
     "services/ehr-api/database/migrations/0217_qa_patient_logins.sql": "e2937b53e3cd3085639c57f181b731ea98aa58a4d0598194f683be872ef5d5b2"
   }
