@@ -14911,7 +14911,12 @@ always counts against it. Nothing is learned from:
   a place, a person or a hospital is not listed alone (Aro only where it means the
   psychiatric hospital): it would silence every page of that hospital. Two are: Depo, the
   everyday word for the injection and also a man's name, and Oyun, Yoruba for pregnancy and
-  also a place in Kwara. The six
+  also a place in Kwara. **"10/40" on its own is sensitive, a deliberate choice**: it is
+  how ten weeks of pregnancy is written, and also a strength of two medicines in one
+  tablet. It counts as a strength only directly before mg: a word after it is often the next
+  medicine or complaint ("10/40 Tab folic acid", "10/40 daily vomiting"). **A smear with its result is sensitive whatever it is
+  of, a malaria smear too** ("MP smear neg"), unless the result is "for MP" or "for malaria":
+  it is often all that finds another result in the same line. The six
   new classes were agreed by the owner and the DPO, 28 December 2026; 0172 itself is
   not signed yet. **The list is not enough by itself**: every review of it so far found
   words it missed, and what it misses is kept. Before the switch is turned on for real

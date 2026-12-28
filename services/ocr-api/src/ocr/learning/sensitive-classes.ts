@@ -49,6 +49,10 @@
  * Kwara, road). Nor is "rehab" any more, which is as often physiotherapy. An exclusion names what is ordinary and never
  * just "on", "at" or a number, which a sensitive line has as often ("PT positive today", "hanged at home", "HEI 12
  * weeks"). A pattern whose every match another one finds as well is gone.
+ * A SMEAR WITH ITS RESULT IS SENSITIVE WHATEVER IT IS OF, a malaria smear too ("MP smear neg"), but for a result "for MP":
+ * it is often all that finds another result in the same line ("PT result +ve, MP smear neg", "Sputum sample: thick smear
+ * pos"). "10/40" IS SENSITIVE ON PURPOSE, as ten weeks: it is a medicine's two strengths only directly before mg. A word
+ * after it is often the next medicine or complaint ("10/40 Tab folic acid 5mg od", "10/40 daily vomiting").
  * Left out as too ambiguous: LAM and p24 alone, HCT, ASD, NVD, OPP, OCP, BTL, PET, CPD, IOL, "paracetamol OD".
  * THE LIST IS NOT ENOUGH BY ITSELF: each review found words the one before had missed, and the next one will. Before
  * the switch is turned on for real records the owner and the DPO decide whether what it misses is acceptable, or whether
@@ -162,9 +166,12 @@ export const SENSITIVE_ICD_PREFIXES: Readonly<Record<SensitiveClass, readonly st
  * tests. Regular-expression fragments, matched as whole words on the comparable form of a text, so all are lower case.
  * 0172's ocr.learning_value_sensitive holds the same three lists (generics, brands, these) and runs them in
  * PostgreSQL's dialect: use only what both read alike (letters, digits, [..], (?:..), (?!..), |, ?, *, {n,m} and an
- * escaped full stop; no \b, \d or \w). Of the look-behinds only (?<![0-9]): a longer one makes PostgreSQL many times
- * slower. sensitive-classes-sql.spec.ts checks that the lists are the same, and the terms in
- * 0172's database suite are run against both.
+ * escaped full stop; no \b, \d or \w). Of the look-behinds only those of one character, (?<![0-9]) and (?<![0-9./]):
+ * PostgreSQL asks a longer one after every character that is not a letter, which made this check up to half as slow again.
+ * So weeks of forty have two patterns. 13 to 42 is no month: only a digit directly before it hides it ("112/40"). 4 to 12
+ * right after a full stop or a slash is found from the word before that ("UTI/12/40"), and the date 1/12/40 is not.
+ * sensitive-classes-sql.spec.ts checks that the lists are the same, and the terms in 0172's database suite are run
+ * against both.
  */
 export const SENSITIVE_WORD_PATTERNS: readonly string[] = [
   '(?:anti)?h[il1|]v(?:a[bg]|s|pos[a-z]*|neg[a-z]*)?', 'a[il1|]ds', 'plw?hiv', 'pvh', 'rvs',
@@ -245,7 +252,7 @@ export const SENSITIVE_WORD_PATTERNS: readonly string[] = [
   'trimester',
   // v6, violence.
   'molest[a-z]*', 'beaten by(?! rain)',
-  'hit by(?! (?:(?:an?|the|another|moving|speeding|commercial|on-?coming|unknown|articulated|heavy|stray) ){0,3}(?:car|vehicle|motor(?:cycle|bike|car|ist)?|bike|okada|keke|tricycle|truck|lorry|bus|trailer|train|taxi|ball|football|falling|stone|bullet|object|cow|tree|machine|plank|door)s?(?![a-z]))',
+  'hit by(?! (?:(?:an?|the|another|moving|speeding|commercial|on-?coming|unknown|articulated|heavy|stray) ){0,3}(?:car|vehicle|motor(?:cycle|cyclist|bike|car|ist)?|biker?|okada|keke|tricycle|truck|lorry|bus|trailer|train|taxi|ball|football|falling|stone|bullet|object|cow|tree|machine|plank|door)s?(?![a-z]))',
   '(?:slapped|punched|kicked|strangled|attacked) by(?! (?:(?:an?|the|his|her|their|another|stray|swarm of|neighbou?rs?|neighbou?r\'s) ){0,3}(?:cow|bull|goat|ram|sheep|horse|donkey|camel|dog|cat|monkey|snake|animal|bee|wasp|insect|hen|cock)(?:s|es)?(?![a-z]))',
   'assault[a-z]*',
   // v6, dependence: alcohol itself, but not on a swab or a wipe.
@@ -257,18 +264,19 @@ export const SENSITIVE_WORD_PATTERNS: readonly string[] = [
   'exposed (?:infant|baby|babies|child)[a-z]*',
   'hei(?![-: ]{0,3}(?:[3-6] ?(?:ft|feet|\')|(?:1[0-9]{2}|2[0-4][0-9]|[4-9][0-9]|[0-2][.][0-9]+)(?![0-9]|[.][0-9]| ?(?:/|(?:months?|mths?|weeks?|wks?|days?|years?|yrs?|w|d)(?![a-z])))))',
   'dbs', 'pitc', 'msm(?![-: ]{0,3}(?:tab|cap|cream|gel|[0-9]+ ?m?g))', 'fsw', 'sex work[a-z]*',
-  'smear[: ]{0,2}(?:[+](?! ?ve)|[+-] ?ve|pos[a-z]*|neg[a-z]*)(?! (?:for )?(?:mps?|malaria|plasmodium)(?! ?(?:[-:=+]|pos|neg|nil|not))(?![a-z]))',
-  'sputum (?:smear[a-z]*|pos[a-z]*|neg[a-z]*|for tb)', 'tar[iy]n fuka',
+  'smear[: ]{0,2}(?:[+](?! ?ve)|[+-] ?ve|pos[a-z]*|neg[a-z]*)(?! (?:for )?(?:mps?|malaria|plasmodium)(?! ?(?:[-:=+]|pos|neg|nil|not|,? ?(?:(?:blood|peripheral|thick|thin|and|&|/) ?){0,4}(?:smear|film)))(?![a-z]))',
+  'sputum (?:smear[a-z]*|pos[a-z]*|neg[a-z]*|[+-] ?ve|for tb)', 'tar[iy]n fuka',
   // v7, mental health. Aro is the psychiatric hospital at Abeokuta.
   'hear(?:s|ing)? voices', 'aro[ ,]{1,3}hosp[a-z]*',
   '(?:refer(?:red|ral)?|ref|transfer(?:red)?|admi(?:tted|ssion)|discharged|seen|treated|follow[- ]?up) (?:to|at|in|from) aro(?!,? (?:ward (?:[0-9]{1,2} )?)?(?:primary|phc|basic|health|clinic|village|community|market|road|street|ajakiri|ayedaade))',
   // v7, sexually transmitted infections.
   'chancr[a-z]*', 'lgv', 'candid[aio](?!t|cy)[a-z]*', 'partners? (?:to be )?(?:treat|notif|trac|test)[a-z]*',
   // v7, pregnancy and birth: a pregnancy test with its result, weeks of forty, and the Hausa and Yoruba.
-  'p/?t[-:=]{0,2} ?(?:[+] ?ve|- ?ve|pos(?:itive)?|neg(?:ative)?)(?! (?:for(?! (?:[0-9]|repeat|review|booking|top(?![a-z])|confirm|gyn|obs(?![a-z])|(?:[a-z]+ )?(?:scan|uss)(?![a-z])))|to (?:the |all )?(?:mps?|malaria|plasmodium|typhoid|widal|m?rdts?|tests?)|on (?:(?:the |malaria )?m?rdts?|treatment|admission|arrival)|(?:mps?|m?rdts?)(?! ?(?:[-:=+]|pos|neg|nil|not)))(?![a-z]))',
+  'p/?t[-:=]{0,2} ?(?:[+] ?ve|- ?ve|pos(?:itive)?|neg(?:ative)?)(?! (?:for(?! (?:[0-9]|repeat|review|booking|top(?![a-z])|confirm|gyn|obs(?![a-z])|(?:[a-z]+ )?(?:scan|uss)(?![a-z])))|to (?:the |all )?(?:mps?|malaria|plasmodium|typhoid|widal|m?rdts?|tests?)|on (?:(?:the |malaria )?m?rdts?|treatment|admission|arrival)|(?:mps?|m?rdts?)(?! ?(?:[-:=+]|pos|neg|nil|not|,? ?(?:(?:blood|peripheral|thick|thin|and|&|/) ?){0,4}(?:smear|film))))(?![a-z]))',
   'p/?t ?[+](?! ?(?:ve|(?:[0-9] |(?:his|her|the|both) )?(?:relatives?|relations?|family|husband|wife|mother|father|mum|dad|parents?|brother|sister|son|daughter|child(?:ren)?|carers?|care ?givers?|guardians?|escorts?|inr|a?ptt))(?![a-z]))',
-  '(?<![0-9./])(?:(?:[4-9]|1[0-9]|2[1-9]|3[0-9]|4[0-2])(?: ?[+] ?[0-6])?|20 ?[+] ?[0-6]) ?/ ?40(?![0-9]| ?(?:mgs?|mm|mm ?hg)(?![a-z0-9]))',
-  '(?<![0-9./])20 ?/ ?40 ?w(?:ee)?ks?', '(?:at|scan) 20 ?/ ?40(?![0-9]| ?(?:mgs?|mm|mm ?hg)(?![a-z0-9]))', 'c[- /.]?sections?',
+  '(?<![0-9])(?:(?:1[3-9]|2[1-9]|3[0-9]|4[0-2])(?: ?[+] ?[0-6])?|20 ?[+] ?[0-6]) ?/ ?40(?![0-9]| ?(?:mgs?|mm|mm ?hg)(?![a-z0-9]))',
+  '(?:(?<![0-9./])|(?:[a-z]+|(?<![0-9]))[./])(?:[4-9]|1[0-2])(?: ?[+] ?[0-6])? ?/ ?40(?![0-9]| ?(?:mgs?|mm|mm ?hg)(?![a-z0-9]))',
+  '(?<![0-9])20 ?/ ?40 ?w(?:ee)?ks?', '(?:at|scan) 20 ?/ ?40(?![0-9]| ?(?:mgs?|mm|mm ?hg)(?![a-z0-9]))', 'c[- /.]?sections?',
   'e[ml]cs', 'lochia', 'amenorr[a-z]*', 'missed (?:[a-z]+ )?(?:periods?|menses)', '[a-z]*sperm(?!atic)[a-z]*',
   'semen', 'juna biyu', '(?:il|ab|l)?oyun(?!,? (?:lga|local|kwara|road|federal))',
   // v7, violence.
@@ -276,7 +284,7 @@ export const SENSITIVE_WORD_PATTERNS: readonly string[] = [
   // v7, dependence.
   'inject(?:s|ing) drugs?(?! (?:slowly|over [0-9a-z-]+ ?(?:min|sec|hr|hour)))',
   'inject(?:ed drugs?| drugs)(?! (?:slowly|over [0-9a-z-]+ ?(?:min|sec|hr|hour)|(?:into|as|via|through)(?![a-z])))',
-  'drug (?:users?|rehab[a-z]*|habit|seeking|screen[a-z]*|dependan[a-z]*)', 'meth(?! ?blue|[.] ?(?:blue|[0-9]))',
+  'drug (?:users?|rehab[a-z]*|habit|seeking|screen[a-z]*|dependan[a-z]*)', 'meth(?! ?blue|[.] ?(?:blue|[0-9]|(?:pred(?:n[a-z]*)?|dopa)(?![a-z])))',
   '(?:rehab|rehabilitation) for drugs?', 'rehab cent(?:re|er)s?',
   // v7, self-harm.
   'hanging(?! (?:drop|drip|scale|in ?situ|and running|well|on (?:drip|stand)|at [0-9])|,? ?[0-9]+ ?(?:dpm|drops|mls?))',
@@ -425,7 +433,7 @@ export const SENSITIVE_WORD_PATTERNS: readonly string[] = [
   'ogogoro(?! (?:primary|phc|basic|health|clinic|ward|village|community))', 'paraga', 'burukutu', 'local gin',
   'shan giya', 'ald', 'dts', 'wernicke[a-z\']*', 'korsakof[a-z]*', 'cage(?: score)?[: ]{1,2}[0-4]',
   'audit(?:-c)?(?: score)?[: ]{1,2}[0-9]{1,2}(?![0-9a-z])', 'aud', 'p?sud', 'weed',
-  'smok(?:es?|ing|ed) (?:igbo|loud|skunk|colorado|kush|ganja)', 'igbo smok[a-z]*', 'wee[- ]?wee', 'wiwi', 'skunk',
+  'smok(?:es?|ing|ed) (?:igbo|loud|skunk|colorado|kush|ganja|meth)', 'igbo smok[a-z]*', 'wee[- ]?wee', 'wiwi', 'skunk',
   'loud and colorado', 'ganja(?! (?:primary|phc|basic|health|clinic|ward|village|community))', 'thc',
   'cann?abi[a-z]*', 'mkpuru ?mmiri',
   '(?:tramadol|codeine|pentazocine|pethidine|morphine|fortwin|opi(?:oid|ate)s?|nicotine|tobacco|benzo[a-z]*) (?:depend|addict|withdraw|crav|seek|user)[a-z]*',

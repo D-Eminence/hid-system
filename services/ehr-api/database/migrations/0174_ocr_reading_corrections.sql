@@ -284,7 +284,7 @@ begin
     from (values
       ('ocr.record_correction_observations(uuid,jsonb)', '6e8a1d048b4c8ca6afb687bc9e696e60'),
       ('ocr.purge_worker_source_document(uuid,integer,text)', 'b72d21e81fa6f443294720ba896c6ec4'),
-      ('ocr.learning_value_sensitive(text)', 'f7e5604800bf7fc8bb4054d87d23b230'),
+      ('ocr.learning_value_sensitive(text)', '2af97df062f7e610984198cd38aec96d'),
       ('ocr.learning_plain_value(text)', 'baa4043dc12d783c978c1972caeeac2b'),
       ('ocr.learning_item_teaches(uuid,text,text)', '80f5de37ae4fc7350ba3cfdda94ace41'),
       ('ocr.learning_review_document(uuid)', '29e6213b68ff8f182edeccdde76b358f'),

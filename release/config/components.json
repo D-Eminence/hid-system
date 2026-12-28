@@ -788,7 +788,7 @@
       },
       {
         "name": "0172_ocr_correction_observations.sql",
-        "sha256": "b168880f68d2613f021750a578e81bf149f4028042232050ca4ec49f85f39298"
+        "sha256": "73e7b99f057e06cc86beec79f383d3a8e53d6e8ef74ecbb36545d50d9f835f87"
       },
       {
         "name": "0173_ocr_learning_rules.sql",
@@ -796,7 +796,7 @@
       },
       {
         "name": "0174_ocr_reading_corrections.sql",
-        "sha256": "359db30cb7c970381d07438f0fd7f90a7234b9cf41353b31f5d7716e7d764ab8"
+        "sha256": "d4ccda8c6045ffd59c85f9ce6947536d867e215c70c6be379b2e64b4d7d07f37"
       }
     ]
   },

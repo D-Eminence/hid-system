@@ -743,6 +743,30 @@ insert into sensitive_terms select term, true from unnest(array[ -- sensitive te
     '20/40 wks, FHS heard', '20 / 40 weeks', 'anomaly scan at 20/40', 'growth scan 20/40', 'IPV 2 weeks ago',
     'IPV 1 month ago', 'IPV 2019', 'smokes meth.', 'hit by carer', 'hit by a trainer', 'cut her left wrist',
     'slashed L. wrist', 'candidosis',
+    -- Weeks of forty straight after a full stop or a slash; 13 to 42, which is no month, after a number there too.
+    'Seen today.32/40, no complaints', 'Wt 70kg.32/40', 'UTI/32/40', 'Malaria/28/40', 'F/U.24/40', 'Review.34+2/40',
+    'Seen today.20/40 wks', '.32/40', 'UTI/12/40', 'Seen today.8/40', 'Fever x2/7.32/40', '28/12.32/40', 'P1.32/40',
+    'Wt 70.32/40', '1/13/40', '28/12.42/40', '28/12.34+2/40', '28/12.20+1/40', '1/20/40 wks',
+    -- A sputum's result, with a sign too.
+    'sputum +ve', 'sputum -ve', 'Blood smear neg, sputum +ve', 'MP smear neg, sputum -ve',
+    -- A smear with its result, whatever it is of.
+    'smear positive', 'AFB smear neg', 'ZN smear pos', 'skin smear neg', 'slit skin smear pos', 'Pap smear neg',
+    'cervical smear neg', 'vaginal smear +ve', 'urethral smear neg', 'blood smear neg, sputum smear pos',
+    'MP smear neg', 'malaria parasite smear neg', 'thick and thin smear positive', 'Peripheral blood smear: neg',
+    'sputum and blood smear pos', 'Sputum: thick smear pos', 'Sputum - thin smear positive', 'Pap: thin smear neg',
+    'sputum with blood smear pos', 'skin plus blood smear positive', 'Sputum sample: thick smear pos',
+    -- A malaria smear in the same line hides no other result, and is often all that finds one.
+    'Pap smear positive malaria smear neg', 'Pap smear positive malaria thick smear neg', 'ZN smear pos MP blood smear neg',
+    'skin smear pos malaria blood smear neg', 'PT +ve MP smear neg', 'PT +ve MP blood smear neg',
+    'PT positive MP thick smear neg', 'PT +ve RDT blood smear neg', 'PT +ve MP blood smear: nil seen',
+    'PT +ve MP thick and thin smear done', 'PT +ve MP blood film: nil seen', 'PT result +ve, MP smear neg',
+    'skin smear is positive, blood smear neg', 'sputum: positive, MP smear neg',
+    -- 10/40 is ten weeks, but directly before mg: what follows is often the next medicine or complaint.
+    '10/40 wks', 'at 10/40', 'at 10/40 daily', 'scan 10/40', '10/40, od review', '10/40 days', '10+3/40 od', '12/40 od',
+    '10/40 cap refill 2 secs', '10/40 Tab folic acid 5mg od', '10/40 Tabs folic acid', '10/40 Cap amoxil 500mg tds',
+    'Para 3 10/40 Tab folic acid 5mg od', '10/40 daily vomiting', '10/40 OD on paracetamol', 'Vytorin 10/40 nocte', '10/40 tabs',
+    'Pap smear positive malaria smear: nil seen', 'skin smear pos MP blood smear: nil seen', 'ZN smear +ve MP blood film: nil seen',
+    'smokes meth. Pred 40mg', 'takes meth.', 'meth. dopamine',
     -- The database review of 2026-12-27.
     'Human immunodeficiency virus', 'H.I.V.', 'HIV1/2', 'CD 4', 'antiretroviral', 'T.B.', 'P.T.B', 'MDRTB',
     -- The clinical review of 2026-12-27: other ways of writing the first four classes.
@@ -953,7 +977,10 @@ insert into sensitive_terms select term, false from unnest(array[ -- ordinary te
     'gait normal', 'gas', 'GA done', 'P2', 'party', 'maternal aunt', 'Caesium', 'hit his head', 'took tablets', 'depot',
     'BP 90/40', 'BP 90/60', 'Co-trimoxazole 800/160', '1/4 tab', '80/400mg', 'PT 12 seconds', 'PT/INR', 'pt seen', 'pt stable', 'Aromatic', 'cut on finger',
     '10/40 mg', '10/40 mgs', '36/40 mmHg', 'VA 20/40', 'VA at 20/400', '1/12/40', 'IPV 2 given', 'IPV 1 & 2', 'Meth. 250mg',
-    'hit by cars', 'hit by a motorcycle',
+    'hit by cars', 'hit by a motorcycle', 'hit by a motorcyclist', 'hit by a biker',
+    '10/12/40', '12/12/40', 'DOB 1/12/40', '1.5/40', '112/40', '132/40', '2.12/40', '1/20/40', 'PT +ve MP', 'blood smear pos for mp',
+    '10/40mg', '20/40 tabs', '20/40 od',
+    'IV Meth. pred 40mg', 'Meth. prednisolone 1g', 'Tab Meth. dopa 250', 'Meth.dopa 250mg tds',
     'wrist pain', 'hanger', 'candid', 'took folic acid', 'rehabilitation', 'exposed skin', 'section', 'Juniper', 'smears', 'poor hearing',
     'it-00000000000afb12', 'it-0cd4000000000000', 'it-0000000000000a01-2', '1afb2cd4-0cd4-4afb-8cd4-1cd41afb1cd4',
     'p1-l1', 'afb1cd4afb1cd4afb1cd4afb1cd4afb11'
