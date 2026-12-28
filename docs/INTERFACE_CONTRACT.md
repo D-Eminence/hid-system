@@ -5156,7 +5156,7 @@ or nothing there is unfinished. It names the campaign only, never how many wait 
 
 - `[]`: every campaign with someone waiting has somebody.
 - Absent: it could not be checked just then, or the API is older. Say nothing; it does not mean that there is none.
-- Otherwise say so above the list, also when the list is empty. The first two sentences are the same everywhere:
+- Otherwise say so above the list, also when the list is empty. The start is the same everywhere:
   "Nobody in Fictional Market Day can see its follow-ups any more, and someone there is still waiting." Then:
   - at a hospital: "Ask your hospital's admin to add a clinician or nurse to that campaign." Health ID support does not
     add people to a hospital's campaign (the owner's decision of 28 December 2026);
