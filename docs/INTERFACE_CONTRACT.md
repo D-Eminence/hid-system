@@ -1917,7 +1917,9 @@ Every command requires `Idempotency-Key` and a reason of 8–500 characters.
 Versioned commands also require `If-Match: "<positive-version>"`. Exact
 replays return `replayed: true`; a reused key with a different digest returns
 409, stale versions return 409, missing `If-Match` returns 428, and last-admin
-protection returns 409. Cookie mutations keep the existing exact Origin and
+protection returns 409. A platform role for a QA test login (0123 G3q) returns
+409 `SEALED_QA_PLATFORM_ROLE_REFUSED` ("A QA test login can't hold a platform
+role") and changes nothing. Cookie mutations keep the existing exact Origin and
 CSRF contract. Problem Details and correlation IDs remain the only error
 surface.
 
@@ -5701,9 +5703,12 @@ anyone outside the owner's domain.
 
 Kept off for QA (coordinator, 2026-11-12): QoreID (a QA account consumes no
 QoreID quota, so no paid lookup; 42501 `QOREID_QUOTA_PERMISSION_DENIED`), a QA
-patient's phone (so no SMS; 400 `PATIENT_CONTACT_CHANGE_INVALID`), platform roles,
-and the platform overview's counts. A QA patient's share invitations, emergency
-contacts and email changes go to `@healthidentitydirectory.com` addresses only
+patient's phone (so no SMS; a phone change answers 409
+`QA_PATIENT_PHONE_NOT_ALLOWED`, "Test (QA) patients can't hold a phone number.",
+with a `phone` field error), platform roles (409
+`SEALED_QA_PLATFORM_ROLE_REFUSED`, section 19), and the platform overview's
+counts. A QA patient's share invitations, emergency contacts and email changes
+go to `@healthidentitydirectory.com` addresses only
 (plus-addresses allowed); any other domain is refused as the demo refuses a
 non-demo address (400 `SHARE_INVITATION_EMAIL_INVALID`, 409
 `CONTACT_UNAVAILABLE`, `EMERGENCY_CONTACT_DESTINATION_NOT_ALLOWED`).
@@ -9029,7 +9034,10 @@ the owner ruled out. The NIN route and outreach and patient self sign-up are unc
 
 `GET identity/registration-capabilities` now answers
 `withoutNin: { enabled: true, phoneRequiredUnlessChild: true, reasons: [...] }` and
-`newPatientRegistrationRequiresNin: false`. No new setting or platform control.
+`newPatientRegistrationRequiresNin: false`. No new setting or platform control. `withoutNin.enabled` is `false` at a
+sealed demo or QA facility, whose desk the database refuses (403 `REGISTRATION_WITHOUT_NIN_NOT_AVAILABLE`, "This
+facility can't register patients without a NIN."); when that read fails it stays `true` and the database still
+decides.
 
 `POST identity/registration-cases/without-nin` (permission `identity.registration.write`, `Idempotency-Key` required)
 
@@ -14404,7 +14412,17 @@ cancel), and the patient's money beyond what the live lines still need is its
 while a refund is due the work item's `bill` keeps `dispensingReversed: true`
 with `refundDueKobo` ("Refund due"). Own pharmacy
 work items (list and read) gain `bill` and `stock` when the facility uses
-billing (nothing otherwise, as before). Lab specimen collection answers 409
+billing (nothing otherwise, as before). Lab work items (`GET /lab/work-items`
+and `GET /lab/work-items/:id`, own and route-backed) gain the same `bill`
+badge (`{billId, status, dueKobo, pendingCheckKobo, dispensingReversed,
+refundDueKobo, deferred, receiptNumber}`, from
+`commercial.work_item_bills('lab', ids)` in a savepoint of the read's own
+transaction; it names no patient and writes no audit row), only when the work
+item has a live bill line: absent means "Not billed", or billing is not set up
+or cannot be read, and the list or read answers as before (owner decision 3A,
+2 December 2026). Today only this facility's own tests get a line (0162); a
+route-backed test gets one only once the 3A follow-up for referred tests
+ships. Lab specimen collection answers 409
 `PAYMENT_REQUIRED` or `PAYMENT_PENDING_CHECK` with pay-before on for lab. The
 check-in answer is unchanged (0162 opens the visit bill with the check-in
 charge when one is set).

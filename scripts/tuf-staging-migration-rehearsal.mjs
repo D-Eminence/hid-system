@@ -108,6 +108,69 @@ function quote(identifier) {
   return `"${identifier.replaceAll('"', '""')}"`;
 }
 
+// PostgreSQL superuser ownership can hide FORCE RLS mistakes inside definer
+// commands and owner-run triggers. Recreate the schema-migrator ownership
+// boundary on an independent synthetic copy: the schemas and every table,
+// view, sequence and function the migration login (here the superuser admin)
+// owns go to a role that neither is a superuser nor bypasses row-level
+// security, and so do the policies that name the login. The migrations write
+// the login's own name into owner policies (`current_user = '<login>'`) and
+// into some policies' TO lists, so a copy that changed only the owners would
+// refuse its own owner, which production's migration login, the owner, never
+// meets. Runtime callers retain their exact grants.
+const schemaOwner = 'hid_synthetic_schema_owner';
+async function giveSchemaToNonSuperuser(db) {
+  return withClient(db, async client => {
+    const owner = schemaOwner;
+    if (!(await client.query('select 1 from pg_roles where rolname = $1', [owner])).rowCount) {
+      await client.query(`create role ${owner} nologin nosuperuser nocreatedb nocreaterole noinherit nobypassrls`);
+    }
+    const schemas = (await client.query(`select nspname from pg_namespace
+      where nspname not like 'pg_%' and nspname not in ('information_schema','public')`)).rows;
+    for (const {nspname} of schemas) {
+      await client.query(`alter schema ${quote(nspname)} owner to ${owner}`);
+      const tables = (await client.query(`select c.relname,c.relkind from pg_class c
+        join pg_namespace n on n.oid=c.relnamespace join pg_roles r on r.oid=c.relowner
+        where n.nspname=$1 and r.rolname=$2 and c.relkind in ('r','p','v','m','S')
+        order by case when c.relkind='S' then 1 else 0 end,c.relname`, [nspname,admin])).rows;
+      for (const {relname,relkind} of tables) {
+        const kind = relkind==='v' ? 'view' : relkind==='m' ? 'materialized view' : relkind==='S' ? 'sequence' : 'table';
+        await client.query(`alter ${kind} ${quote(nspname)}.${quote(relname)} owner to ${owner}`);
+      }
+      const functions = (await client.query(`select p.oid::regprocedure::text as signature from pg_proc p
+        join pg_namespace n on n.oid=p.pronamespace join pg_roles r on r.oid=p.proowner
+        where n.nspname=$1 and r.rolname=$2 and p.prokind='f'`, [nspname,admin])).rows;
+      for (const {signature} of functions) await client.query(`alter function ${signature} owner to ${owner}`);
+    }
+    const loginName = `'${admin}'::name`;
+    const policyNamesLogin = `(select oid from pg_roles where rolname = $1) = any(pol.polroles)
+      or strpos(coalesce(pg_get_expr(pol.polqual, pol.polrelid), '')
+                || coalesce(pg_get_expr(pol.polwithcheck, pol.polrelid), ''), $2) > 0`;
+    const policies = (await client.query(`select format('alter policy %I on %I.%I', pol.polname, n.nspname, c.relname)
+        || case when (select oid from pg_roles where rolname = $1) = any(pol.polroles)
+             then ' to ' || (select string_agg(case when role_oid = 0 then 'public'
+                    when role_oid = (select oid from pg_roles where rolname = $1) then quote_ident($3)
+                    else role_oid::regrole::text end, ', ' order by position)
+                  from unnest(pol.polroles) with ordinality as listed(role_oid, position))
+             else '' end
+        || coalesce(' using (' || replace(pg_get_expr(pol.polqual, pol.polrelid), $2, $4) || ')', '')
+        || coalesce(' with check (' || replace(pg_get_expr(pol.polwithcheck, pol.polrelid), $2, $4) || ')', '') as statement
+      from pg_policy pol join pg_class c on c.oid = pol.polrelid join pg_namespace n on n.oid = c.relnamespace
+      where ${policyNamesLogin} order by 1`, [admin, loginName, owner, `'${owner}'::name`])).rows;
+    for (const {statement} of policies) await client.query(statement);
+    assert.equal((await client.query(`select count(*)::integer n from pg_policy pol where ${policyNamesLogin}`,
+      [admin, loginName])).rows[0].n, 0, 'A policy still names the migration login instead of the schema owner');
+    assert.deepEqual((await client.query(`select rolsuper,rolbypassrls,rolcanlogin from pg_roles where rolname=$1`, [owner])).rows[0],
+      {rolsuper:false,rolbypassrls:false,rolcanlogin:false});
+    assert.equal((await client.query(`select count(*)::integer n from pg_proc p join pg_roles r on r.oid=p.proowner
+      where p.proname in ('complete_recovery_otp','current_patient_account','patient_self_session','patient_self_profile',
+        'authorize_patient_self','patient_self_access_history','activate_break_glass','enroll_registered_patient')
+        and r.rolname=$1`, [owner])).rows[0].n,8);
+    return {role:owner,login:false,superuser:false,bypass_rls:false,definer_commands_checked:8,
+      policies_naming_the_owner:policies.length};
+  });
+}
+
 // Columns a later migration adds to tables that already hold historical rows.
 // The snapshot leaves them out, so a historical row compares on the columns it
 // had; the upgrade check then asserts every historical row holds the added
@@ -550,6 +613,54 @@ try {
       ['-X', '-d', database, '-v', 'ON_ERROR_STOP=1', '-f', join(service, 'database/tests', name)]);
   }
   evidence.checks.additional_schema_suites = additionalSuites;
+  // The services' database suites (services/ehr-api/test/database): each rolls its cases back,
+  // judged by psql's exit status, so CI and npm run check:db run them all (coordinator, hid-system #258,
+  // 20 November 2026). They run twice, under two schema owners that their commands meet differently (review of
+  // hid-system #310):
+  // - on this freshly migrated database, whose schema belongs to the superuser admin: an owner that bypasses
+  //   row-level security, as production's OCR owner is expected to (docs/INTERFACE_CONTRACT.md, expected owner
+  //   attributes, release checklist P8; ocr-source-deletion's worker data cases run only under such an owner);
+  // - on hid_service_suites, a copy of it given to hid_synthetic_schema_owner (giveSchemaToNonSuperuser, the
+  //   boundary hid_owner_check has, below), an owner that neither is a superuser nor bypasses row-level security, as
+  //   P8 expects of production's other owners (the outreach tables' among them). A superuser owner skips forced
+  //   row-level security, so a suite could pass on the first and the same commands fail under such an owner.
+  //   The cluster's superuser, hid_rehearsal_admin, runs the suites on both and owns the schema only on the first;
+  //   a superuser holds every privilege, so a suite's runtime-role check skips superusers as well as the owner.
+  // The copy is of the freshly migrated database the suites were written for, not of hid_owner_check's backup, which
+  // also holds the baseline records and every runtime workflow's rows. schema.integration.sql (above, on the superuser
+  // owner's database, where its OCR owner emulation does nothing) runs on the copy too, so that emulation is exercised.
+  const serviceSuitesDatabase = 'hid_service_suites';
+  command('copy the migrated database for the service suites', join(pgBindir, 'createdb'),
+    ['-T', database, serviceSuitesDatabase]);
+  const serviceSuitesOwner = await giveSchemaToNonSuperuser(serviceSuitesDatabase);
+  const serviceSuites = (await readdir(join(service, 'test/database')))
+    .filter((name) => name.endsWith('.integration.sql')).sort();
+  const migratedOwner = await withClient(database, async (client) => (await client.query(`select r.rolname as role,
+    r.rolsuper as superuser, r.rolbypassrls as bypass_rls from pg_class c join pg_roles r on r.oid = c.relowner
+    where c.oid = 'ocr.jobs'::regclass`)).rows[0]);
+  assert.deepEqual(migratedOwner, { role: admin, superuser: true, bypass_rls: true });
+  const serviceSuiteRuns = [
+    { database, owner: migratedOwner, suites: serviceSuites.map((name) => `test/database/${name}`) },
+    { database: serviceSuitesDatabase, owner: serviceSuitesOwner,
+      suites: ['database/tests/schema.integration.sql', ...serviceSuites.map((name) => `test/database/${name}`)] },
+  ];
+  // Every suite runs on both, and the step then fails once, naming each failed suite, its database and its first error.
+  const suiteFailures = [];
+  for (const run of serviceSuiteRuns) {
+    run.failed = [];
+    for (const suite of run.suites) {
+      try {
+        command(`database suite ${suite} on ${run.database}`, join(pgBindir, 'psql'),
+          ['-X', '-q', '-d', run.database, '-v', 'ON_ERROR_STOP=1', '-f', join(service, suite)]);
+      } catch (error) {
+        run.failed.push(suite);
+        suiteFailures.push(`${run.database}: ${suite}: `
+          + (/ERROR:\s+([^\n]*)/.exec(error.message)?.[1] ?? error.message).slice(0, 300));
+      }
+    }
+  }
+  evidence.checks.service_database_suites = { suites: serviceSuites, runs: serviceSuiteRuns };
+  assert.deepEqual(suiteFailures, [], `service database suites failed:\n${suiteFailures.join('\n')}`);
   const workflowEnvironment = {
     PGDATABASE: database, DATABASE_URL: url(database), CORS_ORIGINS: 'http://127.0.0.1', AUTH_MODE: 'local',
     AUTH_SIGNING_SECRET: randomBytes(32).toString('base64url'),
@@ -782,9 +893,10 @@ try {
     // it. This branch's runner rolls back and runs the dry run again (dry-run-attempts.mjs). Here, on a copy of
     // the live base with a real (unsealed) facility's staff: while 0136 is pending, its stop for active real staff
     // (owner Q113 A) is not retried; with those staff ended, a reader of identity.consent_grants (the table that
-    // stopped production's dry run, read by identity-api on every chart opening) is in flight, and the dry run
-    // must retry and pass; and with that reader never leaving, it must stop after its bound with the file's own
-    // refusal. Each run must leave nothing applied.
+    // stopped production's dry run, read by identity-api on every chart opening), a token refresh's write to
+    // auth.sessions and the OCR worker's poll of ehr.documents are each in flight in turn, and the dry run must
+    // pass, retrying whenever a pending file locks that table against them; and with the reader never leaving,
+    // it must stop after its bound with the file's own refusal. Each run must leave nothing applied.
     const dryDb = 'hid_live_dry';
     command('copy the live database for the dry runs', join(pgBindir, 'createdb'), ['-T', 'hid_live_base', dryDb]);
     const pendingFiles = files.slice(liveFiles.length);
@@ -831,35 +943,64 @@ try {
     await withClient(dryDb, (client) => client.query(`begin;
       set local session_replication_role = replica;
       update identity.staff_facility_memberships set active = false where facility_id = 'fa100000-0000-4000-8000-0000000000f1';
+      insert into auth.sessions (id, account_id, family_id, refresh_token_sha256, access_jti, account_token_version,
+        authentication_method, issued_at, expires_at, absolute_expires_at)
+      values ('fa600000-0000-4000-8000-000000000001', 'fa200000-0000-4000-8000-000000000002',
+        'fa610000-0000-4000-8000-000000000001', repeat('a', 64), 'fa620000-0000-4000-8000-000000000001', 1,
+        'password', now(), now() + interval '1 hour', now() + interval '1 day');
       commit;`));
-    // A reader in flight: its own psql process (a synchronous child would stall this one's event loop), holding
-    // ACCESS SHARE on identity.consent_grants for holdSeconds from its first statement.
-    const reader = async (holdSeconds) => {
+    // What each pending file locks, from its own LOCK TABLE statements, so each case below knows whether a
+    // session in flight must cost the dry run an attempt (Ola, #306 nit 2 and #302 round 3): a case asserts a
+    // retry only when a pending file locks that table in a mode the session's lock conflicts with.
+    const lockStatements = Object.fromEntries(await Promise.all(pendingFiles.map(async (name) => [name,
+      ((await readFile(join(service, 'database/migrations', name), 'utf8')).match(/lock table[^;]*;/gi) ?? [])
+        .map((statement) => statement.replace(/\s+/g, ' ').toLowerCase())])));
+    const lockedAgainst = (table, modes) => pendingFiles.filter((name) => lockStatements[name]
+      .some((statement) => statement.includes(table) && modes.some((mode) => statement.includes(` in ${mode} mode`))));
+    const againstReaders = ['access exclusive'];
+    const againstWriters = ['share', 'share row exclusive', 'exclusive', 'access exclusive'];
+    // A session in flight: its own psql process (a synchronous child would stall this one's event loop), holding
+    // its statement's lock on `table` for holdSeconds. Long enough that the dry run reaches the locking file while
+    // it is held, even on a slow runner (Ola, #306 nit 2).
+    const inFlight = async (table, mode, statement, holdSeconds) => {
       const child = spawn(join(pgBindir, 'psql'), ['-X', '-q', '-d', dryDb, '-c',
-        `begin; select count(*) from identity.consent_grants; select pg_sleep(${holdSeconds}); commit;`],
+        `begin; ${statement}; select pg_sleep(${holdSeconds}); commit;`],
       { env: baseEnvironment, stdio: 'ignore' });
       const exited = new Promise((done) => child.on('exit', done));
       for (let tries = 0; ; tries += 1) {
         const held = (await withClient(dryDb, (client) => client.query(`select pid from pg_locks
-          where locktype = 'relation' and relation = 'identity.consent_grants'::regclass and granted
-            and pid <> pg_backend_pid() and mode = 'AccessShareLock'`))).rows;
+          where locktype = 'relation' and relation = $1::regclass and granted
+            and pid <> pg_backend_pid() and mode = $2`, [table, mode]))).rows;
         if (held.length) return { pid: held[0].pid, exited };
-        assert(tries < 100, 'The reader never took its lock');
+        assert(tries < 100, `The session in flight never took its lock on ${table}`);
         await new Promise((done) => setTimeout(done, 50));
       }
     };
-    const briefReader = await reader(4);
-    migration('live base dry run with a reader in flight', 'apply-migrations.mjs', dryDb, {}, 0, ['--dry-run']);
-    const passed = dryOutput();
-    await briefReader.exited;
-    assert.match(passed, /Dry run succeeded; all changes were rolled back/);
-    assert.equal(await appliedBeyondLive(), 0);
-    liveDry.reader_in_flight = { reader: 'identity.consent_grants, 4 s', attempt_lines: attemptLines(passed),
-      result: 'passed, nothing applied' };
-    if (attemptLines(passed).length) {
-      // That reader stopped an attempt, so a reader that never leaves must stop the dry run after its bound (here
-      // three attempts, 100 ms apart: test-only bounds), with the file's own refusal as the runner's last words.
-      const longReader = await reader(120);
+    const dryRunWith = async (label, session) => {
+      const held = await inFlight(...session.lock, session.holdSeconds);
+      migration(`live base dry run with ${label} in flight`, 'apply-migrations.mjs', dryDb, {}, 0, ['--dry-run']);
+      const output = dryOutput();
+      await held.exited;
+      assert.match(output, /Dry run succeeded; all changes were rolled back/);
+      assert.equal(await appliedBeyondLive(), 0);
+      const lines = attemptLines(output);
+      if (session.locking.length) {
+        assert(lines.length >= 1, `${label}: ${session.locking.join(', ')} locks it, so an attempt must be retried`);
+        assert(lines.every((line) => /^Dry run attempt \d+ of \d+: \d{4}_[a-z0-9_]+\.sql was busy after \d+ ms; rolled back, trying again in \d+ ms$/.test(line)));
+      }
+      return { held: `${session.lock[0]}, ${session.holdSeconds} s`, locked_by_pending: session.locking,
+        attempt_lines: lines, result: 'passed, nothing applied' };
+    };
+    // 1. A reader of identity.consent_grants (identity-api, on every chart opening; it stopped production's dry run).
+    const consentLocking = lockedAgainst('identity.consent_grants', againstReaders);
+    liveDry.reader_in_flight = await dryRunWith('a consent_grants reader', {
+      lock: ['identity.consent_grants', 'AccessShareLock', 'select count(*) from identity.consent_grants'],
+      holdSeconds: 10, locking: consentLocking });
+    if (consentLocking.length) {
+      // A reader that never leaves must stop the dry run after its bound (here three attempts, 100 ms apart:
+      // test-only bounds), with the file's own refusal as the runner's last words.
+      const longReader = await inFlight('identity.consent_grants', 'AccessShareLock',
+        'select count(*) from identity.consent_grants', 120);
       migration('live base dry run against a reader that never leaves', 'apply-migrations.mjs', dryDb,
         { HID_TEST_DRY_RUN_ATTEMPTS: '3', HID_TEST_DRY_RUN_PAUSE_MS: '100' }, 'failure', ['--dry-run']);
       const stopped = dryOutput();
@@ -867,13 +1008,23 @@ try {
       await longReader.exited;
       const lines = attemptLines(stopped);
       assert.equal(lines.length, 3);
-      assert.match(lines.at(-1), /^Dry run attempt 3 of 3: \d{4}_[a-z0-9_]+\.sql was busy; no attempt left$/);
+      assert.match(lines.at(-1), /^Dry run attempt 3 of 3: \d{4}_[a-z0-9_]+\.sql was busy after \d+ ms; no attempt left$/);
       assert.match(stopped, /Migration failed: Migration (\d{4})_[a-z0-9_]+\.sql: \1: .*(so it does not wait|stayed busy for 5 seconds)(; nothing applied)?; run the release again at a quieter time/);
       assert.equal(await appliedBeyondLive(), 0);
       liveDry.bound = { attempts: 3, result: 'stopped with the file\'s own refusal, nothing applied' };
     } else {
       liveDry.bound = 'not run: no pending file locks identity.consent_grants against readers';
     }
+    // 2. A token refresh's write in flight (identity-api rotates the session row on every refresh).
+    liveDry.token_refresh_in_flight = await dryRunWith('a token refresh', {
+      lock: ['auth.sessions', 'RowExclusiveLock', `update auth.sessions set last_used_at = clock_timestamp(),
+        row_version = row_version + 1 where id = 'fa600000-0000-4000-8000-000000000001'`],
+      holdSeconds: 10, locking: lockedAgainst('auth.sessions', againstWriters) });
+    // 3. The OCR worker's poll (ocr.claim_worker_job_fair joins ehr.documents, every second by default).
+    liveDry.ocr_poll_in_flight = await dryRunWith('an OCR worker poll', {
+      lock: ['ehr.documents', 'AccessShareLock', `select count(*) from ocr.jobs job
+        join ehr.documents document on document.id = job.document_id`],
+      holdSeconds: 10, locking: lockedAgainst('ehr.documents', againstReaders) });
     evidence.checks.live_base_dry_run = liveDry;
   }
   const before = await snapshot(database);
@@ -885,41 +1036,14 @@ try {
   evidence.backup = await artifact('pre-migration.dump');
   evidence.backup_completed_at = new Date().toISOString();
   evidence.checks.pre_migration_integrity = beforeIntegrity;
-  // PostgreSQL superuser ownership can hide FORCE RLS mistakes inside definer
-  // commands. Recreate the schema-migrator ownership boundary on an independent
-  // restored synthetic database; runtime callers retain their exact grants.
+  // The same ownership boundary (giveSchemaToNonSuperuser) on an independent
+  // restored synthetic database, with the baseline records, for the schema's
+  // additional suites.
   restore('hid_owner_check', backupPath);
-  await withClient('hid_owner_check', async client => {
-    const owner = 'hid_synthetic_schema_owner';
-    await client.query(`create role ${owner} nologin nosuperuser nocreatedb nocreaterole noinherit nobypassrls`);
-    const schemas = (await client.query(`select nspname from pg_namespace
-      where nspname not like 'pg_%' and nspname not in ('information_schema','public')`)).rows;
-    for (const {nspname} of schemas) {
-      await client.query(`alter schema ${quote(nspname)} owner to ${owner}`);
-      const tables = (await client.query(`select c.relname,c.relkind from pg_class c
-        join pg_namespace n on n.oid=c.relnamespace join pg_roles r on r.oid=c.relowner
-        where n.nspname=$1 and r.rolname=$2 and c.relkind in ('r','p','v','m','S')
-        order by case when c.relkind='S' then 1 else 0 end,c.relname`, [nspname,admin])).rows;
-      for (const {relname,relkind} of tables) {
-        const kind = relkind==='v' ? 'view' : relkind==='m' ? 'materialized view' : relkind==='S' ? 'sequence' : 'table';
-        await client.query(`alter ${kind} ${quote(nspname)}.${quote(relname)} owner to ${owner}`);
-      }
-      const functions = (await client.query(`select p.oid::regprocedure::text as signature from pg_proc p
-        join pg_namespace n on n.oid=p.pronamespace join pg_roles r on r.oid=p.proowner
-        where n.nspname=$1 and r.rolname=$2 and p.prokind='f'`, [nspname,admin])).rows;
-      for (const {signature} of functions) await client.query(`alter function ${signature} owner to ${owner}`);
-    }
-    assert.deepEqual((await client.query(`select rolsuper,rolbypassrls,rolcanlogin from pg_roles where rolname=$1`, [owner])).rows[0],
-      {rolsuper:false,rolbypassrls:false,rolcanlogin:false});
-    assert.equal((await client.query(`select count(*)::integer n from pg_proc p join pg_roles r on r.oid=p.proowner
-      where p.proname in ('complete_recovery_otp','current_patient_account','patient_self_session','patient_self_profile',
-        'authorize_patient_self','patient_self_access_history','activate_break_glass','enroll_registered_patient')
-        and r.rolname=$1`, [owner])).rows[0].n,8);
-  });
+  const ownerCheck = await giveSchemaToNonSuperuser('hid_owner_check');
   for (const name of additionalSuites) command(`non-superuser definer ownership integration ${name}`, join(pgBindir, 'psql'),
     ['-X', '-d', 'hid_owner_check', '-v', 'ON_ERROR_STOP=1', '-f', join(service, 'database/tests', name)]);
-  evidence.checks.non_superuser_definer_owner = {role:'hid_synthetic_schema_owner',login:false,superuser:false,
-    bypass_rls:false,definer_commands_checked:8,runtime_callers:'exact service roles',suites:additionalSuites};
+  evidence.checks.non_superuser_definer_owner = {...ownerCheck,runtime_callers:'exact service roles',suites:additionalSuites};
   await writeFile(join(evidenceDirectory, 'before-counts-checksums.json'), JSON.stringify(before, null, 2) + '\n');
   await artifact('before-counts-checksums.json');
   process.stdout.write('Synthetic schema, baseline records, and pre-migration backup verified.\n');
