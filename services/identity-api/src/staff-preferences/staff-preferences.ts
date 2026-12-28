@@ -21,8 +21,8 @@ export const STAFF_LANGUAGES = Object.freeze(['en'] as const);
 export const STAFF_SHORTCUTS_MAX = 12;
 
 /**
- * The notice choices, answered and never stored: ORD-11 (0159) is not built
- * and reads no preference, so `served` is false and the save refuses
+ * The notice choices, answered and never stored: ORD-11's notices (0168)
+ * read no preference yet, so `served` is false and the save refuses
  * `notices` (VALIDATION_FAILED). A critical result always notifies.
  */
 export const STAFF_NOTICE_DEFAULTS = Object.freeze({

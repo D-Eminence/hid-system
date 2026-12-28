@@ -14757,7 +14757,9 @@ Headers: `Idempotency-Key`. Body, exactly:
 - `module` must be one of SX-1's module keys (today `patients`,
   `registration`, `accessRequests`, `emergencyAccess`, `triage`,
   `consultation`, `orders`, `lab`, `labResults`, `pharmacy`, `prescriptions`,
-  `migrate`, `outreach`, `admin`, `audit`; more as departments are added).
+  `migrate`, `outreach`, `admin`, `audit`, `billing`, `priceList`,
+  `endOfDay`, `pharmacyStock`, `emergencyBoard`; more as departments are
+  added).
   Only a page, never a patient: an item may carry `module` alone (any other
   field is `VALIDATION_FAILED`), and the database stores only letters, so no
   patient id, Health ID or `matchRef` can be stored.
