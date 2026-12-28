@@ -63,8 +63,25 @@ describe('Identity production database transport', () => {
       process.env.PATIENT_SIGNUP_NETWORK_MAX = value;
       expect(getEnvironment().PATIENT_SIGNUP_NETWORK_MAX).toBe(parsed);
     }
-    // The NIN path's own per-network limit is a separate setting, unchanged.
-    expect(getEnvironment().OTP_RATE_MAX_REQUESTS).toBe(5);
+    // The NIN path's per-network limit is a separate setting.
+    expect(getEnvironment()).toMatchObject({ NIN_START_NETWORK_MAX: 60, OTP_RATE_MAX_REQUESTS: 5 });
+  });
+
+  it('gives the NIN start a per-network ceiling of 60 by default, and falls back to it for an unset, empty or invalid value', () => {
+    production();
+    expect(getEnvironment().NIN_START_NETWORK_MAX).toBe(60);
+    for (const invalid of ['', ' ', '0', '-5', '2.5', 'abc', '1e2', '501', '999999', 'Infinity', 'NaN']) {
+      resetEnvironmentForTests();
+      process.env.NIN_START_NETWORK_MAX = invalid;
+      expect(getEnvironment().NIN_START_NETWORK_MAX).toBe(60);
+    }
+    for (const [value, parsed] of [['1', 1], [' 30 ', 30], ['500', 500]] as const) {
+      resetEnvironmentForTests();
+      process.env.NIN_START_NETWORK_MAX = value;
+      expect(getEnvironment().NIN_START_NETWORK_MAX).toBe(parsed);
+    }
+    // Raising it loosens no other limit.
+    expect(getEnvironment()).toMatchObject({ OTP_RATE_MAX_REQUESTS: 5, PATIENT_SIGNUP_NETWORK_MAX: 1000 });
   });
 
 

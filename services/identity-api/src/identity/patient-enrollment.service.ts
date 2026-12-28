@@ -224,11 +224,11 @@ export class PatientEnrollmentService implements BeforeApplicationShutdown {
     const requestHmac = this.hmac('patient-enrollment-request', idempotencyKey);
     const token = this.hmacBuffer('patient-enrollment-cookie', idempotencyKey).toString('base64url');
     const tokenHmac = this.hmac('patient-enrollment-token', token);
-    const ipHmac = this.networkHmac(remoteIp);
+    const ipHmac = this.networkHmac(remoteIp, 'patient-nin-start-ip');
 
     const preflight = await this.database.withSystemTransaction(correlationId, async (client) => {
       await client.query('select identity.prune_expired_public_patient_enrollments()');
-      const limited = await this.consumeRate(client, 'ip', ipHmac, this.env.OTP_RATE_MAX_REQUESTS);
+      const limited = await this.consumeRate(client, 'ip', ipHmac, this.env.NIN_START_NETWORK_MAX);
       const bound = await client.query<{ bound: boolean }>(
         'select identity.public_patient_nin_already_bound($1) as bound', [lookupHmac]);
       const readiness = await client.query<{ ready: boolean }>(
@@ -362,13 +362,13 @@ export class PatientEnrollmentService implements BeforeApplicationShutdown {
     const challengeId = randomUUID();
     const preflight = await this.database.withSystemTransaction(correlationId, async (client) => {
       // A sign-up's code is charged to the sign-up network bucket; a NIN
-      // enrollment's to the NIN path's, which stays tight (QoreID is paid per
-      // lookup). Neither spends the other's budget.
+      // enrollment's to the NIN path's code bucket. Neither spends the other's
+      // budget, nor that of the NIN start (paid per QoreID check).
       const ipLimited = signup
         ? await this.consumeRate(client, 'ip', this.networkHmac(remoteIp, 'patient-signup-ip'),
           this.env.PATIENT_SIGNUP_NETWORK_MAX)
         : await this.consumeRate(client, 'ip', this.networkHmac(remoteIp),
-          this.env.OTP_RATE_MAX_REQUESTS * 3);
+          this.env.NIN_START_NETWORK_MAX * 3);
       const recipientLimited = await this.consumeRate(client, 'recipient', recipientHmac,
         this.env.OTP_RATE_MAX_REQUESTS);
       const enrollmentLimited = await this.consumeRate(client, 'enrollment',
@@ -781,12 +781,13 @@ export class PatientEnrollmentService implements BeforeApplicationShutdown {
   }
 
   /**
-   * The network bucket of a client address. The NIN path uses
-   * 'patient-enrollment-ip' (also stored with each code); sign-up without a
-   * NIN has its own domain, 'patient-signup-ip', so the two budgets are apart.
+   * The network bucket of a client address, one per budget: the NIN start
+   * ('patient-nin-start-ip'), the NIN path's codes ('patient-enrollment-ip',
+   * also stored with each code) and sign-up without a NIN
+   * ('patient-signup-ip').
    */
   private networkHmac(remoteIp: string | undefined,
-    domain: 'patient-enrollment-ip' | 'patient-signup-ip' = 'patient-enrollment-ip') {
+    domain: 'patient-enrollment-ip' | 'patient-nin-start-ip' | 'patient-signup-ip' = 'patient-enrollment-ip') {
     if (!remoteIp || isIP(remoteIp) === 0) throw new DomainProblem(503,
       'ENROLLMENT_RATE_LIMIT_UNAVAILABLE', 'Enrollment is temporarily unavailable');
     return this.hmac(domain, remoteIp);

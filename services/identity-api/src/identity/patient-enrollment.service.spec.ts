@@ -402,7 +402,7 @@ describe('PatientEnrollmentService', () => {
 
   it('rate limits before provider verification and rejects invalid cookies before charging contact quota', async () => {
     const f = fixture();
-    f.rateCount = 5;
+    f.rateCount = getEnvironment().NIN_START_NETWORK_MAX;
     await expect(f.service.start(nin, requestKey, '203.0.113.10', correlationId))
       .rejects.toMatchObject({ code: 'ENROLLMENT_RATE_LIMITED' });
     expect(f.provider.verifyNin).not.toHaveBeenCalled();
@@ -1416,28 +1416,64 @@ describe('PatientEnrollmentService', () => {
         await expect(signUp(rates, 4, '192.0.2.44')).resolves.toMatchObject({ progress: { stage: 'verify_contact' } });
       });
 
-      it('keeps sign-ups and the NIN start in separate network budgets, the NIN one as tight as before', async () => {
+      const ninStart = (rates: Map<string, EnrollmentRateRow>, ip = sharedIp) => {
+        const f = fixture(undefined, undefined, rates);
+        return { f, started: f.service.start(nin, randomUUID(), ip, correlationId) };
+      };
+
+      it('lets 60 people behind one address start with a NIN and get their codes, and refuses the 61st before the paid check', async () => {
+        expect(getEnvironment().NIN_START_NETWORK_MAX).toBe(60);
+        const rates = new Map<string, EnrollmentRateRow>();
+        for (let index = 0; index < 60; index += 1) {
+          const { f, started } = ninStart(rates);
+          await f.service.startContact((await started).cookie, 'email', `person${index}@example.test`, sharedIp,
+            correlationId);
+          expect(f.provider.verifyNin).toHaveBeenCalledTimes(1);
+          expect(f.notification.deliver).toHaveBeenCalledTimes(1);
+        }
+        // One bucket for the starts, one for the codes.
+        expect(buckets(rates, 'ip')).toEqual([60, 60]);
+        const refused = ninStart(rates);
+        await expect(refused.started).rejects.toMatchObject({ status: 429, code: 'ENROLLMENT_RATE_LIMITED' });
+        expect(refused.f.provider.verifyNin).not.toHaveBeenCalled();
+        // Another address goes on.
+        await expect(ninStart(rates, '192.0.2.44').started).resolves.toMatchObject({ progress: { stage: 'verify_contact' } });
+      });
+
+      it('keeps sign-ups, NIN starts and NIN codes in separate network budgets', async () => {
+        process.env.NIN_START_NETWORK_MAX = '2';
+        resetEnvironmentForTests();
         const rates = new Map<string, EnrollmentRateRow>();
         for (let index = 0; index < 20; index += 1) await signUp(rates, index);
         // After many sign-ups, the NIN start from the same address is not refused for the network.
-        const nin1 = fixture(undefined, undefined, rates);
-        const started = await nin1.service.start(nin, randomUUID(), sharedIp, correlationId);
-        expect(nin1.provider.verifyNin).toHaveBeenCalledTimes(1);
-        await nin1.service.startContact(started.cookie, 'email', 'patient@example.test', sharedIp, correlationId);
-        // The NIN start and its code are charged to the NIN path's bucket, not the sign-up one.
-        expect(buckets(rates, 'ip')).toEqual([2, 40]);
-        // The NIN start still allows OTP_RATE_MAX_REQUESTS (5) charges per network per
-        // window, its code counting in the same bucket: three more starts, then a refusal.
-        for (let attempt = 0; attempt < 3; attempt += 1) {
-          await fixture(undefined, undefined, rates).service.start(nin, randomUUID(), sharedIp, correlationId);
-        }
-        const refused = fixture(undefined, undefined, rates);
-        await expect(refused.service.start(nin, randomUUID(), sharedIp, correlationId))
-          .rejects.toMatchObject({ status: 429, code: 'ENROLLMENT_RATE_LIMITED' });
-        expect(refused.provider.verifyNin).not.toHaveBeenCalled();
-        // A spent NIN budget does not stop a sign-up from that address.
+        const first = ninStart(rates);
+        const { cookie } = await first.started;
+        const code = (index: number) => {
+          const f = fixture(undefined, undefined, rates);
+          return f.service.start(nin, randomUUID(), `192.0.2.${index}`, correlationId).then(({ cookie: own }) =>
+            f.service.startContact(own, 'email', `code${index}@example.test`, sharedIp, correlationId));
+        };
+        await first.f.service.startContact(cookie, 'email', 'patient@example.test', sharedIp, correlationId);
+        // Codes: three times the starts (6). Five more pass, the seventh is refused.
+        for (let index = 1; index <= 5; index += 1) await expect(code(index)).resolves.toHaveProperty('challengeId');
+        await expect(code(6)).rejects.toMatchObject({ status: 429, code: 'ENROLLMENT_RATE_LIMITED' });
+        // Spent codes take nothing from the starts: the second start passes, the third is refused.
+        await expect(ninStart(rates).started).resolves.toMatchObject({ progress: { stage: 'verify_contact' } });
+        const refused = ninStart(rates);
+        await expect(refused.started).rejects.toMatchObject({ status: 429, code: 'ENROLLMENT_RATE_LIMITED' });
+        expect(refused.f.provider.verifyNin).not.toHaveBeenCalled();
+        // Neither spent NIN budget stops a sign-up from that address.
         await expect(signUp(rates, 99)).resolves.toMatchObject({ progress: { stage: 'verify_contact' } });
-        expect(buckets(rates, 'ip')).toEqual([6, 42]);
+      });
+
+      it('leaves the NIN path at five codes per email, whatever the network budget', async () => {
+        const rates = new Map<string, EnrollmentRateRow>();
+        const code = async () => {
+          const { f, started } = ninStart(rates);
+          return f.service.startContact((await started).cookie, 'email', 'patient@example.test', sharedIp, correlationId);
+        };
+        for (let attempt = 0; attempt < 5; attempt += 1) await expect(code()).resolves.toHaveProperty('challengeId');
+        await expect(code()).rejects.toMatchObject({ status: 429, code: 'ENROLLMENT_RATE_LIMITED' });
       });
 
       it('still refuses a sixth code to one email within the window (per-email limit unchanged)', async () => {
