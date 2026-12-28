@@ -48,7 +48,7 @@ begin
                                             where attrelid = 'outreach.registration_sensitive_tests'::regclass
                                               and attname = 'facility_id')])
      or exists (select 1 from pg_roles role_row
-                 where role_row.rolname like 'hid\_%'
+                 where role_row.rolname like 'hid\_%' and not role_row.rolsuper
                    and role_row.oid <> (select relowner from pg_class
                                          where oid = 'outreach.sensitive_test_settings'::regclass)
                    and (has_table_privilege(role_row.oid, 'outreach.sensitive_test_settings', 'SELECT')
