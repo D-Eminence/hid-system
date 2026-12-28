@@ -77,7 +77,10 @@ function adminRefusal(error: unknown, what: string): unknown {
 
 export interface RegistrationListOptions { readonly campaignId?: string; readonly limit?: number; readonly before?: string }
 
-/** The opaque list cursor: base64url of "<created_at in microseconds since epoch>.<id>". */
+/**
+ * The opaque list cursor: base64url of "<created_at in microseconds since epoch>.<id>" (the "Follow-up needed" list's
+ * holds the time its row has been waiting since, sensitive-follow-ups.service.ts).
+ */
 export function encodeRegistrationCursor(micros: string, id: string): string {
   return Buffer.from(`${micros}.${id}`, 'utf8').toString('base64url');
 }
