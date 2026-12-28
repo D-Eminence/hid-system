@@ -198,7 +198,7 @@ insert into auth.accounts (id, subject, email, display_name, status, email_verif
   ('e6a10000-0000-4000-8000-000000000002', 'patient:e6a10000-0000-4000-8000-000000000002', 'e6.n@example.invalid',
    'Nkem Entries', 'active', clock_timestamp(), 'hid'),
   ('e6a10000-0000-4000-8000-000000000004', 'patient:e6a10000-0000-4000-8000-000000000004', 'e6.o@example.invalid',
-   'Ola Entries', 'active', clock_timestamp(), 'hid'),
+   'Obi Entries', 'active', clock_timestamp(), 'hid'),
   ('e6a10000-0000-4000-8000-000000000006', 'staff:e6-doctor', 'e6-doctor@example.invalid',
    'Entries Doctor', 'active', clock_timestamp(), 'hid');
 insert into identity.patients (id, account_id, hid_code, first_name, last_name, full_name, status, source_system) values
@@ -206,8 +206,8 @@ insert into identity.patients (id, account_id, hid_code, first_name, last_name, 
    'Sade Entries', 'active', 'hid'),
   ('e6b10000-0000-4000-8000-000000000002', 'e6a10000-0000-4000-8000-000000000002', 'HID-ENKEMB', 'Nkem', 'Entries',
    'Nkem Entries', 'active', 'hid'),
-  ('e6b10000-0000-4000-8000-000000000004', 'e6a10000-0000-4000-8000-000000000004', 'HID-EWLAAC', 'Ola', 'Entries',
-   'Ola Entries', 'active', 'hid');
+  ('e6b10000-0000-4000-8000-000000000004', 'e6a10000-0000-4000-8000-000000000004', 'HID-EWLAAC', 'Obi', 'Entries',
+   'Obi Entries', 'active', 'hid');
 insert into identity.organizations (id, name, slug) values
   ('e6d10000-0000-4000-8000-000000000001', 'Entries Test Org', 'e6-entries-test-org');
 insert into identity.facilities (id, organization_id, name, code, timezone, active, lifecycle_status) values

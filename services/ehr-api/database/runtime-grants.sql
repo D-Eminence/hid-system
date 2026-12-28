@@ -1580,18 +1580,6 @@ revoke all on function identity.records_processing_write_grant(uuid,text,uuid,uu
   ehr.imported_paper_records_signed(uuid,uuid,uuid), ehr.records_processing_draft_guard(),
   ocr.publications_basis_fixed() from public;
 
--- Records patients add themselves (0181), as that migration grants it (its
--- section 4): SELECT on ehr.patient_entries (forced RLS: active entries in a
--- patient-self or consented clinician read) and the patient's add and
--- withdraw commands to the EHR runtime and the schema test runtime; no write
--- grant on the table. The one-way guard is granted to no role (a trigger
--- needs no EXECUTE to fire). The chunk tables keep their grants below.
-grant select on ehr.patient_entries to hid_ehr_runtime, hid_schema_test_runtime;
-grant execute on function ehr.create_my_patient_entry(text,text,text,date,text,text,text),
-  ehr.withdraw_my_patient_entry(uuid) to hid_ehr_runtime, hid_schema_test_runtime;
-revoke all on function ehr.create_my_patient_entry(text,text,text,date,text,text,text),
-  ehr.withdraw_my_patient_entry(uuid), ehr.patient_entries_guard() from public;
-
 -- Google onboarding capabilities are accountless and only the Identity API
 -- may use their narrow commands. Runtime roles never read provider subjects.
 grant execute on function auth.create_google_onboarding_capability(uuid,char,text),
@@ -2348,3 +2336,15 @@ revoke all on outreach.registration_sensitive_tests, outreach.sensitive_test_set
 revoke all on function outreach.validate_registration_sensitive_tests(),
   outreach.registration_case_sensitive_tests_redact(), outreach.sensitive_test_settings_stamp(),
   outreach.sensitive_tests_enabled(uuid) from public;
+
+-- Records patients add themselves (0181), as that migration grants it (its
+-- section 4): SELECT on ehr.patient_entries (forced RLS: active entries in a
+-- patient-self or consented clinician read) and the patient's add and
+-- withdraw commands to the EHR runtime and the schema test runtime; no write
+-- grant on the table. The one-way guard is granted to no role (a trigger
+-- needs no EXECUTE to fire). The chunk tables keep their grants above.
+grant select on ehr.patient_entries to hid_ehr_runtime, hid_schema_test_runtime;
+grant execute on function ehr.create_my_patient_entry(text,text,text,date,text,text,text),
+  ehr.withdraw_my_patient_entry(uuid) to hid_ehr_runtime, hid_schema_test_runtime;
+revoke all on function ehr.create_my_patient_entry(text,text,text,date,text,text,text),
+  ehr.withdraw_my_patient_entry(uuid), ehr.patient_entries_guard() from public;

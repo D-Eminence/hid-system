@@ -1129,6 +1129,92 @@ begin
 end
 $$;
 
+-- Records patients add themselves (0181), once 0181 is applied: exactly the
+-- grants 0181 and its block of runtime-grants.sql give. The bootstrap revokes
+-- every runtime grant in schema ehr before it applies a file, so a grants file
+-- without that block run after 0181 would take away the EHR runtime's SELECT
+-- on the entries and its EXECUTE on the two commands: the records page, the
+-- staff read and both chats would then fail, while the bootstrap still
+-- reported "provisioned and verified". Here that bootstrap fails instead.
+-- Before 0181 nothing is asked, and a database with only part of 0181 fails.
+do $$
+declare
+  runtimes constant text[] := array['hid_identity_runtime', 'hid_pharmacy_runtime', 'hid_lab_runtime',
+    'hid_ocr_runtime', 'hid_ocr_worker', 'hid_outreach_runtime', 'hid_notification_runtime', 'hid_event_dispatcher'];
+  commands constant text[] := array['ehr.create_my_patient_entry(text,text,text,date,text,text,text)',
+    'ehr.withdraw_my_patient_entry(uuid)'];
+  guard constant text := 'ehr.patient_entries_guard()';
+  callers constant text[] := array['hid_ehr_runtime', 'hid_schema_test_runtime'];
+  role_name text;
+  signature text;
+  owner_oid oid;
+  grantee_names text[];
+  expected_names text[];
+begin
+  if to_regclass('ehr.patient_entries') is null
+     and not exists (select 1 from unnest(commands || guard) as name where to_regprocedure(name) is not null) then
+    return;
+  end if;
+  if to_regclass('ehr.patient_entries') is null then
+    raise exception 'patient entries: ehr.patient_entries is missing (only part of 0181 applied?)';
+  end if;
+  foreach signature in array commands || guard loop
+    if to_regprocedure(signature) is null then
+      raise exception 'patient entries: % is missing (only part of 0181 applied?)', signature;
+    end if;
+  end loop;
+
+  -- The grants: both callers read the entries and run the two commands.
+  foreach role_name in array callers loop
+    if not has_table_privilege(role_name, 'ehr.patient_entries', 'SELECT') then
+      raise exception 'patient entries: % lacks SELECT on ehr.patient_entries (a runtime-grants.sql without 0181''s block, after 0181?)',
+        role_name;
+    end if;
+    foreach signature in array commands loop
+      if not has_function_privilege(role_name, signature, 'EXECUTE') then
+        raise exception 'patient entries: % cannot execute % (a runtime-grants.sql without 0181''s block, after 0181?)',
+          role_name, signature;
+      end if;
+    end loop;
+  end loop;
+
+  -- And no one else: no other direct EXECUTE grant (PUBLIC included), none on the guard, and no other runtime
+  -- through membership.
+  foreach signature in array commands || guard loop
+    select coalesce(array_agg(names.name order by names.name), '{}'::text[]) into grantee_names
+      from (select case when acl.grantee = 0 then 'PUBLIC' else acl.grantee::regrole::text end as name
+              from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
+             where proc.oid = signature::regprocedure and acl.privilege_type = 'EXECUTE'
+               and acl.grantee <> proc.proowner) names;
+    expected_names := case when signature = any (commands) then callers else '{}'::text[] end;
+    if grantee_names is distinct from expected_names then
+      raise exception 'patient entries: EXECUTE on % is held by %, not by % as 0181 grants it',
+        signature, grantee_names, expected_names;
+    end if;
+    foreach role_name in array runtimes loop
+      if has_function_privilege(role_name, signature, 'EXECUTE') then
+        raise exception 'patient entries: % may execute %, which 0181 does not grant it', role_name, signature;
+      end if;
+    end loop;
+  end loop;
+
+  -- The table: no runtime writes it (only the two commands do, as its owner), and none but the two callers (and
+  -- their login roles, members) reads it.
+  select relation.relowner into owner_oid from pg_class relation where relation.oid = 'ehr.patient_entries'::regclass;
+  if exists (select 1 from pg_roles role_row
+              where role_row.rolname like 'hid\_%' and not role_row.rolsuper
+                and not pg_has_role(role_row.oid, owner_oid, 'MEMBER')
+                and (has_table_privilege(role_row.oid, 'ehr.patient_entries',
+                                         'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+                     or has_any_column_privilege(role_row.oid, 'ehr.patient_entries', 'INSERT,UPDATE,REFERENCES')
+                     or (not pg_has_role(role_row.oid, 'hid_ehr_runtime', 'MEMBER')
+                         and not pg_has_role(role_row.oid, 'hid_schema_test_runtime', 'MEMBER')
+                         and has_table_privilege(role_row.oid, 'ehr.patient_entries', 'SELECT')))) then
+    raise exception 'patient entries: a runtime role holds a privilege on ehr.patient_entries that 0181 does not grant it';
+  end if;
+end
+$$;
+
 select
   rolname,
   rolcanlogin,
