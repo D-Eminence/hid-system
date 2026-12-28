@@ -29,11 +29,90 @@ describe('Identity production database transport', () => {
     });
   }
 
+  it('falls back to the outreach Health ID per-volunteer defaults for an unset or invalid value, never 0 or no limit', () => {
+    const defaults = { OUTREACH_HEALTH_ID_VOLUNTEER_WINDOW_MAX: 120, OUTREACH_HEALTH_ID_VOLUNTEER_DAILY_MAX: 1000,
+      OUTREACH_HEALTH_ID_CREATIONS_PER_HOUR: 150 };
+    production();
+    expect(getEnvironment()).toMatchObject(defaults);
+    for (const invalid of ['', ' ', '0', '-5', '2.5', 'abc', '1e3', '999999', 'Infinity', 'NaN']) {
+      resetEnvironmentForTests();
+      Object.assign(process.env, { OUTREACH_HEALTH_ID_VOLUNTEER_WINDOW_MAX: invalid,
+        OUTREACH_HEALTH_ID_VOLUNTEER_DAILY_MAX: invalid, OUTREACH_HEALTH_ID_CREATIONS_PER_HOUR: invalid });
+      expect(getEnvironment()).toMatchObject(defaults);
+    }
+    resetEnvironmentForTests();
+    Object.assign(process.env, { OUTREACH_HEALTH_ID_CREATIONS_PER_HOUR: '1001' });
+    expect(getEnvironment()).toMatchObject({ OUTREACH_HEALTH_ID_CREATIONS_PER_HOUR: 150 });
+    resetEnvironmentForTests();
+    Object.assign(process.env, { OUTREACH_HEALTH_ID_VOLUNTEER_WINDOW_MAX: '300',
+      OUTREACH_HEALTH_ID_VOLUNTEER_DAILY_MAX: ' 1500 ', OUTREACH_HEALTH_ID_CREATIONS_PER_HOUR: '1000' });
+    expect(getEnvironment()).toMatchObject({ OUTREACH_HEALTH_ID_VOLUNTEER_WINDOW_MAX: 300,
+      OUTREACH_HEALTH_ID_VOLUNTEER_DAILY_MAX: 1500, OUTREACH_HEALTH_ID_CREATIONS_PER_HOUR: 1000 });
+  });
+
+  it('gives patient sign-up a per-network ceiling of 1000 by default, and falls back to it for an unset, empty or invalid value', () => {
+    production();
+    expect(getEnvironment().PATIENT_SIGNUP_NETWORK_MAX).toBe(1000);
+    for (const invalid of ['', ' ', '0', '-5', '2.5', 'abc', '1e3', '5001', '999999', 'Infinity', 'NaN']) {
+      resetEnvironmentForTests();
+      process.env.PATIENT_SIGNUP_NETWORK_MAX = invalid;
+      expect(getEnvironment().PATIENT_SIGNUP_NETWORK_MAX).toBe(1000);
+    }
+    for (const [value, parsed] of [['1', 1], [' 30 ', 30], ['5000', 5000]] as const) {
+      resetEnvironmentForTests();
+      process.env.PATIENT_SIGNUP_NETWORK_MAX = value;
+      expect(getEnvironment().PATIENT_SIGNUP_NETWORK_MAX).toBe(parsed);
+    }
+    // The NIN path's per-network limit is a separate setting.
+    expect(getEnvironment()).toMatchObject({ NIN_START_NETWORK_MAX: 60, OTP_RATE_MAX_REQUESTS: 5 });
+  });
+
+  it('gives the NIN start 1,000 a day per network by default, and falls back to it for an unset, empty or invalid value', () => {
+    production();
+    expect(getEnvironment().NIN_START_NETWORK_DAILY_MAX).toBe(1000);
+    for (const invalid of ['', '0', '-5', '2.5', 'abc', '50001', 'Infinity']) {
+      resetEnvironmentForTests();
+      process.env.NIN_START_NETWORK_DAILY_MAX = invalid;
+      expect(getEnvironment().NIN_START_NETWORK_DAILY_MAX).toBe(1000);
+    }
+    resetEnvironmentForTests();
+    process.env.NIN_START_NETWORK_DAILY_MAX = '2000';
+    expect(getEnvironment()).toMatchObject({ NIN_START_NETWORK_DAILY_MAX: 2000, NIN_START_NETWORK_MAX: 60 });
+  });
+
+  it('gives the NIN start a per-network ceiling of 60 by default, and falls back to it for an unset, empty or invalid value', () => {
+    production();
+    expect(getEnvironment().NIN_START_NETWORK_MAX).toBe(60);
+    for (const invalid of ['', ' ', '0', '-5', '2.5', 'abc', '1e2', '501', '999999', 'Infinity', 'NaN']) {
+      resetEnvironmentForTests();
+      process.env.NIN_START_NETWORK_MAX = invalid;
+      expect(getEnvironment().NIN_START_NETWORK_MAX).toBe(60);
+    }
+    for (const [value, parsed] of [['1', 1], [' 30 ', 30], ['500', 500]] as const) {
+      resetEnvironmentForTests();
+      process.env.NIN_START_NETWORK_MAX = value;
+      expect(getEnvironment().NIN_START_NETWORK_MAX).toBe(parsed);
+    }
+    // Raising it loosens no other limit.
+    expect(getEnvironment()).toMatchObject({ OTP_RATE_MAX_REQUESTS: 5, PATIENT_SIGNUP_NETWORK_MAX: 1000 });
+  });
+
+
   it('rejects database URL TLS overrides and a global verification bypass', () => {
     production(); process.env.DATABASE_URL += '?sslmode=no-verify'; resetEnvironmentForTests();
     expect(() => getEnvironment()).toThrow(/must not override/);
     production(); process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0'; resetEnvironmentForTests();
     expect(() => getEnvironment()).toThrow(/cannot be disabled globally/);
+  });
+
+  it('keeps the support Health ID caller optional in production and refuses its local secret there (0109)', () => {
+    production(); resetEnvironmentForTests();
+    expect(getEnvironment().IDENTITY_SUPPORT_CALLER_SUBJECT).toBeUndefined();
+    production(); process.env.IDENTITY_SUPPORT_CALLER_SUBJECT = 'hid:staging:support-api'; resetEnvironmentForTests();
+    expect(getEnvironment().IDENTITY_SUPPORT_CALLER_SUBJECT).toBe('hid:staging:support-api');
+    production(); process.env.IDENTITY_SUPPORT_INTERNAL_SERVICE_TOKEN = 'support-local-development-secret-0123456789';
+    resetEnvironmentForTests();
+    expect(() => getEnvironment()).toThrow(/Local service tokens are forbidden in production/);
   });
 
   it('rejects a production cookie domain and missing Turnstile secret', () => {
@@ -67,6 +146,20 @@ describe('Identity production database transport', () => {
     }); resetEnvironmentForTests();
     expect(getEnvironment().QOREID_ENABLED).toBe(true);
     expect(getEnvironment().QOREID_MAX_RETRIES).toBe(0);
+  });
+
+  it('waits 11 s for QoreID by default (Q118), at most 20 s, when QOREID_TIMEOUT_MS is not set', () => {
+    // A NIN answer often takes longer than 5 s. QoreID charges for a check it finishes even when HID has
+    // stopped waiting, so a short wait made people press again and pay twice (owner, 28 Oct 2026). 11 s (owner
+    // Q118) keeps a desk request's worst case (two waits and the guard's 3 s) inside the gateway's 30 s read
+    // timeout when the database answers or fails at once. Every AWS environment sets 5 s; this default applies
+    // where it is unset (local, CI).
+    production(); resetEnvironmentForTests();
+    expect(getEnvironment().QOREID_TIMEOUT_MS).toBe(11_000);
+    production(); process.env.QOREID_TIMEOUT_MS = '20000'; resetEnvironmentForTests();
+    expect(getEnvironment().QOREID_TIMEOUT_MS).toBe(20_000);
+    production(); process.env.QOREID_TIMEOUT_MS = '20001'; resetEnvironmentForTests();
+    expect(() => getEnvironment()).toThrow(/QOREID_TIMEOUT_MS/);
   });
 
   it('turns emergency-contact delivery on by default in production, every 60 s, and lets it be switched off (main refuses it there)', () => {
@@ -251,6 +344,44 @@ describe('Session lifetimes (patients: owner decision of 2026-10-28)', () => {
     for (const [key, value] of outside) {
       local({ [key]: value });
       expect(() => getEnvironment()).toThrow(new RegExp(`${key}: `));
+    }
+  });
+});
+
+describe('Staff facility selection mode (STAFF_FACILITY_SELECTION_MODE, 0129)', () => {
+  const original = { ...process.env };
+  afterEach(() => {
+    for (const key of Object.keys(process.env)) if (!(key in original)) delete process.env[key];
+    Object.assign(process.env, original);
+    resetEnvironmentForTests();
+  });
+
+  function mode(value: string | undefined): unknown {
+    delete process.env.STAFF_FACILITY_SELECTION_MODE;
+    Object.assign(process.env, {
+      NODE_ENV: 'test', DATABASE_URL: 'postgresql://test:test@localhost/hid',
+      CORS_ORIGINS: 'https://ehr.healthidentitydirectory.com', AUTH_MODE: 'local',
+      AUTH_SIGNING_SECRET: '01234567890123456789012345678901',
+      AUTH_LOGIN_PEPPER: 'abcdefghijklmnopqrstuvwxyz123456',
+    }, value === undefined ? {} : { STAFF_FACILITY_SELECTION_MODE: value });
+    resetEnvironmentForTests();
+    const environment: Record<string, unknown> = getEnvironment();
+    return environment.STAFF_FACILITY_SELECTION_MODE;
+  }
+
+  it('is off (today\'s behaviour) when unset or empty, so an image can ship before 0129', () => {
+    expect(mode(undefined)).toBe('off');
+    expect(mode('')).toBe('off');
+    expect(mode('  ')).toBe('off');
+  });
+
+  it('accepts off, keep and ask', () => {
+    for (const value of ['off', 'keep', 'ask']) expect(mode(value)).toBe(value);
+  });
+
+  it('refuses any other value at boot, naming the setting', () => {
+    for (const value of ['on', 'true', 'false', 'KEEP', ' keep', 'default', 'selected', 'keep,ask']) {
+      expect(() => mode(value)).toThrow(/STAFF_FACILITY_SELECTION_MODE: /);
     }
   });
 });

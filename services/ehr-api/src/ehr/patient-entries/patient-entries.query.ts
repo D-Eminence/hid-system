@@ -16,13 +16,13 @@ export interface PatientEntryItem {
   notes: string | null;
   createdAt: string;
   /**
-   * The record's confirmed photos and files (0117), oldest first; empty while
+   * The record's confirmed photos and files (0183), oldest first; empty while
    * PATIENT_ENTRY_FILES_ENABLED is off (attachPatientEntryDocuments is not run).
    */
   documents: PatientEntryDocumentItem[];
 }
 
-/** One confirmed file on a record the patient added (0117), as the records answer lists it. */
+/** One confirmed file on a record the patient added (0183), as the records answer lists it. */
 export interface PatientEntryDocumentItem {
   id: string;
   fileName: string;
@@ -84,10 +84,10 @@ interface PatientEntryDocumentRow {
 }
 
 /**
- * Fills each listed record's documents with its confirmed files (0117),
+ * Fills each listed record's documents with its confirmed files (0183),
  * oldest first, at most 5 a record, read through the effective view under the
  * reader's row-level security: the patient's own, or a clinician whose access
- * is granted, and never a removed record's (0117's read policy). Only while
+ * is granted, and never a removed record's (0183's read policy). Only while
  * PATIENT_ENTRY_FILES_ENABLED is on: the callers do not run it while off, so
  * nothing names the new objects.
  */
@@ -181,7 +181,7 @@ export function decodePatientEntryCursor(value: string | undefined, patientId: s
  * One page of the patient's active entries, newest first (the date entered,
  * then when it was added, then id), 50 at a time, after `before` when given,
  * with whether there are more and the next page's cursor. Row-level security
- * (0116's read policy) limits the rows to the patient's own session or a
+ * (0181's read policy) limits the rows to the patient's own session or a
  * clinician whose access is granted; withdrawn ones are never read. The date
  * is read as text (node-postgres turns a date into local midnight) and the
  * cursor's time at the microsecond (a JavaScript date keeps milliseconds).
@@ -221,7 +221,7 @@ export function withdrawnPatientEntryChunksSql(chunksTable: string): string {
 /**
  * The statement the chat runs at its next search, while
  * PATIENT_ENTRY_FILES_ENABLED is on, beside withdrawnPatientEntryChunksSql:
- * it deletes this patient's vectors of files (0117) that chat's row-level
+ * it deletes this patient's vectors of files (0183) that chat's row-level
  * security no longer shows as available (a removed record's files), so none
  * is kept once its record is gone. The database suite
  * (patient-entry-documents.integration.sql) runs this exact text.

@@ -4,6 +4,7 @@ import { getEnvironment } from '../config/environment';
 import { IntegrationRuntimeService } from '../integrations/integration-runtime.service';
 import { WEB_PUSH_DELIVERY_TIMEOUT_MS } from '../web-push/web-push-endpoint';
 import type { RecoveryOtpPurpose } from './dto/otp.dto';
+import type { StaffInvitationSite } from '../identity/staff-invitation-site';
 
 export type OtpDeliveryOutcome = 'accepted' | 'definitive_failure' | 'unknown';
 
@@ -74,6 +75,31 @@ export class NotificationOtpClient {
   }
 
   /**
+   * The code that proves a person's email when an outreach volunteer creates
+   * their Health ID (0119): purpose OUTREACH_HEALTH_ID_VERIFY on the OTP route,
+   * email only, with the outreach group's name when it has one (notification-api
+   * says "An outreach team" otherwise) and the code's lifetime in minutes.
+   * Keyed by the challenge, so a retry is never delivered twice. Like any
+   * code: without a delivery plan or a workload token nothing is sent and the
+   * outcome is definitive_failure.
+   */
+  async deliverOutreachHealthIdCode(input: {
+    challengeId: string;
+    recipient: string;
+    code: string;
+    groupName?: string;
+    expiresInMinutes: number;
+    correlationId: string;
+  }): Promise<{ outcome: OtpDeliveryOutcome; provider?: string; safeCode?: string }> {
+    const plan = await this.integrations.deliveryPlan('email').catch(() => null);
+    if (!plan) return { outcome: 'definitive_failure', safeCode: 'delivery_policy_unavailable' };
+    return this.post('otp', `otp:${input.challengeId}`, input.correlationId, {
+      channel: 'email', recipient: input.recipient, code: input.code, purpose: 'OUTREACH_HEALTH_ID_VERIFY',
+      ...(input.groupName ? { groupName: input.groupName } : {}), expiresInMinutes: input.expiresInMinutes, plan,
+    }, OTP_TIMEOUT_MS);
+  }
+
+  /**
    * Emergency-access alert to a verified emergency contact. The body is the
    * owner's fixed field set (full name, the last four characters of the Health
    * ID, clinician, facility and its phone, time) and never the break-glass
@@ -109,7 +135,10 @@ export class NotificationOtpClient {
    * the email says "a facility"). Keyed by the send, so a retry of the same
    * send is not delivered twice. Without a delivery plan nothing is sent
    * (definitive_failure); without a workload token the outcome is unknown,
-   * so the invitation stays pending and can be resent.
+   * so the invitation stays pending and can be resent. `site` is sent only
+   * when given, for a cashier or billing officer (staffInvitationSite): the
+   * staff site of the facility's billing, which notification-api's role alone
+   * cannot tell. Every other invitation's body is as before.
    */
   async deliverStaffInvitation(input: {
     sendId: string;
@@ -117,6 +146,7 @@ export class NotificationOtpClient {
     recipient: string;
     facilityName?: string;
     roleCode: string;
+    site?: StaffInvitationSite;
     token: string;
     code: string;
     expiresAt: Date;
@@ -127,8 +157,8 @@ export class NotificationOtpClient {
     return this.post('staff-invitation', `staff-invitation:${input.sendId}`, input.correlationId, {
       channel: 'email', recipient: input.recipient,
       ...(input.facilityName ? { facilityName: input.facilityName } : {}),
-      roleCode: input.roleCode, invitationId: input.invitationId, token: input.token, code: input.code,
-      expiresAt: input.expiresAt.toISOString(), plan,
+      roleCode: input.roleCode, ...(input.site ? { site: input.site } : {}), invitationId: input.invitationId,
+      token: input.token, code: input.code, expiresAt: input.expiresAt.toISOString(), plan,
     }, OTP_TIMEOUT_MS);
   }
 
@@ -179,6 +209,36 @@ export class NotificationOtpClient {
       channel: 'email', recipient: input.recipient, code: input.code,
       ...(input.firstName ? { firstName: input.firstName } : {}),
       healthId: input.healthId, expiresInMinutes: input.expiresInMinutes, plan,
+    }, OTP_TIMEOUT_MS);
+    if (delivered.safeCode !== 'http_404') return delivered;
+    return this.post('otp', `otp:${input.challengeId}`, input.correlationId, {
+      channel: 'email', recipient: input.recipient, code: input.code, purpose: 'PASSWORD_RESET', plan,
+    }, OTP_TIMEOUT_MS);
+  }
+
+  /**
+   * A staff account's password reset code (owner decision of 17 November
+   * 2026, Q89): the patient code's design, greeting the staff member by first
+   * name, with no Health ID. An older notification-api, which does not serve
+   * this route yet, answers 404 having sent nothing; the code then goes once
+   * through the generic OTP route under the same idempotency key, so the
+   * release order of the two services does not matter. Any other answer is
+   * final: never sent twice.
+   */
+  async deliverStaffPasswordResetCode(input: {
+    challengeId: string;
+    recipient: string;
+    code: string;
+    firstName?: string;
+    expiresInMinutes: number;
+    correlationId: string;
+  }): Promise<{ outcome: OtpDeliveryOutcome; provider?: string; safeCode?: string }> {
+    const plan = await this.integrations.deliveryPlan('email').catch(() => null);
+    if (!plan) return { outcome: 'definitive_failure' };
+    const delivered = await this.post('staff-password-reset-code', `otp:${input.challengeId}`, input.correlationId, {
+      channel: 'email', recipient: input.recipient, code: input.code,
+      ...(input.firstName ? { firstName: input.firstName } : {}),
+      expiresInMinutes: input.expiresInMinutes, plan,
     }, OTP_TIMEOUT_MS);
     if (delivered.safeCode !== 'http_404') return delivered;
     return this.post('otp', `otp:${input.challengeId}`, input.correlationId, {
@@ -323,6 +383,41 @@ export class NotificationOtpClient {
   }
 
   /**
+   * APPT-1 (0156): the generic appointment email ("There is an update to
+   * your appointments"), for every notice kind, to the patient's verified
+   * email. No time, facility, clinic or reason. Keyed
+   * appointment-email:<outbox row id>; the dispatcher retries an
+   * unknown outcome. An older notification-api answers 404, a definitive
+   * non-send.
+   */
+  async deliverAppointmentEmail(input: { emailId: string; recipient: string;
+    kind: 'booked' | 'rescheduled' | 'cancelled' | 'reminder'; correlationId: string;
+  }): Promise<{ outcome: OtpDeliveryOutcome; provider?: string; safeCode?: string }> {
+    const plan = await this.integrations.deliveryPlan('email').catch(() => null);
+    if (!plan) return { outcome: 'unknown', safeCode: 'delivery_policy_unavailable' };
+    return this.post('appointment-notice', `appointment-email:${input.emailId}`, input.correlationId, {
+      channel: 'email', recipient: input.recipient, kind: input.kind, plan,
+    }, OTP_TIMEOUT_MS);
+  }
+
+  /**
+   * APPT-1 (0156): the reminder SMS ("Reminder: you have an appointment at
+   * {facility} on {day} at {time}."), sent only while the Platform control
+   * appointment_sms_reminders_enabled is on (seeded off). Keyed
+   * appointment-sms:<outbox row id>.
+   */
+  async deliverAppointmentReminderSms(input: { smsId: string; recipient: string; facilityName: string;
+    startsAt: Date; correlationId: string;
+  }): Promise<{ outcome: OtpDeliveryOutcome; provider?: string; safeCode?: string }> {
+    const plan = await this.integrations.deliveryPlan('sms').catch(() => null);
+    if (!plan) return { outcome: 'unknown', safeCode: 'delivery_policy_unavailable' };
+    return this.post('appointment-notice', `appointment-sms:${input.smsId}`, input.correlationId, {
+      channel: 'sms', recipient: input.recipient, kind: 'reminder', facilityName: input.facilityName,
+      startsAt: input.startsAt.toISOString(), plan,
+    }, OTP_TIMEOUT_MS);
+  }
+
+  /**
    * E4 (0096): "Your Health ID account is scheduled for deletion" (with the
    * date), "... deletion was cancelled" or "... account was deleted", to the
    * account's verified email: the kind and the date only, never a name, a
@@ -415,8 +510,8 @@ export class NotificationOtpClient {
   }
 
   private async post(path: 'otp' | 'emergency-contact-alert' | 'staff-invitation' | 'patient-welcome'
-    | 'password-reset-code' | 'password-updated' | 'email-change-code' | 'contact-changed'
-    | 'patient-share-invitation' | 'share-received' | 'record-access-alert' | 'account-deletion',
+    | 'password-reset-code' | 'staff-password-reset-code' | 'password-updated' | 'email-change-code' | 'contact-changed'
+    | 'patient-share-invitation' | 'share-received' | 'record-access-alert' | 'account-deletion' | 'appointment-notice',
     idempotencyKey: string, correlationId: string,
     body: Record<string, unknown>, timeoutMs: number,
   ): Promise<{ outcome: OtpDeliveryOutcome; provider?: string; safeCode?: string }> {
@@ -429,8 +524,8 @@ export class NotificationOtpClient {
       this.unavailableTokens += 1;
       this.logger.warn(`Notification workload token unavailable; nothing was sent `
         + `(event=notification_workload_token_unavailable reason=${credential.unavailable} count=${this.unavailableTokens})`);
-      return { outcome: path === 'otp' || path === 'password-reset-code' || path === 'email-change-code'
-        ? 'definitive_failure' : 'unknown',
+      return { outcome: path === 'otp' || path === 'password-reset-code' || path === 'staff-password-reset-code'
+        || path === 'email-change-code' ? 'definitive_failure' : 'unknown',
         safeCode: 'workload_token_unavailable' };
     }
     let response: Response;
@@ -457,7 +552,8 @@ export class NotificationOtpClient {
       // lasts; a code keeps the definitive mapping.
       // A staff invitation likewise: a 401 is Notification's own key fetch, not
       // the address, so it must not count towards the facility's delivery pause.
-      if (path !== 'otp' && path !== 'password-reset-code' && path !== 'email-change-code' && response.status === 401) {
+      if (path !== 'otp' && path !== 'password-reset-code' && path !== 'staff-password-reset-code'
+        && path !== 'email-change-code' && response.status === 401) {
         return { outcome: 'unknown', safeCode: 'http_401' };
       }
       return { outcome: response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429

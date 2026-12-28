@@ -1,6 +1,6 @@
 import { IsInt, IsString, MaxLength } from 'class-validator';
 
-/** What the patient may upload to a record they added (0117, the owner's limits). */
+/** What the patient may upload to a record they added (0183, the owner's limits). */
 export const PATIENT_DOCUMENT_MEDIA_TYPES = ['image/jpeg', 'image/png', 'application/pdf'] as const;
 export type PatientDocumentMediaType = typeof PATIENT_DOCUMENT_MEDIA_TYPES[number];
 export const PATIENT_DOCUMENT_MAX_BYTES = 10_485_760;
@@ -14,7 +14,7 @@ export const PATIENT_DOCUMENT_MESSAGES = {
 } as const;
 
 /**
- * POST ehr/me/patient-entries/:entryId/documents/upload-intents (0117). The
+ * POST ehr/me/patient-entries/:entryId/documents/upload-intents (0183). The
  * shapes are checked here, the exact limits by normalizePatientDocument (400
  * VALIDATION_FAILED naming each field). The server sets the patient, the
  * record, the storage key, the classification and the retention: any other

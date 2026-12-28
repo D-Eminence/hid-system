@@ -23,10 +23,91 @@ export interface LabResourceReference {
   id: string;
 }
 
+/**
+ * The EHR lab request ehr-api asks Lab to accept (POST
+ * /api/v1/lab/work-items/accept-ehr-order), at the exact version the EHR
+ * committed. The test's code pair is both or neither: both null for a test
+ * ordered by its name only (0166, ehr-api's LAB_REQUEST_NAME_ONLY_ENABLED).
+ * A Lab image before 0166 refuses a null pair (400 VALIDATION_FAILED), so
+ * once a name-only request has been sent, lab-api stays at or above 0166's.
+ */
+export interface LabAcceptEhrOrderInput {
+  sourceEhrOrderId: string;
+  sourceEhrOrderVersion: number;
+  sourceEncounterId: string;
+  patientId: string;
+  orderingFacilityId: string;
+  testCodeSystem: string | null;
+  testCode: string | null;
+  testName: string;
+  priority: 'routine' | 'urgent' | 'asap' | 'stat';
+  clinicalIndication?: string;
+  requestedBy: string;
+  /** The EHR row's created_at to the microsecond (UTC text). */
+  requestedAt: string;
+}
+
+/**
+ * A work item as lab-api answers it: GET /api/v1/lab/work-items (its
+ * `items`), GET /api/v1/lab/work-items/:id and the EHR order acceptance. A
+ * work item from another facility's order route (P4c) carries its route card
+ * and never this facility's order id or group (PRIV P4.3).
+ */
+export interface LabWorkItem {
+  id: string;
+  patientId: string;
+  facilityId: string;
+  /** Absent on a work item from another facility's order route. */
+  sourceEhrOrderId?: string;
+  sourceEhrOrderVersion: number;
+  status: 'accepted';
+  priority: 'routine' | 'urgent' | 'asap' | 'stat';
+  acceptedAt: string;
+  version: number;
+  /**
+   * ORD-6 (0169): the EHR order's group, which Lab's validator copied from
+   * the EHR row (lab-api sends none and takes none), so the board can show a
+   * group's tests together. On this facility's own work items only: null for
+   * a request ordered on its own; absent on a routed one.
+   */
+  requestGroupId?: string | null;
+  /** The list's and the read's (not the acceptance answer's). */
+  testName?: string;
+  clinicalIndication?: string | null;
+  accessionId?: string | null;
+  accessionNumber?: string | null;
+  specimenStatuses?: string[];
+  openWork?: boolean;
+  /** lab-api's own shapes (order-route-cards.ts): the route card, and the patient when one may be shown. */
+  orderRoute?: unknown;
+  patient?: unknown;
+}
+
 export interface PatientLabPage {
   records: Array<{id:string;version:string;title:string;recordedAt:string;effectiveAt:string|null;fields:Record<string,unknown>}>;
   nextCursor: string | null;
 }
+
+/** One imported (OCR or external) Lab report with its transcribed observations, as GET /api/v1/lab/imports returns it. */
+export interface LabImportedEvidence {
+  id: string; patientId: string; facilityId: string; sourceType: 'IMPORTED_EXTERNAL'; status: string;
+  externalLabName: string | null; externalReference: string | null;
+  collectedAt: string | null; reportedAt: string | null; receivedAt: string;
+  sourceDocumentId: string; ocrJobId: string | null; extractionId: string | null;
+  validationId: string | null; validationVersion: number | null; publicationId: string | null;
+  version: number; createdAt: string;
+  observations: Array<{ id: string; ordinal: number; testCode: string | null; testName: string; value: string | null;
+    valueText: string | null; unit: string | null; referenceRange: string | null; abnormalFlag: string;
+    reportedAt: string | null; status: string; createdAt: string }>;
+}
+
+export interface LabImportedEvidencePage {
+  records: LabImportedEvidence[];
+  nextCursor: string | null;
+}
+
+/** GET /api/v1/lab/imports page size bounds (lab-api ListLabImportsQueryDto). */
+export const LAB_IMPORT_PAGE_MAX = 50;
 
 export class LabApiProblem extends Error {
   constructor(readonly status: number, readonly payload: unknown) {
@@ -59,6 +140,10 @@ export class LabApiClient {
     return page;
   }
 
+  /**
+   * `input` should be a LabAcceptEhrOrderInput. It is typed `unknown`, as before 0166, so a contract test may send
+   * any body; the type checks nothing here. Callers type their own argument (ehr-api's LabApiService does).
+   */
   acceptEhrOrder(
     input: unknown,
     context: LabRequestContext,
@@ -82,6 +167,27 @@ export class LabApiClient {
       throw new LabApiProblem(502, result);
     }
     return result as LabResourceReference;
+  }
+
+  /**
+   * One patient's imported Lab evidence, newest received first. A staff read
+   * (lab.import.read and the patient's read_records decision), sent with the
+   * user's credentials and no internal caller.
+   */
+  async patientImports(patientId: string, context: LabRequestContext,
+    page: { cursor?: string; limit?: number } = {}, signal?: AbortSignal): Promise<LabImportedEvidencePage> {
+    const query = new URLSearchParams({ patientId });
+    if (page.cursor) query.set('cursor', page.cursor);
+    if (page.limit !== undefined) query.set('limit', String(page.limit));
+    const value = await this.request('/api/v1/lab/imports?' + query.toString(), 'GET', undefined, context,
+      undefined, undefined, signal) as LabImportedEvidencePage;
+    if (!value || !Array.isArray(value.records) || value.records.length > LAB_IMPORT_PAGE_MAX
+      || (value.nextCursor !== null && (typeof value.nextCursor !== 'string' || !/^[a-f0-9-]{36}$/i.test(value.nextCursor)))
+      || value.records.some((record) => !record || typeof record.id !== 'string' || record.patientId !== patientId
+        || !Array.isArray(record.observations))) {
+      throw new LabApiProblem(502, { code: 'INVALID_LAB_IMPORT_RESPONSE' });
+    }
+    return value;
   }
 
   get(path: string, context: LabRequestContext, signal?: AbortSignal): Promise<unknown> {

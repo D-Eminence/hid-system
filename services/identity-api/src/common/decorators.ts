@@ -16,6 +16,16 @@ export const RequirePermissions = (...permissions: string[]): MethodDecorator & 
 export const AuditAction = (action: string): MethodDecorator & ClassDecorator => SetMetadata(AUDIT_ACTION, action);
 export const NoAudit = (): MethodDecorator & ClassDecorator => SetMetadata(NO_AUDIT, true);
 export const AuditFailuresOnly = (): MethodDecorator & ClassDecorator => SetMetadata(AUDIT_FAILURES_ONLY, true);
+export const AUDIT_SUCCESS_BEST_EFFORT = Symbol('AUDIT_SUCCESS_BEST_EFFORT');
+/**
+ * A route whose success has already been committed with its own audit row in
+ * the same database transaction, and whose answer cannot be given again (0120's
+ * create-unclaimed answers a one-time claim code). The interceptor still writes
+ * its post-success audit row, but a failure of that write is logged (route and
+ * correlation id only) and the answer is returned, instead of a 503 that would
+ * lose it. Method-level only; never for a route whose audit is its only record.
+ */
+export const AuditSuccessBestEffort = (): MethodDecorator => SetMetadata(AUDIT_SUCCESS_BEST_EFFORT, true);
 export const DELEGATED_BROWSER_REQUEST = Symbol('DELEGATED_BROWSER_REQUEST');
 /**
  * A route through which another HID service (EHR, OCR, Lab, Pharmacy or
@@ -39,3 +49,24 @@ export const PATIENT_ONLY = Symbol('PATIENT_ONLY');
  */
 export const PatientOnly = (): MethodDecorator & ClassDecorator =>
   applyDecorators(SetMetadata(PATIENT_ONLY, true), PatientAllowed(), FacilityOptional());
+export const ACCOUNT_ONLY_ALLOWED = Symbol('ACCOUNT_ONLY_ALLOWED');
+/**
+ * A route an account-only session (Q88-2: a verified staff login with no
+ * facility membership, signed in on outreach.) may use: "Start an outreach
+ * group" and the session routes that page needs. SecurityGuard refuses an
+ * account-only session on every other route with 403
+ * NO_ACTIVE_FACILITY_MEMBERSHIP before a handler runs.
+ */
+export const AccountOnlyAllowed = (): MethodDecorator & ClassDecorator => SetMetadata(ACCOUNT_ONLY_ALLOWED, true);
+export const SIGNED_OUT_ALLOWED = Symbol('SIGNED_OUT_ALLOWED');
+/**
+ * A route that also answers a request with no live sign-in: product sign-out
+ * (POST /auth/sso/logout, ADR-070), which must still give the browser the
+ * provider's end-session address after its sign-in has already ended. When
+ * the request's access token verifies, every check runs exactly as on any
+ * other route (Origin and CSRF for a cookie write, runtime controls, session
+ * kind). Only when there is no access token, or it does not verify (401),
+ * does SecurityGuard admit the request with no actor; any other fault is
+ * answered as before. The handler then does its own Origin and CSRF checks.
+ */
+export const SignedOutAllowed = (): MethodDecorator => SetMetadata(SIGNED_OUT_ALLOWED, true);

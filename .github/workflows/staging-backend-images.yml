@@ -1,10 +1,12 @@
 name: Staging backend images
+# Pull requests are built and scanned by production-backend-images.yml, under
+# the stricter production policy, so this workflow no longer repeats them. That
+# workflow's pull request check also runs scripts/staging-backend-build.test.mjs
+# and assess_staging_runtime_test.py and triggers on changes to this file.
 on:
-  pull_request:
-    paths: ['services/**', 'packages/**', 'gateway/**', 'scripts/**', 'security/production-runtime-assessment.json', '.github/workflows/staging-backend-images.yml']
   push:
     branches: [staging]
-    paths: ['services/**', 'packages/**', 'gateway/**', 'scripts/**', 'security/production-runtime-assessment.json', '.github/workflows/staging-backend-images.yml']
+    paths: ['services/**', 'packages/**', 'gateway/**', 'scripts/**', 'security/production-runtime-assessment.json', 'security/gateway-runtime.vex.json', 'docs/codes/**', '.github/workflows/staging-backend-images.yml']
   workflow_dispatch:
     inputs:
       component:
@@ -19,7 +21,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   select:
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/staging'
+    if: github.ref == 'refs/heads/staging'
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
@@ -33,10 +35,12 @@ jobs:
       - name: Check component selection and scan guards
         run: |
           node --test scripts/staging-backend-build.test.mjs
+          node --test scripts/tests/node-runtime-base.test.mjs
+          node --test scripts/tests/check-node-image.test.mjs
           python3 -m unittest discover -s scripts -p 'assess_staging_runtime_test.py'
       - id: matrix
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_SHA: ${{ github.event.before }}
           REQUESTED_COMPONENT: ${{ inputs.component || 'changed' }}
         run: node scripts/staging-backend-build.mjs matrix
   build:
@@ -69,6 +73,10 @@ jobs:
         shell: bash
         run: |
           npm --prefix "services/$COMPONENT" ci
+          npm --prefix packages/server-telemetry ci
+          npm --prefix packages/server-telemetry run typecheck
+          npm --prefix packages/server-telemetry test
+          npm --prefix packages/server-telemetry run build
           if [ -x "services/$COMPONENT/node_modules/.bin/tsc" ]; then
             "services/$COMPONENT/node_modules/.bin/tsc" -p packages/api-client/tsconfig.json
           fi
@@ -80,6 +88,8 @@ jobs:
           npm --prefix services/ehr-api ci
           npm --prefix services/lab-api ci
           services/ehr-api/node_modules/.bin/tsc -p packages/api-client/tsconfig.json
+          npm --prefix packages/server-telemetry ci
+          npm --prefix packages/server-telemetry run build
           node services/ehr-api/scripts/test-notification-recipient.mjs
           node services/ehr-api/scripts/test-platform-administration.mjs
           npm --prefix services/ehr-api run build
@@ -87,6 +97,9 @@ jobs:
           node services/ehr-api/scripts/test-patient-evidence-runtime.mjs
       - name: Build ARM64 image without cloud credentials
         run: node scripts/staging-backend-build.mjs build "$COMPONENT"
+      - name: Verify the Node image against node-runtime
+        if: matrix.component != 'gateway'
+        run: node scripts/check-node-image.mjs "$COMPONENT" "hid-ci/$COMPONENT:$GITHUB_SHA"
       - name: Install checksum-verified official Syft and Grype binaries
         run: node scripts/install-staging-scanners.mjs
       - name: Generate final image SPDX SBOM
@@ -103,7 +116,10 @@ jobs:
           scan_status=$?
           set -e
           cp "$BUILD_EVIDENCE_DIR/grype.raw.json" "$BUILD_EVIDENCE_DIR/grype.json"
-          if [ "$scan_status" -eq 2 ]; then
+          if [ "$scan_status" -eq 2 ] && [ "$COMPONENT" = 'gateway' ]; then
+            # Gateway only: the committed, expiring OpenVEX for its exact Alpine OpenSSL packages. Any other High fails.
+            grype "sbom:$BUILD_EVIDENCE_DIR/sbom.spdx.json" --distro "$IMAGE_DISTRO" --vex security/gateway-runtime.vex.json --output json --fail-on high > "$BUILD_EVIDENCE_DIR/grype.json"
+          elif [ "$scan_status" -eq 2 ]; then
             python3 scripts/assess-staging-runtime.py "$COMPONENT" "hid-ci/$COMPONENT:$GITHUB_SHA" "$BUILD_EVIDENCE_DIR/grype.raw.json" "$BUILD_EVIDENCE_DIR"
             grype "sbom:$BUILD_EVIDENCE_DIR/sbom.spdx.json" --distro "$IMAGE_DISTRO" --vex "$BUILD_EVIDENCE_DIR/runtime.vex.json" --output json --fail-on high > "$BUILD_EVIDENCE_DIR/grype.json"
           elif [ "$scan_status" -ne 0 ]; then
@@ -124,6 +140,7 @@ jobs:
             build-evidence/${{ matrix.component }}/runtime-assessment.json
             build-evidence/${{ matrix.component }}/runtime.vex.json
             build-evidence/${{ matrix.component }}/native-inventory.json
+            build-evidence/${{ matrix.component }}/node-image-check.json
           retention-days: 7
           if-no-files-found: warn
       - name: Bind image archive to source, scan and SBOM
@@ -196,5 +213,6 @@ jobs:
             build-evidence/${{ matrix.component }}/grype.raw.json
             build-evidence/${{ matrix.component }}/runtime-assessment.json
             build-evidence/${{ matrix.component }}/runtime.vex.json
+            build-evidence/${{ matrix.component }}/node-image-check.json
           retention-days: 30
           if-no-files-found: error

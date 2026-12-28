@@ -27,6 +27,7 @@ import { registerCacheResetter } from './cacheReset'
 import { BANNED_ACCOUNT_MESSAGE, isBannedAuthMessage } from './securityMessages'
 import {
   canonicalRequest,
+  fetchAndRead,
   fetchWithTimeout,
   getIdentityCsrfToken,
   getSafeSession,
@@ -491,8 +492,11 @@ async function edgeRequest<T>(functionName: string, options: EdgeRequestOptions 
 
   const runRequest = async () => {
     let response: Response
+    let rawBody: string
     try {
-      response = await fetchWithTimeout(url.toString(), requestInit)
+      // The body is read inside the same handling: a read cut off at the
+      // deadline (in Chromium "TypeError: Failed to fetch") is this timeout.
+      ({ response, body: rawBody } = await fetchAndRead(url.toString(), requestInit, answer => answer.text()))
     } catch (error) {
       if (isAbortError(error) || (error instanceof Error && error.message.toLowerCase().includes('took too long'))) {
         throw new HidApiError(408, NETWORK_TIMEOUT_MESSAGE, error, {
@@ -508,7 +512,6 @@ async function edgeRequest<T>(functionName: string, options: EdgeRequestOptions 
       })
     }
 
-    const rawBody = await response.text()
     const parsedPayload = parseApiPayload(rawBody)
 
     const fallbackMessage = rawBody
@@ -1085,8 +1088,8 @@ function toLegacyMedicalRecord(
 async function dataUrlToBlob(dataUrl: string) {
   const match = dataUrl.match(/^data:([^;,]+)?(;base64)?,(.*)$/)
   if (!match) {
-    const response = await fetchWithTimeout(dataUrl)
-    return response.blob()
+    const { body } = await fetchAndRead(dataUrl, {}, answer => answer.blob())
+    return body
   }
 
   const mimeType = match[1] || 'application/octet-stream'
@@ -2200,7 +2203,16 @@ export async function fetchStaffDashboard(options: { forceRefresh?: boolean } = 
   return loadCachedView(`staff-dashboard:${authUserId}`, async () => edgeRequest<HidStaffDashboardResponse>('staff-dashboard'))
 }
 
-export async function accessPatientWithPin(patientIdentifier: string, accessPin: string, durationMinutes = 60, staffDisplayName?: string | null) {
+/**
+ * A patient's Access PIN opens their records for 24 hours, to see and add to
+ * them (owner decision, 10 Nov 2026; database 0122 gives 1440 minutes
+ * whatever duration is asked). The call still asks for 60 minutes, which
+ * identity-api accepts both before 0122's release (at most 60) and after it
+ * (5 to 1440), so this page and identity-api can be released in either order.
+ */
+export const PATIENT_PIN_REQUEST_MINUTES = 60
+
+export async function accessPatientWithPin(patientIdentifier: string, accessPin: string, durationMinutes = PATIENT_PIN_REQUEST_MINUTES, staffDisplayName?: string | null) {
   // Staff identity/display data is derived from the authenticated membership;
   // the legacy caller parameter is retained only to avoid a UI-wide signature
   // change and is intentionally never sent to the server.

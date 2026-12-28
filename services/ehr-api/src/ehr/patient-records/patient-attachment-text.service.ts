@@ -40,7 +40,7 @@ function replaceOnce(text:string,from:string,to:string):string {
 const DOCUMENT_BRANCH="where d.patient_id=$1 and d.status='available'";
 const FILES_END=") select * from files where";
 /**
- * The photos and files the patient added to their own records (0117), as one
+ * The photos and files the patient added to their own records (0183), as one
  * more branch of the patient's query, only while PATIENT_ENTRY_FILES_ENABLED
  * is on (off, the query never names the new objects): confirmed, scanned
  * clean on their bound object (status available), on a record the patient's
@@ -183,7 +183,7 @@ export class PatientAttachmentTextService {
     return {authorize:request=>this.records.authorizeSelf(request),
       transaction:(auth,correlationId,operation)=>this.database.withPatientTransaction(
         auth as Awaited<ReturnType<PatientRecordsService['authorizeSelf']>>,correlationId,operation),
-      // The patient's files (0117) only while PATIENT_ENTRY_FILES_ENABLED is on.
+      // The patient's files (0183) only while PATIENT_ENTRY_FILES_ENABLED is on.
       query:attachmentTextQuery('patient',patientEntryFilesEnabled()),table:kind=>{
         if(kind==='document')return 'ehr.patient_document_extractions';
         if(kind==='patient_entry_document')return 'ehr.patient_entry_document_extractions';

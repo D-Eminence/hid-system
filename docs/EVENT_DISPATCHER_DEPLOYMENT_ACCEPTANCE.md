@@ -85,6 +85,9 @@ container contract and Node engine requirement. Its live registry digest,
 current maintenance status, and operating-system findings require the external
 image build/scan pipeline; no digest was invented here.
 
+Since 2026-12-05 the Node build stages pin `node:22-bookworm-slim` by digest; see
+`docs/STAGING_BACKEND_BUILDS.md`.
+
 ## 5. Root `.dockerignore` and static secret review
 
 The root ignore file excludes `.git`, `.codex`, `.agents`, `node_modules`,

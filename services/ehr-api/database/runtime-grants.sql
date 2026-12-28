@@ -355,6 +355,16 @@ grant usage on schema platform, auth, identity, audit to hid_identity_runtime;
 grant select on auth.accounts, auth.roles, auth.permissions,
   auth.role_permissions, auth.account_roles to hid_identity_runtime;
 grant select, insert, update on auth.sessions to hid_identity_runtime;
+-- A staff member's chosen facility per sign-in (0129, port of main 0089),
+-- exactly as 0129 grants it. The Identity runtime records the choice with the
+-- presented session locked FOR SHARE (its UPDATE on auth.sessions, above) and
+-- reads it for GET /auth/session and POST /auth/refresh; the 0129 guard
+-- refuses deletes, so neither DELETE nor TRUNCATE is granted. No other
+-- service reads the table. The guard runs as the invoker and reads only
+-- auth.sessions, auth.accounts and the workforce tables, which this runtime
+-- already reads.
+grant select, insert, update on auth.session_facility_selection to hid_identity_runtime;
+revoke all on function auth.guard_session_facility_selection_change() from public;
 grant select, insert, update, delete on auth.login_attempts to hid_identity_runtime;
 grant select, insert, update on auth.otp_challenges, auth.otp_rate_limits to hid_identity_runtime;
 -- Recovery start cooldowns (0076): no DELETE; each row is overwritten by the
@@ -493,7 +503,8 @@ grant execute on function platform.current_actor_subject(),platform.current_acco
 grant usage on schema platform, identity, pharmacy to hid_pharmacy_runtime;
 grant select, insert on pharmacy.work_items, pharmacy.work_item_events,
   pharmacy.dispensings, pharmacy.dispensing_reversals,
-  pharmacy.imported_medication_evidence, pharmacy.outbox_events to hid_pharmacy_runtime;
+  pharmacy.imported_medication_evidence, pharmacy.outbox_events,
+  pharmacy.work_item_acceptances to hid_pharmacy_runtime;
 grant usage, select on all sequences in schema pharmacy to hid_pharmacy_runtime;
 grant execute on function platform.current_actor_subject(), platform.current_account_id(),
   platform.current_facility_id(), platform.current_membership_id(), platform.current_correlation_id(),
@@ -514,7 +525,13 @@ grant execute on function platform.current_actor_subject(), platform.current_acc
   platform.current_purpose_of_use(),
   auth.membership_has_permission(text, uuid, uuid, text),
   outreach.context_allows(uuid,text),
-  outreach.registration_campaign_member(uuid,uuid) to hid_outreach_runtime;
+  outreach.registration_campaign_member(uuid,uuid),
+  -- 0121: the registration read policies' once-per-query membership pairs (as registration_campaign_member).
+  outreach.session_campaign_pairs() to hid_outreach_runtime;
+-- Outreach campaigns (0111): a campaign's members by name, and to its admins
+-- who could be added; read by outreach-api alone.
+revoke all on function outreach.campaign_staff(uuid) from public;
+grant execute on function outreach.campaign_staff(uuid) to hid_outreach_runtime;
 -- Outreach RLS policies and its invoker-rights event trigger call
 -- platform.current_account_id() as the runtime, and that SQL function calls
 -- auth.account_id_for_subject(text), which is revoked from PUBLIC below (0074).
@@ -665,7 +682,8 @@ grant select,insert,update on lab.specimens to hid_schema_test_runtime;
 grant select, insert on ehr.prescriptions to hid_schema_test_runtime;
 grant select, insert on pharmacy.work_items, pharmacy.work_item_events,
   pharmacy.dispensings, pharmacy.dispensing_reversals,
-  pharmacy.imported_medication_evidence, pharmacy.outbox_events to hid_schema_test_runtime;
+  pharmacy.imported_medication_evidence, pharmacy.outbox_events,
+  pharmacy.work_item_acceptances to hid_schema_test_runtime;
 grant select, insert, update on outreach.registration_cases to hid_schema_test_runtime;
 grant select, insert, update on outreach.campaigns to hid_schema_test_runtime;
 grant select, insert, delete on outreach.campaign_members to hid_schema_test_runtime;
@@ -722,6 +740,7 @@ grant execute on function platform.current_actor_subject(),
   pharmacy.context_allows(uuid,uuid,text),
   outreach.context_allows(uuid,text),
   outreach.registration_campaign_member(uuid,uuid),
+  outreach.session_campaign_pairs(),
   integration.claim_outbox_events(text,integer,integer,integer),
   integration.record_outbox_delivered(text,uuid,uuid,text,text),
   integration.record_outbox_failure(text,uuid,uuid,text,text,text,boolean,timestamptz,integer),
@@ -1414,6 +1433,10 @@ revoke all on function identity.access_requests_records_processing() from public
 revoke all on function identity.records_processing_direct_care_cover(uuid,text,uuid,uuid,text,timestamptz) from public;
 grant execute on function identity.records_processing_direct_care_cover(uuid,text,uuid,uuid,text,timestamptz)
   to hid_identity_runtime;
+-- Support chat Health ID check (0109): which given Health IDs are issued,
+-- read by Identity's support route alone, for the support-api workload.
+revoke all on function identity.support_health_id_matches(text[]) from public;
+grant execute on function identity.support_health_id_matches(text[]) to hid_identity_runtime;
 -- Document scanning (0105): the scanner's resolve and work-list commands are
 -- granted to hid_document_scanner above and to no other role.
 revoke all on function ehr.resolve_document_scan_target(text, text, text, text),
@@ -1448,42 +1471,114 @@ revoke all on function ocr.facility_page_allowance_state(uuid),
   ocr.record_worker_ai_usage(uuid,uuid,text,integer,bigint,bigint,bigint,bigint,text),
   ocr.facility_ocr_usage(uuid,date) from public;
 revoke all on ocr.facility_page_limits, ocr.page_usage, ocr.ai_usage from public;
+-- Outreach campaign registration (0110): outreach.validate_registration_
+-- campaign_write, the SECURITY DEFINER trigger function 0110 replaces (owner
+-- and ACL kept), is granted to no role; a trigger needs no EXECUTE to fire.
+-- No grant changes: the Outreach runtime still has no UPDATE on
+-- outreach.campaign_members, so it can neither update nor lock a membership.
+revoke all on function outreach.validate_registration_campaign_write() from public;
+-- Outreach organisers (0115), as that migration grants them: the public
+-- sign-up, the signed-in "Start an outreach group", outreach invitations and
+-- support's organiser commands to the Identity runtime; the consent rows, the
+-- organiser status and the support/retention run check (which the outreach
+-- policies call as the querying role) to the Outreach runtime. Everything
+-- else 0115 adds is owner-only.
+revoke all on function
+  identity.outreach_organiser_terms_version(), identity.outreach_group_name_allowed(text),
+  identity.outreach_text_valid(text,integer,integer), identity.outreach_email_valid(text),
+  outreach.privileged_run_active(text), outreach.begin_privileged_run(text), outreach.end_privileged_run(),
+  outreach.organiser_tenant_state(uuid), outreach.organiser_status(),
+  identity.outreach_signup_context(), identity.outreach_email_registered(text),
+  identity.outreach_patient_login(text),
+  identity.start_outreach_organiser_signup(uuid,char,text,text,text,text,text,char,bytea,text,char,char),
+  identity.resend_outreach_organiser_signup_code(uuid,char,char),
+  identity.verify_outreach_organiser_email(uuid,char,char),
+  identity.activate_outreach_organiser(uuid,char,text,text),
+  identity.activate_outreach_organiser_for_account(text,text,text,text,char,bytea,text),
+  identity.create_outreach_invitation(uuid,text,text,char), identity.revoke_outreach_invitation(uuid),
+  identity.record_outreach_invitation_delivery(uuid,text),
+  identity.list_outreach_team(), identity.preview_outreach_invitation(uuid,char),
+  identity.accept_outreach_invitation_with_password(uuid,char,text),
+  identity.accept_outreach_invitation_for_account(uuid,char),
+  identity.admin_list_outreach_organisers(text),
+  identity.admin_suspend_outreach_organiser(uuid,bigint,text),
+  identity.admin_close_outreach_campaign(uuid,bigint,text),
+  identity.admin_appoint_outreach_campaign_admin(uuid,uuid,text),
+  identity.enforce_outreach_tenant_roles(), outreach.enforce_organiser_tenant_rules(),
+  outreach.validate_registration_consent(), outreach.require_registration_consent(),
+  identity.create_outreach_group(uuid,uuid,text,text,text,char,bytea,text,text,text,uuid,boolean),
+  identity.outreach_organiser_actor(), identity.outreach_invitation_for_link(uuid,char),
+  identity.attach_outreach_volunteer(identity.outreach_invitations,uuid,uuid,text),
+  identity.outreach_support_actor(boolean), identity.outreach_support_audit(uuid,uuid,uuid,text,text,text,text,jsonb)
+  from public;
+revoke all on identity.outreach_organisations, identity.outreach_organiser_signups, identity.outreach_invitations,
+  outreach.privileged_runs, outreach.registration_consents from public;
+grant execute on function
+  identity.start_outreach_organiser_signup(uuid,char,text,text,text,text,text,char,bytea,text,char,char),
+  identity.resend_outreach_organiser_signup_code(uuid,char,char),
+  identity.verify_outreach_organiser_email(uuid,char,char),
+  identity.activate_outreach_organiser(uuid,char,text,text),
+  identity.activate_outreach_organiser_for_account(text,text,text,text,char,bytea,text),
+  identity.create_outreach_invitation(uuid,text,text,char), identity.revoke_outreach_invitation(uuid),
+  identity.record_outreach_invitation_delivery(uuid,text),
+  identity.list_outreach_team(), identity.preview_outreach_invitation(uuid,char),
+  identity.accept_outreach_invitation_with_password(uuid,char,text),
+  identity.accept_outreach_invitation_for_account(uuid,char),
+  identity.admin_list_outreach_organisers(text),
+  identity.admin_suspend_outreach_organiser(uuid,bigint,text),
+  identity.admin_close_outreach_campaign(uuid,bigint,text),
+  identity.admin_appoint_outreach_campaign_admin(uuid,uuid,text)
+  to hid_identity_runtime;
+grant select, insert on outreach.registration_consents to hid_outreach_runtime;
+grant execute on function outreach.privileged_run_active(text), outreach.organiser_status() to hid_outreach_runtime;
+grant execute on function outreach.privileged_run_active(text) to hid_schema_test_runtime;
+-- Outreach retention (0116): the sweeper, and support's search and redaction on
+-- request, to the Identity runtime only, never the Outreach runtime.
+revoke all on function outreach.stamp_campaign_closed_at(), outreach.registration_retain_until(outreach.campaigns),
+  outreach.guard_command_idempotency_mutation(), outreach.redact_registration_case(uuid,text,text,uuid),
+  identity.sweep_expired_outreach_registrations(integer), identity.admin_redact_outreach_registration(uuid,text),
+  identity.admin_find_outreach_registrations(uuid,text,text), outreach.registration_phone_key(text)
+  from public;
+revoke all on outreach.registration_redactions from public;
+grant execute on function identity.sweep_expired_outreach_registrations(integer),
+  identity.admin_redact_outreach_registration(uuid,text), identity.admin_find_outreach_registrations(uuid,text,text)
+  to hid_identity_runtime;
 
--- Records patients add themselves (0116), as that migration grants it (its
--- section 4): SELECT on ehr.patient_entries (forced RLS: active entries in a
--- patient-self or consented clinician read) and the patient's add and
--- withdraw commands to the EHR runtime and the schema test runtime; no write
--- grant on the table. The one-way guard is granted to no role (a trigger
--- needs no EXECUTE to fire). The chunk tables keep their grants below.
-grant select on ehr.patient_entries to hid_ehr_runtime, hid_schema_test_runtime;
-grant execute on function ehr.create_my_patient_entry(text,text,text,date,text,text,text),
-  ehr.withdraw_my_patient_entry(uuid) to hid_ehr_runtime, hid_schema_test_runtime;
-revoke all on function ehr.create_my_patient_entry(text,text,text,date,text,text,text),
-  ehr.withdraw_my_patient_entry(uuid), ehr.patient_entries_guard() from public;
--- Photos and files on the records patients add (0117), as that migration
--- grants it (its section 5): SELECT on the files, their scan events and the
--- effective view (forced RLS: a readable record's confirmed files, and the
--- patient's own) and the patient's intent and confirm commands to the EHR
--- runtime and the schema test runtime; SELECT, INSERT and UPDATE on the
--- chat's extractions to the EHR runtime, as 0069 grants
--- ehr.patient_document_extractions; the scanner's resolve, work-list and
--- append commands to hid_document_scanner alone; no write grant on the files
--- or the scan events. The one-way guard is granted to no role.
-grant select on ehr.patient_entry_documents, ehr.patient_entry_document_scan_events,
-  ehr.patient_entry_documents_effective to hid_ehr_runtime, hid_schema_test_runtime;
-grant execute on function ehr.create_my_patient_entry_document_intent(uuid,text,text,bigint,text,text,text,text,text),
-  ehr.complete_my_patient_entry_document(uuid,uuid,text,bigint,text) to hid_ehr_runtime, hid_schema_test_runtime;
-grant select, insert, update on ehr.patient_entry_document_extractions to hid_ehr_runtime;
-grant execute on function ehr.resolve_patient_entry_document_scan_target(text,text,text,text),
-  ehr.list_patient_entry_documents_awaiting_scan(integer,integer,text),
-  ehr.append_patient_entry_document_scan_event(uuid,text,text,text,text,text,text,text,text,text)
-  to hid_document_scanner;
-revoke all on function ehr.create_my_patient_entry_document_intent(uuid,text,text,bigint,text,text,text,text,text),
-  ehr.complete_my_patient_entry_document(uuid,uuid,text,bigint,text),
-  ehr.resolve_patient_entry_document_scan_target(text,text,text,text),
-  ehr.list_patient_entry_documents_awaiting_scan(integer,integer,text),
-  ehr.append_patient_entry_document_scan_event(uuid,text,text,text,text,text,text,text,text,text),
-  ehr.patient_entry_documents_guard() from public;
+-- OCR source deletion after 7 days (0112): the OCR worker lists the
+-- documents due, counts them (due, and overdue), claims each one
+-- (source_deleting) before deleting every S3 version of its source, then
+-- purges the document's OCR content. The shared reckoning
+-- ocr.source_deletion_due and the three replaced trigger functions are
+-- granted to no role. 0112 makes the same grants.
+grant usage on schema ocr to hid_ocr_worker;
+grant execute on function ocr.list_worker_source_deletions(integer),
+  ocr.worker_source_deletion_backlog(),
+  ocr.claim_worker_source_deletion(uuid,text),
+  ocr.purge_worker_source_document(uuid,integer,text) to hid_ocr_worker;
+revoke all on function ocr.source_deletion_due(uuid),
+  ocr.list_worker_source_deletions(integer),
+  ocr.worker_source_deletion_backlog(),
+  ocr.claim_worker_source_deletion(uuid,text),
+  ocr.purge_worker_source_document(uuid,integer,text) from public;
+-- Records processing, draft publication (0113, owner decision of 2026-11-11):
+-- the dedicated records-processing write grant check is called by the OCR API
+-- (hid_ocr_runtime, inherited by hid_ocr_api_runtime; it needs USAGE on the
+-- identity schema for that one function, and no identity table privilege)
+-- and the EHR API; the "Imported paper records" encounter is found or created
+-- by the EHR API alone (SECURITY INVOKER, under its row-level security). The
+-- patient-self policy on ehr.encounters calls the signed-note test, so the
+-- two roles that read encounters (as for ehr.patient_self_context above) may
+-- execute it. The flag, draft-guard and publication-basis trigger functions
+-- are granted to no role. 0113 makes the same grants.
+grant usage on schema identity to hid_ocr_runtime;
+grant execute on function identity.records_processing_write_grant(uuid,text,uuid,uuid)
+  to hid_ocr_runtime, hid_ehr_runtime;
+grant execute on function ehr.imported_paper_records_encounter(uuid) to hid_ehr_runtime;
+grant execute on function ehr.imported_paper_records_signed(uuid,uuid,uuid) to hid_ehr_runtime, hid_schema_test_runtime;
+revoke all on function identity.records_processing_write_grant(uuid,text,uuid,uuid),
+  ehr.imported_paper_records_encounter(uuid), ehr.encounters_imported_paper_records_fixed(),
+  ehr.imported_paper_records_signed(uuid,uuid,uuid), ehr.records_processing_draft_guard(),
+  ocr.publications_basis_fixed() from public;
 
 -- Google onboarding capabilities are accountless and only the Identity API
 -- may use their narrow commands. Runtime roles never read provider subjects.
@@ -1527,3 +1622,754 @@ grant execute on function ehr.staff_chat_context(uuid,uuid,uuid,uuid) to hid_ehr
 grant select,insert,update on ehr.staff_chat_state to hid_ehr_runtime;
 grant select,insert,delete on ehr.staff_chat_messages,ehr.staff_evidence_chunks to hid_ehr_runtime;
 grant select,insert,update on ehr.staff_attachment_extractions,ehr.staff_document_extractions to hid_ehr_runtime;
+
+-- Sign-up fields (0114), as that migration grants them: the states list, the
+-- desk's case contact (forced RLS: the case's facility, written by the desk
+-- member who created the case) and the facility-held patient contact (forced
+-- RLS: the case's facility, staff with identity.registration.write or
+-- .approve, a copy of the case's own contact), select and insert only (their
+-- only change is the owner's erasure),
+-- facility sign-up's 11-argument code command and the facility
+-- administrator's profile read and save, to the Identity runtime and the
+-- schema test runtime. identity.facility_profiles and the helpers
+-- (department codes, the JSON reader, the guards, the activation copy
+-- trigger) are granted to no role. 0086's 7-argument code command keeps its
+-- grant above.
+grant select on identity.nigeria_states to hid_identity_runtime, hid_schema_test_runtime;
+grant select, insert on identity.registration_case_contacts to hid_identity_runtime, hid_schema_test_runtime;
+grant select, insert on identity.patient_facility_contacts to hid_identity_runtime, hid_schema_test_runtime;
+grant execute on function
+  identity.begin_self_service_provider_enrollment(text,text,text,uuid,char,text,text,jsonb,text,bytea,text),
+  identity.read_facility_profile(),
+  identity.set_facility_profile(bigint,jsonb,text,char)
+  to hid_identity_runtime, hid_schema_test_runtime;
+revoke all on function identity.facility_department_codes(),
+  identity.facility_departments_valid(text[]),
+  identity.facility_profile_editable_fields(),
+  identity.facility_profile_from_json(jsonb),
+  identity.facility_profile_json(identity.facility_profiles),
+  identity.guard_facility_profile_mutation(),
+  identity.guard_facility_contact_erasure(),
+  identity.assert_facility_contact_eraser(),
+  identity.erase_patient_facility_contacts(uuid, text),
+  identity.erase_registration_case_contact(uuid, text),
+  identity.erase_facility_contacts_on_account_deletion(),
+  identity.copy_signup_profile_to_facility(),
+  identity.begin_self_service_provider_enrollment(text,text,text,uuid,char,text,text,jsonb,text,bytea,text),
+  identity.read_facility_profile(),
+  identity.set_facility_profile(bigint,jsonb,text,char) from public;
+revoke all on identity.facility_profiles, identity.nigeria_states, identity.registration_case_contacts,
+  identity.patient_facility_contacts from public;
+
+-- Outreach screening (0118), as that migration grants it: the Outreach
+-- runtime reads, records and updates a registration's screening (no delete:
+-- only a retention or support redaction deletes it, as the owner). The
+-- validation and redaction trigger functions are granted to no role.
+grant select, insert, update on outreach.registration_screenings to hid_outreach_runtime;
+revoke all on outreach.registration_screenings from public;
+revoke all on function outreach.validate_registration_screening(), outreach.registration_case_area_guard(),
+  outreach.registration_case_screening_redact() from public;
+
+-- Allergies a facility records and allergy-warning acknowledgements (0117),
+-- as that migration grants them (its section 4). Forced RLS on both tables;
+-- no DELETE (rows are never deleted).
+grant select, insert, update on ehr.recorded_allergies to hid_ehr_runtime, hid_schema_test_runtime;
+grant select, insert on ehr.prescription_allergy_acknowledgements to hid_ehr_runtime, hid_schema_test_runtime;
+
+-- Assisted Health ID at an outreach (0119), as that migration grants it: the
+-- Identity runtime's registration read, code start, delivery failure, open
+-- code and confirmation; the Outreach runtime's read of the Health IDs created
+-- for registrations it can see. The two tables, the eligibility check and the
+-- immutability trigger are granted to no role.
+grant execute on function identity.outreach_health_id_registration(uuid),
+  identity.outreach_health_id_start(uuid,uuid,text,char,bytea,char,text,char,text,integer,integer),
+  identity.outreach_health_id_delivery_failed(uuid), identity.outreach_health_id_open_challenge(uuid),
+  identity.outreach_health_id_confirm(uuid,uuid,char,text,text)
+  to hid_identity_runtime, hid_schema_test_runtime;
+grant execute on function identity.outreach_registration_health_ids_for(uuid[])
+  to hid_outreach_runtime, hid_schema_test_runtime;
+revoke all on identity.outreach_health_id_challenges, identity.outreach_registration_health_ids from public;
+revoke all on function identity.outreach_registration_health_ids_immutable(), identity.outreach_health_id_eligible(uuid),
+  identity.outreach_health_id_scrub_challenges(integer), identity.outreach_health_id_redacted_case()
+  from public;
+
+-- Health IDs created at outreach with no contact (0120), as that migration
+-- grants them: the Identity runtime's creation and counts; the Outreach
+-- runtime's read (replaced by 0120 to add created_via). The claim codes and
+-- the claim scrub (function and redaction trigger) are granted to no role.
+grant execute on function identity.outreach_health_id_create_unclaimed(uuid,text,bytea,char,text,char,text,text),
+  identity.outreach_health_id_counts()
+  to hid_identity_runtime, hid_schema_test_runtime;
+grant execute on function identity.outreach_registration_health_ids_for(uuid[])
+  to hid_outreach_runtime, hid_schema_test_runtime;
+revoke all on identity.outreach_health_id_claims from public;
+revoke all on function identity.outreach_health_id_scrub_claims(integer),
+  identity.outreach_health_id_claim_redacted_case() from public;
+
+-- Sealed QA tenant (0123): identity.patients' registration read calls the two QA member helpers as the reader, so
+-- those two go to the Identity runtime and the schema test runtime (the emergency-contact check Identity asks is
+-- 0098's, already granted above). Nothing to the EHR, Lab, Pharmacy or Notification runtimes; no grant on
+-- identity.sealed_qa_members; the other helpers, the install, the demo patient logins' move and the trigger
+-- functions are granted to no role.
+grant execute on function identity.sealed_qa_ids(text),
+  identity.sealed_qa_facility(uuid)
+  to hid_identity_runtime, hid_schema_test_runtime;
+revoke all on function identity.sealed_qa_ids(text),
+  identity.sealed_qa_facility(uuid),
+  identity.sealed_qa_patient(uuid),
+  identity.sealed_qa_account(uuid),
+  identity.sealed_qa_recipient(text),
+  identity.sealed_qa_install(),
+  identity.sealed_qa_members_not_demo(),
+  identity.demo_members_never_qa(),
+  identity.consent_grants_sealed_qa(),
+  identity.staff_memberships_sealed_qa(),
+  identity.account_roles_sealed_qa(),
+  identity.patient_share_invitations_sealed_qa(),
+  identity.patient_contact_changes_sealed_qa(),
+  identity.qoreid_quota_counters_sealed_qa(),
+  identity.patient_emergency_contacts_sealed_qa(),
+  identity.outreach_organisations_sealed_qa(),
+  identity.outreach_invitations_sealed_qa(),
+  identity.demo_patient_logins_move() from public;
+
+-- Patient details on this facility's own lab and pharmacy work (0124), as
+-- that migration grants them (its section 2): the Lab reader to the Lab
+-- runtime and the Pharmacy reader to the Pharmacy runtime, each also to the
+-- schema test runtime; nothing to the EHR, Identity, OCR, Outreach or
+-- Notification runtimes, and no table privilege to anyone (both read
+-- identity.patients as its owner).
+grant execute on function lab.work_item_patient_cards(uuid[]) to hid_lab_runtime, hid_schema_test_runtime;
+grant execute on function pharmacy.work_item_patient_cards(uuid[]) to hid_pharmacy_runtime, hid_schema_test_runtime;
+revoke all on function lab.work_item_patient_cards(uuid[]), pharmacy.work_item_patient_cards(uuid[]) from public;
+
+-- Prescription strength, form, duration, quantity and priority for the
+-- pharmacy (0125), as that migration grants them (its section 2): the
+-- Pharmacy reader to the Pharmacy runtime and the schema test runtime;
+-- nothing to the EHR, Lab, Identity, OCR, Outreach or Notification runtimes
+-- (it reads pharmacy.work_items and ehr.record_versions as its owner). The
+-- seven new ehr.prescriptions columns need no grant: the EHR runtime's
+-- privileges on that table above are table-wide.
+grant execute on function pharmacy.work_item_prescription_details(uuid[]) to hid_pharmacy_runtime, hid_schema_test_runtime;
+revoke all on function pharmacy.work_item_prescription_details(uuid[]) from public;
+
+-- The kinds and active products of an organisation for the staff sign-in gate (0126, owner decisions Q90 and Q91):
+-- the Identity runtime's staff context reads them once per membership, as it reads
+-- identity.organization_self_service_state. To the Identity runtime alone; nothing to any other runtime; no grant on
+-- the application, product or organisation tables.
+grant execute on function identity.organization_staff_kinds(uuid) to hid_identity_runtime;
+revoke all on function identity.organization_staff_kinds(uuid) from public;
+
+-- Single sign-on on auth., the product side (0127, hid-system#142's 0102,
+-- ADR-070), exactly as 0127 grants it. The Identity runtime records a sign-in's single sign-on
+-- provenance with the sign-in, and reads it for back-channel logout and the
+-- patient recent-sign-in check; the 0127 guard admits only the root session
+-- of a staff or patient sign-in of the client's kind and refuses any change,
+-- so neither UPDATE nor DELETE is granted. It records spent sign-in
+-- transactions and logout tokens, by digest, and removes those past their
+-- acceptance. No other service reads either table. The guard runs as the
+-- invoker and reads only auth.sessions, which this runtime already reads.
+grant select, insert on auth.session_single_sign_on to hid_identity_runtime;
+grant select, insert, delete on auth.sso_spent_tokens to hid_identity_runtime;
+revoke all on function auth.guard_session_single_sign_on_change() from public;
+
+-- Registration at the front desk without a NIN (0130, ID-2, owner Q106 of
+-- 18 November 2026), exactly as 0130 grants it: the desk command and the
+-- approver command to the Identity runtime alone. No runtime role has any
+-- privilege on identity.no_nin_case_writes or
+-- identity.desk_registration_phone_lookups (both are written and read only by
+-- the two commands as their owner), and no new table privilege is granted.
+grant execute on function identity.register_patient_without_nin(uuid, text, text, date, text, text, text, bytea, bytea, text, text, text, text, text),
+  identity.review_patient_without_nin(uuid, bigint, text, uuid, text, text, text, text) to hid_identity_runtime;
+revoke all on function identity.register_patient_without_nin(uuid, text, text, date, text, text, text, bytea, bytea, text, text, text, text, text),
+  identity.review_patient_without_nin(uuid, bigint, text, uuid, text, text, text, text),
+  identity.forget_desk_registration_phone_lookup() from public;
+revoke all on identity.no_nin_case_writes, identity.desk_registration_phone_lookups from public;
+
+-- Opening this facility's own patient without a PIN (0131, ID-4, owner Q101
+-- of 18 November 2026), exactly as 0131 grants it: the command to the
+-- Identity runtime alone. identity.own_facility_basis is the command's (and
+-- a later search's) helper and is granted to no runtime role.
+grant execute on function identity.open_own_facility_patient(text, uuid) to hid_identity_runtime;
+revoke all on function identity.open_own_facility_patient(text, uuid), identity.own_facility_basis(uuid, uuid) from public;
+
+-- Staff patient search (0132, ID-3a and ID-3b, owner decisions of 18
+-- November 2026), exactly as 0132 grants it: the search and the matchRef
+-- resolver to the Identity runtime alone. No runtime role has any privilege
+-- on identity.patient_search_refs (only the two functions read and write it,
+-- as its owner).
+grant execute on function identity.staff_patient_search(text, text, text, date, text, text[], text, text),
+  identity.resolve_patient_search_ref(text, text),
+  identity.activate_break_glass_by_match_ref(text, text, integer) to hid_identity_runtime;
+revoke all on function identity.staff_patient_search(text, text, text, date, text, text[], text, text),
+  identity.resolve_patient_search_ref(text, text),
+  identity.activate_break_glass_by_match_ref(text, text, integer) from public;
+revoke all on identity.patient_search_refs from public;
+
+-- The waiting list (0135, EHR-C7, owner decisions of 18 November 2026),
+-- exactly as 0135 grants it: check-in, the list and the stage and assignee
+-- change to the EHR runtime alone. No runtime role has any privilege on
+-- ehr.visit_queue (only these functions read and write it, as its owner),
+-- and the card helper is executed by no role.
+grant execute on function ehr.visit_queue_check_in(text, uuid),
+  ehr.visit_queue_list(boolean),
+  ehr.visit_queue_update(uuid, bigint, text, smallint, boolean, uuid, boolean) to hid_ehr_runtime;
+revoke all on function ehr.visit_queue_check_in(text, uuid),
+  ehr.visit_queue_list(boolean),
+  ehr.visit_queue_update(uuid, bigint, text, smallint, boolean, uuid, boolean),
+  ehr.visit_queue_cards(uuid[], uuid, uuid, uuid) from public;
+revoke all on ehr.visit_queue from public;
+
+-- QoreID NIN checks asked once per NIN (0137, Q109), exactly as 0137 grants
+-- them: the Identity runtime begins a check (the stored answer, a wait, a hold
+-- or the lease to ask QoreID), records its outcome as the lease holder, keeps a
+-- stored record it used at least 30 days from that use (Q115), and its
+-- patient lifecycle sweeper erases expired rows and the answers for a NIN whose
+-- patient's login was deleted; also the schema test runtime. Nothing to any
+-- other runtime; no grant on identity.qoreid_nin_checks or on the erasure test,
+-- which the commands call as their owner.
+grant execute on function identity.begin_qoreid_nin_check(char, char, boolean, text, uuid, integer),
+  identity.finish_qoreid_nin_check(char, uuid, text, char, boolean, bytea, text, integer),
+  identity.keep_qoreid_nin_record(char, text),
+  identity.prune_qoreid_nin_checks(integer) to hid_identity_runtime, hid_schema_test_runtime;
+revoke all on function identity.begin_qoreid_nin_check(char, char, boolean, text, uuid, integer),
+  identity.finish_qoreid_nin_check(char, uuid, text, char, boolean, bytea, text, integer),
+  identity.keep_qoreid_nin_record(char, text),
+  identity.prune_qoreid_nin_checks(integer), identity.qoreid_nin_check_erased(char),
+  identity.qoreid_nin_record_used(char, text) from public;
+revoke all on identity.qoreid_nin_checks from public;
+
+-- This facility's own pharmacy and lab work (0133, ORD-2, owner decisions of
+-- 18 and 19 November 2026), exactly as 0133 grants it: the send, its staffed
+-- test and the withdrawal to the EHR runtime; the session's half of the
+-- own-work test to the Lab and Pharmacy runtimes, and each kind's row's half
+-- to that kind's runtime only (the own-work policies of the work items and
+-- their chain call them, with the querying role's privileges, as 0086's
+-- context_allows): identity.pharmacy_work_patient_allows to the Pharmacy
+-- runtime, identity.lab_work_patient_allows to the Lab runtime; the own-work
+-- access check and the list's states to their runtimes, and the withdrawn
+-- items reader (D14) to the Pharmacy runtime; each also to the schema test
+-- runtime. The helpers identity.facility_work_member_allows and
+-- pharmacy.own_work_source_prescription, and the trigger functions
+-- ehr.own_pharmacy_send_withdrawn_on_change (the withdrawal),
+-- pharmacy.claim_prescription_work_item,
+-- pharmacy.claim_prescription_dispensing and pharmacy.refuse_claim_key_change
+-- (D14's claims and their key) and identity.list_own_work_patient (D15's
+-- list), are executed by no role: the
+-- functions and the triggers that call them run them as their owner. No role
+-- has any privilege on pharmacy.own_prescription_sends,
+-- pharmacy.prescription_item_claims or identity.own_work_patients.
+grant execute on function ehr.send_prescription_to_own_pharmacy(uuid, bigint),
+  ehr.withdraw_own_pharmacy_send(uuid), ehr.own_pharmacy_staffed() to hid_ehr_runtime, hid_schema_test_runtime;
+grant execute on function identity.facility_work_session_membership(text),
+  identity.pharmacy_work_patient_allows(uuid, uuid, uuid, text),
+  pharmacy.own_work_access_for(text, uuid, text),
+  pharmacy.own_work_item_states(uuid[]),
+  pharmacy.own_withdrawn_work_items() to hid_pharmacy_runtime, hid_schema_test_runtime;
+grant execute on function identity.facility_work_session_membership(text),
+  identity.lab_work_patient_allows(uuid, uuid, uuid, text),
+  lab.own_work_access_for(text, uuid, text),
+  lab.own_work_item_bases(uuid[]) to hid_lab_runtime, hid_schema_test_runtime;
+revoke all on function identity.facility_work_member_allows(text, uuid, uuid, text),
+  identity.facility_work_session_membership(text),
+  identity.pharmacy_work_patient_allows(uuid, uuid, uuid, text),
+  identity.lab_work_patient_allows(uuid, uuid, uuid, text),
+  pharmacy.own_work_source_prescription(uuid, uuid, uuid),
+  ehr.send_prescription_to_own_pharmacy(uuid, bigint),
+  ehr.withdraw_own_pharmacy_send(uuid),
+  pharmacy.own_work_access_for(text, uuid, text),
+  pharmacy.own_work_item_states(uuid[]),
+  pharmacy.own_withdrawn_work_items(),
+  lab.own_work_access_for(text, uuid, text),
+  lab.own_work_item_bases(uuid[]),
+  ehr.own_pharmacy_send_withdrawn_on_change(),
+  ehr.own_pharmacy_staffed(),
+  pharmacy.claim_prescription_work_item(),
+  pharmacy.claim_prescription_dispensing(),
+  pharmacy.refuse_claim_key_change(),
+  identity.list_own_work_patient() from public;
+revoke all on pharmacy.own_prescription_sends, pharmacy.prescription_item_claims, identity.own_work_patients from public;
+
+-- The sealed QA tenant's pharmacist and lab scientist at QA Hospital (0134):
+-- its install is the owner's alone.
+revoke all on function identity.sealed_qa_hospital_work_staff_install() from public;
+
+-- A NIN verified later and linked at this facility's desk (0138, ID-6),
+-- exactly as 0138 grants: the precheck and the link to the Identity and
+-- schema test runtimes, no other; no grant on identity.patient_nin_links.
+grant execute on function identity.patient_nin_link_precheck(uuid, char, text, char),
+  identity.link_patient_nin(uuid, uuid, char, bytea, text, char, text, boolean, text, char)
+  to hid_identity_runtime, hid_schema_test_runtime;
+revoke all on function identity.patient_nin_link_precheck(uuid, char, text, char),
+  identity.link_patient_nin(uuid, uuid, char, bytea, text, char, text, boolean, text, char) from public;
+revoke all on identity.patient_nin_links from public;
+
+-- Adding or removing one staff role (0139, SX-4, owner decision Q129 A),
+-- exactly as 0139 grants them: the administrator's and support's commands
+-- and the two licence reads, to the Identity runtime alone. The helpers they
+-- call run only inside them, as their owner.
+grant execute on function
+  identity.add_facility_staff_role(uuid,bigint,text,text,text,text,text,text,character),
+  identity.remove_facility_staff_role(uuid,bigint,text,text),
+  identity.admin_add_facility_staff_role(uuid,uuid,bigint,text,text,text,text,text,text,character),
+  identity.admin_remove_facility_staff_role(uuid,uuid,bigint,text,text,text,character),
+  identity.list_facility_staff_licences(),
+  identity.admin_list_facility_staff_licences(uuid) to hid_identity_runtime;
+revoke all on function
+  identity.add_facility_staff_role(uuid,bigint,text,text,text,text,text,text,character),
+  identity.remove_facility_staff_role(uuid,bigint,text,text),
+  identity.admin_add_facility_staff_role(uuid,uuid,bigint,text,text,text,text,text,text,character),
+  identity.admin_remove_facility_staff_role(uuid,uuid,bigint,text,text,text,character),
+  identity.list_facility_staff_licences(),
+  identity.admin_list_facility_staff_licences(uuid),
+  identity.staff_role_change_roles(uuid),
+  identity.staff_role_change_member(uuid,uuid,uuid,boolean),
+  identity.staff_role_change_apply(identity.staff_facility_memberships,bigint,text,text,text,text,text,text,uuid,uuid,text),
+  identity.staff_role_licences(uuid) from public;
+
+-- The open patient a staff sign-in keeps across a reload (0140, SX-8),
+-- exactly as 0140 grants: the Identity runtime only.
+grant select, insert, update, delete on auth.session_open_patient to hid_identity_runtime;
+revoke all on function auth.guard_session_open_patient_change() from public;
+revoke all on function auth.session_open_patient_target_exists(uuid) from public;
+grant execute on function auth.session_open_patient_target_exists(uuid) to hid_identity_runtime;
+
+-- Consultation drafts (0141, EHR-C6, owner decision Q126 A), exactly as 0141
+-- grants them: the table under its author-only policies (no DELETE: discard
+-- is ehr.discard_consultation_draft), the author check the policies call,
+-- the author's list, the sweeper, discard and the on-demand expiry, to the
+-- EHR runtime alone. The table's owner policies are the owner's; no runtime
+-- role is a member of the owner. The session helper and the legal-hold check
+-- are run only by 0141's own functions (the hold check is platform.legal_holds'
+-- owner's, with EXECUTE for 0141's owner alone).
+grant select, insert, update on ehr.consultation_drafts to hid_ehr_runtime;
+revoke delete on ehr.consultation_drafts from hid_ehr_runtime;
+grant execute on function ehr.list_my_consultation_drafts(), ehr.sweep_consultation_drafts(integer),
+  ehr.is_consultation_draft_author(uuid, uuid, uuid), ehr.discard_consultation_draft(uuid, uuid),
+  ehr.expire_my_consultation_draft(uuid, uuid) to hid_ehr_runtime;
+revoke all on ehr.consultation_drafts from public;
+revoke all on function ehr.list_my_consultation_drafts(), ehr.sweep_consultation_drafts(integer),
+  ehr.is_consultation_draft_author(uuid, uuid, uuid), ehr.guard_consultation_draft(),
+  ehr.discard_consultation_draft(uuid, uuid), ehr.expire_my_consultation_draft(uuid, uuid),
+  ehr.consultation_draft_session(), ehr.consultation_draft_held(uuid, uuid) from public;
+
+-- "Ordered by me" (0143, MY-1), exactly as 0143 grants it: the list to the EHR
+-- runtime alone. The order tables' counting policies are the owner's; no
+-- runtime role is a member of the owner.
+grant execute on function ehr.list_my_orders(text[], boolean, date, timestamptz, text, uuid, integer) to hid_ehr_runtime;
+revoke all on function ehr.list_my_orders(text[], boolean, date, timestamptz, text, uuid, integer) from public;
+-- Its counting marker: the table is the owner's only; the marker check is run
+-- by every role that reads the order tables (their policies call it).
+revoke all on ehr.my_orders_scans from public;
+grant execute on function ehr.my_orders_scan_open() to public;
+
+-- Unknown patient records (0145, ID-7), exactly as 0145 grants them: the
+-- six commands and reads and the record kind to the Identity runtime, the waiting list's record
+-- kinds to the EHR runtime; the record table, its cancel-check marker table
+-- and the helpers are the owner's. The cancel check's marker test is run by
+-- every role that reads the clinical tables (their policies call it).
+grant execute on function
+  identity.create_unknown_patient(uuid, text, text, integer, text, bytea, text, text, text),
+  identity.list_unknown_patients(text, integer, timestamp with time zone, uuid),
+  identity.read_unknown_patient(uuid),
+  identity.identify_unknown_patient(uuid, bigint, text, text, date, text, text, bytea, bytea, text, text, text),
+  identity.decide_unknown_patient(uuid, text, bigint, text, text, text),
+  identity.review_unknown_patient(uuid), identity.patient_record_kind(uuid) to hid_identity_runtime;
+grant execute on function ehr.visit_queue_record_kinds(uuid[]) to hid_ehr_runtime;
+grant execute on function ehr.unknown_patient_cancel_scan_open() to public;
+revoke all on identity.unknown_patients, ehr.unknown_patient_cancel_scans from public;
+revoke all on function
+  identity.create_unknown_patient(uuid, text, text, integer, text, bytea, text, text, text),
+  identity.list_unknown_patients(text, integer, timestamp with time zone, uuid),
+  identity.read_unknown_patient(uuid),
+  identity.identify_unknown_patient(uuid, bigint, text, text, date, text, text, bytea, bytea, text, text, text),
+  identity.decide_unknown_patient(uuid, text, bigint, text, text, text),
+  identity.review_unknown_patient(uuid), identity.patient_record_kind(uuid),
+  ehr.visit_queue_record_kinds(uuid[]),
+  identity.unknown_patient_actor(text),
+  identity.unknown_patient_audit(text, uuid, uuid, uuid, uuid, text, text, text, uuid, text, jsonb),
+  identity.unknown_patient_cards(uuid[]), identity.unknown_patient_missing_reason(uuid, uuid),
+  identity.refuse_nin_for_unknown_patient(), identity.refuse_login_for_unknown_patient(),
+  identity.refuse_registration_for_unknown_patient() from public;
+
+-- A pharmacist accepts a prescription before dispensing (0144, ORD-4, owner
+-- decision Q125 B of 19 November 2026), exactly as 0144 grants it: SELECT and
+-- INSERT on pharmacy.work_item_acceptances to the Pharmacy runtime and the
+-- schema test runtime, with the other Pharmacy tables above (as
+-- pharmacy.dispensings; no UPDATE or DELETE: its rows are never changed);
+-- the steps reader (0133 D10's states, whether the item was sent
+-- automatically, and its pharmacist's acceptance) to the same two. The
+-- acceptance's insert trigger function, pharmacy.validate_work_item_acceptance,
+-- is executed by no role: its trigger runs it as its owner (the owner of
+-- pharmacy.validate_dispensing, the role 0133 D5's ehr.prescriptions policies
+-- name). The replaced pharmacy.validate_work_item_event keeps its ACL.
+grant execute on function pharmacy.own_work_item_steps(uuid[]) to hid_pharmacy_runtime, hid_schema_test_runtime;
+revoke all on function pharmacy.own_work_item_steps(uuid[]), pharmacy.validate_work_item_acceptance() from public;
+revoke all on pharmacy.work_item_acceptances from public;
+
+-- A change after dispensing reaches the pharmacy (0148, Q132 A: owner
+-- decision Q132 A of 19 November 2026, coordinator decision 1 of 20 November
+-- 2026), exactly as 0148 grants it: the reader of the changes recorded after
+-- a work item's first dispensing,
+-- pharmacy.work_item_changes_after_dispensing (the latest shown change, its
+-- time and the number of shown changes, for the items the session may read),
+-- to the Pharmacy runtime and the schema test runtime. The trigger function
+-- pharmacy.prescription_change_after_dispensing is executed by no role: the
+-- trigger prescriptions_pharmacy_change_after_dispensing on ehr.prescriptions
+-- runs it as its owner (the owner of pharmacy.validate_dispensing). No role
+-- holds any privilege on pharmacy.prescription_changes_after_dispensing (it is
+-- in none of the table grants above): only those two owner-run functions
+-- write and read it, as 0133's sends and claims.
+grant execute on function pharmacy.work_item_changes_after_dispensing(uuid[]) to hid_pharmacy_runtime, hid_schema_test_runtime;
+revoke all on function pharmacy.work_item_changes_after_dispensing(uuid[]), pharmacy.prescription_change_after_dispensing() from public;
+revoke all on pharmacy.prescription_changes_after_dispensing from public;
+
+-- The national medicine and lab-test lists (0149, ORD-7 of the Akos EHR
+-- plan, first slice; design note on hid-system#258, 23 November 2026, and
+-- Rahman's reviews), exactly as 0149 grants and revokes them: the two
+-- searches and the status to the EHR runtime and the schema test runtime;
+-- no privilege for any runtime on the four tables (the versions, the two
+-- lists and the retired ids), the query helper, the versions' guard or the
+-- two lists' insert trigger functions (fixed ids and sealed versions), which
+-- their triggers run as the inserting role, the tables' owner.
+grant execute on function ehr.search_catalog_medicines(text, integer, text, text),
+  ehr.search_catalog_lab_tests(text, integer),
+  ehr.catalog_status() to hid_ehr_runtime, hid_schema_test_runtime;
+revoke all on function ehr.search_catalog_medicines(text, integer, text, text),
+  ehr.search_catalog_lab_tests(text, integer),
+  ehr.catalog_status(),
+  ehr.catalog_search_query(text),
+  ehr.catalog_versions_guard(),
+  ehr.catalog_medicine_id_fixed(),
+  ehr.catalog_lab_test_id_fixed() from public;
+revoke all on ehr.catalog_versions, ehr.catalog_medicines, ehr.catalog_lab_tests, ehr.catalog_retired_codes
+  from public;
+
+-- The ICD-11 diagnosis search (0152, ORD-9 of the Akos EHR plan, first
+-- slice; design note on hid-system#258, 23 November 2026), exactly as 0152
+-- grants and revokes it: the search to the EHR runtime and the schema test
+-- runtime; no privilege for any runtime on the diagnosis list or on its
+-- insert trigger function (sealed releases), which its trigger runs as the
+-- inserting role, the table's owner. The catalogue status keeps 0149's
+-- grants.
+grant execute on function ehr.search_catalog_diagnoses(text, integer) to hid_ehr_runtime, hid_schema_test_runtime;
+revoke all on function ehr.search_catalog_diagnoses(text, integer), ehr.catalog_diagnosis_not_sealed() from public;
+revoke all on ehr.catalog_diagnoses from public;
+
+-- Recent diagnoses (0153, ORD-9 of the Akos EHR plan, second slice, first
+-- part; sizing note on hid-system#258, 23 November 2026), exactly as 0153
+-- grants them: the record and the read to the EHR runtime and the schema
+-- test runtime; no privilege on the table for any runtime (row-level
+-- security on, no policy: only the two functions, as its owner, use it).
+grant execute on function ehr.record_recent_diagnosis(text, text, text), ehr.recent_diagnoses(integer)
+  to hid_ehr_runtime, hid_schema_test_runtime;
+revoke all on function ehr.record_recent_diagnosis(text, text, text), ehr.recent_diagnoses(integer) from public;
+revoke all on ehr.clinician_recent_diagnoses from public;
+
+-- Prescription refills (0154, ORD-12: owner decision Q131 A of 19 November
+-- 2026; the clinical owner's answers to Rahman's review on hid-system#258,
+-- 23 November 2026), exactly as 0154 grants it: the reader of an own work
+-- item's refills, pharmacy.work_item_refills (refills allowed, fills
+-- recorded, whether a refill is open and why not, for the own items the
+-- session may read), and the reader of the own items whose refill is open
+-- now, pharmacy.open_refill_work_items (their ids, for the work list), to
+-- the Pharmacy runtime and the schema test runtime; nothing to the EHR, Lab,
+-- Identity, OCR, Outreach or Notification runtimes (they read
+-- pharmacy.work_items, ehr.prescriptions and pharmacy.dispensings as their
+-- owner, the owner of pharmacy.validate_dispensing). The two new columns
+-- (ehr.prescriptions.refills_allowed, pharmacy.dispensings.fill_number) need
+-- no grant: the table privileges above are table-wide.
+-- The replaced pharmacy.validate_dispensing and
+-- pharmacy.claim_prescription_dispensing keep their ACLs (executed by no
+-- role).
+grant execute on function pharmacy.work_item_refills(uuid[]), pharmacy.open_refill_work_items()
+  to hid_pharmacy_runtime, hid_schema_test_runtime;
+revoke all on function pharmacy.work_item_refills(uuid[]), pharmacy.open_refill_work_items() from public;
+-- The refills' last day (0154 R8, the clinical owner's decision D9 of 24
+-- November 2026), ehr.prescription_refills_end_on: to the two runtimes that
+-- may write ehr.prescriptions (the EHR runtime and the schema test runtime),
+-- because PostgreSQL runs the expression of the open refills' index
+-- (ehr.prescriptions_refills_facility_idx) as the role that inserts or
+-- updates a prescription with refills; nothing to PUBLIC. The refill scan
+-- marker (0154 R9, decision D8), as 0143's: the table pharmacy.refill_scans
+-- is the owner's only; its test pharmacy.refill_scan_open() is run by every
+-- role that reads ehr.prescriptions (the policy prescriptions_scan_refills
+-- calls it), so PUBLIC may execute it.
+grant execute on function ehr.prescription_refills_end_on(timestamptz, smallint, integer, text, date)
+  to hid_ehr_runtime, hid_schema_test_runtime;
+revoke all on function ehr.prescription_refills_end_on(timestamptz, smallint, integer, text, date) from public;
+revoke all on pharmacy.refill_scans from public;
+grant execute on function pharmacy.refill_scan_open() to public;
+
+-- Appointments (0155, APPT-1 of Release D; built at the recommended options
+-- Q-APPT-1 A, Q-APPT-2 A, Q-APPT-5 A and Q-APPT-6 A, not yet answered by the
+-- owner), exactly as 0155 grants and revokes them: booking, the day list, one
+-- appointment, one patient's list, reschedule, cancel, no-show, check-in,
+-- bookable staff, the clinics and the default length to the EHR runtime only.
+-- No privilege for any runtime on ehr.appointment_settings,
+-- ehr.appointment_clinics, ehr.appointments or ehr.appointment_events (only
+-- these functions read and write them, as their owner), and none on the card,
+-- caller, audit and idempotency helpers or the history's immutability trigger.
+grant execute on function
+  ehr.appointment_book(text, uuid, text, uuid, uuid, timestamptz, integer, text, text, text, text),
+  ehr.appointment_list(date, uuid, uuid, text[], integer, timestamptz, timestamptz, uuid),
+  ehr.appointment_read(uuid),
+  ehr.appointment_patient_list(uuid),
+  ehr.appointment_reschedule(uuid, bigint, timestamptz, integer, uuid, boolean, text, text, text),
+  ehr.appointment_cancel(uuid, bigint, text, text, text),
+  ehr.appointment_mark_no_show(uuid, bigint, text, text),
+  ehr.appointment_check_in(uuid, bigint, boolean, text, text, text),
+  ehr.appointment_bookable_staff(),
+  ehr.appointment_clinic_list(boolean),
+  ehr.appointment_clinic_save(uuid, bigint, text, text, integer, boolean, boolean, text, text),
+  ehr.appointment_settings_read(),
+  ehr.appointment_settings_save(bigint, integer, text, text) to hid_ehr_runtime;
+revoke all on function
+  ehr.appointment_book(text, uuid, text, uuid, uuid, timestamptz, integer, text, text, text, text),
+  ehr.appointment_list(date, uuid, uuid, text[], integer, timestamptz, timestamptz, uuid),
+  ehr.appointment_read(uuid),
+  ehr.appointment_patient_list(uuid),
+  ehr.appointment_reschedule(uuid, bigint, timestamptz, integer, uuid, boolean, text, text, text),
+  ehr.appointment_cancel(uuid, bigint, text, text, text),
+  ehr.appointment_mark_no_show(uuid, bigint, text, text),
+  ehr.appointment_check_in(uuid, bigint, boolean, text, text, text),
+  ehr.appointment_bookable_staff(),
+  ehr.appointment_clinic_list(boolean),
+  ehr.appointment_clinic_save(uuid, bigint, text, text, integer, boolean, boolean, text, text),
+  ehr.appointment_settings_read(),
+  ehr.appointment_settings_save(bigint, integer, text, text),
+  ehr.appointment_cards(uuid[], uuid, uuid, uuid),
+  ehr.appointment_caller(text[], text[]),
+  ehr.appointment_audit(text, uuid, uuid, uuid, uuid, text, text, uuid, text, text, text, text, jsonb),
+  ehr.appointment_idempotency(uuid, text, text),
+  ehr.appointment_events_immutable() from public;
+revoke all on ehr.appointment_settings, ehr.appointment_clinics, ehr.appointments, ehr.appointment_events from public;
+-- The history's identity sequence (sequence_no): 0155 grants nothing on it and
+-- only the history's owner uses it, but the schema-wide grants above (USAGE and
+-- SELECT on all sequences in schema ehr, to hid_ehr_runtime and to
+-- hid_schema_test_runtime) would give both its last_value, a platform-wide
+-- count of appointment events, and nextval. Taken back here, after them.
+revoke all on sequence ehr.appointment_events_sequence_no_seq from hid_ehr_runtime, hid_schema_test_runtime;
+
+-- Appointment notices, reminders, the portal list and the call list (0156,
+-- APPT-1 of Release D; built at the recommended options Q-APPT-3 A and
+-- Q-APPT-7 A, not yet answered by the owner), exactly as 0156 grants and
+-- revokes them: the reminder sweep and the patient's own list to the EHR
+-- runtime; the call list and the email and SMS senders' claim and record to
+-- the Identity runtime (only Identity holds the contact key and sends mail).
+-- No privilege for any runtime on ehr.appointment_email_outbox or
+-- ehr.appointment_sms_outbox, and none on the notice helper or its trigger.
+grant execute on function
+  ehr.appointment_send_reminders(integer),
+  ehr.appointment_my_list(uuid, text, integer, timestamptz, uuid) to hid_ehr_runtime;
+grant execute on function
+  identity.appointment_call_list(date, uuid, uuid),
+  identity.appointment_sms_claim(text, integer),
+  identity.appointment_sms_record(uuid, text, text, text),
+  identity.appointment_email_claim(text, integer, integer),
+  identity.appointment_email_record(uuid, text, text, text) to hid_identity_runtime;
+revoke all on function
+  ehr.appointment_send_reminders(integer),
+  ehr.appointment_my_list(uuid, text, integer, timestamptz, uuid),
+  identity.appointment_call_list(date, uuid, uuid),
+  identity.appointment_sms_claim(text, integer),
+  identity.appointment_sms_record(uuid, text, text, text),
+  identity.appointment_email_claim(text, integer, integer),
+  identity.appointment_email_record(uuid, text, text, text),
+  ehr.appointment_notice(uuid, text, timestamptz),
+  ehr.appointment_events_notify() from public;
+revoke all on ehr.appointment_email_outbox, ehr.appointment_sms_outbox from public;
+
+-- Patient billing release 1 with pharmacy point-of-care stock (BILL-1,
+-- 0157-0162), exactly as those files grant and revoke them: the commercial
+-- schema's command and read functions (SECURITY DEFINER; each checks the
+-- member's code at the session facility) to the EHR runtime and the schema
+-- test runtime; the work items' bills to the Lab and Pharmacy runtimes; the
+-- stock and counter-sale functions to the Pharmacy runtime. No runtime holds
+-- any privilege on a commercial table or on the pharmacy stock tables, the
+-- helpers or the hook functions of 0162, which their triggers run as their
+-- owner.
+grant usage on schema commercial to hid_ehr_runtime, hid_pharmacy_runtime, hid_lab_runtime, hid_schema_test_runtime;
+grant execute on function commercial.billing_switched_on(boolean),
+  commercial.audit_refusal(text, text, text, uuid, text), commercial.settings_get(),
+  commercial.settings_put(jsonb, bigint, boolean, boolean, text, text),
+  commercial.catalogue_list(text, text, boolean, integer), commercial.catalogue_create(jsonb, text, text),
+  commercial.catalogue_update(uuid, jsonb, bigint, text, text), commercial.catalogue_unpriced_codes(),
+  commercial.bill_list(text, text, text, date, integer), commercial.bill_summary(date), commercial.bill_get(uuid),
+  commercial.bill_create(jsonb, text, text), commercial.bill_line_add(uuid, jsonb, bigint, text, text),
+  commercial.bill_line_cancel(uuid, uuid, text, bigint, text, text), commercial.bill_void(uuid, text, bigint, text, text),
+  commercial.bill_defer(uuid, text, text, text, text), commercial.bill_attach_patient(uuid, text, text, text),
+  commercial.hmo_cover_cancel(uuid, uuid, text, bigint, text, text), commercial.outstanding(integer, integer),
+  commercial.hmo_receivables(uuid, integer), commercial.work_item_bills(text, uuid[]),
+  commercial.day_current(uuid), commercial.day_open(uuid, bigint, text, text),
+  commercial.day_close(uuid, bigint, text, bigint, text, text), commercial.day_list(date, boolean),
+  commercial.payment_record(uuid, jsonb, bigint, text, text), commercial.payment_confirm(uuid, uuid, bigint, text, text),
+  commercial.payment_void(uuid, uuid, text, bigint, uuid, text, text), commercial.receipt(uuid, uuid),
+  commercial.payment_record_online(uuid, bigint, text) to hid_ehr_runtime, hid_schema_test_runtime;
+grant execute on function commercial.work_item_bills(text, uuid[]) to hid_pharmacy_runtime, hid_lab_runtime;
+grant execute on function commercial.billing_switched_on(boolean), commercial.audit_refusal(text, text, text, uuid, text)
+  to hid_pharmacy_runtime;
+grant execute on function pharmacy.stock_list(text, text, integer),
+  pharmacy.stock_settings_put(uuid, text, integer, bigint, text, text), pharmacy.stock_receive(jsonb, text, text),
+  pharmacy.stock_adjust(jsonb, text, text), pharmacy.stock_movement_list(uuid, integer),
+  pharmacy.counter_sale_create(jsonb, text, text), pharmacy.sale_hand_over(uuid, bigint, text, text),
+  pharmacy.stock_for_codes(jsonb) to hid_pharmacy_runtime, hid_schema_test_runtime;
+
+-- The emergency department board (0163, ED-1 of Release D; built at the
+-- recommended options Q-ED-1 A, Q-ED-3 A, Q-ED-4 A, Q-ED-5 A, Q-ED-6 A and
+-- Q-ED-7 A, not yet answered by the owner), exactly as 0163 grants and revokes
+-- them: arrival, the board, one record, triage, move, the visit link, the
+-- disposition, leave, cancel, the waiting list's helper and the waiting
+-- list's update while the board is switched off to the EHR runtime only. No privilege for any runtime on ehr.ed_attendances,
+-- ehr.ed_attendance_events or the history's sequence (only these functions
+-- read and write them, as their owner), and none on the card, caller, audit and idempotency helpers, the
+-- history's immutability trigger or the waiting-list close mirror. 0164 (who
+-- holds the four codes) adds no grant.
+grant execute on function
+  ehr.ed_arrive(text, uuid, text, timestamptz, smallint, text, text, text),
+  ehr.ed_board(boolean),
+  ehr.ed_read(uuid),
+  ehr.ed_triage(uuid, bigint, smallint, text, boolean, text, text),
+  ehr.ed_move(uuid, bigint, text, uuid, boolean, text, text),
+  ehr.ed_link_visit(uuid, bigint, uuid, text, text),
+  ehr.ed_record_disposition(uuid, bigint, text, text, uuid, text, text, text, text),
+  ehr.ed_leave(uuid, bigint, text, text),
+  ehr.ed_cancel(uuid, bigint, text, text, text),
+  ehr.visit_queue_ed_attendances(uuid[]),
+  ehr.visit_queue_ed_board_off_update(uuid, bigint, text, smallint, boolean, uuid, boolean) to hid_ehr_runtime;
+revoke all on function
+  ehr.ed_arrive(text, uuid, text, timestamptz, smallint, text, text, text),
+  ehr.ed_board(boolean),
+  ehr.ed_read(uuid),
+  ehr.ed_triage(uuid, bigint, smallint, text, boolean, text, text),
+  ehr.ed_move(uuid, bigint, text, uuid, boolean, text, text),
+  ehr.ed_link_visit(uuid, bigint, uuid, text, text),
+  ehr.ed_record_disposition(uuid, bigint, text, text, uuid, text, text, text, text),
+  ehr.ed_leave(uuid, bigint, text, text),
+  ehr.ed_cancel(uuid, bigint, text, text, text),
+  ehr.visit_queue_ed_attendances(uuid[]),
+  ehr.visit_queue_ed_board_off_update(uuid, bigint, text, smallint, boolean, uuid, boolean),
+  ehr.ed_cards(uuid[], uuid, uuid, uuid, boolean),
+  ehr.ed_caller(text, text[]),
+  ehr.ed_audit(text, uuid, uuid, uuid, uuid, text, text, uuid, text, text, text, text, jsonb),
+  ehr.ed_idempotency(uuid, text, text),
+  ehr.ed_attendance_events_immutable(),
+  ehr.visit_queue_ed_close_mirror(),
+  ehr.visit_queue_ed_guard() from public;
+revoke all on ehr.ed_attendances, ehr.ed_attendance_events from public;
+-- The history's identity sequence (sequence_no): 0163 grants nothing on it and
+-- only the history's owner uses it, but the schema-wide grants above (USAGE and
+-- SELECT on all sequences in schema ehr, to hid_ehr_runtime and to
+-- hid_schema_test_runtime) would give both its last_value, a platform-wide
+-- count of ED history events, and nextval. Taken back here, after them.
+revoke all on sequence ehr.ed_attendance_events_sequence_no_seq from public, hid_ehr_runtime, hid_schema_test_runtime;
+
+-- A facility's own medicines and lab tests (0165, ORD-7 of the Akos EHR plan,
+-- third slice; design note on hid-system#258, 26 November 2026), exactly as
+-- 0165 grants them: SELECT, INSERT and UPDATE on the facility items to the
+-- EHR runtime and no DELETE (row-level security, forced, ties each row to the
+-- session's facility, account and membership); the write check its insert
+-- and update policies call, ehr.facility_item_write_allowed(), to the EHR
+-- runtime alone (a policy wrapper); the facility search to the EHR runtime
+-- and the schema test runtime. The guard is executed by no role: its trigger
+-- runs it as the writing role. The catalogue status keeps 0149's grants.
+grant select, insert, update on ehr.catalog_facility_items to hid_ehr_runtime;
+grant execute on function ehr.facility_item_write_allowed() to hid_ehr_runtime;
+grant execute on function ehr.search_catalog_facility_items(text, text, integer)
+  to hid_ehr_runtime, hid_schema_test_runtime;
+revoke all on function ehr.facility_item_write_allowed(), ehr.search_catalog_facility_items(text, text, integer),
+  ehr.catalog_facility_item_guard() from public;
+revoke all on ehr.catalog_facility_items from public;
+
+-- Lab tests and diagnoses by name only (0166, ORD-7 F3 and ORD-9 of the Akos
+-- EHR plan; design note on hid-system#258, 26 November 2026), exactly as
+-- 0166 grants them: whether an ICD-11 code is in the active release, for
+-- codeStatus, to the EHR runtime and the schema test runtime. The recent
+-- read (0153's, replaced by 0166 with the same columns) keeps 0153's grants
+-- above. No table privilege changes.
+grant execute on function ehr.catalog_diagnosis_listed(text, text) to hid_ehr_runtime, hid_schema_test_runtime;
+revoke all on function ehr.catalog_diagnosis_listed(text, text) from public;
+
+-- Notices to the ordering doctor (0168, ORD-11: owner decision Q128 A of 19
+-- November 2026; the clinical owner's design note on hid-system#258, 26
+-- November 2026), exactly as 0168 grants them: the summary, the list, mark
+-- read, Seen and the sweep to the EHR runtime only. No runtime has a
+-- privilege on the notices, the gaps or the switch (the owner's only), on the
+-- five trigger functions and their two helpers (the triggers run them as
+-- their owner) or on the session check; the hold test is platform.legal_holds'
+-- owner's, with EXECUTE for 0168's owner alone.
+grant execute on function ehr.order_notice_summary(),
+  ehr.list_order_notices(text, integer, timestamptz, uuid, integer), ehr.mark_order_notices_read(uuid[], bigint[]),
+  ehr.mark_order_notice_seen(uuid), ehr.sweep_order_notices(integer)
+  to hid_ehr_runtime;
+revoke all on function ehr.order_notice_summary(), ehr.list_order_notices(text, integer, timestamptz, uuid, integer),
+  ehr.mark_order_notices_read(uuid[], bigint[]), ehr.mark_order_notice_seen(uuid), ehr.sweep_order_notices(integer),
+  ehr.order_notice_session(), ehr.order_notice_gap(text, uuid, text, text, text, text),
+  ehr.order_notice_write(text, uuid, uuid, uuid, text, text, uuid, uuid, bigint, uuid, uuid, uuid),
+  ehr.order_notice_from_release(), ehr.order_notice_from_invalidation(), ehr.order_notice_from_report(),
+  ehr.order_notice_from_dispensing(), ehr.order_notice_from_reversal(), ehr.order_notice_held(uuid, uuid, uuid)
+  from public;
+revoke all on ehr.order_notices, ehr.order_notice_gaps, ehr.order_notice_switch from public;
+
+-- Several tests in one lab request (0169, ORD-6 of the Akos EHR plan; design
+-- note on hid-system#258, 27 November 2026, comment 7214746190), exactly as
+-- 0169 grants and revokes them: no role holds EXECUTE on the group guard
+-- ehr.lab_request_group_fixed() but its owner (the owner of ehr.lab_requests);
+-- its trigger lab_requests_group_fixed runs it as the updating role, without
+-- an EXECUTE check. The new request_group_id columns of ehr.lab_requests and
+-- lab.work_items are covered by those tables' grants above; no table
+-- privilege changes. The replaced lab.validate_work_item() keeps its ACL
+-- (0018's, with PostgreSQL's built-in PUBLIC EXECUTE, which 0017's revoke
+-- ran too early to take away; its trigger runs it as its owner).
+revoke all on function ehr.lab_request_group_fixed() from public;
+
+-- Outreach sensitive test results (0171; owner decision of 17 December 2026
+-- and the DPO's approval), exactly as 0171 grants them: the Outreach runtime
+-- reads, records and updates a registration's sensitive results (no delete:
+-- only a retention or support redaction deletes them, as the owner) and reads
+-- which tests are on at a facility (all seven but those the owner switched
+-- off there). No runtime has a privilege on the per-facility OFF list (the
+-- owner's only), or on the validation, redaction or stamp trigger functions.
+grant select, insert, update on outreach.registration_sensitive_tests to hid_outreach_runtime;
+grant execute on function outreach.sensitive_tests_enabled(uuid) to hid_outreach_runtime;
+revoke all on outreach.registration_sensitive_tests, outreach.sensitive_test_settings from public;
+revoke all on function outreach.validate_registration_sensitive_tests(),
+  outreach.registration_case_sensitive_tests_redact(), outreach.sensitive_test_settings_stamp(),
+  outreach.sensitive_tests_enabled(uuid) from public;
+
+-- Records patients add themselves (0181), as that migration grants it (its
+-- section 4): SELECT on ehr.patient_entries (forced RLS: active entries in a
+-- patient-self or consented clinician read) and the patient's add and
+-- withdraw commands to the EHR runtime and the schema test runtime; no write
+-- grant on the table. The one-way guard is granted to no role (a trigger
+-- needs no EXECUTE to fire). The chunk tables keep their grants above.
+grant select on ehr.patient_entries to hid_ehr_runtime, hid_schema_test_runtime;
+grant execute on function ehr.create_my_patient_entry(text,text,text,date,text,text,text),
+  ehr.withdraw_my_patient_entry(uuid) to hid_ehr_runtime, hid_schema_test_runtime;
+revoke all on function ehr.create_my_patient_entry(text,text,text,date,text,text,text),
+  ehr.withdraw_my_patient_entry(uuid), ehr.patient_entries_guard() from public;
+
+-- Photos and files on the records patients add (0183), as that migration
+-- grants it (its section 5): SELECT on the files, their scan events and the
+-- effective view (forced RLS: a readable record's confirmed files, and the
+-- patient's own) and the patient's intent and confirm commands to the EHR
+-- runtime and the schema test runtime; SELECT, INSERT and UPDATE on the
+-- chat's extractions to the EHR runtime, as 0069 grants
+-- ehr.patient_document_extractions; the scanner's resolve, work-list and
+-- append commands to hid_document_scanner alone; no write grant on the files
+-- or the scan events. The one-way guard is granted to no role.
+grant select on ehr.patient_entry_documents, ehr.patient_entry_document_scan_events,
+  ehr.patient_entry_documents_effective to hid_ehr_runtime, hid_schema_test_runtime;
+grant execute on function ehr.create_my_patient_entry_document_intent(uuid,text,text,bigint,text,text,text,text,text),
+  ehr.complete_my_patient_entry_document(uuid,uuid,text,bigint,text) to hid_ehr_runtime, hid_schema_test_runtime;
+grant select, insert, update on ehr.patient_entry_document_extractions to hid_ehr_runtime;
+grant execute on function ehr.resolve_patient_entry_document_scan_target(text,text,text,text),
+  ehr.list_patient_entry_documents_awaiting_scan(integer,integer,text),
+  ehr.append_patient_entry_document_scan_event(uuid,text,text,text,text,text,text,text,text,text)
+  to hid_document_scanner;
+revoke all on function ehr.create_my_patient_entry_document_intent(uuid,text,text,bigint,text,text,text,text,text),
+  ehr.complete_my_patient_entry_document(uuid,uuid,text,bigint,text),
+  ehr.resolve_patient_entry_document_scan_target(text,text,text,text),
+  ehr.list_patient_entry_documents_awaiting_scan(integer,integer,text),
+  ehr.append_patient_entry_document_scan_event(uuid,text,text,text,text,text,text,text,text,text),
+  ehr.patient_entry_documents_guard() from public;

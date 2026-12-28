@@ -17,19 +17,12 @@ export interface ProblemDetails {
   instance: string;
   correlationId: string;
   code: string;
-  errors?: readonly { field: string; messages: readonly string[] }[];
+  /** `code` (optional) names what failed for that entry, e.g. 0117's ALLERGY_WARNING_TOKEN_STALE. */
+  errors?: readonly { field: string; code?: string; messages: readonly string[] }[];
 }
 
-/**
- * What a few answers carry beside the problem's own keys: members of the body
- * (409 PATIENT_DOCUMENT_ALREADY_UPLOADED's document) and response headers
- * (429 PATIENT_DOCUMENT_DAILY_LIMIT's Retry-After). A member never replaces
- * one of the problem's own keys.
- */
-export interface ProblemExtensions {
-  members?: Readonly<Record<string, unknown>>;
-  headers?: Readonly<Record<string, string>>;
-}
+/** An extra field of an answer: a value, or one flat object of values (0183's `document`). */
+export type ProblemExtension = string | number | boolean | Readonly<Record<string, string | number | boolean>>;
 
 export class DomainProblem extends HttpException {
   constructor(
@@ -37,13 +30,14 @@ export class DomainProblem extends HttpException {
     public readonly code: string,
     detail: string,
     public readonly errors?: ProblemDetails['errors'],
-    public readonly extensions?: ProblemExtensions,
+    /** Extra fields the answer carries (EHR-C6: the existing draft's `draftId`); never a standard field. */
+    public readonly extensions?: Readonly<Record<string, ProblemExtension>>,
+    /** Response headers the answer carries (0183: the Retry-After of the day's limit). */
+    public readonly headers?: Readonly<Record<string, string>>,
   ) {
     super(detail, status);
   }
 }
-
-const PROBLEM_KEYS = new Set(['type', 'title', 'status', 'detail', 'instance', 'correlationId', 'code', 'errors']);
 
 @Catch()
 export class ProblemDetailsFilter implements ExceptionFilter {
@@ -87,6 +81,7 @@ export class ProblemDetailsFilter implements ExceptionFilter {
     }
 
     const problem: ProblemDetails = {
+      ...(domainProblem?.extensions ?? {}),
       type: `https://healthidentitydirectory.com/problems/${code.toLowerCase().replaceAll('_', '-')}`,
       title: this.title(status),
       status,
@@ -96,11 +91,9 @@ export class ProblemDetailsFilter implements ExceptionFilter {
       code,
       ...(domainProblem?.errors ? { errors: domainProblem.errors } : {}),
     };
-    const members = Object.fromEntries(Object.entries(domainProblem?.extensions?.members ?? {})
-      .filter(([key]) => !PROBLEM_KEYS.has(key)));
-    for (const [name, value] of Object.entries(domainProblem?.extensions?.headers ?? {})) response.setHeader(name, value);
 
-    response.status(status).type('application/problem+json').json({ ...problem, ...members });
+    for (const [name, value] of Object.entries(domainProblem?.headers ?? {})) response.setHeader(name, value);
+    response.status(status).type('application/problem+json').json(problem);
   }
 
   private safeMessage(exception: unknown): string {

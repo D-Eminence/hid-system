@@ -16,6 +16,24 @@ import { downloadFileName, isSupportedDocumentMediaType, SNIFF_PREFIX_BYTES, sni
 import { scanRefusalProblem } from './scan-errors';
 import { patientEntryFilesEnabled } from '../ehr/patient-entries/patient-entry-files.flag';
 
+/**
+ * Owner decision Q112 A (migration 0136): the front desk holds only the
+ * "own uploads" reads, ehr.document.read-own and ocr.job.read-own. A staff
+ * member without the full read (ehr.document.read for the list and download,
+ * ocr.job.read for the OCR source read) sees and opens only the documents its
+ * own login uploaded at this facility. Any other document answers 404, as an
+ * unknown one does, before Identity is asked about its patient. A login that
+ * holds the full read through any role keeps it.
+ */
+export const FULL_DOCUMENT_READ = 'ehr.document.read';
+export const OWN_DOCUMENT_READ = 'ehr.document.read-own';
+export const FULL_OCR_READ = 'ocr.job.read';
+export const OWN_OCR_READ = 'ocr.job.read-own';
+
+function ownUploadsOnly(context: DataAccessContext, fullRead: string): boolean {
+  return !(context.actor.permissions ?? []).includes(fullRead);
+}
+
 interface WorkloadActor {
   subject: string;
   accountId: string;
@@ -75,6 +93,14 @@ interface IdempotencyRow {
   state: 'processing' | 'completed' | 'failed';
   request_sha256: string;
   result_resource_id: string | null;
+}
+
+/** ehr.documents.status while the OCR worker deletes the stored source, and once it did (migration 0112). */
+export const SOURCE_DELETION_STATUSES: ReadonlySet<string> = new Set(['source_deleting', 'source_deleted']);
+
+/** 410 for a document whose source the OCR worker deleted after 7 days. */
+export function sourceDeletedProblem(): DomainProblem {
+  return new DomainProblem(410, 'DOCUMENT_SOURCE_DELETED', 'Source page deleted after 7 days');
 }
 
 /** Statuses of ehr.documents_effective reached only through a completed upload. */
@@ -176,6 +202,9 @@ export class DocumentService {
       // ehr.documents_effective counts only scans bound to the document's
       // version and SHA-256, as download and OCR do; the media type is the one
       // the scan detected (owner decision D3) once there is one.
+      // Q112 A: without ehr.document.read (the front desk's
+      // ehr.document.read-own), only the documents this login uploaded here.
+      const uploadedBy = ownUploadsOnly(context, FULL_DOCUMENT_READ) ? context.actor.accountId : null;
       const result = await client.query(
         `select document.id::text as "id", document.patient_id::text as "patientId",
                 document.encounter_id::text as "encounterId", document.original_file_name as "fileName",
@@ -185,8 +214,9 @@ export class DocumentService {
                 document.created_at as "createdAt"
            from ehr.documents_effective document
           where document.patient_id=$1 and document.encounter_id=$2 and document.facility_id=$3
+            and ($4::uuid is null or document.created_by=$4::uuid)
           order by document.created_at desc,document.id desc`,
-        [patientId, encounterId, context.facilityId],
+        [patientId, encounterId, context.facilityId, uploadedBy],
       );
       await this.audit.recordWithClient(client, this.auditEvent(
         context, 'ehr.document.list', 'success', patientId, encounterId,
@@ -201,6 +231,9 @@ export class DocumentService {
       (client) => this.findById(client, documentId, context.facilityId),
       { readOnly: true },
     );
+    // Q112 A: without ocr.job.read (the front desk's ocr.job.read-own), only a
+    // document this login uploaded; any other answers 404 before Identity is asked.
+    if (ownUploadsOnly(context, FULL_OCR_READ)) this.assertUploader(document, context);
     const authorization = await this.identity.authorize(
       document.patient_id, 'read_records', context.purposeOfUse, context,
     );
@@ -280,8 +313,16 @@ export class DocumentService {
       (client) => this.findById(client, documentId, context.facilityId),
       { readOnly: true },
     );
+    // Q112 A: without ehr.document.read (the front desk's
+    // ehr.document.read-own), only a document this login uploaded; any other
+    // answers 404 before Identity is asked about its patient.
+    if (ownUploadsOnly(context, FULL_DOCUMENT_READ)) this.assertUploader(document, context);
     const authorization = await this.identity.authorize(document.patient_id, 'read_records', context.purposeOfUse, context);
     if (!authorization.allowed) throw new ForbiddenException('Patient read access is not authorized');
+    // The OCR worker deletes (source_deleting) or deleted (source_deleted) every stored version 7 days after the
+    // document's OCR jobs finished (migration 0112, owner decision of 2026-11-11); nothing is served. Answered only
+    // after the read check, as the 409 below.
+    if (SOURCE_DELETION_STATUSES.has(document.status)) throw sourceDeletedProblem();
     if (document.status !== 'available' || document.scan_status !== 'clean' || !document.object_version_id
       || !isSupportedDocumentMediaType(document.detected_media_type)) {
       throw new ConflictException('Document is not available for download');
@@ -300,7 +341,7 @@ export class DocumentService {
   }
 
   /**
-   * A scan result for a staff document, or (0117) for a file a patient added
+   * A scan result for a staff document, or (0183) for a file a patient added
    * to a record: ehr.documents first, then, when no staff document has that
    * id and PATIENT_ENTRY_FILES_ENABLED is on, the patient's file, each in its
    * own scanner transaction, with the same refusals.
@@ -346,7 +387,7 @@ export class DocumentService {
     if (input.storageBucket !== this.storage.bucket()) {
       throw new DomainProblem(404, 'DOCUMENT_NOT_FOUND', 'No document holds this object');
     }
-    // The key in ehr.documents first, then (0117) among the files patients added: both use clinical/objects/<uuid>.
+    // The key in ehr.documents first, then (0183) among the files patients added: both use clinical/objects/<uuid>.
     const resolve = (command: string) => async (client: PoolClient) => {
       const result = await client.query<ScanTargetRow>(
         `select document_id::text as document_id, object_version_id, sha256_hex, status, declared_media_type,
@@ -385,10 +426,10 @@ export class DocumentService {
   /**
    * The reconcile and backfill work list (0105), oldest first: staff
    * documents and, while PATIENT_ENTRY_FILES_ENABLED is on, the files patients
-   * added (0117), each list asked for the limit and the two merged, oldest
+   * added (0183), each list asked for the limit and the two merged, oldest
    * first, to the limit. Each command audits what it returned to ehr-api, so
    * the two audit rows may name up to twice the limit of ids while the bridge
-   * gets the limit (INTERFACE_CONTRACT.md §38); asking the patient list for
+   * gets the limit (INTERFACE_CONTRACT.md §59); asking the patient list for
    * the remainder only would starve patient files behind a staff backlog.
    */
   async listScanTargets(query: ListScanTargetsDto, actor: WorkloadActor, correlationId: string) {
@@ -425,7 +466,7 @@ export class DocumentService {
   /**
    * A scanner command for a staff document, then, when it answers Document
    * not found and PATIENT_ENTRY_FILES_ENABLED is on, the same command for the
-   * files patients added (0117), in a second transaction. Object keys and ids
+   * files patients added (0183), in a second transaction. Object keys and ids
    * are UUIDs, so at most one of the two holds them.
    */
   private async dispatchScanner<Result>(
@@ -515,8 +556,10 @@ export class DocumentService {
 
   /**
    * Only the account that created the upload intent completes it (current
-   * default; INTERFACE_CONTRACT.md §16). Anyone else gets the same 404 as an
-   * unknown document, a document at another facility or one they cannot read.
+   * default; INTERFACE_CONTRACT.md §16), and only it lists, downloads or has
+   * OCR read a document when it holds just the "own uploads" read (Q112 A).
+   * Anyone else gets the same 404 as an unknown document, a document at
+   * another facility or one they cannot read.
    */
   private assertUploader(row: DocumentRow, context: DataAccessContext): void {
     if (row.created_by !== context.actor.accountId) throw new NotFoundException('Document not found');

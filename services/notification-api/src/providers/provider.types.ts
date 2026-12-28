@@ -56,6 +56,45 @@ export function emergencyContactVerificationText(code: string): string {
     + 'It expires shortly. If you were not expecting this, ignore this message.';
 }
 
+/** The longest outreach group name an outreach Health ID code email carries. */
+export const OUTREACH_GROUP_NAME_LIMIT = 80;
+
+/**
+ * An outreach group's name as the code email carries it: control and format
+ * characters removed, whitespace collapsed, at most 80 characters; empty when
+ * nothing is left. The email is plain text only, so nothing in it is markup.
+ */
+export function outreachGroupName(value: string | undefined): string {
+  if (typeof value !== 'string') return '';
+  const name = Array.from(value.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, ' ').replace(/\s+/g, ' ').trim())
+    .slice(0, OUTREACH_GROUP_NAME_LIMIT).join('').trim();
+  // Organiser names are self-service: a name that carries a link or a
+  // domain-like token is not put in the email (the caller says "An outreach
+  // team" instead), so the code email can never carry a link.
+  return OUTREACH_GROUP_NAME_LINK.test(name) ? '' : name;
+}
+
+/** A URL scheme, "www.", or a domain-like token (a dot followed by two or more letters). */
+const OUTREACH_GROUP_NAME_LINK = /:\/\/|www\.|\S\.[a-z]{2,}/i;
+
+/**
+ * The code that proves a person's email when an outreach volunteer creates
+ * their Health ID (0119, OUTREACH_HEALTH_ID_VERIFY): plain text only, in the
+ * owner's words, naming the group (or "An outreach team") and how long the
+ * code works. The code is never in the subject.
+ */
+export function outreachHealthIdCodeContent(input: { groupName?: string; code: string; expiresInMinutes: number }): MessageContent {
+  const group = outreachGroupName(input.groupName) || 'An outreach team';
+  const minutes = `${input.expiresInMinutes} minute${input.expiresInMinutes === 1 ? '' : 's'}`;
+  return {
+    subject: 'Your Health ID code',
+    text: `${group} is creating a Health ID for you. Your code is ${input.code}. It works for ${minutes}. `
+      + 'If you are with their volunteer now, read this code to them. If you didn\'t ask for this, ignore this email: '
+      + 'no Health ID is made without the code. Afterwards, set your password in the Health ID app with '
+      + '\'Forgot password\'.',
+  };
+}
+
 export function messageContent(message: OtpMessage): MessageContent {
   if (message.content) return message.content;
   if (message.purpose === 'EMERGENCY_CONTACT_VERIFY') {
@@ -124,7 +163,8 @@ export function emergencyContactAlertContent(input: {
 
 /**
  * The lower-case role label a staff invitation names (P4b, SPEC 4.2): the
- * five roles a self-signed-up facility may invite. No other role can be sent.
+ * roles a self-signed-up facility may invite, the billing roles cashier and
+ * billing officer (0157, BILL-5) among them. No other role can be sent.
  */
 export const STAFF_ROLE_LABELS = {
   doctor: 'doctor',
@@ -132,18 +172,28 @@ export const STAFF_ROLE_LABELS = {
   lab: 'laboratory scientist',
   pharmacist: 'pharmacist',
   receptionist: 'receptionist',
+  cashier: 'cashier',
+  billing_officer: 'billing officer',
 } as const;
-export type StaffInvitationRole = keyof typeof STAFF_ROLE_LABELS;
-export const STAFF_INVITATION_ROLES = Object.keys(STAFF_ROLE_LABELS) as readonly StaffInvitationRole[];
+export type FacilityStaffInvitationRole = keyof typeof STAFF_ROLE_LABELS;
+/**
+ * The role an outreach organiser's invitation grants (open sign-up on
+ * outreach.): a helper in the organiser's own outreach group. Its email has
+ * its own words and opens on outreach.
+ */
+export const OUTREACH_VOLUNTEER_ROLE = 'outreach_volunteer' as const;
+export type StaffInvitationRole = FacilityStaffInvitationRole | typeof OUTREACH_VOLUNTEER_ROLE;
+export const STAFF_INVITATION_ROLES = [...Object.keys(STAFF_ROLE_LABELS), OUTREACH_VOLUNTEER_ROLE] as readonly StaffInvitationRole[];
 
 /** The staff sites a link in a staff email opens on: each is a product's own site. */
-export type StaffSite = 'ehr' | 'lab' | 'pharmacy';
+export type StaffSite = 'ehr' | 'lab' | 'pharmacy' | 'outreach';
 
 const STAFF_SITE_ORIGINS: Readonly<Record<'staging' | 'production', Readonly<Record<StaffSite, string>>>> = Object.freeze({
   production: Object.freeze({ ehr: 'https://ehr.healthidentitydirectory.com', lab: 'https://lab.healthidentitydirectory.com',
-    pharmacy: 'https://pharmacy.healthidentitydirectory.com' }),
+    pharmacy: 'https://pharmacy.healthidentitydirectory.com', outreach: 'https://outreach.healthidentitydirectory.com' }),
   staging: Object.freeze({ ehr: 'https://ehr.staging.healthidentitydirectory.com',
-    lab: 'https://lab.staging.healthidentitydirectory.com', pharmacy: 'https://pharmacy.staging.healthidentitydirectory.com' }),
+    lab: 'https://lab.staging.healthidentitydirectory.com', pharmacy: 'https://pharmacy.staging.healthidentitydirectory.com',
+    outreach: 'https://outreach.staging.healthidentitydirectory.com' }),
 });
 
 /**
@@ -153,7 +203,27 @@ const STAFF_SITE_ORIGINS: Readonly<Record<'staging' | 'production', Readonly<Rec
  * accepted there, and the new member signs in there.
  */
 export function staffSiteForRole(role: StaffInvitationRole): StaffSite {
+  if (role === OUTREACH_VOLUNTEER_ROLE) return 'outreach';
   return role === 'lab' ? 'lab' : role === 'pharmacist' ? 'pharmacy' : 'ehr';
+}
+
+/** The sites Identity may name for a billing role's invitation (the `site` field). */
+export const STAFF_INVITATION_SITES = ['ehr', 'lab', 'pharmacy'] as const;
+export type StaffInvitationSite = (typeof STAFF_INVITATION_SITES)[number];
+/** The roles whose site depends on the facility, not on the role (0157). */
+const BILLING_ROLES: ReadonlySet<StaffInvitationRole> = new Set(['cashier', 'billing_officer']);
+
+/**
+ * The staff site an invitation opens on. A cashier or billing officer works
+ * where its facility's billing is (owner decision "1A and migrate too", 2
+ * December 2026): ehr. at a hospital or clinic, lab. at a laboratory,
+ * pharmacy. at a pharmacy. Only Identity knows the facility's kind, so it
+ * names the site, and only for these two roles. Every other role opens where
+ * staffSiteForRole says, whatever `site` says. Without `site`, a billing role
+ * opens on ehr. (staffSiteForRole).
+ */
+export function staffInvitationSite(role: StaffInvitationRole, site?: StaffInvitationSite): StaffSite {
+  return site && BILLING_ROLES.has(role) ? site : staffSiteForRole(role);
 }
 
 /**
@@ -191,14 +261,44 @@ export function staffInvitationContent(input: {
   origin: string;
   supportEmail: string;
 }): MessageContent {
+  if (input.roleCode === OUTREACH_VOLUNTEER_ROLE) return outreachInvitationContent(input);
   const facility = input.facilityName || 'a facility';
   const page = `${input.origin}/provider/invitation`;
   return {
     subject: `Invitation to join ${facility} on Health ID`,
     text: 'Hello,\n\n'
-      + `The administrator of ${facility} has invited you to join the facility on Health ID as a ${STAFF_ROLE_LABELS[input.roleCode]}.\n\n`
+      + `The administrator of ${facility} has invited you to join the facility on Health ID as a ${STAFF_ROLE_LABELS[input.roleCode as FacilityStaffInvitationRole]}.\n\n`
       + `To accept, open this link:\n${page}#${input.invitationId}.${input.token}\n\n`
       + `If the link does not open, go to ${page} and enter this email address and the code ${input.code}.\n\n`
+      + `The invitation expires on ${alertTime(input.expiresAt)} (WAT). If you were not expecting it, you can ignore this email: `
+      + 'nothing happens unless you accept. To report it, write to Health ID support at '
+      + `${input.supportEmail} and quote reference ${staffInvitationReference(input.invitationId)}.`,
+  };
+}
+
+/**
+ * An outreach organiser's invitation to a helper: the group's name when
+ * Identity found it safe, otherwise "an outreach group". The link opens the
+ * outreach site's invitation page. Outreach invitations are accepted by
+ * link only (0115), so no code is shown.
+ */
+function outreachInvitationContent(input: {
+  facilityName?: string | null;
+  invitationId: string;
+  token: string;
+  code: string;
+  expiresAt: Date;
+  origin: string;
+  supportEmail: string;
+}): MessageContent {
+  const group = input.facilityName || 'an outreach group';
+  const page = `${input.origin}/provider/outreach-invitation`;
+  return {
+    subject: `Invitation to help ${group} on Health ID Outreach`,
+    text: 'Hello,\n\n'
+      + `The organiser of ${group} has invited you to help register people at their outreach events on Health ID.\n\n`
+      + `To accept, open this link:\n${page}#${input.invitationId}.${input.token}\n\n`
+      + 'If the link does not open, copy all of it into your browser\'s address bar.\n\n'
       + `The invitation expires on ${alertTime(input.expiresAt)} (WAT). If you were not expecting it, you can ignore this email: `
       + 'nothing happens unless you accept. To report it, write to Health ID support at '
       + `${input.supportEmail} and quote reference ${staffInvitationReference(input.invitationId)}.`,

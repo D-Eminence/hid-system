@@ -1,5 +1,6 @@
 import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import type { DataAccessContext } from '../common/request-context';
+import { DomainProblem, ProblemDetailsFilter } from '../common/problem';
 import { DocumentService } from './document.service';
 
 const documentId = '123e4567-e89b-42d3-a456-426614174010';
@@ -260,7 +261,7 @@ describe('DocumentService.complete: a replayed complete', () => {
 // the isolated workload pool, and what downstream serves after a clean scan
 // under the detected type (owner decision D3).
 describe('DocumentService: the document scanner', () => {
-  // Staff documents alone, as before 0117: the patient files' dispatch is below.
+  // Staff documents alone, as before 0183: the patient files' dispatch is below.
   const savedFiles = process.env.PATIENT_ENTRY_FILES_ENABLED;
   beforeEach(() => { process.env.PATIENT_ENTRY_FILES_ENABLED = 'false'; });
   afterEach(() => {
@@ -406,11 +407,11 @@ describe('DocumentService: the document scanner', () => {
   });
 });
 
-describe('DocumentService: the scanner reaches the files patients add (0117)', () => {
+describe('DocumentService: the scanner reaches the files patients add (0183)', () => {
   const scanner = { subject: 'hid:staging:document-scanner', accountId: 'd0c5ca40-0105-4000-8000-000000000001' };
   const bucket = 'hid-staging-documents-a1b2c3';
   const storageKey = 'clinical/objects/5d1e2f3a-4b5c-4d6e-8f70-819203a4b5c6';
-  const fileId = '5d1e2f3a-0000-4000-8000-000000000117';
+  const fileId = '5d1e2f3a-0000-4000-8000-000000000183';
   const target = { storageBucket: bucket, storageKey, objectVersionId };
   const notFound = () => Object.assign(new Error('Document not found'), { code: 'P0002' });
   const savedEntries = process.env.PATIENT_ENTRIES_ENABLED;
@@ -451,7 +452,7 @@ describe('DocumentService: the scanner reaches the files patients add (0117)', (
   const event = {
     documentId: fileId, objectVersionId, objectSha256Hex: sha256Hex, eventType: 'clean' as const,
     detectedMediaType: 'application/pdf', scannerEngine: 'aws-guardduty-malware-protection-s3', scannerVersion: '1.0',
-    idempotencyKey: 'gdmp-0117-0123456789abcdef0123456789abcdef0123456789',
+    idempotencyKey: 'gdmp-0183-0123456789abcdef0123456789abcdef0123456789',
   };
 
   it('resolves a key no staff document holds to the patient\'s file, in a second transaction, then sniffs it', async () => {
@@ -459,7 +460,7 @@ describe('DocumentService: the scanner reaches the files patients add (0117)', (
       'ehr.resolve_document_scan_target': () => { throw notFound(); },
       'ehr.resolve_patient_entry_document_scan_target': () => [fileRow],
     });
-    await expect(service.resolveScanTarget(target, scanner, 'gdmp-correlation-0117')).resolves.toStrictEqual({
+    await expect(service.resolveScanTarget(target, scanner, 'gdmp-correlation-0183')).resolves.toStrictEqual({
       documentId: fileId, objectVersionId, sha256Hex, status: 'uploaded', declaredMediaType: 'application/pdf',
       latestEventType: null, sniffResult: 'supported', sniffedMediaType: 'application/pdf',
     });
@@ -471,7 +472,7 @@ describe('DocumentService: the scanner reaches the files patients add (0117)', (
     const { service, transactions } = dispatchHarness({
       'ehr.resolve_document_scan_target': () => [{ ...fileRow, document_id: documentId }],
     });
-    await expect(service.resolveScanTarget(target, scanner, 'gdmp-correlation-0117')).resolves
+    await expect(service.resolveScanTarget(target, scanner, 'gdmp-correlation-0183')).resolves
       .toMatchObject({ documentId });
     expect(transactions).toEqual([['ehr.resolve_document_scan_target']]);
   });
@@ -481,7 +482,7 @@ describe('DocumentService: the scanner reaches the files patients add (0117)', (
       'ehr.resolve_document_scan_target': () => { throw notFound(); },
       'ehr.resolve_patient_entry_document_scan_target': () => { throw notFound(); },
     });
-    await expect(service.resolveScanTarget(target, scanner, 'gdmp-correlation-0117')).rejects
+    await expect(service.resolveScanTarget(target, scanner, 'gdmp-correlation-0183')).rejects
       .toMatchObject({ status: 404, code: 'DOCUMENT_NOT_FOUND' });
     expect(transactions).toHaveLength(2);
   });
@@ -493,16 +494,16 @@ describe('DocumentService: the scanner reaches the files patients add (0117)', (
         throw Object.assign(new Error('Document object scan has already reached a terminal result'), { code: '55000' });
       },
     });
-    await expect(service.recordScan(event, scanner, 'gdmp-correlation-0117')).rejects
+    await expect(service.recordScan(event, scanner, 'gdmp-correlation-0183')).rejects
       .toMatchObject({ status: 409, code: 'SCAN_ALREADY_TERMINAL' });
   });
 
   it('records a patient file\'s scan event with the bridge\'s values', async () => {
     const { service, transactions } = dispatchHarness({
       'ehr.append_document_scan_event': () => { throw notFound(); },
-      'ehr.append_patient_entry_document_scan_event': () => [{ event_id: 'event-0117' }],
+      'ehr.append_patient_entry_document_scan_event': () => [{ event_id: 'event-0183' }],
     });
-    await expect(service.recordScan(event, scanner, 'gdmp-correlation-0117')).resolves.toEqual({ eventId: 'event-0117' });
+    await expect(service.recordScan(event, scanner, 'gdmp-correlation-0183')).resolves.toEqual({ eventId: 'event-0183' });
     expect(transactions).toEqual([['ehr.append_document_scan_event'], ['ehr.append_patient_entry_document_scan_event']]);
   });
 
@@ -512,7 +513,7 @@ describe('DocumentService: the scanner reaches the files patients add (0117)', (
         throw Object.assign(new Error('Only an uploaded document can be scanned'), { code: '55000' });
       },
     });
-    await expect(service.recordScan(event, scanner, 'gdmp-correlation-0117')).rejects
+    await expect(service.recordScan(event, scanner, 'gdmp-correlation-0183')).rejects
       .toMatchObject({ status: 409, code: 'DOCUMENT_NOT_UPLOADED' });
     expect(transactions).toHaveLength(1);
   });
@@ -525,21 +526,21 @@ describe('DocumentService: the scanner reaches the files patients add (0117)', (
       'ehr.list_documents_awaiting_scan': () => [row('a-staff-1', '2026-11-01T09:00:00Z'), row('a-staff-2', '2026-11-03T09:00:00Z')],
       'ehr.list_patient_entry_documents_awaiting_scan': () => [row('b-file-1', '2026-11-02T09:00:00Z')],
     });
-    const answer = await service.listScanTargets({ olderThanSeconds: 900, limit: 2 }, scanner, 'gdmp-correlation-0117');
+    const answer = await service.listScanTargets({ olderThanSeconds: 900, limit: 2 }, scanner, 'gdmp-correlation-0183');
     expect(answer.items.map(item => item.documentId)).toEqual(['a-staff-1', 'b-file-1']);
     expect(transactions).toEqual([['ehr.list_documents_awaiting_scan', 'ehr.list_patient_entry_documents_awaiting_scan']]);
   });
 
   it.each([['PATIENT_ENTRY_FILES_ENABLED'], ['PATIENT_ENTRIES_ENABLED']])(
-    'with %s off, asks only the staff commands (this image then runs before 0117)', async (setting) => {
+    'with %s off, asks only the staff commands (this image then runs before 0183)', async (setting) => {
       process.env[setting] = 'false';
       const { service, transactions } = dispatchHarness({
         'ehr.resolve_document_scan_target': () => { throw notFound(); },
         'ehr.list_documents_awaiting_scan': () => [],
       });
-      await expect(service.resolveScanTarget(target, scanner, 'gdmp-correlation-0117')).rejects
+      await expect(service.resolveScanTarget(target, scanner, 'gdmp-correlation-0183')).rejects
         .toMatchObject({ status: 404, code: 'DOCUMENT_NOT_FOUND' });
-      await service.listScanTargets({ olderThanSeconds: 900, limit: 2 }, scanner, 'gdmp-correlation-0117');
+      await service.listScanTargets({ olderThanSeconds: 900, limit: 2 }, scanner, 'gdmp-correlation-0183');
       expect(transactions).toEqual([['ehr.resolve_document_scan_target'], ['ehr.list_documents_awaiting_scan']]);
     });
 });
@@ -565,7 +566,7 @@ describe('DocumentService: downstream uses the detected media type (owner decisi
     const audit = { record: jest.fn().mockResolvedValue(undefined), recordWithClient: jest.fn().mockResolvedValue(undefined) };
     const storage = { createDownload: jest.fn().mockResolvedValue({ url: 'https://s3.example/signed', expiresInSeconds: 60 }) };
     const service = new DocumentService(database as never, identity as never, audit as never, storage as never);
-    return { service, storage, issued };
+    return { service, storage, issued, identity, audit };
   }
 
   it('signs the download as the detected type, inline, under a name with its extension', async () => {
@@ -597,5 +598,75 @@ describe('DocumentService: downstream uses the detected media type (owner decisi
     expect(listSql).toMatch(/from ehr\.documents_effective document/);
     expect(listSql).toMatch(/coalesce\(document\.detected_media_type, document\.declared_media_type\) as "mediaType"/);
     expect(listSql).not.toMatch(/document_scan_events/);
+  });
+});
+
+describe('DocumentService: a source the OCR worker deleted after 7 days (migration 0112)', () => {
+  function deletedHarness(status = 'source_deleted') {
+    const row = {
+      id: documentId, patient_id: patientId, facility_id: facilityId, created_by: uploaderAccountId,
+      storage_bucket: 'synthetic-bucket', storage_key: 'clinical/objects/synthetic', object_version_id: objectVersionId,
+      declared_media_type: 'application/pdf', detected_media_type: 'application/pdf',
+      original_file_name: 'Source page deleted after 7 days', size_bytes: '1024', sha256_hex: sha256Hex,
+      scan_status: 'clean', status, row_version: '4',
+    };
+    const client = { query: jest.fn(async (sql: string) =>
+      /from ehr\.documents_effective/.test(sql) ? { rows: [row], rowCount: 1 } : { rows: [], rowCount: 0 }) };
+    const database = { withTransaction: jest.fn(async (_c: unknown, operation: (value: typeof client) => unknown) =>
+      operation(client)) };
+    const identity = { authorize: jest.fn().mockResolvedValue({ allowed: true }) };
+    const audit = { record: jest.fn().mockResolvedValue(undefined), recordWithClient: jest.fn().mockResolvedValue(undefined) };
+    const storage = { createDownload: jest.fn(), inspect: jest.fn() };
+    const service = new DocumentService(database as never, identity as never, audit as never, storage as never);
+    return { service, storage, identity, audit };
+  }
+
+  it('answers a download 410 DOCUMENT_SOURCE_DELETED "Source page deleted after 7 days", signing nothing', async () => {
+    const { service, storage, audit } = deletedHarness();
+    const refusal = await service.createDownload(documentId, uploader).catch((error: unknown) => error);
+    expect(refusal).toBeInstanceOf(DomainProblem);
+    expect((refusal as DomainProblem).getStatus()).toBe(410);
+    expect((refusal as DomainProblem).code).toBe('DOCUMENT_SOURCE_DELETED');
+    expect((refusal as DomainProblem).message).toBe('Source page deleted after 7 days');
+    expect(storage.createDownload).not.toHaveBeenCalled();
+    expect(audit.record).not.toHaveBeenCalled();
+  });
+
+  it('answers 410 too while the OCR worker is deleting it (source_deleting)', async () => {
+    const { service, storage } = deletedHarness('source_deleting');
+    await expect(service.createDownload(documentId, uploader)).rejects.toMatchObject({ code: 'DOCUMENT_SOURCE_DELETED' });
+    expect(storage.createDownload).not.toHaveBeenCalled();
+  });
+
+  it('checks read access first: a caller without it gets the 403, not the 410', async () => {
+    const { service, identity, storage } = deletedHarness();
+    identity.authorize.mockResolvedValue({ allowed: false });
+    await expect(service.createDownload(documentId, uploader)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(storage.createDownload).not.toHaveBeenCalled();
+  });
+
+  it('is rendered as an RFC 7807 problem with status 410 and the code', () => {
+    const response = { status: jest.fn().mockReturnThis(), type: jest.fn().mockReturnThis(), json: jest.fn().mockReturnThis() };
+    const host = { switchToHttp: () => ({
+      getRequest: () => ({ correlationId: '01J5A2C3D4E5F6G7H8J9K0MNPQ', method: 'POST',
+        route: { path: '/ehr/documents/:documentId/download' } }),
+      getResponse: () => response }) };
+    new ProblemDetailsFilter().catch(new DomainProblem(410, 'DOCUMENT_SOURCE_DELETED', 'Source page deleted after 7 days'),
+      host as never);
+    expect(response.status).toHaveBeenCalledWith(410);
+    expect(response.json.mock.calls[0]?.[0]).toMatchObject({ status: 410, title: 'GONE', code: 'DOCUMENT_SOURCE_DELETED',
+      detail: 'Source page deleted after 7 days' });
+  });
+
+  it('still gives the OCR API the source metadata (it authorizes the job read by its patient) with status source_deleted', async () => {
+    const { service } = deletedHarness();
+    await expect(service.getOcrSource(documentId, uploader)).resolves.toMatchObject({ id: documentId,
+      patientId, status: 'source_deleted' });
+  });
+
+  it('cannot be completed again', async () => {
+    const { service, storage } = deletedHarness();
+    await expect(service.complete(documentId, uploader)).rejects.toMatchObject({ code: 'INVALID_DOCUMENT_TRANSITION' });
+    expect(storage.inspect).not.toHaveBeenCalled();
   });
 });

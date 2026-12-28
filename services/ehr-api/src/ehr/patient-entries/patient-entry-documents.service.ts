@@ -175,7 +175,7 @@ function state(id: string, status: string | null, scanStatus: string | null): Pa
 }
 
 /**
- * Photos and files on the records patients add themselves (0117; health main
+ * Photos and files on the records patients add themselves (0183; health main
  * BACKEND-NEEDS.md section 1). The patient asks for a link per file, PUTs the
  * exact bytes to the documents bucket as staff uploads do (the same S3
  * provider and key format, clinical/objects/<uuid>), and confirms; the
@@ -221,7 +221,7 @@ export class PatientEntryDocumentsService {
       }
       case 'already_uploaded':
         throw new DomainProblem(409, 'PATIENT_DOCUMENT_ALREADY_UPLOADED', 'This file is already uploaded.', undefined,
-          { members: { document: state(row.document_id!, row.document_status, row.document_scan_status) } });
+          { document: { ...state(row.document_id!, row.document_status, row.document_scan_status) } });
       case 'key_reused':
         throw new DomainProblem(409, 'IDEMPOTENCY_KEY_REUSED',
           'This request was already used for a different file. Please try again.');
@@ -230,7 +230,7 @@ export class PatientEntryDocumentsService {
       case 'daily_limit':
         throw new DomainProblem(429, 'PATIENT_DOCUMENT_DAILY_LIMIT',
           'You can add up to 10 photos or files a day. Your record is saved; add the rest tomorrow.', undefined,
-          { headers: { 'Retry-After': String(Math.max(1, Number(row.retry_after_seconds ?? 1))) } });
+          undefined, { 'Retry-After': String(Math.max(1, Number(row.retry_after_seconds ?? 1))) });
       case 'entry_full':
         throw new DomainProblem(409, 'PATIENT_DOCUMENT_ENTRY_LIMIT', 'A record can have up to 5 photos or files.');
       default:

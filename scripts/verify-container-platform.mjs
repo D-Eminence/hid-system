@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { extname, join, relative, resolve } from 'node:path'
 import { isTestFixturePath, normalizeVerificationPath } from './verification-paths.mjs'
+import { dockerfileInstructions, nodeBuildImage, nodeRuntimeServices, nodeRuntimeStage } from './verify-node-runtime-base.mjs'
 
 const repository = resolve(import.meta.dirname, '..')
 const backends = [
@@ -17,11 +18,13 @@ const backends = [
   ['notification-api', 3007, true],
   ['notification-worker', 3008, true],
   ['event-dispatcher', 3010, true],
+  ['support-api', 3011, true],
 ]
+// Each backend's production command; support-api ships plain ES modules (Q304 A review).
+const backendCommand = service => service === 'support-api' ? 'CMD ["dist/main.mjs"]' : 'CMD ["dist/main.js"]'
 const apps = ['web', 'ehr', 'lab', 'pharmacy', 'ocr', 'outreach', 'admin']
 const bases = { web: '/', ehr: '/ehr/', lab: '/lab/', pharmacy: '/pharmacy/',
   ocr: '/migrate/', outreach: '/outreach/', admin: '/admin/' }
-const distrolessNodeRuntime = 'gcr.io/distroless/nodejs22-debian13@sha256:f643bc05bdcf5a8d98442e8a2a5c7a3a4c3a0e3bc4cdc5f10557d47f1ddd5812'
 const unprivilegedNginxRuntime = 'nginxinc/nginx-unprivileged@sha256:782bb89768cc87b7f95c18b95baa1af250e5d451f26794f59363540161147c01'
 
 const textExtensions = new Set([
@@ -80,16 +83,23 @@ for (const [service, port, hasHttpHealth] of backends) {
   await stat(join(root, 'package-lock.json'))
   assert.match(manifest.engines?.node ?? '', />=22/, `${service} must declare Node 22 compatibility`)
   assert.ok((dockerfile.match(/^FROM /gm) ?? []).length >= 2, `${service} must use a multi-stage image`)
-  assert.match(dockerfile, /FROM node:22-bookworm-slim AS build/, `${service} build Node must match the platform major`)
+  // The build stage as BuildKit reads it, on the Node build image pinned by digest (its tag
+  // carries the platform major, 22, which engines.node above and the Distroless runtime share).
+  assert.ok(dockerfileInstructions(service, dockerfile).some(each => each.text === `FROM ${nodeBuildImage} AS build`),
+    `${service} build Node must be the pinned ${nodeBuildImage} (platform major 22)`)
   assert.match(dockerfile, /npm ci/, `${service} must use its lockfile`)
   assert.match(dockerfile, /npm ci --omit=dev/, `${service} runtime must omit development dependencies`)
-  assert.ok(dockerfile.includes(`FROM ${distrolessNodeRuntime} AS runtime`),
-    `${service} final runtime must use the pinned Distroless Node image`)
-  const runtime = dockerfile.slice(dockerfile.lastIndexOf(`FROM ${distrolessNodeRuntime} AS runtime`))
+  // Q304 A: the final stage is FROM the reviewed node-runtime base (verify-node-runtime-base.mjs).
+  const runtime = nodeRuntimeStage(service, dockerfile, 'runtime')
+  assert.ok(dockerfile.endsWith(runtime), `${service} final stage must be the runtime`)
   assert.match(runtime, /USER 65532:65532/, `${service} runtime must be non-root`)
-  assert.match(runtime, /CMD \["dist\/main\.js"\]/, `${service} must use Distroless exec-form Node startup`)
+  // The runtime's own instructions as BuildKit reads them: a comment or another
+  // instruction that merely contains the text does not count.
+  const runtimeInstructions = keyword => dockerfileInstructions(service, runtime)
+    .filter(each => each.keyword === keyword).map(each => each.text)
+  assert.deepEqual(runtimeInstructions('CMD'), [backendCommand(service)], `${service} must use Distroless exec-form Node startup`)
   assert.doesNotMatch(runtime, /^RUN /m, `${service} final runtime must not include package-manager or build commands`)
-  assert.match(dockerfile, /STOPSIGNAL SIGTERM/, `${service} must receive its graceful stop signal`)
+  assert.deepEqual(runtimeInstructions('STOPSIGNAL'), ['STOPSIGNAL SIGTERM'], `${service} must receive its graceful stop signal`)
   assert.doesNotMatch(dockerfile, /COPY\s+\.\s+\./, `${service} must not copy the entire context`)
   assert.doesNotMatch(dockerfile, /chmod\s+777/, `${service} must not use world-writable permissions`)
   // These two exact Identity-image inputs are authored agent code and an empty
@@ -113,19 +123,71 @@ for (const [service, port, hasHttpHealth] of backends) {
   if (port !== null) assert.match(dockerfile, new RegExp(`EXPOSE ${port}`), `${service} port mismatch`)
   else assert.doesNotMatch(dockerfile, /^EXPOSE /m, `${service} has no public HTTP port`)
   if (hasHttpHealth && service !== 'event-dispatcher') {
-    assert.match(dockerfile, /HEALTHCHECK[\s\S]*\/api\/v1\/health\/ready/,
-      `${service} image health must use readiness`)
-    assert.match(runtime, /CMD \["\/nodejs\/bin\/node", "-e"/,
+    const [healthcheck = ''] = runtimeInstructions('HEALTHCHECK')
+    assert.match(healthcheck, /\/api\/v1\/health\/ready/, `${service} image health must use readiness`)
+    assert.match(healthcheck, / CMD \["\/nodejs\/bin\/node", "-e", /,
       `${service} health tooling must use the Distroless Node runtime`)
   }
 }
 
+// Every service image, support-api included, and the EHR migration target use the
+// reviewed node-runtime base: pinned Distroless Node less libssl3t64, libzstd1 and zlib1g.
+const serviceDockerfiles = []
+for (const entry of await readdir(join(repository, 'services'), { withFileTypes: true })) {
+  if (entry.isDirectory() && await stat(join(repository, 'services', entry.name, 'Dockerfile')).then(() => true, () => false))
+    serviceDockerfiles.push(entry.name)
+}
+assert.deepEqual(serviceDockerfiles.sort(), [...nodeRuntimeServices], 'every service Dockerfile must be held to the node-runtime base')
+for (const service of nodeRuntimeServices) {
+  const dockerfile = await readFile(join(repository, 'services', service, 'Dockerfile'), 'utf8')
+  for (const target of service === 'ehr-api' ? ['migration', 'runtime'] : ['runtime']) nodeRuntimeStage(service, dockerfile, target)
+}
+
 const ehrDockerfile = await readFile(join(repository, 'services/ehr-api/Dockerfile'), 'utf8')
-assert.match(ehrDockerfile, new RegExp(`FROM ${distrolessNodeRuntime} AS migration[\\s\\S]*scripts\\/apply-migrations\\.mjs`),
-  'EHR must expose a controlled, separate migration job target')
-const ehrRuntime = ehrDockerfile.slice(ehrDockerfile.lastIndexOf(`FROM ${distrolessNodeRuntime} AS runtime`))
+const ehrMigration = nodeRuntimeStage('ehr-api', ehrDockerfile, 'migration')
+assert.deepEqual(dockerfileInstructions('ehr-api', ehrMigration).filter(each => each.keyword === 'CMD').map(each => each.text),
+  ['CMD ["scripts/apply-migrations.mjs"]'], 'EHR must expose a controlled, separate migration job target')
+const ehrRuntime = nodeRuntimeStage('ehr-api', ehrDockerfile, 'runtime')
 assert.doesNotMatch(ehrRuntime, /services\/ehr-api\/(?:database|scripts)/,
   'the EHR API runtime image must not contain the migration executor or ledger')
+// ORD-7: the migration image carries exactly the files the governed catalogue load reads, by name, at
+// /app/docs/codes where load-catalog.mjs and the deploy tool's catalogue phase look: the sign-off
+// (catalog-approvals.json), the Wave 0 codes (hid-lab-codes.json) and the two signed seed files. No other file under
+// docs/codes (drafts never ship) and nothing else from docs/ reaches any stage; the runtime image carries none of it.
+// A seed file may be named with a one-name pattern ("hid-medicines.jso[n]") so the image builds before it is signed.
+const CATALOGUE_FILES = ['catalog-approvals.json', 'hid-lab-codes.json', 'hid-medicines.json', 'hid-lab-tests.json']
+const copyInstructions = (text) => text.replace(/\\\n/g, ' ').split('\n').filter(line => /^\s*(?:COPY|ADD)\s/i.test(line))
+  .map(line => {
+    const words = line.trim().split(/\s+/).slice(1).filter(word => !word.startsWith('--'))
+    return { line: line.trim(), fromStage: /\s--from=/.test(line), sources: words.slice(0, -1), destination: words.at(-1) }
+  })
+// "hid-medicines.jso[n]" is the name hid-medicines.json; any other pattern under docs/ is refused.
+const oneName = (source) => source.replace(/\[([^\]\\])\]$/, '$1')
+for (const copy of copyInstructions(ehrDockerfile).filter(copy => !copy.fromStage)) {
+  for (const source of copy.sources) {
+    const path = source.replace(/^\.\//, '').replace(/\/+$/, '')
+    assert.ok(!['', '.', 'docs', 'docs/codes'].includes(path), `the EHR Dockerfile must not copy ${source} whole: "${copy.line}"`)
+    if (!path.startsWith('docs/')) continue
+    assert.ok(CATALOGUE_FILES.map(name => `docs/codes/${name}`).includes(oneName(path)) && !/[*?[\]]/.test(oneName(path)),
+      `the EHR Dockerfile copies ${source}, which the catalogue load does not read: only ${CATALOGUE_FILES.join(', ')} under docs/codes ship`)
+  }
+}
+const catalogueCopies = copyInstructions(ehrDockerfile).filter(copy => copy.sources.some(source => source.startsWith('docs/')))
+assert.equal(catalogueCopies.length, 1, 'the EHR Dockerfile must copy the catalogue files in one instruction')
+assert.ok(ehrMigration.includes(`\n${catalogueCopies[0].line}\n`) && /\nWORKDIR \/app\n/.test(ehrMigration)
+  && catalogueCopies[0].destination === './docs/codes/' && catalogueCopies[0].line.includes('--chown=65532:65532'),
+'the EHR migration image must carry the catalogue files at /app/docs/codes')
+assert.deepEqual(catalogueCopies[0].sources.map(oneName), CATALOGUE_FILES.map(name => `docs/codes/${name}`),
+  `the EHR migration image must carry exactly ${CATALOGUE_FILES.join(', ')} from docs/codes, by name`)
+assert.doesNotMatch(ehrRuntime, /docs\//, 'the EHR API runtime image must not carry the catalogue files')
+assert.ok((await readFile(join(repository, 'services/ehr-api/scripts/load-catalog.mjs'), 'utf8'))
+  .includes("path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../docs/codes')"),
+'load-catalog.mjs must read /app/docs/codes in the migration image')
+assert.match(await readFile(join(repository, 'scripts/production_deployment.py'), 'utf8'),
+  /^CATALOG_SEEDS = \{"medicine":"\/app\/docs\/codes\/hid-medicines\.json","lab_test":"\/app\/docs\/codes\/hid-lab-tests\.json"\}$/m,
+  'the deploy tool must load the signed seed files where the migration image carries them')
+// The two named without a pattern must exist, or the image does not build.
+for (const file of ['catalog-approvals.json', 'hid-lab-codes.json']) await stat(join(repository, 'docs/codes', file))
 
 const workerDockerfile = await readFile(join(repository, 'services/ocr-worker/Dockerfile'), 'utf8')
 assert.doesNotMatch(workerDockerfile, /HEALTHCHECK/, 'the portless OCR worker must use orchestrator/process lifecycle, not fake HTTP health')
@@ -180,8 +242,8 @@ for (const app of apps) {
     `API-only gateway must not package the Cloudflare-hosted ${app} frontend`)
 }
 assert.match(gatewayDockerfile, /USER 101/, 'gateway must run as the unprivileged Nginx user')
-assert.match(gatewayDockerfile, /USER 0[\s\S]*RUN apk del --no-cache curl\s+\\\s+&& apk add --no-cache 'pcre2=10\.49-r0' 'libexpat=2\.10\.0-r0' 'zlib=1\.3\.2-r1' 'libx11=1\.8\.14-r0' 'brotli-libs=1\.2\.1-r0'/,
-  'gateway must install the exact security patch from its signed Alpine repository')
+assert.match(gatewayDockerfile, /USER 0[\s\S]*RUN apk del --no-cache curl\s+\\\s+&& apk add --no-cache 'pcre2=10\.49-r0' 'libexpat=2\.11\.0-r0' 'zlib=1\.4-r0' 'libx11=1\.8\.14-r0' 'brotli-libs=1\.2\.1-r0'\s+\\\s+'musl=1\.2\.6-r3' 'musl-utils=1\.2\.6-r3' 'libxslt=1\.1\.43-r4' 'libxml2=2\.13\.9-r5'\s+\\\s+'libssl3=3\.5\.10-r0' 'libcrypto3=3\.5\.10-r0'\s+\\\s+'busybox=1\.37\.0-r35' 'busybox-binsh=1\.37\.0-r35' 'ssl_client=1\.37\.0-r35'\s+\\\s+&& apk add --no-cache -X https:\/\/nginx\.org\/packages\/alpine\/v3\.24\/main\s+\\\s+'nginx=1\.30\.7-r1' 'nginx-module-njs=1\.30\.7\.1\.0\.2-r1' 'nginx-module-xslt=1\.30\.7-r1'\s+\\\s+'nginx-module-geoip=1\.30\.7-r1' 'nginx-module-image-filter=1\.30\.7-r1'/,
+  'gateway must install the exact security patches from its signed Alpine and nginx.org repositories')
 assert.doesNotMatch(gatewayDockerfile, /apk upgrade|--allow-untrusted|--no-check-certificate/,
   'gateway must not broadly upgrade packages or bypass package trust')
 assert.equal([...gatewayDockerfile.matchAll(/^USER (.+)$/gm)].at(-1)?.[1], '101',
@@ -212,6 +274,17 @@ assert.doesNotMatch(gatewayConfig, /3010|EVENT_DISPATCHER/, 'dispatcher must not
 const ehrGateway = /location \^~ \/api\/v1\/ehr\/ \{([\s\S]*?)\n  \}/.exec(gatewayConfig)?.[1] ?? ''
 assert.match(ehrGateway, /if \(\$uri ~\* "\^\/api\/v1\/ehr\/documents\/scan-\(events\|targets\)"\) \{ return 404; \}\n(?:\s*#.*\n)*\s*include \/etc\/nginx\/hid-proxy-headers\.conf;\n\s*proxy_pass \$hid_ehr_upstream;/,
   'the public gateway must refuse the document scanner routes before the EHR proxy')
+// Staff record chat is nested in the ^~ EHR location (a regex location outside it is never reached),
+// with its own rate-limit zone and a read timeout longer than ehr-api's 48-second staff turn.
+const staffChatGateway = /\n    location ~\* "\^\/api\/v1\/ehr\/patients\/\[\^\/\]\+\/chat\/\?\$" \{([\s\S]*?)\n    \}/.exec(ehrGateway)?.[1] ?? ''
+assert.match(gatewayConfig, /limit_req_zone \$binary_remote_addr zone=hid_staff_chat:1m rate=\d+r\/m;/,
+  'staff record chat must have its own rate-limit zone')
+for (const directive of [/limit_except POST \{ deny all; \}/, /limit_req zone=hid_staff_chat burst=\d+ nodelay;/,
+  /proxy_read_timeout 50s;/, /include \/etc\/nginx\/hid-proxy-headers\.conf;/, /proxy_pass \$hid_ehr_upstream;/]) {
+  assert.match(staffChatGateway, directive, `staff record chat location must keep ${directive}`)
+}
+assert.doesNotMatch(gatewayConfig.replace(ehrGateway, ''), /location ~\*? "?\^?\/api\/v1\/ehr\/patients/,
+  'staff record chat must not be a regex location outside the ^~ EHR location')
 for (const [app, base] of Object.entries(bases).filter(([name]) => name !== 'web')) {
   const route = base.slice(0, -1).replaceAll('/', '\\/')
   assert.doesNotMatch(gatewayConfig, new RegExp(`location ${route}\\/`),
@@ -219,6 +292,39 @@ for (const [app, base] of Object.entries(bases).filter(([name]) => name !== 'web
 }
 assert.match(gatewayConfig, /error_page 502 503 504 = @upstream_unavailable/)
 assert.match(gatewayConfig, /UPSTREAM_UNAVAILABLE/)
+// Q299 A: every location that proxies to ehr-api (EHR, patient chat and Billing) replaces the
+// server's error pages with 502 and 504 only, so ehr-api's own 503 and problem code pass through
+// while any 502 or 504 there still answers UPSTREAM_UNAVAILABLE: nginx's own (ehr-api down or slow)
+// and ehr-api's own (the lab request create's 502 LAB_HANDOFF_UNCONFIRMED); Q299 A covers 503s only.
+const gatewayLocations = [...gatewayConfig.matchAll(/^  location ([^{\n]+?) \{(?: (.*) \}$|\n([\s\S]*?)\n  \}$)/gm)]
+  .map(([, selector, oneLine, block]) => [selector, oneLine ?? block])
+const ehrLocations = gatewayLocations.filter(([, body]) => /proxy_pass \$hid_ehr_upstream;/.test(body))
+assert.deepEqual(ehrLocations.map(([selector]) => selector).sort(), [
+  '= /api/v1/ehr', '= /api/v1/ehr/me/chat', '^~ /api/v1/commercial/bills', '^~ /api/v1/commercial/catalogue-items',
+  '^~ /api/v1/commercial/hmo-receivables', '^~ /api/v1/commercial/outstanding', '^~ /api/v1/commercial/payment-settings',
+  '^~ /api/v1/commercial/paystack', '^~ /api/v1/commercial/shifts', '^~ /api/v1/ehr/',
+].sort(), 'the gateway locations that proxy to ehr-api changed; review their error pages')
+for (const [selector, body] of ehrLocations) {
+  assert.equal([...body.matchAll(/error_page ([^;]*);/g)].map((match) => match[1]).join('|'), '502 504 = @upstream_unavailable',
+    `gateway location ${selector} must pass ehr-api's own 503 through (error_page 502 504 = @upstream_unavailable only)`)
+}
+for (const [selector, body] of gatewayLocations.filter(([, body]) => /proxy_pass /.test(body) && !/proxy_pass \$hid_ehr_upstream;/.test(body))) {
+  assert.doesNotMatch(body, /error_page/, `gateway location ${selector} must keep the server's 502/503/504 interception`)
+}
+// The gateway's own 503 repeats every server-level security header: its add_header replaces them.
+const serverSecurityHeaders = [...gatewayConfig.matchAll(/^  add_header (.+ always);$/gm)].map((match) => match[1])
+assert.deepEqual(serverSecurityHeaders.map((header) => header.split(' ')[0]),
+  ['X-Content-Type-Options', 'Referrer-Policy', 'Permissions-Policy', 'Cross-Origin-Opener-Policy'])
+const upstreamUnavailable = /location @upstream_unavailable \{([\s\S]*?)\n  \}/.exec(gatewayConfig)?.[1] ?? ''
+for (const header of serverSecurityHeaders) {
+  assert.ok(upstreamUnavailable.includes(`\n    add_header ${header};`),
+    `the gateway's own 503 (@upstream_unavailable) must repeat the security header ${header}`)
+}
+assert.match(upstreamUnavailable, /add_header Cache-Control "no-store" always;/)
+// The support Health ID check (0109) answers which Health IDs are issued: internal load balancer only.
+const identityGateway = /location \^~ \/api\/v1\/identity\/ \{([\s\S]*?)\n  \}/.exec(gatewayConfig)?.[1] ?? ''
+assert.match(identityGateway, /if \(\$uri ~\* "\^\/api\/v1\/identity\/service\/support\/"\) \{ return 404; \}\n(?:\s*#.*\n)*\s*include \/etc\/nginx\/hid-proxy-headers\.conf;\n\s*proxy_pass \$hid_identity_upstream;/,
+  'the public gateway must refuse the support Health ID check before the Identity proxy')
 const proxyHeaders = await readFile(join(repository, 'gateway/proxy-headers.conf'), 'utf8')
 assert.match(proxyHeaders, /X-Forwarded-For \$remote_addr/, 'gateway must overwrite caller-supplied forwarding chains')
 assert.match(proxyHeaders, /Origin \$http_origin/)

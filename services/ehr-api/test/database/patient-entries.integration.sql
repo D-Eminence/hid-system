@@ -1,5 +1,5 @@
 \set ON_ERROR_STOP on
--- Records patients add themselves, text only (0116; Akos handover step 6,
+-- Records patients add themselves, text only (0181; Akos handover step 6,
 -- owner decision 25, D7: a removed entry is hidden everywhere and kept).
 -- Rollback-only; synthetic values only; uuid prefix e6. The EHR commands run
 -- as hid_ehr_api_runtime, as ehr-api runs them.
@@ -8,18 +8,24 @@
 --      runtime and the schema test runtime and no write privilege for any
 --      runtime; the two commands executable by exactly those two roles; the
 --      guard by none; the commands SECURITY DEFINER on pg_catalog, pg_temp.
---   2. The patient adds entries and reads them back in their own context.
+--   2. The patient adds entries and reads them back in their own context; each
+--      of the seven kinds, imaging (a scan or X-ray) included, is taken by the
+--      command and by the table's own CHECK, and no other word is.
 --   3. Refusals: another patient's id, a revoked session, no correlation id;
 --      another patient's context sees nothing.
---   4. Idempotency: a replay (one row, one audit row), a reused key (nothing
+--   4. Idempotency: the create command holds the patient's lock; a replay
+--      (one row, one audit row), a reused key (nothing
 --      written), a no-key double tap within 60 seconds, an older no-key
---      twin (a new entry), a removed no-key twin (a new entry).
+--      twin (a new entry), a removed no-key twin (a new entry); a key whose
+--      entry was removed since still answers that entry.
 --   5. 30 a day: withdrawn rows count, a row 25 hours old does not; the
 --      31st is limited, writes no row and is audited as denied.
 --   6. Invalid input refused (22023): kind, title length and line breaks,
 --      control characters, notes length (at most 1000) and tab, a facility
 --      name too long, dates before 1900 or after today in Lagos, a malformed
---      key or digest; the table's own CHECK refuses 1001 characters of notes.
+--      key or digest. The table's own rules, for its owner too: the CHECKs of
+--      the title, the notes' length and the time of removal, the one entry per
+--      patient and key, and the patient who cannot be deleted under an entry.
 --   7. Withdraw: withdrawn, then replayed with the first time; another
 --      patient's entry and an unknown one are not found; hidden from the
 --      patient and the doctor and kept; withdrawn to active, any other change,
@@ -28,6 +34,7 @@
 --      nothing at another facility, for another purpose or after the grant
 --      ends.
 --   9. Audit: action names, the patient actor, no typed text in details; the
+--      entry's created_by is the patient's own account; the
 --      doctor's ehr.record.read on patient-entries is a view in the patient's
 --      access log.
 --  10. Chat evidence: patient_entry is a source kind of both chunk tables
@@ -198,7 +205,7 @@ insert into auth.accounts (id, subject, email, display_name, status, email_verif
   ('e6a10000-0000-4000-8000-000000000002', 'patient:e6a10000-0000-4000-8000-000000000002', 'e6.n@example.invalid',
    'Nkem Entries', 'active', clock_timestamp(), 'hid'),
   ('e6a10000-0000-4000-8000-000000000004', 'patient:e6a10000-0000-4000-8000-000000000004', 'e6.o@example.invalid',
-   'Ola Entries', 'active', clock_timestamp(), 'hid'),
+   'Obi Entries', 'active', clock_timestamp(), 'hid'),
   ('e6a10000-0000-4000-8000-000000000006', 'staff:e6-doctor', 'e6-doctor@example.invalid',
    'Entries Doctor', 'active', clock_timestamp(), 'hid');
 insert into identity.patients (id, account_id, hid_code, first_name, last_name, full_name, status, source_system) values
@@ -206,8 +213,8 @@ insert into identity.patients (id, account_id, hid_code, first_name, last_name, 
    'Sade Entries', 'active', 'hid'),
   ('e6b10000-0000-4000-8000-000000000002', 'e6a10000-0000-4000-8000-000000000002', 'HID-ENKEMB', 'Nkem', 'Entries',
    'Nkem Entries', 'active', 'hid'),
-  ('e6b10000-0000-4000-8000-000000000004', 'e6a10000-0000-4000-8000-000000000004', 'HID-EWLAAC', 'Ola', 'Entries',
-   'Ola Entries', 'active', 'hid');
+  ('e6b10000-0000-4000-8000-000000000004', 'e6a10000-0000-4000-8000-000000000004', 'HID-EWLAAC', 'Obi', 'Entries',
+   'Obi Entries', 'active', 'hid');
 insert into identity.organizations (id, name, slug) values
   ('e6d10000-0000-4000-8000-000000000001', 'Entries Test Org', 'e6-entries-test-org');
 insert into identity.facilities (id, organization_id, name, code, timezone, active, lifecycle_status) values
@@ -263,6 +270,12 @@ begin
   if answer !~ '^created\|' then raise exception 'S''s first entry: %', answer; end if;
   first_id := split_part(answer, '|', 2)::uuid;
   insert into e6_ids values ('first', first_id);
+  -- One save of a patient at a time: the command holds that patient's lock to the end of the transaction.
+  if not exists (select 1 from pg_locks where pid = pg_backend_pid() and locktype = 'advisory' and objsubid = 1 and granted
+       and (classid::bigint << 32) | objid::bigint
+         = hashtextextended('patient-entry:e6b10000-0000-4000-8000-000000000001', 0)) then
+    raise exception 'The create command does not hold the patient''s lock';
+  end if;
   perform pg_temp.as_s('e6-create-0002');
   answer := pg_temp.add('medicine', 'Amlodipine 5 mg', null, lagos_today, null, 'e6-key-0002-bbbbbbbb', repeat('b', 64));
   if answer !~ '^created\|' then raise exception 'An entry dated today in Lagos: %', answer; end if;
@@ -274,6 +287,24 @@ begin
         || 'Fever for three days.%sGiven tablets.|active', lagos_today, chr(10)) then
     raise exception 'S does not read their own entries back';
   end if;
+
+  -- 2 (cont.) Every kind is taken, a scan or X-ray as imaging, and answered and read back as saved. Rolled back
+  -- here, so the counts below stay as they are.
+  begin
+    perform pg_temp.as_s('e6-kinds-0001');
+    for answer in select unnest(array['visit', 'test', 'imaging', 'medicine', 'diagnosis', 'vaccination', 'other']) loop
+      if pg_temp.add(answer, 'Kind ' || answer, null, date '2026-10-20', null, null,
+           md5(answer) || md5(answer)) !~ '^created\|' then
+        raise exception 'The kind % is not taken', answer;
+      end if;
+    end loop;
+    if (select string_agg(kind, ',' order by kind) from ehr.patient_entries where title like 'Kind %')
+       is distinct from 'diagnosis,imaging,medicine,other,test,vaccination,visit' then
+      raise exception 'The seven kinds are not read back as saved';
+    end if;
+    raise exception using errcode = 'E6000', message = 'kinds read back';
+  exception when sqlstate 'E6000' then null;
+  end;
 
   -- 3. Refusals: another patient's id, a revoked session, no correlation id.
   perform pg_temp.as_ehr_patient('patient:e6a10000-0000-4000-8000-000000000001', 'e6a10000-0000-4000-8000-000000000001',
@@ -326,6 +357,8 @@ begin
   perform pg_temp.as_s('e6-invalid-0001');
   foreach answer in array array[
       pg_temp.add('xray', 'Chest film', null, date '2026-10-01', null, null, repeat('f', 64)),
+      pg_temp.add('scan', 'Chest film', null, date '2026-10-01', null, null, repeat('f', 64)),
+      pg_temp.add('Imaging', 'Chest film', null, date '2026-10-01', null, null, repeat('f', 64)),
       pg_temp.add(null, 'Chest film', null, date '2026-10-01', null, null, repeat('f', 64)),
       pg_temp.add('test', 'X', null, date '2026-10-01', null, null, repeat('f', 64)),
       pg_temp.add('test', repeat('t', 161), null, date '2026-10-01', null, null, repeat('f', 64)),
@@ -369,6 +402,13 @@ begin
   if exists (select 1 from ehr.patient_entries where id = first_id) then
     raise exception 'S still reads the withdrawn entry';
   end if;
+  -- The key of a removed entry still answers that entry, and brings nothing back.
+  perform pg_temp.as_s('e6-replay-0003');
+  answer := pg_temp.add('visit', 'Malaria check-up', 'Sunrise Clinic Ikeja', date '2026-10-30',
+    'Fever for three days.' || chr(10) || 'Given tablets.', 'e6-key-0001-aaaaaaaa', repeat('a', 64));
+  if answer <> format('replayed|%s', first_id) or exists (select 1 from ehr.patient_entries where id = first_id) then
+    raise exception 'A replay of a removed entry''s key: %', answer;
+  end if;
   -- A withdrawn no-key twin is not replayed.
   perform pg_temp.as_s('e6-withdraw-0003');
   if pg_temp.withdraw(tapped_id) !~ '^withdrawn\|' then raise exception 'Withdrawing the tapped entry'; end if;
@@ -397,7 +437,9 @@ insert into ehr.patient_entries (patient_id, kind, title, occurred_on, created_b
   'e6a10000-0000-4000-8000-000000000001', repeat('7', 64), clock_timestamp() - interval '61 seconds',
   clock_timestamp() - interval '61 seconds');
 do $$
-declare first_id uuid := (select id from e6_ids where name = 'first');
+declare
+  first_id uuid := (select id from e6_ids where name = 'first');
+  refused record;
 begin
   if (select format('%s|%s', status, withdrawn_at is not null) from ehr.patient_entries where id = first_id)
      <> 'withdrawn|t' then
@@ -414,17 +456,61 @@ begin
        withdrawn_at = clock_timestamp() where id = %L$q$,
        (select id from e6_ids where name = 'medicine'))) not like '55000%'
      or pg_temp.sqlstate_of(format($q$delete from ehr.patient_entries where id = %L$q$, first_id)) not like '55000%'
-     -- Refused by its trigger, or (since 0117's files reference the records) before it.
+     -- Refused by its trigger, or (since 0183's files reference the records) before it.
      or pg_temp.sqlstate_of($q$truncate ehr.patient_entries$q$) !~ '^(55000|0A000) '
      or pg_temp.sqlstate_of($q$truncate ehr.patient_entries cascade$q$) not like '55000%' then
     raise exception 'A withdrawn entry came back, an entry was rewritten, or one was deleted';
   end if;
-  -- 6 (cont.) The table's own CHECK holds notes to 1000 characters, even for its owner.
+  -- 6 (cont.) The table's own CHECK holds the kinds, and notes to 1000 characters, even for its owner.
+  if pg_temp.sqlstate_of($q$insert into ehr.patient_entries (patient_id, kind, title, occurred_on,
+       created_by_account_id, request_sha256) values ('e6b10000-0000-4000-8000-000000000001', 'scan', 'Chest film',
+       date '2026-10-03', 'e6a10000-0000-4000-8000-000000000001', repeat('6', 64))$q$) not like '23514%' then
+    raise exception 'The table takes a kind that is not one of the seven';
+  end if;
   if pg_temp.sqlstate_of($q$insert into ehr.patient_entries (patient_id, kind, title, occurred_on, notes,
        created_by_account_id, request_sha256) values ('e6b10000-0000-4000-8000-000000000001', 'visit', 'Long notes',
        date '2026-10-03', repeat('n', 1001), 'e6a10000-0000-4000-8000-000000000001', repeat('6', 64))$q$)
      not like '23514%' then
     raise exception 'The table takes notes over 1000 characters';
+  end if;
+  -- Its other rules, each by name so that no other one can answer for it.
+  for refused in
+    select * from (values
+      ('a title of one character', '23514', 'patient_entries_title_check',
+       $q$insert into ehr.patient_entries (patient_id, kind, title, occurred_on, created_by_account_id, request_sha256)
+         values ('e6b10000-0000-4000-8000-000000000001', 'visit', 'X', date '2026-10-03',
+           'e6a10000-0000-4000-8000-000000000001', repeat('6', 64))$q$),
+      ('a title of 161 characters', '23514', 'patient_entries_title_check',
+       $q$insert into ehr.patient_entries (patient_id, kind, title, occurred_on, created_by_account_id, request_sha256)
+         values ('e6b10000-0000-4000-8000-000000000001', 'visit', repeat('t', 161), date '2026-10-03',
+           'e6a10000-0000-4000-8000-000000000001', repeat('6', 64))$q$),
+      ('a title of two lines', '23514', 'patient_entries_title_check',
+       $q$insert into ehr.patient_entries (patient_id, kind, title, occurred_on, created_by_account_id, request_sha256)
+         values ('e6b10000-0000-4000-8000-000000000001', 'visit', 'Two' || chr(10) || 'lines', date '2026-10-03',
+           'e6a10000-0000-4000-8000-000000000001', repeat('6', 64))$q$),
+      ('a removed entry without its time', '23514', 'patient_entries_withdrawn_check',
+       $q$insert into ehr.patient_entries (patient_id, kind, title, occurred_on, created_by_account_id, request_sha256,
+         status) values ('e6b10000-0000-4000-8000-000000000001', 'visit', 'No time', date '2026-10-03',
+           'e6a10000-0000-4000-8000-000000000001', repeat('6', 64), 'withdrawn')$q$),
+      ('an active entry with a time of removal', '23514', 'patient_entries_withdrawn_check',
+       $q$insert into ehr.patient_entries (patient_id, kind, title, occurred_on, created_by_account_id, request_sha256,
+         withdrawn_at) values ('e6b10000-0000-4000-8000-000000000001', 'visit', 'Active', date '2026-10-03',
+           'e6a10000-0000-4000-8000-000000000001', repeat('6', 64), clock_timestamp())$q$),
+      ('a second entry of one patient and key', '23505', 'patient_entries_idempotency_key_uq',
+       $q$insert into ehr.patient_entries (patient_id, kind, title, occurred_on, created_by_account_id, request_sha256,
+         idempotency_key) values ('e6b10000-0000-4000-8000-000000000001', 'visit', 'Same key', date '2026-10-03',
+           'e6a10000-0000-4000-8000-000000000001', repeat('6', 64), 'e6-key-0001-aaaaaaaa')$q$))
+        rules(what, code, rule, statement) loop
+    if pg_temp.sqlstate_of(refused.statement) not like refused.code || '%"' || refused.rule || '"%' then
+      raise exception 'The table does not refuse % by %: %', refused.what, refused.rule,
+        pg_temp.sqlstate_of(refused.statement);
+    end if;
+  end loop;
+  -- The patient cannot be deleted under an entry. Read from the catalog: other tables' keys would refuse first.
+  if (select string_agg(format('%s %s %s', conrelid::regclass, confrelid::regclass, confdeltype), ', ') from pg_constraint
+       where conrelid = 'ehr.patient_entries'::regclass and contype = 'f')
+     is distinct from 'ehr.patient_entries identity.patients r' then
+    raise exception 'ehr.patient_entries does not keep its patient (ON DELETE RESTRICT)';
   end if;
 end $$;
 set local role hid_ehr_api_runtime;
@@ -490,7 +576,7 @@ declare first_id uuid := (select id from e6_ids where name = 'first');
 begin
   if (select count(*) from audit.events where action = 'ehr.patient-entry.create' and resource_id = first_id::text) <> 1
      or (select count(*) from audit.events where action = 'ehr.patient-entry.create'
-           and correlation_id in ('e6-replay-0001', 'e6-replay-0002', 'e6-tap-0002', 'e6-limit-0003')) <> 0
+           and correlation_id in ('e6-replay-0001', 'e6-replay-0002', 'e6-replay-0003', 'e6-tap-0002', 'e6-limit-0003')) <> 0
      or (select count(*) from audit.events where action like 'ehr.patient-entry.%'
            and correlation_id like 'e6-refuse-%') <> 0
      or (select count(*) from audit.events where action = 'ehr.patient-entry.withdraw' and resource_id = first_id::text)
@@ -500,6 +586,12 @@ begin
   if (select count(*) from ehr.patient_entries where idempotency_key = 'e6-key-0001-aaaaaaaa') <> 1
      or (select count(*) from ehr.patient_entries where request_sha256 = repeat('d', 64)) <> 0 then
     raise exception 'A replay or a reused key wrote a row';
+  end if;
+  if (select string_agg(distinct format('%s %s', patient_id, created_by_account_id), ', ') from ehr.patient_entries
+       where idempotency_key like 'e6-key-%')
+     is distinct from 'e6b10000-0000-4000-8000-000000000001 e6a10000-0000-4000-8000-000000000001, '
+       || 'e6b10000-0000-4000-8000-000000000002 e6a10000-0000-4000-8000-000000000002' then
+    raise exception 'An entry the command added is not created by the patient''s own account';
   end if;
   if exists (select 1 from audit.events where action like 'ehr.patient-entry.%'
               and (actor_type <> 'patient' or purpose_of_use <> 'patient-self' or provenance <> 'application'
@@ -554,7 +646,7 @@ begin
     from pg_constraint
    where conname = 'patient_evidence_chunks_source_kind_check'
      and conrelid in ('ehr.patient_evidence_chunks'::regclass, 'ehr.staff_evidence_chunks'::regclass)
-     -- 0116's 14 kinds, or 0117's 15 (patient_entry_document) once that is applied.
+     -- 0181's 14 kinds, or 0183's 15 (patient_entry_document) once that is applied.
      and not (convalidated and md5(pg_get_constraintdef(oid)) in ('392152e0fd4834262de048c7b9027151',
        'bfbe0af8c372b45fc68a39cd3a4e4d28'));
   if mismatch is not null

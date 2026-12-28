@@ -37,10 +37,26 @@ export interface WithdrawnPatientEntry {
   replayed: boolean;
 }
 
-/** Every control character; a title and a place are one line. */
-const ONE_LINE = /[\u0000-\u001f\u007f-\u009f]/u;
+/** Every control character and Unicode's line and paragraph separators; a title and a place are one line. */
+const ONE_LINE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u;
 /** Control characters other than the newline (notes). */
 const PLAIN_TEXT = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/u;
+/** What notes read as a newline. */
+const NEWLINES = /\r\n?|[\u2028\u2029]/gu;
+/**
+ * The marks that turn the direction of the text around them (embeddings, overrides and isolates). They show nothing
+ * and come along with a number copied from a phone's contacts, so they are left out rather than refused.
+ */
+const DIRECTION_MARKS = /[\u202a-\u202e\u2066-\u2069]/gu;
+/** White space, and what Unicode has fonts leave blank (a zero-width space or joiner, a soft hyphen). */
+const BLANK = /[\s\p{Default_Ignorable_Code_Point}]/gu;
+/** How many characters of a text show (code points, as the database's CHECKs count). */
+const shown = (text: string) => Array.from(text.replace(BLANK, '')).length;
+/** A field's text as it is read: without direction marks, trimmed, and empty when nothing of it shows. */
+const readText = (value: string) => {
+  const text = value.replace(DIRECTION_MARKS, '').trim();
+  return shown(text) === 0 ? '' : text;
+};
 const FIRST_DATE = '1900-01-01';
 const LAGOS_DATE = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Lagos', year: 'numeric', month: '2-digit', day: '2-digit' });
 
@@ -49,8 +65,6 @@ export function lagosToday(now: Date = new Date()): string {
   return LAGOS_DATE.format(now);
 }
 
-/** Characters as the database's CHECKs count them (code points). */
-const codePoints = (text: string) => Array.from(text).length;
 /** The upper limits, in UTF-16 units as the website's form (maxLength) and its reader count them. */
 const TITLE_MAX = 160;
 const PLACE_MAX = 160;
@@ -60,11 +74,12 @@ const NOTES_MAX = 1000;
  * The fields of a record the patient adds, as they are saved, or 400
  * VALIDATION_FAILED listing every field that is not acceptable, in the words
  * the patient sees. Titles and places are trimmed and on one line; notes keep
- * their line breaks (CRLF and CR read as a newline). The upper limits (title
- * and place 160, notes 1000) count UTF-16 units, as the website's form and
- * reader do, so that every record accepted is also shown (an emoji counts
- * two); a title needs at least two characters as the database counts them.
- * The database's CHECKs count code points, so they hold whatever passes here.
+ * their line breaks (CRLF, CR and Unicode's separators read as a newline).
+ * Direction marks are left out of all three. The upper limits (title and
+ * place 160, notes 1000) count UTF-16 units, as the website's form and reader
+ * do, so that every record accepted is also shown (an emoji counts two); a
+ * title needs at least two characters that show. The database's CHECKs count
+ * code points, so they hold whatever passes here.
  */
 export function normalizePatientEntry(input: CreatePatientEntryDto, now: Date = new Date()): NormalizedPatientEntry {
   const errors: { field: string; messages: string[] }[] = [];
@@ -73,11 +88,11 @@ export function normalizePatientEntry(input: CreatePatientEntryDto, now: Date = 
   };
   const kind = (PATIENT_ENTRY_KINDS as readonly unknown[]).includes(input.kind) ? input.kind : undefined;
   if (!kind) refuse('kind');
-  const title = typeof input.title === 'string' ? input.title.trim() : '';
-  if (codePoints(title) < 2 || title.length > TITLE_MAX || ONE_LINE.test(title)) refuse('title');
+  const title = typeof input.title === 'string' ? readText(input.title) : '';
+  if (shown(title) < 2 || title.length > TITLE_MAX || ONE_LINE.test(title)) refuse('title');
   let facilityName: string | null = null;
   if (input.facilityName !== undefined && input.facilityName !== null) {
-    facilityName = typeof input.facilityName === 'string' ? input.facilityName.trim() : '\u0000';
+    facilityName = typeof input.facilityName === 'string' ? readText(input.facilityName) : '\u0000';
     if (facilityName === '') facilityName = null;
     else if (facilityName.length > PLACE_MAX || ONE_LINE.test(facilityName)) refuse('facilityName');
   }
@@ -85,7 +100,7 @@ export function normalizePatientEntry(input: CreatePatientEntryDto, now: Date = 
   if (!realDate(occurredOn) || occurredOn < FIRST_DATE || occurredOn > lagosToday(now)) refuse('occurredOn');
   let notes: string | null = null;
   if (input.notes !== undefined && input.notes !== null) {
-    notes = typeof input.notes === 'string' ? input.notes.replace(/\r\n?/g, '\n').trim() : '\u0000';
+    notes = typeof input.notes === 'string' ? readText(input.notes.replace(NEWLINES, '\n')) : '\u0000';
     if (notes === '') notes = null;
     else if (notes.length > NOTES_MAX || PLAIN_TEXT.test(notes)) refuse('notes');
   }
@@ -138,7 +153,7 @@ function databaseProblem(error: unknown): unknown {
 }
 
 /**
- * Records patients add themselves, text only (0116; Akos handover step 6).
+ * Records patients add themselves, text only (0181; Akos handover step 6).
  * The patient adds and withdraws their own records in a fresh patient-self
  * transaction (authorized by Identity, as GET ehr/me/records), through the
  * session-bound commands, which audit each write. A clinician reads them as
@@ -220,7 +235,7 @@ export class PatientEntriesService {
     const withFiles = patientEntryFilesEnabled();
     return this.database.withPatientTransaction(authorization, request.correlationId, async (client) => {
       const page = await readPatientEntries(client, authorization.patientId, position);
-      // Each record's confirmed files (0117), only while PATIENT_ENTRY_FILES_ENABLED is on.
+      // Each record's confirmed files (0183), only while PATIENT_ENTRY_FILES_ENABLED is on.
       if (withFiles) page.items = await attachPatientEntryDocuments(client, authorization.patientId, page.items);
       await this.audit.recordWithClient(client, {
         correlationId: request.correlationId, actorType: 'patient', actorSubject: actor.subject,
@@ -240,7 +255,7 @@ export class PatientEntriesService {
       action: 'ehr.record.read', resourceType: 'patient-entries', resourceId: patientId,
     }, async (client: PoolClient) => {
       const page = await readPatientEntries(client, patientId, position);
-      // The files' names, types and sizes (0117) under the same consent and audit row; their bytes only through
+      // The files' names, types and sizes (0183) under the same consent and audit row; their bytes only through
       // the logged download (PatientEntryDocumentsService.staffDownload).
       if (withFiles) page.items = await attachPatientEntryDocuments(client, patientId, page.items);
       return { value: page, details: { entryCount: page.items.length, more: page.more } };

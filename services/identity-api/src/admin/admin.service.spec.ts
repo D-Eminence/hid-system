@@ -115,6 +115,38 @@ describe('AdminService governed commands', () => {
     }));
   });
 
+  // 0123 G3q: the trigger on auth.account_roles refuses a platform role for a QA test login.
+  it('answers a platform role for a QA test login as 409 in plain words, with no role change audited', async () => {
+    const { service, client, audit } = harness({});
+    client.query.mockRejectedValue(Object.assign(new Error('SEALED_QA_PLATFORM_ROLE_REFUSED'), { code: '42501' }));
+    const error = await problem(service.changePlatformRole(context, '20000000-0000-4000-8000-000000000002', 4,
+      { roleCode: 'support_admin', action: 'grant', reason: 'Governed role grant test' }, 'admin-role-grant-command-0002'));
+    expect([error.getStatus(), error.code, error.message])
+      .toEqual([409, 'SEALED_QA_PLATFORM_ROLE_REFUSED', "A QA test login can't hold a platform role"]);
+    expect(client.query).toHaveBeenCalledWith(expect.stringContaining('auth.admin_change_platform_role'),
+      expect.arrayContaining(['support_admin', 'grant']));
+    expect(audit.recordWithClient).not.toHaveBeenCalled();
+  });
+
+  // 0098 G3: the demo refusal keeps its 503 for now; only the QA refusal has its own answer.
+  it('still answers the demo platform-role refusal as 503', async () => {
+    const { service, client, audit } = harness({});
+    client.query.mockRejectedValue(Object.assign(new Error('SEALED_DEMO_PLATFORM_ROLE_REFUSED'), { code: '42501' }));
+    const error = await problem(service.changePlatformRole(context, '20000000-0000-4000-8000-000000000002', 4,
+      { roleCode: 'support_admin', action: 'grant', reason: 'Governed role grant test' }, 'admin-role-grant-command-0004'));
+    expect([error.getStatus(), error.code]).toEqual([503, 'ADMIN_COMMAND_UNAVAILABLE']);
+    expect(audit.recordWithClient).not.toHaveBeenCalled();
+  });
+
+  it('still answers a role command failure it does not know as 503', async () => {
+    const { service, client, audit } = harness({});
+    client.query.mockRejectedValue(Object.assign(new Error('connection terminated unexpectedly'), { code: '57P01' }));
+    const error = await problem(service.changePlatformRole(context, '20000000-0000-4000-8000-000000000002', 4,
+      { roleCode: 'support_admin', action: 'grant', reason: 'Governed role grant test' }, 'admin-role-grant-command-0003'));
+    expect([error.getStatus(), error.code]).toEqual([503, 'ADMIN_COMMAND_UNAVAILABLE']);
+    expect(audit.recordWithClient).not.toHaveBeenCalled();
+  });
+
 
   it('exports principals with audited writable transaction semantics and CSV escaping', async () => {
     const client = { query: jest.fn().mockResolvedValue({
@@ -318,6 +350,17 @@ describe('AdminService sealed demo facilities (0098)', () => {
     expect(String(client.query.mock.calls[1]?.[0])).not.toContain('sealed_demo');
   });
 
+  it('labels an identity review registered without a NIN "NIN Not Verified", never a masked NIN (0130)', async () => {
+    const { service, client } = harness({ id: 'review', facilityId: '10000000-0000-4000-8000-000000000002',
+      facilityName: 'Clinic', status: 'review_required', maskedNin: 'NIN Not Verified', provider: '',
+      candidateCount: '1', version: '1', createdAt: new Date(), updatedAt: new Date(), demo: false, count: '1' });
+    const listed = await service.listIdentityReviews(platformAdmin, { page: 1, pageSize: 20 } as never);
+    expect(listed.items.map((item) => item.maskedNin)).toEqual(['NIN Not Verified']);
+    const sql = String(client.query.mock.calls[0]?.[0]);
+    expect(sql).toContain("when registration.identity_evidence = 'none' then 'NIN Not Verified'");
+    expect(sql).not.toMatch(/unverified/i);
+  });
+
   it('marks platform audit events at a demo facility or by a demo login, from one read per page', async () => {
     const events = [
       { sequenceId: '3', facilityId: '98d00002-0000-4000-8000-000000000002', actorSubject: 'staff:real' },
@@ -448,5 +491,56 @@ describe('AdminService emergency-contact opt-out without contact keys', () => {
       destination: 'chidi@example.test', reason: 'Contact called support to stop alerts' }, 'admin-opt-out-key-0006'));
     expect([refused.getStatus(), refused.code]).toEqual([503, 'EMERGENCY_CONTACTS_UNAVAILABLE']);
     expect(database.withPlatformTransaction).not.toHaveBeenCalled();
+  });
+});
+
+describe('AdminService overview: Health IDs created at outreach (0120)', () => {
+  const adminContext = context as unknown as PlatformAdminContext;
+  const overviewRow = { registered_patients: '12', facilities: '3', verified_facilities: '2', suspended_facilities: '0',
+    active_memberships: '7', pending_identity_reviews: '1' };
+
+  function overviewHarness(counts: () => unknown) {
+    const query = jest.fn(async (sql: string) => {
+      if (sql.includes('identity.admin_platform_overview()')) return { rows: [overviewRow] };
+      if (sql.includes('identity.outreach_health_id_counts()')) return { rows: [counts()] };
+      return { rows: [] };
+    });
+    const database = { withPlatformTransaction: jest.fn(async (_context, operation) =>
+      operation({ query } as unknown as PoolClient)) };
+    const service = new AdminService(database as unknown as DatabaseService,
+      { recordWithClient: jest.fn() } as unknown as AuditService, {} as EmergencyContactProtector);
+    return { service, query, database };
+  }
+
+  it('adds the outreachHealthIds block as numbers, read-only, counts only', async () => {
+    const { service, query, database } = overviewHarness(() => ({ created_at_outreach: '9', created_with_email: '5',
+      created_unclaimed: '4', unclaimed_not_yet_claimed: '3', possible_duplicates: '1' }));
+    await expect(service.overview(adminContext)).resolves.toEqual({ registeredPatients: 12, facilities: 3,
+      verifiedFacilities: 2, suspendedFacilities: 0, activeStaffMemberships: 7, pendingIdentityReviews: 1,
+      outreachHealthIds: { createdAtOutreach: 9, createdWithEmail: 5, createdUnclaimed: 4, unclaimedNotYetClaimed: 3,
+        possibleDuplicates: 1 } });
+    expect(database.withPlatformTransaction).toHaveBeenCalledWith(adminContext, expect.any(Function), { readOnly: true });
+    expect(query.mock.calls.map(([sql]) => sql)).toEqual(expect.arrayContaining([
+      'savepoint outreach_health_id_counts', 'release savepoint outreach_health_id_counts']));
+  });
+
+  it('answers the block null before 0120 (no function), keeping the rest', async () => {
+    const { service, query } = overviewHarness(() => {
+      throw Object.assign(new Error('function identity.outreach_health_id_counts() does not exist'), { code: '42883' });
+    });
+    await expect(service.overview(adminContext)).resolves.toMatchObject({ registeredPatients: 12, outreachHealthIds: null });
+    expect(query).toHaveBeenCalledWith('rollback to savepoint outreach_health_id_counts');
+  });
+
+  it('does not hide any other failure of the counts (e.g. 42501 PLATFORM_ADMIN_REQUIRED)', async () => {
+    const { service } = overviewHarness(() => { throw Object.assign(new Error('PLATFORM_ADMIN_REQUIRED'), { code: '42501' }); });
+    await expect(service.overview(adminContext)).rejects.toMatchObject({ code: '42501' });
+  });
+
+  it('does not hide a function missing inside the counts (42883 for another function)', async () => {
+    const { service } = overviewHarness(() => {
+      throw Object.assign(new Error('function auth.account_has_platform_permission(uuid, text) does not exist'), { code: '42883' });
+    });
+    await expect(service.overview(adminContext)).rejects.toMatchObject({ code: '42883' });
   });
 });

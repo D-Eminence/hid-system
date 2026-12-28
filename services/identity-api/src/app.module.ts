@@ -1,3 +1,4 @@
+import { AppointmentsModule } from './appointments/appointments.module';
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { AuditInterceptor } from './audit/audit.interceptor';
@@ -14,11 +15,19 @@ import { IdentityModule } from './identity/identity.module';
 import { IntegrationModule } from './integrations/integration.module';
 import { PatientSafetyModule } from './patient-safety/patient-safety.module';
 import { PatientProfileModule } from './patient-profile/patient-profile.module';
+import { OutreachOrganisersModule } from './outreach-organisers/outreach-organisers.module';
 import { WebPushModule } from './web-push/web-push.module';
+// SX-5 and SX-9 (lane B): own staff profile and facility staff names.
+import { StaffProfileModule } from './staff-profile/staff-profile.module';
+// 0132 (lane B): staff patient search and emergency search.
+import { PatientSearchModule } from './patient-search/patient-search.module';
+import { OpenPatientModule } from './open-patient/open-patient.module';
 
 @Module({
   imports: [DatabaseModule, AuditModule, IntegrationModule, AuthModule, ConsentModule, IdentityModule, AdminModule, CommercialModule,
-    PatientSafetyModule, PatientProfileModule, WebPushModule],
+    PatientSafetyModule, PatientProfileModule, WebPushModule, OutreachOrganisersModule,
+    StaffProfileModule,
+    PatientSearchModule, OpenPatientModule, AppointmentsModule],
   controllers: [HealthController],
   providers: [
     { provide: APP_GUARD, useExisting: SecurityGuard },

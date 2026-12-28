@@ -148,6 +148,8 @@ const { StaffInvitationsSignedInController } = load('identity/staff-invitations-
 const { AdminFacilityStaffController } = load('identity/admin-facility-staff.controller.ts');
 const { StaffInvitationsService } = load('identity/staff-invitations.service.ts');
 const { FacilityStaffService } = load('identity/facility-staff.service.ts');
+// SX-4 (0139): FacilityStaffController's add and remove one role.
+const { FacilityStaffRolesService } = load('identity/facility-staff-roles.service.ts');
 const { StaffReauthenticationService } = load('identity/staff-reauthentication.service.ts');
 const { ConsentController } = load('consent/consent.controller.ts');
 const { ConsentService } = load('consent/consent.service.ts');
@@ -336,7 +338,8 @@ try {
       ProviderEnrollmentService, OrganizationProfileCompletionService, OrganizationApplicationsService,
       SelfServiceFacilitiesService, AdminService, AdminOperationsService, PricingService, EmergencyContactProtector,
       QoreIdVerificationAdapter,
-      StaffInvitationsService, FacilityStaffService, StaffReauthenticationService, ConsentService,
+      StaffInvitationsService, FacilityStaffService, FacilityStaffRolesService, StaffReauthenticationService,
+      ConsentService,
       { provide: IdentityService, useValue: patientLookupStub },
       { provide: NinRegistrationService, useValue: {} },
       { provide: QOREID_ADAPTER_CONFIGURATION, useValue: { baseUrl: 'https://api.qoreid.com',
@@ -2107,7 +2110,9 @@ try {
   assert.deepEqual(pendingStaff.body.administratorLicenceBodies, ['MDCN', 'NMCN']);
   assert.deepEqual(pendingStaff.body.inviteOptions.roles, [{ code: 'doctor', licenceBody: 'MDCN' },
     { code: 'nurse', licenceBody: 'NMCN' }, { code: 'lab', licenceBody: 'MLSCN' },
-    { code: 'pharmacist', licenceBody: 'PCN' }, { code: 'receptionist', licenceBody: null }]);
+    { code: 'pharmacist', licenceBody: 'PCN' }, { code: 'receptionist', licenceBody: null },
+    // BILL-5 (0157): cashier and billing officer, with no licence.
+    { code: 'cashier', licenceBody: null }, { code: 'billing_officer', licenceBody: null }]);
   assert.equal(pendingStaff.body.inviteOptions.attestation.version, 'facility-staff-attestation-v1');
   assert.deepEqual(pendingStaff.body.members.map(member => [member.accountId, member.isAdministrator, member.isSelf,
     member.roles]), [[hospital.accountId, true, true, ['org_admin_awaiting_review']]]);
@@ -2636,13 +2641,14 @@ try {
   const governedAdmin = await signedIn(governedFixture.email, invitationPassword, 'ehr', governedFixture.facilityId);
   const governedView = await facilityPermissions(governedAdmin, governedFixture.facilityId);
   assert.deepEqual(governedView.permissions, await permissionsOf('org_admin'));
-  assert.equal(governedView.permissions.length, 9);
+  // BILL-1 (0157): org_admin's nine and the ten billing codes.
+  assert.equal(governedView.permissions.length, 19);
   assert.equal(governedView.selfService, undefined, 'A governed facility carries selfService');
   expectProblem(await staffCall(governedAdmin, 'get', '/identity/facility-staff'), 403, 'STAFF_MANAGEMENT_NOT_AVAILABLE');
   expectProblem(await invite(governedAdmin, { name: 'Gov Desk', email: email('gov-desk'), role: 'receptionist' }), 403,
     'STAFF_MANAGEMENT_NOT_AVAILABLE');
   p4b.governed = { staffPage: 'STAFF_MANAGEMENT_NOT_AVAILABLE', invite: 'STAFF_MANAGEMENT_NOT_AVAILABLE',
-    selfService: 'absent', permissions: 'org_admin\'s nine' };
+    selfService: 'absent', permissions: 'org_admin\'s nineteen' };
   // The hospital invites the governed administrator's email as a nurse.
   const governedInvite = await invited(hospitalAdmin, { name: 'Gabriel Okon', email: governedFixture.email, role: 'nurse',
     licenceBody: 'NMCN', licenceNumber: 'NMCN/27182' });
@@ -2797,7 +2803,9 @@ try {
     'STAFF_INVITATION_ACCOUNT_CHANGED');
   const dormantReopened = await openedAs(byLink(amakaAgain.sent), 'dormant_staff');
   const amakaBefore = (await owner.query('select token_version, row_version from auth.accounts where id=$1', [amakaAccount])).rows[0];
-  expectProblem(await signIn(amakaEmail, invitationPassword), 401);
+  // Q88: the right password for a login with no active facility now says so,
+  // instead of the wrong-password answer.
+  expectProblem(await signIn(amakaEmail, invitationPassword), 403, 'NO_ACTIVE_FACILITY_MEMBERSHIP');
   assert(await count('select count(*)::int n from auth.sessions where account_id=$1 and revoked_at is null', [amakaAccount]) >= 1,
     'The ended member has no session left for the dormant acceptance to end');
   const dormantAccepted = await acceptInvitation(invitationCookie(dormantReopened), newDormantPassword);
@@ -2856,6 +2864,48 @@ try {
   p4b.roleChange = { wrongPassword: 'STAFF_REAUTHENTICATION_FAILED', noLicence: 400, status: 200,
     permissionsAtNextRequest: 'doctor', unchanged: 'FACILITY_STAFF_ROLE_UNCHANGED', licenceOnly: 200,
     attestations: 3, staleVersion: 409, administratorRow: 'FACILITY_STAFF_SELF' };
+
+  // ── 11b. SX-4 (0139): add one role, then remove it ──
+  const bisiVersion = Number((await membershipOf(bisiAccount, hospital.facilityId)).row_version);
+  const addRolePath = `/identity/facility-staff/${bisiMembership.id}/roles/add`;
+  const removeRolePath = `/identity/facility-staff/${bisiMembership.id}/roles/remove`;
+  const addRoleBody = { expectedVersion: bisiVersion, role: 'lab', licenceBody: 'MLSCN', licenceNumber: 'ML/88888',
+    attested: true, reason: 'Also runs the bench at night', currentPassword: password };
+  sensitive.add('ML/88888');
+  const addRoleKey = `verifier-add-role-${randomUUID()}`;
+  expectProblem(await staffCall(hospitalAdmin, 'post', addRolePath, addRoleBody), 400, 'IDEMPOTENCY_KEY_REQUIRED');
+  const addedRole = await staffCall(hospitalAdmin, 'post', addRolePath, addRoleBody,
+    { headers: { 'Idempotency-Key': addRoleKey } });
+  assert.equal(addedRole.status, 201, `add role: ${JSON.stringify(addedRole.body)}`);
+  assert.deepEqual(addedRole.body, { membershipId: bisiMembership.id, version: bisiVersion + 1, roles: ['doctor', 'lab'],
+    replayed: false });
+  const bisiWithLab = await sessionRead(bisiSession);
+  assert.deepEqual([...bisiWithLab.body.actor.permissions].sort(), await permissionsOf('doctor', 'lab'),
+    'The added role did not apply at the next request');
+  const replayedRole = await staffCall(hospitalAdmin, 'post', addRolePath, addRoleBody,
+    { headers: { 'Idempotency-Key': addRoleKey } });
+  assert.deepEqual([replayedRole.status, replayedRole.body.replayed, replayedRole.body.version], [200, true, bisiVersion + 1]);
+  expectProblem(await staffCall(hospitalAdmin, 'post', addRolePath, { ...addRoleBody, expectedVersion: bisiVersion + 1 },
+    { headers: { 'Idempotency-Key': `verifier-add-role-${randomUUID()}` } }), 409, 'FACILITY_STAFF_ROLE_ALREADY_HELD');
+  assert.equal(await count(`select count(*)::int n from identity.staff_licence_attestations
+    where account_id=$1 and role_code='lab' and verification_method='facility_attestation'`, [bisiAccount]), 1);
+  const removeRoleBody = { expectedVersion: bisiVersion + 1, role: 'lab', reason: 'Back on the wards only',
+    currentPassword: password };
+  const removedRole = await staffCall(hospitalAdmin, 'post', removeRolePath, removeRoleBody);
+  assert.equal(removedRole.status, 200, `remove role: ${JSON.stringify(removedRole.body)}`);
+  assert.deepEqual(removedRole.body, { membershipId: bisiMembership.id, version: bisiVersion + 2, roles: ['doctor'],
+    replayed: false, grantsRevoked: 0 });
+  assert.deepEqual([...(await sessionRead(bisiSession)).body.actor.permissions].sort(), await permissionsOf('doctor'),
+    'The removed role still applied at the next request');
+  expectProblem(await staffCall(hospitalAdmin, 'post', removeRolePath, removeRoleBody), 409, 'FACILITY_STAFF_ROLE_NOT_HELD');
+  expectProblem(await staffCall(hospitalAdmin, 'post', removeRolePath, { ...removeRoleBody, role: 'doctor',
+    expectedVersion: bisiVersion + 2 }), 409, 'FACILITY_STAFF_LAST_ROLE');
+  assert.equal(await count(`select count(*)::int n from audit.events where resource_id=$1
+    and action in ('identity.facility-staff.role-add', 'identity.facility-staff.role-remove') and outcome='success'`,
+  [bisiMembership.id]), 2);
+  p4b.roleAddRemove = { missingKey: 'IDEMPOTENCY_KEY_REQUIRED', added: 201, roles: ['doctor', 'lab'],
+    permissionsAtNextRequest: 'doctor+lab', replay: 200, alreadyHeld: 'FACILITY_STAFF_ROLE_ALREADY_HELD', removed: 200,
+    retry: 'FACILITY_STAFF_ROLE_NOT_HELD', lastRole: 'FACILITY_STAFF_LAST_ROLE', successRows: 2 };
 
   // ── 12. Expiry and revocation ──
   const expiringEmail = email('invitee-expiring');
@@ -3081,7 +3131,10 @@ try {
       || ' ' || coalesce(resource_id, '') as text from audit.events where sequence_id > $1`, [p4bAuditStart])).rows;
   for (const value of sensitive) {
     if (!value) continue;
-    const leaked = p4bRows.find(row => row.text.includes(value));
+    // A 6-digit code matches only as a whole value: inside a random UUID's hex (an auth.login row's session id) it
+    // would match by chance (about 6 in 10 million per code and id). Every other value matches anywhere.
+    const leaked = p4bRows.find(row => (/^\d{6}$/.test(value)
+      ? new RegExp(`(?<![0-9a-fA-F])${value}(?![0-9a-fA-F])`).test(row.text) : row.text.includes(value)));
     assert(!leaked, `An audit row (${leaked?.action}) carries a synthetic secret or personal value`);
   }
   assert(!p4bRows.some(row => row.facility_id && /accountCase|account_case/.test(row.text)),
@@ -3130,10 +3183,16 @@ try {
   };
   const busyRows = (await runtime.query(STAFF_CONTEXT_SQL, [busySubject, ['verified', 'approved', 'active']])).rows.length;
   assert.equal(busyRows, 1000);
-  // The wrapped query answers exactly the previous query's rows and order, plus the two state columns.
+  // The wrapped query answers exactly the previous query's rows and order, plus the two state columns and
+  // (0126, owner decisions Q90 and Q91) the organisation's kinds and active products, empty for these organisations
+  // with no application and no product.
   const previousRows = (await runtime.query(previousSql, [busySubject, ['verified', 'approved', 'active']])).rows;
   const wrappedRows = (await runtime.query(STAFF_CONTEXT_SQL, [busySubject, ['verified', 'approved', 'active']])).rows;
-  assert.deepEqual(wrappedRows.map(({ review_state: _state, organization_type: _type, ...row }) => row), previousRows);
+  assert(wrappedRows.every(row => Array.isArray(row.organization_kinds) && row.organization_kinds.length === 0
+    && Array.isArray(row.organization_products) && row.organization_products.length === 0),
+    'An organisation with no application answered a kind or a product');
+  assert.deepEqual(wrappedRows.map(({ review_state: _state, organization_type: _type, organization_kinds: _kinds,
+    organization_products: _products, ...row }) => row), previousRows);
   p4b.timing = { memberships: busyRows, sameRowsAsPrevious: true, p95Ms: { memberships1000: await compare(busySubject),
     memberships1: await compare(hospitalSubject) } };
   const sessionSamples = [];

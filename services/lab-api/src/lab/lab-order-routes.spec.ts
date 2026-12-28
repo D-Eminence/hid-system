@@ -18,6 +18,7 @@ import { LabOrderRoutesService, normalizedIdentifier, normalizedReference } from
 import { LabWorkItemsService } from './lab-work-items.service';
 import { LabOrderRouteAccess } from './order-route-access';
 import { LabOrderRouteCards, orderRouteCard, receivingFacts } from './order-route-cards';
+import { LAB_WORK_ITEM_BILLS_SQL } from './lab-work-item-bills';
 
 const facilityId = '10000000-0000-4000-8000-000000000001';
 const patientId = '50000000-0000-4000-8000-000000000001';
@@ -462,7 +463,7 @@ describe('Lab work list with route-backed rows (C12)', () => {
     ordering_facility_id: routed ? sourceOrderId : facilityId, source_ehr_order_id: sourceOrderId, source_ehr_order_version: '1',
     source_encounter_id: sourceOrderId, status: 'accepted', priority: 'stat', accepted_by: 'a', accepted_at: new Date(),
     row_version: '1', created_at: new Date(), order_route_id: routed ? routeId : null, test_name: 'Hemoglobin', accession_id: null,
-    accession_number: null, specimen_statuses: [] });
+    accession_number: null, specimen_statuses: [], clinical_indication: 'Pale and tired for a month' });
   const local = 'd0000000-0000-4000-8000-000000000001';
 
   const build = (cards: unknown[] | Error, rows = [row(workItemId, true), row(local, false)],
@@ -522,7 +523,9 @@ describe('Lab work list with route-backed rows (C12)', () => {
       ordererName: 'Dr Ada Obi', ordererLicence: { body: 'MDCN', number: 'MDCN/12345' } },
       patient: { fullName: 'Ngozi Eze', sex: 'female', dateOfBirth: '1990-01-01', healthIdLast4: '2345' } });
     expect(routed).not.toHaveProperty('sourceEhrOrderId');
-    expect(own).toMatchObject({ id: local, sourceEhrOrderId: sourceOrderId });
+    // The clinical information is the route detail's (C8), only while the route allows a read: never on the row.
+    expect(routed).not.toHaveProperty('clinicalIndication');
+    expect(own).toMatchObject({ id: local, sourceEhrOrderId: sourceOrderId, clinicalIndication: 'Pale and tired for a month' });
     expect(own).not.toHaveProperty('orderRoute');
     expect(own).not.toHaveProperty('patient');
     expect(statements.filter((sql) => sql.includes('lab.order_route_cards'))).toHaveLength(1);
@@ -534,6 +537,7 @@ describe('Lab work list with route-backed rows (C12)', () => {
     expect(answer.items[0]).not.toHaveProperty('patient');
     expect(answer.items[0]).not.toHaveProperty('orderRoute');
     expect(answer.items[0]).not.toHaveProperty('sourceEhrOrderId');
+    expect(answer.items[0]).not.toHaveProperty('clinicalIndication');
     expect(statements).toContain('rollback to savepoint lab_order_route_cards');
   });
 
@@ -545,14 +549,16 @@ describe('Lab work list with route-backed rows (C12)', () => {
         crossFacilityWork: true });
       // D17: to a member who may receive lab requests the work list also says the late correction is served,
       // and D18 that "We can't complete this order" is.
-      expect(Object.keys(answer)).toEqual(['items', 'receives', 'routesHere', 'lateCorrection', 'cannotComplete',
+      expect(Object.keys(answer)).toEqual(['items', 'since', 'receives', 'routesHere', 'lateCorrection', 'cannotComplete',
         'crossFacilityOrders', 'crossFacilityWork']);
       expect(answer.lateCorrection).toBe(true);
       expect(answer.cannotComplete).toBe(true);
-      // One read per list, in its savepoint, after the cards; the audit rows are the same as without it.
+      // One read per list, in its savepoint, after the cards and the bill badges (BILL-1, 3A: in their own
+      // savepoint); the audit rows are the same as without it.
       expect(facts.statements.filter((sql) => sql === RECEIVES)).toHaveLength(1);
       const cardsAt = facts.statements.findIndex((sql) => sql.includes('lab.order_route_cards'));
-      expect(facts.statements.slice(cardsAt + 2)).toEqual(['savepoint lab_order_route_receives', RECEIVES,
+      expect(facts.statements.slice(cardsAt + 2)).toEqual(['savepoint lab_work_item_bills', LAB_WORK_ITEM_BILLS_SQL,
+        'release savepoint lab_work_item_bills', 'savepoint lab_order_route_receives', RECEIVES,
         'release savepoint lab_order_route_receives']);
       const order = (mock: jest.Mock) => mock.mock.invocationCallOrder;
       const receivesCall = facts.client.query.mock.calls.findIndex(([sql]) => sql === 'savepoint lab_order_route_receives');

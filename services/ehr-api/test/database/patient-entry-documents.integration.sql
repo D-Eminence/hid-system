@@ -1,5 +1,5 @@
 \set ON_ERROR_STOP on
--- Photos and files on the records patients add themselves (0117; health
+-- Photos and files on the records patients add themselves (0183; health
 -- main BACKEND-NEEDS.md section 1). Rollback-only; synthetic values only;
 -- uuid prefix e7. The patient commands run as hid_ehr_api_runtime, as ehr-api
 -- runs them; the scanner commands as hid_document_scanner (the scanner pool's
@@ -505,7 +505,7 @@ begin
 end $$;
 reset role;
 -- Record A refused its 6th with none of its 5 confirmed: opened files count,
--- in any state (INTERFACE_CONTRACT.md §38).
+-- in any state (INTERFACE_CONTRACT.md §59).
 do $$
 begin
   if (select count(*) filter (where status = 'initiated') || '/' || count(*) from ehr.patient_entry_documents
@@ -769,7 +769,7 @@ begin
   if (select count(*) from pg_constraint where conname = 'patient_evidence_chunks_source_kind_check'
         and conrelid in ('ehr.patient_evidence_chunks'::regclass, 'ehr.staff_evidence_chunks'::regclass)
         and convalidated and md5(pg_get_constraintdef(oid)) = 'bfbe0af8c372b45fc68a39cd3a4e4d28') <> 2 then
-    raise exception 'The chunk source-kind CHECKs are not 0117''s';
+    raise exception 'The chunk source-kind CHECKs are not 0183''s';
   end if;
 end $$;
 set local role hid_ehr_api_runtime;

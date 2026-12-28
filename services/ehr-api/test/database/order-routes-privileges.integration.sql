@@ -740,6 +740,9 @@ select pg_temp.assert('no role but the owner holds a privilege on a new table', 
    where acl.grantee <> c.relowner)
   and not exists (select 1 from new_tables t, pg_roles runtime where runtime.rolname ~ '^hid_'
     and runtime.rolname <> (select r.rolname from pg_class c join pg_roles r on r.oid = c.relowner where c.oid = t.relation)
+    -- not a superuser (CI's rehearsal superuser is named hid_rehearsal_admin, and is not the owner on its
+    -- non-superuser-owned copy; no runtime role is one)
+    and not runtime.rolsuper
     and (has_table_privilege(runtime.oid, t.relation, 'SELECT') or has_table_privilege(runtime.oid, t.relation, 'INSERT')
       or has_table_privilege(runtime.oid, t.relation, 'UPDATE') or has_table_privilege(runtime.oid, t.relation, 'DELETE')
       or has_table_privilege(runtime.oid, t.relation, 'TRUNCATE') or has_table_privilege(runtime.oid, t.relation, 'REFERENCES')
@@ -759,6 +762,9 @@ select pg_temp.assert('the late correction''s capability table: owner only, forc
                where c.oid = 'ehr.order_route_correction_capabilities'::regclass and acl.grantee <> c.relowner)
   and not exists (select 1 from pg_roles runtime where runtime.rolname ~ '^hid_'
     and runtime.oid <> (select c.relowner from pg_class c where c.oid = 'ehr.order_route_correction_capabilities'::regclass)
+    -- not a superuser (CI's rehearsal superuser is named hid_rehearsal_admin, and is not the owner on its
+    -- non-superuser-owned copy; no runtime role is one)
+    and not runtime.rolsuper
     and (has_table_privilege(runtime.oid, 'ehr.order_route_correction_capabilities', 'SELECT')
       or has_table_privilege(runtime.oid, 'ehr.order_route_correction_capabilities', 'INSERT')
       or has_table_privilege(runtime.oid, 'ehr.order_route_correction_capabilities', 'UPDATE')
@@ -776,8 +782,11 @@ select pg_temp.assert('the work lists'' strict policies', (select array_agg(p.po
   = array[
     'lab.work_items:lab_work_items_insert:a::lab.work_item_allows(patient_id, facility_id, order_route_id, ''write_records''::text)',
     'lab.work_items:lab_work_items_read:r:lab.work_item_allows(patient_id, facility_id, order_route_id, ''read_records''::text):',
+    -- 0133 D2: the facility's own lab and pharmacy staff read an own work item (no route).
+    'lab.work_items:staff_own_work_read:r:(COALESCE(identity.lab_work_patient_allows(( SELECT identity.facility_work_session_membership(''lab''::text) AS facility_work_session_membership), patient_id, facility_id, ''read_records''::text), false) AND (order_route_id IS NULL)):',
     'pharmacy.work_items:pharmacy_work_items_insert:a::pharmacy.work_item_allows(patient_id, facility_id, order_route_id, ''write_records''::text)',
-    'pharmacy.work_items:pharmacy_work_items_read:r:pharmacy.work_item_allows(patient_id, facility_id, order_route_id, ''read_records''::text):']);
+    'pharmacy.work_items:pharmacy_work_items_read:r:pharmacy.work_item_allows(patient_id, facility_id, order_route_id, ''read_records''::text):',
+    'pharmacy.work_items:staff_own_work_read:r:(COALESCE(identity.pharmacy_work_patient_allows(( SELECT identity.facility_work_session_membership(''pharmacy''::text) AS facility_work_session_membership), patient_id, facility_id, ''read_records''::text), false) AND (order_route_id IS NULL)):']);
 select pg_temp.assert('the deferred first-event check and the triggers on other tables run as the owner',
   (select bool_and(p.prosecdef) from pg_proc p where p.oid in ('ehr.require_order_route_first_event()'::regprocedure,
     'ehr.sync_order_routes_on_order_change()'::regprocedure, 'ehr.close_order_routes_on_release()'::regprocedure,

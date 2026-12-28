@@ -10,7 +10,7 @@ import type { ClinicalRepository } from '../shared/clinical.repository';
 import { attachPatientEntryDocuments, patientEntryItem } from './patient-entries.query';
 import { PatientEntryDocumentsService, leadingBytesMatch, normalizePatientDocument } from './patient-entry-documents.service';
 
-// Photos and files on the records patients add (0117). Synthetic values only.
+// Photos and files on the records patients add (0183). Synthetic values only.
 const actor = { kind: 'patient', patientId: 'patient-id', accountId: 'account-id', subject: 'subject', sessionId: 'session-id' };
 const request = { actor, correlationId: 'patient-documents-test', header: () => undefined } as unknown as HidRequest;
 const ENTRY_ID = '22222222-2222-4222-8222-222222222222';
@@ -137,7 +137,7 @@ describe('Asking for an upload link', () => {
     const s = setup([{ rows: [intentRow('already_uploaded', { document_status: 'available', document_scan_status: 'clean' })] }]);
     const refused = await problem(s.service.createUploadIntent(request, ENTRY_ID, body, IDEMPOTENCY_KEY));
     expect([refused.getStatus(), refused.code]).toEqual([409, 'PATIENT_DOCUMENT_ALREADY_UPLOADED']);
-    expect(refused.extensions?.members).toEqual({ document: { id: DOCUMENT_ID, status: 'available', scanStatus: 'clean' } });
+    expect(refused.extensions).toEqual({ document: { id: DOCUMENT_ID, status: 'available', scanStatus: 'clean' } });
     expect(s.storage.createUpload).not.toHaveBeenCalled();
   });
 
@@ -145,7 +145,7 @@ describe('Asking for an upload link', () => {
     const s = setup([{ rows: [intentRow('daily_limit', { document_id: null, retry_after_seconds: 3600 })] }]);
     const refused = await problem(s.service.createUploadIntent(request, ENTRY_ID, body, 'patient-file-key-0011'));
     expect([refused.getStatus(), refused.code]).toEqual([429, 'PATIENT_DOCUMENT_DAILY_LIMIT']);
-    expect(refused.extensions?.headers).toEqual({ 'Retry-After': '3600' });
+    expect(refused.headers).toEqual({ 'Retry-After': '3600' });
     expect(s.storage.createUpload).not.toHaveBeenCalled();
   });
 

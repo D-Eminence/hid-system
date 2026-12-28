@@ -1,5 +1,19 @@
 import { isIP } from 'node:net';
 import { z } from 'zod';
+import { ssoConfigurationIssues } from '../auth/sso/sso-config';
+
+/**
+ * A bounded count limit (an outreach volunteer's, or patient sign-ups or NIN
+ * starts per network): a whole number from 1 to max; anything else (unset, empty, 0,
+ * negative, fractional, too large, not a number) is the default.
+ */
+function outreachLimit(max: number, fallback: number) {
+  return z.preprocess((value) => {
+    if (typeof value !== 'string' || !/^\d{1,6}$/.test(value.trim())) return fallback;
+    const parsed = Number(value.trim());
+    return parsed >= 1 && parsed <= max ? parsed : fallback;
+  }, z.number().int().min(1).max(max));
+}
 
 const emptyToUndefined = (value: unknown): unknown =>
   typeof value === 'string' && value.trim() === '' ? undefined : value;
@@ -76,11 +90,28 @@ const environmentSchema = z.object({
   // lifetime is capped at it (TokenService), never refused at boot.
   AUTH_PATIENT_REFRESH_TTL_SECONDS: z.coerce.number().int().min(900).max(604800).default(604800),
   AUTH_PATIENT_ABSOLUTE_TTL_SECONDS: z.coerce.number().int().min(3600).max(2592000).default(2592000),
+  // Staff sessions used from an outreach. site: how long a session may sit
+  // unused. Owner decision of 2026-11-14 (event morning): "15 minutes is too
+  // small. Leave them auto login for 24hrs" - so by default a volunteer stays
+  // signed in for the staff absolute lifetime (24 hours from sign-in) however
+  // long the phone sits idle. Applied at sign-in and at every refresh whose
+  // Origin is an outreach. host; never past the absolute lifetime.
+  AUTH_OUTREACH_REFRESH_TTL_SECONDS: z.coerce.number().int().min(300).max(86400).default(86400),
   AUTH_LOGIN_PEPPER: optionalString,
   AUTH_LOGIN_PEPPER_VERSION: z.coerce.number().int().min(1).max(32767).default(1),
   AUTH_COOKIE_NAME: z.string().regex(/^[A-Za-z0-9_-]+$/).default('hid_access'),
   AUTH_COOKIE_SECURE: booleanString,
   AUTH_COOKIE_DOMAIN: optionalString,
+  // Single sign-on on auth. (ADR-070; 0127; the product side): each product
+  // host is an OpenID Connect relying party of the provider on auth. Off
+  // unless AUTH_SSO_ISSUER is set; with all four unset, no SSO route exists
+  // and sign-in, refresh and sign-out are exactly as before. Every cookie
+  // stays host-only. Formats and start-up refusals: auth/sso/sso-config.ts.
+  AUTH_SSO_ISSUER: optionalString,
+  AUTH_SSO_INTERNAL_BASE_URL: optionalString,
+  AUTH_SSO_CLIENTS: z.preprocess(emptyToUndefined, z.string().trim().max(16_384).optional()),
+  // Client keys or secrets from the secret store; never logged or echoed.
+  AUTH_SSO_CLIENT_CREDENTIALS: z.preprocess(emptyToUndefined, z.string().trim().max(65_536).optional()),
   HID_DEPLOYMENT_ENV: z.enum(['staging', 'production']).optional(),
   TURNSTILE_MODE: z.enum(['disabled', 'required']).default('disabled'),
   TURNSTILE_SECRET_KEY: optionalString,
@@ -94,6 +125,29 @@ const environmentSchema = z.object({
   OTP_RESEND_COOLDOWN_SECONDS: z.coerce.number().int().min(10).max(600).default(60),
   OTP_RATE_WINDOW_SECONDS: z.coerce.number().int().min(60).max(86_400).default(900),
   OTP_RATE_MAX_REQUESTS: z.coerce.number().int().min(1).max(100).default(5),
+  // Patient sign-up without a NIN: network charges one public address may make
+  // per OTP_RATE_WINDOW_SECONDS, in a bucket of its own (owner, 18 Dec 2026:
+  // many people sign up at once behind one shared public address, so the
+  // per-network count cannot be the tight one). A sign-up and each code it
+  // asks for count once each. The per-email, per-enrollment and code-failure
+  // limits still apply unchanged, and the NIN path has its own network budget
+  // (NIN_START_NETWORK_MAX). An unset, empty or invalid value (not a whole
+  // number from 1 to 5000) falls back to the default, never to 0 or to no limit.
+  PATIENT_SIGNUP_NETWORK_MAX: outreachLimit(5000, 1000),
+  // Sign-up with a NIN: starts one public address may make per
+  // OTP_RATE_WINDOW_SECONDS (owner, 28 Dec 2026: its own higher limit). Much
+  // lower than PATIENT_SIGNUP_NETWORK_MAX, because a start with a NIN not
+  // checked before is a paid QoreID check. The codes these sign-ups ask for
+  // count apart, at three times this number, so they never use up starts.
+  // Turnstile and the per-contact, per-enrollment and code-failure limits are
+  // unchanged. An unset, empty or invalid value (not a whole number from 1 to
+  // 500) falls back to the default, never to 0 or to no limit.
+  NIN_START_NETWORK_MAX: outreachLimit(500, 60),
+  // The same starts per 24 hours (owner, 28 Dec 2026: 1,000 a day), so that a
+  // run of full windows is not 96 times the number above. A start refused by
+  // the short window does not count here. An unset, empty or invalid value
+  // (not a whole number from 1 to 50000) falls back to the default.
+  NIN_START_NETWORK_DAILY_MAX: outreachLimit(50_000, 1000),
   // One budget of wrong recovery codes per account, across its challenges and
   // purposes: the OTP_VERIFY_FAILURE_MAX-th wrong code within the window
   // suspends recovery for that account for one window, even for a correct
@@ -101,6 +155,16 @@ const environmentSchema = z.object({
   // 15 minutes blocks for 15 minutes). Never keyed by client IP.
   OTP_VERIFY_FAILURE_MAX: z.coerce.number().int().min(2).max(100).default(5),
   OTP_VERIFY_FAILURE_WINDOW_SECONDS: z.coerce.number().int().min(60).max(86_400).default(900),
+  // Outreach Health ID (0119): what one volunteer may send at a busy outreach
+  // (owner, 2026-11-13: "we are attending to hundreds of people"). Codes per
+  // OTP_RATE_WINDOW_SECONDS, and per 24 hours; the database keeps a fixed
+  // backstop of 2000 a day. Per person and per email the limits stay fixed.
+  // An unset, empty or invalid value (not a whole number in range) falls back
+  // to the default, never to 0 or to no limit.
+  OUTREACH_HEALTH_ID_VOLUNTEER_WINDOW_MAX: outreachLimit(1000, 120),
+  OUTREACH_HEALTH_ID_VOLUNTEER_DAILY_MAX: outreachLimit(2000, 1000),
+  // 0120: Health IDs with no contact one volunteer may create in an hour.
+  OUTREACH_HEALTH_ID_CREATIONS_PER_HOUR: outreachLimit(1000, 150),
   NOTIFICATION_API_URL: z.string().url().default('http://127.0.0.1:3007'),
   NOTIFICATION_SERVICE_IDENTITY_MODE: z.enum(['local-secret', 'jwt']).default('local-secret'),
   NOTIFICATION_IDENTITY_INTERNAL_SERVICE_TOKEN: optionalSecret,
@@ -123,6 +187,10 @@ const environmentSchema = z.object({
   EMERGENCY_CONTACT_PILOT_ACCOUNT_IDS: pilotAccountIds,
   // Interval for dispatching emergency-contact notifications while delivery is
   // enabled (owner decision O9: every 60 s). Zero disables it.
+  // The outreach retention sweeper (owner decision 3 of 11 Nov 2026:
+  // outreach registrations never linked to a Health ID are kept 1 year, then
+  // redacted by 0116's sweep). 0 turns the timer off; never under NODE_ENV=test.
+  OUTREACH_RETENTION_SWEEP_SECONDS: z.coerce.number().int().min(0).max(86_400).default(3_600),
   PATIENT_LIFECYCLE_SWEEP_SECONDS: z.coerce.number().int().min(0).max(3600).default(60),
   // Patient sharing (B4, migration 0095): a code default, on; production's
   // task definitions set no new key. While false, the patient and staff share
@@ -131,6 +199,11 @@ const environmentSchema = z.object({
   // The "your records were opened" email (0095, D9): a code default, on. While
   // false the inbox notice is still written and no email is sent.
   RECORD_ACCESS_EMAIL_ENABLED: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
+  // APPT-1 (0155, 0156): appointments. Off by default: GET identity/appointment-call-list answers 503
+  // APPOINTMENTS_NOT_AVAILABLE and the sweeper sends no appointment email or SMS. On in staging; in
+  // production only after the clinical lead's checklist and the owner's go-live. SMS also needs the
+  // Platform control appointment_sms_reminders_enabled, which 0156 seeds off.
+  APPOINTMENTS_ENABLED: booleanString,
   // Delete my account (B5, migration 0096): a code default, on; production's
   // task definitions set no new key. While false, the patient routes answer
   // 404 as an older Identity does and the website hides the card; deletions
@@ -171,7 +244,25 @@ const environmentSchema = z.object({
   QOREID_BASE_URL: z.string().url().default('https://api.qoreid.com'),
   QOREID_CLIENT_ID: optionalString,
   QOREID_CLIENT_SECRET: optionalString,
-  QOREID_TIMEOUT_MS: z.coerce.number().int().min(250).max(10_000).default(5_000),
+  // How long Identity waits for one QoreID request: 11 s by default (owner
+  // Q118; #271 had 12 s), at most 20 s. The 20 s bounds one QoreID request
+  // only: with 0137's wait for another check of the same NIN, a sign-up start
+  // or a desk request can take up to 2 x QOREID_TIMEOUT_MS + 3 s plus database
+  // time, and a sign-up start adds Turnstile (up to 2 x TURNSTILE_TIMEOUT_MS).
+  // 11 s keeps a desk request's worst case inside the gateway's 30 s when the
+  // database answers or fails at once (docs/INTERFACE_CONTRACT.md, Q108).
+  // Every AWS environment (staging and production) sets 5 s
+  // (infra/aws/src/hid-regional-stack.ts); this default applies only where it
+  // is unset (local, CI). QoreID charges a check whether or not HID waits for
+  // its answer (owner, 18 November 2026).
+  QOREID_TIMEOUT_MS: z.coerce.number().int().min(250).max(20_000).default(11_000),
+  // How long a patient NIN check keeps reading QoreID's answer after the
+  // caller stopped waiting (QOREID_TIMEOUT_MS) (0137, Q109): QoreID charges the
+  // check whether or not HID reads the answer, so the answer is read and kept
+  // for the resubmit instead of being thrown away. Never less than
+  // QOREID_TIMEOUT_MS. Not set in production's infrastructure configuration:
+  // the default applies.
+  QOREID_NIN_ANSWER_CEILING_MS: z.coerce.number().int().min(1_000).max(120_000).default(90_000),
   // QoreID's POST endpoints do not publish an idempotency contract. Keep
   // retries explicitly disabled rather than risking duplicate verification.
   QOREID_MAX_RETRIES: z.coerce.number().int().min(0).max(0).default(0),
@@ -193,6 +284,8 @@ const environmentSchema = z.object({
   IDENTITY_PHARMACY_INTERNAL_SERVICE_TOKEN: optionalSecret,
   IDENTITY_OCR_INTERNAL_SERVICE_TOKEN: optionalSecret,
   OUTREACH_IDENTITY_INTERNAL_SERVICE_TOKEN: optionalSecret,
+  // Local development only: support-api's secret for the support Health ID check (0109).
+  IDENTITY_SUPPORT_INTERNAL_SERVICE_TOKEN: optionalSecret,
   WORKLOAD_ISSUER_URL: optionalUrl,
   WORKLOAD_AUDIENCE: z.string().trim().min(3).default('hid-identity-api'),
   WORKLOAD_JWKS_URL: optionalUrl,
@@ -201,6 +294,9 @@ const environmentSchema = z.object({
   IDENTITY_PHARMACY_CALLER_SUBJECT: optionalString,
   IDENTITY_OCR_CALLER_SUBJECT: optionalString,
   OUTREACH_CALLER_SUBJECT: optionalString,
+  // The one workload subject the support Health ID check accepts (support-api). Set by Terraform only while the
+  // support bot exists; without it the check answers 503, so support-api sends nothing to Lex.
+  IDENTITY_SUPPORT_CALLER_SUBJECT: optionalString,
   ADMIN_IDENTITY_STATUS_URL: optionalUrl,
   ADMIN_EHR_STATUS_URL: optionalUrl,
   ADMIN_LAB_STATUS_URL: optionalUrl,
@@ -209,6 +305,24 @@ const environmentSchema = z.object({
   ADMIN_OUTREACH_STATUS_URL: optionalUrl,
   ADMIN_EVENT_DISPATCHER_STATUS_URL: optionalUrl,
   ADMIN_OPERATIONS_TIMEOUT_MS: z.coerce.number().int().min(250).max(5000).default(1500),
+  // A staff member's chosen facility, kept per sign-in (0129): 'off' (the
+  // default) is today's behaviour, and reads and stores nothing, so an image
+  // can ship before 0129. 'keep' stores the choice made with POST
+  // /auth/facility and reports it on GET /auth/session and POST /auth/refresh;
+  // 'ask' does the same and also answers 'default' while a staff sign-in has
+  // made no choice, so the website asks where the user is working. Set it in
+  // AWS with HID_STAFF_FACILITY_SELECTION_MODE at synth time, only once 0129
+  // is applied: with it on, Identity refuses to start while the table or one
+  // of its grants is missing (FacilitySelectionStartupCheck). Empty means off;
+  // any other value refuses to boot.
+  STAFF_FACILITY_SELECTION_MODE: z.preprocess(emptyToUndefined, z.enum(['off', 'keep', 'ask']).default('off')),
+  // SX-8 (0140): keep the patient a staff sign-in has open across a reload,
+  // for at most 8 hours, at one facility. Off (the default): the two
+  // open-patient routes answer 404 and GET /auth/session never carries
+  // openPatient. Set it in AWS with HID_STAFF_OPEN_PATIENT_ENABLED at synth
+  // time, only once 0140 is applied: with it on, Identity refuses to start
+  // while the table or one of its grants is missing (OpenPatientStartupCheck).
+  STAFF_OPEN_PATIENT_ENABLED: booleanString,
 }).superRefine((environment, context) => {
   if (environment.AUTH_MODE === 'local') {
     if (!environment.AUTH_SIGNING_SECRET || environment.AUTH_SIGNING_SECRET.length < 32) {
@@ -232,6 +346,11 @@ const environmentSchema = z.object({
         || new Set(clientIds).size !== clientIds.length) {
       context.addIssue({ code: 'custom', path: ['GOOGLE_OIDC_CLIENT_IDS'], message: 'Google client IDs must be unique, non-empty values' });
     }
+  }
+  // ADR-070: a single sign-on configuration with any issue never starts, in
+  // any environment; with nothing set there is nothing to check.
+  for (const message of ssoConfigurationIssues(environment)) {
+    context.addIssue({ code: 'custom', path: ['AUTH_SSO_ISSUER'], message });
   }
   if (environment.NIN_PROVIDER_MODE === 'test') {
     if (environment.NODE_ENV !== 'test') context.addIssue({ code: 'custom', path: ['NIN_PROVIDER_MODE'], message: 'The deterministic NIN provider is test-only' });
@@ -284,7 +403,7 @@ const environmentSchema = z.object({
     for (const key of ['WORKLOAD_ISSUER_URL', 'WORKLOAD_JWKS_URL', 'IDENTITY_EHR_CALLER_SUBJECT', 'IDENTITY_LAB_CALLER_SUBJECT', 'IDENTITY_PHARMACY_CALLER_SUBJECT', 'IDENTITY_OCR_CALLER_SUBJECT', 'OUTREACH_CALLER_SUBJECT'] as const) {
       if (!environment[key]) context.addIssue({ code: 'custom', path: [key], message: `${key} is required in production` });
     }
-    for (const key of ['IDENTITY_EHR_INTERNAL_SERVICE_TOKEN', 'IDENTITY_LAB_INTERNAL_SERVICE_TOKEN', 'IDENTITY_PHARMACY_INTERNAL_SERVICE_TOKEN', 'IDENTITY_OCR_INTERNAL_SERVICE_TOKEN', 'OUTREACH_IDENTITY_INTERNAL_SERVICE_TOKEN'] as const) {
+    for (const key of ['IDENTITY_EHR_INTERNAL_SERVICE_TOKEN', 'IDENTITY_LAB_INTERNAL_SERVICE_TOKEN', 'IDENTITY_PHARMACY_INTERNAL_SERVICE_TOKEN', 'IDENTITY_OCR_INTERNAL_SERVICE_TOKEN', 'OUTREACH_IDENTITY_INTERNAL_SERVICE_TOKEN', 'IDENTITY_SUPPORT_INTERNAL_SERVICE_TOKEN'] as const) {
       if (environment[key]) context.addIssue({ code: 'custom', path: [key], message: 'Local service tokens are forbidden in production' });
     }
     for (const url of ['WORKLOAD_ISSUER_URL', 'WORKLOAD_JWKS_URL', 'OIDC_ISSUER_URL', 'OIDC_JWKS_URL'] as const) {
@@ -328,6 +447,7 @@ function isBase64Key(value: string, requiredBytes: number): boolean {
 }
 
 export type Environment = z.infer<typeof environmentSchema>;
+export type StaffFacilitySelectionMode = Environment['STAFF_FACILITY_SELECTION_MODE'];
 let cachedEnvironment: Environment | undefined;
 
 export function getEnvironment(): Environment {
