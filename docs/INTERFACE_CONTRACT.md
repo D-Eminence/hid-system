@@ -15150,15 +15150,34 @@ that notice (`opens` grows, and it is unread again) instead of making a new
 one, so a link causes at most one push per 30 minutes (0097 pushes for new
 items only). `recipientHint` is removed from a link's notices when the link
 is anonymised (12 months after it ends) and from all card-link notices when
-the login is deleted. Activity (`identity.patient_self_access_log`, 0093's,
-replaced): `card_opened` (every open) by actor kind `card_recipient`;
-`card_shared` by the patient, with `reason: 'not_sent'` when the link was not
-emailed; `card_ended` for every ending with its `reason`: by the patient
-(`patient_ended`, `replaced`) or by the system (`expired`,
-`too_many_wrong_codes`, `address_blocked`, `patient_inactive`,
-`account_deleted`). Each has `actorName` the hint while it is kept ("Someone
-opened your card using the link sent to a•••"); other kinds carry no
-`reason`. Older images and websites drop unknown kinds and fields.
+the login is deleted.
+
+Activity, `GET /api/v1/identity/me/access-log`, gains three actions beside
+the ones it has (0138's list is unchanged) and the actor kind
+`card_recipient`:
+
+```
+{ id, at, action: 'card_shared' | 'card_opened' | 'card_ended',
+  actorKind: 'patient' | 'card_recipient' | 'system', actorName: string | null,
+  facilityName: null, recipientHint?: 'd•••@gmail.com', reason?: string }
+```
+
+| `action` | `actorKind` | `actorName` | `reason` |
+|---|---|---|---|
+| `card_shared` | `patient` | null | absent when it was emailed; `not_sent` when it was not |
+| `card_opened` (every open) | `card_recipient` | the masked address | absent |
+| `card_ended` | `patient` | null | `patient_ended`, `replaced` |
+| `card_ended` | `system` | null | `expired`, `too_many_wrong_codes`, `address_blocked`, `patient_inactive`, `account_deleted` |
+
+`recipientHint` is the masked address the link went to, never a full one:
+where the link went, not who acted ("Someone opened your card using the link
+sent to d•••@gmail.com"). It is absent once it is erased, and `actorName` of
+an open is then null. No other action carries `recipientHint` or `reason`.
+The service publishes only these pairs of action and actor and only these
+reasons: a `card_shared` with another reason is left out, since it may not
+have been sent, and a `card_ended` with one is shown without it. A website
+that does not know an action or an actor leaves the event out and still shows
+the list, so the order of the website's release and this one is free here.
 
 ### Database (0182)
 

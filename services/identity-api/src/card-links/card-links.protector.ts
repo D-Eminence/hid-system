@@ -43,6 +43,13 @@ export function cardRecipientHint(email: string): string {
   return `${Array.from(local)[0] ?? ''}•••@${shownDomain}`;
 }
 
+/** A masked address as cardRecipientHint writes it, and nothing that could be more of an address. */
+export function isCardRecipientHint(value: unknown): value is string {
+  if (typeof value !== 'string' || Array.from(value).length > 120) return false;
+  const [, domain] = /^[^\s@\p{Cc}\p{Cf}]•••@([^\s@\p{Cc}\p{Cf}]+)$/u.exec(value) ?? [];
+  return domain !== undefined && (COMMON_PROVIDERS.has(domain) || /^[^.•]•••\.[^.•]+$/u.test(domain));
+}
+
 /** The network a request came from: its /24 (IPv4) or /48 (IPv6), or null. */
 export function networkPrefix(ip: string | undefined): string | null {
   if (!ip) return null;
