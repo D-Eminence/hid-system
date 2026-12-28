@@ -106,14 +106,15 @@ function wholeName(kind, line) {
  * - with the line above (or below) it gives another listed name;
  * - that line is only one or two words that are no listed name, heading or diagnosis with a lead-in of its own;
  * - its line (or the line below) starts with a word in small letters.
+ * Brackets, dashes and other marks around a line's words don't change this.
  */
 function mayBeLonger(whole, target, { text, above, below }, match) {
   const gives = (words) => { const found = match(words); return found !== null && found.target !== target; };
   const inside = packed(whole.name);
   const longer = (around) => runs(around).some(({ words }) => packed(words) !== inside && packed(words).includes(inside) && gives(words));
-  const fewWords = (line) => /^\s*\p{L}+(?:[\s-]+\p{L}+)?[\s-]*$/u.test(line) && match(line) === null
+  const fewWords = (line) => /^[^\p{L}\p{N}]*\p{L}+(?:[\s,-]+\p{L}+)?[^\p{L}\p{N}]*$/u.test(line) && match(line) === null
     && !HEADINGS.has(bare(line)) && LEAD_IN.diagnosis.exec(line)[0].trim() === '';
-  const small = (line) => /^\s*\p{Ll}+(?![\p{L}\p{N}])/u.test(line);
+  const small = (line) => /^[^\p{L}\p{N}]*\p{Ll}+(?![\p{L}\p{N}])/u.test(line);
   if (longer(text)) return true;
   if (!whole.leads && above !== undefined && (small(text) || fewWords(above) || longer(`${above} ${whole.name}`))) return true;
   return whole.ends && below !== undefined && (small(below) || fewWords(below) || longer(`${whole.name} ${below}`));

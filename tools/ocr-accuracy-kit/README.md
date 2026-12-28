@@ -423,7 +423,8 @@ An item also counts where the name may be longer than that:
 - a longer run of words on the line that holds the name gives another listed name;
 - the name starts its line, or is a diagnosis (which ends its line), and together with the line above or below it gives
   another listed name; or that line is only one or two words that are no listed name, known heading (such as `Rx`) or diagnosis
-  with a lead-in; or the lower of the two lines starts with a word in small letters.
+  with a lead-in; or the lower of the two lines starts with a word in small letters. Brackets, dashes and other marks around a
+  line's words change nothing here.
 
 So these still count: a listed name for only a part of the name on the paper (`Diabetes? (Diabetes mellitus)` for
 `Diabetes insipidus`, `Hb? (haemoglobin)` for `Hb genotype`); a bracket the reader wrote itself, even with the list's own words;
