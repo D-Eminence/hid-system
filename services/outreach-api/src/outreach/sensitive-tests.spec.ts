@@ -1,4 +1,6 @@
 import 'reflect-metadata';
+import { ValidationPipe } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { requestDigest } from '../common/idempotency';
@@ -130,10 +132,36 @@ describe('Sensitive test entries (0171)', () => {
     expect(() => assertSensitiveTestComplete(only as SensitiveTestFields)).not.toThrow();
   });
 
+  // 0225: 'declined' means the person refused this test.
+  it.each([...SENSITIVE_TESTS])('takes a declined %s test with nothing else given', (test) => {
+    const [declined] = normalizeSensitiveTests([{ test, result: 'declined' }]);
+    expect(declined).toEqual({ test, result: 'declined', consented: false, consentMethod: null, guardianName: null,
+      consentNoticeVersion: null, hivPretestCounselled: null, repeatedAfterInvalid: false, resultGivenInPerson: null,
+      posttestCounselled: null, referredTo: null, testerName: null, counsellorName: null, testerTrained: false });
+    expect(() => assertSensitiveTestComplete(declined as SensitiveTestFields)).not.toThrow();
+  });
+
+  it('adds declined to each test\'s results and takes none away (0225)', () => {
+    expect(SENSITIVE_TESTS.map((test) => [test, resultsOf(test)])).toEqual([
+      ['hiv', ['non_reactive', 'reactive', 'invalid', 'not_done', 'declined']],
+      ['hbsag', ['non_reactive', 'reactive', 'invalid', 'not_done', 'declined']],
+      ['anti_hcv', ['non_reactive', 'reactive', 'invalid', 'not_done', 'declined']],
+      ['anti_hav_igm', ['non_reactive', 'reactive', 'invalid', 'not_done', 'declined']],
+      ['syphilis', ['non_reactive', 'reactive', 'invalid', 'not_done', 'declined']],
+      ['pregnancy', ['positive', 'negative', 'invalid', 'not_done', 'declined']],
+      ['genotype', ['AA', 'AS', 'AC', 'SS', 'SC', 'CC', 'invalid', 'not_done', 'declined']],
+    ]);
+  });
+
   it('never names a result in a refusal', () => {
-    try { assertSensitiveTestComplete(entry({ test: 'syphilis', result: 'reactive', hivPretestCounselled: true })); }
-    catch (error) {
-      expect(String((error as Error).message)).not.toMatch(/reactive|positive|negative/i);
+    for (const result of ['reactive', 'declined'] as const) {
+      const refusal = (() => {
+        try { return assertSensitiveTestComplete(entry({ test: 'syphilis', result, hivPretestCounselled: true })); }
+        catch (error) { return error as Error & { problemOptions: unknown }; }
+      })();
+      expect(refusal).toMatchObject({ code: 'OUTREACH_SENSITIVE_TEST_INCOMPLETE' });
+      expect(`${refusal?.message} ${JSON.stringify(refusal?.problemOptions)}`)
+        .not.toMatch(/reactive|positive|negative|declined/i);
     }
   });
 
@@ -170,10 +198,11 @@ describe('Follow-up needed (nothing left empty stops a save, so an unfinished fo
     }
   });
 
-  it('never asks one of any other result: invalid, not done, non-reactive, negative or a genotype', () => {
+  it('never asks one of any other result: declined, invalid, not done, non-reactive, negative or a genotype', () => {
     const others = [...new Set(SENSITIVE_TESTS.flatMap((test) => resultsOf(test)))]
       .filter((result) => result !== 'reactive' && result !== 'positive').sort();
-    expect(others).toEqual(['AA', 'AC', 'AS', 'CC', 'SC', 'SS', 'invalid', 'negative', 'non_reactive', 'not_done']);
+    expect(others).toEqual(['AA', 'AC', 'AS', 'CC', 'SC', 'SS', 'declined', 'invalid', 'negative', 'non_reactive',
+      'not_done']);
     for (const result of others) for (const state of states) expect(missingOf(result, state)).toEqual([]);
   });
 
@@ -208,7 +237,7 @@ describe('Sensitive tests service (0171)', () => {
     const query = jest.fn().mockResolvedValueOnce(female).mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce(enabled('genotype', 'hiv'));
     await expect(service(query).sensitive.read(ids.case, context))
-      .resolves.toEqual({ sensitiveTests: null, offers: { sensitiveTests: ['hiv', 'genotype'] } });
+      .resolves.toEqual({ sensitiveTests: null, offers: { sensitiveTests: ['hiv', 'genotype'], declined: true } });
     expect(audit.recordWithClient).toHaveBeenCalledWith(expect.anything(), context,
       'outreach.registration-sensitive-tests.read', ids.case);
   });
@@ -282,6 +311,49 @@ describe('Sensitive tests service (0171)', () => {
     expect(values.slice(13)).toEqual([null, false, 2, ids.account, ids.membership, key, expect.any(String), 1]);
   });
 
+  it('saves a declined test on its own (201), its audit row naming ids only', async () => {
+    const query = jest.fn().mockResolvedValueOnce(female).mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce(enabled('hiv'))
+      .mockResolvedValueOnce({ rows: [row({ test: 'hiv', result: 'declined', consented: false, consent_method: null,
+        consent_notice_version: null, hiv_pretest_counselled: null, tester_name: null, counsellor_name: null,
+        tester_trained: false })] });
+    await expect(service(query).sensitive.save(ids.case, { tests: [{ test: 'hiv', result: 'declined' }] }, undefined,
+      key, context)).resolves.toMatchObject({ status: 201, sensitiveTests: { version: 1,
+      tests: [{ test: 'hiv', result: 'declined', consented: false, referredTo: null }] } });
+    expect(query.mock.calls[3][1].slice(0, 16)).toEqual([ids.case, ids.facility, 'hiv', 'declined', false, null, null,
+      null, null, false, null, null, null, null, null, false]);
+    expect(audit.recordWithClient.mock.calls).toEqual([[expect.anything(), context,
+      'outreach.registration-sensitive-tests.recorded', ids.case]]);
+  });
+
+  it('overwrites an earlier reactive result and its follow-up when the test is saved again as declined', async () => {
+    const query = jest.fn().mockResolvedValueOnce(female)
+      .mockResolvedValueOnce({ rows: [row({ test: 'hiv', result: 'reactive', result_given_in_person: true,
+        posttest_counselled: true, referred_to: 'ART clinic' })] })
+      .mockResolvedValueOnce(enabled('hiv'))
+      .mockResolvedValueOnce({ rows: [row({ test: 'hiv', result: 'declined', version: 2, set_version: 2 })] });
+    await expect(service(query).sensitive.save(ids.case, { tests: [{ test: 'hiv', result: 'declined' }] }, 1, key,
+      context)).resolves.toMatchObject({ status: 200, sensitiveTests: { version: 2,
+      tests: [{ result: 'declined' }] } });
+    const [sql, values] = query.mock.calls[3];
+    expect(sql).toContain('update outreach.registration_sensitive_tests');
+    expect(values.slice(0, 15)).toEqual([ids.case, 'hiv', 'declined', false, null, null, null, null, false, null, null,
+      null, null, null, false]);
+  });
+
+  it('never takes declined for a switched-off test: a stored result is still only withdrawn as not done', async () => {
+    for (const rows of [[], [row({ test: 'hiv', result: 'non_reactive' })]]) {
+      const query = jest.fn().mockResolvedValueOnce(female).mockResolvedValueOnce({ rows })
+        .mockResolvedValueOnce(enabled('genotype'));
+      const refusal = await service(query).sensitive.save(ids.case, { tests: [{ test: 'hiv', result: 'declined' }] },
+        rows.length > 0 ? 1 : undefined, key, context).catch((caught: unknown) => caught);
+      expect(refusal).toMatchObject({ status: 409, code: 'OUTREACH_SENSITIVE_TEST_OFF',
+        problemOptions: { details: { test: 'hiv' } } });
+      expect(String((refusal as Error).message)).not.toMatch(/declined/i);
+      expect(query).toHaveBeenCalledTimes(3);
+    }
+  });
+
   it('skips an unchanged stored result of a switched-off test and still saves the others in the body', async () => {
     const stored = [row({ test: 'hiv', result: 'non_reactive' }), row({ test: 'genotype', result: 'AS' })];
     const query = jest.fn().mockResolvedValueOnce(female).mockResolvedValueOnce({ rows: stored })
@@ -311,6 +383,10 @@ describe('Sensitive tests service (0171)', () => {
     await expect(service(query).sensitive.save(ids.case, { tests: [pregnancy] }, undefined, key, context))
       .rejects.toMatchObject({ status: 422, code: 'OUTREACH_PREGNANCY_TEST_NOT_APPLICABLE',
         message: 'A pregnancy test is not recorded for a person registered as male.' });
+    const declined = jest.fn().mockResolvedValueOnce({ rows: [{ sex: 'male' }] }).mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce(enabled('pregnancy'));
+    await expect(service(declined).sensitive.save(ids.case, { tests: [{ test: 'pregnancy', result: 'declined' }] },
+      undefined, key, context)).rejects.toMatchObject({ status: 422, code: 'OUTREACH_PREGNANCY_TEST_NOT_APPLICABLE' });
     // A registration's sex defaults to unknown and never changes (0116): unknown and other are allowed.
     for (const sex of ['unknown', 'other', 'female']) {
       const allowed = jest.fn().mockResolvedValueOnce({ rows: [{ sex }] }).mockResolvedValueOnce({ rows: [] })
@@ -398,12 +474,16 @@ describe('Sensitive tests service (0171)', () => {
       [{ code: '55000', message: 'OUTREACH_ORGANISER_SUSPENDED' }, 423, 'OUTREACH_ORGANISER_SUSPENDED'],
       [{ code: '23505', message: 'duplicate key value' }, 409, 'OUTREACH_SENSITIVE_TESTS_EXIST'],
     ] as const) {
-      const query = jest.fn().mockResolvedValueOnce(female).mockResolvedValueOnce({ rows: [] })
-        .mockResolvedValueOnce(enabled('hiv')).mockRejectedValueOnce(Object.assign(new Error(error.message), error));
-      const refusal = await service(query).sensitive.save(ids.case, { tests: [hiv] }, undefined, key, context)
-        .catch((caught: unknown) => caught);
-      expect(refusal).toMatchObject({ status, code });
-      expect(String((refusal as Error).message)).not.toMatch(/non_reactive|reactive|positive/i);
+      for (const result of ['non_reactive', 'declined'] as const) {
+        const query = jest.fn().mockResolvedValueOnce(female).mockResolvedValueOnce({ rows: [] })
+          .mockResolvedValueOnce(enabled('hiv')).mockRejectedValueOnce(Object.assign(new Error(error.message), {
+            detail: `Failing row contains (${ids.case}, hiv, ${result}).`, ...error }));
+        const refusal = await service(query).sensitive.save(ids.case, { tests: [{ ...hiv, result }] }, undefined, key,
+          context).catch((caught: unknown) => caught);
+        expect(refusal).toMatchObject({ status, code });
+        const { message, problemOptions } = refusal as Error & { problemOptions?: unknown };
+        expect(`${message} ${JSON.stringify(problemOptions)}`).not.toMatch(/reactive|positive|declined/i);
+      }
     }
     expect(sensitiveTestsRefusal({ code: '23514', message: 'x', constraint: 'registration_screenings_x' })).toBeUndefined();
     for (const [constraint, field] of [['registration_sensitive_tests_counsellor_name_check', 'counsellorName'],
@@ -436,6 +516,7 @@ describe('SaveRegistrationSensitiveTestsDto', () => {
   it('accepts a set of entries', async () => {
     expect(await check({ tests: [hiv, genotype, { test: 'syphilis', result: 'not_done', consented: false,
       testerName: 'Nurse Ama' }] })).toEqual([]);
+    expect(await check({ tests: SENSITIVE_TESTS.map((test) => ({ test, result: 'declined' })) })).toEqual([]);
   });
 
   it('refuses an empty set, more than seven entries, unknown tests, results and fields', async () => {
@@ -443,6 +524,7 @@ describe('SaveRegistrationSensitiveTestsDto', () => {
     expect(await check({ tests: Array.from({ length: 8 }, () => hiv) })).toEqual(['tests']);
     expect(await check({ tests: [{ ...hiv, test: 'aids' }] })).toEqual(['tests']);
     expect(await check({ tests: [{ ...hiv, result: 'maybe' }] })).toEqual(['tests']);
+    expect(await check({ tests: [{ ...hiv, result: 'Declined' }] })).toEqual(['tests']);
     expect(await check({ tests: [{ ...hiv, diagnosis: 'HIV' }] })).toEqual(['tests']);
     // Derived on read, like version and recordedAt: never taken from a body.
     expect(await check({ tests: [{ ...hiv, followUpNeeded: false }] })).toEqual(['tests']);
@@ -464,7 +546,7 @@ describe('The sensitive test routes', () => {
   const response = () => ({ status: jest.fn(), setHeader: jest.fn() });
 
   it('reads with the ETag of the set and no-store, and none without results', async () => {
-    const offers = { sensitiveTests: ['hiv'] };
+    const offers = { sensitiveTests: ['hiv'], declined: true };
     const sensitive = { read: jest.fn().mockResolvedValueOnce({ sensitiveTests: { caseId: ids.case, version: 2, tests: [] },
       offers }).mockResolvedValueOnce({ sensitiveTests: null, offers }) };
     const controller = new SensitiveTestsController(sensitive as never);
@@ -478,12 +560,12 @@ describe('The sensitive test routes', () => {
   });
 
   it('saves with the Idempotency-Key and If-Match, answering the status and ETag', async () => {
-    const sensitive = { save: jest.fn(async () => ({ status: 201, sensitiveTests: { version: 1 } })) };
+    const sensitive = { save: jest.fn(async () => ({ status: 201, sensitiveTests: { version: 1, tests: [] } })) };
     const controller = new SensitiveTestsController(sensitive as never);
     const answer = response();
     const body = { tests: [hiv] };
     await expect(controller.save(ids.case, body, request({ 'idempotency-key': key }), answer as never))
-      .resolves.toEqual({ sensitiveTests: { version: 1 } });
+      .resolves.toEqual({ sensitiveTests: { version: 1, tests: [] } });
     expect(sensitive.save).toHaveBeenCalledWith(ids.case, body, undefined, key, routed);
     expect(answer.status).toHaveBeenCalledWith(201);
     expect(answer.setHeader).toHaveBeenCalledWith('ETag', '"1"');
@@ -491,6 +573,42 @@ describe('The sensitive test routes', () => {
     expect(sensitive.save).toHaveBeenLastCalledWith(ids.case, body, 1, key, routed);
     await expect(controller.save(ids.case, body, request({}), response() as never))
       .rejects.toMatchObject({ code: 'IDEMPOTENCY_KEY_REQUIRED' });
+  });
+
+  // 0225, over HTTP: a build from before 'declined' would not know the word, so it is told what it could record itself.
+  it('answers declined only to a client that says it can show it, and not_done to any other', async () => {
+    const stored = registrationSensitiveTests(ids.case, [row({ test: 'hiv', result: 'declined', consented: false,
+      version: 2, set_version: 3 }), row({ test: 'pregnancy', result: 'declined' }),
+    row({ test: 'syphilis', result: 'reactive' }), row({ test: 'genotype', result: 'not_done' })]);
+    const older = { ...stored, tests: stored?.tests.map((entry) => entry.result === 'declined'
+      ? { ...entry, result: 'not_done' } : entry) };
+    const offers = { sensitiveTests: ['hiv'], declined: true };
+    const sensitive = { read: jest.fn(async () => ({ sensitiveTests: stored, offers })),
+      save: jest.fn(async () => ({ status: 200, sensitiveTests: stored })) };
+    const module = await Test.createTestingModule({ controllers: [SensitiveTestsController],
+      providers: [{ provide: SensitiveTestsService, useValue: sensitive }] }).compile();
+    const app = module.createNestApplication({ logger: false });
+    app.use((incoming: HidRequest, _response: unknown, next: () => void) => {
+      Object.assign(incoming, { actor: context.actor, facilityId: ids.facility, correlationId: context.correlationId });
+      next();
+    });
+    app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
+    try {
+      await app.listen(0, '127.0.0.1');
+      const url = `${await app.getUrl()}/outreach/registration-cases/${ids.case}/sensitive-tests`;
+      for (const [query, answered] of [['?declined=true', stored], ['', older], ['?declined=', older],
+        ['?declined=false', older], ['?declined=true&declined=true', older]] as const) {
+        const read = await fetch(`${url}${query}`);
+        expect([read.status, read.headers.get('etag'), await read.json()])
+          .toEqual([200, '"3"', { sensitiveTests: answered, offers }]);
+        const saved = await fetch(`${url}${query}`, { method: 'PUT', body: JSON.stringify({ tests: [genotype] }),
+          headers: { 'content-type': 'application/json', 'idempotency-key': key, 'if-match': '"2"' } });
+        expect([saved.status, saved.headers.get('etag'), await saved.json()])
+          .toEqual([200, '"3"', { sensitiveTests: answered }]);
+      }
+    } finally {
+      await app.close();
+    }
   });
 
   it('requires the sensitive-test permissions, never the registration ones', () => {

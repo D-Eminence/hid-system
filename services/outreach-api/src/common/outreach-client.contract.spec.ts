@@ -95,13 +95,28 @@ describe('OutreachApiClient transport contract', () => {
     await expect(client.getRegistrationSensitiveTests(caseId, context))
       .resolves.toEqual({ sensitiveTests: null, offers: { sensitiveTests: ['hiv'] } });
     const [first, second, read] = fetchMock.mock.calls as [[string, RequestInit], [string, RequestInit], [string, RequestInit]];
-    expect(first[0]).toBe(`https://outreach.test/api/v1/outreach/registration-cases/${caseId}/sensitive-tests`);
+    // Both say that the client can show 'declined' (0225), whatever the tests hold.
+    expect(first[0]).toBe(
+      `https://outreach.test/api/v1/outreach/registration-cases/${caseId}/sensitive-tests?declined=true`);
     expect(first[1].method).toBe('PUT');
     expect(JSON.parse(String(first[1].body))).toEqual({ tests });
     expect(first[1].headers).toMatchObject({ 'idempotency-key': 'outreach-sensitive-key-1234', 'if-match': '"3"' });
     expect(second[1].headers).not.toHaveProperty('if-match');
-    expect(read[0]).toBe(`https://outreach.test/api/v1/outreach/registration-cases/${caseId}/sensitive-tests`);
+    expect(read[0]).toBe(first[0]);
     expect(read[1].method).toBe('GET');
+  });
+
+  it('sends a declined test with nothing else and reads that the API takes it (0225)', async () => {
+    const caseId = '123e4567-e89b-42d3-a456-426614174004';
+    const answer = { sensitiveTests: null, offers: { sensitiveTests: ['hiv', 'syphilis'], declined: true } };
+    global.fetch = jest.fn().mockImplementation(async () => new Response(JSON.stringify(answer),
+      { status: 200, headers: { 'content-type': 'application/json' } }));
+    const client = new OutreachApiClient({ baseUrl: 'https://outreach.test' });
+    await expect(client.getRegistrationSensitiveTests(caseId, context)).resolves.toEqual(answer);
+    await client.saveRegistrationSensitiveTests(caseId, [{ test: 'syphilis', result: 'declined' }], undefined, context,
+      'outreach-sensitive-key-3456');
+    expect(JSON.parse(String((global.fetch as jest.Mock).mock.calls[1][1].body)))
+      .toEqual({ tests: [{ test: 'syphilis', result: 'declined' }] });
   });
 
   it('reads the "Follow-up needed" list, with a campaign, a page size and a cursor when given', async () => {

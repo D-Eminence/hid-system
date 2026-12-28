@@ -4919,12 +4919,15 @@ schema owner, writes it (no runtime may read or write the table); no deploy is n
 `outreach.sensitive_tests_enabled(facility)` answers outreach-api the seven tests minus that facility's list. While a
 test is off, the follow-up of a result already stored for it cannot be recorded either, only on paper (48.8.1).
 
-`GET /api/v1/outreach/registration-cases/:caseId/sensitive-tests` (permission `outreach.sensitive-test.read`):
-`200 { "sensitiveTests": null, "offers": { "sensitiveTests": [...] } }` when none was recorded, else
+`GET /api/v1/outreach/registration-cases/:caseId/sensitive-tests` (permission `outreach.sensitive-test.read`;
+optional `?declined=true` since 0225, on the `PUT` too: "Declined", below):
+`200 { "sensitiveTests": null, "offers": { "sensitiveTests": [...], "declined": true } }` when none was recorded, else
 `200 { "sensitiveTests": SensitiveTests, "offers": {...} }` with `ETag: "<set version>"`. `offers.sensitiveTests`
 lists the tests on at the session facility, in the order hiv, hbsag, anti_hcv, anti_hav_igm, syphilis,
-pregnancy, genotype. `Cache-Control: no-store`. One audit row (`outreach.registration-sensitive-tests.read`, ids
-only). 404 `OUTREACH_REGISTRATION_NOT_FOUND` when the session cannot see the registration.
+pregnancy, genotype. `offers.declined` (since 0225; absent from an API before it) is `true` when the API saves
+`declined` as a result, so a website shows that choice only then ("Declined", below).
+`Cache-Control: no-store`. One audit row (`outreach.registration-sensitive-tests.read`, ids only). 404
+`OUTREACH_REGISTRATION_NOT_FOUND` when the session cannot see the registration.
 
 `PUT /api/v1/outreach/registration-cases/:caseId/sensitive-tests` (permission `outreach.sensitive-test.write`):
 `Idempotency-Key` required; `If-Match: "<set version>"` omitted for the first save and required after it. Body
@@ -4940,8 +4943,8 @@ set version; an unchanged one is left alone. Answers `201` (first save) or `200`
 | Field | Type | Rule |
 |---|---|---|
 | `test` | `'hiv'` \| `'hbsag'` \| `'anti_hcv'` \| `'anti_hav_igm'` \| `'syphilis'` \| `'pregnancy'` \| `'genotype'` | |
-| `result` | string | rapid tests: `non_reactive`, `reactive`, `invalid`, `not_done`; pregnancy: `positive`, `negative`, `invalid`, `not_done`; genotype: `AA`, `AS`, `AC`, `SS`, `SC`, `CC`, `invalid`, `not_done` |
-| `consented` | boolean | optional (default `false`): this test's own consent answer; no result needs it, as the registration's consent covers the sensitive tests |
+| `result` | string | rapid tests: `non_reactive`, `reactive`, `invalid`, `not_done`; pregnancy: `positive`, `negative`, `invalid`, `not_done`; genotype: `AA`, `AS`, `AC`, `SS`, `SC`, `CC`, `invalid`, `not_done`; every test since 0225 (**waits for the DPO**, below): `declined` |
+| `consented` | boolean | optional (default `false`): this test's own consent answer; no result needs it, as the registration's consent covers the sensitive tests; `false` with `declined` |
 | `consentMethod` | `'self'` \| `'guardian'` | optional: who agreed |
 | `guardianName` | string | 1-100, optional |
 | `consentNoticeVersion` | string | optional: the website's sensitive-test notice version, `^[a-z0-9][a-z0-9.-]{2,63}$` |
@@ -4967,6 +4970,39 @@ approved; the DPO is being told. Under 18 (the age of consent, confirmed by the 
 asks for a parent's or legal guardian's consent (`consentMethod: 'guardian'`, no "mature minor" exception); the
 API does not hold that age. A pregnancy test is refused only for a registration recorded as male (a
 registration's sex defaults to `unknown` and never changes, so `female`, `unknown` and `other` are allowed).
+
+**Declined (0225; waits for the DPO: not released before the DPO has agreed the registration notice's wording).**
+A person may refuse one test and take the others. `result: 'declined'` says so for any of the seven tests, where
+`not_done` reads as still to do and keeps its meaning. It needs no other field and blocks nothing: `{ "test": "hiv",
+"result": "declined" }` is a whole entry. A declined test never needs follow-up. The rules around it do not change: a
+test the owner switched off refuses it (`409 OUTREACH_SENSITIVE_TEST_OFF`; a stored result there is still only
+withdrawn as `not_done`), and a pregnancy test for a registration recorded as male is refused, declined or not.
+`declined` is as sensitive as a result: the same two permissions, and never exported, logged, named in a refusal or an
+audit row, or shown in a list. Migration 0225 (`0225_outreach_sensitive_test_declined.sql`, a provisional number,
+unsigned) adds the value to the database's result check; every result taken before is still taken. An API before 0225
+refuses it with `400`.
+
+* **Release order**, once the DPO has agreed. First a website build that can show `declined`, and that shows any
+  result word it does not know as "Unknown result, reload the page", never as one of the test's results (nor as the
+  first choice of a list). Only then migration 0225 and the API that answers `offers.declined`. An API before 0225
+  answers a stored `declined` as it stands to every client, so it is not put back while a registration holds one.
+* **Who is answered it.** `?declined=true` on the `GET` and the `PUT` says that the client can show `declined`. Any
+  other client is answered `not_done` for that test, everything else of the answer unchanged (the entry's other
+  fields, the versions, the `ETag`), so a page or phone still on an older build never meets a word it does not know.
+  A website that can show it sends `declined=true` with every `GET` and `PUT`, whatever the tests hold: an address
+  may be logged, so it must not depend on what was recorded. Leaving it out refuses nothing; an API before 0225
+  ignores it.
+* **What is sent with it.** A person who refused a test did not agree to it, so with `declined` a website sends
+  `consented` `false` (or leaves it out) and leaves out `consentMethod`, `guardianName`, `consentNoticeVersion`,
+  `repeatedAfterInvalid`, `resultGivenInPerson`, `posttestCounselled` and `referredTo`, also when "Who agreed" is
+  answered for the other tests of the same save. `hivPretestCounselled` (counselled before the person refused),
+  `testerName` and `counsellorName` may be sent. The API refuses none of them and keeps what it is given.
+* **A clash.** Like any save, it overwrites the stored entry of the same test, every field the body leaves out
+  emptied, and a later result overwrites it (no history). A refusal is never a correction of a result someone else
+  recorded. So when a save with `declined` is answered `409 OUTREACH_SENSITIVE_TESTS_EXIST` or `412 VERSION_CONFLICT`
+  and the test now holds a result other than `not_done` (a `reactive` or `positive` one above all), a website never
+  sends `declined` again on its own, from the page or from the results waiting on a phone: it keeps the stored
+  result, shows the clash and lets the volunteer decide. The other tests of the save go as before.
 
 `SensitiveTests`: `{ caseId, version, tests: [...] }`, `version` the set version (the highest row's), `tests` in
 the order above, each the entry's fields (`counsellorName` `null` when not given, `testerTrained` a boolean) plus `version` (the row's), `recordedAt`, `recordedByMembershipId` and
@@ -5009,7 +5045,8 @@ EHR (shared desktops) they are online only. The API treats a late save like any 
 Client: `getRegistrationSensitiveTests(caseId, context)` and `saveRegistrationSensitiveTests(caseId, tests,
 expectedVersion | undefined, context, idempotencyKey)` (types `SaveOutreachSensitiveTest`, every field
 but `test` and `result` optional, `OutreachRegistrationSensitiveTests`, `OutreachRegistrationSensitiveTestsResult`,
-`OutreachSensitiveTestField`); `OutreachApiProblem.details`
+`OutreachSensitiveTestField`, `'declined'` in `OutreachSensitiveTestResult`, and `offers.declined`, optional as an API
+before 0225 leaves it out; both calls send `?declined=true`); `OutreachApiProblem.details`
 carries a problem's plain-value `details` (`{ test, field }` above, `{ test }` on `OUTREACH_SENSITIVE_TEST_OFF`).
 
 #### 48.8.1. Follow-up needed (no migration)

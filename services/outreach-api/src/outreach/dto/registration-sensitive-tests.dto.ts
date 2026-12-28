@@ -5,9 +5,9 @@ import { CONSENT_METHODS, SENSITIVE_TEST_RESULTS, SENSITIVE_TESTS } from '../reg
 import { trimmedText } from './registration-screening.dto';
 
 /**
- * One test's result (0171). Shapes and lengths are checked here (400); the
- * result each test has and HIV-only pre-test counselling by the service (422)
- * and again by the database. Every other field is optional: nothing a person
+ * One test's result (0171; 'declined' since 0225). Shapes and lengths are
+ * checked here (400); the result each test has and HIV-only pre-test
+ * counselling by the service (422) and again by the database. Every other field is optional: nothing a person
  * leaves empty stops a save (the owner's decisions of 17 December 2026).
  */
 export class SaveSensitiveTestDto {

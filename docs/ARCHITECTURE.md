@@ -504,6 +504,33 @@ the DPO's approval of recording sensitive results "under those safeguards"
   covers the follow-up of a result already stored: while a test is off, that
   a person was told, counselled or referred is kept on paper, and they stay
   on the "Follow-up needed" list (below) until it is on again and recorded.
+* **Declined (0225; waits for the DPO).** Not released before the DPO has
+  agreed the registration notice's wording. One of the clinical lead's three
+  outreach extras (#258): a person may refuse one test, and `not_done` reads as
+  still to do. Each of the seven tests also takes the result `declined`, which
+  needs no other field, blocks nothing and never needs follow-up. It is a value
+  of the same column, not a column of its own, so a correction in either
+  direction overwrites it, one row still says one thing about a test, and it
+  has a result's permissions, redaction and "Kept out" rules below. The
+  database's result check is all that 0225 changes: a test the owner switched
+  off is still only withdrawn as `not_done`, and a pregnancy test is still
+  refused for a registration recorded as male. The website shows the choice
+  only when outreach-api answers `offers.declined` (INTERFACE_CONTRACT §48.8,
+  with the rules below). *Release order:* first a website build that can show
+  `declined` and shows any result word it does not know as "Unknown result,
+  reload the page", never as one of the test's results; only then 0225 and the
+  outreach-api that saves it, which is not taken back to one from before 0225
+  while a registration holds one. *Older builds* (a page or phone still open)
+  are answered `not_done`: outreach-api answers `declined` only to a client
+  that says it can show it, with `declined=true` in the address of every read
+  and save. *Consent:* a person who refused a test did not agree to it, so it is
+  sent with `consented` false and without who agreed, the notice's version and
+  the follow-up fields; the API refuses nothing. *A clash:* a refusal is never a
+  correction of a result someone else recorded, so after a 409 or 412 a website
+  never sends `declined` again on its own over a stored result other than
+  `not_done`; it keeps that result and lets the volunteer decide.
+  0225 is a provisional number, renumbered to follow staging's last file at
+  integration; its declaration is unsigned.
 * **Kept out.** Never in exports, slips, notes, the screening's readings,
   the AI chat or error reports; audit rows name ids only. The website shows
   them only when a registration is opened, never in lists, cards or queue
