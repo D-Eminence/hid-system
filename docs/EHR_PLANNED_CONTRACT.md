@@ -5488,6 +5488,7 @@ While `COMMERCIAL_BILLING_ENABLED` is `false` (the production default until go-l
 | `POST /commercial/bills/:billId/hmo-covers/:coverId/cancel` | ehr-api | `billing.payment.void` |
 | `POST /commercial/bills/:billId/defer` | ehr-api | `billing.bill.defer` |
 | `POST /commercial/bills/:billId/patient` | ehr-api | `billing.bill.create`, and `pharmacy.walk-in.create` or `identity.registration.write` (walk-in or desk only, owner's item 7) |
+| `POST /commercial/bills/:billId/payer` | ehr-api | `billing.bill.create` (0188, Billing 2c; number provisional) |
 | `POST /commercial/bills/:billId/void` | ehr-api | `billing.bill.adjust` |
 | `GET /commercial/bills/:billId/receipt?paymentId=` | ehr-api | `billing.bill.read` |
 | `GET /commercial/outstanding?olderThanDays=&page=` | ehr-api | `billing.report.read` |
@@ -5536,7 +5537,7 @@ Gateway (BILL-9): `gateway/nginx.conf.template` gains `location ^~` blocks sendi
 | `receiptFooter` | up to 300 characters. |
 | `version` | `PUT` sends the whole object with `expectedVersion`; a stale one is 412 `VERSION_CONFLICT`. |
 
-A facility with no settings row answers defaults: `wherePaid: "cashier"`, `methods: ["cash","pos","transfer"]`, both `payBefore` off, `allowDeferredFor: ["emergency"]`, `dayCloseBy: "facility"`, nothing else, `version: 0`.
+A facility with no settings row answers defaults: `wherePaid: "counter"` at a standalone pharmacy or laboratory (its organisation is recorded as a pharmacy or a laboratory and not as a hospital or clinic, read as the sign-in gate reads it; owner answer 3 of 4 December 2026, 0186) and `wherePaid: "cashier"` everywhere else, `methods: ["cash","pos","transfer"]`, both `payBefore` off, `allowDeferredFor: ["emergency"]`, `dayCloseBy: "facility"`, nothing else, `version: 0`. The payment record reads the same default, so at a standalone pharmacy or laboratory with no saved row its pharmacist or lab scientist takes the payment. Reading the settings never saves a row; a saved row always wins.
 
 #### 2. Price list
 
@@ -5576,7 +5577,8 @@ The built page's `Bill` shape (POC section 3), with these additions and one wide
                "cancelled": false, "dispensingReversed": false } ],
   "totalKobo": 650000, "paidKobo": 300000, "waivedKobo": 0, "hmoCoveredKobo": 200000, "pendingCheckKobo": 0,
   "dueKobo": 150000, "refundDueKobo": 0, "coverOverKobo": 0, "payments": [ ], "hmoCovers": [ ],
-  "deferred": null, "receiptNumber": "R-2026-000123", "handedOverAt": null,
+  "deferred": null, "receiptNumber": "R-2026-000123",
+  "payer": { "kind": "patient", "facility": null, "hmo": null }, "handedOverAt": null,
   "createdAt": "2026-11-26T08:10:00.000Z", "version": 5 }
 ```
 
@@ -5594,6 +5596,7 @@ The built page's `Bill` shape (POC section 3), with these additions and one wide
 - `status`: `void` when the bill is voided; else `deferred` while deferred and something is due; else `paid` when `dueKobo` is 0 and at least one line is live (a bill of free items only, such as free programme medicines, is `paid` as made) or a reversal left money over; `part_paid` when something has been paid, waived or covered; `unpaid` otherwise. A bill with every line cancelled and nothing paid is `void`.
 - `deferred`: `{ "reason": "emergency" | "inpatient" | "unknown_patient", "by": "system" | "staff", "at": "..." }` or `null`. A deferred bill can still be paid.
 - `receiptNumber` is the latest receipt of a payment not voided (BILL-16).
+- `payer` (0188, Billing 2c; owner answer 1 of 4 December 2026): who pays the bill. `kind` is `patient` (every bill made before 0188, and every bill made without a payer), `referring_facility` or `hmo`. `facility` is `{ "id", "name" }` of the referring facility, else `null`; `hmo` is `{ "id", "name", "reference" }`, one of the facility's own HMOs (Payment setup's `hmos`) with the member's reference, else `null`. Every bill answer carries it: the read, the list's items, every bill command, the counter sale's bill and the receipt's `bill`. See **Who pays** below.
 
 **List** (`GET /commercial/bills`): newest first, 25 per page. `status` is one of the five, `open` (unpaid, part paid or deferred), or `money_over` (a bill, not void, with money collected beyond its total after a reversal: `refundDueKobo` or `coverOverKobo` above 0). `source=pharmacy` lists bills that have any pharmacy line, so the pharmacy sees visit bills with its medicines. `date` is a Lagos day. `q` (2-60 characters) matches a bill or receipt number, or the start of a word of the patient's display name, among this facility's bills only. It is not a patient search: it never finds someone who has no bill here. A Health ID or NIN in `q` is refused.
 
@@ -5611,6 +5614,7 @@ The built page's `Bill` shape (POC section 3), with these additions and one wide
 - `lines`: 1-50, each an active item of this facility, `quantity` a whole number 1-10,000.
 - An anonymous `pharmacy` bill is a counter sale. It never takes a prescription-only medicine (422 `PRESCRIPTION_REQUIRED`): those are sold through `POST /pharmacy/walk-in-orders` with the outside prescriber (section 8).
 - An anonymous `lab` bill is a walk-in lab bill: `counter: false`, the name only, no hand-over, and it cannot be put on a Health ID (`BILL_NOT_A_COUNTER_SALE`).
+- `payer` (optional, 0188): who pays a new bill, in the shape of **Who pays** below. Absent or `null`, the patient pays, as before. A payer that is refused refuses the whole request: no bill is made and no line added. Lines that join a visit's open bill (`merged: true`) never change its payer: the same payer, or none, goes on; another is 409 `PAYER_DIFFERS` and no line is added, paid or not (change it with `POST .../payer` first, while nothing is paid).
 
 **Add a line** (`POST .../lines`): `{ "catalogueItemId", "quantity", "note" (optional, up to 200), "expectedVersion" }`. Not on a `void` bill. On a counter sale: never after its hand-over (409 `ALREADY_HANDED_OVER`: the goods have gone, and the new line could never be handed over), and never a prescription-only medicine (422 `PRESCRIPTION_REQUIRED`).
 
@@ -5621,6 +5625,26 @@ The built page's `Bill` shape (POC section 3), with these additions and one wide
 **Defer** (`POST .../defer`): the POC body `{ "reason": "emergency" | "inpatient" }`, plus optional `note` (up to 200). `inpatient` is refused until the Inpatient department ships (`DEFERRAL_REASON_NOT_AVAILABLE`). The server also defers on its own (BILL-3): a bill for an unknown patient (ID-7, `record_kind = 'unknown'`) is deferred with reason `unknown_patient` when it is made; a visit bill is deferred with reason `emergency` when its waiting-list entry has triage level 1 or 2 (0135's live scale; which levels count is a clinical-lead item). Clinical staff can defer (doctor, nurse and clinician hold `billing.bill.defer`).
 
 **Put it on a Health ID** (`POST .../patient`): the POC body `{ "healthId": "HID-..." }`, plus `purpose`. Only for an anonymous counter-sale bill. Only staff who hold `pharmacy.walk-in.create` or the front desk's `identity.registration.write` (owner, 26 November 2026, item 7 of Rahman's check of #336); anyone else, a cashier included, gets 403 `BILLING_NOT_ALLOWED`, so a cashier sees only what a bill shows. The pharmacy's walk-in resolves the Health ID exactly as the walk-in does (a patient lookup, audited); the front desk finds, by a Health ID alone, only this facility's own patients (0132's desk rule), so another facility's patient is `PATIENT_NOT_FOUND` and never named. Only the bill moves: no clinical record is written. Answers the bill with `patient`.
+
+**Who pays** (`POST .../payer`; 0188, Billing 2c, owner answer 1 of 4 December 2026: the performing lab bills a referred test separately, and the payer can be the patient, the referring facility or an HMO; number provisional). The body is the payer, plus `expectedVersion` and `purpose`:
+
+```json
+{ "kind": "hmo", "hmoId": "uuid", "reference": "NHIA/12345/A", "expectedVersion": 5, "purpose": "healthcare-operations" }
+```
+
+- `{ "kind": "patient" }`: the patient pays (the default).
+- `{ "kind": "referring_facility" }`, with an optional `facilityId` that must match: the facility that referred the bill's test pays. It is never chosen from a list: it is the ordering facility of the lab request route that sent the bill's live lab test here. A bill with no such test, or with tests from two referring facilities, is refused 409 `PAYER_NOT_REFERRED`. Referred tests are billed from 0189, so until then every bill is refused it. The facility's name is staff data at the billing facility (the clinical owner's privacy call).
+- `{ "kind": "hmo", "hmoId", "reference" }`: one of this facility's active HMOs (Payment setup's `hmos`, the same list HMO prices and HMO cover name; there is no other HMO register), else 404 `HMO_NOT_FOUND`; `reference` is the patient's member or authorisation number with that HMO, 3-60 characters after trimming. The name is read from the list, never typed. For the website (Lekan): the payer choice lists the active entries of Payment setup's `hmos` (`GET /commercial/payment-settings`, which `billing.bill.read` may read), so a facility can name an HMO only after an administrator (`billing.settings.manage`) has added it there; with none, there is no HMO to offer, and an id from elsewhere is 404 `HMO_NOT_FOUND`. This keys the payer to BILL-1's per-facility HMO list instead of the free-text HMO name of Ola's sizing (7426134847: "there's no HMO registry yet"): that list is the register, and HMO prices and covers already name it. This choice awaits Ola's explicit sign-off.
+- Any other key or shape: 400 `VALIDATION_FAILED` with `field: payer`.
+- The payer can change only while nothing is paid: once any payment of any method (a waiver included) and any status (a voided one too) is on the bill, 409 `PAYER_LOCKED` (its receipt has named the payer). An HMO cover, live or cancelled, does not lock it: a cover is the HMO's approval, not money paid, and prints no receipt, so the cashier can record the HMO's approval first and then name that HMO as payer. Not on a `void` bill (`BILL_VOID`). The same payer again changes nothing.
+- Answers the bill. Each change writes one `commercial.bill.payer-set` audit row (the kinds from and to, the facility's or HMO's id; never the reference). That audit row is the only trail of a payer change: no bill event is written (`commercial.bill_events.kind` has no payer kind, and widening its CHECK would be a second table change), so the bill's own history does not show it.
+- The payer changes nothing else in 0188: the totals, what is due, deferral, payments, HMO cover and receipts are as before (a receipt's `bill` names the payer). Billing staff record what the referring facility or the HMO pays as they record any payment or HMO cover today.
+
+**Left for 0189 (referred tests), each to be settled before it is built:**
+- **Pay-before and the payer (open: Ola's clinical call, BILL-3).** 0162's pay-before gates (the specimen for a lab line, the dispensing for a pharmacy line) do not look at the payer. With pay-before switched on, a bill whose payer is an HMO, or from 0189 the referring facility, would hold the specimen or the medicine until someone records money the patient does not owe. Pay-before is off everywhere until BILL-3 is signed, so nothing is held today. Ola's call so far is about urgency (a referred test marked stat or urgent never waits for payment; pay-before applies to routine referred tests only), not about who pays. The likely answer is that a bill whose payer is not the patient never meets the gate; whatever she decides is built with 0189 (a pinned replacement of `commercial.pay_before_refusal`, with suite cases), or added to 0188 if decided before it ships.
+- **The deferral of a stat or urgent referred test (open: Ola).** Ola's call is that its bill is "deferred as triage deferral is". If that reuses the `emergency` reason, 0189 needs no table change. If it needs a reason of its own, `bills.deferred_reason`'s CHECK (`emergency`, `inpatient`, `unknown_patient`) widens: a second ACCESS EXCLUSIVE `ALTER TABLE` on `commercial.bills`, which 0188's one `ALTER TABLE` could carry if decided before 0188 ships.
+- **The referral-open rule covers the HMO reference (owner answer 6).** Once a referred patient's referral closes, a lab bill shows the bill number and the last 4 only, in every bill read and list; 0189 withholds `payer.hmo.reference` (the patient's member or authorisation number) there too, with the name and Health ID. Until 0189, the reference is answered as the patient's name is: to `billing.bill.read` at the bill's facility, in the read, the list's items and the receipt, and never in an audit row.
+- **A payer change in the bill's history (open: Ola).** Today the audit row is the trail (above). If the bill's history should show it, `commercial.bill_events.kind` gains `payer-set`: a CHECK change on `commercial.bill_events`, with 0189 or later.
 
 #### 4. Payments and HMO cover
 
@@ -5743,6 +5767,7 @@ Messages are what the screen shows. None says "permission".
 | 403 | `PAYMENT_AT_CASHIER_ONLY` | "Payments here are taken at the cashier." |
 | 404 | `BILLING_NOT_AVAILABLE` | "Billing is not switched on at this facility yet." |
 | 404 | `BILL_NOT_FOUND`, `CATALOGUE_ITEM_NOT_FOUND`, `PAYMENT_NOT_FOUND`, `SHIFT_NOT_FOUND`, `RECEIPT_NOT_FOUND`, `PATIENT_NOT_FOUND` | "This was not found at this facility." |
+| 404 | `HMO_NOT_FOUND` | "This was not found at this facility." (0188: not one of this facility's active HMOs) |
 | 404 | `ONLINE_PAYMENT_NOT_AVAILABLE` | "Online payment is not switched on." |
 | 409 | `OVERPAYMENT` | "That is more than is due. Enter the amount due or less." |
 | 409 | `PAYMENT_METHOD_NOT_ACCEPTED` | "This facility does not take that payment method." |
@@ -5752,6 +5777,9 @@ Messages are what the screen shows. None says "permission".
 | 409 | `PAYMENT_PENDING_CHECK` | "A transfer on this bill is waiting to be checked." |
 | 409 | `BILL_VOID` | "This bill was cancelled." |
 | 409 | `BILL_HAS_PAYMENTS` | "This bill has payments. Cancel them first." |
+| 409 | `PAYER_LOCKED` | "Money was recorded on this bill, so who pays it cannot change now." (0188) |
+| 409 | `PAYER_NOT_REFERRED` | "Only a bill for a referred test can be paid by the facility that referred it." (0188) |
+| 409 | `PAYER_DIFFERS` | "This visit's bill has another payer. Leave the payer out, or change who pays that bill first." (0188: more lines for a visit's open bill named another payer) |
 | 409 | `LINE_CANCEL_BELOW_PAID` | "More has been paid than the bill would total. Cancel a payment first." |
 | 409 | `BILL_NOT_A_COUNTER_SALE` | "Only a counter sale can be put on a Health ID or handed over here." |
 | 409 | `TILL_DAY_NOT_OPEN` / `SHIFT_ALREADY_OPEN` / `TILL_DAY_OPEN` | "Open your day first." / "A day is already open here." / "Close the open day first." |
@@ -5785,7 +5813,7 @@ New roles (BILL-5), added the 0136 way (rows in `auth.roles` and `auth.role_perm
 | `admin`, `org_admin` | `billing.settings.manage`, `billing.catalogue.read`, `billing.catalogue.manage`, `billing.bill.read`, `billing.bill.adjust`, `billing.payment.confirm`, `billing.payment.void`, `billing.payment.waive`, `billing.shift.manage`, `billing.report.read` |
 | `receptionist` | `billing.catalogue.read`, `billing.bill.read`, `billing.bill.create`, `billing.payment.record`, `billing.shift.own` (small clinics take money at the desk) |
 | `pharmacist` | `billing.catalogue.read`, `billing.bill.read`, `billing.bill.create`, `billing.payment.record`, `billing.shift.own`, `pharmacy.stock.read`, `pharmacy.stock.manage`, `pharmacy.walk-in.create` |
-| `lab` | `billing.catalogue.read`, `billing.bill.read`, `billing.payment.record`, `billing.shift.own` |
+| `lab` | `billing.catalogue.read`, `billing.bill.read`, `billing.bill.create` (from 0187: owner answer 5 of 4 December 2026, number provisional), `billing.payment.record`, `billing.shift.own` |
 | `doctor`, `nurse`, `clinician` | `billing.bill.defer` only |
 
 Neither new role gets any `ehr.*`, `identity.patient.read` or clinical code: a cashier sees only what a bill shows. 0131's own-facility opening is not given to them.
@@ -5822,7 +5850,7 @@ Ola reviews 0161 and 0162 (the pharmacy and lab hooks), and Rahman gives each fi
 One row per success or refusal, in `audit.events`, as the codes below. Rows hold ids (bill, line, payment, cover, item, day, batch, patient), amounts in kobo, method, status and outcome. They never hold a name, Health ID, phone, POS RRN, transfer reference, HMO approval code, waiver or void reason text, or `q`.
 
 - Settings and price list: `commercial.settings.read`, `.settings.update`, `commercial.catalogue-item.create`, `.update`, `commercial.catalogue.unpriced.read`.
-- Bills: `commercial.bill.list` plus one `commercial.bill.list.shown` per patient shown (as ID-7's lists), `commercial.bill.read`, `.create`, `.line-add`, `.line-cancel`, `.void`, `.defer` (with `by: system` for automatic deferral), `.attach-patient` (the Health ID lookup itself is audited by Identity as a patient lookup), `commercial.receipt.print`, `commercial.bill.summary.read`.
+- Bills: `commercial.bill.list` plus one `commercial.bill.list.shown` per patient shown (as ID-7's lists), `commercial.bill.read`, `.create`, `.line-add`, `.line-cancel`, `.void`, `.defer` (with `by: system` for automatic deferral), `.payer-set` (0188: the kinds from and to and the facility's or HMO's id, never the reference), `.attach-patient` (the Health ID lookup itself is audited by Identity as a patient lookup), `commercial.receipt.print`, `commercial.bill.summary.read`.
 - Money: `commercial.payment.record`, `.confirm`, `.void`, `commercial.hmo-cover.record`, `.cancel`, `commercial.online-payment.link`, `.webhook` (accepted or refused, with the reference's sha256 only).
 - Lists: `commercial.outstanding.read` plus `.shown` per patient, `commercial.hmo-receivables.read` plus `.shown` per patient when covers are listed.
 - Days: `commercial.till-day.open`, `.close`, `.read`.

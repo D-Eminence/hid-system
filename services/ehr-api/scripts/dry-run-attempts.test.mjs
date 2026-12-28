@@ -381,6 +381,197 @@ test('0169\'s undo, in its header: the two column comments are the ones both sui
   }
 });
 
+// 0186 (billing gap 2A, the counter default; number provisional, so the file is found by its name's ending and the
+// number read from it): ACCESS SHARE on the four tables the two replaced bodies open when they are made, in one NOWAIT
+// attempt taken first; both refusals are retried, and no other 55P03 is raised.
+test('0186\'s two busy refusals, read from the file, are retried, and its locks come first', async () => {
+  const directory = path.join(scripts, '..', 'database', 'migrations');
+  const [file, ...others] = (await readdir(directory)).filter(name => /^\d{4}_billing_counter_default\.sql$/.test(name));
+  assert.ok(file, 'the migration file of billing gap 2A');
+  assert.deepEqual(others, []);
+  const number = file.slice(0, 4);
+  const refusals = await busyRefusalsOf(file);
+  const tables = 'commercial.payment_settings, commercial.facility_hmos, commercial.tills or commercial.bills (the tables '
+    + 'the two replaced bodies open when they are made)';
+  assert.deepEqual(refusals, [
+    `${number}: ${tables} is busy, and this transaction already holds an earlier migration's locks, so it does not wait; `
+      + `nothing applied; ${tail}`,
+    `${number}: ${tables} stayed busy for 5 seconds; nothing applied; ${tail}`,
+  ]);
+  const sql = await readFile(path.join(directory, file), 'utf8');
+  assert.equal((sql.match(/'55P03'/g) ?? []).length, 2, 'no other 55P03 in the file');
+  for (const message of refusals) {
+    assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55P03', message))), true, message);
+    assert.equal(isBusyRefusal(new MigrationFileError('0165_catalog_facility_items.sql', databaseError('55P03', message))), false);
+    assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55000', message))), false);
+  }
+  const code = sql.split('\n').filter((line) => !line.trimStart().startsWith('--')).join('\n');
+  const attempt = code.indexOf('lock table commercial.payment_settings, commercial.facility_hmos, commercial.tills, '
+    + 'commercial.bills\n        in access share mode nowait;');
+  const handler = code.indexOf('exception when lock_not_available then', attempt);
+  assert.ok(attempt > 0 && attempt < handler, 'the four tables are locked in the attempt');
+  // Only those four, only ACCESS SHARE: no other LOCK TABLE in the file.
+  assert.equal((code.match(/\block table\b/gi) ?? []).length, 1);
+  assert.ok(handler < code.indexOf('create function commercial.default_where_paid'), 'before the new function');
+  assert.ok(handler < code.indexOf('pg_get_functiondef'), 'before the two bodies are replaced');
+  // The new function is plpgsql with no %ROWTYPE or %TYPE, so making it opens no table, and the file writes no row.
+  assert.doesNotMatch(code, /%rowtype|%type/i);
+  assert.doesNotMatch(code, /\b(insert\s+into|update\s+[a-z_]+\.[a-z_]+\s+set|delete\s+from)\b/i);
+});
+
+// 0186's undo is in its header as exact SQL; the suite runs it word for word (between its two markers), so the undo
+// the owner would sign is the one that is tested.
+test('0186\'s header undo is the one its suite runs', async () => {
+  const directory = path.join(scripts, '..', 'database', 'migrations');
+  const [file] = (await readdir(directory)).filter(name => /^\d{4}_billing_counter_default\.sql$/.test(name));
+  const header = (await readFile(path.join(directory, file), 'utf8')).split('\n');
+  const from = header.indexOf('--   begin;');
+  const to = header.indexOf('--   commit;', from);
+  assert.ok(from > 0 && to > from, 'the header has the undo between begin; and commit;');
+  const undo = header.slice(from + 1, to).map((line) => line.replace(/^--   /, ''));
+  assert.ok(undo.every((line, index) => header[from + 1 + index].startsWith('--   ')));
+  const suite = (await readFile(path.join(scripts, '..', 'database', 'tests', 'billing-counter-default.integration.sql'),
+    'utf8')).split('\n');
+  const start = suite.indexOf('-- The header\'s undo, word for word (dry-run-attempts.test.mjs compares them):');
+  const end = suite.indexOf('-- The end of the header\'s undo.', start);
+  assert.ok(start > 0 && end > start, 'the suite marks the undo it runs');
+  assert.deepEqual(suite.slice(start + 1, end), undo);
+  assert.match(undo.join('\n'), /drop function commercial\.default_where_paid\(uuid\);/);
+});
+
+// 0187 (Billing 2b, number provisional): the role table, the audit table and every table its rows check or its count
+// reads, in one NOWAIT attempt, taken first; both refusals are retried, and only under 0187's own number.
+test('0187\'s two busy refusals, read from the file, are retried, and its locks come first', async () => {
+  const file = '0187_lab_bill_create.sql';
+  const refusals = await busyRefusalsOf(file);
+  const tables = 'auth.role_permissions, audit.events or a table 0187 reads or its rows check (the roles, permissions, '
+    + 'accounts, staff memberships, organizations, facilities, patients, account roles, staff records and the sealed demo '
+    + 'and QA members)';
+  assert.deepEqual(refusals, [
+    `0187: ${tables} is busy, and this transaction already holds an earlier migration's locks, so it does not wait; `
+      + `nothing applied; ${tail}`,
+    `0187: ${tables} stayed busy for 5 seconds; nothing applied; ${tail}`,
+  ]);
+  for (const message of refusals) {
+    assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55P03', message))), true, message);
+    assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55000', message))), false, message);
+    assert.equal(isBusyRefusal(new MigrationFileError('0165_catalog_facility_items.sql', databaseError('55P03', message))),
+      false);
+  }
+  const sql = await readFile(path.join(scripts, '../database/migrations', file), 'utf8');
+  const code = sql.split('\n').filter((line) => !line.trimStart().startsWith('--')).join('\n');
+  const attempt = code.indexOf('lock table auth.role_permissions\n        in share row exclusive mode nowait;');
+  const handler = code.indexOf('exception when lock_not_available then', attempt);
+  for (const statement of ['lock table audit.events\n        in row exclusive mode nowait;',
+    'lock table auth.roles, auth.permissions, auth.accounts, identity.staff_facility_memberships,\n'
+      + '                 identity.organizations, identity.facilities, identity.patients\n        in row share mode nowait;',
+    'lock table auth.account_roles, identity.sealed_demo_members, identity.sealed_qa_members, identity.staff\n'
+      + '        in access share mode nowait;']) {
+    const at = code.indexOf(statement);
+    assert.ok(at > attempt && at < handler, `in the attempt: ${statement.split('\n')[0]}`);
+  }
+  assert.ok(attempt > 0 && attempt < handler, 'the role table is locked in the attempt');
+  // Every statement after the attempt comes after it: the helper, the preconditions, the row and its audit row.
+  assert.ok(handler < code.indexOf('create or replace function pg_temp.lab_bill_create_0187_differs()'));
+  assert.ok(handler < code.indexOf('insert into auth.role_permissions'));
+  assert.ok(handler < code.indexOf('insert into audit.events'));
+  // No 55P03 other than the two, and no body that opens a table when it is made.
+  assert.equal((sql.match(/'55P03'/g) ?? []).length, 2);
+  assert.doesNotMatch(code, /%rowtype|%type/i);
+  // Precondition d reads the policies' stored expressions, never prints them (pg_get_expr opens the table).
+  assert.doesNotMatch(code, /pg_get_expr/);
+});
+
+// 0188 (billing 2c, the payer; number provisional, so the file is found by its name's ending and the number read
+// from it): ACCESS EXCLUSIVE on commercial.bills, SHARE ROW EXCLUSIVE on the two tables its new keys reference and
+// ACCESS SHARE on the five tables the two replaced bodies open when they are made, in one NOWAIT attempt taken first;
+// both refusals are retried, and no other 55P03 is raised.
+test('0188\'s two busy refusals, read from the file, are retried, and its locks come first', async () => {
+  const directory = path.join(scripts, '..', 'database', 'migrations');
+  const [file, ...others] = (await readdir(directory)).filter(name => /^\d{4}_billing_payer\.sql$/.test(name));
+  assert.ok(file, 'the migration file of billing 2c, the payer');
+  assert.deepEqual(others, []);
+  const number = file.slice(0, 4);
+  const refusals = await busyRefusalsOf(file);
+  const tables = 'commercial.bills, a table its new keys reference (identity.facilities, commercial.facility_hmos) or a '
+    + 'table the bill answer reads (bill lines, payments, HMO covers, patients, the waiting list)';
+  assert.deepEqual(refusals, [
+    `${number}: ${tables} is busy, and this transaction already holds an earlier migration's locks, so it does not `
+      + `wait; nothing applied; ${tail}`,
+    `${number}: ${tables} stayed busy for 5 seconds; nothing applied; ${tail}`,
+  ]);
+  const sql = await readFile(path.join(directory, file), 'utf8');
+  assert.equal((sql.match(/'55P03'/g) ?? []).length, 2, 'no other 55P03 in the file');
+  for (const message of refusals) {
+    assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55P03', message))), true, message);
+    assert.equal(isBusyRefusal(new MigrationFileError('0165_catalog_facility_items.sql', databaseError('55P03', message))),
+      false);
+    assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55000', message))), false);
+  }
+  const code = sql.split('\n').filter((line) => !line.trimStart().startsWith('--')).join('\n');
+  const attempt = code.indexOf('lock table commercial.bills\n        in access exclusive mode nowait;');
+  const handler = code.indexOf('exception when lock_not_available then', attempt);
+  assert.ok(attempt > 0 && attempt < handler, 'commercial.bills is locked in the attempt');
+  for (const statement of [
+    'lock table identity.facilities, commercial.facility_hmos\n        in share row exclusive mode nowait;',
+    'lock table commercial.bill_lines, commercial.payments, commercial.hmo_covers, identity.patients, ehr.visit_queue\n'
+      + '        in access share mode nowait;']) {
+    const at = code.indexOf(statement);
+    assert.ok(at > attempt && at < handler, `in the attempt: ${statement.split('\n')[0]}`);
+  }
+  // Those three statements only: no other LOCK TABLE in the file.
+  assert.equal((code.match(/\block table\b/gi) ?? []).length, 3);
+  for (const later of ['alter table commercial.bills', 'create function commercial.bill_payer_put',
+    'create function commercial.bill_payer_set', 'pg_get_functiondef']) {
+    assert.ok(handler < code.indexOf(later), `after the locks: ${later}`);
+  }
+  // The one ALTER TABLE, on commercial.bills, with a constant default; the new functions declare no %ROWTYPE or
+  // %TYPE (so making them opens no table); and the file writes no row.
+  assert.equal((code.match(/\balter table\b/gi) ?? []).length, 1);
+  assert.match(code, /add column payer_kind text not null default 'patient',/);
+  assert.doesNotMatch(code, /%rowtype|%type/i);
+  assert.doesNotMatch(code.replace(/\$create\$[\s\S]*?\$create\$/g, ''),
+    /\b(insert\s+into|update\s+[a-z_]+\.[a-z_]+|delete\s+from)\b/i);
+});
+
+// 0188's undo is in its header as exact SQL; the suite runs it word for word (between its two markers), so the undo
+// the owner would sign is the one that is tested. Its two fragments are the ones the file inserts, character for
+// character.
+test('0188\'s header undo is the one its suite runs, and takes out exactly what the file inserts', async () => {
+  const directory = path.join(scripts, '..', 'database', 'migrations');
+  const [file] = (await readdir(directory)).filter(name => /^\d{4}_billing_payer\.sql$/.test(name));
+  const sql = await readFile(path.join(directory, file), 'utf8');
+  const header = sql.split('\n');
+  const from = header.indexOf('--   begin;');
+  const to = header.indexOf('--   commit;', from);
+  assert.ok(from > 0 && to > from, 'the header has the undo between begin; and commit;');
+  assert.ok(header.slice(from + 1, to).every((line) => line.startsWith('--   ')));
+  const undo = header.slice(from + 1, to).map((line) => line.replace(/^--   /, ''));
+  const suite = (await readFile(path.join(scripts, '..', 'database', 'tests', 'billing-payer.integration.sql'), 'utf8'))
+    .split('\n');
+  const start = suite.indexOf('-- The header\'s undo, word for word (dry-run-attempts.test.mjs compares them):');
+  const end = suite.indexOf('-- The end of the header\'s undo.', start);
+  assert.ok(start > 0 && end > start, 'the suite marks the undo it runs');
+  assert.deepEqual(suite.slice(start + 1, end), undo);
+  const fragments = (text) => ['json_fragment', 'create_fragment'].map((name) => {
+    const found = text.match(new RegExp(`${name} constant text := \\$fragment\\$([\\s\\S]*?)\\$fragment\\$;`));
+    assert.ok(found, name);
+    return found[1];
+  });
+  const body = header.slice(to + 1).join('\n');
+  assert.deepEqual(fragments(undo.join('\n')), fragments(body));
+  assert.match(undo.join('\n'), /alter table commercial\.bills drop column payer_kind, drop column payer_facility_id/);
+  // 0187's suite runs 0187 as written on the state before it, which on a build with 0188 has 0188's two bodies put
+  // back as 0159 made them (0187 pins bill_create there) and 0188's two functions dropped: with 0188's own fragments,
+  // so a change to them here must be made there too (its md5 check would stop that suite otherwise).
+  const before0187 = await readFile(path.join(scripts, '..', 'database', 'tests', 'lab-bill-create.integration.sql'),
+    'utf8');
+  const putBack = before0187.slice(before0187.indexOf('create function pg_temp.before_0187()'));
+  assert.ok(putBack.length < before0187.length, 'the 0187 suite has its before_0187()');
+  assert.deepEqual(fragments(putBack), fragments(body));
+  assert.match(putBack, /drop function commercial\.bill_payer_set\(uuid, jsonb, bigint, text, text\);\n\s+drop function commercial\.bill_payer_put\(uuid, jsonb, uuid, boolean\);/);
+});
+
 test('anything else is not retried', () => {
   const file = '0131_own_facility_patient_access.sql';
   for (const error of [
