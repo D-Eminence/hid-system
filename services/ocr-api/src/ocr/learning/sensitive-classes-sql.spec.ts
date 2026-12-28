@@ -87,9 +87,9 @@ describe('the terms the database suite runs, against ocr-api\'s copy', () => {
   it('uses only what both dialects read alike', () => {
     for (const pattern of SENSITIVE_WORD_PATTERNS) {
       expect(pattern).toBe(pattern.toLowerCase());
-      // (A negative look-ahead reads alike in both, and so does "no digit before"; PostgreSQL has no named groups, and
+      // (A negative look-ahead reads alike in both, and so does "no digit, stop or slash before"; PostgreSQL has no named groups, and
       // its classes differ.)
-      expect(pattern.replace(/\\\.|\(\?<!\[0-9\]\)/g, '')).not.toMatch(/\\|\(\?[^:!]|\^|\$|\[\[/);
+      expect(pattern.replace(/\\\.|\(\?<!\[0-9(?:\.\/)?\]\)/g, '')).not.toMatch(/\\|\(\?[^:!]|\^|\$|\[\[/);
     }
   });
   it('finds a term behind invisible characters and typographic spaces', () => {

@@ -209,7 +209,7 @@ export const SENSITIVE_WORD_PATTERNS: readonly string[] = [
   'contracept[a-z]*', 'family planning', 'iuc?d', 'cocp',
   // v4, sexual and domestic violence (new class).
   'rape[a-z]*', 'sexual(?:ly)? (?:assault|abuse|violen|violat)[a-z]*', 'defile[a-z]*', 's?gbv',
-  'ipv(?! ?[12](?! ?(?:ep|time|yr|year|x|case))|[,/ ]{1,3}(?:opv|penta|pcv|rota|vaccin))', 'fgm',
+  'ipv(?! ?[12](?![0-9]{3})(?! ?(?:ep|time|yr|year|x|case|w(?:ee)?k|month|day))|[,/ ]{1,3}(?:opv|penta|pcv|rota|vaccin))', 'fgm',
   // v4, alcohol and drug dependence (new class).
   'alcoholi[a-z]*', 'cocaine', 'heroin', 'opi(?:oid|ate)s? (?:use|dependen[a-z]*)', 'addict[a-z]*',
   'substance (?:use|abuse|misuse)', 'drug (?:abuse|misuse|dependen[a-z]*)',
@@ -245,7 +245,7 @@ export const SENSITIVE_WORD_PATTERNS: readonly string[] = [
   'trimester',
   // v6, violence.
   'molest[a-z]*', 'beaten by(?! rain)',
-  'hit by(?! (?:(?:an?|the|another|moving|speeding|commercial|on-?coming|unknown|articulated|heavy|stray) ){0,3}(?:car|vehicle|motor|bike|okada|keke|tricycle|truck|lorry|bus|trailer|train|taxi|ball|football|falling|stone|bullet|object|cow|tree|machine|plank|door))',
+  'hit by(?! (?:(?:an?|the|another|moving|speeding|commercial|on-?coming|unknown|articulated|heavy|stray) ){0,3}(?:car|vehicle|motor(?:cycle|bike|car|ist)?|bike|okada|keke|tricycle|truck|lorry|bus|trailer|train|taxi|ball|football|falling|stone|bullet|object|cow|tree|machine|plank|door)s?(?![a-z]))',
   '(?:slapped|punched|kicked|strangled|attacked) by(?! (?:(?:an?|the|his|her|their|another|stray|swarm of|neighbou?rs?|neighbou?r\'s) ){0,3}(?:cow|bull|goat|ram|sheep|horse|donkey|camel|dog|cat|monkey|snake|animal|bee|wasp|insect|hen|cock)(?:s|es)?(?![a-z]))',
   'assault[a-z]*',
   // v6, dependence: alcohol itself, but not on a swab or a wipe.
@@ -263,11 +263,12 @@ export const SENSITIVE_WORD_PATTERNS: readonly string[] = [
   'hear(?:s|ing)? voices', 'aro[ ,]{1,3}hosp[a-z]*',
   '(?:refer(?:red|ral)?|ref|transfer(?:red)?|admi(?:tted|ssion)|discharged|seen|treated|follow[- ]?up) (?:to|at|in|from) aro(?!,? (?:ward (?:[0-9]{1,2} )?)?(?:primary|phc|basic|health|clinic|village|community|market|road|street|ajakiri|ayedaade))',
   // v7, sexually transmitted infections.
-  'chancr[a-z]*', 'lgv', 'candid[ai](?!t|cy)[a-z]*', 'partners? (?:to be )?(?:treat|notif|trac|test)[a-z]*',
+  'chancr[a-z]*', 'lgv', 'candid[aio](?!t|cy)[a-z]*', 'partners? (?:to be )?(?:treat|notif|trac|test)[a-z]*',
   // v7, pregnancy and birth: a pregnancy test with its result, weeks of forty, and the Hausa and Yoruba.
   'p/?t[-:=]{0,2} ?(?:[+] ?ve|- ?ve|pos(?:itive)?|neg(?:ative)?)(?! (?:for(?! (?:[0-9]|repeat|review|booking|top(?![a-z])|confirm|gyn|obs(?![a-z])|(?:[a-z]+ )?(?:scan|uss)(?![a-z])))|to (?:the |all )?(?:mps?|malaria|plasmodium|typhoid|widal|m?rdts?|tests?)|on (?:(?:the |malaria )?m?rdts?|treatment|admission|arrival)|(?:mps?|m?rdts?)(?! ?(?:[-:=+]|pos|neg|nil|not)))(?![a-z]))',
   'p/?t ?[+](?! ?(?:ve|(?:[0-9] |(?:his|her|the|both) )?(?:relatives?|relations?|family|husband|wife|mother|father|mum|dad|parents?|brother|sister|son|daughter|child(?:ren)?|carers?|care ?givers?|guardians?|escorts?|inr|a?ptt))(?![a-z]))',
-  '(?<![0-9])(?:[4-9]|1[1-9]|2[1-9]|3[0-9]|4[0-2])(?: ?[+] ?[0-6])? ?/ ?40(?![0-9]| ?m[mg])', 'c[- /.]?sections?',
+  '(?<![0-9./])(?:(?:[4-9]|1[0-9]|2[1-9]|3[0-9]|4[0-2])(?: ?[+] ?[0-6])?|20 ?[+] ?[0-6]) ?/ ?40(?![0-9]| ?(?:mgs?|mm|mm ?hg)(?![a-z0-9]))',
+  '(?<![0-9./])20 ?/ ?40 ?w(?:ee)?ks?', '(?:at|scan) 20 ?/ ?40(?![0-9]| ?(?:mgs?|mm|mm ?hg)(?![a-z0-9]))', 'c[- /.]?sections?',
   'e[ml]cs', 'lochia', 'amenorr[a-z]*', 'missed (?:[a-z]+ )?(?:periods?|menses)', '[a-z]*sperm(?!atic)[a-z]*',
   'semen', 'juna biyu', '(?:il|ab|l)?oyun(?!,? (?:lga|local|kwara|road|federal))',
   // v7, violence.
@@ -275,14 +276,14 @@ export const SENSITIVE_WORD_PATTERNS: readonly string[] = [
   // v7, dependence.
   'inject(?:s|ing) drugs?(?! (?:slowly|over [0-9a-z-]+ ?(?:min|sec|hr|hour)))',
   'inject(?:ed drugs?| drugs)(?! (?:slowly|over [0-9a-z-]+ ?(?:min|sec|hr|hour)|(?:into|as|via|through)(?![a-z])))',
-  'drug (?:users?|rehab[a-z]*|habit|seeking|screen[a-z]*|dependan[a-z]*)', 'meth(?![.]| ?blue)',
+  'drug (?:users?|rehab[a-z]*|habit|seeking|screen[a-z]*|dependan[a-z]*)', 'meth(?! ?blue|[.] ?(?:blue|[0-9]))',
   '(?:rehab|rehabilitation) for drugs?', 'rehab cent(?:re|er)s?',
   // v7, self-harm.
   'hanging(?! (?:drop|drip|scale|in ?situ|and running|well|on (?:drip|stand)|at [0-9])|,? ?[0-9]+ ?(?:dpm|drops|mls?))',
   'hanged(?! (?:up|on (?:a |the )?(?:drip|stand|iv|infusion)|at [0-9][0-9.:]*(?:[ap]m|hrs?)?|and running|in ?situ)(?![a-z]))',
   '(?:found|discovered|attempted|tried) hanging', 'want(?:s|ed)? to die', 'wish(?:es|ed)? to (?:die|be dead)',
-  '(?:slit|slash[a-z]*) (?:[a-z]+ )?wrists?',
-  'cuts? (?:[a-z]+ )?wrists?(?! (?:(?:while )?at work|while (?:cooking|cutting|working|farming|opening|washing|peeling|playing|cleaning|weeding|slicing)|(?:on|by|against) (?:(?:a|an|the|some|broken|sharp|window|rusty|roofing|grinding) ){0,3}(?:glass|louvres?|metal|zinc|machine|nail))(?![a-z]))',
+  '(?:slit|slash[a-z]*) (?:[a-z]+[.]? ){0,2}wrists?',
+  'cuts? (?:[a-z]+ ){0,2}wrists?(?! (?:(?:while )?at work|while (?:cooking|cutting|working|farming|opening|washing|peeling|playing|cleaning|weeding|slicing)|(?:on|by|against) (?:(?:a|an|the|some|broken|sharp|window|rusty|roofing|grinding) ){0,3}(?:glass|louvres?|metal|zinc|machine|nail))(?![a-z]))',
   'rat poison[a-z]*', 'organo[- ]?phosph[a-z]*',
   '(?:intentional|deliberate|op|pesticide|insecticide|drug) (?:self )?(?:poison|ingest|overdos)[a-z]*',
   // v8, HIV: every ending of the word (never "hives"), the letters misread, and the shorthand for retroviral.

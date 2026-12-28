@@ -1289,12 +1289,15 @@ reset role;
 select pg_temp.corrections_check('P2: and it takes what the document had', pg_temp.held('e9') = '0 0 0 0');
 
 -- P2: the text of a document nothing looked at before: the name of its file, a patient confirmation, the names of the
--- fields in what was saved, and a phrase over two lines of a page. db is as ordinary as document 1.
+-- fields in what was saved, a phrase over two lines of a page, and a laboratory test with its result. db is as ordinary as document 1.
 set local session_replication_role = replica;
 select pg_temp.paper(paper), pg_temp.review_of(paper, 1, changes)
   from (values ('d1', '{}'::jsonb), ('d2', '{}'), ('d3', '{}'), ('d4', '{"validated_payload":{"hiv_status":"-"}}'),
     ('d5', '{"rejected_fields":[{"HIV status":"-"}]}'), ('d6', '{"accepted_fields":{"a":[{"hivStatus":null}]}}'),
-    ('d7', '{}'), ('db', '{}')) papers(paper, changes);
+    ('d7', '{}'), ('d8', '{}'), ('d9', '{"accepted_fields":{"observations":[{"testName":"PT","valueText":"Positive"}]}}'),
+    ('da', '{"validated_payload":{"items":[{"kind":"lab_result","fields":{"test":"GA","value":32}}]}}'),
+    ('db', '{"accepted_fields":{"observations":[{"testName":"Hb","value":11.2,"unit":"g/dl"}]},"validated_payload":{"items":"none"}}'))
+    papers(paper, changes);
 update ehr.documents set original_file_name = 'Fictional_HIV_clinic_card.pdf' where id = 'd1746000-0000-4000-8000-0000000000d1';
 insert into ocr.patient_confirmations (job_id, facility_id, patient_id, confirmation_version, method, reason,
   evidence_reference, confirmed_by, confirmed_by_membership_id, idempotency_key, request_sha256)
@@ -1306,13 +1309,18 @@ select ('d1747000-0000-4000-8000-0000000000' || paper)::uuid, 'd1740000-0000-400
 update ocr.extractions set structured_payload = jsonb_set(structured_payload, '{pages}',
     '[{"page":1,"lines":[{"id":"p1-l1","text":"Attends family"},{"id":"p1-l2","text":"planning unit"}]}]')
  where id = 'd1748000-0000-4000-8000-0000000000d7';
+-- A laboratory test and its result, which say nothing apart: as read (d8), as accepted (d9) and as validated (da).
+update ocr.extractions set structured_payload = jsonb_insert(structured_payload, '{items,0}',
+    '{"id":"it-0000000000000a0f","kind":"lab_result","fields":{"test":"PT","value":"positive"}}')
+ where id = 'd1748000-0000-4000-8000-0000000000d8';
 set local session_replication_role = origin;
 set local role hid_ocr_api_runtime;
 select pg_temp.corrections_check('P2: ' || seen, ocr.learning_review_check(
     ('d1749000-0000-4000-8000-00000000' || paper || '01')::uuid, true) = (paper = 'db'))
   from (values ('d1', 'a sensitive file name'), ('d2', 'a patient confirmation''s reason'), ('d3', 'its evidence reference'),
     ('d4', 'a field called hiv_status'), ('d5', 'one called HIV status'), ('d6', 'one called hivStatus'),
-    ('d7', 'a phrase over two lines'), ('db', 'and an ordinary document stays one')) papers(paper, seen);
+    ('d7', 'a phrase over two lines'), ('d8', 'a test read with its result'), ('d9', 'one saved with it'),
+    ('da', 'one validated with it, a number'), ('db', 'and an ordinary document stays one')) papers(paper, seen);
 reset role;
 
 -- O2: a thousand corrections of one field of a long item cost one look, and make one row.

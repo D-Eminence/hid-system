@@ -177,10 +177,11 @@
 --      rows): whether any of the document's readings (items, page lines and
 --      each page's lines in one run) or reviews (accepted, rejected and
 --      corrected values with the names of their fields, the payload validated
---      and the reason), a patient confirmation (its reason and evidence
---      reference) or the name its file was uploaded under holds a sensitive
---      value by ocr.learning_value_sensitive (0172); true too for a document
---      its owner cannot see.
+--      and the reason), a laboratory test in one run with its result (as read
+--      or saved), a patient confirmation (its reason and evidence reference)
+--      or the name its file was uploaded under holds a sensitive value by
+--      ocr.learning_value_sensitive (0172); true too for a document its owner
+--      cannot see.
 --    - ocr.reading_corrections_append_only() and
 --      ocr.reading_corrections_delete_check() (the trigger functions,
 --      SECURITY INVOKER, granted to no role).
@@ -283,7 +284,7 @@ begin
     from (values
       ('ocr.record_correction_observations(uuid,jsonb)', '6e8a1d048b4c8ca6afb687bc9e696e60'),
       ('ocr.purge_worker_source_document(uuid,integer,text)', 'b72d21e81fa6f443294720ba896c6ec4'),
-      ('ocr.learning_value_sensitive(text)', '26a395c3ea1abe587269290354a0ee12'),
+      ('ocr.learning_value_sensitive(text)', 'f7e5604800bf7fc8bb4054d87d23b230'),
       ('ocr.learning_plain_value(text)', 'baa4043dc12d783c978c1972caeeac2b'),
       ('ocr.learning_item_teaches(uuid,text,text)', '80f5de37ae4fc7350ba3cfdda94ace41'),
       ('ocr.learning_review_document(uuid)', '29e6213b68ff8f182edeccdde76b358f'),
@@ -543,6 +544,26 @@ as $$
         select entry #>> '{}' where jsonb_typeof(entry) = 'string'
         union all select regexp_replace(field.name, '([a-z0-9])([A-Z])', '\1 \2', 'g')
           from jsonb_object_keys(case when jsonb_typeof(entry) = 'object' then entry else '{}'::jsonb end) field(name)) held(value)
+     where job.document_id = requested_document_id
+    union
+    -- Each laboratory line in one run, as read and as saved: a test and its
+    -- result may say nothing apart ("PT", "Positive").
+    select line.value
+      from ocr.jobs job
+      cross join lateral (
+        select extraction.structured_payload from ocr.extractions extraction where extraction.job_id = job.id
+        union all select saved.value from ocr.validations validation
+          cross join lateral (values (validation.accepted_fields), (validation.validated_payload)) saved(value)
+         where validation.job_id = job.id) held(value)
+      cross join lateral (
+        select concat_ws(' ', item -> 'fields' ->> 'test', item -> 'fields' ->> 'value', item -> 'fields' ->> 'unit')
+          from jsonb_array_elements(case when jsonb_typeof(held.value -> 'items') = 'array'
+            then held.value -> 'items' else '[]'::jsonb end) item
+        union all select concat_ws(' ', saved ->> 'testName', result.value)
+          from jsonb_array_elements(case when jsonb_typeof(held.value -> 'observations') = 'array'
+            then held.value -> 'observations' else '[]'::jsonb end) saved
+          cross join lateral (values (saved ->> 'valueText'),
+            (concat_ws(' ', saved ->> 'value', saved ->> 'unit'))) result(value)) line(value)
      where job.document_id = requested_document_id
     union
     select noted.value

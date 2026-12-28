@@ -738,6 +738,11 @@ insert into sensitive_terms select term, true from unnest(array[ -- sensitive te
     'injects drugs over weekend', 'injected drugs over weekend', 'Seroconverted last year',
     'gets high after tramadol', 'drinks 6 bottles of beer', 'sees things not there',
     'sees things that others don''t see', 'contact tracing done',
+    -- Weeks of forty beside a treatment, a plan or a scan; and wording a wider exclusion hid.
+    '34/40 MgSO4 given', '34/40 MgS04 given', '16/40 mgt plan', '32/40 mgd as OPD', '10/40', 'at 20+3/40',
+    '20/40 wks, FHS heard', '20 / 40 weeks', 'anomaly scan at 20/40', 'growth scan 20/40', 'IPV 2 weeks ago',
+    'IPV 1 month ago', 'IPV 2019', 'smokes meth.', 'hit by carer', 'hit by a trainer', 'cut her left wrist',
+    'slashed L. wrist', 'candidosis',
     -- The database review of 2026-12-27.
     'Human immunodeficiency virus', 'H.I.V.', 'HIV1/2', 'CD 4', 'antiretroviral', 'T.B.', 'P.T.B', 'MDRTB',
     -- The clinical review of 2026-12-27: other ways of writing the first four classes.
@@ -947,6 +952,8 @@ insert into sensitive_terms select term, false from unnest(array[ -- ordinary te
     'seropurulent', 'simple', 'SC injection', 'S/C', 'Hb 9', 'Hgb 10.1', 'sick leave', 'moody', 'multiple', 'multipurpose',
     'gait normal', 'gas', 'GA done', 'P2', 'party', 'maternal aunt', 'Caesium', 'hit his head', 'took tablets', 'depot',
     'BP 90/40', 'BP 90/60', 'Co-trimoxazole 800/160', '1/4 tab', '80/400mg', 'PT 12 seconds', 'PT/INR', 'pt seen', 'pt stable', 'Aromatic', 'cut on finger',
+    '10/40 mg', '10/40 mgs', '36/40 mmHg', 'VA 20/40', 'VA at 20/400', '1/12/40', 'IPV 2 given', 'IPV 1 & 2', 'Meth. 250mg',
+    'hit by cars', 'hit by a motorcycle',
     'wrist pain', 'hanger', 'candid', 'took folic acid', 'rehabilitation', 'exposed skin', 'section', 'Juniper', 'smears', 'poor hearing',
     'it-00000000000afb12', 'it-0cd4000000000000', 'it-0000000000000a01-2', '1afb2cd4-0cd4-4afb-8cd4-1cd41afb1cd4',
     'p1-l1', 'afb1cd4afb1cd4afb1cd4afb1cd4afb11'
