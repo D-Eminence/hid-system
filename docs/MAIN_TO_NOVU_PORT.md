@@ -1995,7 +1995,12 @@ Decided by the owner, D-Eminence:
   alone, which Terraform already sets): a staff invitation opens on the site
   the invitee's role works on (`lab.` for a laboratory scientist, `pharmacy.`
   for a pharmacist, `ehr.` for a doctor, nurse or receptionist, as the
-  website's `staffSiteForRole`), and a patient's invitation to share (E1)
+  website's `staffSiteForRole`). A cashier's or billing officer's (0157)
+  opens on the site of its facility's billing, which Identity names in the
+  optional `site` field (`ehr`, `lab` or `pharmacy`, sent for these two roles
+  only): `ehr.` at a hospital or clinic, `lab.` at a laboratory, `pharmacy.`
+  at a pharmacy (owner decision "1A and migrate too", 2 December 2026). And a
+  patient's invitation to share (E1)
   links to `ehr.` for sign-in and facility sign-up. Invitations already sent
   keep their `app.` links, which still work. No other backend email carries
   a link: password reset, email confirmation and facility sign-up emails send

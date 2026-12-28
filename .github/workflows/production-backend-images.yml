@@ -1,10 +1,10 @@
 name: Production backend candidates
 on:
   pull_request:
-    paths: ['services/**', 'packages/**', 'gateway/**', 'scripts/**', 'config/production-schema-compatibility.json', 'security/production-runtime-assessment.json', 'security/gateway-runtime.vex.json', '.dockerignore', '.gitattributes', 'infra/aws/runtime/workload-issuer/**', 'docs/rollback/0136_affected_staff_counts.sql**', '.github/workflows/production-backend-images.yml', '.github/workflows/staging-backend-images.yml']
+    paths: ['services/**', 'packages/**', 'gateway/**', 'scripts/**', 'config/production-schema-compatibility.json', 'security/production-runtime-assessment.json', 'security/gateway-runtime.vex.json', '.dockerignore', '.gitattributes', 'infra/aws/runtime/workload-issuer/**', 'docs/rollback/0136_affected_staff_counts.sql**', 'docs/codes/**', '.github/workflows/production-backend-images.yml', '.github/workflows/staging-backend-images.yml']
   push:
     branches: [staging-novu-ci-20261005]
-    paths: ['services/**', 'packages/**', 'gateway/**', 'scripts/**', 'config/production-schema-compatibility.json', 'security/production-runtime-assessment.json', 'security/gateway-runtime.vex.json', '.dockerignore', '.gitattributes', 'infra/aws/runtime/workload-issuer/**', 'docs/rollback/0136_affected_staff_counts.sql**', '.github/workflows/production-backend-images.yml']
+    paths: ['services/**', 'packages/**', 'gateway/**', 'scripts/**', 'config/production-schema-compatibility.json', 'security/production-runtime-assessment.json', 'security/gateway-runtime.vex.json', '.dockerignore', '.gitattributes', 'infra/aws/runtime/workload-issuer/**', 'docs/rollback/0136_affected_staff_counts.sql**', 'docs/codes/**', '.github/workflows/production-backend-images.yml']
   workflow_dispatch:
     inputs:
       component:
@@ -12,6 +12,11 @@ on:
         type: choice
         default: notification-worker
         options: [notification-worker, database-migration, novu-update, admin-update, identity-api, ehr-api, lab-api, pharmacy-api, ocr-api, ocr-worker, outreach-api, notification-api, event-dispatcher, gateway, support-api, all]
+      catalog_load:
+        description: ORD-7 signed catalogue files to load after the migrations (needs the migration image); none unless chosen, and none again after a failed release that already loaded one
+        type: choice
+        default: none
+        options: [none, medicine, lab_test, 'medicine,lab_test']
 permissions:
   contents: read
 env:
@@ -36,6 +41,9 @@ jobs:
       matrix: ${{ steps.matrix.outputs.matrix }}
       has_changes: ${{ steps.matrix.outputs.has_changes }}
       released_base: ${{ steps.matrix.outputs.released_base }}
+      # Whether gateway/** or the gateway VEX changed since the selection base (true on any doubt), and that base.
+      gateway_inputs_changed: ${{ steps.matrix.outputs.gateway_inputs_changed }}
+      gateway_inputs_base: ${{ steps.matrix.outputs.gateway_inputs_base }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
@@ -46,6 +54,8 @@ jobs:
         run: |
           node --test scripts/production-backend-build.test.mjs
           node --test scripts/staging-backend-build.test.mjs
+          node --test scripts/tests/node-runtime-base.test.mjs
+          node --test scripts/tests/check-node-image.test.mjs
           python3 -m unittest discover -s scripts -p 'test_production*.py'
           python3 -m unittest discover -s scripts -p 'assess*runtime_test.py'
           python3 scripts/production_release_compatibility.py --repository . --baseline e078bd53a1601c1d2e533108169a96ec2e7dbd0f --candidate "$GITHUB_SHA" --output production-source-admission.json
@@ -125,6 +135,9 @@ jobs:
           node services/ehr-api/scripts/test-patient-evidence-runtime.mjs
       - name: Build ARM64 image without cloud credentials
         run: node scripts/production-backend-build.mjs build "$COMPONENT"
+      - name: Verify the Node image against node-runtime
+        if: matrix.component != 'gateway'
+        run: node scripts/check-node-image.mjs "$COMPONENT" "hid-ci/$COMPONENT:$GITHUB_SHA"
       - name: Verify updated gateway configuration and unprivileged runtime
         if: matrix.component == 'gateway'
         run: |
@@ -196,6 +209,7 @@ jobs:
             build-evidence/${{ matrix.component }}/runtime.vex.json
             build-evidence/${{ matrix.component }}/native-inventory.json
             build-evidence/${{ matrix.component }}/grype-db-status.json
+            build-evidence/${{ matrix.component }}/node-image-check.json
           retention-days: 7
           if-no-files-found: warn
       - name: Bind image archive to source, scan and SBOM
@@ -268,6 +282,7 @@ jobs:
             build-evidence/${{ matrix.component }}/grype.raw.json
             build-evidence/${{ matrix.component }}/runtime-assessment.json
             build-evidence/${{ matrix.component }}/runtime.vex.json
+            build-evidence/${{ matrix.component }}/node-image-check.json
           retention-days: 30
           if-no-files-found: error
 
@@ -305,6 +320,9 @@ jobs:
           # With no released base (a dispatch, an API error) the push's before is the only base.
           RELEASED_BASE_SHA: ${{ needs.select.outputs.released_base }}
           EVENT_BASE_SHA: ${{ github.event.before }}
+          # Re-checked in this checkout and recorded in the approved candidate; the deploy reads it only from there.
+          GATEWAY_INPUTS_CHANGED: ${{ needs.select.outputs.gateway_inputs_changed }}
+          GATEWAY_INPUTS_BASE: ${{ needs.select.outputs.gateway_inputs_base }}
         run: |
           export BASE_SHA="${EVENT_BASE_SHA:-$(git rev-parse HEAD^)}"
           node scripts/production-deployment.mjs candidate
@@ -335,6 +353,8 @@ jobs:
       RELEASE_LEASE_TABLE: hid-staging-deployment-leases
       RELEASE_ALERT_TOPIC_ARN: arn:aws:sns:eu-west-1:659225405023:hid-staging-operations-alerts
       RELEASE_CONFIG_JSON: ${{ vars.RELEASE_CONFIG_JSON }}
+      # ORD-7's opt-in catalogue phase (scripts/production_deployment.py): only a dispatch that chooses it.
+      CATALOG_LOAD: ${{ github.event_name == 'workflow_dispatch' && inputs.catalog_load || 'none' }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:

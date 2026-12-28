@@ -95,8 +95,8 @@
   ],
   "migration": {
     "first": "0001",
-    "last": "0146",
-    "count": 147,
+    "last": "0171",
+    "count": 172,
     "files": [
       {
         "name": "0001_platform_and_migration_control.sql",
@@ -685,6 +685,106 @@
       {
         "name": "0146_document_guard_without_ocr_schema_lookup.sql",
         "sha256": "b50d4250743c171709828dc59c7839c594ff729b4f64d14124c2909dbd830612"
+      },
+      {
+        "name": "0147_narrow_roles_for_0136_counted_staff.sql",
+        "sha256": "f7156465b90f5781451b45e2a57f61625f50568aff3b9d8eb77936063e5c936b"
+      },
+      {
+        "name": "0148_prescription_changes_after_dispensing.sql",
+        "sha256": "69477c2a632aebb0df08aae14c3e5a0250cc08e375b3b8594f884466bf00657c"
+      },
+      {
+        "name": "0149_catalog_medicines_and_lab_tests.sql",
+        "sha256": "a92d10f221ab1cfadc1eca18c55fc6e7ef56d79e0280fc5f0bbc29633976eac9"
+      },
+      {
+        "name": "0150_doctors_start_readings_again.sql",
+        "sha256": "b8e11941ec490653cc999fb6a32a184520388b9aae65b765efead1e903ee2fd6"
+      },
+      {
+        "name": "0151_sealed_qa_front_desk_and_nurse_logins.sql",
+        "sha256": "abab517679255cec2d67aadae9d44f1b629e8e3e9ee30d77cfee33817b2c75f2"
+      },
+      {
+        "name": "0152_catalog_diagnoses.sql",
+        "sha256": "abfecc3571808e4ad29fdf8c1e202f65b3cdf890e9f3106b74bd6ef1bd19f9c9"
+      },
+      {
+        "name": "0153_clinician_recent_diagnoses.sql",
+        "sha256": "45faa6a739056cc07426fdb5363b58c7dda1dbcbc096fb6d1769ae746798500b"
+      },
+      {
+        "name": "0154_prescription_refills.sql",
+        "sha256": "bb41cb74706a4767c401e00c41a200414410d0dde3d169d83028a576fa372b02"
+      },
+      {
+        "name": "0155_appointments.sql",
+        "sha256": "6da017e0f4466e09efda6cfe79bbdc626d0e42900c4fbecdf6ed5c03d4f16f0d"
+      },
+      {
+        "name": "0156_appointment_notices_and_call_list.sql",
+        "sha256": "dcbaa2e3b77f541cb4277428f3e92891a3a55cbdaeaada663f058a3c610632cb"
+      },
+      {
+        "name": "0157_billing_roles_and_codes.sql",
+        "sha256": "def62feec68911e9d73f59ae568fe8cc6a67c26819a73f829513880ee7b5fafa"
+      },
+      {
+        "name": "0158_billing_settings_and_price_list.sql",
+        "sha256": "c96e5053e752531f320406696c0f507268634cf0e317d4354bfcdef204f1c48e"
+      },
+      {
+        "name": "0159_bills_payments_and_hmo_cover.sql",
+        "sha256": "75d6d8a163d0bc318b9c75a0af9b5f5cb80f364bc04c6765dc208c0727f06288"
+      },
+      {
+        "name": "0160_till_days_and_end_of_day.sql",
+        "sha256": "7c6e1847f1c8d518d35acc4016dd8d4a723c82a92ebcb1de5c7d62782bd78d9f"
+      },
+      {
+        "name": "0161_pharmacy_point_of_care_stock.sql",
+        "sha256": "0796cff9382e192d7fb3cd69ccd714388fe2aec651e92d21644193590347531a"
+      },
+      {
+        "name": "0162_billing_and_stock_hooks.sql",
+        "sha256": "246c59e2f489d951178eb1c845f9409dead29c2c89cb4c60e955277ac420983e"
+      },
+      {
+        "name": "0163_emergency_department_board.sql",
+        "sha256": "0473d7eaec5e37f3067c00ff4f22166aa5ff485040f9d42caa46af6e13845ad0"
+      },
+      {
+        "name": "0164_emergency_department_board_access.sql",
+        "sha256": "1db77f56a9781eec90fe047a78761220c90e7462375f5a0182becbfc9093c6db"
+      },
+      {
+        "name": "0165_catalog_facility_items.sql",
+        "sha256": "ba5d2a4606f935e16c33d6fc4e91f1a3ca39ef1b284826c2d1d1100a3ace4622"
+      },
+      {
+        "name": "0166_name_only_lab_tests_and_diagnoses.sql",
+        "sha256": "e3a84bbada1661626e9662a140d2fd0fe24bce0ee8ff35c038fa59e9d0e34f4a"
+      },
+      {
+        "name": "0167_diagnosis_search_ranking.sql",
+        "sha256": "bda4e456320a396e8229b265db68c7055c2d07097ec1ca1f8bac52f1dc2ce22c"
+      },
+      {
+        "name": "0168_order_notices.sql",
+        "sha256": "bf2ef18e9eb811f135a26c2b56ef082fdeab31396b27e051b3f0b15f1d3a38bf"
+      },
+      {
+        "name": "0169_lab_request_groups.sql",
+        "sha256": "f1735b496a50f9a7fd3fd6e1e6d33ddf7f6cc2895f25b4b8e23052a6cae0a871"
+      },
+      {
+        "name": "0170_outreach_more_health_checks.sql",
+        "sha256": "9734bcefd1ab09dd24fe18a016502d5abde5d30fca9801c3f96d9ad27e87073f"
+      },
+      {
+        "name": "0171_outreach_sensitive_tests.sql",
+        "sha256": "5ba89e4f5de9555adab5ee667f7ac2ce2a311c280c3a79ddfec4cef2c58cf0a4"
       }
     ]
   },

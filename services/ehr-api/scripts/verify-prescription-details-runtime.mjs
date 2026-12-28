@@ -569,6 +569,295 @@ try {
     readerHoldsConsentAtItsFacility: true };
   step('route-backed work carries no details, on the list and by id, though its reader holds consent');
 
+  // ── ORD-7 (0149), first slice: the national lists' status and search ──
+  // No X-Purpose-Of-Use (the lists hold no patient), so these calls send none.
+  const catalogGet = (who, path) => http(ehr, 'GET', `/ehr/catalog${path}`, { cookie: who.cookie, facility: who.facilityId });
+  const notLoaded = { available: false, version: null, approvedAt: null, fileSha256: null };
+  const statusBefore = await catalogGet(doctor, '/status');
+  assert.deepEqual(expectStatus(statusBefore, 200, 'catalogue status before a list is loaded'), {
+    medicines: notLoaded, labTests: notLoaded, diagnoses: { available: false, release: null, fileSha256: null },
+    labTestNameOnly: false, labRequestGroups: false, diagnosisNameOnly: false, classDuplicateCheck: false,
+    attribution: [] },
+  'before a signed list is loaded nothing is available');
+  assert.equal(statusBefore.headers.get('cache-control'), 'private, max-age=60',
+    'the catalogue answers may be kept a minute by this user\'s browser (the route header wins over the global no-store)');
+  assert.deepEqual(expectStatus(await catalogGet(doctor, '/medicines?q=amox'), 200, 'medicine search before a list'),
+    { listVersion: null, more: false, items: [] }, 'a search before a list is loaded answers nothing');
+  step('ORD-7: before a signed list is loaded the status says not available and a search answers nothing, '
+    + 'with no purpose of use, kept a minute by the browser');
+
+  // A list loaded as the governed loader of a later slice will (owner SQL: no route loads a list): the versions
+  // (still loading), their rows, then the switch, which seals them. Synthetic rows.
+  const loincNotice = 'Synthetic notice: this material contains content from LOINC (http://loinc.org).';
+  const [medicineVersion, labVersion] = [randomUUID(), randomUUID()];
+  await owner.query(`insert into ehr.catalog_versions (id, kind, version, file_sha256, approval_reference,
+      approvals_sha256, approved_at, attribution) values
+    ($1, 'medicine', '2026.1', repeat('a', 64), 'synthetic sign-off reference', repeat('1', 64),
+     '2026-12-01T09:00:00+01:00', '{}'),
+    ($2, 'lab_test', '2026.1', repeat('b', 64), 'synthetic sign-off reference', repeat('1', 64),
+     '2026-12-01T09:00:00+01:00', $3)`,
+  [medicineVersion, labVersion, [loincNotice]]);
+  await owner.query(`insert into ehr.catalog_medicines (version_id, list_id, generic_name, other_names, strength,
+      dose_form, dose_form_text, routes, atc_code, common_adult_dose, source) values
+    ($1, 'MED-00001', 'amoxicillin', 'Amoxil', '500 mg', 'capsule', 'Capsule', '{oral}', 'J01CA04',
+     'Synthetic hint: 500 mg every 8 hours', 'nigeria-eml-8'),
+    ($1, 'MED-00002', 'amoxicillin + clavulanic acid', 'co-amoxiclav', '625 mg', 'tablet', 'Tablet', '{oral}', null,
+     null, 'nigeria-eml-8'),
+    ($1, 'MED-00003', 'paracetamol', 'acetaminophen', '500 mg', 'tablet', 'Tablet', '{oral}', null, null, 'who-eml-24')`,
+  [medicineVersion]);
+  await owner.query(`insert into ehr.catalog_lab_tests (version_id, list_id, code_system, code, display, other_names,
+      specimen, category, source) values ($1, 'LAB-0001', 'LOINC', '57021-8', 'Full blood count', 'FBC; CBC',
+      'Blood (EDTA)', 'haematology', 'hid-common-tests')`, [labVersion]);
+  await owner.query('update ehr.catalog_versions set active = true where id = any($1::uuid[])',
+    [[medicineVersion, labVersion]]);
+  const loaded = seed => ({ available: true, version: '2026.1', approvedAt: '2026-12-01', fileSha256: seed.repeat(64) });
+  assert.deepEqual(expectStatus(await catalogGet(ownPharmacist, '/status'), 200, 'catalogue status after a list'),
+    { medicines: loaded('a'), labTests: loaded('b'), diagnoses: { available: false, release: null, fileSha256: null }, labTestNameOnly: false,
+      labRequestGroups: false, diagnosisNameOnly: false, classDuplicateCheck: false, attribution: [loincNotice] },
+  'a loaded list is available with its version, its sign-off day (Lagos), its seed file and its sources\' notices');
+  const firstAmox = expectStatus(await catalogGet(doctor, '/medicines?q=Amox&limit=1'), 200, 'doctor searches medicines');
+  assert.deepEqual(firstAmox, { listVersion: '2026.1', more: true, items: [{ codeSystem: 'HID-MED', code: 'MED-00001',
+    display: 'Amoxicillin 500 mg capsule', genericName: 'amoxicillin', strength: '500 mg', doseForm: 'capsule',
+    doseFormText: 'Capsule', routes: ['oral'], atcCode: null, commonAdultDose: 'Synthetic hint: 500 mg every 8 hours',
+    matchedName: null, scope: 'national', source: 'nigeria-eml-8' }] },
+  'the prescriber finds a medicine by the start of its name; no ATC code until its terms are settled');
+  const coAmox = expectStatus(await catalogGet(ownPharmacist, '/medicines?q=co-amox&doseForm=tablet&route=Oral'), 200,
+    'pharmacist searches medicines');
+  assert.deepEqual(coAmox.items.map(item => [item.code, item.matchedName]), [['MED-00002', 'co-amoxiclav']],
+    'the pharmacist finds a medicine by another name, with the dose form and route filters');
+  const fbc = expectStatus(await catalogGet(doctor, '/lab-tests?q=fbc'), 200, 'doctor searches lab tests');
+  assert.deepEqual(fbc, { listVersion: '2026.1', more: false, items: [{ codeSystem: 'LOINC', code: '57021-8',
+    display: 'Full blood count', otherNames: ['FBC', 'CBC'], specimen: 'Blood (EDTA)', category: 'haematology',
+    matchedName: 'FBC', scope: 'national' }] }, 'the requester finds a lab test by its short name');
+  step('ORD-7: a loaded list is available; the prescriber and the pharmacist find medicines and the requester lab '
+    + 'tests by the start of a name or another name');
+
+  const refused = async (who, path, status, code, label) => {
+    const response = await catalogGet(who, path);
+    assert.equal(response.status, status, `${label}: ${response.status} ${JSON.stringify(response.body)}`);
+    assert.equal(response.body?.code, code, `${label}: ${JSON.stringify(response.body)}`);
+    assert.equal(response.headers.get('cache-control'), 'private, no-store', `${label}: a refusal is never kept`);
+  };
+  await refused(doctor, '/medicines?q=a', 400, 'CATALOG_SEARCH_TEXT_TOO_SHORT', 'q of 1 letter');
+  await refused(doctor, `/medicines?q=${encodeURIComponent(patient.hid)}`, 400, 'CATALOG_SEARCH_TEXT_NOT_ALLOWED',
+    'a Health ID as q');
+  await refused(doctor, '/lab-tests?q=123%204567%208901', 400, 'CATALOG_SEARCH_TEXT_NOT_ALLOWED', 'an 11-digit NIN as q');
+  await refused(doctor, '/medicines?q=amox&doseForm=pessary', 400, 'VALIDATION_FAILED', 'an unknown dose form');
+  await refused(pharmacistWithoutConsent, '/lab-tests?q=fbc', 403, 'PERMISSION_DENIED',
+    'a pharmacist with no lab permission searches lab tests');
+  const asPatient = await http(ehr, 'GET', '/ehr/catalog/status', { cookie: patientSession.cookie,
+    facility: hospital.facilityId });
+  assert([401, 403].includes(asPatient.status), `a patient's session is refused: ${asPatient.status}`);
+  const catalogAudit = await all(`select outcome, action, details::text as details, coalesce(resource_id, '') as resource_id
+    from audit.events where action like '%catalog%' or details->>'route' like '%catalog%'`);
+  assert.equal(catalogAudit.filter(row => row.outcome === 'success').length, 0, 'a search that answers writes no audit row');
+  assert(catalogAudit.length >= 5, `the refusals are audited: ${catalogAudit.length} rows`);
+  // A search text counts only as a whole word, in any case. A random id can hold the same letters inside a word:
+  // the uuid 493ba984-81a2-4f1a-bf96-7b0b8318fbcb holds fbc, and each group of a uuid is 4 to 12 hex digits, so
+  // fbc is never a whole word there. An escape that stands for a separator counts as one: a percent escape (%3D,
+  // %20), so a route kept URL-encoded (q%3Dfbc) is still found, and a JSON escape (\n, \t, \u0009), so a text after
+  // a line break is too. The database (~*) and this script (flag i) use the same pattern. The Health ID and the NIN
+  // below stay plain substrings: too long to turn up by chance, and found even when joined to other text.
+  const wordStart = String.raw`^|[^A-Za-z0-9_]|%[0-9A-Fa-f]{2}|\\[bfnrt]|\\u[0-9A-Fa-f]{4}`;
+  const wholeWord = words => `(${wordStart})(${words})($|[^A-Za-z0-9_])`;
+  assert.deepEqual(await all('select action, details::text as details from audit.events where details::text ~* $1',
+    [wholeWord('amox|fbc')]), [], 'no audit row anywhere holds a search text');
+  const audited = JSON.stringify(catalogAudit);
+  for (const typed of ['amox', 'fbc']) {
+    assert(!new RegExp(wholeWord(typed), 'i').test(audited), `the search text ${typed} reached an audit row`);
+  }
+  for (const typed of [patient.hid, '12345678901', '4567 8901', '4567%208901']) {
+    assert(!audited.includes(typed), `the search text ${typed} reached an audit row`);
+  }
+  evidence.catalog = { before: 'not available, empty search', loaded: { medicines: 3, labTests: 1 },
+    searched: ['doctor: medicines, lab tests', 'pharmacist: medicines'], refused: ['short', 'Health ID', 'NIN',
+      'dose form', 'no permission', 'patient'], auditRows: { success: 0, refusals: catalogAudit.length, searchText: 0 } };
+  step('ORD-7: short text, a Health ID, a NIN, an unknown form, a missing permission and a patient are refused and '
+    + 'never kept; only refusals are audited, never with the search text');
+
+  // ── ORD-9 (0152), first slice: the ICD-11 diagnosis search ──
+  // Loaded as the governed loader loads it: the release (still loading, with the approvals file's sha256), its
+  // entries, then the switch, which seals it (0149, 0152).
+  const icdNotice = 'Synthetic notice: ICD-11, World Health Organization, CC BY-ND 3.0 IGO.';
+  const diagnosisVersion = randomUUID();
+  await owner.query(`insert into ehr.catalog_versions (id, kind, version, file_sha256, approval_reference,
+      approvals_sha256, approved_at, attribution) values ($1, 'diagnosis', '2026-01', repeat('d', 64),
+      'synthetic sign-off reference', repeat('1', 64), '2026-12-01T09:00:00+01:00', $2)`, [diagnosisVersion, [icdNotice]]);
+  await owner.query(`insert into ehr.catalog_diagnoses (version_id, code, title, other_names, chapter, residual) values
+    ($1, '1F40', 'Malaria due to Plasmodium falciparum', 'falciparum malaria', '01', false),
+    ($1, 'KA64.20', 'Congenital falciparum malaria', '', '19', false),
+    ($1, '1A07', 'Typhoid fever', 'enteric fever; typhoid', '01', false)`, [diagnosisVersion]);
+  await owner.query('update ehr.catalog_versions set active = true where id = $1', [diagnosisVersion]);
+  const terminologyGet = (who, path) => http(ehr, 'GET', `/ehr/terminology${path}`, { cookie: who.cookie,
+    facility: who.facilityId });
+  const falciparum = await terminologyGet(doctor, '/diagnoses?q=falciparum&limit=5');
+  assert.deepEqual(expectStatus(falciparum, 200, 'doctor searches diagnoses'), { release: 'ICD-11 MMS 2026-01',
+    more: false, typedIcd10: null, results: [
+      { codeSystem: 'ICD-11', code: '1F40', display: 'Malaria due to Plasmodium falciparum', matchedName: 'falciparum malaria' },
+      { codeSystem: 'ICD-11', code: 'KA64.20', display: 'Congenital falciparum malaria', matchedName: null }] },
+  'the doctor finds 1F40 first, named by our other name, then the shorter title');
+  assert.equal(falciparum.headers.get('cache-control'), 'private, max-age=60', 'a diagnosis answer is kept a minute');
+  assert.deepEqual(expectStatus(await terminologyGet(doctor, '/diagnoses?q=B50.9'), 200, 'an ICD-10 code typed'),
+    { release: null, more: false, results: [], typedIcd10: { codeSystem: 'ICD-10', code: 'B50.9' } },
+  'an ICD-10 code typed is named back as ICD-10, with no title');
+  const healthIdAsDiagnosis = await terminologyGet(doctor, `/diagnoses?q=${encodeURIComponent(patient.hid)}`);
+  assert.deepEqual([healthIdAsDiagnosis.status, healthIdAsDiagnosis.body?.code, healthIdAsDiagnosis.headers.get('cache-control')],
+    [400, 'CATALOG_SEARCH_TEXT_NOT_ALLOWED', 'private, no-store'], 'a Health ID as a diagnosis search is refused, never kept');
+  const noDiagnosisPermission = await terminologyGet(ownPharmacist, '/diagnoses?q=malaria');
+  assert.equal(noDiagnosisPermission.status, 403, `a pharmacist who records no diagnosis is refused: ${noDiagnosisPermission.status}`);
+  const statusWithDiagnoses = expectStatus(await catalogGet(doctor, '/status'), 200, 'status with a diagnosis release');
+  assert.deepEqual(statusWithDiagnoses.diagnoses, { available: true, release: 'ICD-11 MMS 2026-01', fileSha256: 'd'.repeat(64) },
+    'the status names the loaded ICD-11 release');
+  assert.ok(statusWithDiagnoses.attribution.includes(icdNotice), 'the ICD-11 notice is shown with the others');
+  evidence.diagnoses = { searched: ['falciparum: 1F40 first, by our other name', 'B50.9: typed ICD-10'],
+    refused: ['Health ID', 'no ehr.diagnosis.write'], status: 'ICD-11 MMS 2026-01' };
+  step('ORD-9: the doctor finds a diagnosis by a word or our other name, an ICD-10 code typed is named back, a Health ID '
+    + 'and a member without the permission are refused; the status names the release');
+
+  // ── ORD-9 (0153): the doctor's recent diagnoses ──
+  // Written by ehr-api in each diagnosis save's transaction; read with no X-Purpose-Of-Use (no patient).
+  const recentGet = (who, query = '') => terminologyGet(who, `/diagnoses/recent${query}`);
+  const recentBefore = await recentGet(doctor);
+  assert.deepEqual(expectStatus(recentBefore, 200, 'recent diagnoses before any pick'), { items: [] },
+    'before any diagnosis is saved the recent list is empty');
+  assert.equal(recentBefore.headers.get('cache-control'), 'private, no-store', 'the recent list is never kept');
+  const saveDiagnosis = (code, display, key = freshKey('diagnosis')) => ehrCall(doctor, 'POST', `${enc}/diagnoses`,
+    { codeSystem: 'ICD-11', code, display, clinicalStatus: 'active', verificationStatus: 'provisional' }, { key });
+  const malariaKey = freshKey('diagnosis');
+  expectStatus(await saveDiagnosis('1F40', 'Malaria due to Plasmodium falciparum', malariaKey), 201, 'first diagnosis');
+  expectStatus(await saveDiagnosis('1A07', 'Typhoid fever'), 201, 'second diagnosis');
+  expectStatus(await saveDiagnosis('1F40', 'Malaria due to Plasmodium falciparum'), 201, 'the first again');
+  const replay = await saveDiagnosis('1F40', 'Malaria due to Plasmodium falciparum', malariaKey);
+  assert([200, 201].includes(replay.status), `a replayed save answers from its key: ${replay.status}`);
+  const recentAfter = expectStatus(await recentGet(doctor), 200, 'recent diagnoses after three picks');
+  assert.deepEqual(recentAfter.items.map(item => [item.codeSystem, item.code, item.display, item.useCount]), [
+    ['ICD-11', '1F40', 'Malaria due to Plasmodium falciparum', 2], ['ICD-11', '1A07', 'Typhoid fever', 1]],
+  'newest first, the same pick counted twice, the replay not counted');
+  assert.ok(recentAfter.items.every(item => !Number.isNaN(Date.parse(item.lastUsedAt))), 'each pick says when');
+  assert.deepEqual(expectStatus(await recentGet(doctor, '?limit=1'), 200, 'limit 1').items.map(item => item.code),
+    ['1F40'], 'limit 1 gives the newest pick');
+  const badLimit = await recentGet(doctor, '?limit=51');
+  assert.deepEqual([badLimit.status, badLimit.body?.code], [400, 'VALIDATION_FAILED'], 'limit 51 is refused');
+  const pharmacistRecent = await recentGet(ownPharmacist);
+  assert.equal(pharmacistRecent.status, 403, `a member who records no diagnosis is refused: ${pharmacistRecent.status}`);
+  const recentRows = await all(`select membership_id::text as membership_id, code from ehr.clinician_recent_diagnoses
+    order by code`);
+  assert.deepEqual(recentRows.map(row => row.code), ['1A07', '1F40'], 'two picks are held');
+  assert.equal(new Set(recentRows.map(row => row.membership_id)).size, 1, 'all for the doctor\'s one membership');
+  const recentColumns = await all(`select column_name from information_schema.columns
+    where table_schema = 'ehr' and table_name = 'clinician_recent_diagnoses' and column_name like '%patient%'`);
+  assert.deepEqual(recentColumns, [], 'the recent list holds no patient');
+  const recentAudit = await all(`select details from audit.events where action = 'ehr.terminology.recent-read'
+    and outcome = 'success' order by occurred_at, sequence_id`);
+  assert.deepEqual(recentAudit.map(row => row.details), [{ resultCount: 0 }, { resultCount: 2 }, { resultCount: 1 }],
+    'each read is audited with the count only');
+  assert.equal(Number((await one(`select count(*) from audit.events where action = 'ehr.terminology.recent-read'
+    and (details::text like '%1F40%' or details::text like '%Malaria%')`)).count), 0, 'no audit row holds a pick');
+  evidence.recentDiagnoses = { picks: ['1F40 x2', '1A07 x1'], replayCounted: false, limitOne: '1F40',
+    refused: ['limit 51', 'no ehr.diagnosis.write'], auditRows: recentAudit.length };
+  step('ORD-9: each diagnosis the doctor saves joins their recent list (newest first, counted, a replay not), read '
+    + 'with no purpose of use and never kept; audited with the count only; a member without the permission is refused');
+
+  // ── ORD-9 (0153): the record never waits, with two sessions ──
+  // Two connections as ehr-api connects (its runtime URL and role), each with the doctor's settings as a
+  // diagnosis save sets them. Session A records 1F40, a pick the doctor already has, and keeps its transaction
+  // open. Checked: A then holds the membership's recording lock (in pg_locks) and 1F40's row (the owner's
+  // FOR UPDATE NOWAIT on that row is refused with 55P03). Session B, with lock_timeout 1500 ms, then records for
+  // the same membership, each in a transaction of its own, first the same pick, 1F40, then a different one,
+  // KA64.20, which has no row yet: each must come back in under 500 ms, record nothing and raise nothing. Once
+  // A commits, B records both in one transaction and both are kept.
+  // B recording A's pick first is what catches a record that waits on A's row: a FOR UPDATE row lock on the
+  // pick, or on all the membership's picks, taken before the try, or the try's result ignored (the upsert then
+  // waits for A's row), raises 55P03 after about 1500 ms here; so does a blocking "pg_advisory_xact_lock" on
+  // the membership's key taken before the try. KA64.20 catches a record that ignores the try's result and
+  // skips only a pick whose row is locked: it records KA64.20 while A is open.
+  const doctorMember = await one(`select account.subject, membership.id::text as membership_id
+    from auth.accounts account join identity.staff_facility_memberships membership on membership.account_id = account.id
+    where account.id = $1 and membership.facility_id = $2 and membership.active`, [doctor.accountId, hospital.facilityId]);
+  assert.equal(doctorMember?.membership_id, recentRows[0].membership_id, 'the picks are the doctor\'s membership\'s');
+  const picksHeld = async () => Object.fromEntries((await all(`select code, use_count from ehr.clinician_recent_diagnoses
+    where membership_id = $1 order by code`, [doctorMember.membership_id])).map(row => [row.code, row.use_count]));
+  const asDoctorInSave = client => client.query(`select set_config('app.actor_subject', $1, true),
+      set_config('app.facility_id', $2, true), set_config('app.correlation_id', $3, true),
+      set_config('app.membership_id', $4, true), set_config('app.purpose_of_use', 'direct-care', true)`,
+  [doctorMember.subject, hospital.facilityId, `verifier-recent-${randomUUID()}`, doctorMember.membership_id]);
+  const recordPick = (client, code, display) => client.query('select ehr.record_recent_diagnosis($1, $2, $3)',
+    ['ICD-11', code, display]);
+  const rowLockRefusal = async code => {
+    try {
+      await one(`select 1 from ehr.clinician_recent_diagnoses where membership_id = $1 and code_system = 'ICD-11'
+        and code = $2 for update nowait`, [doctorMember.membership_id, code]);
+      return 'none';
+    } catch (error) {
+      return error.code;
+    }
+  };
+  const sessionA = new Client({ connectionString: databaseUrl('hid_ehr_api_runtime'), query_timeout: 15_000 });
+  const sessionB = new Client({ connectionString: databaseUrl('hid_ehr_api_runtime'), query_timeout: 15_000 });
+  // B records one pick in a transaction of its own while A is open: at once, nothing recorded, no error.
+  const recordAsBWhileAOpen = async (code, display) => {
+    await sessionB.query('begin');
+    await asDoctorInSave(sessionB);
+    const started = performance.now();
+    let failed;
+    try {
+      await recordPick(sessionB, code, display);
+    } catch (error) {
+      failed = error;
+    }
+    const tookMs = Math.round(performance.now() - started);
+    await sessionB.query(failed ? 'rollback' : 'commit');
+    assert.equal(failed, undefined, `while A is open, B's record of ${code} raised ${failed?.code} after ${tookMs} ms `
+      + `(${failed?.message}): the record waited for A`);
+    assert(tookMs < 500, `while A is open, B's record of ${code} took ${tookMs} ms: the record waited for A`);
+    assert.deepEqual(await picksHeld(), { '1A07': 1, '1F40': 2 },
+      `B recorded nothing of ${code} while A held the lock`);
+    return { code, returnedAfterMs: tookMs, error: null, recorded: false };
+  };
+  try {
+    await sessionA.connect();
+    await sessionB.connect();
+    const roleA = (await sessionA.query('select current_user as role, pg_backend_pid() as pid')).rows[0];
+    const roleB = (await sessionB.query('select current_user as role')).rows[0];
+    assert.deepEqual([roleA.role, roleB.role], ['hid_ehr_api_runtime', 'hid_ehr_api_runtime'], 'both as the EHR runtime');
+    await sessionB.query("select set_config('lock_timeout', '1500ms', false)");
+    assert.equal((await sessionB.query('show lock_timeout')).rows[0].lock_timeout, '1500ms', 'B waits at most 1500 ms');
+    assert.deepEqual(await picksHeld(), { '1A07': 1, '1F40': 2 }, 'the picks before the two sessions');
+
+    await sessionA.query('begin');
+    await asDoctorInSave(sessionA);
+    await recordPick(sessionA, '1F40', 'Malaria due to Plasmodium falciparum');
+    const heldByA = await one(`select count(*)::int as n from pg_locks lock_row where lock_row.pid = $1
+      and lock_row.locktype = 'advisory' and lock_row.granted and lock_row.classid = 7409 and lock_row.objsubid = 2
+      and lock_row.objid::bigint = (hashtext($2)::bigint & 4294967295)`, [roleA.pid, doctorMember.membership_id]);
+    assert.equal(heldByA.n, 1, 'session A, still open, holds the membership\'s recording lock');
+    assert.equal(await rowLockRefusal('1F40'), '55P03', 'session A, still open, holds 1F40\'s row');
+
+    const samePick = await recordAsBWhileAOpen('1F40', 'Malaria due to Plasmodium falciparum');
+    const otherPick = await recordAsBWhileAOpen('KA64.20', 'Congenital falciparum malaria');
+
+    await sessionA.query('commit');
+    assert.deepEqual(await picksHeld(), { '1A07': 1, '1F40': 3 }, 'A\'s pick is kept once A commits');
+    await sessionB.query('begin');
+    await asDoctorInSave(sessionB);
+    await recordPick(sessionB, '1F40', 'Malaria due to Plasmodium falciparum');
+    await recordPick(sessionB, 'KA64.20', 'Congenital falciparum malaria');
+    await sessionB.query('commit');
+    assert.deepEqual(await picksHeld(), { '1A07': 1, '1F40': 4, 'KA64.20': 1 },
+      'after A commits, B\'s records of the same pick and the other are kept');
+    evidence.recentNeverWaits = { sessions: 'two, as hid_ehr_api_runtime', lockTimeoutMs: 1500,
+      heldByA: ['recording lock', '1F40 row'], whileAOpen: [samePick, otherPick],
+      afterACommits: { recorded: ['1F40', 'KA64.20'] } };
+  } finally {
+    await sessionA.end().catch(() => {});
+    await sessionB.end().catch(() => {});
+  }
+  const [samePickMs, otherPickMs] = evidence.recentNeverWaits.whileAOpen.map(pick => pick.returnedAfterMs);
+  step(`ORD-9: the record never waits: while one save of the doctor's holds the recording lock and the row of the `
+    + `pick it recorded, another records that same pick (${samePickMs} ms) and then a different one `
+    + `(${otherPickMs} ms) for the same membership at once (lock_timeout 1500 ms), without recording and without `
+    + 'an error; once the first commits, both are kept');
+
   evidence.elapsedSeconds = Math.round((Date.now() - startedAt) / 1000);
   evidence.status = 'passed';
   console.log(JSON.stringify(evidence));
