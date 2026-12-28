@@ -154,6 +154,56 @@ export function medicineName(display: string): string {
   return medicineIngredients(display).join(' ');
 }
 
+/** A hyphen or dash between two words, as "Amoxicillin-clavulanic acid" and "Paracetamol 500 mg - caffeine" have. */
+const WORD_HYPHEN = /(?<=[a-zà-ɏµ])\s*[-‐-—]\s*(?=[a-zà-ɏµ])/g;
+
+/**
+ * Words that name no medicine on their own, so two displays that share only
+ * one of them are not the same medicine: "Sodium-chloride" and
+ * "Potassium-chloride", "Hepatitis-A" and "Hepatitis-B", "Aspirin once-daily"
+ * and "Metformin twice-daily". Read only for the parts of a hyphenated name;
+ * words under 5 letters (co, anti, depo, acid) never count. A word missing
+ * here can only add a warning, which never blocks.
+ */
+const NOT_A_MEDICINE_ALONE = new Set([
+  // Salts and minerals.
+  'sodium', 'potassium', 'calcium', 'magnesium', 'aluminium', 'aluminum', 'ammonium', 'ferrous', 'ferric', 'chloride',
+  'bromide', 'butylbromide', 'hydrobromide', 'hydrochloride', 'iodide', 'oxide', 'hydroxide', 'sulphate', 'sulfate',
+  'carbonate', 'bicarbonate', 'phosphate', 'nitrate', 'citrate', 'acetate', 'lactate', 'tartrate', 'maleate', 'fumarate',
+  'gluconate', 'succinate', 'mesylate', 'mesilate', 'besylate', 'besilate', 'stearate', 'palmitate', 'valerate',
+  'propionate', 'furoate', 'decanoate', 'anhydrous', 'monohydrate', 'dihydrate', 'trihydrate',
+  // Groups and prefixes.
+  'vitamin', 'insulin', 'interferon', 'vaccine', 'toxoid', 'serum', 'immunoglobulin', 'alpha', 'gamma',
+  'hydro', 'hydroxy', 'dextro', 'pseudo', 'methyl', 'ethyl', 'ethinyl', 'butyl', 'benzyl', 'phenyl', 'phenoxy', 'amino',
+  'human', 'recombinant', 'conjugate', 'liposomal', 'pegylated', 'biphasic',
+  // Diseases a vaccine and an antiserum are both named for, given together on purpose.
+  'hepatitis', 'tetanus', 'rabies',
+  // Forms, routes and strengths FORM_WORDS leaves in the name.
+  'infusion', 'lotion', 'powder', 'granules', 'mixture', 'elixir', 'emulsion', 'pessary', 'pessaries', 'topical',
+  'rectal', 'vaginal', 'inhaled', 'soluble', 'water', 'sugar', 'enteric', 'gastro', 'resistant', 'retard', 'acting',
+  'lasting', 'strength', 'extra', 'ultra', 'plain', 'strong', 'double', 'single', 'triple', 'fixed', 'mixed', 'premixed',
+  'ready', 'filled', 'prefilled', 'combination', 'combined', 'junior', 'infant', 'child', 'children', 'paediatric',
+  'pediatric', 'adult',
+  // Directions.
+  'daily', 'twice', 'thrice', 'three', 'times', 'hourly', 'weekly', 'monthly', 'morning', 'evening', 'night', 'nocte',
+]);
+
+/**
+ * The medicines a hyphen joins in a display: "Amoxicillin-clavulanic acid
+ * 625 mg" holds amoxicillin and clavulanic acid. The same text may be one
+ * name ("Co-trimoxazole", "Vitamin-C"), so these are only added to
+ * medicineIngredients' names, never put in their place, and a part that names
+ * no medicine on its own is left out. Empty for a display with no hyphen
+ * between words. Exported for the tests.
+ */
+export function hyphenatedMedicines(display: string): string[] {
+  const text = display.toLowerCase();
+  const split = text.replace(WORD_HYPHEN, '/');
+  if (split === text) return [];
+  return medicineIngredients(split).filter((part) =>
+    part.split(' ').some((word) => word.length >= 5 && !NOT_A_MEDICINE_ALONE.has(word)));
+}
+
 const key = (value: string | null | undefined) => (value ?? '').trim().toLowerCase();
 
 /** How a current prescription matches the new medicine, or undefined. Exported for the tests. */
@@ -168,8 +218,13 @@ export function matchKind(candidate: { medicationDisplay: string; medicationCode
   }
   // The same medicine name, or one medicine named in both (a combination
   // product and one of its medicines: the double-dosing case).
-  const rowIngredients = new Set(medicineIngredients(row.medicationDisplay));
-  return medicineIngredients(candidate.medicationDisplay).some((name) => rowIngredients.has(name)) ? 'name' : undefined;
+  const current = new Set(namesIn(row.medicationDisplay));
+  return namesIn(candidate.medicationDisplay).some((name) => current.has(name)) ? 'name' : undefined;
+}
+
+/** Every medicine a display may name: its names as written, and those a hyphen joins. */
+function namesIn(display: string): string[] {
+  return [...medicineIngredients(display), ...hyphenatedMedicines(display)];
 }
 
 /** The plain words the form shows. Exported for the tests. */

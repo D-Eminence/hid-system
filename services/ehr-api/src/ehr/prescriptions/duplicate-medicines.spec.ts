@@ -5,7 +5,8 @@ import { validate } from 'class-validator';
 import { REQUIRED_PERMISSIONS } from '../../common/decorators';
 import type { DataAccessContext, HidRequest } from '../../common/request-context';
 import { CURRENT_PRESCRIPTIONS_QUERY, DUPLICATE_CHECK_NOT_RUN, DuplicateMedicineCheckDto, DuplicateMedicineChecker,
-  DuplicateMedicinesController, duplicateMessage, matchKind, medicineIngredients, medicineName } from './duplicate-medicines';
+  DuplicateMedicinesController, duplicateMessage, hyphenatedMedicines, matchKind, medicineIngredients,
+  medicineName } from './duplicate-medicines';
 import { PrescriptionsController } from './prescriptions.controller';
 
 // Fictional ids and medicines only.
@@ -87,6 +88,60 @@ describe('the medicine name (ORD-10 phase 1)', () => {
     ['Codeine 30 mg', 'Paracetamol 500 caffeine 65', undefined],
   ])('%s against a current %s matches by %s', (display, current, kind) =>
     expect(matchKind({ medicationDisplay: display }, free(current))).toBe(kind));
+
+  it.each([
+    ['Amoxicillin-clavulanic acid 625 mg', ['amoxicillin', 'clavulanic acid']],
+    ['Tenofovir-lamivudine-dolutegravir', ['tenofovir', 'lamivudine', 'dolutegravir']],
+    ['Paracetamol 500 mg - caffeine 65 mg', ['paracetamol', 'caffeine']],
+    ['Artemether\u2013Lumefantrine 20/120', ['artemether', 'lumefantrine']],
+    // One name written with a hyphen: only a part that names a medicine is kept.
+    ['Co-trimoxazole 480 mg', ['trimoxazole']],
+    ['Vitamin-C 1000 mg', []],
+    ['Anti-D 1500 IU', []],
+    ['Potassium-chloride', []],
+    // No hyphen between words: nothing to add, whatever the strength looks like.
+    ['Amoxicillin-500mg', []],
+    ['Coartem 20-120 mg', []],
+    ['Amoxicillin/clavulanic acid', []],
+  ])('a hyphen in %s joins %j', (display, parts) => expect(hyphenatedMedicines(display)).toEqual(parts));
+
+  it.each([
+    // The double-dosing case with a hyphen, either way round and between two combinations.
+    ['Amoxicillin 500 mg', 'Amoxicillin-clavulanic acid 625 mg', 'name'],
+    ['Amoxicillin-clavulanic acid 625 mg', 'Amoxicillin 500 mg', 'name'],
+    ['Ampicillin-cloxacillin 500 mg', 'Cloxacillin 250 mg', 'name'],
+    ['Artemether-lumefantrine 20/120 mg', 'Artemether 80 mg injection', 'name'],
+    ['Artemether-Lumefantrine', 'Artemether/Lumefantrine 20/120 mg', 'name'],
+    ['Lumefantrine-artemether', 'Artemether-lumefantrine', 'name'],
+    ['Lamivudine-zidovudine', 'Tenofovir-lamivudine-dolutegravir', 'name'],
+    ['Paracetamol 1 g', 'Paracetamol 500 mg - caffeine 65 mg', 'name'],
+    ['N-acetylcysteine 600 mg', 'Acetylcysteine 200 mg', 'name'],
+    // The same name with and without its hyphen still matches.
+    ['Co-trimoxazole 480 mg', 'Co trimoxazole 960 mg', 'name'],
+    ['Vitamin-C 100 mg', 'Vitamin C 1000 mg', 'name'],
+    ['Ferrous-sulphate 200 mg', 'Ferrous sulphate 200 mg', 'name'],
+    // Different medicines that share only a prefix, a salt, a group or a direction.
+    ['Co-trimoxazole 480 mg', 'Co-amoxiclav 625 mg', undefined],
+    ['Anti-D 1500 IU', 'Anti-tetanus serum', undefined],
+    ['Vitamin-C 1000 mg', 'Vitamin-D 1000 IU', undefined],
+    ['Sodium-chloride 0.9%', 'Potassium-chloride 600 mg', undefined],
+    ['Sodium-valproate 200 mg', 'Sodium-bicarbonate', undefined],
+    ['Ferrous-sulphate 200 mg', 'Magnesium-sulphate', undefined],
+    ['Hepatitis-A vaccine', 'Hepatitis-B vaccine', undefined],
+    ['Measles-vaccine', 'Polio-vaccine', undefined],
+    // Given together on purpose.
+    ['Anti-tetanus', 'Tetanus-toxoid', undefined],
+    ['Anti-rabies', 'Rabies-vaccine', undefined],
+    ['Insulin-glargine', 'Insulin-aspart', undefined],
+    ['Insulin-glargine', 'Insulin', undefined],
+    ['Depo-Provera 150 mg', 'Depo-Medrol 40 mg', undefined],
+    ['Folic-acid 5 mg', 'Mefenamic-acid 500 mg', undefined],
+    ['Aspirin once-daily', 'Metformin twice-daily', undefined],
+    ['Alpha-tocopherol', 'Alpha-lipoic acid', undefined],
+  ])('%s against a current %s, one with a hyphen, matches by %s', (display, current, kind) => {
+    expect(matchKind({ medicationDisplay: display }, free(current))).toBe(kind);
+    expect(matchKind({ medicationDisplay: current }, free(display))).toBe(kind);
+  });
 
   it('matches by code within the same code system, or by name', () => {
     expect(matchKind({ medicationDisplay: 'Amoxil', medicationCodeSystem: 'ATC', medicationCode: 'J01CA04' },
