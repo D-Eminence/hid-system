@@ -7770,8 +7770,10 @@ still to be made, so until it lands both stay off in AWS.
 
 Nothing waits on the owner for either setting. The owner answered the
 name-edit question on 7 December 2026 (hid-system#258: rename B and one
-alphabet), and this release carries both answers, so
-`STAFF_NAME_CHANGE_ENABLED` may go on once 0173 and this Identity ship.
+alphabet), and this release carries both answers.
+`STAFF_NAME_CHANGE_ENABLED` stays off until the website shows
+`registeredName` wherever it names a member of staff: 0173 and this Identity
+come first, then that website, then the setting.
 `STAFF_PASSWORD_CHANGE_ENABLED` may go on with the same release: a password
 sign-in that straddles a change is refused (below).
 
