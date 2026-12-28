@@ -16,6 +16,7 @@ import { NIN_VERIFICATION_PROVIDER, type NinCheckOutcome, type NinCheckSettlemen
   type NinVerificationProvider, type NinVerificationResult } from './nin.types';
 import { NinProviderBreaker } from './nin-provider-breaker';
 import { ninStatusOf, patientHasVerifiedNinSql, type NinStatus } from './nin-status';
+import { WITHOUT_NIN_MESSAGES } from './registration-without-nin.service';
 import { QOREID_PROVIDER } from './qoreid-verification.types';
 import type { ApproveRegistrationCaseDto } from './dto/approve-registration-case.dto';
 import type { LinkRegistrationCaseDto } from './dto/link-registration-case.dto';
@@ -672,10 +673,17 @@ export class NinRegistrationService {
             this.assertReviewReplay(row, idempotencyKey, requestSha256, 'approved_new_identity');
             return this.auditAndProject(client, context, row, 'identity.registration-case.approve-new.replay');
           }
+          // 0226: a case under review may be decided "a new patient" by an approver who did not start it. The database
+          // holds the same rule (the case trigger and the two insert policies).
+          const underReview = row.status === 'review_required';
+          if (underReview && row.created_by_account_id === context.actor.accountId) {
+            throw new DomainProblem(403, 'REGISTRATION_REVIEW_SECOND_PERSON_REQUIRED', WITHOUT_NIN_MESSAGES.secondPerson);
+          }
           this.assertCaseVersion(row, input.expectedVersion);
-          if (row.status !== 'pending_new_identity_approval') {
+          if (row.status !== 'pending_new_identity_approval' && !underReview) {
             throw new ConflictException('This registration case is not awaiting new-identity approval');
           }
+          const afterReview = underReview ? { afterReview: true, candidateCount: Number(row.candidate_count) } : {};
           const existing = await client.query('select 1 from identity.patient_identifiers where identifier_type = \'nin\' and lookup_hmac = $1 and verified and revoked_at is null limit 1', [row.nin_lookup_hmac]);
           if ((existing.rowCount ?? 0) > 0) throw new ConflictException('This NIN is already linked to a canonical patient');
           const patientId = randomUUID();
@@ -705,9 +713,10 @@ export class NinRegistrationService {
           await client.query(
             `insert into identity.registration_case_events (
                case_id, event_type, actor_account_id, actor_membership_id,
-               facility_id, patient_id, reason
-             ) values ($1, 'approved_new_identity', $2, $3, $4, $5, $6)`,
-            [caseId, context.actor.accountId, context.membershipId, context.facilityId, patientId, input.reason],
+               facility_id, patient_id, reason, details
+             ) values ($1, 'approved_new_identity', $2, $3, $4, $5, $6, $7::jsonb)`,
+            [caseId, context.actor.accountId, context.membershipId, context.facilityId, patientId, input.reason,
+              JSON.stringify(afterReview)],
           );
           await this.outbox(client, 'PatientRegistered', caseId, 2, patientId, context,
             { source: 'governed-nin-registration' });
@@ -727,7 +736,8 @@ export class NinRegistrationService {
             resourceId: caseId,
             outcome: 'success',
             purposeOfUse: context.purposeOfUse,
-            details: { status: 'approved_new_identity' },
+            ...(underReview ? { reason: input.reason } : {}),
+            details: { status: 'approved_new_identity', ...afterReview },
           });
           return this.project(await this.loadCase(client, caseId));
         });
@@ -736,6 +746,24 @@ export class NinRegistrationService {
         if (isHidCollision(error)) return { reserved: false as const };
         if (isConstraintViolation(error, 'patient_identifiers_lookup_uq')) {
           throw new DomainProblem(409, 'NIN_ALREADY_LINKED', 'This verified identity is already linked to a canonical patient');
+        }
+        // On record with the case, as a registration without a NIN has it (the transaction has rolled back).
+        if (error instanceof DomainProblem && error.code === 'REGISTRATION_REVIEW_SECOND_PERSON_REQUIRED') {
+          await this.audit.record({
+            correlationId: context.correlationId,
+            actorType: 'staff',
+            actorSubject: context.actor.subject,
+            actorAccountId: context.actor.accountId,
+            actorMembershipId: context.membershipId,
+            organizationId: context.actor.facility?.organizationId,
+            facilityId: context.facilityId,
+            action: 'identity.registration-case.approve-new',
+            resourceType: 'registration-case',
+            resourceId: caseId,
+            outcome: 'denied',
+            purposeOfUse: context.purposeOfUse,
+            details: { code: error.code },
+          });
         }
         throw error;
       }
@@ -1301,6 +1329,7 @@ export class NinRegistrationService {
               registration.nin_key_version, registration.verification_provider,
               registration.verification_reference, registration.verified_at,
               registration.review_idempotency_key, registration.review_request_sha256,
+              registration.created_by_account_id::text,
               exists (select 1 from identity.registration_case_contacts contact
                        where contact.registration_case_id = registration.id
                          and contact.erased_at is null) as has_contact,

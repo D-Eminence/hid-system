@@ -1092,6 +1092,22 @@ identity mutation occurred. `linked_existing` requires explicit review of a
 stored candidate. `approved_new_identity` is the only transition that may issue
 a new canonical UUID and HID.
 
+For a case with a NIN, `approve-new` decides two states (0226).
+`pending_new_identity_approval` (nobody is listed for the case) is decided as
+before. `review_required` (one or more patients are listed) is decided a new
+patient only by an approver who did not start the case: 403
+`REGISTRATION_REVIEW_SECOND_PERSON_REQUIRED` ("Another approver must decide this
+registration, because you started it.") otherwise. A screen offers it to a caller
+with `identity.registration.approve` when the list item's `createdByMe` is false.
+The request does not change: `expectedVersion`, `purpose` and the written
+`reason` (8 to 500 characters), which the case and its event keep. After a
+review, the audit row keeps the reason too, and the event and the audit row say
+that it was a review and how many patients were listed. The listed patients are
+not changed. A case somebody else decided first answers as before: 412
+`VERSION_CONFLICT`, or 409 when it is already complete. The database refuses the
+same decision to the person who started the case, without a reason, or with one
+of the patients listed. For a case without a NIN, see ID-2.
+
 Enrollment requires `identity.registration.approve`, the current facility,
 `Idempotency-Key`, `expectedVersion`, reason, `healthcare-operations` purpose and
 a normalized email address. Only a resolved, currently verified canonical NIN

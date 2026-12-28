@@ -888,7 +888,9 @@ to the actor facility, carry an immutable request digest, and use optimistic
 bound to an active patient returns a non-mutating `resolved_existing_identity`
 case. A verified but unmatched NIN creates either a `review_required` or
 `pending_new_identity_approval` case; it never creates a patient during
-resolution.
+resolution. A `review_required` case is linked to one of the patients listed for
+it, or registered as a new patient by an approver who did not start it, with a
+written reason.
 
 ### 11.3 NIN Verification
 
