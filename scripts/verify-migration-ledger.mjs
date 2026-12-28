@@ -193,6 +193,9 @@ const acceptedMigrations = new Map([
   // booked as 0222 and 0223 and renumbered to follow staging's last file (0169), unsigned.
   ['0170_outreach_more_health_checks.sql', '9734bcefd1ab09dd24fe18a016502d5abde5d30fca9801c3f96d9ad27e87073f'],
   ['0171_outreach_sensitive_tests.sql', '5ba89e4f5de9555adab5ee667f7ac2ce2a311c280c3a79ddfec4cef2c58cf0a4'],
+  // Billing gap 2A (lane D, #375; owner answer 3 of 4 December 2026), booked as 0186 (provisional; the next free number
+  // when it ships, #258 7480712086), unsigned.
+  ['0186_billing_counter_default.sql', 'e985a4b6504b26c7104e4aeb7bcdd7b2c7131f62bc0645de8cd69c6419f3a334'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

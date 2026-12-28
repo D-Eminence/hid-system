@@ -579,3 +579,90 @@ work item. Its header gives the details and the measurements.
   ledger keeps both rows). Then 0166's undo. Afterwards 0166 applies again, and 0169 again only once its two columns
   are dropped, which loses the groups written. Had 0166's undo run first (with its check-first skipped), 0169's undo
   is still the way back: it puts back 0166's validator, after which 0166 applies again.
+
+## Before 0186: the counter default for a standalone pharmacy or laboratory (pre-sign count, release, undo)
+
+0186 (billing gap 2A of #375; the owner's answer 3 of 4 December 2026, #258 7425928204) changes what a facility with
+no payment settings row answers: `wherePaid` is `counter` where the facility's organisation is recorded as a pharmacy
+or a laboratory and not as a hospital or clinic (0126's kinds, as the sign-in gate reads them), and `cashier`
+everywhere else, as before. So at such a facility a pharmacist or lab scientist records the payment (no more 403
+`PAYMENT_AT_CASHIER_ONLY`), and Payment setup preloads "counter". A saved row always wins. The number is provisional
+(booked 0186 on #258, 7426134847); the file takes the next free number when it ships, after release J and lane D's
+booked files, on its own or with 0187 (the lab role's `billing.bill.create`). Renumbering changes its sha256 only:
+no body names a number; the suite's `\ir` path and the expected messages move with it.
+
+**Before signing (the pre-sign count).** Billing is on at every real facility (the server flag, 2 December 2026), so
+the change binds at once at each standalone pharmacy and laboratory that has not saved its settings. Count them, and
+the members there who hold only pharmacist or lab roles (they can take money after 0186). The QA tenant counts as a
+real facility; the sealed demo is left out. Run on production as the migration role (the owner of schema
+`commercial`): the settings table's forced row security shows its owner one facility at a time, so the block sets
+the facility for each, inside a transaction that is rolled back:
+
+```sql
+begin;
+do $count0186$
+declare
+  candidate record;
+  changing integer := 0;
+  keeping integer := 0;
+  counter_members integer := 0;
+begin
+  for candidate in
+    select facility.id
+      from identity.facilities facility
+     cross join lateral identity.organization_staff_kinds(facility.organization_id) staff_kinds
+     where facility.active and not coalesce(identity.sealed_demo_facility(facility.id), false)
+       and ('pharmacy' = any (staff_kinds.organization_kinds) or 'laboratory' = any (staff_kinds.organization_kinds))
+       and not ('hospital' = any (staff_kinds.organization_kinds) or 'clinic' = any (staff_kinds.organization_kinds))
+  loop
+    -- The settings table's policy shows the owner one facility at a time.
+    perform set_config('app.facility_id', candidate.id::text, true);
+    if exists (select 1 from commercial.payment_settings settings where settings.facility_id = candidate.id) then
+      keeping := keeping + 1;
+    else
+      changing := changing + 1;
+      counter_members := counter_members + (select count(*) from identity.staff_facility_memberships membership
+                                              where membership.facility_id = candidate.id and membership.active
+                                                and commercial.counter_staff_only(membership.id));
+    end if;
+  end loop;
+  raise notice '0186 pre-sign count: % standalone pharmacies and laboratories with no settings row (they change to the counter; % active members there hold only pharmacist or lab roles), % with a saved row (unchanged)',
+    changing, counter_members, keeping;
+end
+$count0186$;
+rollback;
+```
+
+Record the time and the three numbers in the schema declaration's evidence. A facility that wants the cashier saves
+"Cashier" in Payment setup (before or after 0186); 0186 never writes a row, because a settings row switches 0162's
+automatic lines and gates on for its facility.
+
+**The release.**
+- The file locks only ACCESS SHARE on `commercial.payment_settings`, `commercial.facility_hmos`, `commercial.tills`
+  and `commercial.bills` (the tables the two replaced bodies open when they are made), NOWAIT, first. Nothing waits
+  for it but DDL on those four (ACCESS EXCLUSIVE); a payment in flight finishes with the old body. Busy, it refuses
+  with its own 55P03 (the dry run retries; the apply does not, so run the release again). Its hold was 12-42 ms in
+  the measurements in its header.
+- It runs only inside one transaction (the runner's, or psql `--single-transaction` with `ON_ERROR_STOP`). Under plain
+  `psql -f` it refuses before any change: with `ON_ERROR_STOP` at its first precondition; without it the steps that
+  make the new function and replace the two bodies refuse in the same words, and the post-check finds the function
+  missing, so nothing outside the session's `pg_temp` is made or changed
+  (`services/ehr-api/scripts/billing-counter-default-one-transaction.test.mjs`, against a disposable server).
+- `runtime-grants.sql` has no 0186 block: no grant changes (`commercial.payment_record` keeps the EHR and schema test
+  runtimes' EXECUTE; the new helper is its owner's alone). Any role bootstrap after 0186 uses the release's file as
+  it is.
+- No image rides with it: ehr-api, pharmacy-api and the website call the same functions with the same shapes.
+- One other booked file also replaces `commercial.payment_record`: ADT-1's admission charges (the inpatient sprint's
+  `0172_inpatient_admission_charges.sql`, numbered at integration), which restates the whole body with the old
+  `'cashier'` default, pinned at an earlier BILL-1 body. Whichever ships second re-reads the other and re-pins. If
+  ADT-1 ships first, 0186 stops at its precondition d (nothing applied) and its replacement text and pins are checked
+  against ADT-1's body; if 0186 ships first, ADT-1's body keeps 0186's `default_where_paid` line.
+
+**Undo**, owner-signed and by hand: the exact SQL is in the file's header (a lock step and one block: each body put
+back by the inverse replacement, md5-checked against 0158's and 0160's, and the helper dropped). It writes no row: a
+facility that saved its settings since keeps them. The ledger row stays unless 0186 is to be applied again.
+`services/ehr-api/database/tests/billing-counter-default.integration.sql` runs that undo word for word, and
+`dry-run-attempts.test.mjs` checks that it is the header's.
+
+**CI on the branch.** The release contract refuses the gap before 0186 (`missing migration prefix`, 0166-0185 not on
+the branch), as for 0178 and 0179; it clears when the files before it are merged, and the branch takes no exception.
