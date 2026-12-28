@@ -14892,7 +14892,7 @@ always counts against it. Nothing is learned from:
   alcohol and drug dependence; suicide and self-harm, each with generic and
   brand names, words, regimens and tests;
   `services/ocr-api/src/ocr/learning/sensitive-classes.ts` is the versioned
-  list, `hid.ocr.sensitive/v7` (v2 added the brand names, PrEP and PEP; v3
+  list, `hid.ocr.sensitive/v8` (v2 added the brand names, PrEP and PEP; v3
   shorthand in common use on Nigerian records; v4 the clinical and database
   reviews of 2026-12-27: more ways of writing the first four classes and the six
   new ones; v5 the second database review of 2026-12-28: more ways again, among
@@ -14904,13 +14904,20 @@ always counts against it. Nothing is learned from:
   ocr-api the plain words of the conditions one letter out; v7 the review of v6: "HlV"
   and "AlDS", exposed infants, key populations, smear and pregnancy test results,
   "12/40", medicines of birth, candidiasis, partner treatment, hanging, cut wrists,
-  named poisons, and Hausa and Yoruba words that no speaker has checked yet). The six
+  named poisons, and Hausa and Yoruba words that no speaker has checked yet; v8 two
+  clinical reviews, of v6 and v7: the everyday ways of writing all ten classes that both
+  missed, more medicines and brands, and an exclusion after words that also say something
+  ordinary: "O Rh positive", "IVF N/S", "hit by a car", "BP 112/40"). A word that is also
+  a place, a person or a hospital is not listed alone (Aro only where it means the
+  psychiatric hospital): it would silence every page of that hospital. Two are: Depo, the
+  everyday word for the injection and also a man's name, and Oyun, Yoruba for pregnancy and
+  also a place in Kwara. The six
   new classes were agreed by the owner and the DPO, 28 December 2026; 0172 itself is
   not signed yet. **The list is not enough by itself**: every review of it so far found
   words it missed, and what it misses is kept. Before the switch is turned on for real
   records the owner and the DPO decide what goes with it (staff marking such a document,
-  or only named kinds of document), and a clinical reviewer reads the list. The list is deliberately broad: a false alarm (IVF
-  also means intravenous fluid, IPV also the polio vaccine) only means that one
+  or only named kinds of document), and a clinical reviewer reads the list. The list is deliberately broad: a false alarm ("determine"
+  is also an ordinary verb, PID also a patient's number) only means that one
   document teaches nothing;
 - any review that holds anything sensitive: in the fields accepted or refused, the
   payload it validated, the corrections or the reason, the names of the fields
@@ -15256,7 +15263,7 @@ nothing behind. ocr-api's own check is the wider one, as it also looks a medicin
 diagnosis's name up on its lists and finds a sensitive medicine a letter out, so the
 database takes its word. That is remembered without any content: the review keeps no
 mark, and a later review of the same document then records nothing either. The
-sensitive-class list is `hid.ocr.sensitive/v7` (section 57), the same in ocr-api and
+sensitive-class list is `hid.ocr.sensitive/v8` (section 57), the same in ocr-api and
 in `ocr.learning_value_sensitive`, and is not to be relied on alone.
 
 **Observations carry the reading's facts.** Each 0172 observation may now carry

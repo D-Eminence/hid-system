@@ -195,11 +195,11 @@ const acceptedMigrations = new Map([
   ['0171_outreach_sensitive_tests.sql', '5ba89e4f5de9555adab5ee667f7ac2ce2a311c280c3a79ddfec4cef2c58cf0a4'],
   // OCR learning phase 2 (owner decision Q43 of 2026-11-11; draft PR #383): 0172 correction observations and 0173
   // learning rules, written as 0118 and 0119 and renumbered to follow staging's last file (0171), unsigned.
-  ['0172_ocr_correction_observations.sql', 'ec593d6f3a632d765a3c992a7be0ee03c7a6b61f855c9699ac71d0ae830b0eff'],
+  ['0172_ocr_correction_observations.sql', 'c67653858d937256806be2b4de06da6a7650863f9f976797876d56162aae5993'],
   ['0173_ocr_learning_rules.sql', '75bf99e887d422295c89b5d65342f87ce3fd6d402a65a393e6e78d5329cecb57'],
   // Safe reader step 2 (owner decision of 2026-12-26): 0174 saved reading corrections, extending #383's 0172
   // observations, switched off in ocr-api by default (OCR_CORRECTION_CAPTURE), unsigned.
-  ['0174_ocr_reading_corrections.sql', '02b31f8ac8180f22fe04dd8b42abd7af40a4ca4ec9359a1644b6c0ad3e6cf67f'],
+  ['0174_ocr_reading_corrections.sql', '517c70f100f530db13dc038a2211478804e77c9e11b3f6fd5fda4eadd8397d7e'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

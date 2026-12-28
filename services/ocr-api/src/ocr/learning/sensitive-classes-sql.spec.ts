@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { comparable, itemIsSensitive, SENSITIVE_BRANDS, SENSITIVE_GENERICS, SENSITIVE_WORD_PATTERNS, textIsSensitive,
-  valueIsSensitive } from './sensitive-classes';
+import { comparable, itemIsSensitive, SENSITIVE_BRANDS, SENSITIVE_GENERICS, SENSITIVE_WORD_PATTERNS, SENSITIVE_WORDS,
+  textIsSensitive, valueIsSensitive } from './sensitive-classes';
 
 /**
  * 0172's ocr.learning_value_sensitive is the database's own copy of this list (review of 2026-11-12: the database
@@ -78,11 +78,18 @@ describe('the terms the database suite runs, against ocr-api\'s copy', () => {
       return !plain.some((term) => alone.test(term));
     })).toEqual([]);
   });
+  it('is in pieces short enough for Node to optimise, and lists nothing twice', () => {
+    expect(SENSITIVE_WORDS.filter((words) => words.source.length > 16_000)).toEqual([]);
+    for (const list of [SENSITIVE_WORD_PATTERNS, Object.values(SENSITIVE_BRANDS).flat(), Object.values(SENSITIVE_GENERICS).flat()]) {
+      expect(new Set(list).size).toBe(list.length);
+    }
+  });
   it('uses only what both dialects read alike', () => {
     for (const pattern of SENSITIVE_WORD_PATTERNS) {
       expect(pattern).toBe(pattern.toLowerCase());
-      // (A negative look-ahead reads alike in both; PostgreSQL has no named groups, and its classes differ.)
-      expect(pattern.replace(/\\\./g, '')).not.toMatch(/\\|\(\?[^:!]|\^|\$|\[\[/);
+      // (A negative look-ahead reads alike in both, and so does "no digit before"; PostgreSQL has no named groups, and
+      // its classes differ.)
+      expect(pattern.replace(/\\\.|\(\?<!\[0-9\]\)/g, '')).not.toMatch(/\\|\(\?[^:!]|\^|\$|\[\[/);
     }
   });
   it('finds a term behind invisible characters and typographic spaces', () => {

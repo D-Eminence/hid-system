@@ -31,9 +31,10 @@ describe('the sensitivity check of a whole review (S5)', () => {
 
   const readAs = (test: string, value: string, unit?: string) =>
     readingParts({ ...page([]), items: [{ kind: 'lab_result', fields: { test, value, unit } }] });
-  it.each([['Hb', 'AS'], ['Hb', 'SS'], ['Hep', 'B pos'], ['Retro', 'Positive'], ['Viral', 'load 20'],
-    ['Haemoglobin', 'AS'], ['Sero', '+ve']])('reads a test and its result as one line, as read and as saved: %s, %s', async (test, value) => {
-    expect(await sensitivityOf([[test], [value]])).toBe('clean');
+  it.each([['Hb', 'AS'], ['Hb', 'SS'], ['Hep', 'B pos'], ['Retro', 'Positive'], ['Retro', 'N/R'],
+    ['Viral', 'load 20'], ['Haemoglobin', 'AS'], ['Sero', '+ve'], ['PT', '+ve']])('reads a test and its result as one line, as read and as saved: %s, %s', async (test, value) => {
+    // ("Retro" alone is on the list; the others only with their result.)
+    expect(await sensitivityOf([[test], [value]])).toBe(test === 'Retro' ? 'sensitive' : 'clean');
     expect(await sensitivityOf(readAs(test, value))).toBe('sensitive');
     for (const saved of [{ testName: test, valueText: value }, { testName: test, value }]) {
       expect(await sensitivityOf([savedLabLines({ observations: [saved] })])).toBe('sensitive');

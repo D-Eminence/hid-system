@@ -283,7 +283,7 @@ begin
     from (values
       ('ocr.record_correction_observations(uuid,jsonb)', '6e8a1d048b4c8ca6afb687bc9e696e60'),
       ('ocr.purge_worker_source_document(uuid,integer,text)', 'b72d21e81fa6f443294720ba896c6ec4'),
-      ('ocr.learning_value_sensitive(text)', '5e1bd3a7c457a8561893dc4757c28187'),
+      ('ocr.learning_value_sensitive(text)', '26a395c3ea1abe587269290354a0ee12'),
       ('ocr.learning_plain_value(text)', 'baa4043dc12d783c978c1972caeeac2b'),
       ('ocr.learning_item_teaches(uuid,text,text)', '80f5de37ae4fc7350ba3cfdda94ace41'),
       ('ocr.learning_review_document(uuid)', '29e6213b68ff8f182edeccdde76b358f'),
@@ -496,15 +496,17 @@ as $$
 $$;
 
 -- Whether any reading, review or confirmation of a document, or its file's
--- name, touches a sensitive class. The
--- OCR functions' owner reads the session facility's rows. Granted to no role.
+-- name, touches a sensitive class. Each different text is looked at once
+-- (union, materialized), however many reviews repeat their reading: ocr-api
+-- allows the statement 3 seconds. The OCR functions' owner reads the session
+-- facility's rows. Granted to no role.
 create function ocr.reading_document_sensitive(requested_document_id uuid)
 returns boolean
 language sql stable
 set search_path = pg_catalog, ocr, pg_temp
 as $$
-  select exists (
-    select 1
+  with texts as materialized (
+    select read_text.value
       from ocr.jobs job
       join ocr.extractions extraction on extraction.job_id = job.id
       cross join lateral (
@@ -529,9 +531,9 @@ as $$
             union all select string_agg(line.value ->> 'text', ' ' order by line.ordinal)
               from jsonb_array_elements(case when jsonb_typeof(page -> 'lines') = 'array'
                 then page -> 'lines' else '[]'::jsonb end) with ordinality line(value, ordinal)) texts(value)) read_text(value)
-     where job.document_id = requested_document_id and ocr.learning_value_sensitive(read_text.value))
-  or exists (
-    select 1
+     where job.document_id = requested_document_id
+    union
+    select held.value
       from ocr.validations validation
       join ocr.jobs job on job.id = validation.job_id
       cross join lateral jsonb_path_query(jsonb_build_array(validation.accepted_fields, validation.rejected_fields,
@@ -541,14 +543,14 @@ as $$
         select entry #>> '{}' where jsonb_typeof(entry) = 'string'
         union all select regexp_replace(field.name, '([a-z0-9])([A-Z])', '\1 \2', 'g')
           from jsonb_object_keys(case when jsonb_typeof(entry) = 'object' then entry else '{}'::jsonb end) field(name)) held(value)
-     where job.document_id = requested_document_id and ocr.learning_value_sensitive(held.value))
-  or exists (
-    select 1
+     where job.document_id = requested_document_id
+    union
+    select noted.value
       from ocr.patient_confirmations confirmation
       join ocr.jobs job on job.id = confirmation.job_id
-     where job.document_id = requested_document_id
-       and (ocr.learning_value_sensitive(confirmation.reason)
-         or ocr.learning_value_sensitive(confirmation.evidence_reference)))
+      cross join lateral (values (confirmation.reason), (confirmation.evidence_reference)) noted(value)
+     where job.document_id = requested_document_id)
+  select exists (select 1 from texts where ocr.learning_value_sensitive(texts.value))
   -- The name the file was uploaded under. A document that cannot be seen here is not known to be clean.
   or not exists (
     select 1 from ehr.documents document

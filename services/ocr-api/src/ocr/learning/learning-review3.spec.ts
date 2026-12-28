@@ -207,14 +207,17 @@ describe('sensitive words where nobody looked (P2)', () => {
   });
 });
 
-describe('the sensitive list v7 (P1)', () => {
+describe('the sensitive list (P1)', () => {
   it.each(['HlV', 'H1V +ve', 'H.l.V', 'AlDS', 'exposed infant', 'DBS for PCR', 'C-section', 'PT +ve', '12/40', 'attempted hanging',
     'wants to die', 'cut wrist', 'self inflicted', 'drank kerosene', 'rat poison', 'Tarin fuka', 'sputum smear +ve', 'Juna biyu', 'Oyun',
     'Hears voices', 'referred to Aro', 'Forced sex', 'Slapped by husband', 'Injecting drug user', 'crystal meth', 'Chancroid',
     'partner to be treated', 'Oxytocin 10 IU', 'MSM', 'FSW', 'sex worker', 'PITC', 'HEI', 'EMCS', 'ELCS', 'lochia',
-    'amenorrhoea', 'missed period', 'sperm count', 'LGV', 'candidiasis', 'organophosphate', 'OP poisoning', 'rehab', 'NAI'])(
+    'amenorrhoea', 'missed period', 'sperm count', 'LGV', 'candidiasis', 'organophosphate', 'OP poisoning', 'rehab centre', 'NAI',
+    'PT positive today', 'PT + today', 'Hanged at home', 'Slit wrists at work', 'HEI 12 weeks old', 'Admitted at Aro ward 3', 'Injects drugs into arm'])(
     'finds "%s"', (text) => { expect(textIsSensitive(`Plan: ${text}, review`)).toBe(true); });
   it.each(['BP 90/40', 'Co-trimoxazole 800/160', '1/4 tab', 'PT 12 seconds', 'PT/INR', 'pt seen', 'Aromatic', 'cut on finger',
-    'hanger', 'candid', 'folic acid taken', '80/400mg', 'took folic acid', 'rehabilitation', 'exposed skin'])(
+    'hanger', 'candid', 'folic acid taken', '80/400mg', 'took folic acid', 'rehabilitation', 'exposed skin',
+    'rehab', 'Aro Health Center', 'Candidate for surgery', 'BP 112/40', 'VA 20/40', 'PT +ve for mp', 'Kicked by a cow', 'Hei 1.65m',
+    'PT + INR', 'N/S hanged at 5pm', 'Cut wrist while cooking', '5 Lantoro Road, Aro, Abeokuta', 'Getting high BP readings'])(
     'leaves "%s" alone', (text) => { expect(textIsSensitive(`Plan: ${text}, review`)).toBe(false); });
 });

@@ -153,7 +153,8 @@ so are the plain words of the conditions one letter out.
 The database also looks at the file's name and the patient confirmations. The list
 is not enough by itself: the owner and the DPO decide what goes with it before
 collection from real records (contract, section 57).
-v5 to v7 widen the word list after the reviews of 2026-12-28; v4 added
+v5 to v8 widen the word list after the reviews of 2026-12-28 (v8 also leaves alone what
+is ordinary beside such a word, and lists no place, person or hospital alone but Depo and Oyun); v4 added
 six classes (hepatitis B and C, sexually transmitted infections, pregnancy and
 fertility, violence, dependence, self-harm), agreed by the owner and the DPO,
 28 December 2026. The check (`sensitivity-check.ts`) looks at every text of the

@@ -897,7 +897,7 @@ select pg_temp.corrections_check('no runtime role may run the helpers or the tri
                    'MEMBER')
                  and has_function_privilege(role_row.oid, fn, 'EXECUTE')));
 
--- 8. The list itself (hid.ocr.sensitive/v7) is checked in ocr-correction-observations.integration.sql, term by term.
+-- 8. The list itself (hid.ocr.sensitive/v8) is checked in ocr-correction-observations.integration.sql, term by term.
 
 -- 9. Whether the session's facility holds fictional records only (sealed demo or QA tenant): asked by the OCR API
 -- in its test_facilities mode. Clinic B is made a fictional QA facility here; clinic A stays an ordinary one.
