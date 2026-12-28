@@ -102,6 +102,8 @@ export interface RegistrationCaseResult {
  * member who started it, or an approver here) also gets the person it is about
  * and who started it, so an approver who opens it by its reference can compare
  * that person with the patients listed, and knows whether they may decide it.
+ * The sex goes to approvers only: they register the patient with it, and it can
+ * be the NIN record's (Q108), which the desk's answers never tell.
  */
 export interface RegistrationCaseDetail extends RegistrationCaseResult {
   fullName?: string;
@@ -244,7 +246,7 @@ const CASE_STARTER_JOINS = `left join identity.staff_facility_memberships starte
           and starter.account_id = starter_membership.account_id
          left join auth.accounts starter_account on starter_account.id = starter.account_id`;
 
-/** Who a case under review is about, and who started it: the list's fields, and the sex the NIN service or the desk gave. */
+/** Who a case under review is about, and who started it: the list's fields, and the sex kept on the case. */
 const CASE_PERSON_SQL = `select
            registration.full_name,
            registration.dob::text as dob,
@@ -575,8 +577,8 @@ export class NinRegistrationService {
     return this.database.withTransaction(context, async (client) => {
       const row = await this.loadCase(client, caseId);
       const createdByMe = row.created_by_account_id === context.actor.accountId;
-      const showsPerson = row.status === 'review_required'
-        && (createdByMe || context.actor.permissions.includes('identity.registration.approve'));
+      const approver = context.actor.permissions.includes('identity.registration.approve');
+      const showsPerson = row.status === 'review_required' && (createdByMe || approver);
       await this.audit.recordWithClient(client, {
         correlationId: context.correlationId,
         actorType: 'staff',
@@ -591,16 +593,13 @@ export class NinRegistrationService {
         outcome: 'success',
         purposeOfUse: context.purposeOfUse,
         details: { status: row.status, candidatesShown: row.status === 'review_required'
-          && (row.identity_evidence !== 'none' || (context.actor.permissions.includes('identity.registration.approve')
-            && !createdByMe)), personShown: showsPerson },
+          && (row.identity_evidence !== 'none' || (approver && !createdByMe)), personShown: showsPerson },
       });
       // 0130 (owner Q106): for a registration without a NIN, only an approver
       // who did not start the case sees who might be the same person; the
       // desk sees the outcome only.
       const showsCandidates = row.status === 'review_required'
-        && (row.identity_evidence !== 'none'
-          || (context.actor.permissions.includes('identity.registration.approve')
-            && !createdByMe));
+        && (row.identity_evidence !== 'none' || (approver && !createdByMe));
       const candidates = showsCandidates ? (await client.query<{
         patientId: string; fullName: string; dateOfBirth: string | null;
       }>(`select patient.id::text as "patientId", patient.full_name as "fullName", patient.dob::text as "dateOfBirth"
@@ -614,7 +613,7 @@ export class NinRegistrationService {
         ...(person ? {
           fullName: person.full_name,
           dateOfBirth: person.dob,
-          gender: person.gender,
+          ...(approver ? { gender: person.gender } : {}),
           createdByMe,
           createdByMembershipId: person.created_by_membership_id,
           createdByName: person.created_by_name ?? null,

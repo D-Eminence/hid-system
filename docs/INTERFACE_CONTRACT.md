@@ -1099,17 +1099,20 @@ patient only by an approver who did not start the case. An approver who started
 it gets 403 `REGISTRATION_REVIEW_SECOND_PERSON_REQUIRED` ("Another approver must
 decide this registration, because you started it."), audited with outcome
 `denied`. A screen offers it to a caller with `identity.registration.approve`
-when `createdByMe` is false, on the list item or on the case. So a facility needs
-a second approver to use it.
-The decision is final: until patient merge exists, a patient registered this way
-cannot be joined to one of those listed.
+when `createdByMe` is false, on the list item or on the case. One approver is
+enough for a case the desk started; a case an approver started needs another
+approver at the facility.
+The decision is final: no route undoes it, and patient merge (ID-8) does not take
+a patient registered with a NIN into another record.
 While a case is under review, `GET registration-cases/:caseId` also answers
-`fullName`, `dateOfBirth`, `gender`, `createdByMe`, `createdByMembershipId` and
-`createdByName` (as in the list, SX-10) to the member who started it and to
-callers with `identity.registration.approve`, with or without a NIN. Nobody else
-gets these fields. The read's audit row says so as `personShown`, without the
-details.
-The request does not change: `expectedVersion`, `purpose` and the written
+`fullName`, `dateOfBirth`, `createdByMe`, `createdByMembershipId` and
+`createdByName`, as in the list (SX-10), to the member who started it and to
+callers with `identity.registration.approve`, with or without a NIN. Those
+callers also get `gender`, which the list does not have: the sex kept on the case
+(the desk's, or the NIN record's when the desk gave none; `null` when there is
+none), which `approve-new` gives the new patient. Nobody else gets these fields.
+The read's audit row says so as `personShown`, without the details.
+The `approve-new` request does not change: `expectedVersion`, `purpose` and the written
 `reason` (8 to 500 characters), which the case and its event keep. After a
 review, the audit row keeps the reason too, and the event and the audit row say
 that it was a review and how many patients were listed. The listed patients are
@@ -6986,7 +6989,8 @@ The case keeps the desk's spelling of the name (it equals the record's but
 for letter case and spacing) and the desk's sex, or the record's when the desk
 gave none and the record's is known and not "unknown". The case keeps nothing
 else from the record but QoreID's reference; the desk's answers, audit rows
-and logs never name the record's details. QoreID's answer itself is kept by
+and logs never name the record's details (an approver who opens a case under
+review sees the sex kept on it, 0177). QoreID's answer itself is kept by
 0137's guard, encrypted, as on every path (docs/QOREID_VERIFICATION_CONTRACT.md,
 "One QoreID check per NIN"): the NIN-only record (name, date of birth, sex,
 and the middle name, phone, home address and photo when QoreID sends them) for
@@ -7547,8 +7551,10 @@ member who started a case, and the read needs no migration (Identity's runtime
 already reads `identity.staff_facility_memberships`, `identity.staff` and
 `auth.accounts`, none under row-level security). No NIN digits are read or
 returned (not even the last four), and candidates are not listed; open one
-case for them. While a case is under review, opening it also answers these
-fields to the member who started it and to approvers (0177).
+case for them. While a case is under review, opening it also answers
+`fullName`, `dateOfBirth`, `createdByMe`, `createdByMembershipId` and
+`createdByName` to the member who started it and to approvers (0177, section
+8).
 
 Audit: one `identity.registration-case.list` row per answer, outcome
 `success`, details `{ view, status, page: "first" | "next", count, caseIds,

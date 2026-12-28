@@ -2,9 +2,9 @@
   "schema": "hid.schema-compatibility/v1",
   "backward_compatible": true,
   "reviewed_by": "",
-  "review_reference": "UNSIGNED DRAFT: reviewed_by stays empty until the owner signs 0177_registration_second_approval.sql at 760443f2be135ba0093259592663c7b0ff2b774e2c9e5504bd491f54e5bbff12 and this declaration. Numbered 0177 by the coordinator on 28 December 2026 (#258), after 0172 to 0176; it was provisional 0226. A NIN registration case under review may be decided a new patient by an approver who did not start it, with a written reason, as a registration without a NIN already can (0130). It replaces the body of identity.validate_registration_case_write() (one added transition) and alters two insert policies, patients_registration_insert and patient_identifiers_registration_insert. No table, column, index, permission or grant changes, no row is written, and runtime-grants.sql is not changed. The identity-api that is live refuses the decision itself before it writes, so nothing changes until this release's identity-api runs.",
+  "review_reference": "UNSIGNED DRAFT: reviewed_by stays empty until the owner signs 0177_registration_second_approval.sql at d79fe75db1c3cc69eb7e606b99511d799bc6696276721dfef0a6d6ba0c266b10 and this declaration. Numbered 0177 by the coordinator on 28 December 2026 (#258), after 0172 to 0176; it was provisional 0226. A NIN registration case under review may be decided a new patient by an approver who did not start it, with a written reason, as a registration without a NIN already can (0130). It replaces the body of identity.validate_registration_case_write() (one added transition) and alters two insert policies, patients_registration_insert and patient_identifiers_registration_insert. No table, column, index, permission or grant changes, no row is written, and runtime-grants.sql is not changed. The identity-api that is live refuses the decision itself before it writes, so nothing changes until this release's identity-api runs.",
   "evidence": "PENDING",
   "files": {
-    "services/ehr-api/database/migrations/0177_registration_second_approval.sql": "760443f2be135ba0093259592663c7b0ff2b774e2c9e5504bd491f54e5bbff12"
+    "services/ehr-api/database/migrations/0177_registration_second_approval.sql": "d79fe75db1c3cc69eb7e606b99511d799bc6696276721dfef0a6d6ba0c266b10"
   }
 }

@@ -579,7 +579,8 @@ test('0177\'s two busy refusals, read from the file, are ones the dry run retrie
   const refusals = await busyRefusalsOf(file);
   const sql = await readFile(path.join(scripts, '../database/migrations', file), 'utf8');
   assert.equal(refusals.length, (sql.match(/errcode = '55P03'/g) ?? []).length, 'every 55P03 the file raises is read here');
-  const tables = 'identity.patients or identity.patient_identifiers';
+  const tables = 'identity.patients, identity.patient_identifiers, identity.registration_cases or '
+    + 'identity.registration_case_candidates';
   assert.deepEqual(refusals, [
     `0177: ${tables} is busy, and this transaction already holds an earlier migration's locks, so it does not wait; `
       + `nothing applied; ${tail}`,
@@ -590,4 +591,12 @@ test('0177\'s two busy refusals, read from the file, are ones the dry run retrie
     assert.equal(isBusyRefusal(new MigrationFileError('0168_order_notices.sql', databaseError('55P03', message))), false);
     assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('57014', message))), false);
   }
+  // pg_get_expr opens the policies' tables and those they read: printed before the locks, behind DDL on one of the
+  // four, they would wait for the runner's lock_timeout and fail with the server's message, which is not retried.
+  const handler = sql.indexOf('exception when lock_not_available then');
+  for (const lock of ['lock table identity.registration_cases, identity.registration_case_candidates in access share mode nowait;',
+    'lock table identity.patients, identity.patient_identifiers in access exclusive mode nowait;']) {
+    assert.ok(sql.indexOf(lock) > 0 && sql.indexOf(lock) < handler, lock);
+  }
+  assert.ok(sql.indexOf('pg_get_expr(') > handler, 'no policy is printed before the locks');
 });

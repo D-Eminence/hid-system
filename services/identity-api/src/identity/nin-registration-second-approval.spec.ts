@@ -117,9 +117,8 @@ describe('reading a registration under review by its reference (0177)', () => {
     purposeOfUse: 'healthcare-operations' }) as unknown as DataAccessContext;
   const person = { full_name: 'Ngozi Fictional', dob: '1990-03-04', gender: 'female', created_by_membership_id: membership,
     created_by_name: 'Ada Desk' };
-  const shown = { fullName: 'Ngozi Fictional', dateOfBirth: '1990-03-04', gender: 'female', createdByMembershipId: membership,
-    createdByName: 'Ada Desk' };
-  const fields = [...Object.keys(shown), 'createdByMe'];
+  const shown = { fullName: 'Ngozi Fictional', dateOfBirth: '1990-03-04', createdByMembershipId: membership, createdByName: 'Ada Desk' };
+  const fields = [...Object.keys(shown), 'createdByMe', 'gender'];
 
   async function read(accountId: string, permissions: string[], row: Record<string, unknown> = {}) {
     const statements: string[] = [];
@@ -140,7 +139,7 @@ describe('reading a registration under review by its reference (0177)', () => {
 
   it('gives an approver the person and who started it, beside the patients listed', async () => {
     const { answer, audited } = await read(reader, [write, approve]);
-    expect(answer).toMatchObject({ ...shown, createdByMe: false,
+    expect(answer).toMatchObject({ ...shown, gender: 'female', createdByMe: false,
       candidates: [{ patientId: 'listed', fullName: 'Listed First', dateOfBirth: '1990-03-04' }] });
     // The audit row says that they were shown, never the details.
     expect(audited.details).toEqual({ status: 'review_required', candidatesShown: true, personShown: true });
@@ -152,12 +151,23 @@ describe('reading a registration under review by its reference (0177)', () => {
       answer: { ...shown, createdByMe: true, candidates: [] } });
   });
 
+  it('never tells the desk the sex, which can be the NIN record\'s (Q108)', async () => {
+    const { answer } = await read(starter, [write]);
+    expect(answer).not.toHaveProperty('gender');
+  });
+
+  it('gives another approver the person on a case without a NIN too', async () => {
+    const { answer } = await read(reader, [write, approve], { identity_evidence: 'none', nin_verified: false });
+    expect(answer).toMatchObject({ ...shown, gender: 'female', createdByMe: false, candidates: [{ patientId: 'listed' }] });
+  });
+
   it.each([
-    ['another member of the desk', [write], {}],
-    ['an approver, once the case is decided', [write, approve], { status: 'approved_new_identity' }],
-    ['an approver, when nobody is listed', [write, approve], { status: 'pending_new_identity_approval', candidate_count: '0' }],
-  ])('gives %s nothing more than before', async (_who, permissions, row) => {
-    const { answer, statements, audited } = await read(reader, permissions, row);
+    ['another member of the desk', reader, [write], {}],
+    ['an approver, once the case is decided', reader, [write, approve], { status: 'approved_new_identity' }],
+    ['the member who started it, once the case is decided', starter, [write], { status: 'approved_new_identity' }],
+    ['an approver, when nobody is listed', reader, [write, approve], { status: 'pending_new_identity_approval', candidate_count: '0' }],
+  ])('gives %s nothing more than before', async (_who, account, permissions, row) => {
+    const { answer, statements, audited } = await read(account, permissions, row);
     for (const field of fields) expect(answer).not.toHaveProperty(field);
     expect(statements.some((sql) => sql.includes('registration.full_name'))).toBe(false);
     expect(audited.details).toMatchObject({ personShown: false });

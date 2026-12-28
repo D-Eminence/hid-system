@@ -40,7 +40,9 @@
 -- No table, column, index, permission or grant changes; runtime-grants.sql is
 -- not touched. No row is written.
 --
--- Locks: ALTER POLICY takes ACCESS EXCLUSIVE on identity.patients and
+-- Locks: ACCESS SHARE on identity.registration_cases and
+-- identity.registration_case_candidates (the policies read them) and, for ALTER
+-- POLICY, ACCESS EXCLUSIVE on identity.patients and
 -- identity.patient_identifiers, held to commit: a few milliseconds. NOWAIT, 50
 -- attempts 100 ms apart (about 5 seconds), else 55P03 "...stayed busy for 5
 -- seconds; nothing applied; run the release again at a quieter time". When this
@@ -113,6 +115,34 @@ begin
                     and trigger_row.tgname = 'registration_cases_validate_write' and trigger_row.tgenabled = 'O') then
     raise exception using errcode = '55000', message = '0177: registration_cases_validate_write is not as 0011 made it';
   end if;
+  select format('%s|%s|%s|%s|%s', proc.proowner, proc.proacl, proc.prosecdef, proc.provolatile, proc.proconfig)
+    into attributes_before from pg_proc proc where proc.oid = validate;
+
+  -- 0b. Locks (see Locks).
+  loop
+    attempt := attempt + 1;
+    begin
+      lock table identity.registration_cases, identity.registration_case_candidates in access share mode nowait;
+      lock table identity.patients, identity.patient_identifiers in access exclusive mode nowait;
+      exit;
+    exception when lock_not_available then
+      if holding then
+        raise exception using errcode = '55P03',
+          message = '0177: identity.patients, identity.patient_identifiers, identity.registration_cases or '
+            || 'identity.registration_case_candidates is busy, and this transaction already holds an earlier '
+            || 'migration''s locks, so it does not wait; nothing applied; run the release again at a quieter time';
+      end if;
+      if attempt >= 50 then
+        raise exception using errcode = '55P03',
+          message = '0177: identity.patients, identity.patient_identifiers, identity.registration_cases or '
+            || 'identity.registration_case_candidates stayed busy for 5 seconds; nothing applied; run the release again '
+            || 'at a quieter time';
+      end if;
+      perform pg_sleep(0.1);
+    end;
+  end loop;
+
+  -- 0c. The two policies, under the locks: printing them opens the tables they read.
   select string_agg(expected.policy_name, ', ') into mismatch
     from (values
       ('identity.patients'::regclass, 'patients_registration_insert', 'bfef38a6b4a4244c3788e3b4ae00a7a0'),
@@ -125,29 +155,6 @@ begin
   if mismatch is not null then
     raise exception using errcode = '55000', message = '0177: these policies are not as 0011 made them: ' || mismatch;
   end if;
-  select format('%s|%s|%s|%s|%s', proc.proowner, proc.proacl, proc.prosecdef, proc.provolatile, proc.proconfig)
-    into attributes_before from pg_proc proc where proc.oid = validate;
-
-  -- 0b. Locks (see Locks).
-  loop
-    attempt := attempt + 1;
-    begin
-      lock table identity.patients, identity.patient_identifiers in access exclusive mode nowait;
-      exit;
-    exception when lock_not_available then
-      if holding then
-        raise exception using errcode = '55P03',
-          message = '0177: identity.patients or identity.patient_identifiers is busy, and this transaction already holds '
-            || 'an earlier migration''s locks, so it does not wait; nothing applied; run the release again at a quieter time';
-      end if;
-      if attempt >= 50 then
-        raise exception using errcode = '55P03',
-          message = '0177: identity.patients or identity.patient_identifiers stayed busy for 5 seconds; nothing applied; '
-            || 'run the release again at a quieter time';
-      end if;
-      perform pg_sleep(0.1);
-    end;
-  end loop;
 
   -- 1. The case trigger.
   source := pg_get_functiondef(validate);
