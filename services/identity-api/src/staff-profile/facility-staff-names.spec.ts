@@ -69,17 +69,32 @@ describe('GET identity/facility-staff-names (SX-9)', () => {
   });
 
   it('reads only the request\'s facility, read only, names and nothing else', async () => {
-    const s = setup([{ membership_id: '40000000-0000-4000-8000-000000000002', name: 'Bola Fictional', current: true },
-      { membership_id: '40000000-0000-4000-8000-000000000003', name: null, current: false }]);
+    const s = setup([{ membership_id: '40000000-0000-4000-8000-000000000002', name: 'Bola Fictional', current: true,
+      registered_name: 'Bola Fictional' },
+    { membership_id: '40000000-0000-4000-8000-000000000003', name: null, current: false, registered_name: null },
+    { membership_id: '40000000-0000-4000-8000-000000000004', name: 'Chi Fictional', current: true,
+      registered_name: 'Chidinma Fictional' }]);
     const answer = await s.service.list(context, undefined);
     expect(s.withTransaction).toHaveBeenCalledWith(context, expect.any(Function), { readOnly: true });
     expect(s.query).toHaveBeenCalledWith(FACILITY_STAFF_NAMES_SQL, [FACILITY, null, FACILITY_STAFF_NAMES_LIMIT + 1]);
     expect(FACILITY_STAFF_NAMES_SQL).toMatch(/where membership\.facility_id = \$1::uuid/);
     expect(FACILITY_STAFF_NAMES_SQL).not.toMatch(/email|license_number|password|patient/);
     expect(answer).toEqual({ facilityId: FACILITY, complete: true, staff: [
-      { membershipId: '40000000-0000-4000-8000-000000000002', name: 'Bola Fictional', current: true },
-      { membershipId: '40000000-0000-4000-8000-000000000003', name: null, current: false },
+      { membershipId: '40000000-0000-4000-8000-000000000002', name: 'Bola Fictional', registeredName: 'Bola Fictional',
+        current: true },
+      { membershipId: '40000000-0000-4000-8000-000000000003', name: null, registeredName: null, current: false },
+      { membershipId: '40000000-0000-4000-8000-000000000004', name: 'Chi Fictional', registeredName: 'Chidinma Fictional',
+        current: true },
     ] });
+  });
+
+  it('answers the registered name beside the name the member uses (rename B), neither for a deleted login', () => {
+    // The staff record's full name, trimmed and never blank; the deleted-login rule is the name's own.
+    expect(FACILITY_STAFF_NAMES_SQL).toContain(
+      "case when account.status = 'deleted' then null else nullif(btrim(staff.full_name), '') end as registered_name");
+    // The answer's order still reads current, then name, then membership (columns 3, 2 and 1).
+    expect(FACILITY_STAFF_NAMES_SQL).toMatch(/membership_id,\s+case[\s\S]* as name,\s+\(membership\.active[\s\S]* as current,/);
+    expect(FACILITY_STAFF_NAMES_SQL).toContain('order by 3 desc, 2 nulls last, 1');
   });
 
   it('another facility is never read: the guard binds the facility and the controller passes only that', async () => {

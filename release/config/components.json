@@ -95,8 +95,8 @@
   ],
   "migration": {
     "first": "0001",
-    "last": "0172",
-    "count": 173,
+    "last": "0173",
+    "count": 174,
     "files": [
       {
         "name": "0001_platform_and_migration_control.sql",
@@ -789,6 +789,10 @@
       {
         "name": "0172_admin_dashboard_counts.sql",
         "sha256": "681dad2dfb2daf4367e58241541c88e833ce2713584751b1a9bc2a25b74a0a79"
+      },
+      {
+        "name": "0173_own_password_and_name.sql",
+        "sha256": "7a514f8472f6200af42eedbe77120c59cd273db8d362c740c39e2904100d19a0"
       }
     ]
   },

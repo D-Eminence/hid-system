@@ -2347,3 +2347,26 @@ grant execute on function identity.admin_activity_counts(integer), identity.admi
   to hid_identity_runtime, hid_schema_test_runtime;
 revoke all on function identity.admin_activity_counts(integer), identity.admin_message_failures(integer),
   identity.admin_activity_summary(integer) from public;
+
+-- Changing your own password while signed in and editing your own name
+-- (0173, SX-6; design note on hid-system#258, 26 November 2026, and the
+-- owner's decision of 7 December 2026), exactly as 0173 grants them: the
+-- password change, the name edit and the own profile version to the Identity
+-- runtime alone. The name rule auth.staff_person_name_acceptable and the
+-- record name identity.staff_record_name are executed by no role (the name
+-- edit and the readers 0173 replaces run them as their owner). The six
+-- readers keep the grants given above. No role has any privilege on
+-- auth.staff_name_changes or auth.password_change_requests (row-level
+-- security on, no policy: only the three functions, as their owner, use
+-- them).
+grant execute on function
+  auth.change_own_password(uuid, uuid, text, text, text, uuid, uuid, text, timestamptz, inet, text),
+  auth.change_own_display_name(text, bigint, text, uuid, inet, text),
+  auth.own_profile_version() to hid_identity_runtime;
+revoke all on function
+  auth.change_own_password(uuid, uuid, text, text, text, uuid, uuid, text, timestamptz, inet, text),
+  auth.change_own_display_name(text, bigint, text, uuid, inet, text),
+  auth.own_profile_version(),
+  auth.staff_person_name_acceptable(text),
+  identity.staff_record_name(text, text) from public;
+revoke all on auth.staff_name_changes, auth.password_change_requests from public;
