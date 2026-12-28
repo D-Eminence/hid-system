@@ -226,7 +226,16 @@ describe('registration without a NIN (0130, ID-2)', () => {
       expect((failure as DomainProblem).getStatus()).toBe(status);
       expect((failure as DomainProblem).code).toBe(code);
       expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
-        action: 'identity.registration.without-nin.review', outcome: 'denied', resourceId: caseId }));
+        action: 'identity.registration.without-nin.review', outcome: 'denied', resourceId: caseId, details: { code } }));
+    });
+
+    it('puts the patient chosen on record with a refused link', async () => {
+      const { service, audit } = setup([databaseError('55000', 'PATIENT_NOT_A_REVIEW_CANDIDATE')]);
+      const chosen = '0f9e8d7c-6b5a-4c3d-8e2f-1a0b9c8d7e6f';
+      await expect(service.review(caseId, 'link_existing', { expectedVersion: 1, reason: 'Checked the card at the desk', patientId: chosen },
+        'no-nin-review-key-03', context(approverAccount, ['identity.registration.approve']))).rejects.toMatchObject({ code: 'PATIENT_NOT_A_REVIEW_CANDIDATE' });
+      expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'identity.registration.without-nin.review',
+        outcome: 'denied', resourceId: caseId, details: { code: 'PATIENT_NOT_A_REVIEW_CANDIDATE', patientId: chosen } }));
     });
   });
 

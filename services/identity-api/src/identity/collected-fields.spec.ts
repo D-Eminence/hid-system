@@ -446,7 +446,7 @@ describe('the registration desk fields (0114)', () => {
         return { rows: [], rowCount: 0 };
       }) };
       const database = { withTransaction: jest.fn(async (_c: unknown, work: (c: unknown) => unknown) => work(client)) };
-      const registrations = new NinRegistrationService(database as never, { recordWithClient: jest.fn() } as never,
+      const registrations = new NinRegistrationService(database as never, { recordWithClient: jest.fn(), record: jest.fn() } as never,
         {} as never, {} as never, {} as never);
       await expect(registrations.linkExisting(caseId, { patientId, expectedVersion: 1,
         reason: 'Same person on review', purpose: 'healthcare-operations' } as never, 'link-key-0000000000002', context))

@@ -226,10 +226,11 @@ try {
   assert.equal(review.body.outcome, 'sent_for_review'); assert.equal(review.body.patient, undefined);
   assert(!JSON.stringify(review.body).includes(existingPatient) && !JSON.stringify(review.body).includes('Adaora'));
   const deskView = record(await as('desk', 'get', `registration-cases/${review.body.caseId}`).expect(200));
-  assert.deepEqual(deskView.body.candidates, []);
+  assert.deepEqual([deskView.body.candidates, deskView.body.candidatesShown], [[], false]);
   const approverView = record(await as('approver', 'get', `registration-cases/${review.body.caseId}`).expect(200));
   assert.deepEqual(approverView.body.candidates.map(card => card.patientId), [existingPatient]);
-  assert.deepEqual(Object.keys(approverView.body.candidates[0]).sort(), ['dateOfBirth', 'fullName', 'patientId']);
+  assert.deepEqual(Object.keys(approverView.body.candidates[0]).sort(), ['active', 'dateOfBirth', 'fullName', 'patientId']);
+  assert.deepEqual([approverView.body.candidates[0].active, approverView.body.candidatesShown], [true, true]);
   // Link-existing is always an approver's.
   record(await as('desk', 'post', `registration-cases/${review.body.caseId}/link-existing`)
     .set('Idempotency-Key', `runtime-desk-${run}-0004`).send({ patientId: existingPatient, expectedVersion: 1,
