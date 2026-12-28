@@ -3,8 +3,9 @@ import { z } from 'zod';
 import { ssoConfigurationIssues } from '../auth/sso/sso-config';
 
 /**
- * A per-volunteer outreach limit: a whole number from 1 to max; anything else
- * (unset, empty, 0, negative, fractional, too large, not a number) is the default.
+ * A bounded count limit (an outreach volunteer's, or patient sign-ups or NIN
+ * starts per network): a whole number from 1 to max; anything else (unset, empty, 0,
+ * negative, fractional, too large, not a number) is the default.
  */
 function outreachLimit(max: number, fallback: number) {
   return z.preprocess((value) => {
@@ -124,6 +125,29 @@ const environmentSchema = z.object({
   OTP_RESEND_COOLDOWN_SECONDS: z.coerce.number().int().min(10).max(600).default(60),
   OTP_RATE_WINDOW_SECONDS: z.coerce.number().int().min(60).max(86_400).default(900),
   OTP_RATE_MAX_REQUESTS: z.coerce.number().int().min(1).max(100).default(5),
+  // Patient sign-up without a NIN: network charges one public address may make
+  // per OTP_RATE_WINDOW_SECONDS, in a bucket of its own (owner, 18 Dec 2026:
+  // many people sign up at once behind one shared public address, so the
+  // per-network count cannot be the tight one). A sign-up and each code it
+  // asks for count once each. The per-email, per-enrollment and code-failure
+  // limits still apply unchanged, and the NIN path has its own network budget
+  // (NIN_START_NETWORK_MAX). An unset, empty or invalid value (not a whole
+  // number from 1 to 5000) falls back to the default, never to 0 or to no limit.
+  PATIENT_SIGNUP_NETWORK_MAX: outreachLimit(5000, 1000),
+  // Sign-up with a NIN: starts one public address may make per
+  // OTP_RATE_WINDOW_SECONDS (owner, 28 Dec 2026: its own higher limit). Much
+  // lower than PATIENT_SIGNUP_NETWORK_MAX, because a start with a NIN not
+  // checked before is a paid QoreID check. The codes these sign-ups ask for
+  // count apart, at three times this number, so they never use up starts.
+  // Turnstile and the per-contact, per-enrollment and code-failure limits are
+  // unchanged. An unset, empty or invalid value (not a whole number from 1 to
+  // 500) falls back to the default, never to 0 or to no limit.
+  NIN_START_NETWORK_MAX: outreachLimit(500, 60),
+  // The same starts per 24 hours (owner, 28 Dec 2026: 1,000 a day), so that a
+  // run of full windows is not 96 times the number above. A start refused by
+  // the short window does not count here. An unset, empty or invalid value
+  // (not a whole number from 1 to 50000) falls back to the default.
+  NIN_START_NETWORK_DAILY_MAX: outreachLimit(50_000, 1000),
   // One budget of wrong recovery codes per account, across its challenges and
   // purposes: the OTP_VERIFY_FAILURE_MAX-th wrong code within the window
   // suspends recovery for that account for one window, even for a correct

@@ -186,15 +186,17 @@ try {
   // No-show before the start time is refused.
   await assert.rejects(appointments.markNoShow(context('desk'), one.appointment.appointmentId, { expectedRowVersion: 1 },
     key('noshow-1')), refused('APPOINTMENT_NO_SHOW_TOO_EARLY'));
-  // A booking for two days on, cancelled; one more for that day stays booked (the call list).
-  const later = slot(48 * 60);
+  // A booking for two days on, cancelled; one more for that day stays booked (the call list). Both have a fixed Lagos
+  // time, so they fall on the same day whatever time this runs.
+  const callDay = lagosDay(slot(48 * 60));
+  const later = new Date(`${callDay}T12:00:00+01:00`).toISOString();
   const three = await appointments.book(context('desk'), { patientId: ids.p2, departmentCode: 'general_outpatient',
     startsAt: later, visitType: 'follow_up' }, key('book-3'));
   const cancelled = await appointments.cancel(context('desk'), three.appointment.appointmentId,
     { expectedRowVersion: 1, reason: 'The patient called to cancel' }, key('cancel-3'));
   assert.equal(cancelled.appointment.status, 'cancelled');
-  await appointments.book(context('desk'), { patientId: ids.p2, departmentCode: 'general_outpatient', startsAt: slot(48 * 60 + 60),
-    visitType: 'follow_up' }, key('book-4'));
+  await appointments.book(context('desk'), { patientId: ids.p2, departmentCode: 'general_outpatient',
+    startsAt: new Date(`${callDay}T13:00:00+01:00`).toISOString(), visitType: 'follow_up' }, key('book-4'));
   // Check-in (Q-APPT-6 A): p1 with the appointment as the basis; identity must be confirmed.
   await assert.rejects(appointments.checkIn(context('desk'), one.appointment.appointmentId,
     { expectedRowVersion: 1, identityConfirmed: false }, key('in-1-unconfirmed')), refused('APPOINTMENT_IDENTITY_NOT_CONFIRMED'));
@@ -230,7 +232,7 @@ try {
   assert(!/membership|basis/i.test(JSON.stringify(mine)));
   // The call list (identity runtime): the booked appointment with the phone this facility recorded; not the cancelled.
   const calls = await callList.list({ correlationId: `appointments-runtime-calls-${run}`, facilityId: ids.facility,
-    membershipId: ids.desk, purposeOfUse: 'direct-care', actor: { subject: subjects.desk } }, lagosDay(later), null, null);
+    membershipId: ids.desk, purposeOfUse: 'direct-care', actor: { subject: subjects.desk } }, callDay, null, null);
   const ours = calls.items.filter((item) => item.fullName === `Bayo Synthtwo${run}`);
   assert.equal(ours.length, 1);
   assert.deepEqual([ours[0].phone, ours[0].phoneSource], ['+2348030000009', 'facility_contact']);
