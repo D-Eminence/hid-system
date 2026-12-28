@@ -67,6 +67,19 @@ describe('Identity production database transport', () => {
     expect(getEnvironment()).toMatchObject({ NIN_START_NETWORK_MAX: 60, OTP_RATE_MAX_REQUESTS: 5 });
   });
 
+  it('gives the NIN start 1,000 a day per network by default, and falls back to it for an unset, empty or invalid value', () => {
+    production();
+    expect(getEnvironment().NIN_START_NETWORK_DAILY_MAX).toBe(1000);
+    for (const invalid of ['', '0', '-5', '2.5', 'abc', '50001', 'Infinity']) {
+      resetEnvironmentForTests();
+      process.env.NIN_START_NETWORK_DAILY_MAX = invalid;
+      expect(getEnvironment().NIN_START_NETWORK_DAILY_MAX).toBe(1000);
+    }
+    resetEnvironmentForTests();
+    process.env.NIN_START_NETWORK_DAILY_MAX = '2000';
+    expect(getEnvironment()).toMatchObject({ NIN_START_NETWORK_DAILY_MAX: 2000, NIN_START_NETWORK_MAX: 60 });
+  });
+
   it('gives the NIN start a per-network ceiling of 60 by default, and falls back to it for an unset, empty or invalid value', () => {
     production();
     expect(getEnvironment().NIN_START_NETWORK_MAX).toBe(60);

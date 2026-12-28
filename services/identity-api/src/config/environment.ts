@@ -143,6 +143,11 @@ const environmentSchema = z.object({
   // unchanged. An unset, empty or invalid value (not a whole number from 1 to
   // 500) falls back to the default, never to 0 or to no limit.
   NIN_START_NETWORK_MAX: outreachLimit(500, 60),
+  // The same starts per 24 hours (owner, 28 Dec 2026: 1,000 a day), so that a
+  // run of full windows is not 96 times the number above. A start refused by
+  // the short window does not count here. An unset, empty or invalid value
+  // (not a whole number from 1 to 50000) falls back to the default.
+  NIN_START_NETWORK_DAILY_MAX: outreachLimit(50_000, 1000),
   // One budget of wrong recovery codes per account, across its challenges and
   // purposes: the OTP_VERIFY_FAILURE_MAX-th wrong code within the window
   // suspends recovery for that account for one window, even for a correct

@@ -1431,13 +1431,40 @@ describe('PatientEnrollmentService', () => {
           expect(f.provider.verifyNin).toHaveBeenCalledTimes(1);
           expect(f.notification.deliver).toHaveBeenCalledTimes(1);
         }
-        // One bucket for the starts, one for the codes.
-        expect(buckets(rates, 'ip')).toEqual([60, 60]);
+        // One bucket for the starts, one for the starts of the day, one for the codes.
+        expect(buckets(rates, 'ip')).toEqual([60, 60, 60]);
         const refused = ninStart(rates);
-        await expect(refused.started).rejects.toMatchObject({ status: 429, code: 'ENROLLMENT_RATE_LIMITED' });
+        const refusal = await refused.started.catch((error: unknown) => error);
+        expect(refusal).toMatchObject({ status: 429, code: 'ENROLLMENT_RATE_LIMITED' });
+        expect((refusal as { extensions?: unknown }).extensions).toBeUndefined();
         expect(refused.f.provider.verifyNin).not.toHaveBeenCalled();
+        // The refused start is not counted for the day.
+        expect(buckets(rates, 'ip')).toEqual([60, 60, 61]);
         // Another address goes on.
         await expect(ninStart(rates, '192.0.2.44').started).resolves.toMatchObject({ progress: { stage: 'verify_contact' } });
+      });
+
+      it('refuses the 1,001st NIN start of a day from one address before the paid check, and says it is the day', async () => {
+        expect(getEnvironment().NIN_START_NETWORK_DAILY_MAX).toBe(1000);
+        const rates = new Map<string, EnrollmentRateRow>();
+        // Later windows: the short count has expired, the day's has not.
+        const age = (milliseconds: number) => rates.forEach((row) => {
+          row.window_started_at = new Date(row.window_started_at.getTime() - milliseconds); });
+        for (let index = 0; index < 1000; index += 1) {
+          if (index > 0 && index % 60 === 0) age(15 * 60_000 + 1);
+          await ninStart(rates).started;
+        }
+        age(15 * 60_000 + 1);
+        const refused = ninStart(rates);
+        await expect(refused.started).rejects.toMatchObject({ status: 429, code: 'ENROLLMENT_RATE_LIMITED',
+          extensions: { limit: 'day' } });
+        expect(refused.f.provider.verifyNin).not.toHaveBeenCalled();
+        // Sign-up without a NIN goes on there, and so do NIN starts elsewhere.
+        await expect(signUp(rates, 1)).resolves.toMatchObject({ progress: { stage: 'verify_contact' } });
+        await expect(ninStart(rates, '192.0.2.44').started).resolves.toMatchObject({ progress: { stage: 'verify_contact' } });
+        // 24 hours after the day's first start, the address starts again.
+        age(24 * 60 * 60_000);
+        await expect(ninStart(rates).started).resolves.toMatchObject({ progress: { stage: 'verify_contact' } });
       });
 
       it('keeps sign-ups, NIN starts and NIN codes in separate network budgets', async () => {
