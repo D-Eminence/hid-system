@@ -765,10 +765,12 @@ export class NinRegistrationService {
           const existing = await client.query('select 1 from identity.patient_identifiers where identifier_type = \'nin\' and lookup_hmac = $1 and verified and revoked_at is null limit 1', [row.nin_lookup_hmac]);
           if ((existing.rowCount ?? 0) > 0) throw new ConflictException('This NIN is already linked to a canonical patient');
           // 0177: nobody is registered as new past a match they were not shown. Opening the case lists it (getCase).
-          // The search takes 0130's lock on the date of birth first, as a desk registration without a NIN does, so of two
-          // registrations of one person at the same moment the second sees the patient the first made.
+          // Then once more under 0130's lock on the date of birth, for whoever was registered since: that lock is shared
+          // with the desk's registrations without a NIN, and the search can be slow, so only new patients are read under it.
+          const now = await this.findNewMatches(client, row);
           await client.query("select pg_advisory_xact_lock(hashtextextended('no-nin-registration-dob:' || $1::date::text, 0))", [row.dob]);
-          if ((await this.findNewMatches(client, row)).length > 0) {
+          const since = await this.findNewMatches(client, row, now.searched);
+          if (now.matches.length > 0 || since.matches.length > 0) {
             throw new DomainProblem(409, 'REGISTRATION_NEW_MATCH_FOUND', NEW_MATCH_MESSAGE);
           }
           const patientId = randomUUID();
@@ -1052,20 +1054,24 @@ export class NinRegistrationService {
    * 0177: the patients the search finds for an undecided NIN case now who are
    * not listed for it. The rule is findCandidates' (nobody with another date
    * of birth reaches its score), over every active patient with the case's
-   * date of birth, and all of them, however many are listed already.
+   * date of birth, and all of them, however many are listed already. The
+   * patients an earlier search read (`searched`) are not read again.
    */
-  private async findNewMatches(client: PoolClient, row: CaseDataRow) {
+  private async findNewMatches(client: PoolClient, row: CaseDataRow, searched: readonly string[] = []) {
     const people = await client.query<CandidateRow & { listed: boolean }>(
       `select patient.id::text, patient.first_name, patient.last_name, patient.full_name, patient.dob::text,
               exists (select 1 from identity.registration_case_candidates candidate
                        where candidate.case_id = $2 and candidate.patient_id = patient.id) as listed
          from identity.patients patient
-        where patient.status = 'active' and patient.dob = $1::date
+        where patient.status = 'active' and patient.dob = $1::date and patient.id <> all($3::uuid[])
         order by patient.created_at desc, patient.id`,
-      [row.dob, row.id],
+      [row.dob, row.id, searched],
     );
-    return rankCandidates(people.rows.filter((person) => !person.listed),
-      { firstName: row.first_name, lastName: row.last_name, dateOfBirth: row.dob }, Infinity);
+    return {
+      matches: rankCandidates(people.rows.filter((person) => !person.listed),
+        { firstName: row.first_name, lastName: row.last_name, dateOfBirth: row.dob }, Infinity),
+      searched: people.rows.map((person) => person.id),
+    };
   }
 
   /**
@@ -1077,12 +1083,12 @@ export class NinRegistrationService {
     const row = await this.loadCaseForUpdate(client, caseId);
     // Decided while this waited for the case.
     if (!UNDECIDED.has(row.status)) return 0;
-    const matches = await this.findNewMatches(client, row);
+    const { matches } = await this.findNewMatches(client, row);
     if (matches.length === 0) return 0;
     let listed = 0;
     for (const match of matches) {
-      // Still active as this is written: the policy asks for that too, and would refuse the whole reading of the case for
-      // a patient who was merged or closed since the search.
+      // Not a patient who was merged or closed since the search: the policy asks for an active one too, and would refuse the
+      // whole reading of the case.
       const written = await client.query(
         `insert into identity.registration_case_candidates (case_id, patient_id, match_score, match_reasons)
          select $1::uuid, patient.id, $3::smallint, $4::jsonb

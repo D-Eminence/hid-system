@@ -30,7 +30,8 @@ describe('approving a NIN registration under review as a new patient (0177)', ()
     permissions: ['identity.registration.approve'], facility: { organizationId: 'organization' } }, facilityId: 'facility',
     membershipId: 'membership', correlationId: 'correlation', purposeOfUse: 'healthcare-operations' }) as unknown as DataAccessContext;
 
-  function setup(row: Record<string, unknown>, ninHeld = false, people: unknown[] = []) {
+  /** `meanwhile`: who was registered by the time the lock on the date of birth is held. */
+  function setup(row: Record<string, unknown>, ninHeld = false, people: Array<{ id: string }> = [], meanwhile: Array<{ id: string }> = []) {
     const statements: Array<{ sql: string; values: unknown[] }> = [];
     let stored: Record<string, unknown> = { id: caseId, status: 'review_required', row_version: '1', resolved_patient_id: null,
       resolved_hid_code: null, candidate_count: '2', created_by_account_id: starter, first_name: 'Ngozi', last_name: 'Fictional',
@@ -41,7 +42,11 @@ describe('approving a NIN registration under review as a new patient (0177)', ()
       const text = sql.replace(/\s+/g, ' ').trim();
       statements.push({ sql: text, values });
       if (/^select 1 from identity\.patient_identifiers/.test(text)) return { rows: [], rowCount: ninHeld ? 1 : 0 };
-      if (PEOPLE.test(text)) return { rows: people, rowCount: people.length };
+      if (PEOPLE.test(text)) {
+        const rows = [...people, ...(statements.some(({ sql: sent }) => sent.includes('no-nin-registration-dob:')) ? meanwhile : [])]
+          .filter(({ id }) => !(values[2] as string[]).includes(id));
+        return { rows, rowCount: rows.length };
+      }
       if (/^update identity\.registration_cases/.test(text)) {
         stored = { ...stored, status: 'approved_new_identity', row_version: '2', resolved_patient_id: values[0], resolved_hid_code: 'HID-QX2K2M' };
       }
@@ -133,10 +138,16 @@ describe('approving a NIN registration under review as a new patient (0177)', ()
     const { service, statements } = setup({}, false, [human('listed', 'Ngozi', 'Fictional', true), human('someone', 'Tunde', 'Other')]);
     await expect(service.approveNew(caseId, input, key, context(approver))).resolves.toMatchObject({ status: 'approved_new_identity' });
     const search = statements.find(({ sql }) => PEOPLE.test(sql))!;
-    expect(search.values).toEqual(['1990-03-04', caseId]);
+    expect(search.values).toEqual(['1990-03-04', caseId, []]);
     // The database suite runs the same search, word for word, as the approver.
     expect(suite).toContain(`prepare people_now as ${search.sql};`);
     expect(search.sql).not.toMatch(/ limit /);
+  });
+
+  it('refuses a case whose match was registered while it waited for that lock', async () => {
+    const { service, wrote } = setup({}, false, [human('listed', 'Ngozi', 'Fictional', true)], [human('since', 'Ngozi', 'Fictional')]);
+    await expect(service.approveNew(caseId, input, key, context(approver))).rejects.toMatchObject({ code: 'REGISTRATION_NEW_MATCH_FOUND' });
+    expect(wrote()).toEqual([]);
   });
 
   it('finds whoever is not listed, however many are and however well they match', async () => {
@@ -148,12 +159,15 @@ describe('approving a NIN registration under review as a new patient (0177)', ()
     }
   });
 
-  it('searches after 0130\'s lock on the date of birth, as a desk registration without a NIN does', async () => {
-    const { service, statements } = setup({});
+  it('searches again under 0130\'s lock on the date of birth, only for whoever was registered since', async () => {
+    const { service, statements } = setup({}, false, [human('listed', 'Ngozi', 'Fictional', true), human('someone', 'Tunde', 'Other')]);
     await service.approveNew(caseId, input, key, context(approver));
     const locked = statements.findIndex(({ sql }) => sql.includes("pg_advisory_xact_lock(hashtextextended('no-nin-registration-dob:'"));
     expect(statements[locked]!.values).toEqual(['1990-03-04']);
-    expect(statements.findIndex(({ sql }) => PEOPLE.test(sql))).toBe(locked + 1);
+    const searches = statements.flatMap(({ sql, values }, index) => (PEOPLE.test(sql) ? [{ index, sql, values }] : []));
+    expect(searches.map(({ index }) => index)).toEqual([locked - 1, locked + 1]);
+    expect(searches[1]!.sql).toBe(searches[0]!.sql);
+    expect(searches[1]!.values).toEqual(['1990-03-04', caseId, ['listed', 'someone']]);
     // 0130 takes it with the same key.
     expect(withoutNin).toContain("pg_advisory_xact_lock(hashtextextended('no-nin-registration-dob:' || requested_dob::text, 0))");
   });
@@ -226,6 +240,7 @@ describe('linking a NIN registration to a listed patient', () => {
       at(statements, 'insert into identity.patient_identifiers'), statements.findIndex(({ sql }) => sql.includes('has_another_nin'))];
     expect(statements[locked]!.values).toEqual([patientId]);
     expect(statements[asked]!.values).toEqual([patientId, 'a'.repeat(64)]);
+    expect(statements[asked]!.sql).toContain('identifier.lookup_hmac <> $2 and identifier.verified and identifier.revoked_at is null');
     expect([added, asked]).toEqual([locked + 1, locked + 2]);
   });
 
@@ -346,7 +361,7 @@ describe('reading a registration under review by its reference (0177)', () => {
       { sql: expect.stringMatching(/^insert into identity\.registration_case_events .*'review_required'/), values: [caseId, account,
         'membership', 'facility', JSON.stringify({ newlyListed: 1, candidateCount })] },
     ]);
-    // The database suite sends the same two writes.
+    // The database suite writes the same columns, and sends the same update.
     expect(suite).toContain(written[0]!.sql.replace(/ select .*/, ''));
     expect(written[0]!.sql).toMatch(/from identity\.patients patient where patient\.id = \$2::uuid and patient\.status = 'active'$/);
     expect(suite).toContain("set status = 'review_required', row_version = row_version + 1, updated_at = clock_timestamp()");

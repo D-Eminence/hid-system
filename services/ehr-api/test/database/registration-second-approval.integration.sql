@@ -321,14 +321,14 @@ prepare people_now as select patient.id::text, patient.first_name, patient.last_
               exists (select 1 from identity.registration_case_candidates candidate
                        where candidate.case_id = $2 and candidate.patient_id = patient.id) as listed
          from identity.patients patient
-        where patient.status = 'active' and patient.dob = $1::date
+        where patient.status = 'active' and patient.dob = $1::date and patient.id <> all($3::uuid[])
         order by patient.created_at desc, patient.id;
 create function pg_temp.people(member integer, case_n integer, born date) returns text language plpgsql as $f$
 declare found_people text;
 begin
   perform pg_temp.as_member(member);
-  execute format('create temporary table people_found on commit drop as execute people_now(%L, %L)', born,
-    'e2260500-0000-4000-8000-' || lpad(case_n::text, 12, '0'));
+  execute format('create temporary table people_found on commit drop as execute people_now(%L, %L, %L)', born,
+    'e2260500-0000-4000-8000-' || lpad(case_n::text, 12, '0'), '{}');
   select string_agg(full_name || case when listed then ' (listed)' else ' (not listed)' end, ', ' order by full_name desc)
     into found_people from people_found;
   drop table people_found;
