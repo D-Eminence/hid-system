@@ -306,7 +306,14 @@ export class DocumentService {
     });
   }
 
-  async createDownload(documentId: string, context: DataAccessContext) {
+  /**
+   * `view` is what the caller says the link is for: 'page' when a screen shows
+   * the document's page and nobody pressed download. It is only a mark in the
+   * audit row's details. Both are an access to the document, so the checks, the
+   * link and the action (which the patient's own access log lists by name) are
+   * the same, and the mark never weakens the record.
+   */
+  async createDownload(documentId: string, context: DataAccessContext, view?: 'page') {
     const document = await this.database.withTransaction(
       context,
       (client) => this.findById(client, documentId, context.facilityId),
@@ -333,9 +340,8 @@ export class DocumentService {
       mediaType: document.detected_media_type,
       disposition: 'inline',
     });
-    await this.audit.record(this.auditEvent(
-      context, 'ehr.document.download', 'success', document.patient_id, document.id,
-    ));
+    const event = this.auditEvent(context, 'ehr.document.download', 'success', document.patient_id, document.id);
+    await this.audit.record(view ? { ...event, details: { ...event.details, view } } : event);
     return download;
   }
 

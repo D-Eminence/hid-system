@@ -109,6 +109,8 @@ export const outsideTestInputs = [
   ['services/ehr-api/test/database/session-open-patient.integration.sql',['identity-api']],
   // sensitive-follow-ups.spec.ts holds this suite to outreach-api's "Follow-up needed" statement and its audit row.
   ['services/ehr-api/test/database/outreach-sensitive-follow-ups.integration.sql',['outreach-api']],
+  // sensitive-classes-sql.spec.ts holds ocr-api's sensitive terms equal to the ones this suite tests in the database.
+  ['services/ehr-api/test/database/ocr-correction-observations.integration.sql',['ocr-api']],
   ['services/ehr-api/test/fixtures/order-route-cannot-complete-reasons.sql',['lab-api','pharmacy-api']],
   // lab-api's patient-results.query.spec.ts holds its sensitive-test pattern equal to ehr-api's policy and walks
   // the national sensitive lab tests fixture, the national tests that are not sensitive, and the names of Ola's

@@ -48,7 +48,38 @@ export interface SourceDeletionRepository {
   listSourceDeletions(limit: number, correlationId: string): Promise<readonly SourceDeletionCandidate[]>;
   claimSourceDeletion(documentId: string, correlationId: string): Promise<SourceClaimResult>;
   purgeSourceDocument(documentId: string, deletedVersions: number, correlationId: string): Promise<SourcePurgeResult>;
+  /** OCR correction observations (0172) and suggestion showings (0173) older than 180 days: how many were deleted. */
+  purgeLearningObservations?(limit: number, correlationId: string): Promise<number>;
+  /**
+   * Saved reading corrections (0174) whose reading content is already deleted: how many were deleted. The 0112 purge
+   * deletes a document's corrections with its content; this catches any recorded after that.
+   */
+  purgeDeletedReadingCorrections?(limit: number, correlationId: string): Promise<number>;
+  /**
+   * What learning kept of documents that were not looked at in full for sensitive content (0174): how many documents
+   * it was deleted from, and how many are left because they were busy or failed. One page of documents, in their order,
+   * after the last one of the page before (null: from the first).
+   */
+  purgeUncheckedLearning?(limit: number, after: string | null, correlationId: string): Promise<UncheckedLearningPurge>;
 }
+
+/** last: the last document the page looked at; null when no document is left after it. */
+export interface UncheckedLearningPurge { documents: number; pending: number; last: string | null }
+
+/** What a round's pages came to; complete: false when it stopped before the last document. */
+interface UncheckedLearningRound { documents: number; pending: number; complete: boolean }
+
+/** Correction observations deleted per round at most (0172's purge; it deletes the oldest first). */
+export const LEARNING_PURGE_BATCH = 10_000;
+
+/** Saved reading corrections deleted per round at most by the backstop (0174). */
+export const READING_CORRECTIONS_PURGE_BATCH = 10_000;
+
+/** Documents looked at per page (one transaction) for a review or a reading nobody checked (0174). */
+export const UNCHECKED_LEARNING_PURGE_BATCH = 200;
+
+/** No further page is started after this long in one round; the next round goes on after its last document. */
+export const UNCHECKED_LEARNING_PURGE_MS = 60_000;
 
 export interface SourceObjectEraser {
   /** Deletes every version and delete marker whose key is exactly `key`; resolves with how many it deleted. */
@@ -154,13 +185,19 @@ export class SourceDeletionSweeper {
    */
   private readonly pendingVersions = new Map<string, number>();
 
+  /** The document the last page of the unchecked learning purge ended with; null: the next page starts at the first. */
+  private uncheckedAfter: string | null = null;
+
   constructor(private readonly repository: SourceDeletionRepository, private readonly eraser: SourceObjectEraser,
     private readonly log: SourceDeletionLog = jsonLog) {}
 
   /**
    * One round. A round that cannot count or list the documents due logs ocr.source_deletion.failed and no overdue
    * line (the alarm then sees missing data); every other round ends with exactly one ocr.source_deletion.overdue line,
-   * also when nothing is due.
+   * also when nothing is due. The retention purges (0172's 180 days, 0174's backstop) and the deletion of what
+   * unchecked documents taught (0174) run in every round, the one that could not list included; the overdue line says
+   * whether the backstop failed (readingCorrectionsPurgeFailed), whether that deletion did (uncheckedLearningPurgeFailed)
+   * and how many documents it left for the next round (uncheckedLearningPending).
    */
   async runRound(signal: AbortSignal): Promise<SourceDeletionRound | null> {
     const correlationId = `ocr-source-deletion-${randomUUID()}`;
@@ -171,6 +208,9 @@ export class SourceDeletionSweeper {
       candidates = await this.repository.listSourceDeletions(SOURCE_DELETION_BATCH, correlationId);
     } catch (error) {
       this.log('error', 'ocr.source_deletion.failed', { correlationId, stage: 'list', code: safeCode(error) });
+      await this.purgeLearning(correlationId, signal);
+      await this.purgeReadingCorrections(correlationId, signal);
+      await this.purgeUnchecked(correlationId, signal);
       return null;
     }
     let deleted = 0;
@@ -181,10 +221,81 @@ export class SourceDeletionSweeper {
       if (outcome === 'deleted') deleted += 1;
       if (outcome === 'failed') failed += 1;
     }
+    await this.purgeLearning(correlationId, signal);
+    const readingCorrectionsPurgeFailed = await this.purgeReadingCorrections(correlationId, signal);
+    const unchecked = await this.purgeUnchecked(correlationId, signal);
     // The CloudWatch alarm's line (dev Terraform): metric filter { $.event = "ocr.source_deletion.overdue" }, value
     // $.overdue, missing data breaching. Counts taken at the start of the round.
-    this.log('info', 'ocr.source_deletion.overdue', { overdue: backlog.overdue, due: backlog.due, deleted });
+    this.log('info', 'ocr.source_deletion.overdue', { overdue: backlog.overdue, due: backlog.due, deleted,
+      readingCorrectionsPurgeFailed, uncheckedLearningPurgeFailed: unchecked === null,
+      uncheckedLearningPending: unchecked?.pending ?? 0 });
     return { due: backlog.due, overdue: backlog.overdue, deleted, failed };
+  }
+
+  /**
+   * The 180-day retention of OCR learning evidence (0172), in the same round. A failure (on a database without 0172
+   * the function is missing) is logged with its code and never stops the source deletion.
+   */
+  private async purgeLearning(correlationId: string, signal: AbortSignal): Promise<void> {
+    if (!this.repository.purgeLearningObservations || signal.aborted) return;
+    try {
+      const removed = await this.repository.purgeLearningObservations(LEARNING_PURGE_BATCH, correlationId);
+      if (removed > 0) this.log('info', 'ocr.learning.purged', { correlationId, removed });
+    } catch (error) {
+      this.log('warn', 'ocr.learning.purge_failed', { correlationId, code: safeCode(error) });
+    }
+  }
+
+  /**
+   * The backstop of the 7-day deletion for saved reading corrections (0174), in the same round. A failure (on a
+   * database without 0174 the function is missing) is logged with its code and never stops the source deletion; it
+   * answers true, which the round's overdue line carries.
+   */
+  private async purgeReadingCorrections(correlationId: string, signal: AbortSignal): Promise<boolean> {
+    if (!this.repository.purgeDeletedReadingCorrections || signal.aborted) return false;
+    try {
+      const removed = await this.repository.purgeDeletedReadingCorrections(READING_CORRECTIONS_PURGE_BATCH,
+        correlationId);
+      if (removed > 0) this.log('info', 'ocr.reading_corrections.purged', { correlationId, removed });
+      return false;
+    } catch (error) {
+      this.log('warn', 'ocr.reading_corrections.purge_failed', { correlationId, code: safeCode(error) });
+      return true;
+    }
+  }
+
+  /**
+   * Deletes what learning kept of a document that turned out sensitive when the OCR API could not finish its check
+   * (stopped, too busy, the database refused, or the switch was turned off), or of one read again since (0174). It goes
+   * page by page, each in its own transaction, through every document learning kept something of; a round that runs out
+   * of time stops, and the next one goes on after its last page. A failure (on a database without 0174 the function is missing)
+   * is logged with its code and never stops the source deletion; it answers null, and the next round tries that page again.
+   */
+  private async purgeUnchecked(correlationId: string, signal: AbortSignal): Promise<UncheckedLearningRound | null> {
+    const round: UncheckedLearningRound = { documents: 0, pending: 0, complete: false };
+    const report = () => {
+      if (round.documents > 0 || round.pending > 0 || !round.complete) {
+        this.log(round.pending > 0 ? 'warn' : 'info', 'ocr.learning.unchecked_purged', { correlationId, ...round });
+      }
+    };
+    if (!this.repository.purgeUncheckedLearning || signal.aborted) return round;
+    const until = Date.now() + UNCHECKED_LEARNING_PURGE_MS;
+    try {
+      do {
+        const page = await this.repository.purgeUncheckedLearning(UNCHECKED_LEARNING_PURGE_BATCH, this.uncheckedAfter,
+          correlationId);
+        round.documents += page.documents;
+        round.pending += page.pending;
+        round.complete = page.last === null;
+        this.uncheckedAfter = page.last;
+      } while (!round.complete && !signal.aborted && Date.now() < until);
+      report();
+      return round;
+    } catch (error) {
+      if (round.documents > 0 || round.pending > 0) report();
+      this.log('warn', 'ocr.learning.unchecked_purge_failed', { correlationId, code: safeCode(error) });
+      return null;
+    }
   }
 
   /** Claim, then S3, then the purge. Never an S3 call without a claim the database granted. */

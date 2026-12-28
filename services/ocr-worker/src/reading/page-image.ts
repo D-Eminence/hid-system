@@ -140,12 +140,29 @@ export function jpegOrientation(bytes: Uint8Array): number | null | 'unreadable'
   return null;
 }
 
+/**
+ * The EXIF Orientation of a PNG, from its one eXIf chunk (the TIFF structure on its own, with no "Exif" header; PNG
+ * specification, third edition, 11.3.4.5). null where the bytes are not a PNG whose chunks walk cleanly (pngChunks),
+ * where it has no eXIf chunk, or where the first IFD has no Orientation; 'unreadable' where there is more than one
+ * eXIf chunk, or it is empty, cut short or not well formed: stricter than for a JPEG, as the whole first IFD must fit
+ * and hold one Orientation at most. Reads only inside the chunk; nothing is decoded.
+ */
+export function pngOrientation(bytes: Uint8Array): number | null | 'unreadable' {
+  const exif = (pngChunks(bytes) ?? []).filter((chunk) => chunk.type === 'eXIf');
+  if (exif.length === 0) return null;
+  if (exif.length > 1) return 'unreadable';
+  return exifOrientation(bytes, exif[0]!.start, exif[0]!.start + exif[0]!.length, true);
+}
+
 /** "Exif" and two zero bytes: the start of an APP1 segment that holds EXIF (not XMP). */
 const EXIF_HEADER = [0x45, 0x78, 0x69, 0x66, 0x00, 0x00];
 const ORIENTATION_TAG = 0x0112;
 
-/** The Orientation in the TIFF structure that starts at `tiff` and ends before `end`. */
-function exifOrientation(bytes: Uint8Array, tiff: number, end: number): number | null | 'unreadable' {
+/**
+ * The Orientation in the TIFF structure that starts at `tiff` and ends before `end`. `strict` (a PNG's eXIf) reads
+ * the whole first IFD: every entry must fit, and a second Orientation is unreadable.
+ */
+function exifOrientation(bytes: Uint8Array, tiff: number, end: number, strict = false): number | null | 'unreadable' {
   if (tiff + 8 > end) return 'unreadable';
   const little = bytes[tiff] === 0x49 && bytes[tiff + 1] === 0x49;
   const big = bytes[tiff] === 0x4d && bytes[tiff + 1] === 0x4d;
@@ -156,6 +173,8 @@ function exifOrientation(bytes: Uint8Array, tiff: number, end: number): number |
   const ifd = tiff + view.getUint32(tiff + 4, little);
   if (ifd < tiff + 8 || ifd + 2 > end) return 'unreadable';
   const count = u16(ifd);
+  if (strict && ifd + 2 + count * 12 > end) return 'unreadable';
+  let found: number | null = null;
   for (let index = 0; index < count; index += 1) {
     const entry = ifd + 2 + index * 12;
     if (entry + 12 > end) return 'unreadable';
@@ -163,15 +182,17 @@ function exifOrientation(bytes: Uint8Array, tiff: number, end: number): number |
     // SHORT (type 3), one value, held in the first two bytes of the value field.
     if (u16(entry + 2) !== 3 || view.getUint32(entry + 4, little) !== 1) return 'unreadable';
     const orientation = u16(entry + 8);
-    return orientation >= 1 && orientation <= 8 ? orientation : 'unreadable';
+    if (orientation < 1 || orientation > 8 || found !== null) return 'unreadable';
+    if (!strict) return orientation;
+    found = orientation;
   }
-  return null;
+  return found;
 }
 
 /**
  * Whether this page's re-read may carry the picture, by the document alone (the page's own reasons are the
  * reader's): a one-page PNG or JPEG by its detected type, page 1, whose header gives a size within the limits,
- * and, for a JPEG, no EXIF Orientation other than 1 (upright).
+ * and no EXIF Orientation other than 1 (upright).
  */
 export function pageImageFor(document: SourceDocument | undefined, page: number, pageCount: number): PageImageDecision {
   if (document === undefined) return { kind: 'skip', reason: 'image_not_given' };
@@ -187,12 +208,11 @@ export function pageImageFor(document: SourceDocument | undefined, page: number,
   if (size.width > IMAGE_MAX_DIMENSION_PX || size.height > IMAGE_MAX_DIMENSION_PX) {
     return { kind: 'skip', reason: 'image_too_large' };
   }
-  // A JPEG turned by its EXIF Orientation would be seen turned (or not) differently from the page the text service
+  // A picture turned by its EXIF Orientation would be seen turned (or not) differently from the page the text service
   // read, so the line boxes and the model's boxes would not match: v1 sends only an upright picture.
-  if (document.mediaType === 'image/jpeg') {
-    const orientation = jpegOrientation(document.bytes);
-    if (orientation !== null && orientation !== 1) return { kind: 'skip', reason: 'image_orientation_unsupported' };
-  }
+  const orientation = document.mediaType === 'image/png' ? pngOrientation(document.bytes)
+    : jpegOrientation(document.bytes);
+  if (orientation !== null && orientation !== 1) return { kind: 'skip', reason: 'image_orientation_unsupported' };
   return { kind: 'image', mediaType: document.mediaType, bytes: document.bytes, width: size.width, height: size.height };
 }
 

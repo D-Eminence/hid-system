@@ -31,7 +31,8 @@ export const READING_STATUSES = ['read', 'ai_off', 'ai_declined', 'ai_failed', '
  * 'image_not_available_type' (another detected type), 'image_not_given' (the caller passed no document bytes),
  * 'not_single_page' (not page 1 of a one-page image), 'image_too_large' (over the Claude API image limits),
  * 'image_size_unknown' (the picture's size could not be read from its header), 'image_orientation_unsupported'
- * (a JPEG whose EXIF orientation is not 1, or unreadable, so the picture as seen would not match the line boxes),
+ * (a JPEG or PNG whose EXIF orientation is not 1, or unreadable, so the picture as seen would not match the line
+ * boxes),
  * 'image_tier_unknown' (the re-read model is not on the worker's list of models with a known image tier, so the
  * size the model would see the picture at is not known), 'image_rejected' (the API refused the request with the
  * picture as an invalid request), 'image_refused' (the model declined the request with the picture, which may be

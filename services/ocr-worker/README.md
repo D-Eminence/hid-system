@@ -295,11 +295,15 @@ Each claimed job runs, in order:
    is the model's box clipped to the page.
 
    Scope (v1): PNG and JPEG only. PDF and TIFF pages get the text re-read
-   (`image_not_available_pdf`, `image_not_available_tiff`). A JPEG whose EXIF
-   Orientation (APP1 `Exif`, tag 0x0112, either byte order, read without a new
-   dependency) is not 1, or whose EXIF cannot be read, is not sent
-   (`image_orientation_unsupported`): the picture as the API shows it might be
-   turned relative to the line boxes. PNG `eXIf` orientation is not checked.
+   (`image_not_available_pdf`, `image_not_available_tiff`). A JPEG or PNG whose
+   EXIF Orientation (a JPEG's APP1 `Exif` or a PNG's `eXIf` chunk, tag 0x0112,
+   either byte order, read without a new dependency) is not 1, or whose EXIF
+   cannot be read, is not sent (`image_orientation_unsupported`): the picture as
+   the API shows it might be turned relative to the line boxes. A PNG's `eXIf` is
+   read more strictly: a second `eXIf` chunk, a second Orientation, or a first
+   directory that does not fit the chunk is unreadable. The website shows such a
+   page as turned from this same reason, so it knows of a turned page only where
+   the page was flagged and its picture was considered for a re-read.
 
    Masked numbers: the text sent hides 11-digit NIN-like and Nigerian phone
    numbers, but the picture shows them. By default
@@ -1877,7 +1881,20 @@ its provenance by job id.
      days`, blanks the text, reading and review content of its OCR rows and
      writes one audit row `ocr.source.deleted_after_7d` (ids and counts only;
      `objectVersionsDeleted` adds up every round of this worker process for the
-     document, not only the last).
+     document, not only the last). With 0174 it also deletes the document's
+     saved reading corrections and counts them (`readingCorrectionsDeleted`).
+  After the documents, each round deletes OCR learning evidence older than 180
+  days (0172/0173), then calls `ocr.purge_deleted_reading_corrections(10000)`
+  (0174), which deletes saved reading corrections whose reading content is
+  already deleted, and `ocr.purge_unchecked_learning(200, after)` (0174), which
+  deletes everything the reviews of a document recorded for learning when one of
+  them was never found free of the sensitive classes, or one of its readings was
+  never looked at (interface contract, section 57). It goes through the documents
+  200 at a time, each page in its own transaction, for up to 60 seconds; the next
+  round goes on from there. What it could not delete it counts as pending and
+  tries again in a later round.
+  Any of these failing is logged with its code and stops neither the others nor
+  the round.
   A storage failure leaves the document `source_deleting`; the next round lists
   it first and finishes it. Claimed documents go least recently attempted
   first and take at most half of a batch while due documents wait, so claims
@@ -1896,13 +1913,24 @@ its provenance by job id.
     PostgreSQL SQLSTATE);
   - `ocr.source_deletion.skipped` (`SOURCE_NO_LONGER_DUE`) when a claim is
     refused;
-  - exactly one `{"event":"ocr.source_deletion.overdue","overdue":n,"due":m,"deleted":k}`
+  - `ocr.learning.purged { removed }` / `ocr.learning.purge_failed { code }`
+    and `ocr.reading_corrections.purged { removed }` /
+    `ocr.reading_corrections.purge_failed { code }` (no line when nothing was
+    deleted), and `ocr.learning.unchecked_purged { documents, pending, complete }`
+    (a warning while any is pending; `complete` false when time ran out before the last document) / `ocr.learning.unchecked_purge_failed { code }`.
+    These purges run in every round, also one that cannot list, before
+    its overdue line;
+  - exactly one `{"event":"ocr.source_deletion.overdue","overdue":n,"due":m,"deleted":k,"readingCorrectionsPurgeFailed":b,"uncheckedLearningPurgeFailed":b,"uncheckedLearningPending":p}`
     per completed round, also when all are 0 (with `timestamp` and `level` like
     every line): `overdue` = documents due (or claimed) for more than 2 hours
     (more than 7 days and 2 hours after their job finished), plus documents with a job
     stuck in `extracted` for more than 24 hours (counted, never deleted), `due`
     = due or claimed at the start of the round,
-    `deleted` = deleted this round. A round that cannot count or list logs
+    `deleted` = deleted this round, `readingCorrectionsPurgeFailed` = whether
+    this round's 0174 backstop failed, `uncheckedLearningPurgeFailed` and
+    `uncheckedLearningPending` = whether the unchecked documents' deletion failed
+    and how many it left for the next round (a metric filter on them can raise an
+    alarm when they stay up; none is defined yet). A round that cannot count or list logs
     `ocr.source_deletion.failed` (`stage: list`) instead and no overdue line,
     so the CloudWatch alarm (metric filter `{ $.event = "ocr.source_deletion.overdue" }`,
     value `$.overdue`, missing data breaching) also fires when the sweep stops.

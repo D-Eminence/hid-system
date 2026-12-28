@@ -2336,3 +2336,66 @@ revoke all on outreach.registration_sensitive_tests, outreach.sensitive_test_set
 revoke all on function outreach.validate_registration_sensitive_tests(),
   outreach.registration_case_sensitive_tests_redact(), outreach.sensitive_test_settings_stamp(),
   outreach.sensitive_tests_enabled(uuid) from public;
+
+-- OCR correction observations (0172, owner decision Q43 of 2026-11-11): the
+-- OCR API (hid_ocr_runtime, inherited by hid_ocr_api_runtime) records the
+-- corrected fields of an accepted validation; the OCR worker purges rows older
+-- than 180 days. The three tables (the in-database HMAC key, the observations
+-- and the checked reviews) are granted to no role (row-level security forced, the
+-- owner's policy only). 0172 makes the same grants.
+grant usage on schema ocr to hid_ocr_runtime, hid_ocr_worker;
+grant execute on function ocr.record_correction_observations(uuid,jsonb) to hid_ocr_runtime;
+grant execute on function ocr.purge_correction_observations(integer) to hid_ocr_worker;
+revoke all on function ocr.record_correction_observations(uuid,jsonb),
+  ocr.purge_correction_observations(integer), ocr.learning_value_sensitive(text), ocr.learning_plain_value(text),
+  ocr.learning_item_teaches(uuid,text,text), ocr.learning_review_document(uuid) from public;
+revoke all on ocr.learning_key, ocr.correction_observations, ocr.learning_checked_reviews from public;
+
+-- OCR learning rules (0173, owner decision Q43 of 2026-11-11): the OCR API
+-- records whether each suggestion shown was taken (which also retires and
+-- switches on rules) and reads the active suggestions of a reading; the OCR
+-- worker purges showings older than 180 days; the
+-- Identity API admin console sets the owner kill switches (platform super
+-- admin only, checked in the command), reads the rule counts and the
+-- platform-wide review-outcome summary. The switch-on reckoning
+-- ocr.learning_evaluate, ocr.learning_rejudge, ocr.learning_retire_contradicted, the sealed-facility check they use
+-- and the four tables
+-- are granted to no role. 0173 makes the same grants.
+grant usage on schema ocr to hid_ocr_runtime, hid_identity_runtime, hid_ocr_worker;
+grant execute on function ocr.learning_after_validation(uuid,jsonb), ocr.reading_suggestions(jsonb)
+  to hid_ocr_runtime;
+grant execute on function ocr.set_learning_switch(text,uuid,boolean,text), ocr.learning_overview(),
+  ocr.review_outcome_summary(date,date) to hid_identity_runtime;
+grant execute on function ocr.purge_learning_showings(integer) to hid_ocr_worker;
+revoke all on function ocr.learning_sealed_facility(uuid), ocr.learning_evaluate(text,bytea),
+  ocr.learning_rejudge(uuid,boolean), ocr.learning_retire_contradicted(text,bytea),
+  ocr.learning_after_validation(uuid,jsonb), ocr.reading_suggestions(jsonb),
+  ocr.set_learning_switch(text,uuid,boolean,text), ocr.learning_overview(),
+  ocr.review_outcome_summary(date,date), ocr.purge_learning_showings(integer) from public;
+revoke all on ocr.learning_rules, ocr.learning_rule_showings, ocr.learning_switches,
+  ocr.quality_summary_runs from public;
+
+-- OCR reading corrections (0174, owner decision of 2026-12-26: safe reader
+-- step 2): the OCR API (hid_ocr_runtime, inherited by hid_ocr_api_runtime)
+-- asks whether a saved review may be recorded from (which marks it as checked,
+-- or deletes what its document had) and records the corrected fields of an
+-- accepted validation, matched to its reading inside the database; the OCR
+-- worker deletes rows whose reading content is already deleted, and what a
+-- document has when one of its reviews was never checked or one of its readings never looked at; the OCR API asks whether its session's facility
+-- is a sealed demo or QA facility (its test_facilities mode). The table, the
+-- box helper, the sensitive-document and unchecked-reading checks, the deletion and the two trigger functions are
+-- granted to no role
+-- (row-level security forced, the owner's policy only). The replaced 0172
+-- record command and 0112 purge keep their grants above. 0174 makes the same
+-- grants.
+grant usage on schema ocr to hid_ocr_runtime, hid_ocr_worker;
+grant execute on function ocr.learning_review_check(uuid,boolean), ocr.record_reading_corrections(uuid,jsonb),
+  ocr.correction_capture_test_facility() to hid_ocr_runtime;
+grant execute on function ocr.purge_deleted_reading_corrections(integer), ocr.purge_unchecked_learning(integer,uuid)
+  to hid_ocr_worker;
+revoke all on function ocr.learning_review_check(uuid,boolean), ocr.learning_forget_document(uuid),
+  ocr.purge_unchecked_learning(integer,uuid), ocr.record_reading_corrections(uuid,jsonb), ocr.purge_deleted_reading_corrections(integer),
+  ocr.reading_box(jsonb), ocr.reading_document_sensitive(uuid), ocr.learning_reading_unchecked(uuid,uuid),
+  ocr.reading_corrections_append_only(),
+  ocr.reading_corrections_delete_check(), ocr.correction_capture_test_facility() from public;
+revoke all on ocr.reading_corrections from public;

@@ -93,8 +93,8 @@ describe('OCR worker database privileges', () => {
     // Claims go only through the fair claim (0107); the unfair ocr.claim_worker_job stays granted but unused.
     expect([...called].sort()).toEqual(['ocr.claim_worker_job_fair', 'ocr.claim_worker_source_deletion',
       'ocr.complete_worker_job', 'ocr.fail_worker_job', 'ocr.list_worker_source_deletions',
-      'ocr.pause_worker_job_for_allowance',
-      'ocr.purge_worker_source_document', 'ocr.record_worker_ai_usage', 'ocr.record_worker_pages',
+      'ocr.pause_worker_job_for_allowance', 'ocr.purge_deleted_reading_corrections',
+      'ocr.purge_unchecked_learning', 'ocr.purge_worker_source_document', 'ocr.record_worker_ai_usage', 'ocr.record_worker_pages',
       'ocr.renew_worker_claim', 'ocr.worker_page_allowance', 'ocr.worker_queue_metrics',
       'ocr.worker_source_deletion_backlog']);
     const held = [...called].filter((name) => allowanceMigrationPresent || !ALLOWANCE_COMMANDS.includes(name));
@@ -110,6 +110,22 @@ describe('OCR worker database privileges', () => {
     }
     expect(defined.has('ocr.source_deletion_due')).toBe(true);
     expect(executable.has('ocr.source_deletion_due')).toBe(false);
+  });
+
+  it('may execute the saved reading corrections backstop (0174) but not record corrections', () => {
+    expect(defined.has('ocr.purge_deleted_reading_corrections')).toBe(true);
+    expect(executable.has('ocr.purge_deleted_reading_corrections')).toBe(true);
+    expect(defined.has('ocr.record_reading_corrections')).toBe(true);
+    expect(executable.has('ocr.record_reading_corrections')).toBe(false);
+  });
+
+  it('may execute the deletion of unchecked documents\' learning (0174) but not check a review itself', () => {
+    expect(defined.has('ocr.purge_unchecked_learning')).toBe(true);
+    expect(executable.has('ocr.purge_unchecked_learning')).toBe(true);
+    for (const name of ['ocr.learning_review_check', 'ocr.learning_forget_document', 'ocr.learning_reading_unchecked']) {
+      expect(defined.has(name)).toBe(true);
+      expect(executable.has(name)).toBe(false);
+    }
   });
 
   it('may not execute the facility usage reads or the page-limit command (Identity and ocr-api only)', () => {

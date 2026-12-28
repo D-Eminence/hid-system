@@ -3,7 +3,7 @@ import { Pool, type PoolClient, type PoolConfig, type QueryResultRow } from 'pg'
 import type { OcrWorkerConfig } from './config';
 import type { AiUsageRecord, ClaimedOcrJob, CompletedExtraction, PageAllowance, SafeWorkerFailure, WorkerRepository } from './types';
 import type { SourceClaimResult, SourceDeletionBacklog, SourceDeletionCandidate, SourceDeletionRepository,
-  SourcePurgeResult } from './source-deletion';
+  SourcePurgeResult, UncheckedLearningPurge } from './source-deletion';
 
 interface ClaimRow extends QueryResultRow {
   job_id: string; facility_id: string; document_id: string; patient_id: string | null;
@@ -170,6 +170,53 @@ export class PostgresWorkerRepository implements WorkerRepository, SourceDeletio
       }
       return { outcome: row.outcome as SourceClaimResult['outcome'], storageBucket: row.storage_bucket,
         storageKey: row.storage_key };
+    });
+  }
+
+  // OCR learning evidence older than 180 days, with the source deletion round: correction observations (0172),
+  // then suggestion showings (0173), each in its own transaction. One that fails never keeps the other from running;
+  // the first failure is thrown after both.
+  async purgeLearningObservations(limit: number, correlationId: string): Promise<number> {
+    let removed = 0;
+    const failures: unknown[] = [];
+    for (const command of ['ocr.purge_correction_observations', 'ocr.purge_learning_showings']) {
+      await this.transaction(correlationId, async (client) => {
+        const count = Number((await client.query<{ removed: number }>(
+          `select ${command}($1) as removed`, [limit])).rows[0]?.removed);
+        if (!Number.isSafeInteger(count) || count < 0) throw new Error('OCR learning purge returned an invalid count');
+        return count;
+      }).then((count) => { removed += count; }, (error: unknown) => { failures.push(error); });
+    }
+    if (failures.length > 0) throw failures[0];
+    return removed;
+  }
+
+  // Saved reading corrections (0174) whose reading content the 7-day deletion already deleted, in one transaction.
+  async purgeDeletedReadingCorrections(limit: number, correlationId: string): Promise<number> {
+    return this.transaction(correlationId, async (client) => {
+      const count = Number((await client.query<{ removed: number }>(
+        'select ocr.purge_deleted_reading_corrections($1) as removed', [limit])).rows[0]?.removed);
+      if (!Number.isSafeInteger(count) || count < 0) throw new Error('OCR reading corrections purge returned an invalid count');
+      return count;
+    });
+  }
+
+  // What learning kept of documents not looked at in full for sensitive content (0174), one page in one transaction: a
+  // document that is busy or fails is counted as pending there, and tried again in the next round.
+  async purgeUncheckedLearning(limit: number, after: string | null,
+    correlationId: string): Promise<UncheckedLearningPurge> {
+    return this.transaction(correlationId, async (client) => {
+      const row = (await client.query<{ documents: number; pending: number; last_document: string | null }>(
+        'select documents, pending, last_document from ocr.purge_unchecked_learning($1, $2)', [limit, after])).rows[0];
+      const purge = { documents: Number(row?.documents), pending: Number(row?.pending), last: row?.last_document ?? null };
+      if (![purge.documents, purge.pending].every((count) => Number.isSafeInteger(count) && count >= 0)) {
+        throw new Error('OCR unchecked learning purge returned an invalid count');
+      }
+      // Each page ends after the one before (lower-case hexadecimal, as uuid sorts), so a round always comes to an end.
+      if (purge.last !== null && after !== null && purge.last <= after) {
+        throw new Error('OCR unchecked learning purge went back');
+      }
+      return purge;
     });
   }
 

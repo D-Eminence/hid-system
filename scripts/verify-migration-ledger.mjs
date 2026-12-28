@@ -193,6 +193,13 @@ const acceptedMigrations = new Map([
   // booked as 0222 and 0223 and renumbered to follow staging's last file (0169), unsigned.
   ['0170_outreach_more_health_checks.sql', '9734bcefd1ab09dd24fe18a016502d5abde5d30fca9801c3f96d9ad27e87073f'],
   ['0171_outreach_sensitive_tests.sql', '5ba89e4f5de9555adab5ee667f7ac2ce2a311c280c3a79ddfec4cef2c58cf0a4'],
+  // OCR learning phase 2 (owner decision Q43 of 2026-11-11; draft PR #383): 0172 correction observations and 0173
+  // learning rules, written as 0118 and 0119 and renumbered to follow staging's last file (0171), unsigned.
+  ['0172_ocr_correction_observations.sql', '73e7b99f057e06cc86beec79f383d3a8e53d6e8ef74ecbb36545d50d9f835f87'],
+  ['0173_ocr_learning_rules.sql', '75bf99e887d422295c89b5d65342f87ce3fd6d402a65a393e6e78d5329cecb57'],
+  // Safe reader step 2 (owner decision of 2026-12-26): 0174 saved reading corrections, extending #383's 0172
+  // observations, switched off in ocr-api by default (OCR_CORRECTION_CAPTURE), unsigned.
+  ['0174_ocr_reading_corrections.sql', '1bf3c0324fb93838109128e4bf1185b9c3c20230d8e47c1754ffbc07759e188f'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))
@@ -205,6 +212,13 @@ for (const [name, expectedChecksum] of acceptedMigrations) {
   const source = await readFile(join(migrationDirectory, name))
   const actualChecksum = createHash('sha256').update(source).digest('hex')
   assert.equal(actualChecksum, expectedChecksum, `Accepted migration was modified: ${name}`)
+}
+
+// What the owner signs must be what is checked in: every file the declaration names, signed or not.
+const declaration = JSON.parse(await readFile(join(repository, 'config/production-schema-compatibility.json'), 'utf8'))
+for (const [name, declaredChecksum] of Object.entries(declaration.files)) {
+  const actualChecksum = createHash('sha256').update(await readFile(join(repository, name))).digest('hex')
+  assert.equal(actualChecksum, declaredChecksum, `The schema declaration has another version of ${name}`)
 }
 
 const runtimeGrants = await readFile(join(repository, 'services/ehr-api/database/runtime-grants.sql'), 'utf8')

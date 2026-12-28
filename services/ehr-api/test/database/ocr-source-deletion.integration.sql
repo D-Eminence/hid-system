@@ -51,7 +51,9 @@
 --     status 'source_deleted' is refused.
 -- Under an owner that does not bypass row-level security (release checklist
 -- P8) the worker commands see no document (as every OCR worker command sees
--- no job); the suite then checks the properties and the triggers only.
+-- no job). The suite proves that first, with 0174's plain refusal of the
+-- purge, and then makes such an owner bypass until the ROLLBACK, so every
+-- case runs whichever owner the database has.
 begin;
 
 -- Security properties.
@@ -336,12 +338,29 @@ create temporary table deletion_before on commit drop as
    where resource_id = 'c0116000-0000-4000-8000-000000000001';
 
 -- Can the commands' owner see the fixture documents? Not under a non-bypass
--- owner (release checklist P8).
+-- owner (release checklist P8): the listing is then empty and the purge says
+-- why (55000); after that the owner is made to bypass until the ROLLBACK.
 do $$
 declare
   owner_role name := (select pg_get_userbyid(relowner) from pg_class where oid = 'ocr.jobs'::regclass);
   visible boolean;
+  refusal text := 'none';
 begin
+  if not (select rolsuper or rolbypassrls from pg_roles where rolname = owner_role) then
+    perform set_config('app.actor_subject', 'workload:deletion-worker', true);
+    if exists (select 1 from ocr.list_worker_source_deletions(500) where document_id::text like 'c0116000-%') then
+      raise exception 'an owner row-level security limits must not list the fixture documents';
+    end if;
+    begin
+      perform * from ocr.purge_worker_source_document('c0116000-0000-4000-8000-000000000001', 1, 'deletion-suite-owner');
+    exception when others then refusal := sqlstate;
+    end;
+    if refusal <> '55000' then
+      raise exception 'the purge under an owner row-level security limits must be refused with 55000, not %', refusal;
+    end if;
+    execute format('alter role %I bypassrls', owner_role);
+    raise notice 'ocr-source-deletion: % does not bypass row-level security; made to until the ROLLBACK', owner_role;
+  end if;
   execute format('set local role %I', owner_role);
   visible := exists (select 1 from ehr.documents where id = 'c0116000-0000-4000-8000-000000000001');
   reset role;
@@ -753,9 +772,11 @@ begin
     $q$update ocr.validations set disposition = 'rejected' where id = 'c0119000-0000-4000-8000-000000000001'$q$, false);
   perform pg_temp.deletion_case('on a deleted document, a delete is refused', '55000',
     $q$delete from ocr.extractions where id = 'c0118000-0000-4000-8000-000000000001'$q$, false);
+  execute format('set local role %I', (select pg_get_userbyid(relowner) from pg_class where oid = 'ocr.jobs'::regclass));
   perform pg_temp.deletion_case('on a deleted document, the owner may re-apply the exact blanking', 'ok',
     $q$update ocr.extractions set raw_text = null, structured_payload = '{}'
      where id = 'c0118000-0000-4000-8000-000000000001'$q$, false);
+  reset role;
   perform pg_temp.deletion_case('job events get no exception', '55000',
     $q$update ocr.job_events set reason_code = null where job_id = 'c0117000-0000-4000-8000-000000000001'$q$, false);
   perform pg_temp.deletion_case('ehr.ocr_import_provenance gets no exception', '55000',
@@ -793,15 +814,19 @@ select pg_temp.deletion_case('a document on legal hold is never claimed', '55000
 do $$
 begin
   if not current_setting('ocr_deletion.owner_sees')::boolean then return; end if;
+  execute format('set local role %I', (select pg_get_userbyid(relowner) from pg_class where oid = 'ocr.jobs'::regclass));
   perform pg_temp.deletion_case('the owner, in a worker session, may make the exact claim (as the claim does)', 'ok',
     $q$update ehr.documents set status = 'source_deleting' where id = 'c0116000-0000-4000-8000-000000000003'$q$, false);
+  reset role;
   perform pg_temp.deletion_case('a purge step keeping the file name is refused', '55000',
     $q$update ehr.documents set status = 'source_deleted' where id = 'c0116000-0000-4000-8000-000000000014'$q$, false);
   perform pg_temp.deletion_case('a claimed document is never restored', '55000',
     $q$update ehr.documents set status = 'uploaded' where id = 'c0116000-0000-4000-8000-000000000014'$q$, false);
+  execute format('set local role %I', (select pg_get_userbyid(relowner) from pg_class where oid = 'ocr.jobs'::regclass));
   perform pg_temp.deletion_case('the owner, in a worker session, may make the exact purge step', 'ok',
     $q$update ehr.documents set status = 'source_deleted', original_file_name = 'Source page deleted after 7 days'
      where id = 'c0116000-0000-4000-8000-000000000014'$q$, false);
+  reset role;
 end $$;
 select pg_temp.as_staff();
 select pg_temp.deletion_case('a staff session may not claim a source', '55000',

@@ -90,6 +90,17 @@ export function fixturePng(width: number, height: number, fillerBytes = 3_000): 
   return pngFromChunks(pngIhdr(width, height), pngChunk('IDAT', filler(fillerBytes, 7)), pngChunk('IEND'));
 }
 
+/** The TIFF structure of fixtureExifSegment on its own, as a PNG's eXIf chunk holds it. */
+export function fixtureExifBody(orientation: number, order: 'II' | 'MM' = 'MM'): number[] {
+  return fixtureExifSegment(orientation, order).slice(10);
+}
+
+/** A fixture PNG with the given eXIf chunks between its header and its filler. */
+export function fixtureExifPng(width: number, height: number, ...exif: number[][]): Uint8Array {
+  return pngFromChunks(pngIhdr(width, height), ...exif.map((body) => pngChunk('eXIf', body)),
+    pngChunk('IDAT', filler(3_000, 7)), pngChunk('IEND'));
+}
+
 /** A fixture EXIF APP1 segment holding one Orientation entry, in either TIFF byte order. */
 export function fixtureExifSegment(orientation: number, order: 'II' | 'MM' = 'MM'): number[] {
   const little = order === 'II';

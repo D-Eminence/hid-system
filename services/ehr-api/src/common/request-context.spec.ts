@@ -113,7 +113,7 @@ describe('EHR header-purpose routes refuse a missing purpose before any work', (
     { route: 'GET /ehr/documents', call: (request: HidRequest) =>
       documentRoutes.list({ patientId: id, encounterId: id }, request) },
     { route: 'POST /ehr/documents/:id/complete', call: (request: HidRequest) => documentRoutes.complete(id, request) },
-    { route: 'GET /ehr/documents/:id/download', call: (request: HidRequest) => documentRoutes.download(id, request) },
+    { route: 'GET /ehr/documents/:id/download', call: (request: HidRequest) => documentRoutes.download(id, {}, request) },
     { route: 'GET /ehr/internal/ocr/documents/:documentId/source', call: (request: HidRequest) =>
       ocrRoutes.source(id, request) },
     { route: 'POST /ehr/internal/ocr/patients/:patientId/clinical-notes', call: (request: HidRequest) =>

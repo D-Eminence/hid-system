@@ -11,14 +11,34 @@
  */
 export function normText(value: unknown): string {
   if (value === null || value === undefined) return '';
-  return String(value).normalize('NFKC').toLowerCase().replace(/[µμ]/g, 'u')
-    .replace(/\s+/g, ' ').trim().replace(/^(?:[\s,;:()\-]|\.(?!\d))+|[\s.,;:()\-]+$/g, '');
+  const text = String(value).normalize('NFKC').toLowerCase().replace(/[µμ]/g, 'u')
+    .replace(/\s+/g, ' ').trim().replace(/^(?:[\s,;:()\-]|\.(?!\d))+/, '');
+  // A loop, not the kit's /[\s.,;:()\-]+$/ (the same answer): that one's time grows with the square of a run of commas
+  // in the middle of a text, and one long value held the whole service.
+  let end = text.length;
+  while (end > 0 && ' .,;:()-'.includes(text.charAt(end - 1))) end -= 1;
+  return text.slice(0, end);
+}
+
+/**
+ * The minus signs before the first and after the last letter or digit of a result ("-2.5", "O-"), which normText drops
+ * with the marks around a value: without one it is another result. A dash with a space after it is a list mark. Not in the
+ * kit.
+ */
+export function endSigns(value: unknown): string {
+  const text = value === null || value === undefined ? '' : String(value);
+  const word = /[\p{L}\p{N}]/u;
+  const first = text.search(word);
+  if (first < 0) return '';
+  let end = text.length;
+  while (!word.test(text.charAt(end - 1))) end -= 1;
+  return `${/-\.?$/.test(text.slice(0, first))}|${text.slice(end).includes('-')}`;
 }
 
 /** A number written with no digit before its decimal point (".5") as the same number with one ("0.5"). */
 const leadingZero = (text: string): string => text.replace(/(?<![\da-zÀ-ɏ.])\.(?=\d)/g, '0.');
 
-const FORM_WORDS = new Set(['tab', 'tabs', 'tablet', 'tablets', 'cap', 'caps', 'capsule', 'capsules', 'inj',
+export const FORM_WORDS: ReadonlySet<string> = new Set(['tab', 'tabs', 'tablet', 'tablets', 'cap', 'caps', 'capsule', 'capsules', 'inj',
   'injection', 'syr', 'syrup', 'susp', 'suspension', 'mist', 'inh', 'inhaler', 'iv', 'im', 'po', 'sc', 'cream', 'oint',
   'supp']);
 

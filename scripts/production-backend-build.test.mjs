@@ -133,6 +133,7 @@ test('files that service tests read from outside the service select the reading 
     ['services/ehr-api/test/fixtures/sensitive-test-names-7-dec-2026.json',['ehr-api','lab-api']],
     ['services/ehr-api/test/database/registration-case-list.integration.sql',['identity-api','ehr-api']],
     ['services/ehr-api/test/database/outreach-sensitive-follow-ups.integration.sql',['ehr-api','outreach-api']],
+    ['services/ehr-api/test/database/ocr-correction-observations.integration.sql',['ehr-api','ocr-api']],
     ['services/ocr-worker/src/reading/contract.ts',['ocr-api','ocr-worker']],
     ['services/ocr-worker/package.json',['ocr-worker']],
     ['services/identity-api/src/identity/dto/authorize-outreach.dto.ts',['identity-api','outreach-api']],
@@ -729,6 +730,7 @@ test('every file a service test reads from outside the service selects that serv
   for(const known of ['services/identity-api/src/auth/product-gate.spec.ts -> services/ehr-api/database/migrations',
     'services/outreach-api/src/database/runtime-function-grants.spec.ts -> services/ehr-api/database/migrations',
     'services/outreach-api/src/database/runtime-function-grants.spec.ts -> services/ehr-api/database/runtime-grants.sql',
+    'services/ocr-api/src/ocr/learning/sensitive-classes-sql.spec.ts -> services/ehr-api/test/database/ocr-correction-observations.integration.sql',
     'services/ocr-api/src/ocr/reading/reading-versions.spec.ts -> services/ocr-worker/src',
     'services/ocr-worker/src/database-privileges.spec.ts -> services/ehr-api/database/runtime-grants.sql',
     'services/outreach-api/src/outreach/health-id-unclaimed.spec.ts -> gateway/nginx.conf.template',
@@ -938,4 +940,7 @@ test('the gateway decision passes from select to the candidate, and the deploy r
   assert.ok(!/gateway_inputs|GATEWAY_INPUTS/.test(deploy));
   const rollback=readFileSync(join(repoRoot,'.github/workflows/production-backend-rollback.yml'),'utf8');
   assert.ok(!/gateway_inputs|GATEWAY_INPUTS/.test(rollback));
+});
+test('the ledger and every hash in the schema declaration are those of the checked-in files, also for a change to the declaration alone',()=>{
+  execFileSync(process.execPath,[join(repoRoot,'scripts/verify-migration-ledger.mjs')],{stdio:'pipe'});
 });

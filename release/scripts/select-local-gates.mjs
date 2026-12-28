@@ -69,7 +69,8 @@ export const GO_JOB_FILES = Object.freeze([
 // searching the repository for each file name. Only the production backend
 // workflow and its scripts, the migration SQL comments, and an EHR staging
 // upgrade script that no gate here runs name production-schema-compatibility.json,
-// so it needs no workspace gate. A config file not listed here runs every gate.
+// and verify-migration-ledger.mjs, which the production backend workflow runs for every
+// change to it (production-backend-build.test.mjs), so it needs no workspace gate. A config file not listed here runs every gate.
 export const CONFIG_READERS = Object.freeze({
   'config/production-schema-compatibility.json': Object.freeze([]),
 })

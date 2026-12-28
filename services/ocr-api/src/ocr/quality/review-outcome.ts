@@ -5,7 +5,8 @@
  * text, item ids or reviewer identifiers ever enter it. Text from the reading and the review is compared here, in
  * memory, and dropped.
  */
-import { normFrequency, normName, normStrength, normText, onPrepared, prepareLines, tokens } from './normalise';
+import { namesAnother } from '../learning/learning';
+import { endSigns, normFrequency, normName, normStrength, normText, onPrepared, prepareLines, tokens } from './normalise';
 
 export const REVIEW_OUTCOME_SCHEMA = 'hid.ocr.review-outcome/v1';
 
@@ -35,6 +36,8 @@ export type RejectionReasonCode = (typeof REJECTION_REASON_CODES)[number];
 
 /**
  * kept_unchanged / kept_changed / removed / added_by_reviewer: an item linked by itemId (or typed by the reviewer).
+ * kept_changed is every item the reviewer changed, for any reason: not a count of misreadings. A bucket's changeReasons
+ * says how many were misread and how many were changed because the paper was out of date (clinical_update).
  * unlinked: the reviewer saved whole text without item links (an EHR note, the legacy single medicine, a list with
  * no itemId), so per-item decisions are not known; the summary is marked estimated and carries `estimate` instead.
  * not_in_target: a reading item of a kind the review's domain does not take (a diagnosis in a Pharmacy review).
@@ -56,8 +59,10 @@ export interface OutcomeBucket {
   items: number;
   /** Items in this bucket carrying each check reason code (an item may carry several). */
   checkReasons: Record<string, number>;
-  /** Items in this bucket with a change in each field class. */
+  /** Items in this bucket with a change in each field class; not those changed because the paper was out of date. */
   fieldChanges: Partial<Record<FieldClass, number>>;
+  /** kept_changed only: items by the reason the reviewer gave (each once, clinical_update first); absent with none. */
+  changeReasons?: Partial<Record<ChangeReason, number>>;
 }
 
 export interface ReviewOutcome {
@@ -161,6 +166,14 @@ function readItems(payload: unknown): ReadItem[] {
 /** One reviewer entry taken from (or typed in place of) a reading item, in the shape the comparison needs. */
 interface KeptEntry { itemId: string | null; page: number | null; compare: (item: ReadItem) => FieldClass[] }
 
+/**
+ * The field classes the comparison settles by itself, per kind. A reviewer's client names every field whose text changed
+ * ("5mg" to "5 mg"), so for these a class named in corrections[].fields adds nothing: only a real difference counts. The
+ * others (a dose, a route, a duration) the reading has no field for, or the entry has none, so the name is all there is.
+ */
+const COMPARED: Partial<Record<Kind, readonly FieldClass[]>> = { medicine: ['name', 'strength', 'frequency'],
+  lab_result: ['name', 'value', 'unit', 'date'] };
+
 function differs(normalise: (value: unknown) => string, read: unknown, kept: unknown): boolean {
   return normalise(read) !== normalise(kept);
 }
@@ -181,7 +194,8 @@ function medicineEntries(fields: Rec): KeptShape {
     page: typeof entry.page === 'number' ? entry.page : null,
     compare: (item) => {
       const changes: FieldClass[] = [];
-      if (differs(normName, item.fields.name, entry.medicationText)) changes.push('name');
+      if (differs(normName, item.fields.name, entry.medicationText)
+        || namesAnother(item.fields.name, entry.medicationText)) changes.push('name');
       if (differs(normStrength, item.fields.strength, entry.strengthText)) changes.push('strength');
       if (differs(normFrequency, item.fields.frequency, entry.frequencyText)) changes.push('frequency');
       // The reading has no dose field: a dose the reviewer wrote is counted only when named in corrections[].fields.
@@ -201,7 +215,9 @@ function labEntries(fields: Rec): KeptShape {
     compare: (item) => {
       const changes: FieldClass[] = [];
       if (differs(normText, item.fields.test, entry.testName)) changes.push('name');
-      if (differs(normStrength, item.fields.value, entry.value ?? entry.valueText)) changes.push('value');
+      const keptValue = entry.value ?? entry.valueText;
+      if (differs(normStrength, item.fields.value, keptValue)
+        || endSigns(item.fields.value) !== endSigns(keptValue)) changes.push('value');
       if (differs(normStrength, item.fields.unit, entry.unit)) changes.push('unit');
       const keptDate = entry.reportedAtAsWritten ?? entry.reportedAt;
       if ((has(keptDate) || has(item.dateAsWritten)) && differs(normText, item.dateAsWritten, keptDate)) {
@@ -256,7 +272,7 @@ export function computeReviewOutcome(input: ReviewOutcomeInput): ReviewOutcome {
     not_in_target: 'notInTarget', rejected_with_document: 'rejectedWithDocument' };
 
   const add = (kind: Kind, decision: Decision, item: ReadItem | null, page: number | null,
-    changes: readonly FieldClass[] = []) => {
+    changes: readonly FieldClass[] = [], reason?: ChangeReason) => {
     const confidence = item ? item.confidence : 'none';
     const readBy = item ? item.readBy : 'none';
     const hardPage = page !== null && hardPages.has(page);
@@ -273,7 +289,9 @@ export function computeReviewOutcome(input: ReviewOutcomeInput): ReviewOutcome {
         || Object.keys(bucket.checkReasons).length < MAX_CODES_PER_BUCKET;
       bump(bucket.checkReasons, known ? code : 'other');
     }
-    for (const field of new Set(changes)) bump(bucket.fieldChanges, field);
+    // A value changed because the paper is out of date was read rightly: it is no field the reader got wrong.
+    if (reason !== 'clinical_update') for (const field of new Set(changes)) bump(bucket.fieldChanges, field);
+    if (reason !== undefined) bump(bucket.changeReasons ??= {}, reason);
     totals[totalKey[decision]] += 1;
   };
 
@@ -286,12 +304,16 @@ export function computeReviewOutcome(input: ReviewOutcomeInput): ReviewOutcome {
       ? input.rejectionReasonCode as RejectionReasonCode : null,
   };
   const namedChanges = new Map<string, FieldClass[]>();
+  const reasons = new Map<string, ChangeReason>();
   for (const correction of input.corrections) {
     const fields = Array.isArray(correction.fields) ? correction.fields
       .filter((field): field is FieldClass => (FIELD_CLASSES as readonly string[]).includes(field as string)) : [];
     for (const field of new Set(fields)) bump(reviewer.correctionFields, field);
     if ((CHANGE_REASONS as readonly string[]).includes(correction.changeReason as string)) {
       bump(reviewer.changeReasons, correction.changeReason as ChangeReason);
+      if (typeof correction.itemId === 'string' && reasons.get(correction.itemId) !== 'clinical_update') {
+        reasons.set(correction.itemId, correction.changeReason as ChangeReason);
+      }
     }
     if (typeof correction.itemId === 'string' && fields.length) {
       namedChanges.set(correction.itemId, [...(namedChanges.get(correction.itemId) ?? []), ...fields]);
@@ -325,8 +347,10 @@ export function computeReviewOutcome(input: ReviewOutcomeInput): ReviewOutcome {
           continue;
         }
         used.add(entry.itemId as string);
-        const changes = [...entry.compare(item), ...(namedChanges.get(entry.itemId as string) ?? [])];
-        add(item.kind, changes.length ? 'kept_changed' : 'kept_unchanged', item, item.page, changes);
+        const changes = [...entry.compare(item), ...(namedChanges.get(entry.itemId as string) ?? [])
+          .filter((field) => !COMPARED[item.kind]?.includes(field))];
+        add(item.kind, changes.length ? 'kept_changed' : 'kept_unchanged', item, item.page, changes,
+          changes.length ? reasons.get(entry.itemId as string) : undefined);
       }
       for (const item of targetItems) if (item.id === null || !used.has(item.id)) add(item.kind, 'removed', item, item.page);
     } else if (targetItems.length === 0) {
