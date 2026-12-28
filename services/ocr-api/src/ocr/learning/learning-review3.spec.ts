@@ -47,6 +47,20 @@ describe('what the lists have is never questioned (B2, S1)', () => {
     expect(displayed).toContain('Flagyl? (metronidazole)');
     expect(displayed.filter((name) => questioned(medicine(1, { name })))).toEqual([]);
   });
+  it('nor a listed brand the reader is sure of, which it writes without the "?"', () => {
+    const brands = DRUG_ENTRIES.map(({ key }) => matchDrugName(key)!.display).filter((name) => name.includes('? ('))
+      .map((name) => name.replace('? (', ' ('));
+    expect(new Set(brands).size).toBeGreaterThan(80);
+    expect(brands).toContain('Flagyl (metronidazole)');
+    expect(brands.filter((name) => questioned(medicine(1, { name })))).toEqual([]);
+    expect(listValue('name', 'Flagyl (metronidazole)')).toBe('Flagyl');
+    expect(listValue('test', 'FBC (full blood count)')).toBe('Full blood count');
+    // What stands in brackets must be that medicine's own generic, or that same test.
+    expect(listValue('name', 'Flagyl (amoxicillin)')).toBeNull();
+    expect(listValue('test', 'FBC (creatinine)')).toBeNull();
+    // Any other brackets are read as they were.
+    expect(listValue('name', 'Paracetamol (tablet)')).toBe('Paracetamol');
+  });
   it('nor any laboratory test', () => {
     const displayed = LAB_ENTRIES.flatMap(({ key }) => [key, matchLabTestName(key)!.display]);
     expect(displayed.filter((test) => questioned(lab(1, { test })))).toEqual([]);

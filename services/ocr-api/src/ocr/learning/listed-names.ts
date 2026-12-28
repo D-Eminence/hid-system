@@ -29,8 +29,8 @@ const DRUGS = firstByKey(DRUG_ENTRIES);
 const LABS = firstByKey(LAB_ENTRIES.map(({ key, target }) => ({ key, value: target })));
 const LABS_SQUEEZED = firstByKey(LAB_ENTRIES.map(({ key, target }) => ({ key, value: target })), squeezed);
 
-/** What the reader's display form names in brackets: "Flagyl? (metronidazole)", "FBC? (full blood count)". */
-const DISPLAYED = /^(.*?)\? \((.+)\)$/;
+/** The reader's display form: "Flagyl? (metronidazole)" where it guessed, "Flagyl (metronidazole)" where it is sure. */
+const DISPLAYED = /^(.*?)(\??) \((.+)\)$/;
 
 /** The listed medicine a name is, as written (salt and form words aside) or as the reader displays it, or null. */
 export function listedDrug(name: string): { generic: string; brand: string | null } | null {
@@ -38,7 +38,8 @@ export function listedDrug(name: string): { generic: string; brand: string | nul
   const displayed = DISPLAYED.exec(name.trim());
   if (displayed) {
     const match = listedDrug(displayed[1] as string);
-    return match !== null && match.brand !== null && match.generic === displayed[2] ? match : null;
+    if (match !== null && match.brand !== null && match.generic === displayed[3]) return match;
+    if (displayed[2]) return null;
   }
   const whole = normaliseDrugName(name);
   return letterCount(whole) === 0 ? null : DRUGS.get(whole) ?? DRUGS.get(withoutSalts(whole)) ?? null;
@@ -49,7 +50,10 @@ export function listedLabTest(name: string): string | null {
   const shown = name.trim();
   if (!shown || NOT_FOR_LISTS.test(shown)) return null;
   const displayed = DISPLAYED.exec(shown);
-  if (displayed) return listedLabTest(displayed[2] as string);
+  if (displayed) {
+    const named = listedLabTest(displayed[3] as string);
+    if (displayed[2] || (named !== null && named === listedLabTest(displayed[1] as string))) return named;
+  }
   const key = listKey(shown);
   return /[a-z]/.test(key) ? LABS.get(key) ?? LABS_SQUEEZED.get(squeezed(key)) ?? null : null;
 }
