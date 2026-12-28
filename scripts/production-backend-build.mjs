@@ -209,6 +209,15 @@ export function selectChanged(base, diff=gitDiff) {
 // did not finish with success are passed over here instead. The branch and event
 // filters may still leave a run out; a run missing from any listing only gives an
 // older base, which in general selects more components, not fewer.
+// The select job also hands this base to the candidate step (released_base): the
+// schema declaration may name files that earlier pushes left pending since it (a
+// failed release's migrations), so the next release declares them and needs no
+// carrier push. A pull request, a dispatch or a null base hands over nothing, and the
+// candidate compares with the push's before only.
+export function selectionOutputs(matrix, base, env) {
+  const released=env.GITHUB_EVENT_NAME==='push'&&/^[a-f0-9]{40}$/.test(base??'')&&!/^0+$/.test(base)?base:'';
+  return `matrix=${matrix}\nhas_changes=${JSON.parse(matrix).component.length>0}\nreleased_base=${released}\n`;
+}
 export const releaseBranch = 'staging-novu-ci-20261005';
 export const workflowPath = '.github/workflows/production-backend-images.yml';
 async function githubGet(suffix, env=process.env) {
@@ -311,7 +320,7 @@ async function main(){
     const gateway=gatewayInputsChanged(base);
     console.error(`Gateway inputs: ${gateway.changed?'changed or unknown, so the gateway rolls out after the services'
       :`unchanged since ${gateway.base}, so the gateway may roll out with the services`}`);
-    if(e.GITHUB_OUTPUT) writeFileSync(e.GITHUB_OUTPUT,`matrix=${matrix}\nhas_changes=${JSON.parse(matrix).component.length>0}\n`
+    if(e.GITHUB_OUTPUT) writeFileSync(e.GITHUB_OUTPUT,selectionOutputs(matrix,base,e)
       +`gateway_inputs_changed=${gateway.changed}\ngateway_inputs_base=${gateway.base??''}\n`,{flag:'a'});
     console.log(matrix);return;
   }
