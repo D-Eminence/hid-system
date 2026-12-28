@@ -211,9 +211,11 @@ test('the rehearsal selection and install cover every service, package and scrip
   }
 })
 
-test('every file that names a mapped config file is a production release reader that no local gate runs', () => {
+test('every file that names a mapped config file has a reader the production release runs', () => {
   const allowed = [/^config\//, /^docs\//, /^\.github\/workflows\/production-backend-/, /^scripts\/(?:production|test_production)/,
     /^services\/ehr-api\/database\/migrations\//, /^services\/ehr-api\/scripts\/test-staging-schema-upgrade\.mjs$/,
+    // The production backend workflow runs it on each change to the declaration (production-backend-build.test.mjs).
+    /^scripts\/verify-migration-ledger\.mjs$/,
     // The selector's own map and this test name the file but do not read it.
     /^release\/scripts\/select-local-gates\.mjs$/, /^release\/test\/select-local-gates\.test\.mjs$/]
   for (const [path, gates] of Object.entries(CONFIG_READERS)) {

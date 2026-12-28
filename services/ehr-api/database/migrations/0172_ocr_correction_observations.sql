@@ -126,10 +126,10 @@
 --      (22023) too.
 --    - ocr.learning_value_sensitive(value) -> boolean (immutable SQL,
 --      SECURITY INVOKER, granted to no role): ocr-api's sensitive-class list
---      (hid.ocr.sensitive/v6: generic names anywhere, brand and word patterns
+--      (hid.ocr.sensitive/v7: generic names anywhere, brand and word patterns
 --      as whole words, any case or accent), the database's own check behind
---      ocr-api's (review of 2026-11-12; v4: reviews of 2026-12-27; v6:
---      review of 2026-12-28).
+--      ocr-api's (review of 2026-11-12; v4: reviews of 2026-12-27; v7:
+--      reviews of 2026-12-28).
 --    - ocr.learning_plain_value(value) -> text (immutable SQL, SECURITY
 --      INVOKER, granted to no role): a value as it is compared to see whether
 --      it was changed: no case, no white space but between two digits, no
@@ -321,6 +321,9 @@ create table ocr.correction_observations (
   staff_key bytea not null check (octet_length(staff_key) = 32),
   validation_key bytea not null check (octet_length(validation_key) = 32),
   observed_on date not null default (clock_timestamp() at time zone 'UTC')::date,
+  -- No amount and no how often through a name: a name, test or diagnosis holds no digit (but for HbA1c) and no such word.
+  constraint ocr_correction_observations_no_dose_ck check (field_class not in ('name', 'test', 'diagnosis') or lower(suggest_value) = 'hba1c'
+    or suggest_value !~* '[0-9]|\m(od|bd|bid|tds|tid|qds|qid|nocte|mane|stat|prn|daily|hourly|hrly|nightly|weekly|once|twice|thrice|times)\M'),
   unique (validation_key, field_class, read_digest)
 );
 create index ocr_correction_observations_key_idx
@@ -353,7 +356,7 @@ comment on table ocr.learning_checked_reviews is
 
 -- 2. Functions.
 -- Whether a value stands for a sensitive class (ocr-api's
--- hid.ocr.sensitive/v6: ARVs and HIV, TB, psychiatric, sickle cell, and the
+-- hid.ocr.sensitive/v7: ARVs and HIV, TB, psychiatric, sickle cell, and the
 -- six classes added in v4 (agreed by the owner and the DPO, 28 December
 -- 2026): hepatitis B and C; sexually transmitted infections;
 -- pregnancy, pregnancy loss, fertility and contraception; sexual and domestic
@@ -394,10 +397,11 @@ as $$
     'lamotrigine', 'carbamazepine', 'valproate', 'valproic', 'valproex', 'hydroxycarbamide', 'hydroxyurea',
     'voxelotor', 'crizanlizumab', 'l-glutamine', 'entecavir', 'sofosbuvir', 'daclatasvir', 'velpatasvir',
     'ledipasvir', 'ribavirin', 'peginterferon', 'misoprostol', 'mifepristone', 'levonorgestrel',
-    'medroxyprogesterone', 'clomiphene', 'clomifene', 'methadone', 'buprenorphine', 'naltrexone', 'disulfiram'
+    'medroxyprogesterone', 'clomiphene', 'clomifene', 'oxytocin', 'ergometrine', 'carbetocin', 'dinoprostone',
+    'methadone', 'buprenorphine', 'naltrexone', 'disulfiram'
       ]::text[], '|')
     or plain.value ~ ('(^|[^a-z])(' || array_to_string(array[ -- words
-    '(?:anti)?hiv(?:a[bg]|s|pos[a-z]*|neg[a-z]*)?', 'aids', 'plw?hiv', 'pvh', 'retroviral', 'rvs',
+    '(?:anti)?h[il1|]v(?:a[bg]|s|pos[a-z]*|neg[a-z]*)?', 'a[il1|]ds', 'plw?hiv', 'pvh', 'retroviral', 'rvs',
     'r[ ./-]{0,2}v[ ./-]{0,2}d', 'haart', 'c?art', 'arvs?', 'cd4', 'viral load', 'prep', 'pep', 'pre-exposure',
     'post-exposure', 'tdf', '3tc', 'dtg', 'efv', 'nvp', 'azt', 'lpv', 'atv', 'tld', 'tle', 'ftc', '(?:anti)?tb',
     'ptb', 'eptb', '(?:anti[- ]?)?tuberc[a-z]*', 'genexpert', 'gene xpert', 'a?afb', 'acid[- ]fast', 'mantoux',
@@ -405,7 +409,7 @@ as $$
     'anxiety', 's[sn]ris?', 'antipsychotic[a-z]*', 'sickle[a-z]*', 'scd', 'sca', 'hbss', 'hb ss', 'genotype',
     'electrophoresis', 'plwha', 'plwh', '(?:pm|em|m)tct', 'koch''?s?', 'anti[- ]?koch[a-z'']*', 'akt[0-9]?',
     'neuropsych[a-z]*', 'mental(?:ly)? (?:ill|disorder|health)[a-z]*', 'hb ?sc', 'hb ?s ?(?:beta|β)[a-z]*',
-    'h[ ./-]{1,2}i[ ./-]{1,2}v', 'immuno[- ]?deficien[a-z]*', '(?:anti[- ]?)?retrovir[a-z]*', 'cd[- ]?4',
+    'h[ ./-]{1,2}[il1|][ ./-]{1,2}v', 'immuno[- ]?deficien[a-z]*', '(?:anti[- ]?)?retrovir[a-z]*', 'cd[- ]?4',
     'viral?[- ]?load', 'vl',
     'retro[-: ]{0,3}(?:[+](?: ?ve)?|- ?ve|pos[a-z]*|neg[a-z]*|(?:non[- ]?)?reactive|screen[a-z]*|test[a-z]*|status|clinic)',
     'sero[- ]{0,2}(?:[+](?: ?ve)?|- ?ve)', 'sero[- ]?(?:pos|neg|discordan|concordan|convers)[a-z]*', 'hts', 'htc',
@@ -424,7 +428,7 @@ as $$
     'domestic violence', 's?gbv', 'ipv', 'child abuse', 'fgm', 'alcoholi[a-z]*',
     'alcohol (?:use|abuse|dependen[a-z]*|misuse|withdrawal)', 'cocaine', 'cannabis', 'heroin',
     'opi(?:oid|ate)s? (?:use|dependen[a-z]*)', 'addict[a-z]*', 'substance (?:use|abuse|misuse)',
-    'drug (?:abuse|misuse|dependen[a-z]*)', '(?:para ?)?suicid[a-z]*', 'self[- ]?(?:harm|poison)[a-z]*',
+    'drug (?:abuse|misuse|dependen[a-z]*)', '(?:para ?)?suicid[a-z]*', 'self[- ]?(?:harm|poison|inflict)[a-z]*',
     'overdos[a-z]*', 'd4t', 'ddi', 'taf', 'rtv', 't[ /]b', 'zn stain[a-z]*', 'ziehl[- ]?neelsen',
     'ha?emoglobin[-: ]{1,3}[asc]?[sc]', 'hb[-:. ]{0,3}type[-: ]{1,3}[asc][sc]', 's[sc] (?:disease|pts?|patients?)',
     '(?:anti[- ]?)?hb[sce]', 'venereal[a-z]*', 'hsv(?:[- ]?[12])?', 'pid', 'anc', '(?:ante|post)[- ]?natal[a-z]*',
@@ -437,10 +441,18 @@ as $$
     'ca?es[ae]r[a-z]*', 'lscs', 'svd', '(?:booked for|elective|emergency|previous|repeat) c/s',
     'still[- ]?birth[a-z]*', 'iufd', 'gestation[a-z]*', 'ga[: ]{0,2}[0-9]{1,2}', 'fhr', 'fo?etal', 'primip[a-z]*',
     'multip(?:ar(?:a|ous|ity))?', 'p[0-9]{1,2} ?[+] ?[0-9]', 'trimester', 'labou?r (?:ward|room|pains?)',
-    'molest[a-z]*', '(?:beaten|battered|hit) by', 'assault[a-z]*',
+    'molest[a-z]*', '(?:beaten|battered|hit|slapped|punched|kicked|strangled|attacked) by', 'assault[a-z]*',
     'alcohol(?![- ]?(?:swab|wipe|gel|rub|pad|based|free|spirit))', 'etoh', '(?:meth)?amphetamines?',
-    '(?:took|drank|drunk|swallowed|ingested|ingestion of) (?:[a-z0-9]+ ){0,3}(?:poison|pesticide|insecticide|rodenticide|bleach)',
-    'sniper'
+    '(?:took|drank|drunk|swallowed|ingested|ingestion of) (?:[a-z0-9]+ ){0,3}(?:poison|pesticide|insecticide|rodenticide|bleach|kerosene|petrol)',
+    'sniper', 'exposed (?:infant|baby|babies|child)[a-z]*', 'hei', 'dbs', 'pitc', 'msm', 'fsw', 'pwid',
+    'sex work[a-z]*', '(?:sputum )?smear[: ]{0,2}(?:[+](?: ?ve)?|- ?ve|pos[a-z]*|neg[a-z]*)', 'sputum smear[a-z]*',
+    'tar[iy]n fuka', 'hear(?:s|ing)? voices', 'aro', 'chancr[a-z]*', 'lgv', 'candid[ai][a-z]*',
+    'partners? (?:to be )?(?:treat|notif|trac)[a-z]*', 'pt ?(?:[+](?: ?ve)?|- ?ve|pos(?:itive)?|neg(?:ative)?)',
+    '(?:[4-9]|[123][0-9]|4[0-2]) ?/ ?40(?![0-9])', 'c[- ]?sections?', 'e[ml]cs', 'lochia', 'amenorr[a-z]*',
+    'missed (?:[a-z]+ )?periods?', 'sperm[a-z]*', 'semen', 'juna biyu', 'oyun', 'forced sex[a-z]*', 'nai',
+    'non[- ]?accidental', 'inject(?:s|ed|ing)? drugs?', 'drug users?', 'crystal meth', 'rehab', 'hang(?:ed|ing)',
+    '(?:want(?:s|ed)?|wish(?:es|ed)?) to die', '(?:cuts?|slit|slashed) (?:[a-z]+ )?wrists?', 'rat poison',
+    'organo[- ]?phosph[a-z]*', 'op poison[a-z]*'
       ]::text[], '|') || '|' || replace(translate(array_to_string(array[ -- brands
     'atripla', 'truvada', 'descovy', 'kaletra', 'aluvia', 'biktarvy', 'triumeq', 'combivir', 'trizivir', 'symfi',
     'symfi lo', 'odefsey', 'genvoya', 'stribild', 'juluca', 'dovato', 'complera', 'eviplera', 'epzicom', 'kivexa',
@@ -708,7 +720,7 @@ comment on function ocr.learning_item_teaches(uuid,text,text) is
 comment on function ocr.learning_review_document(uuid) is
   '0172: the document of a review marked as checked, holding that document''s advisory lock to the end of the transaction; NULL without a mark. Granted to no role.';
 comment on function ocr.learning_value_sensitive(text) is
-  '0172: whether a value stands for a sensitive class (ocr-api''s list hid.ocr.sensitive/v6: generic names anywhere, brand and word patterns as whole words). record_correction_observations refuses such a suggestValue. Granted to no role.';
+  '0172: whether a value stands for a sensitive class (ocr-api''s list hid.ocr.sensitive/v7: generic names anywhere, brand and word patterns as whole words). record_correction_observations refuses such a suggestValue. Granted to no role.';
 comment on function ocr.purge_correction_observations(integer) is
   '0172: the OCR worker deletes correction observations older than 180 days, oldest first, up to the limit.';
 

@@ -150,7 +150,8 @@
 --      (else 22023): the corrected fields that only write the value read
 --      another way, which ocr-api knows from its lists; they are kept, marked.
 --      Idempotent per validation, item
---      and field; at most 1000 corrections are read. Where its owner does not
+--      and field; the first correction of each item and field counts, and at
+--      most 1000 of them are read. Where its owner does not
 --      bypass ehr.documents' row-level security the 7-day deletion cannot find
 --      a document, so it refuses (55000) rather than save what nothing would
 --      delete.
@@ -173,10 +174,13 @@
 --      number between 0 and 1, rounded to 6 places; else NULL.
 --    - ocr.reading_document_sensitive(document) -> boolean (SECURITY
 --      INVOKER, granted to no role; its owner reads the session facility's
---      rows): whether any of the document's readings (items and page lines)
---      or reviews (accepted, rejected and corrected values, the payload
---      validated and the reason)
---      holds a sensitive value by ocr.learning_value_sensitive (0172).
+--      rows): whether any of the document's readings (items, page lines and
+--      each page's lines in one run) or reviews (accepted, rejected and
+--      corrected values with the names of their fields, the payload validated
+--      and the reason), a patient confirmation (its reason and evidence
+--      reference) or the name its file was uploaded under holds a sensitive
+--      value by ocr.learning_value_sensitive (0172); true too for a document
+--      its owner cannot see.
 --    - ocr.reading_corrections_append_only() and
 --      ocr.reading_corrections_delete_check() (the trigger functions,
 --      SECURITY INVOKER, granted to no role).
@@ -279,7 +283,7 @@ begin
     from (values
       ('ocr.record_correction_observations(uuid,jsonb)', '6e8a1d048b4c8ca6afb687bc9e696e60'),
       ('ocr.purge_worker_source_document(uuid,integer,text)', 'b72d21e81fa6f443294720ba896c6ec4'),
-      ('ocr.learning_value_sensitive(text)', '4d0935ca875c6cec9fa23ab3eeda008b'),
+      ('ocr.learning_value_sensitive(text)', '5e1bd3a7c457a8561893dc4757c28187'),
       ('ocr.learning_plain_value(text)', 'baa4043dc12d783c978c1972caeeac2b'),
       ('ocr.learning_item_teaches(uuid,text,text)', '80f5de37ae4fc7350ba3cfdda94ace41'),
       ('ocr.learning_review_document(uuid)', '29e6213b68ff8f182edeccdde76b358f'),
@@ -491,7 +495,8 @@ as $$
                         where validation.job_id = job.id and validation.extraction_id = extraction.id))
 $$;
 
--- Whether any reading or review of a document touches a sensitive class. The
+-- Whether any reading, review or confirmation of a document, or its file's
+-- name, touches a sensitive class. The
 -- OCR functions' owner reads the session facility's rows. Granted to no role.
 create function ocr.reading_document_sensitive(requested_document_id uuid)
 returns boolean
@@ -519,7 +524,11 @@ as $$
             select page ->> 'text'
             union all select line ->> 'text'
               from jsonb_array_elements(case when jsonb_typeof(page -> 'lines') = 'array'
-                then page -> 'lines' else '[]'::jsonb end) line) texts(value)) read_text(value)
+                then page -> 'lines' else '[]'::jsonb end) line
+            -- And all of them in one run: a phrase may go on in the next line.
+            union all select string_agg(line.value ->> 'text', ' ' order by line.ordinal)
+              from jsonb_array_elements(case when jsonb_typeof(page -> 'lines') = 'array'
+                then page -> 'lines' else '[]'::jsonb end) with ordinality line(value, ordinal)) texts(value)) read_text(value)
      where job.document_id = requested_document_id and ocr.learning_value_sensitive(read_text.value))
   or exists (
     select 1
@@ -527,8 +536,23 @@ as $$
       join ocr.jobs job on job.id = validation.job_id
       cross join lateral jsonb_path_query(jsonb_build_array(validation.accepted_fields, validation.rejected_fields,
         validation.corrections, validation.reason, validation.validated_payload), 'strict $.**') entry
-     where job.document_id = requested_document_id and jsonb_typeof(entry) = 'string'
-       and ocr.learning_value_sensitive(entry #>> '{}'))
+      -- Every text, and the names of the fields, which a request may choose for itself ("hiv_status", "hivStatus").
+      cross join lateral (
+        select entry #>> '{}' where jsonb_typeof(entry) = 'string'
+        union all select regexp_replace(field.name, '([a-z0-9])([A-Z])', '\1 \2', 'g')
+          from jsonb_object_keys(case when jsonb_typeof(entry) = 'object' then entry else '{}'::jsonb end) field(name)) held(value)
+     where job.document_id = requested_document_id and ocr.learning_value_sensitive(held.value))
+  or exists (
+    select 1
+      from ocr.patient_confirmations confirmation
+      join ocr.jobs job on job.id = confirmation.job_id
+     where job.document_id = requested_document_id
+       and (ocr.learning_value_sensitive(confirmation.reason)
+         or ocr.learning_value_sensitive(confirmation.evidence_reference)))
+  -- The name the file was uploaded under. A document that cannot be seen here is not known to be clean.
+  or not exists (
+    select 1 from ehr.documents document
+     where document.id = requested_document_id and not ocr.learning_value_sensitive(document.original_file_name))
 $$;
 
 -- Append-only, as the OCR evidence tables: no UPDATE or TRUNCATE, and a
@@ -796,10 +820,15 @@ begin
    where code.value ~ '^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,119}$';
   hard_pages := case when jsonb_typeof(reading_provenance -> 'reading' -> 'hardPages') = 'array'
     then reading_provenance -> 'reading' -> 'hardPages' end;
+  -- Each field of an item once, its first correction: the row it makes is one, and a thousand of one long text are not
+  -- looked at a thousand times.
   for correction in
-    select entry from jsonb_array_elements(corrections) with ordinality list(entry, ordinal)
-     where jsonb_typeof(entry) = 'object' and jsonb_typeof(entry -> 'itemId') = 'string'
-       and jsonb_typeof(entry -> 'field') = 'string'
+    select list.entry from (
+      select entry, ordinal, row_number() over (partition by entry ->> 'itemId', entry ->> 'field' order by ordinal) as nth
+        from jsonb_array_elements(corrections) with ordinality listed(entry, ordinal)
+       where jsonb_typeof(entry) = 'object' and jsonb_typeof(entry -> 'itemId') = 'string'
+         and jsonb_typeof(entry -> 'field') = 'string') list
+     where list.nth = 1
      order by list.ordinal
      limit 1000
   loop
@@ -1290,7 +1319,7 @@ comment on function ocr.record_reading_corrections(uuid,jsonb) is
 comment on function ocr.purge_deleted_reading_corrections(integer) is
   '0174: the OCR worker deletes reading corrections whose extraction''s content is already deleted, up to the limit; 55000 when rows remain that the 7-day deletion cannot reach (an owner that does not bypass row-level security).';
 comment on function ocr.reading_document_sensitive(uuid) is
-  '0174: whether any reading or review of the document holds a value of a sensitive class (ocr.learning_value_sensitive). Granted to no role.';
+  '0174: whether any reading, review or patient confirmation of the document, the name of a field in it or the name of the uploaded file holds a value of a sensitive class (ocr.learning_value_sensitive), or the document cannot be seen. Granted to no role.';
 comment on function ocr.reading_corrections_delete_check() is
   '0174: a delete from ocr.reading_corrections is refused unless the OCR functions'' owner makes it and each row''s reading content is already deleted or its document is sensitive.';
 comment on function ocr.correction_capture_test_facility() is

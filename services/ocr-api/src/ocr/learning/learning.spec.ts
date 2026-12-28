@@ -24,8 +24,8 @@ const CORRECTED: Record<LearningField, string> = { name: 'medicationText', stren
   frequency: 'frequencyText', test: 'test', unit: 'result', diagnosis: 'reading' };
 const misread = (pairs: readonly FieldPair[]) => itemReviews(pairs.filter(({ read, saved }) => read !== saved)
   .map(({ itemId, field }) => ({ itemId, field: CORRECTED[field], changeReason: 'misread' })));
-const observed = (pairs: readonly FieldPair[], shown?: Parameters<typeof observationsFor>[2],
-  facts?: Parameters<typeof observationsFor>[3]) => observationsFor(pairs, misread(pairs), shown, facts);
+const observed = (pairs: readonly FieldPair[], facts?: Parameters<typeof observationsFor>[2]) =>
+  observationsFor(pairs, misread(pairs), facts);
 /** The key of the medicine a strength was read beside: its name, and the dosage form and route it was read with. */
 const beside = (name: string, form = '', route = '') => readDigest('name', `${name}|form:${form}|route:${route}`);
 const isSensitive = async (...values: unknown[]) => await sensitivityOf(values) === 'sensitive';
@@ -116,10 +116,6 @@ describe('what never becomes evidence', () => {
     expect(await isSensitive({ medications: [{ itemId: id(3), medicationText: 'Lamivudine' }] })).toBe(true);
     expect(await isSensitive({ medications: [{ itemId: id(1), medicationText: 'Amoxicillin' }] })).toBe(false);
   });
-  it('a field where a suggestion was shown (a rule never feeds itself)', () => {
-    const shown = new Map([[id(1), { field: 'name' as const, value: 'Amoxicillin', text: 't', ruleId: 'r', scope: 'facility' as const }]]);
-    expect(observed(pairsOf([{ itemId: id(1), medicationText: 'Amoxicillin' }]), shown)).toEqual([]);
-  });
   it('another spelling of the same list entry (a synonym)', () => {
     expect(observed(pairsOf([{ itemId: id(4), medicationText: 'Epinephrine' }]))).toEqual([]);
   });
@@ -156,12 +152,6 @@ describe('a strength, frequency or unit counts with the medicine or test it was 
     expect(observed(linkedFieldPairs('PHARMACY', { medications: [{ itemId: id(3), medicationText: 'Amoxicillin',
       strengthText: '500mg' }] }, reading))).toEqual([]);
     expect(suggestionKeys(reading).filter((key) => key.itemId === id(3))).toEqual([]);
-  });
-  it('shows a unit suggestion beside its own test only', () => {
-    const units = payload([lab(4, { test: 'FCB', unit: 'gdl' }), lab(5, { test: 'Zeta', unit: 'gdl' })]);
-    const rule = { field: 'unit' as const, readDigest: readDigest('unit', 'gdl'),
-      contextDigest: readDigest('test', 'fcb'), ruleId: 'r', scope: 'facility' as const, value: 'g/dl' };
-    expect([...itemSuggestions(suggestionKeys(units), [rule]).keys()]).toEqual([id(4)]);
   });
 });
 
@@ -218,7 +208,7 @@ describe('what the reading says about each item (0174, content-free)', () => {
     const pairs = linkedFieldPairs('PHARMACY', { medications: [
       { itemId: id(1), medicationText: 'Amoxicillin' },
       { itemId: id(2), medicationText: 'Amoxicilin', strengthText: '500mg', frequencyText: 'qds' }] }, reading);
-    const observations = observed(pairs, new Map(), readingFacts(reading, provenance));
+    const observations = observed(pairs, readingFacts(reading, provenance));
     expect(observations).toEqual([
       { field: 'name', readDigest: readDigest('name', 'amoxicilin'), contextDigest: null, itemId: id(1),
         suggestValue: 'Amoxicillin', sourceHandwritten: true, readingConfidence: 'check_carefully',
@@ -235,7 +225,7 @@ describe('what the reading says about each item (0174, content-free)', () => {
     const pairs = linkedFieldPairs('PHARMACY', { medications: [
       { itemId: id(1), medicationText: 'Amoxicillin' }, { itemId: id(2), medicationText: 'Amoxicillin' }] }, reading)
       .filter((pair) => pair.field === 'name');
-    expect(observed(pairs, new Map(), readingFacts(reading, provenance))).toEqual([
+    expect(observed(pairs, readingFacts(reading, provenance))).toEqual([
       { field: 'name', readDigest: readDigest('name', 'amoxicilin'), contextDigest: null, itemId: id(1), suggestValue: 'Amoxicillin',
         sourceHandwritten: true, readingConfidence: 'check_carefully', doseSpecificFlag: true, readBy: 'reread',
         hardPage: true }]);
@@ -302,10 +292,10 @@ describe('suggestions and showings', () => {
   it('binds a displayed suggestion to the reading\'s own item key, never one the client names', () => {
     expect(displayedSuggestions([{ itemId: id(1), ruleId: ruleId.toUpperCase(), field: 'name', value: 'Amoxicillin' }],
       reading).get(id(1))).toEqual({ itemId: id(1), ruleId, value: 'Amoxicillin', ...nameKey });
-    // An item or field the reading has no key for, and a sensitive value, are dropped.
+    // An item or field the reading has no key for, or a name the lists know, is dropped.
     expect(displayedSuggestions([{ itemId: id(9), ruleId, field: 'name', value: 'Amoxicillin' },
       { itemId: id(1), ruleId, field: 'diagnosis', value: 'Malaria' },
-      { itemId: id(2), ruleId, field: 'name', value: 'Truvada' }], reading).size).toBe(0);
+      { itemId: id(2), ruleId, field: 'name', value: 'Amoxicillin' }], reading).size).toBe(0);
   });
   it('says a suggestion taken where the paper is out of date does not count; one not taken always does', () => {
     const shown = displayedSuggestions([{ itemId: id(1), ruleId, field: 'name', value: 'Amoxicillin' }], reading);
@@ -316,14 +306,6 @@ describe('suggestions and showings', () => {
       { ruleId, savedValue: 'Amoxicillin', countsIfTaken: false, ...nameKey }]);
     expect(showingsFor(saved('Ampicillin'), outdated, shown)).toEqual([
       { ruleId, savedValue: 'Ampicillin', countsIfTaken: false, ...nameKey }]);
-  });
-  it('B1: a unit taken beside a corrected test name does not count', () => {
-    const units = payload([lab(1, { test: 'FCB', unit: 'gdl' })]);
-    const shown = displayedSuggestions([{ itemId: id(1), ruleId, field: 'unit', value: 'g/dl' }], units);
-    const saved = (testName: string, unit: string) => showingsFor(linkedFieldPairs('LAB',
-      { observations: [{ itemId: id(1), testName, unit }] }, units), new Map(), shown);
-    expect(saved('Full blood count', 'g/dl')).toEqual([expect.objectContaining({ savedValue: 'g/dl', countsIfTaken: false })]);
-    expect(saved('FCB', 'g/dl')).toEqual([expect.objectContaining({ savedValue: 'g/dl', countsIfTaken: true })]);
   });
   it('a synonym that stands for a sensitive list entry makes the review teach nothing (ZN stain is AFB)', async () => {
     const labReading = payload([lab(1, { test: 'Zeil stian' })]);
@@ -363,7 +345,7 @@ describe('sensitive classes', () => {
   it('leaves ordinary items alone', async () => {
     expect(await readingMayLearn(payload([medicine(1, { name: 'Amoxicillin', strength: '500mg' }),
       lab(2, { test: 'FBC' }), { id: id(3), kind: 'diagnosis', asWritten: 'Malaria', fields: {} }]))).toBe(true);
-    expect(SENSITIVE_CLASSES_VERSION).toBe('hid.ocr.sensitive/v6');
+    expect(SENSITIVE_CLASSES_VERSION).toBe('hid.ocr.sensitive/v7');
   });
   it.each(['Atripla', 'Truvada 1 tab daily', 'TRUVADA', 'Kaletra 2 tabs bd', 'Aluvia', 'Descovy', 'Biktarvy',
     'Triumeq', 'Combivir', 'Trizivir', 'Symfi Lo', 'Odefsey', 'Genvoya', 'Stribild', 'Juluca', 'Dovato', 'Duovir-N',
@@ -571,23 +553,11 @@ describe('a right reading is not questioned (D3)', () => {
     expect(itemSuggestions([{ ...strength, itemId: id(1) }], [strength]).size).toBe(0);
     expect(displayedSuggestions([{ itemId: id(1), ruleId: 'r', field: 'strength', value: '10mg' }], reading).size).toBe(0);
   });
-  it('nor a name, test or unit the lists have as it was read, guess mark or not', () => {
+  it('nor a name or test the lists have as it was read, guess mark or not', () => {
     expect(suggestionKeys(payload([medicine(1, { name: 'Atenolol' }), medicine(2, { name: 'Tab. Amoxil' }), medicine(3, { name: 'Cefuroxime?' }),
       lab(4, { test: 'FBC', unit: 'g/dL' })]))).toEqual([]);
     expect(suggestionKeys(payload([medicine(1, { name: 'Atenolo' }), lab(4, { test: 'FCB', unit: 'gdl' })]))
-      .map((key) => key.field)).toEqual(['name', 'test', 'unit']);
-  });
-});
-
-describe('a refused suggestion is evidence against it (D2)', () => {
-  const reading = payload([medicine(1, { name: 'Amoxicilin' })]);
-  const saved = (medicationText: string) => observed(linkedFieldPairs('PHARMACY', { medications: [{ itemId: id(1), medicationText }] },
-    reading), new Map([[id(1), { field: 'name', value: 'Amoxicillin' }]])).map((sent) => sent.suggestValue);
-  it('is sent when another value was saved, listed or not, and not when it was taken', () => {
-    expect(saved('Ampicillin')).toEqual(['Ampicillin']);
-    expect(saved('Fictionalol')).toEqual([null]);
-    expect(saved('amoxicillin')).toEqual([]);
-    expect(saved('Amoxicilin')).toEqual([]);
+      .map((key) => key.field)).toEqual(['name', 'test']);
   });
 });
 

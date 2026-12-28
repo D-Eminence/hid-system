@@ -376,7 +376,7 @@ select pg_temp.learning_try('a suggested value of 121 characters',
   format($q$select ocr.record_correction_observations('d1189000-0000-4000-8000-000000000001',
     '[{"field":"name","contextDigest":null,"itemId":"it-1","readDigest":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","suggestValue":"%s"}]')$q$,
     repeat('a', 121)), '22023');
--- The database's own sensitive-class check (hid.ocr.sensitive/v6), behind ocr-api's.
+-- The database's own sensitive-class check (hid.ocr.sensitive/v7), behind ocr-api's.
 select pg_temp.learning_try('a sensitive generic as the suggested value',
   $q$select ocr.record_correction_observations('d1189000-0000-4000-8000-000000000001',
     '[{"field":"name","contextDigest":null,"itemId":"it-1","readDigest":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","suggestValue":"Lamivudine"}]')$q$, '22023');
@@ -613,7 +613,7 @@ reset role;
 select pg_temp.learning_check('the 179-day row is kept',
   (select count(*) = 1 from ocr.correction_observations where observed_on < (clock_timestamp() at time zone 'UTC')::date - 178));
 
--- The database's sensitive check (as the owner, who alone may run it), hid.ocr.sensitive/v6. The two lists below are
+-- The database's sensitive check (as the owner, who alone may run it), hid.ocr.sensitive/v7. The two lists below are
 -- also what ocr-api's copy is run against (services/ocr-api/src/ocr/learning/sensitive-classes-sql.spec.ts reads them
 -- from this file, by their two markers), so both dialects answer the same terms. Everything here is made up or an
 -- ordinary word.
@@ -679,6 +679,15 @@ insert into sensitive_terms select term, true from unnest(array[ -- sensitive te
     'second trimester', 'labour ward', 'labor pains', 'molested', 'beaten by husband', 'battered by partner', 'assaulted',
     'physical assault', 'alcohol', 'alcohol intake', 'takes alcohol', 'ETOH', 'methamphetamine', 'amphetamines', 'took poison',
     'drank rat poison', 'swallowed some of the bleach', 'ingestion of insecticide', 'drank sniper', 'cytotec', 'Cytotec 200mcg',
+    -- The review of 2026-12-28 of v6 (v7). The Hausa and Yoruba words no speaker has checked yet.
+    'HlV', 'H1V', 'H|V', 'H.l.V', 'AlDS', 'A1DS', 'exposed infant', 'HIV exposed baby', 'HEI', 'DBS for PCR', 'PITC', 'MSM', 'FSW', 'PWID',
+    'sex worker', 'sputum smear +ve', 'smear +ve', 'sputum smear', 'Smear: positive', 'Tarin fuka', 'Hears voices', 'hearing voices', 'Aro',
+    'Chancroid', 'LGV', 'candidiasis', 'candida', 'partner to be treated', 'partner notification', 'partners traced', 'PT +ve', 'PT+', 'PT positive', 'PT -ve',
+    '12/40', '8 / 40', 'C-section', 'c section', 'EMCS', 'ELCS', 'lochia', 'amenorrhoea', 'missed period', 'missed her period', 'sperm count',
+    'semen analysis', 'Juna biyu', 'Oyun', 'Oxytocin', 'ergometrine', 'carbetocin', 'dinoprostone', 'Forced sex', 'NAI',
+    'non-accidental injury', 'slapped by husband', 'punched by', 'kicked by', 'strangled by', 'attacked by', 'Injecting drug user', 'drug users', 'injects drugs',
+    'crystal meth', 'rehab', 'attempted hanging', 'hanged', 'wants to die', 'wish to die', 'cut wrist', 'cuts wrists', 'slit her wrists', 'self inflicted',
+    'self-inflicted wound', 'drank kerosene', 'rat poison', 'organophosphate', 'organo-phosphorus', 'OP poisoning',
     -- Up to v3.
     'HIV', 'AIDS', 'PLHIV', 'PVH', 'retroviral', 'RVS +ve', 'RVD', 'HAART', 'ART clinic', 'ARV', 'ARVs', 'CD4',
     'viral load', 'PrEP', 'PEP', 'pre-exposure', 'post-exposure', 'TDF/3TC/DTG', '3TC', 'EFV', 'NVP', 'AZT', 'LPV',
@@ -723,6 +732,8 @@ insert into sensitive_terms select term, false from unnest(array[ -- ordinary te
     'Urine C/S', 'Wound swab C/S', 'Blood C/S 48 hrs', 'Alcohol pad', 'alcohol-free gel', 'expression', 'Food poisoning', 'seroma',
     'seropurulent', 'simple', 'SC injection', 'S/C', 'Hb 9', 'Hgb 10.1', 'sick leave', 'moody', 'multiple', 'multipurpose',
     'gait normal', 'gas', 'GA done', 'P2', 'party', 'maternal aunt', 'Caesium', 'hit his head', 'took tablets', 'depot',
+    'BP 90/40', 'BP 90/60', 'Co-trimoxazole 800/160', '1/4 tab', '80/400mg', 'PT 12 seconds', 'PT/INR', 'pt seen', 'pt stable', 'Aromatic', 'cut on finger',
+    'wrist pain', 'hanger', 'candid', 'took folic acid', 'rehabilitation', 'exposed skin', 'section', 'Juniper', 'smears', 'poor hearing',
     'it-00000000000afb12', 'it-0cd4000000000000', 'it-0000000000000a01-2', '1afb2cd4-0cd4-4afb-8cd4-1cd41afb1cd4',
     'p1-l1', 'afb1cd4afb1cd4afb1cd4afb1cd4afb11'
   ]::text[]) term;

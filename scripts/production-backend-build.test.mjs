@@ -941,3 +941,6 @@ test('the gateway decision passes from select to the candidate, and the deploy r
   const rollback=readFileSync(join(repoRoot,'.github/workflows/production-backend-rollback.yml'),'utf8');
   assert.ok(!/gateway_inputs|GATEWAY_INPUTS/.test(rollback));
 });
+test('the ledger and every hash in the schema declaration are those of the checked-in files, also for a change to the declaration alone',()=>{
+  execFileSync(process.execPath,[join(repoRoot,'scripts/verify-migration-ledger.mjs')],{stdio:'pipe'});
+});

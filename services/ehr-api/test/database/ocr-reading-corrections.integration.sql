@@ -434,6 +434,7 @@ begin
       grant execute on all functions in schema ocr, ehr, auth, platform, identity, public to ocr_0174_suite_owner;
       -- (What the policies of ehr.documents read, too.)
       grant select on all tables in schema ehr, auth, identity to ocr_0174_suite_owner;
+      grant select on ocr.patient_confirmations to ocr_0174_suite_owner;
       grant select, update on ocr.jobs, ocr.validations, ocr.extractions, ehr.documents to ocr_0174_suite_owner;
       alter table ocr.reading_corrections owner to ocr_0174_suite_owner;
       alter table ocr.learning_checked_reviews owner to ocr_0174_suite_owner;
@@ -896,7 +897,7 @@ select pg_temp.corrections_check('no runtime role may run the helpers or the tri
                    'MEMBER')
                  and has_function_privilege(role_row.oid, fn, 'EXECUTE')));
 
--- 8. The list itself (hid.ocr.sensitive/v6) is checked in ocr-correction-observations.integration.sql, term by term.
+-- 8. The list itself (hid.ocr.sensitive/v7) is checked in ocr-correction-observations.integration.sql, term by term.
 
 -- 9. Whether the session's facility holds fictional records only (sealed demo or QA tenant): asked by the OCR API
 -- in its test_facilities mode. Clinic B is made a fictional QA facility here; clinic A stays an ordinary one.
@@ -1286,6 +1287,56 @@ select pg_temp.corrections_check('P5: a sensitive value only in the record saved
   not ocr.learning_review_check('d1749000-0000-4000-8000-00000000ea01', true));
 reset role;
 select pg_temp.corrections_check('P2: and it takes what the document had', pg_temp.held('e9') = '0 0 0 0');
+
+-- P2: the text of a document nothing looked at before: the name of its file, a patient confirmation, the names of the
+-- fields in what was saved, and a phrase over two lines of a page. db is as ordinary as document 1.
+set local session_replication_role = replica;
+select pg_temp.paper(paper), pg_temp.review_of(paper, 1, changes)
+  from (values ('d1', '{}'::jsonb), ('d2', '{}'), ('d3', '{}'), ('d4', '{"validated_payload":{"hiv_status":"-"}}'),
+    ('d5', '{"rejected_fields":[{"HIV status":"-"}]}'), ('d6', '{"accepted_fields":{"a":[{"hivStatus":null}]}}'),
+    ('d7', '{}'), ('db', '{}')) papers(paper, changes);
+update ehr.documents set original_file_name = 'Fictional_HIV_clinic_card.pdf' where id = 'd1746000-0000-4000-8000-0000000000d1';
+insert into ocr.patient_confirmations (job_id, facility_id, patient_id, confirmation_version, method, reason,
+  evidence_reference, confirmed_by, confirmed_by_membership_id, idempotency_key, request_sha256)
+select ('d1747000-0000-4000-8000-0000000000' || paper)::uuid, 'd1740000-0000-4000-8000-00000000000a',
+       'd1745000-0000-4000-8000-000000000001', 1, 'source_document', reason, reference, 'd1741000-0000-4000-8000-000000000001',
+       'd1743000-0000-4000-8000-000000000001', 'corrections-confirmation-' || paper, repeat('c', 64)
+  from (values ('d2', 'Fictional: known at the HIV clinic', null), ('d3', 'Name and date of birth agree', 'ART card 12'),
+    ('db', 'Name and date of birth agree', 'Folder 12')) confirmed(paper, reason, reference);
+update ocr.extractions set structured_payload = jsonb_set(structured_payload, '{pages}',
+    '[{"page":1,"lines":[{"id":"p1-l1","text":"Attends family"},{"id":"p1-l2","text":"planning unit"}]}]')
+ where id = 'd1748000-0000-4000-8000-0000000000d7';
+set local session_replication_role = origin;
+set local role hid_ocr_api_runtime;
+select pg_temp.corrections_check('P2: ' || seen, ocr.learning_review_check(
+    ('d1749000-0000-4000-8000-00000000' || paper || '01')::uuid, true) = (paper = 'db'))
+  from (values ('d1', 'a sensitive file name'), ('d2', 'a patient confirmation''s reason'), ('d3', 'its evidence reference'),
+    ('d4', 'a field called hiv_status'), ('d5', 'one called HIV status'), ('d6', 'one called hivStatus'),
+    ('d7', 'a phrase over two lines'), ('db', 'and an ordinary document stays one')) papers(paper, seen);
+reset role;
+
+-- O2: a thousand corrections of one field of a long item cost one look, and make one row.
+set local session_replication_role = replica;
+select pg_temp.paper('dc');
+update ocr.extractions set structured_payload = jsonb_set(structured_payload, '{items,0,plain}',
+    to_jsonb(repeat('fictional words of an ordinary note ', 11000)))
+ where id = 'd1748000-0000-4000-8000-0000000000dc';
+select pg_temp.review_of('dc', 1, jsonb_build_object('accepted_fields', '{}'::jsonb, 'corrections',
+  (select jsonb_agg('{"itemId":"it-0000000000000a01","field":"reading","newValue":"Amoxil"}'::jsonb) from generate_series(1, 1000))));
+set local session_replication_role = origin;
+set local role hid_ocr_api_runtime;
+do $$
+declare
+  started timestamptz;
+  added integer;
+begin
+  perform pg_temp.corrections_check('O2: the long document is ordinary',
+    ocr.learning_review_check('d1749000-0000-4000-8000-00000000dc01', true));
+  started := clock_timestamp();
+  added := ocr.record_reading_corrections('d1749000-0000-4000-8000-00000000dc01', '[]');
+  perform pg_temp.corrections_check('O2: one row, in under 3 seconds', added = 1 and clock_timestamp() < started + interval '3 seconds');
+end $$;
+reset role;
 
 -- P3: the sweep finds a document's readings by its jobs, through indexes, however many readings there are.
 do $$

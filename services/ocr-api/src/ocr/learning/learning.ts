@@ -14,14 +14,17 @@
  * teach nothing. 'diagnosis' is reserved: no review links a diagnosis yet.
  *
  * What is never shown (review of 2026-12-28). A rule knows how often a reading was wrong, never how often the same
- * reading was right, so it can question a right one. A strength or a frequency is therefore only counted, never
- * suggested (SHOWN_FIELDS, and 0173's ocr.reading_suggestions); and a name, test or unit the reader wrote as the lists
- * have it is never questioned. What is left to suggest is a name no list knows ("Amoxicilin").
+ * reading was right, so it can question a right one. A strength, a frequency or a unit (another one is another
+ * amount) is therefore only counted, never suggested (SHOWN_FIELDS, and 0173's ocr.reading_suggestions), and no name with
+ * an amount in it is either; and a name or test the lists know is never questioned (isKnown). What is left to suggest is a
+ * list's own name for one no list knows ("Amoxicilin").
  */
 import { createHash } from 'node:crypto';
-import { listedDrug, listedLabTest } from './listed-names';
-import { NOT_FOR_LISTS } from './lists/list-match';
-import { FREQUENCY_TABLE, normFrequency, normName, normStrength, normText } from '../quality/normalise';
+import { listedDrug, listedLabTest, SALT_WORDS } from './listed-names';
+import { listKey } from './lists/diagnosis-list';
+import { normaliseDrugName, UNLISTED_LOOKALIKES } from './lists/drug-list';
+import { UNLISTED_LAB_LOOKALIKES } from './lists/lab-list';
+import { endSigns, FREQUENCY_TABLE, normFrequency, normName, normStrength, normText } from '../quality/normalise';
 import { valueIsSensitive } from './sensitive-classes';
 
 export const LEARNING_DIGEST_PREFIX = 'hid.ocr.learning/v1';
@@ -31,9 +34,14 @@ export type LearningField = (typeof LEARNING_FIELDS)[number];
 /** 0172's constraint on a stored value. */
 const STORED_VALUE = /^[A-Za-z0-9][A-Za-z0-9 .,+/%()'-]*$/;
 const STRENGTH = /^\d+(?:\.\d+)?(?:mcg|mg|g|ml|iu|%)(?:\/\d*(?:\.\d+)?(?:mcg|mg|g|ml))?$/;
-/** Lab units a value may be saved in (after normStrength's unit spellings; spaces removed). */
+/** A name, test or diagnosis with an amount or a how often in it, but for the one test named so (0172's constraint). */
+const DOSED = /^(?!hba1c$).*(?:\d|\b(?:od|bd|bid|tds|tid|qds|qid|nocte|mane|stat|prn|daily|hourly|hrly|nightly|weekly|once|twice|thrice|times)\b)/i;
+/**
+ * Lab units a value may be saved in (after normStrength's unit spellings; spaces removed), of those 0172 can store:
+ * "%", "/hpf" and "x10^9/l" it cannot, so a unit corrected to one of them counts as a value of no list.
+ */
 export const LAB_UNITS: ReadonlySet<string> = new Set(['g/dl', 'g/l', 'mg/dl', 'mg/l', 'mmol/l', 'umol/l', 'iu/l',
-  'u/l', 'iu/ml', '%', 'fl', 'pg', 'x10^9/l', 'x10^12/l', 'cells/ul', '/ul', '/hpf', 'mm/hr', 'mm/h', 'meq/l',
+  'u/l', 'iu/ml', 'fl', 'pg', 'cells/ul', 'mm/hr', 'mm/h', 'meq/l',
   'ng/ml', 'pg/ml', 'miu/ml', 'uiu/ml', 'mg', 'g', 'ml', 'sec', 's', 'ratio']);
 
 /**
@@ -86,11 +94,15 @@ function weight(text: string): number | null {
 const perMl = (text: string): boolean => /\/[\d.]*ml(?![a-z])/.test(text);
 
 /**
- * Whether the reader read a value: not one of its marks for what it could not read ("[dose?]", "[drug?]",
- * "[unreadable]", "[?]") nor a word it saw cut off ("Am…"), which say nothing about the paper.
+ * The reader's marks for what it could not read or was not sure of (ocr-worker's prompt.ts and grounding.ts): anything in
+ * square brackets ("[dose?]", "[unreadable]"), a second reading "(or X?)", what was crossed out, a query "(? on paper)", a
+ * sign, and a word it saw cut off ("Am…", "Am...", "Amoxi-").
  */
+const READER_MARK = /\[|…|\.\.|\(\s*(?:or\b|\?|sign\)|(?:crossed|struck|scratched)[\s-]*(?:out|through)\b)|-\s*\??\s*$/i;
+
+/** Whether the reader read a value: one with a mark says nothing certain about the paper. */
 const wasRead = (value: unknown): value is string => typeof value === 'string' && value.length <= MAX_VALUE
-  && !NOT_FOR_LISTS.test(value);
+  && !READER_MARK.test(value);
 
 /** The value a reading gave, normalised for the field (what the digest is made of). */
 export function readKey(field: LearningField, value: unknown): string {
@@ -110,11 +122,8 @@ export function readDigest(field: LearningField, key: string): string {
   return createHash('sha256').update(`${LEARNING_DIGEST_PREFIX}|${field}|${key}`, 'utf8').digest('hex');
 }
 
-/**
- * The closed-list value a saved field stands for, or null when it is not one (then the observation is a conflict).
- * Exact list matches only: a value the reviewer typed is never respelled into another.
- */
-export function listValue(field: LearningField, saved: unknown): string | null {
+/** The list's own spelling of a value a list has, whether or not it may be stored and suggested; else null. */
+function listed(field: LearningField, saved: unknown): string | null {
   if (typeof saved !== 'string' || saved.length > MAX_VALUE || !saved.trim()) return null;
   let value: string | null = null;
   switch (field) {
@@ -145,7 +154,18 @@ export function listValue(field: LearningField, saved: unknown): string | null {
     }
     default: value = null;
   }
-  return value !== null && value.length <= 120 && STORED_VALUE.test(value) ? value : null;
+  return value;
+}
+
+/**
+ * The closed-list value a saved field stands for, or null when it is not one (then the observation is a conflict).
+ * Exact list matches only: a value the reviewer typed is never respelled into another. A medicine or test whose name holds
+ * an amount ("Dextran 70") is null too, so that no amount is ever suggested through a name.
+ */
+export function listValue(field: LearningField, saved: unknown): string | null {
+  const value = listed(field, saved);
+  return value !== null && value.length <= 120 && STORED_VALUE.test(value)
+    && (CONTEXT_FIELD[field] !== undefined || !DOSED.test(value)) ? value : null;
 }
 
 type Rec = Record<string, unknown>;
@@ -200,6 +220,9 @@ const FORMS: Readonly<Record<string, readonly string[]>> = {
   suppository: ['supp', 'suppository', 'suppositories'],
   pessary: ['pessary', 'pessaries'],
   drops: ['drop', 'drops', 'gtt'],
+  cream: ['cream', 'creams'],
+  gel: ['gel', 'gels'],
+  lotion: ['lotion', 'lotions'],
 };
 /** The routes by the way they are written ("IV", "i.v.", "intravenous"). */
 const ROUTES: Readonly<Record<string, readonly string[]>> = {
@@ -226,6 +249,42 @@ function wordsOf(value: unknown, known: ReadonlyMap<string, string>): string[] {
     .filter(Boolean).map((word) => known.get(word) ?? word);
 }
 const once = (words: readonly string[]): string => [...new Set(words)].sort().join(' ');
+
+/** Two spellings of one salt. */
+const SALT_SPELLINGS: ReadonlyMap<string, string> = new Map([['sulphate', 'sulfate'], ['hcl', 'hydrochloride']]);
+
+/**
+ * Whether two spellings of one medicine's name differ in the form, route or salt they name ("Inj Diclofenac" and "Tab
+ * Diclofenac", "Diclofenac sodium" and "Diclofenac potassium"): another thing to give. One that names none says nothing.
+ */
+export function namesAnother(read: unknown, saved: unknown): boolean {
+  const named = (name: unknown) => {
+    const words = wordsOf(name, SALT_SPELLINGS);
+    const forms = words.filter((word) => FORM_OF_WORD.has(word));
+    const routes = words.filter((word) => !FORM_OF_WORD.has(word) && ROUTE_OF_WORD.has(word));
+    const salts = words.filter((word) => SALT_WORDS.has(word) && !FORM_OF_WORD.has(word) && !ROUTE_OF_WORD.has(word));
+    return [forms.map((word) => FORM_OF_WORD.get(word)!), routes.map((word) => ROUTE_OF_WORD.get(word)!), salts].map(once);
+  };
+  const after = named(saved);
+  return named(read).some((one, at) => one !== '' && after[at] !== '' && one !== after[at]);
+}
+
+const LOOKALIKES: ReadonlySet<string> = new Set(UNLISTED_LOOKALIKES.map(normaliseDrugName));
+const LAB_LOOKALIKES: ReadonlySet<string> = new Set(UNLISTED_LAB_LOOKALIKES.map(listKey));
+
+/**
+ * Whether a name or test as read is one the lists know: a listed one, in the reader's display form too, a real one they
+ * keep as a look-alike ("Pefloxacin"), or either with a form, a route, a salt or an amount beside it ("Supp Paracetamol",
+ * "Amlodipine 5mg"). It is a right reading as far as anybody can tell, so it is never questioned.
+ */
+function isKnown(field: LearningField, value: string): boolean {
+  const read = withoutGuess(value);
+  if (listed(field, value) !== null || listed(field, read) !== null) return true;
+  if (field === 'test') return LAB_LOOKALIKES.has(listKey(read));
+  const name = normaliseDrugName(read).split(' ').filter((word) => !/\d|^(?:mcg|mg|g|ml|iu)$/.test(word) && !SALT_WORDS.has(word)
+    && !FORM_OF_WORD.has(word) && !ROUTE_OF_WORD.has(word)).join(' ');
+  return LOOKALIKES.has(name) || listedDrug(name) !== null;
+}
 
 /** The form and route words before a medicine's name ("Inj", "IV"), in one spelling; the name's last word is its own. */
 function leadingWords(name: unknown): { forms: string[]; routes: string[] } {
@@ -464,9 +523,16 @@ export function sameReading(field: LearningField, read: unknown, saved: unknown)
   const savedKey = readKey(field, saved);
   if (key !== '' && key === savedKey) return true;
   if (field === 'strength' && weight(key) !== null && weight(key) === weight(savedKey)) return true;
-  const listed = listValue(field, guessless);
-  return listed !== null && listed === listValue(field, saved);
+  const entry = listed(field, read) ?? listed(field, guessless);
+  return entry !== null && entry === listed(field, saved);
 }
+
+/**
+ * Whether the correction only wrote the value read another way: the same reading, and nothing lost that makes it another
+ * value, which the comparison drops: a minus sign ("-2.5", "O-"), or a name's form, route or salt.
+ */
+export const isRespelling = (field: LearningField, read: string, saved: string): boolean => sameReading(field, read, saved)
+  && (field === 'name' ? !namesAnother(read, saved) : endSigns(read) === endSigns(saved));
 
 /** The most corrections 0174 reads of one review. */
 const MAX_CORRECTIONS = 1000;
@@ -486,11 +552,12 @@ const text = (value: unknown): string => (typeof value === 'string' || typeof va
 export interface CorrectedField { itemId: string; field: string }
 
 /**
- * The corrected fields whose saved value is the value read in other writing (sameReading): "bd" typed as "twice daily",
+ * The corrected fields whose saved value is the value read in other writing (isRespelling): "bd" typed as "twice daily",
  * "5mg" as "5 milligrams", "500mg?" without the reader's guess mark. The reviewer's one reason stands for the whole item,
  * so 0174 keeps such a correction, but never counts it as a misreading. The two values are the ones 0174 records: the
  * reader's own field, and what the review accepted for it, else the correction's new value. A dose is compared with the
- * one amount the reader reads.
+ * one amount the reader reads. Each field of an item is looked at once, as 0174 records it once, and a value longer than
+ * MAX_VALUE is free writing, never a respelling.
  */
 export function respelledFields(corrections: unknown, acceptedFields: unknown, payload: unknown): CorrectedField[] {
   if (!Array.isArray(corrections) || corrections.length === 0) return [];
@@ -506,11 +573,14 @@ export function respelledFields(corrections: unknown, acceptedFields: unknown, p
     return [name, byId(Array.isArray(list) ? list.filter(isRecord) : [], (entry) => entry.itemId)] as const;
   }));
   const found: CorrectedField[] = [];
-  for (const correction of corrections.slice(0, MAX_CORRECTIONS)) {
+  const seen = new Set<string>();
+  for (const correction of corrections) {
+    if (seen.size >= MAX_CORRECTIONS) break;
     if (!isRecord(correction) || typeof correction.itemId !== 'string' || typeof correction.field !== 'string'
       || !Object.hasOwn(CORRECTED, correction.field)) continue;
     const item = items.get(correction.itemId);
-    if (!item) continue;
+    if (!item || seen.has(`${correction.itemId}|${correction.field}`)) continue;
+    seen.add(`${correction.itemId}|${correction.field}`);
     const { list, saved: name, as } = CORRECTED[correction.field] as (typeof CORRECTED)[string];
     const entry = lists.get(list)?.get(correction.itemId);
     const fields = item.fields;
@@ -519,7 +589,8 @@ export function respelledFields(corrections: unknown, acceptedFields: unknown, p
         : text(fields[as]);
     const saved = text(entry?.[name]) || (correction.field === 'result' ? `${text(entry?.value)} ${text(entry?.unit)}`.trim() : '')
       || text(correction.newValue ?? correction.correctedValue);
-    if (read !== '' && saved !== '' && sameReading(as, read, saved)) found.push({ itemId: correction.itemId, field: correction.field });
+    if (read === '' || saved === '' || read.length > MAX_VALUE || saved.length > MAX_VALUE) continue;
+    if (isRespelling(as, read, saved)) found.push({ itemId: correction.itemId, field: correction.field });
   }
   return found;
 }
@@ -529,13 +600,12 @@ export function respelledFields(corrections: unknown, acceptedFields: unknown, p
  * itemReviews above). Not sent: a field no correction of the item names; a field saved as it was read (sameReading); a
  * strength, frequency or unit of an item whose name or test was corrected too; a strength saved beside a dose (the reader
  * has one amount for the two, so nobody can say which it read) or that is so much per ml where the one read was not (the
- * form was misread, which nobody can correct); and a field where a suggestion was shown and taken (a showing, not new
- * evidence, so a rule never feeds itself). One that was refused for another value is evidence against it, and is sent.
- * Two items with one key saved to different values (or one to a value off the lists) are one conflict. A strength,
+ * form was misread, which nobody can correct); and a unit whose entry has none of its own (it stands inside the value).
+ * A field where a suggestion was shown is sent like any other: the database alone knows the rule's own value, and takes
+ * the correction for a showing where it is that one, so a rule never feeds itself (0173). Two items with one key saved to different values (or one to a value off the lists) are one conflict. A strength,
  * frequency or unit whose medicine or test was not read is not sent.
  */
 export function observationsFor(pairs: readonly FieldPair[], reviews: ReadonlyMap<string, ItemReview>,
-  shown: ReadonlyMap<string, Pick<ShownSuggestion, 'field' | 'value'>> = new Map(),
   facts: ReadonlyMap<string, ReadingFacts> = new Map()): Observation[] {
   const byKey = new Map<string, Observation>();
   const misnamed = misnamedItems(pairs, reviews);
@@ -544,9 +614,8 @@ export function observationsFor(pairs: readonly FieldPair[], reviews: ReadonlyMa
     if (pair.key === null || !review?.misread || !review.named.has(pair.field)) continue;
     if (CONTEXT_FIELD[pair.field] !== undefined && misnamed.has(pair.itemId)) continue;
     if (sameReading(pair.field, pair.read, pair.saved)) continue;
+    if (pair.field === 'unit' && text(pair.saved) === '') continue;
     const suggestValue = listValue(pair.field, pair.saved);
-    const suggestion = shown.get(pair.itemId);
-    if (suggestion?.field === pair.field && suggestValue !== null && suggestValue === suggestion.value) continue;
     if (pair.field === 'strength' && ((typeof pair.dose === 'string' && pair.dose.trim() !== '')
       || perMl(readKey('strength', pair.read)) !== perMl(readKey('strength', pair.saved)))) continue;
     const itemFacts = facts.get(pair.itemId) ?? NO_FACTS;
@@ -564,19 +633,19 @@ export function observationsFor(pairs: readonly FieldPair[], reviews: ReadonlyMa
 /** One key of a reading to look a suggestion up for, with the item and field it belongs to. */
 export interface SuggestionKey extends ReadingKey { itemId: string }
 
-/** The fields a suggestion may be shown for: never an amount or how often (the header says why). */
-export const SHOWN_FIELDS: ReadonlySet<LearningField> = new Set<LearningField>(['name', 'test', 'unit']);
+/** The fields a suggestion may be shown for: never an amount, its unit or how often (the header says why). */
+export const SHOWN_FIELDS: ReadonlySet<LearningField> = new Set<LearningField>(['name', 'test']);
 /** The most items of one reading looked at for suggestions, and the most keys one look-up takes (0173). */
 const MAX_ITEMS = 500;
 const MAX_KEYS = 500;
 
-/** The keys of one item a suggestion may be shown for: a value read as a list has it is never questioned. */
+/** The keys of one item a suggestion may be shown for: a name or test the lists know is never questioned. */
 function keysOfItem(item: ReadingItemLike): SuggestionKey[] {
   const keys: SuggestionKey[] = [];
   if (item.id === null || !Object.hasOwn(READ_FIELDS, item.kind)) return keys;
   for (const [field, name] of READ_FIELDS[item.kind] ?? []) {
     const read = item.fields[name];
-    if (!SHOWN_FIELDS.has(field) || typeof read !== 'string' || listValue(field, withoutGuess(read)) !== null) continue;
+    if (!SHOWN_FIELDS.has(field) || !wasRead(read) || isKnown(field, read)) continue;
     const key = keyOf(field, name, item.fields);
     if (key) keys.push({ itemId: item.id, ...key });
   }
@@ -600,19 +669,16 @@ export interface RuleSuggestion extends ReadingKey { ruleId: string; scope: 'fac
 export interface ItemSuggestion { field: LearningField; value: string; text: string; ruleId: string;
   scope: 'facility' | 'platform' }
 
-const SHOW_ORDER: readonly LearningField[] = ['name', 'test', 'strength', 'frequency', 'unit', 'diagnosis'];
-
-/** The one suggestion each item shows (name first, then test, strength, frequency, unit), by item id. */
+/** The one suggestion each item shows, by item id: a medicine has one key it may be shown for, its name, a result its test. */
 export function itemSuggestions(keys: readonly SuggestionKey[], rules: readonly RuleSuggestion[]):
   Map<string, ItemSuggestion> {
   const byKey = new Map(rules.map((rule) => [keyText(rule), rule]));
   const shown = new Map<string, ItemSuggestion>();
-  const ordered = [...keys].sort((a, b) => SHOW_ORDER.indexOf(a.field) - SHOW_ORDER.indexOf(b.field));
-  for (const key of ordered) {
-    if (shown.has(key.itemId)) continue;
+  for (const key of keys) {
     const rule = byKey.get(keyText(key));
-    // A sensitive value is never suggested, nor an amount, whatever a rule holds.
-    if (rule && SHOWN_FIELDS.has(rule.field) && !valueIsSensitive(rule.value)) {
+    // Only a list's own name is ever suggested, whatever a rule holds: no other text, no amount and no sensitive value.
+    if (rule && SHOWN_FIELDS.has(rule.field) && listValue(rule.field, rule.value) === rule.value
+      && !valueIsSensitive(rule.value)) {
       shown.set(key.itemId, { field: rule.field, value: rule.value, ruleId: rule.ruleId, scope: rule.scope,
         text: `Possibly ${rule.value}? Check the paper` });
     }
@@ -630,8 +696,8 @@ export interface BoundSuggestion extends ShownSuggestion { readDigest: string; c
  * The displayed suggestions by item id (the first per item, as the website shows one per item), each bound to the
  * key of that item and field in the reviewed reading: a claim for an item or field the reading has no key for is
  * dropped, and the database accepts a showing only for a rule with exactly that key, so a client cannot record
- * showings of, or retire, a rule its reading never had. A sensitive value is dropped, as it is never shown, and so is
- * any claim for a field nothing is shown for.
+ * showings of, or retire, a rule its reading never had. So is any claim for a field nothing is shown for. The value the
+ * client says it showed decides nothing.
  */
 export function displayedSuggestions(list: readonly ShownSuggestion[], payload: unknown): Map<string, BoundSuggestion> {
   const claims = list.slice(0, 200);
@@ -642,7 +708,7 @@ export function displayedSuggestions(list: readonly ShownSuggestion[], payload: 
   const byItem = new Map<string, BoundSuggestion>();
   for (const suggestion of claims) {
     const key = keys.get(`${suggestion.itemId}|${suggestion.field}`);
-    if (key === undefined || byItem.has(suggestion.itemId) || valueIsSensitive(suggestion.value)) continue;
+    if (key === undefined || byItem.has(suggestion.itemId)) continue;
     byItem.set(suggestion.itemId, { ...suggestion, ruleId: suggestion.ruleId.toLowerCase(),
       readDigest: key.readDigest, contextDigest: key.contextDigest });
   }
@@ -653,9 +719,8 @@ export function displayedSuggestions(list: readonly ShownSuggestion[], payload: 
  * What staff saved where each suggestion was shown on a linked item: the closed-list value, or null for anything else.
  * The database compares it with the rule's own value and decides whether the suggestion was taken: what the client says
  * it showed is never asked. One per rule (the database records one showing per rule and validation): two items saved to
- * different values are null, so not taken. countsIfTaken is false where the reviewer said the paper is out of date, or
- * corrected the test a unit was read beside: taken there, a suggestion is no word for the rule; one not taken always
- * counts against it.
+ * different values are null, so not taken. countsIfTaken is false where the reviewer said the paper is out of date: taken
+ * there, a suggestion is no word for the rule; one not taken always counts against it.
  */
 export interface Showing extends ReadingKey { ruleId: string; savedValue: string | null; countsIfTaken: boolean }
 
@@ -664,13 +729,11 @@ export function showingsFor(pairs: readonly FieldPair[], reviews: ReadonlyMap<st
   Showing[] {
   const showings = new Map<string, Showing>();
   if (shown.size === 0) return [];
-  const misnamed = misnamedItems(pairs, reviews);
   for (const pair of pairs) {
     const suggestion = shown.get(pair.itemId);
     if (!suggestion || suggestion.field !== pair.field) continue;
     const savedValue = listValue(pair.field, pair.saved);
-    const countsIfTaken = !(reviews.get(pair.itemId)?.clinicalUpdate
-      || (CONTEXT_FIELD[pair.field] !== undefined && misnamed.has(pair.itemId)));
+    const countsIfTaken = !reviews.get(pair.itemId)?.clinicalUpdate;
     const previous = showings.get(suggestion.ruleId);
     if (previous) {
       if (previous.savedValue !== savedValue) previous.savedValue = null;
@@ -683,14 +746,17 @@ export function showingsFor(pairs: readonly FieldPair[], reviews: ReadonlyMap<st
   return [...showings.values()].slice(0, 200);
 }
 
-/** The text of a reading's page lines (and page text), for the sensitive-word check. */
+/**
+ * The text of a reading's page lines (and page text), for the sensitive-word check, and each page's lines once more in
+ * one run: a phrase may go on in the next line ("Attends family" / "planning unit"). 0174 looks at the same.
+ */
 export function pageTexts(payload: unknown): string[] {
   if (!isRecord(payload) || !Array.isArray(payload.pages)) return [];
-  return payload.pages.filter(isRecord).flatMap((page) => [
-    ...(typeof page.text === 'string' ? [page.text] : []),
-    ...(Array.isArray(page.lines) ? page.lines.filter(isRecord).map((line) => line.text)
-      .filter((text): text is string => typeof text === 'string') : []),
-  ]);
+  return payload.pages.filter(isRecord).flatMap((page) => {
+    const lines = (Array.isArray(page.lines) ? page.lines.filter(isRecord) : []).map((line) => line.text)
+      .filter((line): line is string => typeof line === 'string');
+    return [...(typeof page.text === 'string' ? [page.text] : []), ...lines, lines.join(' ')];
+  });
 }
 
 /** Whether a stored payload is a reading at all: when it could not be loaded, nobody can say what it holds. */

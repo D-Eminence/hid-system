@@ -84,6 +84,22 @@ describe('review outcome', () => {
     expect(find(same, { decision: 'kept_unchanged' })[0]).toMatchObject({ fieldChanges: {} });
   });
 
+  it('S4: a lost minus sign, or another form or route of the same name, is a change', () => {
+    const labs = (value: string, valueText: string) => computeReviewOutcome(base({ targetDomain: 'LAB',
+      structuredPayload: payload([lab(4, { test: 'Fictional Index', value, unit: 'mg/dl' })]),
+      acceptedFields: { observations: [{ itemId: id(4), page: 2, testName: 'Fictional Index', valueText, unit: 'mg/dl',
+        reportedAtAsWritten: '03/11/26' }] },
+      corrections: [{ itemId: id(4), fields: ['value'], changeReason: 'misread' }] }));
+    expect(find(labs('-2.5', '2.5'), { decision: 'kept_changed' })[0]).toMatchObject({ fieldChanges: { value: 1 } });
+    expect(find(labs('O-', 'O'), { decision: 'kept_changed' })[0]).toMatchObject({ fieldChanges: { value: 1 } });
+    expect(labs('-2.5', '-2.5').totals).toMatchObject({ keptUnchanged: 1, keptChanged: 0 });
+    const names = (name: string, medicationText: string) => computeReviewOutcome(base({
+      structuredPayload: payload([medicine(1, { name, strength: '5mg', frequency: 'od' })]),
+      acceptedFields: { medications: [kept(1, { medicationText, strengthText: '5mg', frequencyText: 'od' })] } })).totals;
+    expect(names('Inj Zentoprilax', 'Tab Zentoprilax')).toMatchObject({ keptUnchanged: 0, keptChanged: 1 });
+    expect(names('Tab Zentoprilax', 'Zentoprilax')).toMatchObject({ keptUnchanged: 1, keptChanged: 0 });
+  });
+
   it('counts an item changed because the paper is out of date apart: no field the reader got wrong', () => {
     const outcome = computeReviewOutcome(base({
       acceptedFields: { medications: [

@@ -5,7 +5,8 @@
  * text, item ids or reviewer identifiers ever enter it. Text from the reading and the review is compared here, in
  * memory, and dropped.
  */
-import { normFrequency, normName, normStrength, normText, onPrepared, prepareLines, tokens } from './normalise';
+import { namesAnother } from '../learning/learning';
+import { endSigns, normFrequency, normName, normStrength, normText, onPrepared, prepareLines, tokens } from './normalise';
 
 export const REVIEW_OUTCOME_SCHEMA = 'hid.ocr.review-outcome/v1';
 
@@ -193,7 +194,8 @@ function medicineEntries(fields: Rec): KeptShape {
     page: typeof entry.page === 'number' ? entry.page : null,
     compare: (item) => {
       const changes: FieldClass[] = [];
-      if (differs(normName, item.fields.name, entry.medicationText)) changes.push('name');
+      if (differs(normName, item.fields.name, entry.medicationText)
+        || namesAnother(item.fields.name, entry.medicationText)) changes.push('name');
       if (differs(normStrength, item.fields.strength, entry.strengthText)) changes.push('strength');
       if (differs(normFrequency, item.fields.frequency, entry.frequencyText)) changes.push('frequency');
       // The reading has no dose field: a dose the reviewer wrote is counted only when named in corrections[].fields.
@@ -213,7 +215,9 @@ function labEntries(fields: Rec): KeptShape {
     compare: (item) => {
       const changes: FieldClass[] = [];
       if (differs(normText, item.fields.test, entry.testName)) changes.push('name');
-      if (differs(normStrength, item.fields.value, entry.value ?? entry.valueText)) changes.push('value');
+      const keptValue = entry.value ?? entry.valueText;
+      if (differs(normStrength, item.fields.value, keptValue)
+        || endSigns(item.fields.value) !== endSigns(keptValue)) changes.push('value');
       if (differs(normStrength, item.fields.unit, entry.unit)) changes.push('unit');
       const keptDate = entry.reportedAtAsWritten ?? entry.reportedAt;
       if ((has(keptDate) || has(item.dateAsWritten)) && differs(normText, item.dateAsWritten, keptDate)) {

@@ -56,14 +56,14 @@ describe('OCR learning service', () => {
   const displayed = (value: string) => [{ itemId: id(1), ruleId: '22222222-2222-4222-8222-222222222222',
     field: 'name' as const, value }];
 
-  it('records a displayed suggestion taken as a showing, not as new evidence', async () => {
+  it('sends a displayed suggestion taken as a showing beside its correction, which the database then leaves out (S3)', async () => {
     const db = client();
     await capturing().learnFromReview(db.transaction,
       { ...review(reading('Amoxicilin')), shownSuggestions: displayed('Amoxicillin') });
     expect(db.sqls()).toEqual([LEARNING_LIMITS_SQL, CHECK, 'savepoint ocr_learning_review', OBSERVE, AFTER,
       'release savepoint ocr_learning_review', 'savepoint ocr_reading_corrections', RECORD,
       'release savepoint ocr_reading_corrections']);
-    expect(db.json(OBSERVE)).toEqual([]);
+    expect(db.json(OBSERVE)).toEqual([expect.objectContaining({ field: 'name', suggestValue: 'Amoxicillin' })]);
     expect(db.json(AFTER)).toEqual([{ ruleId: '22222222-2222-4222-8222-222222222222', savedValue: 'Amoxicillin',
       countsIfTaken: true, field: 'name', readDigest: readDigest('name', 'amoxicilin'), contextDigest: null }]);
   });
@@ -110,11 +110,14 @@ describe('OCR learning service', () => {
     expect(db.sqls()).toEqual(FORGET);
   });
 
-  it('never counts a sensitive value as displayed', async () => {
-    const db = client();
-    await capturing().learnFromReview(db.transaction,
-      { ...review(reading('Amoxicilin')), shownSuggestions: displayed('Truvada') });
-    expect(db.json(AFTER)).toEqual([]);
+  it('S3: whatever value the client says it showed, the same is sent', async () => {
+    const sent = async (value: string) => {
+      const db = client();
+      await capturing().learnFromReview(db.transaction, { ...review(reading('Amoxicilin')), shownSuggestions: displayed(value) });
+      return [db.json(OBSERVE), db.json(AFTER)];
+    };
+    expect(await sent('Truvada')).toEqual(await sent('Amoxicillin'));
+    expect((await sent('Truvada'))[1]).toHaveLength(1);
   });
 
   it('S3: asks the database about a rejection too, records nothing of it, and says when it is sensitive', async () => {

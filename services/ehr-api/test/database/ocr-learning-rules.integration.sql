@@ -320,8 +320,7 @@ security definer as $$
      and facility_id is not distinct from ('d1190000-0000-4000-8000-00000000000' || facility)::uuid
 $$;
 -- One showing as ocr-api sends it: the rule, what was saved (the rule's own value for "taken"; none of a list for "not
--- taken"), and the rule's own key (field, the raw read digest of the item it was shown on and, for a unit, the digest
--- of its test; key k's digest is k repeated 64 times, as pg_temp.keys sends it). SECURITY DEFINER, as rule_of.
+-- taken"), and the rule's own key (field, the raw read digest of the item it was shown on; key k's digest is k repeated 64 times, as pg_temp.keys sends it). SECURITY DEFINER, as rule_of.
 create function pg_temp.shown(rule uuid, outcome text, k integer, field text default 'name') returns jsonb
 language sql security definer as $$
   select jsonb_build_object('ruleId', rule, 'countsIfTaken', true, 'field', field, 'readDigest', repeat(k::text, 64),
@@ -670,7 +669,10 @@ create function pg_temp.strength_keys(variadic medicines integer[]) returns json
   select jsonb_agg(jsonb_build_object('field', 'strength', 'readDigest', repeat('5', 64),
            'contextDigest', repeat(m::text, 64))) from unnest(medicines) m
 $$;
-grant execute on function pg_temp.strength_keys(integer[]) to public;
+create function pg_temp.unit_rule() returns setof uuid language sql security definer as $$
+  select id from ocr.learning_rules where field_class = 'unit'
+$$;
+grant execute on function pg_temp.strength_keys(integer[]), pg_temp.unit_rule() to public;
 set local session_replication_role = replica;
 insert into ocr.correction_observations (facility_id, field_class, read_digest, suggest_value, staff_key, validation_key)
 select 'd1190000-0000-4000-8000-00000000000a', 'strength',
@@ -708,14 +710,32 @@ select pg_temp.rules_check('the strength rule belongs to medicine 1 alone, and i
 set local session_replication_role = replica;
 insert into ocr.learning_rules (scope, facility_id, field_class, read_digest, suggest_value,
   supporting_corrections, supporting_staff, supporting_facilities)
-select 'platform', null, 'frequency', public.hmac(decode(repeat('5', 64) || repeat('1', 64), 'hex'), key, 'sha256'), 'bd', 5, 3, 2
-  from ocr.learning_key where id = 1;
+select 'platform', null, other.field, public.hmac(decode(repeat('5', 64) || repeat('1', 64), 'hex'), key, 'sha256'), other.value, 5, 3, 2
+  from ocr.learning_key cross join (values ('frequency', 'bd'), ('unit', 'mmol/l')) other(field, value) where id = 1;
 set local session_replication_role = origin;
 set local role hid_ocr_api_runtime;
-select pg_temp.rules_check('D3: nor is a frequency questioned',
+select pg_temp.rules_check('D3: nor is a frequency or a unit questioned',
   not exists (select 1 from ocr.reading_suggestions(jsonb_build_array(jsonb_build_object('field', 'frequency',
+    'readDigest', repeat('5', 64), 'contextDigest', repeat('1', 64)), jsonb_build_object('field', 'unit',
     'readDigest', repeat('5', 64), 'contextDigest', repeat('1', 64))))));
+select pg_temp.rules_try('nor can a unit be said to have been shown',
+  format($q$select ocr.learning_after_validation('d1195000-0000-4000-8000-0000000000a1', %L)$q$,
+    (select jsonb_agg(jsonb_build_object('ruleId', found.rule_id, 'savedValue', 'mmol/l', 'countsIfTaken', true,
+      'field', 'unit', 'readDigest', repeat('5', 64), 'contextDigest', repeat('1', 64)))
+       from pg_temp.unit_rule() found(rule_id))::text), '22023');
+-- No amount and no how often through a name, whoever writes it.
+select pg_temp.rules_try('S2: a name with an amount is no correction to learn: ' || value,
+  format($q$select ocr.record_correction_observations('d1195000-0000-4000-8000-0000000000a1', %L)$q$, jsonb_build_array(
+    jsonb_build_object('field', 'name', 'itemId', 'it-1', 'readDigest', repeat('9', 64), 'contextDigest', null,
+      'suggestValue', value))::text), '23514')
+  from unnest(array['Amlodipine 10mg twice daily', '500mg', 'Amlodipine BD', 'Amlodipine twice daily', 'Dextran 70']) value;
 reset role;
+select pg_temp.rules_try('S2: nor a rule to show: ' || field || ' ' || value,
+  format($q$insert into ocr.learning_rules (scope, field_class, read_digest, suggest_value, supporting_corrections,
+    supporting_staff, supporting_facilities) values ('platform', %L, pg_temp.k(99), %L, 5, 3, 2)$q$, field, value), expected)
+  from (values ('name', 'Amlodipine 10mg', '23514'), ('test', 'Urea 4.5', '23514'), ('diagnosis', 'Malaria tds', '23514'),
+               ('test', 'Hba1c', 'ok'), ('strength', '500mg', 'ok')) tried(field, value, expected);
+delete from ocr.learning_rules where read_digest = pg_temp.k(99);
 
 -- C4. A review nobody checked (a2, no mark), and rules judged again (0174 does it after it deletes a sensitive
 -- document's rows). K10 stands on 6 corrections of 3 staff at A.
@@ -856,6 +876,36 @@ select pg_temp.rules_check('D5: so does one that saves a value of no list',
 select pg_temp.rules_check('D5: and key e is shown at B no more',
   not exists (select 1 from ocr.reading_suggestions(pg_temp.key_of('e'))));
 reset role;
+-- S3: a rule never feeds itself, whatever the request says was shown: ocr-api sends the correction either way, and one
+-- that saved the shown rule's own value is a showing alone.
+set local session_replication_role = replica;
+insert into ocr.learning_rules (scope, facility_id, field_class, read_digest, suggest_value, activated_on, supporting_corrections,
+  supporting_staff, supporting_facilities)
+values ('facility', 'd1190000-0000-4000-8000-00000000000a', 'name', pg_temp.kl('f'), 'Amlodipine',
+  (clock_timestamp() at time zone 'UTC')::date - 5, 5, 3, 1);
+set local session_replication_role = origin;
+create function pg_temp.shown_f(saved text) returns jsonb language sql security definer as $$
+  select jsonb_build_array(jsonb_build_object('ruleId', id, 'savedValue', saved, 'countsIfTaken', true, 'field', 'name',
+    'readDigest', repeat('f', 64), 'contextDigest', null)) from ocr.learning_rules where read_digest = pg_temp.kl('f')
+$$;
+grant execute on function pg_temp.shown_f(text) to public;
+set local role hid_ocr_api_runtime;
+select pg_temp.as_staff(1, 'a');
+select pg_temp.rules_check('S3: the suggestion was taken: one showing',
+  pg_temp.corrects('d1195000-0000-4000-8000-000000000007', 'f', 'Amlodipine', pg_temp.shown_f('Amlodipine'))
+    = '{"showings":1,"retired":0,"activated":0}'::jsonb);
+reset role;
+select pg_temp.rules_check('S3: and no new evidence',
+  not exists (select 1 from ocr.correction_observations where read_digest = pg_temp.kl('f'))
+  and (select count(*) = 1 and bool_and(showing.outcome = 'accepted') from ocr.learning_rule_showings showing
+         join ocr.learning_rules rule on rule.id = showing.rule_id where rule.read_digest = pg_temp.kl('f')));
+set local role hid_ocr_api_runtime;
+select pg_temp.rules_check('S3: refused for another value it is evidence against the rule',
+  pg_temp.corrects('d1195000-0000-4000-8000-000000000006', 'f', 'Nifedipine', pg_temp.shown_f('Nifedipine'))
+    = '{"showings":1,"retired":1,"activated":0}'::jsonb);
+reset role;
+select pg_temp.rules_check('S3: and kept',
+  (select count(*) = 1 and bool_and(suggest_value = 'Nifedipine') from ocr.correction_observations where read_digest = pg_temp.kl('f')));
 -- D6: the platform rule of key b, shown at B. What was saved decides, not what the request says was shown.
 create function pg_temp.showing_of(letter text, saved text, counts boolean) returns jsonb language sql security definer as $$
   select jsonb_build_object('ruleId', (select id from ocr.learning_rules where scope = 'platform' and status = 'active'

@@ -147,7 +147,7 @@ export class OcrLearningService {
       const said = itemReviews(accepted ? review.corrections : []);
       const shown = displayedSuggestions(accepted ? review.shownSuggestions ?? [] : [], review.payload);
       await pacer.pause();
-      const observations = observationsFor(pairs, said, shown,
+      const observations = observationsFor(pairs, said,
         pairs.length > 0 ? readingFacts(review.payload, review.provenance) : undefined);
       await pacer.pause();
       const showings = showingsFor(pairs, said, shown);

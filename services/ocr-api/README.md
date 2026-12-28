@@ -125,16 +125,17 @@ observations:
   teaches the name alone: a dose read beside the wrong medicine is no evidence.
   The database checks both again;
 - each holds a SHA-256 digest of the value read and the saved value when it is
-  a closed-list value (else NULL, a conflict). Nothing from the paper leaves
+  a closed-list value (else NULL, a conflict); a name, test or diagnosis with an
+  amount or a how often in it is none (`listValue`). Nothing from the paper leaves
   this process.
 
 `OcrLearningService` sends them with the value saved where a suggestion was
 shown; the database decides whether it was taken. It switches a rule on by
 itself: 5 identical corrections, 3 staff, no conflict; a platform rule needs 2
 facilities. A rule retires itself after 3 not taken in its last 10 showings, or
-at one correction of its key to another value. Rules for a strength or a
-frequency are counted and never shown (`SHOWN_FIELDS`): a rule does not know how
-often the same reading was right.
+at one correction of its key to another value. Rules for a strength, a
+frequency or a unit are counted and never shown (`SHOWN_FIELDS`): a rule does not
+know how often the same reading was right.
 
 On the extractions read, an item may carry `suggestion` ("Possibly X? Check
 the paper"). The saved value never changes and the suggestion never goes into
@@ -143,10 +144,13 @@ the reader's prompt.
 A reading holding any item or page line of a sensitive class
 (`sensitive-classes.ts`, versioned) teaches nothing and shows nothing. A review
 holding anything sensitive (accepted or refused fields, the validated payload,
-corrections, reason) teaches nothing, and a sensitive value is never suggested. A listed sensitive
+corrections, reason, the names of their fields) teaches nothing, and a sensitive value is never suggested. A listed sensitive
 medicine is found one letter out or split in two as well, on page lines too, and
 so are the plain words of the conditions one letter out.
-v5 and v6 widen the word list after the reviews of 2026-12-28; v4 added
+The database also looks at the file's name and the patient confirmations. The list
+is not enough by itself: the owner and the DPO decide what goes with it before
+collection from real records (contract, section 57).
+v5 to v7 widen the word list after the reviews of 2026-12-28; v4 added
 six classes (hepatitis B and C, sexually transmitted infections, pregnancy and
 fertility, violence, dependence, self-harm), agreed by the owner and the DPO,
 28 December 2026. The check (`sensitivity-check.ts`) looks at every text of the
@@ -156,8 +160,8 @@ the list and 0172's copy together:
 `sensitive-classes-sql.spec.ts` compares them and runs the database suite's
 terms here too.
 
-A field where a suggestion was shown and taken is recorded only as a showing,
-never as evidence. The database stores read digests and validation ids only as HMACs
+A field where a suggestion was shown and taken ends as a showing only: its
+correction is sent like any other and the database deletes it again. The database stores read digests and validation ids only as HMACs
 under its own key.
 
 Learning from a review runs after the validation committed, in its own READ

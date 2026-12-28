@@ -99,16 +99,17 @@
 --      record command's session and validation checks and its mark (0172: a
 --      review nobody checked is refused, 55000); showings a JSON
 --      array of at most 200 {ruleId, savedValue (the list value saved, as
---      0172's suggest_value, or NULL), countsIfTaken, field (never strength
---      or frequency), readDigest, contextDigest (as 0172)}, each a rule of this facility or,
+--      0172's suggest_value, or NULL), countsIfTaken, field (name, test or
+--      diagnosis), readDigest, contextDigest (NULL)}, each a rule of this facility or,
 --      except at a sealed facility, of the platform, whose own key is that
 --      field, read digest and context (the item it was shown on, which
 --      ocr-api computes from the reviewed reading; else 22023, nothing
 --      written), so no showing can name a rule the reading never had. The
 --      database itself decides whether a suggestion was taken: the value
 --      saved is the rule's own. One taken with countsIfTaken false (the paper
---      is out of date, or the name it was read beside was corrected) is not
---      recorded. Records
+--      is out of date) is not recorded, and the observation (0172) of a
+--      correction that saved the shown rule's own value is deleted: a
+--      suggestion taken is never new evidence for its rule. Records
 --      the others (a replay adds nothing), retires each rule shown whose last 10
 --      showings hold at least 3 rejected (a platform rule's without those of
 --      sealed facilities), then, for each key the validation observed (0172),
@@ -127,8 +128,9 @@
 --      500 {field, readDigest, contextDigest (as 0172)} (else 22023). For
 --      each key the facility's active rule, else the platform's; at a sealed
 --      facility the platform's never, nor where the facility's own rule of
---      the same key and value has retired. Nothing is answered for a strength
---      or a frequency. The capture setting
+--      the same key and value has retired. Nothing is answered for a strength,
+--      a frequency or a unit, and no rule for a name, test or diagnosis can
+--      hold an amount or a how often (a check of the table). The capture setting
 --      (OCR_CORRECTION_CAPTURE) is ocr-api's and not known here: ocr-api
 --      asks for suggestions only where it also records what staff do with
 --      them, so a rule can always retire. The platform switch off hides the
@@ -413,6 +415,9 @@ create table ocr.learning_rules (
   supporting_corrections integer not null check (supporting_corrections >= 5),
   supporting_staff integer not null check (supporting_staff >= 3),
   supporting_facilities integer not null check (supporting_facilities >= 1),
+  -- No amount and no how often through a name: a name, test or diagnosis holds no digit (but for HbA1c) and no such word.
+  constraint ocr_learning_rules_no_dose_ck check (field_class not in ('name', 'test', 'diagnosis') or lower(suggest_value) = 'hba1c'
+    or suggest_value !~* '[0-9]|\m(od|bd|bid|tds|tid|qds|qid|nocte|mane|stat|prn|daily|hourly|hrly|nightly|weekly|once|twice|thrice|times)\M'),
   check ((scope = 'facility') = (facility_id is not null)),
   check ((status = 'retired') = (retired_on is not null)),
   check (scope = 'facility' or supporting_facilities >= 2)
@@ -730,23 +735,18 @@ begin
                and (length(entry ->> 'savedValue') not between 1 and 120
                     or entry ->> 'savedValue' !~ '^[A-Za-z0-9][A-Za-z0-9 .,+/%()''-]*$'))
            or jsonb_typeof(entry -> 'field') <> 'string'
-           -- A strength or a frequency is never shown (ocr.reading_suggestions).
-           or entry ->> 'field' not in ('name', 'test', 'unit', 'diagnosis')
+           -- A strength, a frequency or a unit is never shown (ocr.reading_suggestions).
+           or entry ->> 'field' not in ('name', 'test', 'diagnosis')
            or jsonb_typeof(entry -> 'readDigest') <> 'string'
            or entry ->> 'readDigest' !~ '^[0-9a-f]{64}$'
-           or case when entry ->> 'field' = 'unit'
-                then coalesce(jsonb_typeof(entry -> 'contextDigest') <> 'string'
-                  or entry ->> 'contextDigest' !~ '^[0-9a-f]{64}$', true)
-                else coalesce(jsonb_typeof(entry -> 'contextDigest') <> 'null', true) end
+           or coalesce(jsonb_typeof(entry -> 'contextDigest') <> 'null', true)
            or not exists (select 1 from ocr.learning_rules rule
                            where rule.id = (entry ->> 'ruleId')::uuid
                              and ((rule.scope = 'platform' and not sealed_session)
                                or rule.facility_id = session_facility)
                              and rule.field_class = entry ->> 'field'
                              and rule.read_digest
-                                 = public.hmac(decode(entry ->> 'readDigest', 'hex')
-                                     || coalesce(decode(entry ->> 'contextDigest', 'hex'), ''::bytea),
-                                   learning_key, 'sha256'))) then
+                                 = public.hmac(decode(entry ->> 'readDigest', 'hex'), learning_key, 'sha256'))) then
     raise exception using errcode = '22023', message = 'Invalid OCR suggestion showings';
   end if;
   keyed_validation := public.hmac(convert_to(requested_validation_id::text, 'UTF8'), learning_key, 'sha256');
@@ -765,7 +765,7 @@ begin
   end loop;
   -- Showings, then retirement of each rule shown (3 of its last 10 not taken). A suggestion was taken where the value
   -- saved is the rule's own, whatever the caller says it showed; one taken where the reviewer said the paper is out of
-  -- date, or corrected the name it was read beside (countsIfTaken false), is no word for the rule.
+  -- date (countsIfTaken false) is no word for the rule.
   for shown in
     select showing.rule_id, case when showing.refused then 'rejected' else 'accepted' end as outcome
       from (select rule.id as rule_id,
@@ -793,6 +793,14 @@ begin
                      order by showing.showing_no desc limit 10) recent) >= 3;
     if found then retired := retired + 1; end if;
   end loop;
+  -- A suggestion taken is a showing and never new evidence for its own rule: the correction that saved the shown rule's
+  -- own value for its own key goes, whatever the caller said it showed.
+  delete from ocr.correction_observations taken
+   using ocr.learning_rules rule
+   where taken.validation_key = keyed_validation
+     and rule.id in (select (entry ->> 'ruleId')::uuid from jsonb_array_elements(requested_showings) entry)
+     and taken.field_class = rule.field_class and taken.read_digest = rule.read_digest
+     and taken.suggest_value = rule.suggest_value;
   -- Each key this validation observed: the rules it speaks against, then the switch-on reckoning.
   for observed in
     select distinct observation.field_class, observation.read_digest
@@ -849,8 +857,8 @@ begin
     raise exception using errcode = '22023', message = 'Invalid OCR suggestion keys';
   end if;
   -- No platform rule crosses the seal: a sealed facility sees only its own. Nor does one come back to a facility whose
-  -- staff refused the same value for the same key. And a strength or a frequency is never answered: a right "5mg" and a
-  -- misread one are the same key, so a rule would question a right dose (review of 2026-12-28).
+  -- staff refused the same value for the same key. And a strength, a frequency or a unit is never answered: a right "5mg"
+  -- and a misread one are the same key, so a rule would question a right dose (reviews of 2026-12-28).
   sealed_session := ocr.learning_sealed_facility(session_facility);
   return query
     with learning_key as (
@@ -876,7 +884,7 @@ begin
         from wanted
         join ocr.learning_rules rule
           on rule.field_class = wanted.field and rule.read_digest = wanted.keyed_digest and rule.status = 'active'
-       where rule.field_class not in ('strength', 'frequency')
+       where rule.field_class in ('name', 'test', 'diagnosis')
          and (select facility_on.enabled from facility_on)
          and ((rule.scope = 'facility' and rule.facility_id = session_facility)
           or (rule.scope = 'platform' and not sealed_session and (select platform_on.enabled from platform_on)
@@ -1238,9 +1246,9 @@ comment on function ocr.learning_rejudge(uuid,boolean) is
 comment on function ocr.learning_retire_contradicted(text,bytea) is
   '0173: retires each active rule of one key that a correction since its last retirement speaks against (another value saved, or none of a list). Granted to no role.';
 comment on function ocr.learning_after_validation(uuid,jsonb) is
-  '0173: ocr-api says what was saved where a suggestion was shown; taken means the rule''s own value. Retires a rule not taken in 3 of its last 10 showings and each one a correction speaks against, and evaluates the keys the validation observed (0172).';
+  '0173: ocr-api says what was saved where a suggestion was shown; taken means the rule''s own value, and its correction is then no new evidence. Retires a rule not taken in 3 of its last 10 showings and each one a correction speaks against, and evaluates the keys the validation observed (0172).';
 comment on function ocr.reading_suggestions(jsonb) is
-  '0173: the active rule (facility first, then platform; no platform rule at a sealed facility; a rule set switched off is left out, as is a platform rule whose value the facility''s own retired rule had; never a strength or a frequency) for each key of a reading, for staff holding ocr.job.read at the session facility.';
+  '0173: the active rule (facility first, then platform; no platform rule at a sealed facility; a rule set switched off is left out, as is a platform rule whose value the facility''s own retired rule had; never a strength, a frequency or a unit) for each key of a reading, for staff holding ocr.job.read at the session facility.';
 comment on function ocr.set_learning_switch(text,uuid,boolean,text) is
   '0173: a platform super admin turns the platform''s or a facility''s OCR suggestion rules off or on (the owner kill switch; on without a row). Audited.';
 comment on function ocr.learning_overview() is

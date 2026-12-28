@@ -35,6 +35,13 @@
  * disease, molested, beaten by, alcohol itself, amphetamines and poison taken. Every name of these classes on the reading
  * lists is now found by the word list alone, inside a line too, so the database finds it as well (a spec checks that).
  * And the plain words of the conditions ("pregnancy", "tuberculosis", "suicide") are looked for one letter out.
+ * v7 (2026-12-28, the review of v6): the common look-alikes of HIV and AIDS ("HlV", "H1V", "AlDS"), exposed infants and
+ * DBS, the words for key populations, a smear or pregnancy test with its result, "12/40", oxytocin and the other birth
+ * medicines, candidiasis, chancroid and LGV, partner treatment, hanging, cut wrists and poisons by name, forced sex, slapped by, injecting
+ * drug use, and Hausa and Yoruba words for TB and pregnancy (no speaker of either has checked them yet).
+ * THE LIST IS NOT ENOUGH BY ITSELF: each review found words the one before had missed, and the next one will. Before
+ * the switch is turned on for real records the owner and the DPO decide whether what it misses is acceptable, or whether
+ * staff mark such documents or only named kinds of document are taken.
  * Some words are broad on purpose ("determine", "evacuation", "IVF", which is also intravenous fluid): a false alarm
  * means one document teaches nothing, a miss keeps something private. Never add AS, SS or AC alone: "as" is an
  * ordinary word, and "genotype" covers them on a laboratory form.
@@ -45,7 +52,7 @@ import { withoutSalts } from './listed-names';
 import { LAB_ENTRIES } from './lists/lab-list';
 import { letterCount } from './lists/list-match';
 
-export const SENSITIVE_CLASSES_VERSION = 'hid.ocr.sensitive/v6';
+export const SENSITIVE_CLASSES_VERSION = 'hid.ocr.sensitive/v7';
 
 export type SensitiveClass = 'hiv' | 'tb' | 'psychiatric' | 'sickle_cell'
   // v4: these six, agreed by the owner and the DPO, 28 December 2026 (above).
@@ -72,7 +79,8 @@ export const SENSITIVE_GENERICS: Readonly<Record<SensitiveClass, readonly string
   sickle_cell: ['hydroxycarbamide', 'hydroxyurea', 'voxelotor', 'crizanlizumab', 'l-glutamine'],
   hepatitis: ['entecavir', 'sofosbuvir', 'daclatasvir', 'velpatasvir', 'ledipasvir', 'ribavirin', 'peginterferon'],
   sexual_infection: [],
-  pregnancy: ['misoprostol', 'mifepristone', 'levonorgestrel', 'medroxyprogesterone', 'clomiphene', 'clomifene'],
+  pregnancy: ['misoprostol', 'mifepristone', 'levonorgestrel', 'medroxyprogesterone', 'clomiphene', 'clomifene',
+    'oxytocin', 'ergometrine', 'carbetocin', 'dinoprostone'],
   violence: [],
   dependence: ['methadone', 'buprenorphine', 'naltrexone', 'disulfiram'],
   self_harm: [],
@@ -131,7 +139,7 @@ export const SENSITIVE_ICD_PREFIXES: Readonly<Record<SensitiveClass, readonly st
  * 0172's database suite are run against both.
  */
 export const SENSITIVE_WORD_PATTERNS: readonly string[] = [
-  '(?:anti)?hiv(?:a[bg]|s|pos[a-z]*|neg[a-z]*)?', 'aids', 'plw?hiv', 'pvh', 'retroviral', 'rvs',
+  '(?:anti)?h[il1|]v(?:a[bg]|s|pos[a-z]*|neg[a-z]*)?', 'a[il1|]ds', 'plw?hiv', 'pvh', 'retroviral', 'rvs',
   'r[ ./-]{0,2}v[ ./-]{0,2}d', 'haart', 'c?art', 'arvs?', 'cd4', 'viral load',
   'prep', 'pep', 'pre-exposure', 'post-exposure',
   'tdf', '3tc', 'dtg', 'efv', 'nvp', 'azt', 'lpv', 'atv', 'tld', 'tle', 'ftc',
@@ -145,7 +153,7 @@ export const SENSITIVE_WORD_PATTERNS: readonly string[] = [
   'neuropsych[a-z]*', 'mental(?:ly)? (?:ill|disorder|health)[a-z]*',
   'hb ?sc', 'hb ?s ?(?:beta|β)[a-z]*',
   // v4, HIV: other spellings, the counselling and testing words, the rapid tests by name.
-  'h[ ./-]{1,2}i[ ./-]{1,2}v', 'immuno[- ]?deficien[a-z]*', '(?:anti[- ]?)?retrovir[a-z]*', 'cd[- ]?4',
+  'h[ ./-]{1,2}[il1|][ ./-]{1,2}v', 'immuno[- ]?deficien[a-z]*', '(?:anti[- ]?)?retrovir[a-z]*', 'cd[- ]?4',
   'viral?[- ]?load', 'vl',
   'retro[-: ]{0,3}(?:[+](?: ?ve)?|- ?ve|pos[a-z]*|neg[a-z]*|(?:non[- ]?)?reactive|screen[a-z]*|test[a-z]*|status|clinic)',
   'sero[- ]{0,2}(?:[+](?: ?ve)?|- ?ve)',
@@ -182,7 +190,7 @@ export const SENSITIVE_WORD_PATTERNS: readonly string[] = [
   'opi(?:oid|ate)s? (?:use|dependen[a-z]*)', 'addict[a-z]*', 'substance (?:use|abuse|misuse)',
   'drug (?:abuse|misuse|dependen[a-z]*)',
   // v4, suicide and self-harm (new class).
-  '(?:para ?)?suicid[a-z]*', 'self[- ]?(?:harm|poison)[a-z]*', 'overdos[a-z]*',
+  '(?:para ?)?suicid[a-z]*', 'self[- ]?(?:harm|poison|inflict)[a-z]*', 'overdos[a-z]*',
   // v5, HIV and TB: single drugs by their short names, drugs and tests by theirs.
   'd4t', 'ddi', 'taf', 'rtv', 't[ /]b', 'zn stain[a-z]*', 'ziehl[- ]?neelsen',
   // v5, sickle cell: written on a haemoglobin line, or as the disease alone.
@@ -213,12 +221,29 @@ export const SENSITIVE_WORD_PATTERNS: readonly string[] = [
   'ga[: ]{0,2}[0-9]{1,2}', 'fhr', 'fo?etal', 'primip[a-z]*', 'multip(?:ar(?:a|ous|ity))?', 'p[0-9]{1,2} ?[+] ?[0-9]',
   'trimester', 'labou?r (?:ward|room|pains?)',
   // v6, violence.
-  'molest[a-z]*', '(?:beaten|battered|hit) by', 'assault[a-z]*',
+  'molest[a-z]*', '(?:beaten|battered|hit|slapped|punched|kicked|strangled|attacked) by', 'assault[a-z]*',
   // v6, dependence: alcohol itself, but not on a swab or a wipe.
   'alcohol(?![- ]?(?:swab|wipe|gel|rub|pad|based|free|spirit))', 'etoh', '(?:meth)?amphetamines?',
   // v6, self-harm: a poison taken, and the pesticide by the name it is sold under.
-  '(?:took|drank|drunk|swallowed|ingested|ingestion of) (?:[a-z0-9]+ ){0,3}(?:poison|pesticide|insecticide|rodenticide|bleach)',
+  '(?:took|drank|drunk|swallowed|ingested|ingestion of) (?:[a-z0-9]+ ){0,3}(?:poison|pesticide|insecticide|rodenticide|bleach|kerosene|petrol)',
   'sniper',
+  // v7, HIV and TB: exposed infants, testing, key populations, a smear with its result, and the Hausa for TB.
+  'exposed (?:infant|baby|babies|child)[a-z]*', 'hei', 'dbs', 'pitc', 'msm', 'fsw', 'pwid', 'sex work[a-z]*',
+  '(?:sputum )?smear[: ]{0,2}(?:[+](?: ?ve)?|- ?ve|pos[a-z]*|neg[a-z]*)', 'sputum smear[a-z]*', 'tar[iy]n fuka',
+  // v7, mental health. Aro is the psychiatric hospital at Abeokuta.
+  'hear(?:s|ing)? voices', 'aro',
+  // v7, sexually transmitted infections.
+  'chancr[a-z]*', 'lgv', 'candid[ai][a-z]*', 'partners? (?:to be )?(?:treat|notif|trac)[a-z]*',
+  // v7, pregnancy and birth: a pregnancy test with its result, weeks of forty, and the Hausa and Yoruba.
+  'pt ?(?:[+](?: ?ve)?|- ?ve|pos(?:itive)?|neg(?:ative)?)', '(?:[4-9]|[123][0-9]|4[0-2]) ?/ ?40(?![0-9])', 'c[- ]?sections?', 'e[ml]cs', 'lochia',
+  'amenorr[a-z]*', 'missed (?:[a-z]+ )?periods?', 'sperm[a-z]*', 'semen', 'juna biyu', 'oyun',
+  // v7, violence.
+  'forced sex[a-z]*', 'nai', 'non[- ]?accidental',
+  // v7, dependence.
+  'inject(?:s|ed|ing)? drugs?', 'drug users?', 'crystal meth', 'rehab',
+  // v7, self-harm.
+  'hang(?:ed|ing)', '(?:want(?:s|ed)?|wish(?:es|ed)?) to die', '(?:cuts?|slit|slashed) (?:[a-z]+ )?wrists?', 'rat poison',
+  'organo[- ]?phosph[a-z]*', 'op poison[a-z]*',
 ];
 
 /** A brand as a pattern: its space or hyphen optional ("Duovir-N", "Duovir N", "DuovirN"). */
@@ -382,7 +407,13 @@ export function valueIsSensitive(value: unknown): boolean {
     && (misspeltSensitive(value) || listedSensitive(value)));
 }
 
-/** Every text in a value, however deep, one at a time (no recursion, so no depth is too deep to look at). */
+/** The words of a field's name: "hivStatus" is "hiv Status" ("hiv_status" the check reads as it is). */
+const keyWords = (key: string): string => key.replace(/([a-z0-9])([A-Z])/g, '$1 $2');
+
+/**
+ * Every text in a value, however deep, one at a time (no recursion, so no depth is too deep to look at), and the names of
+ * its fields, which a request may choose for itself ("hiv_status").
+ */
 export function* textsOf(value: unknown): Generator<string> {
   const waiting: unknown[] = [value];
   while (waiting.length > 0) {
@@ -390,8 +421,7 @@ export function* textsOf(value: unknown): Generator<string> {
     if (typeof next === 'string') yield next;
     else if (Array.isArray(next)) for (let at = next.length - 1; at >= 0; at -= 1) waiting.push(next[at]);
     else if (isRecord(next)) {
-      const held = Object.values(next);
-      for (let at = held.length - 1; at >= 0; at -= 1) waiting.push(held[at]);
+      for (const key of Object.keys(next).reverse()) waiting.push(next[key], keyWords(key));
     }
   }
 }
