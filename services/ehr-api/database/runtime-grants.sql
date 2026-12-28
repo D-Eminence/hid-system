@@ -2337,7 +2337,7 @@ revoke all on function outreach.validate_registration_sensitive_tests(),
   outreach.registration_case_sensitive_tests_redact(), outreach.sensitive_test_settings_stamp(),
   outreach.sensitive_tests_enabled(uuid) from public;
 
--- The super admin's dashboard counts (0170, provisional number; monitoring
+-- The super admin's dashboard counts (0172; monitoring
 -- plan of 3 December 2026), as that migration grants them: the Identity
 -- runtime's activity counts per day, failed messages by code and the
 -- People, Care activity and Migrate totals. Counts only; each refuses unless

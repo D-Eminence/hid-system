@@ -14645,7 +14645,7 @@ they are built at the recommended options and marked PENDING in the contract.
   keys: account creation, password resets, role and email changes wait on `auth.accounts`, ordinary sign-in, refresh
   and logout do not.
 
-## OPS-1. Admin System health and activity figures (monitoring plan of 3 December 2026; migration 0170, provisional; not live until signed)
+## OPS-1. Admin System health and activity figures (monitoring plan of 3 December 2026; migration 0172; not live until signed)
 
 The owner approved the monitoring plan on 3 December 2026 ("approve the monitoring plan"): Sentry keeps crashes only,
 everything else is a CloudWatch alarm and/or a card on the admin System health page, which reads only AWS and our
@@ -14653,19 +14653,18 @@ database (never GitHub), and public-site visits come from Cloudflare Web Analyti
 only (no PostHog). identity-api serves both routes; the gateway already sends `/api/v1/admin/*` to Identity.
 
 **Who.** Both routes need `platform.dashboard.read`, the code the website already gates the super admin's activity,
-service and error cards on (Dashboard.tsx, "Super admin only"). Migration 0170 defines it and gives it to
+service and error cards on (Dashboard.tsx, "Super admin only"). Migration 0172 defines it and gives it to
 `platform_super_admin` and `platform_admin` (the two roles the last-super-admin guard counts as super admins) only.
 `platform.operations.read` alone (operations admins, security auditors) is refused 403 `PERMISSION_DENIED`; the
 existing `operations/services`, `operations/events` and the security scan stay as they are. Every read is audited
 (`admin.operations.health.read.request`, `admin.overview.activity.read.request`).
 
-**Migration 0170 (provisional number).** The next contiguous number on this base, so the release contract (every
-prefix from 0001 to the last) accepts it; other branches hold 0170 onwards provisionally too, numbers are given at
-merge and only the number then changes. It adds the code, its two role rows with two system audit rows, and three
+**Migration 0172.** Booked as 0165, then 0170, and renumbered 0172 after the Outreach health checks' 0170-0171: the
+next contiguous number on this base, so the release contract (every prefix from 0001 to the last) accepts it. It adds the code, its two role rows with two system audit rows, and three
 counting functions, SECURITY DEFINER, search_path `pg_catalog, pg_temp`, owned by
 `identity.patients`' owner, EXECUTE for `hid_identity_runtime` and `hid_schema_test_runtime` only (also in
 runtime-grants.sql); each refuses 42501 `PLATFORM_DASHBOARD_REQUIRED` unless the session account holds the code,
-then 22023 for an argument out of range or NULL. 0170 refuses (55000, nothing applied) unless
+then 22023 for an argument out of range or NULL. 0172 refuses (55000, nothing applied) unless
 `auth.account_has_platform_permission` and `platform.current_account_id` are as 0001-0164 leave them (md5 of their
 bodies pinned), and checks after its grants that each function's owner, SECURITY DEFINER, volatility and exact
 search_path are as above and that EXECUTE is held by nobody else (55000 otherwise). Each function reads the sealed
@@ -14689,8 +14688,8 @@ bounded to the period:
   `page_usage_owner`).
 No table, column, policy or index changes. `auth.sessions` has no index on `issued_at`, so its one read per function
 is still a sequential scan; an index (`CREATE INDEX CONCURRENTLY`, which cannot run inside a migration's
-transaction) is a separate release step, not part of 0170. Database suite: `services/ehr-api/test/database/admin-dashboard-counts.integration.sql`.
-Until 0170 is applied the activity route answers 503 `ADMIN_DATA_UNAVAILABLE` and the messages card is
+transaction) is a separate release step, not part of 0172. Database suite: `services/ehr-api/test/database/admin-dashboard-counts.integration.sql`.
+Until 0172 is applied the activity route answers 503 `ADMIN_DATA_UNAVAILABLE` and the messages card is
 `DATABASE_NOT_MIGRATED`.
 
 ### GET /api/v1/admin/operations/health
@@ -14740,7 +14739,7 @@ Where each card comes from (identity-api's task role; Terraform `operations-heal
 - `errors`: GetMetricData over 24 hours: `HTTPCode_Target_5XX_Count` of each `*-server-errors` alarm's target group;
   `gatewayErrorRatePct` = 100 x (gateway target 5xx + load balancer 5xx) / requests, from the
   `*-gateway-server-error-rate` alarm's metrics (null without that alarm or without requests).
-- `messages`: `identity.admin_message_failures(24)` (0170). A code is `^[A-Z][A-Z0-9_]{1,79}$` (the website checks
+- `messages`: `identity.admin_message_failures(24)` (0172). A code is `^[A-Z][A-Z0-9_]{1,79}$` (the website checks
   the same pattern); a row with any other code is added to `UNSPECIFIED`, so `byCode` always adds up to `failed24h`.
 - `abnormalities`: the breakdown behind the one `*-abnormalities` alarm (the `hid.abnormality` log line), from
   CloudWatch metrics only; no log is read. Terraform keeps the alarm's dimensionless metric (`Abnormalities`) and adds
@@ -14799,7 +14798,7 @@ Fixed reasons: `NOT_CONFIGURED`, `ALARMS_UNAVAILABLE` (the card is built from th
 ### GET /api/v1/admin/overview/activity?days=7|30|90
 
 `days` is 7, 30 (the default) or 90; anything else, or another query key, is 400. Kept 60 seconds per period. Days are
-UTC, oldest first, today included. A database failure (or 0170 not applied) is 503 `ADMIN_DATA_UNAVAILABLE`;
+UTC, oldest first, today included. A database failure (or 0172 not applied) is 503 `ADMIN_DATA_UNAVAILABLE`;
 `webVisits` answers unavailable on its own.
 
 ```json
@@ -14845,7 +14844,7 @@ three missing), `INVALID_CONFIGURATION` (a tag that is not 32 hex characters), `
 
 The answer is a superset of the website's `PlatformActivityBase` (people, care, migrateAsk, daily, recentSignups,
 recentUploads), so the existing People, Care, Migrate and recent-rows sections keep working. `people` and the
-counted `care` and `migrateAsk` figures come from `identity.admin_activity_summary` (0170); `verifiedPct` and
+counted `care` and `migrateAsk` figures come from `identity.admin_activity_summary` (0172); `verifiedPct` and
 `profilesCompletePct` are whole percentages of `accounts`, the patients with a sign-in account (null with none). `daily` repeats `signups` and
 `activeAccounts` by day (`date` instead of `day`). Not measured, so always null: `care.healthRecords`,
 `care.labRequests`, `care.prescriptions` (their tables force row-level security with no owner policy),
@@ -14855,14 +14854,14 @@ does not admit the function's owner. The website should show a null as "Not meas
 `recentSignups` and `recentUploads` are always empty: they would be rows about people, and this route returns counts
 only.
 
-## OPS-2. Admin security scan findings (owner decision A of 7 December 2026; ships with OPS-1 and migration 0170; not live until released)
+## OPS-2. Admin security scan findings (owner decision A of 7 December 2026; ships with OPS-1 and migration 0172; not live until released)
 
 The owner chose on 7 December 2026 that the daily image rescan also saves its full report to a private, encrypted
 S3 bucket in the production account, and that the admin dashboard shows the findings. This route is that list. It
 is the only admin route that answers a row per finding; OPS-1 stays counts only. No patient data: a row names a
 service image, a weakness id and a package.
 
-**Who.** `platform.dashboard.read` (0170: `platform_super_admin` and `platform_admin` only), and an admin context
+**Who.** `platform.dashboard.read` (0172: `platform_super_admin` and `platform_admin` only), and an admin context
 (`platform.admin.access`). `platform.operations.read` alone (operations admins, security auditors) is refused 403
 `PERMISSION_DENIED`. Every read is audited (`admin.operations.security-findings.read.request`, by the global
 interceptor; denials by the guard); no weakness id goes into the audit details. `Cache-Control: no-store`.
