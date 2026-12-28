@@ -1144,7 +1144,8 @@ declare
     'hid_ocr_runtime', 'hid_ocr_worker', 'hid_outreach_runtime', 'hid_notification_runtime', 'hid_event_dispatcher',
     'hid_schema_test_runtime'];
   tables constant text[] := array['ocr.learning_key', 'ocr.correction_observations', 'ocr.learning_rules',
-    'ocr.learning_rule_showings', 'ocr.learning_switches', 'ocr.quality_summary_runs', 'ocr.reading_corrections'];
+    'ocr.learning_rule_showings', 'ocr.learning_switches', 'ocr.quality_summary_runs', 'ocr.reading_corrections',
+    'ocr.learning_checked_reviews'];
   -- Each function and the one runtime role that may execute it (NULL: none).
   granted record;
   role_name text;
@@ -1156,15 +1157,22 @@ declare
     "ocr.record_correction_observations(uuid,jsonb)": "hid_ocr_runtime",
     "ocr.purge_correction_observations(integer)": "hid_ocr_worker",
     "ocr.learning_value_sensitive(text)": null,
+    "ocr.learning_plain_value(text)": null,
+    "ocr.learning_item_teaches(uuid,text,text)": null,
+    "ocr.learning_review_document(uuid)": null,
     "ocr.learning_sealed_facility(uuid)": null,
     "ocr.learning_evaluate(text,bytea)": null,
+    "ocr.learning_rejudge(uuid,boolean)": null,
     "ocr.learning_after_validation(uuid,jsonb)": "hid_ocr_runtime",
     "ocr.reading_suggestions(jsonb)": "hid_ocr_runtime",
     "ocr.set_learning_switch(text,uuid,boolean,text)": "hid_identity_runtime",
     "ocr.learning_overview()": "hid_identity_runtime",
     "ocr.review_outcome_summary(date,date)": "hid_identity_runtime",
     "ocr.purge_learning_showings(integer)": "hid_ocr_worker",
-    "ocr.record_reading_corrections(uuid,boolean)": "hid_ocr_runtime",
+    "ocr.learning_review_check(uuid,boolean)": "hid_ocr_runtime",
+    "ocr.learning_forget_document(uuid)": null,
+    "ocr.purge_unchecked_learning(integer)": "hid_ocr_worker",
+    "ocr.record_reading_corrections(uuid)": "hid_ocr_runtime",
     "ocr.purge_deleted_reading_corrections(integer)": "hid_ocr_worker",
     "ocr.correction_capture_test_facility()": "hid_ocr_runtime",
     "ocr.reading_box(jsonb)": null,

@@ -85,6 +85,19 @@ describe('OCR quality summary', () => {
     expect(JSON.stringify(reviewGroups)).not.toContain('wrong_patient');
   });
 
+  it('says of the changed items how many were misread and how many out of date, small counts left out', () => {
+    const changed = (reason: string) => ({ week: '2026-W45', facility_id: facilityId, outcome: { ...outcome,
+      buckets: [{ ...outcome.buckets[0], decision: 'kept_changed', items: 1, fieldChanges: {},
+        changeReasons: { [reason]: 1 } }] } });
+    const { itemGroups } = aggregateReviewOutcomes([...Array.from({ length: 12 }, () => changed('misread')),
+      ...Array.from({ length: 7 }, () => changed('clinical_update')), changed('clinical_update')]);
+    expect(itemGroups[0]).toMatchObject({ items: 20, decisions: { kept_changed: 20 },
+      changeReasons: { misread: 12, clinical_update: 8 } });
+    const { itemGroups: small } = aggregateReviewOutcomes([...Array.from({ length: 18 }, () => changed('misread')),
+      changed('clinical_update'), changed('clinical_update')]);
+    expect(small[0]).toMatchObject({ changeReasons: { misread: 18 }, smallCellsHidden: 1 });
+  });
+
   it('counts a stored code named like an Object property as an ordinary code', () => {
     const odd = { ...outcome, buckets: outcome.buckets.map((bucket) => ({ ...bucket, checkReasons: { constructor: 1 } })) };
     const { itemGroups } = aggregateReviewOutcomes(Array.from({ length: 20 }, () => ({ week: '2026-W45',

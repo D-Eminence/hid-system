@@ -76,6 +76,26 @@ describe('review outcome', () => {
       rejectionReasonCode: null });
   });
 
+  it('counts an item changed because the paper is out of date apart: no field the reader got wrong', () => {
+    const outcome = computeReviewOutcome(base({
+      acceptedFields: { medications: [
+        kept(1, { medicationText: 'Zentoprilax', strengthText: '10mg', frequencyText: 'od' }),
+        kept(2, { medicationText: 'Quorvadine', strengthText: '5mg', frequencyText: 'bd' }),
+        kept(3, { medicationText: 'Faxomirin', strengthText: '20mg', frequencyText: 'nocte' }),
+      ] },
+      corrections: [{ itemId: id(1), fields: ['strength'], changeReason: 'clinical_update' },
+        { itemId: id(1), fields: ['frequency'], changeReason: 'misread' },
+        { itemId: id(2), fields: ['strength'], changeReason: 'misread' }, { itemId: id(3), fields: ['strength'] }],
+    }));
+    expect(outcome.totals).toMatchObject({ keptChanged: 3 });
+    // Items 1 and 3 share a bucket: only item 3 (no reason given) counts as a changed strength there.
+    expect(find(outcome, { decision: 'kept_changed', readBy: 'first_pass' })).toEqual([expect.objectContaining({
+      items: 2, fieldChanges: { strength: 1 }, changeReasons: { clinical_update: 1 } })]);
+    expect(find(outcome, { decision: 'kept_changed', readBy: 'reread' })).toEqual([expect.objectContaining({
+      items: 1, fieldChanges: { strength: 1 }, changeReasons: { misread: 1 } })]);
+    expect(find(pharmacy(), { decision: 'kept_unchanged' })[0]).not.toHaveProperty('changeReasons');
+  });
+
   it('buckets lab results by confidence, readBy and hard page, comparing name, value, unit and date', () => {
     const outcome = computeReviewOutcome(base({ targetDomain: 'LAB',
       structuredPayload: payload([lab(4, { test: 'Fictional Index', value: '.5', unit: 'mg/dl' }),

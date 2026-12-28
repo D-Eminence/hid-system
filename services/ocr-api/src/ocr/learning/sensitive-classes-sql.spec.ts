@@ -10,7 +10,7 @@ import { comparable, itemIsSensitive, SENSITIVE_BRANDS, SENSITIVE_GENERICS, SENS
 const migration = readFileSync(join(__dirname, '../../../../ehr-api/database/migrations/0172_ocr_correction_observations.sql'),
   'utf8');
 const body = migration.slice(migration.indexOf('create function ocr.learning_value_sensitive'),
-  migration.indexOf('create function ocr.record_correction_observations'));
+  migration.indexOf('create function ocr.learning_plain_value'));
 
 function sqlArray(marker: 'generics' | 'words' | 'brands'): string[] {
   const start = body.indexOf(`array[ -- ${marker}`);
@@ -52,11 +52,14 @@ describe('the terms the database suite runs, against ocr-api\'s copy', () => {
   const sensitive = suiteTerms('sensitive');
   const ordinary = suiteTerms('ordinary');
 
-  it('has the terms of both reviews and more than 29 ordinary items', () => {
+  it('has the terms of the reviews and more than 29 ordinary items', () => {
     expect(sensitive).toEqual(expect.arrayContaining(['Human immunodeficiency virus', 'H.I.V.', 'HIV1/2', 'CD 4',
       'antiretroviral', 'T.B.', 'P.T.B', 'MDRTB', '2RHZE/4RH', 'Pott\'s spine', '3HP', 'Retro +ve', 'TLD1', 'DTG50',
-      'HbAS', 'Artane']));
-    expect(ordinary).toEqual(expect.arrayContaining(['Amlodipine 5mg od', 'Malaria', 'Hb 11.2 g/dL']));
+      'HbAS', 'Artane',
+      // The second database review, 2026-12-28.
+      'HIVAb', 'cART', 'T/B', 'ANC', 'Para 3', 'SGBV', 'Clomid']));
+    expect(ordinary).toEqual(expect.arrayContaining(['Amlodipine 5mg od', 'Malaria', 'Hb 11.2 g/dL',
+      'Para 500mg tds', '1 tbs nocte', 'hives', 'Depo-Medrol 80mg im', 'Vit B', 'hepatic']));
     expect(ordinary.length).toBeGreaterThan(29);
   });
   it('finds every sensitive term, in the middle of a line and in capitals too', () => {
@@ -78,7 +81,8 @@ describe('the terms the database suite runs, against ocr-api\'s copy', () => {
   it('uses only what both dialects read alike', () => {
     for (const pattern of SENSITIVE_WORD_PATTERNS) {
       expect(pattern).toBe(pattern.toLowerCase());
-      expect(pattern.replace(/\\\./g, '')).not.toMatch(/\\|\(\?[^:]|\^|\$|\[\[/);
+      // (A negative look-ahead reads alike in both; PostgreSQL has no named groups, and its classes differ.)
+      expect(pattern.replace(/\\\./g, '')).not.toMatch(/\\|\(\?[^:!]|\^|\$|\[\[/);
     }
   });
   it('finds a term behind invisible characters and typographic spaces', () => {

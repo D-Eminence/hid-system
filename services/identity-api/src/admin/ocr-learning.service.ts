@@ -18,8 +18,10 @@ interface OverviewRow extends QueryResultRow {
 }
 
 type Counts = Record<string, number>;
+/** `changedClinicalUpdate`: how many of decisions.kept_changed were changed because the paper was out of date (0173);
+ *  take them off before judging the reader. They are no decision of their own, so they stand apart. */
 export interface PlatformItemGroup { week: string; facilityId: string; kind: string; promptVersion: string | null;
-  suppressed?: true; decisions?: Counts }
+  suppressed?: true; decisions?: Counts; changedClinicalUpdate?: number }
 export interface PlatformReviewGroup { week: string; facilityId: string; promptVersion: string | null;
   suppressed?: true; counts?: Counts }
 
@@ -61,6 +63,7 @@ export function summaryGroups(rows: readonly SummaryRow[]) {
       const group = items.get(key) ?? { week: row.week, facilityId: row.facility_id, kind: row.kind ?? 'other',
         promptVersion: row.prompt_version };
       if (row.measure === 'suppressed') group.suppressed = true;
+      else if (row.measure === 'changed_clinical_update') group.changedClinicalUpdate = toCount(row.value);
       else (group.decisions ??= {})[row.measure] = toCount(row.value);
       items.set(key, group);
     } else if (row.group_type === 'review') {

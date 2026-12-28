@@ -28,6 +28,12 @@
 --     of a day after its retirement; showings of an unknown rule, another facility's
 --     rule, a rule shown on an item whose key (field, read digest) is not the
 --     rule's own, a bad outcome or shape are refused with nothing written;
+--   - a review without a mark in ocr.learning_checked_reviews neither records
+--     a showing nor switches a rule on (55000);
+--   - an active rule judged again after a sensitive document's rows went: it
+--     stays, with its counts as they are now, while its own corrections still
+--     reach the switch-on terms, and is retired when they do not, when one
+--     disagrees, or with 3 of its last 10 showings not taken;
 --   - the kill switch: only a platform super admin in a platform session
 --     with healthcare-operations sets it, with a platform audit row; others,
 --     bad input and an unknown facility are refused; the overview gives
@@ -55,6 +61,7 @@ begin
       ('ocr.review_outcome_summary(date,date)'::regprocedure, true),
       ('ocr.purge_learning_showings(integer)'::regprocedure, true),
       ('ocr.learning_evaluate(text,bytea)'::regprocedure, false),
+      ('ocr.learning_rejudge(uuid,boolean)'::regprocedure, false),
       ('ocr.learning_sealed_facility(uuid)'::regprocedure, false))
       expected(proc, definer) on p.oid = expected.proc
    where p.prosecdef <> expected.definer or p.proowner <> ocr_owner
@@ -67,7 +74,7 @@ begin
     from pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) privilege
     left join pg_roles grantee on grantee.oid = privilege.grantee
    where p.pronamespace = 'ocr'::regnamespace
-     and p.proname in ('learning_sealed_facility', 'learning_evaluate', 'learning_after_validation',
+     and p.proname in ('learning_sealed_facility', 'learning_evaluate', 'learning_rejudge', 'learning_after_validation',
        'reading_suggestions', 'set_learning_switch', 'learning_overview', 'review_outcome_summary', 'purge_learning_showings')
      and privilege.privilege_type = 'EXECUTE' and privilege.grantee <> p.proowner
      and (p.proname, coalesce(grantee.rolname, 'PUBLIC')) not in (
@@ -114,7 +121,7 @@ begin
   end if;
   select string_agg(p.oid::regprocedure::text, ', ') into mismatch from pg_proc p
    where p.pronamespace = 'ocr'::regnamespace and p.prosrc ~ '\m0[0-9]{3}\M'
-     and p.proname in ('learning_sealed_facility', 'learning_evaluate', 'learning_after_validation',
+     and p.proname in ('learning_sealed_facility', 'learning_evaluate', 'learning_rejudge', 'learning_after_validation',
        'reading_suggestions', 'set_learning_switch', 'learning_overview', 'review_outcome_summary',
        'purge_learning_showings');
   if mismatch is not null then
@@ -176,19 +183,50 @@ insert into auth.account_roles (id, account_id, role_code, scope_type, grant_rea
   ('d1194000-0000-4000-8000-000000000009', 'd1191000-0000-4000-8000-000000000009', 'platform_admin', 'platform', 'Synthetic rules test'),
   ('d1194000-0000-4000-8000-000000000010', 'd1191000-0000-4000-8000-000000000010', 'support_admin', 'platform', 'Synthetic rules test'),
   ('d1194000-0000-4000-8000-000000000011', 'd1191000-0000-4000-8000-000000000011', 'ocr_worker', 'platform', 'Synthetic rules worker');
+-- A document, job and reading for each validation d1195000-...-<id>, and the mark of a review checked and found
+-- ordinary. The reading holds it-1, a medicine read as "Amoxicilin", and it-2, one whose name was read rightly.
+create function pg_temp.checked_reviews() returns void language sql as $$
+  insert into ocr.jobs (id, facility_id, document_id, patient_id, source_object_version_id, source_sha256_hex,
+    idempotency_key, request_sha256, provider, max_attempts, created_by, created_by_membership_id, correlation_id,
+    status, attempt_count, completed_at)
+  select v.job_id, v.facility_id, overlay(v.id::text placing 'd1196000' from 1 for 8)::uuid, gen_random_uuid(), 'rules-v1',
+         repeat('1', 64), 'rules-job-' || v.id, repeat('e', 64), 'rules-provider', 3, v.validated_by,
+         v.validated_by_membership_id, 'rules-fixture', 'validated', 1, clock_timestamp()
+    from ocr.validations v where v.id::text like 'd1195000-%'
+     and not exists (select 1 from ocr.jobs job where job.id = v.job_id);
+  insert into ocr.extractions (id, job_id, facility_id, document_id, patient_id, extraction_version, attempt_no,
+    provider, provider_model, provider_result_key, content_sha256, source_object_version_id, source_sha256_hex,
+    raw_text, structured_payload, confidence, provenance)
+  select v.extraction_id, v.job_id, v.facility_id, job.document_id, job.patient_id, 1, 1, 'rules-provider',
+         'synthetic-model', 'rules-result-' || v.id, repeat('a', 64), 'rules-v1', repeat('1', 64), 'Fictional reading line',
+         '{"contract":"hid-paper-reading-v2","pages":[],"items":[
+           {"id":"it-1","kind":"medicine","fields":{"name":"Amoxicilin","strength":"50mg"}},
+           {"id":"it-2","kind":"medicine","fields":{"name":"Ciprofloxacin","strength":"50mg"}}]}'::jsonb, 0.9, '{}'::jsonb
+    from ocr.validations v join ocr.jobs job on job.id = v.job_id
+   where v.id::text like 'd1195000-%'
+     and not exists (select 1 from ocr.extractions extraction where extraction.id = v.extraction_id);
+  insert into ocr.learning_checked_reviews (validation_id, facility_id, document_id)
+  select v.id, v.facility_id, job.document_id from ocr.validations v join ocr.jobs job on job.id = v.job_id
+   where v.id::text like 'd1195000-%'
+  on conflict (validation_id) do nothing;
+$$;
 -- Validations 1-8 by the doctor at A and 9 by the doctor at B, all accepted
--- now (references skipped: the job and extraction ids are made up).
+-- now, each saying that it-1 and it-2 were misread (references skipped).
 insert into ocr.validations (id, job_id, facility_id, extraction_id, validation_version, validated_payload,
   corrections, reason, validated_by, validated_by_membership_id, disposition, target_domain, candidate_type,
   accepted_fields, rejected_fields, provenance, idempotency_key, request_sha256)
 select ('d1195000-0000-4000-8000-00000000000' || n)::uuid, gen_random_uuid(),
        case when n = 9 then 'd1190000-0000-4000-8000-00000000000b' else 'd1190000-0000-4000-8000-00000000000a' end::uuid,
-       gen_random_uuid(), 1, '{}'::jsonb, '[]'::jsonb, 'Reviewer checked the fictional page',
+       gen_random_uuid(), 1, '{}'::jsonb,
+       '[{"itemId":"it-1","field":"medicationText","newValue":"Amoxicillin","fields":["name"],"changeReason":"misread"},
+         {"itemId":"it-2","field":"strengthText","newValue":"500mg","fields":["strength"],"changeReason":"misread"}]'::jsonb, 'Reviewer checked the fictional page',
        case when n = 9 then 'd1191000-0000-4000-8000-000000000005' else 'd1191000-0000-4000-8000-000000000001' end::uuid,
        case when n = 9 then 'd1193000-0000-4000-8000-000000000005' else 'd1193000-0000-4000-8000-000000000001' end::uuid,
-       'validated', 'PHARMACY', 'historical_medication_evidence', '{}'::jsonb, '[]'::jsonb,
+       'validated', 'PHARMACY', 'historical_medication_evidence',
+       '{"medications":[{"itemId":"it-1","medicationText":"Amoxicillin"},{"itemId":"it-2","medicationText":"Ciprofloxacin","strengthText":"500mg"}]}'::jsonb, '[]'::jsonb,
        '{"source":"human_review"}'::jsonb, 'rules-validation-' || n || 'xxxxxx', repeat('b', 64)
   from generate_series(1, 9) n;
+select pg_temp.checked_reviews();
 -- Earlier evidence (keys K1-K6 are the digests 11..11 to 66..66).
 create function pg_temp.staff_key(account text) returns bytea language sql as $$
   select public.hmac(convert_to(account, 'UTF8'), (select key from ocr.learning_key where id = 1), 'sha256')
@@ -270,8 +308,8 @@ create function pg_temp.keys(variadic ks integer[]) returns jsonb language sql a
     from unnest(ks) k
 $$;
 create function pg_temp.observations(value text, variadic ks integer[]) returns jsonb language sql as $$
-  select jsonb_agg(jsonb_build_object('field', 'name', 'readDigest', repeat(k::text, 64), 'contextDigest', null,
-           'suggestValue', value))
+  select jsonb_agg(jsonb_build_object('field', 'name', 'itemId', 'it-1', 'readDigest', repeat(k::text, 64),
+           'contextDigest', null, 'suggestValue', value))
     from unnest(ks) k
 $$;
 -- (SECURITY DEFINER: the suite's owner looks the rule up for the runtime-role sections.)
@@ -536,12 +574,18 @@ insert into ocr.validations (id, job_id, facility_id, extraction_id, validation_
   corrections, reason, validated_by, validated_by_membership_id, disposition, target_domain, candidate_type,
   accepted_fields, rejected_fields, provenance, idempotency_key, request_sha256)
 select ('d1195000-0000-4000-8000-0000000000' || v.id)::uuid, gen_random_uuid(),
-       ('d1190000-0000-4000-8000-00000000000' || v.facility)::uuid, gen_random_uuid(), 1, '{}'::jsonb, '[]'::jsonb,
+       ('d1190000-0000-4000-8000-00000000000' || v.facility)::uuid, gen_random_uuid(), 1, '{}'::jsonb,
+       '[{"itemId":"it-1","field":"medicationText","newValue":"Amoxicillin","fields":["name"],"changeReason":"misread"},
+         {"itemId":"it-2","field":"strengthText","newValue":"500mg","fields":["strength"],"changeReason":"misread"}]'::jsonb,
        'Reviewer checked the fictional page', ('d1191000-0000-4000-8000-0000000000' || v.staff)::uuid,
        ('d1193000-0000-4000-8000-0000000000' || v.membership)::uuid, 'validated', 'PHARMACY',
-       'historical_medication_evidence', '{}'::jsonb, '[]'::jsonb, '{"source":"human_review"}'::jsonb,
+       'historical_medication_evidence',
+       '{"medications":[{"itemId":"it-1","medicationText":"Amoxicillin"},{"itemId":"it-2","medicationText":"Ciprofloxacin","strengthText":"500mg"}]}'::jsonb, '[]'::jsonb, '{"source":"human_review"}'::jsonb,
        'rules-validation-' || v.id || 'xxxxxx', repeat('b', 64)
-  from (values ('c1', 'c', '05', '55'), ('c2', 'c', '05', '55'), ('a1', 'a', '01', '01')) v(id, facility, staff, membership);
+  from (values ('c1', 'c', '05', '55'), ('c2', 'c', '05', '55'), ('a1', 'a', '01', '01'),
+               ('a2', 'a', '01', '01')) v(id, facility, staff, membership);
+select pg_temp.checked_reviews();
+delete from ocr.learning_checked_reviews where validation_id = 'd1195000-0000-4000-8000-0000000000a2';
 insert into ocr.correction_observations (facility_id, field_class, read_digest, suggest_value, staff_key, validation_key)
 select ('d1190000-0000-4000-8000-00000000000' || e.facility)::uuid, 'name', pg_temp.k(e.k), e.value,
        pg_temp.staff_key('d1191000-0000-4000-8000-00000000000' || e.staff), public.digest(gen_random_uuid()::text, 'sha256')
@@ -626,8 +670,8 @@ set local role hid_ocr_api_runtime;
 select pg_temp.as_staff(1, 'a');
 select pg_temp.rules_check('the doctor corrects medicine 1''s strength',
   ocr.record_correction_observations('d1195000-0000-4000-8000-0000000000a1', jsonb_build_array(
-    jsonb_build_object('field', 'strength', 'readDigest', repeat('5', 64), 'contextDigest', repeat('1', 64),
-      'suggestValue', '500mg'))) = 1);
+    jsonb_build_object('field', 'strength', 'itemId', 'it-2', 'readDigest', repeat('5', 64),
+      'contextDigest', repeat('1', 64), 'suggestValue', '500mg'))) = 1);
 select pg_temp.rules_check('its rule switches on',
   ocr.learning_after_validation('d1195000-0000-4000-8000-0000000000a1', '[]') ->> 'activated' = '1');
 select pg_temp.rules_check('"50mg" is questioned on medicine 1 and never on medicine 2',
@@ -651,6 +695,71 @@ select pg_temp.rules_check('a showing on medicine 1 is recorded',
     jsonb_build_array(jsonb_build_object('ruleId', (select rule_id from rules_strength), 'outcome', 'accepted',
       'field', 'strength', 'readDigest', repeat('5', 64), 'contextDigest', repeat('1', 64)))) ->> 'showings' = '1');
 reset role;
+
+-- C4. A review nobody checked (a2, no mark), and rules judged again (0174 does it after it deletes a sensitive
+-- document's rows). K10 stands on 6 corrections of 3 staff at A.
+set local role hid_ocr_api_runtime;
+select pg_temp.as_staff(1, 'a');
+select pg_temp.rules_try('S1: a review without a mark reaches no rule',
+  $q$select ocr.learning_after_validation('d1195000-0000-4000-8000-0000000000a2', '[]')$q$, '55000');
+select pg_temp.rules_try('S1: nor records an observation',
+  $q$select ocr.record_correction_observations('d1195000-0000-4000-8000-0000000000a2', '[]')$q$, '55000');
+reset role;
+create function pg_temp.rejudged_rule(evidence jsonb, evidence_removed boolean, rejected integer default 0) returns text
+language plpgsql as $$
+declare
+  rule uuid;
+  retired boolean;
+begin
+  delete from ocr.correction_observations where read_digest = pg_temp.k(10);
+  delete from ocr.learning_rule_showings showing using ocr.learning_rules earlier
+   where earlier.id = showing.rule_id and earlier.read_digest = pg_temp.k(10);
+  delete from ocr.learning_rules where read_digest = pg_temp.k(10);
+  insert into ocr.learning_rules (scope, facility_id, field_class, read_digest, suggest_value,
+    supporting_corrections, supporting_staff, supporting_facilities)
+  values ('facility', 'd1190000-0000-4000-8000-00000000000a', 'name', pg_temp.k(10), 'Metformin', 9, 9, 1) returning id into rule;
+  insert into ocr.correction_observations (facility_id, field_class, read_digest, suggest_value, staff_key, validation_key,
+    observed_on)
+  select ('d1190000-0000-4000-8000-00000000000' || (entry ->> 0))::uuid, 'name', pg_temp.k(10), entry ->> 2,
+         pg_temp.staff_key('d1191000-0000-4000-8000-00000000000' || (entry ->> 1)), public.digest(gen_random_uuid()::text, 'sha256'),
+         (clock_timestamp() at time zone 'UTC')::date - coalesce((entry ->> 3)::integer, 0)
+    from jsonb_array_elements(evidence) entry;
+  insert into ocr.learning_rule_showings (rule_id, validation_key, facility_id, outcome, showing_no)
+  select rule, public.digest(gen_random_uuid()::text, 'sha256'), 'd1190000-0000-4000-8000-00000000000a', 'rejected', n
+    from generate_series(1, rejected) n;
+  retired := ocr.learning_rejudge(rule, evidence_removed);
+  return (select format('%s %s %s/%s', retired, status, supporting_corrections, supporting_staff)
+            from ocr.learning_rules where id = rule);
+end $$;
+set local session_replication_role = replica;
+do $$
+declare
+  five constant jsonb := '[["a",1,"Metformin"],["a",2,"Metformin"],["a",3,"Metformin"],["a",2,"Metformin"],["a",1,"Metformin"]]';
+begin
+  perform pg_temp.rules_check('judged again: 5 corrections of 3 staff keep it, with the counts as they are now',
+    pg_temp.rejudged_rule(five, true) = 'f active 5/3');
+  perform pg_temp.rules_check('4 corrections do not', pg_temp.rejudged_rule(five - 4, true) like 't retired %');
+  perform pg_temp.rules_check('nor 5 of two staff', pg_temp.rejudged_rule(jsonb_set(five, '{2,1}', '2'), true) like 't retired %');
+  perform pg_temp.rules_check('nor with one that disagrees',
+    pg_temp.rejudged_rule(five || '[["a",3,"Methyldopa"]]'::jsonb, true) like 't retired %');
+  perform pg_temp.rules_check('nor with one that gives no value',
+    pg_temp.rejudged_rule(five || '[["a",3,null]]'::jsonb, true) like 't retired %');
+  perform pg_temp.rules_check('nor with another facility''s to make 5',
+    pg_temp.rejudged_rule(jsonb_set(five, '{4,0}', '"b"'), true) like 't retired %');
+  perform pg_temp.rules_check('nor with one older than 180 days to make 5',
+    pg_temp.rejudged_rule(jsonb_set(five, '{4}', '["a",1,"Metformin",181]'), true) like 't retired %');
+  perform pg_temp.rules_check('with no correction taken away, only its showings are asked: 2 not taken keep it',
+    pg_temp.rejudged_rule('[]', false, 2) = 'f active 9/9');
+  perform pg_temp.rules_check('and 3 of the last 10 not taken retire it',
+    pg_temp.rejudged_rule(five, false, 3) like 't retired %' and pg_temp.rejudged_rule(five, true, 3) like 't retired %');
+  perform pg_temp.rules_check('a retired rule is left as it is',
+    not ocr.learning_rejudge((select id from ocr.learning_rules where read_digest = pg_temp.k(10)), true));
+end $$;
+delete from ocr.learning_rule_showings showing using ocr.learning_rules earlier
+ where earlier.id = showing.rule_id and earlier.read_digest = pg_temp.k(10);
+delete from ocr.learning_rules where read_digest = pg_temp.k(10);
+delete from ocr.correction_observations where read_digest = pg_temp.k(10);
+set local session_replication_role = origin;
 
 -- D. The worker purges showings older than 180 days (and only those).
 set local session_replication_role = replica;
@@ -676,7 +785,9 @@ select pg_temp.rules_try('the OCR API cannot purge showings', $q$select ocr.purg
 reset role;
 
 -- E. The platform summary: 25 outcomes at A (one bucket each, one with a
--- kind that is not a code), 3 at B.
+-- kind that is not a code; each also with a changed medicine, 7 of those
+-- because the paper was out of date, one of them claiming more than its
+-- items), 3 at B.
 set local session_replication_role = replica;
 insert into ocr.validations (id, job_id, facility_id, extraction_id, validation_version, validated_payload,
   corrections, reason, validated_by, validated_by_membership_id, disposition, target_domain, candidate_type,
@@ -690,7 +801,10 @@ select gen_random_uuid(), gen_random_uuid(),
          'schema', 'hid.ocr.review-outcome/v1', 'disposition', 'validated', 'estimated', n % 5 = 0,
          'promptVersion', 'hid-paper-reading-prompt-13',
          'buckets', jsonb_build_array(jsonb_build_object('kind', case when n = 1 then 'Ngozi Name' else 'medicine' end,
-           'decision', 'kept_unchanged', 'items', 1)))),
+           'decision', 'kept_unchanged', 'items', 1),
+           jsonb_build_object('kind', 'medicine', 'decision', 'kept_changed', 'items', 1, 'changeReasons',
+             case when n = 2 then '{"clinical_update":50}' when n <= 8 and n > 1 then '{"clinical_update":1}'
+               when n = 9 then '{"clinical_update":"1"}' when n = 10 then '7' else '{"misread":1}' end::jsonb)))),
        'rules-summary-' || n || 'xxxxxxxxx', repeat('b', 64)
   from generate_series(1, 28) n;
 set local session_replication_role = origin;
@@ -738,6 +852,11 @@ select pg_temp.rules_check('A: 24 medicine items kept unchanged, 25 reviews (5 e
           and count(*) filter (where group_type = 'review' and measure = 'reviews' and value = 25) = 1
           and count(*) filter (where group_type = 'review' and measure = 'estimated' and value = 5) = 1
      from rules_summary where facility_id = 'd1190000-0000-4000-8000-00000000000a'));
+select pg_temp.rules_check('B2: 25 changed, 7 of them because the paper was out of date, counted apart',
+  (select count(*) filter (where measure = 'kept_changed' and value = 25) = 1
+          and count(*) filter (where measure = 'changed_clinical_update' and value = 7) = 1
+          and count(*) filter (where measure = 'changed_clinical_update') = 1
+     from rules_summary where facility_id = 'd1190000-0000-4000-8000-00000000000a' and kind = 'medicine'));
 select pg_temp.rules_check('a kind that is not a code is other, and its group of 1 is suppressed',
   (select count(*) = 1 and bool_and(measure = 'suppressed' and value = 0) from rules_summary
     where facility_id = 'd1190000-0000-4000-8000-00000000000a' and kind = 'other'));

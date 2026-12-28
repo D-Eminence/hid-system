@@ -1,7 +1,7 @@
 import { Logger } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { readDigest } from './learning';
-import { LEARNING_LIMITS_SQL, OcrLearningService } from './learning.service';
+import { LEARNING_LIMITS_SQL, MAX_WAITING_REVIEWS, OcrLearningService } from './learning.service';
 import { OcrCorrectionCapture } from './correction-capture';
 
 // Fictional fixtures only.
@@ -14,24 +14,32 @@ const review = (payload: unknown, overrides: Record<string, unknown> = {}) => ({
   validationId: '11111111-1111-4111-8111-111111111111', facilityId: FACILITY, disposition: 'validated',
   targetDomain: 'PHARMACY',
   acceptedFields: { medications: [{ itemId: id(1), medicationText: 'Amoxicillin', strengthText: '500mg',
-    frequencyText: 'tds' }] }, payload, ...overrides });
+    frequencyText: 'tds' }] },
+  corrections: [{ itemId: id(1), field: 'medicationText', oldValue: 'Amoxicilin', newValue: 'Amoxicillin',
+    fields: ['name'], changeReason: 'misread' }], payload, ...overrides });
 
 const TEST_FACILITY_CHECK = 'select ocr.correction_capture_test_facility() as test_facility';
-const RECORD = 'select ocr.record_reading_corrections($1, $2)';
+const RECORD = 'select ocr.record_reading_corrections($1)';
+const CHECK = 'select ocr.learning_review_check($1, $2) as may_learn';
+const OBSERVE = 'select ocr.record_correction_observations($1, $2::jsonb)';
+const AFTER = 'select ocr.learning_after_validation($1, $2::jsonb)';
 const VALIDATION = '11111111-1111-4111-8111-111111111111';
-/** What a sensitive review does: the database is told, and deletes what the document had. */
-const FORGET = [LEARNING_LIMITS_SQL, 'savepoint ocr_reading_corrections', RECORD,
-  'release savepoint ocr_reading_corrections'];
-
 /** Capture on (the owner's written permission is a fictional reference here). */
 const capturing = () => new OcrLearningService(new OcrCorrectionCapture({ mode: 'on',
   approvalRef: 'Fictional permission reference' }));
 const unknownFacts = { sourceHandwritten: null, readingConfidence: null, doseSpecificFlag: null, readBy: null,
   hardPage: null };
 
-function client(answer: (sql: string) => unknown = () => ({ rows: [] })) {
-  const query = jest.fn(async (sql: string) => answer(sql));
-  return { client: { query } as unknown as PoolClient, query, sqls: () => query.mock.calls.map(([sql]) => sql) };
+/** A database that finds every review ordinary, unless the answer given says otherwise. */
+function client(answer: (sql: string) => unknown = () => undefined) {
+  const query = jest.fn(async (sql: string, _params?: unknown[]) => answer(sql)
+    ?? { rows: sql === CHECK ? [{ may_learn: true }] : [] });
+  const db = { query } as unknown as PoolClient;
+  const transaction = jest.fn(async (work: (client: PoolClient) => Promise<void>) => work(db));
+  const sent = (sql: string) => query.mock.calls.filter(([text]) => text === sql).map(([, params]) => params);
+  return { query, client: db, transaction, sqls: () => query.mock.calls.map(([sql]) => sql), sent,
+    /** What one of the JSON commands was sent. */
+    json: (sql: string) => JSON.parse(String(sent(sql)[0]?.[1])) as unknown };
 }
 
 describe('OCR learning service', () => {
@@ -40,10 +48,9 @@ describe('OCR learning service', () => {
 
   it('records the observations in one savepoint after an accepted review with no suggestion', async () => {
     const db = client();
-    await capturing().learnFromReview(db.client, review(reading('Amoxicilin')));
-    const [, observations] = db.query.mock.calls[2] as unknown as [string, [string, string]];
-    expect(JSON.parse(observations[1])).toEqual([{ field: 'name', readDigest: readDigest('name', 'amoxicilin'), contextDigest: null,
-      suggestValue: 'Amoxicillin', ...unknownFacts }]);
+    await capturing().learnFromReview(db.transaction, review(reading('Amoxicilin')));
+    expect(db.json(OBSERVE)).toEqual([{ field: 'name', readDigest: readDigest('name', 'amoxicilin'), contextDigest: null,
+      itemId: id(1), suggestValue: 'Amoxicillin', ...unknownFacts }]);
   });
 
   const displayed = (value: string) => [{ itemId: id(1), ruleId: '22222222-2222-4222-8222-222222222222',
@@ -51,24 +58,21 @@ describe('OCR learning service', () => {
 
   it('records a displayed suggestion taken as a showing, not as new evidence', async () => {
     const db = client();
-    await capturing().learnFromReview(db.client,
+    await capturing().learnFromReview(db.transaction,
       { ...review(reading('Amoxicilin')), shownSuggestions: displayed('Amoxicillin') });
-    expect(db.sqls()).toEqual([LEARNING_LIMITS_SQL, 'savepoint ocr_learning_review',
-      'select ocr.record_correction_observations($1, $2::jsonb)', 'select ocr.learning_after_validation($1, $2::jsonb)',
-      'release savepoint ocr_learning_review']);
-    const [, observations] = db.query.mock.calls[2] as unknown as [string, [string, string]];
-    expect(JSON.parse(observations[1])).toEqual([]);
-    const [, showings] = db.query.mock.calls[3] as unknown as [string, [string, string]];
-    expect(JSON.parse(showings[1])).toEqual([{ ruleId: '22222222-2222-4222-8222-222222222222', outcome: 'accepted',
+    expect(db.sqls()).toEqual([LEARNING_LIMITS_SQL, CHECK, 'savepoint ocr_learning_review', OBSERVE, AFTER,
+      'release savepoint ocr_learning_review', 'savepoint ocr_reading_corrections', RECORD,
+      'release savepoint ocr_reading_corrections']);
+    expect(db.json(OBSERVE)).toEqual([]);
+    expect(db.json(AFTER)).toEqual([{ ruleId: '22222222-2222-4222-8222-222222222222', outcome: 'accepted',
       field: 'name', readDigest: readDigest('name', 'amoxicilin'), contextDigest: null }]);
   });
 
   it('records a displayed suggestion not taken as rejected', async () => {
     const db = client();
-    await capturing().learnFromReview(db.client,
+    await capturing().learnFromReview(db.transaction,
       { ...review(reading('Amoxicilin')), shownSuggestions: displayed('Ampicillin') });
-    const [, showings] = db.query.mock.calls[3] as unknown as [string, [string, string]];
-    expect(JSON.parse(showings[1])).toEqual([{ ruleId: '22222222-2222-4222-8222-222222222222', outcome: 'rejected',
+    expect(db.json(AFTER)).toEqual([{ ruleId: '22222222-2222-4222-8222-222222222222', outcome: 'rejected',
       field: 'name', readDigest: readDigest('name', 'amoxicilin'), contextDigest: null }]);
   });
 
@@ -76,41 +80,77 @@ describe('OCR learning service', () => {
     async () => {
       const rule = { field_class: 'name', read_digest: readDigest('name', 'amoxicilin'), context_digest: null, rule_id: 'r1',
         scope: 'facility', suggest_value: 'Amoxicillin' };
-      const db = client((sql) => ({ rows: sql.includes('reading_suggestions') ? [rule] : [] }));
-      await capturing().learnFromReview(db.client, review(reading('Amoxicilin')));
+      const db = client((sql) => (sql.includes('reading_suggestions') ? { rows: [rule] } : undefined));
+      await capturing().learnFromReview(db.transaction, review(reading('Amoxicilin')));
       expect(db.sqls().some((sql) => sql.includes('reading_suggestions'))).toBe(false);
-      const [, observations] = db.query.mock.calls[2] as unknown as [string, [string, string]];
-      expect(JSON.parse(observations[1])).toHaveLength(1);
-      const [, showings] = db.query.mock.calls[3] as unknown as [string, [string, string]];
-      expect(JSON.parse(showings[1])).toEqual([]);
+        expect(db.json(OBSERVE)).toHaveLength(1);
+      expect(db.json(AFTER)).toEqual([]);
     });
+
+  /** What a sensitive review does: the database is told, deletes what the document had, and nothing more is asked. */
+  const FORGET = [LEARNING_LIMITS_SQL, CHECK];
+  const refusing = () => client((sql) => (sql === CHECK ? { rows: [{ may_learn: false }] } : undefined));
 
   it('teaches nothing when a saved synonym stands for a sensitive list entry (lab ZN stain is AFB)', async () => {
     const labReading = { contract: 'hid-paper-reading-v2', items: [{ id: id(1), kind: 'lab_result', asWritten: 'ZN stian',
       plain: 'x', fields: { test: 'ZN stian' } }] };
-    const db = client();
-    await capturing().learnFromReview(db.client, review(labReading, { targetDomain: 'LAB',
+    const db = refusing();
+    await capturing().learnFromReview(db.transaction, review(labReading, { targetDomain: 'LAB',
       acceptedFields: { observations: [{ itemId: id(1), testName: 'ZN stain' }] } }));
     expect(db.sqls()).toEqual(FORGET);
-    expect(db.query.mock.calls[2]).toEqual([RECORD, [VALIDATION, true]]);
+    expect(db.sent(CHECK)).toEqual([[VALIDATION, false]]);
+  });
+
+  it('S1: a document the database finds sensitive never reaches the rules, whatever this service found', async () => {
+    const db = refusing();
+    await capturing().learnFromReview(db.transaction,
+      { ...review(reading('Amoxicilin')), shownSuggestions: displayed('Amoxicillin') });
+    expect(db.sent(CHECK)).toEqual([[VALIDATION, true]]);
+    expect(db.sqls()).toEqual(FORGET);
   });
 
   it('never counts a sensitive value as displayed', async () => {
     const db = client();
-    await capturing().learnFromReview(db.client,
+    await capturing().learnFromReview(db.transaction,
       { ...review(reading('Amoxicilin')), shownSuggestions: displayed('Truvada') });
-    const [, showings] = db.query.mock.calls[3] as unknown as [string, [string, string]];
-    expect(JSON.parse(showings[1])).toEqual([]);
+    expect(db.json(AFTER)).toEqual([]);
   });
 
-  it('does nothing for a rejection or an unlinked review with nothing to record', async () => {
-    for (const args of [review(reading('Amoxicilin'), { disposition: 'rejected' }),
-      review(reading('Tenofovir'), { disposition: 'rejected' }),
-      review(reading('Amoxicilin'), { acceptedFields: { medicationText: 'Amoxicillin' } })]) {
+  it('S3: asks the database about a rejection too, records nothing of it, and says when it is sensitive', async () => {
+    for (const [args, clean] of [[review(reading('Amoxicilin'), { disposition: 'rejected' }), true],
+      [review(reading('Tenofovir'), { disposition: 'rejected' }), false],
+      [review(reading('Amoxicilin'), { disposition: 'rejected', acceptedFields: {}, corrections: [],
+        reason: 'Belongs to the HIV clinic' }), false],
+      [review(undefined, { disposition: 'rejected' }), false]] as const) {
       const db = client();
-      await capturing().learnFromReview(db.client, args);
-      expect(db.query).not.toHaveBeenCalled();
+      await capturing().learnFromReview(db.transaction, args);
+      expect(db.sqls()).toEqual([LEARNING_LIMITS_SQL, CHECK]);
+      expect(db.sent(CHECK)).toEqual([[VALIDATION, clean]]);
     }
+  });
+
+  it('marks an ordinary review with nothing to record as checked, and records nothing', async () => {
+    const db = client();
+    await capturing().learnFromReview(db.transaction, review(reading('Amoxicilin'),
+      { acceptedFields: { medicationText: 'Amoxicillin' }, corrections: [] }));
+    expect(db.sqls()).toEqual([LEARNING_LIMITS_SQL, CHECK]);
+    expect(db.sent(CHECK)).toEqual([[VALIDATION, true]]);
+  });
+
+  it('B1: a strength beside a corrected medicine name is no observation', async () => {
+    const db = client();
+    await capturing().learnFromReview(db.transaction, review(reading('Atenolol'), { acceptedFields: { medications: [
+      { itemId: id(1), medicationText: 'Amoxicillin', strengthText: '250mg', frequencyText: 'bd' }] } }));
+    expect((db.json(OBSERVE) as { field: string }[]).map((sent) => sent.field)).toEqual(['name']);
+  });
+
+  it.each([['the paper is out of date', 'clinical_update'], ['no reason was given', undefined],
+    ['the reason is unknown', 'typo']])('B2: teaches nothing when %s, and still records the correction', async (_why, changeReason) => {
+    const db = client();
+    await capturing().learnFromReview(db.transaction, review(reading('Amoxicilin'), { corrections: [{ itemId: id(1),
+      field: 'medicationText', newValue: 'Amoxicillin', ...(changeReason ? { changeReason } : {}) }] }));
+    expect(db.sqls()).toEqual([LEARNING_LIMITS_SQL, CHECK, 'savepoint ocr_reading_corrections', RECORD,
+      'release savepoint ocr_reading_corrections']);
   });
 
   it('for a sensitive reading or review only tells the database, which deletes what the document had', async () => {
@@ -124,19 +164,20 @@ describe('OCR learning service', () => {
       // A brand only the medicine list knows, and a sensitive review of a reading that could not be loaded.
       review(reading('Amoxicilin'), { corrections: [{ itemId: id(1), field: 'medicationText', newValue: 'Truvada' }] }),
       review(undefined, { acceptedFields: { content: 'HIV clinic' } })]) {
-      const db = client();
-      await capturing().learnFromReview(db.client, args);
+      const db = refusing();
+      await capturing().learnFromReview(db.transaction, args);
       expect(db.sqls()).toEqual(FORGET);
-      expect(db.query.mock.calls[2]).toEqual([RECORD, [VALIDATION, true]]);
+      expect(db.sent(CHECK)).toEqual([[VALIDATION, false]]);
     }
   });
 
   it('learns nothing when the stored reading could not be loaded, and says so with a code', async () => {
     const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     for (const payload of [undefined, null, {}]) {
-      const db = client();
-      await capturing().learnFromReview(db.client, withCorrections({ payload }));
-      expect(db.query).not.toHaveBeenCalled();
+      const db = refusing();
+      await capturing().learnFromReview(db.transaction, withCorrections({ payload }));
+      expect(db.sqls()).toEqual(FORGET);
+      expect(db.sent(CHECK)).toEqual([[VALIDATION, false]]);
     }
     expect(warn.mock.calls[0]).toEqual([JSON.stringify({ event: 'ocr.learning.reading_not_loaded', jobId: 'job-1' })]);
   });
@@ -145,22 +186,22 @@ describe('OCR learning service', () => {
     const note = { contract: 'hid-paper-reading-v2', items: [{ id: id(1), kind: 'note', asWritten: 'Fictional note',
       fields: {} }] };
     const db = client();
-    await capturing().learnFromReview(db.client, withCorrections({ payload: note, targetDomain: 'EHR',
+    await capturing().learnFromReview(db.transaction, withCorrections({ payload: note, targetDomain: 'EHR',
       acceptedFields: { content: 'Fictional note, corrected' },
       corrections: [{ itemId: id(1), kind: 'note', field: 'reading', newValue: 'Fictional note, corrected' }] }));
-    expect(db.query).not.toHaveBeenCalled();
+    expect(db.sqls()).toEqual([LEARNING_LIMITS_SQL, CHECK]);
   });
 
   it('rolls back to its savepoint and never throws when the database refuses (e.g. no 0172 yet)', async () => {
     const db = client((sql) => {
       if (sql.startsWith('select ocr.record')) throw Object.assign(new Error('function does not exist Amoxicilin'), { code: '42883' });
-      return { rows: [] };
+      return undefined;
     });
     const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-    await expect(capturing().learnFromReview(db.client, review(reading('Amoxicilin')))).resolves.toBeUndefined();
+    await expect(capturing().learnFromReview(db.transaction, review(reading('Amoxicilin')))).resolves.toBeUndefined();
     expect(db.sqls()).toContain('rollback to savepoint ocr_learning_review');
     expect(db.sqls()).not.toContain('release savepoint ocr_learning_review');
-    expect(warn).toHaveBeenCalledWith(JSON.stringify({ event: 'ocr.learning.review_failed', code: '42883', jobId: 'job-1' }));
+    expect(warn).toHaveBeenCalledWith(JSON.stringify({ event: 'ocr.learning.rules_failed', code: '42883', jobId: 'job-1' }));
     expect(JSON.stringify(warn.mock.calls)).not.toContain('Amoxicilin');
   });
 
@@ -174,13 +215,13 @@ describe('OCR learning service', () => {
     const [, params] = db.query.mock.calls[1] as unknown as [string, [string]];
     expect(JSON.parse(params[0])).toEqual([
       { field: 'name', readDigest: readDigest('name', 'amoxicilin'), contextDigest: null },
-      { field: 'strength', readDigest: readDigest('strength', '500mg'), contextDigest: readDigest('name', 'amoxicilin') },
+      { field: 'strength', readDigest: readDigest('strength', '500mg'), contextDigest: readDigest('name', 'amoxicilin|form:') },
       { field: 'frequency', readDigest: readDigest('frequency', 'tds'),
-        contextDigest: readDigest('name', 'amoxicilin') }]);
+        contextDigest: readDigest('name', 'amoxicilin|form:') }]);
     const sensitive = client(() => ({ rows: [rule] }));
     expect((await capturing().suggestionsFor(sensitive.client, 'job-1', FACILITY, reading('Tenofovir'))).size).toBe(0);
     expect(sensitive.query).not.toHaveBeenCalled();
-    const failing = client((sql) => { if (sql.includes('reading_suggestions')) throw new Error('boom'); return { rows: [] }; });
+    const failing = client((sql) => { if (sql.includes('reading_suggestions')) throw new Error('boom'); return undefined; });
     expect((await capturing().suggestionsFor(failing.client, 'job-1', FACILITY, reading('Amoxicilin'))).size).toBe(0);
     expect(failing.sqls().at(-1)).toBe('rollback to savepoint ocr_learning_suggestions');
   });
@@ -211,33 +252,32 @@ describe('OCR learning service', () => {
     const db = client();
     const service = new OcrLearningService();
     expect(service.capturesAt(FACILITY)).toBe(false);
-    await service.learnFromReview(db.client, withCorrections());
-    expect(db.query).not.toHaveBeenCalled();
+    await service.learnFromReview(db.transaction, withCorrections());
+    expect(db.transaction).not.toHaveBeenCalled();
   });
 
   it('records nothing when the switch is off, even for a facility that would be listed', async () => {
     const db = client();
     const service = new OcrLearningService(new OcrCorrectionCapture({ mode: 'off', facilityIds: [FACILITY] }));
-    await service.learnFromReview(db.client, withCorrections());
+    await service.learnFromReview(db.transaction, withCorrections());
     expect(db.query).not.toHaveBeenCalled();
   });
 
   const confirming = (testFacility: boolean) => client((sql) =>
-    (sql === TEST_FACILITY_CHECK ? { rows: [{ test_facility: testFacility }] } : { rows: [] }));
+    (sql === TEST_FACILITY_CHECK ? { rows: [{ test_facility: testFacility }] } : undefined));
 
   it('records at the listed test facilities only, once the database confirms each holds fictional records', async () => {
     const service = new OcrLearningService(new OcrCorrectionCapture({ mode: 'test_facilities',
       facilityIds: [FACILITY.toUpperCase()] }));
     const listed = confirming(true);
-    await service.learnFromReview(listed.client, withCorrections());
+    await service.learnFromReview(listed.transaction, withCorrections());
     expect(listed.sqls()).toEqual([LEARNING_LIMITS_SQL, 'savepoint ocr_capture_test_facility', TEST_FACILITY_CHECK,
-      'release savepoint ocr_capture_test_facility', 'savepoint ocr_learning_review',
-      'select ocr.record_correction_observations($1, $2::jsonb)', 'select ocr.learning_after_validation($1, $2::jsonb)',
+      'release savepoint ocr_capture_test_facility', CHECK, 'savepoint ocr_learning_review', OBSERVE, AFTER,
       'release savepoint ocr_learning_review', 'savepoint ocr_reading_corrections',
       RECORD, 'release savepoint ocr_reading_corrections']);
     const other = client();
     expect(service.capturesAt(OTHER_FACILITY)).toBe(false);
-    await service.learnFromReview(other.client, withCorrections({ facilityId: OTHER_FACILITY }));
+    await service.learnFromReview(other.transaction, withCorrections({ facilityId: OTHER_FACILITY }));
     expect(other.query).not.toHaveBeenCalled();
   });
 
@@ -246,14 +286,14 @@ describe('OCR learning service', () => {
     const service = new OcrLearningService(new OcrCorrectionCapture({ mode: 'test_facilities',
       facilityIds: [FACILITY] }));
     const real = confirming(false);
-    await service.learnFromReview(real.client, withCorrections());
+    await service.learnFromReview(real.transaction, withCorrections());
     expect(real.sqls()).toEqual([LEARNING_LIMITS_SQL, 'savepoint ocr_capture_test_facility', TEST_FACILITY_CHECK,
       'release savepoint ocr_capture_test_facility']);
     const missing = client((sql) => {
       if (sql === TEST_FACILITY_CHECK) throw Object.assign(new Error('Fictional failure'), { code: '42883' });
-      return { rows: [] };
+      return undefined;
     });
-    await service.learnFromReview(missing.client, withCorrections());
+    await service.learnFromReview(missing.transaction, withCorrections());
     expect(missing.sqls()).toEqual([LEARNING_LIMITS_SQL, 'savepoint ocr_capture_test_facility', TEST_FACILITY_CHECK,
       'rollback to savepoint ocr_capture_test_facility']);
     expect(warn.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([
@@ -263,7 +303,7 @@ describe('OCR learning service', () => {
 
   it('does not ask the test-facility question when capture is on (the owner\'s written permission)', async () => {
     const db = client();
-    await capturing().learnFromReview(db.client, withCorrections());
+    await capturing().learnFromReview(db.transaction, withCorrections());
     expect(db.sqls()).not.toContain(TEST_FACILITY_CHECK);
   });
 
@@ -273,20 +313,13 @@ describe('OCR learning service', () => {
     expect(() => new OcrCorrectionCapture({ mode: 'on', approvalRef: '  ' })).toThrow(/written permission/);
   });
 
-  it('sends the reading corrections command the validation id and whether it is sensitive; the database reads the rest itself', async () => {
+  it('sends the reading corrections command the validation id alone; the database reads the rest itself', async () => {
     const db = client();
-    await capturing().learnFromReview(db.client, withCorrections({ targetDomain: 'EHR', acceptedFields: {
+    await capturing().learnFromReview(db.transaction, withCorrections({ targetDomain: 'EHR', acceptedFields: {
       content: 'Fictional note' } }));
-    expect(db.sqls()).toEqual([LEARNING_LIMITS_SQL, 'savepoint ocr_reading_corrections', RECORD,
+    expect(db.sqls()).toEqual([LEARNING_LIMITS_SQL, CHECK, 'savepoint ocr_reading_corrections', RECORD,
       'release savepoint ocr_reading_corrections']);
-    const [, params] = db.query.mock.calls[2] as unknown as [string, unknown[]];
-    expect(params).toEqual([VALIDATION, false]);
-  });
-
-  it('calls the corrections command after observations alone too, so a document found sensitive loses them', async () => {
-    const db = client();
-    await capturing().learnFromReview(db.client, review(reading('Amoxicilin')));
-    expect(db.query.mock.calls.at(-2)).toEqual([RECORD, [VALIDATION, false]]);
+    expect(db.sent(RECORD)).toEqual([[VALIDATION]]);
   });
 
   it('a failing reading corrections call rolls back its own savepoint, is logged with a code and never throws',
@@ -295,10 +328,10 @@ describe('OCR learning service', () => {
         if (sql.startsWith('select ocr.record_reading_corrections')) {
           throw Object.assign(new Error('function does not exist 500mg'), { code: '42883' });
         }
-        return { rows: [] };
+        return undefined;
       });
       const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-      await expect(capturing().learnFromReview(db.client, withCorrections())).resolves.toBeUndefined();
+      await expect(capturing().learnFromReview(db.transaction, withCorrections())).resolves.toBeUndefined();
       expect(db.sqls()).toContain('release savepoint ocr_learning_review');
       expect(db.sqls().at(-1)).toBe('rollback to savepoint ocr_reading_corrections');
       expect(warn).toHaveBeenCalledWith(JSON.stringify({ event: 'ocr.reading_corrections.record_failed',
@@ -313,10 +346,61 @@ describe('OCR learning service', () => {
       items: [{ id: id(1), kind: 'medicine', page: 1, asWritten: 'Amoxicilin', plain: 'x', lineIds: ['p1-l1'],
         confidence: 'check_carefully', checkReasons: ['strength_mismatch'], readBy: 'reread',
         fields: { name: 'Amoxicilin', strength: '500 mg', frequency: 'tds' } }] };
-    await capturing().learnFromReview(db.client, review(payload, { provenance: { reading: { hardPages: [1] } } }));
-    const [, observations] = db.query.mock.calls[2] as unknown as [string, [string, string]];
-    expect(JSON.parse(observations[1])).toEqual([{ field: 'name', readDigest: readDigest('name', 'amoxicilin'), contextDigest: null,
-      suggestValue: 'Amoxicillin', sourceHandwritten: true, readingConfidence: 'check_carefully',
+    await capturing().learnFromReview(db.transaction, review(payload, { provenance: { reading: { hardPages: [1] } } }));
+    expect(db.json(OBSERVE)).toEqual([{ field: 'name', readDigest: readDigest('name', 'amoxicilin'), contextDigest: null,
+      itemId: id(1), suggestValue: 'Amoxicillin', sourceHandwritten: true, readingConfidence: 'check_carefully',
       doseSpecificFlag: true, readBy: 'reread', hardPage: true }]);
+  });
+
+  it('S2: a check the database refuses is logged with a code and never throws; the worker\'s sweep finishes it', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const db = client((sql) => {
+      if (sql === CHECK) throw Object.assign(new Error('canceling statement, Amoxicilin'), { code: '55P03' });
+      return undefined;
+    });
+    await expect(capturing().learnFromReview(db.transaction, withCorrections())).resolves.toBeUndefined();
+    expect(db.sqls()).toEqual([LEARNING_LIMITS_SQL, CHECK]);
+    expect(warn.mock.calls).toEqual([[JSON.stringify({ event: 'ocr.learning.review_failed', code: '55P03', jobId: 'job-1' })]]);
+  });
+
+  it('S5: opens the transaction only when the check is done, and lets other work run first', async () => {
+    const order: string[] = [];
+    const db = client();
+    db.transaction.mockImplementation(async () => { order.push('transaction'); });
+    const learning = capturing().learnFromReview(db.transaction, withCorrections());
+    setImmediate(() => order.push('another request'));
+    await learning;
+    expect(order).toEqual(['another request', 'transaction']);
+  });
+
+  it('S5: looks at reviews one at a time, and leaves one past the limit to the worker\'s sweep, saying so', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const service = capturing();
+    let running = 0;
+    let most = 0;
+    let done = 0;
+    const transaction = async () => {
+      running += 1;
+      most = Math.max(most, running);
+      await new Promise((resolve) => { setImmediate(resolve); });
+      running -= 1;
+      done += 1;
+      if (done === 3) throw new Error('Fictional failure');
+    };
+    for (let n = 0; n < MAX_WAITING_REVIEWS + 2; n += 1) service.afterReview(transaction, withCorrections());
+    expect(done).toBe(0); // nobody saving waited
+    while (done < MAX_WAITING_REVIEWS) await new Promise((resolve) => { setImmediate(resolve); });
+    expect(most).toBe(1);
+    expect(warn.mock.calls.filter(([line]) => String(line).includes('too_many_waiting'))).toEqual(
+      Array(2).fill([JSON.stringify({ event: 'ocr.learning.review_skipped', code: 'too_many_waiting', jobId: 'job-1' })]));
+    for (let turn = 0; turn < 5; turn += 1) await new Promise((resolve) => { setImmediate(resolve); });
+    service.afterReview(transaction, withCorrections());
+    while (done < MAX_WAITING_REVIEWS + 1) await new Promise((resolve) => { setImmediate(resolve); });
+  });
+
+  it('joins no queue while capture is off', () => {
+    const db = client();
+    new OcrLearningService().afterReview(db.transaction, withCorrections());
+    expect(db.transaction).not.toHaveBeenCalled();
   });
 });

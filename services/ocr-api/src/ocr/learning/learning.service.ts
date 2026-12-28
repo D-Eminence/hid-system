@@ -1,11 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import {
-  correctionsAreSensitive, displayedSuggestions, hasItemCorrections, itemSuggestions, linkedFieldPairs,
-  observationsAreSensitive, observationsFor, pairsAreSensitive, readingFacts, readingHoldsSensitive, readingMayLearn,
-  readingWasLoaded, reviewTextIsSensitive, showingsFor, suggestionKeys, type ItemSuggestion, type LearningField,
-  type Observation, type ReadingKey, type RuleSuggestion, type Showing, type ShownSuggestion,
+  displayedSuggestions, hasItemCorrections, itemReviews, itemSuggestions, linkedFieldPairs, observationsFor, readingFacts,
+  readingWasLoaded, showingsFor, suggestionKeys, type ItemSuggestion, type LearningField, type Observation,
+  type ReadingKey, type RuleSuggestion, type Showing, type ShownSuggestion,
 } from './learning';
+import { Pacer, readingParts, sensitivityOf } from './sensitivity-check';
 import { OcrCorrectionCapture } from './correction-capture';
 
 /** The SQLSTATE of a database error, or a fixed code: the only thing ever logged (no text, no values). */
@@ -23,6 +23,16 @@ interface SuggestionRow { field_class: string; read_digest: string; context_dige
  */
 export const LEARNING_LIMITS_SQL =
   "select set_config('lock_timeout', '500ms', true), set_config('statement_timeout', '3000ms', true)";
+
+/** Runs work in one transaction of its own (OcrService: READ COMMITTED, with the reviewer's session). */
+export type LearningTransaction = (work: (client: PoolClient) => Promise<void>) => Promise<void>;
+
+/**
+ * Reviews that may wait for their turn: they are looked at one at a time, so a busy hour neither takes the database's
+ * connections nor the processor from the people saving. One more is not looked at, and the OCR worker then deletes what
+ * its document had recorded, as for any review nobody could look at (0174's ocr.purge_unchecked_learning).
+ */
+export const MAX_WAITING_REVIEWS = 100;
 
 /** An accepted or rejected review, as OcrService.validate hands it over after the save committed. */
 export interface LearningReview {
@@ -46,14 +56,15 @@ export interface LearningReview {
 }
 
 /**
- * The database side of OCR learning (0172, 0173) and of the saved reading corrections (0174). Every call runs inside
- * its own savepoint and never fails the request: a review is saved and a reading is shown whether or not learning
+ * The database side of OCR learning (0172, 0173) and of the saved reading corrections (0174). Nothing here ever fails the request: a review is saved and a reading is shown whether or not learning
  * worked (on a database without these migrations the functions are missing and nothing is learned, recorded or
  * suggested). Logs carry a code and the job id only.
  */
 @Injectable()
 export class OcrLearningService {
   private readonly logger = new Logger(OcrLearningService.name);
+  private waiting = 0;
+  private last: Promise<void> = Promise.resolve();
 
   // Off unless OcrModule provides the configured switch (tests that build the service by hand record nothing).
   constructor(private readonly capture: OcrCorrectionCapture = OcrCorrectionCapture.off()) {}
@@ -72,7 +83,7 @@ export class OcrLearningService {
     Promise<Map<string, ItemSuggestion>> {
     if (!this.capture.allows(facilityId)) return new Map();
     const keys = suggestionKeys(payload);
-    if (keys.length === 0 || !readingMayLearn(payload)) return new Map();
+    if (keys.length === 0 || await sensitivityOf(readingParts(payload)) !== 'clean') return new Map();
     if (this.capture.mode === 'test_facilities' && !(await this.isTestFacility(client, jobId))) return new Map();
     try {
       const rules = await this.inSavepoint(client, 'ocr_learning_suggestions', () => this.lookUp(client, keys));
@@ -84,39 +95,71 @@ export class OcrLearningService {
   }
 
   /**
-   * After an accepted review committed, in its own READ COMMITTED transaction (OcrService.validate) with short limits,
-   * and only where OCR_CORRECTION_CAPTURE allows it for the review's facility: records its corrected fields (0172)
-   * with the reading's content-free facts (0174), whether each suggestion the website displayed was taken, and lets
-   * the database retire and switch rules on (0173); then lets the database record each corrected field beside the
-   * reading (0174), which it matches to the reading itself. The suggestions shown are what the request says the
-   * reviewer was shown, never the rules found at save time.
-   *
-   * A sensitive reading, or a review holding anything sensitive, teaches nothing: the database is only told so, and
-   * deletes what earlier reviews of the document recorded. It is told because its own check cannot look a medicine or
-   * diagnosis up on the lists. Nothing at all for a rejection, or when the stored reading could not be loaded (nobody
-   * can then say whether it is sensitive). A note is never recorded. In the test_facilities mode, nothing either unless
-   * the database confirms the facility is a sealed demo or QA facility (fictional records only), so a real facility
-   * listed by mistake records nothing.
+   * Takes a review whose save has committed: it returns at once, and the review is looked at when its turn comes. Never
+   * throws and never rejects.
    */
-  async learnFromReview(client: PoolClient, review: LearningReview): Promise<void> {
-    if (!this.capture.allows(review.facilityId) || review.disposition !== 'validated') return;
-    const pairs = linkedFieldPairs(review.targetDomain, review.acceptedFields, review.payload);
-    const shown = displayedSuggestions(review.shownSuggestions ?? [], review.payload);
-    const observations = observationsFor(pairs, shown, readingFacts(review.payload, review.provenance));
-    const sensitive = readingHoldsSensitive(review.payload) || pairsAreSensitive(pairs)
-      || reviewTextIsSensitive(review.acceptedFields, review.rejectedFields, review.reason)
-      || correctionsAreSensitive(review.corrections) || observationsAreSensitive(observations);
-    if (!sensitive && !readingWasLoaded(review.payload)) {
-      this.logger.warn(JSON.stringify({ event: 'ocr.learning.reading_not_loaded', jobId: review.jobId }));
+  afterReview(transaction: LearningTransaction, review: LearningReview): void {
+    if (!this.capture.allows(review.facilityId)) return;
+    if (this.waiting >= MAX_WAITING_REVIEWS) {
+      this.logger.warn(JSON.stringify({ event: 'ocr.learning.review_skipped', code: 'too_many_waiting',
+        jobId: review.jobId }));
       return;
     }
-    const corrected = hasItemCorrections(review.corrections, review.payload);
-    if (!sensitive && pairs.length === 0 && !corrected) return;
-    await client.query(LEARNING_LIMITS_SQL);
-    if (this.capture.mode === 'test_facilities' && !(await this.isTestFacility(client, review.jobId))) return;
-    if (!sensitive && pairs.length > 0) await this.learnRules(client, review, observations, showingsFor(pairs, shown));
-    // Also after observations alone: where the database finds the document sensitive, this call deletes them again.
-    if (sensitive || corrected || observations.length > 0) await this.recordCorrections(client, review, sensitive);
+    this.waiting += 1;
+    this.last = this.last.then(() => this.learnFromReview(transaction, review)).catch(() => undefined)
+      .finally(() => { this.waiting -= 1; });
+  }
+
+  /**
+   * What a saved review, accepted or rejected, means for learning; only where OCR_CORRECTION_CAPTURE allows it for the
+   * review's facility. In this order:
+   *
+   * 1. Whether anything the review or its reading holds is sensitive, a few milliseconds at a time and before any
+   *    transaction is opened. A reading that could not be loaded, or more text than can be looked at, is not clean.
+   * 2. The database is told (0174's ocr.learning_review_check). It looks at the whole document itself, and answers
+   *    whether the review may teach. Where it may not, it deletes everything the document's reviews recorded, its
+   *    observations and showings included, and judges again every rule they helped; nothing below then runs.
+   * 3. An accepted review records its corrected fields (0172) with the reading's content-free facts (0174) and whether
+   *    each suggestion the website displayed was taken, and the database retires and switches rules on (0173).
+   * 4. The database records each corrected field beside the reading (0174), which it matches to the reading itself.
+   *
+   * All in one READ COMMITTED transaction with short limits, 3 and 4 each in a savepoint. When it fails, or never runs,
+   * the review stays unchecked, and the OCR worker's sweep then deletes what its document had: a deletion is never
+   * forgotten. The suggestions shown are what the request says the reviewer was shown, never the rules found at save
+   * time. A note is never recorded. In the test_facilities mode nothing at all happens unless the database confirms the
+   * facility is a sealed demo or QA facility (fictional records only), so a real one listed by mistake records nothing.
+   */
+  async learnFromReview(transaction: LearningTransaction, review: LearningReview): Promise<void> {
+    if (!this.capture.allows(review.facilityId)) return;
+    try {
+      const pacer = new Pacer(0);
+      await pacer.pause(); // the answer to the reviewer goes out first
+      const pairs = linkedFieldPairs(review.targetDomain, review.acceptedFields, review.payload);
+      const said = itemReviews(review.corrections);
+      const shown = displayedSuggestions(review.shownSuggestions ?? [], review.payload);
+      const observations = observationsFor(pairs, said, shown, readingFacts(review.payload, review.provenance));
+      const showings = showingsFor(pairs, said, shown);
+      await pacer.pause();
+      const loaded = readingWasLoaded(review.payload);
+      const found = await sensitivityOf([...readingParts(review.payload), review.acceptedFields, review.rejectedFields,
+        review.reason, review.corrections, observations.map((observation) => observation.suggestValue)]);
+      if (!loaded || found === 'too_large') {
+        this.logger.warn(JSON.stringify({ event: loaded ? 'ocr.learning.review_too_large'
+          : 'ocr.learning.reading_not_loaded', jobId: review.jobId }));
+      }
+      await transaction(async (client) => {
+        await client.query(LEARNING_LIMITS_SQL);
+        if (this.capture.mode === 'test_facilities' && !(await this.isTestFacility(client, review.jobId))) return;
+        const checked = await client.query<{ may_learn: boolean }>(
+          'select ocr.learning_review_check($1, $2) as may_learn', [review.validationId, loaded && found === 'clean']);
+        if (checked.rows[0]?.may_learn !== true || review.disposition !== 'validated') return;
+        if (observations.length > 0 || showings.length > 0) await this.learnRules(client, review, observations, showings);
+        if (hasItemCorrections(review.corrections, review.payload)) await this.recordCorrections(client, review);
+      });
+    } catch (error) {
+      this.logger.warn(JSON.stringify({ event: 'ocr.learning.review_failed', code: failureCode(error),
+        jobId: review.jobId }));
+    }
   }
 
   /**
@@ -147,19 +190,16 @@ export class OcrLearningService {
           [review.validationId, JSON.stringify(showings)]);
       });
     } catch (error) {
-      this.logger.warn(JSON.stringify({ event: 'ocr.learning.review_failed', code: failureCode(error),
+      this.logger.warn(JSON.stringify({ event: 'ocr.learning.rules_failed', code: failureCode(error),
         jobId: review.jobId }));
     }
   }
 
-  /**
-   * 0174: the database records each corrected field from the stored validation and its reading, in its savepoint; for
-   * a sensitive review it records nothing and deletes what the document had.
-   */
-  private async recordCorrections(client: PoolClient, review: LearningReview, sensitive: boolean): Promise<void> {
+  /** 0174: the database records each corrected field from the stored validation and its reading, in its savepoint. */
+  private async recordCorrections(client: PoolClient, review: LearningReview): Promise<void> {
     try {
       await this.inSavepoint(client, 'ocr_reading_corrections', () =>
-        client.query('select ocr.record_reading_corrections($1, $2)', [review.validationId, sensitive]));
+        client.query('select ocr.record_reading_corrections($1)', [review.validationId]));
     } catch (error) {
       this.logger.warn(JSON.stringify({ event: 'ocr.reading_corrections.record_failed', code: failureCode(error),
         jobId: review.jobId }));

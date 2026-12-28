@@ -74,9 +74,18 @@
 --    - ocr.learning_sealed_facility(facility) -> boolean: whether it is a
 --      facility of the sealed demo (0098) or sealed QA (0123) tenant
 --      (SECURITY INVOKER, granted to no role).
+--    - ocr.learning_rejudge(rule, evidence taken away) -> boolean (retired):
+--      judges an active rule again after something it stood on was deleted
+--      because its document is sensitive (0174). It retires a rule with 3 of
+--      its last 10 showings not taken and, where evidence was taken away, one
+--      whose corrections, as they are now, would not switch it on (the terms
+--      above, for the rule's own value); a rule that still stands keeps its id
+--      and takes the counts as they are now. SECURITY INVOKER, granted to no
+--      role; the caller holds the rule's and the key's locks.
 --    - ocr.learning_after_validation(validation, showings jsonb) -> jsonb
 --      ({showings, retired, activated}), for ocr-api (hid_ocr_runtime): the
---      record command's session and validation checks (0172); showings a JSON
+--      record command's session and validation checks and its mark (0172: a
+--      review nobody checked is refused, 55000); showings a JSON
 --      array of at most 200 {ruleId, outcome (accepted | rejected), field,
 --      readDigest, contextDigest (as 0172)}, each a rule of this facility or,
 --      except at a sealed facility, of the platform, whose own key is that
@@ -127,7 +136,11 @@
 --      schema hid.ocr.review-outcome/v1) of at most 50000 validations: item
 --      rows per ISO week, facility, kind, prompt version and decision; review
 --      rows (reviews, validated, rejected, estimated, summary_failed) per ISO
---      week, facility and prompt version. A group under 20 items (reviews)
+--      week, facility and prompt version. kept_changed counts every item a
+--      reviewer changed; changed_clinical_update says how many of those were
+--      changed because the paper was out of date, which is no misreading and
+--      must be taken off before the reader is judged by it (review of
+--      2026-12-28). A group under 20 items (reviews)
 --      is one row with measure 'suppressed' and value 0. Codes outside
 --      ^[a-z][a-z0-9_]{0,63}$ count as 'other'. One platform audit row
 --      admin.ocr.quality-summary.read with the range and counts. It reads
@@ -183,6 +196,7 @@ begin
      or to_regclass('ocr.quality_summary_runs') is not null
      or to_regprocedure('ocr.learning_sealed_facility(uuid)') is not null
      or to_regprocedure('ocr.learning_evaluate(text,bytea)') is not null
+     or to_regprocedure('ocr.learning_rejudge(uuid,boolean)') is not null
      or to_regprocedure('ocr.learning_after_validation(uuid,jsonb)') is not null
      or to_regprocedure('ocr.reading_suggestions(jsonb)') is not null
      or to_regprocedure('ocr.set_learning_switch(text,uuid,boolean,text)') is not null
@@ -193,9 +207,11 @@ begin
   end if;
   -- b. 0172 applied (its two command bodies are the marker).
   if to_regclass('ocr.correction_observations') is null or to_regclass('ocr.learning_key') is null
+     or to_regclass('ocr.learning_checked_reviews') is null
+     or to_regprocedure('ocr.learning_review_document(uuid)') is null
      or (select md5(prosrc) from pg_proc
           where oid = to_regprocedure('ocr.record_correction_observations(uuid,jsonb)'))
-        is distinct from '54819046c5286311e65ebc5bfe31202d'
+        is distinct from '6e8a1d048b4c8ca6afb687bc9e696e60'
      or (select md5(prosrc) from pg_proc
           where oid = to_regprocedure('ocr.purge_correction_observations(integer)'))
         is distinct from '69844277637dd3dbce13dbccab4744d0'
@@ -397,6 +413,7 @@ create table ocr.learning_rule_showings (
   unique (rule_id, showing_no)
 );
 create index ocr_learning_rule_showings_shown_idx on ocr.learning_rule_showings (shown_on);
+create index ocr_learning_rule_showings_validation_idx on ocr.learning_rule_showings (validation_key);
 
 create table ocr.learning_switches (
   scope text not null check (scope in ('facility', 'platform')),
@@ -521,6 +538,59 @@ begin
 end
 $$;
 
+-- An active rule judged again after a sensitive document's rows were deleted.
+-- Granted to no role.
+create function ocr.learning_rejudge(requested_rule_id uuid, requested_evidence_removed boolean)
+returns boolean
+language plpgsql volatile
+set search_path = pg_catalog, ocr, pg_temp
+as $$
+declare
+  rule_row record;
+  now_holds record;
+begin
+  select rule.scope, rule.facility_id, rule.field_class, rule.read_digest, rule.suggest_value into rule_row
+    from ocr.learning_rules rule where rule.id = requested_rule_id and rule.status = 'active';
+  if rule_row.scope is null then
+    return false;
+  end if;
+  if (select count(*) filter (where recent.outcome = 'rejected')
+        from (select showing.outcome from ocr.learning_rule_showings showing
+               where showing.rule_id = requested_rule_id
+                 and (rule_row.scope = 'facility' or not ocr.learning_sealed_facility(showing.facility_id))
+               order by showing.showing_no desc limit 10) recent) < 3 then
+    if not coalesce(requested_evidence_removed, true) then
+      return false;
+    end if;
+    -- The switch-on terms (ocr.learning_evaluate), for this rule's own value.
+    select count(*)::integer as corrections, count(distinct observation.staff_key)::integer as staff,
+           count(distinct observation.facility_id)::integer as facilities,
+           count(*) filter (where observation.suggest_value is distinct from rule_row.suggest_value) as others
+      into now_holds
+      from ocr.correction_observations observation
+     where observation.field_class = rule_row.field_class and observation.read_digest = rule_row.read_digest
+       and case rule_row.scope when 'facility' then observation.facility_id = rule_row.facility_id
+             else not ocr.learning_sealed_facility(observation.facility_id) end
+       and observation.observed_on > greatest((clock_timestamp() at time zone 'UTC')::date - 181, coalesce((
+             select max(earlier.retired_on) from ocr.learning_rules earlier
+              where earlier.scope = rule_row.scope and earlier.facility_id is not distinct from rule_row.facility_id
+                and earlier.field_class = rule_row.field_class and earlier.read_digest = rule_row.read_digest),
+             '-infinity'::date));
+    if now_holds.corrections >= 5 and now_holds.staff >= 3 and now_holds.others = 0
+       and now_holds.facilities >= (case rule_row.scope when 'platform' then 2 else 1 end) then
+      update ocr.learning_rules rule
+         set supporting_corrections = now_holds.corrections, supporting_staff = now_holds.staff,
+             supporting_facilities = now_holds.facilities
+       where rule.id = requested_rule_id;
+      return false;
+    end if;
+  end if;
+  update ocr.learning_rules rule set status = 'retired', retired_on = (clock_timestamp() at time zone 'UTC')::date
+   where rule.id = requested_rule_id;
+  return true;
+end
+$$;
+
 create function ocr.learning_after_validation(requested_validation_id uuid, requested_showings jsonb)
 returns jsonb
 language plpgsql volatile security definer
@@ -553,6 +623,9 @@ begin
           and validation.validated_by = actor_account and validation.disposition = 'validated'
           and validation.created_at > clock_timestamp() - interval '10 minutes') then
     raise exception using errcode = 'P0002', message = 'Validation not found';
+  end if;
+  if ocr.learning_review_document(requested_validation_id) is null then
+    raise exception using errcode = '55000', message = 'The OCR review was not checked for sensitive classes';
   end if;
   select key_row.key into strict learning_key from ocr.learning_key key_row where key_row.id = 1;
   sealed_session := ocr.learning_sealed_facility(session_facility);
@@ -876,7 +949,12 @@ begin
              case when bucket ->> 'kind' ~ '^[a-z][a-z0-9_]{0,63}$' then bucket ->> 'kind' else 'other' end as kind,
              case when bucket ->> 'decision' ~ '^[a-z][a-z0-9_]{0,63}$' then bucket ->> 'decision' else 'other' end
                as decision,
-             (bucket ->> 'items')::bigint as items
+             (bucket ->> 'items')::bigint as items,
+             case when jsonb_typeof(bucket -> 'changeReasons' -> 'clinical_update') = 'number'
+                   and bucket -> 'changeReasons' ->> 'clinical_update' ~ '^[0-9]{1,6}$'
+                   and bucket ->> 'decision' = 'kept_changed'
+                  then least((bucket -> 'changeReasons' ->> 'clinical_update')::bigint, (bucket ->> 'items')::bigint)
+                  else 0 end as clinical_updates
         from outcomes
         cross join lateral jsonb_array_elements(case when jsonb_typeof(outcomes.outcome -> 'buckets') = 'array'
                                                      then outcomes.outcome -> 'buckets' else '[]'::jsonb end) bucket
@@ -884,7 +962,7 @@ begin
          and (bucket ->> 'items') ~ '^[0-9]{1,6}$'
     ), item_groups as (
       select items.week, items.facility_id, items.kind, items.prompt_version, items.decision,
-             sum(items.items)::bigint as items,
+             sum(items.items)::bigint as items, sum(items.clinical_updates)::bigint as clinical_updates,
              sum(sum(items.items)) over (partition by items.week, items.facility_id, items.kind, items.prompt_version)
                as group_items
         from items group by items.week, items.facility_id, items.kind, items.prompt_version, items.decision
@@ -902,6 +980,11 @@ begin
     select 'item'::text as group_type, item_groups.week, item_groups.facility_id, item_groups.kind,
            item_groups.prompt_version, item_groups.decision as measure, item_groups.items as value
       from item_groups where item_groups.group_items >= 20
+    union all
+    select 'item', item_groups.week, item_groups.facility_id, item_groups.kind, item_groups.prompt_version,
+           'changed_clinical_update', item_groups.clinical_updates
+      from item_groups
+     where item_groups.group_items >= 20 and item_groups.decision = 'kept_changed' and item_groups.clinical_updates > 0
     union all
     select distinct 'item', item_groups.week, item_groups.facility_id, item_groups.kind, item_groups.prompt_version,
            'suppressed', 0::bigint
@@ -980,6 +1063,7 @@ begin
     execute format('alter table ocr.quality_summary_runs owner to %I', ocr_owner);
     execute format('alter function ocr.learning_sealed_facility(uuid) owner to %I', ocr_owner);
     execute format('alter function ocr.learning_evaluate(text,bytea) owner to %I', ocr_owner);
+    execute format('alter function ocr.learning_rejudge(uuid,boolean) owner to %I', ocr_owner);
     execute format('alter function ocr.learning_after_validation(uuid,jsonb) owner to %I', ocr_owner);
     execute format('alter function ocr.reading_suggestions(jsonb) owner to %I', ocr_owner);
     execute format('alter function ocr.set_learning_switch(text,uuid,boolean,text) owner to %I', ocr_owner);
@@ -1025,6 +1109,7 @@ comment on policy ocr_validations_quality_summary on ocr.validations is
   '0173: the OCR functions'' owner reads every facility''s validations only while this transaction holds a row in ocr.quality_summary_runs, which only ocr.review_outcome_summary writes, for its read alone.';
 
 revoke all on function ocr.learning_sealed_facility(uuid), ocr.learning_evaluate(text,bytea),
+  ocr.learning_rejudge(uuid,boolean),
   ocr.learning_after_validation(uuid,jsonb), ocr.reading_suggestions(jsonb),
   ocr.set_learning_switch(text,uuid,boolean,text), ocr.learning_overview(),
   ocr.review_outcome_summary(date,date), ocr.purge_learning_showings(integer) from public;
@@ -1035,6 +1120,8 @@ comment on function ocr.learning_sealed_facility(uuid) is
   '0173: whether a facility is a sealed demo (0098) or sealed QA (0123) one, whose made-up corrections never count for a platform rule and which sees none. Granted to no role.';
 comment on function ocr.learning_evaluate(text,bytea) is
   '0173: switches a correction rule on for one key (facility, then platform) when its evidence of the last 180 days, after any retirement, is >= 5 identical corrections from >= 3 staff with no conflict (platform: >= 2 facilities, sealed facilities left out altogether). Granted to no role.';
+comment on function ocr.learning_rejudge(uuid,boolean) is
+  '0173: judges an active rule again after a sensitive document''s showings or observations were deleted (0174): retires it when 3 of its last 10 showings were not taken or its corrections no longer reach the switch-on terms, else takes the counts as they are now. Granted to no role.';
 comment on function ocr.learning_after_validation(uuid,jsonb) is
   '0173: ocr-api records whether each suggestion shown was taken, retires a rule not taken in 3 of its last 10 showings, and evaluates the keys the validation observed (0172).';
 comment on function ocr.reading_suggestions(jsonb) is
@@ -1044,7 +1131,7 @@ comment on function ocr.set_learning_switch(text,uuid,boolean,text) is
 comment on function ocr.learning_overview() is
   '0173: counts of OCR learning rules, switches and showings per rule set, for platform administrators.';
 comment on function ocr.review_outcome_summary(date,date) is
-  '0173: the phase-1 review outcomes of every facility summed by ISO week, facility, kind, prompt version (and decision); groups under 20 suppressed; for platform administrators holding platform.operations.read. Audited.';
+  '0173: the phase-1 review outcomes of every facility summed by ISO week, facility, kind, prompt version (and decision, with the items changed because the paper was out of date counted apart); groups under 20 suppressed; for platform administrators holding platform.operations.read. Audited.';
 
 -- Grants (the same in runtime-grants.sql's 0173 block).
 do $$
@@ -1089,9 +1176,11 @@ begin
   if mismatch is null and exists (
        select 1 from pg_proc proc
         where proc.oid in ('ocr.learning_evaluate(text,bytea)'::regprocedure,
+            'ocr.learning_rejudge(uuid,boolean)'::regprocedure,
             'ocr.learning_sealed_facility(uuid)'::regprocedure)
           and (proc.prosecdef or proc.proowner <> ocr_owner or proc.proconfig is null)) then
-    mismatch := 'attributes of ocr.learning_evaluate(text,bytea) or ocr.learning_sealed_facility(uuid)';
+    mismatch := 'attributes of ocr.learning_evaluate(text,bytea), ocr.learning_rejudge(uuid,boolean) or '
+      || 'ocr.learning_sealed_facility(uuid)';
   end if;
   if mismatch is null then
     select string_agg(format('%s to %s', proc.oid::regprocedure, coalesce(grantee.rolname, 'PUBLIC')), '; ')
@@ -1099,7 +1188,8 @@ begin
       from pg_proc proc, aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) privilege
       left join pg_roles grantee on grantee.oid = privilege.grantee
      where proc.pronamespace = 'ocr'::regnamespace
-       and proc.proname in ('learning_sealed_facility', 'learning_evaluate', 'learning_after_validation', 'reading_suggestions',
+       and proc.proname in ('learning_sealed_facility', 'learning_evaluate', 'learning_rejudge',
+         'learning_after_validation', 'reading_suggestions',
          'set_learning_switch', 'learning_overview', 'review_outcome_summary', 'purge_learning_showings')
        and privilege.grantee <> proc.proowner
        and (proc.proname, coalesce(grantee.rolname, 'PUBLIC')) not in (

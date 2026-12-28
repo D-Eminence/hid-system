@@ -125,4 +125,11 @@ describe('OCR learning admin routes', () => {
     expect(groups).toEqual({ itemGroups: [], reviewGroups: [{ week: '2026-W45', facilityId, promptVersion: null,
       suppressed: true }] });
   });
+
+  it('shows how many changed items were a clinical update apart from the decisions, never as one of them', () => {
+    const row = { group_type: 'item', week: '2026-W45', facility_id: facilityId, kind: 'medicine', prompt_version: null };
+    expect(summaryGroups([{ ...row, measure: 'kept', value: 18 }, { ...row, measure: 'kept_changed', value: '7' },
+      { ...row, measure: 'changed_clinical_update', value: '3' }]).itemGroups).toEqual([{ week: '2026-W45', facilityId,
+      kind: 'medicine', promptVersion: null, decisions: { kept: 18, kept_changed: 7 }, changedClinicalUpdate: 3 }]);
+  });
 });

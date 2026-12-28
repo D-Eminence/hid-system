@@ -24,14 +24,22 @@
  *   before them are the owner's own decision (Q43);
  * - every text is written one plain way before it is compared (comparable, below), and a digit touching a word no
  *   longer hides it.
+ * v5 (2026-12-28, the second database review of the pull request): more ways of writing all ten classes that both
+ * reviews found missing (antiHIV, HIVAb, H/I/V, R V D, Retro screening, cART, antiTB, T/B, AAFB, SSRIs, Haemoglobin SS,
+ * ANC, EGA/LMP/EDD, Para 2, ectopic, SGBV, AntiHBs, HSV-2, PID, IVDU, DSH and the rest below), and in ocr-api alone the
+ * slips of the pen: a medicine or a listed diagnosis of these classes one letter out ("Zidovudin", "Rifampicn") anywhere
+ * in a text (misspeltSensitive, below).
  * Some words are broad on purpose ("determine", "evacuation", "IVF", which is also intravenous fluid): a false alarm
  * means one document teaches nothing, a miss keeps something private. Never add AS, SS or AC alone: "as" is an
  * ordinary word, and "genotype" covers them on a laboratory form.
  */
-import { matchDiagnosisName, ICD11_TITLES } from './lists/diagnosis-list';
-import { matchDrugName } from './lists/drug-list';
+import { DIAGNOSIS_ENTRIES, ICD11_TITLES, listKey } from './lists/diagnosis-list';
+import { DRUG_ENTRIES, normaliseDrugName } from './lists/drug-list';
+import { withoutSalts } from './listed-names';
+import { LAB_ENTRIES } from './lists/lab-list';
+import { letterCount } from './lists/list-match';
 
-export const SENSITIVE_CLASSES_VERSION = 'hid.ocr.sensitive/v4';
+export const SENSITIVE_CLASSES_VERSION = 'hid.ocr.sensitive/v5';
 
 export type SensitiveClass = 'hiv' | 'tb' | 'psychiatric' | 'sickle_cell'
   // v4: these six, agreed by the owner and the DPO, 28 December 2026 (above).
@@ -58,7 +66,7 @@ export const SENSITIVE_GENERICS: Readonly<Record<SensitiveClass, readonly string
   sickle_cell: ['hydroxycarbamide', 'hydroxyurea', 'voxelotor', 'crizanlizumab', 'l-glutamine'],
   hepatitis: ['entecavir', 'sofosbuvir', 'daclatasvir', 'velpatasvir', 'ledipasvir', 'ribavirin', 'peginterferon'],
   sexual_infection: [],
-  pregnancy: ['misoprostol', 'mifepristone', 'levonorgestrel', 'medroxyprogesterone'],
+  pregnancy: ['misoprostol', 'mifepristone', 'levonorgestrel', 'medroxyprogesterone', 'clomiphene', 'clomifene'],
   violence: [],
   dependence: ['methadone', 'buprenorphine', 'naltrexone', 'disulfiram'],
   self_harm: [],
@@ -87,7 +95,7 @@ export const SENSITIVE_BRANDS: Readonly<Record<SensitiveClass, readonly string[]
   sickle_cell: ['hydrea', 'siklos', 'droxia', 'oxbryta', 'adakveo', 'endari', 'niprisan', 'nicosan', 'ciklavit'],
   hepatitis: [],
   sexual_infection: [],
-  pregnancy: ['implanon', 'jadelle', 'sayana', 'postinor', 'depo-provera'],
+  pregnancy: ['implanon', 'jadelle', 'sayana', 'postinor', 'depo-provera', 'noristerat', 'microgynon', 'clomid'],
   violence: [],
   dependence: [],
   self_harm: [],
@@ -117,23 +125,24 @@ export const SENSITIVE_ICD_PREFIXES: Readonly<Record<SensitiveClass, readonly st
  * 0172's database suite are run against both.
  */
 export const SENSITIVE_WORD_PATTERNS: readonly string[] = [
-  'hiv', 'aids', 'plhiv', 'pvh', 'retroviral', 'rvs', 'r[/-]?v[/-]?d', 'haart', 'art', 'arvs?', 'cd4', 'viral load',
+  '(?:anti)?hiv(?:a[bg]|s|pos[a-z]*|neg[a-z]*)?', 'aids', 'plhiv', 'pvh', 'retroviral', 'rvs',
+  'r[ ./-]{0,2}v[ ./-]{0,2}d', 'haart', 'c?art', 'arvs?', 'cd4', 'viral load',
   'prep', 'pep', 'pre-exposure', 'post-exposure',
   'tdf', '3tc', 'dtg', 'efv', 'nvp', 'azt', 'lpv', 'atv', 'tld', 'tle', 'ftc',
-  'tb', 'ptb', 'eptb', 'tuberculo[a-z]*', 'genexpert', 'gene xpert', 'afb', 'acid[- ]fast', 'mantoux', 'tuberculin',
+  '(?:anti)?tb', 'ptb', 'eptb', '(?:anti[- ]?)?tuberc[a-z]*', 'genexpert', 'gene xpert', 'a?afb', 'acid[- ]fast', 'mantoux',
   'rhze', 'rhz', 'rh', 'inh', 'dots',
-  'psych[a-z]*', 'schizo[a-z]*', 'bipolar', 'depressi[a-z]*', 'mania', 'manic', 'anxiety', 'ssri', 'antipsychotic[a-z]*',
+  'psych[a-z]*', 'schizo[a-z]*', 'bipolar', 'depress[a-z]*', 'mania', 'manic', 'anxiety', 's[sn]ris?', 'antipsychotic[a-z]*',
   'sickle[a-z]*', 'scd', 'sca', 'hbss', 'hb ss', 'genotype', 'electrophoresis',
   // v3: shorthand in common use on Nigerian records.
   'plwha', 'plwh', 'pmtct',
   'koch\'?s?', 'anti[- ]?koch[a-z\']*', 'akt[0-9]?',
-  'neuropsych[a-z]*', 'mental(?:ly)? ill[a-z]*',
+  'neuropsych[a-z]*', 'mental(?:ly)? (?:ill|disorder|health)[a-z]*',
   'hb ?sc', 'hb ?s ?(?:beta|β)[a-z]*',
   // v4, HIV: other spellings, the counselling and testing words, the rapid tests by name.
-  'h[ .-]{1,2}i[ .-]{1,2}v', 'immuno[- ]?deficien[a-z]*', '(?:anti[- ]?)?retrovir[a-z]*', 'cd[- ]?4',
+  'h[ ./-]{1,2}i[ ./-]{1,2}v', 'immuno[- ]?deficien[a-z]*', '(?:anti[- ]?)?retrovir[a-z]*', 'cd[- ]?4',
   'viral?[- ]?load', 'vl',
-  'retro[- ]?(?:[+](?: ?ve)?|- ?ve|pos[a-z]*|neg[a-z]*|reactive)',
-  'sero[- ]?(?:positiv|negativ|discordan|concordan|convers)[a-z]*',
+  'retro[-: ]{0,3}(?:[+](?: ?ve)?|- ?ve|pos[a-z]*|neg[a-z]*|(?:non[- ]?)?reactive|screen[a-z]*|test[a-z]*|status)',
+  'sero[- ]?(?:pos|neg|discordan|concordan|convers)[a-z]*',
   'hts', 'htc', 'vct', 'eid', 'determine', 'uni[- ]?gold', 'stat[- ]?pak', 'western blot',
   'kaposi[a-z\']*', 'cryptococc[a-z]*',
   // Hausa and Yoruba for HIV, as the clinical list of 7 December has them.
@@ -141,31 +150,49 @@ export const SENSITIVE_WORD_PATTERNS: readonly string[] = [
   // v4, TB: resistant TB, preventive treatment, sites, and the regimens (2RHZE/4RH is rhze and rh beside digits).
   't\\. b', '[mx]dr(?:[- ]?tb)?', '(?:dr|ds|rr)[- ]?tb', 'mtb', 'ltbi', 'tpt', 'ipt', '[136]hp', 'pott\'?s', 'scrofula',
   'miliary',
-  '[2-5][- ]?fdc', 'hrze?', 'rhe',
+  '[2-5][- ]?fdc', 'e?hrze?', 'rhe',
   // v4, mental health and the brain.
   'ocd', 'ptsd', 'adhd', 'autis[a-z]*', 'dementia', 'panic (?:disorder|attack)s?', 'low mood', 'hallucinat[a-z]*',
   'delusion[a-z]*', 'ect',
   // v4, sickle cell.
-  'hb[- ]{0,2}[asc] ?[/+]? ?[sc]', 'ha?emoglobinopath[a-z]*', 'vaso[- ]?occlu[a-z]*', 'voc', 'bone pains? cris[ei]s',
+  'hb[-:. ]{0,3}[asc] ?[/+]? ?[sc]', 'ha?emoglobinopath[a-z]*', 'vaso[- ]?occlu[a-z]*', 'voc', 'bone pains? cris[ei]s',
   'acute chest syndrome', 'sickling',
   // v4, hepatitis (new class).
-  'hepatit[a-z]*', 'hep[- ]?[abcde]', 'h[ .]?b[ .]?[sce][ .-]?a[gb]', 'h[bc]v', 'anti[- ]?hcv',
+  'hepatit[a-z]*', 'hep[-. ]{0,3}[abcde]', '(?:anti[- ]?)?h[ .]?b[ .]?[sce][ .-]?a[gb]',
+  '(?:anti[- ]?)?h[bc]v(?:[- ]?a[bg]|s)?',
   // v4, sexually transmitted infections (new class).
   'vdrl', 'tpha', 'rpr', 'syphil[a-z]*', 'gonor?rh?[a-z]*', 'gonococc[a-z]*', 'chlamyd[a-z]*', 'trichomon[a-z]*',
-  'st[id]s?', 'genital (?:warts?|herpes|ulcers?|discharge)', '(?:urethral|vaginal) discharge', 'hpv',
+  'st[id]s?', 'genital (?:warts?|herpes|ulcers?|discharge)', '(?:urethral|vaginal|penile) discharge', 'hpv',
   // v4, pregnancy, pregnancy loss, fertility and contraception (new class).
   'pregnan[a-z]*', 'upt', '(?:beta|b|β)?[- ]?hcg', '(?:primi|multi)?gravid[a-z]*', 'g[0-9]{1,2} ?p[0-9]{1,2}',
   'abort[a-z]*', 'miscarr[a-z]*', 'mva', 'evacuation', '(?:in|sub)?fertil[a-z]*', 'ivf',
   'contracept[a-z]*', 'family planning', 'iuc?d', 'cocp',
   // v4, sexual and domestic violence (new class).
-  'rape[a-z]*', 'sexual(?:ly)? (?:assault|abuse)[a-z]*', 'defile[a-z]*', 'domestic violence', 'gbv', 'ipv',
-  'child abuse', 'fgm',
+  'rape[a-z]*', 'sexual(?:ly)? (?:assault|abuse|violen|violat)[a-z]*', 'defile[a-z]*', 'domestic violence', 's?gbv',
+  'ipv', 'child abuse', 'fgm',
   // v4, alcohol and drug dependence (new class).
   'alcoholi[a-z]*', 'alcohol (?:use|abuse|dependen[a-z]*|misuse|withdrawal)', 'cocaine', 'cannabis', 'heroin',
-  'opioid (?:use|dependen[a-z]*)', 'addict[a-z]*', 'substance (?:use|abuse|misuse)',
+  'opi(?:oid|ate)s? (?:use|dependen[a-z]*)', 'addict[a-z]*', 'substance (?:use|abuse|misuse)',
   'drug (?:abuse|misuse|dependen[a-z]*)',
   // v4, suicide and self-harm (new class).
-  '(?:para ?)?suicid[a-z]*', 'self[- ]?harm[a-z]*', 'overdose',
+  '(?:para ?)?suicid[a-z]*', 'self[- ]?(?:harm|poison)[a-z]*', 'overdos[a-z]*',
+  // v5, HIV and TB: single drugs by their short names, drugs and tests by theirs.
+  'd4t', 'ddi', 'taf', 'rtv', 't[ /]b', 'zn stain[a-z]*', 'ziehl[- ]?neelsen',
+  // v5, sickle cell: written on a haemoglobin line, or as the disease alone.
+  'ha?emoglobin[-: ]{1,3}s[sc]', 'hb[-:. ]{0,3}type[-: ]{1,3}[asc][sc]', 's[sc] disease',
+  // v5, hepatitis: antibodies to one antigen (HBs on its own is also haemoglobin S).
+  '(?:anti[- ]?)?hb[sce]',
+  // v5, sexually transmitted infections.
+  'venereal[a-z]*', 'hsv(?:[- ]?[12])?', 'pid',
+  // v5, pregnancy and contraception. "Para" is also short for paracetamol, so only a number alone, or n+m, after it.
+  'anc', '(?:ante|post)[- ]?natal[a-z]*', 'cyesis', 'preg(?:[- ]?test)?', 'ega', 'lmp', 'edd', 'ectopic[a-z]*',
+  'para ?[0-9]{1,2}(?: ?[+]|(?! ?[0-9a-z/-]|[.][0-9]))', 'depo(?![- ]?medrol)',
+  // v5, violence.
+  'intimate partner violence', 'gender[- ]?based violence',
+  // v5, dependence: any "abuse" or "misuse" (of tramadol, codeine, a child).
+  '(?:ab|mis)us(?:e|ed|er|ers|ing|ive)', 'ivdus?', 'indian hemp', 'mari[jh]uana',
+  // v5, self-harm.
+  'dsh',
 ];
 
 /** A brand as a pattern: its space or hyphen optional ("Duovir-N", "Duovir N", "DuovirN"). */
@@ -198,11 +225,7 @@ export function comparable(text: string): string {
     .replace(/(?<![a-z0-9])([a-z])\.(?=[a-z](?![a-z]))/g, '$1');
 }
 
-const ALL_GENERICS = new Map<string, SensitiveClass>(
-  (Object.entries(SENSITIVE_GENERICS) as [SensitiveClass, readonly string[]][])
-    .flatMap(([kind, names]) => names.map((name) => [name, kind] as const)));
-const GENERIC_NAMES = [...ALL_GENERICS.keys()];
-const CODE_OF_TITLE = new Map(ICD11_TITLES.map(([title, code]) => [title, code]));
+const GENERIC_NAMES: readonly string[] = [...new Set(Object.values(SENSITIVE_GENERICS).flat())];
 
 /**
  * The lists alone, as the database checks them too (0172's ocr.learning_value_sensitive answers the same for any text):
@@ -214,66 +237,133 @@ export function textIsSensitive(text: string): boolean {
   return GENERIC_NAMES.some((generic) => plain.includes(generic)) || SENSITIVE_WORDS.test(plain);
 }
 
-const strings = (value: unknown): string[] => {
-  if (typeof value === 'string') return [value];
-  if (Array.isArray(value)) return value.flatMap(strings);
-  if (typeof value === 'object' && value !== null) return Object.values(value).flatMap(strings);
-  return [];
-};
+/*
+ * Names one letter out (v5; ocr-api alone, as it needs the reading lists). A reading of handwriting, or a hurried
+ * correction, writes "Zidovudin" or "Rifampicn", which no list of whole words finds. The names of these classes (the
+ * generics and brands above, and every name the reading lists know that stands for one of them, medicine or diagnosis)
+ * are indexed once by what is left when one letter is dropped, so a text is looked up word by word in a few
+ * microseconds, whatever the size of the lists: one letter dropped, added or changed, or two neighbours swapped, is
+ * found. Names under 7 letters are too short to guess at, and a word or name the lists know as something else (an
+ * ordinary medicine, diagnosis or test) is never taken for a slip.
+ */
+const NEAR_MIN_LETTERS = 7;
+/** The longest name looked up whole; every listed name is shorter. */
+const LONGEST_NAME = 120;
 
-/** The sensitive class a medicine name stands for on the drug list (any part of a combination), or null. */
-export function sensitiveMedicine(name: string): SensitiveClass | null {
-  const match = matchDrugName(name);
-  if (!match) return null;
-  const generic = match.generic.toLowerCase();
-  const named = GENERIC_NAMES.find((name) => generic.includes(name));
-  return named === undefined ? null : ALL_GENERICS.get(named) ?? null;
+const without = (text: string, at: number) => text.slice(0, at) + text.slice(at + 1);
+const compact = (text: string) => text.replace(/ /g, '');
+
+const isSensitiveGeneric = (generic: string): boolean => {
+  const plain = generic.toLowerCase();
+  return GENERIC_NAMES.some((name) => plain.includes(name));
+};
+const isSensitiveCode = (code: string | null | undefined): boolean => typeof code === 'string'
+  && Object.values(SENSITIVE_ICD_PREFIXES).flat().some((prefix) => code.startsWith(prefix));
+
+class NearIndex {
+  private readonly listed = new Set<string>();
+  private readonly shortened = new Set<string>();
+
+  constructor(names: Iterable<string>, private readonly ordinary: ReadonlySet<string>) {
+    for (const name of names) {
+      if (ordinary.has(name)) continue;
+      this.listed.add(name);
+      if (letterCount(name) < NEAR_MIN_LETTERS) continue;
+      for (let at = 0; at < name.length; at += 1) this.shortened.add(without(name, at));
+    }
+  }
+
+  /** Whether a name is one of these as it is. */
+  names(name: string): boolean { return this.listed.has(name); }
+
+  /** Whether a name is one of these, or one slip away. */
+  has(name: string): boolean {
+    if (this.listed.has(name)) return true;
+    if (letterCount(name) < NEAR_MIN_LETTERS - 1 || name.length > LONGEST_NAME || this.ordinary.has(name)) return false;
+    if (this.shortened.has(name)) return true;
+    for (let at = 0; at < name.length; at += 1) {
+      const rest = without(name, at);
+      if (this.shortened.has(rest) || this.listed.has(rest)) return true;
+    }
+    return false;
+  }
 }
 
-/** The sensitive class a diagnosis name stands for on the ICD-11 list, or null. */
-export function sensitiveDiagnosis(name: string): SensitiveClass | null {
-  const match = matchDiagnosisName(name);
-  const code = match ? CODE_OF_TITLE.get(match.title) : null;
-  if (!code) return null;
-  for (const [kind, prefixes] of Object.entries(SENSITIVE_ICD_PREFIXES) as [SensitiveClass, readonly string[]][]) {
-    if (prefixes.some((prefix) => code.startsWith(prefix))) return kind;
+const CODE_OF_TITLE = new Map(ICD11_TITLES.map(([title, code]) => [title, code]));
+const LISTED = [
+  ...DRUG_ENTRIES.map(({ key, value }) => ({ key, sensitive: isSensitiveGeneric(value.generic) })),
+  ...DIAGNOSIS_ENTRIES.map(({ key, target }) => ({ key, sensitive: isSensitiveCode(CODE_OF_TITLE.get(target)) })),
+  ...LAB_ENTRIES.map(({ key }) => ({ key, sensitive: textIsSensitive(key) })),
+];
+const SENSITIVE_LISTED = LISTED.filter((entry) => entry.sensitive).map((entry) => entry.key);
+const ORDINARY_LISTED = LISTED.filter((entry) => !entry.sensitive).map((entry) => entry.key);
+
+/**
+ * Ordinary words one slip away from a brand (Modecate, Abilify, Ambien, Stocrin, Ritalin, Concerta, Complera): with
+ * every ordinary word of the lists, no slip is guessed for them.
+ */
+const ORDINARY_LOOKALIKES = ['moderate', 'ability', 'ambient', 'storing', 'italian', 'concert', 'compiler'];
+const ORDINARY_WORDS = new Set([...ORDINARY_LOOKALIKES,
+  ...ORDINARY_LISTED.flatMap((name) => name.split(/[^a-z]+/)).filter((word) => !textIsSensitive(word))]);
+
+const NEAR_WORDS = new NearIndex([...GENERIC_NAMES, ...Object.values(SENSITIVE_BRANDS).flat(),
+  ...SENSITIVE_LISTED].filter((name) => /^[a-z]+$/.test(name)), ORDINARY_WORDS);
+const NEAR_NAMES = new NearIndex(SENSITIVE_LISTED.flatMap((name) => [name, compact(name)]),
+  new Set(ORDINARY_LISTED.flatMap((name) => [name, compact(name)])));
+
+/** Whether any word of a text is a medicine or condition of these classes with one slip of the pen in it. */
+export function misspeltSensitive(text: string): boolean {
+  let before = '';
+  for (const [word] of comparable(text).matchAll(/[a-z]+/g)) {
+    if (word.length <= 60) {
+      if (NEAR_WORDS.has(word)) return true;
+      // One name with a gap in it ("Nevira pine"): both parts together, unless either is a word of its own.
+      if (before && before.length + word.length >= NEAR_MIN_LETTERS && !ORDINARY_WORDS.has(before)
+        && !ORDINARY_WORDS.has(word) && NEAR_WORDS.names(before + word)) return true;
+    }
+    before = word.length <= 60 ? word : '';
   }
-  return null;
+  return false;
+}
+
+/** Whether a whole text is a name the reading lists know (a medicine or a diagnosis) of these classes, or a slip of one. */
+export function listedSensitive(text: string): boolean {
+  if (text.length > LONGEST_NAME) return false;
+  const drug = normaliseDrugName(text);
+  const name = listKey(text);
+  return [drug, withoutSalts(drug), name].some((key) => /[a-z]/.test(key) && (NEAR_NAMES.has(key) || NEAR_NAMES.has(compact(key))));
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /**
- * Whether one reading item (any kind) belongs to a sensitive class: a sensitive word or a sensitive generic name
- * anywhere in it, or its name (a medicine's, a diagnosis's) grounded to a sensitive class on the lists.
- */
-export function itemIsSensitive(item: unknown): boolean {
-  if (strings(item).some(textIsSensitive)) return true;
-  if (!isRecord(item)) return false;
-  const fields = isRecord(item.fields) ? item.fields : {};
-  const names = [fields.name, item.asWritten].filter((value): value is string =>
-    typeof value === 'string' && value.length > 0 && value.length <= 120);
-  if (item.kind === 'medicine') return names.some((name) => sensitiveMedicine(name) !== null);
-  if (item.kind === 'diagnosis') return names.some((name) => sensitiveDiagnosis(name) !== null);
-  return false;
-}
-
-/**
- * Whether one value (what a reviewer saved, or a rule's suggestion) stands for a sensitive class: a sensitive word, a
- * sensitive generic name, or a name grounded to a sensitive medicine or diagnosis. A correction to "Lamivudine" on a
- * reading that never named it is sensitive too, so it is never learned or suggested.
+ * Whether one value (read, saved, or suggested by a rule) touches a sensitive class: a sensitive word or generic name
+ * in it, a slip of one, or a name the reading lists ground to one. A correction to "Lamivudine" on a reading that never
+ * named it is sensitive too, so it is never learned or suggested.
  */
 export function valueIsSensitive(value: unknown): boolean {
   if (typeof value !== 'string' || !value.trim()) return false;
-  if (textIsSensitive(value)) return true;
-  return value.length <= 120 && (sensitiveMedicine(value) !== null || sensitiveDiagnosis(value) !== null);
+  return textIsSensitive(value) || (!ID_ALONE.test(comparable(value))
+    && (misspeltSensitive(value) || listedSensitive(value)));
 }
 
-/**
- * Whether a reading is sensitive: any item, or any line of its pages (an "ART clinic" heading or an "RVS +ve" line
- * that never became an item). Then it teaches nothing and shows no suggestion.
- */
-export function readingIsSensitive(items: readonly unknown[], pageTexts: readonly string[] = []): boolean {
-  return items.some(itemIsSensitive) || pageTexts.some(textIsSensitive);
+/** Every text in a value, however deep, one at a time (no recursion, so no depth is too deep to look at). */
+export function* textsOf(value: unknown): Generator<string> {
+  const waiting: unknown[] = [value];
+  while (waiting.length > 0) {
+    const next = waiting.pop();
+    if (typeof next === 'string') yield next;
+    else if (Array.isArray(next)) for (let at = next.length - 1; at >= 0; at -= 1) waiting.push(next[at]);
+    else if (isRecord(next)) {
+      const held = Object.values(next);
+      for (let at = held.length - 1; at >= 0; at -= 1) waiting.push(held[at]);
+    }
+  }
+}
+
+/** Whether one reading item (any kind) belongs to a sensitive class: any text of it, whatever the field. */
+export function itemIsSensitive(item: unknown): boolean {
+  for (const text of textsOf(item)) if (valueIsSensitive(text)) return true;
+  return false;
 }

@@ -70,6 +70,7 @@ function harness(options: { extractionError?: Error; replay?: Record<string, unk
     if (sql.includes('insert into ocr.validations')) return rows([{ id: '90000000-0000-4000-8000-000000000001' }]);
     if (sql.includes('update ocr.jobs set status = $5')) return rows([{ ...job, status: 'validated', row_version: '5' }]);
     if (sql === LEARNING_LIMITS_SQL) return rows([{}]);
+    if (sql.startsWith('select ocr.learning_review_check(')) return rows([{ may_learn: true }]);
     if (/^select ocr\.(record_correction_observations|learning_after_validation|record_reading_corrections)\(/.test(sql)) {
       return rows([{}]);
     }
@@ -106,7 +107,7 @@ const body = (overrides: Partial<ValidateOcrJobDto> = {}): ValidateOcrJobDto => 
   removedItems: [{ itemId: 'it-00000000000000b2', removalReason: 'not_on_paper' }], ...overrides });
 
 /** The learning transaction is not awaited by validate(); the mocks answer at once, so a few turns finish it. */
-const learningDone = async () => { for (let turn = 0; turn < 5; turn += 1) await new Promise(setImmediate); };
+const learningDone = async () => { for (let turn = 0; turn < 50; turn += 1) await new Promise(setImmediate); };
 
 describe('OCR learning after the validation (0172/0173, 0174)', () => {
   const testFacility: CorrectionCaptureSettings = { mode: 'test_facilities', facilityIds: [context.facilityId] };
@@ -117,7 +118,7 @@ describe('OCR learning after the validation (0172/0173, 0174)', () => {
       validationId: '90000000-0000-4000-8000-000000000001', disposition: 'validated' });
     const options = (database.withTransaction as jest.Mock).mock.calls.map((call) => call[2]);
     expect(options).toEqual([{ isolationLevel: 'SERIALIZABLE' }]);
-    expect(calls.some(([sql]) => /ocr_learning_review|ocr_reading_corrections|record_|learning_after/.test(sql)))
+    expect(calls.some(([sql]) => /ocr_learning_review|ocr_reading_corrections|record_|learning_/.test(sql)))
       .toBe(false);
   });
 
@@ -137,15 +138,30 @@ describe('OCR learning after the validation (0172/0173, 0174)', () => {
     expect(options).toEqual([{ isolationLevel: 'SERIALIZABLE' }, { isolationLevel: 'READ COMMITTED' }]);
     const update = calls.findIndex(([sql]) => sql.includes('update ocr.jobs set status = $5'));
     const learning = calls.findIndex(([sql]) => sql === 'savepoint ocr_learning_review');
-    const corrections = calls.findIndex(([sql]) => sql === 'select ocr.record_reading_corrections($1, $2)');
+    const corrections = calls.findIndex(([sql]) => sql === 'select ocr.record_reading_corrections($1)');
     expect(update).toBeGreaterThan(-1);
     expect(learning).toBeGreaterThan(update);
     expect(corrections).toBeGreaterThan(learning);
-    expect(calls[corrections]![1]).toEqual(['90000000-0000-4000-8000-000000000001', false]);
+    expect(calls[corrections]![1]).toEqual(['90000000-0000-4000-8000-000000000001']);
+    const check = calls.findIndex(([sql]) => sql.startsWith('select ocr.learning_review_check('));
+    expect(check).toBeGreaterThan(update);
+    expect(learning).toBeGreaterThan(check);
+    expect(calls[check]![1]).toEqual(['90000000-0000-4000-8000-000000000001', true]);
     // The observations carry the reading's content-free facts (the provenance's hard pages included).
     const observations = calls.find(([sql]) => sql.startsWith('select ocr.record_correction_observations'));
     expect(Object.keys(JSON.parse(String(observations![1][1]))[0]).sort()).toEqual(['contextDigest',
-      'doseSpecificFlag', 'field', 'hardPage', 'readBy', 'readDigest', 'readingConfidence', 'sourceHandwritten', 'suggestValue']);
+      'doseSpecificFlag', 'field', 'hardPage', 'itemId', 'readBy', 'readDigest', 'readingConfidence', 'sourceHandwritten', 'suggestValue']);
+  });
+
+  it('S3: a rejected review is only checked, so that a sensitive document loses what it had', async () => {
+    const { service, calls } = harness({ capture: testFacility });
+    await service.validate(jobId, body({ disposition: 'rejected', targetDomain: 'UNCLASSIFIED',
+      candidateType: 'unclassified', acceptedFields: {}, corrections: [], reason: 'Belongs to the HIV clinic',
+      rejectionReasonCode: 'reading_unusable' }), 'ocr-review-learning-key-0006', context);
+    await learningDone();
+    expect(calls.filter(([sql]) => sql.startsWith('select ocr.learning_review_check('))).toEqual([
+      [expect.any(String), ['90000000-0000-4000-8000-000000000001', false]]]);
+    expect(calls.some(([sql]) => /record_|learning_after/.test(sql))).toBe(false);
   });
 
   it('answers the saved validation when the reading corrections call fails', async () => {
@@ -153,7 +169,7 @@ describe('OCR learning after the validation (0172/0173, 0174)', () => {
     const client = (calls as unknown as { push: (call: [string, unknown[]]) => number });
     const push = client.push.bind(calls);
     client.push = (call) => {
-      if (call[0] === 'select ocr.record_reading_corrections($1, $2)') throw Object.assign(new Error('x'), { code: '42883' });
+      if (call[0] === 'select ocr.record_reading_corrections($1)') throw Object.assign(new Error('x'), { code: '42883' });
       return push(call);
     };
     await expect(service.validate(jobId, body(), 'ocr-review-learning-key-0004', context)).resolves.toMatchObject({
@@ -174,6 +190,8 @@ describe('OCR learning after the validation (0172/0173, 0174)', () => {
     });
     await expect(service.validate(jobId, body(), 'ocr-review-learning-key-0005', context)).resolves.toMatchObject({
       disposition: 'validated' });
+    expect(started).toBe(false); // the save answers before learning even begins (S5)
+    await learningDone();
     expect(started).toBe(true);
   });
 

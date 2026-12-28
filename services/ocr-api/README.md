@@ -47,7 +47,9 @@ validation stores a content-free comparison of the AI reading and the review in
 audit details (`src/ocr/quality/review-outcome.ts`; contract in
 `docs/INTERFACE_CONTRACT.md` section 15). Counts are bucketed by item kind,
 decision, AI confidence, hard page, `readBy`, check-reason code and field-change
-class. Field comparisons use `src/ocr/quality/normalise.ts`, a port of the OCR
+class. Changed items also count the reviewer's reasons (`changeReasons`): an item
+changed as a `clinical_update` was not misread, so its fields are in no
+field-change class. Field comparisons use `src/ocr/quality/normalise.ts`, a port of the OCR
 accuracy kit's `lib/normalise.mjs` (`normalise.spec.ts` carries its test
 vectors; keep the two in step). Reviews saved as whole text (EHR notes, the
 legacy single medicine, medicine or lab lists without `itemId`) are marked
@@ -113,7 +115,12 @@ section 57). `src/ocr/learning/learning.ts` turns an accepted review into
 observations:
 - one per changed field of a linked Pharmacy medicine (name, strength,
   frequency) or Lab result (test, unit); a strength or frequency also carries
-  the digest of its medicine's name, and a unit that of its test;
+  the digest of its medicine's name with the dosage form read beside it, and a
+  unit that of its test;
+- only for an item the reviewer says was `misread`. A `clinical_update`, an
+  unknown reason or none teaches nothing, and an item whose name was corrected
+  teaches the name alone: a dose read beside the wrong medicine is no evidence.
+  The database checks both again;
 - each holds a SHA-256 digest of the value read and the saved value when it is
   a closed-list value (else NULL, a conflict). Nothing from the paper leaves
   this process.
@@ -130,10 +137,15 @@ the reader's prompt.
 A reading holding any item or page line of a sensitive class
 (`sensitive-classes.ts`, versioned) teaches nothing and shows nothing. A review
 holding anything sensitive (accepted or refused fields, corrections, reason)
-teaches nothing, and a sensitive value is never suggested. v4 of the list adds
+teaches nothing, and a sensitive value is never suggested. A listed sensitive
+medicine is found one letter out or split in two as well, on page lines too.
+v5 widens the word list after the review of 2026-12-28; v4 added
 six classes (hepatitis B and C, sexually transmitted infections, pregnancy and
 fertility, violence, dependence, self-harm), agreed by the owner and the DPO,
-28 December 2026. Change the list and 0172's copy together:
+28 December 2026. The check (`sensitivity-check.ts`) looks at every text of the
+review and its reading, 4 ms at a time so that other requests are served in
+between; past its limits it answers `too_large` and nothing is recorded. Change
+the list and 0172's copy together:
 `sensitive-classes-sql.spec.ts` compares them and runs the database suite's
 terms here too.
 
@@ -143,7 +155,9 @@ under its own key.
 
 Learning from a review runs after the validation committed, in its own READ
 COMMITTED transaction that the answer does not wait for (lock wait 0.5 s,
-statement 3 s at most), so it can neither abort nor delay a save. Suggestions on
+statement 3 s at most), so it can neither abort nor delay a save. Reviews are
+looked at one at a time; past 100 waiting the next is skipped
+(`ocr.learning.review_skipped`). Suggestions on
 a read run in a savepoint; neither ever fails a save or a read. They are looked
 up only where the review would be recorded (below). The drug, diagnosis and lab
 lists under `src/ocr/learning/lists` are byte-for-byte copies of the OCR worker's;
@@ -169,17 +183,24 @@ whether the session's facility is a sealed demo or QA facility and records
 nothing if it is not, or if the question fails
 (`ocr.correction_capture.not_test_facility { jobId }`,
 `ocr.correction_capture.test_facility_check_failed { code, jobId }`); then it
+calls `ocr.learning_review_check(validationId, clean)`, for a rejected review
+too, with what its own check found. Unless that answers true nothing more is
+asked: the database has deleted whatever the document's reviews had recorded
+(corrections, observations, showings) and judged the rules they helped again. A
+check that fails or never runs leaves the review without its mark, and the OCR
+worker's sweep then makes that deletion. For an accepted review it then
 records the observations (each with the reading's content-free facts:
 handwriting, confidence, a dose-specific check, who read it, hard page), then
-calls `ocr.record_reading_corrections(validationId, false)` in its own
+calls `ocr.record_reading_corrections(validationId)` in its own
 savepoint; the database matches the stored corrections to the reading by `itemId` and keeps
 the reader's own value for the field (from the reading, not the request), the
 value saved, the field, the item and line boxes (page fractions; no image) and
-the date, with no staff id. A correction of a note is never recorded. For a
-sensitive reading or review it calls only that command, with `true`: nothing is
-recorded and the document's earlier rows are deleted. When the stored reading
-could not be loaded it records nothing (`ocr.learning.reading_not_loaded`). A
-failure is logged as
+the date, with no staff id. Every corrected field is kept with its reason, but
+only `misread` rows say the reader was wrong. A correction of a note is never
+recorded. When the stored reading could not be loaded, or the review is too
+large to look at, it is not clean and nothing is recorded
+(`ocr.learning.reading_not_loaded`, `ocr.learning.review_too_large`). A
+failure is logged as `ocr.learning.review_failed`, `ocr.learning.rules_failed` or
 `ocr.reading_corrections.record_failed { code, jobId }` and never fails the
 save. Rows go with the reading content at the 7-day deletion.
 

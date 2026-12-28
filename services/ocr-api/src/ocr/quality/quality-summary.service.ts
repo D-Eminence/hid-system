@@ -62,6 +62,8 @@ export interface ItemGroup {
   week: string; facilityId: string; kind: string; promptVersion: string | null; items: number;
   decisions: Counts; byConfidence: Record<string, Counts>; byReadBy: Record<string, Counts>;
   hardPage: Record<string, Counts>; fieldChanges: Counts; checkReasons: Record<string, Counts>;
+  /** Of decisions.kept_changed: items by the reason given. Only misread is a mistake of the reader. */
+  changeReasons: Counts;
   smallCellsHidden?: number;
 }
 export interface ReviewGroup {
@@ -98,7 +100,7 @@ function hideSmall(counts: Counts): number {
 }
 
 function hideSmallItemCells(group: ItemGroup): ItemGroup {
-  let hidden = hideSmall(group.fieldChanges);
+  let hidden = hideSmall(group.fieldChanges) + hideSmall(group.changeReasons);
   for (const [code, counts] of Object.entries(group.checkReasons)) {
     hidden += hideSmall(counts);
     if (Object.keys(counts).length === 0) delete group.checkReasons[code];
@@ -162,7 +164,8 @@ export function aggregateReviewOutcomes(rows: readonly OutcomeRow[], minReviewer
         group = { week: row.week, facilityId: row.facility_id, kind: bucket.kind, promptVersion, items: 0,
           decisions: counts(), byConfidence: counts() as unknown as Record<string, Counts>,
           byReadBy: counts() as unknown as Record<string, Counts>, hardPage: counts() as unknown as Record<string, Counts>,
-          fieldChanges: counts(), checkReasons: counts() as unknown as Record<string, Counts> };
+          fieldChanges: counts(), checkReasons: counts() as unknown as Record<string, Counts>,
+          changeReasons: counts() };
         items.set(key, group);
       }
       group.items += bucket.items;
@@ -172,6 +175,7 @@ export function aggregateReviewOutcomes(rows: readonly OutcomeRow[], minReviewer
       add(nested(group.byReadBy, String(bucket.readBy)), bucket.decision, bucket.items);
       add(nested(group.hardPage, String(bucket.hardPage === true)), bucket.decision, bucket.items);
       addAll(group.fieldChanges, bucket.fieldChanges);
+      addAll(group.changeReasons, bucket.changeReasons);
       if (isRecord(bucket.checkReasons)) {
         for (const [code, count] of Object.entries(bucket.checkReasons)) {
           if (typeof count === 'number') add(nested(group.checkReasons, code), bucket.decision, count);

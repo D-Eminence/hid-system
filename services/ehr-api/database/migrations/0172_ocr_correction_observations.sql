@@ -45,9 +45,34 @@
 -- What that protects. No runtime role can read a row, and a row names no
 -- person, validation or patient. It is pseudonymous, not anonymous: whoever
 -- can read these tables as their owner, or holds a dump, has the key too and
--- can recompute which account and which validation a row belongs to; and at a
--- facility with few reviews on a day, the facility and the day alone narrow it
--- down.
+-- can recompute which account and which validation a row belongs to. Nor does
+-- the owner need the key: one review's rows here, its mark in
+-- ocr.learning_checked_reviews and 0174's corrections, which name the
+-- validation, are written in one transaction, and PostgreSQL keeps that
+-- transaction's number (xmin) on each. The keyed digests are against a
+-- reader of these columns, not against the owner. And at a facility with few
+-- reviews on a day, the facility and the day alone narrow it down.
+--
+-- What may teach (review of 2026-12-28). A changed value is evidence of a
+-- misreading only where the reviewer said the reading was wrong: an item
+-- teaches only when a correction of it says changeReason misread and none
+-- gives another reason. A value changed because the paper is out of date
+-- (clinical_update), or for a reason nobody gave, teaches nothing. And a
+-- strength, frequency or unit of an item whose medicine or test name was
+-- itself corrected teaches nothing: it was read beside a name that is not on
+-- the paper, so a rule from it would show on the wrong medicine. ocr-api
+-- sends no such observation; ocr.learning_item_teaches is the database's own
+-- check, against the stored review and its reading.
+--
+-- Checked reviews. Nothing of a review is recorded unless its document was
+-- found free of the sensitive classes first (0174's
+-- ocr.learning_review_check, which writes the mark in
+-- ocr.learning_checked_reviews). A mark says only that somebody looked, never
+-- what was found. So a document that has a mark and a review without one was
+-- not looked at in full (ocr-api stopped, the database was busy, the switch
+-- was turned off), and 0174's sweep deletes what it has: a deletion that
+-- could not be made is never forgotten. Until 0174 is applied nothing marks a
+-- review, so nothing is recorded.
 -- ocr-api writes nothing for an item saved unchanged, an unlinked item, an
 -- EHR note, or any document whose reading holds a sensitive item (ARVs and
 -- HIV, TB, psychiatric, sickle cell, and the six classes added in v4 of
@@ -65,7 +90,13 @@
 --      foreign key: the purge of 0112 and this one stay independent),
 --      observed_on date); unique (validation_key, field_class, read_digest),
 --      so a replay adds nothing; indexed by (field_class, read_digest,
---      observed_on) for 0173's evaluation and by observed_on for the purge.
+--      observed_on) for 0173's evaluation and by observed_on for the purge;
+--    - ocr.learning_checked_reviews (validation_id, facility_id ->
+--      identity.facilities, document_id, checked_at; ids and a time only, no
+--      foreign key to the review or its document, as 0174's rows): the
+--      reviews whose document was found free of the sensitive classes.
+--      Indexed by (facility_id, document_id). A document's marks go when its
+--      content is deleted after 7 days, or when it is found sensitive.
 -- 2. Functions (SECURITY DEFINER, search_path pinned, owned by the OCR
 --    functions' owner, EXECUTE revoked from PUBLIC):
 --    - ocr.record_correction_observations(validation, observations jsonb)
@@ -73,20 +104,36 @@
 --      naming a facility and an active membership there holding
 --      ocr.validation.write; the validation is an accepted one (disposition
 --      validated) of that facility, made by that membership and account in
---      the last 10 minutes (the same request; else P0002); the
+--      the last 10 minutes (the same request; else P0002) and marked as
+--      checked (else 55000); the
 --      observations a JSON array of at most 200 objects with exactly
 --      contextDigest (64 hex digits for strength, frequency and unit; NULL
---      for name, test and diagnosis), field, readDigest (64 hex digits) and
---      suggestValue (NULL or as the column) (else 22023, nothing written).
+--      for name, test and diagnosis), field, itemId (the reading item it came
+--      from, checked and not stored), readDigest (64 hex digits) and
+--      suggestValue (NULL or as the column) (else 22023, nothing written). An
+--      observation of an item that may not teach is left out, not refused.
 --      The digests and the validation id are stored as HMACs under the key.
 --      It also deletes up to 1000 rows older than 180 days (any facility).
 --      A suggestValue that ocr.learning_value_sensitive marks is refused
 --      (22023) too.
 --    - ocr.learning_value_sensitive(value) -> boolean (immutable SQL,
 --      SECURITY INVOKER, granted to no role): ocr-api's sensitive-class list
---      (hid.ocr.sensitive/v4: generic names anywhere, brand and word patterns
+--      (hid.ocr.sensitive/v5: generic names anywhere, brand and word patterns
 --      as whole words, any case or accent), the database's own check behind
 --      ocr-api's (review of 2026-11-12; v4: reviews of 2026-12-27).
+--    - ocr.learning_plain_value(value) -> text (immutable SQL, SECURITY
+--      INVOKER, granted to no role): a value as it is compared to see whether
+--      it was changed: no case, no white space but between two digits, no
+--      full stop, comma, colon or semicolon at the end.
+--    - ocr.learning_item_teaches(validation, item id, field) -> boolean
+--      (SECURITY INVOKER, granted to no role): the rule under "What may
+--      teach" above.
+--    - ocr.learning_review_document(validation) -> uuid (SECURITY INVOKER,
+--      granted to no role): the document of a checked review, holding that
+--      document's lock (a transaction advisory lock, taken before any other
+--      learning lock) to the end of the transaction, so a deletion of the
+--      document's rows and a recording of them never pass each other; NULL
+--      for a review without a mark.
 --    - ocr.purge_correction_observations(limit 1-100000) -> integer, for the
 --      OCR worker (hid_ocr_worker), which calls it with its 7-day source
 --      sweep: deletes up to that many rows older than 180 days, oldest first.
@@ -113,7 +160,7 @@
 --    is not counted here: an applier acting for the owner sees no row of a
 --    table whose only policy is the owner's).
 --
--- Locks: beyond ACCESS SHARE, only the two new tables and their indexes and
+-- Locks: beyond ACCESS SHARE, only the three new tables and their indexes and
 -- SHARE ROW EXCLUSIVE on identity.facilities, taken in section 0b and held to
 -- the end of this migration's transaction (readers are not held up; writers
 -- of a facility wait for it); no row of an existing table is read or written.
@@ -146,7 +193,11 @@ begin
      or to_regclass('ocr.correction_observations') is not null
      or to_regprocedure('ocr.record_correction_observations(uuid,jsonb)') is not null
      or to_regprocedure('ocr.purge_correction_observations(integer)') is not null
-     or to_regprocedure('ocr.learning_value_sensitive(text)') is not null then
+     or to_regclass('ocr.learning_checked_reviews') is not null
+     or to_regprocedure('ocr.learning_value_sensitive(text)') is not null
+     or to_regprocedure('ocr.learning_plain_value(text)') is not null
+     or to_regprocedure('ocr.learning_item_teaches(uuid,text,text)') is not null
+     or to_regprocedure('ocr.learning_review_document(uuid)') is not null then
     raise exception using errcode = '55000', message = '0172: already applied';
   end if;
   -- c. The bodies relied on (as 0107 pins them).
@@ -267,20 +318,32 @@ create index ocr_correction_observations_key_idx
   on ocr.correction_observations (field_class, read_digest, observed_on);
 create index ocr_correction_observations_observed_idx on ocr.correction_observations (observed_on);
 
+create table ocr.learning_checked_reviews (
+  validation_id uuid primary key,
+  facility_id uuid not null references identity.facilities(id) on delete restrict,
+  document_id uuid not null,
+  checked_at timestamptz not null default clock_timestamp()
+);
+create index ocr_learning_checked_reviews_document_idx on ocr.learning_checked_reviews (facility_id, document_id);
+
 alter table ocr.learning_key enable row level security;
 alter table ocr.learning_key force row level security;
 alter table ocr.correction_observations enable row level security;
 alter table ocr.correction_observations force row level security;
-revoke all on ocr.learning_key, ocr.correction_observations from public;
+alter table ocr.learning_checked_reviews enable row level security;
+alter table ocr.learning_checked_reviews force row level security;
+revoke all on ocr.learning_key, ocr.correction_observations, ocr.learning_checked_reviews from public;
 
 comment on table ocr.learning_key is
   '0172: the 32-byte key of the staff HMAC (made here with gen_random_bytes; no deployment secret). It only pseudonymises counts. Read only by the OCR functions'' owner.';
 comment on table ocr.correction_observations is
   '0172: one corrected field of a linked OCR reading item: a keyed digest of the value read (never the text; for a strength, frequency or unit, together with its medicine or test), the closed-list value saved (NULL: something else was saved, a conflict), an HMAC of the staff account and the day. Pseudonymous, not anonymous: the key is in ocr.learning_key. Kept 180 days. Only the 0172/0173 SECURITY DEFINER functions touch it.';
+comment on table ocr.learning_checked_reviews is
+  '0172: the reviews whose document was found free of the sensitive classes (0174''s ocr.learning_review_check): ids and a time, never what was found. Nothing of a review without a row here is recorded, and 0174''s sweep deletes what a document has when one of its reviews has none. Gone with the document''s content.';
 
 -- 2. Functions.
 -- Whether a value stands for a sensitive class (ocr-api's
--- hid.ocr.sensitive/v4: ARVs and HIV, TB, psychiatric, sickle cell, and the
+-- hid.ocr.sensitive/v5: ARVs and HIV, TB, psychiatric, sickle cell, and the
 -- six classes added in v4 (agreed by the owner and the DPO, 28 December
 -- 2026): hepatitis B and C; sexually transmitted infections;
 -- pregnancy, pregnancy loss, fertility and contraception; sexual and domestic
@@ -294,7 +357,8 @@ comment on table ocr.correction_observations is
 -- sensitive-classes.ts: comparable, textIsSensitive); specs there check that
 -- the lists are the same and run this file's suite's terms against its copy.
 -- ocr-api already sends no such value; this is the database's own check.
--- Granted to no role.
+-- ocr-api's also finds a medicine or listed diagnosis one letter out, which
+-- needs its lists and is not done here. Granted to no role.
 create function ocr.learning_value_sensitive(requested_value text)
 returns boolean
 language sql immutable
@@ -320,35 +384,43 @@ as $$
     'lamotrigine', 'carbamazepine', 'valproate', 'valproic', 'valproex', 'hydroxycarbamide', 'hydroxyurea',
     'voxelotor', 'crizanlizumab', 'l-glutamine', 'entecavir', 'sofosbuvir', 'daclatasvir', 'velpatasvir',
     'ledipasvir', 'ribavirin', 'peginterferon', 'misoprostol', 'mifepristone', 'levonorgestrel',
-    'medroxyprogesterone', 'methadone', 'buprenorphine', 'naltrexone', 'disulfiram'
+    'medroxyprogesterone', 'clomiphene', 'clomifene', 'methadone', 'buprenorphine', 'naltrexone', 'disulfiram'
       ]::text[], '|')
     or plain.value ~ ('(^|[^a-z])(' || array_to_string(array[ -- words
-    'hiv', 'aids', 'plhiv', 'pvh', 'retroviral', 'rvs', 'r[/-]?v[/-]?d', 'haart', 'art', 'arvs?', 'cd4', 'viral load',
-    'prep', 'pep', 'pre-exposure', 'post-exposure', 'tdf', '3tc', 'dtg', 'efv', 'nvp', 'azt', 'lpv', 'atv', 'tld',
-    'tle', 'ftc', 'tb', 'ptb', 'eptb', 'tuberculo[a-z]*', 'genexpert', 'gene xpert', 'afb', 'acid[- ]fast', 'mantoux',
-    'tuberculin', 'rhze', 'rhz', 'rh', 'inh', 'dots', 'psych[a-z]*', 'schizo[a-z]*', 'bipolar', 'depressi[a-z]*',
-    'mania', 'manic', 'anxiety', 'ssri', 'antipsychotic[a-z]*', 'sickle[a-z]*', 'scd', 'sca', 'hbss', 'hb ss',
-    'genotype', 'electrophoresis', 'plwha', 'plwh', 'pmtct', 'koch''?s?', 'anti[- ]?koch[a-z'']*', 'akt[0-9]?',
-    'neuropsych[a-z]*', 'mental(?:ly)? ill[a-z]*', 'hb ?sc', 'hb ?s ?(?:beta|β)[a-z]*', 'h[ .-]{1,2}i[ .-]{1,2}v',
-    'immuno[- ]?deficien[a-z]*', '(?:anti[- ]?)?retrovir[a-z]*', 'cd[- ]?4', 'viral?[- ]?load', 'vl',
-    'retro[- ]?(?:[+](?: ?ve)?|- ?ve|pos[a-z]*|neg[a-z]*|reactive)',
-    'sero[- ]?(?:positiv|negativ|discordan|concordan|convers)[a-z]*', 'hts', 'htc', 'vct', 'eid', 'determine',
-    'uni[- ]?gold', 'stat[- ]?pak', 'western blot', 'kaposi[a-z'']*', 'cryptococc[a-z]*', 'k''?anjamau',
-    'ko[ -]?gbo+[ -]?o*gun', 't\. b', '[mx]dr(?:[- ]?tb)?', '(?:dr|ds|rr)[- ]?tb', 'mtb', 'ltbi', 'tpt', 'ipt',
-    '[136]hp', 'pott''?s', 'scrofula', 'miliary', '[2-5][- ]?fdc', 'hrze?', 'rhe', 'ocd', 'ptsd', 'adhd',
-    'autis[a-z]*', 'dementia', 'panic (?:disorder|attack)s?', 'low mood', 'hallucinat[a-z]*', 'delusion[a-z]*', 'ect',
-    'hb[- ]{0,2}[asc] ?[/+]? ?[sc]', 'ha?emoglobinopath[a-z]*', 'vaso[- ]?occlu[a-z]*', 'voc',
-    'bone pains? cris[ei]s', 'acute chest syndrome', 'sickling', 'hepatit[a-z]*', 'hep[- ]?[abcde]',
-    'h[ .]?b[ .]?[sce][ .-]?a[gb]', 'h[bc]v', 'anti[- ]?hcv', 'vdrl', 'tpha', 'rpr', 'syphil[a-z]*',
-    'gonor?rh?[a-z]*', 'gonococc[a-z]*', 'chlamyd[a-z]*', 'trichomon[a-z]*', 'st[id]s?',
-    'genital (?:warts?|herpes|ulcers?|discharge)', '(?:urethral|vaginal) discharge', 'hpv', 'pregnan[a-z]*', 'upt',
-    '(?:beta|b|β)?[- ]?hcg', '(?:primi|multi)?gravid[a-z]*', 'g[0-9]{1,2} ?p[0-9]{1,2}', 'abort[a-z]*',
+    '(?:anti)?hiv(?:a[bg]|s|pos[a-z]*|neg[a-z]*)?', 'aids', 'plhiv', 'pvh', 'retroviral', 'rvs',
+    'r[ ./-]{0,2}v[ ./-]{0,2}d', 'haart', 'c?art', 'arvs?', 'cd4', 'viral load', 'prep', 'pep', 'pre-exposure',
+    'post-exposure', 'tdf', '3tc', 'dtg', 'efv', 'nvp', 'azt', 'lpv', 'atv', 'tld', 'tle', 'ftc', '(?:anti)?tb',
+    'ptb', 'eptb', '(?:anti[- ]?)?tuberc[a-z]*', 'genexpert', 'gene xpert', 'a?afb', 'acid[- ]fast', 'mantoux',
+    'rhze', 'rhz', 'rh', 'inh', 'dots', 'psych[a-z]*', 'schizo[a-z]*', 'bipolar', 'depress[a-z]*', 'mania', 'manic',
+    'anxiety', 's[sn]ris?', 'antipsychotic[a-z]*', 'sickle[a-z]*', 'scd', 'sca', 'hbss', 'hb ss', 'genotype',
+    'electrophoresis', 'plwha', 'plwh', 'pmtct', 'koch''?s?', 'anti[- ]?koch[a-z'']*', 'akt[0-9]?',
+    'neuropsych[a-z]*', 'mental(?:ly)? (?:ill|disorder|health)[a-z]*', 'hb ?sc', 'hb ?s ?(?:beta|β)[a-z]*',
+    'h[ ./-]{1,2}i[ ./-]{1,2}v', 'immuno[- ]?deficien[a-z]*', '(?:anti[- ]?)?retrovir[a-z]*', 'cd[- ]?4',
+    'viral?[- ]?load', 'vl',
+    'retro[-: ]{0,3}(?:[+](?: ?ve)?|- ?ve|pos[a-z]*|neg[a-z]*|(?:non[- ]?)?reactive|screen[a-z]*|test[a-z]*|status)',
+    'sero[- ]?(?:pos|neg|discordan|concordan|convers)[a-z]*', 'hts', 'htc', 'vct', 'eid', 'determine', 'uni[- ]?gold',
+    'stat[- ]?pak', 'western blot', 'kaposi[a-z'']*', 'cryptococc[a-z]*', 'k''?anjamau', 'ko[ -]?gbo+[ -]?o*gun',
+    't\. b', '[mx]dr(?:[- ]?tb)?', '(?:dr|ds|rr)[- ]?tb', 'mtb', 'ltbi', 'tpt', 'ipt', '[136]hp', 'pott''?s',
+    'scrofula', 'miliary', '[2-5][- ]?fdc', 'e?hrze?', 'rhe', 'ocd', 'ptsd', 'adhd', 'autis[a-z]*', 'dementia',
+    'panic (?:disorder|attack)s?', 'low mood', 'hallucinat[a-z]*', 'delusion[a-z]*', 'ect',
+    'hb[-:. ]{0,3}[asc] ?[/+]? ?[sc]', 'ha?emoglobinopath[a-z]*', 'vaso[- ]?occlu[a-z]*', 'voc',
+    'bone pains? cris[ei]s', 'acute chest syndrome', 'sickling', 'hepatit[a-z]*', 'hep[-. ]{0,3}[abcde]',
+    '(?:anti[- ]?)?h[ .]?b[ .]?[sce][ .-]?a[gb]', '(?:anti[- ]?)?h[bc]v(?:[- ]?a[bg]|s)?', 'vdrl', 'tpha', 'rpr',
+    'syphil[a-z]*', 'gonor?rh?[a-z]*', 'gonococc[a-z]*', 'chlamyd[a-z]*', 'trichomon[a-z]*', 'st[id]s?',
+    'genital (?:warts?|herpes|ulcers?|discharge)', '(?:urethral|vaginal|penile) discharge', 'hpv', 'pregnan[a-z]*',
+    'upt', '(?:beta|b|β)?[- ]?hcg', '(?:primi|multi)?gravid[a-z]*', 'g[0-9]{1,2} ?p[0-9]{1,2}', 'abort[a-z]*',
     'miscarr[a-z]*', 'mva', 'evacuation', '(?:in|sub)?fertil[a-z]*', 'ivf', 'contracept[a-z]*', 'family planning',
-    'iuc?d', 'cocp', 'rape[a-z]*', 'sexual(?:ly)? (?:assault|abuse)[a-z]*', 'defile[a-z]*', 'domestic violence',
-    'gbv', 'ipv', 'child abuse', 'fgm', 'alcoholi[a-z]*', 'alcohol (?:use|abuse|dependen[a-z]*|misuse|withdrawal)',
-    'cocaine', 'cannabis', 'heroin', 'opioid (?:use|dependen[a-z]*)', 'addict[a-z]*',
-    'substance (?:use|abuse|misuse)', 'drug (?:abuse|misuse|dependen[a-z]*)', '(?:para ?)?suicid[a-z]*',
-    'self[- ]?harm[a-z]*', 'overdose'
+    'iuc?d', 'cocp', 'rape[a-z]*', 'sexual(?:ly)? (?:assault|abuse|violen|violat)[a-z]*', 'defile[a-z]*',
+    'domestic violence', 's?gbv', 'ipv', 'child abuse', 'fgm', 'alcoholi[a-z]*',
+    'alcohol (?:use|abuse|dependen[a-z]*|misuse|withdrawal)', 'cocaine', 'cannabis', 'heroin',
+    'opi(?:oid|ate)s? (?:use|dependen[a-z]*)', 'addict[a-z]*', 'substance (?:use|abuse|misuse)',
+    'drug (?:abuse|misuse|dependen[a-z]*)', '(?:para ?)?suicid[a-z]*', 'self[- ]?(?:harm|poison)[a-z]*',
+    'overdos[a-z]*', 'd4t', 'ddi', 'taf', 'rtv', 't[ /]b', 'zn stain[a-z]*', 'ziehl[- ]?neelsen',
+    'ha?emoglobin[-: ]{1,3}s[sc]', 'hb[-:. ]{0,3}type[-: ]{1,3}[asc][sc]', 's[sc] disease', '(?:anti[- ]?)?hb[sce]',
+    'venereal[a-z]*', 'hsv(?:[- ]?[12])?', 'pid', 'anc', '(?:ante|post)[- ]?natal[a-z]*', 'cyesis',
+    'preg(?:[- ]?test)?', 'ega', 'lmp', 'edd', 'ectopic[a-z]*', 'para ?[0-9]{1,2}(?: ?[+]|(?! ?[0-9a-z/-]|[.][0-9]))',
+    'depo(?![- ]?medrol)', 'intimate partner violence', 'gender[- ]?based violence',
+    '(?:ab|mis)us(?:e|ed|er|ers|ing|ive)', 'ivdus?', 'indian hemp', 'mari[jh]uana', 'dsh'
       ]::text[], '|') || '|' || replace(translate(array_to_string(array[ -- brands
     'atripla', 'truvada', 'descovy', 'kaletra', 'aluvia', 'biktarvy', 'triumeq', 'combivir', 'trizivir', 'symfi',
     'symfi lo', 'odefsey', 'genvoya', 'stribild', 'juluca', 'dovato', 'complera', 'eviplera', 'epzicom', 'kivexa',
@@ -365,7 +437,7 @@ as $$
     'zoloft', 'paxil', 'seroxat', 'celexa', 'cipramil', 'lexapro', 'cipralex', 'luvox', 'faverin', 'remeron',
     'effexor', 'cymbalta', 'desyrel', 'ritalin', 'concerta', 'strattera', 'artane', 'tegretol', 'epilim', 'hydrea',
     'siklos', 'droxia', 'oxbryta', 'adakveo', 'endari', 'niprisan', 'nicosan', 'ciklavit', 'implanon', 'jadelle',
-    'sayana', 'postinor', 'depo-provera'
+    'sayana', 'postinor', 'depo-provera', 'noristerat', 'microgynon', 'clomid'
       ]::text[], '|'), ' ', '-'), '-', '[ -]?') || ')($|[^a-z])')), false)
     from (select regexp_replace(regexp_replace(translate(regexp_replace(
            normalize(translate(requested_value, E'\u00b4\u0060\u02bc\u2018\u2019\u0198\u0199', '''''''''''kk'), NFKD),
@@ -374,6 +446,86 @@ as $$
            E'-------\u03b2abcdefghijklmnopqrstuvwxyz'),
            '[ \t\n\r\f\v]+', ' ', 'g'),
            '(?<![a-z0-9])([a-z])\.(?=[a-z](?![a-z]))', '\1', 'g') as value) plain
+$$;
+
+-- A value as it is compared to see whether the reviewer changed it
+-- (ocr-api's plainValue): "5mg", "5 mg" and "5 mg." are one value, "1 1/2"
+-- and "11/2" are two. Granted to no role.
+create function ocr.learning_plain_value(requested_value text)
+returns text
+language sql immutable
+set search_path = pg_catalog, pg_temp
+as $$
+  select regexp_replace(regexp_replace(lower(btrim(
+           regexp_replace(coalesce(requested_value, ''), '[ \t\n\r\f\v\u00a0]+', ' ', 'g'))),
+           '[ .,;:]+$', ''), '(?<![0-9]) | (?![0-9])', '', 'g')
+$$;
+
+-- Whether what a review changed on one item may teach the field: the
+-- reviewer said the reading was wrong and gave no other reason, and for a
+-- strength, frequency or unit the medicine's or test's name was kept as it
+-- was read. Granted to no role.
+create function ocr.learning_item_teaches(requested_validation_id uuid, requested_item_id text, requested_field text)
+returns boolean
+language sql stable
+set search_path = pg_catalog, ocr, pg_temp
+as $$
+  select coalesce((
+    select coalesce(said.misread and not said.otherwise, false)
+           and (requested_field not in ('strength', 'frequency', 'unit')
+             or (not said.renamed and coalesce(named.kept, false)))
+      from ocr.validations validation
+      join ocr.extractions extraction on extraction.id = validation.extraction_id
+       and extraction.job_id = validation.job_id and extraction.facility_id = validation.facility_id
+      cross join lateral (
+        select bool_or(coalesce(correction ->> 'changeReason', '') = 'misread') as misread,
+               bool_or(coalesce(jsonb_typeof(correction -> 'changeReason'), 'null') <> 'null'
+                 and correction ->> 'changeReason' <> 'misread') as otherwise,
+               coalesce(bool_or(coalesce(correction ->> 'field', '') in ('medicationText', 'test')
+                 or correction -> 'fields' @> '["name"]'::jsonb), false) as renamed
+          from jsonb_array_elements(case when jsonb_typeof(validation.corrections) = 'array'
+                 then validation.corrections else '[]'::jsonb end) correction
+         where jsonb_typeof(correction) = 'object' and correction ->> 'itemId' = requested_item_id) said
+      cross join lateral (
+        -- Every entry saved for the item under the name that was read.
+        select bool_and(ocr.learning_plain_value(entry ->> kind.saved_name)
+                 = ocr.learning_plain_value(item -> 'fields' ->> kind.read_name)) as kept
+          from (select case when requested_field = 'unit' then 'observations' else 'medications' end as entries,
+                       case when requested_field = 'unit' then 'testName' else 'medicationText' end as saved_name,
+                       case when requested_field = 'unit' then 'test' else 'name' end as read_name) kind
+          cross join lateral jsonb_array_elements(
+            case when jsonb_typeof(validation.accepted_fields -> kind.entries) = 'array'
+              then validation.accepted_fields -> kind.entries else '[]'::jsonb end) entry
+          cross join lateral jsonb_array_elements(
+            case when jsonb_typeof(extraction.structured_payload -> 'items') = 'array'
+              then extraction.structured_payload -> 'items' else '[]'::jsonb end) item
+         where jsonb_typeof(entry) = 'object' and entry ->> 'itemId' = requested_item_id
+           and jsonb_typeof(item) = 'object' and item ->> 'id' = requested_item_id
+           and jsonb_typeof(item -> 'fields' -> kind.read_name) = 'string') named
+     where validation.id = requested_validation_id), false)
+$$;
+
+-- The document of a checked review, holding the document's lock to the end
+-- of the transaction; NULL for a review without a mark. The mark is read
+-- again under the lock: a deletion that held it has taken the mark away.
+-- Granted to no role.
+create function ocr.learning_review_document(requested_validation_id uuid)
+returns uuid
+language plpgsql volatile
+set search_path = pg_catalog, ocr, pg_temp
+as $$
+declare
+  marked uuid := (select mark.document_id from ocr.learning_checked_reviews mark
+                   where mark.validation_id = requested_validation_id);
+begin
+  if marked is null then
+    return null;
+  end if;
+  perform pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtextextended('hid.ocr.learning.document:' || marked, 0));
+  return (select mark.document_id from ocr.learning_checked_reviews mark
+           where mark.validation_id = requested_validation_id);
+end
 $$;
 
 create function ocr.record_correction_observations(requested_validation_id uuid, requested_observations jsonb)
@@ -403,13 +555,17 @@ begin
           and validation.created_at > clock_timestamp() - interval '10 minutes') then
     raise exception using errcode = 'P0002', message = 'Validation not found';
   end if;
+  if ocr.learning_review_document(requested_validation_id) is null then
+    raise exception using errcode = '55000', message = 'The OCR review was not checked for sensitive classes';
+  end if;
   if requested_observations is null or jsonb_typeof(requested_observations) <> 'array'
      or jsonb_array_length(requested_observations) > 200
      or exists (
        select 1 from jsonb_array_elements(requested_observations) entry
         where jsonb_typeof(entry) <> 'object'
            or (select array_agg(key order by key collate "C") from jsonb_object_keys(entry) key)
-              is distinct from array['contextDigest', 'field', 'readDigest', 'suggestValue']
+              is distinct from array['contextDigest', 'field', 'itemId', 'readDigest', 'suggestValue']
+           or jsonb_typeof(entry -> 'itemId') <> 'string'
            or jsonb_typeof(entry -> 'field') <> 'string'
            or entry ->> 'field' not in ('name', 'strength', 'frequency', 'test', 'unit', 'diagnosis')
            or jsonb_typeof(entry -> 'readDigest') <> 'string'
@@ -436,6 +592,7 @@ begin
          public.hmac(convert_to(actor_account::text, 'UTF8'), learning_key, 'sha256'),
          public.hmac(convert_to(requested_validation_id::text, 'UTF8'), learning_key, 'sha256')
     from jsonb_array_elements(requested_observations) entry
+   where ocr.learning_item_teaches(requested_validation_id, entry ->> 'itemId', entry ->> 'field')
   on conflict (validation_key, field_class, read_digest) do nothing;
   get diagnostics added = row_count;
   -- Retention: 180 days (the evidence window). The worker's sweep purges too.
@@ -480,6 +637,10 @@ begin
   if ocr_owner <> current_user then
     execute format('alter table ocr.learning_key owner to %I', ocr_owner);
     execute format('alter table ocr.correction_observations owner to %I', ocr_owner);
+    execute format('alter table ocr.learning_checked_reviews owner to %I', ocr_owner);
+    execute format('alter function ocr.learning_plain_value(text) owner to %I', ocr_owner);
+    execute format('alter function ocr.learning_item_teaches(uuid,text,text) owner to %I', ocr_owner);
+    execute format('alter function ocr.learning_review_document(uuid) owner to %I', ocr_owner);
     execute format('alter function ocr.record_correction_observations(uuid,jsonb) owner to %I', ocr_owner);
     execute format('alter function ocr.purge_correction_observations(integer) owner to %I', ocr_owner);
     execute format('alter function ocr.learning_value_sensitive(text) owner to %I', ocr_owner);
@@ -499,14 +660,26 @@ create policy correction_observations_owner on ocr.correction_observations for a
                           where relation.oid = 'ocr.correction_observations'::regclass))
   with check (current_user = (select pg_get_userbyid(relation.relowner) from pg_class relation
                                where relation.oid = 'ocr.correction_observations'::regclass));
+create policy learning_checked_reviews_owner on ocr.learning_checked_reviews for all
+  using (current_user = (select pg_get_userbyid(relation.relowner) from pg_class relation
+                          where relation.oid = 'ocr.learning_checked_reviews'::regclass))
+  with check (current_user = (select pg_get_userbyid(relation.relowner) from pg_class relation
+                               where relation.oid = 'ocr.learning_checked_reviews'::regclass));
 
 revoke all on function ocr.record_correction_observations(uuid,jsonb),
-  ocr.purge_correction_observations(integer), ocr.learning_value_sensitive(text) from public;
+  ocr.purge_correction_observations(integer), ocr.learning_value_sensitive(text), ocr.learning_plain_value(text),
+  ocr.learning_item_teaches(uuid,text,text), ocr.learning_review_document(uuid) from public;
 
 comment on function ocr.record_correction_observations(uuid,jsonb) is
-  '0172: ocr-api records the corrected fields of one validation (digest of the value read, with its medicine''s or test''s for a strength, frequency or unit; closed-list value saved or NULL; staff HMAC; the day), after the validation committed, in its own transaction; purges rows older than 180 days.';
+  '0172: ocr-api records the corrected fields of one validation (digest of the value read, with its medicine''s or test''s for a strength, frequency or unit; closed-list value saved or NULL; staff HMAC; the day), after the validation committed, in its own transaction; only of a review marked as checked, and only what ocr.learning_item_teaches allows; purges rows older than 180 days.';
+comment on function ocr.learning_plain_value(text) is
+  '0172: a value as it is compared to see whether it was changed (no case, no white space but between two digits, no full stop at the end). Granted to no role.';
+comment on function ocr.learning_item_teaches(uuid,text,text) is
+  '0172: whether what a review changed on one reading item may teach a field: the reviewer said misread and nothing else, and for a strength, frequency or unit the medicine or test name was kept as read. Granted to no role.';
+comment on function ocr.learning_review_document(uuid) is
+  '0172: the document of a review marked as checked, holding that document''s advisory lock to the end of the transaction; NULL without a mark. Granted to no role.';
 comment on function ocr.learning_value_sensitive(text) is
-  '0172: whether a value stands for a sensitive class (ocr-api''s list hid.ocr.sensitive/v4: generic names anywhere, brand and word patterns as whole words). record_correction_observations refuses such a suggestValue. Granted to no role.';
+  '0172: whether a value stands for a sensitive class (ocr-api''s list hid.ocr.sensitive/v5: generic names anywhere, brand and word patterns as whole words). record_correction_observations refuses such a suggestValue. Granted to no role.';
 comment on function ocr.purge_correction_observations(integer) is
   '0172: the OCR worker deletes correction observations older than 180 days, oldest first, up to the limit.';
 
@@ -550,6 +723,14 @@ begin
           and proc.proconfig = array['search_path=pg_catalog, pg_temp']) then
     mismatch := 'attributes of ocr.learning_value_sensitive(text)';
   end if;
+  if mismatch is null and (select count(*) from pg_proc proc
+        where proc.oid in ('ocr.learning_plain_value(text)'::regprocedure,
+            'ocr.learning_item_teaches(uuid,text,text)'::regprocedure,
+            'ocr.learning_review_document(uuid)'::regprocedure)
+          and not proc.prosecdef and proc.proowner = ocr_owner and proc.proconfig is not null) <> 3 then
+    mismatch := 'attributes of ocr.learning_plain_value(text), ocr.learning_item_teaches(uuid,text,text) or '
+      || 'ocr.learning_review_document(uuid)';
+  end if;
   if mismatch is null then
     select string_agg(format('%s to %s', proc.oid::regprocedure, coalesce(grantee.rolname, 'PUBLIC')), '; ')
       into mismatch
@@ -557,7 +738,7 @@ begin
       left join pg_roles grantee on grantee.oid = privilege.grantee
      where proc.pronamespace = 'ocr'::regnamespace
        and proc.proname in ('record_correction_observations', 'purge_correction_observations',
-         'learning_value_sensitive')
+         'learning_value_sensitive', 'learning_plain_value', 'learning_item_teaches', 'learning_review_document')
        and privilege.grantee <> proc.proowner
        and (proc.proname, coalesce(grantee.rolname, 'PUBLIC')) not in (
          ('record_correction_observations', 'hid_ocr_runtime'),
@@ -565,11 +746,12 @@ begin
     if mismatch is not null then mismatch := 'unexpected EXECUTE: ' || mismatch; end if;
   end if;
   if mismatch is null and (select count(*) from pg_class class_row
-        where class_row.oid in ('ocr.learning_key'::regclass, 'ocr.correction_observations'::regclass)
+        where class_row.oid in ('ocr.learning_key'::regclass, 'ocr.correction_observations'::regclass,
+                                'ocr.learning_checked_reviews'::regclass)
           and class_row.relowner = ocr_owner and class_row.relrowsecurity and class_row.relforcerowsecurity
           and (select count(*) from pg_policy policy_row where policy_row.polrelid = class_row.oid) = 1
           and not exists (select 1 from aclexplode(coalesce(class_row.relacl, acldefault('r', class_row.relowner))) privilege
-                           where privilege.grantee <> class_row.relowner)) <> 2 then
+                           where privilege.grantee <> class_row.relowner)) <> 3 then
     mismatch := 'the owner, row-level security, policy or ACL of the 0172 tables';
   end if;
   if mismatch is not null then

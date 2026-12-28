@@ -1467,7 +1467,12 @@ reviewer kept, as counts and codes only: schema `hid.ocr.review-outcome/v1`,
 (`item_ids` | `estimated` | `none`), `estimated`, `totals`, `buckets` (per item
 kind x decision x AI confidence x hard page x `readBy`, each with check-reason
 code counts and field-change class counts) and `reviewer` (counts of the
-optional signals below). Decisions: `kept_unchanged`, `kept_changed`,
+optional signals below). A bucket with changed items also counts the reasons
+the reviewer gave for them (`changeReasons`). `kept_changed` says that a value was
+changed, not that it was misread: an item changed as a `clinical_update` was read
+correctly from a paper that is out of date, so its fields are left out of the
+field-change class counts, and a score of the reader must take those items off
+(review of 2026-12-28). Decisions: `kept_unchanged`, `kept_changed`,
 `removed`, `added_by_reviewer` (entries linked by `itemId`, or typed),
 `unlinked` (whole text saved without item links: an EHR note, the legacy
 single medicine, a list with no `itemId`; the summary is then `estimated` and
@@ -1533,7 +1538,8 @@ the answer's `from`/`to` are the widened days) so two ranges a day apart cannot
 be subtracted. A group with fewer than 20 items (reviews, for a review group) is
 returned as `{ ...keys, suppressed: true }` with no counts. Inside a group that
 is shown, reason, check-reason and field-class counts under 5 are left out and
-counted in `smallCellsHidden` (a hidden count can still be worked out from the
+counted in `smallCellsHidden`; an item group carries the reasons given for its
+changed items as `changeReasons`, under the same rule (a hidden count can still be worked out from the
 group's totals; the hidden code cannot). `summaryFailed` counts both
 `summary_failed` and `summary_too_large`; an outcome stored with
 `checkReasonsDropped` adds no check-reason counts.
@@ -14673,10 +14679,36 @@ looks at each linked reading item:
   `frequency`;
 - a Lab result saved with its `itemId`: fields `test` and `unit`.
 
-For each field the reviewer changed, ocr-api sends `ocr.record_correction_observations(validationId, [{ field, readDigest, contextDigest, suggestValue }])`:
+**Only a misreading teaches** (review of 2026-12-28; the wrong dose is the harm to
+avoid):
+- A changed value is evidence only where the reviewer said the reading was wrong:
+  a correction of that item gives `changeReason: 'misread'`, and none gives
+  another reason. A `clinical_update` (the paper is out of date), an unknown
+  reason and no reason at all teach nothing. The website may leave the reason out
+  (owner decision Q43); that review then teaches nothing. It sends the reason on
+  the item's first correction only, so one reason stands for the whole item.
+- An item whose own medicine or test name was corrected teaches its name only,
+  never a `strength`, `frequency` or `unit`: those were read beside a name that is
+  not on the paper, and a rule from them would show on the wrong medicine.
+
+ocr-api sends no such observation, and the database checks both rules again
+against the stored review and its reading (`ocr.learning_item_teaches`, 0172): an
+observation that may not teach is left out. The correction itself is still kept with
+its reason (section 57.1). A name counts as corrected when a correction says so or
+when the name saved is not the name read, but for case, white space and a full
+stop, comma, colon or semicolon at the end.
+
+For each field that may teach, ocr-api sends `ocr.record_correction_observations(validationId, [{ field, itemId, readDigest, contextDigest, suggestValue }])`:
+- `itemId` is the reading item it comes from: checked, never stored.
 - `readDigest` is the SHA-256 of `hid.ocr.learning/v1|<field>|<normalised value read>`.
+  A space between two digits counts ("1 1/2" is not "11/2"); other spaces in a
+  strength do not.
 - `contextDigest` ties a `strength` or `frequency` to its medicine and a `unit`
-  to its test: it is the `readDigest` of that item's `name` or `test` as read.
+  to its test. For a `unit` it is the `readDigest` of the item's `test` as read; for
+  a `strength` or `frequency` it is that of the item's `name` followed by
+  `|form:<dosage form>`, the form as read in its own field or before the name
+  ("Tab", "Syr"), empty when none was read, so a syrup's strength never questions a
+  tablet's (review of 2026-12-28).
   It is required for those three (where the name or test was not read, nothing
   is sent for them) and JSON null for `name`, `test` and `diagnosis`; anything
   else is refused (22023). So "50mg" corrected to "500mg" on one medicine never
@@ -14692,9 +14724,12 @@ For each field the reviewer changed, ocr-api sends `ocr.record_correction_observ
 Nothing from the paper reaches the database: only a digest and list values.
 The database stores the two digests only as one HMAC under its own key, and the
 validation id likewise, so a row can be neither checked against guessed text
-nor joined to a validation without the key. The rows are pseudonymous, not
-anonymous: whoever holds the key (the functions' owner, or a backup) can do
-both. A row keeps a random id and the day (UTC), never the time of day, so the
+nor joined to a validation by its columns without the key. The rows are
+pseudonymous, not anonymous: whoever holds the key (the functions' owner, or a
+backup) can do both. The owner, or a holder of the database's files, needs no key
+for the second: the rows of one review are written in one transaction, whose number
+PostgreSQL keeps on each, on the review's mark and on its corrections (section 57.1),
+which name the validation. A row keeps a random id and the day (UTC), never the time of day, so the
 order and minute of a row do not point to a validation; a facility with few
 reviews in a day still narrows it.
 
@@ -14705,11 +14740,13 @@ These are not sent:
   accepted suggestion is recorded as a showing, never as new evidence, so a
   rule cannot re-arm from its own suggestions.
 
-Two items with one key saved to different values are one conflict. Nothing
-is learned from:
+Two items with one key saved to different values are one conflict. A showing taken
+counts for a rule only where the item may teach by the rules above; one not taken
+always counts against it. Nothing is learned from:
 - EHR notes (whole text);
 - unlinked entries;
-- rejections;
+- rejections (they are still looked at: a rejected review that shows its document
+  is sensitive deletes what the document had);
 - any document whose reading holds a sensitive item or page line. The classes
   are ARVs and HIV (PrEP and PEP included), TB, psychiatric and sickle cell,
   and, since v4, hepatitis B and C; sexually transmitted infections; pregnancy,
@@ -14717,18 +14754,52 @@ is learned from:
   alcohol and drug dependence; suicide and self-harm, each with generic and
   brand names, words, regimens and tests;
   `services/ocr-api/src/ocr/learning/sensitive-classes.ts` is the versioned
-  list, `hid.ocr.sensitive/v4` (v2 added the brand names, PrEP and PEP; v3
+  list, `hid.ocr.sensitive/v5` (v2 added the brand names, PrEP and PEP; v3
   shorthand in common use on Nigerian records; v4 the clinical and database
   reviews of 2026-12-27: more ways of writing the first four classes and the six
-  new ones). The six new classes were agreed by the owner and the DPO, 28 December
+  new ones; v5 the second database review of 2026-12-28: more ways again, among
+  them ANC, cyesis, parity, SGBV and `anti-`/`-Ab` forms, and in ocr-api a listed
+  sensitive medicine one letter out or split in two, on a page line too). The six new classes were agreed by the owner and the DPO, 28 December
   2026; 0172 itself is not signed yet. The list is deliberately broad: a false alarm (IVF
   also means intravenous fluid, IPV also the polio vaccine) only means that one
   document teaches nothing;
 - any review that holds anything sensitive: in the fields accepted or refused,
   the corrections or the reason;
 - a reading ocr-api could not load again when the review was saved
-  (`ocr.learning.reading_not_loaded { jobId }`): nobody can then say whether it
+  (`ocr.learning.reading_not_loaded { jobId }`), or a review with more text than
+  ocr-api looks at (`ocr.learning.review_too_large { jobId }`; 4,000,000 characters
+  or 400,000 texts, far above a request's 512 KB): nobody can then say whether it
   is sensitive.
+
+**The check comes first** (review of 2026-12-28). ocr-api looks at every text of the
+review and its reading, a few milliseconds at a time so that other requests are not
+kept waiting, before it opens the learning transaction. It then calls
+`ocr.learning_review_check(validationId, clean)` (0174, `hid_ocr_runtime`) for every
+accepted or rejected review, with what it found (null counts as not clean). Holding
+the document's lock, the database looks at all of the document's readings and
+reviews itself and answers whether this review may be recorded from:
+- `true`, and a mark in `ocr.learning_checked_reviews` (ids and a time, never what
+  was found; no grant to any role), only when ocr-api found it clean, the database
+  found the document clean and every other review of the document has its mark.
+- `false` otherwise. In the same call everything the document's reviews recorded is
+  deleted: corrections, observations, showings and marks. Every active rule that
+  lost a showing or a correction it stood on is judged again on what is left
+  (`ocr.learning_rejudge`): retired if that would not switch it on, or if 3 of its
+  last 10 showings were not taken; else kept, with its counts as they are now.
+
+The three commands that record refuse a review without a mark (55000), so a sensitive
+document never reaches the rules. ocr-api asks for them only after `true`, and only
+for an accepted review.
+
+**A deletion is never forgotten.** A review nobody could look at in full (the check
+failed, timed out or never ran, too many were waiting, or the switch was turned off)
+has no mark, and that is the marker: every round of the OCR worker's sweep
+(`ocr.purge_unchecked_learning(limit)`, `hid_ocr_worker`) deletes, as above, what a
+document has when it has a mark and also a review older than 10 minutes without one,
+or a newer reading that is sensitive. It answers `(documents, pending)`; what is
+pending is tried again in every round until it is done, also after the reading's
+content is gone. The cost is accepted: a document with a review from before the
+switch was turned on, or two reviews within seconds, teaches nothing.
 
 A text is compared in one plain form, the same in ocr-api and the database:
 accents, full-width, raised and invisible characters, typographic dashes and
@@ -14834,13 +14905,19 @@ answers `(field_class, read_digest, context_digest, rule_id, scope, suggest_valu
 
 **Failure never blocks.** Learning from a review runs after the validation
 committed, in a separate transaction that the answer does not wait for: the
-reviewer's save is neither delayed nor failed by it. That transaction waits at
-most 0.5 s for a lock and 3 s for a statement. A process stopped in between
-loses that one review's evidence, nothing else. Suggestions run in their own
+reviewer's save is neither delayed nor failed by it. Reviews are looked at one at
+a time; past 100 waiting, the next is skipped
+(`ocr.learning.review_skipped { code: 'too_many_waiting', jobId }`). The transaction
+waits at most 0.5 s for a lock and 3 s for a statement. A process stopped in between
+loses that one review's evidence, and the worker's sweep then deletes what its
+document had recorded before. Suggestions run in their own
 savepoint of the read. On failure, including on a database without 0172/0173, the review
-is saved and the reading shown. ocr-api logs only `ocr.learning.review_failed` or
-`ocr.learning.suggestions_failed`, with the SQLSTATE and the job id. The OCR
-worker logs `ocr.learning.purged { removed }` or `ocr.learning.purge_failed { code }`.
+is saved and the reading shown. ocr-api logs only `ocr.learning.review_failed`,
+`ocr.learning.rules_failed` or `ocr.learning.suggestions_failed`, with the SQLSTATE
+and the job id, and the events named above. The OCR
+worker logs `ocr.learning.purged { removed }` or `ocr.learning.purge_failed { code }`,
+and for the unchecked documents `ocr.learning.unchecked_purged { documents, pending }`
+or `ocr.learning.unchecked_purge_failed { code }`.
 
 **Platform-wide quality summary** (the phase-2 part of section 15):
 `GET /api/v1/admin/ocr/quality-summary?from&to` (Identity).
@@ -14851,7 +14928,10 @@ worker logs `ocr.learning.purged { removed }` or `ocr.learning.purge_failed { co
 - Answer: `{ schema: 'hid.ocr.quality-summary/v1', scope: 'platform', from, to, minGroupSize: 20, itemGroups, reviewGroups }`.
   It is summed in the database (`ocr.review_outcome_summary`) over every
   facility's phase-1 outcomes:
-  - item groups per week, facility, kind and prompt version, with `decisions`;
+  - item groups per week, facility, kind and prompt version, with `decisions` and,
+    where there are any, `changedClinicalUpdate`: how many of
+    `decisions.kept_changed` the reviewer changed because the paper was out of date.
+    Those are no misreadings; take them off before judging the reader;
   - review groups with `counts`: reviews, validated, rejected, estimated,
     summary_failed;
   - a group under 20 is `{ ...keys, suppressed: true }`.
@@ -14909,8 +14989,8 @@ The value read and the value saved are PATIENT DATA: they are words from the
 paper and from the reviewer, not masked, and can hold a patient's details.
 After the validation committed, in the same READ COMMITTED transaction as the
 learning above, in its own savepoint, ocr-api calls
-`ocr.record_reading_corrections(validationId, sensitive)` (granted to
-`hid_ocr_runtime` only; `sensitive` is ocr-api's own finding, below). The database reads the stored validation's `corrections` and matches
+`ocr.record_reading_corrections(validationId)` (granted to `hid_ocr_runtime` only;
+a review without the mark of section 57's check is refused, 55000). The database reads the stored validation's `corrections` and matches
 each entry to the reading by its `itemId`; it never takes the reading from the
 request. A row holds:
 - the ids of the facility, document, job, extraction and validation;
@@ -14933,7 +15013,11 @@ request. A row holds:
   characters;
 - the change reason (`misread` or `clinical_update`) the website gave on the
   item's first correction, for each of its fields. It is the reviewer's choice
-  as the website sent it; nothing checks it;
+  as the website sent it; nothing checks it. Every corrected field is kept, whatever
+  the reason. `misread`, a column the database makes from the reason, is true only
+  for that one: a count of the reader's mistakes uses it and nothing else, as a
+  `clinical_update` means the paper was out of date, and no reason means nobody
+  said;
 - the image region as page fractions only: the item's box and the boxes of the
   lines it cites, in order (at most 50). No image, crop or pixel is stored,
   here or anywhere else;
@@ -14947,7 +15031,9 @@ No staff, account or membership id is stored, and there are no per-reviewer
 figures; the row holds the validation's id, and the validation names its
 reviewer. A correction whose `itemId` is not in the reading, whose field does
 not fit the item's kind, or that has no `itemId` (older clients) is ignored, and
-so is one whose saved value is the value read (but for case and spaces). An item
+so is one whose saved value is the value read (but for case, white space other than
+between two digits, and a full stop, comma, colon or semicolon at the end: "5mg",
+"5 mg" and "5mg." are one value). An item
 of kind `note` is never recorded: a note is free writing about the patient. The
 record command skips it and the table refuses the kind. A
 replay records nothing new (one row per validation, item and field). Nothing is
@@ -14955,17 +15041,14 @@ recorded for a rejection, a validation older than 10 minutes, another
 facility's or another membership's validation (P0002), a membership without
 `ocr.validation.write` (42501), or a document any of whose readings or reviews
 (accepted, rejected or corrected values, or the reason) is in a sensitive class.
-For such a document the command answers 0 and, in the same call, deletes the
-document's earlier rows here and the section 57 observations of its
-validations, so a class that only a later review shows leaves nothing behind.
-ocr-api therefore calls it for a sensitive review too, with `sensitive` true: its
-own check is the wider one, as it also looks a medicine's or diagnosis's name up
-on its lists, so the database takes its word and does the same as when it finds
-the document sensitive itself. `sensitive` null counts as true. What only
-ocr-api's look-up shows is not remembered: a later review of the same document
-without it is judged on its own. The sensitive-class list is
-`hid.ocr.sensitive/v4` (section 57), the same in ocr-api and in
-`ocr.learning_value_sensitive`.
+Section 57's check decides that before anything is recorded and deletes what the
+document had, so a class that only a later review shows, accepted or rejected, leaves
+nothing behind. ocr-api's own check is the wider one, as it also looks a medicine's or
+diagnosis's name up on its lists and finds a sensitive medicine a letter out, so the
+database takes its word. That is remembered without any content: the review keeps no
+mark, and a later review of the same document then records nothing either. The
+sensitive-class list is `hid.ocr.sensitive/v5` (section 57), the same in ocr-api and
+in `ocr.learning_value_sensitive`.
 
 **Observations carry the reading's facts.** Each 0172 observation may now carry
 five content-free keys, computed by ocr-api from the reviewed reading:
@@ -14974,8 +15057,8 @@ strength, dose or frequency check: `strength_mismatch`,
 `strength_not_as_written`, `strength_missing`, `number_not_in_text_read`,
 `frequency_mismatch`, `frequency_missing` or `readings_disagree`), `readBy` and
 `hardPage`; each is a boolean or one of its codes, or null when the reading
-does not say. `ocr.record_correction_observations` takes either the four keys
-of section 57 or all nine (22023 otherwise).
+does not say. `ocr.record_correction_observations` takes either the five keys
+of section 57 or all ten (22023 otherwise).
 
 **Access and retention.** The table forces row-level security with the owner's
 policy only and is granted to no role; rows are append-only (UPDATE and
@@ -14990,7 +15073,11 @@ when it deletes its reading content, and counts them in its audit row
 `ocr.purge_deleted_reading_corrections(limit)` (granted to `hid_ocr_worker`
 only), which deletes rows whose reading content is already deleted; it runs in
 every round, also one that cannot list the documents due, and the round's
-`ocr.source_deletion.overdue` line carries `readingCorrectionsPurgeFailed`. A
+`ocr.source_deletion.overdue` line carries `readingCorrectionsPurgeFailed`, with
+`uncheckedLearningPurgeFailed` and `uncheckedLearningPending` for section 57's
+unchecked documents (no alarm watches these fields yet). The 7-day deletion also
+removes the marks of a document all of whose reviews have one; those of any other
+stay until the sweep has dealt with it. A
 document on legal hold is not due, so its rows stay while its reading does.
 
 **The owner of the functions** must bypass row-level security, or be a

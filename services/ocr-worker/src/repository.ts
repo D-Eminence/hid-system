@@ -3,7 +3,7 @@ import { Pool, type PoolClient, type PoolConfig, type QueryResultRow } from 'pg'
 import type { OcrWorkerConfig } from './config';
 import type { AiUsageRecord, ClaimedOcrJob, CompletedExtraction, PageAllowance, SafeWorkerFailure, WorkerRepository } from './types';
 import type { SourceClaimResult, SourceDeletionBacklog, SourceDeletionCandidate, SourceDeletionRepository,
-  SourcePurgeResult } from './source-deletion';
+  SourcePurgeResult, UncheckedLearningPurge } from './source-deletion';
 
 interface ClaimRow extends QueryResultRow {
   job_id: string; facility_id: string; document_id: string; patient_id: string | null;
@@ -198,6 +198,20 @@ export class PostgresWorkerRepository implements WorkerRepository, SourceDeletio
         'select ocr.purge_deleted_reading_corrections($1) as removed', [limit])).rows[0]?.removed);
       if (!Number.isSafeInteger(count) || count < 0) throw new Error('OCR reading corrections purge returned an invalid count');
       return count;
+    });
+  }
+
+  // What learning kept of documents not looked at in full for sensitive content (0174), in one transaction: a document
+  // that is busy or fails is counted as pending there, and tried again in the next round.
+  async purgeUncheckedLearning(limit: number, correlationId: string): Promise<UncheckedLearningPurge> {
+    return this.transaction(correlationId, async (client) => {
+      const row = (await client.query<{ documents: number; pending: number }>(
+        'select documents, pending from ocr.purge_unchecked_learning($1)', [limit])).rows[0];
+      const purge = { documents: Number(row?.documents), pending: Number(row?.pending) };
+      if (![purge.documents, purge.pending].every((count) => Number.isSafeInteger(count) && count >= 0)) {
+        throw new Error('OCR unchecked learning purge returned an invalid count');
+      }
+      return purge;
     });
   }
 

@@ -8,14 +8,15 @@
  * sensitive item (sensitive-classes.ts) neither teaches nor shows anything.
  *
  * Only linked items teach: Pharmacy medicines (name, strength, frequency) and Lab results (test name, unit) saved
- * with their itemId. An item saved unchanged is neither support nor conflict and is not sent. EHR notes (whole
- * text) and unlinked entries teach nothing. 'diagnosis' is reserved: no review links a diagnosis yet.
+ * with their itemId, and only where the reviewer said the reading was wrong (changeReason 'misread'): a value changed
+ * because the paper is out of date, or for a reason nobody gave, says nothing about the reading. An item saved
+ * unchanged is neither support nor conflict and is not sent. EHR notes (whole text) and unlinked entries teach nothing.
+ * 'diagnosis' is reserved: no review links a diagnosis yet.
  */
 import { createHash } from 'node:crypto';
-import { matchDrugName } from './lists/drug-list';
-import { matchLabTestName } from './lists/lab-list';
+import { listedDrug, listedLabTest } from './listed-names';
 import { FREQUENCY_TABLE, normFrequency, normName, normStrength, normText } from '../quality/normalise';
-import { readingIsSensitive, valueIsSensitive } from './sensitive-classes';
+import { valueIsSensitive } from './sensitive-classes';
 
 export const LEARNING_DIGEST_PREFIX = 'hid.ocr.learning/v1';
 export const LEARNING_FIELDS = ['name', 'strength', 'frequency', 'test', 'unit', 'diagnosis'] as const;
@@ -31,14 +32,27 @@ export const LAB_UNITS: ReadonlySet<string> = new Set(['g/dl', 'g/l', 'mg/dl', '
 
 const capitalise = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
+/** A value without its spaces, but for one between two digits: "1 1/2" is one and a half, not "11/2". */
+const tight = (text: string): string => text.replace(/(?<!\d) | (?!\d)/g, '');
+
+/**
+ * A value as it is compared to see whether the reviewer changed it: case, white space (but between two digits) and a
+ * full stop or comma at the end do not count ("5mg", "5 mg" and "5 mg." are one value). 0172's
+ * ocr.learning_plain_value does the same.
+ */
+export function plainValue(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return tight(value.replace(/[ \t\n\r\f\v\u00a0]+/g, ' ').trim().toLowerCase().replace(/[ .,;:]+$/, ''));
+}
+
 /** The value a reading gave, normalised for the field (what the digest is made of). */
 export function readKey(field: LearningField, value: unknown): string {
   if (typeof value !== 'string') return '';
   switch (field) {
     case 'name': return normName(value);
-    case 'strength': return normStrength(value).replace(/\s+/g, '');
+    case 'strength': return tight(normStrength(value));
     case 'frequency': return normFrequency(value);
-    case 'unit': return normStrength(value).replace(/\s+/g, '');
+    case 'unit': return tight(normStrength(value));
     default: return normText(value);
   }
 }
@@ -57,12 +71,12 @@ export function listValue(field: LearningField, saved: unknown): string | null {
   let value: string | null = null;
   switch (field) {
     case 'name': {
-      const match = matchDrugName(saved);
-      value = match?.exact ? capitalise(match.brand ?? match.generic) : null;
+      const match = listedDrug(saved);
+      value = match ? capitalise(match.brand ?? match.generic) : null;
       break;
     }
     case 'strength': {
-      const strength = normStrength(saved).replace(/\s+/g, '');
+      const strength = tight(normStrength(saved));
       value = STRENGTH.test(strength) ? strength : null;
       break;
     }
@@ -72,12 +86,12 @@ export function listValue(field: LearningField, saved: unknown): string | null {
       break;
     }
     case 'test': {
-      const match = matchLabTestName(saved);
-      value = match?.exact ? capitalise(match.title) : null;
+      const title = listedLabTest(saved);
+      value = title === null ? null : capitalise(title);
       break;
     }
     case 'unit': {
-      const unit = normStrength(saved).replace(/\s+/g, '');
+      const unit = tight(normStrength(saved));
       value = LAB_UNITS.has(unit) ? unit : null;
       break;
     }
@@ -108,13 +122,40 @@ const READ_FIELDS: Readonly<Record<string, readonly (readonly [LearningField, st
 /**
  * What a field of a reading is known by (0172): its class, the digest of the value read, and for a strength,
  * frequency or unit the digest of the medicine or test it was read beside, so that "5 mg" of one medicine is never
- * evidence about another's. contextDigest is null for a name, test or diagnosis, which stand on their own.
+ * evidence about another's. A medicine's dosage form is part of it: a syrup's strength says nothing about a tablet's,
+ * and one whose form was not read stands apart as well. contextDigest is null for a name, test or diagnosis, which
+ * stand on their own.
  */
 export interface ReadingKey { field: LearningField; readDigest: string; contextDigest: string | null }
 
 /** The field a value was read beside, for the classes that mean nothing without it. */
 const CONTEXT_FIELD: Partial<Record<LearningField, 'name' | 'test'>> = { strength: 'name', frequency: 'name',
   unit: 'test' };
+
+/** The dosage forms by the way they are written (a route given by needle is an injection). */
+const FORMS: Readonly<Record<string, readonly string[]>> = {
+  tablet: ['tab', 'tabs', 'tablet', 'tablets', 'caplet', 'caplets'],
+  capsule: ['cap', 'caps', 'capsule', 'capsules'],
+  injection: ['inj', 'inject', 'injection', 'injections', 'iv', 'im', 'sc', 'amp', 'ampoule', 'vial'],
+  liquid: ['syr', 'syrup', 'susp', 'suspension', 'mist', 'mixture', 'elixir', 'linctus', 'solution'],
+  inhaler: ['inh', 'inhaler', 'neb', 'nebule', 'nebules'],
+  cream: ['cream', 'oint', 'ointment', 'gel', 'lotion'],
+  suppository: ['supp', 'suppository', 'suppositories', 'pessary', 'pessaries'],
+  drops: ['drop', 'drops', 'gtt'],
+};
+const FORM_OF_WORD = new Map(Object.entries(FORMS).flatMap(([form, words]) => words.map((word) => [word, form] as const)));
+
+/**
+ * The dosage form a medicine was read with: the item's own form field, or a form word before its name ("Syr
+ * Paracetamol", which normName drops). Both where they differ, and '' where neither says.
+ */
+export function readForm(itemFields: Record<string, unknown>): string {
+  const words = (value: unknown) => normText(value).split(/[^a-z]+/).filter(Boolean);
+  const field = words(itemFields.form);
+  const named = field.map((word) => FORM_OF_WORD.get(word)).find((form) => form !== undefined) ?? field.join(' ');
+  const leading = FORM_OF_WORD.get(words(itemFields.name)[0] ?? '') ?? '';
+  return [...new Set([named, leading].filter(Boolean))].join('+');
+}
 
 /** The key of one field of an item, or null when its value, or the name or test it belongs to, was not read. */
 function keyOf(field: LearningField, name: string, itemFields: Rec): ReadingKey | null {
@@ -124,7 +165,8 @@ function keyOf(field: LearningField, name: string, itemFields: Rec): ReadingKey 
   if (contextField === undefined) return { field, readDigest: readDigest(field, read), contextDigest: null };
   const context = readKey(contextField, itemFields[contextField]);
   if (!context) return null;
-  return { field, readDigest: readDigest(field, read), contextDigest: readDigest(contextField, context) };
+  return { field, readDigest: readDigest(field, read), contextDigest: readDigest(contextField,
+    contextField === 'name' ? `${context}|form:${readForm(itemFields)}` : context) };
 }
 
 const keyText = (key: ReadingKey) => `${key.field}|${key.readDigest}|${key.contextDigest ?? ''}`;
@@ -221,32 +263,54 @@ function mergeFacts(a: ReadingFacts, b: ReadingFacts): ReadingFacts {
   };
 }
 
-export interface Observation extends ReadingFacts, ReadingKey { suggestValue: string | null }
+/** itemId says which item of the review it came from: the database checks that it may teach, and keeps no id. */
+export interface Observation extends ReadingFacts, ReadingKey { suggestValue: string | null; itemId: string }
 
-/**
- * Whether anything a review holds is sensitive: any text in its accepted or rejected fields or its reason, linked or
- * not (an ARV the reviewer typed in as a new line makes the whole document sensitive). Then the review teaches nothing.
- */
-export function reviewTextIsSensitive(...parts: readonly unknown[]): boolean {
-  const texts: string[] = [];
-  const walk = (value: unknown, depth: number): void => {
-    if (texts.length > 2000 || depth > 6) return;
-    if (typeof value === 'string') texts.push(value);
-    else if (Array.isArray(value)) value.forEach((entry) => walk(entry, depth + 1));
-    else if (isRecord(value)) Object.values(value).forEach((entry) => walk(entry, depth + 1));
-  };
-  parts.forEach((part) => walk(part, 0));
-  return texts.some(valueIsSensitive);
+/** What the reviewer said about one item they corrected. */
+export interface ItemReview {
+  /** They said the reading was wrong, and nothing else: only then does the item teach anything. */
+  misread: boolean;
+  /** They said the paper is out of date. */
+  clinicalUpdate: boolean;
+  /** They corrected its medicine or test name. */
+  nameCorrected: boolean;
 }
 
 /**
- * Whether any value of a review's corrections is sensitive (what the website says was read, or what was saved):
- * then nothing of the review is recorded (0174's reading corrections included).
+ * What a review's corrections say about each item. The website sends the reason (optional) on the item's first
+ * correction, and it stands for the whole item; two different reasons, or one nobody knows, are no reason to learn.
  */
-export function correctionsAreSensitive(corrections: unknown): boolean {
-  if (!Array.isArray(corrections)) return false;
-  return corrections.slice(0, 2000).filter(isRecord).some((correction) =>
-    [correction.oldValue, correction.newValue, correction.originalValue, correction.correctedValue].some(valueIsSensitive));
+export function itemReviews(corrections: unknown): Map<string, ItemReview> {
+  const reviews = new Map<string, ItemReview>();
+  const unclear = new Set<string>();
+  for (const correction of Array.isArray(corrections) ? corrections : []) {
+    if (!isRecord(correction) || typeof correction.itemId !== 'string') continue;
+    const review = reviews.get(correction.itemId) ?? { misread: false, clinicalUpdate: false, nameCorrected: false };
+    const reason = correction.changeReason;
+    if (reason === 'misread') review.misread = true;
+    else if (reason !== undefined && reason !== null) unclear.add(correction.itemId);
+    if (reason === 'clinical_update') review.clinicalUpdate = true;
+    if (correction.field === 'medicationText' || correction.field === 'test'
+      || (Array.isArray(correction.fields) && correction.fields.includes('name'))) review.nameCorrected = true;
+    reviews.set(correction.itemId, review);
+  }
+  for (const itemId of unclear) reviews.get(itemId)!.misread = false;
+  return reviews;
+}
+
+/**
+ * The items whose medicine or test name was itself corrected. Their strength, frequency and unit were read beside a
+ * name that was not on the paper, so a rule from them would be about the wrong medicine: "Atenolol 50mg" corrected to
+ * "Amoxicillin 500mg" says nothing about atenolol.
+ */
+function misnamedItems(pairs: readonly FieldPair[], reviews: ReadonlyMap<string, ItemReview>): Set<string> {
+  const misnamed = new Set([...reviews].filter(([, review]) => review.nameCorrected).map(([itemId]) => itemId));
+  for (const pair of pairs) {
+    if ((pair.field === 'name' || pair.field === 'test') && plainValue(pair.read) !== plainValue(pair.saved)) {
+      misnamed.add(pair.itemId);
+    }
+  }
+  return misnamed;
 }
 
 /** The item kinds 0174 records corrections of. A 'note' is free text about the patient and is never recorded. */
@@ -261,25 +325,24 @@ export function hasItemCorrections(corrections: unknown, payload: unknown): bool
     && recorded.has(correction.itemId));
 }
 
-/** Whether any value of a review is sensitive (what was read or what was saved): then the review teaches nothing. */
-export function pairsAreSensitive(pairs: readonly FieldPair[]): boolean {
-  return pairs.some((pair) => valueIsSensitive(pair.read) || valueIsSensitive(pair.saved));
-}
-
 /**
- * The observations of a review: each corrected field once per key. Not sent: a field saved unchanged (also when the
- * saved value is another spelling of the same list entry, a synonym), and a field where a suggestion was shown (an
- * accepted suggestion is a showing, not new evidence, so a rule never feeds itself). Two items with one key saved to
+ * The observations of a review: each corrected field once per key, of the items the reviewer said were misread (reviews,
+ * itemReviews above). Not sent: a field saved unchanged (also when the saved value is another spelling of the same list
+ * entry, a synonym); a strength, frequency or unit of an item whose name or test was corrected too; and a field where a
+ * suggestion was shown (an accepted suggestion is a showing, not new evidence, so a rule never feeds itself). Two items with one key saved to
  * different values (or one to a value off the lists) are one conflict. A strength, frequency or unit whose medicine or
  * test was not read is not sent.
  */
-export function observationsFor(pairs: readonly FieldPair[],
+export function observationsFor(pairs: readonly FieldPair[], reviews: ReadonlyMap<string, ItemReview>,
   shown: ReadonlyMap<string, Pick<ShownSuggestion, 'field'>> = new Map(),
   facts: ReadonlyMap<string, ReadingFacts> = new Map()): Observation[] {
   const byKey = new Map<string, Observation>();
+  const misnamed = misnamedItems(pairs, reviews);
   for (const pair of pairs) {
-    if (shown.get(pair.itemId)?.field === pair.field) continue;
-    if (pair.key === null || readKey(pair.field, pair.saved) === readKey(pair.field, pair.read)) continue;
+    if (!reviews.get(pair.itemId)?.misread || shown.get(pair.itemId)?.field === pair.field) continue;
+    if (CONTEXT_FIELD[pair.field] !== undefined && misnamed.has(pair.itemId)) continue;
+    if (pair.key === null || readKey(pair.field, pair.saved) === readKey(pair.field, pair.read)
+      || plainValue(pair.saved) === plainValue(pair.read)) continue;
     const readList = listValue(pair.field, pair.read);
     const suggestValue = listValue(pair.field, pair.saved);
     if (readList !== null && readList === suggestValue) continue;
@@ -290,7 +353,7 @@ export function observationsFor(pairs: readonly FieldPair[],
       Object.assign(previous, mergeFacts(previous, itemFacts));
       continue;
     }
-    byKey.set(keyText(pair.key), { ...pair.key, suggestValue, ...itemFacts });
+    byKey.set(keyText(pair.key), { ...pair.key, suggestValue, itemId: pair.itemId, ...itemFacts });
   }
   return [...byKey.values()].slice(0, 200);
 }
@@ -364,18 +427,23 @@ export function displayedSuggestions(list: readonly ShownSuggestion[], payload: 
 
 /**
  * Whether staff took each suggestion that was shown on a linked item: taken when the saved value is the suggested
- * list value. One outcome per rule (not taken wins: the database records one showing per rule and validation).
+ * list value. One outcome per rule (not taken wins: the database records one showing per rule and validation). A
+ * suggestion taken where the reviewer said the paper is out of date, or taken for a strength, frequency or unit read
+ * beside a wrong name, is no word for the rule and is left out; one not taken always counts against it.
  */
 export interface Showing extends ReadingKey { ruleId: string; outcome: 'accepted' | 'rejected' }
 
-export function showingsFor(pairs: readonly FieldPair[],
+export function showingsFor(pairs: readonly FieldPair[], reviews: ReadonlyMap<string, ItemReview>,
   shown: ReadonlyMap<string, Pick<BoundSuggestion, 'ruleId' | 'field' | 'value' | 'readDigest' | 'contextDigest'>>):
   Showing[] {
   const outcomes = new Map<string, Showing>();
+  const misnamed = misnamedItems(pairs, reviews);
   for (const pair of pairs) {
     const suggestion = shown.get(pair.itemId);
     if (!suggestion || suggestion.field !== pair.field) continue;
     const taken = listValue(pair.field, pair.saved) === suggestion.value;
+    if (taken && (reviews.get(pair.itemId)?.clinicalUpdate
+      || (CONTEXT_FIELD[pair.field] !== undefined && misnamed.has(pair.itemId)))) continue;
     if (outcomes.get(suggestion.ruleId)?.outcome !== 'rejected') {
       outcomes.set(suggestion.ruleId, { ruleId: suggestion.ruleId, outcome: taken ? 'accepted' : 'rejected',
         field: suggestion.field, readDigest: suggestion.readDigest, contextDigest: suggestion.contextDigest });
@@ -384,16 +452,8 @@ export function showingsFor(pairs: readonly FieldPair[],
   return [...outcomes.values()].slice(0, 200);
 }
 
-/**
- * Whether any observation would teach a sensitive list value: a synonym the reviewer typed can stand for a sensitive
- * entry (lab "ZN stain" is "Acid-fast bacilli (AFB)"), and such a review teaches nothing (the database refuses it too).
- */
-export function observationsAreSensitive(observations: readonly Observation[]): boolean {
-  return observations.some((observation) => observation.suggestValue !== null && valueIsSensitive(observation.suggestValue));
-}
-
 /** The text of a reading's page lines (and page text), for the sensitive-word check. */
-function pageTexts(payload: unknown): string[] {
+export function pageTexts(payload: unknown): string[] {
   if (!isRecord(payload) || !Array.isArray(payload.pages)) return [];
   return payload.pages.filter(isRecord).flatMap((page) => [
     ...(typeof page.text === 'string' ? [page.text] : []),
@@ -403,16 +463,6 @@ function pageTexts(payload: unknown): string[] {
 }
 
 /** Whether a stored payload is a reading at all: when it could not be loaded, nobody can say what it holds. */
-export function readingWasLoaded(payload: unknown): boolean {
+export function readingWasLoaded(payload: unknown): payload is Record<string, unknown> & { items: unknown[] } {
   return isRecord(payload) && Array.isArray(payload.items);
-}
-
-/** Whether a reading may teach and show suggestions (it was loaded, with no sensitive item or page line on it). */
-export function readingMayLearn(payload: unknown): boolean {
-  return readingWasLoaded(payload) && !readingHoldsSensitive(payload);
-}
-
-/** Whether a reading holds a sensitive item or page line. */
-export function readingHoldsSensitive(payload: unknown): boolean {
-  return readingIsSensitive(learningItems(payload).map((item) => item.raw), pageTexts(payload));
 }
