@@ -2,19 +2,29 @@
 -- item 1b; the website's contract, health main BACKEND-NEEDS.md section 1,
 -- "Patient-added records, with photos and files"; the coordinator's switch of
 -- 4 Nov 2026: files have their own setting, PATIENT_ENTRY_FILES_ENABLED, on
--- by default; the number 0183 assigned by the coordinator; the declaration is
--- signed separately). Written on 0181 (records patients add, text only, PR
--- #163) merged with staging at 0107: every lower number is assumed applied,
--- and it reads objects of 0004-0181, pinned in section 0.
+-- by default; the declaration is signed separately).
+-- Written as 0117 on the records' first number, 0116, before staging gave
+-- both numbers to other files; numbers are given in release order at
+-- integration (hid-system#258), so it was renumbered to 0183 when the records
+-- became 0181. 0182 is booked by another change and not needed here. Every
+-- body, attribute, CHECK, trigger and shape it relies on was measured again on
+-- 28 December 2026 on staging a32fc596 (0001-0171) with 0181 applied on top
+-- (0172-0180 and 0182 are booked by other files and not on staging, so they
+-- are measured once more when this file's turn comes). It uses only objects
+-- of 0001-0108 and 0181; of the bodies it was written on only one changed,
+-- ehr.create_my_patient_entry (0181, with the kind imaging);
+-- identity.records_processing_direct_care_cover (0108), behind the consent
+-- check, is pinned here since then, as in 0181.
 --
 -- A patient who has saved a record of their own adds up to 5 photos or PDFs
--- to it, each in the three steps staff document uploads take: ask for an
--- upload link, PUT the exact bytes to the documents bucket, confirm. The
--- bytes never pass through the API. The object keys are staff documents'
--- (clinical/objects/<uuid>), so the bucket, its lifecycle, the GuardDuty plan
--- and the scan bridge stay as 0105 and its Terraform ship them: ehr-api's
--- scanner routes look a key up in ehr.documents first, then here, and send
--- the scanner's result to whichever holds it. At most 10 files a patient a
+-- to it, whatever its kind (a scan or X-ray's included), each in the three
+-- steps staff document uploads take: ask for an upload link, PUT the exact
+-- bytes to the documents bucket, confirm. The bytes never pass through the
+-- API. The object keys are staff documents' (clinical/objects/<uuid>), so the
+-- bucket, its lifecycle, the GuardDuty plan and the scan bridge stay as 0105
+-- and its Terraform ship them: ehr-api's scanner routes look a key up in
+-- ehr.documents first, then here, and send the scanner's result to whichever
+-- holds it. At most 10 files a patient a
 -- Lagos calendar day (every upload link opened counts, a removed record's
 -- included), at most 5 a record, JPEG, PNG or PDF, 1 byte to 10 MB. A file is
 -- read by the patient, by a clinician whose access to the patient is granted
@@ -24,35 +34,37 @@
 --
 -- 0. Preconditions (catalog reads only; each failure raises 55000 or 42501
 --    and nothing is applied): 0181 applied (its three bodies are the marker:
---    ehr.create_my_patient_entry 280b73ca..., ehr.withdraw_my_patient_entry
+--    ehr.create_my_patient_entry b63ff4ec..., ehr.withdraw_my_patient_entry
 --    172d17d8..., ehr.patient_entries_guard f04a4337..., and the read policy
---    patient_entries_read as 0181 makes it) and 0105 applied (its two scanner
---    commands, whose exact refusals ehr-api's dispatch reads: resolve
---    cb5d1557..., list a608c387...); nothing of this file exists yet (else
---    55000 "0183: already applied"); the bodies the new commands, policies
---    and triggers rely on are byte for byte the ones measured on 0181 merged
---    with 0107 (md5 of pg_proc.prosrc): ehr.patient_self_context,
+--    patient_entries_read as 0181 makes it; 0181 asks for 0001-0171 itself)
+--    and 0105's two scanner commands, whose exact refusals ehr-api's dispatch
+--    reads (resolve cb5d1557..., list a608c387...); nothing of this file
+--    exists yet (else 55000 "0183: already applied"); the bodies the new
+--    commands, policies and triggers rely on are byte for byte the ones
+--    measured (md5 of pg_proc.prosrc): ehr.patient_self_context,
 --    ehr.imported_record_read_context, ehr.context_allows,
---    identity.has_active_consent_grant (as 0104 left it) and
---    identity.has_active_membership, with their security attributes; the
---    platform.current_* readers, auth.account_id_for_subject,
+--    identity.has_active_consent_grant,
+--    identity.records_processing_direct_care_cover and
+--    identity.has_active_membership behind it, with their security
+--    attributes; the platform.current_* readers, auth.account_id_for_subject,
 --    auth.account_has_active_role, platform.reject_mutation,
 --    audit.authorize_platform_event and 0009's ehr.append_document_scan_event
 --    (whose refusals the new scanner command repeats word for word); the
---    columns of ehr.patient_entries read here; the shape of 0068's
---    ehr.patient_attachment_extractions, which the extractions table copies
---    (md5s of its columns b5f23252..., CHECKs cd808e40... and indexes
---    e5a41d7f...); the source-kind CHECK of both
---    chunk tables as 0181 left it (14 kinds, 392152e0...); the audit.events
---    CHECKs the new rows must pass with 0064's authority trigger; the
---    document_scanner role active and granting exactly ehr.document.scan;
---    the applying role, which will own the new objects, owns
---    identity.patients and ehr.patient_entries (the foreign keys; so their
---    forced RLS hides no row from the commands), owns both chunk tables or is
---    a member that inherits their owner and may SET ROLE to it (ALTER TABLE),
---    holds INSERT on audit.events and CREATE on schema ehr, and may run every
---    function the new objects call, never through a superuser's bypass.
--- 1. The locks the new foreign keys need (see Locks).
+--    columns of ehr.patient_entries read here; the applying role, which will
+--    own the new objects, owns identity.patients and ehr.patient_entries (the
+--    foreign keys; so their forced RLS hides no row from the commands), owns
+--    both chunk tables or is a member that inherits their owner and may SET
+--    ROLE to it (ALTER TABLE), holds INSERT on audit.events and CREATE on
+--    schema ehr, and may run every function the new objects call, never
+--    through a superuser's bypass.
+-- 1. The locks (see Locks), before anything is changed or printed; then,
+--    under them (55000 as above): the source-kind CHECK this file writes
+--    through, on both chunk tables, as 0181 left it (14 kinds, 392152e0...);
+--    the shape of 0068's ehr.patient_attachment_extractions, which the
+--    extractions table copies (md5s of its columns b5f23252..., CHECKs
+--    cd808e40... and indexes e5a41d7f...); the audit.events CHECKs the new
+--    rows must pass, with 0064's authority trigger; the document_scanner role
+--    active and granting exactly ehr.document.scan.
 -- 2. ehr.patient_entry_documents: per file the patient, the record it is on
 --    (ehr.patient_entries), the account that asked for the link, the
 --    request's idempotency key and digest (unique per patient and key), the
@@ -132,38 +144,62 @@
 --    patient's chat reads the files; the staff table takes the kind so the
 --    two CHECKs stay one definition.
 --
--- Locks: SHARE ROW EXCLUSIVE on identity.patients and ehr.patient_entries
--- (the new foreign keys), taken first, NOWAIT every 10 ms for at most 5
--- seconds (then 55P03 and nothing applied), held to commit: patient sign-up
--- and profile writes, and records patients add and remove, wait for the
--- apply; reads do not. Then, last, ACCESS EXCLUSIVE on both chunk tables,
--- taken the same way and held to commit: every chat search waits for the rest
--- of the apply. Measured with pg_locks before commit (the file applied in an
--- open transaction, as the production-shape migrator, on a 0001-0181 copy):
--- SHARE ROW EXCLUSIVE and ACCESS SHARE on identity.patients and
--- ehr.patient_entries and ACCESS SHARE on their primary keys; ACCESS
--- EXCLUSIVE and SHARE UPDATE EXCLUSIVE on ehr.patient_evidence_chunks and
--- ehr.staff_evidence_chunks; ACCESS SHARE on auth.roles and
--- auth.role_permissions (the scanner role's precondition) and on
--- ehr.patient_attachment_extractions (the extraction table's LIKE); ACCESS
--- EXCLUSIVE (and the weaker locks creating them takes) on the new tables,
--- view and indexes; no lock on ehr.documents, audit.events or any other
--- existing table; the catalogs' own locks. The file took 16 ms there. With a
--- write held open on ehr.patient_entries, or a read held open on
--- ehr.staff_evidence_chunks, it stopped after 5.1 s with 55P03 and nothing
--- applied.
+-- Locks, taken first (section 1), NOWAIT, in one attempt: ACCESS EXCLUSIVE on
+-- ehr.patient_evidence_chunks and ehr.staff_evidence_chunks (section 7),
+-- SHARE ROW EXCLUSIVE on identity.patients and ehr.patient_entries (the new
+-- foreign keys), and ACCESS SHARE on audit.events, ehr.patient_attachment_
+-- extractions, auth.roles and auth.role_permissions (read or printed in 1b;
+-- the extractions table copies the second). Held to commit: every chat
+-- search, patient sign-up and profile write, and every record a patient adds
+-- or removes waits for the apply; reads of identity.patients and
+-- ehr.patient_entries and audit writes do not. An attempt that finds one of
+-- them busy gives back what it took and is made again after 10 ms, 500 times
+-- (about 5 seconds), then 55P03 "0183: ... stayed busy for 5 seconds; nothing
+-- applied; run the release again at a quieter time". When this transaction
+-- already holds an earlier migration's locks that stop other sessions (the
+-- runner's dry run of every pending file), one attempt and no sleep: 55P03
+-- "0183: ... so it does not wait; nothing applied; ...". Both are the
+-- runner's busy refusal, so a dry run rolls back and tries again
+-- (dry-run-attempts.mjs). Until 28 December 2026 this file waited twice (the
+-- chunk tables last, while it held the other two) and printed CHECKs before
+-- any lock; one attempt up front holds nothing while it waits and refuses
+-- before anything is changed, as 0181 and the files since 0128 do.
+-- Measured on copies of a database with 0001-0171 and 0181 installed, on
+-- PostgreSQL 16, once with a superuser applier and once with a NOSUPERUSER
+-- NOBYPASSRLS one, with the same answers. pg_locks before commit, on existing
+-- tables: ACCESS EXCLUSIVE and SHARE UPDATE EXCLUSIVE on the two chunk
+-- tables; SHARE ROW EXCLUSIVE and ACCESS SHARE on identity.patients and
+-- ehr.patient_entries; ACCESS SHARE on audit.events, ehr.patient_attachment_
+-- extractions, auth.roles and auth.role_permissions, and on the primary keys
+-- of identity.patients, ehr.patient_entries, auth.roles and
+-- auth.role_permissions; no other existing table (none on ehr.documents). The
+-- whole file took about 30 ms with empty chunk tables and about 65 ms with
+-- 100,000 rows in each, with either applier. With a write held open on
+-- identity.patients or on ehr.patient_entries, or a read held open on a chunk
+-- table, it stopped after about 5 s with 55P03; with an earlier lock held in
+-- its own transaction, at once; nothing applied each time.
 --
--- Old services on this schema: every change is additive. Today's EHR image
--- (0181's) reads no new object and writes only the 14 chunk kinds it knows,
+-- Old services on this schema: every change is additive. The EHR image 0181
+-- ships with reads no new object and writes only the 14 chunk kinds it knows,
 -- which the wider CHECK still accepts; its scanner routes find no staff
--- document for a patient file's key and answer Document not found, which the
--- bridge acknowledges, so a file confirmed before the new image runs stays
--- scan-pending (never readable by the chat) until the list command offers it
--- again. The new EHR image reads these objects only while
--- PATIENT_ENTRY_FILES_ENABLED is on (and PATIENT_ENTRIES_ENABLED, which it
--- needs): that image runs before this migration only with
--- PATIENT_ENTRY_FILES_ENABLED=false. Applied migrations 0001 through 0181
--- are immutable.
+-- document for a patient file's key and answer Document not found, so a file
+-- confirmed by the new image while an old one still answers the scanner stays
+-- scan-pending (neither read by the chat nor downloadable) until the work
+-- list offers it again. The new EHR image
+-- reads these objects only while PATIENT_ENTRY_FILES_ENABLED is on (and
+-- PATIENT_ENTRIES_ENABLED, which it needs), as both are by default: that
+-- image runs before this migration only with PATIENT_ENTRY_FILES_ENABLED=false.
+-- Applied migrations 0001 through 0171, and 0181, are immutable.
+--
+-- Undo: PATIENT_ENTRY_FILES_ENABLED=false on ehr-api turns the upload and
+-- download routes, the files on a record, the chat's reading of them and the
+-- scanner routes' look among them off at once; the records stay, and files
+-- still waiting for a scan are on the work list again once it is back on. The
+-- older EHR image also runs on this schema as it is. The tables are never
+-- dropped (D7: a removed record's files are kept), and the bucket's objects
+-- stay.
+-- Narrowing the two CHECKs again needs the patient_entry_document vectors
+-- deleted first; only the owner signs that, as a new migration.
 
 -- 0. Preconditions. Whether holder holds a privilege on an object by
 -- ownership, membership (direct or through other roles) or grant (also to
@@ -185,43 +221,13 @@ as $$
                   and (acl.grantee = 0 or acl.grantee in (select held.role_id from held)))
 $$;
 
--- A table's shape as LIKE ... INCLUDING DEFAULTS INCLUDING CONSTRAINTS
--- INCLUDING INDEXES copies it: the md5 of its columns (name, type, NOT NULL,
--- default, in order), of its CHECKs (name and definition) and of its indexes
--- (unique, primary, method and columns; not their names). Pinned for
--- 0068's ehr.patient_attachment_extractions in 0d and checked on the copy in 6.
-create function pg_temp.patient_entry_documents_shape(relation regclass)
-returns text[]
-language sql stable
-set search_path = pg_catalog, pg_temp
-as $$
-  select array[
-    md5(coalesce((select string_agg(format('%s %s %s %s', attribute_row.attname,
-                   format_type(attribute_row.atttypid, attribute_row.atttypmod), attribute_row.attnotnull,
-                   coalesce(pg_get_expr(default_row.adbin, default_row.adrelid), '')), ', ' order by attribute_row.attnum)
-                    from pg_attribute attribute_row
-                    left join pg_attrdef default_row
-                      on default_row.adrelid = attribute_row.attrelid and default_row.adnum = attribute_row.attnum
-                   where attribute_row.attrelid = relation and attribute_row.attnum > 0
-                     and not attribute_row.attisdropped), '')),
-    md5(coalesce((select string_agg(format('%s %s', constraint_row.conname, pg_get_constraintdef(constraint_row.oid)),
-                   '; ' order by constraint_row.conname)
-                    from pg_constraint constraint_row
-                   where constraint_row.conrelid = relation and constraint_row.contype = 'c'), '')),
-    md5(coalesce((select string_agg(format('%s %s %s', index_row.indisunique, index_row.indisprimary,
-                   regexp_replace(pg_get_indexdef(index_row.indexrelid), '^.* USING ', '')), '; '
-                   order by regexp_replace(pg_get_indexdef(index_row.indexrelid), '^.* USING ', ''))
-                    from pg_index index_row
-                   where index_row.indrelid = relation), ''))]
-$$;
-
 do $$
 declare
   mismatch text;
   applier oid := (select oid from pg_roles where rolname = current_user);
 begin
-  -- a. Prerequisites: 0181 (its bodies and read policy are the marker) and
-  -- 0105 (its scanner commands).
+  -- a. Prerequisites: 0181 (its bodies and read policy are the marker; it asks
+  -- for 0001-0171 itself) and 0105 (its scanner commands).
   if to_regclass('ehr.patient_entries') is null
      or to_regclass('identity.patients') is null
      or to_regclass('audit.events') is null
@@ -236,7 +242,7 @@ begin
      or (select qual from pg_policies where schemaname = 'ehr' and tablename = 'patient_entries'
            and policyname = 'patient_entries_read' and cmd = 'SELECT')
         is distinct from '((status = ''active''::text) AND ehr.imported_record_read_context(patient_id))' then
-    raise exception using errcode = '55000', message = '0183: 0001-0181 must be applied first';
+    raise exception using errcode = '55000', message = '0183: 0001-0171 and 0181 must be applied first';
   end if;
   -- b. Not applied yet.
   if to_regclass('ehr.patient_entry_documents') is not null
@@ -260,7 +266,7 @@ begin
   select string_agg(format('%s md5 %s', expected.proc, coalesce(md5(proc.prosrc), 'none (missing)')), '; ')
     into mismatch
     from (values
-      ('ehr.create_my_patient_entry(text,text,text,date,text,text,text)', '280b73ca5151f73ffac6256bf81110af'),
+      ('ehr.create_my_patient_entry(text,text,text,date,text,text,text)', 'b63ff4ec7b714415a029ae4cbb617f7a'),
       ('ehr.withdraw_my_patient_entry(uuid)', '172d17d8abb9d237ba4fa6fd06ddeb21'),
       ('ehr.patient_entries_guard()', 'f04a4337f2d2be151d2483af0ba0207c'),
       ('ehr.resolve_document_scan_target(text,text,text,text)', 'cb5d1557133df9bb91602b0391e63483'),
@@ -271,6 +277,8 @@ begin
       ('ehr.imported_record_read_context(uuid)', 'eabd4af535ecf91508eae6003836e427'),
       ('ehr.context_allows(uuid,uuid,text)', '75016690184a80bd246c365b4d108082'),
       ('identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamptz)', '732d11892dd4e27e1ff9093ae3b7de5a'),
+      ('identity.records_processing_direct_care_cover(uuid,text,uuid,uuid,text,timestamptz)',
+       '6928763d3b69f0e4b4acf96a6a255736'),
       ('identity.has_active_membership(text,uuid,uuid)', 'bb52953ef1cd08527db61230a671859e'),
       ('platform.current_correlation_id()', '48d3bf187101d33bfda51dac829aa223'),
       ('platform.current_actor_subject()', 'cf14c2d4a16d44a79ea9dbef9dc79c2b'),
@@ -285,8 +293,8 @@ begin
          expected(proc, digest)
     left join pg_proc proc on proc.oid = to_regprocedure(expected.proc)
    where md5(proc.prosrc) is distinct from expected.digest;
-  -- Their security attributes: the patient-self context, the consent and
-  -- membership checks and 0181's commands run as their owner, the read
+  -- Their security attributes: the patient-self context, the consent, cover
+  -- and membership checks and 0181's commands run as their owner, the read
   -- context as its caller.
   if mismatch is null then
     select string_agg(expected.proc, '; ') into mismatch
@@ -296,6 +304,8 @@ begin
         ('ehr.context_allows(uuid,uuid,text)', true, 's', '{"search_path=ehr, identity, platform, pg_temp"}'),
         ('identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamptz)', true, 's',
          '{"search_path=identity, auth, pg_temp"}'),
+        ('identity.records_processing_direct_care_cover(uuid,text,uuid,uuid,text,timestamptz)', true, 's',
+         '{"search_path=pg_catalog, pg_temp"}'),
         ('identity.has_active_membership(text,uuid,uuid)', true, 's', '{"search_path=identity, auth, pg_temp"}'),
         ('ehr.create_my_patient_entry(text,text,text,date,text,text,text)', true, 'v',
          '{"search_path=pg_catalog, pg_temp"}'),
@@ -307,12 +317,7 @@ begin
                           and proc.proconfig = expected.config::text[]);
     if mismatch is not null then mismatch := 'attributes of ' || mismatch; end if;
   end if;
-  -- d. The columns of ehr.patient_entries read here, the shape the
-  -- extractions table copies (0068's ehr.patient_attachment_extractions:
-  -- columns, CHECKs, and the primary key the chat's reading writes through
-  -- with on conflict), the CHECK this file writes through (the source-kind
-  -- CHECK of both chunk tables, as 0181 left it), the audit rules the new rows
-  -- pass, and the scanner role.
+  -- d. The columns of ehr.patient_entries read here.
   if mismatch is null then
     select string_agg(format('%s.%s', expected.relation_name, expected.column_name), ', ') into mismatch
       from (values
@@ -326,54 +331,9 @@ begin
                           and format_type(attribute_row.atttypid, attribute_row.atttypmod) = expected.type_name
                           and attribute_row.attnotnull = expected.not_null);
   end if;
-  if mismatch is null
-     and pg_temp.patient_entry_documents_shape('ehr.patient_attachment_extractions'::regclass)
-       is distinct from array['b5f232528db89ab9a49c64eb4dff18ec', 'cd808e4010fb29251c10af60e6ade7cc',
-                              'e5a41d7f2d45540f7e5808bd495248ca'] then
-    mismatch := 'the shape of ehr.patient_attachment_extractions (columns, CHECKs, indexes)';
-  end if;
-  if mismatch is null
-     and (select count(*) from pg_constraint constraint_row
-           where constraint_row.conrelid in ('ehr.patient_evidence_chunks'::regclass, 'ehr.staff_evidence_chunks'::regclass)
-             and constraint_row.contype = 'c' and constraint_row.convalidated
-             and constraint_row.conname = 'patient_evidence_chunks_source_kind_check'
-             and md5(pg_get_constraintdef(constraint_row.oid)) = '392152e0fd4834262de048c7b9027151') <> 2 then
-    mismatch := 'patient_evidence_chunks_source_kind_check on ehr.patient_evidence_chunks and ehr.staff_evidence_chunks';
-  end if;
-  if mismatch is null
-     and (select count(*) from pg_constraint constraint_row
-           where constraint_row.conrelid = 'audit.events'::regclass and constraint_row.contype = 'c'
-             and constraint_row.convalidated
-             and (constraint_row.conname, md5(pg_get_constraintdef(constraint_row.oid))) in (
-               ('audit_actor_type_ck', 'd630642d19ec60d7d0cfab2d90533dba'),
-               ('audit_actor_facility_ck', 'd74856f4b11b9e7e378d1a586f3a284b'),
-               ('audit_platform_scope_ck', 'bc5f610696515dc7475eadde912e0a30'),
-               ('events_correlation_id_check', '9066882d9638362e3e51196825b0a764'),
-               ('events_outcome_check', '8ec48394933b68472efacffc62cfeda2'),
-               ('events_provenance_check', '6bf802bf3aa55c42b5c3752b204fbad1'),
-               ('events_details_check', '13e7eaeabe2055f5d8a517bf0fc75a88'),
-               ('events_action_check', 'a3aa891e6aa8e44df4b69cb2eaff7c10'))) <> 8 then
-    mismatch := 'the audit.events constraints the new rows must pass';
-  end if;
-  if mismatch is null
-     and (select count(*) from pg_trigger trigger_row
-           where trigger_row.tgrelid = 'audit.events'::regclass
-             and trigger_row.tgname = 'audit_platform_authority' and trigger_row.tgenabled = 'O'
-             and pg_get_triggerdef(trigger_row.oid) =
-               'CREATE TRIGGER audit_platform_authority BEFORE INSERT ON audit.events '
-               || 'FOR EACH ROW EXECUTE FUNCTION audit.authorize_platform_event()') <> 1 then
-    mismatch := 'the trigger audit_platform_authority';
-  end if;
-  if mismatch is null
-     and (not exists (select 1 from auth.roles role_row where role_row.code = 'document_scanner' and role_row.active)
-       or (select array_agg(grant_row.permission_code order by grant_row.permission_code)
-             from auth.role_permissions grant_row where grant_row.role_code = 'document_scanner')
-          is distinct from array['ehr.document.scan']) then
-    mismatch := 'the document_scanner role (active, granting exactly ehr.document.scan)';
-  end if;
   if mismatch is not null then
     raise exception using errcode = '55000',
-      message = format('0183: an object this migration relies on differs from 0001-0181: %s', mismatch);
+      message = format('0183: an object this migration relies on differs from 0001-0171 and 0181: %s', mismatch);
   end if;
   -- e. Privileges, never through a superuser's bypass (production's
   -- migrator has none).
@@ -429,23 +389,137 @@ begin
 end
 $$;
 
--- 1. The locks the new foreign keys take, up front and bounded.
-do $$
-declare attempt integer := 0;
+-- 1. The locks, up front, in one attempt of its own subtransaction, so an
+-- attempt that finds a table busy gives back what it took: the two chunk
+-- tables (section 7), identity.patients and ehr.patient_entries (the new
+-- foreign keys), and the four tables section 1b reads or prints.
+do $lock0183$
+declare
+  attempt integer := 0;
+  holding boolean := exists (
+    select 1 from pg_locks held
+      join pg_class relation on relation.oid = held.relation
+      join pg_namespace namespace on namespace.oid = relation.relnamespace
+     where held.pid = pg_backend_pid() and held.locktype = 'relation' and held.granted
+       and held.database = (select database_row.oid from pg_database database_row
+                             where database_row.datname = current_database())
+       and held.mode in ('ShareLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock')
+       and namespace.nspname <> 'migration');
 begin
   loop
     attempt := attempt + 1;
     begin
+      lock table ehr.patient_evidence_chunks, ehr.staff_evidence_chunks in access exclusive mode nowait;
       lock table identity.patients, ehr.patient_entries in share row exclusive mode nowait;
+      lock table audit.events, ehr.patient_attachment_extractions, auth.roles, auth.role_permissions
+        in access share mode nowait;
       exit;
     exception when lock_not_available then
+      if holding then
+        raise exception using errcode = '55P03',
+          message = '0183: ehr.patient_evidence_chunks, ehr.staff_evidence_chunks, identity.patients, ehr.patient_entries, '
+            || 'audit.events, ehr.patient_attachment_extractions, auth.roles or auth.role_permissions '
+            || 'is busy, and this transaction already holds an earlier migration''s locks, so it does not wait; '
+            || 'nothing applied; run the release again at a quieter time';
+      end if;
       if attempt >= 500 then
         raise exception using errcode = '55P03',
-          message = '0183: identity.patients or ehr.patient_entries stayed busy for 5 seconds; run the release again later';
+          message = '0183: ehr.patient_evidence_chunks, ehr.staff_evidence_chunks, identity.patients, ehr.patient_entries, '
+            || 'audit.events, ehr.patient_attachment_extractions, auth.roles or auth.role_permissions '
+            || 'stayed busy for 5 seconds; nothing applied; run the release again at a quieter time';
       end if;
       perform pg_sleep(0.01);
     end;
   end loop;
+end
+$lock0183$;
+
+-- A table's shape as LIKE ... INCLUDING DEFAULTS INCLUDING CONSTRAINTS
+-- INCLUDING INDEXES copies it: the md5 of its columns (name, type, NOT NULL,
+-- default, in order), of its CHECKs (name and definition) and of its indexes
+-- (unique, primary, method and columns; not their names). Pinned for
+-- 0068's ehr.patient_attachment_extractions in 1b and checked on the copy in 6.
+create function pg_temp.patient_entry_documents_shape(relation regclass)
+returns text[]
+language sql stable
+set search_path = pg_catalog, pg_temp
+as $$
+  select array[
+    md5(coalesce((select string_agg(format('%s %s %s %s', attribute_row.attname,
+                   format_type(attribute_row.atttypid, attribute_row.atttypmod), attribute_row.attnotnull,
+                   coalesce(pg_get_expr(default_row.adbin, default_row.adrelid), '')), ', ' order by attribute_row.attnum)
+                    from pg_attribute attribute_row
+                    left join pg_attrdef default_row
+                      on default_row.adrelid = attribute_row.attrelid and default_row.adnum = attribute_row.attnum
+                   where attribute_row.attrelid = relation and attribute_row.attnum > 0
+                     and not attribute_row.attisdropped), '')),
+    md5(coalesce((select string_agg(format('%s %s', constraint_row.conname, pg_get_constraintdef(constraint_row.oid)),
+                   '; ' order by constraint_row.conname)
+                    from pg_constraint constraint_row
+                   where constraint_row.conrelid = relation and constraint_row.contype = 'c'), '')),
+    md5(coalesce((select string_agg(format('%s %s %s', index_row.indisunique, index_row.indisprimary,
+                   regexp_replace(pg_get_indexdef(index_row.indexrelid), '^.* USING ', '')), '; '
+                   order by regexp_replace(pg_get_indexdef(index_row.indexrelid), '^.* USING ', ''))
+                    from pg_index index_row
+                   where index_row.indrelid = relation), ''))]
+$$;
+
+-- 1b. The shape the extractions table copies (0068's
+-- ehr.patient_attachment_extractions: columns, CHECKs, and the primary key the
+-- chat's reading writes through with on conflict), the CHECK this file writes
+-- through (the source-kind CHECK of both chunk tables, as 0181 left it), the
+-- audit rules the new rows pass, and the scanner role.
+do $$
+declare mismatch text;
+begin
+  if pg_temp.patient_entry_documents_shape('ehr.patient_attachment_extractions'::regclass)
+       is distinct from array['b5f232528db89ab9a49c64eb4dff18ec', 'cd808e4010fb29251c10af60e6ade7cc',
+                              'e5a41d7f2d45540f7e5808bd495248ca'] then
+    mismatch := 'the shape of ehr.patient_attachment_extractions (columns, CHECKs, indexes)';
+  end if;
+  if mismatch is null
+     and (select count(*) from pg_constraint constraint_row
+           where constraint_row.conrelid in ('ehr.patient_evidence_chunks'::regclass, 'ehr.staff_evidence_chunks'::regclass)
+             and constraint_row.contype = 'c' and constraint_row.convalidated
+             and constraint_row.conname = 'patient_evidence_chunks_source_kind_check'
+             and md5(pg_get_constraintdef(constraint_row.oid)) = '392152e0fd4834262de048c7b9027151') <> 2 then
+    mismatch := 'patient_evidence_chunks_source_kind_check on ehr.patient_evidence_chunks and ehr.staff_evidence_chunks';
+  end if;
+  if mismatch is null
+     and (select count(*) from pg_constraint constraint_row
+           where constraint_row.conrelid = 'audit.events'::regclass and constraint_row.contype = 'c'
+             and constraint_row.convalidated
+             and (constraint_row.conname, md5(pg_get_constraintdef(constraint_row.oid))) in (
+               ('audit_actor_type_ck', 'd630642d19ec60d7d0cfab2d90533dba'),
+               ('audit_actor_facility_ck', 'd74856f4b11b9e7e378d1a586f3a284b'),
+               ('audit_platform_scope_ck', 'bc5f610696515dc7475eadde912e0a30'),
+               ('events_correlation_id_check', '9066882d9638362e3e51196825b0a764'),
+               ('events_outcome_check', '8ec48394933b68472efacffc62cfeda2'),
+               ('events_provenance_check', '6bf802bf3aa55c42b5c3752b204fbad1'),
+               ('events_details_check', '13e7eaeabe2055f5d8a517bf0fc75a88'),
+               ('events_action_check', 'a3aa891e6aa8e44df4b69cb2eaff7c10'))) <> 8 then
+    mismatch := 'the audit.events constraints the new rows must pass';
+  end if;
+  if mismatch is null
+     and (select count(*) from pg_trigger trigger_row
+           where trigger_row.tgrelid = 'audit.events'::regclass
+             and trigger_row.tgname = 'audit_platform_authority' and trigger_row.tgenabled = 'O'
+             and pg_get_triggerdef(trigger_row.oid) =
+               'CREATE TRIGGER audit_platform_authority BEFORE INSERT ON audit.events '
+               || 'FOR EACH ROW EXECUTE FUNCTION audit.authorize_platform_event()') <> 1 then
+    mismatch := 'the trigger audit_platform_authority';
+  end if;
+  if mismatch is null
+     and (not exists (select 1 from auth.roles role_row where role_row.code = 'document_scanner' and role_row.active)
+       or (select array_agg(grant_row.permission_code order by grant_row.permission_code)
+             from auth.role_permissions grant_row where grant_row.role_code = 'document_scanner')
+          is distinct from array['ehr.document.scan']) then
+    mismatch := 'the document_scanner role (active, granting exactly ehr.document.scan)';
+  end if;
+  if mismatch is not null then
+    raise exception using errcode = '55000',
+      message = format('0183: an object this migration relies on differs from 0001-0171 and 0181: %s', mismatch);
+  end if;
 end
 $$;
 
@@ -1231,7 +1305,7 @@ begin
   if mismatch is not null then
     mismatch := format('owner, forced row-level security or policies of %s', mismatch);
   end if;
-  -- The extractions copy has the shape pinned on its source in 0d.
+  -- The extractions copy has the shape pinned on its source in 1b.
   if mismatch is null
      and pg_temp.patient_entry_documents_shape('ehr.patient_entry_document_extractions'::regclass)
        is distinct from array['b5f232528db89ab9a49c64eb4dff18ec', 'cd808e4010fb29251c10af60e6ade7cc',
@@ -1243,7 +1317,7 @@ begin
       into mismatch
       from (values
         ('ehr.create_my_patient_entry_document_intent(uuid,text,text,bigint,text,text,text,text,text)', true,
-         '8e91b4c8d76342d55f07500b74c44491'),
+         'c2fe223abc1d100ebd6c4709ce076a8e'),
         ('ehr.complete_my_patient_entry_document(uuid,uuid,text,bigint,text)', true,
          '0ad3ce2c7d4ed33cbc908274a45fd209'),
         ('ehr.resolve_patient_entry_document_scan_target(text,text,text,text)', true,
@@ -1263,7 +1337,7 @@ begin
     select string_agg(format('%s md5 %s', expected.proc, coalesce(md5(proc.prosrc), 'none (missing)')), '; ')
       into mismatch
       from (values
-        ('ehr.create_my_patient_entry(text,text,text,date,text,text,text)', '280b73ca5151f73ffac6256bf81110af'),
+        ('ehr.create_my_patient_entry(text,text,text,date,text,text,text)', 'b63ff4ec7b714415a029ae4cbb617f7a'),
         ('ehr.withdraw_my_patient_entry(uuid)', '172d17d8abb9d237ba4fa6fd06ddeb21'),
         ('ehr.resolve_document_scan_target(text,text,text,text)', 'cb5d1557133df9bb91602b0391e63483'),
         ('ehr.list_documents_awaiting_scan(integer,integer,text)', 'a608c387d89ab3d6940e75cdc9fa8053'),
@@ -1271,6 +1345,8 @@ begin
         ('ehr.imported_record_read_context(uuid)', 'eabd4af535ecf91508eae6003836e427'),
         ('ehr.context_allows(uuid,uuid,text)', '75016690184a80bd246c365b4d108082'),
         ('identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamptz)', '732d11892dd4e27e1ff9093ae3b7de5a'),
+        ('identity.records_processing_direct_care_cover(uuid,text,uuid,uuid,text,timestamptz)',
+         '6928763d3b69f0e4b4acf96a6a255736'),
         ('identity.has_active_membership(text,uuid,uuid)', 'bb52953ef1cd08527db61230a671859e'),
         ('platform.reject_mutation()', '398738f39f6eebed2c54da5009495def'))
            expected(proc, digest)
@@ -1283,27 +1359,8 @@ begin
 end
 $$;
 
--- 7. Chat evidence, last: the lock on both chunk tables, up front and
--- bounded, then the source-kind CHECK written through with
--- patient_entry_document.
-do $$
-declare attempt integer := 0;
-begin
-  loop
-    attempt := attempt + 1;
-    begin
-      lock table ehr.patient_evidence_chunks, ehr.staff_evidence_chunks in access exclusive mode nowait;
-      exit;
-    exception when lock_not_available then
-      if attempt >= 500 then
-        raise exception using errcode = '55P03',
-          message = '0183: the chat search tables stayed busy for 5 seconds; run the release again later';
-      end if;
-      perform pg_sleep(0.01);
-    end;
-  end loop;
-end
-$$;
+-- 7. Chat evidence, last: the source-kind CHECK written through with
+-- patient_entry_document, on both chunk tables (locked in section 1).
 alter table ehr.patient_evidence_chunks
   drop constraint patient_evidence_chunks_source_kind_check,
   add constraint patient_evidence_chunks_source_kind_check check (source_kind in ('note', 'encounter', 'diagnosis',

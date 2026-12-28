@@ -14,7 +14,8 @@
 --      by hid_document_scanner alone, the guard by nobody; every command
 --      SECURITY DEFINER on pg_catalog, pg_temp; the scanner role reads no
 --      table and runs no patient command, the EHR runtime no scanner command.
---   2. The patient opens, uploads and confirms a file and reads it back;
+--   2. The patient opens, uploads and confirms a file and reads it back (on a
+--      test, and on a scan, type imaging);
 --      another patient's file is refused (their record, their file, their
 --      read); a revoked session and a missing correlation id are refused.
 --   3. Replays: before the confirm the same file (replayed), after it
@@ -45,7 +46,8 @@
 --      tables; ehr-api's cleanup statement (withdrawnPatientEntryDocumentChunksSql)
 --      deletes a removed record's file vectors under the patient's
 --      row-level security and keeps an available file's.
---  11. Audit: action names, the patient actor, numbers only (never a name).
+--  11. Audit: action names, the patient actor, numbers only (never a name). The
+--      doctor's download is a view in the patient's access log.
 set plpgsql.variable_conflict = error;
 begin;
 set constraints all deferred;
@@ -199,10 +201,10 @@ create function pg_temp.as_p(n integer, correlation text) returns void language 
     'e7a10000-0000-4000-8000-00000000000' || n, 'e7f10000-0000-4000-8000-00000000000' || n,
     'e7b10000-0000-4000-8000-00000000000' || n, correlation);
 $$;
-create function pg_temp.add_entry(title text) returns uuid language plpgsql as $$
+create function pg_temp.add_entry(title text, kind text default 'test') returns uuid language plpgsql as $$
 declare answer record;
 begin
-  select * into answer from ehr.create_my_patient_entry('test', title, null, date '2026-10-20', null, null,
+  select * into answer from ehr.create_my_patient_entry(kind, title, null, date '2026-10-20', null, null,
     md5(title || clock_timestamp()::text) || md5(title));
   if answer.outcome <> 'created' then raise exception 'Adding the entry %: %', title, answer.outcome; end if;
   return answer.entry_id;
@@ -242,7 +244,7 @@ create temporary table e7_ids (name text primary key, id uuid not null);
 grant all on e7_ids to public;
 grant execute on function pg_temp.as_ehr_patient(text, text, text, text, text),
   pg_temp.as_staff(text, text, text, text, text), pg_temp.as_scanner(text), pg_temp.sqlstate_of(text),
-  pg_temp.as_p(integer, text), pg_temp.add_entry(text),
+  pg_temp.as_p(integer, text), pg_temp.add_entry(text, text),
   pg_temp.intent(uuid, text, text, bigint, text, text, text, text), pg_temp.open_file(uuid, integer, integer),
   pg_temp.complete(uuid, uuid, text, bigint, text), pg_temp.vector() to public;
 
@@ -317,7 +319,7 @@ begin
   perform pg_temp.as_p(1, 'e7-entry-0001');
   entry_s := pg_temp.add_entry('Malaria test');
   perform pg_temp.as_p(1, 'e7-entry-0002');
-  entry_s2 := pg_temp.add_entry('Chest film');
+  entry_s2 := pg_temp.add_entry('Chest film', 'imaging');
   perform pg_temp.as_p(4, 'e7-entry-0003');
   entry_o := pg_temp.add_entry('Ola''s record');
   insert into e7_ids values ('entry_s', entry_s), ('entry_s2', entry_s2), ('entry_o', entry_o);
@@ -574,6 +576,11 @@ begin
   perform pg_temp.as_p(1, 'e7-withdraw-0001');
   select id into hidden from ehr.patient_entry_documents where entry_id = entry_s2 and size_bytes = 1;
   insert into e7_ids values ('hidden', hidden);
+  -- The PDF on this scan (type imaging) is confirmed first, as a file on a test is.
+  insert into e7_ids select 'scan_pdf', id from ehr.patient_entry_documents where entry_id = entry_s2 and size_bytes = 10485760;
+  if pg_temp.complete(entry_s2, (select id from e7_ids where name = 'scan_pdf'), 'e7-version-p', 10485760, repeat('b', 64)) <> 'uploaded|uploaded|pending' then
+    raise exception 'A file on a scan was not confirmed';
+  end if;
   if (select outcome from ehr.withdraw_my_patient_entry(entry_s2)) <> 'withdrawn' then raise exception 'Removing S2'; end if;
   perform pg_temp.as_p(1, 'e7-withdraw-0002');
   if exists (select 1 from ehr.patient_entry_documents where entry_id = entry_s2)
@@ -629,10 +636,12 @@ begin
        <> '55000 Only an uploaded document can be scanned' then
     raise exception 'The resolve''s refusals are not 0105''s';
   end if;
-  -- The work list: the confirmed file only (never an initiated one), no patient.
-  if (select string_agg(document_id::text, ',') from ehr.list_patient_entry_documents_awaiting_scan(0, 100, 'e7-scan-0001'))
-     is distinct from file_s::text then
-    raise exception 'The work list is not the one confirmed file';
+  -- The work list: the confirmed files only (never an initiated one), no
+  -- patient. A removed record's file is kept, so it is scanned as well.
+  if (select array_agg(document_id order by document_id)
+        from ehr.list_patient_entry_documents_awaiting_scan(0, 100, 'e7-scan-0001'))
+     is distinct from (select array_agg(id order by id) from e7_ids where name in ('file_s', 'scan_pdf')) then
+    raise exception 'The work list is not the two confirmed files';
   end if;
   -- Append: scan_started, a replay of it, then clean.
   if pg_temp.sqlstate_of(format($q$select ehr.append_patient_entry_document_scan_event(%L, 'e7-version-1', %L,
@@ -671,8 +680,11 @@ begin
        <> '55000 Document object scan has already reached a terminal result' then
     raise exception 'A terminal result was not final';
   end if;
+  perform ehr.append_patient_entry_document_scan_event((select id from e7_ids where name = 'scan_pdf'), 'e7-version-p',
+    repeat('b', 64), 'rejected', null, 'aws-guardduty-malware-protection-s3', '1.0', 'malware', 'e7-scan-reject-00000002',
+    'e7-scan-0001');
   if exists (select 1 from ehr.list_patient_entry_documents_awaiting_scan(0, 100, 'e7-scan-0001')) then
-    raise exception 'A clean file is still listed';
+    raise exception 'A clean or a rejected file is still listed';
   end if;
   -- The scanner role reads no table and runs no patient command.
   if pg_temp.sqlstate_of('select 1 from ehr.patient_entry_documents') not like '42501%'
@@ -912,6 +924,33 @@ begin
         and actor_type = 'workload');
   end if;
 end $$;
+
+-- 11 (cont.) The doctor's download as ClinicalRepository records it
+-- (ehr.document.download on a patient-entry-document) is a view by the named
+-- clinician at the facility in the patient's access log; the patient's own
+-- uploads and the virus scan are not in it.
+insert into audit.events (correlation_id, actor_type, actor_subject, actor_account_id, actor_membership_id,
+  organization_id, facility_id, patient_id, action, outcome, resource_type, resource_id, purpose_of_use,
+  provenance, source_system, details)
+select 'e7-staff-download', 'staff', 'staff:e7-doctor', 'e7a10000-0000-4000-8000-000000000006',
+  'e7d30000-0000-4000-8000-000000000001', 'e7d10000-0000-4000-8000-000000000001',
+  'e7d10000-0000-4000-8000-000000000002', 'e7b10000-0000-4000-8000-000000000001', 'ehr.document.download', 'success',
+  'patient-entry-document', id::text, 'direct-care', 'application', 'ehr-api', '{}'
+  from e7_ids where name = 'file_s';
+set local role hid_identity_api_runtime;
+select pg_temp.as_p(1, 'e7-access-log-0001');
+do $$
+declare log jsonb;
+begin
+  log := identity.patient_self_access_log('patient:e7a10000-0000-4000-8000-000000000001',
+    'e7f10000-0000-4000-8000-000000000001', 50, null, null) -> 'events';
+  if (select string_agg(format('%s|%s|%s|%s', entry ->> 'action', entry ->> 'actorKind', entry ->> 'actorName',
+        entry ->> 'facilityName'), ';') from jsonb_array_elements(log) entry where entry ->> 'action' in ('viewed', 'changed'))
+     is distinct from 'viewed|clinician|Files Doctor|Files Test Hospital' then
+    raise exception 'The doctor''s download is not the one view in the access log: %', log;
+  end if;
+end $$;
+reset role;
 
 do $$ begin raise notice 'Patient entry documents suite: passed'; end $$;
 rollback;

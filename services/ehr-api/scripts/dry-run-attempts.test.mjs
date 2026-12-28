@@ -420,6 +420,46 @@ test('0181\'s two busy refusals, read from the file, name the four tables and ar
   }
 });
 
+// 0183 (photos and files on those records): one NOWAIT attempt on the two chat search tables, identity.patients,
+// ehr.patient_entries and the four tables it reads or prints, before anything is created or printed; both refusals name
+// the eight tables and are retried. The preconditions (55000) are not.
+test('0183\'s two busy refusals, read from the file, name the eight tables and are retried', async () => {
+  const file = '0183_patient_entry_documents.sql';
+  const refusals = await busyRefusalsOf(file);
+  const tables = 'ehr.patient_evidence_chunks, ehr.staff_evidence_chunks, identity.patients, ehr.patient_entries, '
+    + 'audit.events, ehr.patient_attachment_extractions, auth.roles or auth.role_permissions';
+  assert.deepEqual(refusals, [
+    `0183: ${tables} is busy, and this transaction already holds an earlier migration's locks, so it does not wait; `
+      + `nothing applied; ${tail}`,
+    `0183: ${tables} stayed busy for 5 seconds; nothing applied; ${tail}`,
+  ]);
+  for (const message of refusals) {
+    assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55P03', message))), true, message);
+    assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55000', message))), false, message);
+    assert.equal(isBusyRefusal(new MigrationFileError('0117_recorded_allergies.sql',
+      databaseError('55P03', message))), false);
+  }
+  for (const refusal of ['0183: already applied', '0183: 0001-0171 and 0181 must be applied first']) {
+    assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55000', refusal))), false, refusal);
+  }
+  const sql = await readFile(path.join(scripts, '../database/migrations', file), 'utf8');
+  // The code without its comments (the header names what the code does).
+  const code = sql.split('\n').filter((line) => !line.trimStart().startsWith('--')).join('\n');
+  const chunks = code.indexOf('lock table ehr.patient_evidence_chunks, ehr.staff_evidence_chunks in access exclusive '
+    + 'mode nowait;');
+  const parents = code.indexOf('lock table identity.patients, ehr.patient_entries in share row exclusive mode nowait;');
+  const read = code.indexOf('lock table audit.events, ehr.patient_attachment_extractions, auth.roles, '
+    + 'auth.role_permissions\n        in access share mode nowait;');
+  const handler = code.indexOf('exception when lock_not_available then', read);
+  assert.ok(chunks > 0 && chunks < parents && parents < read && read < handler, 'the eight tables in one attempt');
+  assert.equal(code.split('lock table ').length - 1, 3, 'no other lock statement');
+  // Nothing of the file exists, and nothing is changed or printed, before the locks.
+  for (const change of ['create table ', 'create function ehr.', 'create view ', 'create trigger ', 'alter table ',
+    'pg_get_constraintdef(', 'pg_get_triggerdef(', 'pg_get_indexdef(', 'from auth.roles ']) {
+    assert.ok(handler < code.indexOf(change), `${change.trim()} after the locks`);
+  }
+});
+
 test('anything else is not retried', () => {
   const file = '0131_own_facility_patient_access.sql';
   for (const error of [

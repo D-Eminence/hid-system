@@ -3,9 +3,9 @@
   "backward_compatible": true,
   "reviewed_by": "",
   "review_reference": "",
-  "evidence": "UNSIGNED: 0183_patient_entry_documents.sql at 748a8337305293eb0c9b63ddb22af74d8507a71aa072d94748a9cc40799d4691 and runtime-grants.sql at acdac667c9e3c7a96c3792d35c5f2455fa3b8e94ec6a1ed1a07af5ce17cf7f80: photos and files on the records patients add themselves (0181), first written as 0117 and renumbered 0183. Its preconditions are measured on 0001-0171 and 0181 in the next commit.",
+  "evidence": "UNSIGNED: 0183_patient_entry_documents.sql at c61203b771a495f7aeeab7346e541553ee1025a687ede835b8f34b84f158af86 and runtime-grants.sql at acdac667c9e3c7a96c3792d35c5f2455fa3b8e94ec6a1ed1a07af5ce17cf7f80: photos and files on the records patients add themselves (0181), first written as 0117 and renumbered 0183. Its preconditions are measured on staging a32fc596 (0001-0171) with 0181 applied on top, 28 December 2026; the full evidence follows with this branch's last commit.",
   "files": {
-    "services/ehr-api/database/migrations/0183_patient_entry_documents.sql": "748a8337305293eb0c9b63ddb22af74d8507a71aa072d94748a9cc40799d4691",
+    "services/ehr-api/database/migrations/0183_patient_entry_documents.sql": "c61203b771a495f7aeeab7346e541553ee1025a687ede835b8f34b84f158af86",
     "services/ehr-api/database/runtime-grants.sql": "acdac667c9e3c7a96c3792d35c5f2455fa3b8e94ec6a1ed1a07af5ce17cf7f80"
   }
 }

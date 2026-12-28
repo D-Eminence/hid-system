@@ -198,7 +198,7 @@ const acceptedMigrations = new Map([
   ['0181_patient_entries.sql', '9ab7af19db98e530df4a035d3407137dc784568852b9671e587b4eb3408c8959'],
   // Photos and files on those records, first written as 0117 and booked as 0183 (0182 belongs to another change and is not
   // here; re-measured at its turn), unsigned.
-  ['0183_patient_entry_documents.sql', '748a8337305293eb0c9b63ddb22af74d8507a71aa072d94748a9cc40799d4691'],
+  ['0183_patient_entry_documents.sql', 'c61203b771a495f7aeeab7346e541553ee1025a687ede835b8f34b84f158af86'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

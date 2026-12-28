@@ -1215,6 +1215,126 @@ begin
 end
 $$;
 
+-- Photos and files on those records (0183), once 0183 is applied: exactly the
+-- grants 0183 and its block of runtime-grants.sql give, for the same reason as
+-- 0181's above. A grants file without that block run after 0183 would take
+-- away the EHR runtime's reads and its two commands, and the document
+-- scanner's three: the records page, uploads, the clinician's download and the
+-- virus scan of these files would fail. Before 0183 nothing is asked, and a
+-- database with only part of 0183 fails.
+do $$
+declare
+  runtimes constant text[] := array['hid_identity_runtime', 'hid_pharmacy_runtime', 'hid_lab_runtime',
+    'hid_ocr_runtime', 'hid_ocr_worker', 'hid_outreach_runtime', 'hid_notification_runtime', 'hid_event_dispatcher'];
+  patient_commands constant text[] := array[
+    'ehr.create_my_patient_entry_document_intent(uuid,text,text,bigint,text,text,text,text,text)',
+    'ehr.complete_my_patient_entry_document(uuid,uuid,text,bigint,text)'];
+  scanner_commands constant text[] := array[
+    'ehr.resolve_patient_entry_document_scan_target(text,text,text,text)',
+    'ehr.list_patient_entry_documents_awaiting_scan(integer,integer,text)',
+    'ehr.append_patient_entry_document_scan_event(uuid,text,text,text,text,text,text,text,text,text)'];
+  guard constant text := 'ehr.patient_entry_documents_guard()';
+  callers constant text[] := array['hid_ehr_runtime', 'hid_schema_test_runtime'];
+  readable constant text[] := array['ehr.patient_entry_documents', 'ehr.patient_entry_document_scan_events',
+    'ehr.patient_entry_documents_effective'];
+  extractions constant text := 'ehr.patient_entry_document_extractions';
+  role_name text;
+  signature text;
+  relation_name text;
+  wanted text;
+  owner_oid oid;
+  grantee_names text[];
+  expected_names text[];
+begin
+  if not exists (select 1 from unnest(readable || extractions) as name where to_regclass(name) is not null)
+     and not exists (select 1 from unnest(patient_commands || scanner_commands || guard) as name
+                      where to_regprocedure(name) is not null) then
+    return;
+  end if;
+  foreach relation_name in array readable || extractions loop
+    if to_regclass(relation_name) is null then
+      raise exception 'patient files: % is missing (only part of 0183 applied?)', relation_name;
+    end if;
+  end loop;
+  foreach signature in array patient_commands || scanner_commands || guard loop
+    if to_regprocedure(signature) is null then
+      raise exception 'patient files: % is missing (only part of 0183 applied?)', signature;
+    end if;
+  end loop;
+
+  -- The grants: both callers read the files, their scans and the view and run the patient's two commands; the EHR
+  -- runtime writes the chat's readings; the scanner runs its three.
+  foreach role_name in array callers loop
+    foreach relation_name in array readable loop
+      if not has_table_privilege(role_name, relation_name, 'SELECT') then
+        raise exception 'patient files: % lacks SELECT on % (a runtime-grants.sql without 0183''s block, after 0183?)',
+          role_name, relation_name;
+      end if;
+    end loop;
+    foreach signature in array patient_commands loop
+      if not has_function_privilege(role_name, signature, 'EXECUTE') then
+        raise exception 'patient files: % cannot execute % (a runtime-grants.sql without 0183''s block, after 0183?)',
+          role_name, signature;
+      end if;
+    end loop;
+  end loop;
+  foreach wanted in array array['SELECT', 'INSERT', 'UPDATE'] loop
+    if not has_table_privilege('hid_ehr_runtime', extractions, wanted) then
+      raise exception 'patient files: hid_ehr_runtime lacks % on % (a runtime-grants.sql without 0183''s block, after 0183?)',
+        wanted, extractions;
+    end if;
+  end loop;
+  foreach signature in array scanner_commands loop
+    if not has_function_privilege('hid_document_scanner', signature, 'EXECUTE') then
+      raise exception 'patient files: hid_document_scanner cannot execute % (a runtime-grants.sql without 0183''s block, after 0183?)',
+        signature;
+    end if;
+  end loop;
+
+  -- And no one else: no other direct EXECUTE grant (PUBLIC included), none on the guard, and no other runtime
+  -- through membership.
+  foreach signature in array patient_commands || scanner_commands || guard loop
+    select coalesce(array_agg(names.name order by names.name), '{}'::text[]) into grantee_names
+      from (select case when acl.grantee = 0 then 'PUBLIC' else acl.grantee::regrole::text end as name
+              from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
+             where proc.oid = signature::regprocedure and acl.privilege_type = 'EXECUTE'
+               and acl.grantee <> proc.proowner) names;
+    expected_names := case when signature = any (patient_commands) then callers
+      when signature = any (scanner_commands) then array['hid_document_scanner'] else '{}'::text[] end;
+    if grantee_names is distinct from expected_names then
+      raise exception 'patient files: EXECUTE on % is held by %, not by % as 0183 grants it',
+        signature, grantee_names, expected_names;
+    end if;
+    foreach role_name in array runtimes loop
+      if has_function_privilege(role_name, signature, 'EXECUTE') then
+        raise exception 'patient files: % may execute %, which 0183 does not grant it', role_name, signature;
+      end if;
+    end loop;
+  end loop;
+
+  -- The tables: no runtime writes the files or their scans (only the commands do, as their owner), the EHR runtime
+  -- alone writes the readings (never deletes one), and none but the two callers (and their login roles, members)
+  -- reads anything here, the scanner included.
+  foreach relation_name in array readable || extractions loop
+    select relation.relowner into owner_oid from pg_class relation where relation.oid = relation_name::regclass;
+    if exists (select 1 from pg_roles role_row
+                where role_row.rolname like 'hid\_%' and not role_row.rolsuper
+                  and not pg_has_role(role_row.oid, owner_oid, 'MEMBER')
+                  and (has_table_privilege(role_row.oid, relation_name, 'DELETE,TRUNCATE,REFERENCES,TRIGGER')
+                       or has_any_column_privilege(role_row.oid, relation_name, 'REFERENCES')
+                       or ((has_table_privilege(role_row.oid, relation_name, 'INSERT,UPDATE')
+                            or has_any_column_privilege(role_row.oid, relation_name, 'INSERT,UPDATE'))
+                           and not (relation_name = extractions and pg_has_role(role_row.oid, 'hid_ehr_runtime', 'MEMBER')))
+                       or (has_table_privilege(role_row.oid, relation_name, 'SELECT')
+                           and not pg_has_role(role_row.oid, 'hid_ehr_runtime', 'MEMBER')
+                           and not (relation_name <> extractions
+                                    and pg_has_role(role_row.oid, 'hid_schema_test_runtime', 'MEMBER'))))) then
+      raise exception 'patient files: a runtime role holds a privilege on % that 0183 does not grant it', relation_name;
+    end if;
+  end loop;
+end
+$$;
+
 select
   rolname,
   rolcanlogin,
