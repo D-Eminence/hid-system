@@ -9,8 +9,8 @@ import { type LabOwnProgress, type PharmacyOwnProgress,
 import { emergencyAllergies, type EmergencyAllergies } from '../allergies/allergy-reader';
 import { calendarDate } from '../shared/calendar-date';
 import { ClinicalRepository } from '../shared/clinical.repository';
-import { chartRecordIds, LINKED_RECORD_IDS_SQL, linkedSql, mergedReadDetails,
-  patientRecordLink } from '../shared/patient-record-ids';
+import { chartRecordIds, LINKED_RECORD_IDS_SQL, linkedRecordIds, linkedSql,
+  mergedReadDetails } from '../shared/patient-record-ids';
 import { type LatestVitals, readLatestVitals } from '../vitals/vitals.service';
 
 /*
@@ -319,24 +319,21 @@ export class ChartSummaryService {
   /**
    * The EHR's own sections, inside the one authorized transaction (row-level
    * security applies), and the records linked to the chart (ID-8b): every
-   * list reads through the link where the transaction's database has it
-   * (0175, as the transaction's opening statement found), else the chart
-   * patient alone.
+   * list reads through the link when a record is linked, else (and where the
+   * transaction's database has no link, before 0175) the chart patient alone.
    */
   private async readLocal(client: PoolClient, context: DataAccessContext, patientId: string,
     wanted: ReadonlySet<ChartSection>, emergency: boolean): Promise<LocalRead> {
     const facilityId = context.facilityId;
-    const linked = patientRecordLink(client);
+    // Asked first: without a linked record each list reads the chart patient alone, and stops at its limit.
+    const sourcePatientIds = await linkedRecordIds(client, patientId);
+    const linked = sourcePatientIds.length > 0;
     const list = async <Row extends QueryResultRow & FromMergedRecord>(sql: string, limit: number):
       Promise<ChartList<Row>> => {
       const rows = (await client.query<Row>(linkedSql(sql, linked), [patientId, facilityId, limit + 1])).rows;
       return { items: rows.slice(0, limit).map((row) => ({ ...row, fromMergedRecord: row.fromMergedRecord === true })),
         more: rows.length > limit };
     };
-    const sourcePatientIds = linked
-      ? (await client.query<{ sourcePatientIds: string[] | null }>(MERGED_RECORDS_SQL, [patientId])).rows[0]
-        ?.sourcePatientIds ?? []
-      : [];
     const value: LocalSections = {};
     if (wanted.has('recentVisits')) {
       value.recentVisits = await list<VisitRow>(emergency ? EMERGENCY_VISITS_SQL : RECENT_VISITS_SQL,
