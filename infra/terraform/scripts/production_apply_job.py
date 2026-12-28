@@ -62,6 +62,8 @@ CHANGES = {
 # The only arguments whose new value may be "known after apply": AWS or Terraform fills them in.
 FILLED_IN = {'arn', 'arn_without_revision', 'id', 'revision', 'enable_fault_injection', 'task_definition', 'output',
              'evaluate_low_sample_count_percentiles', 'apply_on_transformed_logs'}
+# AWS overwrites an alarm or a log filter when a new one has the same name.
+NAMES = {'aws_cloudwatch_metric_alarm': ('alarm_name',), 'aws_cloudwatch_log_metric_filter': ('log_group_name', 'name')}
 TOKEN_AGENT = 'workload-token-agent'
 FEWER_TASKS = 'would run fewer tasks'
 ADDRESS = re.compile(r'[A-Za-z0-9_.-]+(?:\[(?:[0-9]+|"[A-Za-z0-9_.:/-]+")\][A-Za-z0-9_.-]*)*')
@@ -223,6 +225,41 @@ def judge(row, index):
     return name, sorted(differs-{'container_definitions'})+inside or ['a new revision, no setting differs']
 
 
+def configured(module, path=''):
+    """Address, without keys -> resource, from the configuration that the plan was made of."""
+    found = {path+row['address']: row for row in module.get('resources') or []}
+    for name, call in (module.get('module_calls') or {}).items(): found |= configured(call['module'], path+'module.'+name+'.')
+    return found
+
+
+def judge_beside(row, rows, resources):
+    """Refuse what an allowed row shows only next to the rest of the plan."""
+    kind, change = row['type'], row['change']
+    after = change.get('after') or {}
+    if kind in NAMES and change['actions'] == ['create']:
+        others = [r['change'] for r in rows if r is not row and r.get('type') == kind]
+        name = [after.get(key) for key in NAMES[kind]]
+        allow(all(name) and name not in [[(other.get('after') or {}).get(key) for key in NAMES[kind]] for other in others],
+              'it has no name, or the name of another one, which it would replace')
+        if kind == 'aws_cloudwatch_metric_alarm':
+            topics = {arn for other in others for arn in (other.get('before') or {}).get('alarm_actions') or [] if arn.startswith('arn:aws:sns:')}
+            told = [arn for key in ('alarm_actions', 'ok_actions', 'insufficient_data_actions') for arn in after.get(key) or []]
+            allow(set(told) <= topics, 'it tells something else than a topic that alarms tell now')
+    if kind == 'aws_ecs_service':
+        # A service runs the task definition with its own name and key, never another one or an old revision.
+        address = row['address'].replace('aws_ecs_service.', 'aws_ecs_task_definition.', 1)
+        task = next((r['change'] for r in rows if r.get('address') == address), None)
+        allow(task, 'its task definition is not in the plan')
+        if change['after_unknown'].get('task_definition'):
+            service = resources.get(re.sub(r'\[[^]]*]', '', row['address'])) or {}
+            used = service.get('expressions', {}).get('task_definition', {}).get('references')
+            allow(sorted(task['actions']) == ['create', 'delete'], 'its new revision is unknown, but its task definition does not change')
+            allow(sorted(used or []) == ['aws_ecs_task_definition.'+service['name'], 'each.key'], 'it uses another task definition')
+        else:
+            arn = (task.get('after') or {}).get('arn')
+            allow(arn and after.get('task_definition') == arn, 'it uses another task definition or an old revision')
+
+
 class Inspection:
     """Sees the plan inside the helper, before it writes a manifest or applies."""
     def __init__(self):
@@ -232,6 +269,9 @@ class Inspection:
 
     def __call__(self, plan, index):
         require(not plan.get('errored') and plan.get('complete', True) and not plan.get('deferred_changes'), 'PLAN_INCOMPLETE')
+        module = (plan.get('configuration') or {}).get('root_module')
+        require(module is not None, 'PLAN_INCOMPLETE')
+        resources = configured(module)
         self.seen, self.drift = True, len(plan.get('resource_drift') or [])
         self.outputs = sum(row.get('actions') != ['no-op'] for row in (plan.get('output_changes') or {}).values())
         self.failed_checks = sum(row.get('status') not in ('pass', 'unknown') for row in plan.get('checks') or [])
@@ -242,9 +282,14 @@ class Inspection:
             actions = row.get('change', {}).get('actions')
             moved = row.get('previous_address') or row.get('deposed') or row.get('change', {}).get('importing')
             if not moved and (row.get('mode'), actions) in (('managed', ['no-op']), ('data', ['no-op']), ('data', ['read'])): continue
-            try: self.allowed.append((*judge(row, index), row['address']))
+            try:
+                found = judge(row, index)
+                judge_beside(row, rows, resources)
+                self.allowed.append((*found, row['address']))
             except Refused as reason: self.refused.append((row.get('address'), str(reason)))
             except (KeyError, TypeError, ValueError, AttributeError): self.refused.append((row.get('address'), 'not recognised'))
+        # The resource rows do not show a provisioner, and it would run with the apply role.
+        self.refused += [(address, 'it has a provisioner, which runs a program') for address, r in resources.items() if 'provisioners' in r]
         self.refused += [('an action', 'actions are not on the list')
                          for key in ('action_invocations', 'deferred_action_invocations') for _ in plan.get(key) or []]
         only_tasks = all(reason == FEWER_TASKS for _, reason in self.refused)

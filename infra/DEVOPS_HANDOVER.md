@@ -196,21 +196,25 @@ Routine changes only:
   variables, never their values. Any other change is refused: the set of
   containers, command, entry point, user, secrets, mounts, volumes, roles, and
   anything on `workload-token-agent`.
-- **Services:** revision, grace period, rollout limits, and *more* tasks. A plan
-  that would leave a service with fewer tasks than it has now is refused:
+- **Services:** the new revision of the service's own task definition, never
+  another task definition or an old revision. Also the grace period, rollout
+  limits, and *more* tasks. A plan that would leave a service with fewer tasks than it has now is refused:
   autoscaling may have added them, and Terraform would take them away. Wait until
   the count is back, or apply from CloudShell if the lower count is wanted.
-- **Alarms:** new ones that notify somebody; on existing ones the threshold,
-  periods, statistic, comparison, missing-data rule and description. Not what an
-  alarm measures, whom it tells, or whether it is on.
+- **Alarms:** new ones that notify only a topic that existing alarms notify; on
+  existing ones the threshold, periods, statistic, comparison, missing-data rule
+  and description. Not what an alarm measures, whom it tells, or whether it is on.
 - **Log metric filters:** new ones only.
+- A new alarm or filter may not have the name of another one: AWS would replace
+  that one, while the plan only says `create`.
 - Target group health checks and deregistration delay, document upload CORS, and
   Terraform's own guard records.
 
 Everything else is refused when planning and stays in CloudShell: any deletion,
 anything on IAM, KMS, the database, bucket policies, backups, networks, Lambda or
 new services, a value that is "known after apply" where the approver should see
-it, and anything the script does not recognise. One such change in the plan stops
+it, a provisioner (it runs a program during the apply), and anything the script
+does not recognise. One such change in the plan stops
 the whole run; the end of the private `plan.txt` lists each one with the reason.
 Widening the list needs a reviewed change to both `CHANGES` in the script and
 `change_writes` in `infra/github-apply/main.tf`, and then the owner's CloudShell
@@ -253,27 +257,31 @@ Do these in order. Stop at the first one you cannot do.
 
    A separate reviewer account is **not** a substitute: anyone else who can use
    `D-Eminence` could remove that reviewer.
-2. **Set the approver, then have it reviewed.** In this order:
-   1. Push one commit to the pull request that sets `APPROVER_ID` in
+2. **Lock `dev`** with a repository *ruleset* (not a classic protection rule; the
+   job cannot see those).
+   - First merge the pull request that adds this job, still switched off. Then
+     merge or close the other open pull requests to `dev`, or have them opened
+     again from someone else's account. After the lock you cannot merge one that
+     `D-Eminence` opened: it needs your review, and you cannot approve your own.
+   - Require a pull request with 1 approval and code owner review, **dismiss stale
+     approvals when new commits are pushed** (otherwise a commit added after your
+     review merges on your old approval), block force pushes, and restrict
+     deletions. Leave the bypass list **empty**, also for the owner. The job
+     cannot read the bypass list, so check it yourself.
+   - Do not require the `validate` check: it runs only for infrastructure changes.
+   - Use the same ruleset for every branch that can deploy.
+   - `dev` must also match what is live, including the monitoring apply and
+     `production_capacity`, before the first run.
+3. **Set the approver**, in a new pull request to `dev`:
+   1. A teammate opens it **from their own account**. It sets `APPROVER_ID` in
       `production_apply_job.py` to your numeric GitHub user ID
       (`https://api.github.com/users/<login>`, field `id`) and puts the same
       number in `test_ships_switched_off` in `test_production_apply_job.py`. The
       checks fail until both agree.
-   2. A teammate reviews and approves the pull request **at that commit**. A
-      later push needs a new approval.
-   3. Lock `dev` (step 3), and only then merge.
-3. **Lock `dev`** with a repository *ruleset* (not a classic protection rule; the
-   job cannot see those). Require a pull request with 1 approval and code owner
-   review, **dismiss stale approvals when new commits are pushed** (otherwise a
-   commit added after your review merges on your old approval), block force
-   pushes, restrict deletions, and leave the bypass list **empty**, also for the
-   owner. The job cannot read the bypass list, so check it yourself. Do not require the `validate`
-   check: it runs only for infrastructure changes. Lock
-   `staging-novu-ci-20261005` too: it already deploys production. Then merge
-   this pull request. Before the lock, merge or close the other open pull
-   requests to `dev`, or have them opened again from someone else's account: you
-   cannot approve ones opened by `D-Eminence`. `dev` must also match what is live,
-   including the monitoring apply and `production_capacity`, before the first run.
+   2. You check the number, and approve the pull request at its last commit. A
+      later push needs a new approval. Do not push to it yourself.
+   3. Merge it. If GitHub does not let you, the pull request is not approved as
+      the lock asks: do not loosen the lock or add a bypass.
 4. **Create two GitHub environments**, `production-infrastructure-plan` and
    `production-infrastructure-apply`. For both: deployment branch `dev` only, and
    "Allow administrators to bypass" off. For `-apply` also: you as the only
@@ -410,6 +418,11 @@ aws s3 cp s3://health-identity-tfstate-a9a5ea0aaedf638c8a164acb43/health-identit
 - **Terraform runs code while planning, before Approve.** The pull request review
   is what protects against bad code on `dev`; the list on the page would not show
   it.
+- **The script knows only what the plan shows.** It does not see alarms or filters
+  made by hand, so it cannot tell that a new one has the same name. A service's
+  new revision has no number yet, so the script checks what the configuration
+  refers to, not the result. The review of `dev` covers both, and the helper
+  compares the running revisions after the apply.
 - **Treat both roles as powerful.** They can read the state, and the apply role
   can change what production runs. That is why `open_until` exists: keep it short.
 - **The apply role may hand ECS every role that this stack's task definitions

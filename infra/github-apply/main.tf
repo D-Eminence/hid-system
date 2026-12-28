@@ -157,7 +157,7 @@ locals {
     aws_s3_bucket_cors_configuration = [
       { Effect = "Allow", Action = "s3:PutBucketCORS", Resource = "arn:aws:s3:::hid-staging-documents-*" },
     ]
-    terraform_data = [] # Exists only in the state.
+    terraform_data = [] # Exists only in the state. The script refuses provisioners.
   }
   record = [
     { Effect = "Allow", Action = "s3:PutObject", Resource = [local.state, local.release_index] },

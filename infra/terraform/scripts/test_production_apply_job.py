@@ -29,6 +29,7 @@ CALLER = REPO/'.github/workflows/terraform.yml'
 APPROVER, COMMIT, KEY = 4242, 'a'*40, 'arn:aws:kms:eu-west-1:659225405023:key/2d4e52a0'
 SERVICE = 'module.application.aws_ecs_service.production["gateway"]'
 TASK = 'module.application.aws_ecs_task_definition.production["gateway"]'
+TOPIC = 'arn:aws:sns:eu-west-1:659225405023:SECRET'
 
 FAKE = '''#!%s -IS
 import json, os, pathlib, signal, sys, time
@@ -72,7 +73,7 @@ world["terraform"].append(args)
 if args == ["show", "-json"]:
     answer({"values": {"root_module": {"child_modules": [{"resources": [{"mode": "managed", "type": "aws_ecs_task_definition",
         "name": "production", "index": name, "values": {"arn": arn, "x": "SECRET"}} for name, arn in world["registered"].items()]}]}}})
-if args[0] == "show": answer(world["plans"].pop(0))
+if args[0] == "show": answer({"configuration": world["configuration"], **world["plans"].pop(0)})
 if args[0] == "output": answer(world["migration"])
 print("SECRET-stdout " + os.environ.get("TF_VAR_cloudflare_origin_secret", "")); print("SECRET-stderr", file=sys.stderr)
 if args[0] == world["cancel"]:
@@ -101,8 +102,27 @@ def row(address, kind, actions, before=None, after=None, unknown=None, **extra):
 
 
 def service(running=1, **changes):
-    before = {'desired_count': running, 'task_definition': 'SECRET-old', 'tags': {}, 'load_balancer': [{'port': 1}]}
+    before = {'desired_count': running, 'task_definition': 'SECRET-revision', 'tags': {}, 'load_balancer': [{'port': 1}]}
     return row(SERVICE, 'aws_ecs_service', ['update'], before, {**before, **changes}, {'load_balancer': [{}], 'tags': {}})
+
+
+def released(running=1, **changes):
+    """The service when its task definition is replaced in the same plan: the revision is not known yet."""
+    change = service(running, **changes)
+    del change['change']['after']['task_definition']; change['change']['after_unknown']['task_definition'] = True
+    return change
+
+
+def configuration(references=('aws_ecs_task_definition.production', 'each.key'), **extra):
+    """The part of the plan that shows the configuration, as Terraform 1.13 writes it."""
+    gateway = {'address': 'aws_ecs_service.production', 'mode': 'managed', 'type': 'aws_ecs_service', 'name': 'production',
+               'expressions': {'task_definition': {'references': list(references)}}}
+    guard = {'address': 'terraform_data.x', 'mode': 'managed', 'type': 'terraform_data', 'name': 'x', 'expressions': {}, **extra}
+    return {'root_module': {'module_calls': {'application': {'module': {'resources': [gateway],
+                'module_calls': {'inner': {'module': {'resources': [guard]}}}}}}}}
+
+
+def plan(*rows, **extra): return {'configuration': configuration(), 'resource_changes': list(rows), **extra}
 
 
 def containers(name='gateway', uri=None, agent=(), **changes):
@@ -136,14 +156,25 @@ def task(new=None, old=OLD, unknown=None, **changes):
 
 
 def alarm(actions=('update',), row_extra=(), **changes):
-    before = {'alarm_name': 'hid-x', 'actions_enabled': True, 'alarm_actions': ['SECRET-topic'], 'ok_actions': ['SECRET-topic'],
+    before = {'alarm_name': 'hid-x', 'actions_enabled': True, 'alarm_actions': [TOPIC], 'ok_actions': [TOPIC],
               'threshold': 1, 'metric_name': 'm', 'namespace': 'n', 'dimensions': {'a': 'b'}, 'tags': {}}
     after = {**before, **(changes or {'threshold': 2})}
     return row('aws_cloudwatch_metric_alarm.x', 'aws_cloudwatch_metric_alarm', list(actions), None if actions == ('create',) else before, after,
                **dict(row_extra))
 
 
-ROUTINE = {'resource_changes': [task(), service(desired_count=2)], 'resource_drift': [{'address': 'SECRET.drifted'}]}
+def log_filter(actions=('create',), address='x', unknown=None, **changes):
+    after = {'log_group_name': '/hid/x', 'name': 'n', 'pattern': 'b', **changes}
+    return row('aws_cloudwatch_log_metric_filter.'+address, 'aws_cloudwatch_log_metric_filter', list(actions),
+               None if actions == ('create',) else {**after, 'pattern': 'a'}, after, unknown)
+
+
+# What a plan also lists: the resources that stay as they are.
+KEPT = [row(TASK, 'aws_ecs_task_definition', ['no-op'], {'arn': 'SECRET-revision'}, {'arn': 'SECRET-revision'}),
+        {**alarm(('no-op',), alarm_name='hid-kept'), 'address': 'module.operations.aws_cloudwatch_metric_alarm.kept'},
+        log_filter(('no-op',), 'kept', name='kept')]
+KEPT[1]['change']['before']['alarm_name'] = 'hid-kept'
+ROUTINE = {'resource_changes': [task(), released(desired_count=2)], 'resource_drift': [{'address': 'SECRET.drifted'}]}
 KMS = row('module.data.aws_kms_key.SECRET', 'aws_kms_key', ['update'], {'policy': 'SECRET'}, {'policy': 'SECRET2'})
 
 
@@ -187,7 +218,7 @@ class JobTestCase(unittest.TestCase):
         self.new = recorded['backend']['gateway']['task_definition'][:-1]+'2'
         add('gateway', self.new, recorded['backend']['gateway']['image_uri'])
         add('database-migration', recorded['migration_task_definition'], recorded['migration_image_uri'])
-        self.world(aws=[], terraform=[], lease={}, index=recorded, version=1, saved={}, refuse_put=[], live=live, tasks=tasks,
+        self.world(aws=[], terraform=[], lease={}, configuration=configuration(), index=recorded, version=1, saved={}, refuse_put=[], live=live, tasks=tasks,
             plans=[ROUTINE]*2, migration=recorded['migration_task_definition'], after={'gateway': self.new},
             registered={**live, 'gateway': self.new}, cancel=None, cancel_self=True, saving=0, stopped_well=0, fail=None, fail_apply=False, errored_state=False)
         self.github = FakeGitHub()
@@ -305,7 +336,7 @@ class Gate(JobTestCase):
 class PlanThenApply(JobTestCase):
     def test_an_approved_plan_is_applied_and_recorded(self):
         public = self.prepared()
-        self.assertIn('replace '+TASK+': gateway image\n', public); self.assertIn('update  '+SERVICE+': desired_count\n', public)
+        self.assertIn('replace '+TASK+': gateway image\n', public); self.assertIn('update  '+SERVICE+': desired_count, task_definition\n', public)
         self.assertIn('since the last apply: 1 (not listed here)', public)
         self.assertFalse(self.applied()); self.assertEqual(self.world()['lease'], {})
         self.assertEqual(self.run_job('check')[0], 0)
@@ -341,17 +372,17 @@ class PlanThenApply(JobTestCase):
 
     def test_changed_plan(self):
         public = self.refused('INFRASTRUCTURE_PLAN_CHANGED_REVIEW_REQUIRED',
-                              lambda: self.world(plans=[{'resource_changes': [task(), service(desired_count=3)]}]))
+                              lambda: self.world(plans=[{'resource_changes': [task(), released(desired_count=3)]}]))
         self.assertIn('differs from the approved one', public); self.assertNotIn('The number of tasks', public)
 
     def test_a_task_count_that_moved_before_approve_is_named(self):
         said = 'The number of tasks of a service changed between the plan and Approve'
         public = self.refused('INFRASTRUCTURE_PLAN_CHANGED_REVIEW_REQUIRED',
-                              lambda: self.world(plans=[{'resource_changes': [task(), service(2, desired_count=3)]}]))
+                              lambda: self.world(plans=[{'resource_changes': [task(), released(2, desired_count=3)]}]))
         self.assertIn(said, public)
         self.world(plans=[ROUTINE]*2)
         public = self.refused('SERVICE_WOULD_RUN_FEWER_TASKS',
-                              lambda: self.world(plans=[{'resource_changes': [task(), service(3, desired_count=2)]}]))
+                              lambda: self.world(plans=[{'resource_changes': [task(), released(3, desired_count=2)]}]))
         self.assertIn(said, public); self.assertIn('Services that would run fewer tasks than now: 1.', public)
 
     def test_an_unexpected_error_is_named_in_the_private_log_only(self):
@@ -475,7 +506,7 @@ class Prepare(JobTestCase):
 
     def test_changes_for_cloudshell_are_counted_never_named(self):
         gone = row('module.old.aws_s3_bucket.SECRET', 'aws_s3_bucket', ['delete'], {'bucket': 'SECRET'})
-        public = self.stops('CHANGES_NEED_CLOUDSHELL', plans=[{'resource_changes': [service(desired_count=2), KMS, gone]}])
+        public = self.stops('CHANGES_NEED_CLOUDSHELL', plans=[{'resource_changes': [*KEPT, service(desired_count=2), KMS, gone]}])
         self.assertIn('Changes that need CloudShell: 2 (not listed', public)
         for name in ('aws_kms_key', 'aws_s3_bucket', 'module.old'): self.assertNotIn(name, public)
         self.assertEqual(self.world()['lease'], {})
@@ -551,14 +582,16 @@ class Prepare(JobTestCase):
 class AllowedChanges(unittest.TestCase):
     index = index()
 
-    def accepts(self, change, *names):
-        self.assertEqual(job.judge(change, self.index)[1], list(names))
+    def accepts(self, change, *names, beside=KEPT):
+        inspection = job.Inspection()
+        inspection(plan(*beside, change), self.index)
+        self.assertEqual([what for _, what, address in inspection.allowed if address == change['address']], [list(names)])
 
-    def refuses(self, *changes):
+    def refuses(self, *changes, beside=KEPT, **extra):
         for change in changes:
             inspection = job.Inspection()
-            with self.assertRaises(c.ReleaseError, msg=change): inspection({'resource_changes': [change]}, self.index)
-            self.assertEqual((inspection.allowed, len(inspection.refused)), ([], 1), change)
+            with self.assertRaises(c.ReleaseError, msg=change): inspection(plan(*beside, change, **extra), self.index)
+            self.assertEqual([address for address, _ in inspection.refused], [change.get('address')], change)
 
     def test_types_and_actions(self):
         group = lambda key: row('aws_lb_target_group.x', 'aws_lb_target_group', ['update'], {key: 1}, {key: 2})
@@ -576,16 +609,62 @@ class AllowedChanges(unittest.TestCase):
 
     def test_a_service_never_loses_tasks(self):
         self.accepts(service(desired_count=2), 'desired_count')
-        released = service(); released['change']['after'].pop('task_definition'); released['change']['after_unknown']['task_definition'] = True
-        self.accepts(released, 'task_definition')
-        self.refuses(service(desired_count=0), service(2, desired_count=1), service(3, desired_count=2, task_definition='x'), service(desired_count=None),
+        self.refuses(service(desired_count=0), service(2, desired_count=1), service(3, desired_count=2), service(desired_count=None),
             service(tags={'a': 1}), service(network_configuration=[1]), service(enable_execute_command=True), service())
-        hidden = service(task_definition='x'); hidden['change']['after_unknown']['desired_count'] = True
+        hidden = service(health_check_grace_period_seconds=1); hidden['change']['after_unknown']['desired_count'] = True
         self.refuses(hidden)
+
+    def test_a_service_gets_only_its_own_new_task_definition(self):
+        kept = KEPT[1:]
+        self.accepts(released(), 'task_definition', beside=[*kept, task()])
+        # AWS runs an older revision than the one Terraform knows: the service goes to the known one.
+        behind = service(); behind['change']['before']['task_definition'] = 'SECRET-older'
+        self.accepts(behind, 'task_definition')
+        self.refuses(service(task_definition='SECRET-other-family'), service(task_definition=None), released())
+        self.refuses(service(task_definition='SECRET-other-family'), service(desired_count=2), beside=[*kept, task()])
+        self.refuses(released(), service(desired_count=2), beside=[*kept, {**task(), 'address': TASK.replace('gateway', 'ehr-api')}])
+        self.refuses({**service(desired_count=2), 'address': SERVICE.replace('gateway', 'ehr-api')})
+        self.refuses(service(task_definition=None), beside=[*kept, row(TASK, 'aws_ecs_task_definition', ['no-op'], {}, {})])
+        for references in ((), ('aws_ecs_task_definition.migration', 'each.key'), ('aws_ecs_task_definition.production',),
+                           ('aws_ecs_task_definition.production', 'each.key', 'aws_ecs_task_definition.migration[0].arn')):
+            self.refuses(released(), beside=[*kept, task()], configuration=configuration(references))
+        self.refuses(released(), beside=[*kept, task()], configuration={'root_module': {}})
+
+    def test_a_new_alarm_or_filter_never_replaces_one_of_the_same_name(self):
+        new = lambda **changes: alarm(('create',), **changes)
+        self.accepts(new(), *sorted(k for k, v in new()['change']['after'].items() if v), beside=[KEPT[1]])
+        self.accepts(log_filter(log_group_name='/hid/y', name='kept'), 'log_group_name', 'name', 'pattern')
+        self.refuses(new(alarm_name='hid-kept'), new(alarm_name=None), log_filter(name='kept'), log_filter(name=''), log_filter(log_group_name=None))
+        renamed = {**alarm(threshold=2), 'address': 'aws_cloudwatch_metric_alarm.other'}
+        renamed['change']['before']['alarm_name'] = renamed['change']['after']['alarm_name'] = 'hid-new'
+        self.refuses(new(alarm_name='hid-new'), beside=[*KEPT, renamed])
+        for change in (new(), log_filter()):
+            inspection = job.Inspection()
+            with self.assertRaises(c.ReleaseError): inspection(plan(*KEPT, change, {**change, 'address': change['address']+'2'}), self.index)
+            self.assertEqual(len(inspection.refused), 2)
+
+    def test_a_new_alarm_tells_only_a_topic_that_alarms_tell_now(self):
+        for topic in ('arn:aws:lambda:eu-west-1:659225405023:function:x', 'arn:aws:sns:eu-west-1:111111111111:SECRET', TOPIC+'2'):
+            self.refuses(*(alarm(('create',), **{'threshold': 1, key: [TOPIC, topic]}) for key in ('alarm_actions', 'ok_actions', 'insufficient_data_actions')))
+        self.refuses(alarm(('create',)), beside=[])
+        scaling = copy.deepcopy(KEPT[1]); scaling['change']['before']['alarm_actions'].append('arn:aws:autoscaling:x')
+        self.refuses(alarm(('create',), alarm_actions=['arn:aws:autoscaling:x']), beside=[scaling])
+        # Two new alarms do not vouch for each other's topic.
+        new = [{**alarm(('create',), alarm_name=name, alarm_actions=[TOPIC+'2']), 'address': 'aws_cloudwatch_metric_alarm.'+name} for name in 'ab']
+        inspection = job.Inspection()
+        with self.assertRaises(c.ReleaseError): inspection(plan(*KEPT, *new), self.index)
+        self.assertEqual(len(inspection.refused), 2)
+
+    def test_a_plan_that_would_run_a_program_is_refused(self):
+        program = {'provisioners': [{'type': 'local-exec', 'expressions': {'command': {'constant_value': 'SECRET'}}}]}
+        inspection = job.Inspection()
+        with self.assertRaisesRegex(c.ReleaseError, 'CHANGES_NEED_CLOUDSHELL'): inspection(plan(configuration=configuration(**program)), self.index)
+        self.assertEqual(inspection.refused, [('module.application.module.inner.terraform_data.x', 'it has a provisioner, which runs a program')])
+        for missing in ({}, None, {'root_module': None}):
+            with self.assertRaisesRegex(c.ReleaseError, 'PLAN_INCOMPLETE'): job.Inspection()(plan(configuration=missing), self.index)
 
     def test_an_alarm_keeps_what_it_measures_and_whom_it_tells(self):
         self.accepts(alarm(), 'threshold'); self.accepts(alarm(period=5, treat_missing_data='x'), 'period', 'treat_missing_data')
-        self.assertIn('alarm_actions', job.judge(alarm(('create',)), self.index)[1])
         self.refuses(alarm(actions_enabled=False), alarm(alarm_actions=[]), alarm(alarm_actions=['other']), alarm(ok_actions=[]),
             alarm(metric_name='other'), alarm(namespace='other'), alarm(dimensions={}), alarm(metric_query=[1]), alarm(tags={'a': 1}),
             alarm(('create',), alarm_actions=[]), alarm(('create',), actions_enabled=False))
@@ -593,10 +672,8 @@ class AllowedChanges(unittest.TestCase):
         self.refuses(hidden)
 
     def test_a_log_filter_may_be_added_but_not_changed(self):
-        change = lambda actions, unknown=None: row('aws_cloudwatch_log_metric_filter.x', 'aws_cloudwatch_log_metric_filter', actions,
-            {'pattern': 'a', 'name': 'n'} if actions == ['update'] else None, {'pattern': 'b', 'name': 'n'}, unknown)
-        self.accepts(change(['create'], {'id': True}), 'name', 'pattern')
-        self.refuses(change(['update']), change(['delete']), change(['create'], {'pattern': True}))
+        self.accepts(log_filter(unknown={'id': True}), 'log_group_name', 'name', 'pattern')
+        self.refuses(log_filter(('update',)), log_filter(('delete',)), log_filter(unknown={'pattern': True}))
 
     def test_a_task_definition_changes_only_its_released_image_and_environment(self):
         self.accepts(task(), 'gateway image')
@@ -640,14 +717,14 @@ class AllowedChanges(unittest.TestCase):
             {**KMS, 'mode': 'new', 'change': same}, {**KMS, 'change': {**same, 'actions': ['read']}}, {**KMS, 'change': {**same, 'actions': []}},
             {**KMS, 'change': {**same, 'actions': ['no-op', 'other']}}, {'address': 'x', 'mode': 'managed', 'change': {}})
         inspection = job.Inspection()
-        inspection({'resource_changes': [{**KMS, 'change': same}, {**KMS, 'mode': 'data', 'change': {**same, 'actions': ['read']}}]}, self.index)
+        inspection(plan({**KMS, 'change': same}, {**KMS, 'mode': 'data', 'change': {**same, 'actions': ['read']}}), self.index)
         self.assertEqual((inspection.allowed, inspection.refused), ([], []))
 
     def test_moves_imports_and_actions_are_refused_even_without_a_change(self):
         same = {**KMS, 'change': {'actions': ['no-op']}}
-        for plan in ({'resource_changes': [{**same, 'previous_address': 'x'}]}, {'action_invocations': [{}]}, {'deferred_action_invocations': [{}]},
-                     {'resource_changes': [{**same, 'change': {'actions': ['no-op'], 'importing': {'id': 'x'}}}]}):
-            with self.assertRaisesRegex(c.ReleaseError, 'CHANGES_NEED_CLOUDSHELL'): job.Inspection()(plan, self.index)
+        for changed in (plan({**same, 'previous_address': 'x'}), plan(action_invocations=[{}]), plan(deferred_action_invocations=[{}]),
+                        plan({**same, 'change': {'actions': ['no-op'], 'importing': {'id': 'x'}}})):
+            with self.assertRaisesRegex(c.ReleaseError, 'CHANGES_NEED_CLOUDSHELL'): job.Inspection()(changed, self.index)
 
     def test_the_aws_role_covers_exactly_these_types(self):
         roles = (REPO/'infra/github-apply/main.tf').read_text()
