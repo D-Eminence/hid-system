@@ -143,7 +143,7 @@ locals {
       ], var.qoreid_enabled ? [
       { name = "QOREID_CLIENT_ID", arn = var.qoreid_secret_arn, key = "clientId" },
       { name = "QOREID_CLIENT_SECRET", arn = var.qoreid_secret_arn, key = "secret" },
-    ] : [])
+    ] : [], local.cloudflare_analytics_secret_specs)
 
     notification-api = concat(local.notification_profile != "full" ? concat([
       {
@@ -207,6 +207,16 @@ locals {
       lookup(local.database_secret_specs, name, []),
       lookup(local.fixed_secret_specs, name, [])
     )
+  }
+
+  # The container secrets of both task definitions (workloads.tf and
+  # ecs-migration.tf). A spec with an empty key reads the whole secret, a
+  # plain-text value; any other reads that JSON key.
+  workload_secret_bindings = {
+    for name, specs in local.workload_secret_specs : name => [for spec in specs : {
+      name      = spec.name
+      valueFrom = spec.key == "" ? spec.arn : "${spec.arn}:${spec.key}::"
+    }]
   }
 
   # Since hid-system staging-novu-ci-20261005 #112/#113, both services default
@@ -321,7 +331,7 @@ locals {
       }, local.support_workload_caller ? {
       # The one caller allowed on the support Health ID match route.
       IDENTITY_SUPPORT_CALLER_SUBJECT = lookup(local.identity_subjects, "support", "")
-    } : {}, local.emergency_contact_identity_environment, local.web_push_environment, local.staff_facility_selection_environment, local.staff_open_patient_environment, local.appointments_environment)
+    } : {}, local.emergency_contact_identity_environment, local.web_push_environment, local.staff_facility_selection_environment, local.staff_open_patient_environment, local.appointments_environment, local.cloudflare_analytics_environment)
 
     ehr-api = merge(local.common_api_environment, local.workload_token_files.ehr-api, {
       PORT                                    = "3002"
@@ -616,10 +626,7 @@ resource "aws_ecs_task_definition" "workload" {
           value = value
         }
       ]
-      secrets = [for spec in local.workload_secret_specs[each.key] : {
-        name      = spec.name
-        valueFrom = "${spec.arn}:${spec.key}::"
-      }]
+      secrets = local.workload_secret_bindings[each.key]
       portMappings = each.value.port == 0 ? [] : [{
         containerPort = each.value.port
         hostPort      = each.value.port

@@ -56,6 +56,30 @@ variable "staging_worker_min_capacity" {
   }
 }
 
+variable "production_capacity" {
+  description = "Adopted production only: the fewest and most tasks for a named service. A service left out keeps the profile's one task and ceiling of two."
+  type = map(object({
+    min = number
+    max = number
+  }))
+  default = {}
+
+  validation {
+    condition = alltrue([
+      for capacity in values(var.production_capacity) :
+      floor(capacity.min) == capacity.min && floor(capacity.max) == capacity.max &&
+      capacity.min >= 1 && capacity.min <= capacity.max && capacity.max <= 12
+    ])
+    error_message = "production_capacity needs whole numbers with 1 <= min <= max <= 12."
+  }
+}
+
+variable "production_connection_budget" {
+  description = "Adopted production only: the database connections the scaling ceilings may need together. Null keeps the profile's budget. The connections alarm keeps the profile's budget either way."
+  type        = number
+  default     = null
+}
+
 variable "availability_zones" {
   description = "Explicit AZ names: two for development/staging, three for production."
   type        = list(string)
@@ -723,5 +747,32 @@ variable "document_scan_bridge_reserved_concurrency" {
   validation {
     condition     = contains([-1, 1, 2], var.document_scan_bridge_reserved_concurrency)
     error_message = "Reserve 1 or 2 executions for the scan bridge, or -1 for none."
+  }
+}
+
+# Public-site visits on the admin dashboard (owner-approved monitoring plan,
+# 3 December 2026): Cloudflare Web Analytics for healthidentitydirectory.com
+# only, read through the Cloudflare GraphQL Analytics API. The token is the
+# plain-text value of /hid/production/cloudflare-analytics-read (Account
+# Analytics Read only), stored by the owner before these two are set.
+variable "cloudflare_account_tag" {
+  description = "Cloudflare account tag for the Web Analytics query (32 hex characters). Not a secret. Empty (the default) leaves visits off and adds nothing to identity-api."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = can(regex("^([0-9a-f]{32})?$", var.cloudflare_account_tag))
+    error_message = "cloudflare_account_tag must be empty or 32 lowercase hex characters."
+  }
+}
+
+variable "cloudflare_web_analytics_site_tag" {
+  description = "Cloudflare Web Analytics site tag of the public site, healthidentitydirectory.com (32 hex characters). Not a secret. Empty (the default) leaves visits off."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = can(regex("^([0-9a-f]{32})?$", var.cloudflare_web_analytics_site_tag))
+    error_message = "cloudflare_web_analytics_site_tag must be empty or 32 lowercase hex characters."
   }
 }
