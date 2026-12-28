@@ -9785,6 +9785,18 @@ asserted: `admin` `identity.registration.approve`, `workforce.manage`,
   `ocr.job.read` or `ocr.job.read-own`, with the same "own uploads only"
   rule for the "-own" code. Uploading (`ehr.document.write`) is unchanged:
   only the uploader completes an upload.
+- ehr-api, the download's optional `view`: `GET
+  /ehr/documents/:id/download?view=page` says the caller shows the document's
+  page on a screen and nobody pressed download (the paper review screen, which
+  loads the page when it opens). The audit row's `details` then carry
+  `"view": "page"`, so an audit page can say "Viewed a document's page" where
+  it says "Downloaded a document" for a row without the mark. The action stays
+  `ehr.document.download`: the patient's access log lists viewed actions by
+  name, and shows both the same. Nothing else changes: the same permissions,
+  read check, statuses and signed link. The mark is what the caller says; both
+  are an access to the document. Without `view` the route is as before; any
+  other value (also an empty or a repeated one), or a query field that is not
+  declared, answers 400 `VALIDATION_FAILED`.
 - Every refusal is audited as today (`security.authorization.denied` for a
   403, the request row with outcome failure for a 404). The release applies
   migrations before it starts the new service images, so the new checks

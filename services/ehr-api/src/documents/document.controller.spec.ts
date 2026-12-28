@@ -1,7 +1,9 @@
 import { HTTP_CODE_METADATA, METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { RequestMethod } from '@nestjs/common';
 import { AUDIT_ACTION, PUBLIC_ROUTE, REQUIRED_PERMISSIONS } from '../common/decorators';
+import { createValidationPipe } from '../common/validation-pipe';
 import { DocumentController } from './document.controller';
+import { DocumentDownloadQueryDto } from './dto/document-download-query.dto';
 
 // The scanner routes (0105) are authorized exactly as scan-events: public to the
 // session guard, a workload JWT checked by Identity before the service runs.
@@ -56,4 +58,33 @@ describe('DocumentController: the scanner routes', () => {
     await expect(instance.listScanTargets({ olderThanSeconds: 0, limit: 1 }, request as never)).rejects.toThrow('refused');
     expect(documents.listScanTargets).toHaveBeenCalledTimes(1);
   });
+});
+
+describe('DocumentController.download: the optional view=page', () => {
+  const id = '123e4567-e89b-42d3-a456-426614174030';
+  const request = { actor: { id: 'synthetic' }, facilityId: 'synthetic-facility', correlationId: 'page-view-correlation',
+    header: (name: string) => (name === 'x-purpose-of-use' ? 'direct-care' : undefined) };
+  // The pipe main.ts installs on every route.
+  const query = (value: object) => createValidationPipe().transform(value,
+    { type: 'query', metatype: DocumentDownloadQueryDto }) as Promise<DocumentDownloadQueryDto>;
+
+  it('hands view=page to the service, and nothing when it is absent; the request row keeps its action', async () => {
+    const documents = { createDownload: jest.fn() };
+    const instance = new DocumentController(documents as never, {} as never);
+    instance.download(id, await query({ view: 'page' }), request as never);
+    instance.download(id, await query({}), request as never);
+    expect(documents.createDownload.mock.calls.map(([document, , view]) => [document, view]))
+      .toEqual([[id, 'page'], [id, undefined]]);
+    expect(Reflect.getMetadata(AUDIT_ACTION, DocumentController.prototype.download)).toBe('ehr.document.download.request');
+    // The query is validated only while the handler declares its class.
+    expect(Reflect.getMetadata('design:paramtypes', DocumentController.prototype, 'download')[1])
+      .toBe(DocumentDownloadQueryDto);
+  });
+
+  it.each([['another word', 'file'], ['upper case', 'PAGE'], ['an empty value', ''], ['two values', ['page', 'page']]])(
+    'answers 400 VALIDATION_FAILED naming view for %s', async (_name, view) => {
+      const refusal = await query({ view }).catch((error: unknown) => error);
+      expect(refusal).toMatchObject({ status: 400, code: 'VALIDATION_FAILED' });
+      expect(JSON.stringify(refusal)).toContain('"field":"view"');
+    });
 });

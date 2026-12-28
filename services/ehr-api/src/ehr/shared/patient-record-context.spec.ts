@@ -134,7 +134,7 @@ describe('records processing reaches the documents but not the chart', () => {
     { route: 'POST /ehr/documents/:id/complete', service: documents.complete,
       call: (request: HidRequest) => documentRoutes.complete(id, request) },
     { route: 'GET /ehr/documents/:id/download', service: documents.createDownload,
-      call: (request: HidRequest) => documentRoutes.download(id, request) },
+      call: (request: HidRequest) => documentRoutes.download(id, {}, request) },
     { route: 'GET /ehr/internal/ocr/documents/:documentId/source', service: documents.getOcrSource,
       call: (request: HidRequest) => ocrRoutes.source(id, request) },
   ])('$route keeps taking healthcare-operations', ({ call, service }) => {

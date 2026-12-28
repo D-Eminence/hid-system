@@ -3,6 +3,7 @@ import { AuditAction, Public, RequireAnyPermission, RequirePermissions } from '.
 import { requireRequestContext, type HidRequest } from '../common/request-context';
 import { DocumentService } from './document.service';
 import { CreateDocumentUploadDto } from './dto/create-document-upload.dto';
+import { DocumentDownloadQueryDto } from './dto/document-download-query.dto';
 import { DocumentScanEventDto } from './dto/document-scan-event.dto';
 import { IdentityApiService } from '../integrations/identity-api.service';
 import { ListDocumentsDto } from './dto/list-documents.dto';
@@ -52,9 +53,10 @@ export class DocumentController {
   @AuditAction('ehr.document.download.request')
   download(
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Query() query: DocumentDownloadQueryDto,
     @Req() request: HidRequest,
   ) {
-    return this.documents.createDownload(id, requireRequestContext(request));
+    return this.documents.createDownload(id, requireRequestContext(request), query.view);
   }
 
   @Post('scan-events')

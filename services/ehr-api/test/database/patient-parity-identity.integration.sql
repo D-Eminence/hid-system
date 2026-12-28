@@ -760,7 +760,8 @@ reset role;
 
 -- 9. The access log. Audit rows for patient L as the services write them.
 create function pg_temp.audit_row(minutes_ago integer, actor_type text, actor_subject text, actor_account text,
-  membership text, facility text, patient text, action text, outcome text, provenance text default 'application')
+  membership text, facility text, patient text, action text, outcome text, provenance text default 'application',
+  details jsonb default '{"resource": "never shown"}')
 returns void language sql as $$
   insert into audit.events (occurred_at, correlation_id, actor_type, actor_subject, actor_account_id,
     actor_membership_id, organization_id, facility_id, patient_id, action, outcome, provenance, source_system,
@@ -769,7 +770,7 @@ returns void language sql as $$
     actor_account::uuid, membership::uuid, case when facility is null then null else 'b2d10000-0000-4000-8000-000000000001'::uuid end,
     facility::uuid, patient::uuid, action, outcome, provenance,
     case when provenance = 'legacy_identity' then 'hid-1.0' else 'parity-test' end,
-    case when provenance = 'legacy_identity' then 'legacy-event-1' end, '{"resource": "never shown"}'::jsonb);
+    case when provenance = 'legacy_identity' then 'legacy-event-1' end, audit_row.details);
 $$;
 select set_config('hid.doctor', 'b2a10000-0000-4000-8000-000000000012', true),
   set_config('hid.membership', 'b2d30000-0000-4000-8000-000000000001', true),
@@ -982,6 +983,11 @@ select pg_temp.audit_row(minutes_ago, 'staff', 'staff:parity-doctor', 'b2a10000-
     (488, 'b2d10000-0000-4000-8000-000000000003', 'pharmacy.order-route.wrong-patient', 'success'),
     (500, 'b2d10000-0000-4000-8000-000000000003', 'pharmacy.order-route.wrong-patient-correction', 'success'))
     q_rows(minutes_ago, facility, action, outcome);
+-- A download ehr-api marked as a page shown on a screen (view=page) keeps its
+-- action, so the patient sees it as any other download.
+select pg_temp.audit_row(512, 'staff', 'staff:parity-doctor', 'b2a10000-0000-4000-8000-000000000012',
+  'b2d30000-0000-4000-8000-000000000001', 'b2d10000-0000-4000-8000-000000000002', 'b2b10000-0000-4000-8000-000000000013',
+  'ehr.document.download', 'success', details => '{"view": "page"}');
 set local role hid_identity_api_runtime;
 select pg_temp.as_patient('synthetic:parity:q', 'parity-access-log-0006');
 do $$
@@ -1001,7 +1007,8 @@ begin
     lab_view, lab_view,                             -- laboratory route read, accept
     lab_change, lab_change, lab_change, lab_change, -- work item, cannot complete, wrong patient, correction
     lab_view, lab_view,                             -- pharmacy route read, accept
-    lab_change, lab_change, lab_change, lab_change], ', ');
+    lab_change, lab_change, lab_change, lab_change, -- work item, cannot complete, wrong patient, correction
+    hospital_view], ', ');                          -- the download marked view: page
   answer := identity.patient_self_access_log('synthetic:parity:q', 'b2f10000-0000-4000-8000-000000000013', 50, null, null);
   if pg_temp.shape(answer->'events') <> expected or answer->'next' <> 'null'::jsonb then
     raise exception 'Downloads, OCR reads and routed orders in the access log differ: %', pg_temp.shape(answer->'events');

@@ -76,6 +76,18 @@ describe('Documents for the front desk (Q112 A): its own uploads only', () => {
     expect(other.audit.record).not.toHaveBeenCalled();
   });
 
+  it('marks a page view (view=page) for its own upload, and still answers 404 for any other', async () => {
+    const own = harness(deskAccountId);
+    await own.service.createDownload(documentId, desk, 'page');
+    expect(own.audit.record).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'ehr.document.download', actorAccountId: deskAccountId, details: { view: 'page' } }));
+    const other = harness(nurseAccountId);
+    await expect(other.service.createDownload(documentId, desk, 'page')).rejects.toBeInstanceOf(NotFoundException);
+    expect(other.identity.authorize).not.toHaveBeenCalled();
+    expect(other.storage.createDownload).not.toHaveBeenCalled();
+    expect(other.audit.record).not.toHaveBeenCalled();
+  });
+
   it('keeps the full reads unchanged for a nurse, and for a desk member who is also a nurse', async () => {
     for (const reader of [nurse, deskAndNurse]) {
       const other = harness(reader === nurse ? deskAccountId : nurseAccountId);

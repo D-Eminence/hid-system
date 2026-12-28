@@ -432,6 +432,42 @@ describe('DocumentService: downstream uses the detected media type (owner decisi
     });
   });
 
+  it('records view: page in the audit details beside the offline mark, under the same action, and only when asked', async () => {
+    const offline = { commandId: 'synthetic-command-0001', capturedAt: '2026-12-27T08:00:00Z', clock: 'anchored' as const,
+      capturedClamped: false };
+    const audited = async (context: DataAccessContext, view?: 'page') => {
+      const { service, storage, identity, audit } = cleanHarness();
+      const answer = await service.createDownload(documentId, context, view);
+      expect(audit.record).toHaveBeenCalledTimes(1);
+      return { answer, event: audit.record.mock.calls[0]![0] as Record<string, unknown>,
+        signed: storage.createDownload.mock.calls, asked: identity.authorize.mock.calls };
+    };
+    const plain = await audited(uploader);
+    const page = await audited(uploader, 'page');
+    expect(plain.event).toMatchObject({ action: 'ehr.document.download', outcome: 'success', patientId,
+      resourceId: documentId });
+    expect(plain.event.details).toStrictEqual({});
+    // Everything but the mark is the same: the action, the answer, the link and the read check.
+    expect(page.event).toStrictEqual({ ...plain.event, details: { view: 'page' } });
+    expect([page.answer, page.signed, page.asked]).toEqual([plain.answer, plain.signed, plain.asked]);
+
+    const fromOffline = { ...uploader, offline };
+    expect((await audited(fromOffline)).event.details).toStrictEqual({ offline });
+    expect((await audited(fromOffline, 'page')).event.details).toStrictEqual({ offline, view: 'page' });
+  });
+
+  it('refuses a page view exactly as a download, recording nothing', async () => {
+    const unread = cleanHarness();
+    unread.identity.authorize.mockResolvedValue({ allowed: false });
+    await expect(unread.service.createDownload(documentId, uploader, 'page')).rejects.toBeInstanceOf(ForbiddenException);
+    const unscanned = cleanHarness({ scan_status: null, status: 'uploaded' });
+    await expect(unscanned.service.createDownload(documentId, uploader, 'page')).rejects.toBeInstanceOf(ConflictException);
+    for (const { storage, audit } of [unread, unscanned]) {
+      expect(storage.createDownload).not.toHaveBeenCalled();
+      expect(audit.record).not.toHaveBeenCalled();
+    }
+  });
+
   it('refuses a download without a supported detected type', async () => {
     const { service, storage } = cleanHarness({ detected_media_type: null });
     await expect(service.createDownload(documentId, uploader)).rejects.toBeInstanceOf(ConflictException);
