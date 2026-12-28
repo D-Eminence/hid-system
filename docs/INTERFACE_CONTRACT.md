@@ -14937,10 +14937,11 @@ down migration; `docs/MIGRATION_RUNBOOK.md`, "0181", says how to switch the
 feature off. It applies on 0001-0171. Its preconditions pin the bodies it
 relies on as measured there on 28 December 2026, all as on 0103 except
 `identity.has_active_consent_grant`, which is 0104's (md5
-`732d11892dd4e27e1ff9093ae3b7de5a`); they are measured again when its turn
-comes. The records-processing cover (0104, 0108) answers only for
-`healthcare-operations`; the staff read and the staff chat take `direct-care`
-only, so it never opens these records.
+`732d11892dd4e27e1ff9093ae3b7de5a`), and behind it
+`identity.records_processing_direct_care_cover`, which is 0108's (md5
+`6928763d3b69f0e4b4acf96a6a255736`); they are measured again when its turn
+comes. That cover answers only for `healthcare-operations`; the staff read and
+the staff chat take `direct-care` only, so it never opens these records.
 
 ### Release order checks
 
@@ -14949,13 +14950,16 @@ this ehr-api image is what turns it on. Each check below must hold before the
 image is released to production.
 
 1. The owner signs the 0181 declaration and it is applied.
-2. Deploy order: the health website release whose chat parser
-   (`packages/contracts/src/stagingChat.ts`) accepts the kind
-   `patient_entry` (health#363) is live in production before this ehr-api
-   image. The parser on the website's main (28 December 2026) rejects that
-   kind ("Record chat returned invalid sources."), so releasing this image
-   first makes every chat answer, and every saved conversation, that cites a
-   record a patient added unreadable, for the patient and for staff. If the image must ship first, production sets
+2. Deploy order: the health website release whose two chat parsers accept the
+   kind `patient_entry` (health#363) is live in production before this ehr-api
+   image: the one that reads the answers and saved conversations
+   (`packages/contracts/src/stagingChat.ts`) and the one that reads a cited
+   source for the source viewer (`packages/contracts/src/novuPatientChat.ts`).
+   On the website's main (28 December 2026) neither knows that kind; the first
+   refuses it ("Record chat returned invalid sources."), so releasing this
+   image first makes every chat answer, and every saved conversation, that
+   cites a record a patient added unreadable, for the patient and for staff.
+   If the image must ship first, production sets
    `PATIENT_ENTRIES_ENABLED=false` for ehr-api until the website is live.
 3. The website reads `patientEntries` in the records answer as "text records
    are served", and offers photos and files only once that answer carries

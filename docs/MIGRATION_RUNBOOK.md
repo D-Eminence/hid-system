@@ -595,7 +595,8 @@ the CHECK both chat chunk tables share. Its header gives the details and the mea
   search, sign-up or profile write, or an autovacuum of one of the first three, makes it stop after 5 seconds with its
   busy refusal (55P03), nothing applied; at once when the same transaction already holds an earlier file's locks. The
   dry run tries again; the apply does not, so run the release again at a quieter time.
-- **Order.** 0181, then the website that reads the kind `patient_entry` in chat answers (health#363), then ehr-api:
+- **Order.** 0181, then the website that reads the kind `patient_entry` in chat answers and in the source viewer
+  (health#363), then ehr-api:
   `PATIENT_ENTRIES_ENABLED` is on unless it is exactly `false`, so that image goes live with the feature on. Where
   ehr-api has to ship before either of the others, set `PATIENT_ENTRIES_ENABLED=false` first and remove it after.
 - **Switching off,** or before an ehr-api image rollback: `PATIENT_ENTRIES_ENABLED=false`. The routes answer a plain

@@ -9,9 +9,9 @@
 -- on was measured again on 28 December 2026 on staging 4569fbf8, whose chain
 -- head is 0171 (0001-0171 installed; 0172-0180 are booked by other files and
 -- not on staging, so they are measured once more when this file's turn
--- comes). It uses only objects of 0001-0104; none of the bodies below was
--- replaced after 0104, whose identity.has_active_consent_grant is the one
--- pinned.
+-- comes). It uses only objects of 0001-0104; of the bodies below only
+-- identity.records_processing_direct_care_cover was replaced after 0104, by
+-- 0108, and 0108's is the one pinned.
 --
 -- A patient adds a record of their own from anywhere: a visit, a test, a
 -- scan or X-ray (kind imaging), a medicine, a diagnosis, a vaccination or
@@ -30,17 +30,21 @@
 --    file does not use); nothing of this file exists yet (else 55000 "0181:
 --    already applied"); the bodies the new commands, the read policy and the
 --    no-delete trigger rely on are byte for byte the ones measured on 0171
---    (md5 of pg_proc.prosrc): ehr.patient_self_context, ehr.imported_record_
---    read_context, ehr.context_allows, identity.has_active_consent_grant and
---    identity.has_active_membership behind it, the platform.current_*
---    readers, platform.reject_mutation and audit.authorize_platform_event,
---    with the security attributes of the first five; the applying role,
---    which will own the new table and functions, owns identity.patients (so
---    its forced RLS hides no patient from the commands, and the foreign key
---    may reference it), owns both chunk tables or is a member that inherits
---    their owner and may SET ROLE to it (ALTER TABLE), holds INSERT on
---    audit.events and CREATE on schema ehr, and may run every function the
---    new objects call, never through a superuser's bypass.
+--    (md5 of pg_proc.prosrc): ehr.patient_self_context,
+--    ehr.imported_record_read_context, ehr.context_allows,
+--    identity.has_active_consent_grant,
+--    identity.records_processing_direct_care_cover and
+--    identity.has_active_membership behind it, the platform.current_* readers,
+--    platform.reject_mutation and audit.authorize_platform_event, with the
+--    security attributes of the first six (what the cover asks in turn is not
+--    pinned: it answers for healthcare-operations only, and ehr-api reads
+--    these entries for direct care only); the applying role, which will own
+--    the new table and functions, owns identity.patients (so its forced RLS
+--    hides no patient from the commands, and the foreign key may reference
+--    it), owns both chunk tables or is a member that inherits their owner and
+--    may SET ROLE to it (ALTER TABLE), holds INSERT on audit.events and CREATE
+--    on schema ehr, and may run every function the new objects call, never
+--    through a superuser's bypass.
 -- 1. The locks (see Locks), before anything is changed or printed; then,
 --    under them, the source-kind CHECK this file writes through, on both
 --    chunk tables (0069's 13 kinds; 0070 copied it to the staff table under
@@ -64,9 +68,9 @@
 --    page, the staff read and both chats. That access is whatever
 --    identity.has_active_consent_grant answers, unchanged here: a direct-
 --    care grant (0131's own-facility one included), an emergency grant, a
---    records processing grant or cover (0104). ehr-api reads these entries
---    for direct care only (its staff read and its staff chat): not in the
---    emergency view, not for OCR. A withdrawn entry is read by nobody but
+--    records processing grant or cover (0104, 0108). ehr-api reads these
+--    entries for direct care only (its staff read and its staff chat): not in
+--    the emergency view, not for OCR. A withdrawn entry is read by nobody but
 --    the commands (D7).
 -- 3. Commands, SECURITY DEFINER with search_path pg_catalog, pg_temp, only
 --    in a fresh patient-self EHR transaction (ehr.patient_self_context of
@@ -132,10 +136,11 @@
 -- ACCESS EXCLUSIVE and SHARE UPDATE EXCLUSIVE on the two chunk tables; SHARE
 -- ROW EXCLUSIVE and ACCESS SHARE on identity.patients, ACCESS SHARE on its
 -- primary key and on audit.events; no other existing table. The whole file
--- took 18 to 25 ms with empty chunk tables and 52 ms with 100,000 rows in
--- each. With a write held open on identity.patients, or a read held open on
--- either chunk table, it stopped after 5.1 s with 55P03; with an earlier lock
--- held in its own transaction, at once; nothing applied each time.
+-- took about 20 ms with empty chunk tables and about 50 ms with 100,000 rows
+-- in each, with either applier. With a write held open on identity.patients,
+-- or a read held open on either chunk table, it stopped after about 5 s with
+-- 55P03; with an earlier lock held in its own transaction, at once; nothing
+-- applied each time.
 --
 -- Old services on this schema: every change is additive. Today's EHR image
 -- reads no new object and writes only the 13 chunk kinds it knows, which the
@@ -206,6 +211,8 @@ begin
       ('ehr.imported_record_read_context(uuid)', 'eabd4af535ecf91508eae6003836e427'),
       ('ehr.context_allows(uuid,uuid,text)', '75016690184a80bd246c365b4d108082'),
       ('identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamptz)', '732d11892dd4e27e1ff9093ae3b7de5a'),
+      ('identity.records_processing_direct_care_cover(uuid,text,uuid,uuid,text,timestamptz)',
+       '6928763d3b69f0e4b4acf96a6a255736'),
       ('identity.has_active_membership(text,uuid,uuid)', 'bb52953ef1cd08527db61230a671859e'),
       ('platform.current_correlation_id()', '48d3bf187101d33bfda51dac829aa223'),
       ('platform.current_actor_subject()', 'cf14c2d4a16d44a79ea9dbef9dc79c2b'),
@@ -217,8 +224,8 @@ begin
          expected(proc, digest)
     left join pg_proc proc on proc.oid = to_regprocedure(expected.proc)
    where md5(proc.prosrc) is distinct from expected.digest;
-  -- Their security attributes: the patient-self context, the consent and
-  -- membership checks run as their owner, the read context as its caller.
+  -- Their security attributes: the patient-self context, the consent, cover
+  -- and membership checks run as their owner, the read context as its caller.
   if mismatch is null then
     select string_agg(expected.proc, '; ') into mismatch
       from (values
@@ -227,6 +234,8 @@ begin
         ('ehr.context_allows(uuid,uuid,text)', true, '{"search_path=ehr, identity, platform, pg_temp"}'),
         ('identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamptz)', true,
          '{"search_path=identity, auth, pg_temp"}'),
+        ('identity.records_processing_direct_care_cover(uuid,text,uuid,uuid,text,timestamptz)', true,
+         '{"search_path=pg_catalog, pg_temp"}'),
         ('identity.has_active_membership(text,uuid,uuid)', true, '{"search_path=identity, auth, pg_temp"}'))
            expected(proc, definer, config)
      where not exists (select 1 from pg_proc proc
@@ -648,6 +657,8 @@ begin
         ('ehr.imported_record_read_context(uuid)', 'eabd4af535ecf91508eae6003836e427'),
         ('ehr.context_allows(uuid,uuid,text)', '75016690184a80bd246c365b4d108082'),
         ('identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamptz)', '732d11892dd4e27e1ff9093ae3b7de5a'),
+        ('identity.records_processing_direct_care_cover(uuid,text,uuid,uuid,text,timestamptz)',
+         '6928763d3b69f0e4b4acf96a6a255736'),
         ('identity.has_active_membership(text,uuid,uuid)', 'bb52953ef1cd08527db61230a671859e'),
         ('platform.reject_mutation()', '398738f39f6eebed2c54da5009495def'))
            expected(proc, digest)
