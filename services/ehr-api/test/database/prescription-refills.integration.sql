@@ -462,6 +462,7 @@ begin
                                               order by policy_row.polname::text collate "C" desc limit 2) last_two)
     || ' | hid_ members of the owner=' || (select count(*) from pg_roles role_row
                                              where role_row.rolname like 'hid\_%' and role_row.oid <> owner_oid
+                                               and not role_row.rolsuper
                                                and pg_has_role(role_row.oid, owner_oid, 'MEMBER')),
     'table owner=t rls=f columns=backend_pid integer, transaction_started_at timestamp with time zone '
     || 'key=PRIMARY KEY (backend_pid, transaction_started_at) grants=0 | test md5=c06a06f770a690e456409803cc51b309 '
@@ -1964,7 +1965,8 @@ select pg_temp.expect('16a the runtimes can neither read nor write the marker ta
               from pg_roles role_row
              cross join unnest(array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'])
                    wanted(privilege)
-             where role_row.rolname ~ '^hid_'
+             where role_row.rolname ~ '^hid_' and not role_row.rolsuper
+               and role_row.oid <> (select relowner from pg_class where oid = 'pharmacy.refill_scans'::regclass)
                and has_table_privilege(role_row.oid, 'pharmacy.refill_scans', wanted.privilege)), 'no privilege')
   || ' | ' || pg_temp.marker_tries('hid_pharmacy_api_runtime', 2)
   || ' | ' || pg_temp.marker_tries('hid_ehr_api_runtime', 1),

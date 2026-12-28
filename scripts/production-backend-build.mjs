@@ -107,6 +107,8 @@ export const outsideTestInputs = [
   ['services/ehr-api/test/database/registration-second-approval.integration.sql',['identity-api']],
   // #279: qoreid-nin-desk.spec.ts holds this suite to the desk NIN holder read.
   ['services/ehr-api/test/database/desk-nin-holder.integration.sql',['identity-api']],
+  // QA XS: registration-without-nin.spec.ts holds this suite to the desk's capability read.
+  ['services/ehr-api/test/database/desk-registration-without-nin.integration.sql',['identity-api']],
   // SX-8: open-patient-sql.spec.ts holds this suite to Identity's open-patient statements.
   ['services/ehr-api/test/database/session-open-patient.integration.sql',['identity-api']],
   // SX-6: staff-profile-changes-sql.spec.ts holds this suite to Identity's own-password and name statements.

@@ -47,7 +47,8 @@ set plpgsql.variable_conflict = error;
 -- result type at ACCESS EXCLUSIVE, which the file reads as "this transaction
 -- holds an earlier migration's locks") and dropped again at the end.
 select exists (select 1 from pg_available_extensions where name = 'dblink') as m207_dblink_available,
-       not exists (select 1 from pg_extension where extname = 'dblink') as m207_dblink_create \gset
+       not exists (select 1 from pg_extension where extname = 'dblink') as m207_dblink_create,
+       current_user as m207_login \gset
 create temporary sequence m207_passed;
 \if :m207_dblink_available
 \if :m207_dblink_create
@@ -112,7 +113,7 @@ select pg_temp.expect('1a this transaction holds no strong table lock yet', '0',
     where held.pid = pg_backend_pid() and held.locktype = 'relation' and held.granted
       and held.mode in ('ShareLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock')));
 select public.dblink_connect('m207_blocker',
-  format('dbname=%s user=%s host=%s port=%s', quote_ident(current_database()), quote_ident(current_user),
+  format('dbname=%s user=%s host=%s port=%s', quote_ident(current_database()), quote_ident(:'m207_login'),
          coalesce(nullif(btrim(split_part(current_setting('unix_socket_directories'), ',', 1)), ''), '127.0.0.1'),
          current_setting('port'))) as connected \gset
 select public.dblink_exec('m207_blocker', 'set lock_timeout = ''3s''') as blocker_timeout \gset
@@ -255,6 +256,16 @@ begin
     || 'language sql stable security definer set search_path = identity, auth, pg_temp as %L', body);
 end
 $$;
+-- 0174 refuses while a hid_ role can act as the tables' owner, and a superuser can act as anyone. The rehearsal's
+-- superuser is named hid_rehearsal_admin and does not own hid_service_suites, its copy with another owner: there, for
+-- this transaction only, it has another name and the cases run as a second superuser. No runtime role is a superuser.
+select session_user::text like 'hid\_%' and relation.relowner <> session_user::regrole as m207_other_name
+  from pg_class relation where relation.oid = 'ehr.vitals'::regclass \gset
+\if :m207_other_name
+create role migration_suite_superuser superuser nologin;
+set session authorization migration_suite_superuser;
+select format('alter role %I rename to rehearsal_admin_for_this_transaction', :'m207_login') \gexec
+\endif
 drop function identity.request_patient_merge(uuid, text, text, text, text),
   identity.list_patient_merges(text, text, integer, timestamp with time zone, uuid), identity.read_patient_merge(uuid),
   identity.refuse_patient_merge(uuid, bigint, text, text, text), identity.cancel_patient_merge(uuid, bigint, text, text),
@@ -400,7 +411,7 @@ select pg_temp.expect('3g2i the vitals'' reference to their visit dropped (D4 co
 -- would fail the case instead of hanging. identity.patient_search_refs (whose CHECKs it reads) held so: busy at once.
 \if :m207_dblink_available
 select public.dblink_connect('m207_blocker',
-  format('dbname=%s user=%s host=%s port=%s', quote_ident(current_database()), quote_ident(current_user),
+  format('dbname=%s user=%s host=%s port=%s', quote_ident(current_database()), quote_ident(:'m207_login'),
          coalesce(nullif(btrim(split_part(current_setting('unix_socket_directories'), ',', 1)), ''), '127.0.0.1'),
          current_setting('port'))) as connected \gset
 select public.dblink_exec('m207_blocker', 'set lock_timeout = ''3s''') as blocker_timeout \gset

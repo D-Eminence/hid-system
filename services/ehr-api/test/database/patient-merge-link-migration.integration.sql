@@ -72,7 +72,8 @@ set plpgsql.variable_conflict = error;
 -- result type at ACCESS EXCLUSIVE, which the file reads as "this transaction
 -- holds an earlier migration's locks") and dropped again at the end.
 select exists (select 1 from pg_available_extensions where name = 'dblink') as m208_dblink_available,
-       not exists (select 1 from pg_extension where extname = 'dblink') as m208_dblink_create \gset
+       not exists (select 1 from pg_extension where extname = 'dblink') as m208_dblink_create,
+       current_user as m208_login \gset
 create temporary sequence m208_passed;
 -- The schema's owner, read from the catalogue (the owner of 0003's identity.consent_grants, which 0104's gate reads;
 -- 0175 makes its functions the gate's owner's), and whether it bypasses row-level security: relb_migrator (NOBYPASSRLS)
@@ -200,7 +201,7 @@ select pg_temp.expect('1a this transaction holds no strong table lock yet', '0',
     where held.pid = pg_backend_pid() and held.locktype = 'relation' and held.granted
       and held.mode in ('ShareLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock')));
 select public.dblink_connect('m208_blocker',
-  format('dbname=%s user=%s host=%s port=%s', quote_ident(current_database()), quote_ident(current_user),
+  format('dbname=%s user=%s host=%s port=%s', quote_ident(current_database()), quote_ident(:'m208_login'),
          coalesce(nullif(btrim(split_part(current_setting('unix_socket_directories'), ',', 1)), ''), '127.0.0.1'),
          current_setting('port'))) as connected \gset
 select public.dblink_exec('m208_blocker', 'set lock_timeout = ''3s''') as blocker_timeout \gset
@@ -787,6 +788,16 @@ select pg_temp.expect('3a2 L10''s two put back as 0168 left them, with 0168''s c
         from pg_temp.notice_replaced() notice join pg_proc proc on proc.oid = notice.signature::regprocedure,
              lateral aclexplode(proc.proacl) acl
        where acl.grantee <> proc.proowner));
+-- 0175 refuses while a hid_ role can act as the tables' owner, and a superuser can act as anyone. The rehearsal's
+-- superuser is named hid_rehearsal_admin and does not own hid_service_suites, its copy with another owner: there, for
+-- this transaction only, it has another name and the cases run as a second superuser. No runtime role is a superuser.
+select session_user::text like 'hid\_%' and relation.relowner <> session_user::regrole as m208_other_name
+  from pg_class relation where relation.oid = 'identity.consent_grants'::regclass \gset
+\if :m208_other_name
+create role migration_suite_superuser superuser nologin;
+set session authorization migration_suite_superuser;
+select format('alter role %I rename to rehearsal_admin_for_this_transaction', :'m208_login') \gexec
+\endif
 drop function identity.patient_record_ids(uuid), identity.approve_patient_merge(uuid, bigint, text, text),
   identity.undo_patient_merge(uuid, bigint, text, text, text), identity.record_merge_source_held(uuid),
   identity.record_merge_target_deletion_pending(uuid);
@@ -1213,7 +1224,7 @@ savepoint s3;
 -- lock_timeout set so a wait would fail the case instead of hanging.
 \if :m208_dblink_available
 select public.dblink_connect('m208_blocker',
-  format('dbname=%s user=%s host=%s port=%s', quote_ident(current_database()), quote_ident(current_user),
+  format('dbname=%s user=%s host=%s port=%s', quote_ident(current_database()), quote_ident(:'m208_login'),
          coalesce(nullif(btrim(split_part(current_setting('unix_socket_directories'), ',', 1)), ''), '127.0.0.1'),
          current_setting('port'))) as connected \gset
 select public.dblink_exec('m208_blocker', 'set lock_timeout = ''3s''') as blocker_timeout \gset
