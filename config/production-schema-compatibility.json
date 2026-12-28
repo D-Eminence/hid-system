@@ -3,7 +3,7 @@
   "backward_compatible": true,
   "reviewed_by": "",
   "review_reference": "UNSIGNED DRAFT: reviewed_by stays empty until the owner signs 0219_qa_nin_through_qoreid.sql at d963b3a485c1600489d6ab70334ba1163cc974e122541131535890cb8522f7ee and this declaration. QA class B item B1 (#258 7480661394 item 1), provisional 0219, on QA item 1 (#428, 0215): NIN at QA through the real QoreID. Per-side lookups (a QA sub-key derived by HKDF in identity-api; the database checks the declared side): N1 G6q admits a QA account's existing_cac and QA-side patient_nin quota rows; N2 the seeded QA logins' own NIN eligibility; N3 no enrolment at or of QA; N4 an AFTER INSERT trigger seals every NIN-path patient a QA desk creates and refuses one at the demo; N5 and N6 refuse a NIN identifier or a desk case whose declared side does not match. runtime-grants.sql does not change.",
-  "evidence": "Rahman's npm run check:db (#261's local-db-check.mjs) passed at e9421d59 (14m 29s, evidence ef009c2a) with HID_REHEARSAL_LIVE_TREE at staging dc90a888 (0001-0169 live), so 0215 and 0219 were pending; every live verifier passed after each. Not covered by check:db: test/database suites (0219's own suite ran separately; see the PR).",
+  "evidence": "Rahman's npm run check:db (#261's local-db-check.mjs) passed at 66b5f12b (10m 50s, evidence 3da17fde) with HID_REHEARSAL_LIVE_TREE at 26161b42 (0001-0171 live), so 0215 and 0219 were pending; every live verifier passed after each. The later commits on this branch change no database file. Not covered by check:db: test/database suites (0219's own suite ran separately; see the PR).",
   "files": {
     "services/ehr-api/database/migrations/0219_qa_nin_through_qoreid.sql": "d963b3a485c1600489d6ab70334ba1163cc974e122541131535890cb8522f7ee"
   }
