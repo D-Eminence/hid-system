@@ -106,7 +106,9 @@ Each claimed job runs, in order:
    hard-page zoom counts `zoomCalls`, `zoomLimited` and `zoomFailed`, and
    `hardPageDeadlineHits` (hard pages where `OCR_AI_HARD_PAGE_DEADLINE_MS`
    cut a read). Every kept item gets check reasons
-   (dose, frequency, route, value or unit not as written, corrected wording,
+   (dose, frequency, route, value or unit not as written (a dose after a
+   decimal point read without it, how often read without its count,
+   period or second time of day), a dose, how often or route written but not read, corrected wording,
    lines not together, inactive status (`status_not_active`: past, stopped,
    suspected, ruled out, history, family history), a medicine whose status
    the paper doesn't give (`status_not_written`: "The paper doesn't say
