@@ -204,6 +204,19 @@ describe('Card link emails (0182, E5-E8)', () => {
     }
   });
 
+  it('the link and the code go to a plain address only: no display name, comment, list or other alphabet', async () => {
+    for (const recipient of ['x<victim@example.org>', '<victim@example.org>', 'victim@example.org;', 'victim@example.org,',
+      '(c)victim@example.org', '"your card"<victim@example.org>', 'v\u0131ctim@example.org', 'victim@example.org\r\nBcc:a@b.co',
+      'a b@example.org', 'victim@example']) {
+      await expect(pipe.transform({ ...link, recipient }, { type: 'body', metatype: DeliverCardLinkDto }))
+        .rejects.toBeInstanceOf(BadRequestException);
+      await expect(pipe.transform({ ...code, recipient }, { type: 'body', metatype: DeliverCardCodeDto }))
+        .rejects.toBeInstanceOf(BadRequestException);
+    }
+    await expect(pipe.transform({ ...link, recipient: 'kemi.doctor+work@mail.example.co.uk' },
+      { type: 'body', metatype: DeliverCardLinkDto })).resolves.toBeDefined();
+  });
+
   it('refuses a phone recipient and a missing key', async () => {
     const email = provider('ses');
     await expect(controller(email).cardShareCode({ ...code, recipient: '+2348012345678' }, request,

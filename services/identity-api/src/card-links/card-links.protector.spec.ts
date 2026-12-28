@@ -1,7 +1,8 @@
 import { createHmac } from 'node:crypto';
 import { resetEnvironmentForTests } from '../config/environment';
 import { cardLinksEnabled } from './card-links.flag';
-import { CardLinksProtector, cardRecipientHint, isLinkToken, networkPrefix, normalizeCardEmail } from './card-links.protector';
+import { CardLinksProtector, cardMailbox, cardRecipientHint, isLinkToken, networkPrefix, normalizeCardEmail }
+  from './card-links.protector';
 
 describe('Card links (0182): protector and flag', () => {
   const original = { ...process.env };
@@ -70,9 +71,38 @@ describe('Card links (0182): protector and flag', () => {
 
   it('normalises an address and refuses what is not one', () => {
     expect(normalizeCardEmail(' Kemi@Example.COM ')).toBe('kemi@example.com');
-    for (const value of ['', 'kemi', 'kemi@', '@example.com', 'a b@example.com', `${'a'.repeat(250)}@example.com`]) {
+    for (const value of ['kemi.doctor+work@mail.example.co.uk', "o'brien@example.ng", 'a_b-c@xn--bcher-kva.example',
+      '1234567@qq.com']) {
+      expect(normalizeCardEmail(value)).toBe(value);
+    }
+    for (const value of ['', 'kemi', 'kemi@', '@example.com', 'a b@example.com', `${'a'.repeat(250)}@example.com`,
+      `${'a'.repeat(65)}@example.com`, 'kemi@example', 'kemi@example.123', 'kemi@-example.com', 'kemi..d@example.com',
+      '.kemi@example.com', 'kemi.@example.com', 'kemi@example..com']) {
       expect(normalizeCardEmail(value)).toBeNull();
     }
+  });
+
+  it('takes a plain address only: no display name, comment, list, quotes or other alphabet', () => {
+    for (const value of ['x<victim@example.org>', '<victim@example.org>', 'victim@example.org;', 'victim@example.org,',
+      '(c)victim@example.org', 'victim@example.org(c)', '"victim"@example.org', '"your card"<victim@example.org>',
+      'mailto:victim@example.org', 'victim@example.org>', 'victim@[192.0.2.1]', 'v\u0131ctim@example.org',
+      'victim@ex\u0430mple.org', 'victim@example.org\u200b', 'a@b@example.org', 'victim@example.org\r\nbcc:x@example.org']) {
+      expect(normalizeCardEmail(value)).toBeNull();
+    }
+  });
+
+  it('counts, blocks and replaces by mailbox: +tags for every domain, Gmail\'s dots and its other name', () => {
+    const protector = new CardLinksProtector();
+    for (const value of ['victim@gmail.com', 'v.ictim@gmail.com', 'victim+1@gmail.com', 'v.i.c.t.i.m+2@googlemail.com',
+      'victim@googlemail.com']) {
+      expect(cardMailbox(value)).toBe('victim@gmail.com');
+      expect(protector.recipientHmac(value)).toBe(protector.recipientHmac('victim@gmail.com'));
+    }
+    expect(cardMailbox('ada+x@example.com')).toBe('ada@example.com');
+    // Dots are part of an address everywhere else, and an address that is only a tag is kept whole.
+    expect(cardMailbox('a.da@example.com')).toBe('a.da@example.com');
+    expect(cardMailbox('+tag@example.com')).toBe('+tag@example.com');
+    expect(protector.recipientHmac('a.da@example.com')).not.toBe(protector.recipientHmac('ada@example.com'));
   });
 
   it('keys the network by /24 for IPv4 and /48 for IPv6', () => {

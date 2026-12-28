@@ -513,14 +513,17 @@ export class NotificationOtpClient {
    * E5 (0182): the card link, to the address the patient typed. The link
    * (notification-api builds it on this deployment's patient site) and the
    * reference only; never a name, Health ID, label or code. Keyed
-   * card-share:<link>. An older notification-api answers 404, a non-send.
+   * card-share:<link>. An older notification-api answers 404, a non-send. As
+   * the code (E6): without a delivery plan or a workload token nothing is sent
+   * and the outcome is definitive_failure, which ends the new link and keeps
+   * the earlier one (identity.record_my_card_share_delivery).
    */
   async deliverCardShareLink(input: {
     shareId: string; recipient: string; token: string; reference: string; expiresAt: Date; stopToken: string;
     correlationId: string;
   }): Promise<{ outcome: OtpDeliveryOutcome; provider?: string; safeCode?: string }> {
     const plan = await this.integrations.deliveryPlan('email').catch(() => null);
-    if (!plan) return { outcome: 'unknown', safeCode: 'delivery_policy_unavailable' };
+    if (!plan) return { outcome: 'definitive_failure', safeCode: 'delivery_policy_unavailable' };
     return this.post('card-share', `card-share:${input.shareId}`, input.correlationId, {
       channel: 'email', recipient: input.recipient, token: input.token, reference: input.reference,
       expiresAt: input.expiresAt.toISOString(), stopToken: input.stopToken, plan,
@@ -588,7 +591,7 @@ export class NotificationOtpClient {
       this.logger.warn(`Notification workload token unavailable; nothing was sent `
         + `(event=notification_workload_token_unavailable reason=${credential.unavailable} count=${this.unavailableTokens})`);
       return { outcome: path === 'otp' || path === 'password-reset-code' || path === 'staff-password-reset-code'
-        || path === 'email-change-code' || path === 'card-share-code' ? 'definitive_failure' : 'unknown',
+        || path === 'email-change-code' || path === 'card-share' || path === 'card-share-code' ? 'definitive_failure' : 'unknown',
         safeCode: 'workload_token_unavailable' };
     }
     let response: Response;
@@ -616,7 +619,7 @@ export class NotificationOtpClient {
       // A staff invitation likewise: a 401 is Notification's own key fetch, not
       // the address, so it must not count towards the facility's delivery pause.
       if (path !== 'otp' && path !== 'password-reset-code' && path !== 'staff-password-reset-code'
-        && path !== 'email-change-code' && path !== 'card-share-code' && response.status === 401) {
+        && path !== 'email-change-code' && path !== 'card-share' && path !== 'card-share-code' && response.status === 401) {
         return { outcome: 'unknown', safeCode: 'http_401' };
       }
       return { outcome: response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429

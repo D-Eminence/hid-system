@@ -14,11 +14,17 @@ export const CARD_LINK_REFERENCE = /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
 export const CARD_LINK_STOP_TOKEN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.[A-Za-z0-9_-]{43}$/;
 /** A masked address: the first character, a mask, and the (possibly masked) domain. */
 export const CARD_LINK_HINT = /^[^@\s]•••@[^@\s]{1,100}$/u;
+/**
+ * E5 and E6 go to an address a patient typed: a plain one only, as Identity
+ * takes it (no display name, comment, quotes, list or brackets), so no
+ * provider can read it as anything but one address.
+ */
+export const CARD_LINK_RECIPIENT = /^(?=.{6,254}$)(?=[^@]{1,64}@)[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$/;
 
 /** E5: the link, to the address the patient typed. */
 export class DeliverCardLinkDto {
   @IsIn(['email']) channel!: 'email';
-  @IsString() @MaxLength(320) recipient!: string;
+  @IsString() @MaxLength(320) @Matches(CARD_LINK_RECIPIENT) recipient!: string;
   @IsString() @Matches(CARD_LINK_TOKEN) token!: string;
   @IsString() @Matches(CARD_LINK_REFERENCE) reference!: string;
   @IsDateString({ strict: true }) expiresAt!: string;
@@ -29,7 +35,7 @@ export class DeliverCardLinkDto {
 /** E6: the one-time code, to the same address. */
 export class DeliverCardCodeDto {
   @IsIn(['email']) channel!: 'email';
-  @IsString() @MaxLength(320) recipient!: string;
+  @IsString() @MaxLength(320) @Matches(CARD_LINK_RECIPIENT) recipient!: string;
   @IsString() @Matches(/^[0-9]{6}$/) code!: string;
   @IsString() @Matches(CARD_LINK_REFERENCE) reference!: string;
   @IsString() @Matches(CARD_LINK_STOP_TOKEN) stopToken!: string;

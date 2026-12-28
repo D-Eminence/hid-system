@@ -61,20 +61,22 @@ describe('NotificationOtpClient card-link emails (0182, E5 to E8)', () => {
     for (const { key } of sent()) expect(key).toMatch(/^[A-Za-z0-9][A-Za-z0-9._:-]{15,127}$/);
   });
 
-  it('a code that cannot go out ends as not sent, as every other code; the security notices stay retryable', async () => {
+  it('a link or a code that cannot go out ends as not sent, as every other code; the security notices stay retryable', async () => {
     for (const [status, deliveryPlan] of [[401, plan], [202, null]] as const) {
+      await expect(client(status, deliveryPlan).deliverCardShareLink(link)).resolves.toMatchObject({ outcome: 'definitive_failure' });
       await expect(client(status, deliveryPlan).deliverCardShareCode(code)).resolves.toMatchObject({ outcome: 'definitive_failure' });
       await expect(client(status, deliveryPlan).deliverCardShareOpened(opened)).resolves.toMatchObject({ outcome: 'unknown' });
       await expect(client(status, deliveryPlan).deliverCardShareCreated(created)).resolves.toMatchObject({ outcome: 'unknown' });
     }
   });
 
-  it('without a workload token nothing is sent: the code as not sent, the notices retryable', async () => {
+  it('without a workload token nothing is sent: the link and the code as not sent, the notices retryable', async () => {
     Object.assign(process.env, { NOTIFICATION_SERVICE_IDENTITY_MODE: 'jwt',
       NOTIFICATION_IDENTITY_WORKLOAD_TOKEN_FILE: '/nonexistent/synthetic/notification.jwt' });
     resetEnvironmentForTests();
     const notification = client();
     const safeCode = 'workload_token_unavailable';
+    await expect(notification.deliverCardShareLink(link)).resolves.toEqual({ outcome: 'definitive_failure', safeCode });
     await expect(notification.deliverCardShareCode(code)).resolves.toEqual({ outcome: 'definitive_failure', safeCode });
     await expect(notification.deliverCardShareCreated(created)).resolves.toEqual({ outcome: 'unknown', safeCode });
     expect(global.fetch).not.toHaveBeenCalled();

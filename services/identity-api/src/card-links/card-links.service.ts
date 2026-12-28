@@ -15,8 +15,8 @@ import { databaseMessage, isDatabaseError } from '../patient-safety/database-err
 import type { CardShareDuration, CardShareScope, CreateCardShareDto, RequestCardCodeDto, VerifyCardCodeDto }
   from './card-links.dto';
 import { cardLinksEnabled } from './card-links.flag';
-import { CardLinksProtector, cardLinksUnavailable, cardRecipientHint, isLinkToken, normalizeCardEmail, sha256Hex }
-  from './card-links.protector';
+import { CardLinksProtector, cardLinksUnavailable, cardMailbox, cardRecipientHint, isLinkToken, normalizeCardEmail,
+  sha256Hex } from './card-links.protector';
 
 /** What the patient was shown on the check step (the consent record, critique 19). */
 export const CARD_SHARE_CONSENT_VERSION = 'card-share-v1';
@@ -151,7 +151,7 @@ export class CardLinksService implements BeforeApplicationShutdown {
         await requireRecentPatientAuthentication(client, actor, CARD_SHARE_DETAIL.recentAuth);
         const own = (await client.query<{ email: string | null }>(
           'select email from identity.current_patient_account($1)', [actor.subject])).rows[0]?.email;
-        if (own && own.trim().toLowerCase() === email) {
+        if (own && cardMailbox(own.trim().toLowerCase()) === cardMailbox(email)) {
           throw new DomainProblem(400, 'CARD_SHARE_OWN_EMAIL', CARD_SHARE_DETAIL.ownEmail);
         }
         // 0098 and 0123: a sealed demo or QA patient mails only the owner's test mailboxes, as for their emergency
@@ -198,23 +198,29 @@ export class CardLinksService implements BeforeApplicationShutdown {
       this.logger.warn(`Card link address past its daily email limit across patients; not emailed `
         + `(event=card_share_address_cap correlation=${request.correlationId})`);
     }
-    let delivery: 'sent' | 'not_sent' = 'not_sent';
+    // The earlier link to the address ends only once this email is accepted (0182): the database names it then. An
+    // email refused for good ends this link instead; an unknown outcome reads pending, and both links stay.
+    let delivery: CardShareView['delivery'] = 'not_sent';
+    let replacedId: string | null = null;
     if (row.send_email) {
       const sent = await this.notification.deliverCardShareLink({ shareId: row.share_id, recipient: email, token,
         reference: row.reference, expiresAt: new Date(row.expires_at), stopToken: this.protector.stopToken(row.share_id),
         correlationId: request.correlationId }).catch(() => ({ outcome: 'unknown' as const, safeCode: 'transport_error' }));
-      delivery = sent.outcome === 'accepted' ? 'sent' : 'not_sent';
+      delivery = sent.outcome === 'accepted' ? 'sent' : sent.outcome === 'definitive_failure' ? 'not_sent' : 'pending';
       try {
-        await this.asPatient(request, actor, (client) => client.query(
-          'select identity.record_my_card_share_delivery($1, $2, $3, $4, $5, $6)',
+        const recorded = (await this.asPatient(request, actor, (client) => client.query<{ replaced: string | null }>(
+          'select identity.record_my_card_share_delivery($1, $2, $3, $4, $5, $6)::text as replaced',
           [actor.subject, actor.sessionId, row!.share_id, sent.outcome,
-            'provider' in sent && sent.provider ? sent.provider : null, sent.safeCode ?? null]));
+            'provider' in sent && sent.provider ? sent.provider : null, sent.safeCode ?? null]))).rows[0];
+        replacedId = recorded?.replaced ?? null;
       } catch (error) {
+        // The record still says pending, so the answer does too.
+        delivery = 'pending';
         this.logger.warn(`Card link delivery outcome not recorded (correlation ${request.correlationId}, `
           + `code ${isDatabaseError(error) ? error.code : 'unknown'})`);
       }
     }
-    return { share: this.fresh(row, body, hint, delivery), delivery, replacedId: row.replaced_share_id, replayed: false };
+    return { share: this.fresh(row, body, hint, delivery), delivery, replacedId, replayed: false };
   }
 
   /** Ends a link at once; ending one already ended answers it as it is. */
@@ -378,9 +384,9 @@ export class CardLinksService implements BeforeApplicationShutdown {
 
   private fresh(row: CreatedRow, body: { email: string; label: string | null; scope: CardShareScope;
     duration: CardShareDuration }, hint: string, delivery: CardShareView['delivery']): CardShareView {
-    // A link that was not emailed (a blocked or capped address) is ended at once as not_sent, its address
-    // erased, and replaces nothing (0182, F6): nobody holds its token.
-    const notSent = row.outcome === 'created' && !row.send_email;
+    // A link that was not emailed (a blocked or capped address, or an email refused for good) is ended at once as
+    // not_sent, its address erased, and replaces nothing (0182, F6): nobody holds its token. All three read alike.
+    const notSent = delivery === 'not_sent';
     return { id: row.share_id, reference: row.reference, scope: body.scope,
       recipientEmail: notSent ? null : body.email, label: notSent ? null : body.label,
       recipientHint: hint, duration: body.duration, createdAt: new Date(row.created_at),

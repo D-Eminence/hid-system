@@ -7,7 +7,12 @@ import { getEnvironment } from '../config/environment';
 const CIPHERTEXT_VERSION = 1;
 const LINK_TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const EMAIL = /^[^\s@\p{Cc}]+@[^\s@\p{Cc}]+\.[^\s@\p{Cc}]+$/u;
+/**
+ * A plain address: ASCII, one local part of the usual characters, a domain
+ * name. No display name, comment, quotes, list or brackets, so nothing typed
+ * here can be read by a mail provider as anything but one address.
+ */
+const EMAIL = /^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$/;
 /** Providers so common that naming one says nothing about the person. */
 const COMMON_PROVIDERS = new Set(['gmail.com', 'googlemail.com', 'yahoo.com', 'yahoo.co.uk', 'ymail.com', 'outlook.com',
   'hotmail.com', 'live.com', 'icloud.com', 'me.com', 'aol.com', 'proton.me', 'protonmail.com']);
@@ -23,10 +28,25 @@ export function isLinkToken(value: unknown): value is string {
   return typeof value === 'string' && LINK_TOKEN.test(value);
 }
 
-/** The address as stored and compared: trimmed and lower case, or null when it is not one. */
+/** The address as stored and sent to: trimmed and lower case, or null when it is not a plain one. */
 export function normalizeCardEmail(value: string): string | null {
   const email = value.trim().toLowerCase();
-  return email.length >= 6 && email.length <= 254 && EMAIL.test(email) ? email : null;
+  return email.length >= 6 && email.length <= 254 && email.indexOf('@') <= 64 && EMAIL.test(email) ? email : null;
+}
+
+/**
+ * The mailbox an address reaches, the common form that is keyed and compared
+ * (the limits, "Stop these emails", the earlier link, the patient's own
+ * address): without a +tag, and for Gmail without dots and under one domain.
+ * The email itself always goes to the address as typed.
+ */
+export function cardMailbox(email: string): string {
+  const at = email.lastIndexOf('@');
+  const typed = email.slice(0, at);
+  const domain = email.slice(at + 1);
+  const local = typed.split('+')[0] || typed;
+  if (domain !== 'gmail.com' && domain !== 'googlemail.com') return `${local}@${domain}`;
+  return `${local.replace(/\./g, '') || local}@gmail.com`;
 }
 
 /**
@@ -85,8 +105,9 @@ export class CardLinksProtector {
     return this.environment.NIN_KEY_VERSION;
   }
 
+  /** The mailbox's key: one for every way of writing the address (cardMailbox). */
   recipientHmac(email: string): string {
-    return this.hmac('card-share', 'address', email);
+    return this.hmac('card-share', 'address', cardMailbox(email));
   }
 
   tokenHmac(token: string): string {

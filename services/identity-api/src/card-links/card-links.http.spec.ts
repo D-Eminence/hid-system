@@ -218,6 +218,60 @@ describe('Card links (0182): routes', () => {
       expect(JSON.stringify(audit.record.mock.calls)).not.toMatch(/kemi|Dr Kemi|[A-Za-z0-9_-]{43}/);
     });
 
+    it('names the link this one replaced once its email is accepted, as the database answers', async () => {
+      await start('true');
+      answers['identity.current_patient_account'] = () => ({ rows: [{ email: 'ada@example.com' }] });
+      answers['identity.create_my_card_share'] = created;
+      answers['identity.record_my_card_share_delivery'] = () => ({ rows: [{ replaced: '5e100000-0000-4000-8000-0000000000aa' }] });
+      const answer = await patientCall('post', '').set('Idempotency-Key', 'card-share-key-000011').send(create);
+      expect(answer.body).toMatchObject({ delivery: 'sent', replacedId: '5e100000-0000-4000-8000-0000000000aa',
+        share: { status: 'active' } });
+    });
+
+    it('an unknown outcome reads pending and replaces nothing', async () => {
+      await start('true');
+      answers['identity.current_patient_account'] = () => ({ rows: [{ email: 'ada@example.com' }] });
+      answers['identity.create_my_card_share'] = created;
+      answers['identity.record_my_card_share_delivery'] = () => ({ rows: [{ replaced: null }] });
+      for (const outcome of [() => Promise.resolve({ outcome: 'unknown', safeCode: 'transport_error' }),
+        () => Promise.reject(new Error('socket'))]) {
+        notification.deliverCardShareLink.mockImplementationOnce(outcome);
+        const answer = await patientCall('post', '').set('Idempotency-Key', 'card-share-key-000012').send(create);
+        expect(answer.status).toBe(201);
+        expect(answer.body).toMatchObject({ delivery: 'pending', replacedId: null,
+          share: { delivery: 'pending', status: 'active', endedReason: null, recipientEmail: 'kemi.doctor@example.com' } });
+      }
+    });
+
+    it.each(['accepted', 'definitive_failure'])('answers pending, as the list will, when the outcome (%s) could not be recorded',
+      async (outcome) => {
+        await start('true');
+        answers['identity.current_patient_account'] = () => ({ rows: [{ email: 'ada@example.com' }] });
+        answers['identity.create_my_card_share'] = created;
+        answers['identity.record_my_card_share_delivery'] = () => { throw new Error('connection lost'); };
+        notification.deliverCardShareLink.mockResolvedValue({ outcome });
+        const answer = await patientCall('post', '').set('Idempotency-Key', 'card-share-key-000015').send(create);
+        expect(answer.status).toBe(201);
+        expect(answer.body).toMatchObject({ delivery: 'pending', replacedId: null, share: { status: 'active', delivery: 'pending' } });
+      });
+
+    it('sends to the address as typed, keyed by its mailbox; the patient\'s own mailbox is refused under any alias', async () => {
+      await start('true');
+      answers['identity.current_patient_account'] = () => ({ rows: [{ email: 'ada@gmail.com' }] });
+      answers['identity.create_my_card_share'] = created;
+      let answer = await patientCall('post', '').set('Idempotency-Key', 'card-share-key-000013')
+        .send({ ...create, email: 'Kemi.Doctor+card@gmail.com' });
+      expect(answer.status).toBe(201);
+      expect(notification.deliverCardShareLink.mock.calls[0]![0]).toMatchObject({ recipient: 'kemi.doctor+card@gmail.com' });
+      const written = commandCalls('identity.create_my_card_share')[0]!.values;
+      expect(written[3]).toBe(protector.recipientHmac('kemidoctor@gmail.com'));
+      expect(protector.decrypt(written[2] as string, 'test-v1', written[5] as Buffer).email).toBe('kemi.doctor+card@gmail.com');
+      answer = await patientCall('post', '').set('Idempotency-Key', 'card-share-key-000014')
+        .send({ ...create, email: 'a.da+x@googlemail.com' });
+      expect(answer.status).toBe(400);
+      expect(answer.body.code).toBe('CARD_SHARE_OWN_EMAIL');
+    });
+
     it('answers a replay 200 and sends nothing; a blocked or capped address reads not_sent and is not emailed', async () => {
       await start('true');
       answers['identity.current_patient_account'] = () => ({ rows: [{ email: 'ada@example.com' }] });
@@ -244,11 +298,18 @@ describe('Card links (0182): routes', () => {
       answers['identity.create_my_card_share'] = created;
       notification.deliverCardShareLink.mockResolvedValue({ outcome: 'definitive_failure', safeCode: 'http_400' });
       const answer = await patientCall('post', '').set('Idempotency-Key', 'card-share-key-000003').send(create);
-      expect(answer.body).toMatchObject({ delivery: 'not_sent' });
+      // Ended at once, its address erased, and nothing replaced: nobody holds its token.
+      expect(answer.body).toMatchObject({ delivery: 'not_sent', replacedId: null, share: { delivery: 'not_sent',
+        status: 'ended', endedReason: 'not_sent', endedAt: '2026-11-04T10:00:00.000Z', recipientEmail: null, label: null,
+        recipientHint: 'k•••@e•••.com' } });
+      expect(commandCalls('identity.record_my_card_share_delivery')[0]?.values.slice(3))
+        .toEqual(['definitive_failure', null, 'http_400']);
     });
 
     it.each([
       [{ ...create, email: 'not-an-address' }, 400, 'CARD_SHARE_EMAIL_INVALID'],
+      [{ ...create, email: 'x<victim@example.org>' }, 400, 'CARD_SHARE_EMAIL_INVALID'],
+      [{ ...create, email: 'victim@example.org;' }, 400, 'CARD_SHARE_EMAIL_INVALID'],
       [{ ...create, email: 'ADA@example.com' }, 400, 'CARD_SHARE_OWN_EMAIL'],
       [{ ...create, duration: '30d' }, 400, 'VALIDATION_FAILED'],
       [{ ...create, scope: 'everything' }, 400, 'VALIDATION_FAILED'],
