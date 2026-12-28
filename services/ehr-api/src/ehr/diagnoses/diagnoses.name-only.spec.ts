@@ -182,9 +182,11 @@ describe('a name-only diagnosis or test in the patient\'s record chat (null code
   const test = (name: string) => record('investigation', { test: name, codeSystem: null, code: null, status: 'active' }, name);
   const shown = (records: ReturnType<typeof record>[]) => patientEvidence(records, profile, NOW).map((item) => item.title);
 
-  it('shows a name-only diagnosis or test with null codes, and still hides a sensitive one by its name', () => {
+  // A test with null codes is kept out whatever its name until 0179's "discussed" mark is live (Ola's decision of 7 Dec
+  // 2026, #258, 7496653943; patient-evidence.policy.ts). A diagnosis is judged by its name as before.
+  it('shows a name-only diagnosis with null codes, still hides a sensitive one by its name, and keeps out a name-only test', () => {
     expect(shown([diagnosis('Sickle cell crisis'), diagnosis('HIV disease'), test('Full blood count'), test('HIV screening')]))
-      .toEqual(['Sickle cell crisis', 'Full blood count']);
+      .toEqual(['Sickle cell crisis']);
     expect(patientEvidence([diagnosis('Sickle cell crisis')], profile, NOW)[0]?.fields).toMatchObject({ codeSystem: null,
       code: null, condition: 'Sickle cell crisis' });
   });

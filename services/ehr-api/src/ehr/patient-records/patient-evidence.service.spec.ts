@@ -11,7 +11,7 @@ function setup(rows:unknown[],profile:Record<string,unknown>={patientId,version:
   const database={withPatientTransaction:async(_a:unknown,_c:string,work:(c:PoolClient)=>Promise<unknown>)=>work({query} as unknown as PoolClient)};
   const records={authorizeSelf:jest.fn().mockResolvedValue(auth)};
   const lab={patientReleasedResults:jest.fn().mockResolvedValue({records:[{id:'33333333-3333-4333-8333-333333333333',version:'1',title:'Synthetic result',
-    recordedAt:'2026-10-02T00:00:00.000Z',effectiveAt:null,fields:{numericValue:'1'}}],nextCursor:null})};
+    recordedAt:'2026-10-02T00:00:00.000Z',effectiveAt:null,fields:{codeSystem:'HID-LAB',code:'SYN-1',numericValue:'1'}}],nextCursor:null})};
   const attachments={read:jest.fn().mockResolvedValue({records:[],pending:0,complete:true})};
   const identity={patientProfile:jest.fn().mockResolvedValue(profile)};
   const service=new PatientEvidenceService(database as never,records as never,lab as never,{recordWithClient:jest.fn()} as never,
@@ -61,9 +61,10 @@ describe('PatientEvidenceService patient policy', () => {
     const s=setup(rows,profile);
     s.lab.patientReleasedResults.mockResolvedValue({records:[
       {id:'33333333-3333-4333-8333-000000000001',version:'2:pending:release-a',title:'Haemoglobin',recordedAt:'2026-10-02T00:00:00.000Z',effectiveAt:null,
-        fields:{test:'Haemoglobin',correctionPending:true,status:'The lab is correcting this result.',numericValue:'99.9'}},
+        fields:{test:'Haemoglobin',codeSystem:'http://loinc.org',code:'718-7',correctionPending:true,status:'The lab is correcting this result.',numericValue:'99.9'}},
+      // A facility test's UUID code is never read as a name, so only the name can hide this one, not the no-code rule.
       {id:'33333333-3333-4333-8333-000000000002',version:'1:release-b',title:'HIV 1/2 antibody',recordedAt:'2026-10-02T00:00:00.000Z',effectiveAt:null,
-        fields:{test:'HIV 1/2 antibody',textValue:'Synthetic sensitive value'}}],nextCursor:null});
+        fields:{test:'HIV 1/2 antibody',codeSystem:'HID-FACILITY',code:'7d1c3a52-5f0e-4c1b-9a63-2b8e4f6a9c01',textValue:'Synthetic sensitive value'}}],nextCursor:null});
     s.attachments.read.mockResolvedValue({records:[],pending:0,complete:true});
     const snapshot=await s.service.snapshot(request);
     const text=JSON.stringify(snapshot);

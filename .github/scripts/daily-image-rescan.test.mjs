@@ -20,7 +20,8 @@ const vexApplied = m => ({ ...m, appliedIgnoreRules: [{ namespace: 'vex', 'vex-s
 const policy = { expires_at: '2026-12-12T00:00:00+00:00', findings: [
   { id: 'CVE-1', packages: ['libc6'], versions: { libc6: '2.41' } },
   { id: 'CVE-2', packages: ['libssl3t64'], versions: { libssl3t64: '3.5.7' }, expires_at: '2026-12-01T00:00:00+00:00' },
-  { id: 'CVE-3', packages: ['libc6'], versions: { libc6: '2.41' }, expires_at: '2026-12-12T00:00:00' }] };
+  { id: 'CVE-3', packages: ['libc6'], versions: { libc6: '2.41' }, expires_at: '2026-12-12T00:00:00' },
+  { id: 'CVE-4', packages: ['libc6'], versions: { libc6: '2.41' }, rationale: 'basis. Owner approval: PENDING OWNER APPROVAL.' }] };
 
 test('the per-finding assessment rules are the release gate rules', () => {
   assert.equal(assessmentGap(match('CVE-1', 'libc6', '2.41'), policy, NOW), null);
@@ -30,6 +31,8 @@ test('the per-finding assessment rules are the release gate rules', () => {
   assert.match(assessmentGap(match('CVE-2', 'libssl3t64', '3.5.7'), policy, NOW), /expired at 2026-12-01/);
   // A per-finding expiry without a time zone is treated as expired, as assess-staging-runtime.py does.
   assert.match(assessmentGap(match('CVE-3', 'libc6', '2.41'), policy, NOW), /expired/);
+  // An entry still awaiting the owner's approval covers nothing, as assess-staging-runtime.py refuses it.
+  assert.match(assessmentGap(match('CVE-4', 'libc6', '2.41'), policy, NOW), /awaits owner approval/);
 });
 
 test('assessed images: only listed findings reach the assessment, and Grype must apply its VEX', () => {
