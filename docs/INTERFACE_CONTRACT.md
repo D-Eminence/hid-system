@@ -15238,11 +15238,9 @@ production.
    production before this ehr-api image: `packages/contracts/src/stagingChat.ts`
    (answers and saved conversations) and
    `packages/contracts/src/novuPatientChat.ts` (the source viewer). On 28
-   December 2026 neither the website's main nor health#363 (6aee9348) nor
-   health#442 (0790733b), which both add `patient_entry`, knows
-   `patient_entry_document`: it still has to be added. Without it, a chat
-   answer or saved conversation that cites a patient's file is refused as a
-   whole. If the image must ship first, production sets
+   December 2026 health#442 (7273884d) accepts both kinds in both parsers; the
+   website's main accepts neither yet. Without them, a chat answer or saved
+   conversation that cites a patient's file is refused as a whole. If the image must ship first, production sets
    `PATIENT_ENTRY_FILES_ENABLED=false` for ehr-api until the website is live,
    then removes the key.
 3. That website release's staff chart shows a record's files (the item's

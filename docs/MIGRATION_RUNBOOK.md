@@ -623,8 +623,8 @@ measurements; the routes are in `docs/INTERFACE_CONTRACT.md` section 59.
   seconds with its busy refusal (55P03), nothing applied; at once when the same transaction already holds an earlier
   file's locks (0181's, applied in the same dry run). The dry run tries again; the apply does not, so run the release
   again at a quieter time.
-- **Order.** 0181, 0183, then the website whose two chat parsers accept the kind `patient_entry_document` (health#363
-  and health#442 add only `patient_entry` as of 28 December 2026) and whose staff chart shows that a record has files,
+- **Order.** 0181, 0183, then the website whose two chat parsers accept the kind `patient_entry_document` (on 28
+  December 2026 health#442 does, at 7273884d, and the website's main does not) and whose staff chart shows that a record has files,
   then ehr-api: `PATIENT_ENTRY_FILES_ENABLED` is on unless it is exactly `false`, so that image goes live with the files
   on. Where ehr-api has to ship before either of the others,
   set `PATIENT_ENTRY_FILES_ENABLED=false` first and remove it after; the records themselves (0181) do not need it.
