@@ -9,8 +9,12 @@ import type { ListOrderNoticesQueryDto, MarkOrderNoticesReadDto } from './order-
 /**
  * ORD-11's setting, ORDER_NOTICES_ENABLED (off by default). Off, every route
  * answers 503 ORDER_NOTICES_UNAVAILABLE without opening a transaction, and
- * the sweep does not run. The database writes notices either way (0168's
- * own switch row is the owner's, not this).
+ * the sweep does not run. That code means switched off and nothing else: a
+ * database failure while on is 503 ORDER_NOTICES_STORE_UNAVAILABLE
+ * (translate), a server problem, which the server-problem count (#396)
+ * counts and pages on (the coordinator's ask on hid-system#258,
+ * 7489633661). The database writes notices either way (0168's own switch row
+ * is the owner's, not this).
  */
 export class OrderNoticesSwitch {
   constructor(readonly enabled: boolean) {}
@@ -45,6 +49,7 @@ export const ORDER_NOTICE_SWEEP_BATCH = 500;
 
 export const ORDER_NOTICE_MESSAGES = {
   unavailable: 'Notices about your orders are not available yet.',
+  storeUnavailable: 'Notices about your orders cannot be read right now.',
   notFound: 'This notice is not available.',
   consentRequired: 'Ask the patient for access to see this result first.',
   noPermission: 'Required permission is missing',
@@ -362,8 +367,17 @@ function invalidCursor(): DomainProblem {
   return new DomainProblem(400, 'INVALID_CURSOR', ORDER_NOTICE_MESSAGES.invalidCursor);
 }
 
+/** ORDER_NOTICES_ENABLED is off: a deliberate 503, which the server-problem count (#396) leaves out. */
 function unavailable(): DomainProblem {
   return new DomainProblem(503, 'ORDER_NOTICES_UNAVAILABLE', ORDER_NOTICE_MESSAGES.unavailable);
+}
+
+/**
+ * On, and the database failed in a way translate does not recognise: a
+ * server problem (the count pages on it), never the switched-off code.
+ */
+function storeUnavailable(): DomainProblem {
+  return new DomainProblem(503, 'ORDER_NOTICES_STORE_UNAVAILABLE', ORDER_NOTICE_MESSAGES.storeUnavailable);
 }
 
 function invalid(field: string, message: string): DomainProblem {
@@ -373,7 +387,10 @@ function invalid(field: string, message: string): DomainProblem {
 
 /**
  * The definers' refusals, in the contract's words. A schema without 0168
- * (42883, 42P01) or any other failure: notices are not available (as MY-1).
+ * (42883, 42P01), a missing grant, a timeout, a deadlock, a definer that
+ * answers no row, or any other failure: 503 ORDER_NOTICES_STORE_UNAVAILABLE,
+ * a server problem (as MY-1's MY_ORDERS_UNAVAILABLE), not the switched-off
+ * ORDER_NOTICES_UNAVAILABLE, which only requireEnabled answers.
  */
 export function translate(error: unknown): DomainProblem {
   if (error instanceof DomainProblem) return error;
@@ -397,7 +414,7 @@ export function translate(error: unknown): DomainProblem {
   if (code === '22023' && message === 'ORDER_NOTICES_READ_INVALID') {
     return invalid('notices', 'notices must be 1-100 pairs of noticeId and version');
   }
-  return unavailable();
+  return storeUnavailable();
 }
 
 /**

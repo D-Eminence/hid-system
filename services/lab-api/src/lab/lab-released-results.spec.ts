@@ -74,7 +74,7 @@ const harness=({results={[resultId]:correctedAfterRelease} as Record<string,Stor
   return {rows:[]};
  })};
  const database={withTransaction:async<T>(_c:DataAccessContext,fn:(c:PoolClient)=>Promise<T>)=>fn(client as unknown as PoolClient)} as unknown as DatabaseService;
- const audit={record:jest.fn().mockResolvedValue(undefined),recordWithClient:jest.fn().mockResolvedValue(undefined)};
+ const record=jest.fn().mockResolvedValue(undefined);const audit={record,recordRequestedPatient:record,recordWithClient:jest.fn().mockResolvedValue(undefined)};
  const provider={authorize:jest.fn(authorize),lookupExactHid:jest.fn(),consentStatus:jest.fn()} satisfies IdentityProvider;
  const service=new LabExecutionsService(database,audit as unknown as AuditService,new LabOrderRouteAccess(new IdentityService(provider,audit as unknown as AuditService)));
  const statements=()=>client.query.mock.calls.map(call=>String(call[0]));

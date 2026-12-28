@@ -2336,3 +2336,14 @@ revoke all on outreach.registration_sensitive_tests, outreach.sensitive_test_set
 revoke all on function outreach.validate_registration_sensitive_tests(),
   outreach.registration_case_sensitive_tests_redact(), outreach.sensitive_test_settings_stamp(),
   outreach.sensitive_tests_enabled(uuid) from public;
+
+-- The super admin's dashboard counts (0172; monitoring
+-- plan of 3 December 2026), as that migration grants them: the Identity
+-- runtime's activity counts per day, failed messages by code and the
+-- People, Care activity and Migrate totals. Counts only; each refuses unless
+-- the session account holds platform.dashboard.read.
+grant execute on function identity.admin_activity_counts(integer), identity.admin_message_failures(integer),
+  identity.admin_activity_summary(integer)
+  to hid_identity_runtime, hid_schema_test_runtime;
+revoke all on function identity.admin_activity_counts(integer), identity.admin_message_failures(integer),
+  identity.admin_activity_summary(integer) from public;

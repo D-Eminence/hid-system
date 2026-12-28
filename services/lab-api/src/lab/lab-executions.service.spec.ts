@@ -42,7 +42,7 @@ describe('LabExecutionsService.listForSpecimen patient authorization',()=>{
    return {rows:[]};
   })};
   const database={withTransaction:async<T>(_c:DataAccessContext,fn:(c:PoolClient)=>Promise<T>)=>fn(client as unknown as PoolClient)} as unknown as DatabaseService;
-  const audit={record:jest.fn().mockResolvedValue(undefined),recordWithClient:jest.fn().mockResolvedValue(undefined)};
+  const record=jest.fn().mockResolvedValue(undefined);const audit={record,recordRequestedPatient:record,recordWithClient:jest.fn().mockResolvedValue(undefined)};
   const provider={authorize:jest.fn(authorize),lookupExactHid:jest.fn(),consentStatus:jest.fn()} satisfies IdentityProvider;
   const identity=new IdentityService(provider,audit as unknown as AuditService);
   const service=new LabExecutionsService(database,audit as unknown as AuditService,new LabOrderRouteAccess(identity));

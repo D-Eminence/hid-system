@@ -214,6 +214,19 @@ describe('ORD-11 ORDER_NOTICES_ENABLED', () => {
     expect(database.withTransaction).not.toHaveBeenCalled();
   });
 
+  it('off: still ORDER_NOTICES_UNAVAILABLE on every route when the database would fail; nothing is read', async () => {
+    const { service, database } = harness(databaseError('57014', 'canceling statement due to statement timeout'), false);
+    const answers = await Promise.all([
+      refusal(service.summary(context)),
+      refusal(service.list(context, listQuery({ state: 'all' }))),
+      refusal(service.markRead(context, readBody([{ noticeId: noticeA, version: 1 }]))),
+      refusal(service.seen(context, noticeA)),
+    ]);
+    expect(answers.map((problem) => [problem.getStatus(), problem.code])).toEqual(
+      Array(4).fill([503, 'ORDER_NOTICES_UNAVAILABLE']));
+    expect(database.withTransaction).not.toHaveBeenCalled();
+  });
+
   it('off: the sweep timer never starts and a sweep reads nothing', async () => {
     const { database } = harness([{ swept: 3 }]);
     const sweeper = new OrderNoticeSweeper(database as unknown as DatabaseService, new OrderNoticesSwitch(false));
@@ -418,10 +431,12 @@ describe('ORD-11 POST :noticeId/seen', () => {
     expect([problem.getStatus(), problem.code, problem.message]).toEqual([status, code, message]);
   });
 
-  it('a definer that answers no row is a fault: 503, and the transaction is not kept', async () => {
-    const problem = await refusal(harness([]).service.seen(context, noticeA));
-    expect([problem.getStatus(), problem.code]).toEqual([503, 'ORDER_NOTICES_UNAVAILABLE']);
-  });
+  it('a definer that answers no row is a fault: 503 ORDER_NOTICES_STORE_UNAVAILABLE, and the transaction is not kept',
+    async () => {
+      const problem = await refusal(harness([]).service.seen(context, noticeA));
+      expect([problem.getStatus(), problem.code, problem.message]).toEqual([503, 'ORDER_NOTICES_STORE_UNAVAILABLE',
+        'Notices about your orders cannot be read right now.']);
+    });
 });
 
 describe('ORD-11 the definers\' refusals', () => {
@@ -431,10 +446,13 @@ describe('ORD-11 the definers\' refusals', () => {
     ['22023', 'ORDER_NOTICES_CURSOR_INVALID', 400, 'INVALID_CURSOR'],
     ['22023', 'ORDER_NOTICES_LIST_INVALID', 400, 'VALIDATION_FAILED'],
     ['22023', 'ORDER_NOTICES_READ_INVALID', 400, 'VALIDATION_FAILED'],
-    ['42883', 'function ehr.order_notice_summary() does not exist', 503, 'ORDER_NOTICES_UNAVAILABLE'],
-    ['42P01', 'relation "ehr.order_notices" does not exist', 503, 'ORDER_NOTICES_UNAVAILABLE'],
-    ['57014', 'canceling statement due to statement timeout', 503, 'ORDER_NOTICES_UNAVAILABLE'],
-    ['42501', 'permission denied for function list_order_notices', 503, 'ORDER_NOTICES_UNAVAILABLE'],
+    // Not one of the definers' refusals: a server problem, never the switched-off code (7489633661).
+    ['42883', 'function ehr.order_notice_summary() does not exist', 503, 'ORDER_NOTICES_STORE_UNAVAILABLE'],
+    ['42P01', 'relation "ehr.order_notices" does not exist', 503, 'ORDER_NOTICES_STORE_UNAVAILABLE'],
+    ['57014', 'canceling statement due to statement timeout', 503, 'ORDER_NOTICES_STORE_UNAVAILABLE'],
+    ['40P01', 'deadlock detected', 503, 'ORDER_NOTICES_STORE_UNAVAILABLE'],
+    ['42501', 'permission denied for function list_order_notices', 503, 'ORDER_NOTICES_STORE_UNAVAILABLE'],
+    ['22023', 'ORDER_NOTICES_SOMETHING_NEW', 503, 'ORDER_NOTICES_STORE_UNAVAILABLE'],
   ])('%s %s is %i %s', async (code, message, status, answerCode) => {
     const problem = translate(databaseError(code, message));
     expect([problem.getStatus(), problem.code]).toEqual([status, answerCode]);
@@ -445,6 +463,26 @@ describe('ORD-11 the definers\' refusals', () => {
   it('a refusal of its own passes through', () => {
     const own = new DomainProblem(400, 'VALIDATION_FAILED', 'x');
     expect(translate(own)).toBe(own);
+  });
+
+  it('on: an unknown database error is 503 ORDER_NOTICES_STORE_UNAVAILABLE on every route, as is a failure with no '
+    + 'SQLSTATE; a known refusal is unchanged', async () => {
+    const routes = (error: Error) => {
+      const { service } = harness(error);
+      return Promise.all([
+        refusal(service.summary(context)),
+        refusal(service.list(context, listQuery({ state: 'unread' }))),
+        refusal(service.markRead(context, readBody([{ noticeId: noticeA, version: 1 }]))),
+        refusal(service.seen(context, noticeA)),
+      ]);
+    };
+    for (const error of [databaseError('XX000', 'internal error'), databaseError('53300', 'too many connections'),
+      new Error('Connection terminated unexpectedly')]) {
+      expect((await routes(error)).map((problem) => [problem.getStatus(), problem.code])).toEqual(
+        Array(4).fill([503, 'ORDER_NOTICES_STORE_UNAVAILABLE']));
+    }
+    expect((await routes(databaseError('42501', 'ORDER_NOTICES_NOT_PERMITTED'))).map((problem) =>
+      [problem.getStatus(), problem.code])).toEqual(Array(4).fill([403, 'PERMISSION_DENIED']));
   });
 });
 

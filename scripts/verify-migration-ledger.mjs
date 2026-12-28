@@ -193,6 +193,9 @@ const acceptedMigrations = new Map([
   // booked as 0222 and 0223 and renumbered to follow staging's last file (0169), unsigned.
   ['0170_outreach_more_health_checks.sql', '9734bcefd1ab09dd24fe18a016502d5abde5d30fca9801c3f96d9ad27e87073f'],
   ['0171_outreach_sensitive_tests.sql', '5ba89e4f5de9555adab5ee667f7ac2ce2a311c280c3a79ddfec4cef2c58cf0a4'],
+  // Admin dashboard counts (monitoring plan, owner 3 December 2026): booked as 0165, renumbered 0170 at merge with staging
+  // d4879bb9 and 0172 at merge with staging 26161b42 (after the Outreach health checks' 0170-0171), unsigned.
+  ['0172_admin_dashboard_counts.sql', '681dad2dfb2daf4367e58241541c88e833ce2713584751b1a9bc2a25b74a0a79'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

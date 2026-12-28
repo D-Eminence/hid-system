@@ -1,5 +1,5 @@
 import { DeleteMessageCommand, ReceiveMessageCommand, SQSClient, type Message } from '@aws-sdk/client-sqs';
-import { captureServerError } from '@hid/server-telemetry';
+import { captureServerError, isProgrammingError, reportAbnormality, sqlStateOf } from '@hid/server-telemetry';
 import type { NotificationWorkerConfig } from './config';
 import { parseSqsEvent } from './event';
 import type { NotificationOrchestrator } from './novu.orchestrator';
@@ -57,7 +57,11 @@ export class NotificationWorker {
         ? await this.repository.getPatientNotificationRecipient(event, claim.claimToken)
         : null;
     } catch (error) {
-      captureServerError(error);
+      // The delivery attempt keeps PATIENT_RECIPIENT_LOOKUP_FAILED; the fixed line
+      // {"event":"hid.abnormality","code":"PATIENT_RECIPIENT_LOOKUP_FAILED"} lets CloudWatch count it (a terminal
+      // failure deletes the message, so it never reaches the dead-letter queue). Only a programming error is a crash.
+      reportAbnormality('PATIENT_RECIPIENT_LOOKUP_FAILED', { sqlstate: sqlStateOf(error) });
+      if (isProgrammingError(error)) captureServerError(error);
       const status = await this.repository.fail(event, claim.claimToken, {
         outcome: 'unknown',
         provider: 'novu',
