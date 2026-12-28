@@ -103,6 +103,19 @@ describe('the medicine name (ORD-10 phase 1)', () => {
     ['Amoxicillin-500mg', []],
     ['Coartem 20-120 mg', []],
     ['Amoxicillin/clavulanic acid', []],
+    // After a strength: a form, a note or a maker, unless the part has a strength of its own.
+    ['Enoxaparin 40 mg pre-filled syringe', ['enoxaparin pre']],
+    ['Enoxaparin 40 mg pre-filled syringe 0.4 ml', ['enoxaparin pre']],
+    ['Paracetamol 500 mg - Emzor', ['paracetamol']],
+    ['Metformin 500 mg - take 1 tablet after meals', ['metformin']],
+    ['Amoxicillin 500 mg-clavulanic acid 125', ['amoxicillin', 'clavulanic acid']],
+    ['Artesunate 100 mg-amodiaquine 270 mg', ['artesunate', 'amodiaquine']],
+    ['Lopinavir 200 mg/ritonavir 50 mg - Emzor', ['lopinavir', 'ritonavir']],
+    ['5-fluorouracil-leucovorin', ['fluorouracil', 'leucovorin']],
+    // A metal with its salt is a name; short names staff write.
+    ['Ferrous sulphate-folic acid', ['ferrous sulphate', 'folic acid']],
+    ['ORS-zinc', ['ors']],
+    ['TDF-3TC-DTG', ['tdf', 'lamivudine', 'dtg']],
   ])('a hyphen in %s joins %j', (display, parts) => expect(hyphenatedMedicines(display)).toEqual(parts));
 
   it.each([
@@ -127,6 +140,9 @@ describe('the medicine name (ORD-10 phase 1)', () => {
     ['Sodium-chloride 0.9%', 'Potassium-chloride 600 mg', undefined],
     ['Sodium-valproate 200 mg', 'Sodium-bicarbonate', undefined],
     ['Ferrous-sulphate 200 mg', 'Magnesium-sulphate', undefined],
+    ['Betamethasone-dipropionate', 'Beclometasone-dipropionate', undefined],
+    ['Testosterone-enanthate', 'Fluphenazine-enanthate', undefined],
+    ['Cefuroxime-axetil', 'Cefpodoxime-proxetil', undefined],
     ['Hepatitis-A vaccine', 'Hepatitis-B vaccine', undefined],
     ['Measles-vaccine', 'Polio-vaccine', undefined],
     // Given together on purpose.
@@ -138,9 +154,42 @@ describe('the medicine name (ORD-10 phase 1)', () => {
     ['Folic-acid 5 mg', 'Mefenamic-acid 500 mg', undefined],
     ['Aspirin once-daily', 'Metformin twice-daily', undefined],
     ['Alpha-tocopherol', 'Alpha-lipoic acid', undefined],
+    // A form, a note or a maker after the strength, or before it.
+    ['Salbutamol 100 mcg metered-dose inhaler', 'Beclometasone 100 mcg metered-dose inhaler', undefined],
+    ['Salbutamol - metered-dose inhaler', 'Beclometasone - metered-dose inhaler', undefined],
+    ['Enoxaparin 40 mg pre-filled syringe', 'Epoetin 4000 IU pre-filled syringe', undefined],
+    ['Enoxaparin - pre-filled syringe', 'Epoetin - pre-filled syringe', undefined],
+    ['Metformin 500 mg - after meals', 'Ibuprofen 400 mg - after meals', undefined],
+    ['Metformin - after meals', 'Ibuprofen - after meals', undefined],
+    ['Paracetamol 500 mg - Emzor', 'Amoxicillin 500 mg - Emzor', undefined],
+    ['Diclofenac 100 mg sustained-release', 'Tramadol 100 mg sustained-release', undefined],
+    ...['sustained', 'delayed', 'prolonged', 'controlled', 'immediate', 'slow'].map((word): [string, string, undefined] =>
+      [`Diclofenac - ${word}-release`, `Tramadol - ${word}-release`, undefined]),
+    ['Leuprorelin - slow-releasing', 'Morphine - slow-releasing', undefined],
+    ['Prednisolone - short-course', 'Artesunate - short-course', undefined],
+    // The medicine before such a note is still read, and a second one with its own strength.
+    ['Paracetamol 500 mg - Emzor', 'Paracetamol 1 g', 'name'],
+    ['Amoxicillin 500 mg-clavulanic acid', 'Amoxicillin 250 mg', 'name'],
+    ['Artesunate 100 mg-amodiaquine 270 mg', 'Amodiaquine 200 mg', 'name'],
+    // A metal with its salt, and the short names staff write.
+    ['Ferrous sulphate-folic acid', 'Ferrous sulphate 200 mg', 'name'],
+    ['Ferrous sulphate-folic acid', 'Ferrous fumarate 200 mg', undefined],
+    ['ORS-zinc', 'ORS', 'name'],
+    ['AZT-3TC', 'AZT 300 mg', 'name'],
+    ['AZT-3TC', 'Lamivudine 150 mg', 'name'],
+    ['TDF-3TC-DTG', 'TDF/3TC/EFV', 'name'],
+    ['Factor-VIII', 'Factor-IX', undefined],
+    ['Normal-saline', 'Dextrose-saline', undefined],
+    ['Acetyl-salicylic acid', 'Acetyl-cysteine', undefined],
   ])('%s against a current %s, one with a hyphen, matches by %s', (display, current, kind) => {
     expect(matchKind({ medicationDisplay: display }, free(current))).toBe(kind);
     expect(matchKind({ medicationDisplay: current }, free(display))).toBe(kind);
+  });
+
+  it('reads 3TC as lamivudine, written with a slash or alone', () => {
+    expect(medicineIngredients('AZT/3TC 300/150 mg')).toEqual(['azt', 'lamivudine']);
+    expect(matchKind({ medicationDisplay: '3TC 150 mg' }, free('Lamivudine 150 mg tablets'))).toBe('name');
+    expect(matchKind({ medicationDisplay: '3TC 150 mg' }, free('3TC'))).toBe('name');
   });
 
   it('matches by code within the same code system, or by name', () => {

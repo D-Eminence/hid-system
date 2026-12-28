@@ -108,6 +108,10 @@ const JOIN_WORDS = new Set(['and', 'with', 'plus']);
  */
 const TOKEN = /[0-9]+(?:[.,][0-9]+)?(?:\/[0-9]+(?:[.,][0-9]+)?)*|[a-zà-ɏµ][a-zà-ɏµ0-9]*|[/+&,;]|%/g;
 
+/** A display in lower case without anything in brackets. "3TC" is lamivudine: read as a number, it would name nothing. */
+const plainText = (display: string) => display.toLowerCase().replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
+  .replace(/\b3tc\b/g, 'lamivudine');
+
 /**
  * The medicines named in a free-text display, each lower case and without
  * anything in brackets, numbers, units and dose forms. A strength ends the
@@ -121,8 +125,7 @@ const TOKEN = /[0-9]+(?:[.,][0-9]+)?(?:\/[0-9]+(?:[.,][0-9]+)?)*|[a-zà-ɏµ][a-
  * the tests.
  */
 export function medicineIngredients(display: string): string[] {
-  const text = display.toLowerCase()
-    .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
+  const text = plainText(display)
     // "500mg" -> "500 mg"; a digit after a letter ("b12") is left alone.
     .replace(/(^|[^a-zà-ɏµ0-9.,])([0-9]+(?:[.,][0-9]+)?)(?=[a-zà-ɏµ%])/g, '$1$2 ');
   const ingredients: string[] = [];
@@ -155,53 +158,89 @@ export function medicineName(display: string): string {
 }
 
 /** A hyphen or dash between two words, as "Amoxicillin-clavulanic acid" and "Paracetamol 500 mg - caffeine" have. */
-const WORD_HYPHEN = /(?<=[a-zà-ɏµ])\s*[-‐-—]\s*(?=[a-zà-ɏµ])/g;
+const WORD_HYPHEN = /(?<=[a-zà-ɏµ])\s*[-‐-—]\s*(?=[a-zà-ɏµ])/;
+
+/** The separators and joining words of medicineIngredients, but never the "/" or "," inside "20/120" or "1,000". */
+const BETWEEN_MEDICINES = /(?<![0-9])[/+&,;]|[/+&,;](?![0-9])|\b(?:and|with|plus)\b/;
+
+/** A number after a word: a strength ("Paracetamol 500 mg"), not the start of a name ("5-fluorouracil"). */
+const NUMBER_AFTER_WORD = /[a-zà-ɏµ][^0-9]*\s[0-9]/;
+
+/** A strength of its own: a number after a word, with a unit of strength or nothing after it (never "take 1 tablet"). */
+const OWN_STRENGTH =
+  /[a-zà-ɏµ][^0-9]*\s[0-9]+(?:[.,/][0-9]+)*\s*(?:%|$|(?:mg|g|mcg|ug|µg|iu|units?|micrograms?|milligrams?|grams?)(?![a-zà-ɏµ0-9]))/;
+
+/** Metals and salts: neither names a medicine alone, the two together do ("ferrous sulphate"). */
+const METALS = ['sodium', 'disodium', 'potassium', 'calcium', 'magnesium', 'aluminium', 'aluminum', 'ammonium', 'ferrous',
+  'ferric', 'zinc'];
+const SALTS = ['chloride', 'bromide', 'butylbromide', 'hydrobromide', 'hydrochloride', 'iodide', 'oxide', 'hydroxide',
+  'sulphate', 'sulfate', 'carbonate', 'bicarbonate', 'phosphate', 'nitrate', 'citrate', 'acetate', 'lactate', 'tartrate',
+  'maleate', 'fumarate', 'gluconate', 'succinate', 'mesylate', 'mesilate', 'besylate', 'besilate', 'stearate', 'palmitate',
+  'valerate', 'propionate', 'dipropionate', 'furoate', 'decanoate', 'undecanoate', 'enanthate', 'cypionate', 'benzoate',
+  'pamoate', 'embonate', 'diphosphate', 'dihydrochloride', 'dinitrate', 'mononitrate'];
 
 /**
  * Words that name no medicine on their own, so two displays that share only
  * one of them are not the same medicine: "Sodium-chloride" and
  * "Potassium-chloride", "Hepatitis-A" and "Hepatitis-B", "Aspirin once-daily"
  * and "Metformin twice-daily". Read only for the parts of a hyphenated name;
- * words under 5 letters (co, anti, depo, acid) never count. A word missing
- * here can only add a warning, which never blocks.
+ * words under 5 letters (co, anti, depo, acid) never count, but for
+ * SHORT_NAMES. A word missing here can only add a warning, which never blocks.
  */
 const NOT_A_MEDICINE_ALONE = new Set([
-  // Salts and minerals.
-  'sodium', 'potassium', 'calcium', 'magnesium', 'aluminium', 'aluminum', 'ammonium', 'ferrous', 'ferric', 'chloride',
-  'bromide', 'butylbromide', 'hydrobromide', 'hydrochloride', 'iodide', 'oxide', 'hydroxide', 'sulphate', 'sulfate',
-  'carbonate', 'bicarbonate', 'phosphate', 'nitrate', 'citrate', 'acetate', 'lactate', 'tartrate', 'maleate', 'fumarate',
-  'gluconate', 'succinate', 'mesylate', 'mesilate', 'besylate', 'besilate', 'stearate', 'palmitate', 'valerate',
-  'propionate', 'furoate', 'decanoate', 'anhydrous', 'monohydrate', 'dihydrate', 'trihydrate',
+  ...METALS, ...SALTS, 'anhydrous', 'monohydrate', 'dihydrate', 'trihydrate', 'disoproxil', 'alafenamide', 'axetil',
+  'proxetil', 'medoxomil',
   // Groups and prefixes.
-  'vitamin', 'insulin', 'interferon', 'vaccine', 'toxoid', 'serum', 'immunoglobulin', 'alpha', 'gamma',
+  'vitamin', 'insulin', 'interferon', 'vaccine', 'toxoid', 'serum', 'immunoglobulin', 'immune', 'globulin', 'factor',
+  'alpha', 'gamma', 'normal', 'saline',
   'hydro', 'hydroxy', 'dextro', 'pseudo', 'methyl', 'ethyl', 'ethinyl', 'butyl', 'benzyl', 'phenyl', 'phenoxy', 'amino',
-  'human', 'recombinant', 'conjugate', 'liposomal', 'pegylated', 'biphasic',
+  'acetyl', 'human', 'recombinant', 'conjugate', 'liposomal', 'pegylated', 'biphasic',
   // Diseases a vaccine and an antiserum are both named for, given together on purpose.
   'hepatitis', 'tetanus', 'rabies',
   // Forms, routes and strengths FORM_WORDS leaves in the name.
   'infusion', 'lotion', 'powder', 'granules', 'mixture', 'elixir', 'emulsion', 'pessary', 'pessaries', 'topical',
-  'rectal', 'vaginal', 'inhaled', 'soluble', 'water', 'sugar', 'enteric', 'gastro', 'resistant', 'retard', 'acting',
-  'lasting', 'strength', 'extra', 'ultra', 'plain', 'strong', 'double', 'single', 'triple', 'fixed', 'mixed', 'premixed',
-  'ready', 'filled', 'prefilled', 'combination', 'combined', 'junior', 'infant', 'child', 'children', 'paediatric',
-  'pediatric', 'adult',
+  'rectal', 'vaginal', 'inhaled', 'metered', 'syringe', 'syringes', 'soluble', 'water', 'sugar', 'enteric', 'gastro',
+  'resistant', 'retard', 'sustained', 'delayed', 'prolonged', 'controlled', 'immediate', 'releasing', 'short', 'course',
+  'acting', 'lasting', 'strength', 'extra', 'ultra', 'plain', 'strong', 'double', 'single', 'triple', 'fixed', 'mixed',
+  'premixed', 'ready', 'filled', 'prefilled', 'combination', 'combined', 'junior', 'infant', 'child', 'children',
+  'paediatric', 'pediatric', 'adult',
   // Directions.
   'daily', 'twice', 'thrice', 'three', 'times', 'hourly', 'weekly', 'monthly', 'morning', 'evening', 'night', 'nocte',
+  'before', 'after', 'meals', 'bedtime', 'needed', 'maximum',
 ]);
+
+/** Short names staff write in a combination, which the 5-letter rule would leave out: ORS and the HIV and TB medicines. */
+const SHORT_NAMES = new Set(['ors', 'azt', 'tdf', 'taf', 'ftc', 'abc', 'dtg', 'efv', 'nvp', 'lpv', 'atv', 'inh']);
+
+/** Whether a part of a hyphenated name names a medicine on its own. */
+function namesAMedicine(part: string): boolean {
+  const words = part.split(' ');
+  return words.some((word) => SHORT_NAMES.has(word) || (word.length >= 5 && !NOT_A_MEDICINE_ALONE.has(word)))
+    || (words.some((word) => METALS.includes(word)) && words.some((word) => SALTS.includes(word)));
+}
 
 /**
  * The medicines a hyphen joins in a display: "Amoxicillin-clavulanic acid
  * 625 mg" holds amoxicillin and clavulanic acid. The same text may be one
  * name ("Co-trimoxazole", "Vitamin-C"), so these are only added to
  * medicineIngredients' names, never put in their place, and a part that names
- * no medicine on its own is left out. Empty for a display with no hyphen
+ * no medicine on its own is left out. After a strength a hyphen mostly starts
+ * a form, a note or a maker ("40 mg pre-filled syringe", "500 mg - after
+ * meals"), so a part there counts only with a strength of its own
+ * ("Paracetamol 500 mg - caffeine 65 mg"). Empty for a display with no hyphen
  * between words. Exported for the tests.
  */
 export function hyphenatedMedicines(display: string): string[] {
-  const text = display.toLowerCase();
-  const split = text.replace(WORD_HYPHEN, '/');
-  if (split === text) return [];
-  return medicineIngredients(split).filter((part) =>
-    part.split(' ').some((word) => word.length >= 5 && !NOT_A_MEDICINE_ALONE.has(word)));
+  const text = plainText(display);
+  if (!WORD_HYPHEN.test(text)) return [];
+  return text.split(BETWEEN_MEDICINES).flatMap((product) => {
+    let afterStrength = false;
+    return product.split(WORD_HYPHEN).flatMap((part) => {
+      const counts = !afterStrength || OWN_STRENGTH.test(part);
+      afterStrength ||= NUMBER_AFTER_WORD.test(part);
+      return counts ? medicineIngredients(part) : [];
+    });
+  }).filter(namesAMedicine);
 }
 
 const key = (value: string | null | undefined) => (value ?? '').trim().toLowerCase();

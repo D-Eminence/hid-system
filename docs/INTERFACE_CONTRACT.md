@@ -8429,18 +8429,23 @@ numbers, units, dose form and anything in brackets are set aside
 (`matchedBy: name`). A strength ends the name of its medicine and a
 separator (`/`, `+`, `&`, `,`, "and", "with", "plus") starts the next, so a
 combination product names each of its medicines. A hyphen between two words
-may join two medicines or belong to one name, so it is read both ways: a
-part of at least 5 letters that is not a salt, a group, a form or a
-direction ("sodium", "vitamin", "daily") counts as a medicine as well as
-the whole name. A number is set aside on its own: the word after it is
+may join two medicines or belong to one name, so it is read both ways: the
+whole name as before, and each part that names a medicine on its own. A
+part does when it has a word of at least 5 letters that is not a salt, a
+group, a form or a direction ("sodium", "vitamin", "syringe", "daily"), is a
+metal with its salt ("ferrous sulphate"), or is a short name staff write
+(ORS and HIV and TB abbreviations). After a strength, a part counts only
+with a strength of its own, so a form, a note or a maker does not
+("40 mg pre-filled syringe", "500 mg - after meals"). 3TC is read as
+lamivudine. A number is set aside on its own: the word after it is
 kept, and a name such as B12 or D3 keeps its digits. Examples: "Amoxicillin
 500 mg capsules" and "amoxicillin 250mg" match; "Codeine 30 paracetamol
 500" and "Paracetamol 1 g" match (both hold paracetamol);
 "Amoxicillin-clavulanic acid" and "Amoxicillin" match; "Co-trimoxazole" and
 "Co-amoxiclav" do not; "Amoxicillin" and "Ampicillin" do not; "Vitamin B12
 1000 mcg" and "Vitamin B6 50mg" do not; "Insulin 70/30 mixtard" and
-"Insulin" do not (words after the last strength with no separator before them belong to the
-medicine before it).
+"Insulin" do not (words after the last strength with no separator before
+them belong to the medicine before it).
 
 Refusals: `403 CONSENT_REQUIRED` when Identity refuses the read, or when the
 database does not allow this patient's records to be read here (so "no
