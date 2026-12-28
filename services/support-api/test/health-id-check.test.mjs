@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, afterEach, before, describe, test } from 'node:test';
@@ -154,6 +154,13 @@ describe('healthIdCheck', () => {
     await assert.rejects(check(async () => answer([]))(words.join(' ')), /Too many/);
   });
 
+  test('allows as many candidates as identity-api takes in one call', async () => {
+    const dto = await readFile(new URL('../../identity-api/src/identity/dto/support-health-id-matches.dto.ts', import.meta.url), 'utf8');
+    const limit = /export const SUPPORT_HEALTH_ID_CANDIDATE_LIMIT = (\d+);/.exec(dto)?.[1];
+    assert.equal(MAX_CANDIDATES, Number(limit));
+    assert.match(dto, /@ArrayMaxSize\(SUPPORT_HEALTH_ID_CANDIDATE_LIMIT\)/);
+  });
+
   test('refuses a local secret, plain HTTP or a path in production, and an unknown mode', () => {
     assert.throws(() => healthIdCheck({ identityApiUrl: 'https://identity.internal.example', mode: 'local-secret', production: true }));
     assert.throws(() => healthIdCheck({ identityApiUrl: 'http://identity.internal.example', production: true }));
@@ -205,6 +212,53 @@ describe('supportServer with the Health ID check', () => {
     const response = await ask(async () => { called = true; return ['x']; }, async () => undefined, 'help');
     assert.equal(response.status, 503);
     assert.equal(called, false);
+  });
+
+  /** A message of at most 500 characters that holds exactly count candidates. */
+  function messageWith(count) {
+    const word = count % 2 ? '' : ', please';
+    const codes = Array.from({ length: (count - (word ? 1 : 0) + 3) / 2 }, (_, n) =>
+      `${'ABCDEFGH'[n % 8]}${2 + (Math.floor(n / 8) % 8)}${'ABCDEFGH'[Math.floor(n / 64)]}`);
+    const text = codes.join(' ') + word;
+    assert.equal(healthIdCandidates(text).length, count);
+    assert.ok(text.length <= 500);
+    return text;
+  }
+
+  test(`answers a message with ${MAX_CANDIDATES} candidates, and 400 to one with more before anything is sent`, async () => {
+    const asked = [];
+    const sent = [];
+    const reported = [];
+    const check = healthIdCheck({ identityApiUrl: 'https://identity.internal.example', tokenFile,
+      fetch: async (_url, init) => {
+        asked.push(JSON.parse(init.body).candidates.length);
+        return new Response(JSON.stringify({ matches: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+      } });
+    const server = supportServer(async (text) => { sent.push(text); return ['Thanks.']; },
+      { checkHealthIds: check, onError: (error) => reported.push(error) });
+    servers.push(server);
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const sessionId = '11111111-1111-4111-8111-111111111111';
+    const chat = (text) => fetch(`http://127.0.0.1:${server.address().port}/api/v1/support/chat`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, sessionId }) });
+
+    const most = messageWith(MAX_CANDIDATES);
+    assert.equal((await chat(most)).status, 200);
+    assert.deepEqual(asked, [MAX_CANDIDATES]);
+    assert.deepEqual(sent, [most]);
+
+    // Refused more often than a chat's 10 messages in 5 minutes: like the other 400s, it does not use them up.
+    for (let n = 0; n < 11; n += 1) assert.equal((await chat(messageWith(MAX_CANDIDATES + 1))).status, 400);
+    const refused = await chat(messageWith(MAX_CANDIDATES + 1));
+    assert.equal(refused.status, 400);
+    assert.deepEqual(await refused.json(), { code: 'TOO_MANY_POSSIBLE_HEALTH_IDS' });
+    assert.equal(refused.headers.get('cache-control'), 'no-store');
+    assert.deepEqual([asked.length, sent.length, reported.length], [1, 1, 0]);
+
+    // Each message is counted on its own, so the same chat goes on.
+    assert.equal((await chat('How do I sign in?')).status, 200);
+    assert.deepEqual(sent, [most, 'How do I sign in?']);
   });
 
   test('end to end against a stand-in identity-api: only issued Health IDs are replaced', async () => {

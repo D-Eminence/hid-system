@@ -123,6 +123,8 @@ export const outsideTestInputs = [
   ['services/ehr-api/test/fixtures/sensitive-test-names-7-dec-2026.json',['lab-api']],
   ['services/ocr-worker/src/',['ocr-api']],
   ['services/identity-api/src/identity/dto/authorize-outreach.dto.ts',['outreach-api']],
+  // health-id-check.test.mjs holds support-api's candidate limit equal to identity-api's.
+  ['services/identity-api/src/identity/dto/support-health-id-matches.dto.ts',['support-api']],
   ['gateway/nginx.conf.template',['outreach-api']],
   ['infra/aws/runtime/workload-issuer/',['identity-api']],
   // ehr-api's zero136-count-block.spec.ts checks 0136 carries this file's count block (Q113 A).
