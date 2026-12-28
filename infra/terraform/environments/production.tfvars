@@ -23,6 +23,20 @@ staging_mode                = "sleep"
 staging_worker_min_capacity = 1
 staging_prelaunch_sizing    = false
 
+# Room for many people signing up at once (owner, 28 Dec 2026). These are the
+# numbers set by hand in AWS on 18 Dec 2026, recorded here so that an apply
+# keeps them. Services not listed run one task and grow to two. All ceilings
+# together may open 152 database connections: over the profile's usual 120,
+# within its emergency 180. The connections alarm still warns above 102.
+# See DEVOPS_HANDOVER.md "Capacity".
+production_capacity = {
+  identity-api = { min = 2, max = 6 }
+  gateway      = { min = 2, max = 6 }
+  ehr-api      = { min = 2, max = 4 }
+  ocr-worker   = { min = 1, max = 4 }
+}
+production_connection_budget = 152
+
 staging_novu_api_url          = "https://api.novu.co"
 notification_delivery_profile = "email-brevo"
 

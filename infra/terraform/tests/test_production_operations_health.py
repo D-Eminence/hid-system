@@ -171,14 +171,21 @@ class Handover(unittest.TestCase):
         self.assertIn("gh variable delete RESCAN_REPORT_BUCKET", step)
         plan = section[section.index("#### Expected plan (apply 1)"):section.index("#### Order and checks")]
         self.assertNotIn("rescan_reports", plan)
-        # The head carries the dev merge: #405 is applied first, not inside apply 3.
+        # #405 is already in apply 1; dev is never applied for it.
         self.assertIn("#405", step)
         self.assertIn("module.data.aws_s3_bucket_policy.documents[0]", step)
-        # Apply 1 is named by the apply 2 commit, not by the branch head.
+        self.assertIn("Do not apply dev for it", step)
+        # Applies 1 and 2 are commits named by hash, and the older ones that
+        # would undo the sign-up capacity are ruled out.
         first = order[order.index("1. Apply 1"):order.index("2. Prove delivery")]
-        self.assertIn('parent of the commit "Production:\n   event-dispatcher leaves Sentry"', first)
-        self.assertIn("before apply 2 and apply 3", first)
-        self.assertNotIn("but the last", first)
+        self.assertRegex(first, r"head of `feature/ops-apply1-on-dev`,\n   `[0-9a-f]{40}`")
+        older = first[first.index("Never plan these"):]
+        for commit in ["36dcabd118e3c3911ccb8477dd13f09e3a0cb0b3", "8ca1e30496b2c3721937abdf7966493f68b1b35f",
+                       "f5c26f2f3aec3eb3bb4608131a5cf39d9195b5ae", "4c21c9e5", "9128f084"]:
+            self.assertIn(commit, older)
+        second = order[order.index("4. Apply 2"):order.index("5. Rescan")]
+        self.assertRegex(second, r"`[0-9a-f]{40}`, whose parent is apply 1")
+        self.assertIn("keep the commit \"Production: keep the sign-up capacity", section)
 
     def test_rollback_after_apply_3_is_not_a_plain_revert(self):
         text = HANDOVER.read_text()
@@ -203,9 +210,11 @@ class Handover(unittest.TestCase):
         self.assertIn("hid-staging-service-task-stopped", order[:order.index("4. Apply 2")])
         self.assertIn("Successfully executed action", order[:order.index("4. Apply 2")])
         self.assertIn("#372", section)
-        # Apply 1's expected plan changes no task definition.
+        # Apply 1 changes no setting and no scaling. Task definitions change only
+        # to record a release that ran since the last apply.
         plan = section[section.index("#### Expected plan (apply 1)"):section.index("#### Order and checks")]
-        self.assertIn("No task definition changes at all", plan)
+        self.assertIn("**No `aws_appautoscaling_target` change.**", plan)
+        self.assertIn("this apply changes no setting", plan)
         self.assertNotIn("SENTRY_DSN", plan)
         # ocr-worker leaves Sentry only after an alarm exists for each capture.
         step = order[order.index("4. Apply 2"):order.index("5. Rescan")]

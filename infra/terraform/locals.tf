@@ -248,8 +248,12 @@ locals {
     if workload.scaling_kind != "request"
   ]
 
+  # Raised floors and ceilings apply only to the adopted production stack.
+  production_capacity = var.promote_existing_staging ? var.production_capacity : {}
+
   desired_counts = {
     for name, workload in local.workloads : name => (
+      contains(keys(local.production_capacity), name) ? local.production_capacity[name].min :
       local.deployment_profile == "sleep" ? 0 :
       contains(["development", "economy"], local.deployment_profile) ?
       (contains(local.worker_names, name) ? (local.resource_environment == "staging" ? var.staging_worker_min_capacity : 0) : 1) :
@@ -276,6 +280,7 @@ locals {
 
   scaling_ceilings = {
     for name, workload in local.workloads : name => (
+      contains(keys(local.production_capacity), name) ? local.production_capacity[name].max :
       local.deployment_profile == "sleep" ? 0 :
       contains(["development", "economy"], local.deployment_profile) ? 2 :
       local.deployment_profile == "fidelity" ?
@@ -288,4 +293,10 @@ locals {
     for name, workload in local.workloads :
     workload.database_connections * local.scaling_ceilings[name]
   ])
+
+  # Connections every service at its ceiling may open together.
+  allowed_database_connections = (
+    var.promote_existing_staging && var.production_connection_budget != null ?
+    var.production_connection_budget : local.profile.database_connection_budget
+  )
 }
