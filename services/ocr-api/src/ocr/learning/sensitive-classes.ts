@@ -20,9 +20,8 @@
  *   carbamazepine, HbAS, and the rest below);
  * - SIX NEW CLASSES: hepatitis B and C; sexually transmitted infections; pregnancy, pregnancy loss, fertility and
  *   contraception; sexual and domestic violence; alcohol and drug dependence; suicide and self-harm.
- *   THE SIX NEW CLASSES NEED THE OWNER'S AND THE DPO'S AGREEMENT BEFORE THE DECLARATION IS SIGNED: the four before them
- *   are the owner's own decision (Q43), these are a clinical recommendation. Until then they only make the reader learn
- *   less, never more;
+ *   The six new classes were a clinical recommendation, agreed by the owner and the DPO, 28 December 2026; the four
+ *   before them are the owner's own decision (Q43);
  * - every text is written one plain way before it is compared (comparable, below), and a digit touching a word no
  *   longer hides it.
  * Some words are broad on purpose ("determine", "evacuation", "IVF", which is also intravenous fluid): a false alarm
@@ -35,7 +34,7 @@ import { matchDrugName } from './lists/drug-list';
 export const SENSITIVE_CLASSES_VERSION = 'hid.ocr.sensitive/v4';
 
 export type SensitiveClass = 'hiv' | 'tb' | 'psychiatric' | 'sickle_cell'
-  // v4: these six need the owner's and the DPO's agreement (above).
+  // v4: these six, agreed by the owner and the DPO, 28 December 2026 (above).
   | 'hepatitis' | 'sexual_infection' | 'pregnancy' | 'violence' | 'dependence' | 'self_harm';
 
 /** Generic names (lower case, as the drug list spells them) in each class. */

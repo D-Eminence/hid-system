@@ -14720,8 +14720,8 @@ is learned from:
   list, `hid.ocr.sensitive/v4` (v2 added the brand names, PrEP and PEP; v3
   shorthand in common use on Nigerian records; v4 the clinical and database
   reviews of 2026-12-27: more ways of writing the first four classes and the six
-  new ones). **The six new classes need the owner's and the DPO's agreement
-  before 0172 is signed.** The list is deliberately broad: a false alarm (IVF
+  new ones). The six new classes were agreed by the owner and the DPO, 28 December
+  2026; 0172 itself is not signed yet. The list is deliberately broad: a false alarm (IVF
   also means intravenous fluid, IPV also the polio vaccine) only means that one
   document teaches nothing;
 - any review that holds anything sensitive: in the fields accepted or refused,

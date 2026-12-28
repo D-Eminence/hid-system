@@ -281,8 +281,8 @@ comment on table ocr.correction_observations is
 -- 2. Functions.
 -- Whether a value stands for a sensitive class (ocr-api's
 -- hid.ocr.sensitive/v4: ARVs and HIV, TB, psychiatric, sickle cell, and the
--- six classes added in v4, which need the owner's and the DPO's agreement
--- before this is signed: hepatitis B and C; sexually transmitted infections;
+-- six classes added in v4 (agreed by the owner and the DPO, 28 December
+-- 2026): hepatitis B and C; sexually transmitted infections;
 -- pregnancy, pregnancy loss, fertility and contraception; sexual and domestic
 -- violence; alcohol and drug dependence; suicide and self-harm): one of the
 -- generic names anywhere in it, or a brand or word pattern as a whole word (no

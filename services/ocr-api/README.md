@@ -132,8 +132,8 @@ A reading holding any item or page line of a sensitive class
 holding anything sensitive (accepted or refused fields, corrections, reason)
 teaches nothing, and a sensitive value is never suggested. v4 of the list adds
 six classes (hepatitis B and C, sexually transmitted infections, pregnancy and
-fertility, violence, dependence, self-harm) that need the owner's and the DPO's
-agreement before 0172 is signed. Change the list and 0172's copy together:
+fertility, violence, dependence, self-harm), agreed by the owner and the DPO,
+28 December 2026. Change the list and 0172's copy together:
 `sensitive-classes-sql.spec.ts` compares them and runs the database suite's
 terms here too.
 
