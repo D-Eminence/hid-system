@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
   itemReviews, itemSuggestions, linkedFieldPairs, listValue, observationsFor, plainValue, readDigest, readForm, readKey,
-  readRoute, showingsFor, suggestionKeys, displayedSuggestions, readingFacts, hasItemCorrections, DOSE_CHECK_REASONS,
+  readRoute, showingsFor, isRespelling, suggestionKeys, displayedSuggestions, readingFacts, hasItemCorrections, DOSE_CHECK_REASONS,
   readingWasLoaded, respelledFields, type FieldPair, type LearningField,
 } from './learning';
 import { DIAGNOSIS_ENTRIES, ICD11_TITLES } from './lists/diagnosis-list';
@@ -157,11 +157,12 @@ describe('a strength, frequency or unit counts with the medicine or test it was 
       strengthText: '500mg' }] }, reading))).toEqual([]);
     expect(suggestionKeys(reading).filter((key) => key.itemId === id(3))).toEqual([]);
   });
-  it('shows a unit suggestion beside its own test only', () => {
+  it('never looks up or shows a unit, whatever rule there is ("mg%" is read rightly)', () => {
     const units = payload([lab(4, { test: 'FCB', unit: 'gdl' }), lab(5, { test: 'Zeta', unit: 'gdl' })]);
     const rule = { field: 'unit' as const, readDigest: readDigest('unit', 'gdl'),
       contextDigest: readDigest('test', 'fcb'), ruleId: 'r', scope: 'facility' as const, value: 'g/dl' };
-    expect([...itemSuggestions(suggestionKeys(units), [rule]).keys()]).toEqual([id(4)]);
+    expect(suggestionKeys(units).filter((key) => key.field === 'unit')).toEqual([]);
+    expect(itemSuggestions([{ ...rule, itemId: id(4), read: 'gdl' }], [rule]).size).toBe(0);
   });
 });
 
@@ -317,13 +318,9 @@ describe('suggestions and showings', () => {
     expect(showingsFor(saved('Ampicillin'), outdated, shown)).toEqual([
       { ruleId, savedValue: 'Ampicillin', countsIfTaken: false, ...nameKey }]);
   });
-  it('B1: a unit taken beside a corrected test name does not count', () => {
+  it('drops a claim that a unit was shown: none ever is', () => {
     const units = payload([lab(1, { test: 'FCB', unit: 'gdl' })]);
-    const shown = displayedSuggestions([{ itemId: id(1), ruleId, field: 'unit', value: 'g/dl' }], units);
-    const saved = (testName: string, unit: string) => showingsFor(linkedFieldPairs('LAB',
-      { observations: [{ itemId: id(1), testName, unit }] }, units), new Map(), shown);
-    expect(saved('Full blood count', 'g/dl')).toEqual([expect.objectContaining({ savedValue: 'g/dl', countsIfTaken: false })]);
-    expect(saved('FCB', 'g/dl')).toEqual([expect.objectContaining({ savedValue: 'g/dl', countsIfTaken: true })]);
+    expect(displayedSuggestions([{ itemId: id(1), ruleId, field: 'unit', value: 'g/dl' }], units).size).toBe(0);
   });
   it('a synonym that stands for a sensitive list entry makes the review teach nothing (ZN stain is AFB)', async () => {
     const labReading = payload([lab(1, { test: 'Zeil stian' })]);
@@ -568,14 +565,36 @@ describe('a right reading is not questioned (D3)', () => {
     expect(suggestionKeys(reading).map((key) => key.field)).toEqual(['name']);
     const strength = { field: 'strength' as const, readDigest: readDigest('strength', '5mg'), contextDigest: beside('zentoprilax'),
       ruleId: 'r', scope: 'platform' as const, value: '10mg' };
-    expect(itemSuggestions([{ ...strength, itemId: id(1) }], [strength]).size).toBe(0);
+    expect(itemSuggestions([{ ...strength, itemId: id(1), read: '5mg' }], [strength]).size).toBe(0);
     expect(displayedSuggestions([{ itemId: id(1), ruleId: 'r', field: 'strength', value: '10mg' }], reading).size).toBe(0);
   });
   it('nor a name, test or unit the lists have as it was read, guess mark or not', () => {
     expect(suggestionKeys(payload([medicine(1, { name: 'Atenolol' }), medicine(2, { name: 'Tab. Amoxil' }), medicine(3, { name: 'Cefuroxime?' }),
       lab(4, { test: 'FBC', unit: 'g/dL' })]))).toEqual([]);
     expect(suggestionKeys(payload([medicine(1, { name: 'Atenolo' }), lab(4, { test: 'FCB', unit: 'gdl' })]))
-      .map((key) => key.field)).toEqual(['name', 'test', 'unit']);
+      .map((key) => key.field)).toEqual(['name', 'test']);
+  });
+  it.each([['Prednisone', 'Prednisolone'], ['Esomeprazole', 'Omeprazole'], ['Ramipril', 'Lisinopril'], ['Hydroxyzine', 'Hydralazine'],
+    ['Amoxil? (amoxicillin)', 'Amaryl'], ['Flagyl? (metronidazole)', 'Fluconazole'], ['Lasix (furosemide)', 'Losartan'],
+    ['Nifedipine Retard', 'Nifedipine'], ['Lonart DS', 'Lonart'], ['Augmentin 625', 'Augmentin'], ['Adrenalin', 'Epinephrine'],
+    ['Asprin', 'Acetylsalicylic acid']])('nor is a right name answered with another: %s, %s', (read, value) => {
+    expect(isRespelling('name', read, value)).toBe(false);
+  });
+  it.each([['Uric acid', 'Creatinine'], ['PT', 'Prothrombin time and inr'], ['HbA2', 'Hba1c'],
+    ['FBC? (full blood count)', 'Liver function tests']])('nor a right test: %s, %s', (read, value) => {
+    expect(isRespelling('test', read, value)).toBe(false);
+  });
+  it('and a misspelling is still answered with its right spelling', () => {
+    expect(isRespelling('name', 'Amoxicilin', 'Amoxicillin')).toBe(true);
+    expect(isRespelling('name', 'Amoxicilin?', 'Amoxicillin')).toBe(true);
+    expect(isRespelling('name', 'Tab Atenolo', 'Atenolol')).toBe(true);
+    expect(isRespelling('test', 'Urinalisis', 'Urinalysis')).toBe(true);
+  });
+  it('a rule holding another medicine shows nothing beside a right reading', () => {
+    const [key] = suggestionKeys(payload([medicine(1, { name: 'Prednisone' })]));
+    const rule = { field: 'name' as const, readDigest: key!.readDigest, contextDigest: key!.contextDigest, ruleId: 'r',
+      scope: 'platform' as const, value: 'Prednisolone' };
+    expect(itemSuggestions([key!], [rule]).size).toBe(0);
   });
 });
 

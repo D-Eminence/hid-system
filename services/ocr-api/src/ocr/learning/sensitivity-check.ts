@@ -67,7 +67,19 @@ export async function sensitivityOf(values: Iterable<unknown>, pacer = new Pacer
   return 'clean';
 }
 
-/** The parts of a reading the check looks at: its items, whole, and the text of its pages. */
+/** Each laboratory line as one text, the test with its result: a word and an answer may say nothing apart. */
+export function labLines(items: unknown, observations: unknown): string[] {
+  const records = (list: unknown) => (Array.isArray(list) ? list : [])
+    .filter((entry): entry is Record<string, unknown> => typeof entry === 'object' && entry !== null);
+  const line = (...parts: unknown[]) => parts.filter((part) => typeof part === 'string').join(' ');
+  return [
+    ...records(records(items).map((item) => item.fields)).map((read) => line(read.test, read.value, read.unit)),
+    ...records(observations).flatMap((saved) =>
+      [line(saved.testName, saved.valueText), line(saved.testName, saved.value, saved.unit)]),
+  ];
+}
+
+/** The parts of a reading the check looks at: its items, whole and each lab line as one text, and its pages' text. */
 export function readingParts(payload: unknown): unknown[] {
-  return readingWasLoaded(payload) ? [payload.items, pageTexts(payload)] : [];
+  return readingWasLoaded(payload) ? [payload.items, labLines(payload.items, []), pageTexts(payload)] : [];
 }

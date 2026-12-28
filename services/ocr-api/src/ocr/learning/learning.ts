@@ -14,13 +14,17 @@
  * teach nothing. 'diagnosis' is reserved: no review links a diagnosis yet.
  *
  * What is never shown (review of 2026-12-28). A rule knows how often a reading was wrong, never how often the same
- * reading was right, so it can question a right one. A strength or a frequency is therefore only counted, never
- * suggested (SHOWN_FIELDS, and 0173's ocr.reading_suggestions); and a name, test or unit the reader wrote as the lists
- * have it is never questioned. What is left to suggest is a name no list knows ("Amoxicilin").
+ * reading was right, so it can question a right one. A strength, a frequency or a unit is therefore only counted,
+ * never suggested (SHOWN_FIELDS; "mg%" is read rightly and is not "mmol/L"); a name or test the reader wrote as the
+ * lists have it is never questioned; and a list value is shown only as the right spelling, one letter out, of the word
+ * that was read (isRespelling): "Amoxicilin", never "Prednisone", which is a medicine the lists do not have.
  */
 import { createHash } from 'node:crypto';
-import { listedDrug, listedLabTest } from './listed-names';
-import { NOT_FOR_LISTS } from './lists/list-match';
+import { listedDrug, listedLabTest, withoutSalts } from './listed-names';
+import { listKey } from './lists/diagnosis-list';
+import { matchDrugName, normaliseDrugName } from './lists/drug-list';
+import { matchLabTestName } from './lists/lab-list';
+import { fuzzyDistance, NOT_FOR_LISTS } from './lists/list-match';
 import { FREQUENCY_TABLE, normFrequency, normName, normStrength, normText } from '../quality/normalise';
 import { valueIsSensitive } from './sensitive-classes';
 
@@ -561,11 +565,11 @@ export function observationsFor(pairs: readonly FieldPair[], reviews: ReadonlyMa
   return [...byKey.values()].slice(0, 200);
 }
 
-/** One key of a reading to look a suggestion up for, with the item and field it belongs to. */
-export interface SuggestionKey extends ReadingKey { itemId: string }
+/** One key of a reading to look a suggestion up for, with the item it belongs to and the value as it was read. */
+export interface SuggestionKey extends ReadingKey { itemId: string; read: string }
 
-/** The fields a suggestion may be shown for: never an amount or how often (the header says why). */
-export const SHOWN_FIELDS: ReadonlySet<LearningField> = new Set<LearningField>(['name', 'test', 'unit']);
+/** The fields a suggestion may be shown for: never an amount, a unit or how often (the header says why). */
+export const SHOWN_FIELDS: ReadonlySet<LearningField> = new Set<LearningField>(['name', 'test']);
 /** The most items of one reading looked at for suggestions, and the most keys one look-up takes (0173). */
 const MAX_ITEMS = 500;
 const MAX_KEYS = 500;
@@ -578,7 +582,7 @@ function keysOfItem(item: ReadingItemLike): SuggestionKey[] {
     const read = item.fields[name];
     if (!SHOWN_FIELDS.has(field) || typeof read !== 'string' || listValue(field, withoutGuess(read)) !== null) continue;
     const key = keyOf(field, name, item.fields);
-    if (key) keys.push({ itemId: item.id, ...key });
+    if (key) keys.push({ itemId: item.id, read, ...key });
   }
   return keys;
 }
@@ -591,6 +595,28 @@ export function suggestionKeys(payload: unknown): SuggestionKey[] {
     if (keys.length >= MAX_KEYS) break;
   }
   return keys.slice(0, MAX_KEYS);
+}
+
+/**
+ * Whether a list value is only the word that was read in its right spelling: what the reading lists' own strict matching
+ * makes of it (one letter out, same first letter, same numbers and short words, not near a real medicine or test the
+ * lists do not have), under the name that was written ("Adrenalin" is never answered with "Epinephrine"). Anything
+ * further off may be another medicine or test, read rightly, and is never shown.
+ */
+export function isRespelling(field: LearningField, read: string, value: string): boolean {
+  const text = withoutGuess(read);
+  if (field === 'name') {
+    const match = matchDrugName(text);
+    if (match === null || match.exact || capitalise(match.brand ?? match.generic) !== value) return false;
+    const written = normaliseDrugName(text);
+    return [written, withoutSalts(written)].some((name) => fuzzyDistance(name, normaliseDrugName(value)) !== null);
+  }
+  if (field === 'test') {
+    const match = matchLabTestName(text);
+    return match !== null && !match.exact && capitalise(match.title) === value
+      && fuzzyDistance(listKey(text), listKey(value)) !== null;
+  }
+  return false;
 }
 
 /** An active rule for a key, as ocr.reading_suggestions (0173) answers it. */
@@ -611,8 +637,10 @@ export function itemSuggestions(keys: readonly SuggestionKey[], rules: readonly 
   for (const key of ordered) {
     if (shown.has(key.itemId)) continue;
     const rule = byKey.get(keyText(key));
-    // A sensitive value is never suggested, nor an amount, whatever a rule holds.
-    if (rule && SHOWN_FIELDS.has(rule.field) && !valueIsSensitive(rule.value)) {
+    // A sensitive value is never suggested, nor an amount or a unit, nor another name than the one that was read,
+    // whatever a rule holds.
+    if (rule && SHOWN_FIELDS.has(rule.field) && isRespelling(rule.field, key.read, rule.value)
+      && !valueIsSensitive(rule.value)) {
       shown.set(key.itemId, { field: rule.field, value: rule.value, ruleId: rule.ruleId, scope: rule.scope,
         text: `Possibly ${rule.value}? Check the paper` });
     }
@@ -686,11 +714,12 @@ export function showingsFor(pairs: readonly FieldPair[], reviews: ReadonlyMap<st
 /** The text of a reading's page lines (and page text), for the sensitive-word check. */
 export function pageTexts(payload: unknown): string[] {
   if (!isRecord(payload) || !Array.isArray(payload.pages)) return [];
-  return payload.pages.filter(isRecord).flatMap((page) => [
-    ...(typeof page.text === 'string' ? [page.text] : []),
-    ...(Array.isArray(page.lines) ? page.lines.filter(isRecord).map((line) => line.text)
-      .filter((text): text is string => typeof text === 'string') : []),
-  ]);
+  return payload.pages.filter(isRecord).flatMap((page) => {
+    const lines = (Array.isArray(page.lines) ? page.lines : []).filter(isRecord).map((line) => line.text)
+      .filter((text): text is string => typeof text === 'string');
+    // The lines together too: a phrase may run over the end of a line, or stand in two boxes of a form.
+    return [...(typeof page.text === 'string' ? [page.text] : []), ...lines, lines.join(' ')];
+  });
 }
 
 /** Whether a stored payload is a reading at all: when it could not be loaded, nobody can say what it holds. */

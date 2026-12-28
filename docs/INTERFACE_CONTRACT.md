@@ -14865,7 +14865,8 @@ always counts against it. Nothing is learned from:
 - unlinked entries;
 - rejections (they are still looked at: a rejected review that shows its document
   is sensitive deletes what the document had);
-- any document whose reading holds a sensitive item or page line. The classes
+- any document whose reading holds a sensitive item or page line, the lines of a page
+  and a lab line's test with its result also read together. The classes
   are ARVs and HIV (PrEP and PEP included), TB, psychiatric and sickle cell,
   and, since v4, hepatitis B and C; sexually transmitted infections; pregnancy,
   pregnancy loss, fertility and contraception; sexual and domestic violence;
@@ -15005,16 +15006,17 @@ Retention:
 
 **Suggestions** appear on `GET /api/v1/ocr/jobs/:jobId/extractions`:
 - Each `paperReading.items[]` entry may carry `suggestion: { field, value, text, ruleId, scope }`.
-  - `field` is one of `name`, `test`, `unit`, `diagnosis`. A strength or a frequency
-    is never suggested (below).
+  - `field` is one of `name`, `test`. A strength, a frequency or a unit is never
+    suggested (below).
   - `value` is the list value.
   - `text` is "Possibly <value>? Check the paper".
   - `scope` is `facility` or `platform`.
-- Each item shows at most one suggestion, in this order: name, test, unit.
+- Each item shows at most one suggestion.
 - The facility's rule comes before the platform's. Nothing shows at a facility
   switched off, and no platform rule shows while the platform is switched off.
-- There is no suggestion for a deleted source, for a sensitive reading, or when
-  the lookup fails, nor anywhere the review would not be recorded
+- There is no suggestion for a deleted source, for a reading already reviewed
+  (validated or rejected: nobody can refuse it then), for a sensitive reading, or
+  when the lookup fails, nor anywhere the review would not be recorded
   (`OCR_CORRECTION_CAPTURE`, section 57.1): a rule is switched off by staff not
   taking it, so where that is not recorded a wrong rule would stay on.
 
@@ -15023,10 +15025,13 @@ reading was wrong, never how often the same reading was right: five "5mg" that w
 10mg on the paper would question every right "5mg" of that medicine. Rules for
 `strength` and `frequency` are therefore counted only. ocr-api does not ask for them,
 `ocr.reading_suggestions` never answers one, and a showing of one is refused (22023).
-Nor is a name, test or unit questioned that is on its list as it was read. What is left
-is a name no list knows ("Amoxicilin"); a right name that no list has can still be
-questioned, with the words "Check the paper". Showing doses again needs the owner's
-decision and a count of the readings kept as they were.
+A `unit` is counted only too: "mg%" is read rightly and is not "mmol/L". ocr-api never
+asks for one and drops a claim that one was shown.
+Nor is a name or test questioned that is on its list as it was read. What is left is a
+word one letter out from a listed name ("Amoxicilin"): a list value is shown only as the
+right spelling of the word that was read, so a right name that no list has
+("Prednisone") is never answered with another medicine. Showing doses or units again
+needs the owner's decision and a count of the readings kept as they were.
 
 **What was shown** comes from the validation request, never from the rules
 found at save time (review of 2026-11-12): `POST /api/v1/ocr/jobs/:jobId/validate`

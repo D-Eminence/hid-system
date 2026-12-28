@@ -1,5 +1,5 @@
 import { monitorEventLoopDelay } from 'node:perf_hooks';
-import { CHECK_SLICE_MS, MAX_CHECK_CHARACTERS, MAX_CHECK_TEXTS, pieces, readingParts, sensitivityOf } from './sensitivity-check';
+import { CHECK_SLICE_MS, labLines, MAX_CHECK_CHARACTERS, MAX_CHECK_TEXTS, pieces, readingParts, sensitivityOf } from './sensitivity-check';
 
 const page = (texts: string[]) => ({ contract: 'hid-paper-reading-v2', items: [],
   pages: [{ page: 1, lines: texts.map((text, n) => ({ id: `p1-l${n + 1}`, text })) }] });
@@ -27,6 +27,21 @@ describe('the sensitivity check of a whole review (S5)', () => {
     expect(await sensitivityOf([{ a: [{ b: { c: ['Tenofovir'] } }] }])).toBe('sensitive');
     expect(await sensitivityOf(readingParts(page(['1. Tab Lamivudin 150mg bd'])))).toBe('sensitive');
     expect(await sensitivityOf([undefined, null, 7, true, {}, []])).toBe('clean');
+  });
+
+  it('reads the lines of a page together too: a phrase may run over the end of a line', async () => {
+    expect(await sensitivityOf(readingParts(page(['Pt came for family', 'planning, also fever'])))).toBe('sensitive');
+    expect(await sensitivityOf(readingParts(page(['Hb', '11.2', 'g/dL', 'PCV', '34', '%'])))).toBe('clean');
+  });
+
+  it('reads a test and its result as one line, as read and as saved', async () => {
+    const read = (test: string, value: string) => readingParts({ ...page([]), items: [{ kind: 'lab_result', fields: { test, value } }] });
+    for (const [test, value] of [['Retro', 'Positive'], ['Retro', 'N/R'], ['Hb', 'AS'], ['Viral', 'load 20']] as const) {
+      expect([test, value, await sensitivityOf(read(test, value))]).toEqual([test, value, 'sensitive']);
+      expect([test, value, await sensitivityOf([labLines([], [{ testName: test, valueText: value }])])]).toEqual([test, value, 'sensitive']);
+    }
+    expect(await sensitivityOf(read('Hb', '11.2 g/dL'))).toBe('clean');
+    expect(labLines(undefined, 'none')).toEqual([]);
   });
 
   it('past its limits it says so, never clean: the review then records nothing', async () => {
