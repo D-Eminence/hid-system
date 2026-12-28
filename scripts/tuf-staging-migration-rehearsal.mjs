@@ -41,8 +41,10 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 // and admin's row), the Outreach sensitive tests' 0171 ten (its 2 codes and 8 role rows: clinician, nurse,
 // outreach_organiser and outreach_volunteer) and EARN-1's E1 (0210, provisional) fourteen (3 codes, 2 roles, 9 role
 // rows, as the system actor; the no-self-grant rule's 0209 writes none); EARN-1's E2 (0211, provisional), E3 (0212,
-// provisional) and E4 (0213, provisional) write none (they change no existing row). Each dry run and each apply takes
-// that many numbers from audit.events' identity sequence.
+// provisional) and E4 (0213, provisional) write none (they change no existing row), and neither does E5 (0214,
+// provisional) here: its sealed QA step writes its two logins and two audit rows only where 0123 installed the QA
+// tenant, which this rehearsal has not. Each dry run and each apply takes that many numbers from audit.events'
+// identity sequence.
 const AUDITED_MIGRATION_ROWS = 9 + 77 + 13 + 2 + 10 + 14;
 const evidence = {
   schema_version: 1, scope: 'local-synthetic-only', status: 'failed', staging_accepted: false,
@@ -570,6 +572,12 @@ try {
         (select count(*) from partner.commission_adjustments)::int as adjustments`)).rows,
     [{ rules: 0, revisions: 0, transactions: 0, commissions: 0, adjustments: 0 }],
     'EARN-1 E4 must leave its five tables empty');
+    // EARN-1's E5: no seed, and no QA row without the QA tenant; its three tables are empty.
+    assert.deepEqual((await client.query(`select (select count(*) from partner.payments)::int as payments,
+        (select count(*) from partner.payment_allocations)::int as allocations,
+        (select count(*) from partner.payment_reversals)::int as reversals`)).rows,
+    [{ payments: 0, allocations: 0, reversals: 0 }],
+    'EARN-1 E5 must leave its three tables empty');
     // The dry run's numbers and the apply's.
     assert.deepEqual(upgradeAfter[auditSequence], advanced(upgradeBefore[auditSequence], 2 * AUDITED_MIGRATION_ROWS),
       'Only 0150, 0155, 0156, 0157, 0164, 0165, 0171 and EARN-1 E1 take numbers from audit.events\' identity sequence (in the dry run and in the apply)');

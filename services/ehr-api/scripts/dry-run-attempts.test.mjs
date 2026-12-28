@@ -693,3 +693,64 @@ test('EARN-1 E4\'s two busy refusals, read from the file, begin with earn1d and 
   assert.equal(sql.indexOf('lock table', lock + 1), -1, 'one lock statement');
   assert.ok(lock < sql.indexOf('create table partner.'), 'before the first table is made');
 });
+
+// EARN-1 E5 (number provisional): the same for its two busy refusals, which begin with earn1e. They are retried under
+// its present number and under any number it is given at integration, never under E4's name or another file's, never
+// as 55000, and never with the number in place of the tag. Its two other 55P03 raises (0123's sealed QA install lock
+// or the ledger lock held by another session) are raised inside the attempt, so they never leave it: the attempt
+// retries them and ends in one of the two busy refusals. Every lock it takes (partner.members and partner.commissions,
+// the QA step's tables, the tables its bodies and checks read) and both advisory locks are in that one NOWAIT attempt,
+// before the first table is made.
+test('EARN-1 E5\'s two busy refusals, read from the file, begin with earn1e and are retried under any number', async () => {
+  const [file, ...others] = (await readdir(path.join(scripts, '../database/migrations')))
+    .filter(name => /^\d{4}_partner_payments_and_reports\.sql$/.test(name));
+  assert.ok(file, 'the EARN-1 E5 migration file');
+  assert.deepEqual(others, []);
+  const sql = await readFile(path.join(scripts, '../database/migrations', file), 'utf8');
+  const all = await busyRefusalsOf(file);
+  assert.equal(all.length, (sql.match(/'55P03'/g) ?? []).length, 'every 55P03 the file raises is read here');
+  const refusals = all.filter(message => /; nothing applied; run the release again at a quieter time$/.test(message));
+  assert.equal(refusals.length, 2);
+  const loop = sql.indexOf('  loop\n  attempt := attempt + 1;');
+  const handler = sql.indexOf('exception when lock_not_available then', loop);
+  for (const message of all.filter(message => !refusals.includes(message))) {
+    assert.ok(message.startsWith('earn1e: '), message);
+    const at = sql.indexOf(message);
+    assert.ok(at > loop && at < handler, `raised inside the attempt: ${message}`);
+  }
+  for (const message of refusals) {
+    assert.ok(message.startsWith('earn1e: '), message);
+    assert.match(message, /partner\.members, partner\.commissions/);
+    assert.match(message, /sealed QA install lock or the ledger lock/);
+    for (const name of [file, `0399_${file.slice(5)}`]) {
+      assert.equal(isBusyRefusal(new MigrationFileError(name, databaseError('55P03', message))), true, message);
+      assert.equal(isBusyRefusal(new MigrationFileError(name, databaseError('55000', message))), false, message);
+    }
+    for (const name of ['0213_partner_commission_ledger.sql', '0212_partner_leads_and_catalogue.sql']) {
+      assert.equal(isBusyRefusal(new MigrationFileError(name, databaseError('55P03', message))), false, message);
+    }
+    assert.equal(isBusyRefusal(new MigrationFileError(file,
+      databaseError('55P03', message.replace(/^earn1e: /, `${file.slice(0, 4)}: `)))), false, message);
+  }
+  const firstTable = sql.indexOf('create table partner.');
+  assert.ok(loop > 0 && handler > loop && handler < firstTable, 'the attempt comes before the first table is made');
+  const locks = [...sql.matchAll(/lock table [^;]+ nowait;/g)].map(match => match.index);
+  assert.equal(locks.length, 6, 'six lock statements');
+  for (const at of locks) {
+    assert.ok(at > loop && at < handler, 'each lock is taken inside the attempt');
+  }
+  assert.equal(sql.indexOf('lock table', handler), -1, 'no lock after the attempt');
+  const tries = [...sql.matchAll(/pg_try_advisory_xact_lock\(pg_catalog\.hashtextextended\('(hid-sealed-qa-install|hid-partner-ledger)', 0\)\)/g)];
+  assert.deepEqual(tries.map(match => match[1]), ['hid-sealed-qa-install', 'hid-partner-ledger']);
+  for (const match of tries) {
+    assert.ok(match.index > loop && match.index < handler, 'each advisory lock is tried inside the attempt');
+  }
+  for (const table of ['partner.members, partner.commissions in share row exclusive mode',
+    'partner.member_parent_history in row exclusive mode',
+    'partner.leads, partner.commission_adjustments in access share mode',
+    'identity.sealed_qa_members, auth.accounts, audit.events in row exclusive mode',
+    'identity.staff_invitations, identity.organization_applications, identity.staff in share mode',
+    'identity.sealed_demo_members, identity.facilities in access share mode']) {
+    assert.ok(sql.includes(`lock table ${table} nowait;`), table);
+  }
+});
