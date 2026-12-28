@@ -8,7 +8,7 @@ import {fileURLToPath} from 'node:url';
 import {execFileSync} from 'node:child_process';
 import {selectComponents,componentConfig,components,assertScan,runtimePolicyPath,assertPublicationContext,assertAssessmentBinding,assertGatewayVex,gatewayVexPath,
   gatewayBoundFiles,gatewayBoundFileHashes,loadGatewayVex,componentsForPath,changedPaths,selectChanged,maxChangedPaths,
-  outsideTestInputs,releasedBase,releaseBranch,workflowPath} from './production-backend-build.mjs';
+  outsideTestInputs,releasedBase,releaseBranch,workflowPath,gatewayInputsChanged,isGatewayInput} from './production-backend-build.mjs';
 
 test('publication accepts only the approved Novu backend branch and exact repository context',()=>{
   const env={GITHUB_REPOSITORY:'D-Eminence/hid-system',GITHUB_REPOSITORY_ID:'1317340803',
@@ -50,6 +50,12 @@ test('build, evidence and deployment controller scripts rebuild and redeploy eve
     'scripts/assess-staging-runtime.py','package.json','.dockerignore','.gitattributes'])
     assert.deepEqual(selectComponents([p]),components,p);
 });
+test('the Node image check and the node-runtime contract it reads rebuild and re-check every component',()=>{
+  for(const p of ['scripts/check-node-image.mjs','scripts/verify-node-runtime-base.mjs'])
+    assert.deepEqual(selectComponents([p]),components,p);
+  // Its test runs in the select job on every run and selects no image.
+  assert.deepEqual(selectComponents(['scripts/tests/check-node-image.test.mjs']),[]);
+});
 test('an unknown path under scripts/ or packages/ selects all 13 components',()=>{
   assert.equal(components.length,13);
   for(const p of ['scripts/new-helper.mjs','scripts/attestation.mjs','scripts/apply-something.py','scripts/run-container-database-acceptance.sh',
@@ -57,9 +63,16 @@ test('an unknown path under scripts/ or packages/ selects all 13 components',()=
     assert.deepEqual(selectComponents([p]),components,p);
 });
 test('a pure docs/ or scripts/tests/ change selects no component',()=>{
-  assert.deepEqual(selectComponents(['docs/INTERFACE_CONTRACT.md','docs/codes/hid-lab-codes.json']),[]);
+  assert.deepEqual(selectComponents(['docs/INTERFACE_CONTRACT.md','docs/EHR_PLANNED_CONTRACT.md']),[]);
   assert.deepEqual(selectComponents(['scripts/tests/hid-lab-codes.test.mjs','scripts/tests/fixtures/a.json']),[]);
-  assert.deepEqual(selectComponents(['docs/INTERFACE_CONTRACT.md','docs/codes/hid-lab-codes.json','scripts/tests/hid-lab-codes.test.mjs']),[]);
+  assert.deepEqual(selectComponents(['docs/INTERFACE_CONTRACT.md','scripts/tests/hid-lab-codes.test.mjs']),[]);
+});
+test('docs/codes selects the migration image, which carries it for the governed catalogue load (ORD-7)',()=>{
+  for(const p of ['docs/codes/catalog-approvals.json','docs/codes/hid-lab-codes.json','docs/codes/hid-medicines.json',
+    'docs/codes/hid-lab-tests.json'])
+    assert.deepEqual(selectComponents([p]),['database-migration'],p);
+  assert.deepEqual(selectComponents(['docs/INTERFACE_CONTRACT.md','docs/codes/hid-lab-codes.json','scripts/tests/hid-lab-codes.test.mjs']),
+    ['database-migration']);
 });
 test('scripts and packages that no image or production build uses select no component',()=>{
   for(const p of ['scripts/tuf-staging-migration-rehearsal.mjs','scripts/staging-backend-build.mjs','scripts/verify-container-platform.mjs',
@@ -114,6 +127,10 @@ test('files that service tests read from outside the service select the reading 
     ['services/ehr-api/database/runtime-grants.sql',['ehr-api','ocr-worker','outreach-api','database-migration']],
     ['services/ehr-api/database/tests/schema.integration.sql',['ehr-api','ocr-worker','outreach-api','database-migration']],
     ['services/ehr-api/test/fixtures/order-route-cannot-complete-reasons.sql',['ehr-api','lab-api','pharmacy-api']],
+    ['services/ehr-api/src/ehr/patient-records/patient-evidence.policy.ts',['ehr-api','lab-api','database-migration']],
+    ['services/ehr-api/test/fixtures/national-sensitive-lab-tests.json',['ehr-api','lab-api']],
+    ['services/ehr-api/test/fixtures/national-ordinary-lab-tests.json',['ehr-api','lab-api']],
+    ['services/ehr-api/test/fixtures/sensitive-test-names-7-dec-2026.json',['ehr-api','lab-api']],
     ['services/ehr-api/test/database/registration-case-list.integration.sql',['identity-api','ehr-api']],
     ['services/ocr-worker/src/reading/contract.ts',['ocr-api','ocr-worker']],
     ['services/ocr-worker/package.json',['ocr-worker']],
@@ -211,32 +228,52 @@ test('production applicability cannot transfer between images, sources, componen
     assert.throws(()=>assertAssessmentBinding({...assessment,...change},'ehr-api',source,image,raw));
 });
 
-const gatewayPurl=n=>`pkg:apk/alpine/${n}@3.5.9-r0?arch=aarch64&distro=alpine-3.24.2&upstream=openssl`;
-const gatewayMatch=(id,n='libssl3')=>({vulnerability:{id,severity:'High'},artifact:{name:n,version:'3.5.9-r0',type:'apk',purl:gatewayPurl(n)},
-  appliedIgnoreRules:[{namespace:'vex','vex-status':'not_affected'}]});
+const gatewayPurl=n=>`pkg:apk/alpine/${n}@3.5.9-r2?arch=aarch64&distro=alpine-3.24.2&upstream=openssl`;
+// As grype 0.120.0 reported them in run 46631453936: NVD CPE matches with fix state unknown.
+const gatewayMatch=(id,n='libssl3',status='not_affected')=>({vulnerability:{id,severity:'High',namespace:'nvd:cpe',fix:{versions:[],state:'unknown'}},
+  artifact:{name:n,version:'3.5.9-r2',type:'apk',purl:gatewayPurl(n)},appliedIgnoreRules:[{namespace:'vex','vex-status':status}]});
+// What grype reports for a committed statement: the statement's own status as the applied VEX rule.
+const gatewayMatches=vex=>vex.statements.flatMap(s=>['libssl3','libcrypto3'].map(n=>gatewayMatch(s.vulnerability.name,n,s.status)));
+const gatewayFixed=['CVE-2026-107493','CVE-2026-124709'];
 test('gateway VEX edits rebuild only the gateway',()=>assert.deepEqual(selectComponents([gatewayVexPath]),['gateway']));
-test('committed gateway VEX covers only the reviewed Alpine OpenSSL findings and expires by 2026-12-01',()=>{
+test('committed gateway VEX covers only the reviewed Alpine OpenSSL findings and expires by 2026-12-12',()=>{
   const vex=JSON.parse(readFileSync(new URL('../'+gatewayVexPath,import.meta.url)));
-  assert.ok(Date.parse(vex.hid_expires_at)<=Date.parse('2026-12-01T00:00:00Z'));
-  assert.deepEqual(vex.statements.map(s=>s.vulnerability.name).sort(),['CVE-2026-107496','CVE-2026-88823','CVE-2026-95691','CVE-2026-95692']);
+  assert.ok(Date.parse(vex.hid_expires_at)<=Date.parse('2026-12-12T00:00:00Z'));
+  assert.deepEqual(vex.statements.map(s=>s.vulnerability.name).sort(),
+    ['CVE-2026-107493','CVE-2026-107494','CVE-2026-121482','CVE-2026-124709','CVE-2026-84786']);
   for(const s of vex.statements){
-    assert.equal(s.status,'not_affected');assert.equal(s.justification,'vulnerable_code_not_in_execute_path');
+    if(gatewayFixed.includes(s.vulnerability.name)){
+      // Fixed in the pinned 3.5.9-r2 (aports 451182c954b0 secfixes); grype's Alpine 3.24 data lagged it.
+      assert.equal(s.status,'fixed');assert.equal('justification' in s,false);
+      assert.match(s.status_notes,/451182c954b0df3bb2cfa3072612dddd3563dbe1/);
+    } else {
+      assert.equal(s.status,'not_affected');assert.equal(s.justification,'vulnerable_code_not_in_execute_path');
+    }
     assert.deepEqual(s.products.map(p=>p['@id']).sort(),[gatewayPurl('libcrypto3'),gatewayPurl('libssl3')]);
   }
-  const reviewed=vex.statements.flatMap(s=>['libssl3','libcrypto3'].map(n=>gatewayMatch(s.vulnerability.name,n)));
+  const reviewed=gatewayMatches(vex);
   assert.deepEqual(vex.hid_bound_files,gatewayBoundFileHashes());
-  assertGatewayVex(reviewed,vex,Date.parse('2026-11-20T00:00:00Z'));
-  assert.throws(()=>assertGatewayVex(reviewed,vex,Date.parse('2026-12-01T00:00:00Z')),/unexpired gateway OpenVEX/);
+  assertGatewayVex(reviewed,vex,Date.parse('2026-12-01T12:00:00Z'));
+  assert.throws(()=>assertGatewayVex(reviewed,vex,Date.parse('2026-12-12T00:00:00Z')),/unexpired gateway OpenVEX/);
+  // The fixed statements suppress only as 'fixed', and only on the 3.5.9-r2 purls.
+  for(const id of gatewayFixed){
+    assertGatewayVex([gatewayMatch(id,'libssl3','fixed'),gatewayMatch(id,'libcrypto3','fixed')],vex,Date.parse('2026-12-01T12:00:00Z'));
+    assert.throws(()=>assertGatewayVex([gatewayMatch(id)],vex,Date.parse('2026-12-01T12:00:00Z')),/Unassessed/);
+    const r1=gatewayMatch(id,'libssl3','fixed');r1.artifact.purl=r1.artifact.purl.replace('3.5.9-r2','3.5.9-r1');
+    assert.throws(()=>assertGatewayVex([r1],vex,Date.parse('2026-12-01T12:00:00Z')),/Unassessed/);
+  }
+  // The not_affected statements never suppress as 'fixed'.
+  assert.throws(()=>assertGatewayVex([gatewayMatch('CVE-2026-84786','libssl3','fixed')],vex,Date.parse('2026-12-01T12:00:00Z')),/Unassessed/);
 });
 test('gateway VEX suppresses only exact, High, VEX-applied Alpine package matches',()=>{
   const now=Date.now(),vex={'@context':'https://openvex.dev/ns/v0.2.0',timestamp:new Date(now-86400000).toISOString(),
-    hid_expires_at:new Date(now+86400000).toISOString(),hid_bound_files:gatewayBoundFileHashes(),statements:[{vulnerability:{name:'CVE-2026-88823'},
+    hid_expires_at:new Date(now+86400000).toISOString(),hid_bound_files:gatewayBoundFileHashes(),statements:[{vulnerability:{name:'CVE-2026-84786'},
     products:[{'@id':gatewayPurl('libssl3')}],status:'not_affected',justification:'vulnerable_code_not_in_execute_path'}]};
-  const report={descriptor:{version:'test'},distro:{name:'alpine',version:'3.24.2'},matches:[],ignoredMatches:[gatewayMatch('CVE-2026-88823')]};
+  const report={descriptor:{version:'test'},distro:{name:'alpine',version:'3.24.2'},matches:[],ignoredMatches:[gatewayMatch('CVE-2026-84786')]};
   assertScan(report,null,null,vex);
   assert.throws(()=>assertScan(report),/runtime assessment required/);
   for(const alter of [x=>x.vulnerability.id='CVE-2026-95691',x=>x.vulnerability.severity='Critical',
-    x=>x.artifact.purl=gatewayPurl('libcrypto3'),x=>x.artifact.purl=x.artifact.purl.replace('3.5.9-r0','3.5.9-r1'),
+    x=>x.artifact.purl=gatewayPurl('libcrypto3'),x=>x.artifact.purl=x.artifact.purl.replace('3.5.9-r2','3.5.9-r1'),
     x=>x.artifact.purl=x.artifact.purl.replace('alpine-3.24.2','alpine-3.25.0'),x=>x.artifact.type='deb',x=>x.appliedIgnoreRules=[]]){
     const changed=structuredClone(report);alter(changed.ignoredMatches[0]);assert.throws(()=>assertScan(changed,null,null,vex),/Unassessed/);
   }
@@ -245,9 +282,36 @@ test('gateway VEX suppresses only exact, High, VEX-applied Alpine package matche
     {'@context':'https://openvex.dev/ns/v0.0.1'},{statements:[{...vex.statements[0],status:'affected'}]},
     {statements:[{...vex.statements[0],justification:'inline_mitigations_already_exist'}]},
     {hid_bound_files:undefined},{hid_bound_files:{...vex.hid_bound_files,'gateway/Dockerfile':'0'.repeat(64)}},
-    {hid_bound_files:{...vex.hid_bound_files,'gateway/README.md':'0'.repeat(64)}}])
+    {hid_bound_files:{...vex.hid_bound_files,'gateway/README.md':'0'.repeat(64)}},
+    {statements:[{...vex.statements[0],status:'fixed'}]},{statements:[{...vex.statements[0],status:'under_investigation'}]}])
     assert.throws(()=>assertScan(report,null,null,{...vex,...change}));
-  assert.throws(()=>assertScan({...report,matches:[gatewayMatch('CVE-2026-88823')]},null,null,vex),/block publication/);
+  // A 'fixed' statement suppresses only a match grype applied as 'fixed', and carries no justification.
+  const fixedStatement={vulnerability:{name:'CVE-2026-84786'},products:[{'@id':gatewayPurl('libssl3')}],status:'fixed'};
+  const fixedReport={...report,ignoredMatches:[gatewayMatch('CVE-2026-84786','libssl3','fixed')]};
+  assertScan(fixedReport,null,null,{...vex,statements:[fixedStatement]});
+  assert.throws(()=>assertScan(report,null,null,{...vex,statements:[fixedStatement]}),/Unassessed/);
+  assert.throws(()=>assertScan(fixedReport,null,null,vex),/Unassessed/);
+  assert.throws(()=>assertScan(fixedReport,null,null,{...vex,statements:[{...fixedStatement,justification:'vulnerable_code_not_in_execute_path'}]}),/Unassessed/);
+  assert.throws(()=>assertScan({...fixedReport,ignoredMatches:[{...fixedReport.ignoredMatches[0],appliedIgnoreRules:[]}]},null,null,{...vex,statements:[fixedStatement]}),/Unassessed/);
+  // A 'fixed' statement never overrides Alpine's own data: only an nvd:cpe match whose fix state is not not-fixed/wont-fix.
+  for(const alter of [x=>{x.vulnerability.namespace='alpine:distro:alpine:3.24';x.vulnerability.fix={versions:[],state:'not-fixed'};},
+    x=>{x.vulnerability.namespace='alpine:distro:alpine:3.24';x.vulnerability.fix={versions:['3.5.9-r3'],state:'fixed'};},
+    x=>{delete x.vulnerability.namespace;},x=>{x.vulnerability.fix.state='not-fixed';},x=>{x.vulnerability.fix.state='wont-fix';}]){
+    const changed=structuredClone(fixedReport);alter(changed.ignoredMatches[0]);
+    assert.throws(()=>assertScan(changed,null,null,{...vex,statements:[fixedStatement]}),/Unassessed/);
+  }
+  // ... while not_affected statements are unchanged by the match's namespace.
+  const alpineNs=structuredClone(report);alpineNs.ignoredMatches[0].vulnerability.namespace='alpine:distro:alpine:3.24';
+  assertScan(alpineNs,null,null,vex);
+  // A 'fixed' statement suppresses only libssl3 or libcrypto3, even when it names another apk package's exact purl.
+  for(const n of ['openssl','musl','libxml2']){
+    const purl=gatewayPurl(n),other={...fixedStatement,products:[{'@id':purl}]};
+    const changed=structuredClone(fixedReport);Object.assign(changed.ignoredMatches[0].artifact,{name:n,purl});
+    assert.throws(()=>assertScan(changed,null,null,{...vex,statements:[other]}),/Unassessed/,n);
+  }
+  assertScan({...report,ignoredMatches:[gatewayMatch('CVE-2026-84786','libcrypto3','fixed')]},null,null,
+    {...vex,statements:[{...fixedStatement,products:[{'@id':gatewayPurl('libcrypto3')}]}]});
+  assert.throws(()=>assertScan({...report,matches:[gatewayMatch('CVE-2026-84786')]},null,null,vex),/block publication/);
 });
 test('only the gateway scan applies the committed VEX, and it keeps --fail-on high',()=>{
   for(const workflow of ['production-backend-images.yml','staging-backend-images.yml']){
@@ -267,12 +331,12 @@ const gatewayFixture=()=>{
   return root;
 };
 test('the gateway VEX is bound to the gateway Dockerfile, nginx template and proxy headers it was reviewed against',()=>{
-  const now=Date.parse('2026-11-20T00:00:00Z');
+  const now=Date.parse('2026-12-01T12:00:00Z');
   for(const changed of gatewayBoundFiles){
     const root=gatewayFixture();
     try{
       const vex=JSON.parse(readFileSync(join(root,gatewayVexPath)));
-      const reviewed=vex.statements.map(s=>gatewayMatch(s.vulnerability.name));
+      const reviewed=vex.statements.map(s=>gatewayMatch(s.vulnerability.name,'libssl3',s.status));
       assertGatewayVex(reviewed,vex,now,root);
       writeFileSync(join(root,changed),readFileSync(join(root,changed),'utf8')+'\n# changed\n');
       assert.throws(()=>assertGatewayVex(reviewed,vex,now,root),/Gateway changed since its OpenVEX was reviewed/,changed);
@@ -285,8 +349,8 @@ test('the gateway VEX is read only for a gateway scan with ignored High rows; a 
   const root=gatewayFixture();
   try{
     const clean={descriptor:{version:'test'},distro:{name:'alpine',version:'3.24.2'},matches:[],ignoredMatches:[]};
-    const suppressed={...clean,ignoredMatches:[gatewayMatch('CVE-2026-88823')]};
-    const lowOnly={...clean,ignoredMatches:[{...gatewayMatch('CVE-2026-88823'),vulnerability:{id:'CVE-2026-88823',severity:'Medium'}}]};
+    const suppressed={...clean,ignoredMatches:[gatewayMatch('CVE-2026-84786')]};
+    const lowOnly={...clean,ignoredMatches:[{...gatewayMatch('CVE-2026-84786'),vulnerability:{id:'CVE-2026-84786',severity:'Medium'}}]};
     assert.deepEqual(loadGatewayVex('gateway',null,suppressed,root),JSON.parse(readFileSync(join(root,gatewayVexPath))));
     assert.equal(loadGatewayVex('ehr-api',null,suppressed,root),null);
     assert.equal(loadGatewayVex('gateway',{component:'gateway'},suppressed,root),null);
@@ -315,12 +379,12 @@ test('the release candidate step admits the gateway scan only with the committed
   const {validatePublication}=await import('./production-deployment.mjs');
   const vexFile=join(repoRoot,gatewayVexPath);
   const vex=JSON.parse(readFileSync(vexFile));
-  const ignored=vex.statements.flatMap(s=>['libssl3','libcrypto3'].map(n=>gatewayMatch(s.vulnerability.name,n)));
+  const ignored=gatewayMatches(vex);
   const dir=mkdtempSync(join(tmpdir(),'hid-candidate-gw-'));
   const write=(receipt,scan)=>{writeFileSync(join(dir,'publication.json'),JSON.stringify(receipt));writeFileSync(join(dir,'grype.json'),JSON.stringify(scan));};
   const scan={descriptor:{version:'test'},distro:{name:'alpine',version:'3.24.2'},matches:[],ignoredMatches:ignored};
   const sha=createHash('sha256').update(readFileSync(vexFile)).digest('hex');
-  const realNow=Date.now; Date.now=()=>Date.parse('2026-11-20T00:00:00Z');
+  const realNow=Date.now; Date.now=()=>Date.parse('2026-12-01T12:00:00Z');
   try {
     write({component:'gateway',assessment_sha256:null,vex_sha256:sha},scan);
     assert.equal(validatePublication(dir,repoRoot).component,'gateway');
@@ -366,9 +430,51 @@ test('the production PR check runs the staging script tests and watches the stag
   const pr=text.slice(text.indexOf('  pull_request:'),text.indexOf('  push:'));
   assert.ok(pr.includes("'.github/workflows/staging-backend-images.yml'"));
   const select=text.slice(text.indexOf('- name: Verify retained database and workload source compatibility'),text.indexOf('- id: matrix'));
+  // Q304 A: the image workflow itself holds every Dockerfile to the node-runtime contract.
   for(const command of ['node --test scripts/production-backend-build.test.mjs','node --test scripts/staging-backend-build.test.mjs',
+    'node --test scripts/tests/node-runtime-base.test.mjs','node --test scripts/tests/check-node-image.test.mjs',
     "python3 -m unittest discover -s scripts -p 'assess*runtime_test.py'"]) assert.ok(select.includes(command),command);
+  const stagingSelect=staging.slice(staging.indexOf('- name: Check component selection and scan guards'),staging.indexOf('- id: matrix'));
+  for(const command of ['node --test scripts/tests/node-runtime-base.test.mjs','node --test scripts/tests/check-node-image.test.mjs'])
+    assert.ok(stagingSelect.includes(command),`staging: ${command}`);
   assert.ok(!/^\s*pull_request:/m.test(staging));
+});
+// Q304 A follow-up: the build job checks every Node image against node-runtime built from
+// the same Dockerfile, right after the build and before anything scans or packs it, and
+// keeps the report when the job fails. pack saves the image only with a passed report for
+// its image ID, the receipt hashes the report, and publish re-checks both.
+test('every Node image is checked against node-runtime right after its build',()=>{
+  const check=['      - name: Verify the Node image against node-runtime',
+    "        if: matrix.component != 'gateway'",
+    '        run: node scripts/check-node-image.mjs "$COMPONENT" "hid-ci/$COMPONENT:$GITHUB_SHA"',''].join('\n');
+  const report='build-evidence/${{ matrix.component }}/node-image-check.json';
+  for(const [file,script] of [['production-backend-images.yml','production-backend-build.mjs'],['staging-backend-images.yml','staging-backend-build.mjs']]){
+    const text=readFileSync(new URL(`../.github/workflows/${file}`,import.meta.url),'utf8');
+    const build=['      - name: Build ARM64 image without cloud credentials',`        run: node scripts/${script} build "$COMPONENT"`,''].join('\n');
+    assert.equal(text.split(check).length,2,`${file}: the check step appears once`);
+    assert.equal(text.split(build).length,2,`${file}: the build step appears once`);
+    // The step ends at its run line (the next line starts the next step), and nothing in
+    // the workflow may fail without failing its job.
+    assert.ok(text.includes(build+check+'      - name: '),`${file}: the check is the step right after the build, and the whole of it`);
+    assert.ok(!/continue-on-error/.test(text),`${file}: no step or job continues on error`);
+    assert.ok(text.indexOf(check)<text.indexOf('syft "docker:hid-ci/$COMPONENT:$GITHUB_SHA"'),`${file}: the check runs before the SBOM`);
+    assert.ok(text.indexOf(check)<text.indexOf(`run: node scripts/${script} pack "$COMPONENT"`),`${file}: the check runs before pack`);
+    const upload=text.slice(text.indexOf('        if: failure()\n        with:'));
+    assert.ok(upload.slice(0,upload.indexOf('retention-days')).includes(report),`${file}: a failed job keeps the check's report`);
+    const digest=text.slice(text.indexOf('-digest-${{ matrix.component }}'));
+    assert.ok(digest.slice(0,digest.indexOf('retention-days')).includes(report),`${file}: the digest evidence keeps the check's report`);
+    const source=readFileSync(new URL(script,import.meta.url),'utf8');
+    const bind='if(nodeImage) assertPassedCheck(JSON.parse(readFileSync(nodeImageCheck)),c,local,image.Id);';
+    assert.ok(source.includes("const nodeImage=nodeImageComponents.includes(c), nodeImageCheck=`${directory}/node-image-check.json`;"),script);
+    const pack=source.slice(source.indexOf("if(mode==='pack')"),source.indexOf("if(mode!=='publish')"));
+    const publish=source.slice(source.indexOf("if(mode!=='publish')"));
+    assert.ok(pack.indexOf(bind)>0&&pack.indexOf(bind)<pack.indexOf("run('docker',['save'"),`${script}: pack binds the passed check before it saves the image`);
+    assert.ok(pack.includes('node_image_check_sha256:nodeImage?hashFile(nodeImageCheck):null'),`${script}: the receipt hashes the report`);
+    assert.ok(publish.includes("if(receipt.node_image_check_sha256!==(nodeImage?hashFile(nodeImageCheck):null)) throw Error('Image check evidence changed in transfer');"),
+      `${script}: publish re-hashes the report`);
+    assert.ok(publish.indexOf(bind)>publish.indexOf("throw Error('Loaded image mismatch')")&&publish.indexOf(bind)<publish.indexOf("run('docker',['push'"),
+      `${script}: publish re-checks the report against the loaded image before it pushes`);
+  }
 });
 // Coverage guard for the changed-path selector. Each production image's inputs are
 // the non --from COPY sources of the stages its target reaches (FROM <stage> and
@@ -382,7 +488,18 @@ function dockerStages(file){
   for(const raw of text.split(/\r?\n/)){
     const line=raw.trim();
     const from=line.match(/^FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?/i);
-    if(from){stages.push({name:from[2]??String(stages.length),base:from[1],copies:[]});continue;}
+    if(from){stages.push({name:from[2]??String(stages.length),base:from[1],copies:[],mounts:[]});continue;}
+    // RUN --mount=...,from=<stage or image>: that stage is an input of this one (Q304 A's node-runtime
+    // mounts the pinned busybox read-only); its own context COPY sources count like a FROM base.
+    const mount=line.match(/^RUN\s+((?:--\S+\s+)*)/i);
+    if(mount){
+      assert.ok(stages.length,`${file}: RUN before FROM`);
+      for(const flag of mount[1].split(/\s+/).filter(f=>f.startsWith('--mount='))){
+        const from=flag.slice(8).split(',').find(o=>o.startsWith('from='));
+        if(from) stages.at(-1).mounts.push(from.slice(5));
+      }
+      continue;
+    }
     const copy=line.match(/^(COPY|ADD)\s+(.*)$/i);
     if(!copy) continue;
     assert.ok(stages.length,`${file}: COPY before FROM`);
@@ -406,6 +523,7 @@ function imageInputs(file,target){
   while(queue.length){
     const stage=byName.get(queue.shift());
     reach(stage.base,'all');
+    for(const m of stage.mounts) reach(m,'all');
     for(const c of stage.copies) if(c.fromStage!==null)
       reach(c.fromStage,c.sources.every(s=>s.startsWith('/app/packages/'))?'packages':'all');
   }
@@ -419,11 +537,17 @@ test('every production Dockerfile COPY source selects the component that copies 
   for(const c of components){
     const {dockerfile,target}=componentConfig(c);
     for(const source of imageInputs(dockerfile,target)){
-      const files=trackedFiles(source);
+      // A one-name pattern ("docs/codes/hid-medicines.jso[n]", an ORD-7 seed file not yet signed) is that one path,
+      // copied once it is committed: the path selects the component whether or not it is tracked yet.
+      const name=source.replace(/\[([^\]\\])\]$/,'$1');
+      if(name!==source&&!trackedFiles(name).length){
+        assert.ok(selectComponents([name]).includes(c),`${name} is copied into ${c} once committed but does not select it`);checked++;continue;
+      }
+      const files=trackedFiles(name);
       assert.ok(files.length,`${c}: ${source} is not tracked`);
       // A directory source also stands for any file added under it later.
-      const isFile=files.length===1&&files[0]===source;
-      for(const p of [isFile?source:`${source}/new-file`,...files]){
+      const isFile=files.length===1&&files[0]===name;
+      for(const p of [isFile?name:`${name}/new-file`,...files]){
         assert.ok(selectComponents([p]).includes(c),`${p} is copied into ${c} but does not select it`);checked++;
       }
     }
@@ -434,10 +558,22 @@ test('the image input parser sees the inputs that the selector map relies on',()
   const migration=imageInputs('services/ehr-api/Dockerfile','migration');
   for(const p of ['scripts/local-environment.mjs','services/ehr-api/database','services/ehr-api/scripts','services/ehr-api/package.json',
     'packages/api-client','packages/server-telemetry/src','services/ehr-api/Dockerfile']) assert.ok(migration.has(p),p);
+  // ORD-7: exactly the four catalogue files, by name (the seed files by their one-name pattern until signed).
+  assert.deepEqual([...migration].filter(p=>p.startsWith('docs/')),['docs/codes/catalog-approvals.json','docs/codes/hid-lab-codes.json',
+    'docs/codes/hid-medicines.jso[n]','docs/codes/hid-lab-tests.jso[n]']);
+  assert.deepEqual([...imageInputs('services/ehr-api/Dockerfile','runtime')].filter(p=>p.startsWith('docs/')),[]);
   assert.ok(!migration.has('services/ehr-api/src'));
   assert.ok(imageInputs('services/ehr-api/Dockerfile','runtime').has('services/ehr-api/src'));
   assert.ok(imageInputs('services/identity-api/Dockerfile','runtime').has('services/workload-token-agent/src'));
   assert.ok(imageInputs('gateway/Dockerfile','runtime').has('gateway/nginx.conf.template'));
+  // Q304 A: the runtime and migration targets reach node-runtime, and node-runtime mounts the busybox stage.
+  for(const c of components.filter(c=>c!=='gateway')){
+    const {dockerfile,target}=componentConfig(c), stages=dockerStages(dockerfile), byName=new Map(stages.map(s=>[s.name,s]));
+    assert.equal(byName.get(target).base,'node-runtime',c);
+    assert.deepEqual(byName.get('node-runtime').mounts,['distroless-busybox'],c);
+    assert.match(byName.get('distroless-busybox').base,/^gcr\.io\/distroless\/static-debian13@sha256:[a-f0-9]{64}$/,c);
+    assert.deepEqual(stages.flatMap(s=>s.mounts),['distroless-busybox'],c);
+  }
 });
 
 // Every scripts/ path the production workflows run, with the modules those scripts
@@ -446,7 +582,7 @@ test('the image input parser sees the inputs that the selector map relies on',()
 // publish, candidate, deploy, rollback) runs for every release and belongs to all.
 // Test files that the select job runs are verified on every run and are exempt, but
 // the modules they import are not.
-const testFile=p=>/^scripts\/(test_[^/]+\.py|[^/]+_test\.py|[^/]+\.test\.mjs)$/.test(p);
+const testFile=p=>/^scripts\/(test_[^/]+\.py|[^/]+_test\.py|(?:tests\/)?[^/]+\.test\.mjs)$/.test(p);
 function workflowSteps(file){
   const steps=[];let job=null,inJobs=false,step=null;
   for(const line of readFileSync(join(repoRoot,file),'utf8').split('\n')){
@@ -596,7 +732,11 @@ test('every file a service test reads from outside the service selects that serv
     'services/ocr-worker/src/database-privileges.spec.ts -> services/ehr-api/database/runtime-grants.sql',
     'services/outreach-api/src/outreach/health-id-unclaimed.spec.ts -> gateway/nginx.conf.template',
     'services/workload-token-agent/test/issuer.test.mjs -> infra/aws/runtime/workload-issuer/issuer.mjs',
-    'services/lab-api/src/lab/lab-order-route-cannot-complete.spec.ts -> services/ehr-api/test/fixtures/order-route-cannot-complete-reasons.sql'])
+    'services/lab-api/src/lab/lab-order-route-cannot-complete.spec.ts -> services/ehr-api/test/fixtures/order-route-cannot-complete-reasons.sql',
+    'services/lab-api/src/lab/patient-results.query.spec.ts -> services/ehr-api/src/ehr/patient-records/patient-evidence.policy.ts',
+    'services/lab-api/src/lab/patient-results.query.spec.ts -> services/ehr-api/test/fixtures/national-sensitive-lab-tests.json',
+    'services/lab-api/src/lab/patient-results.query.spec.ts -> services/ehr-api/test/fixtures/national-ordinary-lab-tests.json',
+    'services/lab-api/src/lab/patient-results.query.spec.ts -> services/ehr-api/test/fixtures/sensitive-test-names-7-dec-2026.json'])
     assert.ok(reads.has(known),`test read scanner missed ${known}`);
   for(const [key,{reader,target}] of reads){
     assert.ok(existsSync(join(repoRoot,target)),`${key}: not in the repository`);
@@ -616,15 +756,18 @@ test('the workflow starts for every outside file a service test reads',()=>{
 // Push selection base: the commit of the last run that deployed (or built nothing).
 const pushEnv={GITHUB_EVENT_NAME:'push',GITHUB_REF:`refs/heads/${releaseBranch}`,GITHUB_RUN_ID:'900'};
 const sha=n=>String(n).repeat(40).slice(0,40);
-const run=(id,head,extra={})=>({id,run_attempt:1,head_sha:head,head_branch:releaseBranch,event:'push',conclusion:'success',path:workflowPath,...extra});
+const run=(id,head,extra={})=>({id,run_attempt:1,head_sha:head,head_branch:releaseBranch,event:'push',status:'completed',
+  conclusion:'success',path:workflowPath,...extra});
 const deployedJobs=[{name:'select',conclusion:'success'},{name:'build (lab-api)',conclusion:'success'},
   {name:'publish (lab-api)',conclusion:'success'},{name:'candidate',conclusion:'success'},{name:'deploy',conclusion:'success'}];
 const publishedOnlyJobs=deployedJobs.map(j=>j.name==='deploy'?{...j,conclusion:'skipped'}:j);
 const emptyJobs=[{name:'select',conclusion:'success'},{name:'build',conclusion:'skipped'},{name:'verify-publisher',conclusion:'skipped'},
   {name:'publish',conclusion:'skipped'},{name:'candidate',conclusion:'skipped'},{name:'deploy',conclusion:'skipped'}];
+// The listing is asked for without a status filter: GitHub's status-filtered listing has left out finished,
+// successful runs (run 48105312375, which deployed 0e506f02, was missing from it when run 48298055754 selected).
 const fakeApi=(runs,jobs)=>async suffix=>{
   if(suffix.startsWith('actions/workflows/')){
-    assert.equal(suffix,`actions/workflows/production-backend-images.yml/runs?branch=${releaseBranch}&event=push&status=success&per_page=30`);
+    assert.equal(suffix,`actions/workflows/production-backend-images.yml/runs?branch=${releaseBranch}&event=push&per_page=100`);
     return {workflow_runs:runs};
   }
   const m=suffix.match(/^actions\/runs\/(\d+)\/attempts\/1\/jobs\?per_page=100$/);
@@ -633,9 +776,14 @@ const fakeApi=(runs,jobs)=>async suffix=>{
 };
 const always=()=>true;
 test('a push compares with the last run that deployed, so cancelled and failed runs are not lost',async()=>{
-  // The API lists only successful runs: a cancelled or failed run in between never appears,
+  // A cancelled, failed or unfinished run in between is passed over without reading its jobs,
   // so its changes stay inside the diff from the last deployed commit.
   assert.equal(await releasedBase(pushEnv,fakeApi([run(800,sha(1)),run(700,sha(2))],{800:deployedJobs,700:deployedJobs}),always),sha(1));
+  for(const extra of [{conclusion:'failure'},{conclusion:'cancelled'},{conclusion:'skipped'},{conclusion:null,status:'in_progress'},
+    {conclusion:null,status:'queued'},{conclusion:'success',status:'in_progress'},{conclusion:'failure',status:'completed'}]){
+    assert.equal(await releasedBase(pushEnv,fakeApi([run(850,sha(3),extra),run(800,sha(1))],{800:deployedJobs}),always),sha(1),
+      JSON.stringify(extra));
+  }
   // A run that published without deploying is passed over; one that built nothing is a valid base.
   assert.equal(await releasedBase(pushEnv,fakeApi([run(800,sha(1)),run(700,sha(2))],{800:publishedOnlyJobs,700:deployedJobs}),always),sha(2));
   assert.equal(await releasedBase(pushEnv,fakeApi([run(800,sha(1))],{800:emptyJobs}),always),sha(1));
@@ -658,7 +806,14 @@ test('the push base fails closed to every component on any doubt',async()=>{
     ['malformed sha',pushEnv,fakeApi([run(800,'abc')],{800:deployedJobs}),always],
     ['other workflow',pushEnv,fakeApi([run(800,sha(1),{path:'.github/workflows/other.yml'})],{800:deployedJobs}),always],
     ['other branch run',pushEnv,fakeApi([run(800,sha(1),{head_branch:'main'})],{800:deployedJobs}),always],
-    ['failed run listed',pushEnv,fakeApi([run(800,sha(1),{conclusion:'failure'})],{800:deployedJobs}),always],
+    ['only a failed run listed',pushEnv,fakeApi([run(800,sha(1),{conclusion:'failure'})],{800:deployedJobs}),always],
+    ['only an unfinished run listed',pushEnv,fakeApi([run(800,sha(1),{status:'in_progress',conclusion:null})],{800:deployedJobs}),always],
+    ['failed run then other workflow',pushEnv,fakeApi([run(850,sha(3),{conclusion:'failure'}),
+      run(800,sha(1),{path:'.github/workflows/other.yml'})],{800:deployedJobs}),always],
+    ['failed run on another branch',pushEnv,fakeApi([run(850,sha(3),{conclusion:'failure',head_branch:'main'}),run(800,sha(1))],
+      {800:deployedJobs}),always],
+    ['failed run then not an ancestor',pushEnv,fakeApi([run(850,sha(3),{conclusion:'failure'}),run(800,sha(1))],{800:deployedJobs}),
+      ()=>false],
   ];
   for(const [name,env,api,ancestor] of cases){
     const base=await releasedBase(env,api,ancestor);
@@ -666,10 +821,119 @@ test('the push base fails closed to every component on any doubt',async()=>{
     assert.deepEqual(selectChanged(base,()=>'docs/a.md\0'),components,name);
   }
 });
+test('a deployed run the status-filtered listing left out is still the base (runs 48105312375 and 48298055754)',async()=>{
+  // As GitHub answered the unfiltered listing: run 908 (this run, in progress), run 896 (deployed 0e506f02),
+  // run 879 (deployed d4879bb9). The status-filtered listing went from 908 straight to 879.
+  const current={...pushEnv,GITHUB_RUN_ID:'48298055754'};
+  const listing=[run(48298055754,sha(9),{status:'in_progress',conclusion:null}),run(48105312375,sha(1)),run(47852912921,sha(2))];
+  const jobs={48105312375:deployedJobs,47852912921:deployedJobs};
+  assert.equal(await releasedBase(current,fakeApi(listing,jobs),always),sha(1));
+});
 test('the select job reads the push base from the Actions API, not from the previous push',()=>{
   const text=readFileSync(join(repoRoot,'.github/workflows/production-backend-images.yml'),'utf8');
   const select=text.slice(text.indexOf('\n  select:\n'),text.indexOf('\n  build:\n'));
   assert.ok(/permissions:\n\s+contents: read\n\s+actions: read\n/.test(select));
   assert.ok(select.includes('BASE_SHA: ${{ github.event.pull_request.base.sha }}\n'));
   assert.ok(!select.includes('github.event.before'));
+});
+// ORD-7's catalogue phase (scripts/production_deployment.py) runs only when a dispatch chooses it: a push deploys with
+// CATALOG_LOAD 'none', and the dispatch input defaults to it.
+test('the deploy job asks for the catalogue load only when a dispatch chooses it',()=>{
+  const text=readFileSync(join(repoRoot,'.github/workflows/production-backend-images.yml'),'utf8');
+  const inputs=text.slice(text.indexOf('  workflow_dispatch:'),text.indexOf('\npermissions:'));
+  assert.ok(/catalog_load:\n[^\n]*\n\s+type: choice\n\s+default: none\n\s+options: \[none, medicine, lab_test, 'medicine,lab_test'\]/.test(inputs));
+  const deploy=text.slice(text.indexOf('\n  deploy:\n'));
+  assert.equal(deploy.match(/CATALOG_LOAD: .*/g)?.join(),
+    "CATALOG_LOAD: ${{ github.event_name == 'workflow_dispatch' && inputs.catalog_load || 'none' }}");
+  assert.ok(!text.slice(0,text.indexOf('\n  deploy:\n')).includes('CATALOG_LOAD'));
+});
+
+// Item 2 (owner, 17 Dec 2026): the gateway may roll out with the services when its own inputs (gateway/** and the
+// gateway VEX) are unchanged since the selection base; when they changed, or on any doubt, it keeps its own wave
+// after the services. The select job decides; the candidate records it (hashed and approved); the deploy reads it
+// only from the approved candidate.
+const sequentialGateway={changed:true,base:null};
+test('the gateway inputs are gateway/** and the gateway VEX only',()=>{
+  for(const p of ['gateway/Dockerfile','gateway/nginx.conf.template','gateway/proxy-headers.conf','gateway/new/route.conf',gatewayVexPath])
+    assert.equal(isGatewayInput(p),true,p);
+  for(const p of ['gateway','gatewayx/a','services/gateway/a.ts','docs/gateway/a.md','security/gateway-runtime.vex.json.md',
+    'security/production-runtime-assessment.json','scripts/production_deployment.py','.github/workflows/production-backend-images.yml',
+    undefined,null,''])
+    assert.equal(isGatewayInput(p),false,String(p));
+});
+test('unchanged gateway inputs since the base let the gateway roll out with the services',()=>{
+  const base='a'.repeat(40);
+  assert.deepEqual(gatewayInputsChanged(base,()=>'services/ehr-api/src/a.ts\0scripts/production_deployment.py\0',always),{changed:false,base});
+  // An empty diff is no change either (selection still builds all 13, as before).
+  assert.deepEqual(gatewayInputsChanged(base,()=>'',always),{changed:false,base});
+  for(const p of ['gateway/nginx.conf.template','gateway/Dockerfile',gatewayVexPath])
+    assert.deepEqual(gatewayInputsChanged(base,()=>`docs/a.md\0${p}\0`,always),{changed:true,base},p);
+});
+test('the gateway decision fails closed to the sequential wave on any doubt',()=>{
+  const base='a'.repeat(40), clean=()=>'docs/a.md\0';
+  for(const b of [undefined,null,'','0'.repeat(40),'abc','A'.repeat(40),'g'.repeat(40),`${base}\n`,base.slice(1)])
+    assert.deepEqual(gatewayInputsChanged(b,clean,always),sequentialGateway,JSON.stringify(b));
+  assert.deepEqual(gatewayInputsChanged(base,()=>{throw Error('fatal: bad object');},always),sequentialGateway);
+  assert.deepEqual(gatewayInputsChanged(base,clean,()=>false),sequentialGateway);
+  assert.deepEqual(gatewayInputsChanged(base,clean,()=>{throw Error('git missing');}),sequentialGateway);
+  assert.deepEqual(gatewayInputsChanged(base,()=>undefined,always),sequentialGateway);
+});
+test('a file moved out of gateway/ changes the gateway inputs, read from real git history',()=>{
+  const repo=mkdtempSync(join(tmpdir(),'hid-gateway-'));
+  const git=(...a)=>execFileSync('git',['-C',repo,'-c','user.name=t','-c','user.email=t@example.invalid',...a],{encoding:'utf8'}).trim();
+  try{
+    git('init','-q');
+    mkdirSync(join(repo,'gateway'));mkdirSync(join(repo,'docs'));
+    writeFileSync(join(repo,'gateway/nginx.conf.template'),'server {}\n'.repeat(20));writeFileSync(join(repo,'docs/a.md'),'a\n');
+    git('add','.');git('commit','-qm','base');
+    const base=git('rev-parse','HEAD');
+    const diff=b=>execFileSync('git',['-C',repo,'diff','--no-renames','--name-only','-z',b,'HEAD'],{encoding:'utf8'});
+    const ancestor=sha=>{try{execFileSync('git',['-C',repo,'merge-base','--is-ancestor',sha,'HEAD'],{stdio:'ignore'});return true;}catch{return false;}};
+    writeFileSync(join(repo,'docs/a.md'),'b\n');git('commit','-qam','docs');
+    assert.deepEqual(gatewayInputsChanged(base,diff,ancestor),{changed:false,base});
+    git('mv','gateway/nginx.conf.template','docs/nginx.conf.template');git('commit','-qm','move');
+    assert.deepEqual(gatewayInputsChanged(base,diff,ancestor),{changed:true,base});
+    // A base on another line of history is not an ancestor of HEAD.
+    const unrelated=git('commit-tree','HEAD^{tree}','-m','unrelated root');
+    assert.deepEqual(gatewayInputsChanged(unrelated,diff,ancestor),sequentialGateway);
+  }finally{rmSync(repo,{recursive:true,force:true});}
+});
+test('the select job writes the gateway decision for the run it selected',()=>{
+  const folder=mkdtempSync(join(tmpdir(),'hid-select-output-'));
+  const select=env=>{
+    const output=join(folder,'output');writeFileSync(output,'');
+    const clean={...process.env};for(const k of ['GITHUB_EVENT_NAME','BASE_SHA','REQUESTED_COMPONENT','GITHUB_TOKEN','GITHUB_REF'])delete clean[k];
+    execFileSync(process.execPath,[join(repoRoot,'scripts/production-backend-build.mjs'),'matrix'],
+      {cwd:repoRoot,env:{...clean,GITHUB_OUTPUT:output,...env},stdio:['ignore','pipe','pipe']});
+    return Object.fromEntries(readFileSync(output,'utf8').trim().split('\n').map(l=>[l.slice(0,l.indexOf('=')),l.slice(l.indexOf('=')+1)]));
+  };
+  try{
+    // A dispatch names its components and has no base: the gateway keeps its own wave.
+    let out=select({GITHUB_EVENT_NAME:'workflow_dispatch',REQUESTED_COMPONENT:'gateway'});
+    assert.equal(out.matrix,'{"component":["gateway"]}');
+    assert.equal(out.gateway_inputs_changed,'true');assert.equal(out.gateway_inputs_base,'');
+    // A known ancestor base whose diff leaves the gateway inputs alone (here HEAD itself: an empty diff).
+    const head=execFileSync('git',['-C',repoRoot,'rev-parse','HEAD'],{encoding:'utf8'}).trim();
+    out=select({GITHUB_EVENT_NAME:'pull_request',REQUESTED_COMPONENT:'changed',BASE_SHA:head});
+    assert.equal(out.gateway_inputs_changed,'false');assert.equal(out.gateway_inputs_base,head);
+    // A push without the Actions API (no token) has no base.
+    out=select({GITHUB_EVENT_NAME:'push',REQUESTED_COMPONENT:'changed',GITHUB_REF:`refs/heads/${releaseBranch}`});
+    assert.equal(out.gateway_inputs_changed,'true');assert.equal(out.gateway_inputs_base,'');
+  }finally{rmSync(folder,{recursive:true,force:true});}
+});
+test('the gateway decision passes from select to the candidate, and the deploy reads it only from the approved candidate',()=>{
+  const text=readFileSync(join(repoRoot,'.github/workflows/production-backend-images.yml'),'utf8');
+  const select=text.slice(text.indexOf('\n  select:\n'),text.indexOf('\n  build:\n'));
+  assert.ok(select.includes('      gateway_inputs_changed: ${{ steps.matrix.outputs.gateway_inputs_changed }}\n'));
+  assert.ok(select.includes('      gateway_inputs_base: ${{ steps.matrix.outputs.gateway_inputs_base }}\n'));
+  // select checks out the full history, which the diff needs.
+  assert.ok(/fetch-depth: 0\n/.test(select));
+  const candidate=text.slice(text.indexOf('\n  candidate:\n'),text.indexOf('\n  deploy:\n'));
+  assert.ok(candidate.includes('          GATEWAY_INPUTS_CHANGED: ${{ needs.select.outputs.gateway_inputs_changed }}\n'));
+  assert.ok(candidate.includes('          GATEWAY_INPUTS_BASE: ${{ needs.select.outputs.gateway_inputs_base }}\n'));
+  assert.ok(/needs: \[select, build, publish\]/.test(candidate)&&/fetch-depth: 0\n/.test(candidate));
+  const deploy=text.slice(text.indexOf('\n  deploy:\n'));
+  assert.ok(!/gateway_inputs|GATEWAY_INPUTS/.test(deploy));
+  const rollback=readFileSync(join(repoRoot,'.github/workflows/production-backend-rollback.yml'),'utf8');
+  assert.ok(!/gateway_inputs|GATEWAY_INPUTS/.test(rollback));
 });

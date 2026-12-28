@@ -54,7 +54,37 @@ describe('Akos\'s role table against today\'s role rows (SX-1)', () => {
     }
   });
 
+  // Owner decision Q137 B (0147): the two narrow roles are no column of the
+  // table; each holds exactly the codes 0136 took from the roles it is held
+  // beside, and nothing else. Owner decision Q141 B (0150) gives the doctor
+  // role ocr.job.start again, so reading_starter's one code is now the
+  // doctor's own too (the role stays as 0147 made it); nothing else overlaps.
+  it('pins the narrow roles of Q137 B, which are no column and hold only what 0136 took', () => {
+    expect(FIXTURE.narrowRoles.roles.map((narrow) => [narrow.code, narrow.label, narrow.besides])).toEqual([
+      ['work_list_reader', 'Lab and pharmacy work lists', ['admin', 'doctor']],
+      ['reading_starter', 'Start a paper reading', ['doctor']],
+    ]);
+    for (const narrow of FIXTURE.narrowRoles.roles) {
+      expect(ROLES).not.toContain(narrow.code);
+      expect(permissionsOf(narrow.code)).toEqual(FIXTURE.todayRolePermissions[narrow.code]);
+      for (const role of narrow.besides) {
+        const sinceQ141B = narrow.code === 'reading_starter' && role === 'doctor' ? ['ocr.job.start'] : [];
+        expect(permissionsOf(role).filter((code) => permissionsOf(narrow.code).includes(code))).toEqual(sinceQ141B);
+      }
+    }
+    expect(permissionsOf('work_list_reader')).toEqual(['lab.work-item.read', 'pharmacy.work-item.read']);
+    expect(permissionsOf('reading_starter')).toEqual(['ocr.job.start']);
+  });
+
+  // 0165 (ORD-7) gives admin alone ehr.catalog.facility-item.write, part of the area's full use (the facility's own
+  // medicines and lab tests); whether org_admin also holds it is the owner's question 5 on #258, so org_admin is shown
+  // the area without it until then.
   it('records P1-5 today: no clinical role sees the facility profile and staff, and a facility admin does', () => {
-    expect(FIXTURE.todayDifferences.filter((difference) => difference.includes('Facility profile and staff'))).toEqual([]);
+    expect(FIXTURE.todayDifferences.filter((difference) => difference.includes('Facility profile and staff'))).toEqual([
+      'org_admin (Facility admin), Facility profile and staff: narrower. Today shown, without '
+        + 'ehr.catalog.facility-item.write; Akos\'s table full.',
+    ]);
+    expect(permissionsOf('admin')).toContain('ehr.catalog.facility-item.write');
+    expect(permissionsOf('org_admin')).not.toContain('ehr.catalog.facility-item.write');
   });
 });

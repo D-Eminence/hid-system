@@ -1,11 +1,15 @@
 import { createHash } from 'node:crypto';
 import { PATIENT_EVIDENCE_QUERY, STAFF_EVIDENCE_QUERY, evidenceQuery } from './patient-evidence.query';
 import { attachmentTextQuery } from './patient-attachment-text.service';
-import { LOINC_SYSTEM_SQL_PATTERN, SENSITIVE_LOINC_CODES, SENSITIVE_LOINC_SQL_LIST, SENSITIVE_TEST_SQL_PATTERN } from './patient-evidence.policy';
+import { LOINC_SYSTEM_SQL_PATTERN, SENSITIVE_LOINC_CODES, SENSITIVE_LOINC_SQL_LIST, SENSITIVE_RANGE_SQL_PATTERN, SENSITIVE_TEST_SQL_PATTERN }
+  from './patient-evidence.policy';
 
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 // The staff chat's two queries as they were at 34d69557 (staff-evidence.service.ts:15-18, :26-29).
-const STAFF_EVIDENCE_SHA256 = 'fd73cd5d42d12fb4f1faa20cc4f22851aed5eda132c87d614cfb1a02c48b250f';
+// EHR-C8b (0142) changed the evidence query on purpose, in its vitals branch
+// only: readings entered in error are left out, and the two status columns
+// stay out of the fields (was fd73cd5d42d12fb4f1faa20cc4f22851aed5eda132c87d614cfb1a02c48b250f).
+const STAFF_EVIDENCE_SHA256 = 'b15ada065bb22c1564484a2ca6bc993da04bd24eec626c75d6ccf81be681bffc';
 const STAFF_DOCUMENTS_SHA256 = 'fc695715139604a243b48813cac51bc7f33d91b1b03d0a029c659ebd8c743dab';
 const branch = (query: string, kind: string) => query.split('union all').find(b => b.includes(`'${kind}',`) || b.includes(`'${kind}' kind`))!;
 
@@ -32,7 +36,9 @@ describe('Staff chat queries stay exactly as they were (golden)', () => {
   });
 
   it('uses the same sensitive test list as lab-api (patient-results.query.spec.ts pins the same hash)', () => {
-    expect(sha(SENSITIVE_TEST_SQL_PATTERN)).toBe('6d9bc65c5b2d11d8bbdf72e66417e710e5e445423a2a89347edd205469988571');
+    expect(sha(SENSITIVE_TEST_SQL_PATTERN)).toBe('462002fa10ebb74694dae554046f709f05af809b83c538d63a08abfaabb72987');
+    // The same list without its pregnancy words, for a lab result's reference range (Ola's call 2 for round 3).
+    expect(sha(SENSITIVE_RANGE_SQL_PATTERN)).toBe('803cc245d7ed6f21f45e7622fecc8367953c5d4845f2beaf2c34aab3fa85b6e0');
   });
 
   it('refuses an unknown audience', () => {
@@ -72,7 +78,8 @@ describe('The patient evidence query', () => {
 
   it('reads vitals as an explicit list of measures (A9)', () => {
     const v = branch(PATIENT_EVIDENCE_QUERY, 'vital');
-    expect(v).not.toContain('to_jsonb(v)');
+    // The whole row is read only for the status filter (EHR-C8b), never for fields.
+    expect(v.replace("where coalesce(to_jsonb(v)->>'status','recorded')='recorded'", '')).not.toContain('to_jsonb(v)');
     expect(v).toContain("jsonb_build_object('recorded_at',v.recorded_at,'height_cm',v.height_cm");
     expect(v).toContain("'source',v.source)||coalesce(c.replacement_values,'{}'::jsonb)");
   });
@@ -113,5 +120,28 @@ describe('the imported paper records encounter (0113)', () => {
   });
   it('the staff query is unchanged by it', () => {
     expect(STAFF_EVIDENCE_QUERY).not.toContain('imported_paper_records');
+  });
+});
+
+describe('EHR-C8b: readings entered in error leave the record evidence (0142)', () => {
+  it.each([['staff', STAFF_EVIDENCE_QUERY], ['patient', PATIENT_EVIDENCE_QUERY]])('%s: only recorded readings', (_label, query) => {
+    expect(branch(query, 'vital')).toContain("where coalesce(to_jsonb(v)->>'status','recorded')='recorded'");
+  });
+
+  it('staff fields never carry the status columns', () => {
+    expect(branch(STAFF_EVIDENCE_QUERY, 'vital')).toContain("'current_correction_no','status','status_changed_at'])");
+  });
+});
+
+// Ola's decision of 7 Dec 2026 (#258, 7496653943), the same in lab-api's patient query and in the policy: a request
+// with no code (0166's name-only path, both codes null) is kept out of the patient's reads until 0179's mark is live.
+describe("Ola's decision of 7 Dec 2026: a request with no code is kept out until 0179 (S4)", () => {
+  it('leaves out a request whose test code is null, in the patient query only', () => {
+    const l = branch(PATIENT_EVIDENCE_QUERY, 'investigation');
+    expect(l).toContain(`in (${SENSITIVE_LOINC_SQL_LIST})) and l.test_code is not null\n`);
+    expect(branch(STAFF_EVIDENCE_QUERY, 'investigation')).not.toContain('is not null');
+    // Every other kind is read as before.
+    for (const kind of ['note', 'encounter', 'diagnosis', 'prescription', 'vital', 'import', 'import_version', 'health_profile'])
+      expect([kind, branch(PATIENT_EVIDENCE_QUERY, kind).includes('test_code is not null')]).toEqual([kind, false]);
   });
 });

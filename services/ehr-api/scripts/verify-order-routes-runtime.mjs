@@ -55,12 +55,23 @@
 // hospital's own pharmacy and laboratory (dispensed with its time, results ready) under the doctor's own grant
 // only; routed orders stay not received; one sent elsewhere reads sent_elsewhere; a doctor without a grant is
 // refused by all three services, audited.
+// ORD-3 for several patients in one call (decision 4, step 10c): as ehr-api with the doctor's cookie, the patient and a
+// second patient without a grant in one call to each service: the first answered exactly as the one-patient route
+// answers it, the second denied with no items, each audited by itself with "via": "batch"; bad bodies and an
+// emergency purpose 400 with nothing read or checked; an unknown form under progress/, asked with no cookie and no
+// service token (only x-hid-internal-caller), 404 NOT_FOUND where a guard would answer 401, so before any guard,
+// with no audit row (what ehr-api reads as an image without the batch form).
 // 0133 D14 (owner's Q121 A, step 10): a prescription the hospital's own pharmacy holds is sent to the outside
 // pharmacy before it is dispensed: the hospital's list no longer shows it, its item reads withdrawnReason
 // sent_elsewhere and cannot be dispensed (409), the outside pharmacy accepts and dispenses it, and the database
 // holds two items and one dispensing; another, sent and then declined, keeps resendAllowed and never comes back
 // to the hospital's pharmacy ("Send to pharmacy" answers routed); after the hospital's own dispensing, a send
 // answers ORDER_ROUTE_ORDER_IN_WORK and releases nothing.
+// ORD-4 (owner's Q125 B, step 10): the outside pharmacy's item for that prescription, made by its route's Accept,
+// reads pharmacyStep accepted with pharmacistAcceptance acceptedWith order_route, by the member who accepted the
+// route and at the item's own time; the pharmacist's Accept on it answers that acceptance (200 alreadyAccepted),
+// audited with the route's basis; once dispensed it reads dispensed with the same acceptance, and no
+// pharmacy.work_item_acceptances row is ever written for it.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
@@ -1409,10 +1420,53 @@ try {
     'the outside pharmacy accepts rx9');
   const rx9Item = expectStatus(await pharmacyCall(pharmacist, 'GET', `/work-items/${rx9Accepted.workItemId}`), 200,
     'rx9 at the outside pharmacy');
+  // ORD-4: an item made by its route's Accept is accepted from that moment. pharmacy-api reads the acceptance from
+  // the work item itself (the accepted_by_membership_id and accepted_at the route's Accept wrote, 0086), not from
+  // pharmacy.work_item_acceptances, so the member is the one who accepted the route and the time is the item's own
+  // acceptedAt. Accept on it answers that acceptance (200 alreadyAccepted) and writes only its audit row, with the
+  // route's basis: this is the one place the accept route's key lookup on the forced-RLS acceptances table and its
+  // route authorization run in a route session.
+  const outsideMembership = (await one(`select id::text as id from identity.staff_facility_memberships
+    where account_id = $1 and facility_id = $2`, [pharmacist.accountId, pharmacyFacility.facilityId])).id;
+  const rx9Acceptor = await one(`select route.accepted_by_membership_id::text as route_membership,
+      item.accepted_by_membership_id::text as item_membership, item.accepted_at as item_accepted_at
+    from ehr.order_routes route join pharmacy.work_items item on item.id = route.pharmacy_work_item_id
+    where route.id = $1`, [rx9Route.id]);
+  assert.deepEqual([rx9Acceptor?.route_membership, rx9Acceptor?.item_membership], [outsideMembership, outsideMembership],
+    `the member who accepted rx9's route, on the route and on its item: ${JSON.stringify(rx9Acceptor)}`);
+  const rx9Acceptance = { acceptedAt: rx9Acceptor.item_accepted_at.toISOString(), acceptedByMembershipId: outsideMembership,
+    acceptedWith: 'order_route' };
+  assert.deepEqual([rx9Item.acceptedAt, rx9Item.pharmacyStep, rx9Item.pharmacistAcceptance],
+    [rx9Acceptance.acceptedAt, 'accepted', rx9Acceptance], `rx9's route-backed item's step: ${JSON.stringify(rx9Item)}`);
+  const rx9Accept = expectStatus(await pharmacyCall(pharmacist, 'POST', `/work-items/${rx9Item.id}/accept`,
+    { expectedWorkItemVersion: Number(rx9Item.version) }, { key: freshKey('pharmacist-accept') }), 200,
+  'Accept on rx9\'s route-backed item');
+  assert.deepEqual(rx9Accept, { workItemId: rx9Item.id, pharmacyStep: 'accepted', pharmacistAcceptance: rx9Acceptance,
+    alreadyAccepted: true }, `Accept on rx9's route-backed item: ${JSON.stringify(rx9Accept)}`);
+  const rx9AcceptAudit = (await all(`select patient_id::text as patient_id, details from audit.events
+    where action = 'pharmacy.work-item.pharmacist-accept' and resource_id = $1 and actor_account_id = $2
+    order by sequence_id`, [rx9Item.id, pharmacist.accountId]))
+    .map(row => [row.patient_id, row.details.outcome, row.details.acceptedWith, row.details.basis, row.details.orderRouteId]);
+  assert.deepEqual(rx9AcceptAudit, [[patient.id, 'already_accepted', 'order_route', 'order-route', rx9Route.id]],
+    `the Accept on rx9's route-backed item is audited with the patient and the route's basis: ${
+      JSON.stringify(rx9AcceptAudit)}`);
   expectStatus(await pharmacyCall(pharmacist, 'POST', `/work-items/${rx9Accepted.workItemId}/dispensings`,
     { expectedWorkItemVersion: Number(rx9Item.version), quantityDispensed: 60, quantityUnit: 'tablet',
       reason: 'Synthetic dispensing at the outside pharmacy' }, { key: freshKey('dispense') }), 201,
   'the outside pharmacy dispenses rx9');
+  // Dispensed, with the route's acceptance kept; no acceptance row for it, from the Accept or from the dispensing.
+  // The hospital's own rx7 item, sent by itself and dispensed above, holds the row its dispensing recorded, which
+  // shows that this read sees the table's rows (row-level security is forced on it).
+  const rx9Dispensed = expectStatus(await pharmacyCall(pharmacist, 'GET', `/work-items/${rx9Item.id}`), 200,
+    'rx9 at the outside pharmacy after its dispensing');
+  assert.deepEqual([rx9Dispensed.pharmacyStep, rx9Dispensed.pharmacistAcceptance], ['dispensed', rx9Acceptance],
+    `rx9's route-backed item after its dispensing: ${JSON.stringify(rx9Dispensed)}`);
+  const acceptanceRows = await all(`select item.source_ehr_prescription_id::text as rx, item.order_route_id is not null
+      as routed, acceptance.accepted_with from pharmacy.work_item_acceptances acceptance
+      join pharmacy.work_items item on item.id = acceptance.work_item_id
+    where item.source_ehr_prescription_id = any($1::uuid[]) order by acceptance.accepted_at`, [[rx7.id, rx9.id]]);
+  assert.deepEqual(acceptanceRows, [{ rx: rx7.id, routed: false, accepted_with: 'dispensing' }],
+    `acceptance rows for rx7 and rx9: ${JSON.stringify(acceptanceRows)}`);
   const rx9Held = await one(`select count(*)::int as items, count(*) filter (where item.order_route_id is null)::int as own,
       (select count(*)::int from pharmacy.dispensings dispensing join pharmacy.work_items dispensed
          on dispensed.id = dispensing.work_item_id where dispensed.source_ehr_prescription_id = $1) as dispensings
@@ -1423,6 +1477,128 @@ try {
   assert.equal(typeof rx9Progress.ownProgress.receivedAt, 'string');
   assert.deepEqual([rx9Progress.orderRoute?.id, rx9Progress.orderRoute?.receivingFacility?.name],
     [rx9Route.id, pharmacyFacility.name]);
+  // Q132 A (V5): after rx9's dispensing at the outside pharmacy, the hospital's doctor puts rx9 on hold. The outside
+  // pharmacist, who dispensed it, reads on_hold (one change) beside the route's card naming the ordering facility;
+  // rx2's item, dispensed (and reversed) at the same outside pharmacy for the same patient and never changed, shows
+  // nothing on the same list. Then the doctor marks rx9 entered
+  // in error: that closes the route at once (0086), so the item leaves the outside list and its read answers 404
+  // PHARMACY_WORK_ITEM_NOT_FOUND (the stated limit: a receiving pharmacy without a grant never sees "entered in
+  // error"); both changes are still recorded.
+  const rx9HeldAfter = expectStatus(await ehrCall(doctor, 'PATCH', `${enc}/prescriptions/${rx9.id}`,
+    { expectedRowVersion: Number(rx9Progress.rowVersion), status: 'on_hold',
+      changeReason: 'Synthetic hold after the outside dispensing' }), 200, 'hold rx9 after its outside dispensing');
+  const rx9OutsideHeld = expectStatus(await pharmacyCall(pharmacist, 'GET', `/work-items/${rx9Item.id}`), 200,
+    'rx9 at the outside pharmacy after the hold');
+  assert.deepEqual([rx9OutsideHeld.changedAfterDispensing?.change, rx9OutsideHeld.changedAfterDispensing?.changeCount,
+    typeof rx9OutsideHeld.changedAfterDispensing?.changedAt, rx9OutsideHeld.orderRoute?.orderingFacilityName],
+  ['on_hold', 1, 'string', hospital.name], `rx9's outside item after the hold: ${JSON.stringify(rx9OutsideHeld)}`);
+  const outsideListAfterHold = expectStatus(await pharmacyCall(pharmacist, 'GET', '/work-items'), 200,
+    'the outside list after the hold').items;
+  const rx9OutsideListed = outsideListAfterHold.find(item => item.id === rx9Item.id);
+  assert.equal(rx9OutsideListed?.changedAfterDispensing?.change, 'on_hold',
+    `rx9 on the outside list after the hold: ${JSON.stringify(rx9OutsideListed)}`);
+  // A second dispensed item on the same list, whose prescription never changed: no notice (the notice is on the
+  // changed item only, not on another item of the same patient at the same pharmacy).
+  const rx2OutsideListed = outsideListAfterHold.find(item => item.id === rx2Accepted.workItemId);
+  assert.deepEqual([rx2OutsideListed?.dispensing?.status, rx2OutsideListed?.dispensing?.reversed,
+    rx2OutsideListed?.orderRoute?.id, rx2OutsideListed?.changedAfterDispensing], ['dispensed', true, rxRoute2.id, undefined],
+  `rx2's dispensed, unchanged item on the outside list after rx9's hold: ${JSON.stringify(rx2OutsideListed)}`);
+  expectStatus(await ehrCall(doctor, 'PATCH', `${enc}/prescriptions/${rx9.id}`,
+    { expectedRowVersion: Number(rx9HeldAfter.rowVersion), status: 'entered_in_error',
+      changeReason: 'Synthetic entry in error after the outside dispensing' }), 200, 'rx9 entered in error');
+  assert(!expectStatus(await pharmacyCall(pharmacist, 'GET', '/work-items'), 200, 'the outside list after the error')
+    .items.some(item => item.id === rx9Item.id), 'rx9 leaves the outside list once entered in error');
+  expectProblem(await pharmacyCall(pharmacist, 'GET', `/work-items/${rx9Item.id}`), 404, 'PHARMACY_WORK_ITEM_NOT_FOUND');
+  const rx9Changes = await all(`select status_before, status_after from pharmacy.prescription_changes_after_dispensing
+    where work_item_id = $1 order by prescription_version`, [rx9Item.id]);
+  assert.deepEqual(rx9Changes.map(row => [row.status_before, row.status_after]),
+    [['active', 'on_hold'], ['on_hold', 'entered_in_error']], `rx9's recorded changes: ${JSON.stringify(rx9Changes)}`);
+  const q132Route = { heldAfterOutsideDispensing: 'on_hold (1) with the ordering facility',
+    unchangedDispensedItem: 'rx2\'s (dispensed and reversed, never changed): no notice on the same list',
+    enteredInError: 'route closed: left the outside list, read 404 PHARMACY_WORK_ITEM_NOT_FOUND; both changes recorded' };
+  step('Q132 A: a hold after the outside dispensing shows on the outside item; an entry in error closes the route');
+
+  // Q132 A (V6, V7): the route-backed race. The outside pharmacist's dispensing in flight holds the order route FOR
+  // UPDATE (0101) until it commits; the doctor's PATCH does not wait on the prescription for a routed item, but
+  // 0086's prescriptions_order_routes_sync locks the same route, so the PATCH waits there. C4 fires after that
+  // trigger (name order), so C2 runs once the dispensing has committed and records the change. V7, on this
+  // disposable copy only: with C4 renamed to sort before the route sync, C2 runs before the wait, sees no dispensed
+  // claim, and records nothing; its name is put back afterwards. Session A is the Pharmacy runtime in the outside
+  // pharmacist's session (as pharmacy-api sets it); the wait is read from pg_stat_activity, no fixed sleep.
+  const pharmacistSubject = (await one('select subject from auth.accounts where id = $1', [pharmacist.accountId])).subject;
+  const routeRace = async label => {
+    const rx = await newPrescription('active');
+    const route = await sendPrescription(rx);
+    const accepted = expectStatus(await acceptPrescription(route.id, 1, { kind: 'date_of_birth', value: patient.dob }),
+      201, `the outside pharmacy accepts the ${label} prescription`);
+    const item = await one(`select id::text as id, row_version, patient_id::text as patient_id, facility_id::text as facility_id,
+        medication_code_system, medication_code, medication_display from pharmacy.work_items where id = $1`,
+    [accepted.workItemId]);
+    const before = (await ehrCall(doctor, 'GET', `${enc}/prescriptions/${rx.id}`)).body;
+    const sessionA = new Client({ connectionString: databaseUrl('hid_pharmacy_api_runtime') });
+    await sessionA.connect();
+    let edit;
+    try {
+      await sessionA.query('begin');
+      await sessionA.query(`select set_config('app.actor_subject', $1, true), set_config('app.facility_id', $2, true),
+          set_config('app.correlation_id', 'order-routes-verifier-race', true), set_config('app.membership_id', $3, true),
+          set_config('app.purpose_of_use', 'direct-care', true), set_config('app.own_facility_work', '0133', true)`,
+      [pharmacistSubject, pharmacyFacility.facilityId, outsideMembership]);
+      await sessionA.query(`insert into pharmacy.dispensings (id, work_item_id, work_item_version, patient_id, facility_id,
+          medication_code_system, medication_code, medication_display, quantity_dispensed, quantity_unit, dispensed_by,
+          dispensed_by_membership_id, reason, idempotency_key, request_sha256, correlation_id)
+        values ($1, $2, $3, $4, $5, $6, $7, $8, 30, 'tablet', $9, $10, 'Synthetic outside dispensing in flight', $11, $12,
+          'order-routes-verifier-race')`,
+      [randomUUID(), item.id, item.row_version, item.patient_id, item.facility_id, item.medication_code_system,
+        item.medication_code, item.medication_display, pharmacist.accountId, outsideMembership, freshKey('race-dispense'),
+        randomBytes(32).toString('hex')]);
+      edit = ehrCall(doctor, 'PATCH', `${enc}/prescriptions/${rx.id}`,
+        { expectedRowVersion: Number(before.rowVersion), status: 'on_hold',
+          changeReason: 'Synthetic hold while an outside dispensing is in flight' });
+      let waiting = false;
+      for (let tries = 0; tries < 200 && !waiting; tries += 1) {
+        // ehr-api's backend: its login is the runtime role, or (a local cluster) the superuser with the runtime role
+        // set, so it is found by its application name too (ehr-api's pool names itself hid-ehr-...).
+        waiting = (await one(`select count(*)::int as n from pg_stat_activity
+            where (usename = 'hid_ehr_api_runtime' or application_name like 'hid-ehr-%')
+              and wait_event_type = 'Lock' and state = 'active'`)).n > 0;
+        if (!waiting) await new Promise(done => setTimeout(done, 25));
+      }
+      assert(waiting, `${label}: the PATCH never waited on the outside dispensing in flight`);
+      await sessionA.query('commit');
+    } catch (error) {
+      await sessionA.query('rollback').catch(() => {});
+      throw error;
+    } finally {
+      await sessionA.end();
+    }
+    const edited = expectStatus(await edit, 200, `${label}: the PATCH after the outside dispensing committed`);
+    const rows = await all(`select change_row.prescription_version::text as version,
+        change_row.changed_at > claim.dispensed_at as after_dispensing
+      from pharmacy.prescription_changes_after_dispensing change_row
+      join pharmacy.prescription_item_claims claim on claim.work_item_id = change_row.work_item_id
+     where change_row.work_item_id = $1`, [item.id]);
+    return { rows, editedVersion: String(edited.rowVersion) };
+  };
+  const v6 = await routeRace('route race');
+  assert.deepEqual(v6.rows, [{ version: v6.editedVersion, after_dispensing: true }],
+    `the route race's recorded change: ${JSON.stringify(v6.rows)}`);
+  const triggerName = 'prescriptions_pharmacy_change_after_dispensing';
+  const earlyName = 'prescriptions_a_pharmacy_change_after_dispensing';
+  await owner.query(`alter trigger ${triggerName} on ehr.prescriptions rename to ${earlyName}`);
+  let v7;
+  try {
+    v7 = await routeRace('route race, trigger renamed first');
+  } finally {
+    await owner.query(`alter trigger ${earlyName} on ehr.prescriptions rename to ${triggerName}`);
+  }
+  assert.deepEqual(v7.rows, [], `with C4 named to fire before the route sync, nothing is recorded: ${JSON.stringify(v7.rows)}`);
+  assert.equal((await one(`select count(*)::int as n from pg_trigger where tgrelid = 'ehr.prescriptions'::regclass
+      and tgname = $1`, [triggerName])).n, 1, 'the trigger has its name back');
+  q132Route.routeRace = { patchWaitedInRouteSync: true, rows: 1, afterDispensing: true,
+    triggerRenamedFirst: 'nothing recorded (the name order matters); renamed back' };
+  step('Q132 A: a PATCH racing an outside dispensing waits in the route sync and is recorded once; fired before the '
+    + 'sync, the recorder would see nothing');
   // rx10: sent to the hospital's pharmacy, then elsewhere, then declined there. It never comes back to the
   // hospital's pharmacy ("Send to pharmacy" answers routed); it can still be sent to another outside pharmacy.
   const rx10 = await newPrescription('active');
@@ -1443,9 +1619,11 @@ try {
     .items.some(item => item.sourceEhrPrescriptionId === rx10.id), 'rx10 came back to the hospital\'s list');
   assert.equal((await one(`select count(*)::int as n from pharmacy.work_items where source_ehr_prescription_id = $1
       and order_route_id is null`, [rx10.id])).n, 1, 'rx10 has one own item, withdrawn');
-  const sentElsewhere = { rx9: { route: 201, hospitalList: 'left out', readById: 'withdrawn, sent_elsewhere',
+  const sentElsewhere = { q132: q132Route, rx9: { route: 201, hospitalList: 'left out', readById: 'withdrawn, sent_elsewhere',
     dispense: `409 ${rx9OwnDispense.code} (sent_elsewhere)`, sendToPharmacyWhileRouted: 'PRESCRIPTION_ROUTED',
-    outsidePharmacy: { accept: 201, dispense: 201 }, database: rx9Held, ownProgress: rx9Progress.ownProgress.status },
+    outsidePharmacy: { accept: 201, dispense: 201 }, database: rx9Held, ownProgress: rx9Progress.ownProgress.status,
+    ord4: { pharmacyStep: 'accepted, then dispensed', acceptedWith: 'order_route (the route\'s member, the item\'s time)',
+      pharmacistAccept: '200 alreadyAccepted, audited with basis order-route', acceptanceRows: 0 } },
   rx10: { declined: true, resendAllowed: true, sendToPharmacy: 'not_sent routed', hospitalList: 'left out' } };
   const rx2Now = expectStatus(await ehrCall(doctor, 'GET', `${enc}/prescriptions/${rx2.id}`), 200, 'rx2');
   expectProblem(await call(ehr, hospitalPharmacist, 'POST', `/ehr/patients/${patient.id}${enc}/prescriptions/${rx2.id}/pharmacy-work-item`,
@@ -1504,7 +1682,8 @@ try {
   const rx2Progress = expectStatus(await ehrCall(doctor, 'GET', `${enc}/prescriptions/${rx2.id}`, undefined, progressRead),
     200, 'rx2 with progress')
     .ownProgress;
-  assert.deepEqual(rx2Progress, { status: 'not_received', receivedAt: null, dispensedAt: null, reversedAt: null },
+  assert.deepEqual(rx2Progress, { status: 'not_received', receivedAt: null, acceptedAt: null, dispensedAt: null,
+    reversedAt: null },
     'a routed prescription in the hospital\'s own pharmacy');
   const lr7Progress = expectStatus(await ehrCall(doctor, 'GET', `${enc}/lab-requests/${lr7.id}`, undefined, progressRead),
     200, 'lr7 with progress')
@@ -1566,6 +1745,137 @@ try {
     audit: { reads: 'success, with the patient', withoutGrant: 'denied, with the patient' } };
   step('ORD-3: the doctor\'s cookie read shows own pharmacy dispensed (with its time) and own lab results ready; '
     + 'routed orders not received; without a grant 403 and audited');
+
+  // ── 10c. ORD-3 for several patients in one call (decision 4), asked as ehr-api with the doctor's cookie ──
+  // The patient (the doctor's grant) and the second patient (no grant, never part of these orders) in one call:
+  // each patient is checked and audited as by a call of its own, so one refusal does not refuse the call. Each
+  // request has its own correlation id, so the audit rows counted below are that request's alone.
+  const bothVersions = { 'x-hid-own-progress': '0133', 'x-hid-own-progress-accepted': 'ord4' };
+  const progressAsEhr = async (base, path, token, body, { purpose = 'direct-care', headers = {} } = {}) => {
+    const correlationId = `verifier-own-progress-batch-${randomUUID()}`;
+    const began = Date.now();
+    const response = await http(base, 'POST', path, { cookie: doctor.cookie, facility: hospital.facilityId, purpose, body,
+      headers: { 'x-correlation-id': correlationId, 'x-hid-internal-caller': 'ehr-api', 'x-hid-service-token': token,
+        ...headers } });
+    return { correlationId, response, ms: Date.now() - began };
+  };
+  const auditCount = async (correlationId, action) => (await one(`select count(*)::int as n from audit.events
+    where correlation_id = $1 and ($2::text is null or action = $2)`, [correlationId, action])).n;
+  const checksByPatient = async correlationId => Object.fromEntries((await all(`select patient_id, count(*)::int as n
+    from audit.events where correlation_id = $1 and action = 'identity.authorization.check' group by patient_id`,
+  [correlationId])).map(row => [row.patient_id, row.n]));
+  const batchReads = async (correlationId, action) => all(`select outcome, patient_id, details->>'via' as via
+    from audit.events where correlation_id = $1 and action = $2 order by outcome desc`, [correlationId, action]);
+  // One service's batch: the allowed patient's entry equals the one-patient route's answer, asked the same way.
+  const batchOf = async ({ base, kind, token, idsField, ids, headers, shownOnlyWhenAnswered }) => {
+    const single = await progressAsEhr(base, `/${kind}/work-items/progress`, token,
+      { patientId: patient.id, [idsField]: ids }, { headers });
+    const singleItems = expectStatus(single.response, 200, `${kind} progress for one patient`).items;
+    const batch = await progressAsEhr(base, `/${kind}/work-items/progress/batch`, token, { patients: [
+      { patientId: patient.id, [idsField]: ids }, { patientId: otherPatient.id, [idsField]: [randomUUID()] }] },
+    { headers });
+    const answer = expectStatus(batch.response, 200, `${kind} progress for two patients`);
+    assert.equal(batch.response.headers.get('cache-control'), 'no-store', `${kind} batch Cache-Control`);
+    assert.equal(answer.patients?.length, 2, `${kind} batch entries: ${JSON.stringify(answer)}`);
+    const [allowed, other] = answer.patients;
+    assert.deepEqual(allowed, { patientId: patient.id, outcome: 'answered', items: singleItems },
+      `the allowed patient in the ${kind} batch, against the one-patient route: ${JSON.stringify(answer)}`);
+    assert.deepEqual(Object.keys(allowed), ['patientId', 'outcome', 'items'], `${kind} answered entry's keys`);
+    assert.deepEqual([Object.keys(other), other.patientId, other.outcome, typeof other.code],
+      [['patientId', 'outcome', 'code'], otherPatient.id, 'denied', 'string'],
+    `the patient without a grant in the ${kind} batch: ${JSON.stringify(other)}`);
+    assert(!JSON.stringify(other).includes(shownOnlyWhenAnswered), `${kind} progress in the denied patient's entry`);
+    return { correlationId: batch.correlationId, other: other.code, ms: batch.ms, singleItems };
+  };
+  const rxBatch = await batchOf({ base: pharmacy, kind: 'pharmacy', token: tokens.pharmacy,
+    idsField: 'sourceEhrPrescriptionIds', ids: [rx7.id, rx2.id], headers: bothVersions, shownOnlyWhenAnswered: 'dispensed' });
+  // The comparison means something only if the one-patient answer does: rx7 dispensed here, rx2 routed elsewhere.
+  assert.deepEqual(rxBatch.singleItems.map(item => item.status), ['dispensed', 'not_received'],
+    `the one-patient pharmacy answer compared against: ${JSON.stringify(rxBatch.singleItems)}`);
+  const lrBatch = await batchOf({ base: lab, kind: 'lab', token: tokens.lab, idsField: 'sourceEhrOrderIds',
+    ids: [lr7.id, lr1.id], headers: {}, shownOnlyWhenAnswered: 'results_ready' });
+  assert.deepEqual(lrBatch.singleItems.map(item => item.status), ['results_ready', 'not_received'],
+    `the one-patient lab answer compared against: ${JSON.stringify(lrBatch.singleItems)}`);
+  // Audit: per patient, as the one-patient lookup, with "via": "batch"; the denial before the read.
+  const bothRows = [{ outcome: 'success', patient_id: patient.id, via: 'batch' },
+    { outcome: 'denied', patient_id: otherPatient.id, via: 'batch' }];
+  assert.deepEqual(await batchReads(rxBatch.correlationId, 'pharmacy.work-item.progress.read'), bothRows,
+    'the pharmacy batch\'s read rows');
+  assert.deepEqual(await checksByPatient(rxBatch.correlationId), { [patient.id]: 1, [otherPatient.id]: 1 },
+    'Identity\'s check rows for the pharmacy batch: one per patient');
+  assert.equal(await auditCount(rxBatch.correlationId, 'api.identity.service.authorization.check.request'), 2,
+    'Identity\'s request rows for the pharmacy batch: one per patient check');
+  assert.deepEqual(await batchReads(lrBatch.correlationId, 'lab.work-item.progress.read'), bothRows,
+    'the lab batch\'s read rows');
+  // lab-api writes its own identity.authorization.check beside Identity's.
+  assert.deepEqual(await checksByPatient(lrBatch.correlationId), { [patient.id]: 2, [otherPatient.id]: 2 },
+    'the check rows for the lab batch: Identity\'s and lab-api\'s per patient');
+  const labRequestRows = await all(`select outcome, patient_id, details->>'route' as route from audit.events
+    where correlation_id = $1 and action = 'api.lab.work-item.progress.batch.request'`, [lrBatch.correlationId]);
+  assert.equal(labRequestRows.length, 1, `lab's request row for the batch: ${JSON.stringify(labRequestRows)}`);
+  assert.deepEqual([labRequestRows[0].outcome, labRequestRows[0].patient_id], ['success', null]);
+  assert(labRequestRows[0].route?.endsWith('progress/batch'), `lab's request row's route: ${labRequestRows[0].route}`);
+  // Refusals: the body rules and the purpose, each before any Identity check; nothing read or checked.
+  const refusals = {};
+  for (const [kind, base, token, idsField] of [['pharmacy', pharmacy, tokens.pharmacy, 'sourceEhrPrescriptionIds'],
+    ['lab', lab, tokens.lab, 'sourceEhrOrderIds']]) {
+    const sharedId = randomUUID();
+    const cases = [
+      ['101 ids in all', { patients: [{ patientId: patient.id, [idsField]: Array.from({ length: 51 }, () => randomUUID()) },
+        { patientId: otherPatient.id, [idsField]: Array.from({ length: 50 }, () => randomUUID()) }] }, {},
+      'VALIDATION_FAILED'],
+      ['a patient twice', { patients: [{ patientId: patient.id, [idsField]: [randomUUID()] },
+        { patientId: patient.id.toUpperCase(), [idsField]: [randomUUID()] }] }, {}, 'VALIDATION_FAILED'],
+      ['an id under two patients', { patients: [{ patientId: patient.id, [idsField]: [sharedId] },
+        { patientId: otherPatient.id, [idsField]: [sharedId] }] }, {}, 'VALIDATION_FAILED'],
+      ['an emergency purpose', { patients: [{ patientId: patient.id, [idsField]: [randomUUID()] }] },
+        { purpose: 'emergency' }, 'PURPOSE_OF_USE_REQUIRED'],
+    ];
+    refusals[kind] = {};
+    for (const [label, body, options, code] of cases) {
+      const refused = await progressAsEhr(base, `/${kind}/work-items/progress/batch`, token, body,
+        { ...options, headers: kind === 'pharmacy' ? bothVersions : {} });
+      const problem = expectProblem(refused.response, 400, code, `${kind} batch with ${label}`);
+      if (code === 'PURPOSE_OF_USE_REQUIRED') {
+        assert.equal(problem.detail, 'X-Purpose-Of-Use must be direct-care for this route', `${kind} purpose detail`);
+      }
+      assert.equal(await auditCount(refused.correlationId, `${kind}.work-item.progress.read`), 0,
+        `${kind} batch with ${label}: a read row`);
+      assert.equal(await auditCount(refused.correlationId, 'identity.authorization.check'), 0,
+        `${kind} batch with ${label}: a check row`);
+      if (kind === 'lab') {
+        // Pipes run inside lab-api's audit interceptor, so its request row records the refusal.
+        assert.deepEqual(await all(`select outcome from audit.events where correlation_id = $1
+          and action = 'api.lab.work-item.progress.batch.request'`, [refused.correlationId]), [{ outcome: 'failure' }],
+        `lab batch with ${label}: its request row`);
+      }
+      refusals[kind][label] = code;
+    }
+  }
+  // What ehr-api reads as an image without the batch form: an unknown path under progress/ is 404 NOT_FOUND
+  // before any guard, so nothing is checked or audited. The probe carries NO credentials: no cookie and no
+  // x-hid-service-token, only x-hid-internal-caller: ehr-api. A guard that ran would answer 401
+  // (INTERNAL_SERVICE_AUTH_REQUIRED or AUTHENTICATION_REQUIRED), so the 404 itself shows that none ran. With full
+  // credentials it could not: a guard that ran and passed Identity's GET /auth/service-session leaves no audit row
+  // either (that route audits failures only), so the zero below alone would not tell the two apart.
+  for (const [kind, base] of [['pharmacy', pharmacy], ['lab', lab]]) {
+    const correlationId = `verifier-own-progress-batch-${randomUUID()}`;
+    const unknownForm = await http(base, 'POST', `/${kind}/work-items/progress/unknown-form`, {
+      facility: hospital.facilityId, purpose: 'direct-care', body: { patients: [{ patientId: patient.id }] },
+      headers: { 'x-correlation-id': correlationId, 'x-hid-internal-caller': 'ehr-api',
+        ...(kind === 'pharmacy' ? bothVersions : {}) } });
+    expectProblem(unknownForm, 404, 'NOT_FOUND', `${kind} progress/unknown-form without credentials`);
+    assert.equal(await auditCount(correlationId, null), 0, `${kind} progress/unknown-form: an audit row`);
+  }
+  evidence.ownProgressBatch = {
+    pharmacy: { answered: 'equals the single route', other: rxBatch.other },
+    lab: { answered: 'equals the single route', other: lrBatch.other },
+    audit: { reads: 'success and denied, each naming its patient, via batch', identityChecks: { pharmacy: '1 per patient',
+      lab: '2 per patient (Identity\'s and lab-api\'s)' }, identityRequests: { pharmacy: 2 },
+    labRequestRow: 'api.lab.work-item.progress.batch.request, no patient, success' },
+    refusals, notFound: 404, ms: { pharmacyBatch: rxBatch.ms, labBatch: lrBatch.ms } };
+  step('ORD-3 batch (decision 4): two patients in one call, the allowed one answered as by the single route, the other '
+    + 'denied and audited; bad bodies 400; an unknown form 404');
 
   // ── 11. The switches ──
   const rx4 = await newPrescription('active');

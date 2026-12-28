@@ -30,7 +30,17 @@ import { HealthProfileService } from './health-profile/health-profile.service';
 import { ConsultationsModule } from './consultation/consultations.module';
 // EHR-C7 (0135): the waiting list.
 import { VisitQueueModule } from './worklist/visit-queue.module';
+// ORD-7 (0149): the medicine and lab-test lists.
+import { CatalogModule } from './catalog/catalog.module';
 
+import { ConsultationDraftsModule } from './consultation-drafts/consultation-drafts.module';
+import { MyOrdersModule } from './my-orders/my-orders.module';
+// APPT-1 (0155, 0156): appointments, behind APPOINTMENTS_ENABLED.
+import { AppointmentsModule } from './appointments/appointments.module';
+// ED-1 (0163, 0164): the emergency department board, behind ED_BOARD_ENABLED.
+import { EdBoardModule } from './ed-board/ed-board.module';
+// ORD-11 (0168): notices to the ordering doctor.
+import { OrderNoticesModule } from './order-notices/order-notices.module';
 @Module({
   imports: [
     ClinicalInfrastructureModule,
@@ -44,9 +54,19 @@ import { VisitQueueModule } from './worklist/visit-queue.module';
     PrescriptionsModule,
     LabRequestsModule,
     OrderRoutesModule,
+    ConsultationDraftsModule,
+    MyOrdersModule,
+    // ORD-11 (0168): notices to the ordering doctor.
+    OrderNoticesModule,
     ConsultationsModule,
     // EHR-C7 (0135): the waiting list.
     VisitQueueModule,
+    // ORD-7 (0149): the medicine and lab-test lists.
+    CatalogModule,
+    // APPT-1 (0155, 0156): appointments, behind APPOINTMENTS_ENABLED.
+    AppointmentsModule,
+    // ED-1 (0163, 0164): the emergency department board, behind ED_BOARD_ENABLED.
+    EdBoardModule,
   ],
   controllers: [PatientRecordsController,StaffPatientChatController,HealthProfileController],
   providers: [StaffChatScopeService,StaffEvidenceService,StaffChatHistoryService,PatientRecordsService, ImportedAttachmentService, BedrockAiService, ClaudeAiService, PatientAttachmentTextService,PatientEvidenceService, PatientChatService, PatientChatHistoryService, PatientChatSourceService,

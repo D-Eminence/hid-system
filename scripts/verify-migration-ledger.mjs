@@ -148,8 +148,51 @@ const acceptedMigrations = new Map([
   ['0133_own_facility_pharmacy_and_lab_work.sql', '16e16ba7c37744e01dc8733544a6b60b03b683335568d3f5635b42b4ee37405b'],
   ['0134_sealed_qa_hospital_pharmacy_lab_staff.sql', '13a58405e179befac7eb3e1854862b33787e040177a48fa98f55557b2cedb5b7'],
   ['0135_visit_queue.sql', '8880d71e8d03ae9dea7614eb88316788d3ad16dca8974218755c8a922a6ce891'],
-  ['0136_role_permission_changes.sql', '66e17d50e8ce377d42fedab127c8a99dd8b132611ea2766aba2f84ef650c2ea2'],
+  ['0136_role_permission_changes.sql', '503d85cac83d368da02c0721e8c97fdd1a734ef6e4ffed0b52ef0379af2750b0'],
   ['0137_qoreid_nin_check_once.sql', 'd77983a0d82bc3c2e016f9fda0990666aecc218ac9bed6f7e9901bc90bff3543'],
+  ['0138_patient_nin_link.sql', 'b11c79d4b00c31393d9887e8a73443732a8d908e1cc32a21e5abfeafce040b22'],
+  ['0139_facility_staff_role_add_remove.sql', '7a90bc366628d3de24efda92487fdd56efc44f21a7d376ec61d7709c4d8baa96'],
+  ['0140_session_open_patient.sql', '2b8951941ae66419b922dbbf9c6542d7b5a2207a36a8d49e6a83b47a7750a1d2'],
+  ['0141_consultation_drafts.sql', '2a6b55854cce84347db47760e7691afcb60572673dc5c01756bd99431e7b32ab'],
+  ['0142_vitals_entered_in_error.sql', '8260899025a85ac999a90aca78ae79d1e0c663c0bc6479fe6e011f03d5cada77'],
+  ['0143_my_orders.sql', '131f9f3ecc5d97ffecf6fceb030d93ea5cda25617358581e246456b93f0ca838'],
+  ['0144_pharmacy_work_item_acceptance.sql', '17f8e54c409b6a2cd8e7e4709d1a7802337c3cc4bf392081bce7ab5928192773'],
+  ['0145_unknown_patient_record.sql', 'e27367ace883df85dfc4630043ffeb3e43144615b3603f187532ce2b6420bcb2'],
+  ['0146_document_guard_without_ocr_schema_lookup.sql', 'b50d4250743c171709828dc59c7839c594ff729b4f64d14124c2909dbd830612'],
+  ['0147_narrow_roles_for_0136_counted_staff.sql', 'f7156465b90f5781451b45e2a57f61625f50568aff3b9d8eb77936063e5c936b'],
+  ['0148_prescription_changes_after_dispensing.sql', '69477c2a632aebb0df08aae14c3e5a0250cc08e375b3b8594f884466bf00657c'],
+  ['0149_catalog_medicines_and_lab_tests.sql', 'a92d10f221ab1cfadc1eca18c55fc6e7ef56d79e0280fc5f0bbc29633976eac9'],
+  ['0150_doctors_start_readings_again.sql', 'b8e11941ec490653cc999fb6a32a184520388b9aae65b765efead1e903ee2fd6'],
+  ['0151_sealed_qa_front_desk_and_nurse_logins.sql', 'abab517679255cec2d67aadae9d44f1b629e8e3e9ee30d77cfee33817b2c75f2'],
+  ['0152_catalog_diagnoses.sql', 'abfecc3571808e4ad29fdf8c1e202f65b3cdf890e9f3106b74bd6ef1bd19f9c9'],
+  ['0153_clinician_recent_diagnoses.sql', '45faa6a739056cc07426fdb5363b58c7dda1dbcbc096fb6d1769ae746798500b'],
+  ['0154_prescription_refills.sql', 'bb41cb74706a4767c401e00c41a200414410d0dde3d169d83028a576fa372b02'],
+  // APPT-1 (Release D; Backend release H after 0154), renumbered from 0160 and 0161 at integration (#258), unsigned.
+  ['0155_appointments.sql', '6da017e0f4466e09efda6cfe79bbdc626d0e42900c4fbecdf6ed5c03d4f16f0d'],
+  ['0156_appointment_notices_and_call_list.sql', 'dcbaa2e3b77f541cb4277428f3e92891a3a55cbdaeaada663f058a3c610632cb'],
+  // BILL-1 (Release D; Backend release I after release H), renumbered from 0162-0167 at integration (#258), unsigned.
+  ['0157_billing_roles_and_codes.sql', 'def62feec68911e9d73f59ae568fe8cc6a67c26819a73f829513880ee7b5fafa'],
+  ['0158_billing_settings_and_price_list.sql', 'c96e5053e752531f320406696c0f507268634cf0e317d4354bfcdef204f1c48e'],
+  ['0159_bills_payments_and_hmo_cover.sql', '75d6d8a163d0bc318b9c75a0af9b5f5cb80f364bc04c6765dc208c0727f06288'],
+  ['0160_till_days_and_end_of_day.sql', '7c6e1847f1c8d518d35acc4016dd8d4a723c82a92ebcb1de5c7d62782bd78d9f'],
+  ['0161_pharmacy_point_of_care_stock.sql', '0796cff9382e192d7fb3cd69ccd714388fe2aec651e92d21644193590347531a'],
+  ['0162_billing_and_stock_hooks.sql', '246c59e2f489d951178eb1c845f9409dead29c2c89cb4c60e955277ac420983e'],
+  // ED-1 (Release D; Backend release I after Billing), renumbered from 0168 and 0169 at integration (#258), unsigned.
+  ['0163_emergency_department_board.sql', '0473d7eaec5e37f3067c00ff4f22166aa5ff485040f9d42caa46af6e13845ad0'],
+  ['0164_emergency_department_board_access.sql', '1db77f56a9781eec90fe047a78761220c90e7462375f5a0182becbfc9093c6db'],
+  // ORD-7 facility items (lane D; Backend release J after release I), booked as 0155, renumbered at integration (#258), unsigned.
+  ['0165_catalog_facility_items.sql', 'ba5d2a4606f935e16c33d6fc4e91f1a3ca39ef1b284826c2d1d1100a3ace4622'],
+  ['0166_name_only_lab_tests_and_diagnoses.sql', 'e3a84bbada1661626e9662a140d2fd0fe24bce0ee8ff35c038fa59e9d0e34f4a'],
+  // ORD-9's ranking fixes (lane D; release J after release I), booked as 0157 and renumbered at integration (#258), unsigned.
+  ['0167_diagnosis_search_ranking.sql', 'bda4e456320a396e8229b265db68c7055c2d07097ec1ca1f8bac52f1dc2ce22c'],
+  // ORD-11 order notices (lane D; Backend release J after release I and lane D's 0165-0167), booked as 0159, renumbered at integration (#258), unsigned.
+  ['0168_order_notices.sql', 'bf2ef18e9eb811f135a26c2b56ef082fdeab31396b27e051b3f0b15f1d3a38bf'],
+  ['0169_lab_request_groups.sql', 'f1735b496a50f9a7fd3fd6e1e6d33ddf7f6cc2895f25b4b8e23052a6cae0a871'],
+  // Outreach health checks (owner decisions of 2026-12-17; the clinical lead's review "approve with changes" and
+  // sign-off with one blocking condition; the DPO's approval): 0170 routine checks and 0171 sensitive test results,
+  // booked as 0222 and 0223 and renumbered to follow staging's last file (0169), unsigned.
+  ['0170_outreach_more_health_checks.sql', '9734bcefd1ab09dd24fe18a016502d5abde5d30fca9801c3f96d9ad27e87073f'],
+  ['0171_outreach_sensitive_tests.sql', '5ba89e4f5de9555adab5ee667f7ac2ce2a311c280c3a79ddfec4cef2c58cf0a4'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

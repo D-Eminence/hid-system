@@ -4,6 +4,7 @@ import { getEnvironment } from '../config/environment';
 import { IntegrationRuntimeService } from '../integrations/integration-runtime.service';
 import { WEB_PUSH_DELIVERY_TIMEOUT_MS } from '../web-push/web-push-endpoint';
 import type { RecoveryOtpPurpose } from './dto/otp.dto';
+import type { StaffInvitationSite } from '../identity/staff-invitation-site';
 
 export type OtpDeliveryOutcome = 'accepted' | 'definitive_failure' | 'unknown';
 
@@ -134,7 +135,10 @@ export class NotificationOtpClient {
    * the email says "a facility"). Keyed by the send, so a retry of the same
    * send is not delivered twice. Without a delivery plan nothing is sent
    * (definitive_failure); without a workload token the outcome is unknown,
-   * so the invitation stays pending and can be resent.
+   * so the invitation stays pending and can be resent. `site` is sent only
+   * when given, for a cashier or billing officer (staffInvitationSite): the
+   * staff site of the facility's billing, which notification-api's role alone
+   * cannot tell. Every other invitation's body is as before.
    */
   async deliverStaffInvitation(input: {
     sendId: string;
@@ -142,6 +146,7 @@ export class NotificationOtpClient {
     recipient: string;
     facilityName?: string;
     roleCode: string;
+    site?: StaffInvitationSite;
     token: string;
     code: string;
     expiresAt: Date;
@@ -152,8 +157,8 @@ export class NotificationOtpClient {
     return this.post('staff-invitation', `staff-invitation:${input.sendId}`, input.correlationId, {
       channel: 'email', recipient: input.recipient,
       ...(input.facilityName ? { facilityName: input.facilityName } : {}),
-      roleCode: input.roleCode, invitationId: input.invitationId, token: input.token, code: input.code,
-      expiresAt: input.expiresAt.toISOString(), plan,
+      roleCode: input.roleCode, ...(input.site ? { site: input.site } : {}), invitationId: input.invitationId,
+      token: input.token, code: input.code, expiresAt: input.expiresAt.toISOString(), plan,
     }, OTP_TIMEOUT_MS);
   }
 
@@ -378,6 +383,41 @@ export class NotificationOtpClient {
   }
 
   /**
+   * APPT-1 (0156): the generic appointment email ("There is an update to
+   * your appointments"), for every notice kind, to the patient's verified
+   * email. No time, facility, clinic or reason. Keyed
+   * appointment-email:<outbox row id>; the dispatcher retries an
+   * unknown outcome. An older notification-api answers 404, a definitive
+   * non-send.
+   */
+  async deliverAppointmentEmail(input: { emailId: string; recipient: string;
+    kind: 'booked' | 'rescheduled' | 'cancelled' | 'reminder'; correlationId: string;
+  }): Promise<{ outcome: OtpDeliveryOutcome; provider?: string; safeCode?: string }> {
+    const plan = await this.integrations.deliveryPlan('email').catch(() => null);
+    if (!plan) return { outcome: 'unknown', safeCode: 'delivery_policy_unavailable' };
+    return this.post('appointment-notice', `appointment-email:${input.emailId}`, input.correlationId, {
+      channel: 'email', recipient: input.recipient, kind: input.kind, plan,
+    }, OTP_TIMEOUT_MS);
+  }
+
+  /**
+   * APPT-1 (0156): the reminder SMS ("Reminder: you have an appointment at
+   * {facility} on {day} at {time}."), sent only while the Platform control
+   * appointment_sms_reminders_enabled is on (seeded off). Keyed
+   * appointment-sms:<outbox row id>.
+   */
+  async deliverAppointmentReminderSms(input: { smsId: string; recipient: string; facilityName: string;
+    startsAt: Date; correlationId: string;
+  }): Promise<{ outcome: OtpDeliveryOutcome; provider?: string; safeCode?: string }> {
+    const plan = await this.integrations.deliveryPlan('sms').catch(() => null);
+    if (!plan) return { outcome: 'unknown', safeCode: 'delivery_policy_unavailable' };
+    return this.post('appointment-notice', `appointment-sms:${input.smsId}`, input.correlationId, {
+      channel: 'sms', recipient: input.recipient, kind: 'reminder', facilityName: input.facilityName,
+      startsAt: input.startsAt.toISOString(), plan,
+    }, OTP_TIMEOUT_MS);
+  }
+
+  /**
    * E4 (0096): "Your Health ID account is scheduled for deletion" (with the
    * date), "... deletion was cancelled" or "... account was deleted", to the
    * account's verified email: the kind and the date only, never a name, a
@@ -471,7 +511,7 @@ export class NotificationOtpClient {
 
   private async post(path: 'otp' | 'emergency-contact-alert' | 'staff-invitation' | 'patient-welcome'
     | 'password-reset-code' | 'staff-password-reset-code' | 'password-updated' | 'email-change-code' | 'contact-changed'
-    | 'patient-share-invitation' | 'share-received' | 'record-access-alert' | 'account-deletion',
+    | 'patient-share-invitation' | 'share-received' | 'record-access-alert' | 'account-deletion' | 'appointment-notice',
     idempotencyKey: string, correlationId: string,
     body: Record<string, unknown>, timeoutMs: number,
   ): Promise<{ outcome: OtpDeliveryOutcome; provider?: string; safeCode?: string }> {

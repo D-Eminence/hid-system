@@ -8,7 +8,7 @@ import type { NotificationOtpClient } from '../auth/notification-otp.client';
 import { hashAccountPassword } from '../auth/password-hash';
 import { requestDigest } from '../common/idempotency';
 import { DomainProblem } from '../common/problem';
-import type { ActorContext, DataAccessContext, FacilityAssignment, HidRequest } from '../common/request-context';
+import type { ActorContext, DataAccessContext, FacilityAssignment, HidRequest, OrganizationKind } from '../common/request-context';
 import { resetEnvironmentForTests } from '../config/environment';
 import type { DatabaseService } from '../database/database.service';
 import { staffCommandProblem } from './staff-invitation-problems';
@@ -241,6 +241,54 @@ describe('StaffInvitationsService', () => {
         .rejects.toMatchObject({ status: 503, code: 'STAFF_INVITATION_UNAVAILABLE' });
       expect(reauthentication.confirm).not.toHaveBeenCalled();
       jest.restoreAllMocks();
+    });
+  });
+
+  // Owner decision "1A and migrate too" (2 December 2026): a cashier's or
+  // billing officer's link opens on the site of its facility's billing, which
+  // only Identity knows (notification-api's `site`). Every other role's
+  // request is exactly as before (the exact body in the create test above).
+  describe('the billing roles\' invitations (0157)', () => {
+    function contextAt(kinds?: OrganizationKind[]): DataAccessContext {
+      const context = staffContext('reviewed');
+      const facility = { ...context.actor.facility!, ...(kinds ? { organizationKinds: kinds } : {}) };
+      return { ...context, actor: { ...context.actor, facility, facilities: [facility] } };
+    }
+    const noLicence = { name: 'Bola Adeyemi', email: 'Bola.Adeyemi@Example.TEST', attested: true as const,
+      currentPassword: 'secret pass' };
+
+    it.each([
+      ['cashier', undefined, 'ehr'], ['billing_officer', undefined, 'ehr'], ['cashier', ['clinic'], 'ehr'],
+      ['billing_officer', ['hospital'], 'ehr'], ['cashier', ['hospital', 'laboratory'], 'ehr'],
+      ['cashier', ['laboratory'], 'lab'], ['cashier', ['pharmacy'], 'pharmacy'], ['cashier', ['laboratory', 'pharmacy'], 'lab'],
+    ] as const)('sends a %s invitation at a facility recorded as %j with site %s', async (role, kinds, site) => {
+      const { service, notification } = harness({
+        'identity.create_staff_invitation': () => ({ rows: [{ ...createRow, role_code: role }] }) });
+      await service.create(contextAt(kinds ? [...kinds] : undefined), httpRequest, { ...noLicence, role },
+        'idempotency-key-0001');
+      expect(notification.deliverStaffInvitation).toHaveBeenCalledTimes(1);
+      expect(notification.deliverStaffInvitation.mock.calls[0]?.[0]).toMatchObject({ roleCode: role, site });
+    });
+
+    it.each(['doctor', 'nurse', 'lab', 'pharmacist', 'receptionist'])('sends no site for a %s, wherever the facility',
+      async (role) => {
+        for (const kinds of [undefined, ['laboratory'], ['pharmacy']] as const) {
+          const { service, notification } = harness({
+            'identity.create_staff_invitation': () => ({ rows: [{ ...createRow, role_code: role }] }) });
+          await service.create(contextAt(kinds ? [...kinds] : undefined), httpRequest, createInput, 'idempotency-key-0001');
+          expect(notification.deliverStaffInvitation.mock.calls[0]?.[0]).not.toHaveProperty('site');
+        }
+      });
+
+    it('resends a cashier\'s invitation with its facility\'s site', async () => {
+      const { service, notification } = harness({
+        'list_facility_staff_invitations': () => ({ rows: [{ invitee_email: 'bola.adeyemi@example.test' }] }),
+        'identity.resend_staff_invitation': () => ({ rows: [{ row_version: '4', expires_at: '2026-11-08T13:35:00Z',
+          send_id: 'e0000000-0000-4000-8000-000000000002', dispatch: true, facility_name: 'Synthetic Laboratory Ltd',
+          role_code: 'cashier', invitee_email: 'bola.adeyemi@example.test' }] }),
+      });
+      await service.resend(contextAt(['laboratory']), invitationId, 3);
+      expect(notification.deliverStaffInvitation.mock.calls[0]?.[0]).toMatchObject({ roleCode: 'cashier', site: 'lab' });
     });
   });
 

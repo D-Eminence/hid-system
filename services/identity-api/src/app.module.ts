@@ -1,3 +1,4 @@
+import { AppointmentsModule } from './appointments/appointments.module';
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { AuditInterceptor } from './audit/audit.interceptor';
@@ -20,12 +21,13 @@ import { WebPushModule } from './web-push/web-push.module';
 import { StaffProfileModule } from './staff-profile/staff-profile.module';
 // 0132 (lane B): staff patient search and emergency search.
 import { PatientSearchModule } from './patient-search/patient-search.module';
+import { OpenPatientModule } from './open-patient/open-patient.module';
 
 @Module({
   imports: [DatabaseModule, AuditModule, IntegrationModule, AuthModule, ConsentModule, IdentityModule, AdminModule, CommercialModule,
     PatientSafetyModule, PatientProfileModule, WebPushModule, OutreachOrganisersModule,
     StaffProfileModule,
-    PatientSearchModule],
+    PatientSearchModule, OpenPatientModule, AppointmentsModule],
   controllers: [HealthController],
   providers: [
     { provide: APP_GUARD, useExisting: SecurityGuard },

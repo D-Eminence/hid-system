@@ -12,6 +12,7 @@ import { LabOrderRouteAccess, basisDetails } from './order-route-access';
 import { LabOrderRouteCards, type OrderRouteCard, type WorkItemRoutePatient } from './order-route-cards';
 import { LabOwnWorkPatientCards, OWN_WORK_PATIENT_CARDS_OFF } from './own-work-patient-cards';
 import { LabOwnWork, OWN_WORK_OFF, type OwnWorkState } from './own-work-access';
+import { workListSince } from './work-list-window';
 
 interface WorkItemRow extends QueryResultRow {
   id: string; patient_id: string; facility_id: string; ordering_facility_id: string;
@@ -22,11 +23,18 @@ interface WorkItemRow extends QueryResultRow {
   order_route_id?: string | null;
   /** The request's clinical information, as the EHR sent it (null when it sent none); read by get and list only. */
   clinical_indication?: string | null;
+  /**
+   * ORD-6 (0169): the EHR order's group, copied by lab.validate_work_item from
+   * the EHR row (lab-api never names the column); null for a request ordered
+   * on its own, and always null on a routed work item.
+   */
+  request_group_id?: string | null;
 }
 
 const WORK_ITEM_SELECT = `select id::text,patient_id::text,facility_id::text,ordering_facility_id::text,
   source_ehr_order_id::text,source_ehr_order_version::text,source_encounter_id::text,status,priority,
-  accepted_by::text,accepted_at,row_version::text,created_at,order_route_id::text,clinical_indication from lab.work_items`;
+  accepted_by::text,accepted_at,row_version::text,created_at,order_route_id::text,
+  request_group_id::text,clinical_indication from lab.work_items`;
 
 const workItemDenied = () => new DomainProblem(403, 'LAB_WORK_ITEM_ACCESS_DENIED', 'Lab work-item access is not authorized');
 
@@ -38,15 +46,19 @@ const workOrder = (q: string) => `${q}.open_work desc,case when ${q}.open_work t
 /** A work item's own columns, as `w` (both in the ordering and in the answer). */
 const WORK_ITEM_COLUMNS = ['id', 'patient_id', 'facility_id', 'ordering_facility_id', 'source_ehr_order_id',
   'source_ehr_order_version', 'source_encounter_id', 'status', 'priority', 'accepted_by', 'accepted_at', 'row_version',
-  'created_at', 'order_route_id', 'test_name', 'clinical_indication'].map((column) => `w.${column}`).join(',');
+  'created_at', 'order_route_id', 'request_group_id', 'test_name', 'clinical_indication'].map((column) => `w.${column}`)
+  .join(',');
 
 /**
  * The work list (200 rows, as before). Open work comes first, oldest first,
  * so new and waiting work always shows however much is done; done work fills
  * the rest, newest first. Before, the oldest 200 rows the member could read
  * were answered whatever their state, so a busy facility stopped seeing new
- * work. $1 is the session's facility (DataAccessContext.facilityId). Exported
- * for the tests.
+ * work. $1 is the session's facility (DataAccessContext.facilityId). Open work
+ * of any age is listed, done work only if received (`accepted_at`) on or after
+ * the Lagos midnight that starts the day in $2 (YYYY-MM-DD, workListSince();
+ * owner decision Q123 A), before the order and the limit. Exported for the
+ * tests.
  *
  * A work item is open until every test it asks for has a result whose current
  * version is released and not marked entered in error (the same released truth
@@ -70,6 +82,8 @@ const WORK_ITEM_COLUMNS = ['id', 'patient_id', 'facility_id', 'ordering_facility
  * keeps every read within the facility, before any row's check. Known limit
  * (no schema change in this step, docs/INTERFACE_CONTRACT.md): past roughly
  * 2,000 work items at a laboratory the list exceeds lab-api's 15-second limit.
+ * The 90-day window does not lift it: whether an older item is still open is
+ * worked out as for any other, so every work item is still read.
  * With OWN_WORK_PATIENT_CARD_ENABLED on, each list load also calls
  * lab.work_item_patient_cards (0124) once for its own rows, at most 200. That
  * is a statement of its own, so it does not count toward this query's
@@ -94,10 +108,12 @@ export const WORK_LIST_QUERY = `with released_tests as materialized (
       left join released_tests d on d.requested_test_id=t.id
       where w.facility_id=$1::uuid
       group by w.id) x
+    where x.open_work or x.accepted_at >= ($2::date::timestamp at time zone 'Africa/Lagos')
     order by ${workOrder('x')} limit 200)
 select w.id::text,w.patient_id::text,w.facility_id::text,w.ordering_facility_id::text,
   w.source_ehr_order_id::text,w.source_ehr_order_version::text,w.source_encounter_id::text,w.status,w.priority,
-  w.accepted_by::text,w.accepted_at,w.row_version::text,w.created_at,w.order_route_id::text,w.test_name,w.clinical_indication,
+  w.accepted_by::text,w.accepted_at,w.row_version::text,w.created_at,w.order_route_id::text,
+  w.request_group_id::text,w.test_name,w.clinical_indication,
   a.id::text as accession_id,
   a.accession_number,w.open_work,array_remove(array_agg(s.status order by s.created_at),null) as specimen_statuses from shown w
   left join lab.accessions a on a.work_item_id=w.id left join lab.specimens s on s.accession_id=a.id
@@ -112,6 +128,12 @@ export class LabWorkItemsService {
     private readonly ownPatients: LabOwnWorkPatientCards = OWN_WORK_PATIENT_CARDS_OFF,
     private readonly ownWork: LabOwnWork = OWN_WORK_OFF) {}
 
+  /**
+   * Accepts the exact EHR order version as a work item with its one requested
+   * test. A test ordered by its name only (0166) is accepted with both codes
+   * null, in the work item and in its requested test; the reads answer them
+   * as null.
+   */
   async acceptEhrOrder(context: DataAccessContext, command: AcceptEhrLabOrderCommand): Promise<LabWorkItemResult> {
     if (!context.actor.permissions.includes('lab.work-item.accept')) {
       throw new DomainProblem(403, 'LAB_WORK_ITEM_ACCESS_DENIED', 'Lab order acceptance permission is required');
@@ -141,7 +163,7 @@ export class LabWorkItemsService {
     const existingResult = await client.query<WorkItemRow & { request_sha256: string }>(
       `select id::text,patient_id::text,facility_id::text,ordering_facility_id::text,
         source_ehr_order_id::text,source_ehr_order_version::text,source_encounter_id::text,status,
-        priority,accepted_by::text,accepted_at,row_version::text,created_at,request_sha256
+        priority,accepted_by::text,accepted_at,row_version::text,created_at,request_group_id::text,request_sha256
        from lab.work_items where (facility_id=$1 and accepted_by=$2 and idempotency_key=$3)
          or source_ehr_order_id=$4`,
       [context.facilityId, context.actor.accountId, key, command.sourceEhrOrderId]);
@@ -173,7 +195,7 @@ export class LabWorkItemsService {
        returning *`,
       [randomUUID(),command.patientId,context.facilityId,command.orderingFacilityId,
         command.sourceEhrOrderId,command.sourceEhrOrderVersion,command.sourceEncounterId,
-        command.priority,command.testCodeSystem,command.testCode,command.testName,
+        command.priority,command.testCodeSystem ?? null,command.testCode ?? null,command.testName,
         command.clinicalIndication ?? null,command.requestedBy,command.requestedAt,
         context.actor.accountId,context.membershipId,key,digest,context.correlationId])
       .catch((error: unknown) => { throw workItemInsertRefusal(error) ?? error; });
@@ -182,7 +204,7 @@ export class LabWorkItemsService {
     await client.query(
       `insert into lab.work_item_requested_tests(work_item_id,facility_id,patient_id,"ordinal",code_system,code,name)
        values ($1,$2,$3,1,$4,$5,$6)`,
-      [row.id,row.facility_id,row.patient_id,command.testCodeSystem,command.testCode,command.testName]);
+      [row.id,row.facility_id,row.patient_id,command.testCodeSystem ?? null,command.testCode ?? null,command.testName]);
     await client.query(
       `insert into lab.work_item_events(work_item_id,facility_id,patient_id,event_version,event_type,
         actor_id,actor_membership_id,reason,correlation_id)
@@ -223,7 +245,9 @@ export class LabWorkItemsService {
    * The work list. Row-level security shows this facility's rows the member
    * may read: under a consent grant, or bound to an order route that allows
    * a read now (P4c, strict policy). Open work comes first, oldest first, then
-   * done work, newest first, 200 rows in all (WORK_LIST_QUERY). Each item
+   * done work, newest first, 200 rows in all (WORK_LIST_QUERY). Open work of
+   * any age is listed; done work only if received on or after `since`, the
+   * Lagos day 90 days before today (Q123 A), which the answer carries. Each item
    * says whether it still has work to do (`openWork`, the open_work the list
    * is ordered by: false once every test it asks for has a released result,
    * so the website can show it as done). A same-facility row also carries
@@ -245,9 +269,10 @@ export class LabWorkItemsService {
     if (!context.actor.permissions.includes('lab.work-item.read')) {
       throw new DomainProblem(403, 'LAB_WORK_ITEM_ACCESS_DENIED', 'Lab work-item read permission is required');
     }
+    const since = workListSince();
     const page = await this.database.withTransaction(context, async (client) => {
       const result = await client.query<WorkItemRow & { test_name:string; accession_id:string|null; accession_number:string|null;
-        open_work:boolean; specimen_statuses:string[]|null }>(WORK_LIST_QUERY, [context.facilityId]);
+        open_work:boolean; specimen_statuses:string[]|null }>(WORK_LIST_QUERY, [context.facilityId, since]);
       const routed = result.rows.filter((row) => row.order_route_id).map((row) => row.id);
       const cards = await this.routeCards.cards(client, routed, context.correlationId);
       const ownIds = result.rows.filter((row) => !row.order_route_id).map((row) => row.id);
@@ -260,7 +285,7 @@ export class LabWorkItemsService {
       return { items: result.rows.map((row) => ({ ...this.project(row, cards.get(row.id), own.get(row.id)),testName:row.test_name,
         accessionId:row.accession_id,accessionNumber:row.accession_number,specimenStatuses:row.specimen_statuses ?? [],
         openWork:row.open_work, ...clinicalIndication(row) })),
-      ...receiving, ...this.routeCards.lateCorrection(context), ...this.routeCards.cannotComplete(context) };
+      since, ...receiving, ...this.routeCards.lateCorrection(context), ...this.routeCards.cannotComplete(context) };
     });
     return { ...page, ...(await this.routeCards.flags()) };
   }
@@ -328,14 +353,18 @@ export class LabWorkItemsService {
    * the other facility's order id (PRIV P4.3); it carries its route card
    * instead, and its patient only while the route allows a read. This
    * facility's own one carries its patient when 0124's reader gave one
-   * (OWN_WORK_PATIENT_CARD_ENABLED on, and the member may read it).
+   * (OWN_WORK_PATIENT_CARD_ENABLED on, and the member may read it), and its
+   * EHR order's group (ORD-6, 0169: `requestGroupId`, null for a request
+   * ordered on its own) on get, list and the acceptance answer alike; a
+   * route-backed one carries none (0169's validator stores none there).
    */
   private project(row: WorkItemRow, card?: OrderRouteCard, ownPatient?: WorkItemRoutePatient): LabWorkItemResult {
     const base = { id: row.id,patientId: row.patient_id,facilityId: row.facility_id,
       sourceEhrOrderVersion: Number(row.source_ehr_order_version),
       status: row.status,priority: row.priority,acceptedAt: row.accepted_at,version: Number(row.row_version) };
     if (!row.order_route_id) {
-      return { ...base, sourceEhrOrderId: row.source_ehr_order_id, ...(ownPatient ? { patient: ownPatient } : {}) };
+      return { ...base, sourceEhrOrderId: row.source_ehr_order_id, requestGroupId: row.request_group_id ?? null,
+        ...(ownPatient ? { patient: ownPatient } : {}) };
     }
     return { ...base, ...(card ? { orderRoute: card.orderRoute, ...(card.patient ? { patient: card.patient } : {}) } : {}) };
   }

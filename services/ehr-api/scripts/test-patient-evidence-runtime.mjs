@@ -231,6 +231,89 @@ try {
     assert.equal((await labRuntime.query(PATIENT_SELF_LAB_QUERY,[a,''])).rows.length,0,'Other patient cannot be selected by changing SQL parameter');
     assert.equal((await labRuntime.query("select has_table_privilege(current_user,'ehr.clinical_notes','SELECT') allowed")).rows[0].allowed,false);
     await labRuntime.query('rollback');
+    // Ola's decision of 7 Dec 2026 (#258, 7496653943), run in PostgreSQL as lab-api runs it: the same released result is
+    // left out when its value's text or its specimen type names a sensitive test, when its test is one of Ola's new
+    // names, and when its requested test has no code (name only, 0166) until 0179's mark. Each change is made by the
+    // superuser with triggers off, inside a transaction that is rolled back, so the rows below are as they were.
+    const withheldIf=async change=>{await admin.query('begin');
+      try {await admin.query("set local session_replication_role=replica");await admin.query(change);
+        return (await admin.query(PATIENT_SELF_LAB_QUERY,['50000000-0000-4000-8000-000000000001',''])).rows.length===0;}
+      finally {await admin.query('rollback');}};
+    const labResult="result_id='f2000000-0000-4000-8000-000000000002' and version=2";
+    const labTest="id='f1000000-0000-4000-8000-000000000006'";
+    assert.equal(await withheldIf('select 1'),false,'An ordinary coded result is shown');
+    assert.equal(await withheldIf(`update lab.result_revisions set result_type='text',numeric_value=null,unit=null,
+      text_value='HIV-1/2 antibodies: REACTIVE' where ${labResult}`),true,'A value whose text names the test is withheld');
+    assert.equal(await withheldIf(`update lab.result_revisions set result_type='text',numeric_value=null,unit=null,
+      text_value='Malaria parasite seen (++)' where ${labResult}`),false,'An ordinary text value is shown');
+    assert.equal(await withheldIf("update lab.specimens set specimen_type='DBS' where id='f1000000-0000-4000-8000-000000000005'"),true,
+      'A dried blood spot specimen is withheld');
+    assert.equal(await withheldIf(`update lab.work_item_requested_tests set name='Retro status' where ${labTest}`),true,'A new name is withheld');
+    // The names the review of 7 Dec 2026 added: the national list's specimen of the infant HIV test written out, an
+    // ARV clinic name, and an Hb genotype in a value under an ordinary name.
+    assert.equal(await withheldIf("update lab.specimens set specimen_type='Dried blood spot' where id='f1000000-0000-4000-8000-000000000005'"),
+      true,'A dried blood spot specimen written out is withheld');
+    assert.equal(await withheldIf(`update lab.work_item_requested_tests set name='ARV clinic labs' where ${labTest}`),true,
+      'An ARV clinic name is withheld');
+    assert.equal(await withheldIf(`update lab.result_revisions set result_type='text',numeric_value=null,unit=null,
+      text_value='Hb SC' where ${labResult}`),true,'An Hb genotype in a value is withheld');
+    assert.equal(await withheldIf(`update lab.work_item_requested_tests set code_system=null,code=null where ${labTest}`),true,
+      'A test with no code is withheld');
+    // Ola's calls for round 2 (#258, 7496653943): the unit and the reference range are read like the value's text; a
+    // name with tone marks, precomposed or typed apart (NFD), is read in PostgreSQL as written; "determined" is shown.
+    assert.equal(await withheldIf(`update lab.result_revisions set unit='HIV-1 RNA copies/mL' where ${labResult}`),true,
+      'A unit that names the test is withheld');
+    assert.equal(await withheldIf(`update lab.result_revisions set reference_range='Non-reactive (HIV-1/2)' where ${labResult}`),true,
+      'A reference range that names the test is withheld');
+    assert.equal(await withheldIf(`update lab.result_revisions set unit='x10^9/L',reference_range='Male 13-17, female 12-15'
+      where ${labResult}`),false,'An ordinary unit and reference range are shown');
+    for(const name of ['Àrùn kògbóògùn','Àrùn kògbóògùn'.normalize('NFD'),'Kànjàmáù test'])
+      assert.equal(await withheldIf(`update lab.work_item_requested_tests set name='${name}' where ${labTest}`),true,
+        'A name with tone marks is withheld');
+    assert.equal(await withheldIf(`update lab.result_revisions set result_type='text',numeric_value=null,unit=null,
+      text_value='Blood group could not be determined' where ${labResult}`),false,'An everyday "determined" in a value is shown');
+    // The review of round 2: kanjamau with Hausa's hooked k, small and capital (written out in both cases, as PostgreSQL
+    // under a C collation folds no case beyond ASCII); the Determine kit glued to another test; "Determined" before a
+    // result, the kit written with a d.
+    for(const name of ['Cutar \u0199anjamau','\u0198ANJAMAU'])
+      assert.equal(await withheldIf(`update lab.work_item_requested_tests set name='${name}' where ${labTest}`),true,
+        'A name with the Hausa hooked k is withheld');
+    assert.equal(await withheldIf(`update lab.work_item_requested_tests set name='DetermineHepB' where ${labTest}`),true,
+      'A glued Determine kit name is withheld');
+    assert.equal(await withheldIf(`update lab.result_revisions set result_type='text',numeric_value=null,unit=null,
+      text_value='Determined reactive' where ${labResult}`),true,'"Determined" before a result is withheld');
+    // Ola's calls for round 3 (#258): the reference range is read without the pregnancy words (its own pattern), so an Hb
+    // range with a pregnancy row is shown, while a range with HIV in it, pregnancy row or not, is still withheld; the
+    // value keeps the whole list. "Determined" before any of the kit's results is the kit again (call 1); kogboogun split
+    // by a hyphen and an EtOH level are withheld (call 4).
+    assert.equal(await withheldIf(`update lab.result_revisions set reference_range='Women (non-pregnant): 12-16 g/dL' where ${labResult}`),
+      false,'A reference range with a pregnancy row is shown');
+    assert.equal(await withheldIf(`update lab.result_revisions set reference_range='Adult: 12-16; pregnancy: > 11' where ${labResult}`),
+      false,'A reference range with a pregnancy row is shown');
+    assert.equal(await withheldIf(`update lab.result_revisions set reference_range='HIV negative (antenatal booking)' where ${labResult}`),
+      true,'A reference range with HIV in it is withheld');
+    assert.equal(await withheldIf(`update lab.result_revisions set result_type='text',numeric_value=null,unit=null,
+      text_value='Women (non-pregnant): 12-16 g/dL' where ${labResult}`),true,'A value with a pregnancy row is withheld');
+    assert.equal(await withheldIf(`update lab.result_revisions set result_type='text',numeric_value=null,unit=null,
+      text_value='Determined positive' where ${labResult}`),true,'"Determined positive" in a value is withheld');
+    for(const name of ['K\u00f2-gb\u00f3\u00f2g\u00f9n test','Arun kogbo ogun','EtOH level'])
+      assert.equal(await withheldIf(`update lab.work_item_requested_tests set name='${name}' where ${labTest}`),true,
+        'A split kogboogun or an EtOH level is withheld');
+    // The review of round 3: only the antenatal booking visit is a pregnancy word, so a range that names the antenatal
+    // panel or the pregnancy test is withheld while an Hb range's booking row is shown; "Determined" before the kit's
+    // other words is the kit; an alcohol screen is a test.
+    assert.equal(await withheldIf(`update lab.result_revisions set reference_range='Antenatal booking: 11.0 or more' where ${labResult}`),
+      false,'A reference range with an antenatal booking row is shown');
+    assert.equal(await withheldIf(`update lab.result_revisions set reference_range='Antenatal screen: non-reactive' where ${labResult}`),
+      true,'A reference range naming the antenatal panel is withheld');
+    assert.equal(await withheldIf(`update lab.result_revisions set reference_range='Pregnancy test: negative' where ${labResult}`),
+      true,'A reference range naming the pregnancy test is withheld');
+    assert.equal(await withheldIf(`update lab.result_revisions set result_type='text',numeric_value=null,unit=null,
+      text_value='Determined result: positive' where ${labResult}`),true,'"Determined result: positive" in a value is withheld');
+    assert.equal(await withheldIf(`update lab.work_item_requested_tests set name='Determined Ag/Ab Combo' where ${labTest}`),true,
+      '"Determined Ag/Ab Combo" as a name is withheld');
+    assert.equal(await withheldIf(`update lab.work_item_requested_tests set name='Alcohol screen' where ${labTest}`),true,
+      'An alcohol screen is withheld');
     await preparedBatch(admin,`begin;select set_config('app.actor_subject','staff:synthetic-evidence-verifier',true),
       set_config('app.membership_id',$1::text,true),set_config('app.facility_id','10000000-0000-4000-8000-000000000002',true),
       set_config('app.correlation_id','synthetic-result-invalidation',true),set_config('app.purpose_of_use','direct-care',true);`,[verifierMembership]);
@@ -260,14 +343,45 @@ try {
     insert into ehr.diagnoses(encounter_id,patient_id,facility_id,created_by,created_by_membership_id,code_system,code,display,clinical_status,verification_status)
     select id,patient_id,facility_id,created_by,created_by_membership_id,'synthetic','synthetic-condition','Synthetic condition','active','confirmed'
     from ehr.encounters where id='a7000000-0000-4000-8000-000000000002';
+    insert into ehr.diagnoses(encounter_id,patient_id,facility_id,created_by,created_by_membership_id,code_system,code,display,clinical_status,verification_status)
+    select id,patient_id,facility_id,created_by,created_by_membership_id,'synthetic','synthetic-kanjamau','Cutar kanjamau','active','confirmed'
+    from ehr.encounters where id='a7000000-0000-4000-8000-000000000002';
     insert into ehr.vitals(encounter_id,patient_id,facility_id,created_by,created_by_membership_id,recorded_at,pulse_bpm)
     select id,patient_id,facility_id,created_by,created_by_membership_id,clock_timestamp(),80
     from ehr.encounters where id='a7000000-0000-4000-8000-000000000002';
     insert into ehr.lab_requests(encounter_id,patient_id,facility_id,created_by,created_by_membership_id,test_code_system,test_code,test_display,status)
     select id,patient_id,facility_id,created_by,created_by_membership_id,'synthetic','synthetic-test','Synthetic investigation','active'
     from ehr.encounters where id='a7000000-0000-4000-8000-000000000002';
+    insert into ehr.lab_requests(encounter_id,patient_id,facility_id,created_by,created_by_membership_id,test_code_system,test_code,test_display,status)
+    select id,patient_id,facility_id,created_by,created_by_membership_id,'synthetic','synthetic-retro','Retro status','active'
+    from ehr.encounters where id='a7000000-0000-4000-8000-000000000002';
+    insert into ehr.lab_requests(encounter_id,patient_id,facility_id,created_by,created_by_membership_id,test_code_system,test_code,test_display,status)
+    select id,patient_id,facility_id,created_by,created_by_membership_id,null,null,'Synthetic name-only investigation','active'
+    from ehr.encounters where id='a7000000-0000-4000-8000-000000000002';
+    insert into ehr.lab_requests(encounter_id,patient_id,facility_id,created_by,created_by_membership_id,test_code_system,test_code,test_display,status)
+    select id,patient_id,facility_id,created_by,created_by_membership_id,'synthetic','synthetic-kogboogun','Àrùn kògbóògùn test','active'
+    from ehr.encounters where id='a7000000-0000-4000-8000-000000000002';
+    insert into ehr.lab_requests(encounter_id,patient_id,facility_id,created_by,created_by_membership_id,test_code_system,test_code,test_display,status)
+    select id,patient_id,facility_id,created_by,created_by_membership_id,'synthetic','synthetic-kanjamau','Gwajin \u0199anjamau','active'
+    from ehr.encounters where id='a7000000-0000-4000-8000-000000000002';
     update ehr.encounters set status='completed',ended_at=clock_timestamp() where id='a7000000-0000-4000-8000-000000000002';commit;`);
+  // The sensitive test list runs in PostgreSQL as written (Ola's list of 7 Dec 2026, #258): a coded "Retro status" is
+  // left out by the patient query itself, and so is a test ordered by name only (both codes null) until 0179's mark,
+  // and (round 2) a coded name with tone marks, "Àrùn kògbóògùn test", and (its review) one with the Hausa hooked k,
+  // "Gwajin ƙanjamau".
+  const {PATIENT_EVIDENCE_QUERY}=require('../dist/ehr/patient-records/patient-evidence.query.js');
+  const investigations=(await database.withPatientTransaction(await records.authorizeSelf(request),'synthetic-sensitive-names',client=>
+    client.query(PATIENT_EVIDENCE_QUERY,[a,'','']))).rows.filter(r=>r.kind==='investigation').map(r=>r.title);
+  assert.deepEqual(investigations,['Synthetic investigation'],'A sensitive name and a name-only test are left out by the patient query');
   snapshot=await evidence.snapshot(request);
+  assert.deepEqual(snapshot.records.filter(r=>r.kind==='investigation').map(r=>r.title),['Synthetic investigation']);
+  // Ola's call 3 for round 3: a diagnosis typed "Cutar kanjamau" (HIV in Hausa) reaches the policy from the patient query
+  // and is withheld there, as the condition list now reads kanjamau.
+  const diagnoses=(await database.withPatientTransaction(await records.authorizeSelf(request),'synthetic-sensitive-diagnosis',client=>
+    client.query(PATIENT_EVIDENCE_QUERY,[a,'','']))).rows.filter(r=>r.kind==='diagnosis').map(r=>r.title);
+  assert.ok(diagnoses.includes('Cutar kanjamau'),'The patient query reads the kanjamau diagnosis');
+  assert.deepEqual(snapshot.records.filter(r=>r.kind==='diagnosis').map(r=>r.title).filter(t=>/kanjamau/i.test(t)),[],
+    'A kanjamau diagnosis is withheld');
   for(const kind of ['prescription','diagnosis','vital','investigation'])assert.ok(snapshot.records.some(r=>r.kind===kind),kind+' adapter available to restricted patient context');
   const denied=await database.withPatientTransaction(await records.authorizeSelf(request),'synthetic-forbidden-clinical-write',client=>
     client.query("update ehr.prescriptions set status='cancelled' where patient_id=$1",[a]));
@@ -305,7 +419,7 @@ try {
   const {labWorkListRuntimeChecks}=await import('./lab-work-list-runtime-checks.mjs');
   const labWorkList=await labWorkListRuntimeChecks({admin,connect,password});
   console.log(JSON.stringify({passed:true,restricted_login:true,legacy_checks:15,labWorkList,
-    evidence_checks:['typed imports','patient-reported provenance','draft exclusion','cross-patient vectors','restricted Lab released results','staff Lab patient and facility isolation','exact result invalidation','server-set record origin'],
+    evidence_checks:['typed imports','patient-reported provenance','draft exclusion','cross-patient vectors','restricted Lab released results','staff Lab patient and facility isolation','exact result invalidation','server-set record origin','sensitive and name-only requests withheld','Lab results withheld by value text, specimen, unit, reference range, name and no code','reference ranges read without the pregnancy words','a kanjamau diagnosis withheld','antenatal panel and pregnancy test ranges withheld'],
     conversation_checks:['bounded context','patient isolation','clear generation','current source bindings','stale inherited reply withheld'],customer_data:false}));
 } finally {
   await runtime?.end().catch(()=>{}); await admin?.end().catch(()=>{});

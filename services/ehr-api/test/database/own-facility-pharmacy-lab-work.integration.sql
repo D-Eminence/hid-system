@@ -11,19 +11,41 @@
 --      SECURITY DEFINER, volatility, search_path; who may execute each (each
 --      kind's row's half its own runtime's only; D14's reader the Pharmacy
 --      runtime's; the trigger functions nobody's); 0086's context_allows and
---      work_item_allows bodies unchanged; the 44 own-work policies (a read
---      policy on each work item table, 42 on the chain) and none on the
+--      work_item_allows bodies unchanged; the 46 own-work policies (a read
+--      policy on each work item table, 42 on the chain, and 0144's two on the
+--      pharmacist acceptances, pharmacy.work_item_acceptances) and none on the
 --      imported evidence tables; the sends table, D14's claims and D15's list
 --      have no grant, row-level security on and not forced, no policy; the
 --      two ehr.prescriptions policies name only the dispensing validator's
 --      owner, no runtime role is its member, and the owner-run definer
---      functions that read ehr.prescriptions are the seven known ones; D14's
+--      functions that read ehr.prescriptions are the eight known ones (0144's
+--      acceptance trigger function, pharmacy.validate_work_item_acceptance,
+--      the eighth); D14's
 --      replaced order-route send and resend flag are 0123's and 0086's text
 --      with each D14 hunk once (without them, md5 0c2def2b and cd18f1a4),
 --      their attributes and EXECUTE kept; pharmacy.work_items' only unique
 --      key on the prescription is work_items_prescription_kind_uq; the six
 --      D14 and D15 triggers are enabled always (the claim key's two among
---      them);
+--      them). 0148 (Q132 A, a change after dispensing reaches the pharmacy)
+--      changes none of these counts: it adds a trigger on ehr.prescriptions
+--      that fires after D8's (prescriptions_pharmacy_change_after_dispensing)
+--      and reads D14's claims, a table of its own and a reader; no policy,
+--      and no body that names ehr.prescriptions (S7 is unchanged by it).
+--      0154 (ORD-12, refills) adds two owner-run definers that read
+--      ehr.prescriptions, the Pharmacy runtime's readers of own items'
+--      refills: pharmacy.work_item_refills (an item's refills) and
+--      pharmacy.open_refill_work_items (the items whose refill is open now)
+--      (S7's eleventh and twelfth; case 8). Each reads ehr.prescriptions in
+--      one statement under 0154's refill scan marker (the policy
+--      prescriptions_scan_refills: while the marker is held, the owner reads
+--      every row, so their own conditions decide what they answer); its
+--      marker test, pharmacy.refill_scan_open, is an owner-run definer that
+--      names no ehr.prescriptions, so S7 is otherwise unchanged. 0168
+--      (ORD-11, notices to the ordering doctor) adds two more, the EHR
+--      runtime's ehr.list_order_notices and ehr.mark_order_notice_seen
+--      (S7's thirteenth and fourteenth; case 8): each reads an order by id
+--      only for a notice of the session's own account at its facility, and
+--      its trigger functions name no EHR order table;
 --   2. the send: the prescriber's activated prescription becomes a work item
 --      accepted by the prescriber with the fixed reason, one event, one
 --      outbox event with pharmacy-api's own four payload keys (what the event
@@ -128,7 +150,22 @@
 --      pharmacist nothing more through the EHR runtime, in a session with the
 --      switch set (as the new ehr-api sets it, 0133 D13): the order-route
 --      send, the own-pharmacy send and the withdrawal refuse the pharmacist
---      first.
+--      first; 0144's acceptance trigger function runs only on an insert into
+--      pharmacy.work_item_acceptances, which the EHR runtime may not make
+--      (42501), and through the Pharmacy runtime it reads a prescription only
+--      as the source of an own item sent automatically that the acceptance
+--      names (the prescription D5 already lets the dispensing validator read
+--      for that item), refusing before any read an acceptance that names no
+--      such item. That the session may read that item holds under an owner
+--      with neither superuser nor BYPASSRLS (production's): forced row-level
+--      security then hides every other item from the trigger. A superuser or
+--      BYPASSRLS owner (pgadmin on this cluster) reads every item, so the
+--      trigger answers the step of an item the session may not read (a held
+--      one: changed) before the policies refuse the row, as 0101's dispensing
+--      validator does (its own suite, pharmacy-work-item-acceptance, shows
+--      each refusal, and both kinds of owner); 0168's notice list and Seen
+--      answer only for the session's own notices: PH lists none, and Seen
+--      and mark read do not find a notice of DR's;
 --  10. D15, the own-work list (owner's Q122 A): the patients with own work
 --      listed per kind and facility, one row per own item, replica inserts
 --      included, route-backed items never, nothing undone;
@@ -184,10 +221,22 @@
 --         claims' CHECK);
 --   9. the undo order of 0133's header: the sends table dropped while the
 --      withdrawal trigger stands breaks prescription changes (42P01); the
---      trigger and its function dropped first do not; in the header's full
+--      trigger and its function dropped first do not; 0148 is undone before
+--      any step of 0133's (and before 0144's), in 0148's header order (its
+--      trigger, its reader, its trigger function, its table): its reader
+--      calls D1's halves and its trigger function reads D14's claims; with
+--      0148 left in place, 0144's and 0133's header undo still lets a
+--      prescription change go through (the claims stay) and 0148's reader
+--      answers no row (or 42883 once D1's halves are gone), never a failure;
+--      in the header's full
 --      order 0123's send and 0086's resend flag come back first (md5
 --      0c2def2b and cd18f1a4, ACLs kept), no function left reads the sends
---      table when it is dropped, the pharmacy list's states and withdrawn
+--      table when it is dropped (0144 is undone first, in full, as its undo
+--      says: while its two own-work policies on the pharmacist acceptances
+--      stand, D1's pharmacy half cannot be dropped, 2BP01, even with 0133's
+--      44 gone; and its steps reader and acceptance trigger function read
+--      the sends table too),
+--      the pharmacy list's states and withdrawn
 --      readers are gone (42883), not failing; D14's claims and their
 --      triggers stay, so a released own item still cannot be dispensed and
 --      an outside acceptance while an own claim is live still ends in R10's
@@ -330,9 +379,11 @@ begin
       ('lab.own_work_access_for(text,uuid,text)', '1c834e3ed17d864dadb27f3105cffa04', 's'),
       ('pharmacy.own_work_item_states(uuid[])', 'dd091ced7e74b0e6e2ffb9169a80aced', 's'),
       ('lab.own_work_item_bases(uuid[])', '19f42fb8eaabcdc98726e3929bf9ec3f', 's'),
-      -- D14's claims (trigger functions) and reader, D15's list (trigger function).
+      -- D14's claims (trigger functions) and reader, D15's list (trigger
+      -- function). The dispensing claim is 0154's (ORD-12): fill 1 as 0133
+      -- made it, a refill only on a live, dispensed, own claim.
       ('pharmacy.claim_prescription_work_item()', 'c60a03a6aed78900827fc4c7654dd593', 'v'),
-      ('pharmacy.claim_prescription_dispensing()', '2c7f20d7c0df7c582bccc0291f452fdd', 'v'),
+      ('pharmacy.claim_prescription_dispensing()', '1a50612f5330a36c9b64d0d831c77812', 'v'),
       ('identity.list_own_work_patient()', '4a5d85a1c4d6f22c1f289c0dba7ed143', 'v'),
       ('pharmacy.own_withdrawn_work_items()', '1d25a10b83c34e91e9104c448b98e8dd', 's'),
       ('pharmacy.refuse_claim_key_change()', '234d53aafb3653ce4732a0292d995432', 'v')) expected(proc_name, digest, volatility)
@@ -413,10 +464,18 @@ begin
      is distinct from '57e689661a6227e34d3bde9562468951,958a6e5cd2a534d158c82fe399b8f381' then
     raise exception 'own facility work: 0086''s context_allows bodies changed';
   end if;
-  -- The own-work policies: 44, a read policy on each work item table and 42
-  -- on the work chain, never on the imported evidence, the Lab outbox or the
+  -- The own-work policies: 46, a read policy on each work item table, 42 on
+  -- the work chain and 0144's read and insert policies on the pharmacist
+  -- acceptances (pharmacy.work_item_acceptances, anchored on its work item as
+  -- the chain's are), never on the imported evidence, the Lab outbox or the
   -- route reports.
-  if (select count(*) from pg_policy policy_row where policy_row.polname like 'staff\_own\_work\_%') <> 44
+  if (select count(*) from pg_policy policy_row where policy_row.polname like 'staff\_own\_work\_%') <> 46
+     or (select string_agg(policy_row.polname::text || ':' || policy_row.polcmd::text, ' '
+                  order by policy_row.polname::text collate "C")
+           from pg_policy policy_row
+          where policy_row.polname like 'staff\_own\_work\_%'
+            and policy_row.polrelid = 'pharmacy.work_item_acceptances'::regclass)
+        is distinct from 'staff_own_work_insert:a staff_own_work_read:r'
      or (select array_agg(policy_row.polname::text || ':' || policy_row.polcmd::text order by policy_row.polrelid)
            from pg_policy policy_row
           where policy_row.polname like 'staff\_own\_work\_%'
@@ -432,23 +491,52 @@ begin
                          'pharmacy.imported_medication_evidence'::regclass)
                    and coalesce(pg_get_expr(policy_row.polqual, policy_row.polrelid), '')
                        || coalesce(pg_get_expr(policy_row.polwithcheck, policy_row.polrelid), '') ~ 'own_work') then
-    raise exception 'own facility work: the own-work policies are not 0133''s 44 on the work items and their chain';
+    raise exception 'own facility work: the own-work policies are not 0133''s 44 on the work items and their chain and 0144''s two on the pharmacist acceptances';
   end if;
   -- S7: the owner-run SECURITY DEFINER functions that read ehr.prescriptions
-  -- (each sees D5's rows in a pharmacist's session) are exactly these seven;
-  -- case 8 shows each gives the pharmacist nothing more. A new one must be
+  -- (each sees D5's rows in a pharmacist's session) are exactly these eleven
+  -- (0143's ehr.list_my_orders lists only the caller's own orders; 0145's
+  -- identity.decide_unknown_patient only tests that a record has none, and
+  -- only the Identity runtime may run it; 0144 added
+  -- pharmacy.validate_work_item_acceptance, the acceptance's trigger
+  -- function; 0154 added pharmacy.work_item_refills and
+  -- pharmacy.open_refill_work_items, the Pharmacy runtime's readers of own
+  -- items' refills, which answer only for items the session may read, as
+  -- the prescription-refills suite's cases 13 and 14 show; they read
+  -- ehr.prescriptions under 0154's refill scan marker, so in their one
+  -- statement that reads it the owner sees every row and their own
+  -- conditions decide, as under a superuser owner, which that suite's case
+  -- 16 shows changes no answer and no other read; 0168 added
+  -- ehr.list_order_notices and ehr.mark_order_notice_seen, the EHR
+  -- runtime's notices to the ordering doctor, which read an order by id
+  -- only for a notice whose stored recipient is the session's account at
+  -- its facility, as the order-notices suite shows);
+  -- case 8 shows each gives the pharmacist nothing more (the two
+  -- validators in cases 3 and 5, and 0144's in its own suite,
+  -- pharmacy-work-item-acceptance, too). A new one must be
   -- added here, and to case 8, by whoever writes it. The check matches a
   -- definer's own text only: an invoker helper that such a definer calls
   -- reads as the owner too (today ehr.order_belongs_to, called by
   -- ehr.list_order_routes_for_order and ehr.order_route_summaries after
   -- ehr.order_route_reader's read consent test; 0133 D5), so whoever adds
-  -- one adds it to D5's analysis by hand.
+  -- one adds it to D5's analysis by hand. BILL-1's 0162 adds
+  -- commercial.hook_pharmacy_acceptance(), the pharmacist acceptance's billing
+  -- hook: it reads only the accepted prescription's quantity to dispense and
+  -- unit, in the acceptance's own transaction, to price its bill line; it
+  -- returns nothing to the session and gives the pharmacist nothing more
+  -- (its suite, patient-billing, case 8).
   if (select string_agg(proc.oid::regprocedure::text, ' ' order by proc.oid::regprocedure::text) from pg_proc proc
        where proc.prosecdef and proc.prosrc ~* 'ehr\.prescriptions'
          and proc.proowner = (select proowner from pg_proc where oid = 'pharmacy.validate_dispensing()'::regprocedure))
-     is distinct from 'ehr.patient_list_order_routes() ehr.send_order_route(uuid,text,uuid,uuid,uuid,bigint,uuid,text,text,'
+     is distinct from 'commercial.hook_pharmacy_acceptance() '
+       || 'ehr.list_my_orders(text[],boolean,date,timestamp with time zone,text,uuid,integer) '
+       || 'ehr.list_order_notices(text,integer,timestamp with time zone,uuid,integer) '
+       || 'ehr.mark_order_notice_seen(uuid) '
+       || 'ehr.patient_list_order_routes() ehr.send_order_route(uuid,text,uuid,uuid,uuid,bigint,uuid,text,text,'
        || 'character) ehr.send_prescription_to_own_pharmacy(uuid,bigint) ehr.withdraw_own_pharmacy_send(uuid) '
-       || 'identity.demo_story_install(text) pharmacy.validate_dispensing() pharmacy.validate_work_item()' then
+       || 'identity.decide_unknown_patient(uuid,text,bigint,text,text,text) '
+       || 'identity.demo_story_install(text) pharmacy.open_refill_work_items() pharmacy.validate_dispensing() '
+       || 'pharmacy.validate_work_item() pharmacy.validate_work_item_acceptance() pharmacy.work_item_refills(uuid[])' then
     raise exception 'own facility work: the owner-run definer functions that read ehr.prescriptions changed: %',
       (select string_agg(proc.oid::regprocedure::text, ' ' order by proc.oid::regprocedure::text) from pg_proc proc
         where proc.prosecdef and proc.prosrc ~* 'ehr\.prescriptions');
@@ -2167,6 +2255,75 @@ select pg_temp.expect('PH: the withdrawal refuses', pg_temp.try(format(
 -- (The list is the patient's own: a staff session is refused.)
 select pg_temp.expect('PH: the patient''s own route list answers nothing for a staff session',
   pg_temp.rows_of('select * from ehr.patient_list_order_routes()'), '42501 PATIENT_SESSION_REQUIRED');
+-- 0143: "Ordered by me" lists only orders this membership created; PH created none.
+select pg_temp.expect('PH: my orders lists none of the hospital''s prescriptions', pg_temp.rows_of(
+  'select * from ehr.list_my_orders(array[''prescription''], false, current_date - 30, null, null, null, 50) where order_id is not null'),
+  'rows=0');
+-- 0145: the unknown record's decision is the Identity runtime's alone.
+select pg_temp.expect('PH: the unknown record''s decision is not the EHR runtime''s', pg_temp.try(format(
+  'select * from identity.decide_unknown_patient(%L, %L, 1, %L, %L, %L)', pg_temp.rx(4), 'cancel',
+  'Own work probe reason', 'own-work-unknown-probe', repeat('a', 64))),
+  '42501 permission denied for function decide_unknown_patient');
+-- 0144's acceptance trigger function (the tenth) runs only on an insert
+-- into pharmacy.work_item_acceptances, which the EHR runtime may not make.
+select pg_temp.expect('PH: the EHR runtime may not write a pharmacist acceptance',
+  left(pg_temp.try(format($s$insert into pharmacy.work_item_acceptances (work_item_id, patient_id, facility_id,
+      accepted_by, accepted_by_membership_id, accepted_with, idempotency_key, request_sha256, correlation_id)
+    values (%L, 'e1330006-0000-4000-8000-000000000001', 'e1330001-0000-4000-8000-000000000001',
+      'e1330002-0000-4000-8000-000000000002', 'e1330004-0000-4000-8000-000000000002', 'accept',
+      'own-work-acceptance-probe-1', repeat('c', 64), 'own-work-acceptance-probe')$s$,
+    pg_temp.work_item_of(pg_temp.rx(7)))), 5), '42501');
+-- 0154's refills readers (the eleventh and twelfth) are the Pharmacy
+-- runtime's alone: the EHR runtime may run neither.
+select pg_temp.expect('PH: the EHR runtime may not run the refills readers', pg_temp.try(format(
+  'select * from pharmacy.work_item_refills(array[%L]::uuid[])', pg_temp.work_item_of(pg_temp.rx(7)))) || ' | '
+  || pg_temp.try('select * from pharmacy.open_refill_work_items()'),
+  '42501 permission denied for schema pharmacy | 42501 permission denied for schema pharmacy');
+reset role;
+-- 0168's list and Seen (the thirteenth and fourteenth) answer only for the
+-- session's own notices: PH (who may read prescriptions) lists none of the
+-- notices DR's orders wrote, and DR's notice is not found for PH.
+select set_config('own_work.dr_notice', (select notice.id::text from ehr.order_notices notice
+  where notice.recipient_account_id = 'e1330002-0000-4000-8000-000000000001'
+    and notice.ordering_facility_id = 'e1330001-0000-4000-8000-000000000001'
+  order by notice.created_at, notice.id limit 1), true);
+select pg_temp.expect('DR has notices by now (the dispensings of his own orders)',
+  (current_setting('own_work.dr_notice') <> '')::text, 'true');
+set local role hid_ehr_api_runtime;
+select pg_temp.as_member(2);
+select pg_temp.expect('PH: the notice list and summary answer nothing of DR''s; Seen and mark read do not find DR''s notice',
+  pg_temp.rows_of('select * from ehr.list_order_notices(''all'', null, null, null, 50)') || ' | '
+  || pg_temp.rows_of('select * from ehr.order_notice_summary()') || ' | '
+  || pg_temp.try(format('select * from ehr.mark_order_notice_seen(%L)', current_setting('own_work.dr_notice')))
+  || ' | ' || pg_temp.rows_of(format('select 1 where ehr.mark_order_notices_read(array[%L]::uuid[], '
+       || 'array[1]::bigint[]) > 0', current_setting('own_work.dr_notice'))),
+  'rows=0 | rows=0 | P0002 ORDER_NOTICE_NOT_FOUND | rows=0');
+reset role;
+-- Through the Pharmacy runtime it answers only for a work item the session
+-- may read: prescription ids instead of work items give nothing.
+set local role hid_pharmacy_api_runtime;
+select pg_temp.as_member(2);
+select pg_temp.expect('PH: the refills reader answers nothing for prescription ids', pg_temp.rows_of(format(
+  'select * from pharmacy.work_item_refills(array[%L, %L]::uuid[])', pg_temp.rx(4), pg_temp.rx(7))), 'rows=0');
+reset role;
+-- Through the Pharmacy runtime it reads a prescription only as the source of
+-- the own item sent automatically that the acceptance names (one the session
+-- may read, under an owner with neither superuser nor BYPASSRLS; see the
+-- header): an acceptance naming a prescription (rx5, active, never sent, no
+-- work item) or nothing is refused before any read, with the same answer.
+set local role hid_pharmacy_api_runtime;
+select pg_temp.as_member(2);
+select pg_temp.expect('PH: an acceptance naming rx5''s prescription instead of a work item, and one naming nothing, '
+    || 'are refused before any read',
+  (select string_agg(pg_temp.try(format($s$insert into pharmacy.work_item_acceptances (work_item_id, patient_id,
+      facility_id, accepted_by, accepted_by_membership_id, accepted_with, idempotency_key, request_sha256,
+      correlation_id)
+    values (%L, 'e1330006-0000-4000-8000-000000000001', 'e1330001-0000-4000-8000-000000000001',
+      'e1330002-0000-4000-8000-000000000002', 'e1330004-0000-4000-8000-000000000002', 'accept',
+      'own-work-acceptance-probe-2', repeat('c', 64), 'own-work-acceptance-probe')$s$, named)), ' / ')
+     from unnest(array[pg_temp.rx(5), gen_random_uuid()]) named),
+  '23514 Pharmacist acceptance does not match its work item and actor context / '
+  || '23514 Pharmacist acceptance does not match its work item and actor context');
 reset role;
 
 -- Fixtures of cases 10 and 11 (0133 D14 and D15), as replica: patient 4 Dayo
@@ -2863,11 +3020,84 @@ select pg_temp.expect('the trigger and its function dropped first: the change go
   'ok');
 reset role;
 rollback to savepoint undo_trigger_first;
--- The header's full order. D14 first: 0123's order-route send and 0086's
--- resend flag are restored (the live bodies without the D14 hunks), so
--- nothing new is released. Then the withdrawn items reader, the withdrawal
--- trigger, its function and the three other functions that read the sends
--- table, so none is left to fail with 42P01 once the table is dropped;
+-- 0144 first, in full (its undo, minus restoring 0077's event validator,
+-- whose text this suite does not hold; the replaced validator reads the
+-- acceptances only for a pharmacist_accepted event, which nothing writes
+-- here): while its two own-work policies on pharmacy.work_item_acceptances
+-- stand, 0133's order stops at D1's halves (2BP01), even with 0133's own 44
+-- policies gone.
+savepoint undo_0144_kept;
+do $$
+declare policy_row record;
+begin
+  for policy_row in select polname, polrelid::regclass as relation from pg_policy
+                     where polname like 'staff\_own\_work\_%'
+                       and polrelid <> 'pharmacy.work_item_acceptances'::regclass loop
+    execute format('drop policy %I on %s', policy_row.polname, policy_row.relation);
+  end loop;
+end $$;
+select pg_temp.expect('0144 not undone: with 0133''s 44 own-work policies gone, D1''s pharmacy half cannot be dropped',
+  pg_temp.try('drop function identity.pharmacy_work_patient_allows(uuid, uuid, uuid, text)'),
+  '2BP01 cannot drop function identity.pharmacy_work_patient_allows(uuid,uuid,uuid,text) because other objects '
+  || 'depend on it');
+select pg_temp.expect('with 0144''s two dropped too, it can be',
+  pg_temp.try('drop policy staff_own_work_read on pharmacy.work_item_acceptances') || ' '
+  || pg_temp.try('drop policy staff_own_work_insert on pharmacy.work_item_acceptances') || ' '
+  || pg_temp.try('drop function identity.pharmacy_work_patient_allows(uuid, uuid, uuid, text)'), 'ok ok ok');
+rollback to savepoint undo_0144_kept;
+-- 0148 kept: 0144's and 0133's header undo (below) with 0148 left in place.
+-- 0148's trigger reads only D14's claims, which 0133's undo keeps, so a
+-- prescription change still goes through; its reader then answers no row
+-- for an item with nothing recorded (rx6, never dispensed), or 42883 had
+-- D1's halves been dropped too: never a failure the services cannot read
+-- as "no notice".
+savepoint undo_0148_kept;
+drop function pharmacy.own_work_item_steps(uuid[]);
+drop trigger pharmacy_work_item_acceptance_validate on pharmacy.work_item_acceptances;
+drop function pharmacy.validate_work_item_acceptance();
+drop table pharmacy.work_item_acceptances;
+do $$
+begin
+  execute pg_temp.without_d14(pg_get_functiondef(
+    'ehr.send_order_route(uuid,text,uuid,uuid,uuid,bigint,uuid,text,text,character)'::regprocedure));
+  execute pg_temp.without_d14(pg_get_functiondef('ehr.order_route_resend_allowed(text,uuid)'::regprocedure));
+end $$;
+drop function pharmacy.own_withdrawn_work_items();
+drop trigger prescriptions_own_pharmacy_send_withdrawn on ehr.prescriptions;
+drop function ehr.own_pharmacy_send_withdrawn_on_change();
+drop function ehr.send_prescription_to_own_pharmacy(uuid, bigint);
+drop function ehr.withdraw_own_pharmacy_send(uuid);
+drop function pharmacy.own_work_item_states(uuid[]);
+drop table pharmacy.own_prescription_sends;
+set local role hid_ehr_api_runtime;
+select pg_temp.as_member(1);
+select set_config('app.change_reason', 'Undo order probe', true);
+select set_config('own_work.undo_0148_change',
+  pg_temp.try(format($s$update ehr.prescriptions set frequency = 'Every 6 hours' where id = %L$s$, pg_temp.rx(6))), true);
+reset role;
+set local role hid_pharmacy_api_runtime;
+select pg_temp.as_member(2);
+select set_config('own_work.undo_0148_reader', pg_temp.try(format($s$do $d$ begin
+    if exists (select 1 from pharmacy.work_item_changes_after_dispensing(%L::uuid[])) then
+      raise exception 'a row';
+    end if;
+  end $d$$s$, array[pg_temp.work_item_of(pg_temp.rx(6))]::text)), true);
+select pg_temp.expect('0148 kept: 0133''s header undo order still lets a prescription change go through (the claims stay)',
+  current_setting('own_work.undo_0148_change') || ' '
+  || case when current_setting('own_work.undo_0148_reader') = 'ok'
+            or left(current_setting('own_work.undo_0148_reader'), 5) = '42883' then '42883 or no row'
+          else current_setting('own_work.undo_0148_reader') end
+  || ' ' || (to_regclass('pharmacy.prescription_item_claims') is not null)::text, 'ok 42883 or no row true');
+reset role;
+rollback to savepoint undo_0148_kept;
+-- The header's full order, once 0148 and then 0144 are undone in full
+-- (0148's trigger, reader, trigger function and table; 0144's reader, its
+-- trigger and function, then its table). D14 first: 0123's order-route send
+-- and 0086's resend flag are restored (the live bodies without the D14
+-- hunks), so nothing new is released. Then the withdrawn items reader, the
+-- withdrawal trigger, its function and the three other functions that read
+-- the sends table, so none is left to fail with 42P01 once the table is
+-- dropped;
 -- pharmacy-api then finds no states or withdrawn reader (42883: a schema
 -- without 0133) instead of a failing one. D14's claims, its two trigger
 -- functions and both ALWAYS triggers stay (as its key): with them, a
@@ -2875,6 +3105,20 @@ rollback to savepoint undo_trigger_first;
 -- acceptance while an own claim is live still ends in R10's order_in_work
 -- (rx15: sent to F4 by 0123's send, then taken by F1's pharmacy, as replica).
 savepoint undo_header_order;
+-- 0148 (Q132 A) first, in its header's order: the trigger on
+-- ehr.prescriptions (plpgsql records no dependency on the table it writes,
+-- so the table dropped first would make every change of an active or held
+-- prescription fail with 42P01), its reader, its trigger function, its
+-- table. 0148 is undone before 0133: its reader calls D1's halves and its
+-- trigger function reads D14's claims, which 0133's undo keeps.
+drop trigger if exists prescriptions_pharmacy_change_after_dispensing on ehr.prescriptions;
+drop function if exists pharmacy.work_item_changes_after_dispensing(uuid[]);
+drop function if exists pharmacy.prescription_change_after_dispensing();
+drop table if exists pharmacy.prescription_changes_after_dispensing;
+drop function pharmacy.own_work_item_steps(uuid[]);
+drop trigger pharmacy_work_item_acceptance_validate on pharmacy.work_item_acceptances;
+drop function pharmacy.validate_work_item_acceptance();
+drop table pharmacy.work_item_acceptances;
 do $$
 begin
   execute pg_temp.without_d14(pg_get_functiondef(
