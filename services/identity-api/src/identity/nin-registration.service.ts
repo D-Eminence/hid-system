@@ -904,15 +904,18 @@ export class NinRegistrationService {
     );
   }
 
+  /**
+   * Every active patient with this date of birth: rankCandidates keeps nobody with another one, as both names equal
+   * score 60 of the 65 it needs. Asking for the date alone lets PostgreSQL apply it before the row access rules, which
+   * would otherwise run for every active patient.
+   */
   private async findCandidates(client: PoolClient, demographics: NinClaimedDemographics) {
     const result = await client.query<CandidateRow>(
       `select id::text, first_name, last_name, full_name, dob::text
          from identity.patients
-        where status = 'active'
-          and (dob = $1::date or lower(first_name) = lower($2) or lower(last_name) = lower($3))
-        order by created_at asc
-        limit 100`,
-      [demographics.dateOfBirth, demographics.firstName, demographics.lastName],
+        where status = 'active' and dob = $1::date
+        order by created_at asc`,
+      [demographics.dateOfBirth],
     );
     return rankCandidates(result.rows, demographics);
   }
