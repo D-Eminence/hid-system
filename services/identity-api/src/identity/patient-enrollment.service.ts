@@ -1,7 +1,6 @@
 import { type BeforeApplicationShutdown, Inject, Injectable, Logger } from '@nestjs/common';
 import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes, randomInt,
   randomUUID, timingSafeEqual } from 'node:crypto';
-import { isIP } from 'node:net';
 import * as argon2 from 'argon2';
 import type { PoolClient, QueryResultRow } from 'pg';
 import { emailFirstName } from '../auth/email-first-name';
@@ -18,6 +17,7 @@ import { createContactLookupHmac, normalizePatientPhone } from './contact-lookup
 import { LOCAL_OTP_KEY } from './patient-contact-crypto';
 import type { SignupGender } from './dto/patient-enrollment.dto';
 import { enrollmentKeysConfigured } from './enrollment-keys';
+import { quotaNetwork } from './provider-enrollment.service';
 import { PUBLIC_PATIENT_IDENTITY_PROVIDER, type PublicPatientIdentityProvider,
   type VerifiedPublicPatientIdentity } from './patient-enrollment.provider';
 
@@ -784,13 +784,15 @@ export class PatientEnrollmentService implements BeforeApplicationShutdown {
    * The network bucket of a client address, one per budget: the NIN start
    * ('patient-nin-start-ip'), the NIN path's codes ('patient-enrollment-ip',
    * also stored with each code) and sign-up without a NIN
-   * ('patient-signup-ip').
+   * ('patient-signup-ip'). An IPv6 client counts by its /64, as in the other
+   * public network limits; an IPv4 address counts as it is.
    */
   private networkHmac(remoteIp: string | undefined,
     domain: 'patient-enrollment-ip' | 'patient-nin-start-ip' | 'patient-signup-ip' = 'patient-enrollment-ip') {
-    if (!remoteIp || isIP(remoteIp) === 0) throw new DomainProblem(503,
+    const network = quotaNetwork(remoteIp);
+    if (!network) throw new DomainProblem(503,
       'ENROLLMENT_RATE_LIMIT_UNAVAILABLE', 'Enrollment is temporarily unavailable');
-    return this.hmac(domain, remoteIp);
+    return this.hmac(domain, network);
   }
 
   /**

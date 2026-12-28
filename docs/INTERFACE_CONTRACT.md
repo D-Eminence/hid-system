@@ -1013,8 +1013,9 @@ without a NIN (0092), sets the `hid_enrollment` cookie and sends a
 (`stage: verify_contact`, `contactChannel: email`, `maskedContact`,
 `challengeId`, `expiresInSeconds`, `resendAfterSeconds`, `expiresAt`). Refusals:
 400 `VALIDATION_FAILED`; 409 `PATIENT_EMAIL_ALREADY_REGISTERED`, 409
-`PATIENT_PHONE_ALREADY_REGISTERED`, 409 `IDEMPOTENCY_KEY_REUSED`; Turnstile and
-rate limits as the NIN start. `POST .../contact` resends only to the declared
+`PATIENT_PHONE_ALREADY_REGISTERED`, 409 `IDEMPOTENCY_KEY_REUSED`; Turnstile
+as the NIN start, with its own per-network limit (`PATIENT_SIGNUP_NETWORK_MAX`,
+`docs/QOREID_VERIFICATION_CONTRACT.md`). `POST .../contact` resends only to the declared
 email (else 400 `ENROLLMENT_CONTACT_MISMATCH`); `POST .../contact/verify` is
 unchanged for the browser, and `POST .../activate` is described below, for both
 routes. `GET .../availability`

@@ -1466,6 +1466,30 @@ describe('PatientEnrollmentService', () => {
         await expect(signUp(rates, 99)).resolves.toMatchObject({ progress: { stage: 'verify_contact' } });
       });
 
+      it('leaves one NIN enrollment at fifteen codes, whatever the network budget', async () => {
+        const { f, started } = ninStart(new Map<string, EnrollmentRateRow>());
+        const { cookie } = await started;
+        const code = (index: number) => f.service.startContact(cookie, 'email', `person${index}@example.test`,
+          sharedIp, correlationId);
+        for (let index = 0; index < 15; index += 1) await expect(code(index)).resolves.toHaveProperty('challengeId');
+        await expect(code(15)).rejects.toMatchObject({ status: 429, code: 'ENROLLMENT_RATE_LIMITED' });
+      });
+
+      it('counts an IPv6 client by its /64, for a NIN start and for a sign-up', async () => {
+        process.env.NIN_START_NETWORK_MAX = '2';
+        process.env.PATIENT_SIGNUP_NETWORK_MAX = '2';
+        resetEnvironmentForTests();
+        const rates = new Map<string, EnrollmentRateRow>();
+        await ninStart(rates, '2001:db8:1:2::1').started;
+        await ninStart(rates, '2001:db8:1:2:aaaa::7').started;
+        const refused = ninStart(rates, '2001:db8:1:2:bbbb::9');
+        await expect(refused.started).rejects.toMatchObject({ status: 429, code: 'ENROLLMENT_RATE_LIMITED' });
+        expect(refused.f.provider.verifyNin).not.toHaveBeenCalled();
+        await expect(ninStart(rates, '2001:db8:1:3::1').started).resolves.toMatchObject({ progress: { stage: 'verify_contact' } });
+        await signUp(rates, 1, '2001:db8:1:2::1');
+        await expect(signUp(rates, 2, '2001:db8:1:2:cccc::3')).rejects.toMatchObject({ status: 429, code: 'ENROLLMENT_RATE_LIMITED' });
+      });
+
       it('leaves the NIN path at five codes per email, whatever the network budget', async () => {
         const rates = new Map<string, EnrollmentRateRow>();
         const code = async () => {
