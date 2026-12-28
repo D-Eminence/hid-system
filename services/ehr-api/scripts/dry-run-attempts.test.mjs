@@ -573,3 +573,21 @@ test('0168\'s two busy refusals, read from the file, are ones the dry run retrie
     assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('57014', message))), false);
   }
 });
+
+test('0177\'s two busy refusals, read from the file, are ones the dry run retries', async () => {
+  const file = '0177_registration_second_approval.sql';
+  const refusals = await busyRefusalsOf(file);
+  const sql = await readFile(path.join(scripts, '../database/migrations', file), 'utf8');
+  assert.equal(refusals.length, (sql.match(/errcode = '55P03'/g) ?? []).length, 'every 55P03 the file raises is read here');
+  const tables = 'identity.patients or identity.patient_identifiers';
+  assert.deepEqual(refusals, [
+    `0177: ${tables} is busy, and this transaction already holds an earlier migration's locks, so it does not wait; `
+      + `nothing applied; ${tail}`,
+    `0177: ${tables} stayed busy for 5 seconds; nothing applied; ${tail}`,
+  ]);
+  for (const message of refusals) {
+    assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55P03', message))), true, message);
+    assert.equal(isBusyRefusal(new MigrationFileError('0168_order_notices.sql', databaseError('55P03', message))), false);
+    assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('57014', message))), false);
+  }
+});

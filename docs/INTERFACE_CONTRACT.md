@@ -1099,7 +1099,16 @@ patient only by an approver who did not start the case. An approver who started
 it gets 403 `REGISTRATION_REVIEW_SECOND_PERSON_REQUIRED` ("Another approver must
 decide this registration, because you started it."), audited with outcome
 `denied`. A screen offers it to a caller with `identity.registration.approve`
-when the list item's `createdByMe` is false.
+when `createdByMe` is false, on the list item or on the case. So a facility needs
+a second approver to use it.
+The decision is final: until patient merge exists, a patient registered this way
+cannot be joined to one of those listed.
+While a case is under review, `GET registration-cases/:caseId` also answers
+`fullName`, `dateOfBirth`, `gender`, `createdByMe`, `createdByMembershipId` and
+`createdByName` (as in the list, SX-10) to the member who started it and to
+callers with `identity.registration.approve`, with or without a NIN. Nobody else
+gets these fields. The read's audit row says so as `personShown`, without the
+details.
 The request does not change: `expectedVersion`, `purpose` and the written
 `reason` (8 to 500 characters), which the case and its event keep. After a
 review, the audit row keeps the reason too, and the event and the audit row say
@@ -7538,7 +7547,8 @@ member who started a case, and the read needs no migration (Identity's runtime
 already reads `identity.staff_facility_memberships`, `identity.staff` and
 `auth.accounts`, none under row-level security). No NIN digits are read or
 returned (not even the last four), and candidates are not listed; open one
-case for them.
+case for them. While a case is under review, opening it also answers these
+fields to the member who started it and to approvers (0177).
 
 Audit: one `identity.registration-case.list` row per answer, outcome
 `success`, details `{ view, status, page: "first" | "next", count, caseIds,

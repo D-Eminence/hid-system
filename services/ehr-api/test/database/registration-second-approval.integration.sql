@@ -15,7 +15,10 @@
 --      too, or not active;
 --   5. what was allowed before still is (a link, a decision on a case with
 --      nobody listed), and a registration without a NIN still has its own
---      command only.
+--      command only;
+--   6. Identity's read of one case under review: the person it is about and who
+--      started it (nin-registration-second-approval.spec.ts checks that this is
+--      the read the service sends, word for word).
 --
 -- Each case records its outcome; the suite fails at the end listing every case
 -- whose outcome differs.
@@ -238,6 +241,32 @@ select pg_temp.check_case('5 without a NIN: the patient',
   '42501 new row violates row-level security policy for table "patients"', pg_temp.add_patient(3, 10, pg_temp.new_patient(10)));
 select pg_temp.check_case('5 without a NIN: the decision', '42501 A registration without a NIN is written only by its commands',
   pg_temp.decide(3, 10, pg_temp.new_patient(9), 'approved_new_identity', 'Decided by its own command only'));
+
+-- 6. The read of one case.
+prepare case_person as select
+    registration.full_name,
+    registration.dob::text as dob,
+    registration.gender,
+    registration.created_by_membership_id::text as created_by_membership_id,
+    case when starter_account.status = 'deleted' then null
+      else coalesce(nullif(btrim(starter_account.display_name), ''),
+                    nullif(btrim(starter.full_name), '')) end as created_by_name
+  from identity.registration_cases registration
+  left join identity.staff_facility_memberships starter_membership
+    on starter_membership.id = registration.created_by_membership_id
+   and starter_membership.facility_id = registration.facility_id
+  left join identity.staff starter
+    on starter.id = starter_membership.staff_id
+   and starter.account_id = starter_membership.account_id
+  left join auth.accounts starter_account on starter_account.id = starter.account_id
+  where registration.id = $1 and registration.facility_id = platform.current_facility_id();
+select pg_temp.as_member(3);
+execute case_person('e2260500-0000-4000-8000-000000000009') \gset nin_
+execute case_person('e2260500-0000-4000-8000-000000000010') \gset none_
+select pg_temp.check_case('6 a NIN case, read by an approver', 'New Person 9/1980-01-02/female/1/Ada Desk',
+  concat_ws('/', :'nin_full_name', :'nin_dob', :'nin_gender', right(:'nin_created_by_membership_id', 1), :'nin_created_by_name'));
+select pg_temp.check_case('6 a case without a NIN', 'New Person 10/1980-01-02/female/1/Ada Desk',
+  concat_ws('/', :'none_full_name', :'none_dob', :'none_gender', right(:'none_created_by_membership_id', 1), :'none_created_by_name'));
 reset role;
 
 do $$

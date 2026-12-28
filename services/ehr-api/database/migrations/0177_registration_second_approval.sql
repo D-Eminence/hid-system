@@ -34,13 +34,19 @@
 --    The pending_new_identity_approval and link_existing parts are as before. So
 --    the second policy still admits the case's NIN on a listed patient (0011, for
 --    a link); the trigger refuses to decide "a new patient" with that patient.
+--    The policies allow these rows while the case is under review; that a
+--    decision makes one patient is held by Identity's transaction, as it has
+--    been since 0011 for a case with nobody listed.
 -- No table, column, index, permission or grant changes; runtime-grants.sql is
 -- not touched. No row is written.
 --
 -- Locks: ALTER POLICY takes ACCESS EXCLUSIVE on identity.patients and
--- identity.patient_identifiers, held to commit: a few milliseconds. NOWAIT,
--- tried every 100 ms for at most 5 seconds (one attempt when this transaction
--- already holds an earlier migration's locks), then 55P03 and nothing applied.
+-- identity.patient_identifiers, held to commit: a few milliseconds. NOWAIT, 50
+-- attempts 100 ms apart (about 5 seconds), else 55P03 "...stayed busy for 5
+-- seconds; nothing applied; run the release again at a quieter time". When this
+-- transaction already holds an earlier migration's strong locks (the runner's
+-- dry run), one attempt and 55P03 "...so it does not wait; ..." at once. Both
+-- are the runner's retryable busy refusals.
 --
 -- Old services on this schema: today's identity-api refuses the decision itself
 -- (409) before it writes, so nothing changes until the identity-api of this
@@ -129,9 +135,15 @@ begin
       lock table identity.patients, identity.patient_identifiers in access exclusive mode nowait;
       exit;
     exception when lock_not_available then
-      if holding or attempt >= 50 then
+      if holding then
         raise exception using errcode = '55P03',
-          message = '0177: identity.patients or identity.patient_identifiers is busy; nothing applied; run the release again at a quieter time';
+          message = '0177: identity.patients or identity.patient_identifiers is busy, and this transaction already holds '
+            || 'an earlier migration''s locks, so it does not wait; nothing applied; run the release again at a quieter time';
+      end if;
+      if attempt >= 50 then
+        raise exception using errcode = '55P03',
+          message = '0177: identity.patients or identity.patient_identifiers stayed busy for 5 seconds; nothing applied; '
+            || 'run the release again at a quieter time';
       end if;
       perform pg_sleep(0.1);
     end;

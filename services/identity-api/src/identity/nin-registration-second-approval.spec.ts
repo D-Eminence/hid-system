@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { DataAccessContext } from '../common/request-context';
 import { requestDigest } from '../common/idempotency';
 import { NinRegistrationService } from './nin-registration.service';
@@ -100,5 +102,73 @@ describe('approving a NIN registration under review as a new patient (0177)', ()
     const { service, wrote } = setup({ status });
     await expect(service.approveNew(caseId, input, key, context(approver))).rejects.toMatchObject({ status: 409 });
     expect(wrote()).toEqual([]);
+  });
+});
+
+describe('reading a registration under review by its reference (0177)', () => {
+  const caseId = '7d3b6a52-6f1e-4a8e-9b0c-1d2e3f4a5b6d';
+  const starter = '0b0e0f10-0000-4000-8000-000000000101';
+  const reader = '0b0e0f10-0000-4000-8000-000000000103';
+  const membership = '0b0e0f10-0000-4000-8000-000000000201';
+  const write = 'identity.registration.write';
+  const approve = 'identity.registration.approve';
+  const context = (accountId: string, permissions: string[]) => ({ actor: { subject: `synthetic:${accountId}`, accountId, permissions,
+    facility: { organizationId: 'organization' } }, facilityId: 'facility', membershipId: 'membership', correlationId: 'correlation',
+    purposeOfUse: 'healthcare-operations' }) as unknown as DataAccessContext;
+  const person = { full_name: 'Ngozi Fictional', dob: '1990-03-04', gender: 'female', created_by_membership_id: membership,
+    created_by_name: 'Ada Desk' };
+  const shown = { fullName: 'Ngozi Fictional', dateOfBirth: '1990-03-04', gender: 'female', createdByMembershipId: membership,
+    createdByName: 'Ada Desk' };
+  const fields = [...Object.keys(shown), 'createdByMe'];
+
+  async function read(accountId: string, permissions: string[], row: Record<string, unknown> = {}) {
+    const statements: string[] = [];
+    const query = jest.fn(async (sql: string) => {
+      statements.push(sql.replace(/\s+/g, ' ').trim());
+      if (sql.includes('"fullName"')) return { rows: [{ patientId: 'listed', fullName: 'Listed First', dateOfBirth: '1990-03-04' }] };
+      if (sql.includes('registration.full_name')) return { rows: [person] };
+      return { rows: [{ id: caseId, status: 'review_required', row_version: '1', resolved_patient_id: null, resolved_hid_code: null,
+        candidate_count: '1', contact_recorded: false, nin_verified: true, identity_evidence: 'nin_verified',
+        created_by_account_id: starter, ...row }] };
+    });
+    const database = { withTransaction: jest.fn(async (_context: unknown, action: (client: unknown) => unknown) => action({ query })) };
+    const audit = { recordWithClient: jest.fn(async () => undefined) };
+    const service = new NinRegistrationService(database as never, audit as never, {} as never, {} as never, {} as never);
+    const answer = await service.getCase(caseId, context(accountId, permissions));
+    return { answer, statements, audited: (audit.recordWithClient.mock.calls as unknown[][])[0]![1] as { details: unknown } };
+  }
+
+  it('gives an approver the person and who started it, beside the patients listed', async () => {
+    const { answer, audited } = await read(reader, [write, approve]);
+    expect(answer).toMatchObject({ ...shown, createdByMe: false,
+      candidates: [{ patientId: 'listed', fullName: 'Listed First', dateOfBirth: '1990-03-04' }] });
+    // The audit row says that they were shown, never the details.
+    expect(audited.details).toEqual({ status: 'review_required', candidatesShown: true, personShown: true });
+  });
+
+  it('tells the member who started it that they did, approver or not, and for a case without a NIN', async () => {
+    await expect(read(starter, [write])).resolves.toMatchObject({ answer: { ...shown, createdByMe: true } });
+    await expect(read(starter, [write, approve], { identity_evidence: 'none', nin_verified: false })).resolves.toMatchObject({
+      answer: { ...shown, createdByMe: true, candidates: [] } });
+  });
+
+  it.each([
+    ['another member of the desk', [write], {}],
+    ['an approver, once the case is decided', [write, approve], { status: 'approved_new_identity' }],
+    ['an approver, when nobody is listed', [write, approve], { status: 'pending_new_identity_approval', candidate_count: '0' }],
+  ])('gives %s nothing more than before', async (_who, permissions, row) => {
+    const { answer, statements, audited } = await read(reader, permissions, row);
+    for (const field of fields) expect(answer).not.toHaveProperty(field);
+    expect(statements.some((sql) => sql.includes('registration.full_name'))).toBe(false);
+    expect(audited.details).toMatchObject({ personShown: false });
+  });
+
+  it('sends the read the database suite runs, word for word', async () => {
+    const { statements } = await read(reader, [write, approve]);
+    const sent = statements.find((sql) => sql.includes('registration.full_name'))!;
+    const suite = readFileSync(join(__dirname, '../../../ehr-api/test/database/registration-second-approval.integration.sql'), 'utf8')
+      .replace(/\s+/g, ' ');
+    expect(suite).toContain(`prepare case_person as ${sent};`);
+    expect(sent).not.toMatch(/nin_|phone|email|licen[cs]e/);
   });
 });

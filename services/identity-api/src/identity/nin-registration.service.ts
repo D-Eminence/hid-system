@@ -98,6 +98,21 @@ export interface RegistrationCaseResult {
 }
 
 /**
+ * One case. While it is under review, whoever may see it in the list (the
+ * member who started it, or an approver here) also gets the person it is about
+ * and who started it, so an approver who opens it by its reference can compare
+ * that person with the patients listed, and knows whether they may decide it.
+ */
+export interface RegistrationCaseDetail extends RegistrationCaseResult {
+  fullName?: string;
+  dateOfBirth?: string;
+  gender?: string | null;
+  createdByMe?: boolean;
+  createdByMembershipId?: string;
+  createdByName?: string | null;
+}
+
+/**
  * ID-0: the case's NIN was checked, and, once the case points at a patient,
  * that patient still holds a checked NIN that has not been revoked.
  */
@@ -216,6 +231,37 @@ const CASE_SELECT = `
   from identity.registration_cases registration
   left join identity.patients patient on patient.id = registration.resolved_patient_id
 `;
+
+/** The name of the member who started a case, by SX-9's rule (see RegistrationCaseListItem.createdByName). */
+const CASE_STARTER_NAME = `case when starter_account.status = 'deleted' then null
+                else coalesce(nullif(btrim(starter_account.display_name), ''),
+                              nullif(btrim(starter.full_name), '')) end as created_by_name`;
+const CASE_STARTER_JOINS = `left join identity.staff_facility_memberships starter_membership
+           on starter_membership.id = registration.created_by_membership_id
+          and starter_membership.facility_id = registration.facility_id
+         left join identity.staff starter
+           on starter.id = starter_membership.staff_id
+          and starter.account_id = starter_membership.account_id
+         left join auth.accounts starter_account on starter_account.id = starter.account_id`;
+
+/** Who a case under review is about, and who started it: the list's fields, and the sex the NIN service or the desk gave. */
+const CASE_PERSON_SQL = `select
+           registration.full_name,
+           registration.dob::text as dob,
+           registration.gender,
+           registration.created_by_membership_id::text as created_by_membership_id,
+           ${CASE_STARTER_NAME}
+         from identity.registration_cases registration
+         ${CASE_STARTER_JOINS}
+        where registration.id = $1 and registration.facility_id = platform.current_facility_id()`;
+
+interface CasePersonRow extends QueryResultRow {
+  full_name: string;
+  dob: string;
+  gender: string | null;
+  created_by_membership_id: string;
+  created_by_name: string | null;
+}
 
 @Injectable()
 export class NinRegistrationService {
@@ -525,9 +571,12 @@ export class NinRegistrationService {
     }
   }
 
-  async getCase(caseId: string, context: DataAccessContext): Promise<RegistrationCaseResult> {
+  async getCase(caseId: string, context: DataAccessContext): Promise<RegistrationCaseDetail> {
     return this.database.withTransaction(context, async (client) => {
       const row = await this.loadCase(client, caseId);
+      const createdByMe = row.created_by_account_id === context.actor.accountId;
+      const showsPerson = row.status === 'review_required'
+        && (createdByMe || context.actor.permissions.includes('identity.registration.approve'));
       await this.audit.recordWithClient(client, {
         correlationId: context.correlationId,
         actorType: 'staff',
@@ -543,7 +592,7 @@ export class NinRegistrationService {
         purposeOfUse: context.purposeOfUse,
         details: { status: row.status, candidatesShown: row.status === 'review_required'
           && (row.identity_evidence !== 'none' || (context.actor.permissions.includes('identity.registration.approve')
-            && row.created_by_account_id !== context.actor.accountId)) },
+            && !createdByMe)), personShown: showsPerson },
       });
       // 0130 (owner Q106): for a registration without a NIN, only an approver
       // who did not start the case sees who might be the same person; the
@@ -551,14 +600,26 @@ export class NinRegistrationService {
       const showsCandidates = row.status === 'review_required'
         && (row.identity_evidence !== 'none'
           || (context.actor.permissions.includes('identity.registration.approve')
-            && row.created_by_account_id !== context.actor.accountId));
+            && !createdByMe));
       const candidates = showsCandidates ? (await client.query<{
         patientId: string; fullName: string; dateOfBirth: string | null;
       }>(`select patient.id::text as "patientId", patient.full_name as "fullName", patient.dob::text as "dateOfBirth"
            from identity.registration_case_candidates candidate
            join identity.patients patient on patient.id = candidate.patient_id
           where candidate.case_id = $1 order by candidate.match_score desc, patient.id limit 50`, [caseId])).rows : [];
-      return { ...this.project(row), candidates };
+      const person = showsPerson ? (await client.query<CasePersonRow>(CASE_PERSON_SQL, [caseId])).rows[0] : undefined;
+      return {
+        ...this.project(row),
+        candidates,
+        ...(person ? {
+          fullName: person.full_name,
+          dateOfBirth: person.dob,
+          gender: person.gender,
+          createdByMe,
+          createdByMembershipId: person.created_by_membership_id,
+          createdByName: person.created_by_name ?? null,
+        } : {}),
+      };
     });
   }
 
@@ -610,18 +671,10 @@ export class NinRegistrationService {
            registration.created_at::text as created_at_cursor,
            (registration.created_by_account_id = $2::uuid) as created_by_me,
            registration.created_by_membership_id::text as created_by_membership_id,
-           case when starter_account.status = 'deleted' then null
-                else coalesce(nullif(btrim(starter_account.display_name), ''),
-                              nullif(btrim(starter.full_name), '')) end as created_by_name
+           ${CASE_STARTER_NAME}
          from identity.registration_cases registration
          left join identity.patients patient on patient.id = registration.resolved_patient_id
-         left join identity.staff_facility_memberships starter_membership
-           on starter_membership.id = registration.created_by_membership_id
-          and starter_membership.facility_id = registration.facility_id
-         left join identity.staff starter
-           on starter.id = starter_membership.staff_id
-          and starter.account_id = starter_membership.account_id
-         left join auth.accounts starter_account on starter_account.id = starter.account_id
+         ${CASE_STARTER_JOINS}
         where registration.facility_id = platform.current_facility_id()
           and ($1::text = 'facility' or registration.created_by_account_id = $2::uuid)
           and ($3::text is null or registration.status = $3::text)
