@@ -2,10 +2,10 @@
   "schema": "hid.schema-compatibility/v1",
   "backward_compatible": true,
   "reviewed_by": "",
-  "review_reference": "UNSIGNED DRAFT: reviewed_by stays empty until the owner signs 0210_partner_codes_and_schema.sql at 76969c24debc1bb1118521aa5921daeaad2a200d2f537f1409772b904647f926, runtime-grants.sql at c9c227b54ba5e78521d7b038be7dddc539ed1502b1f57d3ee1b33e6cb9bbf53f and this declaration. EARN-1 E1 (#400), provisional 0210, on #418 (0209): the partner permission codes and roles, schema partner, and auth.admin_change_platform_role able to give the two partner roles, with 0209's no-self rule kept (body md5 63b56ecb before, a693c58d after); runtime-grants.sql's partner block follows staging's blocks through 0169.",
+  "review_reference": "UNSIGNED DRAFT: reviewed_by stays empty until the owner signs 0210_partner_codes_and_schema.sql at 76969c24debc1bb1118521aa5921daeaad2a200d2f537f1409772b904647f926, runtime-grants.sql at 805b836f667b90087e959746f81528f73069673a9953a0e894d32fc9f684c212 and this declaration. EARN-1 E1 (#400), provisional 0210, on #418 (0209): the partner permission codes and roles, schema partner, and auth.admin_change_platform_role able to give the two partner roles, with 0209's no-self rule kept (body md5 63b56ecb before, a693c58d after); runtime-grants.sql's partner block follows staging's blocks through 0169.",
   "evidence": "Rahman's npm run check:db (#261's local-db-check.mjs) passed at 04586f85 (17m 15s, evidence 12614216) with HID_REHEARSAL_LIVE_TREE at staging dc90a888 (0001-0169 live), so 0209 (#418) and 0210 were pending; every live verifier passed after each. The later commits change only docs/PARTNER_HUB_CONTRACT.md and this declaration. Not covered by check:db: test/database suites (E1's ran separately; see the PR).",
   "files": {
     "services/ehr-api/database/migrations/0210_partner_codes_and_schema.sql": "76969c24debc1bb1118521aa5921daeaad2a200d2f537f1409772b904647f926",
-    "services/ehr-api/database/runtime-grants.sql": "c9c227b54ba5e78521d7b038be7dddc539ed1502b1f57d3ee1b33e6cb9bbf53f"
+    "services/ehr-api/database/runtime-grants.sql": "805b836f667b90087e959746f81528f73069673a9953a0e894d32fc9f684c212"
   }
 }
