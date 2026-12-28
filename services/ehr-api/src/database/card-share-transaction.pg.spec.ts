@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { Pool } from 'pg';
+import { Pool, type PoolClient } from 'pg';
 import type { HidRequest } from '../common/request-context';
 import { CardShareRecordsService } from '../ehr/card-share/card-share-records.service';
 import { DatabaseService } from './database.service';
@@ -69,9 +69,9 @@ const reference = () => Array.from({ length: 9 }, (_, index) => (index === 4 ? '
     return { ...ids, secret };
   }
 
-  function records() {
+  function records(pool: unknown = runtime) {
     const database = Object.create(DatabaseService.prototype) as DatabaseService;
-    Object.assign(database, { pool: runtime });
+    Object.assign(database, { pool });
     return new CardShareRecordsService(database);
   }
 
@@ -99,6 +99,28 @@ const reference = () => Array.from({ length: 9 }, (_, index) => (index === 4 ? '
     expect(answer).toMatchObject({ scope: 'card', encounters: [], notes: [],
       healthProfile: { bloodGroup: 'O+', genotype: 'AA', allergies: 'Synthetic allergy' } });
   });
+
+  it.each([['card_and_records', 'from ehr.encounters'], ['card', 'from ehr.patient_reported_health_profiles']] as const)(
+    'a link the patient ends during the reads answers 410, never part of a record (%s, after the read %s)',
+    async (scope, after) => {
+      process.env.CARD_LINKS_ENABLED = 'true';
+      const view = await liveView(scope);
+      let ended = false;
+      const pool = { connect: async () => {
+        const client: PoolClient = await runtime.connect();
+        return { release: () => client.release(), query: async (sql: string, values?: unknown[]) => {
+          const answer = await client.query(sql, values);
+          if (!ended && sql.includes(after)) {
+            ended = true;
+            await admin.query(`select identity.end_card_share_row($1, 'patient_ended')`, [view.share]);
+          }
+          return answer;
+        } };
+      } };
+      await expect(records(pool).read(request(view.view, view.secret, `e8-pg-ends-${view.share.slice(0, 8)}`)))
+        .rejects.toMatchObject({ code: 'CARD_SHARE_VIEW_ENDED' });
+      expect(ended).toBe(true);
+    });
 
   it('the reads run read only: a write in the operation is refused (25006)', async () => {
     process.env.CARD_LINKS_ENABLED = 'true';
