@@ -205,6 +205,8 @@ const acceptedMigrations = new Map([
   ['0175_patient_merge_link.sql', '235092b46a9f33202e80e14841482ad3c4ad90b748ad8a322096bc2e22acc4bb'],
   // CHW-1 (the community health worker role), numbered 0174 in release J and renumbered 0176 (#258, 17 December 2026), unsigned.
   ['0176_community_health_worker_role.sql', '10a7f128c07191db86d5237c4cde6724b8c6f40650a65ff9f844e1693773ffa9'],
+  // A second approver may register a NIN case under review as a new patient, unsigned.
+  ['0177_registration_second_approval.sql', '4622587938f443ebf3ed09e2536b4708da3fd7803a646bccb890fc6da79b810a'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

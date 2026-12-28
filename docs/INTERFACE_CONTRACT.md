@@ -1097,6 +1097,59 @@ identity mutation occurred. `linked_existing` requires explicit review of a
 stored candidate. `approved_new_identity` is the only transition that may issue
 a new canonical UUID and HID.
 
+For a case with a NIN, `approve-new` decides two states (0177).
+`pending_new_identity_approval` (nobody is listed for the case) is decided as
+before. `review_required` (one or more patients are listed) is decided a new
+patient only by an approver who did not start the case. An approver who started
+it gets 403 `REGISTRATION_REVIEW_SECOND_PERSON_REQUIRED` ("Another approver must
+decide this registration, because you started it."), audited with outcome
+`denied`. A screen offers it to a caller with `identity.registration.approve`
+when `createdByMe` is false, on the list item or on the case. One approver is
+enough for a case the desk started; a case an approver started needs another
+approver at the facility.
+Both are decided on the patients who match the case now (0177). When a caller
+with `identity.registration.approve` opens an undecided case with a NIN
+(`GET registration-cases/:caseId`), Identity runs the search again and lists
+every active patient it finds who is not listed yet, beside those listed before.
+The answer has all of them, the best matches first, and of equal ones those
+registered last. If it lists anyone, the case is `review_required` (also when
+nobody was listed) and its `version` is one higher, in that same answer; the
+case's event and the read's audit row say how many were listed (`newlyListed`).
+If it finds nobody new, only the read's audit row is written. `approve-new` runs
+the search too: when it finds someone who is not listed, it answers 409
+`REGISTRATION_NEW_MATCH_FOUND` ("Someone already registered may be this person.
+Open this registration again to see them, then decide."), writes nothing but an
+audit row with outcome `denied`, and answers the same until an approver opens
+the case again. A screen opens the case before it offers a decision, and again
+after this answer (the list gives its version, not who is listed), and offers
+what the case says then: link one of the patients listed, or, by an approver who
+did not start it, a new patient. So a screen that offers `approve-new` only for
+`pending_new_identity_approval` has to offer it for `review_required` too, when
+`createdByMe` is false, no later than this release. A decision with the
+`version` read before someone was listed gets 412 `VERSION_CONFLICT`. The desk's
+own reading of a case neither searches nor changes it. `link-existing` does not
+search.
+The decision is final: no route undoes it, and patient merge (ID-8) does not take
+a patient registered with a NIN into another record.
+While a case is under review, `GET registration-cases/:caseId` also answers
+`fullName`, `dateOfBirth`, `createdByMe`, `createdByMembershipId` and
+`createdByName`, as in the list (SX-10), to the member who started it and to
+callers with `identity.registration.approve`, with or without a NIN. Those
+callers also get `gender`, which the list does not have: the sex kept on the case
+(the desk's, or the NIN record's when the desk gave none; `null` when there is
+none), which `approve-new` gives the new patient. Nobody else gets these fields.
+The read's audit row says so as `personShown`, without the details.
+The `approve-new` request does not change: `expectedVersion`, `purpose` and the written
+`reason` (8 to 500 characters), which the case and its event keep. After a
+review, the audit row keeps the reason too, and the event and the audit row say
+that it was a review and how many patients were listed. The listed patients are
+not changed. A case somebody else decided first answers as before: 412
+`VERSION_CONFLICT`, or 409 when it is already complete. The database refuses the
+same decision to the person who started the case, without a reason, or with one
+of the patients listed. It lets an approver at the case's facility who did not
+start it list an active patient for it only while it is undecided, and nobody
+changes or removes a listed patient. For a case without a NIN, see ID-2.
+
 Enrollment requires `identity.registration.approve`, the current facility,
 `Idempotency-Key`, `expectedVersion`, reason, `healthcare-operations` purpose and
 a normalized email address. Only a resolved, currently verified canonical NIN
@@ -1104,7 +1157,7 @@ binding can enroll an unmapped patient. The command creates a separate
 `pending_reset` auth account and immutable enrollment evidence; it does not link
 an existing account merely because an email matches. Governed NIN assurance is
 preserved when the existing OTP flow verifies contact ownership and sets the
-password. The case response supplies only bounded authorized review candidates.
+password. The case response supplies only authorized review candidates.
 Real NIN verification still requires a configured provider; deterministic mode
 is test-only, is rejected in staging, and unavailable/deferred modes cannot issue
 verified evidence.
@@ -6993,7 +7046,8 @@ The case keeps the desk's spelling of the name (it equals the record's but
 for letter case and spacing) and the desk's sex, or the record's when the desk
 gave none and the record's is known and not "unknown". The case keeps nothing
 else from the record but QoreID's reference; the desk's answers, audit rows
-and logs never name the record's details. QoreID's answer itself is kept by
+and logs never name the record's details (an approver who opens a case under
+review sees the sex kept on it, 0177). QoreID's answer itself is kept by
 0137's guard, encrypted, as on every path (docs/QOREID_VERIFICATION_CONTRACT.md,
 "One QoreID check per NIN"): the NIN-only record (name, date of birth, sex,
 and the middle name, phone, home address and photo when QoreID sends them) for
@@ -7557,7 +7611,10 @@ member who started a case, and the read needs no migration (Identity's runtime
 already reads `identity.staff_facility_memberships`, `identity.staff` and
 `auth.accounts`, none under row-level security). No NIN digits are read or
 returned (not even the last four), and candidates are not listed; open one
-case for them.
+case for them. While a case is under review, opening it also answers
+`fullName`, `dateOfBirth`, `createdByMe`, `createdByMembershipId` and
+`createdByName` to the member who started it and to approvers (0177, section
+8).
 
 Audit: one `identity.registration-case.list` row per answer, outcome
 `success`, details `{ view, status, page: "first" | "next", count, caseIds,
