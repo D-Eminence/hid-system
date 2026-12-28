@@ -1672,6 +1672,15 @@ describe('checkPage flags a dose after a decimal point, and how often left out o
       expect(wrapped(first, `${second} max 20 mg daily`, fields)).toContain(reason);
     });
 
+    it.each([
+      ['Fictamol 5 mg, twice daily', '2 tabs after food', { strength: '5 mg', frequency: 'daily' }, 'frequency_mismatch'],
+      ['Fictamol 5 mg, daily', '1 tab after food', { strength: '5 mg' }, 'frequency_missing'],
+      ['Fictamol 5 mg, 1-0-1', '5 ml after food', { strength: '5 mg' }, 'frequency_missing'],
+    ])('flags "%s" with "%s" on the line below, read as %j', (first, second, fields, reason) => {
+      const read2 = read(`${first}\n${second}`, { asWritten: `${first} ${second}`, ...fields });
+      expect(read2.checkReasons).toContain(reason);
+    });
+
     it('leaves what was read whole alone', () => {
       for (const [first, second, fields] of [['Fictamol', '5 mg od', { strength: '5 mg', frequency: 'od' }],
         ['Fictamol 5 mg', 'daily', { strength: '5 mg', frequency: 'daily' }],

@@ -799,6 +799,8 @@ function checkItem(shown: ModelItem, lines: readonly ReadLine[], lineIds: readon
       const own = segment(lines.map((line) => line.text).join('\n'), raw.name, others);
       // The same with a line break read as a space: a dose or how often may run on to the next line ("twice" / "daily").
       const runOn = segment(lines.map((line) => line.text).join(' '), raw.name, others);
+      // A list on the second line ("2 tabs after food") ends the joined text sooner, so both are read.
+      const eitherWay = (says: (text: string) => boolean) => says(runOn) || says(own);
       const ownNumbers = new Set(numbers(own));
       const ownWords = new Set(words(own));
       if (!norm(raw.name)) add('name_missing');
@@ -813,17 +815,19 @@ function checkItem(shown: ModelItem, lines: readonly ReadLine[], lineIds: readon
       if (norm(raw.strength) && (!asWrittenIn(segment(raw.asWritten, raw.name, others), raw.strength)
         || !doseLeads(own, raw.name, raw.strength))) add('strength_not_as_written');
       // Flags only: these three add a reason and leave the fields as read.
-      if (norm(raw.strength) && onlyAfterPoint(runOn, raw.name, raw.strength)) add('strength_not_as_written');
+      if (norm(raw.strength) && eitherWay((text) => onlyAfterPoint(text, raw.name, raw.strength))) add('strength_not_as_written');
       if (norm(raw.frequency) && !frequencyLeads(own, raw.name, raw.frequency)) add('frequency_mismatch');
       // How often and how long are held to the item's own text as written, not as a set of numbers ("5/7" is not "7/7").
       if (norm(raw.frequency) && !asWrittenIn(own, raw.frequency)) add('frequency_mismatch');
-      if (norm(raw.frequency) && oftenCutShort(runOn, raw.name, raw.frequency, raw.duration)) add('frequency_mismatch');
+      if (norm(raw.frequency) && eitherWay((text) => oftenCutShort(text, raw.name, raw.frequency, raw.duration))) {
+        add('frequency_mismatch');
+      }
       if (norm(raw.duration) && !asWrittenIn(own, raw.duration)) add('duration_mismatch');
       if (notOnPaper(raw.form)) add('field_not_on_paper');
       if (plainDisagrees(raw.plain, own, raw.strength, raw.frequency, raw.duration)) add('plain_mismatch');
       if (!norm(raw.strength) && DOSE.test(own)) add('strength_missing');
       if (!norm(raw.frequency) && (FREQUENCY.test(own)
-        || writesHowOften(runOn, raw.name, raw.strength, raw.duration, others))) add('frequency_missing');
+        || eitherWay((text) => writesHowOften(text, raw.name, raw.strength, raw.duration, others)))) add('frequency_missing');
       // A route counts only where the item's own text writes one, outside its name ("Oral rehydration salts").
       const name = norm(raw.name);
       const stated = new Set<string>();
