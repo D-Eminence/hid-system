@@ -15,9 +15,10 @@
 --
 -- A patient adds a record of their own from anywhere: a visit, a test, a
 -- scan or X-ray (kind imaging), a medicine, a diagnosis, a vaccination or
--- something else, with a title, the place, the date and notes. The patient reads it on their records page
--- and in their chat as "You added this"; a clinician with access reads it,
--- read only, as added by the patient and not checked by a health worker.
+-- something else, with a title, the place, the date and notes. The patient
+-- reads it on their records page and in their chat as "You added this"; a
+-- clinician with access reads it, read only, as added by the patient and
+-- not checked by a health worker.
 -- It is never mixed into the clinician's own records. The patient may
 -- remove it: it is then hidden from the patient, clinicians and both chats,
 -- and the row is kept.
@@ -46,13 +47,13 @@
 --    the same name), and the audit.events CHECKs the new rows must pass,
 --    with 0064's authority trigger (55000 as above).
 -- 2. ehr.patient_entries: per entry the patient, the kind (visit, test,
---    imaging, medicine, diagnosis, vaccination, other), a title (2-160 characters on
---    one line), the place (1-160 on one line, or none), the date (from
---    1 January 1900; not after today in Lagos, which the command checks),
---    notes (1-1000 characters, newlines the only control characters, or
---    none), active or withdrawn (with when), who added it, the request's
---    idempotency key (or none) and digest, a row_version. Unique per
---    patient and key. Rows are never deleted or truncated (platform.reject_
+--    imaging, medicine, diagnosis, vaccination, other), a title (2-160
+--    characters on one line), the place (1-160 on one line, or none), the
+--    date (from 1 January 1900; not after today in Lagos, which the command
+--    checks), notes (1-1000 characters, newlines the only control
+--    characters, or none), active or withdrawn (with when), who added it,
+--    the request's idempotency key (or none) and digest, a row_version.
+--    Unique per patient and key. Rows are never deleted or truncated (platform.reject_
 --    mutation) and change only from active to withdrawn
 --    (ehr.patient_entries_guard). Row-level security, forced: the applier's
 --    own policy (the commands) and a read policy, active entries in

@@ -1,4 +1,4 @@
-import { Global, type INestApplication, Module, type MiddlewareConsumer, type NestModule, ValidationPipe } from '@nestjs/common';
+import { Global, type INestApplication, Module, type MiddlewareConsumer, type NestModule } from '@nestjs/common';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import type { IdentityActorContext } from '@hid/api-client';
@@ -8,7 +8,8 @@ import { AuditInterceptor } from '../../audit/audit.interceptor';
 import { AuditService } from '../../audit/audit.service';
 import { RemoteSecurityGuard } from '../../auth/remote-security.guard';
 import { CorrelationMiddleware } from '../../common/correlation.middleware';
-import { DomainProblem, ProblemDetailsFilter } from '../../common/problem';
+import { ProblemDetailsFilter } from '../../common/problem';
+import { createValidationPipe } from '../../common/validation-pipe';
 import { resetEnvironmentForTests } from '../../config/environment';
 import { DatabaseService } from '../../database/database.service';
 import { IdentityApiService } from '../../integrations/identity-api.service';
@@ -85,10 +86,7 @@ async function start(enabled: string | undefined): Promise<void> {
   app = module.createNestApplication({ logger: false });
   app.setGlobalPrefix('api/v1');
   app.useGlobalFilters(new ProblemDetailsFilter());
-  app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, forbidUnknownValues: true,
-    transform: true, transformOptions: { enableImplicitConversion: false }, stopAtFirstError: false,
-    exceptionFactory: (errors) => new DomainProblem(400, 'VALIDATION_FAILED', 'One or more request fields are invalid.',
-      errors.map((error) => ({ field: error.property, messages: Object.values(error.constraints ?? {}) }))) }));
+  app.useGlobalPipes(createValidationPipe());
   await app.listen(0, '127.0.0.1');
   baseUrl = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}`;
 }

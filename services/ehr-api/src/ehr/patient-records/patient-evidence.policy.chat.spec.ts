@@ -54,6 +54,10 @@ const ROWS = [
     notes: 'Done for Adaeze Okafor, call 0803 123 4567.', _internal: 'created_by' }),
   row('patient_entry', 'HIV self-test', { type: 'test', place: null, date: '2026-09-07', notes: null }),
   row('patient_entry', 'Chest X-ray', { type: 'imaging', place: 'Lagoon Imaging', date: '2026-09-08', notes: 'Clear, told to Adaeze Okafor.' }),
+  // A test or a scan that names no sensitive test in its title but states one in its notes is left out, as a Lab result
+  // whose text does is; the notes of any other type are cleaned and shown.
+  row('patient_entry', 'Rapid test', { type: 'test', place: null, date: '2026-09-07', notes: 'HIV-1/2 antibodies: reactive' }),
+  row('patient_entry', 'Abdominal scan', { type: 'imaging', place: null, date: '2026-09-08', notes: 'Early pregnancy seen' }),
   row('patient_entry', 'Pregnancy ultrasound scan', { type: 'imaging', place: null, date: '2026-09-09', notes: null }),
 ];
 const PROFILE = { patientId, version: 5, firstName: 'Adaeze', lastName: 'Okafor', fullName: 'Adaeze Okafor', dateOfBirth: '1994-03-12', gender: 'female',

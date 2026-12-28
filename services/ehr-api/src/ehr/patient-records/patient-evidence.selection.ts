@@ -11,8 +11,8 @@ const labs=(r:Evidence)=>['lab_result','investigation','document','attachment','
 const stop=new Set('the a an my this patient what when was is were has have had are and or of for in to most last latest recent recorded previously condition related appear records its it all history medical please summarise summarize explain first'.split(' '));
 /** Words that ask for diagnoses in general rather than a named condition: matched by the kind of record, not by its text. */
 const generic=new Set('diagnosis diagnoses diagnosed diagnose conditions illness illnesses problem problems disease diseases sickness ailment ailments earliest oldest initial ever person persons patients their his her they them did start started begin began'.split(' '));
-/** A record that states a diagnosis or condition: a recorded diagnosis, or an imported record about one. */
-const conditionRecord=(r:Evidence)=>r.kind==='diagnosis'
+/** A record that states a diagnosis or condition: a recorded diagnosis, one the patient added (0181), or an imported record about one. */
+const conditionRecord=(r:Evidence)=>r.kind==='diagnosis'||(r.kind==='patient_entry'&&r.fields.type==='diagnosis')
   ||((r.kind==='import'||r.kind==='import_version'||r.kind==='health_profile')&&/diagnos|condition|problem|illness|disease/.test(JSON.stringify(r.fields).toLowerCase()));
 export function selectEvidence(records:readonly Evidence[],intent:RecordIntent,query:string):{sources:Evidence[];partial:boolean} {
   let candidates=[...records];
@@ -63,7 +63,7 @@ function temporalKinds(question:string):((r:Evidence)=>boolean)|null {
   if(/\b(?:medic\w*|drugs?|prescri\w*|tablets?|pills?|doses?)\b/.test(q))return medication;
   if(/\b(?:labs?|laborator\w*|tests?|results?|investigations?|scans?|x-?rays?|blood)\b/.test(q))return labs;
   if(/\b(?:diagnos\w*|conditions?|illness\w*|diseases?|problems?|sick\w*|ill)\b/.test(q))return conditionRecord;
-  if(/\b(?:visits?|appointments?|encounters?|admissions?)\b/.test(q))return r=>r.kind==='encounter';
+  if(/\b(?:visits?|appointments?|encounters?|admissions?)\b/.test(q))return r=>r.kind==='encounter'||(r.kind==='patient_entry'&&r.fields.type==='visit');
   return null;
 }
 /** How many records from each end of the dated list, and how much text they may take: the normal selection always comes first. */

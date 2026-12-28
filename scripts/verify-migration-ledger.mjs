@@ -195,7 +195,7 @@ const acceptedMigrations = new Map([
   ['0171_outreach_sensitive_tests.sql', '5ba89e4f5de9555adab5ee667f7ac2ce2a311c280c3a79ddfec4cef2c58cf0a4'],
   // Records patients add themselves (Akos handover step 6), first written as 0116 and booked as 0181 (0172-0180 belong to
   // others and are not here yet; renumbered or re-measured at its turn), unsigned.
-  ['0181_patient_entries.sql', '26f816aed74d5638d9a812f88ac04ccfe0f3772aabee4b3e550849e5dcbc24c4'],
+  ['0181_patient_entries.sql', 'b17c4a3ce10e3862faad7c060f7bfd83a062977e8cadec10ce5938e810e6474a'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

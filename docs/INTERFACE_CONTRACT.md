@@ -14768,11 +14768,10 @@ Switch: `PATIENT_ENTRIES_ENABLED` (ehr-api, default `true` since the owner's dec
 Release order (required, because the switch is on by default and production
 sets no key, so it goes live the moment this ehr-api image ships): 0181 is
 applied first, then the health website release whose chat parser accepts the
-kind `patient_entry` (branch `claude/patient-entries-website`) is live in
-production, and only then is this ehr-api image released. If this image has
-to ship before that website release, production sets
-`PATIENT_ENTRIES_ENABLED=false` for ehr-api until the website is live, then
-removes the key. See "Release order checks".
+kind `patient_entry` (health#363) is live in production, and only then is
+this ehr-api image released. If this image has to ship before that website
+release, production sets `PATIENT_ENTRIES_ENABLED=false` for ehr-api until
+the website is live, then removes the key. See "Release order checks".
 
 ### Add a record
 
@@ -14866,13 +14865,17 @@ that chat's next search.
   "Added by the patient"; provenance "Record added by the patient, not
   checked by a health worker"; fields `type` (the kind), `place`, `date`,
   `notes`. A `medicine` record answers medicine questions, and a `test` or
-  an `imaging` record questions about results and scans. The patient chat's safety rules (#167, patient
+  an `imaging` record questions about results and scans; a `diagnosis` record
+  answers general questions about diagnoses, and `visit` records count among
+  the visits of a dated question ("my last visit"). The patient chat's safety rules (#167, patient
   chat safety PR 1, `patient-evidence.policy.ts`) apply to it as to every
   kind: only those four fields reach the chat; the patient's identifiers are removed
   from its title, place and notes before anything reaches a model, the index
   or saved history; a record whose title names a sensitive test, condition
-  or medicine (the same lists as the clinician's records) stays out of the
-  patient chat; a cited `diagnosis` record, or one stating a result (an
+  or medicine (the same lists as the clinician's records), or a `test` or
+  `imaging` record whose notes name a sensitive test, stays out of the
+  patient chat (the patient still reads it in their list, and clinicians and
+  the staff chat still read it); a cited `diagnosis` record, or one stating a result (an
   `imaging` record exactly as a `test` one), gets the server's follow-up
   line; the source viewer shows it as "Record you added" with "Not checked by
   a clinician.", an `imaging` record's type as "Scan or X-ray"; its vectors are purged with the
@@ -14912,17 +14915,14 @@ removed record's vectors (ehr-api's `withdrawnPatientEntryChunksSql`) relies
 on row-level security showing only active entries; the suite runs it in both
 chats' transactions. The suite is
 `services/ehr-api/test/database/patient-entries.integration.sql`. 0181 has no
-down migration. It is released on 0108 (0106, section 34, only seeds the OCR
-worker's account; 0107, section 35, changes only objects in schema `ocr`;
-0108, section 36, replaces only the body of
-`identity.records_processing_direct_care_cover`; none of them changes these
-bodies): its preconditions pin the bodies it relies on as measured there,
-all as on 0103 except `identity.has_active_consent_grant`, which is 0104's
-body (md5 `732d11892dd4e27e1ff9093ae3b7de5a`, which 0108 leaves as it is),
-so 0104 must be applied first. The records-processing cover (0104, widened
-by 0108 to last as long as the access and to count patient shares) answers
-only for `healthcare-operations`; the staff read and the staff chat take
-`direct-care` only, so it never opens these records.
+down migration; `docs/MIGRATION_RUNBOOK.md`, "0181", says how to switch the
+feature off. It applies on 0001-0171. Its preconditions pin the bodies it
+relies on as measured there on 28 December 2026, all as on 0103 except
+`identity.has_active_consent_grant`, which is 0104's (md5
+`732d11892dd4e27e1ff9093ae3b7de5a`); they are measured again when its turn
+comes. The records-processing cover (0104, 0108) answers only for
+`healthcare-operations`; the staff read and the staff chat take `direct-care`
+only, so it never opens these records.
 
 ### Release order checks
 
@@ -14933,16 +14933,15 @@ image is released to production.
 1. The owner signs the 0181 declaration and it is applied.
 2. Deploy order: the health website release whose chat parser
    (`packages/contracts/src/stagingChat.ts`) accepts the kind
-   `patient_entry` (branch `claude/patient-entries-website`) is live in
-   production before this ehr-api image. The parser on the website's main
-   today rejects that kind ("Record chat returned invalid sources."), so
-   releasing this image first makes every chat answer, and every saved
-   conversation, that cites a record a patient added unreadable, for the
-   patient and for staff. If the image must ship first, production sets
+   `patient_entry` (health#363) is live in production before this ehr-api
+   image. The parser on the website's main (28 December 2026) rejects that
+   kind ("Record chat returned invalid sources."), so releasing this image
+   first makes every chat answer, and every saved conversation, that cites a
+   record a patient added unreadable, for the patient and for staff. If the image must ship first, production sets
    `PATIENT_ENTRIES_ENABLED=false` for ehr-api until the website is live.
-3. The website hides the photo step until photos and files are served (it
-   reads `patientEntries` as "records and uploads served"; a picked photo
-   would fail at its upload link).
+3. The website reads `patientEntries` in the records answer as "text records
+   are served", and offers photos and files only once that answer carries
+   `patientEntryFiles: true`, which this image never sends.
 4. On by default (the owner's decision of 4 Nov 2026, after legal approval).
    `PATIENT_ENTRIES_ENABLED=false` for ehr-api switches it off again, which
    hides the records everywhere and keeps them.

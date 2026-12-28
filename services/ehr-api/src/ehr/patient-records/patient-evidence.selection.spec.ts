@@ -40,6 +40,20 @@ describe('dated questions (first, earliest, latest)',()=>{
   const sources=selectEvidence(records,'condition','person first diagnosis').sources;
   expect(sources.map(s=>s.id)).toEqual(['old','new']);
  });
+ it('reads the records the patient added by their type: a diagnosis for "first diagnosis", a visit, a test or a scan for dated questions about them',()=>{
+  const entry=(id:string,type:string,date:string)=>evidence({kind:'patient_entry',id,version:'1',title:'Synthetic '+id,recordedAt:'2026-10-01',effectiveAt:date,
+   provenance:'Record added by the patient, not checked by a health worker',quality:'patient reported',fields:{type,place:null,date,notes:null}});
+  const added=[entry('own-dx','diagnosis','2012-05-01'),entry('own-visit','visit','2013-05-01'),entry('own-test','test','2014-05-01'),
+   entry('own-scan','imaging','2015-05-01'),entry('own-medicine','medicine','2016-05-01'),entry('own-vaccine','vaccination','2017-05-01')];
+  const records=[...added,diagnosis('dx','2019-03-02','Synthetic asthma')];
+  expect(selectEvidence(records,'condition','person first diagnosis').sources.map(s=>s.id).sort()).toEqual(['dx','own-dx']);
+  const dated=(question:string)=>withTemporalEvidence(records,[],question,false).sources.map(s=>s.id);
+  expect(dated('what was my first diagnosis')).toEqual(['own-dx','dx']);
+  expect(dated('when was my last visit')).toEqual(['own-visit']);
+  expect(dated('when was my latest scan')).toEqual(['own-scan','own-test']);
+  expect(dated('what was my first x-ray')).toEqual(['own-test','own-scan']);
+  expect(dated('what is my latest medicine')).toEqual(['own-medicine']);
+ });
  it('gives an empty selection, not unrelated records, when a named condition matches nothing',()=>{
   // 100 old visits and a diagnosis worded "type 2 diabetic": "diabetes" matches none of them, so the
   // answer must say nothing was found rather than cite unrelated records.
