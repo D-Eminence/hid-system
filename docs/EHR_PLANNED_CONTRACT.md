@@ -1427,8 +1427,10 @@ item and the actor. No patient is involved.
 **Lab requests by name only (F3).** While `LAB_REQUEST_NAME_ONLY_ENABLED`
 is `true`, `POST .../encounters/:encounterId/lab-requests` takes
 `testCodeSystem` and `testCode` as optional, both or neither. `testDisplay`
-is still required (1-500). The setting is set in ehr-api and lab-api
-together, like section 46's setting.
+is still required (1-500). The setting is ehr-api's only (unlike section
+46's setting, which is set in ehr-api and pharmacy-api together). lab-api
+reads no setting for it: it needs only 0166's image, whose
+`AcceptEhrOrderDto` takes the pair as optional, both or neither.
 
 - Every lab request answer (list, read, create, update, replay) gives
   `"testCodeSystem": null, "testCode": null` for a request saved by name
@@ -1437,9 +1439,26 @@ together, like section 46's setting.
   ORD-2) and to another facility's lab (order routes) carries the nulls. The
   route mapping already types the test code as nullable
   (`order-route.mapping.ts:89`).
-- A sensitive test is still hidden from the patient's record chat by its
-  name (`patient-evidence.policy.ts:146-148` checks the name first).
-- While the setting is off, the routes behave exactly as today.
+- A request or result with no code is kept out of the patient's record
+  chat until 0179's "Discussed with the patient" mark is live, whatever
+  its name (Ola's decision of 7 Dec 2026, #258, 7496653943; 0179 is where
+  this rule is to be relaxed): ehr-api's `PATIENT_EVIDENCE_QUERY` reads
+  only requests with a code (`l.test_code is not null`,
+  `patient-evidence.query.ts:130`), lab-api's `PATIENT_SELF_LAB_QUERY`
+  only results of a requested test with a code (`t.code is not null`,
+  `patient-results.service.ts:430`), and the record chat's second layer
+  leaves out a lab result or request whose code is null or blank
+  (`patient-evidence.policy.ts:883-887`). Only the name-only path writes
+  a null code (both columns were `NOT NULL` before 0166), so nothing a
+  patient sees today is hidden by it. A coded test is still judged by its
+  name and code (`isSensitiveTest`, `patient-evidence.policy.ts:745-749`).
+  One read is not covered, as Ola accepted on #258: a request routed to
+  another facility's lab still shows its test name and clinical
+  information on the patient's Sent orders card
+  (`ehr.patient_list_order_routes`, through `patientOrderRoute`).
+- While the setting is off, the routes behave exactly as today. Ola asked
+  on 7 Dec 2026 to keep it off; her conditions for switching it on are in
+  that comment.
 
 **Database (ORD-7's migration).**
 - `ehr.lab_requests.test_code_system` and `test_code` (`0004:242-243`) and
@@ -2081,9 +2100,165 @@ and diagnoses by name only are 0166, a later file released alone.
     The syntax means the same in PostgreSQL and JavaScript (no backslash
     or quote, one look-ahead).
   - A facility test's UUID code is never read as a name.
+  - **Ola's decision of 7 Dec 2026** (#258, 7496653943; branch
+    `feature/sensitive-test-names`, ehr-api and lab-api only, no
+    migration) adds three rules to the patient-side gate:
+    - **More typed names**, at the end of the test list as test words
+      only, so the condition list is unchanged: "Retro" alone and the
+      retroviral misspellings, RVD, RVT, HEI and HBsAg set apart in any
+      way, "RV" before scr..., test or status, sero status and
+      seroconversion, early infant diagnosis (or Dx), infant and DNA PCR,
+      HTC (set apart in any way too), PICT, the tie-breaker, HAART labs,
+      the ART clinic and ARV clinic, labs, monitoring or baseline, viral
+      load misspelt and viral suppression, p24, T-cell counts, index
+      (case or client), couple and partner testing, kanjamau and
+      kogboogun (in a diagnosis too since Ola's call 3 for round 3);
+      "Hpatitis" and "Hapatitis"; QhCG, Gravindex and urine for PT ("PT"
+      alone stays shown); geno type set apart, Hb gen, Hb type,
+      Hb electro and E/P, the Hb genotypes AS, AC, SS, SC and CC and the
+      pairs AS/SS, AS/SC and SS/SC, sickle cell, haemoglobin phenotype and
+      chromosome analysis ("Electrophoresis", "Hb A1c" and "Hb E" stay
+      shown); a dried blood spot written out, beside DBS (the national
+      list's specimen of the infant HIV test, LAB-0045); drug tests,
+      tramadol, codeine, opioids, marijuana, Indian hemp, toxicology,
+      cotinine, alcohol tests and blood alcohol, Rohypnol and
+      methamphetamine. Two reviews of the branch on 7 Dec 2026 added, for
+      Ola to confirm: HTC set apart, "RV scr", early infant Dx, the ARV
+      names, the misspellings "Reteroviral", "Retriviral", "Rtroviral",
+      "Virol load" and "Hapatitis", index case or client testing, Hb type,
+      the Hb genotypes beyond AS and SS, the dried blood spot, blood
+      alcohol and methamphetamine. "Rapid test", "Screening test",
+      "Serology", "First Response" and "HCT" are not added: the next two
+      rules cover them.
+    - **Ola's calls for round 2** (7 Dec 2026, #258) added the names the
+      review left out, as test words only: hepatitis and genotype one
+      letter out, as whole words (a letter left out, changed or added, or
+      two swapped: "Epatitis B", "Hepaitis B", "Gentotype", "Genotpe"; no
+      ordinary word is one letter from either, so "Hepatic" and
+      "Gentamicin level" stay shown); PT before urine ("PT (urine)", "PT,
+      urine"; "PT" alone stays shown); electrophoresis before Hb
+      ("Electrophoresis (Hb)"; protein electrophoresis stays shown); HbS as
+      a level, percentage or fraction ("HbS level"; "HbS" alone stays
+      shown) and Hb with marks between its letters before a genotype
+      ("H.b SS"); ethanol as a test ("Ethanol level", "Serum ethanol");
+      the infant PCR named by the baby or its age ("Baby PCR", "6-week
+      PCR", "PCR at 6 weeks"); and kanjamau and kogboogun with tone marks
+      or any other accent on any letter, precomposed or typed apart
+      ("Kògbóògùn", "kogbóogun"). The review of round 2 added the forms
+      those names still missed: kanjamau with Hausa's hooked k ("Cutar
+      ƙanjamau", a letter of its own outside the accent table) or with
+      k' ("K'anjamau"); the infant PCR by babies, the possessive and the
+      week ("Baby's PCR", "6th week PCR", "Week 6 PCR"); ethanol with its
+      specimen after it or "S." ("Ethanol (serum)", "S. ethanol"); and Hb
+      electrophoresis with a word between ("Electrophoresis of
+      haemoglobin", "Hb by electrophoresis"). Those two words are the only
+      part of the pattern beyond ASCII: each letter's accented forms are
+      listed from Unicode's decomposition table in both cases, then any
+      run of combining marks but U+0345, the hooked k is written in both
+      cases too, and PostgreSQL 16 (UTF8) reads them as JavaScript does
+      under the C, C.UTF-8 and ICU collations. Ola's call 3 shows the
+      everyday "determined": since the review of round 2 the Determine kit
+      is read as a whole word, or run on into anything but "determined",
+      "determinedly" and "determines" ("DetermineHIV", "DetermineHBsAg",
+      "DetermineHepB", "DetermineTBLAM", "DetermineR"; "Determiner" reads
+      as "DetermineR", the safe side), and "Determined" before a result
+      ("Determined reactive", "Determined - R") is the kit. These
+      fragments are in the shared list, so a diagnosis such as "Cause not
+      determined" is shown too, as she wanted, and "Determined reactive"
+      is hidden as a diagnosis.
+    - **Ola's calls for round 3** (8 Dec 2026, #258), on the final check
+      of round 2. Call 1: "Determined" before one of the kit's results is
+      the kit again, as round 1 read it: positive or negative (pos, neg,
+      P, N), weakly or strongly reactive, invalid or indeterminate, and,
+      since the review of round 3, "+" and the kit's lines ("1 line", "two
+      lines", "faint line"), with "result", "results" or the first test
+      or line allowed between ("Determined positive", "Determined: N",
+      "Determined result: positive", "Determined (1st line): negative",
+      "Determined: +"); so is "Determined" before one of these test words:
+      1/2, 1&2, I/II, test, kit, RDT, rapid or screening, and, since the
+      review, Ag/Ab, Combo, TP, Early Detect, finger prick, strip,
+      cassette and 4th gen ("Determined 1/2", "Determined RDT",
+      "Determined Ag/Ab Combo", "Determined TP"). An everyday "determined"
+      before one of those words is hidden too, on the safe side ("Not
+      determined; test repeated", "Rh D determined: negative", "Not
+      determined (N/A)", "Pyrexia, cause not determined; tests pending").
+      "Determined" before any other word is the everyday word and is shown
+      ("Blood group determined: O positive", "Determined by HPLC"). Call 3: kanjamau and
+      kogboogun, with every accent form, the hooked k and k', are in the
+      shared list, so a diagnosis typed "Kanjamau", "Cutar kanjamau" or
+      "Kògbóògùn" is hidden too. Call 4: kogboogun split by spaces or
+      hyphens between any two letters ("Kò-gbóògùn", "Kog boogun", "Arun
+      kogbo ogun", and "Kò gbó oògùn", its three words whole), which also
+      hides the ordinary Yoruba phrase "kò gbọ́ oògùn" in a diagnosis
+      ("Iba ti ko gbo oogun"), on the safe side; EtOH read as ethanol
+      ("EtOH level", "Serum EtOH"; "EtOH" alone stays shown, as "Ethanol"
+      alone does); an alcohol level and serum, plasma, urine or breath
+      alcohol, and since the review an alcohol assay, screen or
+      concentration ("Alcohol (serum)" stays shown); and "H.b" before a
+      genotype only with no space between the H and the b, so a
+      verifier's "H. BSc" is shown, and "H b SS" with it, as she accepted.
+      Call 5 pins what round 2 hid without naming it ("Fixed in 95%
+      ethanol, levels of cellularity adequate", the unit "P/24 h", the
+      diagnosis "Cause not yet determined - r/o malaria"). The string is
+      still one in both services, now sha256
+      `462002fa10ebb74694dae554046f709f05af809b83c538d63a08abfaabb72987`
+      (11,740 characters), pinned in both query specs. One look-ahead, no
+      quote or backslash; only the accented letters and the hooked k are
+      beyond ASCII.
+    - **The result's own text.** lab-api's `PATIENT_SELF_LAB_QUERY` also
+      leaves a released result out when the text, the unit or the
+      reference range of a value of its released version (`not exists`
+      over `lab.result_revisions`; the unit and the range since Ola's call
+      2 for round 2) or its specimen type matches the test list
+      (`patient-results.service.ts:426-429`), and the record chat's second
+      layer reads a lab result's `textValue`, `specimen`, `unit` and
+      `referenceRange` the same way
+      (`patient-evidence.policy.ts:888-899`). So "Rapid test" with the
+      value "HIV-1/2 antibodies: REACTIVE", "Infant PCR" on a DBS
+      specimen, or a result whose range reads "Non-reactive (HIV-1/2)", is
+      hidden. The whole list is read in the value, the unit and the
+      specimen, so a few ordinary words hide a result too ("P 24%" in a
+      full blood count's differential reads as p24, "Hb as expected for
+      age" as Hb AS): the safe side, pinned in the specs for Ola to see,
+      who kept these as they are (round 2, call 4). Since Ola's call 2 for
+      round 3 the reference range is read with the list less its
+      pregnancy words (`SENSITIVE_PREGNANCY_FRAGMENTS`: the antenatal
+      booking visit, "preg", pregnan... and its misspellings, each in its
+      place in the list), as `SENSITIVE_RANGE_SQL_PATTERN`, one string in
+      both services, sha256
+      `803cc245d7ed6f21f45e7622fecc8367953c5d4845f2beaf2c34aab3fa85b6e0`
+      (11,586 characters), pinned in both query specs. So an Hb, TSH or
+      prolactin range with a pregnancy row ("Women (non-pregnant): 12-16
+      g/dL", "Pregnancy, first trimester: 0.1-2.5 mIU/L", "Antenatal
+      booking: 11.0 or more") no longer hides the result, while a range
+      with HIV, hepatitis, hCG or any other word of the list still does.
+      Since the review of round 3 that includes the antenatal panel (it
+      includes the HIV, hepatitis B and syphilis tests: "Antenatal screen:
+      non-reactive", "Booking bloods: negative") and the pregnancy test
+      named ("Pregnancy test: negative", "Preg test: neg"). hCG's own
+      cut-off written with pregnancy words alone ("Not pregnant: < 5
+      mIU/mL", "Negative (not pregnant)") is shown, as a prolactin row is,
+      since no word tells the two apart. Ola's call of 8 Dec (#258):
+      shown, since production reads no range at all, a pregnancy test
+      sent with no code is still hidden (rule 3), and hiding these would
+      hide prolactin and other results whose ranges carry a non-pregnant
+      row. The review
+      of round 2 pinned more, for Ola to see: "Pt urine" (the patient's
+      urine) and "PT, urine" in a value, "H.b as above", "Hb's level" and
+      "6 weeks" beside "PCR". "Not determined" is shown since call 3 of
+      round 2. "copies/mL", "cells/uL" and "S/CO" alone are units of other
+      tests too and are shown.
+    - **No code, no record chat.** A lab request or result with no code
+      (0166's name-only path) is kept out of the patient's record chat
+      until 0179's "Discussed with the patient" mark is live, whatever its
+      name (ORD-7, "Lab requests by name only", above). A routed order
+      still shows its test name on the patient's Sent orders card, which
+      Ola accepted.
   A false match hides a name the patient could have seen until a clinician
   marks it discussed: the safe side. Until these images are live,
-  `LAB_REQUEST_NAME_ONLY_ENABLED` stays off.
+  `LAB_REQUEST_NAME_ONLY_ENABLED` stays off; Ola asked on 7 Dec 2026 to
+  keep it off until her new rules are released and the website's "Use as
+  written" flow has passed her review.
 - **Billing: option 2** (the coordinator's decision, 7177222281). Billing's
   0158 accepts `HID-FACILITY` codes for both kinds, and 0161's stock and
   0162's hooks match a facility item by its code pair, as they match a
@@ -2174,6 +2349,19 @@ release, the "one way once used" rule and its undo are in ORD-9's
   HIV rapid-test kit names through. That build ships in 0165's PR and
   images (Ola's note, "Privacy gate for facility lab tests"); 0166 does
   not change the list.
+- **And it stays off after that (Ola, 7 Dec 2026, #258, 7496653943).**
+  Her check of 310 typed names found common names every copy of the list
+  missed ("Retro status", "RVD screening", "Kanjamau test"). Her fix, on
+  `feature/sensitive-test-names` (0165's "Privacy gate" above), adds those
+  names, reads a result's own text, specimen, unit and reference range,
+  and keeps a test with no code out of the patient's record chat, whatever
+  its name, until 0179's
+  "Discussed with the patient" mark is live (a routed order's test name
+  still shows on the patient's Sent orders card, as Ola accepted). Before the setting is
+  switched on: that fix released, the website's "Use as written" flow past
+  her review, a dev Terraform input for ehr-api only (held false in
+  production), a 0166 rollback floor in the next declaration, and the
+  switch-on time recorded on #258.
 - **On:** `POST .../encounters/:encounterId/lab-requests` takes
   `testCodeSystem` and `testCode` as optional, both or neither.
   - One without the other is `400 LAB_TEST_CODE_INCOMPLETE` ("Test code and
@@ -2205,10 +2393,12 @@ release, the "one way once used" rule and its undo are in ORD-9's
 - **`@hid/api-client`:** `LabAcceptEhrOrderInput` types the order ehr-api
   sends Lab, with `testCodeSystem` and `testCode` as `string | null`.
 - **Where this differs from the plan above:**
-  - The plan sets the setting "in ehr-api and lab-api together". lab-api has
-    no setting: from 0166's image it takes a pair that is both or neither,
-    whatever ehr-api's setting, so the switch is in one place. The only
-    source of a null pair is ehr-api with its setting on.
+  - The plan said the setting was set "in ehr-api and lab-api together"
+    (corrected above to ehr-api only on 7 Dec 2026, as Ola asked on #258,
+    7496653943). lab-api has no setting: from 0166's image it takes a pair
+    that is both or neither, whatever ehr-api's setting, so the switch is
+    in one place. The only source of a null pair is ehr-api with its
+    setting on.
   - Six tables, not two (ORD-9's part below).
 - **Checks:** ehr-api's `name-only-codes.spec.ts` (the settings, the body
   checks off and on, the three create routes over HTTP),
@@ -2360,7 +2550,7 @@ facility, newest first. `limit` is 1-50, default 20.
   null`.
 - The patient record chat's sensitive-diagnosis check is split already. It
   needs no migration and does not depend on `DIAGNOSIS_NAME_ONLY_ENABLED`
-  (`patient-evidence.policy.ts:135,151-268,276`; the ranges are listed in
+  (`patient-evidence.policy.ts:719,774-813,864-868,902-903`; the ranges are listed in
   Wave 0 R-1 of `INTERFACE_CONTRACT.md`):
   - The ICD-10 pattern runs exactly as before for every code system
     containing "ICD", so nothing hidden before is shown.
@@ -2963,6 +3153,12 @@ above is the lab request's part.
     only the lab setting; she confirmed on 27 November 2026 that
     `DIAGNOSIS_NAME_ONLY_ENABLED` waits for 0165's list build too, as
     `LAB_REQUEST_NAME_ONLY_ENABLED` does.
+  - On 7 Dec 2026 (#258, 7496653943) Ola asked to keep both off. A lab
+    request or result with no code is now kept out of the patient's record
+    chat, whatever its name, until 0179's "Discussed with the patient" mark
+    is live (ORD-7, "Lab requests by name only"). A diagnosis by name only is
+    still judged by its name alone: the diagnosis setting is a separate
+    decision with its own name check.
   - The catalogue status's `diagnosisNameOnly` and `labTestNameOnly` are the
     two settings, so the website offers "Use '<typed text>' as written" only
     to a backend that takes it.
