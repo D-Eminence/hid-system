@@ -810,14 +810,17 @@ function checkItem(shown: ModelItem, lines: readonly ReadLine[], lineIds: readon
       // The strength is also the item's own asWritten's, and the dose written for this medicine, not the next one's.
       if (norm(raw.strength) && (!asWrittenIn(segment(raw.asWritten, raw.name, others), raw.strength)
         || !doseLeads(own, raw.name, raw.strength))) add('strength_not_as_written');
+      // Flags only: these three add a reason and leave the fields as read.
+      if (norm(raw.strength) && onlyAfterPoint(own, raw.name, raw.strength)) add('strength_not_as_written');
       if (norm(raw.frequency) && !frequencyLeads(own, raw.name, raw.frequency)) add('frequency_mismatch');
       // How often and how long are held to the item's own text as written, not as a set of numbers ("5/7" is not "7/7").
       if (norm(raw.frequency) && !asWrittenIn(own, raw.frequency)) add('frequency_mismatch');
+      if (norm(raw.frequency) && oftenCutShort(own, raw.name, raw.frequency)) add('frequency_mismatch');
       if (norm(raw.duration) && !asWrittenIn(own, raw.duration)) add('duration_mismatch');
       if (notOnPaper(raw.form)) add('field_not_on_paper');
       if (plainDisagrees(raw.plain, own, raw.strength, raw.frequency, raw.duration)) add('plain_mismatch');
       if (!norm(raw.strength) && DOSE.test(own)) add('strength_missing');
-      if (!norm(raw.frequency) && FREQUENCY.test(own)) add('frequency_missing');
+      if (!norm(raw.frequency) && (FREQUENCY.test(own) || writesHowOften(own, raw.name))) add('frequency_missing');
       // A route counts only where the item's own text writes one, outside its name ("Oral rehydration salts").
       const name = norm(raw.name);
       const stated = new Set<string>();
@@ -1023,9 +1026,13 @@ function allergySegment(text: string, substance: string, others: readonly string
   return whole.slice(start, end).replace(/^[ ,;]+|[ ,;]+$/g, '');
 }
 
+/** Normalised, with a space between a number and the letters after it: "5mg" and "5 mg" read the same. */
+function spaced(text: string): string {
+  return norm(text).replace(/(\d)(?=\p{L})/gu, '$1 ');
+}
+
 /** Whether part is in text as written: as is, with "5 mg" read as "5mg", or with "5.4mmol/L" read as "5.4 mmol/L". */
 function asWrittenIn(text: string, part: string): boolean {
-  const spaced = (value: string) => norm(value).replace(/(\d)(?=\p{L})/gu, '$1 ');
   return has(text, part) || has(compact(text), compact(part)) || has(spaced(text), spaced(part))
     || sameCombined(text, part);
 }
@@ -1102,6 +1109,113 @@ function frequencyLeads(own: string, name: string, frequency: string): boolean {
   const after = afterName(own, name);
   const first = after === null ? null : FREQUENCY.exec(after);
   return first === null || has(frequency, first[0]);
+}
+
+/** Where the medicine's name is first written in a normalised text; null where it is not. */
+function nameAt(text: string, name: string): { start: number; end: number } | null {
+  const found = norm(name) ? new RegExp(pattern(name), 'u').exec(text) : null;
+  return found && { start: found.index, end: found.index + found[0].length };
+}
+
+/** Before a number standing alone: not part of a word or a longer number, nor of a "1-0-0" or "3/7". */
+const LONE_NUMBER = '(?<![\\p{L}\\p{N}_.,])(?<!\\d ?[:/+\\-–—] ?)';
+/**
+ * The end of the text before a dose, where that text and the dose are one decimal number: a point on the dose
+ * (".5 mg", "0 .5 mg"), but not one that ends a word ("Tab.5 mg") or a row of dots; a raised point after a digit or a
+ * word ("2·5 mg"); or a lone 0 with or without a point ("0. 5 mg", "0 5 mg").
+ */
+const POINT_BEFORE = new RegExp('(?:(?<![\\p{L}\\p{N}_)\\].·])\\.|\\d(?:·| ·|· )|(?<=[\\p{L}\\p{N}_] )·'
+  + `|${LONE_NUMBER}0 ?[.,·]? ?)$`, 'u');
+/** The same for another number, a point and a space ("2. 5 mg"), which may also be a number in a list. */
+const NUMBER_POINT_BEFORE = new RegExp(`${LONE_NUMBER}[1-9]\\d{0,2} ?\\. ?$`, 'u');
+/** Words that open one order: a number after one of these is not a number in a list ("Give 2. 5 mg"). */
+const ORDER_WORD_BEFORE = new RegExp(`${BOUND_START}(?:give|take|tab|cap|inj|po|iv|im|sc)\\.? $`, 'u');
+
+/**
+ * Whether the dose read is only what follows a decimal point in the text: "5 mg" for ".5 mg", "0. 5 mg", "0 5 mg",
+ * "2·5 mg" or "2. 5 mg". The place looked at is the first one after the medicine's name, or the last one before it.
+ * "2. 5 mg Tab X" is a list number and its dose, so before the name such a number counts only after an order word,
+ * and after the name not where the dose is already written just before it ("1. 5 mg Tab X 2. 5 mg Tab").
+ */
+function onlyAfterPoint(own: string, name: string, strength: string): boolean {
+  const dose = spaced(strength);
+  if (!/^\d+(?![\d.,])/u.test(dose)) return false;
+  const text = spaced(own);
+  const named = nameAt(text, spaced(name));
+  const places = [...text.matchAll(new RegExp(pattern(dose), 'gu'))].map((match) => match.index);
+  const after = named === null ? undefined : places.find((place) => place >= named.end);
+  const before = places.filter((place) => named === null || place < named.start);
+  const place = after ?? before[before.length - 1];
+  if (place === undefined) return false;
+  // A number that ends the name ("Mixtard 30") is not the start of the dose.
+  const least = after === undefined ? 0 : named!.end;
+  const start = (shape: RegExp, at: number) => shape.exec(text.slice(0, at))?.index ?? -1;
+  if (start(POINT_BEFORE, place) >= least) return true;
+  const number = start(NUMBER_POINT_BEFORE, place);
+  // Three digits or more after such a point are a dose of their own ("2. 500 mg").
+  if (number < least || /^\d{3}/.test(dose)) return false;
+  if (after === undefined) return ORDER_WORD_BEFORE.test(text.slice(0, number));
+  return !before.some((other) => start(POINT_BEFORE, other) < 0
+    && /^ (?:\p{L}+\.? )?$/u.test(text.slice(other + dose.length, named!.start)));
+}
+
+const FEW = '(?:two|three|four|five|six|seven|eight|nine|ten|twelve)';
+const SPAN = `(?:\\d{1,2}(?: ?(?:-|–|to) ?\\d{1,2})?|${FEW})`;
+/** Before "daily" or "weekly": what is counted or done that often is not the medicine ("max daily", "BP weekly"). */
+const NOT_GIVING = '(?:max(?:imum|\\.)?|total|review(?:ed)?|check(?:ed)?|monitor|obs|observations?|bp|inr|fbc|rbs|fbs|clinic)';
+/** How often, in more spellings than FREQUENCY, on normalised text. Only for "written, but not read" (writesHowOften). */
+const HOW_OFTEN = new RegExp(`${BOUND_START}(?:`
+  + [
+    `(?<!${BOUND_START}${NOT_GIVING} )(?:\\d{1,2} ?-? ?)?(?:daily|nightly|weekly|fortnightly|monthly|hourly|hrly)`,
+    // Codes written with points, and those FREQUENCY does not list. A lone "b d" or "o d" is too short to tell.
+    'o\\. ?d|b\\. ?d(?:\\. ?s)?|bds|b[. ] ?i[. ] ?d|t[. ] ?d[. ] ?s|t[. ] ?i[. ] ?d|q[. ] ?d[. ] ?s|q[. ] ?i[. ] ?d',
+    'q\\. ?d|qd|qod|eod|qhs|qam|qpm|p\\. ?r\\. ?n',
+    `q ?${SPAN} ?(?:h|hrs?|hours?|hrly|hourly)`,
+    `every (?:(?:other|second|third|alternate|${SPAN}) ?)?(?:h|hrs?|hours?|days?|nights?|mornings?|evenings?|weeks?|months?)`,
+    'each (?:day|night|morning|evening|week|month)',
+    'alt(?:ernate)?\\.? ?(?:days?|nights?)',
+    '(?:once|twice|thrice|times|\\d{1,2} ?x|x ?\\d{1,2}|\\d{1,2}|tabs?|tablets?|caps?|capsules?|puffs?|drops?) ?'
+      + '(?:/|(?:a|per) )(?:day|night|week|month)',
+    '(?:at|every) (?:night|bed ?time|noon)|in the (?:morning|afternoon|evening)|before bed',
+    '(?:as|when|if) (?:needed|required|necessary)',
+    // Morning, noon and night: "1-0-1", "1+1+1", "1-0-1-0".
+    '(?<!\\d[./,–-])(?:[0-4½](?: ?[-–] ?[0-4½]){2,3}|[0-4½](?: ?\\+ ?[0-4½]){2,3})(?! ?[./,+–-] ?\\d)',
+  ].join('|') + `)${BOUND_END}`, 'u');
+
+/** Whether the item's own text, outside the medicine's name, writes how often in one of the HOW_OFTEN spellings. */
+function writesHowOften(own: string, name: string): boolean {
+  return HOW_OFTEN.test(norm(name) ? norm(own).replace(new RegExp(pattern(name), 'gu'), ' ') : norm(own));
+}
+
+const TIMES = `(?:twice|thrice|(?:${FEW}|[2-9]|1\\d) ?(?:times|x)|x ?[2-9])`;
+/** A count straight before a period: "twice" of "twice daily", "3 times" of "3 times a day". */
+const TIMES_BEFORE = new RegExp(`(?<![\\p{L}\\p{N}_/.,])${TIMES}(?: ?(?:a|per|each|every|/))?[ -]?$`, 'u');
+/** A number straight before "hourly" ("6 hourly") or "monthly" ("3 monthly"). "2 daily" is two tablets, not twice. */
+const NUMBER_BEFORE = new RegExp(`(?<![\\p{L}\\p{N}_])(?:q? ?\\d{1,2}|${FEW}|half|½) ?-? ?$`, 'u');
+/** A period longer than a day straight after a count: "weekly" of "once weekly", "a week", "every 2 weeks". */
+const LONG_PERIOD_AFTER = new RegExp('^[ -]?(?:weekly|fortnightly|monthly|yearly|(?:(?:a|per|each|every) |/ ?)(?:week|fortnight|month|year)'
+  + `|every (?:other|second|third|alternate|${SPAN}) ?(?:days?|nights?|weeks?|months?)`
+  + `|(?:on )?alt(?:ernate)?\\.? ?(?:days?|nights?))${BOUND_END}`, 'u');
+
+/**
+ * Whether how often was read without the count or the period written beside it: "daily" for "twice daily", "hourly"
+ * for "6 hourly", "once" for "once weekly". Looks at the first place it is written after the medicine's name, or the
+ * first place at all. "once daily" for "once daily" is whole, and so is "daily" for "once daily".
+ */
+function oftenCutShort(own: string, name: string, frequency: string): boolean {
+  const given = spaced(frequency).replace(/[ .,;]+$/u, '').replace(/^(?:times|x) (?=\p{L})/u, '');
+  const period = /^(?:(?:(?:a|per|each|every) )?(?:day|week|month)|daily|weekly|monthly|hourly|hrly)$/u.test(given);
+  const count = new RegExp(`^(?:once|(?:one|1) time|${TIMES})$`, 'u').test(given);
+  if (!period && !count) return false;
+  const text = spaced(own);
+  const places = [...text.matchAll(new RegExp(pattern(given), 'gu'))].map((match) => match.index);
+  const named = nameAt(text, spaced(name));
+  const place = places.find((at) => named !== null && at >= named.end) ?? places[0];
+  if (place === undefined) return false;
+  if (count) return LONG_PERIOD_AFTER.test(text.slice(place + given.length));
+  const before = text.slice(0, place);
+  return TIMES_BEFORE.test(before) || (/^(?:hourly|hrly|monthly)$/u.test(given) && NUMBER_BEFORE.test(before)
+    && !new RegExp(`${LONE_NUMBER}1 ?-? ?$`, 'u').test(before));
 }
 
 const NEGATIVE_RESULT = new RegExp(`${BOUND_START}(?:negative|neg|non[- ]?reactive|not (?:detected|seen|found)`
