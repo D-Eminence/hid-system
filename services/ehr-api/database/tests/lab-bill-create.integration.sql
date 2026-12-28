@@ -128,6 +128,169 @@ grant execute on function pg_temp.made() to public;
 -- transaction not to hold. Function changes only (no relation lock stronger than ACCESS SHARE).
 create function pg_temp.before_0187() returns void language plpgsql as $f$
 declare
+  edits constant text[][] := array[
+    -- R3 bill_json: the bill's referral, and the referral-open rule on the patient, the name, the HMO reference and the
+    -- HMO cover's approval code.
+    array['commercial.bill_json(uuid)',
+      $was$    from commercial.bills bill where bill.id = requested_bill$was$,
+      $now$    from commercial.bills bill
+    cross join lateral (select commercial.bill_referral(bill.id) as referral) referred
+   where bill.id = requested_bill$now$, '1'],
+    array['commercial.bill_json(uuid)',
+      $was$    'handedOverAt', bill.handed_over_at,$was$,
+      $now$    'referral', referred.referral,
+    'handedOverAt', bill.handed_over_at,$now$, '1'],
+    array['commercial.bill_json(uuid)',
+      $was$    'patient', case when bill.patient_id is null then null else commercial.patient_card(bill.patient_id) end,$was$,
+      $now$    'patient', case when bill.patient_id is null then null
+                    when referred.referral->>'patientWithheld' = 'true'
+                    then jsonb_build_object('patientId', null, 'displayName', 'Referred patient',
+                           'healthIdLast4', commercial.patient_card(bill.patient_id)->'healthIdLast4')
+                    else commercial.patient_card(bill.patient_id) end,$now$, '1'],
+    array['commercial.bill_json(uuid)',
+      $was$                        else (select patient.full_name from identity.patients patient where patient.id = bill.patient_id) end,$was$,
+      $now$                        when referred.referral->>'patientWithheld' = 'true' then 'Referred patient'
+                        else (select patient.full_name from identity.patients patient where patient.id = bill.patient_id) end,$now$, '1'],
+    array['commercial.bill_json(uuid)',
+      $was$'reference', bill.payer_hmo_reference)$was$,
+      $now$'reference',
+                case when referred.referral->>'patientWithheld' = 'true' then null else bill.payer_hmo_reference end)$now$, '1'],
+    array['commercial.bill_json(uuid)',
+      $was$'amountKobo', cover.amount_kobo, 'approvalCode', cover.approval_code,$was$,
+      $now$'amountKobo', cover.amount_kobo,
+                'approvalCode', case when referred.referral->>'patientWithheld' = 'true' then null else cover.approval_code end,$now$, '1'],
+    -- R4 bill_create: a lab work item as the basis.
+    array['commercial.bill_create(jsonb,text,text)',
+      $was$  if patient_input ? 'visitQueueEntryId' then$was$,
+      $now$  -- A lab work item of this facility as the basis: the bill the billing hook would put the test on (the patient's
+  -- visit bill here, merged when it was there; else the test's own lab bill, one per test), with its first line, which
+  -- bills the test; the request's other lines follow.
+  if patient_input ? 'labWorkItemId' then
+    select made.bill_id, made.merged into bill_id, merged
+      from commercial.work_item_bill_new(actor.facility_id, source_value, patient_input, requested->'lines'->0,
+             actor.membership_id, requested_key, requested_sha256) made;
+    requested := jsonb_set(requested, '{lines}', (requested->'lines') - 0);
+  elsif patient_input ? 'visitQueueEntryId' then$now$, '1'],
+    -- R5 bill_list: a bill that withholds its patient is not found by the patient's name.
+    array['commercial.bill_list(text,text,text,date,integer)',
+      $was$                 else (select patient.full_name from identity.patients patient where patient.id = bill.patient_id) end, q))$was$,
+      $now$                 else (select patient.full_name from identity.patients patient where patient.id = bill.patient_id) end, q)
+                 and coalesce(commercial.bill_referral(bill.id)->>'patientWithheld', 'false') <> 'true')$now$, '1'],
+    -- R6 outstanding: a bill that withholds its patient is listed in the group with no patient.
+    array['commercial.outstanding(integer,integer)',
+      $was$bill.patient_id$was$,
+      $now$(case when bill.id = any (withheld_ids) then null else bill.patient_id end)$now$, '6'],
+    array['commercial.outstanding(integer,integer)',
+      $was$select (case when bill.id = any (withheld_ids) then null else bill.patient_id end), min(bill.created_at) as oldest$was$,
+      $now$select (case when bill.id = any (withheld_ids) then null else bill.patient_id end) as patient_id,
+                   min(bill.created_at) as oldest$now$, '1'],
+    array['commercial.outstanding(integer,integer)',
+      $was$  more boolean;
+$was$,
+      $now$  more boolean;
+  withheld_ids uuid[];
+$now$, '1'],
+    array['commercial.outstanding(integer,integer)',
+      $was$    raise exception using errcode = 'HB400', message = 'VALIDATION_FAILED', detail = '{"field": "olderThanDays"}';
+  end if;
+$was$,
+      $now$    raise exception using errcode = 'HB400', message = 'VALIDATION_FAILED', detail = '{"field": "olderThanDays"}';
+  end if;
+  -- The open bills of referred tests whose referral has closed withhold their patient (owner answer 6): they are
+  -- listed by bill number in the group with no patient.
+  select coalesce(array_agg(bill.id), '{}'::uuid[]) into withheld_ids
+    from commercial.bills bill
+   where bill.facility_id = actor.facility_id and bill.due_kobo > 0 and bill.status <> 'void' and bill.source = 'lab'
+     and bill.patient_id is not null and bill.visit_queue_entry_id is null
+     and commercial.bill_referral(bill.id)->>'patientWithheld' = 'true';
+$now$, '1'],
+    -- R7 hmo_receivables: a bill that withholds its patient is named "Referred patient".
+    array['commercial.hmo_receivables(uuid,integer)',
+      $was$                            else (select patient.full_name from identity.patients patient where patient.id = bill.patient_id) end,$was$,
+      $now$                            when commercial.bill_referral(bill.id)->>'patientWithheld' = 'true' then 'Referred patient'
+                            else (select patient.full_name from identity.patients patient where patient.id = bill.patient_id) end,$now$, '1'],
+    -- R8 hook_lab_work_item: a referred test is billed, and one marked other than routine is deferred.
+    array['commercial.hook_lab_work_item()',
+      $was$
+begin
+  if not commercial.hook_facility(new.facility_id) or new.order_route_id is not null then
+$was$,
+      $now$
+declare
+  line_value uuid;
+begin
+  if not commercial.hook_facility(new.facility_id) then
+$now$, '1'],
+    array['commercial.hook_lab_work_item()',
+      $was$  perform commercial.work_item_line(new.facility_id, new.patient_id, 'lab', new.id, new.test_code_system,
+    new.test_code, new.test_name, 1, null);
+$was$,
+      $now$  -- A test another facility referred here is billed as this facility's own are, one bill per test where the
+  -- patient has no visit here. One the referrer marked other than routine (urgent, asap or stat) never waits for
+  -- payment: its own bill is deferred, as triage defers a visit's; on a visit's bill here the gate lets the test go
+  -- ahead by its priority, and the visit's other charges are not deferred with it.
+  line_value := commercial.work_item_line(new.facility_id, new.patient_id, 'lab', new.id, new.test_code_system,
+    new.test_code, new.test_name, 1, null);
+  if line_value is not null and new.order_route_id is not null and new.priority is distinct from 'routine' then
+    perform commercial.bill_defer_put(line.bill_id, 'emergency', 'system', 'Referred test marked ' || new.priority, null)
+       from commercial.bill_lines line join commercial.bills bill on bill.id = line.bill_id
+      where line.id = line_value and bill.visit_queue_entry_id is null;
+  end if;
+$now$, '1'],
+    -- R9 pay_before_refusal: never for a referred test marked other than routine.
+    array['commercial.pay_before_refusal(uuid,text,uuid)',
+      $was$    return null;
+  end if;
+  select bill_row.* into bill from commercial.bill_lines line
+$was$,
+      $now$    return null;
+  end if;
+  -- A test referred here that the referrer marked other than routine (urgent, asap or stat) never waits for payment:
+  -- pay-before holds routine referred tests only.
+  if requested_kind = 'lab'
+     and exists (select 1 from ehr.order_routes route
+                  where route.lab_work_item_id = requested_work and route.kind = 'lab_request'
+                    and route.receiving_facility_id = requested_facility
+                    and route.priority is distinct from 'routine') then
+    return null;
+  end if;
+  select bill_row.* into bill from commercial.bill_lines line
+$now$, '1'],
+    -- R9 pay_before_refusal: who pays: the referring facility, for a test it referred; an HMO, for a test or a
+    -- medicine, once its cover stands on that work item's own line.
+    array['commercial.pay_before_refusal(uuid,text,uuid)',
+      $was$  if bill.due_kobo > 0 then
+    return 'PAYMENT_REQUIRED';
+  end if;
+$was$,
+      $now$  -- Who pays (Ola's calls on pay-before and the payer): a test whose bill the facility that referred it
+  -- pays is not held (that payer is read from the test's route, never typed; a referral is for a test, so lab work
+  -- only); a test or a medicine whose bill an HMO pays is held until a cover of that HMO stands on the work item's
+  -- own live line, of its kind (pending claim, or claimed or accepted once claims ship; never cancelled or
+  -- rejected): a typed member reference alone never lifts it, nor a cover of another line (BILL-1 records each
+  -- cover against its line). Any other payer as before.
+  if (requested_kind = 'lab'
+      and bill.payer_kind = 'referring_facility'
+      and exists (select 1 from ehr.order_routes route
+                   where route.lab_work_item_id = requested_work and route.kind = 'lab_request'
+                     and route.receiving_facility_id = requested_facility
+                     and route.ordering_facility_id = bill.payer_facility_id))
+     or (bill.payer_kind = 'hmo'
+         and exists (select 1 from commercial.hmo_covers cover
+                       join commercial.bill_lines covered on covered.id = cover.bill_line_id
+                      where cover.bill_id = bill.id and cover.hmo_id = bill.payer_hmo_id
+                        and cover.status in ('pending_claim', 'claimed', 'accepted')
+                        and covered.work_item_kind = requested_kind and covered.work_item_id = requested_work
+                        and not covered.cancelled)) then
+    return null;
+  end if;
+  if bill.due_kobo > 0 then
+    return 'PAYMENT_REQUIRED';
+  end if;
+$now$, '1']];
+  edit integer;
+  signature text;
+  source text;
   json_fragment constant text := $fragment$'payer', jsonb_build_object('kind', bill.payer_kind,
       'facility', (select jsonb_build_object('id', payer_facility.id, 'name', payer_facility.name)
                      from identity.facilities payer_facility where payer_facility.id = bill.payer_facility_id),
@@ -141,6 +304,36 @@ declare
   end if;
 $fragment$;
 begin
+  -- On a build with 0189 (the referred-test functions), 0189 is taken out first, as its header's undo does: its seven
+  -- bodies go back as 0159, 0162 and 0188 made them (with 0189's own edits, md5-checked; dry-run-attempts.test.mjs
+  -- checks they are the file's) and its two functions are dropped; then 0188's, below.
+  if to_regprocedure('commercial.bill_referral(uuid)') is not null then
+    for edit in reverse array_length(edits, 1)..1 loop
+      if signature is distinct from edits[edit][1] then
+        if signature is not null then
+          execute source;
+        end if;
+        signature := edits[edit][1];
+        source := pg_get_functiondef(to_regprocedure(signature));
+      end if;
+      source := replace(source, edits[edit][3], edits[edit][2]);
+    end loop;
+    execute source;
+    if exists (select 1 from (values ('commercial.bill_json(uuid)', '6928d6d97b4ab265adc493077226ec53'),
+                     ('commercial.bill_create(jsonb,text,text)', '3182ca30ad2b806073d02d360222f3c6'),
+                     ('commercial.bill_list(text,text,text,date,integer)', 'b552b51876dad0b20a039e711aed66e7'),
+                     ('commercial.outstanding(integer,integer)', 'ef8cc7adf8f88bcecef4f4119885896f'),
+                     ('commercial.hmo_receivables(uuid,integer)', 'c9f81bf8b21dd0ac3e4ab3d5f0732ae3'),
+                     ('commercial.hook_lab_work_item()', '903edbb2d3a10fc4a91610cec007349a'),
+                     ('commercial.pay_before_refusal(uuid,text,uuid)', '221e77c9fa06bab796189469f4e38c99'))
+                 made(signature, body_md5)
+                where (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure(made.signature))
+                      is distinct from made.body_md5) then
+      raise exception 'before 0187: 0189''s bodies did not go back to those of 0159, 0162 and 0188 (are these edits 0189''s?)';
+    end if;
+    drop function commercial.work_item_bill_new(uuid, text, jsonb, jsonb, uuid, text, text);
+    drop function commercial.bill_referral(uuid);
+  end if;
   if to_regprocedure('commercial.bill_payer_set(uuid,jsonb,bigint,text,text)') is not null then
     execute replace(pg_get_functiondef('commercial.bill_json(uuid)'::regprocedure), json_fragment, '');
     execute replace(pg_get_functiondef('commercial.bill_create(jsonb,text,text)'::regprocedure), create_fragment, '');

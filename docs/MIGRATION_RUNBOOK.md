@@ -786,8 +786,10 @@ file's); the columns stay. This branch's build is 0186, 0187 and 0188 together, 
 **What changes for staff.** Nothing at once: every bill reads `"payer": { "kind": "patient", ... }`, and nobody can
 name another payer until ehr-api's image with the payer route runs and the website offers the choice. Payments,
 receipts (numbers and shape, but for the bill's payer), totals, deferral and the hooks are unchanged. Pay-before
-(off until BILL-3 is signed) does not look at the payer yet; whether a bill paid by an HMO or the referring facility
-meets it is open for Ola's clinical call before 0189.
+(off until BILL-3 is signed) does not look at the payer in 0188. Ola has ruled on it (#258 7494827894, item 2; for
+medicines, her call 4 on hid-system#425, 7 December 2026), and 0189 builds it: a test whose bill the facility that
+referred it pays is not held, and a test or a medicine whose bill an HMO pays is held until that HMO's cover is recorded
+on its own line; a medicine on a bill the referring facility pays is held as before.
 
 **Before signing (the pre-sign count).** 0188 changes no row, so there is nothing to count but the size of the table
 it holds and validates: the hold grows with the number of bills (the CHECK and the two keys are validated by one read
@@ -848,3 +850,89 @@ audit rows (`commercial.bill.payer-set`) stay and name each change. 0189's undo,
 Take 0188's block out of `runtime-grants.sql` in the same change, before the next role bootstrap: with the two
 functions dropped its grant stops the bootstrap with 42883 (as for 0169's line). The ledger row stays unless 0188 is
 to be applied again.
+
+## Before 0189: referred tests (pre-sign count, release, undo)
+
+0189 (Billing 2c, the referred-test functions; the owner's answers 1, 2 and 6 of 4 December 2026, hid-system#258
+7425928204, on Ola's re-sizing 7426134847, item 4, and her clinical call in 7416009646) makes the performing laboratory
+bill a test another facility referred to it, per test as an own test; defers the bill of a referred test marked
+urgent, asap or stat (`emergency`, by the system: Ola's call 3, 7494827894) and lets pay-before hold routine referred
+tests only; makes pay-before read who pays (Ola's call 2, 7494827894, and her call 4 on medicines, hid-system#425, 7
+December 2026: a lab test is not held when the facility that referred it pays it; a test or a medicine is held when an
+HMO pays it until that HMO's cover is recorded on its own line; a medicine on a bill the referring facility pays is
+held as before); lets a lab work item be a manual bill's basis (`POST /commercial/bills`
+with `"patient": { "labWorkItemId" }`); and withholds a referred patient's name, Health ID, HMO reference and HMO
+cover approval codes from every bill read and list once the referral closes (the bill number and the Health ID's last
+4 only; HMO receivables keep the approval code for the claim). It is two owner-only helpers and
+seven bodies recreated from their definitions with md5-pinned edits (`bill_json`, `bill_create`, `bill_list`,
+`outstanding`, `hmo_receivables`, `hook_lab_work_item`, `pay_before_refusal`); no table, row, grant or code changes,
+so `runtime-grants.sql` has no 0189 block and no role bootstrap is needed. Its number is provisional (booked on #258,
+7426134847; coordinator's go, 7480712086): it ships after 0186, 0187 and 0188, on its own or with 0188, and takes the
+next free number then. Renumbering changes its sha256 only (no body names a number); the header's RENUMBERING list
+names every place. The release contract refuses the gap before it (0170-0185 not on this branch) until integration
+closes it up; that refusal in CI is expected.
+
+**0188 first.** 0189 pins `bill_json` and `bill_create` at 0188's bodies and reads 0188's payer. 0188's and 0187's
+suites run their files as written on the state before them, so on a build with 0189 they first take 0189 out, as its
+header's undo does (0189's own edits, which `dry-run-attempts.test.mjs` compares with the file's).
+
+**What changes for staff.** At a laboratory that uses billing, a test referred to it is billed when it is accepted
+(priced by its code, as an own test), and its work item's badge shows; a stat or urgent one on a bill of its own shows
+deferred (on a visit's bill it goes ahead by its priority, and the visit's other charges stay due). A test
+accepted before 0189 stays "Not billed" until the lab bills it by hand (the work item as the basis) while its referral
+is open. Once a referral closes (the route's read window ends, as lab-api's cards stop showing the patient), its bills
+show "Referred patient" and the Health ID's last 4; outstanding lists them in the group with no patient. With
+pay-before on for lab (after BILL-3 is signed), a routine test whose bill the referring facility pays, or an HMO with
+its cover of that test recorded on the test's line (`POST .../payments`, method `hmo`, `billLineId`), is collected
+without waiting for money, while its badge still reads the bill `unpaid`; naming an HMO payer with a member reference
+alone does not release it, nor does a cover of another line. With pay-before on for pharmacy, a medicine whose bill
+an HMO pays is dispensed once that HMO's cover is recorded on the medicine's own line (a cover of a test's line or of
+another medicine's does not release it); on a bill the patient or the referring facility pays it is held as before.
+
+**Before signing (the pre-sign count).** 0189 changes no row; the count is of what its first days touch: the
+referred lab tests accepted in the last 30 days (they stayed "Not billed"; only those at laboratories with payment
+settings would have been billed) and the referrals open now (a lab may bill their tests by hand until they close).
+Run on production, as the owner of schema `commercial` or any login that may read `ehr.order_routes` (its read policy
+answers every row; the payment settings' forced row security would hide theirs, so they are not joined):
+
+```sql
+select count(*) filter (where route.accepted_at > now() - interval '30 days') as referred_tests_last_30_days,
+       count(*) filter (where route.state in ('accepted', 'completed', 'cancelled') and now() < route.access_ends_at)
+         as referrals_open_now
+  from ehr.order_routes route
+ where route.kind = 'lab_request' and route.lab_work_item_id is not null;
+```
+
+Record the time and both counts in the schema declaration's evidence. Measured on throwaway PostgreSQL 16 with 0186,
+0187 and 0188 applied (fictional data), the whole file took 30-41 ms with either applier kind; no table is rewritten
+or validated, so it does not grow with the data. Outstanding (R6) reads each open lab bill's referral once per call:
+about 53 ms more at a facility with 5,000 open lab bills.
+
+**The release.**
+- The locks, taken first, NOWAIT: ACCESS SHARE on `commercial.bills`, `commercial.bill_lines`, `commercial.payments`,
+  `commercial.hmo_covers`, `commercial.facility_hmos`, `commercial.payment_settings`, `identity.patients`,
+  `identity.facilities`, `ehr.visit_queue` and `ehr.order_routes` (the tables its bodies open when they are made).
+  Only ACCESS EXCLUSIVE on one of them (DDL, VACUUM FULL), and DDL on the seven replaced functions, waits for it; every
+  read and write, every billing command and every hook goes on. Behind another session's ACCESS EXCLUSIVE on one of
+  them it tries every 100 ms for 5 seconds and refuses with its busy refusal (55P03, "0189: ... stayed busy for 5
+  seconds; nothing applied; ..."); at once when the same transaction already holds an earlier file's locks. The dry
+  run tries again; the apply does not, so run the release again at a quieter time.
+- No row is written, and no audit row at apply. It runs only inside one transaction (the runner's, or psql
+  `--single-transaction` with `ON_ERROR_STOP`). Under plain `psql -f` every step refuses in the same words and nothing
+  outside the session's `pg_temp` is made or changed
+  (`services/ehr-api/scripts/billing-referred-tests-one-transaction.test.mjs`, against a disposable server).
+- **Order:** 0189, then ehr-api's image with the basis check and the two refusals (`REFERRAL_CLOSED`,
+  `WORK_ITEM_ALREADY_BILLED`; before 0189 that image answers 503 `BILLING_UNAVAILABLE` to a bill with a work item as
+  its basis, and makes none), then the website's "Referred patient" label and the lab's "Take payment" on a referred
+  test. An older ehr-api image works on 0189's schema unchanged (it passes the bill through, with `referral`).
+  lab-api's bill badge (#403) needs nothing more: it reads `commercial.work_item_bills`, unchanged.
+- **With other files:** ADT-1's admission charges (`0172_inpatient_admission_charges.sql`, numbered at integration)
+  restates the whole of `commercial.bill_json`; whichever ships second re-pins, and ADT-1's `bill_json` must keep
+  0189's `referral` and the referral-open rule.
+
+**Undo**, owner-signed and by hand, one transaction, as the owner of schema `commercial`: the exact SQL is in the
+file's header (the lock step, then one block: step 3's edits applied backwards, each body md5-checked against 0159's,
+0162's and 0188's, the two helpers dropped; no row). `services/ehr-api/database/tests/billing-referred-tests.integration.sql`
+runs that undo word for word, and `dry-run-attempts.test.mjs` checks that it is the header's. Bills made since stay
+as they are (ordinary bills and lines). No `runtime-grants.sql` change and no bootstrap. Run 0189's undo before
+0188's. The ledger row stays unless 0189 is to be applied again.
