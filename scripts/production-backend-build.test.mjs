@@ -136,6 +136,7 @@ test('files that service tests read from outside the service select the reading 
     ['services/ocr-worker/src/reading/contract.ts',['ocr-api','ocr-worker']],
     ['services/ocr-worker/package.json',['ocr-worker']],
     ['services/identity-api/src/identity/dto/authorize-outreach.dto.ts',['identity-api','outreach-api']],
+    ['services/identity-api/src/identity/dto/support-health-id-matches.dto.ts',['identity-api','support-api']],
     ['gateway/nginx.conf.template',['outreach-api','gateway']],
     ['gateway/proxy-headers.conf',['gateway']],
     ['infra/aws/runtime/workload-issuer/issuer.mjs',['identity-api']],

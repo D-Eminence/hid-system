@@ -4,7 +4,8 @@ import { readFile, stat } from 'node:fs/promises';
 // could be a Health ID, those strings alone are checked against the Health IDs actually issued (identity-api,
 // POST /api/v1/identity/service/support/health-id-matches, migration 0109), and each issued one is replaced with
 // HEALTH_ID_PLACEHOLDER before the text reaches Lex. Anything that stops the check stops the message: support-api
-// then answers 503 and sends nothing to Lex. Nothing here logs.
+// then answers 503 and sends nothing to Lex. A message with more than MAX_CANDIDATES is answered 400 before the check
+// (server.mjs). Nothing here logs.
 
 /** Health ID characters (identity-api's HID_ALPHABET): no I, O, 0 or 1. */
 const HEALTH_ID_CHARACTERS = /^[A-HJ-NP-Z2-9]+$/;
@@ -14,6 +15,7 @@ const SEPARATOR = /^[\s\-‐-―_.:#/]$/u;
 const MAX_SEPARATORS = 3;
 /** Parts of one Health ID typed apart, at most ("AB2 CD3 EF4"). */
 const MAX_PARTS = 3;
+/** The most candidates one message may hold: as many as identity-api takes in one call (SUPPORT_HEALTH_ID_CANDIDATE_LIMIT). */
 export const MAX_CANDIDATES = 200;
 export const HEALTH_ID_PLACEHOLDER = '[Health ID]';
 const MAX_WORKLOAD_TOKEN_LENGTH = 16_384;

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
+import { MAX_CANDIDATES, healthIdCandidates } from './health-id-check.mjs';
 
 const MAX_BODY_BYTES = 2048;
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -61,6 +62,11 @@ export function supportServer(recognize, {
       const sessionId = body?.sessionId ?? randomUUID();
       if (!text || text.length > 500 || typeof sessionId !== 'string' || !SESSION_ID.test(sessionId)) {
         respond(response, 400, { code: 'INVALID_SUPPORT_MESSAGE' });
+        return;
+      }
+      // Only this message is counted: a request carries no earlier ones, so the chat goes on with a shorter message.
+      if (healthIdCandidates(text).length > MAX_CANDIDATES) {
+        respond(response, 400, { code: 'TOO_MANY_POSSIBLE_HEALTH_IDS' });
         return;
       }
       const now = Date.now();
