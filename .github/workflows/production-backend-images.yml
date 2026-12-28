@@ -40,6 +40,9 @@ jobs:
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
       has_changes: ${{ steps.matrix.outputs.has_changes }}
+      # Whether gateway/** or the gateway VEX changed since the selection base (true on any doubt), and that base.
+      gateway_inputs_changed: ${{ steps.matrix.outputs.gateway_inputs_changed }}
+      gateway_inputs_base: ${{ steps.matrix.outputs.gateway_inputs_base }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
@@ -50,6 +53,8 @@ jobs:
         run: |
           node --test scripts/production-backend-build.test.mjs
           node --test scripts/staging-backend-build.test.mjs
+          node --test scripts/tests/node-runtime-base.test.mjs
+          node --test scripts/tests/check-node-image.test.mjs
           python3 -m unittest discover -s scripts -p 'test_production*.py'
           python3 -m unittest discover -s scripts -p 'assess*runtime_test.py'
           python3 scripts/production_release_compatibility.py --repository . --baseline e078bd53a1601c1d2e533108169a96ec2e7dbd0f --candidate "$GITHUB_SHA" --output production-source-admission.json
@@ -129,6 +134,9 @@ jobs:
           node services/ehr-api/scripts/test-patient-evidence-runtime.mjs
       - name: Build ARM64 image without cloud credentials
         run: node scripts/production-backend-build.mjs build "$COMPONENT"
+      - name: Verify the Node image against node-runtime
+        if: matrix.component != 'gateway'
+        run: node scripts/check-node-image.mjs "$COMPONENT" "hid-ci/$COMPONENT:$GITHUB_SHA"
       - name: Verify updated gateway configuration and unprivileged runtime
         if: matrix.component == 'gateway'
         run: |
@@ -200,6 +208,7 @@ jobs:
             build-evidence/${{ matrix.component }}/runtime.vex.json
             build-evidence/${{ matrix.component }}/native-inventory.json
             build-evidence/${{ matrix.component }}/grype-db-status.json
+            build-evidence/${{ matrix.component }}/node-image-check.json
           retention-days: 7
           if-no-files-found: warn
       - name: Bind image archive to source, scan and SBOM
@@ -272,6 +281,7 @@ jobs:
             build-evidence/${{ matrix.component }}/grype.raw.json
             build-evidence/${{ matrix.component }}/runtime-assessment.json
             build-evidence/${{ matrix.component }}/runtime.vex.json
+            build-evidence/${{ matrix.component }}/node-image-check.json
           retention-days: 30
           if-no-files-found: error
 
@@ -303,6 +313,9 @@ jobs:
         env:
           SELECTED_COMPONENTS: ${{ needs.select.outputs.matrix }}
           EVENT_BASE_SHA: ${{ github.event.before }}
+          # Re-checked in this checkout and recorded in the approved candidate; the deploy reads it only from there.
+          GATEWAY_INPUTS_CHANGED: ${{ needs.select.outputs.gateway_inputs_changed }}
+          GATEWAY_INPUTS_BASE: ${{ needs.select.outputs.gateway_inputs_base }}
         run: |
           export BASE_SHA="${EVENT_BASE_SHA:-$(git rev-parse HEAD^)}"
           node scripts/production-deployment.mjs candidate

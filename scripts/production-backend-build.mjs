@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { join } from 'node:path';
+import { assertPassedCheck, nodeImageComponents } from './check-node-image.mjs';
 
 export const components = ['identity-api','ehr-api','lab-api','pharmacy-api','ocr-api','ocr-worker',
   'outreach-api','notification-api','notification-worker','event-dispatcher','gateway','support-api','database-migration'];
@@ -36,11 +37,19 @@ export function assertGatewayVex(ignored, vex, now=Date.now(), root=repoRoot) {
     ||JSON.stringify(Object.keys(bound).sort())!==JSON.stringify([...gatewayBoundFiles].sort())
     ||gatewayBoundFiles.some(p=>bound[p]!==current[p]))
     throw Error('Gateway changed since its OpenVEX was reviewed');
+  // A statement is either a reviewed not_affected (vulnerable_code_not_in_execute_path) or
+  // 'fixed' (no justification): the exact Alpine package's secfixes list the CVE but grype's
+  // Alpine data does not yet. Grype must have applied that same status to the match. A 'fixed'
+  // statement may only override an upstream NVD CPE match (namespace nvd:cpe, fix state not
+  // not-fixed/wont-fix), never a match from Alpine's own data, and only on libssl3 or libcrypto3.
+  const applied=(m,status)=>m.appliedIgnoreRules?.some(r=>r.namespace==='vex'&&r['vex-status']===status);
+  const cpeOnly=m=>m.vulnerability.namespace==='nvd:cpe'&&!['not-fixed','wont-fix'].includes(m.vulnerability.fix?.state)
+    &&['libssl3','libcrypto3'].includes(m.artifact.name);
   for(const m of ignored){
-    const covered=vex.statements.some(s=>s.vulnerability?.name===m.vulnerability.id&&s.status==='not_affected'
-      &&s.justification==='vulnerable_code_not_in_execute_path'&&s.products?.some(p=>p['@id']===m.artifact.purl));
-    if(m.vulnerability.severity!=='High'||m.artifact.type!=='apk'||!covered
-      ||!m.appliedIgnoreRules?.some(r=>r.namespace==='vex'&&r['vex-status']==='not_affected'))
+    const covered=vex.statements.some(s=>s.vulnerability?.name===m.vulnerability.id&&s.products?.some(p=>p['@id']===m.artifact.purl)
+      &&((s.status==='not_affected'&&s.justification==='vulnerable_code_not_in_execute_path'&&applied(m,'not_affected'))
+        ||(s.status==='fixed'&&!('justification' in s)&&applied(m,'fixed')&&cpeOnly(m))));
+    if(m.vulnerability.severity!=='High'||m.artifact.type!=='apk'||!covered)
       throw Error('Unassessed or incorrectly suppressed High/Critical finding');
   }
 }
@@ -67,11 +76,16 @@ const apiClientServices = ['ehr-api','lab-api','pharmacy-api','ocr-api','outreac
 export const maxChangedPaths = 300;
 // The selector and its test, the build and evidence scripts, the deployment
 // controller (every release redeploys through it) and repository-wide build inputs.
+// The image check that the build job runs right after each Node image build, and the
+// node-runtime contract it reads (Q304 A follow-up), are build scripts too: a change to
+// either re-checks every image. (The select job also runs their tests for every
+// component, so the workflow guard below holds them to all 13.)
 const rebuildAllPaths = new Set(['package.json','.gitattributes',runtimePolicyPath(),
   'scripts/production-backend-build.mjs','scripts/production-backend-build.test.mjs',
   'scripts/install-production-scanners.mjs','scripts/assess-production-runtime.py',
   'scripts/assess-staging-runtime.py','scripts/production-deployment.mjs',
-  'scripts/verify-production-approval.py','scripts/production_release_compatibility.py']);
+  'scripts/verify-production-approval.py','scripts/production_release_compatibility.py',
+  'scripts/check-node-image.mjs','scripts/verify-node-runtime-base.mjs']);
 const migrationOnlyScripts = new Set(['scripts/verify-migration-ledger.mjs','scripts/local-environment.mjs']);
 // The migration build step compiles ehr-api and lab-api from source and runs the
 // database rehearsal against that built output (services/ehr-api/scripts/
@@ -96,6 +110,13 @@ export const outsideTestInputs = [
   // SX-7: staff-preferences.spec.ts holds this suite to Identity's preferences and shortcuts statements.
   ['services/ehr-api/test/database/staff-preferences.integration.sql',['identity-api']],
   ['services/ehr-api/test/fixtures/order-route-cannot-complete-reasons.sql',['lab-api','pharmacy-api']],
+  // lab-api's patient-results.query.spec.ts holds its sensitive-test pattern equal to ehr-api's policy and walks
+  // the national sensitive lab tests fixture, the national tests that are not sensitive, and the names of Ola's
+  // list of 7 Dec 2026 (#258).
+  ['services/ehr-api/src/ehr/patient-records/patient-evidence.policy.ts',['lab-api']],
+  ['services/ehr-api/test/fixtures/national-sensitive-lab-tests.json',['lab-api']],
+  ['services/ehr-api/test/fixtures/national-ordinary-lab-tests.json',['lab-api']],
+  ['services/ehr-api/test/fixtures/sensitive-test-names-7-dec-2026.json',['lab-api']],
   ['services/ocr-worker/src/',['ocr-api']],
   ['services/identity-api/src/identity/dto/authorize-outreach.dto.ts',['outreach-api']],
   ['gateway/nginx.conf.template',['outreach-api']],
@@ -180,8 +201,14 @@ export function selectChanged(base, diff=gitDiff) {
 // a newer one, or a run that failed before deploying, released nothing, so its
 // changes stay in the diff until a run deploys them. A run that published but did
 // not deploy (deployment switched off) is passed over the same way. Any API error,
-// unexpected answer, no qualifying run among the newest 30, or a base that is not
+// unexpected answer, no qualifying run among the newest 100, or a base that is not
 // an ancestor of HEAD returns null, and a null base builds every component.
+// The listing is read without GitHub's status filter, which has been seen to leave
+// out finished, successful runs (run 48105312375, which deployed 0e506f02, was missing
+// from it when run 48298055754 selected, so that run diffed from d4879bb9). Runs that
+// did not finish with success are passed over here instead. The branch and event
+// filters may still leave a run out; a run missing from any listing only gives an
+// older base, which in general selects more components, not fewer.
 export const releaseBranch = 'staging-novu-ci-20261005';
 export const workflowPath = '.github/workflows/production-backend-images.yml';
 async function githubGet(suffix, env=process.env) {
@@ -199,12 +226,14 @@ export async function releasedBase(env, request=suffix=>githubGet(suffix,env), i
   try {
     if(env.GITHUB_EVENT_NAME!=='push'||env.GITHUB_REF!==`refs/heads/${releaseBranch}`) return null;
     const file=workflowPath.split('/').pop();
-    const runs=(await request(`actions/workflows/${file}/runs?branch=${releaseBranch}&event=push&status=success&per_page=30`))?.workflow_runs;
+    const runs=(await request(`actions/workflows/${file}/runs?branch=${releaseBranch}&event=push&per_page=100`))?.workflow_runs;
     if(!Array.isArray(runs)) return null;
     for(const run of runs){
       if(String(run?.id)===String(env.GITHUB_RUN_ID)) continue;
-      if(run.head_branch!==releaseBranch||run.event!=='push'||run.conclusion!=='success'||run.path!==workflowPath
+      if(run.head_branch!==releaseBranch||run.event!=='push'||run.path!==workflowPath
         ||!/^[a-f0-9]{40}$/.test(run.head_sha??'')||!Number.isInteger(run.id)||!Number.isInteger(run.run_attempt)) return null;
+      // Cancelled, failed or still running: it released nothing this selection can rely on.
+      if(run.status!=='completed'||run.conclusion!=='success') continue;
       const jobs=(await request(`actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`))?.jobs;
       if(!Array.isArray(jobs)||!jobs.some(j=>j?.name==='select'&&j.conclusion==='success')) return null;
       const deployed=jobs.some(j=>j.name==='deploy'&&j.conclusion==='success');
@@ -214,6 +243,21 @@ export async function releasedBase(env, request=suffix=>githubGet(suffix,env), i
     }
     return null;
   } catch { return null; }
+}
+// Gateway inputs (owner, 17 Dec 2026): the gateway may roll out with the services when its own inputs, gateway/**
+// and the gateway VEX, are unchanged since the selection base. Changed, or on any doubt (no base, a base that is not
+// a full commit or not an ancestor of HEAD, a failed diff), it keeps its own wave after the services. The select job
+// decides here; the candidate job re-checks the answer in its own checkout and records it in the approved candidate
+// (scripts/production_deployment.py), and the deploy reads it only from there.
+export const isGatewayInput = p => typeof p==='string' && (p.startsWith('gateway/') || p===gatewayVexPath);
+export function gatewayInputsChanged(base, diff=gitDiff, isAncestor=gitIsAncestor) {
+  const doubt={changed:true,base:null};
+  if(!/^[a-f0-9]{40}$/.test(base??'')||/^0+$/.test(base)) return doubt;
+  try { if(isAncestor(base)!==true) return doubt; } catch { return doubt; }
+  let paths;
+  try { paths=changedPaths(base,diff); } catch { return doubt; }
+  if(!Array.isArray(paths)) return doubt;
+  return {changed:paths.some(isGatewayInput),base};
 }
 export function componentConfig(c) {
   if(!components.includes(c)) throw Error('Unknown backend component');
@@ -263,7 +307,12 @@ async function main(){
     if(requested==='changed') console.error(`Selection base: ${base||'none, so every component is built'}`);
     const selected=requested==='changed'?selectChanged(base):selectComponents([],requested);
     const matrix=JSON.stringify({component:selected});
-    if(e.GITHUB_OUTPUT) writeFileSync(e.GITHUB_OUTPUT,`matrix=${matrix}\nhas_changes=${JSON.parse(matrix).component.length>0}\n`,{flag:'a'});
+    // The same base as the selection; a dispatch, which names its components, has none.
+    const gateway=gatewayInputsChanged(base);
+    console.error(`Gateway inputs: ${gateway.changed?'changed or unknown, so the gateway rolls out after the services'
+      :`unchanged since ${gateway.base}, so the gateway may roll out with the services`}`);
+    if(e.GITHUB_OUTPUT) writeFileSync(e.GITHUB_OUTPUT,`matrix=${matrix}\nhas_changes=${JSON.parse(matrix).component.length>0}\n`
+      +`gateway_inputs_changed=${gateway.changed}\ngateway_inputs_base=${gateway.base??''}\n`,{flag:'a'});
     console.log(matrix);return;
   }
   const config=componentConfig(c), source=context(), directory=e.BUILD_EVIDENCE_DIR??`build-evidence/${c}`;
@@ -306,10 +355,13 @@ async function main(){
   const gatewayVex=loadGatewayVex(c,assessment,scan);
   assertScan(scan,assessment,policy,gatewayVex);
   const gatewayIgnored=gatewayVex?highCritical(scan).length:0;
+  const nodeImage=nodeImageComponents.includes(c), nodeImageCheck=`${directory}/node-image-check.json`;
   if(mode==='pack') {
     const image=JSON.parse(run('docker',['image','inspect',local]))[0];
     if(image.Os!=='linux'||image.Architecture!=='arm64'||image.Config.Labels?.['org.opencontainers.image.revision']!==source.source_commit) throw Error('Image provenance mismatch');
     if(assessment&&assessment.image_id!==image.Id) throw Error('Assessment covers a different image');
+    // Every Node image: the check against node-runtime must have passed for exactly this image.
+    if(nodeImage) assertPassedCheck(JSON.parse(readFileSync(nodeImageCheck)),c,local,image.Id);
     run('docker',['save','--output',`${directory}/image.tar`,local]);
     if(gatewayIgnored) writeFileSync(`${directory}/gateway-runtime.vex.json`,readFileSync(gatewayVexPath));
     const receipt={schema:'hid.production-component-build/v1',...source,...config,local_tag:local,image_id:image.Id,
@@ -318,7 +370,8 @@ async function main(){
       high_critical_findings:0,raw_high_matches:assessment?.raw_high_matches??gatewayIgnored,
       assessment_sha256:assessment?hashFile(`${directory}/runtime-assessment.json`):null,
       vex_sha256:assessment?hashFile(`${directory}/runtime.vex.json`):gatewayIgnored?hashFile(gatewayVexPath):null,
-      raw_scan_sha256:hashFile(`${directory}/grype.raw.json`),deployment_authorized:false};
+      raw_scan_sha256:hashFile(`${directory}/grype.raw.json`),
+      node_image_check_sha256:nodeImage?hashFile(nodeImageCheck):null,deployment_authorized:false};
     writeFileSync(`${directory}/build.json`,JSON.stringify(receipt,null,2)+'\n');return;
   }
   if(mode!=='publish') throw Error('Unknown build operation');
@@ -331,6 +384,7 @@ async function main(){
     ||(assessment&&(receipt.assessment_sha256!==hashFile(`${directory}/runtime-assessment.json`)
       ||receipt.vex_sha256!==hashFile(`${directory}/runtime.vex.json`)))
     ||(gatewayIgnored&&receipt.vex_sha256!==hashFile(gatewayVexPath))) throw Error('Assessment evidence changed in transfer');
+  if(receipt.node_image_check_sha256!==(nodeImage?hashFile(nodeImageCheck):null)) throw Error('Image check evidence changed in transfer');
   const aws=(...args)=>JSON.parse(run('aws',[...args,'--region','eu-west-1','--output','json','--no-cli-pager']));
   if(aws('sts','get-caller-identity').Account!=='659225405023') throw Error('Wrong AWS account');
   const repo=aws('ecr','describe-repositories','--repository-names',config.repository).repositories[0];
@@ -338,6 +392,7 @@ async function main(){
   run('docker',['load','--input',`${directory}/image.tar`]);
   const image=JSON.parse(run('docker',['image','inspect',local]))[0];
   if(image.Id!==receipt.image_id||image.Architecture!=='arm64'||image.Config.Labels?.['org.opencontainers.image.revision']!==source.source_commit) throw Error('Loaded image mismatch');
+  if(nodeImage) assertPassedCheck(JSON.parse(readFileSync(nodeImageCheck)),c,local,image.Id);
   if(assessment){
     assertAssessmentBinding(assessment,c,source.source_commit,image.Id,hashFile(`${directory}/grype.raw.json`));
     run('python3',['scripts/assess-production-runtime.py',c,local,`${directory}/grype.raw.json`,`${directory}/publish-verification`],{stdio:'inherit'});

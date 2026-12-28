@@ -6,7 +6,8 @@ import {
   type IdentityActorContext,
   type IdentityFacilityAssignment,
 } from '@hid/identity-browser-client'
-import { OutreachApiProblem, outreachClient, outreachRequestContext } from '../lib/outreachApi'
+import { outreachClient, outreachRequestContext } from '../lib/outreachApi'
+import { retryable } from '../lib/outreachSyncRetry'
 import {
   acknowledgeOutreachCommand,
   clearOutreachOfflineData,
@@ -24,11 +25,6 @@ function outreachFacility(actor: IdentityActorContext): IdentityFacilityAssignme
   const allowed = actor.facilities.filter((facility) =>
     facility.permissions.includes('outreach.registration.read'))
   return allowed.find((facility) => facility.isPrimary) ?? allowed[0] ?? null
-}
-
-function retryable(error: unknown): boolean {
-  return error instanceof OutreachApiProblem ? error.retryable
-    : error instanceof TypeError || (error instanceof DOMException && error.name === 'AbortError')
 }
 
 export function useOutreach() {

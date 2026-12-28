@@ -1,3 +1,4 @@
+import { AppointmentsModule } from './appointments/appointments.module';
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { AuditInterceptor } from './audit/audit.interceptor';
@@ -28,7 +29,7 @@ import { StaffPreferencesModule } from './staff-preferences/staff-preferences.mo
   imports: [DatabaseModule, AuditModule, IntegrationModule, AuthModule, ConsentModule, IdentityModule, AdminModule, CommercialModule,
     PatientSafetyModule, PatientProfileModule, WebPushModule, OutreachOrganisersModule,
     StaffProfileModule,
-    PatientSearchModule, OpenPatientModule, StaffPreferencesModule],
+    PatientSearchModule, OpenPatientModule, AppointmentsModule, StaffPreferencesModule],
   controllers: [HealthController],
   providers: [
     { provide: APP_GUARD, useExisting: SecurityGuard },
