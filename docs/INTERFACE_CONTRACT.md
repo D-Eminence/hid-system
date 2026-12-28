@@ -8502,6 +8502,7 @@ Every limit on the path from the website to the services:
 | AWS firewall on the public load balancer (dev) | Every API request | 2,000 requests in 5 minutes per connecting address, then blocked (AWS's default 5-minute window; the rule sets no other) | Yes | `infra/terraform/modules/application/ingress.tf:380-401,403-407` (dev) |
 | Gateway | Patient record chat `POST /api/v1/ehr/me/chat` and support chat `POST /api/v1/support/chat` | 6 a minute per address, 2 extra at once, then `429` | No | `gateway/nginx.conf.template:1,103-120` |
 | Gateway | Staff record chat `POST /api/v1/ehr/patients/:patientId/chat` | 20 a minute per address, 5 extra at once, then `429` | No | `gateway/nginx.conf.template:12,140-148` |
+| Gateway | The page a card link opens, `/api/v1/card-share/*` (section 59) | `code` and `verify` 60 a minute per address, 20 extra at once; its other routes 120 a minute, 30 extra at once; then `429` | No: no drawer reads them | `gateway/nginx.conf.template`, zones `hid_card_code` and `hid_card_view` |
 | Identity | Health ID lookups answered `404` (no such patient, or a patient this facility may not see) | 30 in 10 minutes per staff account, then `404` for 10 minutes (never `429`). A lookup that opens a patient, or is refused with `403`, is not counted. | No | `services/identity-api/src/identity/patient-lookup-miss.service.ts:15-26,53` |
 | Identity | Order destination search `GET /api/v1/identity/order-destinations` | 60 an hour per staff membership, then `429` | No: it is a typed search, not re-read when a drawer closes | `services/identity-api/src/identity/order-destinations.controller.ts:17`; `order-destinations.service.ts:44-46,78` |
 | Identity | Emergency access activation | Database limit, then `429 EMERGENCY_RATE_LIMITED` | No | `services/identity-api/src/consent/consent.service.ts:425-430` |
@@ -15019,6 +15020,7 @@ couldn't email it, so nobody can open it.").
 |---|---|---|
 | 400 | `CARD_SHARE_EMAIL_INVALID` | Enter an email address like name@example.com. |
 | 400 | `CARD_SHARE_OWN_EMAIL` | That's your own email address. To see your card, open it in Health ID. |
+| 400 | `CARD_SHARE_DESTINATION_NOT_ALLOWED` | A demo or QA test account can only send its card to the Health ID test mailboxes. (a patient of the sealed demo or QA tenant only, as for emergency contacts; nothing is written or sent) |
 | 400 | `VALIDATION_FAILED` | a bad `scope`, `duration` or `label`, or an unknown field (with `errors[{field, messages}]`) |
 | 400 | `IDEMPOTENCY_KEY_REQUIRED` | (missing or malformed key) |
 | 403 | `PATIENT_RECENT_AUTH_REQUIRED` | For your security, sign out, sign in again, and send it within 10 minutes. |
@@ -15043,9 +15045,25 @@ The page is `<patient site>/card#<token>` (production
 characters) travels only in POST bodies. Every POST checks `Origin` (403
 `ORIGIN_DENIED`). Cookies are `HttpOnly; Secure; SameSite=Strict;
 Path=/api/v1/card-share`; the routes never read a patient or staff session.
-The page and the API are on different origins, so identity-api and ehr-api
-allow the request header `X-Card-View` in their CORS answer (with
-credentials).
+The page calls its own host's `/api/v1`, which the site's Worker passes on,
+so the calls are same-origin. Where a page and the API are on different
+origins (local work), identity-api and ehr-api allow the request header
+`X-Card-View` in their CORS answer, with credentials.
+
+Limits: a link has its own (the tables below), kept in the database whatever
+address asks. The gateway adds a flood guard per client address, wide enough
+for a hospital's network or a phone network that shares one address, in step
+with sign-up's network limit (1,000 in 15 minutes, `PATIENT_SIGNUP_NETWORK_MAX`):
+`code` and `verify` together 60 a minute, 20 more at once; `view`,
+`records`, `end-view`, `stop` and `availability` together 120 a minute, 30
+more at once. Past it the gateway answers its own `429`, without `code` or
+`retryAfterSeconds`. A request the gateway refuses, or one whose Turnstile
+check fails, takes nothing from a link's own limits.
+
+Behind the gateway a 502, 503 or 504 on the Identity routes here, Identity's
+own `CARD_SHARE_UNAVAILABLE` and `TURNSTILE_*` 503 included, reads
+`503 UPSTREAM_UNAVAILABLE`, as on every Identity route. On `records`
+(ehr-api) only a 502 or 504 does.
 
 `GET /api/v1/card-share/availability` → 204 while on.
 
@@ -15064,7 +15082,7 @@ E6 goes after the answer.
 | 410 | `CARD_SHARE_ENDED` | This card is no longer shared. (unknown, ended and expired links alike) |
 | 429 | `CARD_SHARE_LOCKED` + `retryAfterSeconds` | Too many wrong codes. Try again in {n} minutes. |
 | 429 | `CARD_SHARE_CODE_LIMITED` + `retryAfterSeconds` | Too many codes asked for. Try again later. (1 a minute, 3 an hour, 6 a Lagos day per link) |
-| 429 | (gateway) | 10 a minute per connection on `code` and `verify` |
+| 429 | (gateway) | 60 a minute per client address, `code` and `verify` together |
 
 `POST /api/v1/card-share/verify` `{ token, code }` (with that link's
 `hid_card_code_…` cookie, cleared on success; other links' cookies are left)
@@ -15111,9 +15129,12 @@ view's cookie → 200, every key always present:
 ```
 
 "Card only": `healthProfile` has the blood group, genotype and allergies and
-every other list is empty. "Card and records": completed visits, signed or
-amended notes (current revision), the imported history (files carry `id`,
-`fileName` and `mediaType` only: nothing opens in v1), the imported profile,
+every other list is empty. "Card and records": completed visits (each with
+`importedPaperRecords`, as `GET /api/v1/ehr/me/records` gives it; the
+"Imported paper records" visit is listed only once it holds a signed note, as
+for the patient), signed or amended notes (current revision), the imported
+history (files carry `id`, `fileName` and `mediaType` only: nothing opens in
+v1), the imported profile,
 all six health-information fields, and the records the patient added
 (`[]` while `PATIENT_ENTRIES_ENABLED` is off; on by default, §58), active
 ones only (the read policy and the query both take `status = 'active'`, so a
@@ -15202,10 +15223,18 @@ migration.
    the processors (Amazon SES, Brevo, Cloudflare Turnstile, Sentry), and
    click and open tracking kept off on the SES configuration set and the
    Brevo account (the emails are plain text, so no link is rewritten).
-2. The owner signs the 0182 declaration and it is applied before these
-   images run; an image on a database without 0182 needs
-   `CARD_LINKS_ENABLED=false` until it is.
-3. The website's receiver page, the patient's pages and its flag ship.
-4. No key is set: `CARD_LINKS_ENABLED` is on by default in notification-api,
+2. The owner signs the 0181 and 0182 declarations and both are applied, in
+   that order, before these images run; an image on a database without 0182
+   needs `CARD_LINKS_ENABLED=false` until it is.
+3. notification-api and ehr-api ship before identity-api, or with it:
+   identity-api is the one that sends links. Behind an older
+   notification-api a link reads `not_sent` (nobody can open it), and behind
+   an older ehr-api an opened card shows no records.
+4. The website's receiver page and the patient's pages ship together, before
+   or after these images: until identity-api serves them, the list and
+   `availability` answer 404 and the pages stay hidden, and until the website
+   has them nobody is offered a card to send. A website that does not know
+   the Activity actions leaves them out (above).
+5. No key is set: `CARD_LINKS_ENABLED` is on by default in notification-api,
    ehr-api and identity-api. `CARD_LINKS_ENABLED=false` switches a service
    off (identity-api first, then ehr-api, then notification-api).
