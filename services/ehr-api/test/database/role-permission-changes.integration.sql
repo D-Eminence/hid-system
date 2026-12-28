@@ -77,14 +77,16 @@ $$;
 grant execute on function pg_temp.expect(text, text, text) to public;
 
 -- A role's permissions as one sorted, space-separated line. The two
--- appointment codes of a later file (0155, APPT-1) and the four emergency
--- board codes of a later file (0164, ED-1) are left out here and checked on
--- their own in 1l and 1m.
+-- appointment codes of a later file (0155, APPT-1), the four emergency
+-- board codes of a later file (0164, ED-1) and the two Outreach sensitive-test
+-- codes of a later file (0171) are left out here and checked on their own in
+-- 1l, 1m and 1n.
 create function pg_temp.role_line(role text) returns text language sql as $$
   select string_agg(permission_code, ' ' order by permission_code) from auth.role_permissions
    where role_code = role and permission_code <> 'identity.patient.open-own-facility'
      and permission_code not in ('ehr.appointment.read', 'ehr.appointment.write')
-     and permission_code not like 'ehr.ed.%';
+     and permission_code not like 'ehr.ed.%'
+     and permission_code not like 'outreach.sensitive-test.%';
 $$;
 -- The twelve rows 0136 removes, the eight it adds and the three codes it creates.
 create function pg_temp.removed_present() returns integer language sql as $$
@@ -193,6 +195,15 @@ select pg_temp.expect('1m the emergency board codes: none before 0164, its thirt
      from (select permission_code as code, string_agg(role_code, ' ' order by role_code) as holders
              from auth.role_permissions
             where permission_code like 'ehr.ed.%'
+            group by permission_code) held));
+select pg_temp.expect('1n the Outreach sensitive-test codes: none before 0171, its eight rows after',
+  case when not exists (select 1 from auth.permissions where code = 'outreach.sensitive-test.read') then ''
+       else 'outreach.sensitive-test.read: clinician nurse outreach_organiser outreach_volunteer | '
+         || 'outreach.sensitive-test.write: clinician nurse outreach_organiser outreach_volunteer' end,
+  (select coalesce(string_agg(code || ': ' || holders, ' | ' order by code), '')
+     from (select permission_code as code, string_agg(role_code, ' ' order by role_code) as holders
+             from auth.role_permissions
+            where permission_code like 'outreach.sensitive-test.%'
             group by permission_code) held));
 select pg_temp.expect('1k org_admin holds neither work list (untouched)', '0',
   (select count(*)::text from auth.role_permissions

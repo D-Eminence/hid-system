@@ -11,9 +11,9 @@ const repository = join(import.meta.dirname, '..', '..')
 const dockerfile = service => readFileSync(join(repository, 'services', service, 'Dockerfile'), 'utf8')
 const targets = service => service === 'ehr-api' ? ['migration', 'runtime'] : ['runtime']
 
-test('Q304 A: the base is the 2026-11-25 Distroless Node digest less exactly libssl3t64, libzstd1 and zlib1g', () => {
+test('Q304 A: the base is the 2026-12-09 Distroless Node digest (libc6 2.41-12+deb13u6, Node 22.24.0) less exactly libssl3t64, libzstd1 and zlib1g', () => {
   assert.equal(distrolessNodeRuntime,
-    'gcr.io/distroless/nodejs22-debian13@sha256:ac59d472876898dec74a0299bda277f68805a6db49236f46157ed2c330b2db34')
+    'gcr.io/distroless/nodejs22-debian13@sha256:18cfb30cddc42315df630272b093422e18cc692168fc5c0d46b201a1735c250b')
   assert.equal(distrolessBusybox,
     'gcr.io/distroless/static-debian13@sha256:a97e59debfbb00f104068c1de7d9c6d4163abc117d437d97797ba31b14e9ce9f')
   assert.deepEqual([...removedRuntimePackages], ['libssl3t64', 'libzstd1', 'zlib1g'])
