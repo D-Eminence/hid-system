@@ -54,8 +54,11 @@ const ROWS = [
     notes: 'Done for Adaeze Okafor, call 0803 123 4567.', _internal: 'created_by' }),
   row('patient_entry', 'HIV self-test', { type: 'test', place: null, date: '2026-09-07', notes: null }),
   row('patient_entry', 'Chest X-ray', { type: 'imaging', place: 'Lagoon Imaging', date: '2026-09-08', notes: 'Clear, told to Adaeze Okafor.' }),
-  // A test or a scan that names no sensitive test in its title but states one in its notes is left out, as a Lab result
-  // whose text does is; the notes of any other type are cleaned and shown.
+  // A record of any type that names a sensitive test, condition or medicine in its notes or place, not its title, is left out.
+  ...['visit', 'test', 'imaging', 'medicine', 'diagnosis', 'vaccination', 'other'].flatMap(type => [
+    { notes: 'My HIV test was positive' }, { notes: 'I was told I have syphilis' }, { notes: 'Started tenofovir and dolutegravir' },
+    { place: 'Synthetic HIV Treatment Centre' }].map((words, index) => row('patient_entry', `Neutral ${type} ${index}`,
+    { type, place: null, date: '2026-09-07', notes: null, ...words }))),
   row('patient_entry', 'Rapid test', { type: 'test', place: null, date: '2026-09-07', notes: 'HIV-1/2 antibodies: reactive' }),
   row('patient_entry', 'Abdominal scan', { type: 'imaging', place: null, date: '2026-09-08', notes: 'Early pregnancy seen' }),
   row('patient_entry', 'Pregnancy ultrasound scan', { type: 'imaging', place: null, date: '2026-09-09', notes: null }),

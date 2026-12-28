@@ -14889,9 +14889,9 @@ that chat's next search.
   chat safety PR 1, `patient-evidence.policy.ts`) apply to it as to every
   kind: only those four fields reach the chat; the patient's identifiers are removed
   from its title, place and notes before anything reaches a model, the index
-  or saved history; a record whose title names a sensitive test, condition
-  or medicine (the same lists as the clinician's records), or a `test` or
-  `imaging` record whose notes name a sensitive test, stays out of the
+  or saved history; a record of any type whose title, place or notes name a
+  sensitive test, condition or medicine (the same lists as the clinician's
+  records) stays out of the
   patient chat (the patient still reads it in their list, and clinicians and
   the staff chat still read it); a cited `diagnosis` record, or one stating a result (an
   `imaging` record exactly as a `test` one), gets the server's follow-up
