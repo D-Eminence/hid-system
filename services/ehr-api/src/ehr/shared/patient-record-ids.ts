@@ -20,13 +20,19 @@ import type { PoolClient } from 'pg';
  *
  * A schema without 0175 has no such function (a call would fail with 42883)
  * and can hold no link either: only 0175's approve writes one. There the
- * chart patient alone is the whole answer, so each statement goes with the
- * call replaced by `(select array[$n::uuid])::uuid[]` (ownRecordOnly). Whether the
+ * chart patient alone is the whole answer, so each statement goes with
+ * `patient_id = $n::uuid` instead (ownRecordOnly). Whether the
  * function is there is asked as ehr-api asks for its other optional
  * functions, with to_regprocedure (the waiting list's record kinds, the
  * offline audit), in the statement that already opens every staff
  * transaction (DatabaseService.withTransaction, beside the session
  * settings), so it costs no round trip and holds for that transaction only.
+ *
+ * A list that stops at a limit in its index's order (the visit timeline, the
+ * chart's recent visits) asks for the linked records first (linkedRecordIds)
+ * and goes as ownRecordOnly when there is none: with an array PostgreSQL
+ * reads and checks every row of the patient before it sorts and stops, with
+ * `patient_id = $n::uuid` only the rows it answers.
  */
 
 /**
@@ -38,7 +44,8 @@ import type { PoolClient } from 'pg';
 export const PATIENT_RECORD_IDS_PRESENT_SQL = `case when has_schema_privilege('identity', 'USAGE')
              then to_regprocedure('identity.patient_record_ids(uuid)') is not null else false end`;
 
-/** The one call shape chartRecordIds writes, and the only one ownRecordOnly replaces. */
+/** The one call shape chartRecordIds writes, and the only one ownRecordOnly replaces: compared with, or by itself. */
+const RECORD_IDS_COMPARED = /= any\(\(select identity\.patient_record_ids\((\$[1-9][0-9]*)::uuid\)\)::uuid\[\]\)/g;
 const RECORD_IDS_CALL = /\(select identity\.patient_record_ids\((\$[1-9][0-9]*)::uuid\)\)::uuid\[\]/g;
 
 /**
@@ -50,9 +57,9 @@ export function chartRecordIds(parameter: number): string {
   return `(select identity.patient_record_ids($${parameter}::uuid))::uuid[]`;
 }
 
-/** The same statement on a schema without 0175: the chart patient alone. */
+/** The same statement for the chart patient alone: on a schema without 0175, or when no record is linked. */
 export function ownRecordOnly(sql: string): string {
-  return sql.replace(RECORD_IDS_CALL, (_call, parameter: string) => `(select array[${parameter}::uuid])::uuid[]`);
+  return sql.replace(RECORD_IDS_COMPARED, (_call, parameter: string) => `= ${parameter}::uuid`).replace(RECORD_IDS_CALL, (_call, parameter: string) => `(select array[${parameter}::uuid])::uuid[]`);
 }
 
 /** What the opening statement of each staff transaction found, by the transaction's client. */
@@ -79,7 +86,7 @@ export function patientRecordLink(client: PoolClient): boolean {
   return linkByClient.get(client) ?? true;
 }
 
-/** The statement to send: as written where the helper exists, else ownRecordOnly. */
+/** The statement to send: as written where the helper exists (or a record is linked), else ownRecordOnly. */
 export function linkedSql(sql: string, linked: boolean): string {
   return linked ? sql : ownRecordOnly(sql);
 }
@@ -99,8 +106,8 @@ export const LINKED_RECORD_IDS_SQL = `select coalesce(ids[2:], '{}'::uuid[])::te
 
 /**
  * The records linked to the chart (LINKED_RECORD_IDS_SQL), for a read whose
- * rows do not say whose they are; none on a schema without 0175 (no
- * statement is sent there).
+ * rows do not say whose they are, or a list that stops at a limit; none on a
+ * schema without 0175 (no statement is sent there).
  */
 export async function linkedRecordIds(client: PoolClient, chartPatientId: string): Promise<string[]> {
   if (!patientRecordLink(client)) return [];

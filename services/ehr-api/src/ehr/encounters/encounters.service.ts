@@ -11,7 +11,7 @@ import {
 import { decodeTimelineCursor, requestDigest, timelineCursorSql, timelinePage } from '../shared/clinical-context';
 import { changeReasonRequired, hasTypedReason, neverReachedBefore, resolveChangeReason } from '../shared/change-reason';
 import { ClinicalRepository, type OperationResult } from '../shared/clinical.repository';
-import { chartRecordIds, chartRecordSql, mergedReadDetails } from '../shared/patient-record-ids';
+import { chartRecordIds, chartRecordSql, linkedRecordIds, linkedSql, mergedReadDetails } from '../shared/patient-record-ids';
 import {
   beginMergedRecordCorrection, correctionRecordPatient, isChartPatient, mergedCorrectionDetails,
 } from '../shared/merged-record-correction';
@@ -156,8 +156,10 @@ export class EncountersService {
       'read_records',
       { action: 'ehr.encounter.list', resourceType: 'encounter' },
       async (client) => {
+        // Most charts have no linked record: then the list reads only the visits it answers, not all of them.
+        const linked = (await linkedRecordIds(client, patientId)).length > 0;
         const result = await client.query<EncounterRow & { cursorAt: string }>(
-          chartRecordSql(client, ENCOUNTER_LIST_SQL),
+          linkedSql(ENCOUNTER_LIST_SQL, linked),
           [patientId, context.facilityId, cursor?.sortAt ?? null, cursor?.id ?? null, query.limit + 1],
         );
         const page = timelinePage(result.rows, query.limit, scope);

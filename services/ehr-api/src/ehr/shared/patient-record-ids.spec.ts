@@ -24,8 +24,8 @@ import { LATEST_VITALS_SQL, VITAL_CORRECTIONS_SQL, VITAL_READ_SQL, VITALS_LIST_S
 import { correctionRecordSql } from './merged-record-correction';
 import { EncounterStatus } from './clinical.dto';
 import { ClinicalRepository } from './clinical.repository';
-import { chartRecordIds, chartRecordSql, forgetPatientRecordLink, linkedSql, mergedReadDetails, ownRecordOnly,
-  PATIENT_RECORD_IDS_PRESENT_SQL, patientRecordLink, rememberPatientRecordLink } from './patient-record-ids';
+import { chartRecordIds, chartRecordSql, forgetPatientRecordLink, LINKED_RECORD_IDS_SQL, linkedSql, mergedReadDetails,
+  ownRecordOnly, PATIENT_RECORD_IDS_PRESENT_SQL, patientRecordLink, rememberPatientRecordLink } from './patient-record-ids';
 
 // ID-8b (merge by link): fictional identifiers only. T is the record kept (the chart), S a record merged into it.
 const T = '123e4567-e89b-42d3-a456-426614175001';
@@ -174,13 +174,15 @@ describe('ID-8b: the helper and its fallback (shared/patient-record-ids.ts)', ()
     for (const bad of [0, -1, 1.5, Number.NaN]) expect(() => chartRecordIds(bad)).toThrow();
   });
 
-  it('on a schema without 0175 replaces each call with the chart patient alone, keeping its parameter', () => {
+  it('for the chart patient alone compares the patient itself, never an array, keeping the parameter', () => {
     for (const [, sql, parameter] of LINKED_READS) {
       const own = ownRecordOnly(sql);
       expect(own).not.toContain('identity.patient_record_ids');
-      expect(own).toContain(`any((select array[${parameter}::uuid])::uuid[])`);
+      // An array, even of one, makes PostgreSQL read and check every row of the patient before a list's limit.
+      expect(own).not.toContain('(select array[');
+      expect(own.split(`patient_id = ${parameter}::uuid`)).toHaveLength(2);
       // Nothing else changes, fromMergedRecord included (always false there).
-      expect(own.replace(`(select array[${parameter}::uuid])::uuid[]`, chartRecordIds(Number(parameter.slice(1))))).toBe(sql);
+      expect(own.replace(`= ${parameter}::uuid`, `= any(${chartRecordIds(Number(parameter.slice(1)))})`)).toBe(sql);
     }
     expect(linkedSql(RECENT_VISITS_SQL, true)).toBe(RECENT_VISITS_SQL);
     expect(linkedSql(RECENT_VISITS_SQL, false)).toBe(ownRecordOnly(RECENT_VISITS_SQL));
@@ -203,6 +205,20 @@ describe('ID-8b: the helper and its fallback (shared/patient-record-ids.ts)', ()
     const probe = PATIENT_RECORD_IDS_PRESENT_SQL.replace(/\s+/g, ' ');
     expect(probe).toBe("case when has_schema_privilege('identity', 'USAGE') "
       + "then to_regprocedure('identity.patient_record_ids(uuid)') is not null else false end");
+  });
+
+  it('the visit timeline names the chart patient alone unless a record is linked, asking first', async () => {
+    const listed = async (sourcePatientIds: string[], link?: boolean) => {
+      const { client, calls } = fakeClient((sql) => sql === LINKED_RECORD_IDS_SQL ? [{ sourcePatientIds }] : []);
+      if (link !== undefined) rememberPatientRecordLink(client, link);
+      await new EncountersService(repositoryOver(client).repository).list(context, T, { limit: 20 } as never);
+      return calls.map(({ sql }) => sql);
+    };
+    // With an array the database reads and checks each of the patient's visits before it stops at the limit.
+    expect(await listed([])).toEqual([LINKED_RECORD_IDS_SQL, ownRecordOnly(ENCOUNTER_LIST_SQL)]);
+    expect(await listed([S])).toEqual([LINKED_RECORD_IDS_SQL, ENCOUNTER_LIST_SQL]);
+    // Before 0175 there is nothing to ask.
+    expect(await listed([S], false)).toEqual([ownRecordOnly(ENCOUNTER_LIST_SQL)]);
   });
 
   it('audits viaMerge and the linked records only when a row came through the link', () => {
@@ -268,7 +284,7 @@ describe('ID-8b: reads reach a linked record; writes and the open visit today st
     expect(calls[1]!.values).toEqual([prescriptionS, T, facilityId, visitS]);
     rememberPatientRecordLink(client, false);
     await repository.encounterExistsForRead(client, visitS, T, facilityId);
-    expect(calls.at(-1)!.sql).toContain('patient_id = any((select array[$2::uuid])::uuid[])');
+    expect(calls.at(-1)!.sql).toContain('patient_id = $2::uuid');
     forgetPatientRecordLink(client);
   });
 

@@ -14,7 +14,7 @@ import { PatientRecordsController } from '../patient-records/patient-records.con
 import { PrescriptionsController } from '../prescriptions/prescriptions.controller';
 import { STAFF_SOURCE_PERMISSIONS } from '../patient-records/staff-chat-scope.service';
 import { ClinicalRepository } from '../shared/clinical.repository';
-import { rememberPatientRecordLink } from '../shared/patient-record-ids';
+import { ownRecordOnly, rememberPatientRecordLink } from '../shared/patient-record-ids';
 import { PatientVitalsController } from '../vitals/patient-vitals.controller';
 import { LATEST_VITALS_SQL } from '../vitals/vitals.service';
 import { ChartSummaryController } from './chart-summary.controller';
@@ -95,21 +95,17 @@ function setup(options: Setup = {}) {
   const rows = options.rows ?? {};
   const client = { query: jest.fn(async (sql: string, values: unknown[] = []) => {
     queries.push({ sql, values });
-    if (sql === RECENT_VISITS_SQL || sql === EMERGENCY_VISITS_SQL) return { rows: rows.visits ?? [visit] };
-    if (sql === ACTIVE_PROBLEMS_SQL) return { rows: rows.problems ?? [problem] };
-    if (sql === CURRENT_MEDICATIONS_SQL) return { rows: rows.medications ?? [medication] };
-    if (sql === OPEN_LAB_REQUESTS_SQL) return { rows: rows.labRequests ?? [labRequest] };
-    if (sql === LATEST_VITALS_SQL) return { rows: rows.vitals ?? [vitalRow] };
     if (sql === MERGED_RECORDS_SQL) return { rows: [{ sourcePatientIds: options.sourcePatientIds ?? [] }] };
-    if (options.linked === false && !sql.includes('identity.patient_record_ids')) {
-      // A schema without 0175: the same statements with the chart patient alone.
-      const own = (constant: string) => constant.replace(
-        /\(select identity\.patient_record_ids\((\$\d+)::uuid\)\)::uuid\[\]/g, '(select array[$1::uuid])::uuid[]');
-      if (sql === own(RECENT_VISITS_SQL) || sql === own(EMERGENCY_VISITS_SQL)) return { rows: rows.visits ?? [visit] };
-      if (sql === own(ACTIVE_PROBLEMS_SQL)) return { rows: rows.problems ?? [problem] };
-      if (sql === own(CURRENT_MEDICATIONS_SQL)) return { rows: rows.medications ?? [medication] };
-      if (sql === own(OPEN_LAB_REQUESTS_SQL)) return { rows: rows.labRequests ?? [labRequest] };
-      if (sql === own(LATEST_VITALS_SQL)) return { rows: rows.vitals ?? [vitalRow] };
+    // A list goes through the link only when a record is linked; else, and on a schema without 0175, it names the
+    // chart patient alone (another statement is not answered).
+    const reading = options.linked !== false && (options.sourcePatientIds ?? []).length > 0
+      ? (constant: string) => constant : ownRecordOnly;
+    if (sql === reading(RECENT_VISITS_SQL) || sql === reading(EMERGENCY_VISITS_SQL)) return { rows: rows.visits ?? [visit] };
+    if (sql === reading(ACTIVE_PROBLEMS_SQL)) return { rows: rows.problems ?? [problem] };
+    if (sql === reading(CURRENT_MEDICATIONS_SQL)) return { rows: rows.medications ?? [medication] };
+    if (sql === reading(OPEN_LAB_REQUESTS_SQL)) return { rows: rows.labRequests ?? [labRequest] };
+    if (sql === (options.linked === false ? ownRecordOnly(LATEST_VITALS_SQL) : LATEST_VITALS_SQL)) {
+      return { rows: rows.vitals ?? [vitalRow] };
     }
     if (sql.includes('from ehr.recorded_allergies')) return { rows: rows.allergies ?? [allergyRow] };
     if (sql.includes('from ehr.patient_reported_health_profiles')) return { rows: [] };
@@ -263,9 +259,9 @@ describe('EHR-C4 chart summary: sections by permission', () => {
       message: LEFT_OUT_MESSAGES.permission })));
     // A section left out is never read: not in the database, not from another service.
     const read = queries.map((query) => query.sql);
-    expect(read.includes(ACTIVE_PROBLEMS_SQL)).toBe(shown.includes('problems'));
-    expect(read.includes(CURRENT_MEDICATIONS_SQL)).toBe(shown.includes('medications'));
-    expect(read.includes(OPEN_LAB_REQUESTS_SQL)).toBe(shown.includes('openLabRequests'));
+    expect(read.includes(ownRecordOnly(ACTIVE_PROBLEMS_SQL))).toBe(shown.includes('problems'));
+    expect(read.includes(ownRecordOnly(CURRENT_MEDICATIONS_SQL))).toBe(shown.includes('medications'));
+    expect(read.includes(ownRecordOnly(OPEN_LAB_REQUESTS_SQL))).toBe(shown.includes('openLabRequests'));
     expect(read.includes(LATEST_VITALS_SQL)).toBe(false);
     expect(read.some((sql) => sql.includes('recorded_allergies'))).toBe(false);
     expect(identity.staffPatientProfile).toHaveBeenCalledTimes(shown.includes('demographics') ? 1 : 0);
@@ -345,8 +341,8 @@ describe('EHR-C4 chart summary: break-glass (emergency)', () => {
     expect(answer.leftOut).toEqual(['demographics', 'problems', 'medications', 'latestVitals', 'openLabRequests',
       'recentResults'].map((section) => ({ section, reason: 'permission', message: LEFT_OUT_MESSAGES.emergency })));
     expect(identity.authorize).toHaveBeenCalledWith(patientId, 'read_records', 'emergency', expect.anything());
-    expect(queries.map((query) => query.sql)).toContain(EMERGENCY_VISITS_SQL);
-    expect(queries.map((query) => query.sql)).not.toContain(RECENT_VISITS_SQL);
+    expect(queries.map((query) => query.sql)).toContain(ownRecordOnly(EMERGENCY_VISITS_SQL));
+    expect(queries.map((query) => query.sql)).not.toContain(ownRecordOnly(RECENT_VISITS_SQL));
     expect(identity.staffPatientProfile).not.toHaveBeenCalled();
     expect(lab.staffReleasedResults).not.toHaveBeenCalled();
     expect(progress.pharmacy).not.toHaveBeenCalled();
@@ -419,10 +415,10 @@ describe('EHR-C4 chart summary: entered in error and bounded sizes', () => {
     expect(answer.sections.problems).toMatchObject({ more: false });
     const limits = Object.fromEntries(queries.filter((query) => query.values.length === 3)
       .map((query) => [query.sql, query.values]));
-    expect(limits[RECENT_VISITS_SQL]).toEqual([patientId, facilityId, CHART_LIMITS.recentVisits + 1]);
-    expect(limits[ACTIVE_PROBLEMS_SQL]).toEqual([patientId, facilityId, CHART_LIMITS.problems + 1]);
-    expect(limits[CURRENT_MEDICATIONS_SQL]).toEqual([patientId, facilityId, CHART_LIMITS.medications + 1]);
-    expect(limits[OPEN_LAB_REQUESTS_SQL]).toEqual([patientId, facilityId, CHART_LIMITS.openLabRequests + 1]);
+    expect(limits[ownRecordOnly(RECENT_VISITS_SQL)]).toEqual([patientId, facilityId, CHART_LIMITS.recentVisits + 1]);
+    expect(limits[ownRecordOnly(ACTIVE_PROBLEMS_SQL)]).toEqual([patientId, facilityId, CHART_LIMITS.problems + 1]);
+    expect(limits[ownRecordOnly(CURRENT_MEDICATIONS_SQL)]).toEqual([patientId, facilityId, CHART_LIMITS.medications + 1]);
+    expect(limits[ownRecordOnly(OPEN_LAB_REQUESTS_SQL)]).toEqual([patientId, facilityId, CHART_LIMITS.openLabRequests + 1]);
     expect(CHART_LIMITS).toEqual({ recentVisits: 10, problems: 50, medications: 50, openLabRequests: 50,
       allergies: 200, recentResults: 10 });
   });
@@ -519,11 +515,14 @@ describe('ID-8b chart summary: records linked by a merge (MR-CHART-1)', () => {
   });
 
   it('answers no linked record when there is none (and after undo): included false, count 0, no viaMerge', async () => {
-    const { service, audit } = setup({ sourcePatientIds: [] });
+    const { service, audit, queries } = setup({ sourcePatientIds: [] });
     const answer = await service.read(contextFor(ROLES.doctor!), patientId);
     expect(answer.mergedRecords).toEqual({ included: false, count: 0 });
     const row = (audit.recordWithClient.mock.calls[0] as unknown[])[1] as { details: Record<string, unknown> };
     expect(row.details).not.toHaveProperty('viaMerge');
+    // Asked before the first list; the recent visits then stop at their limit.
+    expect(queries[0]!.sql).toBe(MERGED_RECORDS_SQL);
+    expect(queries.map((query) => query.sql)).toContain(ownRecordOnly(RECENT_VISITS_SQL));
   });
 
   it('marks a released result of a linked record by Lab\'s flag, or by the patient Lab answers', async () => {
@@ -542,7 +541,8 @@ describe('ID-8b chart summary: records linked by a merge (MR-CHART-1)', () => {
     expect(answer.mergedRecords).toEqual(NO_MERGED_RECORDS);
     expect(queries.some((query) => query.sql.includes('identity.patient_record_ids'))).toBe(false);
     // Visits, allergies, problems, medicines, latest vitals and open lab requests.
-    expect(queries.filter((query) => query.sql.includes('(select array[$1::uuid])::uuid[]'))).toHaveLength(6);
+    expect(queries.filter((query) => /patient_id = \$1::uuid/.test(query.sql))).toHaveLength(6);
+    expect(queries.some((query) => query.sql.includes('(select array['))).toBe(false);
     expect(Object.keys(answer.sections).sort()).toEqual([...CHART_SECTIONS].sort());
   });
 });
