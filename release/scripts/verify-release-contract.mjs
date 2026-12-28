@@ -682,7 +682,7 @@ export async function verifyMachineConfiguration(configuration) {
   // at integration, in release order. While that file is listed, the last file below 0210 must be exactly
   // EARN_BASE_LAST, and the numbers after it and before 0210 may be absent, and nothing else. The floor is 0209, the
   // no-self-grant rule's provisional file, listed right before 0210: E1 replaces auth.admin_change_platform_role after
-  // it, and its own exception above lets 0170-0208 be absent. So no number lies between the floor and 0210. The floor is
+  // it, and its own exception above lets 0172-0208 be absent. So no number lies between the floor and 0210. The floor is
   // pinned, not read from the files present, so a release that lacks any earlier file, 0209 included, still fails
   // here. Change EARN_BASE_LAST, deliberately, when the files before EARN-1 change (release J merging in, or 0209
   // renumbered). Renaming the file at integration ends this exception.
