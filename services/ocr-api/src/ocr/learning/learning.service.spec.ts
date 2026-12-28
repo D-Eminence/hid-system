@@ -8,6 +8,8 @@ import { OcrCorrectionCapture } from './correction-capture';
 const id = (n: number) => `it-${n.toString(16).padStart(16, '0')}`;
 const reading = (name: string) => ({ contract: 'hid-paper-reading-v2', items: [{ id: id(1), kind: 'medicine',
   asWritten: name, plain: 'x', fields: { name, strength: '500 mg', frequency: 'tds' } }] });
+const labReading = (test: string, value: string) => ({ contract: 'hid-paper-reading-v2', items: [{ id: id(1),
+  kind: 'lab_result', asWritten: 'x', plain: 'x', fields: { test, value } }] });
 const FACILITY = '10000000-0000-4000-8000-000000000001';
 const OTHER_FACILITY = '10000000-0000-4000-8000-000000000002';
 const review = (payload: unknown, overrides: Record<string, unknown> = {}) => ({ jobId: 'job-1',
@@ -169,7 +171,16 @@ describe('OCR learning service', () => {
       review(reading('Amoxicilin'), { reason: 'Copied from the ART clinic card' }),
       // A brand only the medicine list knows, and a sensitive review of a reading that could not be loaded.
       review(reading('Amoxicilin'), { corrections: [{ itemId: id(1), field: 'medicationText', newValue: 'Truvada' }] }),
-      review(undefined, { acceptedFields: { content: 'HIV clinic' } })]) {
+      review(undefined, { acceptedFields: { content: 'HIV clinic' } }),
+      // A laboratory line whose test and result say it only together: as read, as saved, and as validated.
+      review(labReading('Hb', 'AS')),
+      review(labReading('Hb', 'A5'), { targetDomain: 'LAB', acceptedFields: { observations: [{ itemId: id(1), testName: 'Hb',
+        valueText: 'AS' }] } }),
+      review(labReading('Hb', 'A5'), { validatedPayload: labReading('Hb', 'AS') }),
+      // And where a correction's own new value is the only place it is written (0174 keeps that value).
+      review(labReading('Hb', 'A5'), { acceptedFields: { retention: 'source-document' }, corrections: [{ itemId: id(1),
+        field: 'result', newValue: 'AS', changeReason: 'misread' }] }),
+      review(labReading('Hh', 'AS'), { acceptedFields: {}, corrections: [{ itemId: id(1), field: 'test', correctedValue: 'Hb' }] })]) {
       const db = refusing();
       await capturing().learnFromReview(db.transaction, args);
       expect(db.sqls()).toEqual(FORGET);

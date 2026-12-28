@@ -135,14 +135,17 @@ itself: 5 identical corrections, 3 staff, no conflict; a platform rule needs 2
 facilities. A rule retires itself after 3 not taken in its last 10 showings, or
 at one correction of its key to another value. Rules for a strength, a
 frequency or a unit are counted and never shown (`SHOWN_FIELDS`): a rule does not
-know how often the same reading was right.
+know how often the same reading was right. A name or test is answered only with the
+right spelling, one letter out, of the word that was read (`rightSpelling`), never
+with another medicine or test.
 
 On the extractions read, an item may carry `suggestion` ("Possibly X? Check
-the paper"). The saved value never changes and the suggestion never goes into
-the reader's prompt.
+the paper") while the job is `awaiting_validation`. The saved value never changes and
+the suggestion never goes into the reader's prompt.
 
 A reading holding any item or page line of a sensitive class
-(`sensitive-classes.ts`, versioned) teaches nothing and shows nothing. A review
+(`sensitive-classes.ts`, versioned) teaches nothing and shows nothing; the lines of a
+page, and a lab line's test with its result (`labLines`, `correctedLabLines`), are also read as one text. A review
 holding anything sensitive (accepted or refused fields, the validated payload,
 corrections, reason, the names of their fields) teaches nothing, and a sensitive value is never suggested. A listed sensitive
 medicine is found one letter out or split in two as well, on page lines too, and

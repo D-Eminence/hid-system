@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import {
   itemReviews, itemSuggestions, linkedFieldPairs, listValue, observationsFor, plainValue, readDigest, readForm, readKey,
   readRoute, showingsFor, suggestionKeys, displayedSuggestions, readingFacts, hasItemCorrections, DOSE_CHECK_REASONS,
-  readingWasLoaded, respelledFields, type FieldPair, type LearningField,
+  readingWasLoaded, respelledFields, rightSpelling, type FieldPair, type LearningField,
 } from './learning';
 import { DIAGNOSIS_ENTRIES, ICD11_TITLES } from './lists/diagnosis-list';
 import { DRUG_ENTRIES } from './lists/drug-list';
@@ -535,7 +535,7 @@ describe('what the reader could not read is no value (D1)', () => {
     }
   });
   it.each(markers)('nor a test or a unit read as %s', (marker) => {
-    const reading = payload([lab(1, { test: marker, unit: marker }), lab(2, { test: 'Zeta', unit: marker })]);
+    const reading = payload([lab(1, { test: marker, unit: marker }), lab(2, { test: 'Urinalisis', unit: marker })]);
     expect(suggestionKeys(reading).map((key) => key.field)).toEqual(['test']);
   });
   it('a word the reader guessed ("Cefuroxime?") is the word', () => {
@@ -546,18 +546,52 @@ describe('what the reader could not read is no value (D1)', () => {
 
 describe('a right reading is not questioned (D3)', () => {
   it('never looks up or shows a strength or a frequency, whatever rule there is', () => {
-    const reading = payload([medicine(1, { name: 'Zentoprilax', strength: '5mg', frequency: 'od' })]);
+    const reading = payload([medicine(1, { name: 'Amoxicilin', strength: '5mg', frequency: 'od' })]);
     expect(suggestionKeys(reading).map((key) => key.field)).toEqual(['name']);
-    const strength = { field: 'strength' as const, readDigest: readDigest('strength', '5mg'), contextDigest: beside('zentoprilax'),
+    const strength = { field: 'strength' as const, readDigest: readDigest('strength', '5mg'), contextDigest: beside('amoxicilin'),
       ruleId: 'r', scope: 'platform' as const, value: '10mg' };
-    expect(itemSuggestions([{ ...strength, itemId: id(1) }], [strength]).size).toBe(0);
+    expect(itemSuggestions([{ ...strength, itemId: id(1), spelling: '10mg' }], [strength]).size).toBe(0);
     expect(displayedSuggestions([{ itemId: id(1), ruleId: 'r', field: 'strength', value: '10mg' }], reading).size).toBe(0);
   });
   it('nor a name or test the lists have as it was read, guess mark or not', () => {
     expect(suggestionKeys(payload([medicine(1, { name: 'Atenolol' }), medicine(2, { name: 'Tab. Amoxil' }), medicine(3, { name: 'Cefuroxime?' }),
       lab(4, { test: 'FBC', unit: 'g/dL' })]))).toEqual([]);
-    expect(suggestionKeys(payload([medicine(1, { name: 'Atenolo' }), lab(4, { test: 'FCB', unit: 'gdl' })]))
+    expect(suggestionKeys(payload([medicine(1, { name: 'Atenolo' }), lab(4, { test: 'Urinalisis', unit: 'gdl' })]))
       .map((key) => key.field)).toEqual(['name', 'test']);
+  });
+  const ruleFor = (field: 'name' | 'test', read: string, value: string) => ({ field, readDigest: readDigest(field, readKey(field, read)),
+    contextDigest: null, ruleId: 'r', scope: 'platform' as const, value });
+  /** What is shown, looked up as the service does, beside one name or test when a rule holds a value for that very reading. */
+  const shownFor = (field: 'name' | 'test', read: string, value: string): string | null => {
+    const reading = payload([field === 'name' ? medicine(1, { name: read }) : lab(1, { test: read })]);
+    return itemSuggestions(suggestionKeys(reading), [ruleFor(field, read, value)]).get(id(1))?.value ?? null;
+  };
+  it.each([['Ramipril', 'Lisinopril'], ['Hydroxyzine', 'Hydralazine'], ['Adrenalin', 'Epinephrine'], ['Prednisone', 'Prednisolone'],
+    ['Esomeprazole', 'Omeprazole'], ['Asprin', 'Acetylsalicylic acid'], ['Lignocain', 'Lidocaine'], ['Nifedipine Retard', 'Nifedipine'],
+    ['Lonart DS', 'Lonart'], ['Zentoprilax', 'Amoxicillin'], ['Cefepime', 'Cefixime'], ['Cefipime', 'Cefixime'],
+    ['Ferrous fumarate', 'Ferrous sulfate'], ['Amoxicilin', 'Ampicillin'], ['Vitamin D', 'Vitamin e']])(
+    'a right name no list has is never answered with another: %s, %s', (read, value) => {
+      expect(shownFor('name', read, value)).toBeNull();
+      expect(rightSpelling('name', read)).not.toBe(value);
+    });
+  it.each([['Uric acid', 'Creatinine'], ['PT', 'Prothrombin time and inr'], ['HbA2', 'Hba1c'], ['Troponin', 'Prostate-specific antigen'],
+    ['Haematocrt', 'Packed cell volume'], ['FCB', 'Full blood count'], ['Creatine', 'Creatinine'], ['Creatinne', 'Creatinine']])(
+    'nor a right test: %s, %s', (read, value) => {
+      expect(shownFor('test', read, value)).toBeNull();
+      expect(rightSpelling('test', read)).not.toBe(value);
+    });
+  it.each([['name', 'Amoxicilin', 'Amoxicillin'], ['name', 'Amoxicilin?', 'Amoxicillin'], ['name', 'Tab Atenolo', 'Atenolol'],
+    ['name', 'Tab Amoxicilin 500mg', 'Amoxicillin'], ['name', 'Supp Paracetmol 125 mg', 'Paracetamol'], ['name', 'Augmentn 625', 'Augmentin'],
+    ['name', 'Cefixim', 'Cefixime'], ['name', 'Ferous sulphate', 'Ferrous sulfate'], ['name', 'Tab Ferrous sulphte 200mg', 'Ferrous sulfate'],
+    ['name', 'Magnesium sulphat', 'Magnesium sulfate'],
+    ['test', 'Urinalisis', 'Urinalysis'], ['test', 'Lipid profil', 'Lipid profile']] as const)(
+    'a misspelling is still answered with its right spelling: %s %s, %s', (field, read, value) => {
+      expect(shownFor(field, read, value)).toBe(value);
+    });
+  it('and a claim that anything was shown beside a name nothing is shown for is no showing of any rule', () => {
+    const claim = (read: string, value: string) => displayedSuggestions([{ itemId: id(1), ruleId: 'r', field: 'name', value }],
+      payload([medicine(1, { name: read })])).size;
+    expect([claim('Ramipril', 'Lisinopril'), claim('Adrenalin', 'Epinephrine'), claim('Amoxicilin', 'Amoxicillin')]).toEqual([0, 0, 1]);
   });
 });
 
@@ -637,6 +671,9 @@ describe('a review too large to look at teaches nothing (P6)', () => {
     const medications = many.map((item) => ({ itemId: item.id, medicationText: 'Amoxicillin' }));
     expect(linkedFieldPairs('PHARMACY', { medications }, payload(many))).toEqual([]);
     expect(linkedFieldPairs('PHARMACY', { medications: medications.slice(0, 200) }, payload(many))).toHaveLength(600);
-    expect(suggestionKeys(payload(many))).toHaveLength(500);
+    const started = performance.now();
+    expect(suggestionKeys(payload(many))).toEqual([]);
+    expect(suggestionKeys(payload(many.map((item, n) => medicine(n, { ...item.fields, name: `Amoxicilin ${n}` }))))).toHaveLength(500);
+    expect(performance.now() - started).toBeLessThan(1_000);
   });
 });

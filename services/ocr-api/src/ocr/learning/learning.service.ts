@@ -5,7 +5,7 @@ import {
   readingWasLoaded, respelledFields, showingsFor, suggestionKeys, type CorrectedField, type ItemSuggestion,
   type LearningField, type Observation, type ReadingKey, type RuleSuggestion, type Showing, type ShownSuggestion,
 } from './learning';
-import { Pacer, readingParts, sensitivityOf } from './sensitivity-check';
+import { correctedLabLines, Pacer, readingParts, savedLabLines, sensitivityOf } from './sensitivity-check';
 import { OcrCorrectionCapture } from './correction-capture';
 
 /** The SQLSTATE of a database error, or a fixed code: the only thing ever logged (no text, no values). */
@@ -157,7 +157,8 @@ export class OcrLearningService {
       await pacer.pause();
       const loaded = readingWasLoaded(review.payload);
       const found = await sensitivityOf([...readingParts(review.payload), review.acceptedFields, review.rejectedFields,
-        review.validatedPayload, review.reason, review.corrections,
+        review.validatedPayload, savedLabLines(review.acceptedFields, review.validatedPayload), review.reason,
+        review.corrections, correctedLabLines(review.corrections, review.payload, review.acceptedFields),
         observations.map((observation) => observation.suggestValue)]);
       if (!loaded || found === 'too_large') {
         this.logger.warn(JSON.stringify({ event: loaded ? 'ocr.learning.review_too_large'

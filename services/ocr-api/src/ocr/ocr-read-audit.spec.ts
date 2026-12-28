@@ -10,6 +10,7 @@ import type { LabApiService } from '../integrations/lab-api.service';
 import type { PharmacyApiService } from '../integrations/pharmacy-api.service';
 import type { OcrPublicationSwitch } from './ocr-publication-switch';
 import type { OcrReadingSwitch } from './ocr-reading-switch';
+import type { OcrLearningService } from './learning/learning.service';
 import { OcrService } from './ocr.service';
 
 const context = {
@@ -61,6 +62,8 @@ interface Options {
   extractionRows?: Record<string, unknown>[];
   outboxError?: Error;
   publicationPaused?: boolean;
+  /** Stands in for the learning service. */
+  learning?: Partial<OcrLearningService>;
   publishLost?: boolean;
   replayed?: Record<string, unknown>;
   claimRefused?: boolean;
@@ -160,7 +163,8 @@ function harness(options: Options = {}) {
   const service = new OcrService(database, identity, audit, ehrApi,
     (options.labApi ?? {}) as LabApiService, {} as PharmacyApiService,
     { enabled: options.publicationPaused !== true } as OcrPublicationSwitch,
-    { aiReadingOn: options.aiReadingOn === true } as OcrReadingSwitch);
+    { aiReadingOn: options.aiReadingOn === true } as OcrReadingSwitch,
+    ...(options.learning ? [options.learning as OcrLearningService] : []));
   return { service, clients, database, audit, identity, ehrApi, order };
 }
 
@@ -419,6 +423,16 @@ describe('A source the OCR worker deleted after 7 days (migration 0112)', () => 
         'ocr-create-key-000099', context)).rejects.toMatchObject({ code: 'DOCUMENT_SOURCE_DELETED' });
       const statements = built.clients.flatMap((client) => (client.query as jest.Mock).mock.calls.map(([sql]) => String(sql)));
       expect(statements.filter((sql) => /^\s*(insert|update)\b/i.test(sql))).toEqual([]);
+    }
+  });
+
+  it('asks for suggestions only while the reading waits for its review', async () => {
+    for (const [status, times] of [['awaiting_validation', 1], ['validated', 0], ['rejected', 0]] as const) {
+      const suggestionsFor = jest.fn(async () => new Map());
+      const { service } = harness({ jobRow: { ...job, status }, learning: { suggestionsFor },
+        extractionRows: [extractionRow({ ...v2Payload() })] });
+      await service.listExtractions(jobId, context);
+      expect([status, suggestionsFor.mock.calls.length]).toEqual([status, times]);
     }
   });
 

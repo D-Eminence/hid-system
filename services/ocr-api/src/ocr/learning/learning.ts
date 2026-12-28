@@ -16,14 +16,17 @@
  * What is never shown (review of 2026-12-28). A rule knows how often a reading was wrong, never how often the same
  * reading was right, so it can question a right one. A strength, a frequency or a unit (another one is another
  * amount) is therefore only counted, never suggested (SHOWN_FIELDS, and 0173's ocr.reading_suggestions), and no name with
- * an amount in it is either; and a name or test the lists know is never questioned (isKnown). What is left to suggest is a
- * list's own name for one no list knows ("Amoxicilin").
+ * an amount in it is either; and a name or test the lists know is never questioned (isKnown). Nor is a name no list knows
+ * answered with another one: it may be a medicine or test the lists do not have, read rightly ("Ramipril"). What is left to
+ * suggest is the list's own spelling, one letter out, of the very word that was read (rightSpelling): "Amoxicillin" beside
+ * "Amoxicilin". A rule to any other value is counted and never shown.
  */
 import { createHash } from 'node:crypto';
-import { listedDrug, listedLabTest, SALT_WORDS } from './listed-names';
+import { listedDrug, listedLabTest, respelledDrug, respelledLabTest, SALT_WORDS, withoutSalts } from './listed-names';
 import { listKey } from './lists/diagnosis-list';
 import { normaliseDrugName, UNLISTED_LOOKALIKES } from './lists/drug-list';
 import { UNLISTED_LAB_LOOKALIKES } from './lists/lab-list';
+import { withinFuzzyThreshold } from './lists/list-match';
 import { endSigns, FREQUENCY_TABLE, normFrequency, normName, normStrength, normText } from '../quality/normalise';
 import { valueIsSensitive } from './sensitive-classes';
 
@@ -281,9 +284,39 @@ function isKnown(field: LearningField, value: string): boolean {
   const read = withoutGuess(value);
   if (listed(field, value) !== null || listed(field, read) !== null) return true;
   if (field === 'test') return LAB_LOOKALIKES.has(listKey(read));
-  const name = normaliseDrugName(read).split(' ').filter((word) => !/\d|^(?:mcg|mg|g|ml|iu)$/.test(word) && !SALT_WORDS.has(word)
-    && !FORM_OF_WORD.has(word) && !ROUTE_OF_WORD.has(word)).join(' ');
+  const name = nameAlone(read, /\d|^(?:mcg|mg|g|ml|iu)$/);
   return LOOKALIKES.has(name) || listedDrug(name) !== null;
+}
+
+/** A medicine's name without the form, route, salt and amount written beside it. */
+const nameAlone = (name: string, amounts: RegExp): string => normaliseDrugName(name).split(' ').filter((word) => !amounts.test(word)
+  && !SALT_WORDS.has(word) && !FORM_OF_WORD.has(word) && !ROUTE_OF_WORD.has(word)).join(' ');
+
+/**
+ * The one value that may be suggested beside a name or test as read: the list's own spelling of the very word that was
+ * read, one letter out by the reading lists' strict matching (same first letter, same numbers and short words, six letters
+ * or more, one listed name only and no real one near it that the lists do not have), whatever form, route, salt or amount
+ * stands beside it. Null for anything further off, which may be another medicine or test read rightly ("Uric acid"), and
+ * where the list has the word under another name ("Adrenalin" is not on the paper as "Epinephrine").
+ */
+export function rightSpelling(field: LearningField, value: string): string | null {
+  const read = withoutGuess(value);
+  if (field === 'test') {
+    const title = respelledLabTest(read);
+    return title !== null && withinFuzzyThreshold(listKey(read), listKey(title)) ? capitalise(title) : null;
+  }
+  if (field !== 'name') return null;
+  // "B12" is part of a name, "500mg" and "500" are not.
+  for (const name of [normaliseDrugName(read), nameAlone(read, /^\d*(?:mcg|mg|g|ml|iu)?$/)]) {
+    const match = respelledDrug(name);
+    if (match === null) continue;
+    const listedName = match.brand ?? match.generic;
+    // "Sulphate" is "sulfate" ("Ferous sulphate": Ferrous sulfate).
+    return [name, withoutSalts(name), name.replace(/sulph/g, 'sulf')]
+      .some((one) => withinFuzzyThreshold(one, normaliseDrugName(listedName)))
+      ? capitalise(listedName) : null;
+  }
+  return null;
 }
 
 /** The form and route words before a medicine's name ("Inj", "IV"), in one spelling; the name's last word is its own. */
@@ -630,8 +663,8 @@ export function observationsFor(pairs: readonly FieldPair[], reviews: ReadonlyMa
   return [...byKey.values()].slice(0, 200);
 }
 
-/** One key of a reading to look a suggestion up for, with the item and field it belongs to. */
-export interface SuggestionKey extends ReadingKey { itemId: string }
+/** One key of a reading to look a suggestion up for, with its item and the only value it may show (rightSpelling). */
+export interface SuggestionKey extends ReadingKey { itemId: string; spelling: string }
 
 /** The fields a suggestion may be shown for: never an amount, its unit or how often (the header says why). */
 export const SHOWN_FIELDS: ReadonlySet<LearningField> = new Set<LearningField>(['name', 'test']);
@@ -639,15 +672,19 @@ export const SHOWN_FIELDS: ReadonlySet<LearningField> = new Set<LearningField>([
 const MAX_ITEMS = 500;
 const MAX_KEYS = 500;
 
-/** The keys of one item a suggestion may be shown for: a name or test the lists know is never questioned. */
+/**
+ * The keys of one item a suggestion may be shown for: a name or test one letter out from a listed one. One the lists know
+ * is never questioned, and one they do not know, and have nothing for, is not looked up.
+ */
 function keysOfItem(item: ReadingItemLike): SuggestionKey[] {
   const keys: SuggestionKey[] = [];
   if (item.id === null || !Object.hasOwn(READ_FIELDS, item.kind)) return keys;
   for (const [field, name] of READ_FIELDS[item.kind] ?? []) {
     const read = item.fields[name];
     if (!SHOWN_FIELDS.has(field) || !wasRead(read) || isKnown(field, read)) continue;
-    const key = keyOf(field, name, item.fields);
-    if (key) keys.push({ itemId: item.id, ...key });
+    const spelling = rightSpelling(field, read);
+    const key = spelling === null ? null : keyOf(field, name, item.fields);
+    if (spelling !== null && key !== null) keys.push({ itemId: item.id, spelling, ...key });
   }
   return keys;
 }
@@ -676,9 +713,10 @@ export function itemSuggestions(keys: readonly SuggestionKey[], rules: readonly 
   const shown = new Map<string, ItemSuggestion>();
   for (const key of keys) {
     const rule = byKey.get(keyText(key));
-    // Only a list's own name is ever suggested, whatever a rule holds: no other text, no amount and no sensitive value.
-    if (rule && SHOWN_FIELDS.has(rule.field) && listValue(rule.field, rule.value) === rule.value
-      && !valueIsSensitive(rule.value)) {
+    // Only the list's own spelling of the word that was read is ever suggested, whatever a rule holds: no other name, no
+    // other text, no amount and no sensitive value.
+    if (rule && SHOWN_FIELDS.has(rule.field) && rule.value === key.spelling
+      && listValue(rule.field, rule.value) === rule.value && !valueIsSensitive(rule.value)) {
       shown.set(key.itemId, { field: rule.field, value: rule.value, ruleId: rule.ruleId, scope: rule.scope,
         text: `Possibly ${rule.value}? Check the paper` });
     }
@@ -696,8 +734,8 @@ export interface BoundSuggestion extends ShownSuggestion { readDigest: string; c
  * The displayed suggestions by item id (the first per item, as the website shows one per item), each bound to the
  * key of that item and field in the reviewed reading: a claim for an item or field the reading has no key for is
  * dropped, and the database accepts a showing only for a rule with exactly that key, so a client cannot record
- * showings of, or retire, a rule its reading never had. So is any claim for a field nothing is shown for. The value the
- * client says it showed decides nothing.
+ * showings of, or retire, a rule its reading never had. So is any claim for a field, name or test nothing is shown for
+ * (keysOfItem, as for the look-up). The value the client says it showed decides nothing.
  */
 export function displayedSuggestions(list: readonly ShownSuggestion[], payload: unknown): Map<string, BoundSuggestion> {
   const claims = list.slice(0, 200);

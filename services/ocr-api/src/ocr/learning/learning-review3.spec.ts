@@ -18,6 +18,9 @@ const lab = (n: number, fields: Record<string, unknown>) => ({ id: id(n), kind: 
 const payload = (...items: unknown[]) => ({ contract: 'hid-paper-reading-v2', items });
 const misread = (...fields: string[]) => itemReviews(fields.map((field) => ({ itemId: id(1), field, changeReason: 'misread' })));
 const questioned = (item: unknown) => suggestionKeys(payload(item)).length > 0;
+/** Whether what an item's name or test was read as has a key at all: only then does a correction of it teach. */
+const hasKey = (item: { kind: string }) => linkedFieldPairs(item.kind === 'medicine' ? 'PHARMACY' : 'LAB',
+  { medications: [{ itemId: id(1) }], observations: [{ itemId: id(1) }] }, payload(item)).some((pair) => pair.key !== null);
 
 describe('a mark of the reader is no value (B1)', () => {
   const marked = ['Paracetamol? (or Piracetam?)', 'Zentoprilax (or Zentoprilol?)', 'Zentoprilax (crossed out: Zeta)',
@@ -26,6 +29,7 @@ describe('a mark of the reader is no value (B1)', () => {
   it.each(marked)('"%s" as a name or a test has no key, teaches nothing and is never questioned', (value) => {
     expect(questioned(medicine(1, { name: value }))).toBe(false);
     expect(questioned(lab(1, { test: value }))).toBe(false);
+    expect([hasKey(medicine(1, { name: value })), hasKey(lab(1, { test: value }))]).toEqual([false, false]);
     const pairs = linkedFieldPairs('PHARMACY', { medications: [{ itemId: id(1), medicationText: 'Amoxicillin' }] },
       payload(medicine(1, { name: value })));
     expect(observationsFor(pairs, misread('medicationText'))).toEqual([]);
@@ -36,8 +40,8 @@ describe('a mark of the reader is no value (B1)', () => {
     expect(observationsFor(pairs, misread('strengthText'))).toEqual([]);
   });
   it('a name in brackets or with a hyphen inside is still a name', () => {
-    expect(questioned(medicine(1, { name: 'Zentoprilax (Zeta)' }))).toBe(true);
-    expect(questioned(medicine(1, { name: 'Zento-prilax' }))).toBe(true);
+    expect(hasKey(medicine(1, { name: 'Zentoprilax (Zeta)' }))).toBe(true);
+    expect(hasKey(medicine(1, { name: 'Zento-prilax' }))).toBe(true);
   });
 });
 
@@ -90,7 +94,7 @@ describe('what the lists have is never questioned (B2, S1)', () => {
     }
     const rule = { field: 'unit' as const, readDigest: readDigest('unit', 'gdl'), contextDigest: readDigest('test', 'urea'),
       ruleId: 'r', scope: 'facility' as const, value: 'g/dl' };
-    expect(itemSuggestions([{ ...rule, itemId: id(1) }], [rule]).size).toBe(0);
+    expect(itemSuggestions([{ ...rule, itemId: id(1), spelling: rule.value }], [rule]).size).toBe(0);
   });
   it('and every unit the counting knows can be stored', () => {
     expect([...LAB_UNITS].filter((unit) => listValue('unit', unit) !== unit)).toEqual([]);
@@ -100,7 +104,7 @@ describe('what the lists have is never questioned (B2, S1)', () => {
 describe('no dose through a name (S1, S2)', () => {
   const shows = (field: LearningField, value: string) => {
     const rule = { field, readDigest: readDigest(field, 'zeta'), contextDigest: null, ruleId: 'r', scope: 'platform' as const, value };
-    return itemSuggestions([{ ...rule, itemId: id(1) }], [rule]).size === 1;
+    return itemSuggestions([{ ...rule, itemId: id(1), spelling: value }], [rule]).size === 1;
   };
   it('shows a value only when it is exactly the list\'s own', () => {
     expect(['Amlodipine 10mg twice daily', 'Amlodipine 10mg', '500mg', 'bd', 'amoxicillin', 'Tab Amoxicillin', 'Fictionalol']

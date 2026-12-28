@@ -14884,7 +14884,8 @@ always counts against it. Nothing is learned from:
 - unlinked entries;
 - rejections (they are still looked at: a rejected review that shows its document
   is sensitive deletes what the document had);
-- any document whose reading holds a sensitive item or page line. The classes
+- any document whose reading holds a sensitive item or page line, or a lab line whose
+  test and result are sensitive together ("Hb" and "AS"), as read, saved or corrected. The classes
   are ARVs and HIV (PrEP and PEP included), TB, psychiatric and sickle cell,
   and, since v4, hepatitis B and C; sexually transmitted infections; pregnancy,
   pregnancy loss, fertility and contraception; sexual and domestic violence;
@@ -15046,8 +15047,9 @@ Retention:
 - Each item shows at most one suggestion.
 - The facility's rule comes before the platform's. Nothing shows at a facility
   switched off, and no platform rule shows while the platform is switched off.
-- There is no suggestion for a deleted source, for a sensitive reading, or when
-  the lookup fails, nor anywhere the review would not be recorded
+- There is no suggestion for a deleted source, for a job that no longer waits for its
+  review (once validated or rejected nobody can refuse one), for a sensitive reading, or
+  when the lookup fails, nor anywhere the review would not be recorded
   (`OCR_CORRECTION_CAPTURE`, section 57.1): a rule is switched off by staff not
   taking it, so where that is not recorded a wrong rule would stay on.
 
@@ -15060,10 +15062,19 @@ same: "g/L" can be right and be a misreading. Rules for `strength`, `frequency` 
 Nor can a dose come in through a name: no `name`, `test` or `diagnosis` rule can hold
 an amount or a how often (above), and ocr-api shows a value only where it is exactly
 the list's own. Nor is a name or test questioned that is on its list as it was read,
-with its form, salt or "(generic)" beside it. What is left
-is a name no list knows ("Amoxicilin"); a right name that no list has can still be
-questioned, with the words "Check the paper". Showing doses or units again needs the owner's
-decision and a count of the readings kept as they were.
+with its form, salt or "(generic)" beside it. Showing doses or units again needs the
+owner's decision and a count of the readings kept as they were.
+
+**A right name is never answered with another** (review of 2026-12-28). The lists do not
+have every medicine and test, so a name they do not know may be read rightly. ocr-api
+therefore shows a value only where it is the right spelling, one letter out, of the very
+word that was read, by the reading lists' own strict matching ("Amoxicilin": Amoxicillin).
+"Ramipril" or "Uric acid" is answered with nothing whatever a rule holds, and so is a
+word the list has under another name ("Adrenalin", listed as epinephrine), which is not
+what the paper says, or one as near to a real medicine the lists do not have ("Cefipime":
+cefixime is listed, cefepime is not). Such a rule is counted and switched on like any other, and never
+shown: ocr-api does not look the name up, and drops a claim that something was shown
+beside it.
 
 **What was shown** comes from the validation request, never from the rules
 found at save time (review of 2026-11-12): `POST /api/v1/ocr/jobs/:jobId/validate`
@@ -15075,7 +15086,7 @@ recorded as showings (a rule retired meanwhile is still judged). The request's
 own. Absent, nothing was shown: no showing is recorded and every
 corrected field is evidence. Each claim is
 bound to the reviewed reading's own key for that item and field (a claim for
-an item or field the reading has no key for is dropped), and
+an item or field the reading has no key for, or that nothing is shown for, is dropped), and
 `ocr.learning_after_validation(validationId, [{ ruleId, savedValue, countsIfTaken, field, readDigest, contextDigest }])`
 accepts a showing only for a rule whose own key (field, read digest and
 context digest) is exactly that (else 22023). `savedValue` is the list value saved, or

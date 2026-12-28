@@ -307,9 +307,10 @@ export class OcrService {
       for (const row of result.rows) {
         const view = projectExtraction(row, contentDeleted);
         // Learning (0173): an active rule's suggestion beside an item's field, "Possibly X? Check the paper".
-        // Never for a deleted source or a sensitive reading, nor where the review would not be recorded; nothing on
-        // failure.
-        const suggestions = contentDeleted || view.paperReading.items.length === 0 ? new Map()
+        // Only while the job waits for its review: once validated or rejected nobody can refuse it. Never for a deleted
+        // source or a sensitive reading, nor where the review would not be recorded; nothing on failure.
+        const suggestions = contentDeleted || job.status !== 'awaiting_validation' || view.paperReading.items.length === 0
+          ? new Map()
           : await this.learning.suggestionsFor(client, jobId, context.facilityId, row.structuredPayload);
         items.push(suggestions.size === 0 ? view : { ...view, paperReading: { ...view.paperReading,
           items: view.paperReading.items.map((item) => {
