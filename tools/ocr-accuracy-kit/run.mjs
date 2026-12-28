@@ -5,7 +5,7 @@
 // token usage and costs.
 //
 //   node run.mjs --i-confirm-fictional-documents --docs generated/documents --out results/real-1 \
-//     --s3-bucket demo-hospital-ocr-kit-test [--concurrency 2] [--limit 20] [--only D001,D007]
+//     --s3-bucket demo-hospital-ocr-kit-test --max-usd 60 [--sample handwritten=40,typed=20] [--concurrency 2]
 //   node run.mjs --i-confirm-fictional-documents --fake --docs generated/documents --out results/fake
 //   node run.mjs --estimate-only
 //
@@ -15,16 +15,21 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { DEFAULT_MODEL, estimate, formatEstimate, usageCost } from './lib/cost.mjs';
+import { DEFAULT_CAPS, documentReserve, estimate, formatEstimate, groupOf, optionsFromEnvironment, SPEND_FILE, SpendRecord,
+  textractCost, usageCost } from './lib/cost.mjs';
 import { FakePageModelClient, FakeTextractClient } from './lib/fake.mjs';
-import { DEFAULT_KEYS_DIR, DEFAULT_WORKER_DIR, KIT_DIR, KitError, loadKeys, parseArgs, readKitDocument } from './lib/kit.mjs';
+import { DEFAULT_KEYS_DIR, DEFAULT_WORKER_DIR, KIT_DIR, KitError, loadKeys, parseArgs, readKitDocument, sha256Hex } from './lib/kit.mjs';
 
 export const DEMO_FACILITY_ID = '00000000-0000-4000-8000-00000000d0e0';
 const CONFIRM_FLAG = 'i-confirm-fictional-documents';
 const USAGE = `usage: node run.mjs --${CONFIRM_FLAG} [--fake] [--docs DIR] [--keys DIR] [--out DIR]
        [--s3-bucket BUCKET] [--s3-prefix PREFIX] [--concurrency N] [--limit N] [--only D001,D002]
-       [--facility-id UUID] [--worker-dir DIR]
-       node run.mjs --estimate-only [--keys DIR]`;
+       [--sample handwritten=N,typed=N] [--max-usd N|none] [--facility-id UUID] [--worker-dir DIR]
+       node run.mjs --estimate-only [--sample handwritten=N,typed=N] [--only D001,D002] [--limit N] [--keys DIR]
+--sample  a fixed, balanced choice of N handwritten and N typed documents (a number or "all"); a larger sample
+          always contains the smaller one, so it can be extended later in the same --out directory.
+--max-usd the most to spend on this --out directory, over every time it is run. Exit code 4 when it stops the run.
+          A real run needs it; "--max-usd none" runs without a limit.`;
 
 export function loadWorker(workerDir = DEFAULT_WORKER_DIR) {
   const dist = path.join(workerDir, 'dist');
@@ -71,15 +76,43 @@ function addUsage(total, more) {
 }
 const zeroUsage = () => ({ inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 });
 
-/** Wraps the page client to count token usage per model (first pass and re-read are different models). */
-class CountingPageClient {
-  constructor(inner) { this.inner = inner; this.byModel = {}; }
+/** Thrown in place of a request once --max-usd is reached: the document fails and is read again on a later run. */
+class SpendingLimitError extends Error {
+  constructor() { super('SPENDING_LIMIT'); this.name = 'SpendingLimitError'; this.code = 'SPENDING_LIMIT'; }
+}
+
+/**
+ * Wraps the page client to count token usage per model, that of calls that ended in an error included, and to send
+ * nothing more once the spending limit is reached. `notReportedUsd` is the most that requests cut off mid-answer can
+ * have cost beyond what the API reported for them (it reports an answer's output only at its end).
+ */
+export class CountingPageClient {
+  constructor(inner, spending, caps) {
+    this.inner = inner; this.spending = spending; this.caps = caps; this.byModel = {}; this.notReportedUsd = 0;
+    this.stopped = false;
+  }
   async readPage(request, signal) {
-    const answer = await this.inner.readPage(request, signal);
-    const usage = (this.byModel[request.model] ??= { requests: 0, ...zeroUsage() });
-    usage.requests += 1;
-    addUsage(usage, answer.usage);
-    return answer;
+    if (this.spending?.atLimit()) { this.stopped = true; throw new SpendingLimitError(); }
+    try {
+      const answer = await this.inner.readPage(request, signal);
+      this.count(request, answer, false);
+      return answer;
+    } catch (error) {
+      if (error?.usage && error.attempts > 0) this.count(request, error, true);
+      throw error;
+    }
+  }
+  count(request, { usage, attempts }, failed) {
+    const total = (this.byModel[request.model] ??= { requests: 0, ...zeroUsage() });
+    total.requests += attempts;
+    addUsage(total, usage);
+    this.spending?.add(usageCost(request.model, usage));
+    const begun = usage.inputTokens + usage.cacheReadInputTokens + usage.cacheCreationInputTokens > 0;
+    if (request.hardPage ? request.trace?.cutAttempts > 0 : failed && begun) {
+      const cap = request.hardPage ? this.caps.hardRead : request.maxTokens ?? this.caps.call;
+      this.notReportedUsd += usageCost(request.model,
+        { ...zeroUsage(), outputTokens: Math.max(0, cap - usage.outputTokens) });
+    }
   }
 }
 
@@ -121,23 +154,27 @@ export async function withUploadedDocument(context, key, document, signal, use) 
   return { result, versionId: put.VersionId, cleanup };
 }
 
-/** One document through text reading and the AI step. Returns the payload and a text-free run record. */
-export async function processDocument(context, key, signal) {
+/**
+ * One document through text reading and the AI step. Returns the payload and a text-free run record. `spending`: add(usd)
+ * as money is used, atLimit(), and notReportedUsd, left there for the caller however the document ends.
+ */
+export async function processDocument(context, key, signal, spending = null) {
   const { worker, config, fake, docsDir, manifest, facilityId } = context;
   const started = Date.now();
   const document = readKitDocument(docsDir, key, manifest);
   const provider = new worker.textract.TextractOcrProvider(config);
-  let pageClient;
+  const caps = { call: config.OCR_AI_MAX_TOKENS ?? DEFAULT_CAPS.call,
+    hardRead: config.OCR_AI_HARD_PAGE_MAX_TOKENS ?? DEFAULT_CAPS.hardRead };
+  const pageClient = new CountingPageClient(fake ? new FakePageModelClient(key) : context.claudeClient, spending, caps);
+  spending?.add(textractCost(key.pages, config.OCR_TEXTRACT_FEATURES ?? 'text'));
   let text;
   let s3VersionId = null;
   let s3Cleanup = null;
   if (fake) {
     provider.client = new FakeTextractClient(key, worker.textractSdk);
-    pageClient = new CountingPageClient(new FakePageModelClient(key));
     text = await provider.extract({ bytes: document.bytes, bucket: 'fake-kit-bucket', key: key.file,
       versionId: 'fake-version', mediaType: key.mediaType, sha256Hex: document.sha256Hex }, signal);
   } else {
-    pageClient = new CountingPageClient(context.claudeClient);
     if (key.mediaType === 'application/pdf' || key.mediaType === 'image/tiff') {
       // Textract reads the S3 object by version, so it is deleted only once text reading has finished.
       const uploaded = await withUploadedDocument(context, key, document, signal,
@@ -154,8 +191,17 @@ export async function processDocument(context, key, signal) {
   // The document's bytes and media type, as the worker gives them (src/worker.ts readItems), so a flagged page gets
   // the image re-read, the two hard-page reads and zoom exactly as in production. Without them every flagged page
   // would be re-read from its text only (page-image.ts: image_not_given) and the check would not measure production.
-  const outcome = await reading.read({ facilityId, sourceSha256Hex: document.sha256Hex, pages: text.pages,
-    document: { mediaType: key.mediaType, bytes: document.bytes } }, signal);
+  let outcome;
+  try {
+    outcome = await reading.read({ facilityId, sourceSha256Hex: document.sha256Hex, pages: text.pages,
+      document: { mediaType: key.mediaType, bytes: document.bytes } }, signal);
+  } catch (error) {
+    throw pageClient.stopped ? new SpendingLimitError() : error;
+  } finally {
+    if (spending) spending.notReportedUsd = pageClient.notReportedUsd;
+  }
+  // Never keep a reading that is missing a request the limit refused.
+  if (pageClient.stopped) throw new SpendingLimitError();
   const checked = worker.contract.paperReadingPayloadSchema.safeParse(outcome.payload);
   if (!checked.success) throw new KitError('READING_CONTRACT_VIOLATION', 'payload is not in the contract shape');
   const summary = outcome.summary;
@@ -179,6 +225,7 @@ export async function processDocument(context, key, signal) {
         maskedNumbers: summary.maskedNumbers, failureCode: summary.failureCode },
       usage: summary.usage,
       usageByModel: byModel,
+      notReportedUsd: Math.round(pageClient.notReportedUsd * 1e6) / 1e6,
       durationMs: Date.now() - started,
     },
   };
@@ -222,6 +269,48 @@ export function conflictingResults(outDir, keys, settings) {
   }).map((key) => key.docId);
 }
 
+/** "handwritten=40,typed=20" (a number or "all") as numbers for these keys, or null where it is not that. */
+export function parseSample(text, keys) {
+  const wanted = {};
+  for (const part of text.split(',')) {
+    const [, group, count] = /^\s*(handwritten|typed)\s*=\s*(\d+|all)\s*$/.exec(part) ?? [];
+    if (group === undefined || group in wanted) return null;
+    const available = keys.filter((key) => groupOf(key) === group).length;
+    wanted[group] = count === 'all' ? available : Number(count);
+    if (wanted[group] > available) return null;
+  }
+  return Object.values(wanted).some((count) => count > 0) ? wanted : null;
+}
+
+/** Several ordered lists as one, each spread evenly over the whole; equal places go by the documents' hashes. */
+function interleave(lists) {
+  return lists.flatMap((list) => list.map((member, index) => ({ member, at: (index + 0.5) / list.length })))
+    .sort((a, b) => a.at - b.at || (a.member.hash < b.member.hash ? -1 : 1)).map(({ member }) => member);
+}
+
+/**
+ * A fixed choice of documents: in each group, every difficulty and file type (picture or PDF) in its own share, and in
+ * each of those, documents with and without medicines in theirs. The order inside is fixed by a hash of the document
+ * ids, so the first N of a group are always the same, N + 1 only adds one, and any start of the list is balanced: a
+ * run the spending limit stops early is still a fair part of its sample. It never looks at results.
+ */
+export function stratifiedSample(keys, wanted) {
+  const split = (members, nameOf) => {
+    const lists = new Map();
+    for (const member of members) lists.set(nameOf(member.key), [...(lists.get(nameOf(member.key)) ?? []), member]);
+    return [...lists.values()];
+  };
+  const hashed = keys.map((key) => ({ key, hash: sha256Hex(`ocr-kit-sample-1|${key.docId}`) }))
+    .sort((a, b) => (a.hash < b.hash ? -1 : 1));
+  const groups = Object.entries(wanted).map(([group, count]) => {
+    const members = hashed.filter(({ key }) => groupOf(key) === group);
+    const strata = split(members, (key) => `${key.difficulty}|${key.mediaType}`);
+    return interleave(strata.map((stratum) =>
+      interleave(split(stratum, (key) => key.items.some((item) => item.kind === 'medicine'))))).slice(0, count);
+  });
+  return interleave(groups).map(({ key }) => key);
+}
+
 async function pool(items, concurrency, task) {
   let next = 0;
   const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
@@ -238,8 +327,8 @@ export async function main(argv = process.argv.slice(2), log = (line) => process
   let args;
   try {
     args = parseArgs(argv, { booleans: [CONFIRM_FLAG, 'fake', 'estimate-only', 'help'],
-      strings: ['docs', 'keys', 'out', 's3-bucket', 's3-prefix', 'concurrency', 'limit', 'only', 'facility-id',
-        'worker-dir'] });
+      strings: ['docs', 'keys', 'out', 's3-bucket', 's3-prefix', 'concurrency', 'limit', 'only', 'sample', 'max-usd',
+        'facility-id', 'worker-dir'] });
   } catch (error) {
     log(error.message); log(USAGE); return 2;
   }
@@ -249,6 +338,22 @@ export async function main(argv = process.argv.slice(2), log = (line) => process
     log(`refused: ${error.message}`); return 2;
   }
   let keys = kit.keys;
+  const noLimit = args['max-usd']?.trim() === 'none';
+  const maxUsd = args['max-usd'] === undefined || noLimit ? null : Number(args['max-usd']);
+  if (maxUsd !== null && !(/^\d+(\.\d+)?$/.test(args['max-usd'].trim()) && maxUsd > 0)) {
+    log('refused: --max-usd must be an amount in US dollars, such as 25 or 7.50, or none'); return 2;
+  }
+  if (args.sample !== undefined) {
+    if (args.only || args.limit) { log('refused: use --sample on its own, without --only or --limit'); return 2; }
+    const wanted = parseSample(args.sample, keys);
+    if (wanted === null) {
+      const count = (group) => keys.filter((key) => groupOf(key) === group).length;
+      log(`refused: --sample must be like handwritten=40,typed=20 (at most ${count('handwritten')} handwritten and`
+        + ` ${count('typed')} typed)`);
+      return 2;
+    }
+    keys = stratifiedSample(keys, wanted);
+  }
   if (args.only) {
     const wanted = new Set(args.only.split(',').map((id) => id.trim()));
     keys = keys.filter((key) => wanted.has(key.docId));
@@ -256,11 +361,11 @@ export async function main(argv = process.argv.slice(2), log = (line) => process
   if (args.limit) keys = keys.slice(0, Math.max(0, Number(args.limit)));
   const fake = Boolean(args.fake);
   const pages = keys.reduce((sum, key) => sum + key.pages, 0);
-  const features = process.env.OCR_TEXTRACT_FEATURES === 'layout' && !fake ? 'layout' : 'text';
-  const cost = estimate({ pages, features, firstPassModel: process.env.OCR_AI_FIRST_PASS_MODEL || DEFAULT_MODEL,
-    rereadModel: process.env.OCR_AI_REREAD_MODEL || DEFAULT_MODEL });
+  const costOptions = optionsFromEnvironment(fake ? {} : process.env);
   log(`${keys.length} fictional documents, ${pages} pages (seed ${kit.manifest.seed}).`);
-  log(fake ? 'Fake mode: no AWS or Anthropic service is called; cost is $0.' : formatEstimate(cost));
+  const partial = keys.length < kit.keys.length;
+  if (partial) log(`PARTIAL: ${keys.length} of the kit's ${kit.keys.length} documents. The result can never be a launch pass.`);
+  log(fake ? 'Fake mode: no AWS or Anthropic service is called; cost is $0.' : formatEstimate(estimate(keys, costOptions)));
   if (args['estimate-only']) return 0;
   if (!args[CONFIRM_FLAG]) {
     log(`refused: pass --${CONFIRM_FLAG} to confirm that only the kit's generated FICTIONAL documents are`
@@ -288,6 +393,10 @@ export async function main(argv = process.argv.slice(2), log = (line) => process
   }
   if (!fake && config.OCR_AI_MODE !== 'claude') {
     log('refused: set OCR_AI_MODE=claude (with ANTHROPIC_API_KEY and OCR_AI_US_PROCESSING_APPROVED=true)');
+    return 2;
+  }
+  if (!fake && maxUsd === null && !noLimit) {
+    log('refused: a real run needs a spending limit: --max-usd N (US dollars), or --max-usd none to run without one.');
     return 2;
   }
   const facilityId = (args['facility-id'] ?? config.OCR_AI_FACILITY_IDS?.[0] ?? DEMO_FACILITY_ID).toLowerCase();
@@ -322,18 +431,47 @@ export async function main(argv = process.argv.slice(2), log = (line) => process
   const concurrency = Math.max(1, Math.min(16, Number(args.concurrency ?? (fake ? 4 : 2))));
   const todo = keys.filter((key) => !isDone(outDir, key.docId, settings));
   log(`${keys.length - todo.length} already done (skipped); ${todo.length} to read, ${concurrency} at a time.`);
+  const mode = fake ? 'fake' : 'real';
+  const spend = new SpendRecord(path.join(outDir, SPEND_FILE), { mode, limitUsd: maxUsd });
+  for (const key of kit.keys) {
+    const record = readRecord(outDir, key.docId);
+    if (record?.status === 'done' && record.mode === mode) {
+      spend.addEarlier(key.docId, textractCost(record.pages, record.textract?.features)
+        + Object.values(record.usageByModel ?? {}).reduce((sum, usage) => sum + usage.costUsd, 0));
+    }
+  }
+  const pretend = fake ? ' (pretend money: fake mode costs $0)' : '';
+  if (maxUsd !== null) log(`Spending limit $${maxUsd.toFixed(2)} for this directory; $${spend.spentUsd().toFixed(2)} used so far${pretend}.`);
+  else if (!fake) log('No spending limit (--max-usd none).');
   const controller = new AbortController();
   const stop = () => { log('stopping: finishing nothing new; re-run to resume.'); controller.abort(new Error('stopped')); };
   process.once('SIGINT', stop);
   let finished = 0;
   let failed = 0;
+  let running = 0;
+  let atLimit = false;
+  let waiting = [];
+  /** Room for this document under the limit, or null; waits while a document still being read may free some. */
+  const start = async (key) => {
+    const reserve = documentReserve(key, costOptions);
+    for (;;) {
+      if (controller.signal.aborted || atLimit) return null;
+      if (spend.canStart(reserve)) { running += 1; return spend.start(key.docId, reserve); }
+      if (running === 0 || spend.atLimit()) { atLimit = true; return null; }
+      await new Promise((resolve) => { waiting.push(resolve); });
+    }
+  };
   await pool(todo, concurrency, async (key) => {
-    if (controller.signal.aborted) return;
+    const entry = await start(key);
+    if (entry === null) return;
+    const spending = { add: entry.add, atLimit: () => spend.atLimit(), notReportedUsd: 0 };
+    let ended = 'failed';
     try {
-      const { payload, record } = await processDocument(context, key, controller.signal);
+      const { payload, record } = await processDocument(context, key, controller.signal, spending);
       writeJson(path.join(outDir, `${key.docId}.json`), payload);
       writeJson(path.join(outDir, `${key.docId}.run.json`), record);
       finished += 1;
+      ended = 'done';
       const tokens = Object.entries(record.usageByModel).map(([model, u]) =>
         `${model} in=${u.inputTokens} out=${u.outputTokens} cacheRead=${u.cacheReadInputTokens}`).join('; ');
       log(`[${finished + failed}/${todo.length}] ${key.docId} pages=${record.pages} status=${record.reading.status}`
@@ -343,13 +481,22 @@ export async function main(argv = process.argv.slice(2), log = (line) => process
     } catch (error) {
       failed += 1;
       const code = safeCode(error);
+      if (code === 'SPENDING_LIMIT') atLimit = true;
       writeJson(path.join(outDir, `${key.docId}.run.json`), { docId: key.docId, file: key.file, status: 'failed',
         mode: fake ? 'fake' : 'real', settings, code, retryable: error?.retryable ?? null });
       log(`[${finished + failed}/${todo.length}] ${key.docId} FAILED code=${code} (re-run to retry)`);
+    } finally {
+      entry.end(ended, spending.notReportedUsd);
+      running -= 1;
+      const woken = waiting;
+      waiting = [];
+      for (const resolve of woken) resolve();
     }
   });
   process.removeListener('SIGINT', stop);
-  const totals = summarise(outDir, keys);
+  const totals = { ...summarise(outDir, keys), partial, kitDocuments: kit.keys.length,
+    selection: args.sample ? { sample: args.sample } : args.only ? { only: args.only } : args.limit ? { limit: args.limit } : 'all',
+    maxUsd, spentUsd: Math.round(spend.spentUsd() * 1e6) / 1e6, stoppedAtLimit: atLimit };
   writeJson(path.join(outDir, 'run-summary.json'), totals);
   log(`done: ${totals.documentsDone}/${keys.length} documents, ${totals.pages} pages, ${totals.failed} failed.`);
   for (const [model, usage] of Object.entries(totals.usageByModel)) {
@@ -358,8 +505,17 @@ export async function main(argv = process.argv.slice(2), log = (line) => process
       + (fake ? '' : `, about $${usage.costUsd.toFixed(2)}`));
   }
   if (!fake) log(`  Textract: ${totals.pages} pages, about $${totals.textractUsd.toFixed(2)}. Total about $${totals.totalUsd.toFixed(2)}.`);
-  log(`next: node score.mjs --results ${path.relative(process.cwd(), outDir) || '.'}`);
-  return failed > 0 ? 1 : 0;
+  if (totals.notReportedUsd > 0) {
+    log(`  Requests cut off mid-answer may have cost up to $${totals.notReportedUsd.toFixed(2)} more than the API reported.`);
+  }
+  log(`  Spent in this directory, failed and repeated documents included: about $${totals.spentUsd.toFixed(2)}${pretend}.`);
+  if (atLimit) {
+    log(`STOPPED at the spending limit of $${maxUsd.toFixed(2)}: ${keys.length - totals.documentsDone} documents not read.`
+      + ' To go on, run the same command with a higher --max-usd (finished documents are kept).');
+  }
+  log(`next: node score.mjs --results ${path.relative(process.cwd(), outDir) || '.'}`
+    + (totals.documentsDone < kit.keys.length ? ' --partial' : ''));
+  return atLimit ? 4 : failed > 0 ? 1 : 0;
 }
 
 /** Totals across every run record in the output directory (text-free). */
@@ -368,7 +524,8 @@ export function summarise(outDir, keys) {
   let pages = 0;
   let done = 0;
   let failedCount = 0;
-  let features = 'text';
+  let textractUsd = 0;
+  let notReportedUsd = 0;
   for (const key of keys) {
     const file = path.join(outDir, `${key.docId}.run.json`);
     if (!existsSync(file)) continue;
@@ -376,7 +533,8 @@ export function summarise(outDir, keys) {
     if (record.status !== 'done') { failedCount += 1; continue; }
     done += 1;
     pages += record.pages;
-    features = record.textract?.features ?? features;
+    textractUsd += textractCost(record.pages, record.textract?.features);
+    notReportedUsd += record.notReportedUsd ?? 0;
     for (const [model, usage] of Object.entries(record.usageByModel ?? {})) {
       const total = (usageByModel[model] ??= { requests: 0, ...zeroUsage(), costUsd: 0 });
       total.requests += usage.requests;
@@ -384,10 +542,9 @@ export function summarise(outDir, keys) {
       total.costUsd += usage.costUsd;
     }
   }
-  const textractUsd = pages * (features === 'layout' ? 4 : 1.5) / 1000;
   const aiUsd = Object.values(usageByModel).reduce((sum, usage) => sum + usage.costUsd, 0);
   return { documents: keys.length, documentsDone: done, failed: failedCount, pages, usageByModel,
-    textractUsd, totalUsd: textractUsd + aiUsd };
+    textractUsd, totalUsd: textractUsd + aiUsd, notReportedUsd };
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {

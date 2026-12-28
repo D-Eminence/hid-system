@@ -2,21 +2,35 @@
 // Scores a run's payloads against the answer keys and writes a JSON report and a plain-English summary.
 //
 //   node score.mjs --results results/real-1 [--keys keys] [--out-json FILE] [--out-md FILE] [--partial]
+//                  [--dose-limits FILE]
 //
 // Every document in the keys is scored; one with no result counts as missed. --partial scores only the
-// documents the run has a record for (for trying a few documents; never for the launch decision).
+// documents the run has a record for (for trying a few documents; never for the launch decision), without those the
+// spending limit stopped, which it names.
 // Exit code 0 when both launch thresholds pass on a full real run, 1 when either fails, 2 for a usage problem
 // (including a results directory that mixes fake and real records), 3 when the thresholds are met but the
-// result is not a launch result (a --partial run, or a --fake run).
-// Reports name documents by id only: no document text is printed or written.
+// result is not a launch result (a --partial run, or a --fake run), and always for a set sealed for tuning, whose
+// score is not a result at all.
+// The worker must be built: its own lists say which names it can add (lib/list-names.mjs).
+// --dose-limits also applies the worker's dose checks to the saved readings and reports before and after; it changes
+// neither launch measure nor the exit code.
+// The screen and the summary name documents and items by id only. The JSON report also gives, for each wrong dose that
+// was not flagged, the medicine and dose on the (fictional) paper and as read.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DEFAULT_KEYS_DIR, KitError, loadKeys, parseArgs } from './lib/kit.mjs';
+import { doseOutcomes, notFlaggedList, summariseDoses } from './lib/dose-outcomes.mjs';
+import { loadDoseLimits } from './lib/dose-limits.mjs';
+import { shareWithRange } from './lib/intervals.mjs';
+import { boxOverlap, keyBox, WRITING, writingOfKeyItem, writingOfReadItem } from './lib/writing.mjs';
+import { LISTED_FIELD, loadListNames, wordsBehindListName } from './lib/list-names.mjs';
+import { loadSealedPages, SEALED_PAGES_FILE, useOf } from './lib/set-use.mjs';
 import {
   FREQUENCY_TABLE, normDuration, normFrequency, normName, normStrength, normText, onPage, overlap, similarity, tokens,
 } from './lib/normalise.mjs';
 
+export { boxOverlap };
 export const THRESHOLDS = { medicineAccuracyAfterChecking: 0.99, unsupportedShareBelow: 0.01 };
 export const KINDS = ['medicine', 'diagnosis', 'allergy', 'lab_result', 'vital', 'note'];
 const MATCH_AT = { medicine: 0.8, diagnosis: 0.8, allergy: 0.8, lab_result: 0.8, vital: 0.8, note: 0.5 };
@@ -31,27 +45,6 @@ const TEXT_FIELDS = {
 };
 
 const blank = (value) => value === null || value === undefined || String(value).trim() === '';
-
-function keyBox(key, item) {
-  const lines = key.text[item.page - 1]?.lines ?? [];
-  const boxes = item.lines.map((n) => lines[n - 1]?.box).filter(Boolean);
-  if (boxes.length === 0) return null;
-  const left = Math.min(...boxes.map((b) => b.left));
-  const top = Math.min(...boxes.map((b) => b.top));
-  const right = Math.max(...boxes.map((b) => b.left + b.width));
-  const bottom = Math.max(...boxes.map((b) => b.top + b.height));
-  return { left, top, width: right - left, height: bottom - top };
-}
-
-/** Intersection over the smaller box: 1 when one box lies inside the other. */
-export function boxOverlap(a, b) {
-  if (!a || !b) return 0;
-  const width = Math.min(a.left + a.width, b.left + b.width) - Math.max(a.left, b.left);
-  const height = Math.min(a.top + a.height, b.top + b.height) - Math.max(a.top, b.top);
-  if (width <= 0 || height <= 0) return 0;
-  const smaller = Math.min(a.width * a.height, b.width * b.height);
-  return smaller > 0 ? (width * height) / smaller : 0;
-}
 
 /**
  * A mixture's measured dose ("Mist. Magnesium trisilicate 10 ml tds"): the key writes the 10 ml as its strength,
@@ -201,10 +194,12 @@ function statedValues(item) {
 
 /** Frequency spellings that are also everyday words ("seen on 3 Nov"): found only right after the medicine. */
 const EVERYDAY_WORD_SPELLINGS = new Set(['on', 'now']);
+/** "b.d." as "bd": the dots inside an abbreviation of single letters. */
+const withoutDots = (text) => String(text ?? '').replace(/(?<![a-z\d.])(?:[a-z]\.){1,3}[a-z](?![a-z\d])/gi, (letters) => letters.replace(/\./g, ''));
 
 /**
  * Whether a stated value is on the paper. How often counts as on the paper when any spelling of the same code
- * is ("daily" for a written "od"): that is a reading of the paper, not something added to it. A spelling that
+ * is ("daily" for a written "od", "bd" for "b.d."): that is a reading of the paper, not something added to it. A spelling that
  * is also an everyday word ("on" for nocte) counts only on the same line as, and after, the medicine's name.
  */
 export function supported(name, value, lines, medicineName = '') {
@@ -214,9 +209,27 @@ export function supported(name, value, lines, medicineName = '') {
   if (name !== 'frequency') return onPage(value, lines);
   const spellings = [value, ...(FREQUENCY_TABLE[normFrequency(value)] ?? [])];
   return spellings.some((spelling) => {
-    if (!EVERYDAY_WORD_SPELLINGS.has(normText(spelling).replace(/\./g, ''))) return onPage(spelling, lines);
+    if (!EVERYDAY_WORD_SPELLINGS.has(normText(spelling).replace(/\./g, ''))) {
+      return onPage(spelling, lines) || onPage(withoutDots(spelling), lines.map(withoutDots));
+    }
     return tokens(medicineName).length > 0 && onPage(`${medicineName} ${spelling}`, lines, 1);
   });
+}
+
+/**
+ * The values of an item that are not on the paper. A name the worker's own list put on an item marked for checking is not
+ * one of them (lib/list-names.mjs); its other values are then judged with the medicine's name as the item's words give it.
+ */
+function notOnPaper(item, lines) {
+  const medicineName = item.kind === 'medicine' ? item.fields?.name ?? '' : '';
+  const missing = (name) => statedValues(item).filter(([field, value]) => !supported(field, value, lines, name)).map(([field]) => field);
+  const values = missing(medicineName);
+  const listed = LISTED_FIELD[item.kind];
+  if (item.confidence !== 'check_carefully' || !values.includes(listed)) return { values, listName: false };
+  const words = wordsBehindListName(item, lines);
+  if (words === null) return { values, listName: false };
+  const others = missing(item.kind === 'medicine' ? words : '').filter((field) => field !== listed);
+  return { values: others, listName: others.length === 0 };
 }
 
 function sameName(a, b) {
@@ -343,6 +356,7 @@ export function scoreDocument(key, payload) {
 
   const medicines = { expected: 0, exact: 0, caughtByCheck: 0, missedAfterChecking: 0, statusDisagreements: 0,
     traps: {}, missedIds: [], caughtIds: [] };
+  const medicineRecords = [];
   const byK = new Map(pairs.map((pair) => [pair.k, pair]));
   expected.forEach((k, ki) => {
     const pair = byK.get(ki);
@@ -366,6 +380,7 @@ export function scoreDocument(key, payload) {
       medicines.missedAfterChecking += 1;
       medicines.missedIds.push(k.id);
     }
+    medicineRecords.push({ writing: writingOfKeyItem(key, k), credited, exact: statusAgrees });
     if (k.trap) {
       const trap = k.trap.split(':')[0];
       const counts = (medicines.traps[trap] ??= { expected: 0, credited: 0, exact: 0 });
@@ -376,20 +391,25 @@ export function scoreDocument(key, payload) {
   });
 
   // Unsupported: a produced item whose words are not on the paper (the key's own page text).
-  const unsupported = { produced: produced.length, unsupported: 0, unsupportedVsOcr: 0, byValue: {}, ids: [] };
-  for (const item of produced) {
+  const unsupported = { produced: produced.length, unsupported: 0, unsupportedVsOcr: 0, byValue: {}, ids: [], listNames: {}, listNameIds: [] };
+  const readRecords = [];
+  produced.forEach((item, index) => {
     const paper = key.text[item.page - 1]?.lines.map((line) => line.text) ?? [];
     const ocr = payload?.pages?.find((page) => page.page === item.page)?.lines.map((line) => line.text) ?? [];
-    const medicineName = item.kind === 'medicine' ? item.fields?.name ?? '' : '';
-    const missing = statedValues(item).filter(([name, value]) => !supported(name, value, paper, medicineName))
-      .map(([name]) => name);
+    const { values: missing, listName } = notOnPaper(item, paper);
+    if (listName) {
+      unsupported.listNames[item.kind] = (unsupported.listNames[item.kind] ?? 0) + 1;
+      unsupported.listNameIds.push(item.id);
+    }
     if (missing.length > 0) {
       unsupported.unsupported += 1;
       unsupported.ids.push(item.id);
       for (const name of missing) unsupported.byValue[name] = (unsupported.byValue[name] ?? 0) + 1;
     }
-    if (statedValues(item).some(([name, value]) => !supported(name, value, ocr, medicineName))) unsupported.unsupportedVsOcr += 1;
-  }
+    const pair = pairs.find((candidate) => candidate.p === index);
+    readRecords.push({ writing: writingOfReadItem(key, item, pair ? expected[pair.k] : null), unsupported: missing.length > 0 });
+    if (notOnPaper(item, ocr).values.length > 0) unsupported.unsupportedVsOcr += 1;
+  });
 
   const want = key.identity;
   const got = payload?.identity ?? {};
@@ -419,19 +439,44 @@ export function scoreDocument(key, payload) {
   });
   const otherMissed = expected.filter((k, ki) => k.kind !== 'medicine' && !byK.has(ki)).length;
   const extra = produced.filter((_, pi) => !isPaired('p', pi) && !acceptedP.has(pi)).length;
+  const doses = doseOutcomes(key, payload, { nameScore: pairScore, sameStatus: medicineStatusAgrees,
+    emptyStrengthAccepted: mixtureDose, setAside: new Set(pairs.filter((pair) => pair.alternative).map((pair) => pair.p)) });
   return { docId: key.docId, documentKind: key.documentKind, difficulty: key.difficulty, pages: key.pages,
-    traps: key.traps, status, kinds, medicines, unsupported, identity, dates, alternatives, otherMissed,
+    traps: key.traps, status, medicineRecords, readRecords, doses, kinds, medicines, unsupported, identity, dates, alternatives, otherMissed,
     extraItems: extra };
 }
 
 const share = (part, whole) => (whole === 0 ? null : part / whole);
+
+/** The measures over some documents, for one kind of writing or all, each with its count, denominator and range. */
+function measures(documents, writing = null) {
+  const range = (field, picked) => shareWithRange(documents.map((doc) => {
+    const list = doc[field].filter((record) => writing === null || record.writing === writing);
+    return { count: list.filter(picked).length, of: list.length };
+  }));
+  return { rightAfterChecking: range('medicineRecords', (m) => m.credited), exactlyRight: range('medicineRecords', (m) => m.exact),
+    unsupportedItems: range('readRecords', (item) => item.unsupported) };
+}
+
+/** The measures and the dose counts for handwritten and typed lines, and for each group of documents. */
+function splitScores(documents) {
+  const doses = documents.map((doc) => doc.doses);
+  const byWriting = Object.fromEntries(WRITING.map((writing) => [writing,
+    { ...measures(documents, writing), doses: summariseDoses(doses, (record) => record.writing === writing) }]));
+  const groups = (field) => Object.fromEntries([...new Set(documents.map((doc) => doc[field]))].sort().map((value) => {
+    const group = documents.filter((doc) => doc[field] === value);
+    return [value, { documents: group.length, ...measures(group), doses: summariseDoses(group.map((doc) => doc.doses)) }];
+  }));
+  return { all: { ...measures(documents), doses: summariseDoses(doses) }, byWriting,
+    byDifficulty: groups('difficulty'), byDocumentKind: groups('documentKind') };
+}
 
 export function scoreRun(keys, payloads) {
   const documents = keys.map((key) => scoreDocument(key, payloads.get(key.docId) ?? null));
   const kinds = emptyKindCounts();
   const med = { expected: 0, exact: 0, caughtByCheck: 0, missedAfterChecking: 0, statusDisagreements: 0 };
   const traps = {};
-  const unsupported = { produced: 0, unsupported: 0, unsupportedVsOcr: 0, byValue: {} };
+  const unsupported = { produced: 0, unsupported: 0, unsupportedVsOcr: 0, byValue: {}, listNames: {} };
   const identity = { documents: 0, name: 0, dateOfBirth: 0, folderNumber: 0, sex: 0 };
   const dates = { ...Object.fromEntries(DATE_OUTCOMES.map((outcome) => [outcome, 0])), swappedIds: [], wrongIds: [] };
   const alternatives = { ivFluidsAsPastMedicine: 0, prescriptionDateAsNote: 0 };
@@ -451,7 +496,9 @@ export function scoreRun(keys, payloads) {
     unsupported.produced += doc.unsupported.produced;
     unsupported.unsupported += doc.unsupported.unsupported;
     unsupported.unsupportedVsOcr += doc.unsupported.unsupportedVsOcr;
-    for (const [name, count] of Object.entries(doc.unsupported.byValue)) unsupported.byValue[name] = (unsupported.byValue[name] ?? 0) + count;
+    for (const field of ['byValue', 'listNames']) {
+      for (const [name, count] of Object.entries(doc.unsupported[field])) unsupported[field][name] = (unsupported[field][name] ?? 0) + count;
+    }
     if (doc.identity) {
       identity.documents += 1;
       for (const field of ['name', 'dateOfBirth', 'folderNumber', 'sex']) if (doc.identity[field]) identity[field] += 1;
@@ -495,6 +542,8 @@ export function scoreRun(keys, payloads) {
       unsupportedItems: { value: unsupportedShare, pass: passUnsupported, unsupported: unsupported.unsupported,
         produced: unsupported.produced, byValue: unsupported.byValue,
         unsupportedVsOcrText: unsupported.unsupportedVsOcr },
+      listNamesNotCounted: { count: Object.values(unsupported.listNames).reduce((sum, count) => sum + count, 0),
+        produced: unsupported.produced, byKind: unsupported.listNames },
     },
     medicineStatusDisagreements: med.statusDisagreements,
     traps,
@@ -504,6 +553,8 @@ export function scoreRun(keys, payloads) {
     identity,
     byDifficulty,
     byDocumentKind,
+    scores: splitScores(documents),
+    notFlagged: notFlaggedList(documents.map((doc) => doc.doses)),
     documents: { total: documents.length, read: documents.filter((doc) => doc.status === 'read').length,
       missing: documents.filter((doc) => doc.status === 'missing').map((doc) => doc.docId),
       notRead: documents.filter((doc) => !['read', 'missing'].includes(doc.status)).map((doc) => doc.docId) },
@@ -511,13 +562,14 @@ export function scoreRun(keys, payloads) {
     perDocument: documents.map((doc) => ({ docId: doc.docId, status: doc.status, medicines: {
       expected: doc.medicines.expected, exact: doc.medicines.exact, caughtByCheck: doc.medicines.caughtByCheck,
       missedAfterChecking: doc.medicines.missedAfterChecking, missedIds: doc.medicines.missedIds },
-    unsupported: doc.unsupported.unsupported, produced: doc.unsupported.produced, otherMissed: doc.otherMissed,
+    unsupported: doc.unsupported.unsupported, listNamesNotCounted: doc.unsupported.listNameIds, produced: doc.unsupported.produced, otherMissed: doc.otherMissed,
     extraItems: doc.extraItems })),
   };
 }
 
 const thresholdsMet = (report) => report.thresholdsMet ?? report.pass;
-const verdict = (report) => (report.pass ? 'PASS' : thresholdsMet(report) ? 'NOT A LAUNCH RESULT' : 'FAIL');
+const isTuning = (report) => report.setUse?.use === 'tuning';
+const verdict = (report) => (isTuning(report) ? 'NOT A RESULT (tuning set)' : report.pass ? 'PASS' : thresholdsMet(report) ? 'NOT A LAUNCH RESULT' : 'FAIL');
 
 const pct = (value) => (value === null || value === undefined ? 'n/a' : `${(value * 100).toFixed(1)}%`);
 
@@ -527,9 +579,11 @@ export function renderMarkdown(report, { resultsDir = '' } = {}) {
   lines.push('# Paper reading launch check: result', '');
   lines.push(`**${verdict(report)}**${resultsDir ? ` (results: \`${resultsDir}\`)` : ''}`, '');
   lines.push('All documents in this check are fictional. This summary names documents by number only.', '');
+  if (report.setUse) lines.push(`${report.setUse.says}`, '');
   if (report.partial) {
     lines.push(`**Partial run: only ${report.documents.total} documents were scored. This is not a launch result; a launch decision needs the full set.**`, '');
   }
+  if (report.stoppedAtLimit?.length > 0) lines.push(leftOutLine(report), '');
   if (report.handLabelled) {
     lines.push('**Hand-labelled set: a first reading of accuracy, not a launch result. The launch pass is the kit\'s own 200-document set.**', '');
   }
@@ -546,8 +600,10 @@ export function renderMarkdown(report, { resultsDir = '' } = {}) {
   lines.push(`- ${m.medicineAccuracyAfterChecking.missed} medicines were missed or read wrongly without a warning. These are the ones that matter most.`);
   lines.push(`- Strict score (exactly right, no credit for warnings): ${pct(m.medicineAccuracyStrict.value)}.`);
   lines.push(`- Medicines with the right name, strength and how often but a different status (for example "stopped" read as current): ${report.medicineStatusDisagreements}. These are not counted as exact; unless marked "check carefully" they are missed.`);
+  lines.push(`- List names not counted as unsupported: ${m.listNamesNotCounted.count} of ${m.listNamesNotCounted.produced} items. On these the worker's own list wrote the name, or added it in brackets, for words that are on the paper, and the item is marked "check carefully". Counted as well, the unsupported items would be ${m.unsupportedItems.unsupported + m.listNamesNotCounted.count}.`);
   lines.push(`- Unsupported items compared with the text-reading step alone (the AI adding things the scan did not say): ${m.unsupportedItems.unsupportedVsOcrText}.`);
   lines.push('');
+  lines.push(...writingLines(report), ...doseLines(report));
   if (Object.keys(report.traps).length > 0) {
     lines.push('## Look-alike traps', '');
     lines.push('| Trap | Medicines | Right after checking | Exactly right |', '|---|---|---|---|');
@@ -603,7 +659,9 @@ export function renderMarkdown(report, { resultsDir = '' } = {}) {
     lines.push('');
   }
   lines.push('## What this means', '');
-  lines.push(report.pass
+  lines.push(isTuning(report)
+    ? 'Nothing about how well paper is read: these pages were used for tuning, so a good score on them is expected. Score a held-out set.'
+    : report.pass
     ? 'Both launch measures are met on this set of fictional documents.'
     : thresholdsMet(report)
       ? 'Both launch measures are met on the documents scored here, but this is not a launch result: a launch decision needs a full real run of every document.'
@@ -612,6 +670,127 @@ export function renderMarkdown(report, { resultsDir = '' } = {}) {
   return lines.join('\n');
 }
 
+const WRITING_NAMES = { handwritten: 'Handwritten', typed: 'Typed', not_stated: 'Not stated in the labels' };
+/** "3 of 40, 7.5% (2.1% to 19.0%)"; where none was seen, the largest rate still possible. */
+function withRange(range) {
+  if (range.of === 0) return 'none to count';
+  const seen = `${range.count} of ${range.of}, ${pct(range.share)}`;
+  return range.count === 0 ? `${seen} (could still be up to ${pct(range.high)})` : `${seen} (${pct(range.low)} to ${pct(range.high)})`;
+}
+
+function writingLines(report) {
+  const used = WRITING.filter((writing) => writing !== 'not_stated' || report.scores.byWriting[writing].rightAfterChecking.of > 0
+    || report.scores.byWriting[writing].unsupportedItems.of > 0);
+  const lines = ['## Handwritten and typed, scored separately', ''];
+  lines.push('Each item is handwritten or typed by the line it is written on in the answer key. The range in brackets is where the true rate on pages like these most likely lies (about 95 times in 100, less when the mistakes are bunched on a few documents); it is wide when there are few documents, because medicines on one page tend to be right or wrong together.', '');
+  lines.push('| Writing | Medicines right after checking | Exactly right (strict) | Items not on the paper |', '|---|---|---|---|');
+  for (const [name, m] of [...used.map((writing) => [WRITING_NAMES[writing], report.scores.byWriting[writing]]), ['All', report.scores.all]]) {
+    lines.push(`| ${name} | ${withRange(m.rightAfterChecking)} | ${withRange(m.exactlyRight)} | ${withRange(m.unsupportedItems)} |`);
+  }
+  if (used.includes('not_stated')) lines.push('', 'Some lines in the labels do not say whether they are handwritten. Add the flag (LABELLING.md) and seal the set again.');
+  return [...lines, ''];
+}
+
+const ROW_NAMES = {
+  wrongDose: '**Wrong dose (strength, how often, or both)**',
+  wrongStrength: 'Wrong strength',
+  wrongFrequency: 'Wrong how often',
+  strengthLeftOut: 'Strength left out',
+  frequencyLeftOut: 'How often left out',
+  strengthInvented: 'Strength given where the paper has none',
+  frequencyInvented: 'How often given where the paper has none',
+  howLongDiffers: 'How long differs (or is left out or added)',
+  nameWrong: 'Medicine name wrong',
+  missed: 'Medicine missed altogether',
+  anyProblem: 'Any of the above',
+  notComparable: 'Differs, but only a person can tell if it is another dose',
+};
+
+const many = (count, one, more) => `${count} ${count === 1 ? one : more}`;
+/** What stands beside the count of wrong doses, so that a 0 there is never read on its own. */
+function alsoNotFlagged({ addedWithDose, rows }) {
+  const repeats = addedWithDose.notFlaggedRepeats;
+  return `Also not flagged: ${many(addedWithDose.notFlagged, 'medicine', 'medicines')} added with a dose`
+    + `${repeats > 0 ? ` (${many(repeats, 'repeats', 'repeat')} a medicine on the page)` : ''},`
+    + ` ${many(rows.notComparable.notFlagged, 'dose', 'doses')} only a person can compare,`
+    + ` ${rows.howLongDiffers.notFlagged} with another how long.`;
+}
+const leftOutLine = (report) => `Left out, stopped by the spending limit and not read: ${report.stoppedAtLimit.join(', ')}.`;
+
+function doseLines(report) {
+  const { all, byWriting } = report.scores;
+  const lines = ['## Wrong doses that were not flagged', ''];
+  lines.push('A wrong dose states another amount or another time than the paper. "Flagged" means that item was marked "check carefully"; a flag on the page alone does not count. A medicine can be in more than one row.', '');
+  lines.push(`**Wrong doses not flagged: ${withRange(all.doses.rows.wrongDose.notFlaggedShare)}** of the medicines on the paper. Handwritten: ${withRange(byWriting.handwritten.doses.rows.wrongDose.notFlaggedShare)}. Typed: ${withRange(byWriting.typed.doses.rows.wrongDose.notFlaggedShare)}. ${alsoNotFlagged(all.doses)}`, '');
+  lines.push('| What happened | Found | Flagged | Not flagged | of these, on a flagged page | Not flagged: handwritten | Not flagged: typed |', '|---|---|---|---|---|---|---|');
+  for (const [row, name] of Object.entries(ROW_NAMES)) {
+    const r = all.doses.rows[row];
+    lines.push(`| ${name} | ${r.total} | ${r.flagged} | ${withRange(r.notFlaggedShare)} | ${r.notFlaggedOnFlaggedPage} | ${withRange(byWriting.handwritten.doses.rows[row].notFlaggedShare)} | ${withRange(byWriting.typed.doses.rows[row].notFlaggedShare)} |`);
+  }
+  const d = all.doses;
+  lines.push(`| Medicine added, with a dose (share of the medicines read) | ${d.addedWithDose.total} | ${d.addedWithDose.flagged} | ${withRange(d.addedWithDose.notFlaggedShare)} | ${d.addedWithDose.notFlaggedOnFlaggedPage} | ${withRange(byWriting.handwritten.doses.addedWithDose.notFlaggedShare)} | ${withRange(byWriting.typed.doses.addedWithDose.notFlaggedShare)} |`, '');
+  if (d.rows.wrongDose.flaggedForSomethingElse > 0) lines.push(`- ${d.rows.wrongDose.flaggedForSomethingElse} of the flagged wrong doses were flagged only for something else (whether it is still taken, the date, the route), so the person checking is not told to look at the dose.`);
+  if (d.missedWithNoResult > 0) lines.push(`- ${d.missedWithNoResult} of the missed medicines are in documents with no reading at all.`);
+  if (d.addedWithDose.repeats > 0) lines.push(`- ${d.addedWithDose.repeats} of the added medicines have the name of a medicine on that page (read twice).`);
+  lines.push(`- Right dose, written another way (1 g for 1000 mg, 12 hourly for bd): strength ${d.otherSpelling.strength}, how often ${d.otherSpelling.frequency}. These are not wrong doses.`);
+  lines.push(`- Strength read into the how-often field, or the other way round: ${d.inTheOtherField}. The dose is compared wherever it stands.`);
+  lines.push(`- False alarms: ${withRange(d.falseAlarms)} of the medicines read right were marked "check carefully"${d.falseAlarms.withRouteDifferent > 0 ? ` (${d.falseAlarms.withRouteDifferent} of them had a different route)` : ''}. A warning on everything is no warning. Handwritten: ${withRange(byWriting.handwritten.doses.falseAlarms)}. Typed: ${withRange(byWriting.typed.doses.falseAlarms)}.`);
+  const reasons = Object.entries(d.falseAlarms.reasons).sort(([a, x], [b, y]) => y - x || a.localeCompare(b));
+  if (reasons.length > 0) lines.push(`- Reasons given on those (one medicine can have several): ${reasons.map(([reason, count]) => `${reason.replace(/_/g, ' ')} ${count}`).join(', ')}.`);
+  lines.push('');
+  const wrong = wrongNotFlagged(report);
+  if (wrong.length > 0) lines.push(`Wrong doses not flagged, by document and item: ${wrong.map(({ docId, itemId }) => `${docId} ${itemId}`).join(', ')}. What the paper says and what was read is in the JSON report, under \`notFlagged\`.`, '');
+  lines.push('| Documents | Right after checking | Wrong doses not flagged | False alarms |', '|---|---|---|---|');
+  for (const groups of [report.scores.byDifficulty, report.scores.byDocumentKind]) {
+    for (const [name, group] of Object.entries(groups)) {
+      lines.push(`| ${name.replace(/_/g, ' ')} (${group.documents}) | ${withRange(group.rightAfterChecking)} | ${withRange(group.doses.rows.wrongDose.notFlaggedShare)} | ${withRange(group.doses.falseAlarms)} |`);
+    }
+  }
+  lines.push('');
+  const limits = report.doseLimits;
+  if (limits) {
+    lines.push('### With the dose checks applied to the saved readings', '');
+    lines.push(`**${limits.standing}** Limits file version ${limits.version}, status \`${limits.status}\`. ${limits.countsAsResult ? '' : 'These numbers do not count as a result. '}The two launch measures above are without the dose checks.`, '');
+    lines.push(`${limits.medicinesInLimitsFile} of the ${limits.medicinesRead} medicines read are in the limits file; ${limits.newlyFlagged} more were flagged.`, '');
+    lines.push('| | Before | After |', '|---|---|---|');
+    for (const [name, field] of [['Wrong doses not flagged', 'wrongDosesNotFlagged'], ['Wrong strengths not flagged', 'wrongStrengthsNotFlagged'],
+      ['Wrong how often not flagged', 'wrongFrequenciesNotFlagged'], ['False alarms', 'falseAlarms']]) {
+      lines.push(`| ${name} | ${withRange(limits.before[field])} | ${withRange(limits.after[field])} |`);
+    }
+    lines.push('');
+  }
+  return lines;
+}
+
+const wrongNotFlagged = (report) => report.notFlagged.filter(({ what }) => what.includes('wrongStrength') || what.includes('wrongFrequency'));
+
+/** The dose counts before and after the worker's dose checks are applied to the saved readings (--dose-limits). */
+export function applyDoseLimits(keys, payloads, limits, canCount) {
+  const checked = new Map();
+  const totals = { medicinesRead: 0, medicinesInLimitsFile: 0, newlyFlagged: 0, reasons: {} };
+  for (const [docId, payload] of payloads) {
+    const result = limits.apply(payload);
+    checked.set(docId, result.payload);
+    totals.medicinesRead += result.medicines;
+    totals.medicinesInLimitsFile += result.inFile;
+    const flagged = (items) => items.filter((item) => item.confidence === 'check_carefully').length;
+    totals.newlyFlagged += flagged(result.payload.items ?? []) - flagged(payload.items ?? []);
+    for (const [reason, count] of Object.entries(result.counts)) totals.reasons[reason] = (totals.reasons[reason] ?? 0) + count;
+  }
+  const counts = (from) => {
+    const doses = summariseDoses(keys.map((key) => scoreDocument(key, from.get(key.docId) ?? null).doses));
+    return { wrongDosesNotFlagged: doses.rows.wrongDose.notFlaggedShare, wrongStrengthsNotFlagged: doses.rows.wrongStrength.notFlaggedShare,
+      wrongFrequenciesNotFlagged: doses.rows.wrongFrequency.notFlaggedShare, falseAlarms: doses.falseAlarms };
+  };
+  return { ...limits.info, countsAsResult: limits.signed && canCount, ...totals, before: counts(payloads), after: counts(checked) };
+}
+
+const USE_SAYS = {
+  held_out: 'Test pages: marked as held out; none is on the kit\'s record of pages sealed for tuning.',
+  tuning: '**Tuning set: these pages were used for tuning, so this score is not a result.**',
+  not_marked: '**This set is not marked as held out or tuning, so nothing shows its pages were kept apart. Seal it again with `--use` (LABELLING.md).**',
+};
+
 export function loadPayloads(resultsDir, keys) {
   const payloads = new Map();
   for (const key of keys) {
@@ -619,6 +798,14 @@ export function loadPayloads(resultsDir, keys) {
     if (existsSync(file)) payloads.set(key.docId, JSON.parse(readFileSync(file, 'utf8')));
   }
   return payloads;
+}
+
+/** Whether the spending limit stopped this document (run.mjs --max-usd): it was not read, so it was not misread. */
+function wasStopped(resultsDir, docId) {
+  try {
+    const record = JSON.parse(readFileSync(path.join(resultsDir, `${docId}.run.json`), 'utf8'));
+    return record.status === 'failed' && record.code === 'SPENDING_LIMIT';
+  } catch { return false; }
 }
 
 /** How many scored payloads come from each run mode: 'real', 'fake', or 'none' (no done run record). */
@@ -636,23 +823,31 @@ export function runModes(resultsDir, keys) {
   return modes;
 }
 
-export function main(argv = process.argv.slice(2), log = (line) => process.stdout.write(line + '\n')) {
+export function main(argv = process.argv.slice(2), log = (line) => process.stdout.write(line + '\n'), sealedPagesFile = SEALED_PAGES_FILE) {
   let args;
   try {
-    args = parseArgs(argv, { booleans: ['help', 'partial'], strings: ['results', 'keys', 'out-json', 'out-md'] });
+    args = parseArgs(argv, { booleans: ['help', 'partial'], strings: ['results', 'keys', 'out-json', 'out-md', 'dose-limits'] });
   } catch (error) { log(error.message); return 2; }
   if (args.help || !args.results) {
-    log('usage: node score.mjs --results DIR [--keys DIR] [--out-json FILE] [--out-md FILE] [--partial]');
+    log('usage: node score.mjs --results DIR [--keys DIR] [--out-json FILE] [--out-md FILE] [--partial] [--dose-limits FILE]');
     return args.help ? 0 : 2;
   }
   let kit;
-  try { kit = loadKeys(args.keys ? path.resolve(args.keys) : DEFAULT_KEYS_DIR); } catch (error) {
+  let use;
+  let limits = null;
+  try {
+    kit = loadKeys(args.keys ? path.resolve(args.keys) : DEFAULT_KEYS_DIR);
+    use = useOf(kit.manifest, loadSealedPages(sealedPagesFile));
+    loadListNames();
+    if (args['dose-limits']) limits = loadDoseLimits(path.resolve(args['dose-limits']));
+  } catch (error) {
     log(`cannot score: ${error instanceof KitError ? error.message : 'keys unreadable'}`); return 2;
   }
   const resultsDir = path.resolve(args.results);
   if (!existsSync(resultsDir)) { log(`cannot score: ${resultsDir} does not exist`); return 2; }
-  const keys = args.partial
-    ? kit.keys.filter((key) => existsSync(path.join(resultsDir, `${key.docId}.run.json`))) : kit.keys;
+  const recorded = kit.keys.filter((key) => existsSync(path.join(resultsDir, `${key.docId}.run.json`)));
+  const stoppedAtLimit = args.partial ? recorded.filter((key) => wasStopped(resultsDir, key.docId)).map((key) => key.docId) : [];
+  const keys = args.partial ? recorded.filter((key) => !stoppedAtLimit.includes(key.docId)) : kit.keys;
   if (keys.length === 0) { log('cannot score: no run records in the results directory'); return 2; }
   const modes = runModes(resultsDir, keys);
   if (Object.keys(modes).length > 1) {
@@ -660,9 +855,11 @@ export function main(argv = process.argv.slice(2), log = (line) => process.stdou
       `${mode} ${count}`).join(', ')}); score fake and real runs from separate directories`);
     return 2;
   }
-  const report = scoreRun(keys, loadPayloads(resultsDir, keys));
+  const payloads = loadPayloads(resultsDir, keys);
+  const report = scoreRun(keys, payloads);
   report.seed = kit.manifest.seed;
   report.partial = Boolean(args.partial);
+  report.stoppedAtLimit = stoppedAtLimit;
   report.mode = Object.keys(modes)[0] ?? 'none';
   report.thresholdsMet = report.pass;
   // A hand-labelled set (LABELLING.md, label.mjs seal) gives a first reading, never the launch pass: that is the
@@ -670,6 +867,9 @@ export function main(argv = process.argv.slice(2), log = (line) => process.stdou
   report.handLabelled = kit.manifest.handLabelled === true;
   report.launchResult = !report.partial && report.mode === 'real' && !report.handLabelled;
   report.pass = report.thresholdsMet && report.launchResult;
+  // What the set is for (lib/set-use.mjs). Only a full, real run on held-out pages can be called a result.
+  report.setUse = { use, countsAsResult: use === 'held_out' && !report.partial && report.mode === 'real', says: USE_SAYS[use] };
+  if (limits) report.doseLimits = applyDoseLimits(keys, payloads, limits, report.setUse.countsAsResult);
   const jsonFile = path.resolve(args['out-json'] ?? path.join(resultsDir, 'score-report.json'));
   const mdFile = path.resolve(args['out-md'] ?? path.join(resultsDir, 'score-summary.md'));
   writeFileSync(jsonFile, JSON.stringify(report, null, 2) + '\n');
@@ -678,13 +878,31 @@ export function main(argv = process.argv.slice(2), log = (line) => process.stdou
   const why = [report.partial ? `partial run, ${keys.length} of ${kit.keys.length} documents` : null,
     report.mode === 'real' ? null : report.mode === 'fake' ? 'fake mode' : 'no real run records',
     report.handLabelled ? 'hand-labelled set' : null].filter(Boolean);
-  log(`${verdict(report)}${!report.pass && report.thresholdsMet ? ` (${why.join('; ')}; thresholds met on what was scored)` : ''}`
+  log(`${verdict(report)}${!report.pass && report.thresholdsMet && !isTuning(report) ? ` (${why.join('; ')}; thresholds met on what was scored)` : ''}`
     + `: medicines right after checking ${pct(m.medicineAccuracyAfterChecking.value)}`
     + ` (needs >= 99%), strict ${pct(m.medicineAccuracyStrict.value)}, unsupported items ${pct(m.unsupportedItems.value)}`
     + ` (needs < 1%).`);
+  log(report.setUse.says.replace(/[*`]/g, ''));
+  if (stoppedAtLimit.length > 0) log(leftOutLine(report));
+  const listed = report.launchMetrics.listNamesNotCounted;
+  log(`List names the worker added, flagged and not counted as unsupported: ${listed.count} of ${listed.produced} items.`);
+  const wrong = wrongNotFlagged(report);
+  log(`Wrong doses not flagged: ${withRange(report.scores.all.doses.rows.wrongDose.notFlaggedShare)}. ${alsoNotFlagged(report.scores.all.doses)}`);
+  for (const entry of wrong) {
+    log(`  ${entry.docId} ${entry.itemId} (${entry.what.filter((row) => /^wrong/.test(row)).map((row) => (row === 'wrongStrength' ? 'strength' : 'how often')).join(' and ')}, ${entry.writing.replace('_', ' ')}${entry.onFlaggedPage ? ', on a flagged page' : ''})`);
+  }
+  for (const writing of WRITING) {
+    const w = report.scores.byWriting[writing];
+    if (w.rightAfterChecking.of === 0) continue;
+    log(`${WRITING_NAMES[writing]}: medicines right after checking ${withRange(w.rightAfterChecking)}; wrong doses not flagged ${withRange(w.doses.rows.wrongDose.notFlaggedShare)}; right medicines flagged ${withRange(w.doses.falseAlarms)}.`);
+  }
+  if (report.doseLimits) {
+    const { before, after, standing } = report.doseLimits;
+    log(`Dose checks on the saved readings: ${standing} Wrong doses not flagged: before ${withRange(before.wrongDosesNotFlagged)}; after ${withRange(after.wrongDosesNotFlagged)}.`);
+  }
   log(`report: ${jsonFile}`);
   log(`summary: ${mdFile}`);
-  return report.pass ? 0 : report.thresholdsMet ? 3 : 1;
+  return report.pass ? 0 : isTuning(report) || report.thresholdsMet ? 3 : 1;
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {

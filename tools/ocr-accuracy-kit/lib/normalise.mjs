@@ -13,7 +13,8 @@ export function normText(value) {
 /** A number written with no digit before its decimal point (".5") as the same number with one ("0.5"). */
 const leadingZero = (text) => text.replace(/(?<![\da-zÀ-ɏ.])\.(?=\d)/g, '0.');
 
-const FORM_WORDS = new Set(['tab', 'tabs', 'tablet', 'tablets', 'cap', 'caps', 'capsule', 'capsules', 'inj', 'injection',
+/** Words for a medicine's form or route. */
+export const FORM_WORDS = new Set(['tab', 'tabs', 'tablet', 'tablets', 'cap', 'caps', 'capsule', 'capsules', 'inj', 'injection',
   'syr', 'syrup', 'susp', 'suspension', 'mist', 'inh', 'inhaler', 'iv', 'im', 'po', 'sc', 'cream', 'oint', 'supp']);
 
 /** A medicine name: normText, hyphens and slashes as spaces, a leading dosage form or route dropped. */

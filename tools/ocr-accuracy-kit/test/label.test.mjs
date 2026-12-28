@@ -22,6 +22,8 @@ function handSet(keys) {
   return { keys: path.join(dir, 'keys'), docs: path.join(dir, 'documents') };
 }
 
+/** A record of sealed pages for one test, never the kit's own. */
+const record = () => path.join(mkdtempSync(path.join(os.tmpdir(), 'kit-label-record-')), 'sealed.json');
 const quiet = () => { const lines = []; return { lines, log: (line) => lines.push(line) }; };
 
 test('the worked example in LABELLING.md passes the check, seals, and loads as a kit keys directory', () => {
@@ -30,7 +32,7 @@ test('the worked example in LABELLING.md passes the check, seals, and loads as a
   const checked = quiet();
   assert.equal(main(['check', '--keys', set.keys, '--docs', set.docs], checked.log), 0);
   assert.match(checked.lines.at(-1), /^ok: 1 document/);
-  assert.equal(main(['seal', '--keys', set.keys, '--docs', set.docs, '--name', 'example'], quiet().log), 0);
+  assert.equal(main(['seal', '--keys', set.keys, '--docs', set.docs, '--name', 'example', '--use', 'held_out'], quiet().log, record()), 0);
   const { keys, manifest } = loadKeys(set.keys);
   assert.equal(keys.length, 1);
   assert.equal(manifest.handLabelled, true);
@@ -51,7 +53,7 @@ test('a hand-labelled set (one image, one two-page PDF) runs and scores 100% off
   pdf.items = pdf.items.map((item) => ({ ...item, id: item.id.replace('L001', 'L002'),
     ...(item.lines[0] > 6 ? { page: 2, lines: item.lines.map((n) => n - 6) } : { dateAsWritten: null }) }));
   const set = handSet([example, pdf]);
-  assert.equal(main(['seal', '--keys', set.keys, '--docs', set.docs, '--name', 'two-docs'], quiet().log), 0);
+  assert.equal(main(['seal', '--keys', set.keys, '--docs', set.docs, '--name', 'two-docs', '--use', 'held_out'], quiet().log, record()), 0);
   const out = path.join(path.dirname(set.keys), 'results');
   assert.equal(await run(['--i-confirm-fictional-documents', '--fake', '--keys', set.keys, '--docs', set.docs,
     '--out', out], quiet().log), 0);
@@ -99,7 +101,7 @@ test('the check names each mistake by document, code and place, never the text, 
   broken.items[8].fields.colour = 'red';
   const set = handSet([broken]);
   const out = quiet();
-  assert.equal(main(['seal', '--keys', set.keys, '--docs', set.docs], out.log), 1);
+  assert.equal(main(['seal', '--keys', set.keys, '--docs', set.docs, '--use', 'held_out'], out.log, record()), 1);
   const text = out.lines.join('\n');
   for (const code of ['NOT_MARKED_FICTIONAL', 'VALUE', 'FIELD_MISSING', 'LINE_REF', 'KIND', 'FIELD']) assert.match(text, new RegExp(code));
   assert.match(text, /nothing sealed/);
