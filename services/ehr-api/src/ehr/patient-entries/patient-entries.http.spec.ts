@@ -194,7 +194,8 @@ describe('Records patients add while the setting is on', () => {
     const unknown = await call('POST', 'me/patient-entries', { ...entry, colour: 'blue' });
     expect([unknown.status, unknown.body.code]).toEqual([400, 'VALIDATION_FAILED']);
     const notAList = await call('POST', 'me/patient-entries', { ...entry, attachments: 'photo.jpg' });
-    expect([notAList.status, notAList.body.code]).toEqual([400, 'VALIDATION_FAILED']);
+    expect([notAList.status, notAList.body.code, (notAList.body.errors as { field: string; messages: string[] }[])[0]])
+      .toEqual([400, 'VALIDATION_FAILED', { field: 'attachments', messages: ['Photos can\'t be added yet. Save the record without them.'] }]);
     const photos = await call('POST', 'me/patient-entries', { ...entry, attachments: [{ name: 'photo.jpg' }] });
     expect([photos.status, photos.body.code, photos.body.detail]).toEqual([422, 'PATIENT_ENTRY_FILES_NOT_READY',
       'Photos can\'t be added yet. Save the record without them.']);
@@ -211,6 +212,11 @@ describe('Records patients add while the setting is on', () => {
     transactionRows = [{ outcome: 'not_found', entry_id: ENTRY_ID, entry_withdrawn_at: null }];
     const answer = await call('POST', `me/patient-entries/${ENTRY_ID}/withdraw`);
     expect([answer.status, answer.body.code]).toEqual([404, 'PATIENT_ENTRY_NOT_FOUND']);
+    // An id that is not one is a bad request, before Identity and the database.
+    const before = transactions;
+    const malformed = await call('POST', 'me/patient-entries/nope/withdraw');
+    expect([malformed.status, malformed.body.code]).toEqual([400, 'BAD_REQUEST']);
+    expect(transactions).toBe(before);
     transactionRows = [{ outcome: 'withdrawn', entry_id: ENTRY_ID, entry_withdrawn_at: new Date('2026-11-02T10:00:00.000Z') }];
     const removed = await call('POST', `me/patient-entries/${ENTRY_ID}/withdraw`);
     expect([removed.status, removed.body]).toEqual([200, { entry: { id: ENTRY_ID, status: 'withdrawn',

@@ -14782,19 +14782,24 @@ session, `Cache-Control: no-store`). Optional `Idempotency-Key` (16 to 128 of
 | Field | Rule |
 |---|---|
 | `kind` | `visit`, `test`, `imaging` (a scan or X-ray), `medicine`, `diagnosis`, `vaccination` or `other` |
-| `title` | trimmed, 2 to 160 characters, one line |
+| `title` | trimmed, 2 to 160 characters, at least two of them ones that show, one line |
 | `facilityName` | trimmed; blank or `null` is none; else at most 160 characters, one line |
 | `occurredOn` | `YYYY-MM-DD`, a real date from 1900-01-01 to today in Africa/Lagos |
-| `notes` | CRLF and CR read as a newline; trimmed; blank or `null` is none; at most 1000 characters, the newline the only control character |
+| `notes` | CRLF, CR, U+2028 and U+2029 read as a newline; trimmed; blank or `null` is none; at most 1000 characters, the newline the only control character |
 | `attachments`, `fileIds` | absent or `[]`; a non-empty list answers 422 `PATIENT_ENTRY_FILES_NOT_READY` |
 
 The upper limits (160, 160 and 1000) count UTF-16 units, as a browser's
 `maxLength` and JavaScript's `length` do, so every record the API accepts is
 one the website shows (an emoji counts two). A title also needs at least two
-characters as the database counts them (code points). The table's CHECKs
-count code points (title 2 to 160, place 1 to 160, notes 1 to 1000), so they
-hold whatever the API accepts. With these limits a saved record's JSON stays
-far under the edge's 8 KB request limit.
+characters that show: white space and what Unicode has fonts leave blank (a
+zero-width space or joiner, a soft hyphen) do not count, and a place or note
+made only of those is none. In all three texts the marks that turn the
+direction of the text around them (U+202A to U+202E, U+2066 to U+2069) are
+left out, not refused: a number copied from a phone's contacts carries them.
+U+2028 and U+2029 are line breaks, so a title or place with one is refused.
+The table's CHECKs count code points (title 2 to 160, place 1 to 160, notes 1
+to 1000), so they hold whatever the API accepts. With these limits a saved
+record's JSON stays far under the edge's 8 KB request limit.
 
 Answers:
 
@@ -14802,7 +14807,11 @@ Answers:
 - 200 `{ entry, replayed: true }` for the same key and the same saved values,
   or, without a key, the same saved values as an active record added in the
   last 60 seconds (a double tap). A replay is never limited. A replayed key
-  whose record has since been removed still answers that record.
+  whose record has since been removed still answers that record, whole, and
+  nothing in the answer says it was removed: a replay says the save was made
+  once, not that the record is still in the list. A client loads the list
+  again after a replay and shows what the list holds, never the replayed
+  `entry` as an active record.
 - `entry` is `{ id, source: 'patient', kind, title, facilityName, occurredOn,
   notes, createdAt, documents: [] }` (`occurredOn` as entered, `createdAt`
   ISO 8601).
@@ -14811,9 +14820,11 @@ Answers:
 |---|---|---|
 | 400 | `VALIDATION_FAILED` | "One or more request fields are invalid.", with `errors[{field, messages}]`: title "Use 2 to 160 characters, on one line."; facilityName "Use at most 160 characters, on one line."; occurredOn "Use a real date from 1 January 1900 to today."; notes "Use at most 1000 characters of plain text."; kind "Choose visit, test, scan or X-ray, medicine, diagnosis, vaccination or other." |
 | 400 | `IDEMPOTENCY_KEY_REQUIRED` | a malformed key |
+| 400 | `VALIDATION_FAILED` | `attachments` or `fileIds` that is not a list: `errors` names the field, with "Photos can't be added yet. Save the record without them." |
 | 400 | `PATIENT_ENTRY_INVALID` | "Check the record's details and try again." (the database refused a value) |
 | 403 | `PATIENT_SESSION_REQUIRED`, `PATIENT_ACCESS_DENIED` | as the other patient routes |
 | 409 | `IDEMPOTENCY_KEY_REUSED` | "This request was already used for a different record. Please try again." |
+| 409 | `REQUEST_IN_PROGRESS` | "This record is already being saved. Try again in a moment." (the table's unique key; the command takes one save of a patient at a time, so it is not expected) |
 | 422 | `PATIENT_ENTRY_FILES_NOT_READY` | "Photos can't be added yet. Save the record without them." |
 | 429 | `PATIENT_ENTRY_LIMITED` | "You've added a lot of records today. Try again tomorrow." (30 added in the last 24 hours, removed ones included) |
 
@@ -14824,7 +14835,7 @@ body, `no-store`): 200 `{ entry: { id, status: 'withdrawn', withdrawnAt },
 replayed }`; a repeat answers the first `withdrawnAt` with `replayed: true`.
 An entry that is not the patient's, or does not exist, answers 404
 `PATIENT_ENTRY_NOT_FOUND` ("This record could not be found."), never the
-plain 404. The row is kept and hidden from the records answer, the lists,
+plain 404; an `entryId` that is not a UUID answers 400 `BAD_REQUEST`. The row is kept and hidden from the records answer, the lists,
 the staff read, both chats and saved chat answers that cite it (D7). The
 patient's own chat vectors of it are deleted at once. Neither chat ranks it
 again, and each chat deletes its remaining vectors of it (the staff chat's,

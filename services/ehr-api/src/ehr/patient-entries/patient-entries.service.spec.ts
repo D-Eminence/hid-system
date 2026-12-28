@@ -148,6 +148,31 @@ describe('Records patients add: what is accepted', () => {
     }
   });
 
+  it('needs two characters that show in a title, and reads a place or note that shows nothing as none', () => {
+    // Zero-width spaces and joiners, a soft hyphen, a word joiner, a variation selector and a Hangul filler show nothing.
+    for (const title of ['\u200b\u200b', 'X\u200b', '\u00ad\u2060', '\u2764\ufe0f', '\u3164\u3164', 'X\u00a0\u200d']) {
+      expect([title, invalid({ title }).errors]).toEqual([title,
+        [{ field: 'title', messages: ['Use 2 to 160 characters, on one line.'] }]]);
+    }
+    expect(normalizePatientEntry(body({ facilityName: '\u200b \u200b', notes: '\u200b\n\u2060' })))
+      .toMatchObject({ facilityName: null, notes: null });
+    // Kept where they join what shows: a family emoji, and Yoruba letters with combining marks.
+    for (const title of ['\u{1F468}\u200d\u{1F469}\u200d\u{1F467}', 'Ìtọ́jú ibà', 'I\u0300to\u0323\u0301ju\u0301']) {
+      expect(normalizePatientEntry(body({ title })).title).toBe(title);
+    }
+  });
+
+  it('leaves out characters that turn the text around them, and reads a Unicode line break as one', () => {
+    // A number copied from a phone's contacts comes wrapped in U+202D and U+202C.
+    expect(normalizePatientEntry(body({ title: 'Amlodipine \u202egm 5\u202c', facilityName: '\u2067Sunrise Clinic\u2069',
+      notes: 'Call \u202d+234 800 000 0000\u202c\u2028Then \u2068rest\u2069' }))).toMatchObject({ title: 'Amlodipine gm 5',
+      facilityName: 'Sunrise Clinic', notes: 'Call +234 800 000 0000\nThen rest' });
+    expect(invalid({ title: 'One\u2028two', facilityName: 'One\u2029two' }).errors!.map(({ field }) => field))
+      .toEqual(['title', 'facilityName']);
+    expect(invalid({ title: '\u202e\u202cX' }).errors!.map(({ field }) => field)).toEqual(['title']);
+    expect(normalizePatientEntry(body({ title: 'x'.repeat(160) + '\u202c' })).title).toHaveLength(160);
+  });
+
   it('takes a real date from 1 January 1900 to today in Lagos', () => {
     // 23:30 UTC on 2 November is 00:30 on 3 November in Lagos.
     const lateNight = new Date('2026-11-02T23:30:00Z');
