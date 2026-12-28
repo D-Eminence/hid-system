@@ -20,7 +20,7 @@ export function cardShareViewEnded(): DomainProblem {
 }
 
 /**
- * The records a live card-link view shows (0118), read in a card-share
+ * The records a live card-link view shows (0182), read in a card-share
  * transaction (DatabaseService.withCardShareTransaction: the view context
  * audits the read, then the transaction turns read only) where
  * only ehr.card_share_read_context's policies admit rows: "Card only" the

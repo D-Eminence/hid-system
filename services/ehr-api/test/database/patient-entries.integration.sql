@@ -1,5 +1,5 @@
 \set ON_ERROR_STOP on
--- Records patients add themselves, text only (0116; Akos handover step 6,
+-- Records patients add themselves, text only (0181; Akos handover step 6,
 -- owner decision 25, D7: a removed entry is hidden everywhere and kept).
 -- Rollback-only; synthetic values only; uuid prefix e6. The EHR commands run
 -- as hid_ehr_api_runtime, as ehr-api runs them.
@@ -8,7 +8,9 @@
 --      runtime and the schema test runtime and no write privilege for any
 --      runtime; the two commands executable by exactly those two roles; the
 --      guard by none; the commands SECURITY DEFINER on pg_catalog, pg_temp.
---   2. The patient adds entries and reads them back in their own context.
+--   2. The patient adds entries and reads them back in their own context; each
+--      of the seven kinds, imaging (a scan or X-ray) included, is taken by the
+--      command and by the table's own CHECK, and no other word is.
 --   3. Refusals: another patient's id, a revoked session, no correlation id;
 --      another patient's context sees nothing.
 --   4. Idempotency: a replay (one row, one audit row), a reused key (nothing
@@ -55,7 +57,7 @@ begin
                   and relrowsecurity and relforcerowsecurity) then
     raise exception 'ehr.patient_entries is not under forced row-level security';
   end if;
-  -- 0118's card-link read policy is card-links.integration.sql's to check.
+  -- 0182's card-link read policy is card-links.integration.sql's to check.
   select string_agg(policyname || ':' || cmd, ', ' order by policyname) into mismatch
     from pg_policies where schemaname = 'ehr' and tablename = 'patient_entries'
      and policyname <> 'patient_entries_card_share_read';
@@ -200,7 +202,7 @@ insert into auth.accounts (id, subject, email, display_name, status, email_verif
   ('e6a10000-0000-4000-8000-000000000002', 'patient:e6a10000-0000-4000-8000-000000000002', 'e6.n@example.invalid',
    'Nkem Entries', 'active', clock_timestamp(), 'hid'),
   ('e6a10000-0000-4000-8000-000000000004', 'patient:e6a10000-0000-4000-8000-000000000004', 'e6.o@example.invalid',
-   'Ola Entries', 'active', clock_timestamp(), 'hid'),
+   'Obi Entries', 'active', clock_timestamp(), 'hid'),
   ('e6a10000-0000-4000-8000-000000000006', 'staff:e6-doctor', 'e6-doctor@example.invalid',
    'Entries Doctor', 'active', clock_timestamp(), 'hid');
 insert into identity.patients (id, account_id, hid_code, first_name, last_name, full_name, status, source_system) values
@@ -208,8 +210,8 @@ insert into identity.patients (id, account_id, hid_code, first_name, last_name, 
    'Sade Entries', 'active', 'hid'),
   ('e6b10000-0000-4000-8000-000000000002', 'e6a10000-0000-4000-8000-000000000002', 'HID-ENKEMB', 'Nkem', 'Entries',
    'Nkem Entries', 'active', 'hid'),
-  ('e6b10000-0000-4000-8000-000000000004', 'e6a10000-0000-4000-8000-000000000004', 'HID-EWLAAC', 'Ola', 'Entries',
-   'Ola Entries', 'active', 'hid');
+  ('e6b10000-0000-4000-8000-000000000004', 'e6a10000-0000-4000-8000-000000000004', 'HID-EWLAAC', 'Obi', 'Entries',
+   'Obi Entries', 'active', 'hid');
 insert into identity.organizations (id, name, slug) values
   ('e6d10000-0000-4000-8000-000000000001', 'Entries Test Org', 'e6-entries-test-org');
 insert into identity.facilities (id, organization_id, name, code, timezone, active, lifecycle_status) values
@@ -277,6 +279,24 @@ begin
     raise exception 'S does not read their own entries back';
   end if;
 
+  -- 2 (cont.) Every kind is taken, a scan or X-ray as imaging, and answered and read back as saved. Rolled back
+  -- here, so the counts below stay as they are.
+  begin
+    perform pg_temp.as_s('e6-kinds-0001');
+    for answer in select unnest(array['visit', 'test', 'imaging', 'medicine', 'diagnosis', 'vaccination', 'other']) loop
+      if pg_temp.add(answer, 'Kind ' || answer, null, date '2026-10-20', null, null,
+           md5(answer) || md5(answer)) !~ '^created\|' then
+        raise exception 'The kind % is not taken', answer;
+      end if;
+    end loop;
+    if (select string_agg(kind, ',' order by kind) from ehr.patient_entries where title like 'Kind %')
+       is distinct from 'diagnosis,imaging,medicine,other,test,vaccination,visit' then
+      raise exception 'The seven kinds are not read back as saved';
+    end if;
+    raise exception using errcode = 'E6000', message = 'kinds read back';
+  exception when sqlstate 'E6000' then null;
+  end;
+
   -- 3. Refusals: another patient's id, a revoked session, no correlation id.
   perform pg_temp.as_ehr_patient('patient:e6a10000-0000-4000-8000-000000000001', 'e6a10000-0000-4000-8000-000000000001',
     'e6f10000-0000-4000-8000-000000000001', 'e6b10000-0000-4000-8000-000000000004', 'e6-refuse-0001');
@@ -328,6 +348,8 @@ begin
   perform pg_temp.as_s('e6-invalid-0001');
   foreach answer in array array[
       pg_temp.add('xray', 'Chest film', null, date '2026-10-01', null, null, repeat('f', 64)),
+      pg_temp.add('scan', 'Chest film', null, date '2026-10-01', null, null, repeat('f', 64)),
+      pg_temp.add('Imaging', 'Chest film', null, date '2026-10-01', null, null, repeat('f', 64)),
       pg_temp.add(null, 'Chest film', null, date '2026-10-01', null, null, repeat('f', 64)),
       pg_temp.add('test', 'X', null, date '2026-10-01', null, null, repeat('f', 64)),
       pg_temp.add('test', repeat('t', 161), null, date '2026-10-01', null, null, repeat('f', 64)),
@@ -419,7 +441,12 @@ begin
      or pg_temp.sqlstate_of($q$truncate ehr.patient_entries$q$) not like '55000%' then
     raise exception 'A withdrawn entry came back, an entry was rewritten, or one was deleted';
   end if;
-  -- 6 (cont.) The table's own CHECK holds notes to 1000 characters, even for its owner.
+  -- 6 (cont.) The table's own CHECK holds the kinds, and notes to 1000 characters, even for its owner.
+  if pg_temp.sqlstate_of($q$insert into ehr.patient_entries (patient_id, kind, title, occurred_on,
+       created_by_account_id, request_sha256) values ('e6b10000-0000-4000-8000-000000000001', 'scan', 'Chest film',
+       date '2026-10-03', 'e6a10000-0000-4000-8000-000000000001', repeat('6', 64))$q$) not like '23514%' then
+    raise exception 'The table takes a kind that is not one of the seven';
+  end if;
   if pg_temp.sqlstate_of($q$insert into ehr.patient_entries (patient_id, kind, title, occurred_on, notes,
        created_by_account_id, request_sha256) values ('e6b10000-0000-4000-8000-000000000001', 'visit', 'Long notes',
        date '2026-10-03', repeat('n', 1001), 'e6a10000-0000-4000-8000-000000000001', repeat('6', 64))$q$)

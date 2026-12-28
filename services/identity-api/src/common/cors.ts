@@ -4,7 +4,7 @@ import type { CorsOptions } from '@nestjs/common/interfaces/external/cors-option
  * The CORS answer of identity-api (main.ts). The patient site calls the API
  * on another origin, so every header it sends must be listed here or the
  * browser's preflight refuses the request: X-Card-View names a card-link view
- * on GET card-share/view and POST card-share/end-view (0118).
+ * on GET card-share/view and POST card-share/end-view (0182).
  */
 export function corsOptions(allowedOrigins: ReadonlySet<string>): CorsOptions {
   return {

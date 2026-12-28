@@ -1,5 +1,5 @@
 \set ON_ERROR_STOP on
--- Card links (0118; Akos handover step 8, the design and critique of
+-- Card links (0182; Akos handover step 8, the design and critique of
 -- 2026-11-04 and the owner's answers "all recommended"). Rollback-only;
 -- synthetic values only; uuid prefix e8. Identity commands run as
 -- hid_identity_api_runtime and the EHR read as hid_ehr_api_runtime, as the
@@ -94,7 +94,7 @@ begin
   if mismatch is not null or (select count(*) from pg_class where relnamespace = 'identity'::regnamespace
       and relname in ('card_shares', 'card_share_codes', 'card_share_views', 'card_share_patient_emails',
         'card_share_address_blocks')) <> 5 then
-    raise exception 'Card link tables not as 0118 makes them: %', coalesce(mismatch, 'missing');
+    raise exception 'Card link tables not as 0182 makes them: %', coalesce(mismatch, 'missing');
   end if;
   foreach proc_name in array identity_commands loop
     select string_agg(coalesce(nullif(privilege.grantee::regrole::text, '-'), 'public'), ', '

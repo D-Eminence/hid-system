@@ -54,7 +54,7 @@ const schema = z.object({
   // anything missing, invalid or mismatched is off (N1 answers 404). The
   // private key is an ECS secret (webPushVapidPrivateKey in the
   // notification-provider secret) and never appears in a log or answer.
-  // Card links (0118): a code default, on since the owner's decision of 4 Nov
+  // Card links (0182): a code default, on since the owner's decision of 4 Nov
   // 2026 after legal approval (NDPA, D13). false switches it off: the four
   // card-link email routes answer 404 and send nothing.
   CARD_LINKS_ENABLED: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),

@@ -17,7 +17,8 @@ export interface ProblemDetails {
   instance: string;
   correlationId: string;
   code: string;
-  errors?: readonly { field: string; messages: readonly string[] }[];
+  /** `code` (optional) names what failed for that entry, e.g. 0117's ALLERGY_WARNING_TOKEN_STALE. */
+  errors?: readonly { field: string; code?: string; messages: readonly string[] }[];
 }
 
 export class DomainProblem extends HttpException {
@@ -26,6 +27,8 @@ export class DomainProblem extends HttpException {
     public readonly code: string,
     detail: string,
     public readonly errors?: ProblemDetails['errors'],
+    /** Extra fields the answer carries (EHR-C6: the existing draft's `draftId`); never a standard field. */
+    public readonly extensions?: Readonly<Record<string, string | number | boolean>>,
   ) {
     super(detail, status);
   }
@@ -73,6 +76,7 @@ export class ProblemDetailsFilter implements ExceptionFilter {
     }
 
     const problem: ProblemDetails = {
+      ...(domainProblem?.extensions ?? {}),
       type: `https://healthidentitydirectory.com/problems/${code.toLowerCase().replaceAll('_', '-')}`,
       title: this.title(status),
       status,

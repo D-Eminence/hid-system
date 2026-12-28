@@ -137,7 +137,7 @@ function databaseProblem(error: unknown): unknown {
 }
 
 /**
- * Records patients add themselves, text only (0116; Akos handover step 6).
+ * Records patients add themselves, text only (0181; Akos handover step 6).
  * The patient adds and withdraws their own records in a fresh patient-self
  * transaction (authorized by Identity, as GET ehr/me/records), through the
  * session-bound commands, which audit each write. A clinician reads them as

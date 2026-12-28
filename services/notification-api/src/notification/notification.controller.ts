@@ -11,7 +11,7 @@ import { DeliverCardCodeDto, DeliverCardCreatedDto, DeliverCardLinkDto, DeliverC
 import { DeliverEmergencyContactAlertDto } from './dto/deliver-emergency-contact-alert.dto';
 import { DeliverOtpDto, OtpPurpose, validateRecipient } from './dto/deliver-otp.dto';
 import { DeliverContactChangedDto, DeliverEmailChangeCodeDto, DeliverPasswordResetCodeDto, DeliverPasswordUpdatedDto,
-  DeliverPatientWelcomeDto } from './dto/deliver-patient-emails.dto';
+  DeliverAppointmentNoticeDto, DeliverPatientWelcomeDto, DeliverStaffPasswordResetCodeDto } from './dto/deliver-patient-emails.dto';
 import { DeliverPatientShareInvitationDto, DeliverRecordAccessAlertDto, DeliverShareReceivedDto }
   from './dto/deliver-sharing-emails.dto';
 import { DeliverStaffInvitationDto } from './dto/deliver-staff-invitation.dto';
@@ -38,7 +38,21 @@ export class NotificationController {
         && (!getEnvironment().EMERGENCY_CONTACT_DELIVERY_ENABLED || (input.channel !== 'email' && input.channel !== 'sms'))) {
       throw new ForbiddenException('Emergency-contact delivery is disabled');
     }
-    const result = await this.notifications.deliverOtp({ ...input, idempotencyKey }, input.plan);
+    // The outreach assisted Health ID code (0119): email only, with its own words.
+    const outreachHealthId = input.purpose === OtpPurpose.OUTREACH_HEALTH_ID_VERIFY;
+    if (!outreachHealthId && (input.groupName !== undefined || input.expiresInMinutes !== undefined)) {
+      throw new BadRequestException('groupName and expiresInMinutes belong to OUTREACH_HEALTH_ID_VERIFY only');
+    }
+    if (outreachHealthId) {
+      if (input.channel !== 'email') throw new BadRequestException('Outreach Health ID codes are delivered by email only');
+      if (input.expiresInMinutes === undefined) throw new BadRequestException('An outreach Health ID code needs its expiry');
+      const result = await this.notifications.deliverOutreachHealthIdCode({ recipient: input.recipient,
+        code: input.code, ...(input.groupName !== undefined ? { groupName: input.groupName } : {}),
+        expiresInMinutes: input.expiresInMinutes, idempotencyKey }, input.plan);
+      return this.response(result);
+    }
+    const { groupName: _groupName, expiresInMinutes: _expiresInMinutes, ...otp } = input;
+    const result = await this.notifications.deliverOtp({ ...otp, idempotencyKey }, input.plan);
     return this.response(result);
   }
 
@@ -88,6 +102,7 @@ export class NotificationController {
     }
     const result = await this.notifications.deliverStaffInvitation({
       recipient: input.recipient, facilityName: input.facilityName ?? null, roleCode: input.roleCode,
+      ...(input.site ? { site: input.site } : {}),
       invitationId: input.invitationId, token: input.token, code: input.code,
       expiresAt: new Date(input.expiresAt), idempotencyKey,
     }, input.plan);
@@ -121,6 +136,22 @@ export class NotificationController {
     await this.authenticateEmailRequest(request, idempotencyKey, input);
     const result = await this.notifications.deliverPasswordResetCode({ recipient: input.recipient,
       code: input.code, ...(input.firstName ? { firstName: input.firstName } : {}), healthId: input.healthId,
+      expiresInMinutes: input.expiresInMinutes, idempotencyKey: idempotencyKey! }, input.plan);
+    return this.response(result);
+  }
+
+  /**
+   * A staff account's password reset code in the patient code's design (owner
+   * decision of 17 November 2026, Q89). Its own route, so an older
+   * notification-api answers a newer Identity 404 and Identity sends the
+   * generic code instead.
+   */
+  @Post('staff-password-reset-code') @HttpCode(202)
+  async staffPasswordResetCode(@Body() input: DeliverStaffPasswordResetCodeDto, @Req() request: Request,
+    @Headers('idempotency-key') idempotencyKey: string | undefined) {
+    await this.authenticateEmailRequest(request, idempotencyKey, input);
+    const result = await this.notifications.deliverStaffPasswordResetCode({ recipient: input.recipient,
+      code: input.code, ...(input.firstName ? { firstName: input.firstName } : {}),
       expiresInMinutes: input.expiresInMinutes, idempotencyKey: idempotencyKey! }, input.plan);
     return this.response(result);
   }
@@ -197,6 +228,35 @@ export class NotificationController {
   }
 
   /**
+   * APPT-1 (0156): an appointment notice from Identity's senders. Email: the
+   * generic "There is an update to your appointments" for every kind. SMS: the
+   * reminder only, "Reminder: you have an appointment at {facility} on {day}
+   * at {time}." (Lagos), never the clinic or reason. An older
+   * notification-api answers 404, which Identity records as a failure.
+   */
+  @Post('appointment-notice') @HttpCode(202)
+  async appointmentNotice(@Body() input: DeliverAppointmentNoticeDto, @Req() request: Request,
+    @Headers('idempotency-key') idempotencyKey: string | undefined) {
+    await this.auth.authenticate(request.header('x-hid-internal-caller'), request.header('x-hid-service-authorization'), request.header('x-hid-service-token'));
+    if (!idempotencyKey || !/^[A-Za-z0-9][A-Za-z0-9._:-]{15,127}$/.test(idempotencyKey)) {
+      throw new BadRequestException('A valid idempotency key is required');
+    }
+    if (!validateRecipient(input.channel, input.recipient)) {
+      throw new BadRequestException('Recipient does not match the selected channel');
+    }
+    if (input.channel === 'sms' && (input.kind !== 'reminder' || !input.facilityName || !input.startsAt)) {
+      throw new BadRequestException('An appointment SMS is a reminder with the facility name and the start time');
+    }
+    if (input.channel === 'email' && (input.facilityName !== undefined || input.startsAt !== undefined)) {
+      throw new BadRequestException('An appointment email carries no facility or time');
+    }
+    const result = await this.notifications.deliverAppointmentNotice({ channel: input.channel, recipient: input.recipient,
+      kind: input.kind, ...(input.facilityName ? { facilityName: input.facilityName } : {}),
+      ...(input.startsAt ? { startsAt: new Date(input.startsAt) } : {}), idempotencyKey }, input.plan);
+    return this.response(result);
+  }
+
+  /**
    * E4 (0096): "Your Health ID account is scheduled for deletion" (the date),
    * "... deletion was cancelled" or "... account was deleted". Fixed fields
    * only: the kind and the date; never a name, a Health ID or a record.
@@ -215,7 +275,7 @@ export class NotificationController {
   }
 
   /**
-   * E5 to E8 (0118, card links): workload authentication, the idempotency
+   * E5 to E8 (0182, card links): workload authentication, the idempotency
    * key and an email recipient as every email route; 404 while
    * CARD_LINKS_ENABLED is false (on by default), before anything is sent.
    * Identity keys E5 card-share:<link>, E6 card-share-code:<code> and E7/E8

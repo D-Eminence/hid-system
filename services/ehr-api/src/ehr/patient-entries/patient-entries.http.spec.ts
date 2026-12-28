@@ -1,4 +1,4 @@
-import { Global, type INestApplication, Module, type MiddlewareConsumer, type NestModule, ValidationPipe } from '@nestjs/common';
+import { Global, type INestApplication, Module, type MiddlewareConsumer, type NestModule } from '@nestjs/common';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import type { IdentityActorContext } from '@hid/api-client';
@@ -8,7 +8,8 @@ import { AuditInterceptor } from '../../audit/audit.interceptor';
 import { AuditService } from '../../audit/audit.service';
 import { RemoteSecurityGuard } from '../../auth/remote-security.guard';
 import { CorrelationMiddleware } from '../../common/correlation.middleware';
-import { DomainProblem, ProblemDetailsFilter } from '../../common/problem';
+import { ProblemDetailsFilter } from '../../common/problem';
+import { createValidationPipe } from '../../common/validation-pipe';
 import { resetEnvironmentForTests } from '../../config/environment';
 import { DatabaseService } from '../../database/database.service';
 import { IdentityApiService } from '../../integrations/identity-api.service';
@@ -85,10 +86,7 @@ async function start(enabled: string | undefined): Promise<void> {
   app = module.createNestApplication({ logger: false });
   app.setGlobalPrefix('api/v1');
   app.useGlobalFilters(new ProblemDetailsFilter());
-  app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, forbidUnknownValues: true,
-    transform: true, transformOptions: { enableImplicitConversion: false }, stopAtFirstError: false,
-    exceptionFactory: (errors) => new DomainProblem(400, 'VALIDATION_FAILED', 'One or more request fields are invalid.',
-      errors.map((error) => ({ field: error.property, messages: Object.values(error.constraints ?? {}) }))) }));
+  app.useGlobalPipes(createValidationPipe());
   await app.listen(0, '127.0.0.1');
   baseUrl = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}`;
 }
@@ -161,6 +159,20 @@ describe('Records patients add while the setting is on', () => {
       replayed: false });
     expect(authenticate).toHaveBeenCalled();
     expect(authorizeSelf).toHaveBeenCalled();
+  });
+
+  it('takes a scan or X-ray as kind imaging, and no other word for one', async () => {
+    await start('true');
+    transactionRows = [{ ...(transactionRows[0] as Record<string, unknown>), entry_kind: 'imaging', entry_title: 'Chest X-ray' }];
+    const answer = await call('POST', 'me/patient-entries', { ...entry, kind: 'imaging', title: 'Chest X-ray' });
+    expect(answer.status).toBe(201);
+    expect(answer.body).toMatchObject({ entry: { kind: 'imaging', title: 'Chest X-ray' }, replayed: false });
+    const before = transactions;
+    for (const kind of ['xray', 'scan', 'Imaging', 'Scan or X-ray']) {
+      const refused = await call('POST', 'me/patient-entries', { ...entry, kind });
+      expect([kind, refused.status, refused.body.code]).toEqual([kind, 400, 'VALIDATION_FAILED']);
+    }
+    expect(transactions).toBe(before);
   });
 
   it('answers a replayed save (the same key and values, or a double tap) 200, not 201, with the same entry', async () => {

@@ -81,7 +81,7 @@ interface CardRow {
 }
 
 /**
- * Card links (0118, Akos handover step 8): a patient sends their card to any
+ * Card links (0182, Akos handover step 8): a patient sends their card to any
  * email address; the person it went to opens it with a one-time code sent to
  * the same address, in the browser that asked for it, for one 30-minute view.
  * The patient's commands run bound to their session (identity.*_my_card_*);
@@ -368,7 +368,7 @@ export class CardLinksService implements BeforeApplicationShutdown {
   private fresh(row: CreatedRow, body: { email: string; label: string | null; scope: CardShareScope;
     duration: CardShareDuration }, hint: string, delivery: CardShareView['delivery']): CardShareView {
     // A link that was not emailed (a blocked or capped address) is ended at once as not_sent, its address
-    // erased, and replaces nothing (0118, F6): nobody holds its token.
+    // erased, and replaces nothing (0182, F6): nobody holds its token.
     const notSent = row.outcome === 'created' && !row.send_email;
     return { id: row.share_id, reference: row.reference, scope: body.scope,
       recipientEmail: notSent ? null : body.email, label: notSent ? null : body.label,

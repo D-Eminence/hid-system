@@ -9,7 +9,7 @@ const EXPECTED: Record<SourceKind, EvidenceOrigin> = {
   investigation: 'health_worker', vital: 'health_worker', lab_result: 'health_worker',
   import: 'patient', import_version: 'patient', health_profile: 'patient',
   attachment: 'scanned_paper', document: 'scanned_paper', profile: 'health_id_profile',
-  // Records the patient added themselves (0116): "You added this".
+  // Records the patient added themselves (0181): "You added this".
   patient_entry: 'patient',
 };
 const source = (kind: SourceKind, originHint?: string | null) => evidence({ kind, id: '22222222-2222-4222-8222-222222222222',
@@ -90,7 +90,7 @@ describe.each([['patient', PATIENT_EVIDENCE_QUERY], ['staff', STAFF_EVIDENCE_QUE
 
 });
 
-describe.each([['patient', PATIENT_EVIDENCE_QUERY], ['staff', STAFF_EVIDENCE_QUERY]] as const)('The %s evidence query and the records patients add (0116)', (audience, query) => {
+describe.each([['patient', PATIENT_EVIDENCE_QUERY], ['staff', STAFF_EVIDENCE_QUERY]] as const)('The %s evidence query and the records patients add (0181)', (audience, query) => {
   it('reads the records patients add only while the setting is on, as the patient\'s, active ones only', () => {
     expect(evidenceQuery(audience)).toBe(query);
     expect(evidenceQuery(audience, false)).toBe(query);

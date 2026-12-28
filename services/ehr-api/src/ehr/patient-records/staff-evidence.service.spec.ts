@@ -3,9 +3,9 @@ import { STAFF_ATTACHMENT_TEXT_QUERY, STAFF_EVIDENCE_QUERY, StaffEvidenceService
 import { PATIENT_EVIDENCE_QUERY } from './patient-evidence.query';
 import { attachmentTextQuery } from './patient-attachment-text.service';
 import { STAFF_SOURCE_PERMISSIONS, type StaffChatScope } from './staff-chat-scope.service';
-import { binding, type SourceKind } from './patient-evidence.types';
+import { LAB_UNAVAILABLE, binding, type SourceKind } from './patient-evidence.types';
 import { DomainProblem } from '../../common/problem';
-// PATIENT_ENTRIES_ENABLED (0116), off unless a test turns it on.
+// PATIENT_ENTRIES_ENABLED (0181), off unless a test turns it on.
 let mockEntriesEnabled=false;
 jest.mock('../patient-entries/patient-entries.flag',()=>({patientEntriesEnabled:()=>mockEntriesEnabled}));
 afterEach(()=>{mockEntriesEnabled=false;});
@@ -50,7 +50,7 @@ it('discards partial Lab pages after an outage and propagates revoked Lab author
   s.lab.staffReleasedResults.mockResolvedValueOnce({records:[{id:sourceId,version:'1',title:'Synthetic result',recordedAt:new Date().toISOString(),effectiveAt:null,fields:{numericValue:'20.05'}}],nextCursor:sourceId} as never)
     .mockRejectedValueOnce(new DomainProblem(503,'LAB_SERVICE_UNAVAILABLE','Unavailable'));
   const snapshot=await s.service.bind(s.scope).snapshot(s.request);
-  expect(snapshot.records.some(r=>r.kind==='lab_result')).toBe(false);expect(snapshot.coverage.unavailable).toContain('Laboratory service unavailable; result coverage is unknown.');
+  expect(snapshot.records.some(r=>r.kind==='lab_result')).toBe(false);expect(snapshot.coverage.unavailable).toContain(LAB_UNAVAILABLE);
   s.lab.staffReleasedResults.mockRejectedValue(new DomainProblem(403,'PERMISSION_DENIED','Revoked'));
   await expect(s.service.bind(s.scope).snapshot(s.request)).rejects.toThrow('Revoked');
 });
@@ -97,7 +97,7 @@ it('leaves the records patients add out of the kinds and the coverage while the 
   mockEntriesEnabled=true;
   const narrowSnapshot=await narrow.service.bind(narrow.scope).snapshot(narrow.request);
   expect(narrow.query.mock.calls[0]![1][3]).not.toContain('patient_entry');
-  expect(narrowSnapshot.coverage.unavailable).toContain('Some record categories are outside your current read permissions.');
+  expect(narrowSnapshot.coverage.unavailable).toContain('Some parts of this record are outside what you are allowed to read, so they are not included.');
   // One patient per chat: a record the patient added for anyone else refuses the read, as any row does.
   const foreign=setup();foreign.permissions.push(...every);mockEntriesEnabled=true;
   foreign.query.mockResolvedValue({rows:[foreign.row,{...foreign.row,kind:'patient_entry',id:'22222222-2222-4222-8222-222222222296',origin_hint:null,
@@ -110,10 +110,14 @@ describe('staff queries are pinned (golden)',()=>{
   // Measured at 34d69557: today's staff evidence query (LOCAL_EVIDENCE_QUERY with the
   // $4 permission filter and completed-visit diagnoses and vitals) with only
   // ",patient_id" added to the final select, and today's staff document query.
+  // EHR-C8b (0142) changed the vitals branch on purpose: readings entered in
+  // error are left out and the status columns stay out of the fields (was
+  // fd73cd5d42d12fb4f1faa20cc4f22851aed5eda132c87d614cfb1a02c48b250f and
+  // 0621ed428f74b62604eb2566a1654a19cf41bdee0d33330a8ad5eb52e1d53bd5).
   it('keeps the staff evidence query exactly as it was, plus patient_id in the final select',()=>{
     expect(sha(STAFF_EVIDENCE_QUERY.replace(',origin_hint,patient_id from sources',',origin_hint from sources')))
-      .toBe('fd73cd5d42d12fb4f1faa20cc4f22851aed5eda132c87d614cfb1a02c48b250f');
-    expect(sha(STAFF_EVIDENCE_QUERY)).toBe('0621ed428f74b62604eb2566a1654a19cf41bdee0d33330a8ad5eb52e1d53bd5');
+      .toBe('b15ada065bb22c1564484a2ca6bc993da04bd24eec626c75d6ccf81be681bffc');
+    expect(sha(STAFF_EVIDENCE_QUERY)).toBe('3ad9ad00df95e2bb36267cafecfc20cefde2d46f364b1519a935d9012c0a7a6c');
     expect(STAFF_EVIDENCE_QUERY).toContain('where patient_id=$1 and kind=any($4::text[]) and (kind');
     expect(STAFF_EVIDENCE_QUERY).not.toBe(PATIENT_EVIDENCE_QUERY);
   });

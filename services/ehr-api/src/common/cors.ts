@@ -4,7 +4,7 @@ import type { CorsOptions } from '@nestjs/common/interfaces/external/cors-option
  * The CORS answer of ehr-api (main.ts). The patient site calls the API on
  * another origin, so every header it sends must be listed here or the
  * browser's preflight refuses the request: X-Card-View names a card-link view
- * on GET card-share/records (0118).
+ * on GET card-share/records (0182).
  */
 export function corsOptions(allowedOrigins: ReadonlySet<string>): CorsOptions {
   return {

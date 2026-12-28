@@ -1,10 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { PoolClient } from 'pg';
+import { clientAnsweringSingleSignOnProbe } from '../testing/recent-sign-in-probe';
 import { DomainProblem } from '../common/problem';
 import type { DataAccessContext, HidRequest } from '../common/request-context';
 import type { DatabaseService } from '../database/database.service';
-import { ConsentService, RECORDS_PROCESSING_REFUSAL, REVOCATION_DETAIL } from './consent.service';
+import {
+  ConsentService, PATIENT_PIN_ACCESS_MINUTES, RECORDS_PROCESSING_REFUSAL, REVOCATION_DETAIL,
+} from './consent.service';
 
 const context: DataAccessContext = {
   correlationId: 'consent-service-test-correlation',
@@ -25,7 +28,7 @@ const context: DataAccessContext = {
 
 describe('ConsentService', () => {
   const query = jest.fn();
-  const client = { query } as unknown as PoolClient;
+  const client = clientAnsweringSingleSignOnProbe(query);
   const withTransaction = jest.fn(
     async (_context: DataAccessContext, operation: (transactionClient: PoolClient) => Promise<unknown>) =>
       operation(client),
@@ -151,6 +154,33 @@ describe('ConsentService', () => {
     expect(query).toHaveBeenNthCalledWith(1, 'select platform.require_control_enabled($1)', ['break_glass_enabled']);
     expect(query).toHaveBeenNthCalledWith(2, expect.stringContaining('identity.activate_break_glass($1, $2, $3)'),
       ['HID-ABCDEFGH', 'Emergency care required', 30]);
+  });
+
+  it('ID-5: activates break-glass for the patient behind an emergency card\'s matchRef, never by a Health ID', async () => {
+    const matchRef = `psr_${'A'.repeat(43)}`;
+    query.mockResolvedValueOnce({ rows: [{}] }).mockResolvedValueOnce({
+      rows: [{ accessRequestId: '40000000-0000-4000-8000-000000000012', consentGrantId: '60000000-0000-4000-8000-000000000012',
+        patientId: '50000000-0000-4000-8000-000000000012', status: 'active',
+        expiresAt: new Date('2026-10-24T01:00:00.000Z'), existingGrant: false }],
+    });
+    await expect(service.activateBreakGlass(emergency, { matchRef, reason: 'Emergency care required', durationMinutes: 30 }))
+      .resolves.toMatchObject({ patientId: '50000000-0000-4000-8000-000000000012', status: 'active' });
+    expect(query).toHaveBeenNthCalledWith(1, 'select platform.require_control_enabled($1)', ['break_glass_enabled']);
+    expect(query).toHaveBeenNthCalledWith(2, expect.stringContaining('identity.activate_break_glass_by_match_ref($1, $2, $3)'),
+      [matchRef, 'Emergency care required', 30]);
+  });
+
+  it('ID-5: an unresolved matchRef is refused as an unknown Health ID is (404, the same for every reason)', async () => {
+    query.mockResolvedValueOnce({ rows: [{}] })
+      .mockRejectedValueOnce({ code: 'P0002', message: 'Patient is not available' });
+    const refFailure = await service.activateBreakGlass(emergency,
+      { matchRef: `psr_${'B'.repeat(43)}`, reason: 'Emergency care required', durationMinutes: 30 })
+      .catch((error: unknown) => error);
+    query.mockResolvedValueOnce({ rows: [{}] })
+      .mockRejectedValueOnce({ code: 'P0002', message: 'Patient is not available' });
+    const hidFailure = await service.activateBreakGlass(emergency, activation).catch((error: unknown) => error);
+    expect(refFailure).toMatchObject({ status: 404 });
+    expect((refFailure as { code?: string }).code).toBe((hidFailure as { code?: string }).code);
   });
 
   it('answers 423 BREAK_GLASS_DISABLED when the control is off, without running the activation', async () => {
@@ -284,6 +314,17 @@ describe('ConsentService', () => {
   it.each(['healthcare-operations', 'direct-care'])('answers each request\'s purpose %s once 0104 lists it', async (purpose) => {
     query.mockResolvedValueOnce({ rows: [{ ...listedRequest, purpose_of_use: purpose }] });
     await expect(service.listMyAccessRequests(context)).resolves.toStrictEqual([{ ...listedAnswer, purpose }]);
+  });
+
+  it('names the requesting clinician and their role once 0128 lists them, and null when unknown', async () => {
+    query.mockResolvedValueOnce({ rows: [
+      { ...listedRequest, purpose_of_use: 'direct-care', requester_name: 'Dr Ada Example', requester_role: 'doctor' },
+      { ...listedRequest, purpose_of_use: 'direct-care', requester_name: 'Dr Ada Example', requester_role: null },
+    ] });
+    await expect(service.listMyAccessRequests(context)).resolves.toStrictEqual([
+      { ...listedAnswer, purpose: 'direct-care', requesterName: 'Dr Ada Example', requesterRole: 'doctor' },
+      { ...listedAnswer, purpose: 'direct-care', requesterName: 'Dr Ada Example', requesterRole: null },
+    ]);
   });
 
   // Records processing (0104): the trigger on identity.access_requests refuses
@@ -442,7 +483,7 @@ describe('ConsentService', () => {
     );
   });
 
-  it('returns a narrow governed grant only when the database command verifies the PIN', async () => {
+  it('returns a narrow governed grant only when the database command verifies the PIN (24 hours, though 15 minutes are asked)', async () => {
     query.mockResolvedValueOnce({
       rows: [{
         verified: true,
@@ -450,7 +491,7 @@ describe('ConsentService', () => {
         consentGrantId: '40000000-0000-4000-8000-000000000003',
         patientId: '50000000-0000-4000-8000-000000000002',
         status: 'active',
-        expiresAt: new Date('2026-09-28T00:15:00.000Z'),
+        expiresAt: new Date('2026-09-29T00:00:00.000Z'),
         existingGrant: false,
       }],
     });
@@ -465,6 +506,52 @@ describe('ConsentService', () => {
     expect(query).toHaveBeenCalledWith(
       expect.stringContaining('identity.access_patient_with_pin'),
       ['HID-ABCDEFGH', '1234', 15],
+    );
+  });
+
+  it('asks for 24 hours (1440 minutes) when the caller gives no duration (0122)', async () => {
+    query.mockResolvedValueOnce({
+      rows: [{
+        verified: true,
+        accessRequestId: '40000000-0000-4000-8000-000000000002',
+        consentGrantId: '40000000-0000-4000-8000-000000000003',
+        patientId: '50000000-0000-4000-8000-000000000002',
+        status: 'active',
+        expiresAt: new Date('2026-09-29T00:00:00.000Z'),
+        existingGrant: false,
+      }],
+    });
+    expect(PATIENT_PIN_ACCESS_MINUTES).toBe(1440);
+    await expect(service.verifyPatientAccessPin(context, {
+      hid: 'HID-ABCDEFGH',
+      pin: '1234',
+    })).resolves.toMatchObject({ status: 'active', expiresAt: new Date('2026-09-29T00:00:00.000Z') });
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining('identity.access_patient_with_pin'),
+      ['HID-ABCDEFGH', '1234', 1440],
+    );
+  });
+
+  it.each([60, 1440])('passes %i minutes unchanged; the database always gives 1440 (0122)', async (durationMinutes) => {
+    query.mockResolvedValueOnce({
+      rows: [{
+        verified: true,
+        accessRequestId: '40000000-0000-4000-8000-000000000002',
+        consentGrantId: '40000000-0000-4000-8000-000000000003',
+        patientId: '50000000-0000-4000-8000-000000000002',
+        status: 'active',
+        expiresAt: new Date('2026-09-29T00:00:00.000Z'),
+        existingGrant: true,
+      }],
+    });
+    await expect(service.verifyPatientAccessPin(context, {
+      hid: 'HID-ABCDEFGH',
+      pin: '1234',
+      durationMinutes,
+    })).resolves.toMatchObject({ existingGrant: true, expiresAt: new Date('2026-09-29T00:00:00.000Z') });
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining('identity.access_patient_with_pin'),
+      ['HID-ABCDEFGH', '1234', durationMinutes],
     );
   });
 
@@ -503,7 +590,7 @@ describe('ConsentService', () => {
 
 describe('ConsentService patient revocation (0087)', () => {
   const query = jest.fn();
-  const client = { query } as unknown as PoolClient;
+  const client = clientAnsweringSingleSignOnProbe(query);
   const withSystemTransaction = jest.fn(
     async (_correlationId: string, operation: (transactionClient: PoolClient) => Promise<unknown>) => operation(client),
   );

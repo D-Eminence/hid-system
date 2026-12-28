@@ -25,7 +25,7 @@ const opened = { channel: 'email' as const, recipient: 'ada@example.test', refer
 const created = { channel: 'email' as const, recipient: 'ada@example.test', reference: 'K7P2-QX9M',
   recipientHint: 'k•••@example.test', expiresAt: '2026-11-05T09:04:00.000Z', linkEmailed: true };
 
-describe('Card link emails (0118, E5-E8)', () => {
+describe('Card link emails (0182, E5-E8)', () => {
   const original = { ...process.env };
   beforeEach(() => {
     Object.assign(process.env, { NODE_ENV: 'test', NOTIFICATION_PROVIDER_MODE: 'test', HID_DEPLOYMENT_ENV: 'production',

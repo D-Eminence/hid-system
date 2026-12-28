@@ -6,6 +6,7 @@ import type { DataAccessContext, HidRequest } from '../../common/request-context
 import { DatabaseService } from '../../database/database.service';
 import { IdentityApiService } from '../../integrations/identity-api.service';
 import { ClinicalRepository } from '../shared/clinical.repository';
+import { emergencyAllergies } from '../allergies/allergy-reader';
 import { readImportedRecords, readImportedHealthProfile } from './imported-records.query';
 import { patientEntriesEnabled } from '../patient-entries/patient-entries.flag';
 import { readPatientEntries } from '../patient-entries/patient-entries.query';
@@ -31,7 +32,7 @@ export class PatientRecordsService {
   async self(request: HidRequest) {
     const authorization = await this.authorizeSelf(request);
     const actor = request.actor!;
-    // The records the patient added (0116) only while PATIENT_ENTRIES_ENABLED
+    // The records the patient added (0181) only while PATIENT_ENTRIES_ENABLED
     // is on: while off, nothing reads ehr.patient_entries and the answer keeps
     // exactly today's keys (the website reads the key as "served").
     const withEntries = patientEntriesEnabled();
@@ -54,7 +55,14 @@ export class PatientRecordsService {
   emergency(patientId: string, context: DataAccessContext) {
     return this.clinical.run(context, patientId, 'read_records', {
       action: 'ehr.emergency.records.read', resourceType: 'patient-record-summary', breakGlassOnly: true,
-    }, async (client) => ({ value: await this.read(client, patientId, context.facilityId) }));
+    }, async (client) => {
+      const value = await this.read(client, patientId, context.facilityId);
+      // 0117: the allergies, read-only and labelled by source. The audit carries counts only.
+      const allergies = await emergencyAllergies(client, patientId, context.facilityId);
+      return { value: { ...value, allergies },
+        details: { recordedAllergyCount: allergies.recorded.length,
+          patientReportedAllergies: allergies.patientReported.allergies !== null } };
+    });
   }
 
   imported(patientId: string, context: DataAccessContext) {
@@ -67,15 +75,28 @@ export class PatientRecordsService {
   private async read(client: PoolClient, patientId: string, facilityId?: string) {
     const values = facilityId ? [patientId, facilityId] : [patientId];
     const facility = facilityId ? ' and facility_id=$2' : '';
+    // 0113: the "Imported paper records" encounter is labelled; the patient
+    // (no facility: the patient-self read) sees it only once it holds a signed
+    // note, which the patient-self row-level security policy also requires.
+    const importedHidden = facilityId ? ''
+      : ' and (not imported_paper_records or ehr.imported_paper_records_signed(id,patient_id,facility_id))';
     const encounters = await client.query(`select id,facility_id as "facilityId",encounter_type as "encounterType",
-      status,started_at as "startedAt",ended_at as "endedAt" from ehr.encounters
-      where patient_id=$1 and status='completed'${facility} order by started_at desc,id desc limit 50`,values);
+      status,started_at as "startedAt",ended_at as "endedAt",imported_paper_records as "importedPaperRecords" from ehr.encounters
+      where patient_id=$1 and status='completed'${facility}${importedHidden} order by started_at desc,id desc limit 50`,values);
+    // EHR-C8a: a note of a visit entered in error is left out wherever that
+    // visit can be seen (the emergency read). The patient-self policy on
+    // ehr.encounters shows the patient only completed visits, so for the
+    // patient this filter changes nothing: notes of open visits are listed as
+    // before. A completed visit is entered in error only after its signed notes
+    // are (VISIT_HAS_SIGNED_NOTES), so its notes never reach the patient.
     const notes = await client.query(`select n.id,n.encounter_id as "encounterId",n.facility_id as "facilityId",
       n.note_type as "noteType",n.title,n.status,n.current_revision_no as "revisionNo",r.content,n.signed_at as "signedAt"
       from ehr.clinical_notes n join ehr.clinical_note_revisions r
         on r.clinical_note_id=n.id and r.revision_no=n.current_revision_no
         and r.patient_id=n.patient_id and r.facility_id=n.facility_id
       where n.patient_id=$1 and n.status in ('signed','amended')${facilityId ? ' and n.facility_id=$2' : ''}
+        and not exists(select 1 from ehr.encounters e where e.id=n.encounter_id and e.patient_id=n.patient_id
+          and e.facility_id=n.facility_id and e.status='entered_in_error')
       order by n.signed_at desc,n.id desc limit 50`,values);
     return { encounters: encounters.rows, notes: notes.rows, importedRecords: await readImportedRecords(client,patientId),
       importedHealthProfile: await readImportedHealthProfile(client,patientId), limit: 50 };

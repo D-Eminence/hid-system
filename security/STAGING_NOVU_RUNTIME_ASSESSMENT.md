@@ -16,6 +16,29 @@
 > `node-22.23.4-runtime-evidence.json`, not in these files.
 > `native_evidence_provenance` also cites that file, by the SHA-256 of the file
 > as committed (LF line endings).
+> Since 2026-11-12 the production assessment pins the zlib-patched base
+> `sha256:74224b87e0ca49c53adcc9b475d13f4080a10eea5ab2fdd4684e5094accd4041`, whose
+> only changed ELF is `usr/lib/aarch64-linux-gnu/libz.so.1.3.1`. That change is
+> reviewed in `zlib-deb13u1-runtime-evidence.json`, also cited by SHA-256 in
+> `native_evidence_provenance`.
+> Since 2026-11-19 the production assessment pins the Node 22.23.5 base
+> `sha256:af2e7dd3017037b3ba73238b818c7273f3b4349c005f8bd1454b78d580fe7e37`, whose
+> only changed ELF is `nodejs/bin/node`. That binary is reviewed in
+> `node-22.23.5-runtime-evidence.json`, also cited by SHA-256 in
+> `native_evidence_provenance`.
+> From 2026-12-03 (Q304 A) to 2026-12-14 the production assessment pinned
+> `sha256:ac59d472876898dec74a0299bda277f68805a6db49236f46157ed2c330b2db34`
+> (libc6 2.41-12+deb13u5), and every Node image deletes libssl3t64, libzstd1 and
+> zlib1g in its `node-runtime` stage. Five glibc ELFs changed and the six ELFs of
+> those packages are gone (277 base ELFs); this is reviewed in
+> `libc6-deb13u5-runtime-evidence.json`, also cited by SHA-256 in
+> `native_evidence_provenance`.
+> Since 2026-12-14 the production assessment pins
+> `sha256:18cfb30cddc42315df630272b093422e18cc692168fc5c0d46b201a1735c250b`
+> (libc6 2.41-12+deb13u6, Node 22.24.0), with the same `node-runtime` strip. Eight
+> of the 277 base ELFs changed; this is reviewed in
+> `libc6-deb13u6-runtime-evidence.json`, also cited by SHA-256 in
+> `native_evidence_provenance`.
 
 Assessed 2026-10-05; expires 2026-11-04. Covers only the notification worker
 and database migration runner with the exact native file inventories in

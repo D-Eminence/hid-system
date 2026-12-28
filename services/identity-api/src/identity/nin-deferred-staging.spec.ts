@@ -1,3 +1,4 @@
+import { deskCollectedFields } from '../../test/collected-fields.fixtures';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { Global, Module, ValidationPipe, type INestApplication } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
@@ -157,7 +158,8 @@ describe('explicitly deferred staging NIN', () => {
     const reserve = jest.spyOn(module.get(HidCodeGenerator), 'reserve');
     const response = await request(app!.getHttpServer()).post('/api/v1/identity/nin/resolve')
       .set('idempotency-key', `deferred:${randomUUID()}`)
-      .send({ nin: '12345678901', firstName: 'Synthetic', lastName: 'Patient', dateOfBirth: '1990-01-02', purpose: 'healthcare-operations' });
+      .send({ nin: '12345678901', firstName: 'Synthetic', lastName: 'Patient', dateOfBirth: '1990-01-02', purpose: 'healthcare-operations',
+        ...deskCollectedFields() });
     expect(response.status).toBe(503);
     expect(response.body.code).toBe('NIN_PROVIDER_DEFERRED');
     expect(JSON.stringify(response.body)).not.toContain('12345678901');
@@ -170,7 +172,10 @@ describe('explicitly deferred staging NIN', () => {
     await startModule();
     const response = await request(app!.getHttpServer()).get('/api/v1/identity/registration-capabilities');
     expect(response.status).toBe(200);
-    expect(response.body).toEqual({ nin: { enabled: false, state: 'deferred' }, newPatientRegistrationRequiresNin: true });
+    expect(response.body).toEqual({ nin: { enabled: false, state: 'deferred', available: false },
+      withoutNin: { enabled: true, phoneRequiredUnlessChild: true,
+        reasons: ['nin_service_unavailable', 'no_nin', 'not_carried', 'child', 'foreign_national'] },
+      newPatientRegistrationRequiresNin: false });
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 
@@ -270,7 +275,10 @@ describe('explicitly deferred staging NIN', () => {
     const response = await request(app!.getHttpServer()).get('/api/v1/identity/registration-capabilities')
       .set('authorization', 'Bearer synthetic-token').set('x-facility-id', facilityId);
     expect(response.status).toBe(200);
-    expect(response.body).toEqual({ nin: { enabled: false, state: 'deferred' }, newPatientRegistrationRequiresNin: true });
+    expect(response.body).toEqual({ nin: { enabled: false, state: 'deferred', available: false },
+      withoutNin: { enabled: true, phoneRequiredUnlessChild: true,
+        reasons: ['nin_service_unavailable', 'no_nin', 'not_carried', 'child', 'foreign_national'] },
+      newPatientRegistrationRequiresNin: false });
     expect(tokens.verify).toHaveBeenCalledWith('synthetic-token');
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
@@ -284,8 +292,9 @@ describe('explicitly deferred staging NIN', () => {
       .set('idempotency-key', `deferred:${randomUUID()}`)
       .send({ expectedVersion: 1, reason: 'Synthetic unverified registration', purpose: 'healthcare-operations' });
     expect(response.status).toBe(404);
-    expect(query).toHaveBeenCalledTimes(1);
-    expect(query.mock.calls[0][0]).toMatch(/^\s*select/i);
+    // 0130: the route first asks whether the case was registered without a NIN; nothing is written.
+    expect(query).toHaveBeenCalledTimes(2);
+    for (const [sql] of query.mock.calls) expect(sql).toMatch(/^\s*select/i);
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 });

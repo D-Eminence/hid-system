@@ -1,9 +1,10 @@
 import type { PoolClient } from 'pg';
 import { PatientEvidenceService } from './patient-evidence.service';
 import { PATIENT_EVIDENCE_QUERY } from './patient-evidence.query';
-import { NOT_CHECKED_LINE, sourceView } from './patient-chat-safety';
+import { NOT_CHECKED_LINE, RESULT_LINE, sourceView } from './patient-chat-safety';
+import { evidence } from './patient-evidence.types';
 
-// PATIENT_ENTRIES_ENABLED (0116), off unless a test turns it on.
+// PATIENT_ENTRIES_ENABLED (0181), off unless a test turns it on.
 let mockEntriesEnabled=false;
 jest.mock('../patient-entries/patient-entries.flag',()=>({patientEntriesEnabled:()=>mockEntriesEnabled}));
 afterEach(()=>{mockEntriesEnabled=false;});
@@ -17,7 +18,7 @@ function setup(rows:unknown[],profile:Record<string,unknown>={patientId,version:
   const database={withPatientTransaction:async(_a:unknown,_c:string,work:(c:PoolClient)=>Promise<unknown>)=>work({query} as unknown as PoolClient)};
   const records={authorizeSelf:jest.fn().mockResolvedValue(auth)};
   const lab={patientReleasedResults:jest.fn().mockResolvedValue({records:[{id:'33333333-3333-4333-8333-333333333333',version:'1',title:'Synthetic result',
-    recordedAt:'2026-10-02T00:00:00.000Z',effectiveAt:null,fields:{numericValue:'1'}}],nextCursor:null})};
+    recordedAt:'2026-10-02T00:00:00.000Z',effectiveAt:null,fields:{codeSystem:'HID-LAB',code:'SYN-1',numericValue:'1'}}],nextCursor:null})};
   const attachments={read:jest.fn().mockResolvedValue({records:[],pending:0,complete:true})};
   const identity={patientProfile:jest.fn().mockResolvedValue(profile)};
   const service=new PatientEvidenceService(database as never,records as never,lab as never,{recordWithClient:jest.fn()} as never,
@@ -67,9 +68,10 @@ describe('PatientEvidenceService patient policy', () => {
     const s=setup(rows,profile);
     s.lab.patientReleasedResults.mockResolvedValue({records:[
       {id:'33333333-3333-4333-8333-000000000001',version:'2:pending:release-a',title:'Haemoglobin',recordedAt:'2026-10-02T00:00:00.000Z',effectiveAt:null,
-        fields:{test:'Haemoglobin',correctionPending:true,status:'The lab is correcting this result.',numericValue:'99.9'}},
+        fields:{test:'Haemoglobin',codeSystem:'http://loinc.org',code:'718-7',correctionPending:true,status:'The lab is correcting this result.',numericValue:'99.9'}},
+      // A facility test's UUID code is never read as a name, so only the name can hide this one, not the no-code rule.
       {id:'33333333-3333-4333-8333-000000000002',version:'1:release-b',title:'HIV 1/2 antibody',recordedAt:'2026-10-02T00:00:00.000Z',effectiveAt:null,
-        fields:{test:'HIV 1/2 antibody',textValue:'Synthetic sensitive value'}}],nextCursor:null});
+        fields:{test:'HIV 1/2 antibody',codeSystem:'HID-FACILITY',code:'7d1c3a52-5f0e-4c1b-9a63-2b8e4f6a9c01',textValue:'Synthetic sensitive value'}}],nextCursor:null});
     s.attachments.read.mockResolvedValue({records:[],pending:0,complete:true});
     const snapshot=await s.service.snapshot(request);
     const text=JSON.stringify(snapshot);
@@ -99,6 +101,14 @@ describe('PatientEvidenceService patient policy', () => {
     expect(record).toMatchObject({origin:'patient',provenance:'Synthetic provenance',fields:{type:'test',place:'Lagoon Lab',date:'2026-10-01',notes:null}});
     expect(sourceView(record)).toMatchObject({kindLabel:'Record you added',originLabel:'You added this'});
     expect(sourceView(record).notices).toContain(NOT_CHECKED_LINE);
+    // A scan or X-ray is shown in the words the patient chose it by, never the stored code; a result it states
+    // carries the same line as a test's.
+    const shown=(type:string)=>sourceView(evidence({kind:'patient_entry',id:entry,version:'1',title:'Chest X-ray',recordedAt:null,effectiveAt:null,
+      provenance:'Synthetic provenance',quality:'patient reported',fields:{type,place:null,date:'2026-10-01',notes:'Result: clear'}}));
+    expect(shown('imaging').items[0]).toEqual({label:'Type',value:'Scan or X-ray'});
+    expect(shown('test').items[0]).toEqual({label:'Type',value:'test'});
+    expect(shown('imaging').notices).toEqual(shown('test').notices);
+    expect(shown('imaging').notices).toContain(RESULT_LINE);
   });
 
   it('applies the patient-chat policy to the records the patient added: refuses another patient\'s, cleans identifiers, hides sensitive ones', async () => {
@@ -110,6 +120,7 @@ describe('PatientEvidenceService patient policy', () => {
       entry('22222222-2222-4222-8222-000000000022','Clinic visit with Adaeze Okafor',{type:'visit',place:'Okafor family clinic',date:'2026-10-01',
         notes:'Adaeze Okafor, born 12/03/1994, call 0803 123 4567, HID-AB2CD3EF.',extra:'Synthetic extra field',_internal:'x'}),
       entry('22222222-2222-4222-8222-000000000023','HIV test',{type:'test',place:null,date:'2026-10-02',notes:null}),
+      entry('22222222-2222-4222-8222-000000000026','CT scan for hepatitis B',{type:'imaging',place:null,date:'2026-10-02',notes:null}),
       entry('22222222-2222-4222-8222-000000000024','Tenofovir',{type:'medicine',place:null,date:'2026-10-02',notes:null}),
       entry('22222222-2222-4222-8222-000000000025','Breast cancer',{type:'other',place:null,date:'2026-10-02',notes:null}),
     ],profile);
@@ -119,6 +130,6 @@ describe('PatientEvidenceService patient policy', () => {
     expect(entries.map(r=>r.id)).toEqual(['22222222-2222-4222-8222-000000000022']);
     expect(Object.keys(entries[0]!.fields).sort()).toEqual(['date','notes','place','type']);
     expect(JSON.stringify(entries[0])).not.toMatch(/Adaeze|Okafor|1994|0803|AB2CD3EF|Synthetic extra field/);
-    expect(JSON.stringify(snapshot)).not.toMatch(/HIV|Tenofovir|Breast cancer/);
+    expect(JSON.stringify(snapshot)).not.toMatch(/HIV|hepatitis|Tenofovir|Breast cancer/);
   });
 });

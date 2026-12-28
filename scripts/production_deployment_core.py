@@ -30,6 +30,12 @@ TARGETS = {
 COMPONENTS = ("identity-api","ehr-api","lab-api","pharmacy-api","ocr-api","ocr-worker",
               "outreach-api","notification-api","notification-worker","event-dispatcher","gateway","support-api")
 INDEX_KEY = "production/current.json"
+# The gateway's own inputs (owner, 17 Dec 2026): when none of these changed since the selection base, the gateway rolls
+# out with the services; otherwise, or on any doubt, after them. The select job decides, the candidate job re-checks
+# it in its own full-history checkout and records it in the approved candidate; the deploy reads it only from there,
+# and uses it only when the index says the live gateway was built from that same base commit.
+GATEWAY_VEX = "security/gateway-runtime.vex.json"
+GATEWAY_SEQUENTIAL = {"gateway_inputs_changed": True, "gateway_inputs_base": None}
 CHECK_SETTLE_SECONDS = 1200
 CHECK_POLL_SECONDS = 20
 
@@ -94,7 +100,17 @@ def context(kind, env=None):
             "source_commit": env["GITHUB_SHA"], "run_id": env["GITHUB_RUN_ID"],
             "run_attempt": env["GITHUB_RUN_ATTEMPT"], "approval_mode": mode}
 
-def make_candidate(ctx, components, evidence, checks, schema=None, dependencies=None, rollback_ref=None):
+def gateway_decision(candidate):
+    """Checks a backend candidate's gateway decision: gateway_inputs_changed is a boolean and gateway_inputs_base is
+    null or a full commit. Unchanged (False) needs the commit it was checked against, and never on a rollback."""
+    require("gateway_inputs_changed" in candidate and "gateway_inputs_base" in candidate, "GATEWAY_INPUTS_DECISION_REQUIRED")
+    changed, base = candidate["gateway_inputs_changed"], candidate["gateway_inputs_base"]
+    full = isinstance(base, str) and re.fullmatch(r"[a-f0-9]{40}", base) is not None and re.fullmatch("0+", base) is None
+    require(type(changed) is bool and (base is None or full), "GATEWAY_INPUTS_DECISION_INVALID")
+    require(changed or (full and candidate.get("operation") != "rollback"), "GATEWAY_INPUTS_DECISION_INVALID")
+    return changed
+
+def make_candidate(ctx, components, evidence, checks, schema=None, dependencies=None, rollback_ref=None, gateway_inputs=None):
     require(bool(components) and len(components) == len(set(components)), "EXACT_COMPONENT_SET_REQUIRED")
     require(checks and all(v == "success" for v in checks.values()), "REQUIRED_CHECKS_FAILED_OR_SKIPPED")
     start = now()
@@ -103,6 +119,12 @@ def make_candidate(ctx, components, evidence, checks, schema=None, dependencies=
         "evidence":evidence, "checks":checks, "schema_change":schema or {"changed":False},
         "backend_dependencies":dependencies or {}, "created_at":start.isoformat(),
         "expires_at":(start + dt.timedelta(hours=24)).isoformat()}
+    if ctx["kind"] == "backend":
+        # Without a checked decision (a rollback, or none given) the gateway keeps its own wave after the services.
+        decision = GATEWAY_SEQUENTIAL if gateway_inputs is None else gateway_inputs
+        require(isinstance(decision, dict) and set(decision) == set(GATEWAY_SEQUENTIAL), "GATEWAY_INPUTS_DECISION_REQUIRED")
+        candidate.update(decision)
+        gateway_decision(candidate)
     candidate["release_id"] = ctx["kind"] + "-" + ctx["run_id"] + "-" + ctx["run_attempt"] + "-" + sha(canonical(candidate))[:16]
     return candidate
 
@@ -118,6 +140,7 @@ def validate_candidate(candidate, ctx, clock=None):
     release_id = body.pop("release_id", "")
     expected = ctx["kind"]+"-"+ctx["run_id"]+"-"+ctx["run_attempt"]+"-"+sha(canonical(body))[:16]
     require(release_id == expected, "CANDIDATE_CONTENT_CHANGED")
+    if ctx["kind"] == "backend": gateway_decision(candidate)
     return candidate
 
 class GitHub:
@@ -444,8 +467,19 @@ def summarize(candidate, path=None):
         "Schema changes: "+str(candidate["schema_change"].get("changed",False))
             +(" (reviewed declaration carried forward; applies only if production's pending migrations are exactly: "
               +", ".join(pathlib.PurePosixPath(p).name for p in migration_files(candidate["schema_change"]))+")"
-              if candidate["schema_change"].get("carried") else ""),
+              if candidate["schema_change"].get("carried") else
+              " (declares files earlier pushes left pending: "
+              +", ".join(pathlib.PurePosixPath(p).name for p in candidate["schema_change"]["from_earlier_pushes"])
+              +"; applies only if production's pending migrations are exactly: "
+              +", ".join(pathlib.PurePosixPath(p).name for p in migration_files(candidate["schema_change"]))+")"
+              if candidate["schema_change"].get("from_earlier_pushes") else ""),
         "Backend dependencies: "+json.dumps(candidate.get("backend_dependencies",{}),sort_keys=True), "",
+        # Only for a candidate that deploys the gateway, and only what the deploy will keep: it rolls out with the
+        # services only if the index says the live gateway was built from the checked base.
+        *(["Gateway rollout: "+("with the services if the live gateway was deployed from "+candidate["gateway_inputs_base"]
+            +" (gateway/** and "+GATEWAY_VEX+" unchanged since then); otherwise after the services"
+            if candidate["gateway_inputs_changed"] is False else "after the services (its own wave, as before)"), ""]
+          if "gateway_inputs_changed" in candidate and "gateway" in candidate["components"] else []),
         "Build results do not certify untested application features.",
         "Prior verified release is rechecked after policy verification before any mutation.", ""]
     for component, evidence in candidate["evidence"].items():
@@ -466,29 +500,52 @@ def notify(aws, candidate, state):
 MIGRATIONS = "services/ehr-api/database/migrations/"
 # The role bootstrap revokes every runtime grant before it applies this file,
 # so a migration that grants to a runtime role needs the same grant here, or a
-# later bootstrap removes it. The release never applies this file (it runs only
-# scripts/apply-migrations.mjs); it is declared and reviewed with the new
-# migration that carries the grant to provisioned roles.
+# later bootstrap removes it. The release never applies this file (from the
+# migration image it runs scripts/apply-migrations.mjs and, only when a
+# dispatch asks for ORD-7's catalogue load, scripts/load-catalog.mjs, which
+# grants nothing); it is declared and reviewed with the new migration that
+# carries the grant to provisioned roles.
 RUNTIME_GRANTS = "services/ehr-api/database/runtime-grants.sql"
 
 def migration_files(contract):
     return [name for name in contract.get("files", {}) if name.startswith(MIGRATIONS)]
 
 # Database test suites live beside the migrations but the release never applies
-# them (it runs only scripts/apply-migrations.mjs), so a suite that changes with
-# a migration is not part of the schema change to declare.
+# them (it runs scripts/apply-migrations.mjs and, when asked, the catalogue
+# loader scripts/load-catalog.mjs), so a suite that changes with a migration is
+# not part of the schema change to declare.
 SCHEMA_TESTS = "services/ehr-api/database/tests/"
 
-def schema_contract(root, changed_paths, carry=False):
-    affected = [p for p in changed_paths
-                if p.startswith("services/ehr-api/database/") and not p.startswith(SCHEMA_TESTS)]
+def schema_files(paths):
+    return [p for p in paths if p.startswith("services/ehr-api/database/") and not p.startswith(SCHEMA_TESTS)]
+
+def declared_migrations(metadata):
+    try:
+        return set(migration_files({"files":dict(json.loads(metadata.read_text()).get("files",{}))}))
+    except (ValueError, OSError, AttributeError, TypeError, RecursionError):
+        return set()
+
+# Two bases:
+#   B, the push's base (github.event.before, or HEAD^ for a dispatch): what this push changed;
+#   R, the released base (the select job's released_base: the last push run that deployed),
+#      or None when there is none (a dispatch, an API error, no qualifying run): R is then B.
+# The declaration D must hold this push's change and may hold files that earlier pushes left
+# pending since R:  schema(B) <= D <= schema(R). Whether a failed release applied some of
+# them is production's to say: migrate() applies only when the pending (name, sha256) set
+# equals D's migrations, so D names exactly what production still has to apply.
+def schema_contract(root, changed_paths, carry=False, released_paths=None):
+    affected = schema_files(changed_paths)
+    since_release = affected if released_paths is None else schema_files(released_paths)
     metadata = pathlib.Path(root)/"config/production-schema-compatibility.json"
-    if not affected:
-        # A release that fails after its schema is reviewed leaves those migrations
-        # pending, and the next release diffs from the failed commit, so it would
-        # never declare them. Carry the reviewed declaration instead: migrate()
-        # still applies only when production's pending set equals its migrations.
-        if not carry or not metadata.exists(): return {"changed":False}
+    if not affected and not declared_migrations(metadata) & set(since_release):
+        # Nothing in this push, and the declaration names nothing pending since R: a
+        # released declaration, so this push declares nothing. Without a released base a
+        # release that fails after its schema is reviewed leaves those migrations pending
+        # and the push's base is the failed commit, so they are never in the diff: carry
+        # the reviewed declaration then (a dispatch, or a push the Actions API could not
+        # place); migrate() still applies only when production's pending set equals its
+        # migrations. With a released base the case above declares them instead.
+        if not carry or released_paths is not None or not metadata.exists(): return {"changed":False}
         try:
             contract = schema_contract(root, list(json.loads(metadata.read_text()).get("files",{})))
         except (ReleaseError, ValueError, OSError, AttributeError, TypeError, RecursionError):
@@ -498,16 +555,54 @@ def schema_contract(root, changed_paths, carry=False):
     value = json.loads(metadata.read_text())
     require(value.get("schema") == "hid.schema-compatibility/v1" and value.get("backward_compatible") is True
             and value.get("reviewed_by") and value.get("evidence"), "REVIEWED_BACKWARD_COMPATIBILITY_REQUIRED")
-    require(set(value.get("files",{})) == set(affected), "EXACT_SCHEMA_CHANGE_DECLARATION_REQUIRED")
+    declared = set(value.get("files",{}))
+    require(set(affected) <= declared, "SCHEMA_DECLARATION_MISSES_THIS_PUSH_CHANGE")
+    require(declared <= set(since_release), "SCHEMA_DECLARATION_BEYOND_RELEASED_BASE")
     for name, digest in value["files"].items():
         require((re.fullmatch(re.escape(MIGRATIONS)+r"\d{4}_[a-z0-9_]+\.sql", name) or name == RUNTIME_GRANTS)
                 and file_sha(pathlib.Path(root)/name) == digest,
                 "SCHEMA_DECLARATION_CONTENT_DIFFERS")
     require(RUNTIME_GRANTS not in value["files"] or migration_files(value), "RUNTIME_GRANTS_NEED_A_MIGRATION")
-    return {"changed":True,"contract_sha256":file_sha(metadata),"files":value["files"],
+    contract = {"changed":True,"contract_sha256":file_sha(metadata),"files":value["files"],
             "backward_compatible":True,"evidence":value["evidence"],"reviewed_by":value["reviewed_by"]}
+    earlier = sorted(declared - set(affected))
+    return dict(contract, from_earlier_pushes=earlier) if earlier else contract
+
+def require_additive_schema_change(root, base, contract, released_base=None):
+    # Changed applied files or RDS substitutions are outside this automatic additive path.
+    # Every declared migration is a new file since R (B when there is none), so one that
+    # was released is never edited; runtime-grants.sql is the one existing file a reviewed
+    # change may modify. A migration an earlier push added and a failed release left
+    # pending may be edited and re-signed by the push that fixes it (Release A's #313),
+    # so that push ships itself, with no carrier: if a failed release had committed the
+    # old bytes, the deploy's plan step (apply-migrations.mjs, checksum mismatch) refuses
+    # it before any change, and production's pending set must still equal the
+    # declaration's exact names and sha256s.
+    for name in contract["files"]:
+        change = "M" if name == RUNTIME_GRANTS else "A"
+        require(git("diff","--diff-filter="+change,"--name-only",released_base or base,"HEAD","--",name,cwd=root) == name,
+                "ONLY_NEW_REVIEWED_SCHEMA_FILES_ALLOWED")
 
 def changed_paths(root):
     base = os.environ.get("BASE_SHA","")
     require(re.fullmatch(r"[a-f0-9]{40}",base) and not re.fullmatch("0+",base), "KNOWN_COMPARISON_BASE_REQUIRED")
     return git("diff","--name-only",base,"HEAD",cwd=root).splitlines()
+
+def released_paths(root):
+    # The select job's released base (RELEASED_BASE_SHA); empty when it has none, and
+    # then None: the push's base is the only base, as before.
+    base = os.environ.get("RELEASED_BASE_SHA","")
+    if not base: return None
+    require(re.fullmatch(r"[a-f0-9]{40}",base) and not re.fullmatch("0+",base), "KNOWN_RELEASED_BASE_REQUIRED")
+    ancestor = subprocess.run(["git","merge-base","--is-ancestor",base,"HEAD"],cwd=root,capture_output=True,timeout=60)
+    require(ancestor.returncode == 0, "RELEASED_BASE_NOT_AN_ANCESTOR")
+    return git("diff","--name-only",base,"HEAD",cwd=root).splitlines()
+
+def candidate_schema_change(root, migration_image):
+    released = released_paths(root)
+    contract = schema_contract(root, changed_paths(root), carry=migration_image, released_paths=released)
+    if contract.get("changed") and not contract.get("carried"):
+        require(migration_image, "MIGRATION_IMAGE_REQUIRED")
+        require_additive_schema_change(root, os.environ["BASE_SHA"], contract,
+                                       os.environ["RELEASED_BASE_SHA"] if released is not None else None)
+    return contract

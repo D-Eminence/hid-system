@@ -3,9 +3,10 @@
 // This command can only create its own disposable Unix-socket PostgreSQL cluster.
 // It intentionally has no database URL, cloud, credential, or production mode.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, join, resolve } from 'node:path';
 import { baselineSql, ids, syntheticFixture } from '../release/migration/synthetic-fixture.mjs';
@@ -34,6 +35,13 @@ const baseEnvironment = {
   PGHOST: temporary, PGPORT: '5432', PGUSER: admin, PGSSLMODE: 'disable',
 };
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
+// The audit rows the release's migrations write at apply time on any data: 0150 one, 0155 seven, 0156 one,
+// BILL-1's 0157 77 (17 codes, 2 roles, 58 role rows, as the system actor; its QA step writes none here, as there is no
+// QA tenant), ED-1's 0164 thirteen (one per emergency board role row; 0163 writes none) and ORD-7's 0165 two (its
+// code and admin's row), and the Outreach sensitive tests' 0171 ten (its 2 codes and 8 role rows: clinician, nurse,
+// outreach_organiser and outreach_volunteer). Each dry run and each apply takes that many numbers from audit.events'
+// identity sequence.
+const AUDITED_MIGRATION_ROWS = 9 + 77 + 13 + 2 + 10;
 const evidence = {
   schema_version: 1, scope: 'local-synthetic-only', status: 'failed', staging_accepted: false,
   started_at: new Date().toISOString(), checks: {}, artifacts: [],
@@ -43,6 +51,7 @@ const evidence = {
 };
 let pgBindir;
 let started = false;
+const liveFailures = [];
 
 function command(label, executable, commandArgs, extraEnvironment = {}, expected = 0) {
   const result = spawnSync(executable, commandArgs, {
@@ -65,7 +74,8 @@ function url(db) {
 }
 
 function migration(label, script, db = database, extra = {}, expected = 0, flags = []) {
-  return command(label, process.execPath, [join(service, 'scripts', script), ...flags], {
+  // A bare name is this branch's script; an absolute path another tree's (the live images', below).
+  return command(label, process.execPath, [script.startsWith('/') ? script : join(service, 'scripts', script), ...flags], {
     DATABASE_URL: url(db), DATABASE_ADMIN_URL: url(db),
     MIGRATION_RUN_ID: runId, MIGRATION_SNAPSHOT_ID: 'synthetic-fixture-v1',
     MIGRATION_OPERATOR: 'local-synthetic-rehearsal',
@@ -98,6 +108,17 @@ function quote(identifier) {
   return `"${identifier.replaceAll('"', '""')}"`;
 }
 
+// Columns a later migration adds to tables that already hold historical rows.
+// The snapshot leaves them out, so a historical row compares on the columns it
+// had; the upgrade check then asserts every historical row holds the added
+// column's default (see historicalDefaults below).
+const addedColumns = {
+  'ehr.encounters': ['imported_paper_records'], // 0113, default false
+  'ocr.publications': ['publication_basis'], // 0113, default NULL (read as direct care)
+  // 0130, default 'nin_verified' and NULL: every historical case was registered with a checked NIN.
+  'identity.registration_cases': ['identity_evidence', 'no_nin_reason'],
+};
+
 async function snapshot(db) {
   return withClient(db, async (client) => {
     await client.query("set timezone = 'UTC'");
@@ -106,8 +127,10 @@ async function snapshot(db) {
     const result = {};
     for (const table of tables) {
       const name = `${table.schemaname}.${table.tablename}`;
-      const rows = (await client.query(`select to_jsonb(t)::text as value from
-        ${quote(table.schemaname)}.${quote(table.tablename)} t order by to_jsonb(t)::text collate "C"`)).rows;
+      const added = addedColumns[name] ?? [];
+      const projected = added.length ? `(to_jsonb(t) - ${added.map((column) => `'${column}'`).join(' - ')})` : 'to_jsonb(t)';
+      const rows = (await client.query(`select ${projected}::text as value from
+        ${quote(table.schemaname)}.${quote(table.tablename)} t order by ${projected}::text collate "C"`)).rows;
       result[name] = { rows: rows.length, sha256: sha256(rows.map((row) => row.value).join('\n')) };
     }
     const sequences = (await client.query(`select schemaname, sequencename from pg_sequences
@@ -242,13 +265,59 @@ try {
   const upgradePurposesBefore = await withClient('hid_upgrade', async client =>
     (await client.query('select to_jsonb(p) as value from identity.purpose_of_use_codes p order by code')).rows);
   assert(!upgradePurposesBefore.some(row => ['direct-care', 'emergency', 'healthcare-operations'].includes(row.value.code)));
+  // Owner Q113 A (18 November 2026): 0136 changes the role table only while no
+  // real (non-sealed) staff are active, and stops, changing nothing, otherwise.
+  // Owner Q134 B (22 November 2026) raised lines 13, 14, 19, 20 and 21 to the
+  // counts production printed (admins: 9), so this baseline's one synthetic
+  // admin at a real facility is within them. The same membership also gets a
+  // receptionist role here, which line 1 (maximum 0) counts, so the release's
+  // dry run must still stop at 0136, name line 1 but not line 19, and leave
+  // every row as it was. The rehearsal then ends that synthetic membership and
+  // goes on with the upgrade.
+  await withClient('hid_upgrade', client => client.query(`begin;
+    set local session_replication_role = replica;
+    insert into auth.account_roles(id,account_id,role_code,scope_type,membership_id,facility_id,grant_reason)
+    values ('c4000000-0000-4000-8000-000000000136','b0000000-0000-4000-8000-000000000001','receptionist','facility',
+      'b6000000-0000-4000-8000-000000000001','b2000000-0000-4000-8000-000000000001','Synthetic 0136 guard role');
+    commit;`));
+  migration('existing baseline stops at 0136 while real staff are active', 'apply-migrations.mjs', 'hid_upgrade',
+    {}, 'failure', ['--dry-run']);
+  const q113Stop = logs.at(-1);
+  const q113Output = `${q113Stop.stdout}\n${q113Stop.stderr}`;
+  assert.match(q113Output,
+    /0136 stopped, nothing was changed: real staff would be affected[^\n]*line 1 \(receptionist gains ehr\.document\.write\) is now 1 \(1 staff logins\)/);
+  assert.doesNotMatch(q113Output.split('\n').find(line => line.includes('0136 stopped')) ?? '', /line 19 \(/,
+    'one admin is within the owner\'s Q134 B maximum for line 19');
+  assert.deepEqual((await withClient('hid_upgrade', client => client.query(`select count(*)::integer as count
+    from migration.schema_migrations where version like '0136_%'`))).rows[0], { count: 0 });
+  await withClient('hid_upgrade', client => client.query(`begin;
+    set local session_replication_role = replica;
+    update identity.staff_facility_memberships set active = false
+     where id = 'b6000000-0000-4000-8000-000000000001';
+    commit;`));
   const upgradeBefore = await snapshot('hid_upgrade');
   const upgradeBackup = join(evidenceDirectory, 'pre-schema-upgrade.dump');
   command('backup synthetic schema 0028 before upgrade', join(pgBindir, 'pg_dump'),
     ['--format=custom', '--file', upgradeBackup, 'hid_upgrade']);
   await artifact('pre-schema-upgrade.dump');
   migration('existing baseline schema upgrade dry run', 'apply-migrations.mjs', 'hid_upgrade', {}, 0, ['--dry-run']);
-  assert.deepEqual(await snapshot('hid_upgrade'), upgradeBefore, 'Upgrade dry run must preserve all historical rows');
+  // Migration 0150 (owner decision Q141 B) writes one audit row at any data,
+  // 0155 (APPT-1) seven (one per appointment role row), 0156 one (the SMS
+  // control, seeded off), 0157 (BILL-1) 77, 0164 (ED-1) thirteen (one per
+  // emergency board role row), 0165 (ORD-7 facility items) two (its code
+  // and admin's row) and 0171 (Outreach sensitive tests) ten (its two codes
+  // and eight role rows), so the dry run takes AUDITED_MIGRATION_ROWS numbers from
+  // audit.events' identity sequence:
+  // sequences are not transactional, so the rollback leaves those numbers
+  // unused (a gap, as any rolled-back audited request leaves; nothing reads
+  // the numbers as gap-free). Every row, and every other sequence, is as
+  // before.
+  const auditSequence = 'sequence:audit.events_sequence_id_seq';
+  const advanced = (sequence, by) => ({ last_value: String(Number(sequence.last_value) + by - (sequence.is_called ? 0 : 1)),
+    is_called: true });
+  assert.deepEqual(await snapshot('hid_upgrade'),
+    { ...upgradeBefore, [auditSequence]: advanced(upgradeBefore[auditSequence], AUDITED_MIGRATION_ROWS) },
+    'Upgrade dry run must preserve all historical rows');
   migration('existing baseline schema upgrade', 'apply-migrations.mjs', 'hid_upgrade');
   migration('upgraded baseline role bootstrap', 'bootstrap-database-roles.mjs', 'hid_upgrade');
   assert.match(migration('upgraded baseline rerun', 'apply-migrations.mjs', 'hid_upgrade'), /^0 pending migration\(s\)/);
@@ -298,9 +367,16 @@ try {
     'Migration 0104 must add exactly its declared records-processing purpose');
   });
   // Migration 0086 (P4b) adds exactly one role, org_admin_awaiting_review (a
-  // self-signed-up facility's administrator until support reviews it); every
-  // role row that existed before the upgrade is unchanged.
-  const declaredRoles = ['org_admin_awaiting_review'];
+  // self-signed-up facility's administrator until support reviews it),
+  // migration 0115 (open sign-up on outreach.) exactly two, outreach_organiser
+  // and outreach_volunteer, and migration 0147 (Q137 B) exactly two, the narrow
+  // reading_starter and work_list_reader; every role row that existed before
+  // the upgrade is unchanged. (0147 gives its two to nobody here: 0136's
+  // counts are 0, 0 and 0 once the rehearsal has ended this baseline's one
+  // synthetic admin membership above, so the auth.account_roles comparison
+  // below holds.) BILL-1's 0157 adds exactly two, cashier and billing_officer (BILL-5).
+  const declaredRoles = ['billing_officer', 'cashier', 'org_admin_awaiting_review', 'outreach_organiser',
+    'outreach_volunteer', 'reading_starter', 'work_list_reader'];
   await withClient('hid_upgrade', async client => {
     await client.query("set timezone = 'UTC'");
     const kept = (await client.query(`select to_jsonb(t)::text as value from auth.roles t
@@ -309,7 +385,7 @@ try {
       upgradeBefore['auth.roles'], 'Upgrade changed a historical auth.roles row');
     assert.deepEqual((await client.query(`select code, active from auth.roles where code = any($1::text[])
       order by code`, [declaredRoles])).rows, declaredRoles.map(code => ({ code, active: true })),
-    'Migration 0086 must add exactly its declared role');
+    'Migrations 0086, 0115, 0147 and 0157 must add exactly their declared roles');
   });
   // Migrations 0105 (document scanning) and 0106 (the OCR worker) each seed
   // exactly one workload account and its platform role; every other row of
@@ -346,14 +422,110 @@ try {
     [{ id: ocrWorkerSeed.role, role_code: 'ocr_worker', scope_type: 'platform', membership_id: null, facility_id: null,
       granted_by: null, revoked_at: null }], 'Migration 0106 must add exactly its declared OCR worker role');
   });
+  // Migration 0150 (owner decision Q141 B) writes exactly one audit row, the
+  // system actor's auth.role-permission.add for doctor/ocr.job.start; 0155
+  // (APPT-1) one auth.role-permission.add per appointment role row; 0156 one
+  // platform.control.add for the SMS control; 0157 (BILL-1) its 77 rows; 0164
+  // (ED-1) one auth.role-permission.add per emergency board role row; 0165
+  // (ORD-7 facility items) exactly two; 0171 (Outreach sensitive tests) ten,
+  // its two codes and eight role rows. Every historical audit row is
+  // unchanged.
+  await withClient('hid_upgrade', async client => {
+    await client.query("set timezone = 'UTC'");
+    const kept = (await client.query(`select to_jsonb(t)::text as value from audit.events t
+      where correlation_id not in ('0150-doctors-start-readings-q141b', '0155-appointments-appt1',
+        '0156-appointment-notices-appt1', '0157-billing-roles-and-codes', '0164-emergency-board-ed1',
+        '0165-catalog-facility-items', '0171-outreach-sensitive-tests')
+      order by to_jsonb(t)::text collate "C"`)).rows;
+    assert.deepEqual({ rows: kept.length, sha256: sha256(kept.map(row => row.value).join('\n')) },
+      upgradeBefore['audit.events'], 'Upgrade changed a historical audit.events row');
+    assert.deepEqual((await client.query(`select actor_type, action, outcome, resource_type, resource_id, provenance,
+        source_system, actor_account_id, facility_id, patient_id
+      from audit.events where correlation_id = '0150-doctors-start-readings-q141b'`)).rows,
+    [{ actor_type: 'system', action: 'auth.role-permission.add', outcome: 'success', resource_type: 'role-permission',
+      resource_id: 'doctor/ocr.job.start', provenance: 'migration', source_system: 'hid-0150', actor_account_id: null,
+      facility_id: null, patient_id: null }], 'Migration 0150 must write exactly its one audit row');
+    assert.deepEqual((await client.query(`select actor_type, action, outcome, resource_type, resource_id, provenance,
+        source_system, actor_account_id, facility_id, patient_id
+      from audit.events where correlation_id in ('0155-appointments-appt1', '0156-appointment-notices-appt1')
+      order by correlation_id, resource_id collate "C"`)).rows,
+    [...['clinician/ehr.appointment.read', 'clinician/ehr.appointment.write', 'doctor/ehr.appointment.read',
+      'doctor/ehr.appointment.write', 'nurse/ehr.appointment.read', 'receptionist/ehr.appointment.read',
+      'receptionist/ehr.appointment.write'].map((resource) => ({ actor_type: 'system', action: 'auth.role-permission.add',
+      outcome: 'success', resource_type: 'role-permission', resource_id: resource, provenance: 'migration',
+      source_system: 'hid-0155', actor_account_id: null, facility_id: null, patient_id: null })),
+    { actor_type: 'system', action: 'platform.control.add', outcome: 'success', resource_type: 'platform-control',
+      resource_id: 'appointment_sms_reminders_enabled', provenance: 'migration', source_system: 'hid-0156',
+      actor_account_id: null, facility_id: null, patient_id: null }],
+    'Migrations 0155 and 0156 must write exactly their eight audit rows');
+    // BILL-1's 0157: exactly its 77 rows, as the system actor, naming no person, facility or patient.
+    assert.deepEqual((await client.query(`select action, count(*)::int as n from audit.events
+      where correlation_id = '0157-billing-roles-and-codes' and actor_type = 'system' and actor_account_id is null
+        and facility_id is null and patient_id is null group by action order by action`)).rows,
+    [{ action: 'auth.permission.add', n: 17 }, { action: 'auth.role-permission.add', n: 58 },
+      { action: 'auth.role.add', n: 2 }], 'Migration 0157 must write exactly its 77 audit rows');
+    assert.deepEqual((await client.query(`select actor_type, action, outcome, resource_type, resource_id, provenance,
+        source_system, actor_account_id, facility_id, patient_id
+      from audit.events where correlation_id = '0164-emergency-board-ed1' order by resource_id collate "C"`)).rows,
+    ['clinician/ehr.ed.arrive', 'clinician/ehr.ed.disposition', 'clinician/ehr.ed.read', 'clinician/ehr.ed.triage',
+      'doctor/ehr.ed.arrive', 'doctor/ehr.ed.disposition', 'doctor/ehr.ed.read', 'doctor/ehr.ed.triage',
+      'nurse/ehr.ed.arrive', 'nurse/ehr.ed.read', 'nurse/ehr.ed.triage', 'receptionist/ehr.ed.arrive',
+      'receptionist/ehr.ed.read'].map((resource) => ({ actor_type: 'system', action: 'auth.role-permission.add',
+      outcome: 'success', resource_type: 'role-permission', resource_id: resource, provenance: 'migration',
+      source_system: 'hid-0164', actor_account_id: null, facility_id: null, patient_id: null })),
+    'Migration 0164 must write exactly its thirteen audit rows');
+    // 0165 (ORD-7 facility items): exactly its two rows, as the system actor, naming no person, facility or
+    // patient: the new code, then admin's row.
+    assert.deepEqual((await client.query(`select actor_type, action, outcome, resource_type, resource_id, provenance,
+        source_system, actor_account_id, facility_id, patient_id
+      from audit.events where correlation_id = '0165-catalog-facility-items' order by sequence_id`)).rows,
+    [{ actor_type: 'system', action: 'auth.permission.add', outcome: 'success', resource_type: 'permission',
+      resource_id: 'ehr.catalog.facility-item.write', provenance: 'migration', source_system: 'hid-0165',
+      actor_account_id: null, facility_id: null, patient_id: null },
+    { actor_type: 'system', action: 'auth.role-permission.add', outcome: 'success', resource_type: 'role-permission',
+      resource_id: 'admin/ehr.catalog.facility-item.write', provenance: 'migration', source_system: 'hid-0165',
+      actor_account_id: null, facility_id: null, patient_id: null }],
+    'Migration 0165 must write exactly its two audit rows');
+    // 0171 (Outreach sensitive tests): its two codes, then its eight role rows, as the system actor, naming no
+    // person, facility or patient.
+    const sensitiveRows = (await client.query(`select actor_type, action, outcome, resource_type, resource_id, provenance,
+        source_system, actor_account_id, facility_id, patient_id
+      from audit.events where correlation_id = '0171-outreach-sensitive-tests' order by sequence_id`)).rows;
+    const sensitiveRow = (action, resourceType, resourceId) => ({ actor_type: 'system', action, outcome: 'success',
+      resource_type: resourceType, resource_id: resourceId, provenance: 'migration', source_system: 'hid-0171',
+      actor_account_id: null, facility_id: null, patient_id: null });
+    const sensitiveCodes = ['outreach.sensitive-test.read', 'outreach.sensitive-test.write'];
+    assert.deepEqual(
+      [...sensitiveRows].sort((a, b) => `${a.action}|${a.resource_id}`.localeCompare(`${b.action}|${b.resource_id}`)),
+      [...sensitiveCodes.map(code => sensitiveRow('auth.permission.add', 'permission', code)),
+        ...['clinician', 'nurse', 'outreach_organiser', 'outreach_volunteer'].flatMap(role =>
+          sensitiveCodes.map(code => sensitiveRow('auth.role-permission.add', 'role-permission', `${role}/${code}`)))]
+        .sort((a, b) => `${a.action}|${a.resource_id}`.localeCompare(`${b.action}|${b.resource_id}`)),
+      'Migration 0171 must write exactly its ten audit rows');
+    // The dry run's numbers and the apply's.
+    assert.deepEqual(upgradeAfter[auditSequence], advanced(upgradeBefore[auditSequence], 2 * AUDITED_MIGRATION_ROWS),
+      'Only 0150, 0155, 0156, 0157, 0164, 0165 and 0171 take numbers from audit.events\' identity sequence (in the dry run and in the apply)');
+  });
   const expectedChanged = new Set([
     'migration.schema_migrations', 'auth.sessions', 'auth.otp_challenges', 'identity.outbox_events',
     'auth.permissions', 'auth.role_permissions', 'identity.purpose_of_use_codes', 'auth.roles',
-    'auth.accounts', 'auth.account_roles',
+    'auth.accounts', 'auth.account_roles', 'audit.events', 'sequence:audit.events_sequence_id_seq',
   ]);
   for (const [name, value] of Object.entries(upgradeBefore)) {
     if (!expectedChanged.has(name)) assert.deepEqual(upgradeAfter[name], value, `Upgrade changed historical ${name}`);
   }
+  // Every historical row holds the default of a column a migration added.
+  await withClient('hid_upgrade', async (client) => {
+    const historicalDefaults = [
+      ['ehr.encounters', 'imported_paper_records is distinct from false'],
+      ['ocr.publications', 'publication_basis is not null'],
+      ['identity.registration_cases', "identity_evidence is distinct from 'nin_verified' or no_nin_reason is not null"],
+    ];
+    for (const [table, offending] of historicalDefaults) {
+      const { rows } = await client.query(`select count(*)::int as n from ${table} where ${offending}`);
+      assert.equal(rows[0].n, 0, `Upgrade set a non-default value of an added column on historical ${table} rows`);
+    }
+  });
   restore('hid_upgrade_restored', upgradeBackup);
   assert.deepEqual(await snapshot('hid_upgrade_restored'), upgradeBefore, 'Pre-schema backup must restore the exact 0028 state');
   evidence.checks.existing_schema_upgrade = {from:'0028',to:latestSchema,dry_run_unchanged:true,
@@ -392,14 +564,318 @@ try {
     process.execPath, [join(repository, 'services/identity-api/scripts/verify-emergency-contacts-runtime.mjs')], workflowEnvironment));
   evidence.checks.provider_enrollment_runtime = JSON.parse(command('exact-role facility self sign-up workflow, gate, cap and review',
     process.execPath, [join(repository, 'services/identity-api/scripts/verify-provider-enrollment-runtime.mjs')], workflowEnvironment));
+  // 0127: single sign-on hand-off, product gate, back-channel logout and product sign-out, with the in-process fake provider.
+  evidence.checks.sso_runtime = JSON.parse(command('exact-role single sign-on hand-off, product gate and sign-out',
+    process.execPath, [join(repository, 'services/identity-api/scripts/verify-sso-runtime.mjs')], workflowEnvironment));
+  // 0130/0131: registration at the desk without a NIN, and opening this facility's own patient without a PIN.
+  evidence.checks.desk_registration_own_facility_runtime = JSON.parse(command(
+    'exact-role registration without a NIN and own-facility opening', process.execPath,
+    [join(repository, 'services/identity-api/scripts/verify-desk-registration-own-facility-runtime.mjs')], workflowEnvironment));
   // P4c: Identity, EHR, Lab and Pharmacy booted from their own code, each as its exact runtime role.
   evidence.checks.order_routes_runtime = JSON.parse(command('exact-role cross-facility lab requests and prescriptions',
     process.execPath, [join(repository, 'services/ehr-api/scripts/verify-order-routes-runtime.mjs')], workflowEnvironment));
   // 0104: records processing asked for, approved, used by OCR, fenced from the chart, Lab and Pharmacy, and revoked.
   evidence.checks.records_processing_runtime = JSON.parse(command('exact-role records processing for OCR',
     process.execPath, [join(repository, 'services/ehr-api/scripts/verify-records-processing-runtime.mjs')], workflowEnvironment));
+  // 0124: the patient on this facility's own lab and pharmacy work, through lab-api and pharmacy-api with
+  // OWN_WORK_PATIENT_CARD_ENABLED=true (they answer 200 whatever the readers do, so only this proves the readers answer).
+  evidence.checks.own_work_patient_cards_runtime = JSON.parse(command('exact-role patient details on own lab and pharmacy work',
+    process.execPath, [join(repository, 'services/ehr-api/scripts/verify-own-work-patient-cards-runtime.mjs')], workflowEnvironment));
+  // 0125: the prescriber's priority, strength, form, duration and quantity on this facility's own pharmacy work,
+  // through ehr-api and pharmacy-api with PRESCRIPTION_DISPENSING_DETAILS_ENABLED=true (pharmacy-api answers 200
+  // whatever its reader does, so only this proves the reader answers).
+  evidence.checks.prescription_details_runtime = JSON.parse(command('exact-role prescription details on own pharmacy work',
+    process.execPath, [join(repository, 'services/ehr-api/scripts/verify-prescription-details-runtime.mjs')], workflowEnvironment));
+  // 0129: a staff member's chosen facility, kept per sign-in, through Identity's full pipeline with
+  // STAFF_FACILITY_SELECTION_MODE off, keep and ask (a failed read answers 200 'unavailable' and keep answers no field
+  // when nothing is stored, so only this proves the choice is stored and read).
+  evidence.checks.facility_selection_runtime = JSON.parse(command('exact-role facility choice kept per sign-in',
+    process.execPath, [join(repository, 'services/identity-api/scripts/verify-facility-selection-runtime.mjs')], workflowEnvironment));
+  // 0155 and 0156 (APPT-1): book by a search and by this facility's own patient, the clash, reschedule, cancel,
+  // no-show, check-in with the appointment as the basis and with a fresh search, "My appointments" and the call list,
+  // through ehr-api's AppointmentsService and identity-api's call list as their exact runtime roles.
+  evidence.checks.appointments_runtime = JSON.parse(command('exact-role appointments, check-in and the call list',
+    process.execPath, [join(repository, 'services/ehr-api/scripts/verify-appointments-runtime.mjs')], workflowEnvironment));
+  // 0133: this facility's own pharmacy and lab work and the automatic send to the hospital's own pharmacy, through
+  // ehr-api, pharmacy-api and lab-api: the doctor's activation sends, the pharmacist and the lab scientist without a
+  // grant work on it (every row, execution reads included, names the patient with basis own-work), a hold or an edit
+  // withdraws the send and the prescriber is told, and neither reads the chart (the services fall back to Identity's
+  // consent whatever 0133's check does, so only this proves the check answers).
+  evidence.checks.own_facility_work_runtime = JSON.parse(command('exact-role own facility pharmacy and lab work',
+    process.execPath, [join(repository, 'services/ehr-api/scripts/verify-own-facility-work-runtime.mjs')], workflowEnvironment));
+  // BILL-1 (0157-0162): patient billing and pharmacy point-of-care stock, every command as hid_ehr_api_runtime or
+  // hid_pharmacy_api_runtime through the functions the routes call (totals agree after each; the stock ledger agrees).
+  evidence.checks.patient_billing_runtime = JSON.parse(command('exact-role patient billing and pharmacy stock',
+    process.execPath, [join(repository, 'services/ehr-api/scripts/verify-patient-billing-runtime.mjs')], workflowEnvironment));
+  // 0163 and 0164 (ED-1): the emergency department board through ehr-api's EdBoardService as its exact runtime role:
+  // arrival by each basis (a search's matchRef, this facility's own patient, an emergency search with the member's
+  // break-glass grant), triage, move, the visit link, each disposition, leave, cancel, the waiting-list helper and the
+  // mirror of a close on the waiting list.
+  evidence.checks.ed_board_runtime = JSON.parse(command('exact-role emergency department board',
+    process.execPath, [join(repository, 'services/ehr-api/scripts/verify-ed-board-runtime.mjs')], workflowEnvironment));
   await withClient(database, (client) => client.query(baselineSql));
   evidence.checks.schema = { dry_run_rolled_back: true, applied: files.length, rerun_pending: 0, schema_rls_suite: 'passed' };
+  // Release A (coordinator, 19 November 2026, on #280): the runner applies the pending files one by one, each in
+  // its own transaction, so a release can stop between two of them. That is acceptable only if today's live images
+  // still pass their runtime verifiers on the schema left after 0132 and after 0135. (Not after 0136: it changes the
+  // role table on purpose, Q103 A, which the live verifiers' flows encode; this branch's verifiers prove it.) HID_REHEARSAL_LIVE_TREE is a copy of the live images' commit (git archive of it;
+  // HID_REHEARSAL_LIVE_COMMIT names it in the evidence). Its own runner and role bootstrap build the live schema
+  // with its runtime grants, as production has them; this branch's runner then applies this branch's files up to
+  // each point, on a copy of that database, and the live tree's own runtime verifiers (those its rehearsal runs)
+  // boot the live code as its exact runtime roles. Dependencies the live tree lacks are this checkout's.
+  const liveTree = process.env.HID_REHEARSAL_LIVE_TREE;
+  // Each live verifier's result is recorded and the rehearsal goes on; any live failure fails it at the end.
+  liveFailures.length = 0;
+  if (!liveTree) {
+    evidence.checks.live_images_mid_release = { skipped: 'HID_REHEARSAL_LIVE_TREE not set' };
+  } else {
+    const live = resolve(liveTree);
+    const liveService = join(live, 'services/ehr-api');
+    const linked = [];
+    for (const directory of ['.', ...(await readdir(join(live, 'services'))).map((name) => `services/${name}`)]) {
+      const own = join(repository, directory, 'node_modules');
+      const target = join(live, directory, 'node_modules');
+      // A link an earlier rehearsal left to a checkout that is gone is replaced.
+      if (!existsSync(target) && (await lstat(target).catch(() => null))?.isSymbolicLink()) await rm(target);
+      if (!existsSync(target) && existsSync(own)) {
+        await symlink(own, target);
+        linked.push(directory);
+      }
+    }
+    const liveRehearsal = await readFile(join(live, 'scripts/tuf-staging-migration-rehearsal.mjs'), 'utf8');
+    const liveVerifiers = [...new Set(liveRehearsal.match(/services\/[a-z-]+\/scripts\/verify-[a-z-]+-runtime\.mjs/g))];
+    assert(liveVerifiers.length > 0, 'The live tree runs no runtime verifier');
+    // A live verifier's guard that checks the database's shape, not the live code: a later file changes that
+    // shape on purpose. 0128 adds two columns to identity.list_my_access_requests, which the live consent service
+    // reads by name with select *. 0145 (ID-7) audits a desk registration's replay as its own row (replayed: true),
+    // so the live desk verifier's count of registration audit rows sees one more; the replay's answer is the same.
+    // Such a verifier runs from a copy beside it with that one line set to the shape this branch leaves (the
+    // replay rows are counted and set aside, at most one); the line, before and after, is in the evidence, and the
+    // code it boots is the live code.
+    const liveGuards = {
+      'services/ehr-api/scripts/verify-records-processing-runtime.mjs': [
+        "assert.deepEqual([code?.active, listColumns], [true, 12], 'a database with 0104');",
+        "assert.deepEqual([code?.active, listColumns], [true, 14], 'a database with 0104 and 0128');"],
+      // BILL-5 (0157): a hospital's invitable roles gain cashier and billing_officer (the database's
+      // identity.staff_invitable_roles, which the live staff page answers as it is).
+      // The governed administrator's codes are org_admin's nine and 0157's ten billing codes.
+      'services/identity-api/scripts/verify-provider-enrollment-runtime.mjs': [[
+        "{ code: 'pharmacist', licenceBody: 'PCN' }, { code: 'receptionist', licenceBody: null }]);",
+        "{ code: 'pharmacist', licenceBody: 'PCN' }, { code: 'receptionist', licenceBody: null }, { code: 'cashier', licenceBody: null }, { code: 'billing_officer', licenceBody: null }]);"], [
+        'assert.equal(governedView.permissions.length, 9);',
+        'assert.equal(governedView.permissions.length, 19);']],
+      'services/identity-api/scripts/verify-desk-registration-own-facility-runtime.mjs': [
+        'assert.equal(registrationAudits, 3);',
+        "const replays = (await pool.query(`select count(*)::integer as n from audit.events where action in ('identity.registration.without-nin', 'identity.registration.without-nin.review') and facility_id = $1 and outcome = 'success' and details ? 'replayed'`, [ids.facA])).rows[0].n; assert(replays <= 1, 'At most the one replay is audited as a replay'); assert.equal(registrationAudits - replays, 3);"],
+    };
+    const guardsChanged = [];
+    const liveScript = async (verifier) => {
+      const entry = liveGuards[verifier];
+      if (!entry) return join(live, verifier);
+      // One [before, after] pair, or a list of them (BILL-1's 0157 changes two lines of one verifier).
+      const guards = Array.isArray(entry[0]) ? entry : [entry];
+      const original = await readFile(join(live, verifier), 'utf8');
+      // A live tree with 0128 (Release A and later) reads the shape itself (`has0128 ? 14 : 12`): no old line, so
+      // its verifier runs as it is. The old line, where present, must be there exactly once.
+      let changed = original;
+      const applied = [];
+      for (const guard of guards) {
+        const occurrences = changed.split(guard[0]).length - 1;
+        if (occurrences === 0) continue;
+        assert.equal(occurrences, 1, `the live ${basename(verifier)} guard is not as expected`);
+        changed = changed.replace(guard[0], guard[1]);
+        applied.push({ line_before: guard[0], line_after: guard[1] });
+      }
+      if (applied.length === 0) {
+        if (!guardsChanged.some((entry) => entry.verifier === verifier)) {
+          guardsChanged.push({ verifier, live_sha256: sha256(original), unchanged: 'the live verifier has no pre-0128 line' });
+        }
+        return join(live, verifier);
+      }
+      const copy = join(live, verifier.replace(/[^/]+$/, (name) => `rehearsal-copy-${name}`));
+      await writeFile(copy, changed);
+      if (!guardsChanged.some((entry) => entry.verifier === verifier)) {
+        guardsChanged.push(applied.length === 1 ? { verifier, live_sha256: sha256(original), ...applied[0] }
+          : { verifier, live_sha256: sha256(original), lines: applied });
+      }
+      return copy;
+    };
+    const liveFiles = (await readdir(join(liveService, 'database/migrations'))).filter((name) => /^\d{4}_.+\.sql$/.test(name)).sort();
+    const liveLast = liveFiles.at(-1).slice(0, 4);
+    assert.deepEqual(files.slice(0, liveFiles.length), liveFiles, 'The live migrations are not a prefix of this branch\'s');
+    command('create the live images\' database', join(pgBindir, 'createdb'), ['hid_live_base']);
+    migration(`live schema 0001-${liveLast} by the live runner`, join(liveService, 'scripts/apply-migrations.mjs'),
+      'hid_live_base');
+    migration('live runtime roles and grants by the live bootstrap',
+      join(liveService, 'scripts/bootstrap-database-roles.mjs'), 'hid_live_base');
+    // The points after which the live images' verifiers run: HID_REHEARSAL_LIVE_POINTS (comma-separated 4-digit
+    // numbers, each one of this branch's files after the live schema), else Release A's 0132 and 0135 while those
+    // are still pending, else every pending file (a later release, for example Release B on Release A's images).
+    const pending = files.slice(liveFiles.length).map((name) => name.slice(0, 4));
+    const requestedPoints = (process.env.HID_REHEARSAL_LIVE_POINTS ?? '').split(',').map((point) => point.trim())
+      .filter(Boolean);
+    for (const point of requestedPoints) {
+      assert(/^\d{4}$/.test(point) && pending.includes(point),
+        `HID_REHEARSAL_LIVE_POINTS names ${point}, which is not one of this branch's files after the live schema`);
+    }
+    const points = requestedPoints.length > 0 ? requestedPoints
+      : ['0132', '0135'].every((point) => pending.includes(point)) ? ['0132', '0135'] : pending;
+    const results = [];
+    for (const last of new Set(points)) {
+      // Letters only: url() accepts hid_[a-z_]+. The point's own digits as letters (0138 -> hid_live_abdi).
+      const db = `hid_live_${last.replace(/\d/g, (digit) => 'abcdefghij'[Number(digit)])}`;
+      command(`copy the live database for ${last}`, join(pgBindir, 'createdb'), ['-T', 'hid_live_base', db]);
+      const subset = join(temporary, `migrations-through-${last}`);
+      await mkdir(subset);
+      const through = files.filter((name) => name.slice(0, 4) <= last);
+      for (const name of through) await copyFile(join(service, 'database/migrations', name), join(subset, name));
+      const applied = migration(`this branch's files ${files[liveFiles.length].slice(0, 4)}-${last} on the live schema`,
+        'apply-migrations.mjs', db, { HID_TEST_MIGRATION_DIRECTORY: subset });
+      assert.match(migration(`nothing pending through ${last}`, 'apply-migrations.mjs', db,
+        { HID_TEST_MIGRATION_DIRECTORY: subset }), /^0 pending migration\(s\)/);
+      // The live verifiers run only against a database named hid_rehearsal (their own guard), so this copy takes
+      // that name while they run and the rehearsal's own database waits under another; both names are put back.
+      const liveEnvironment = {
+        PGDATABASE: database, DATABASE_URL: url(database), CORS_ORIGINS: 'http://127.0.0.1', AUTH_MODE: 'local',
+        AUTH_SIGNING_SECRET: randomBytes(32).toString('base64url'),
+        AUTH_LOGIN_PEPPER: randomBytes(32).toString('base64url'),
+        OTP_HMAC_KEY_B64: Buffer.alloc(32, 0x33).toString('base64'),
+      };
+      const rename = (from, to) => withClient('postgres', async (client) => {
+        await client.query('select pg_terminate_backend(pid) from pg_stat_activity where datname = $1', [from]);
+        await client.query(`alter database ${quote(from)} rename to ${quote(to)}`);
+      });
+      const verified = {};
+      await rename(database, 'hid_rehearsal_main');
+      try {
+        await rename(db, database);
+        try {
+          for (const verifier of liveVerifiers) {
+            const name = basename(verifier, '.mjs');
+            try {
+              verified[name] = JSON.parse(command(`live ${basename(verifier)} after ${last}`,
+                process.execPath, [await liveScript(verifier)], liveEnvironment)).status ?? 'passed';
+            } catch (error) {
+              const message = String(error?.message ?? error).split('\n').find((line) => /Assertion|Error/.test(line))
+                ?? String(error?.message ?? error).slice(0, 300);
+              verified[name] = `failed: ${message.slice(0, 400)}`;
+              liveFailures.push(`${name} after ${last}: ${message.slice(0, 400)}`);
+            }
+          }
+        } finally {
+          await rename(database, db);
+        }
+      } finally {
+        await rename('hid_rehearsal_main', database);
+      }
+      results.push({ through: last, applied: through.length - liveFiles.length,
+        runner_output_sha256: sha256(applied), live_verifiers: verified });
+    }
+    evidence.checks.live_images_mid_release = {
+      live_commit: process.env.HID_REHEARSAL_LIVE_COMMIT ?? 'not named', live_schema: liveLast,
+      live_verifiers: liveVerifiers, live_verifier_guards_changed: guardsChanged,
+      dependencies_from_this_checkout: linked, points: results };
+
+    // The release's dry run on the live base (coordinator, #258, 20 November 2026, after Release A's production
+    // dry run stopped at 01:33 UTC). That dry run runs every pending file in one transaction, so once it holds an
+    // earlier file's locks a later file makes one NOWAIT attempt, and a request in flight at that instant stopped
+    // it. This branch's runner rolls back and runs the dry run again (dry-run-attempts.mjs). Here, on a copy of
+    // the live base with a real (unsealed) facility's staff: while 0136 is pending, its stop for active real staff
+    // (owner Q113 A) is not retried; with those staff ended, a reader of identity.consent_grants (the table that
+    // stopped production's dry run, read by identity-api on every chart opening) is in flight, and the dry run
+    // must retry and pass; and with that reader never leaving, it must stop after its bound with the file's own
+    // refusal. Each run must leave nothing applied.
+    const dryDb = 'hid_live_dry';
+    command('copy the live database for the dry runs', join(pgBindir, 'createdb'), ['-T', 'hid_live_base', dryDb]);
+    const pendingFiles = files.slice(liveFiles.length);
+    const appliedBeyondLive = async () => (await withClient(dryDb, (client) => client.query(
+      'select count(*)::integer as count from migration.schema_migrations where version > $1',
+      [liveFiles.at(-1)]))).rows[0].count;
+    const realStaff = ['admin', 'doctor', 'nurse', 'receptionist'];
+    await withClient(dryDb, (client) => client.query(`begin;
+      insert into identity.organizations (id, name, slug, active) values
+        ('fa000000-0000-4000-8000-0000000000a1', 'Fictional Clinic Group', 'fictional-clinic-group-live-dry', true);
+      insert into identity.facilities (id, organization_id, name, code, timezone, active, lifecycle_status) values
+        ('fa100000-0000-4000-8000-0000000000f1', 'fa000000-0000-4000-8000-0000000000a1', 'Fictional Clinic', 'FIC-LD1',
+         'Africa/Lagos', true, 'verified');
+      ${realStaff.map((role, index) => `
+      insert into auth.accounts (id, subject, email, status, password_hash, password_algorithm, token_version)
+      values ('fa200000-0000-4000-8000-00000000000${index + 1}', 'synthetic:live-dry:${role}', '${role}@live-dry.invalid',
+        'active', 'synthetic-hash', 'argon2id', 1);
+      insert into identity.staff (id, account_id, full_name, email, verification_status, default_role, active)
+      values ('fa400000-0000-4000-8000-00000000000${index + 1}', 'fa200000-0000-4000-8000-00000000000${index + 1}',
+        'Fictional ${role}', '${role}@live-dry.invalid', 'verified', '${role}', true);
+      insert into identity.staff_facility_memberships (id, staff_id, account_id, organization_id, facility_id,
+        membership_role, app_role, is_primary, active)
+      values ('fa500000-0000-4000-8000-00000000000${index + 1}', 'fa400000-0000-4000-8000-00000000000${index + 1}',
+        'fa200000-0000-4000-8000-00000000000${index + 1}', 'fa000000-0000-4000-8000-0000000000a1',
+        'fa100000-0000-4000-8000-0000000000f1', '${role}', '${role}', true, true);
+      insert into auth.account_roles (id, account_id, role_code, scope_type, membership_id, facility_id, grant_reason)
+      values (gen_random_uuid(), 'fa200000-0000-4000-8000-00000000000${index + 1}', '${role}', 'facility',
+        'fa500000-0000-4000-8000-00000000000${index + 1}', 'fa100000-0000-4000-8000-0000000000f1', 'Synthetic real-facility role');`).join('')}
+      commit;`));
+    const liveDry = { pending: pendingFiles.length };
+    const dryOutput = () => { const entry = logs.at(-1); return `${entry.stdout}\n${entry.stderr}`; };
+    const attemptLines = (output) => output.split('\n').filter((line) => /^Dry run attempt \d+ of \d+: /.test(line));
+    if (pendingFiles.includes('0136_role_permission_changes.sql')) {
+      migration('live base dry run stops at 0136 while real staff are active', 'apply-migrations.mjs', dryDb,
+        {}, 'failure', ['--dry-run']);
+      const output = dryOutput();
+      assert.match(output, /Migration 0136_role_permission_changes\.sql: 0136 stopped, nothing was changed: real staff would be affected/);
+      assert.deepEqual(attemptLines(output), [], 'The stop for real staff is not a busy table, so it is not retried');
+      assert.equal(await appliedBeyondLive(), 0);
+      liveDry.real_staff_stop = 'stopped at 0136, not retried, nothing applied';
+    } else {
+      liveDry.real_staff_stop = 'not run: 0136 is not pending on this live base';
+    }
+    await withClient(dryDb, (client) => client.query(`begin;
+      set local session_replication_role = replica;
+      update identity.staff_facility_memberships set active = false where facility_id = 'fa100000-0000-4000-8000-0000000000f1';
+      commit;`));
+    // A reader in flight: its own psql process (a synchronous child would stall this one's event loop), holding
+    // ACCESS SHARE on identity.consent_grants for holdSeconds from its first statement.
+    const reader = async (holdSeconds) => {
+      const child = spawn(join(pgBindir, 'psql'), ['-X', '-q', '-d', dryDb, '-c',
+        `begin; select count(*) from identity.consent_grants; select pg_sleep(${holdSeconds}); commit;`],
+      { env: baseEnvironment, stdio: 'ignore' });
+      const exited = new Promise((done) => child.on('exit', done));
+      for (let tries = 0; ; tries += 1) {
+        const held = (await withClient(dryDb, (client) => client.query(`select pid from pg_locks
+          where locktype = 'relation' and relation = 'identity.consent_grants'::regclass and granted
+            and pid <> pg_backend_pid() and mode = 'AccessShareLock'`))).rows;
+        if (held.length) return { pid: held[0].pid, exited };
+        assert(tries < 100, 'The reader never took its lock');
+        await new Promise((done) => setTimeout(done, 50));
+      }
+    };
+    const briefReader = await reader(4);
+    migration('live base dry run with a reader in flight', 'apply-migrations.mjs', dryDb, {}, 0, ['--dry-run']);
+    const passed = dryOutput();
+    await briefReader.exited;
+    assert.match(passed, /Dry run succeeded; all changes were rolled back/);
+    assert.equal(await appliedBeyondLive(), 0);
+    liveDry.reader_in_flight = { reader: 'identity.consent_grants, 4 s', attempt_lines: attemptLines(passed),
+      result: 'passed, nothing applied' };
+    if (attemptLines(passed).length) {
+      // That reader stopped an attempt, so a reader that never leaves must stop the dry run after its bound (here
+      // three attempts, 100 ms apart: test-only bounds), with the file's own refusal as the runner's last words.
+      const longReader = await reader(120);
+      migration('live base dry run against a reader that never leaves', 'apply-migrations.mjs', dryDb,
+        { HID_TEST_DRY_RUN_ATTEMPTS: '3', HID_TEST_DRY_RUN_PAUSE_MS: '100' }, 'failure', ['--dry-run']);
+      const stopped = dryOutput();
+      await withClient(dryDb, (client) => client.query('select pg_terminate_backend($1)', [longReader.pid]));
+      await longReader.exited;
+      const lines = attemptLines(stopped);
+      assert.equal(lines.length, 3);
+      assert.match(lines.at(-1), /^Dry run attempt 3 of 3: \d{4}_[a-z0-9_]+\.sql was busy; no attempt left$/);
+      assert.match(stopped, /Migration failed: Migration (\d{4})_[a-z0-9_]+\.sql: \1: .*(so it does not wait|stayed busy for 5 seconds)(; nothing applied)?; run the release again at a quieter time/);
+      assert.equal(await appliedBeyondLive(), 0);
+      liveDry.bound = { attempts: 3, result: 'stopped with the file\'s own refusal, nothing applied' };
+    } else {
+      liveDry.bound = 'not run: no pending file locks identity.consent_grants against readers';
+    }
+    evidence.checks.live_base_dry_run = liveDry;
+  }
   const before = await snapshot(database);
   const beforeIntegrity = await integrity(database);
   const backupPath = join(evidenceDirectory, 'pre-migration.dump');
@@ -736,6 +1212,8 @@ try {
       clinician_exact_facility_doctor_role: true, clinical_grants_and_sessions_absent: true,
       pending_patient_runtime_access_denied: true, live_staging_import: false };
   });
+  assert.equal(liveFailures.length, 0,
+    `Today's live images failed a runtime verifier on the schema left mid-release:\n${liveFailures.join('\n')}`);
   evidence.status = 'passed';
 } catch (error) {
   evidence.failure = error instanceof Error ? error.message : String(error);

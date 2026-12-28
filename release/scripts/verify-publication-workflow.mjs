@@ -53,10 +53,13 @@ export function parseWorkflow(source) {
   return doc.toJS({ maxAliasCount: 0 })
 }
 
-// Only the infra/aws audit runs through the reviewed exception gate
-// (release/scripts/npm-audit-with-exceptions.mjs reading
+// Only the infra/aws and apps/ehr audits run through the reviewed exception
+// gate (release/scripts/npm-audit-with-exceptions.mjs reading
 // security/npm-audit-exceptions.json); every other audit is plain npm audit.
 export const AWS_AUDIT_GATE = 'node release/scripts/npm-audit-with-exceptions.mjs infra/aws'
+export const EHR_AUDIT_GATE = 'node release/scripts/npm-audit-with-exceptions.mjs apps/ehr'
+// The directories an exception may name: the ones audited through the gate.
+export const EXCEPTION_GATE_DIRECTORIES = Object.freeze(['infra/aws', 'apps/ehr'])
 // Every audit step starts by pinning PATH to the Node runtime the reviewed
 // setup-node step installs (the runner's tool cache, which a workflow cannot
 // redirect: RUNNER_* variables cannot be overwritten) and the system
@@ -80,7 +83,7 @@ export const LOCAL_GATE_AUDITS = Object.freeze({
   'release-contracts': AUDIT_PATH + 'npm --prefix release audit --audit-level=moderate\n',
   'aws-release-trust': AUDIT_PATH + AWS_AUDIT_GATE + '\n',
   'cloudflare-tuf': AUDIT_PATH + 'npm --prefix infra/cloudflare audit --audit-level=moderate\n',
-  'ehr-release-cache': AUDIT_PATH + 'for package in packages/offline packages/telemetry packages/ui apps/ehr; do\n  npm --prefix "${package}" audit --audit-level=moderate\ndone\n',
+  'ehr-release-cache': AUDIT_PATH + 'for package in packages/offline packages/telemetry packages/ui; do\n  npm --prefix "${package}" audit --audit-level=moderate\ndone\n' + EHR_AUDIT_GATE + '\n',
 })
 // The only environment variables the workflow, an audit job or one of its
 // steps may set: the ones these workflows use today. Anything else is
@@ -228,7 +231,7 @@ export function verifyPublicationWorkflow(source) {
   assert.equal(workflow.concurrency?.group, '${{ fromJSON(inputs.plan_json).environment }}'.replace(/^/, 'tuf-publication-'))
   assert.equal(workflow.concurrency?.['cancel-in-progress'], false, 'never cancel a live publication for a newer run')
   const { tooling, publish } = workflow.jobs
-  assert.equal(tooling.steps.find(step => step.uses?.startsWith('actions/setup-go@'))?.with['go-version'], '1.26.10')
+  assert.equal(tooling.steps.find(step => step.uses?.startsWith('actions/setup-go@'))?.with['go-version'], '1.26.12')
   // setup-go takes a missing cache input as true. The tooling job restores no Go cache.
   for (const step of tooling.steps.filter(step => step.uses?.startsWith('actions/setup-go@'))) assert.equal(step.with?.cache, false, 'the publisher tooling job restores no Go cache')
   assert.ok(tooling.steps.some(step => step.id === 'go_audit' && step.run.includes('verify-production-toolchain.mjs') && step.run.includes('go-vulnerability-gate.mjs')))

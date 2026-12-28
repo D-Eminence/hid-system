@@ -7,7 +7,7 @@ import { CreateCardShareDto } from './card-links.dto';
 import { CardLinksService } from './card-links.service';
 
 /**
- * The patient's card links (0118): list (also the website's "is it on"
+ * The patient's card links (0182): list (also the website's "is it on"
  * check), send and end. Patient sessions only; every POST is a cookie write
  * with Origin and CSRF. The SQL commands audit each success; the interceptor
  * records failures without the body. 404 while CARD_LINKS_ENABLED is off.

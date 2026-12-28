@@ -1,7 +1,9 @@
 import type { PoolClient } from 'pg';
 import { DomainProblem } from '../common/problem';
 import type { DataAccessContext } from '../common/request-context';
-import { DatabaseService, isRetryableConflict, retryDelayMs, SERIALIZABLE_ATTEMPTS } from './database.service';
+import {
+  DatabaseService, isRetryableConflict, OWN_FACILITY_WORK, REQUIRED_SCHEMA_QUERY, retryDelayMs, SERIALIZABLE_ATTEMPTS,
+} from './database.service';
 
 const context = { actor: { subject: 'synthetic:pharmacist' }, facilityId: 'facility', correlationId: 'correlation',
   membershipId: 'membership', purposeOfUse: 'direct-care' } as unknown as DataAccessContext;
@@ -113,5 +115,79 @@ describe('Pharmacy DatabaseService transaction retry', () => {
     expect(['40001', '40P01', '23505'].map((code) => isRetryableConflict({ code }))).toEqual([true, true, true]);
     expect([{ code: '42501' }, { code: '0A000' }, { code: 'PHARMACY_ACCESS_DENIED' }, null, 'error']
       .map(isRetryableConflict)).toEqual([false, false, false, false, false]);
+  });
+});
+
+describe('Pharmacy DatabaseService staff session (0133 D13, owner\'s Q120 B)', () => {
+  it('sets app.own_facility_work to 0133 in every staff transaction, beside the staff context', async () => {
+    const calls: { sql: string; values: unknown[] }[] = [];
+    const pool = {
+      connect: async () => ({
+        query: async (sql: string, values: unknown[] = []) => { calls.push({ sql, values }); return { rows: [], rowCount: 0 }; },
+        release: () => undefined,
+      }),
+    };
+    const database = Object.create(DatabaseService.prototype) as DatabaseService;
+    Object.assign(database, { pool });
+    await database.withTransaction(context, async () => 'done');
+    const settings = calls.find((call) => call.sql.includes('set_config'))!;
+    expect(OWN_FACILITY_WORK).toBe('0133');
+    const parameter = /set_config\('app\.own_facility_work',\s*\$(\d+),\s*true\)/.exec(settings.sql);
+    expect(parameter).not.toBeNull();
+    expect(settings.values[Number(parameter![1]) - 1]).toBe('0133');
+    expect(settings.values).toEqual(expect.arrayContaining(['synthetic:pharmacist', 'facility', 'membership', 'direct-care']));
+  });
+  it('sets it again in every attempt of a retried SERIALIZABLE transaction, and in a read-only one', async () => {
+    const attempts: { sql: string; values: unknown[] }[][] = [];
+    const pool = {
+      connect: async () => {
+        const calls: { sql: string; values: unknown[] }[] = [];
+        attempts.push(calls);
+        return {
+          query: async (sql: string, values: unknown[] = []) => { calls.push({ sql, values }); return { rows: [], rowCount: 0 }; },
+          release: () => undefined,
+        };
+      },
+    };
+    const database = Object.create(DatabaseService.prototype) as DatabaseService;
+    Object.assign(database, { pool, pauseBeforeRetry: async () => undefined });
+    let runs = 0;
+    await database.withTransaction(context, async () => {
+      runs += 1;
+      if (runs < 3) throw sqlError(runs === 1 ? '40001' : '40P01');
+      return 'done';
+    }, { isolationLevel: 'SERIALIZABLE' });
+    await database.withTransaction(context, async () => 'read', { readOnly: true });
+    expect(attempts).toHaveLength(4);
+    for (const calls of attempts) {
+      const settings = calls.find((call) => call.sql.includes('set_config'))!;
+      const parameter = /set_config\('app\.own_facility_work',\s*\$(\d+),\s*true\)/.exec(settings.sql);
+      expect(parameter).not.toBeNull();
+      expect(settings.values[Number(parameter![1]) - 1]).toBe('0133');
+    }
+  });
+});
+
+describe('ORD-12: the schema this image needs (readiness)', () => {
+  const withPool = (rows: unknown[]) => {
+    const query = jest.fn().mockResolvedValue({ rows });
+    const database = Object.create(DatabaseService.prototype) as DatabaseService;
+    Object.assign(database, { pool: { query } });
+    return { database, query };
+  };
+
+  it('reads the catalog for 0154\'s pharmacy.dispensings.fill_number, opening no table', async () => {
+    const { database, query } = withPool([{ present: true }]);
+    await expect(database.requiredSchemaPresent()).resolves.toBe(true);
+    expect(query).toHaveBeenCalledWith(REQUIRED_SCHEMA_QUERY);
+    const flat = REQUIRED_SCHEMA_QUERY.replace(/\s+/g, ' ');
+    expect(flat).toContain("pg_catalog.to_regclass('pharmacy.dispensings')");
+    expect(flat).toContain("attribute.attname = 'fill_number' and not attribute.attisdropped");
+    expect(flat).not.toMatch(/from pharmacy\./);
+  });
+
+  it('is false on a database without the column (a schema before 0154)', async () => {
+    await expect(withPool([{ present: false }]).database.requiredSchemaPresent()).resolves.toBe(false);
+    await expect(withPool([]).database.requiredSchemaPresent()).resolves.toBe(false);
   });
 });

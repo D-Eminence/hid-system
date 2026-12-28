@@ -1,11 +1,15 @@
-import { Body, Controller, Get, Headers, HttpCode, Param, ParseUUIDPipe, Post, Req } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Param, ParseUUIDPipe, Post, Query, Req, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import { InternalCaller, RequirePermissions } from '../common/decorators';
 import { requireIdempotencyKey } from '../common/idempotency';
 import { requireRequestContext, type HidRequest } from '../common/request-context';
 import { AcceptEhrPrescriptionDto } from './dto/accept-ehr-prescription.dto';
-import { CreateDispensingDto, ReverseDispensingDto } from './dto/dispensing.dto';
-import { OcrMedicationImportBatchDto, OcrMedicationImportDto } from './dto/ocr-medication-import.dto';
+import { AcceptWorkItemDto } from './dto/accept-work-item.dto';
+import { ReverseDispensingDto } from './dto/dispensing.dto';
+import { ListImportedMedicationsQueryDto, OcrMedicationImportBatchDto, OcrMedicationImportDto }
+  from './dto/ocr-medication-import.dto';
 import { PharmacyService } from './pharmacy.service';
+import { CreateDispensingBodyPipe, type CreateDispensingInput } from './prescription-refills';
 
 @Controller('pharmacy')
 export class PharmacyController {
@@ -34,11 +38,35 @@ export class PharmacyController {
     return this.pharmacy.getWorkItem(requireRequestContext(request), id);
   }
 
+  /**
+   * ORD-4: a pharmacist accepts a work item before dispensing it. A browser
+   * write (Origin and CSRF checks as for other browser writes), with a
+   * required Idempotency-Key and exactly { expectedWorkItemVersion }. 201 when
+   * this call recorded the acceptance, 200 with `alreadyAccepted: true` when
+   * the item was already accepted, by anyone and in any way.
+   */
+  @Post('work-items/:workItemId/accept')
+  @RequirePermissions('pharmacy.work-item.accept')
+  async acceptWorkItem(@Param('workItemId', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() input: AcceptWorkItemDto, @Headers('idempotency-key') key: string | undefined,
+    @Req() request: HidRequest, @Res({ passthrough: true }) response: Response) {
+    const answer = await this.pharmacy.acceptWorkItem(requireRequestContext(request), id, input,
+      requireIdempotencyKey(key));
+    response.status(answer.alreadyAccepted ? 200 : 201);
+    return answer;
+  }
+
+  /**
+   * The body is checked by CreateDispensingBodyPipe: today's
+   * CreateDispensingDto, or with `fillNumber` while PRESCRIPTION_REFILLS_ENABLED
+   * is on (ORD-12). Its declared type is a union, so the global pipe leaves it
+   * to that pipe. 201 for a recorded fill and for its replay.
+   */
   @Post('work-items/:workItemId/dispensings')
   @HttpCode(201)
   @RequirePermissions('pharmacy.dispensing.create')
   dispense(@Param('workItemId', new ParseUUIDPipe({ version: '4' })) id: string,
-    @Body() input: CreateDispensingDto, @Headers('idempotency-key') key: string | undefined,
+    @Body(CreateDispensingBodyPipe) input: CreateDispensingInput, @Headers('idempotency-key') key: string | undefined,
     @Req() request: HidRequest) {
     return this.pharmacy.dispense(requireRequestContext(request), id, input, requireIdempotencyKey(key));
   }
@@ -76,6 +104,16 @@ export class PharmacyController {
   createImportBatch(@Body() input: OcrMedicationImportBatchDto,
     @Headers('idempotency-key') key: string | undefined, @Req() request: HidRequest) {
     return this.pharmacy.createImportBatch(requireRequestContext(request), input, requireIdempotencyKey(key));
+  }
+
+  /**
+   * One patient's imported medication records at this facility, newest first,
+   * paged (`limit` 1-100, `cursor`). Same guards as GET imports/:importId.
+   */
+  @Get('imports')
+  @RequirePermissions('pharmacy.import.read')
+  listImports(@Query() query: ListImportedMedicationsQueryDto, @Req() request: HidRequest) {
+    return this.pharmacy.listImports(requireRequestContext(request), query);
   }
 
   @Get('imports/:importId')
