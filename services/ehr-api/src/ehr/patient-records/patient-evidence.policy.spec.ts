@@ -565,11 +565,14 @@ describe('Sensitive diagnoses by ICD-11 code (S4, draft ranges for the clinical 
   it('tells ICD-10 from ICD-11 by the code system name or URI, and ICD alone from neither', () => {
     const SYSTEMS = {
       icd10: ['ICD-10', 'icd10', 'ICD 10', 'ICD_10', ' ICD-10 ', 'ICD-10-CM', 'ICD10CM', 'http://hl7.org/fhir/sid/icd-10',
-        'http://hl7.org/fhir/sid/icd-10-cm', 'http://id.who.int/icd/release/10/2019'],
+        'http://hl7.org/fhir/sid/icd-10-cm', 'http://id.who.int/icd/release/10/2019',
+        // By OID, plain or as "urn:oid:..." (the private items, 28 Dec 2026): ICD-10 and ICD-10-CM.
+        '2.16.840.1.113883.6.3', 'urn:oid:2.16.840.1.113883.6.3', '2.16.840.1.113883.6.90', 'urn:oid:2.16.840.1.113883.6.90'],
       icd11: ['ICD-11', 'icd11', 'ICD 11', 'ICD-11 MMS', 'ICD11MMS', 'ICD-11-MMS 2026-01', 'http://id.who.int/icd/release/11/mms',
         'http://id.who.int/icd/release/11/2026-01/mms', 'http://id.who.int/icd/entity'],
       icd: ['ICD', 'icd', 'WHO ICD', 'ICD-9-CM', 'ICD-O-3', 'ICD-10/ICD-11', 'ICD-10/11', 'ICD 10/11', 'ICD 10 / 11', 'ICD-110'],
-      none: ['http://snomed.info/sct', 'SNOMED CT', 'LOCAL', 'http://loinc.org', '', undefined, null, 11],
+      none: ['http://snomed.info/sct', 'SNOMED CT', 'LOCAL', 'http://loinc.org', '', undefined, null, 11, '2.16.840.1.113883.6.30',
+        'urn:oid:2.16.840.1.113883.6.96', '1.2.16.840.1.113883.6.3', '2.16.840.1.113883.6.3.1', '2.16.840.1.113883.6.1'],
     } as const;
     for (const [revision, systems] of Object.entries(SYSTEMS)) {
       for (const system of systems) expect([system, icdRevision(system)]).toEqual([system, revision === 'none' ? null : revision]);
@@ -607,7 +610,7 @@ describe('Sensitive diagnoses by ICD-11 code (S4, draft ranges for the clinical 
       ['ICD-10', '6C50', 'Gambling disorder'], ['ICD-10', '6A00', 'Disorders of intellectual development'],
       ['ICD-10', '6B24', 'Hoarding disorder'], ['ICD-10', '6C20', 'Bodily distress disorder'], ['ICD-10', '1C62.1', 'Stage 2'],
       ['ICD-10', 'QE84', 'Acute stress reaction'], ['ICD-10/11', 'HA60', 'Gender incongruence of adolescence or adulthood'],
-      ['ICD 10/11', '2A20.4', 'Polycythaemia vera'], ['ICD-11', '2A204', 'Polycythaemia vera'],
+      ['ICD 10/11', '2A20.4', 'Primary erythrocytosis'], ['ICD-11', '2A204', 'Primary erythrocytosis'],
       ['ICD-11', 'HA60 gender incongruence', 'Gender incongruence'], ['ICD-11', 'QE84, 7A00', 'Acute stress reaction']] as const) {
       expect([codeSystem, code, clean([diagnosis(codeSystem, code, condition)])]).toEqual([codeSystem, code, []]);
       expect([condition, clean([diagnosis('LOCAL', code, condition)]).length]).toEqual([condition, 1]);
@@ -623,30 +626,34 @@ describe('Sensitive diagnoses by ICD-11 code (S4, draft ranges for the clinical 
   });
 });
 
-describe('Sensitive diagnoses by ICD-10 code: unchanged by the ICD-11 split (S4)', () => {
-  // Today's rule, copied verbatim from before the split, so every ICD-10 result is pinned.
-  const BEFORE_ICD10 = /^(?:B2[0-4]|Z21|R75|B1[5-9]|A5\d|A6[0-4]|C\d\d|D0\d|F\d\d|O\d\d|Z3[2-6])/i;
+describe('Sensitive diagnoses by ICD-10 code: one answer whatever the ICD system, unchanged by the ICD-11 split (S4)', () => {
+  // The ICD-10 rule, copied verbatim, so every ICD-10 result is pinned: read for any code system naming ICD and for the ICD-10 OIDs, on
+  // the code less the spaces around it.
+  const ICD10 = /^(?:B2[0-4]|Z21|R75|B1[5-9]|A5\d|A6[0-4]|C\d\d|D0\d|D3[7-9]|D4[0-8]|F\d\d|O\d\d|Z3[02-79]|X[67]\d|X8[0-4]|T74|Y0[5-7]|Z11\.?4|Z20\.?[26]|Z22\.?5|Z71\.?7|Z91\.?5)/i;
   const asText = (value: unknown) => typeof value === 'string' ? value : '';
-  const before = (code: unknown, codeSystem: unknown) => /icd/i.test(asText(codeSystem)) && BEFORE_ICD10.test(asText(code));
+  const expected = (code: unknown, codeSystem: unknown) => /icd|113883\.6\.(?:3|90)$/i.test(asText(codeSystem)) && ICD10.test(asText(code).trim());
 
-  it('gives the same answer as before for every ICD-10 code under every code system', () => {
+  it('gives the pinned answer for every ICD-10 code under every code system', () => {
     const systems = ['ICD-10', 'icd10', 'ICD 10', 'ICD-10-CM', 'http://hl7.org/fhir/sid/icd-10', 'http://hl7.org/fhir/sid/icd-10-cm', 'ICD',
-      'icd', 'ICD-9-CM', 'ICD-O-3', 'ICD-11', 'http://id.who.int/icd/release/11/mms', 'http://snomed.info/sct', 'LOCAL', '', undefined, null];
+      'icd', 'ICD-9-CM', 'ICD-O-3', 'ICD-11', 'http://id.who.int/icd/release/11/mms', 'http://snomed.info/sct', 'LOCAL', '', undefined, null,
+      '2.16.840.1.113883.6.3', 'urn:oid:2.16.840.1.113883.6.90', 'urn:oid:2.16.840.1.113883.6.96'];
     const codes = ['B20', 'B21.0', 'B24', 'B24.9', 'B25', 'B19.9', 'B15', 'B14', 'Z21', 'Z20', 'Z22', 'R75', 'R74', 'R76', 'A50', 'A59.0',
       'A64', 'A49', 'A65', 'C00', 'C50.9', 'C97', 'C4A.0', 'O9A.1', 'Z3A.01', 'D00', 'D09.9', 'D10', 'D50.9', 'F00', 'F32.9', 'F99', 'O00', 'O14.9', 'O99.9',
       'Z32', 'Z33', 'Z36.9', 'Z31', 'Z37', 'Z88.0', 'I10', 'E11', 'B54', 'B50.9', 'b20', 'f32.9', 'B20-B24', 'C50.9X',
-      'F32 depressive episode', ' B20', 'B20 ', '\tF32', '', 'X', '042', 'V22.0', 'E950', '8500/3', 'HIV', 42, null, undefined];
+      'F32 depressive episode', ' B20', 'B20 ', '\tF32', '', 'X', '042', 'V22.0', 'E950', '8500/3', 'HIV', 42, null, undefined,
+      'D36.9', 'D37.0', 'D45', 'D48.9', 'D49', 'X59', 'X60', 'X84', 'X85', 'T73.0', 'T74.1', 'T75', 'Y04', 'Y05', 'Y07.9', 'Y08', 'Z30.0', 'Z38',
+      'Z39.2', 'Z11.4', 'Z114', 'Z11.5', 'Z20.2', 'Z206', 'Z20.5', 'Z22.5', 'Z22.6', 'Z71.7', 'Z71.8', 'Z91.5', 'Z91.4'];
     const differ: unknown[] = [];
     for (const system of systems) {
-      for (const code of codes) if (isSensitiveDiagnosisCode(code, system) !== before(code, system)) differ.push([system, code]);
+      for (const code of codes) if (isSensitiveDiagnosisCode(code, system) !== expected(code, system)) differ.push([system, code]);
     }
     expect(differ).toEqual([]);
   });
 
-  it('hides the same ICD-10 codes as before, and keeps the same ones', () => {
+  it('hides the ICD-10 codes of the list, and keeps the others', () => {
     for (const code of ['B20', 'B24.9', 'b20', 'Z21', 'R75', 'B15', 'B19.9', 'A50', 'A64', 'C00', 'C50.9', 'C97', 'D00', 'D09.9', 'F00',
-      'F32.9', 'F99', 'O00', 'O99.9', 'Z32', 'Z36.9']) expect([code, isSensitiveDiagnosisCode(code, 'ICD-10')]).toEqual([code, true]);
-    for (const code of ['B14', 'B25', 'Z20', 'Z22', 'R74', 'R76', 'A49', 'A65', 'D10', 'D50.9', 'E11', 'I10', 'Z31', 'Z37', 'Z88.0', 'B54',
+      'F32.9', 'F99', 'O00', 'O99.9', 'Z32', 'Z36.9', 'Z37']) expect([code, isSensitiveDiagnosisCode(code, 'ICD-10')]).toEqual([code, true]);
+    for (const code of ['B14', 'B25', 'Z20', 'Z22', 'R74', 'R76', 'A49', 'A65', 'D10', 'D50.9', 'E11', 'I10', 'Z31', 'Z88.0', 'B54',
       '']) expect([code, isSensitiveDiagnosisCode(code, 'ICD-10')]).toEqual([code, false]);
     // An ICD-11 code under an ICD-10 label is a mislabel; the ICD-11 table still hides it.
     for (const code of ['1C62.0', '6A20', 'JA00', 'QA41']) expect([code, isSensitiveDiagnosisCode(code, 'ICD-10')]).toEqual([code, true]);
@@ -1297,7 +1304,7 @@ describe('0165: PID and PAPS shown, obstetric spellings back, the last clear mis
     'Ectopic beats', 'Ectopic atrial tachycardia', 'Ectopic testis', 'Ectopic or pelvic kidney', 'Ventricular ectopics',
     'Para-aortic lymphadenopathy', 'Para ovarian cyst', 'Para-umbilical hernia', 'Paraplegia', 'Lithium toxicity', 'G6PD deficiency',
     'Retrosternal chest pain', 'Retroverted uterus', 'Scrotal swelling', 'Inguinal hernia', 'Bacterial meningitis', 'Pneumonia', "Still's disease",
-    'Grand mal seizure', 'Aphasia', 'Previous CSF leak', 'Physical abuse', 'Cryptosporidiosis'];
+    'Grand mal seizure', 'Aphasia', 'Previous CSF leak', 'Cryptosporidiosis'];
 
   // Medicines (B9).
   const BRANDS = ['Biktarvy', 'Dovato', 'Triumeq', 'Tivicay', 'Viread', 'Descovy', 'Epivir', 'Ziagen', 'Odefsey', 'Genvoya', 'Stribild', 'Symtuza',

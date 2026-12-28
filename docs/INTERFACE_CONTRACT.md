@@ -8266,17 +8266,25 @@ VALIDATION_FAILED` (`services/ehr-api/src/common/validation.ts:3-9`,
   "Second slice, second part"). Off, everything above holds.
 - Send the code system as `ICD-10` (or `ICD-11` with an ICD-11 code). The
   patient's own record chat leaves out sensitive diagnoses by code only when
-  the code system contains "ICD"; it also checks the name, whatever the code
-  system (`services/ehr-api/src/ehr/patient-records/patient-evidence.policy.ts:719,774-813,864-868,902-903`).
-  Both code checks below run for every code system containing "ICD",
+  the code system contains "ICD" or is ICD-10's or ICD-10-CM's OID
+  (`2.16.840.1.113883.6.3`, `2.16.840.1.113883.6.90`, plain or as
+  `urn:oid:`); it also checks the name, whatever the code
+  system (`services/ehr-api/src/ehr/patient-records/patient-evidence.policy.ts:852-853,942-981,1037-1041,1075-1076`).
+  Both code checks below run for every one of those code systems,
   whichever revision it names (`ICD-10`, `ICD-11`, `ICD-10/11`, `ICD`,
   `http://id.who.int/icd/release/11/mms`): the label is free text and the
   staff forms suggest `ICD-10`, so an ICD-11 code sent as `ICD-10` is still
   hidden, and an ICD-10 code sent as `ICD-11` too.
-  - **ICD-10**, unchanged: HIV (B20-B24, Z21, R75), viral hepatitis
+  - **ICD-10**: HIV (B20-B24, Z21, R75), viral hepatitis
     (B15-B19), sexually transmitted infections (A50-A64), neoplasms (C,
-    D00-D09), mental and behavioural disorders (F) and pregnancy (O,
-    Z32-Z36), matched at the start of the code as stored, as before.
+    D00-D09), mental and behavioural disorders (F), pregnancy (O,
+    Z32-Z36), neoplasms of uncertain behaviour (D37-D48), intentional
+    self-harm (X60-X84, history Z91.5), abuse and maltreatment (T74,
+    Y05-Y07), contact with an STI (Z20.2) or HIV (Z20.6), HIV screening
+    (Z11.4) and counselling (Z71.7), hepatitis carriage (Z22.5),
+    contraception (Z30), outcome of delivery (Z37) and postnatal care (Z39).
+    Matched at the start of the code, with or without its dot, less any
+    spaces around it.
   - **ICD-11, a draft waiting for the clinical lead**, who confirms the
     ranges below before release (owner decision Q124 A sign-off; Ola's
     decision 5 on #258). It reads each part of the code in ICD-11 form (a
@@ -8297,7 +8305,7 @@ VALIDATION_FAILED` (`services/ehr-api/src/common/validation.ts:3-9`,
   | Viral hepatitis | B15-B19 | 1E50-1E5Z |
   | Sexually transmitted infections | A50-A64 | 1A60-1A9Z |
   | Malignant neoplasms, except lymphoid, haematopoietic or CNS | C00-C69, C73-C80, C97 | 2B50-2E2Z |
-  | Neoplasms of haematopoietic or lymphoid tissues | C81-C96 | 2A20-2B3Z, the whole block (it also holds what ICD-10 files under D45-D47) |
+  | Neoplasms of haematopoietic or lymphoid tissues | C81-C96, D45-D47 | 2A20-2B3Z, the whole block |
   | Neoplasms of the central nervous system (uncertain: the code does not say malignant or benign) | C70-C72 | 2A00-2A0Z except 2A02.3 and 2A02.4 |
   | In situ neoplasms | D00-D09 | 2E60-2E6Z |
   | Mental, behavioural or neurodevelopmental disorders | F00-F99 | 6A00-6E8Z (chapter 06) |
@@ -8311,10 +8319,9 @@ VALIDATION_FAILED` (`services/ehr-api/src/common/validation.ts:3-9`,
   MMS 2026-01 release files (tabular list and the 10-to-11 and 11-to-10
   maps).
 
-  For the clinical lead: the table also hides ICD-11 codes that WHO's
-  11-to-10 map sends only to ICD-10 codes shown today. Each needs a decision:
-  - Haematopoietic block: what ICD-10 files under D45-D47 (polycythaemia
-    vera, myelodysplastic syndromes, MGUS...).
+  Still to be decided: the table also holds ICD-11 codes that WHO's 11-to-10
+  map sends only to ICD-10 codes outside the ICD-10 list above. Each needs a
+  decision (the haematopoietic block does not: D45-D47 are in both lists):
   - Central nervous system block: 2A00.21 (mixed neuronal-glial tumours,
     D33.2) and 2A00.22 (choroid plexus tumours, D33.0 and D33.1), as well
     as the codes that do not say malignant or benign. Only 2A02.3 and
@@ -8407,7 +8414,7 @@ note names three of them (malaria smear, Widal, genotype).
 
 - Keep these names as they are. The patient's own record chat leaves out
   sensitive tests. For a code that is not LOINC it checks both the name and
-  the code text against its word list (`patient-evidence.policy.ts:84-541,723-749`),
+  the code text against its word list (`patient-evidence.policy.ts:84-575,857-915`),
   and the database filter checks the name only
   (`patient-evidence.query.ts:126-130`). "HIV screening",
   "Hepatitis B surface antigen", "Hepatitis C antibody" and "Haemoglobin
@@ -8526,8 +8533,8 @@ still.
   ICD-11, SNOMED CT, LOINC and HID-LAB are all accepted the same way; none is
   looked up or checked against a code list.
 - Code systems are read in one place only: the patient's own record chat
-  recognises LOINC (`patient-evidence.policy.ts:542-562,745-749`) and ICD-10 and ICD-11
-  (`patient-evidence.policy.ts:719,774-813,864-868,902-903`) to leave out sensitive
+  recognises LOINC (`patient-evidence.policy.ts:576-602,911-915`) and ICD-10 and ICD-11
+  (`patient-evidence.policy.ts:852-853,942-981,1037-1041,1075-1076`) to leave out sensitive
   tests and diagnoses. The ICD-11 ranges are a draft waiting for the clinical
   lead (R-1).
 - **No FHIR API.** No service on this branch has a FHIR route or returns
