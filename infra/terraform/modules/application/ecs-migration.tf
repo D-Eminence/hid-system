@@ -205,6 +205,10 @@ resource "aws_ecs_task_definition" "production" {
 
 resource "aws_ecs_service" "production" {
   lifecycle {
+    # Autoscaling owns the running count. Without this, an apply during a busy
+    # hour puts a scaled-out service back to its baseline. A new baseline still
+    # takes effect, through min_capacity in autoscaling.tf.
+    ignore_changes = [desired_count]
     precondition {
       condition     = var.deployment_release_valid
       error_message = "Release inventory or lease changed; refusing a stale service update."
