@@ -236,11 +236,22 @@ export interface SaveOutreachSensitiveTest {
 /** The entry field an OUTREACH_SENSITIVE_TEST_INCOMPLETE refusal names in details.field (0171). */
 export type OutreachSensitiveTestField = Exclude<keyof SaveOutreachSensitiveTest, 'test'>;
 
+/** The follow-up of a reactive or positive result, in the order the API answers what is missing. */
+export type OutreachFollowUpField = 'resultGivenInPerson' | 'posttestCounselled' | 'referredTo';
+
 /** One test's result as answered (0171). */
 export interface OutreachSensitiveTest extends Required<SaveOutreachSensitiveTest> {
   consented: boolean;
   repeatedAfterInvalid: boolean;
   testerTrained: boolean;
+  /**
+   * Whether this result's follow-up is unfinished; absent from an API before the "Follow-up needed" list. Say so only
+   * inside the person's sensitive tests section: beside a name elsewhere it would reveal that a result was reactive.
+   * Never sent back (a save that carries it is refused as an unknown field).
+   */
+  followUpNeeded?: boolean;
+  /** Which follow-up fields are not recorded ("no" and "not answered" alike); [] when none is needed. */
+  followUpMissing?: readonly OutreachFollowUpField[];
   version: number;
   recordedAt: string;
   recordedByMembershipId: string;
@@ -257,6 +268,34 @@ export interface OutreachRegistrationSensitiveTests {
 export interface OutreachRegistrationSensitiveTestsResult {
   sensitiveTests: OutreachRegistrationSensitiveTests | null;
   offers: { sensitiveTests: readonly OutreachSensitiveTestCode[] };
+}
+
+/** GET .../sensitive-follow-ups: one campaign, a page size of 1-100 (default 50), the previous page's nextCursor. */
+export interface OutreachSensitiveFollowUpQuery {
+  campaignId?: string;
+  limit?: number;
+  before?: string;
+}
+
+/** A person whose follow-up is unfinished: what is missing, never which test or result, nor how many are open. */
+export interface OutreachSensitiveFollowUp {
+  caseId: string;
+  fullName: string;
+  ageYears: number | null;
+  phone: string | null;
+  campaignId: string | null;
+  /** When the earliest of their open results was first recorded (ISO). */
+  waitingSince: string;
+  missing: readonly OutreachFollowUpField[];
+}
+
+export interface OutreachSensitiveFollowUpList {
+  /** Longest waiting first. */
+  items: readonly OutreachSensitiveFollowUp[];
+  /** Everyone waiting that the query admits, not only this page. */
+  total: number;
+  /** Only when there are more: pass it as `before`. */
+  nextCursor?: string;
 }
 
 export interface LinkOutreachExistingPatient {
@@ -409,6 +448,23 @@ export class OutreachApiClient {
       `/api/v1/outreach/registration-cases/${encodeURIComponent(caseId)}/sensitive-tests`,
       'PUT', { tests }, context, idempotencyKey, signal,
       expectedVersion === undefined ? undefined : `"${expectedVersion}"`);
+  }
+
+  /**
+   * The "Follow-up needed" list: whose reactive or positive result has an unfinished follow-up. Needs
+   * outreach.sensitive-test.read; an API before it answers 404 (hide the list then). Read it only when it is opened or
+   * asked for again, never on a timer or after each save (503 OUTREACH_FOLLOW_UPS_BUSY when too many read it at once).
+   * Online only: keep the answer in memory (never in IndexedDB, web storage or telemetry).
+   */
+  listSensitiveFollowUps(query: OutreachSensitiveFollowUpQuery, context: OutreachRequestContext, signal?: AbortSignal) {
+    const search = new URLSearchParams();
+    if (query.campaignId !== undefined) search.set('campaignId', query.campaignId);
+    if (query.limit !== undefined) search.set('limit', String(query.limit));
+    if (query.before !== undefined) search.set('before', query.before);
+    const parameters = search.toString();
+    return this.request<OutreachSensitiveFollowUpList>(
+      `/api/v1/outreach/sensitive-follow-ups${parameters ? `?${parameters}` : ''}`,
+      'GET', undefined, context, undefined, signal);
   }
 
   /** Records that the registration list was exported (format and count only); 204, no body. */

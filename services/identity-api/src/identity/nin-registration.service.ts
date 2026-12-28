@@ -510,7 +510,7 @@ export class NinRegistrationService {
       return this.project(row);
       });
     } catch (error) {
-      if (isConstraintViolation(error, 'registration_cases_facility_id_created_by_account_id_idempotency_key_key')) {
+      if (isConstraintViolation(error, REPEATED_REQUEST_CONSTRAINT)) {
         return this.database.withTransaction(context, async (client) => {
           const concurrentReplay = await this.findByIdempotency(client, context, idempotencyKey, requestSha256);
           if (!concurrentReplay) throw error;
@@ -904,15 +904,18 @@ export class NinRegistrationService {
     );
   }
 
+  /**
+   * Every active patient with this date of birth: rankCandidates keeps nobody with another one, as both names equal
+   * score 60 of the 65 it needs. Asking for the date alone lets PostgreSQL apply it before the row access rules, which
+   * would otherwise run for every active patient.
+   */
   private async findCandidates(client: PoolClient, demographics: NinClaimedDemographics) {
     const result = await client.query<CandidateRow>(
       `select id::text, first_name, last_name, full_name, dob::text
          from identity.patients
-        where status = 'active'
-          and (dob = $1::date or lower(first_name) = lower($2) or lower(last_name) = lower($3))
-        order by created_at asc
-        limit 100`,
-      [demographics.dateOfBirth, demographics.firstName, demographics.lastName],
+        where status = 'active' and dob = $1::date
+        order by created_at asc`,
+      [demographics.dateOfBirth],
     );
     return rankCandidates(result.rows, demographics);
   }
@@ -1482,6 +1485,12 @@ export function ninHolderChanged(): DomainProblem {
     'The record for this NIN changed while it was being checked. Please wait a minute, then try again.', undefined,
     { extensions: { retryAfterSeconds: 60 } });
 }
+
+/**
+ * registration_cases' unique (facility_id, created_by_account_id, idempotency_key), as PostgreSQL named it: a name
+ * has 63 characters at most, so the generated one is shortened.
+ */
+export const REPEATED_REQUEST_CONSTRAINT = 'registration_cases_facility_id_created_by_account_id_idempo_key';
 
 function isConstraintViolation(error: unknown, constraint: string): boolean {
   return typeof error === 'object'

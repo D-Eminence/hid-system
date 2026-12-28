@@ -267,7 +267,7 @@ describe('the registration desk fields (0114)', () => {
             return { rows: options.ninMatch ? [{ patient_id: ninPatient, hid_code: 'HID-NINPAT' }] : [] };
           }
           if (sql.includes('upper(hid_code) = $1')) return { rows: options.statedFound ? [{ id: statedPatient }] : [] };
-          if (sql.includes('from identity.patients') && sql.includes('lower(first_name)')) {
+          if (sql.includes('from identity.patients') && sql.includes('dob = $1::date')) {
             // The stated patient is a candidate only when name and date of birth match the NIN.
             return { rows: options.statedIsDemographicMatch ? [{ id: statedPatient, first_name: 'Amina',
               last_name: 'Okafor', full_name: 'Amina Okafor', dob: '1990-01-02' }] : [] };

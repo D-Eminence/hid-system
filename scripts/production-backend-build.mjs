@@ -105,6 +105,8 @@ export const outsideTestInputs = [
   ['services/ehr-api/test/database/registration-case-list.integration.sql',['identity-api']],
   // #279: qoreid-nin-desk.spec.ts holds this suite to the desk NIN holder read.
   ['services/ehr-api/test/database/desk-nin-holder.integration.sql',['identity-api']],
+  // QA XS: registration-without-nin.spec.ts holds this suite to the desk's capability read.
+  ['services/ehr-api/test/database/desk-registration-without-nin.integration.sql',['identity-api']],
   // QA items 16-18: sealed-qa-flags.spec.ts, session-facility-seals.spec.ts and patient-lookup-not-found.spec.ts hold
   // this suite to Identity's QA flag, session seal and desk Health ID statements.
   ['services/ehr-api/test/database/qa-health-id-answers-migration.integration.sql',['identity-api']],
@@ -112,6 +114,8 @@ export const outsideTestInputs = [
   ['services/ehr-api/test/database/qa-outreach-external-email-migration.integration.sql',['identity-api']],
   // SX-8: open-patient-sql.spec.ts holds this suite to Identity's open-patient statements.
   ['services/ehr-api/test/database/session-open-patient.integration.sql',['identity-api']],
+  // sensitive-follow-ups.spec.ts holds this suite to outreach-api's "Follow-up needed" statement and its audit row.
+  ['services/ehr-api/test/database/outreach-sensitive-follow-ups.integration.sql',['outreach-api']],
   ['services/ehr-api/test/fixtures/order-route-cannot-complete-reasons.sql',['lab-api','pharmacy-api']],
   // lab-api's patient-results.query.spec.ts holds its sensitive-test pattern equal to ehr-api's policy and walks
   // the national sensitive lab tests fixture, the national tests that are not sensitive, and the names of Ola's
@@ -212,6 +216,15 @@ export function selectChanged(base, diff=gitDiff) {
 // did not finish with success are passed over here instead. The branch and event
 // filters may still leave a run out; a run missing from any listing only gives an
 // older base, which in general selects more components, not fewer.
+// The select job also hands this base to the candidate step (released_base): the
+// schema declaration may name files that earlier pushes left pending since it (a
+// failed release's migrations), so the next release declares them and needs no
+// carrier push. A pull request, a dispatch or a null base hands over nothing, and the
+// candidate compares with the push's before only.
+export function selectionOutputs(matrix, base, env) {
+  const released=env.GITHUB_EVENT_NAME==='push'&&/^[a-f0-9]{40}$/.test(base??'')&&!/^0+$/.test(base)?base:'';
+  return `matrix=${matrix}\nhas_changes=${JSON.parse(matrix).component.length>0}\nreleased_base=${released}\n`;
+}
 export const releaseBranch = 'staging-novu-ci-20261005';
 export const workflowPath = '.github/workflows/production-backend-images.yml';
 async function githubGet(suffix, env=process.env) {
@@ -314,7 +327,7 @@ async function main(){
     const gateway=gatewayInputsChanged(base);
     console.error(`Gateway inputs: ${gateway.changed?'changed or unknown, so the gateway rolls out after the services'
       :`unchanged since ${gateway.base}, so the gateway may roll out with the services`}`);
-    if(e.GITHUB_OUTPUT) writeFileSync(e.GITHUB_OUTPUT,`matrix=${matrix}\nhas_changes=${JSON.parse(matrix).component.length>0}\n`
+    if(e.GITHUB_OUTPUT) writeFileSync(e.GITHUB_OUTPUT,selectionOutputs(matrix,base,e)
       +`gateway_inputs_changed=${gateway.changed}\ngateway_inputs_base=${gateway.base??''}\n`,{flag:'a'});
     console.log(matrix);return;
   }
