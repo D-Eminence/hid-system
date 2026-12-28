@@ -335,6 +335,9 @@ begin
     (select count(*) from (values
       ('identity.create_access_request(text,text,text,integer)', '2745e91d666f16a6ad79019d31f0380a'),
       ('identity.activate_break_glass(text,text,integer)', '585d55fe4f7b5773cea96ae8729cc99c'),
+      -- or 0139's (D6: 0123's text plus the lines marked "0139 (D6)"; 0139's post-check
+      -- proves that removing them gives 0123's), with both sealed clauses.
+      ('identity.activate_break_glass(text,text,integer)', '4c14590d514697e1bdad5876dcd66296'),
       -- 0122's 24-hour read and write PIN body (e17925c5...), plus 0123's QA line.
       ('identity.access_patient_with_pin(text,text,integer)', '6f44fc5433a8e2ddf1febbb711c88037'),
       ('ehr.send_order_route(uuid,text,uuid,uuid,uuid,bigint,uuid,text,text,character)', '0c2def2b530bcb3d68537ade52787b6b'),
@@ -1429,13 +1432,13 @@ begin
                     (2, 'lab.result.enter'), (2, 'lab.result.release'), (3, 'pharmacy.order-route.receive'),
                     (3, 'pharmacy.dispensing.create'), (4, 'outreach.registration.write'), (4, 'outreach.campaign.write'),
                     (4, 'identity.break-glass.write'), (4, 'audit.read')) wanted(site, permission)));
-  -- 0136 (owner decisions Q103 A, Q111 A): doctors no longer start
-  -- paper-record readings (that needs ocr.job.start, which doctors and
-  -- org_admin lack), so the staff login (doctor and org_admin at Demo
-  -- Hospital) cannot start one there; it keeps ocr.job.write (above), so it
-  -- still checks readings and confirms their patient under records processing.
-  perform pg_temp.assert('0136: the staff login at Demo Hospital cannot start a reading',
-    not auth.membership_has_permission('sealed-demo:98d00003-0000-4000-8000-000000000001',
+  -- 0136 (owner decisions Q103 A, Q111 A) took the start of a paper-record
+  -- reading (ocr.job.start) from doctors; 0150 (owner decision Q141 B) gives
+  -- it back to every doctor, so the staff login (doctor and org_admin at Demo
+  -- Hospital) starts readings there again, with the ocr.job.write it kept
+  -- (above).
+  perform pg_temp.assert('0150: the staff login (doctor) at Demo Hospital starts a reading again',
+    auth.membership_has_permission('sealed-demo:98d00003-0000-4000-8000-000000000001',
       '98d00005-0000-4000-8000-000000000001', '98d00002-0000-4000-8000-000000000001', 'ocr.job.start'));
   perform pg_temp.assert('the patient logins resolve',
     (select count(*) from identity.current_patient_account('patient:98d00008-0000-4000-8000-000000000001')) = 1

@@ -50,6 +50,23 @@ describe('Identity production database transport', () => {
       OUTREACH_HEALTH_ID_VOLUNTEER_DAILY_MAX: 1500, OUTREACH_HEALTH_ID_CREATIONS_PER_HOUR: 1000 });
   });
 
+  it('gives patient sign-up a per-network ceiling of 1000 by default, and falls back to it for an unset, empty or invalid value', () => {
+    production();
+    expect(getEnvironment().PATIENT_SIGNUP_NETWORK_MAX).toBe(1000);
+    for (const invalid of ['', ' ', '0', '-5', '2.5', 'abc', '1e3', '5001', '999999', 'Infinity', 'NaN']) {
+      resetEnvironmentForTests();
+      process.env.PATIENT_SIGNUP_NETWORK_MAX = invalid;
+      expect(getEnvironment().PATIENT_SIGNUP_NETWORK_MAX).toBe(1000);
+    }
+    for (const [value, parsed] of [['1', 1], [' 30 ', 30], ['5000', 5000]] as const) {
+      resetEnvironmentForTests();
+      process.env.PATIENT_SIGNUP_NETWORK_MAX = value;
+      expect(getEnvironment().PATIENT_SIGNUP_NETWORK_MAX).toBe(parsed);
+    }
+    // The NIN path's own per-network limit is a separate setting, unchanged.
+    expect(getEnvironment().OTP_RATE_MAX_REQUESTS).toBe(5);
+  });
+
 
   it('rejects database URL TLS overrides and a global verification bypass', () => {
     production(); process.env.DATABASE_URL += '?sslmode=no-verify'; resetEnvironmentForTests();
@@ -101,12 +118,14 @@ describe('Identity production database transport', () => {
     expect(getEnvironment().QOREID_MAX_RETRIES).toBe(0);
   });
 
-  it('waits 12 s for QoreID by default, at most 20 s (production sets no QOREID_TIMEOUT_MS)', () => {
+  it('waits 11 s for QoreID by default (Q118), at most 20 s, when QOREID_TIMEOUT_MS is not set', () => {
     // A NIN answer often takes longer than 5 s. QoreID charges for a check it finishes even when HID has
-    // stopped waiting, so a short wait made people press again and pay twice (owner, 28 Oct 2026). 12 s stays
-    // under the website's 15 s request limit and the gateway's 30 s read timeout.
+    // stopped waiting, so a short wait made people press again and pay twice (owner, 28 Oct 2026). 11 s (owner
+    // Q118) keeps a desk request's worst case (two waits and the guard's 3 s) inside the gateway's 30 s read
+    // timeout when the database answers or fails at once. Every AWS environment sets 5 s; this default applies
+    // where it is unset (local, CI).
     production(); resetEnvironmentForTests();
-    expect(getEnvironment().QOREID_TIMEOUT_MS).toBe(12_000);
+    expect(getEnvironment().QOREID_TIMEOUT_MS).toBe(11_000);
     production(); process.env.QOREID_TIMEOUT_MS = '20000'; resetEnvironmentForTests();
     expect(getEnvironment().QOREID_TIMEOUT_MS).toBe(20_000);
     production(); process.env.QOREID_TIMEOUT_MS = '20001'; resetEnvironmentForTests();

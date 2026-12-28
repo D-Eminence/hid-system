@@ -3,8 +3,9 @@ import { z } from 'zod';
 import { ssoConfigurationIssues } from '../auth/sso/sso-config';
 
 /**
- * A per-volunteer outreach limit: a whole number from 1 to max; anything else
- * (unset, empty, 0, negative, fractional, too large, not a number) is the default.
+ * A bounded count limit (an outreach volunteer's, or patient sign-ups per
+ * network): a whole number from 1 to max; anything else (unset, empty, 0,
+ * negative, fractional, too large, not a number) is the default.
  */
 function outreachLimit(max: number, fallback: number) {
   return z.preprocess((value) => {
@@ -124,6 +125,16 @@ const environmentSchema = z.object({
   OTP_RESEND_COOLDOWN_SECONDS: z.coerce.number().int().min(10).max(600).default(60),
   OTP_RATE_WINDOW_SECONDS: z.coerce.number().int().min(60).max(86_400).default(900),
   OTP_RATE_MAX_REQUESTS: z.coerce.number().int().min(1).max(100).default(5),
+  // Patient sign-up without a NIN: network charges one public address may make
+  // per OTP_RATE_WINDOW_SECONDS, in a bucket of its own (owner, 18 Dec 2026:
+  // many people sign up at once behind one shared public address, so the
+  // per-network count cannot be the tight one). A sign-up and each code it
+  // asks for count once each. The per-email, per-enrollment and code-failure
+  // limits still apply unchanged, and the NIN start keeps its own network
+  // budget of OTP_RATE_MAX_REQUESTS. An unset, empty or invalid value (not a
+  // whole number from 1 to 5000) falls back to the default, never to 0 or to
+  // no limit.
+  PATIENT_SIGNUP_NETWORK_MAX: outreachLimit(5000, 1000),
   // One budget of wrong recovery codes per account, across its challenges and
   // purposes: the OTP_VERIFY_FAILURE_MAX-th wrong code within the window
   // suspends recovery for that account for one window, even for a correct
@@ -175,6 +186,11 @@ const environmentSchema = z.object({
   // The "your records were opened" email (0095, D9): a code default, on. While
   // false the inbox notice is still written and no email is sent.
   RECORD_ACCESS_EMAIL_ENABLED: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
+  // APPT-1 (0155, 0156): appointments. Off by default: GET identity/appointment-call-list answers 503
+  // APPOINTMENTS_NOT_AVAILABLE and the sweeper sends no appointment email or SMS. On in staging; in
+  // production only after the clinical lead's checklist and the owner's go-live. SMS also needs the
+  // Platform control appointment_sms_reminders_enabled, which 0156 seeds off.
+  APPOINTMENTS_ENABLED: booleanString,
   // Delete my account (B5, migration 0096): a code default, on; production's
   // task definitions set no new key. While false, the patient routes answer
   // 404 as an older Identity does and the website hides the card; deletions
@@ -215,11 +231,18 @@ const environmentSchema = z.object({
   QOREID_BASE_URL: z.string().url().default('https://api.qoreid.com'),
   QOREID_CLIENT_ID: optionalString,
   QOREID_CLIENT_SECRET: optionalString,
-  // How long Identity waits for one QoreID request (#271): 12 s by default,
-  // at most 20 s so a start (Turnstile, the check, the database) stays inside
-  // the gateway's 30 s read timeout. QoreID charges a check whether or not
-  // HID waits for its answer (owner, 18 November 2026).
-  QOREID_TIMEOUT_MS: z.coerce.number().int().min(250).max(20_000).default(12_000),
+  // How long Identity waits for one QoreID request: 11 s by default (owner
+  // Q118; #271 had 12 s), at most 20 s. The 20 s bounds one QoreID request
+  // only: with 0137's wait for another check of the same NIN, a sign-up start
+  // or a desk request can take up to 2 x QOREID_TIMEOUT_MS + 3 s plus database
+  // time, and a sign-up start adds Turnstile (up to 2 x TURNSTILE_TIMEOUT_MS).
+  // 11 s keeps a desk request's worst case inside the gateway's 30 s when the
+  // database answers or fails at once (docs/INTERFACE_CONTRACT.md, Q108).
+  // Every AWS environment (staging and production) sets 5 s
+  // (infra/aws/src/hid-regional-stack.ts); this default applies only where it
+  // is unset (local, CI). QoreID charges a check whether or not HID waits for
+  // its answer (owner, 18 November 2026).
+  QOREID_TIMEOUT_MS: z.coerce.number().int().min(250).max(20_000).default(11_000),
   // How long a patient NIN check keeps reading QoreID's answer after the
   // caller stopped waiting (QOREID_TIMEOUT_MS) (0137, Q109): QoreID charges the
   // check whether or not HID reads the answer, so the answer is read and kept
@@ -280,6 +303,13 @@ const environmentSchema = z.object({
   // of its grants is missing (FacilitySelectionStartupCheck). Empty means off;
   // any other value refuses to boot.
   STAFF_FACILITY_SELECTION_MODE: z.preprocess(emptyToUndefined, z.enum(['off', 'keep', 'ask']).default('off')),
+  // SX-8 (0140): keep the patient a staff sign-in has open across a reload,
+  // for at most 8 hours, at one facility. Off (the default): the two
+  // open-patient routes answer 404 and GET /auth/session never carries
+  // openPatient. Set it in AWS with HID_STAFF_OPEN_PATIENT_ENABLED at synth
+  // time, only once 0140 is applied: with it on, Identity refuses to start
+  // while the table or one of its grants is missing (OpenPatientStartupCheck).
+  STAFF_OPEN_PATIENT_ENABLED: booleanString,
 }).superRefine((environment, context) => {
   if (environment.AUTH_MODE === 'local') {
     if (!environment.AUTH_SIGNING_SECRET || environment.AUTH_SIGNING_SECRET.length < 32) {

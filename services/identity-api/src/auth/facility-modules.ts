@@ -32,7 +32,12 @@ export type FacilityModuleKey =
   | 'migrate'
   | 'outreach'
   | 'admin'
-  | 'audit';
+  | 'audit'
+  | 'billing'
+  | 'priceList'
+  | 'endOfDay'
+  | 'pharmacyStock'
+  | 'emergencyBoard';
 
 export interface FacilityModuleRule {
   key: FacilityModuleKey;
@@ -77,10 +82,21 @@ export const FACILITY_MODULE_RULES: readonly FacilityModuleRule[] = Object.freez
   rule('migrate', 'Scan paper records', ['ocr.job.read', 'ocr.publication.write'],
     ['ocr.job.write', 'ocr.validation.write']),
   rule('outreach', 'Outreach', ['outreach.campaign.read'], ['outreach.campaign.write']),
-  // Facility profile and staff (P1-5: hidden from clinical roles, which never hold workforce.manage).
-  rule('admin', 'Facility profile and staff', ['workforce.manage'], ['organization.manage']),
+  // Facility profile and staff (P1-5: hidden from clinical roles, which never hold workforce.manage). Its full use
+  // includes keeping the facility's own medicines and lab tests (ORD-7, 0165: ehr.catalog.facility-item.write, admin
+  // only until the owner answers question 5 of the design note on #258).
+  rule('admin', 'Facility profile and staff', ['workforce.manage'], ['organization.manage', 'ehr.catalog.facility-item.write']),
   // The facility's audit trail (Akos's "View (audit)" cells).
   rule('audit', 'Audit trail', ['audit.read']),
+  // BILL-1 (0157): the Finance group and the pharmacy's stock (ehr-api's commercial routes, pharmacy-api's stock routes).
+  rule('billing', 'Payments and receipts', ['billing.bill.read'], ['billing.payment.record']),
+  rule('priceList', 'Price list', ['billing.catalogue.read'], ['billing.catalogue.manage']),
+  rule('endOfDay', 'End of day', ['billing.shift.own']),
+  rule('pharmacyStock', 'Pharmacy stock', ['pharmacy.stock.read'], ['pharmacy.stock.manage']),
+  // ED-1 (0163, 0164; Q-ED-2 A): the emergency department board (ehr-api's ed-board routes). Shown with the board;
+  // used in full by those who can also triage and record where the patient goes next (clinicians and doctors).
+  rule('emergencyBoard', 'Emergency department board', ['ehr.ed.read'],
+    ['ehr.ed.arrive', 'ehr.ed.triage', 'ehr.ed.disposition']),
 ]);
 
 /** How far a set of permission codes can use one area. */

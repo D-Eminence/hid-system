@@ -107,7 +107,30 @@ export interface PharmacyWorkItem {
   instructions: string;
   acceptedAt: string;
   version: number;
-  dispensing: { id: string; status: 'dispensed'; reversed: boolean } | null;
+  /**
+   * The item's dispensing, or null before any. With refills (ORD-12, database
+   * 0154) an item can have several fills, and this is the latest (the highest
+   * fill number): `reversed` is whether that fill was reversed, and its id is
+   * the one a reversal names (only the latest fill can be reversed; an earlier
+   * one answers 409 PHARMACY_DISPENSING_NOT_LATEST_FILL). `fillNumber` (1 for
+   * the first fill, 2-12 for refills) is present while pharmacy-api's
+   * PRESCRIPTION_REFILLS_ENABLED is on, and left out when it is not a whole
+   * number 1-12.
+   */
+  dispensing: { id: string; status: 'dispensed'; reversed: boolean; fillNumber?: number } | null;
+  /**
+   * ORD-12: when the latest fill was recorded (ISO time), present on a
+   * dispensed item while PRESCRIPTION_REFILLS_ENABLED is on. Show "Last
+   * dispensed 19 Nov" (Africa/Lagos).
+   */
+  lastFilledAt?: string;
+  /**
+   * ORD-12: the item's refills, present while PRESCRIPTION_REFILLS_ENABLED is
+   * on (see PharmacyWorkItemRefills); left out on an older pharmacy-api, with
+   * the setting off, when pharmacy-api could not read them, and when they are
+   * malformed (the item reads as before, never a 502).
+   */
+  refills?: PharmacyWorkItemRefills;
   /** Present only when pharmacy-api sent it (see PharmacyWorkItemPatient). */
   patient?: PharmacyWorkItemPatient;
   /**
@@ -147,6 +170,163 @@ export interface PharmacyWorkItem {
    *   pharmacy by the prescribing team".
    */
   withdrawnReason?: 'changed' | 'sent_elsewhere';
+  /**
+   * Where the item is in the pharmacy's own steps (ORD-4), present only when
+   * pharmacy-api sent it (left out on an older pharmacy-api, and on this
+   * facility's own items when the database cannot say), and left out with
+   * `pharmacistAcceptance` when pharmacy-api sends a step or an
+   * `acceptedWith` this client does not know (see parseWorkItemStep):
+   * - `received`: sent to this hospital's pharmacy by itself; no pharmacist
+   *   has accepted it yet. Show "Accept" first, then "Dispense" (dispensing
+   *   accepts it too).
+   * - `accepted`: a pharmacist here took it on (see `pharmacistAcceptance`).
+   * - `dispensed`, `dispensing_reversed`: as `dispensing` says.
+   * `withdrawn` stays a separate flag: a received or accepted item can be
+   * withdrawn. `status` and `acceptedAt` keep their meaning ("the pharmacy
+   * has it", "when it arrived").
+   */
+  pharmacyStep?: PharmacyStep;
+  /**
+   * Who accepted it and when, present with `pharmacyStep` (null while
+   * received). `acceptedWith`: `accept` (the Accept command), `dispensing`
+   * (recorded by the first dispensing), `order_route` (another facility's
+   * order, accepted with its route) or `hand_off` (brought in by a
+   * pharmacist by hand). Show the name through the facility staff names
+   * read; the id is never shown.
+   */
+  pharmacistAcceptance?: PharmacistAcceptance | null;
+  /**
+   * Q132 A (Release B, database 0148): present only on a dispensed item
+   * (reversed or not) whose prescription the prescribing team changed after
+   * the item was dispensed, so the pharmacist can contact the patient. Left
+   * out when nothing was changed, on an older pharmacy-api or database, and
+   * when pharmacy-api could not read it (it then logs a warning: no notice
+   * does not prove no change). Never next to `withdrawn`, which exists only
+   * before a dispensing. `pharmacyStep` stays `dispensed` or
+   * `dispensing_reversed`.
+   *
+   * Show the words for the code, never the code, a version or an id, and
+   * keep them in the screen's strings file. On this hospital's own item:
+   * - `on_hold`: "Changed after dispensing: put on hold by the prescribing team"
+   * - `cancelled`: "Changed after dispensing: cancelled by the prescribing team"
+   * - `entered_in_error`: "Changed after dispensing: entered in error by the prescribing team"
+   * - `edited`: "Changed after dispensing: edited by the prescribing team"
+   * - `resumed`: "Changed after dispensing: resumed by the prescribing team"
+   * - no `change` (a code this client does not know): "Changed after
+   *   dispensing by the prescribing team"
+   * On an item from another facility's order route say "by
+   * {orderingFacilityName}" (the item's order route card) in place of "by the
+   * prescribing team", or "by the ordering facility" with no card or no name.
+   * "The prescribing team", not "the prescriber": anyone at the prescribing
+   * facility who may change the prescription can do so. With `changeCount`
+   * above 1 add " (changed {n} times)". Then the time, "Last change: 20 Nov
+   * 2026, 09:15" (Africa/Lagos), and the next step, "Contact the patient."
+   * There is no "Dismiss" or "Seen": the notice stays on the item.
+   */
+  changedAfterDispensing?: PharmacyChangedAfterDispensing;
+}
+
+export type PharmacyStep = 'received' | 'accepted' | 'dispensed' | 'dispensing_reversed';
+
+/**
+ * ORD-12: why no further fill can be recorded: `none_left` (every fill the
+ * prescription allows is recorded; a reversed fill counts), `stopped` (the
+ * prescription is on hold, completed, cancelled or entered in error),
+ * `changed` (the prescribing team changed it after it was accepted: an edit,
+ * or a hold then resume), `ended` (no refill can be collected any more: the
+ * refills' last day, `endsOn`, is past, or the next refill would open only
+ * after it, a late fill; the last day is the earliest of the prescription's
+ * end date, the Lagos day it was written plus (refills + 2) times one fill's
+ * duration, and that day plus 365; the clinical owner's decision of 24
+ * November 2026),
+ * `not_yet` (the refill interval has not passed: the refill opens on
+ * `nextFillOn`, the Lagos day of the latest fill not reversed plus 3/4 of the
+ * prescription's duration, rounded up; the clinical owner's rule of 24
+ * November 2026, with no override: a clinician writes a new prescription).
+ */
+export type PharmacyRefillsClosedReason = 'none_left' | 'changed' | 'stopped' | 'ended' | 'not_yet';
+
+/**
+ * ORD-12's refills on a work item:
+ * - `allowed`: the refills the prescription allows (0-11; an item from
+ *   another facility's order route allows none and takes one fill);
+ * - `recorded`: the fills recorded, a reversed fill included;
+ * - `open`: another fill may be recorded now. Offer "Dispense" again only
+ *   when `open` is true, and send `fillNumber: recorded + 1`;
+ * - `closedReason`: why not, once a fill is recorded (null while open, before
+ *   the first fill, and when pharmacy-api sends a reason this client does not
+ *   know);
+ * - `nextFillOn`: the Lagos day (YYYY-MM-DD) from which the next fill may be
+ *   recorded: a later day while `closedReason` is `not_yet` (show "Refill
+ *   from <date>"), today or earlier while open; null before the first fill,
+ *   once closed for another reason, and from a pharmacy-api that does not
+ *   send it;
+ * - `endsOn`: the last Lagos day (YYYY-MM-DD) a refill can be collected,
+ *   whatever the item's state: show "Refills until <date>" while refills
+ *   remain; once `closedReason` is `ended`, "Refills ended on <date>" when
+ *   that day has passed, and "Refills end on <date>, before the next one is
+ *   due" when it is today or later (a late fill).
+ *   Null when the prescription allows no refill, for an item from another
+ *   facility's order route, and from a pharmacy-api that does not send it (or
+ *   sends anything but a day).
+ * Label: "Fill {recorded} of {allowed + 1}" ("Fill 2 of 3"); while open, the
+ * fill about to be recorded is recorded + 1.
+ */
+export interface PharmacyWorkItemRefills {
+  allowed: number;
+  recorded: number;
+  open: boolean;
+  closedReason: PharmacyRefillsClosedReason | null;
+  nextFillOn: string | null;
+  endsOn: string | null;
+}
+
+/**
+ * The pharmacy work list with what the list says about itself
+ * (listWorkQueue):
+ * - `items`: the work items, as listWorkItems answers them;
+ * - `refillsUnavailable` (ORD-12): true when pharmacy-api, with refills on,
+ *   could not read which items have a refill open, or the refills of the
+ *   rows shown (a timeout among them: the open refills' cost grows with the
+ *   facility's refill history). A due refill may then be missing from the
+ *   open work, and the rows carry no `refills`: show "Refills could not be
+ *   loaded" above the list. False when pharmacy-api does not say it (refills
+ *   off, an older pharmacy-api) or says anything but true.
+ */
+export interface PharmacyWorkQueue {
+  items: PharmacyWorkItem[];
+  refillsUnavailable: boolean;
+}
+
+export interface PharmacistAcceptance {
+  acceptedAt: string;
+  /** Never null: pharmacy-api reads it from columns that are NOT NULL (0023's work item, 0144's acceptance). */
+  acceptedByMembershipId: string;
+  acceptedWith: 'accept' | 'dispensing' | 'order_route' | 'hand_off';
+}
+
+/**
+ * Q132 A: what the prescribing team did after the dispensing. `edited`: an
+ * active prescription's content changed, or it was resumed from a hold and
+ * no longer says what was dispensed. `resumed`: resumed from a hold exactly
+ * as dispensed. A stop (`entered_in_error`, `cancelled`, `on_hold`) wins over
+ * an edit sent in the same change.
+ */
+export type PharmacyChangeAfterDispensing = 'on_hold' | 'cancelled' | 'entered_in_error' | 'edited' | 'resumed';
+
+/**
+ * Q132 A's notice: the latest shown change (`change`, `changedAt`: "the
+ * latest change first" is these two, not a list) and how many shown changes
+ * there were after the dispensing (`changeCount`, 1 or more). `change` is
+ * absent when pharmacy-api sent a code this client does not know: the notice
+ * is kept, because a safety notice is better shown without its reason than
+ * not at all.
+ */
+export interface PharmacyChangedAfterDispensing {
+  change?: PharmacyChangeAfterDispensing;
+  /** ISO time, as the database recorded it (after any dispensing the change waited for). */
+  changedAt: string;
+  changeCount: number;
 }
 
 export interface PharmacyDispensing {
@@ -162,6 +342,12 @@ export interface PharmacyDispensing {
   dispensedAt: string;
   reversalId: string | null;
   version: number;
+  /**
+   * ORD-12: which fill this is, 1 for the first and 2 to 12 for refills,
+   * present while pharmacy-api's PRESCRIPTION_REFILLS_ENABLED is on, and left
+   * out when it is not a whole number 1-12.
+   */
+  fillNumber?: number;
 }
 
 export interface PharmacyDispensingReversal {
@@ -220,6 +406,27 @@ export interface CreatePharmacyDispensingInput {
   quantityDispensed: number;
   quantityUnit: string;
   reason: string;
+  /**
+   * ORD-12: the fill this records, the item's `refills.recorded + 1` (1 for
+   * the first fill, 2-12 for refills). Send it only to a pharmacy-api whose
+   * work item answered `refills` (PRESCRIPTION_REFILLS_ENABLED on): with the
+   * setting off, or on an older pharmacy-api, any field the route does not
+   * take is refused 400 VALIDATION_FAILED. Left out, the request is a first
+   * fill, as before. The same fill with the same body replays the recorded
+   * fill (201), whatever the Idempotency-Key, so a second press records
+   * nothing. Refusals (409): PHARMACY_FILL_NUMBER_CHANGED with
+   * `fillsRecorded` (another fill was recorded since the item was read: read
+   * it again), PHARMACY_NO_REFILLS_LEFT, PHARMACY_REFILL_PRESCRIPTION_ENDED
+   * with `refillsEndedOn` (YYYY-MM-DD, the refills' last day, `endsOn`: past,
+   * or today or later when this refill would open only after it),
+   * PHARMACY_REFILL_TOO_SOON with `refillOpensOn` (YYYY-MM-DD, the Lagos day
+   * the refill opens),
+   * PHARMACY_PRESCRIPTION_NOT_DISPENSABLE (held, stopped or changed),
+   * PHARMACY_WORK_ITEM_ALREADY_DISPENSED (a first fill on an item that has one),
+   * PHARMACY_DISPENSED_IN_FUTURE (the database found the fill dated after
+   * now; pharmacy-api never sets that time, so a caller does not meet it).
+   */
+  fillNumber?: number;
 }
 
 export interface ReversePharmacyDispensingInput {
@@ -297,9 +504,19 @@ export class PharmacyApiClient {
   }
 
   async listWorkItems(context: PharmacyRequestContext, signal?: AbortSignal): Promise<PharmacyWorkItem[]> {
+    return (await this.listWorkQueue(context, signal)).items;
+  }
+
+  /**
+   * The work list and what it says about itself (PharmacyWorkQueue): today's
+   * items, and ORD-12's `refillsUnavailable`. A front end that shows refills
+   * reads the list through this, so a refill missing because pharmacy-api
+   * could not read the refills is shown as such.
+   */
+  async listWorkQueue(context: PharmacyRequestContext, signal?: AbortSignal): Promise<PharmacyWorkQueue> {
     const value = record(await this.get('/api/v1/pharmacy/work-items', context, signal), 'Pharmacy work queue');
     if (!Array.isArray(value.items)) throw new PharmacyApiProblem(502, value);
-    return value.items.map(parseWorkItem);
+    return { items: value.items.map(parseWorkItem), refillsUnavailable: value.refillsUnavailable === true };
   }
 
   async getWorkItem(workItemId: string, context: PharmacyRequestContext,
@@ -499,6 +716,87 @@ function parseWorkItemPatient(value: unknown): { patient?: PharmacyWorkItemPatie
     dateOfBirth: nullableText(patient, 'dateOfBirth'), healthIdLast4: nullableText(patient, 'healthIdLast4') } };
 }
 
+const PHARMACY_STEPS: readonly PharmacyStep[] = ['received', 'accepted', 'dispensed', 'dispensing_reversed'];
+const ACCEPTED_WITH: readonly PharmacistAcceptance['acceptedWith'][] = ['accept', 'dispensing', 'order_route', 'hand_off'];
+
+function malformedField(key: string): PharmacyApiProblem {
+  return new PharmacyApiProblem(502, { detail: `Pharmacy field ${key} is malformed.` });
+}
+
+/**
+ * ORD-4's step and acceptance, kept together or left out together.
+ *
+ * Lenient for a value. Both are left out, and the item reads as on Release
+ * A, when `pharmacyStep` is absent (an older pharmacy-api, or a database
+ * without 0144), and when `pharmacyStep` or `acceptedWith` is a string this
+ * client does not know (a newer pharmacy-api). listWorkItems parses every
+ * item, so refusing one newer value would leave the pharmacist with no work
+ * list at all. An unknown step is not looked at further, and neither is the
+ * rest of an acceptance with an unknown `acceptedWith`: a newer value may
+ * come with another shape (no member, say).
+ *
+ * Strict for a type only, refused with 502 like any other field:
+ * - `pharmacyStep` present but not a string (null included);
+ * - next to a known step, `pharmacistAcceptance` missing, or neither null
+ *   nor an object (pharmacy-api always sends the two together);
+ * - `acceptedWith` not a string;
+ * - with a known `acceptedWith`, `acceptedAt` or `acceptedByMembershipId`
+ *   not a non-empty string (both are NOT NULL wherever pharmacy-api reads
+ *   them: 0023's work item and 0144's acceptance).
+ * None of these is a newer value, only a broken answer.
+ */
+function parseWorkItemStep(value: Record<string, unknown>): Pick<PharmacyWorkItem, 'pharmacyStep' | 'pharmacistAcceptance'> {
+  const step = value.pharmacyStep;
+  if (step === undefined) return {};
+  if (typeof step !== 'string') throw malformedField('pharmacyStep');
+  if (!(PHARMACY_STEPS as readonly string[]).includes(step)) return {};
+  const raw = value.pharmacistAcceptance;
+  if (raw === null) return { pharmacyStep: step as PharmacyStep, pharmacistAcceptance: null };
+  if (!isRecord(raw)) throw malformedField('pharmacistAcceptance');
+  const acceptedWith = raw.acceptedWith;
+  if (typeof acceptedWith !== 'string') throw malformedField('acceptedWith');
+  if (!(ACCEPTED_WITH as readonly string[]).includes(acceptedWith)) return {};
+  return { pharmacyStep: step as PharmacyStep, pharmacistAcceptance: { acceptedAt: text(raw, 'acceptedAt'),
+    acceptedByMembershipId: text(raw, 'acceptedByMembershipId'),
+    acceptedWith: acceptedWith as PharmacistAcceptance['acceptedWith'] } };
+}
+
+const CHANGES_AFTER_DISPENSING: readonly PharmacyChangeAfterDispensing[] = ['on_hold', 'cancelled', 'entered_in_error',
+  'edited', 'resumed'];
+
+/**
+ * Q132 A's notice on a dispensed item.
+ *
+ * Lenient for a value: absent, it is left out (an older pharmacy-api or
+ * database, or no change). A `change` string this client does not know (a
+ * newer pharmacy-api) keeps the notice without `change`, so the screen still
+ * says "Changed after dispensing by the prescribing team". This differs on
+ * purpose from ORD-4's steps (parseWorkItemStep), which leave an unknown
+ * value out: a step is where the item is in the pharmacy's own work, while
+ * this notice tells the pharmacist to contact the patient, and dropping it
+ * is worse than showing it without its reason (open point 5, accepted by Ola
+ * on 20 November 2026). Keys other than the three are dropped.
+ *
+ * Strict for a type only, refused with 502 like any other broken field:
+ * the notice not an object (null and arrays included); `changedAt` not a
+ * non-empty string; `changeCount` not a whole number of 1 or more (a notice
+ * always counts at least its own change); `change` present but not a string
+ * (null included). None of these is a newer value, only a broken answer.
+ */
+function parseChangedAfterDispensing(value: unknown): Pick<PharmacyWorkItem, 'changedAfterDispensing'> {
+  if (value === undefined) return {};
+  if (!isRecord(value)) throw malformedField('changedAfterDispensing');
+  const changedAt = text(value, 'changedAt');
+  const changeCount = value.changeCount;
+  if (typeof changeCount !== 'number' || !Number.isSafeInteger(changeCount) || changeCount < 1) {
+    throw malformedField('changeCount');
+  }
+  const change = value.change;
+  if (change !== undefined && typeof change !== 'string') throw malformedField('change');
+  const known = CHANGES_AFTER_DISPENSING.find((code) => code === change);
+  return { changedAfterDispensing: { ...(known ? { change: known } : {}), changedAt, changeCount } };
+}
+
 /**
  * The optional order route card: left out when absent (this facility's own
  * item, or a route-backed item whose card pharmacy-api could not read); a
@@ -537,6 +835,7 @@ function parseWorkItem(payload: unknown): PharmacyWorkItem {
     acceptedAt: text(value, 'acceptedAt'), version: integer(value, 'version'),
     dispensing: dispensing ? {
       id: text(dispensing, 'id'), status: 'dispensed', reversed: dispensing.reversed === true,
+      ...parseFillNumber(dispensing.fillNumber),
     } : null,
     ...parseWorkItemOrderRoute(value.orderRoute),
     ...parseWorkItemPatient(value.patient),
@@ -544,7 +843,42 @@ function parseWorkItem(payload: unknown): PharmacyWorkItem {
     ...(value.withdrawn === true ? { withdrawn: true as const,
       ...(value.withdrawnReason === 'changed' || value.withdrawnReason === 'sent_elsewhere'
         ? { withdrawnReason: value.withdrawnReason } : {}) } : {}),
+    ...parseWorkItemStep(value),
+    ...(typeof value.lastFilledAt === 'string' && value.lastFilledAt.length > 0 ? { lastFilledAt: value.lastFilledAt } : {}),
+    ...parseWorkItemRefills(value.refills),
+    ...parseChangedAfterDispensing(value.changedAfterDispensing),
   };
+}
+
+const REFILLS_CLOSED_REASONS: readonly PharmacyRefillsClosedReason[] = ['none_left', 'changed', 'stopped', 'ended',
+  'not_yet'];
+const LAGOS_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+const wholeNumber = (value: unknown, min: number, max: number): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
+
+/** ORD-12's fill number on a dispensing: kept only when it is a whole number 1-12 (lenient: left out otherwise). */
+function parseFillNumber(value: unknown): { fillNumber?: number } {
+  return wholeNumber(value, 1, 12) ? { fillNumber: value } : {};
+}
+
+/**
+ * ORD-12's refills on a work item. Lenient, as the work list parses every
+ * item and refusing one would leave the pharmacist with no list: absent (an
+ * older pharmacy-api, the setting off) or malformed (not an object, `allowed`
+ * not a whole number 0-11, `recorded` not a whole number 0-12, `open` not a
+ * boolean), it is left out and the item reads as before. A `closedReason` this
+ * client does not know is read as null, and a `nextFillOn` or `endsOn` that is
+ * not a day (YYYY-MM-DD), or absent, as null. Keys other than the six are
+ * dropped.
+ */
+function parseWorkItemRefills(value: unknown): Pick<PharmacyWorkItem, 'refills'> {
+  if (!isRecord(value) || !wholeNumber(value.allowed, 0, 11) || !wholeNumber(value.recorded, 0, 12)
+    || typeof value.open !== 'boolean') return {};
+  const closedReason = REFILLS_CLOSED_REASONS.find((reason) => reason === value.closedReason) ?? null;
+  const lagosDay = (day: unknown) => (typeof day === 'string' && LAGOS_DAY.test(day) ? day : null);
+  return { refills: { allowed: value.allowed, recorded: value.recorded, open: value.open, closedReason,
+    nextFillOn: lagosDay(value.nextFillOn), endsOn: lagosDay(value.endsOn) } };
 }
 
 function parseDispensing(payload: unknown): PharmacyDispensing {
@@ -557,6 +891,7 @@ function parseDispensing(payload: unknown): PharmacyDispensing {
     quantityDispensed: finiteNumber(value, 'quantityDispensed'),
     quantityUnit: text(value, 'quantityUnit'), dispensedAt: text(value, 'dispensedAt'),
     reversalId: nullableText(value, 'reversalId'), version: integer(value, 'version'),
+    ...parseFillNumber(value.fillNumber),
   };
 }
 

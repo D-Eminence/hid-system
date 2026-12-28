@@ -58,6 +58,13 @@
 -- Synthetic values only: uuid prefix c136, @example.invalid addresses.
 set plpgsql.variable_conflict = error;
 begin;
+-- BILL-1 (0157) adds the billing and pharmacy-stock codes to these roles. This
+-- suite checks its file against the role table as Release C leaves it, so its
+-- rolled-back transaction first takes 0157's rows out where 0157 is applied
+-- (the patient-billing suite checks 0157's own rows).
+delete from auth.role_permissions
+ where permission_code like 'billing.%'
+    or permission_code in ('pharmacy.walk-in.create', 'pharmacy.stock.read', 'pharmacy.stock.manage');
 
 create temporary table role_change_cases (
   seq serial, name text primary key, expected text not null, actual text
@@ -69,10 +76,17 @@ create function pg_temp.expect(case_name text, expected text, actual text) retur
 $$;
 grant execute on function pg_temp.expect(text, text, text) to public;
 
--- A role's permissions as one sorted, space-separated line.
+-- A role's permissions as one sorted, space-separated line. The two
+-- appointment codes of a later file (0155, APPT-1), the four emergency
+-- board codes of a later file (0164, ED-1) and the two Outreach sensitive-test
+-- codes of a later file (0171) are left out here and checked on their own in
+-- 1l, 1m and 1n.
 create function pg_temp.role_line(role text) returns text language sql as $$
   select string_agg(permission_code, ' ' order by permission_code) from auth.role_permissions
-   where role_code = role and permission_code <> 'identity.patient.open-own-facility';
+   where role_code = role and permission_code <> 'identity.patient.open-own-facility'
+     and permission_code not in ('ehr.appointment.read', 'ehr.appointment.write')
+     and permission_code not like 'ehr.ed.%'
+     and permission_code not like 'outreach.sensitive-test.%';
 $$;
 -- The twelve rows 0136 removes, the eight it adds and the three codes it creates.
 create function pg_temp.removed_present() returns integer language sql as $$
@@ -112,13 +126,16 @@ select pg_temp.expect('1d receptionist', 'ehr.document.read-own ehr.document.wri
   || 'identity.patient.read identity.registration.write ocr.job.read-own ocr.job.start ocr.job.write '
   || 'outreach.campaign.read outreach.campaign.write outreach.registration.read outreach.registration.write',
   pg_temp.role_line('receptionist'));
-select pg_temp.expect('1e doctor', 'ehr.diagnosis.read ehr.diagnosis.write ehr.document.read ehr.document.write '
+-- 0150 (Q141 B) gives doctors ocr.job.start again; nothing else of theirs
+-- changes after 0136.
+select pg_temp.expect('1e doctor (with 0150''s ocr.job.start)', 'ehr.diagnosis.read ehr.diagnosis.write ehr.document.read ehr.document.write '
   || 'ehr.encounter.read ehr.encounter.write ehr.lab-request.read ehr.lab-request.write ehr.note.read ehr.note.write '
   || 'ehr.order-route.send ehr.prescription.read ehr.prescription.write ehr.vital.read ehr.vital.write '
   || 'identity.authorization.check identity.break-glass.write identity.consent.read identity.consent.write '
   || 'identity.patient-access-pin.verify identity.patient.read identity.registration.write lab.import.read '
-  || 'lab.import.write lab.result.released.read lab.work-item.accept ocr.job.read ocr.job.write ocr.patient.confirm '
-  || 'ocr.publication.write ocr.validation.write pharmacy.dispensing.read pharmacy.import.read pharmacy.import.write',
+  || 'lab.import.write lab.result.released.read lab.work-item.accept ocr.job.read ocr.job.start ocr.job.write '
+  || 'ocr.patient.confirm ocr.publication.write ocr.validation.write pharmacy.dispensing.read pharmacy.import.read '
+  || 'pharmacy.import.write',
   pg_temp.role_line('doctor'));
 select pg_temp.expect('1f lab', 'ehr.document.read ehr.document.write ehr.lab-request.read ehr.lab-request.write '
   || 'identity.authorization.check identity.consent.read identity.consent.write identity.patient.read '
@@ -127,7 +144,10 @@ select pg_temp.expect('1f lab', 'ehr.document.read ehr.document.write ehr.lab-re
   || 'lab.result.entered-in-error lab.result.release lab.result.released.read lab.result.revise-released '
   || 'lab.result.verify lab.specimen.collect lab.specimen.receive lab.specimen.reject lab.work-item.accept '
   || 'lab.work-item.read', pg_temp.role_line('lab'));
-select pg_temp.expect('1g admin (keeps ocr.job.read: unchanged by Q112 A)', 'audit.read identity.registration.approve '
+-- 0165 (ORD-7) gives admin ehr.catalog.facility-item.write (a facility's own
+-- medicines and lab tests); nothing else of admin's changes after 0136.
+select pg_temp.expect('1g admin (keeps ocr.job.read: unchanged by Q112 A; with 0165''s ehr.catalog.facility-item.write)',
+  'audit.read ehr.catalog.facility-item.write identity.registration.approve '
   || 'identity.registration.write lab.accession.read lab.execution.read lab.import.read lab.result.released.read '
   || 'ocr.job.read organization.manage outreach.campaign.read outreach.campaign.write outreach.registration.read '
   || 'outreach.registration.write pharmacy.dispensing.read pharmacy.import.read workforce.manage',
@@ -150,12 +170,40 @@ select pg_temp.expect('1i clinician (gains ocr.job.start only)', 'ehr.diagnosis.
   || 'ocr.validation.write outreach.campaign.read outreach.campaign.write outreach.registration.read '
   || 'outreach.registration.write pharmacy.dispensing.read pharmacy.import.read pharmacy.import.write '
   || 'pharmacy.work-item.read', pg_temp.role_line('clinician'));
+-- 0147 (Q137 B) gives ocr.job.start to its narrow role reading_starter too,
+-- and 0150 (Q141 B) to doctors again.
 select pg_temp.expect('1j who holds the new codes', 'ehr.document.read-own: receptionist | ocr.job.read-own: '
-  || 'receptionist | ocr.job.start: clinician nurse receptionist',
+  || 'receptionist | ocr.job.start: clinician doctor nurse reading_starter receptionist',
   (select string_agg(code || ': ' || holders, ' | ' order by code)
      from (select permission_code as code, string_agg(role_code, ' ' order by role_code) as holders
              from auth.role_permissions
             where permission_code in ('ocr.job.start', 'ocr.job.read-own', 'ehr.document.read-own')
+            group by permission_code) held));
+select pg_temp.expect('1l the appointment codes: none before 0155, its seven rows after',
+  case when to_regprocedure('ehr.appointment_book(text, uuid, text, uuid, uuid, timestamptz, integer, text, text, text, text)') is null
+       then '' else 'ehr.appointment.read: clinician doctor nurse receptionist | ehr.appointment.write: clinician doctor receptionist' end,
+  (select coalesce(string_agg(code || ': ' || holders, ' | ' order by code), '')
+     from (select permission_code as code, string_agg(role_code, ' ' order by role_code) as holders
+             from auth.role_permissions
+            where permission_code in ('ehr.appointment.read', 'ehr.appointment.write')
+            group by permission_code) held));
+select pg_temp.expect('1m the emergency board codes: none before 0164, its thirteen rows after',
+  case when not exists (select 1 from auth.permissions where code = 'ehr.ed.read') then ''
+       else 'ehr.ed.arrive: clinician doctor nurse receptionist | ehr.ed.disposition: clinician doctor | '
+         || 'ehr.ed.read: clinician doctor nurse receptionist | ehr.ed.triage: clinician doctor nurse' end,
+  (select coalesce(string_agg(code || ': ' || holders, ' | ' order by code), '')
+     from (select permission_code as code, string_agg(role_code, ' ' order by role_code) as holders
+             from auth.role_permissions
+            where permission_code like 'ehr.ed.%'
+            group by permission_code) held));
+select pg_temp.expect('1n the Outreach sensitive-test codes: none before 0171, its eight rows after',
+  case when not exists (select 1 from auth.permissions where code = 'outreach.sensitive-test.read') then ''
+       else 'outreach.sensitive-test.read: clinician nurse outreach_organiser outreach_volunteer | '
+         || 'outreach.sensitive-test.write: clinician nurse outreach_organiser outreach_volunteer' end,
+  (select coalesce(string_agg(code || ': ' || holders, ' | ' order by code), '')
+     from (select permission_code as code, string_agg(role_code, ' ' order by role_code) as holders
+             from auth.role_permissions
+            where permission_code like 'outreach.sensitive-test.%'
             group by permission_code) held));
 select pg_temp.expect('1k org_admin holds neither work list (untouched)', '0',
   (select count(*)::text from auth.role_permissions
