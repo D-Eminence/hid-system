@@ -203,6 +203,8 @@ const acceptedMigrations = new Map([
   ['0174_patient_merge_requests.sql', 'f412d878123421f296850777276a45ece28199580352936741a863f722f645a7'],
   // ID-8b (a merge links two records), numbered 0173 in release J and renumbered 0175 (#258, 17-18 December 2026), unsigned.
   ['0175_patient_merge_link.sql', '235092b46a9f33202e80e14841482ad3c4ad90b748ad8a322096bc2e22acc4bb'],
+  // CHW-1 (the community health worker role), numbered 0174 in release J and renumbered 0176 (#258, 17 December 2026), unsigned.
+  ['0176_community_health_worker_role.sql', '10a7f128c07191db86d5237c4cde6724b8c6f40650a65ff9f844e1693773ffa9'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

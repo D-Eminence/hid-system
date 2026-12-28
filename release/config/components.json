@@ -95,8 +95,8 @@
   ],
   "migration": {
     "first": "0001",
-    "last": "0175",
-    "count": 176,
+    "last": "0176",
+    "count": 177,
     "files": [
       {
         "name": "0001_platform_and_migration_control.sql",
@@ -801,6 +801,10 @@
       {
         "name": "0175_patient_merge_link.sql",
         "sha256": "235092b46a9f33202e80e14841482ad3c4ad90b748ad8a322096bc2e22acc4bb"
+      },
+      {
+        "name": "0176_community_health_worker_role.sql",
+        "sha256": "10a7f128c07191db86d5237c4cde6724b8c6f40650a65ff9f844e1693773ffa9"
       }
     ]
   },

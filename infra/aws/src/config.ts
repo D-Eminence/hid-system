@@ -91,6 +91,12 @@ export interface HidEnvironmentConfig {
   // patientMergeRequestsEnabled is false. To roll back, synthesize false again
   // (approve and undo then answer 503 MERGE_UNAVAILABLE).
   readonly patientMergeApproveEnabled: boolean;
+  // Off unless HID_COMMUNITY_HEALTH_WORKER_ENABLED=true at synth time:
+  // identity-api then offers and accepts the community health worker role
+  // (CHW-1, 0176) in invitations and SX-4's add. Synthesize true only once
+  // 0176 is applied and the website's screens for the role ship. To hide the
+  // role again, synthesize false (removing the role stays allowed).
+  readonly communityHealthWorkerEnabled: boolean;
 }
 
 interface ProfileValues {
@@ -219,6 +225,8 @@ export interface EnvironmentSettings {
   patientMergeRequestsEnabled?: string | undefined;
   /** HID_PATIENT_MERGE_APPROVE_ENABLED: true or false (default false). ID-8b, 0175. */
   patientMergeApproveEnabled?: string | undefined;
+  /** HID_COMMUNITY_HEALTH_WORKER_ENABLED: true or false (default false). CHW-1, 0176. */
+  communityHealthWorkerEnabled?: string | undefined;
 }
 
 /**
@@ -234,6 +242,7 @@ export const environmentSettingVariables = {
   staffOpenPatientEnabled: 'HID_STAFF_OPEN_PATIENT_ENABLED',
   patientMergeRequestsEnabled: 'HID_PATIENT_MERGE_REQUESTS_ENABLED',
   patientMergeApproveEnabled: 'HID_PATIENT_MERGE_APPROVE_ENABLED',
+  communityHealthWorkerEnabled: 'HID_COMMUNITY_HEALTH_WORKER_ENABLED',
 } as const satisfies Record<keyof EnvironmentSettings, string>;
 
 type EnvironmentSettingName = keyof typeof environmentSettingVariables;
@@ -274,6 +283,7 @@ export function environmentConfig(
     staffOpenPatientEnabled: staffOpenPatientEnabledValue,
     patientMergeRequestsEnabled: patientMergeRequestsEnabledValue,
     patientMergeApproveEnabled: patientMergeApproveEnabledValue,
+    communityHealthWorkerEnabled: communityHealthWorkerEnabledValue,
   } = settings;
   const selected = value ?? 'development';
   if (!environmentNames.includes(selected as EnvironmentName)) {
@@ -319,6 +329,10 @@ export function environmentConfig(
   if (!['true', 'false'].includes(patientMergeApproveEnabledInput)) {
     throw new Error('HID_PATIENT_MERGE_APPROVE_ENABLED must be true or false when supplied');
   }
+  const communityHealthWorkerEnabledInput = communityHealthWorkerEnabledValue ?? 'false';
+  if (!['true', 'false'].includes(communityHealthWorkerEnabledInput)) {
+    throw new Error('HID_COMMUNITY_HEALTH_WORKER_ENABLED must be true or false when supplied');
+  }
   return {
     ...environmentIdentity[name], ...profiles[profile],
     ...(stagingMode ? { stagingMode } : {}),
@@ -329,6 +343,7 @@ export function environmentConfig(
     staffOpenPatientEnabled: staffOpenPatientEnabledInput === 'true',
     patientMergeRequestsEnabled: patientMergeRequestsEnabledInput === 'true',
     patientMergeApproveEnabled: patientMergeApproveEnabledInput === 'true',
+    communityHealthWorkerEnabled: communityHealthWorkerEnabledInput === 'true',
   };
 }
 
