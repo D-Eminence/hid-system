@@ -624,3 +624,37 @@ test('EARN-1 E2\'s two busy refusals, read from the file, begin with earn1b and 
       databaseError('55P03', message.replace(/^earn1b: /, `${file.slice(0, 4)}: `)))), false, message);
   }
 });
+
+// EARN-1 E3 (number provisional): the same for its two busy refusals, which begin with earn1c. They are retried under
+// its present number and under any number it is given at integration, never under E2's name or another file's, never
+// as 55000, and never with the number in place of the tag. Its lock on partner.members (the leads' foreign key to it)
+// is taken in the same NOWAIT attempt as the three identity tables, before the first table is made, so a member write
+// gives the busy refusal and never a wait behind it.
+test('EARN-1 E3\'s two busy refusals, read from the file, begin with earn1c and are retried under any number', async () => {
+  const [file, ...others] = (await readdir(path.join(scripts, '../database/migrations')))
+    .filter(name => /^\d{4}_partner_leads_and_catalogue\.sql$/.test(name));
+  assert.ok(file, 'the EARN-1 E3 migration file');
+  assert.deepEqual(others, []);
+  const refusals = await busyRefusalsOf(file);
+  assert.equal(refusals.length, 2);
+  const sql = await readFile(path.join(scripts, '../database/migrations', file), 'utf8');
+  assert.equal(refusals.length, (sql.match(/'55P03'/g) ?? []).length, 'every 55P03 the file raises is read here');
+  for (const message of refusals) {
+    assert.ok(message.startsWith('earn1c: '), message);
+    assert.match(message, /identity\.organizations, identity\.facilities, identity\.organization_applications or partner\.members/);
+    for (const name of [file, `0399_${file.slice(5)}`]) {
+      assert.equal(isBusyRefusal(new MigrationFileError(name, databaseError('55P03', message))), true, message);
+      assert.equal(isBusyRefusal(new MigrationFileError(name, databaseError('55000', message))), false, message);
+    }
+    for (const name of ['0211_partner_members_and_agreements.sql', '0213_partner_commission_ledger.sql']) {
+      assert.equal(isBusyRefusal(new MigrationFileError(name, databaseError('55P03', message))), false, message);
+    }
+    assert.equal(isBusyRefusal(new MigrationFileError(file,
+      databaseError('55P03', message.replace(/^earn1c: /, `${file.slice(0, 4)}: `)))), false, message);
+  }
+  const attempt = sql.indexOf('lock table identity.organizations, identity.facilities, identity.organization_applications\n    in share row exclusive mode nowait;');
+  const members = sql.indexOf('lock table partner.members in share row exclusive mode nowait;');
+  const handler = sql.indexOf('exception when lock_not_available then', attempt);
+  assert.ok(attempt > 0 && members > attempt && members < handler, 'partner.members is locked inside the attempt');
+  assert.ok(members < sql.indexOf('create table partner.'), 'before the first table is made');
+});

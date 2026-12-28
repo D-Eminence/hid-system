@@ -97,7 +97,8 @@ create function pg_temp.answer(sqlstate text, message text) returns text languag
               else sqlstate || ' ' || message end;
 $$;
 -- What E2 makes, in one line: tables, functions, role grants, settings rows, agreement versions (counted only where
--- the table is there, so by dynamic statements).
+-- the table is there, so by dynamic statements). Tables and functions are counted by name, so a later file's objects
+-- (E3's leads and catalogue) are not counted.
 create function pg_temp.made() returns text language plpgsql as $$
 declare
   counted bigint[] := array[]::bigint[];
@@ -111,8 +112,23 @@ begin
     end if;
     counted := counted || n;
   end loop;
-  return (select count(*) from pg_class where relnamespace = 'partner'::regnamespace and relkind = 'r') || ' tables, '
-    || (select count(*) from pg_proc where pronamespace = 'partner'::regnamespace) || ' functions, '
+  return (select count(*) from pg_class where relnamespace = 'partner'::regnamespace and relkind = 'r'
+            and relname in ('settings', 'members', 'member_parent_history', 'invitations', 'role_grants',
+                            'agreement_versions', 'agreement_acceptances', 'events', 'commands')) || ' tables, '
+    || (select count(*) from pg_proc where pronamespace = 'partner'::regnamespace
+          and proname = any (array['lagos_day', 'normalize_email', 'body_sha256', 'caller', 'admin_caller',
+                                   'visible_members', 'finance_member', 'gate_open', 'audit', 'record_event',
+                                   'command_replay', 'command_record', 'invitation_issue', 'override_beneficiary',
+                                   'member_totals', 'validate_rates', 'member_json', 'event_json', 'members_guard',
+                                   'members_hierarchy', 'invitations_guard', 'agreement_versions_guard',
+                                   'acceptances_guard', 'session_member', 'account_is_partner', 'invitation_email',
+                                   'invitation_open', 'invitation_accept', 'invitation_send_result', 'audit_refusal',
+                                   'me', 'agreement_current', 'agreement_accept', 'members_list', 'member_get',
+                                   'member_invite', 'member_update', 'invitation_resend', 'team_performance',
+                                   'activity_list', 'admin_members_list', 'admin_member_get', 'admin_member_create',
+                                   'admin_member_update', 'admin_invitation_resend', 'admin_agreements_list',
+                                   'admin_agreement_publish', 'admin_agreement_activate', 'admin_acceptances_list',
+                                   'admin_settings_get', 'admin_settings_put', 'admin_events_list'])) || ' functions, '
     || counted[1] || ' grants, ' || counted[2] || ' settings, ' || counted[3] || ' versions';
 end
 $$;
@@ -120,13 +136,15 @@ $$;
 create function pg_temp.schema_state() returns text language sql as $$
   select pg_get_userbyid(nspowner) || ' ' || coalesce(nspacl::text, '') from pg_namespace where nspname = 'partner';
 $$;
--- E2 taken away: its tables (the functions that use their row types go with them) and every other function.
+-- E2 taken away, and any later file's objects with it: every table in schema partner (the functions that use their
+-- row types go with them) and every other function.
 create function pg_temp.take_e2_away() returns void language plpgsql as $$
 declare
   signature text;
 begin
-  drop table partner.agreement_acceptances, partner.invitations, partner.member_parent_history, partner.events,
-    partner.commands, partner.role_grants, partner.agreement_versions, partner.settings, partner.members cascade;
+  for signature in select oid::regclass::text from pg_class where relnamespace = 'partner'::regnamespace and relkind = 'r' loop
+    execute 'drop table if exists ' || signature || ' cascade';
+  end loop;
   for signature in select oid::regprocedure::text from pg_proc where pronamespace = 'partner'::regnamespace loop
     execute 'drop function ' || signature;
   end loop;
@@ -244,7 +262,7 @@ $$;
 :runE2
 select pg_temp.expect('2b after a later file''s replacements', :'already',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
-create table partner.categories (id uuid);
+create table partner.e2_suite_later (id uuid);
 :runE2
 select pg_temp.expect('2c with a later file''s table beside it', :'already',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
