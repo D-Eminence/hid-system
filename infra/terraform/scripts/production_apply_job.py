@@ -8,8 +8,8 @@
 
 The repository is public, so its logs and summaries are too. Everything Terraform and
 the helper print goes to a private file, stored only in the private state bucket. The
-log gets fixed sentences, failure codes, counts, and the address and action of the
-change types in CHANGES, whose resources are declared in this public repository.
+log gets fixed sentences, failure codes, counts, and the address, action and changed
+setting names of the changes it allows, all declared in this public repository.
 
 The lease, release index, source hash, second plan and fingerprint comparison are all
 production_release_infrastructure.py's own. infra/DEVOPS_HANDOVER.md: "GitHub apply job".
@@ -21,11 +21,12 @@ import json
 import os
 import pathlib
 import re
+import signal
 import sys
 import tempfile
 import production_release_infrastructure as helper
-from production_deployment_core import (ACCOUNT, AWS, OWNER_ID, GitHub, Lease, ReleaseError, now,
-                                        require, timestamp)
+from production_deployment_core import (ACCOUNT, AWS, OWNER_ID, GitHub, Lease, ReleaseError, canonical, now,
+                                        require, sha, timestamp)
 
 # The GitHub user ID of the one person whose Approve counts. None keeps the job off.
 # Set it, in a reviewed pull request, only once that account is used by the owner alone:
@@ -46,19 +47,25 @@ PLAN_VALID = dt.timedelta(hours=4)
 # The only changes this job may make: resource type -> action -> the arguments that may
 # differ (None: any). Everything else is refused at plan time and stays in CloudShell.
 # infra/github-apply/main.tf grants the matching AWS writes; a test compares the two.
+# Not here on purpose: what an alarm measures and whom it tells, and what a log filter counts.
 CHANGES = {
-    'aws_cloudwatch_log_metric_filter': {'create': None, 'update': None},
-    'aws_cloudwatch_metric_alarm': {'create': None, 'update': None},
+    'aws_cloudwatch_log_metric_filter': {'create': None},
+    'aws_cloudwatch_metric_alarm': {'create': None, 'update': {'threshold', 'comparison_operator', 'statistic', 'period',
+        'evaluation_periods', 'datapoints_to_alarm', 'treat_missing_data', 'alarm_description'}},
     'aws_ecs_service': {'update': {'task_definition', 'desired_count', 'health_check_grace_period_seconds',
         'deployment_minimum_healthy_percent', 'deployment_maximum_percent'}},
-    'aws_ecs_task_definition': {'replace': None},
+    'aws_ecs_task_definition': {'replace': {'container_definitions', 'cpu', 'memory'}},
     'aws_lb_target_group': {'update': {'health_check', 'deregistration_delay'}},
-    'aws_s3_bucket_cors_configuration': {'update': None},
-    'terraform_data': {'create': None, 'update': None},
+    'aws_s3_bucket_cors_configuration': {'update': {'cors_rule'}},
+    'terraform_data': {'create': None, 'update': {'input', 'output'}},
 }
-# A new task definition revision must keep who it runs as and how it is isolated.
-TASK_IDENTITY = ('family', 'task_role_arn', 'execution_role_arn', 'network_mode', 'pid_mode', 'ipc_mode')
+# The only arguments whose new value may be "known after apply": AWS or Terraform fills them in.
+FILLED_IN = {'arn', 'arn_without_revision', 'id', 'revision', 'enable_fault_injection', 'task_definition', 'output',
+             'evaluate_low_sample_count_percentiles', 'apply_on_transformed_logs'}
+TOKEN_AGENT = 'workload-token-agent'
+FEWER_TASKS = 'would run fewer tasks'
 ADDRESS = re.compile(r'[A-Za-z0-9_.-]+(?:\[(?:[0-9]+|"[A-Za-z0-9_.:/-]+")\][A-Za-z0-9_.-]*)*')
+VARIABLE = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
 PUBLIC_CODE = re.compile(r'[A-Z0-9_]+|AWS_[A-Za-z0-9]+')
 
 HELP = {
@@ -80,6 +87,9 @@ HELP = {
     'APPROVAL_NOT_RECORDED': 'GitHub has no approval of this run by the approver.',
     'PLAN_EXPIRED': 'The approved plan is more than 4 hours old. Start a new run.',
     'CHANGES_NEED_CLOUDSHELL': 'The plan has changes this job may not make. Nothing was changed. The owner applies this commit from CloudShell.',
+    'SERVICE_WOULD_RUN_FEWER_TASKS': 'The plan would stop tasks that a service runs now. Nothing was changed.',
+    'INFRASTRUCTURE_PLAN_CHANGED_REVIEW_REQUIRED': 'The plan made after Approve differs from the approved one.',
+    'UNEXPECTED_FAILURE': 'The end of the private log names the error.',
     'PLAN_INCOMPLETE': 'Terraform did not produce a complete plan.',
     'PRIVATE_COPY_NOT_SAVED': 'The private copy could not be saved, so nobody could review the plan.',
     'AWS_ConditionalCheckFailedException': 'The release lease is held: a release or another Terraform run is in progress, or one stopped part-way.',
@@ -140,51 +150,121 @@ def has_unknown(value):
     return any(map(has_unknown, value)) if isinstance(value, list) else value is True
 
 
-def action(row):
-    """The change's action if this job may make it, else None."""
+class Refused(Exception):
+    """Why a change is not for this job. For the private log: it may name resources."""
+
+
+def allow(condition, reason):
+    if not condition: raise Refused(reason)
+
+
+def filled(value):
+    """The value without the empty settings that AWS adds, so that only real differences are left."""
+    if isinstance(value, dict):
+        return {k: v for k, v in ((k, filled(v)) for k, v in value.items()) if v not in (None, '', [], {})}
+    return [filled(v) for v in value] if isinstance(value, list) else value
+
+
+def by_name(rows):
+    rows = rows or []
+    allow(len({r['name'] for r in rows}) == len(rows), 'a name is used twice')
+    return {r['name']: r for r in rows}
+
+
+def container_changes(before, after, index):
+    """What differs inside the containers. Only a released image and environment variables may."""
+    old, new = by_name(json.loads(before)), by_name(json.loads(after))
+    allow(new and set(old) == set(new), 'the set of containers changes')
+    images = {name: r['image_uri'] for name, r in index['backend'].items()}
+    images |= dict.fromkeys(('database-migration', 'identity-promotion'), index['migration_image_uri'])
+    found = []
+    for name in sorted(new):
+        was, now_is = filled(old[name]), filled(new[name])
+        if name == TOKEN_AGENT:
+            allow(was == now_is, 'the token agent changes')
+            continue
+        allow(name in images and now_is.get('image') == images[name], 'the image is not the one in the release index')
+        differs = {k for k in {*was, *now_is}-{'environment'} if was.get(k) != now_is.get(k)}
+        allow(differs <= {'image'}, 'the container changes: '+', '.join(sorted(differs)))
+        if differs: found.append(name+' image')
+        # Compared as written: an empty value is still a change.
+        was, now_is = by_name(old[name].get('environment')), by_name(new[name].get('environment'))
+        names = sorted(k for k in {*was, *now_is} if was.get(k) != now_is.get(k))
+        allow(all(map(VARIABLE.fullmatch, names)), 'a variable name is not valid')
+        if names: found.append(name+' environment ('+', '.join(names)+')')
+    return found
+
+
+def judge(row, index):
+    """(action, names of what changes) if this job may make the change, else Refused."""
     change = row['change']
-    if row.get('previous_address') or row.get('deposed') or change.get('importing'): return None
+    allow(row.get('mode') == 'managed' and not (row.get('previous_address') or row.get('deposed') or change.get('importing')),
+          'moved, imported or not a managed resource')
     actions = change['actions']
     name = 'replace' if sorted(actions) == ['create', 'delete'] else actions[0] if len(actions) == 1 else None
     allowed = CHANGES.get(row.get('type'), {})
-    if name not in allowed or not ADDRESS.fullmatch(row['address']): return None
-    before, after = change.get('before') or {}, change.get('after') or {}
-    unknown = change.get('after_unknown') or {}
-    differs = {k for k in {*before, *after, *unknown} if has_unknown(unknown.get(k)) or before.get(k) != after.get(k)}
-    if name == 'replace':
-        # skip_destroy: the old revision stays in AWS, so this only adds a revision.
-        if before.get('skip_destroy') is not True or after.get('skip_destroy') is not True: return None
-        if differs & set(TASK_IDENTITY): return None
-    if name == 'update':
-        if differs & {'tags', 'tags_all'}: return None
-        if allowed[name] is not None and not differs <= allowed[name]: return None
-    return name
+    allow(name in allowed and ADDRESS.fullmatch(row['address']), 'this type or action is not on the list')
+    before, after, unknown = (change.get(side) or {} for side in ('before', 'after', 'after_unknown'))
+    hidden = {k for k in unknown if has_unknown(unknown[k])}
+    allow(hidden <= FILLED_IN, 'known only after the apply: '+', '.join(sorted(hidden-FILLED_IN)))
+    differs = {k for k in {*before, *after}-hidden if filled({k: before.get(k)}) != filled({k: after.get(k)})}
+    if name == 'update': differs |= hidden
+    allow(allowed[name] is None or differs <= allowed[name], 'other settings change: '+', '.join(sorted(differs-(allowed[name] or set()))))
+    if row['type'] == 'aws_cloudwatch_metric_alarm':
+        allow(after.get('actions_enabled') is True and after.get('alarm_actions'), 'the alarm would tell nobody')
+    if row['type'] == 'aws_ecs_service':
+        allow(after['desired_count'] >= before['desired_count'], FEWER_TASKS)
+    if name != 'replace':
+        allow(differs, 'no difference was recognised')
+        return name, sorted(differs)
+    # skip_destroy: the old revision stays in AWS, so this only adds a revision.
+    allow(before.get('skip_destroy') is True and after.get('skip_destroy') is True, 'the old revision would be removed')
+    inside = container_changes(before['container_definitions'], after['container_definitions'], index)
+    return name, sorted(differs-{'container_definitions'})+inside or ['a new revision, no setting differs']
 
 
 class Inspection:
     """Sees the plan inside the helper, before it writes a manifest or applies."""
     def __init__(self):
-        self.allowed, self.refused, self.drift = [], 0, 0
+        self.allowed, self.refused, self.drift, self.outputs, self.failed_checks = [], [], 0, 0, 0
+        self.counts = None  # a hash of every service's live task count
         self.seen = self.passed = False  # a complete plan was seen; and every change in it is allowed
 
-    def __call__(self, plan):
+    def __call__(self, plan, index):
         require(not plan.get('errored') and plan.get('complete', True) and not plan.get('deferred_changes'), 'PLAN_INCOMPLETE')
         self.seen, self.drift = True, len(plan.get('resource_drift') or [])
-        for row in plan.get('resource_changes', []):
-            moved = row.get('previous_address') or row['change'].get('importing')
-            if row.get('mode') != 'managed' or (row['change']['actions'] == ['no-op'] and not moved): continue
-            name = action(row)
-            if name: self.allowed.append((name, row['address']))
-            else: self.refused += 1
-        self.refused += len(plan.get('action_invocations') or [])
-        require(not self.refused, 'CHANGES_NEED_CLOUDSHELL')
+        self.outputs = sum(row.get('actions') != ['no-op'] for row in (plan.get('output_changes') or {}).values())
+        self.failed_checks = sum(row.get('status') not in ('pass', 'unknown') for row in plan.get('checks') or [])
+        rows = plan.get('resource_changes') or []
+        self.counts = sha(canonical({row['address']: (row['change'].get('before') or {}).get('desired_count')
+                                     for row in rows if row.get('type') == 'aws_ecs_service'}))
+        for row in rows:
+            actions = row.get('change', {}).get('actions')
+            moved = row.get('previous_address') or row.get('deposed') or row.get('change', {}).get('importing')
+            if not moved and (row.get('mode'), actions) in (('managed', ['no-op']), ('data', ['no-op']), ('data', ['read'])): continue
+            try: self.allowed.append((*judge(row, index), row['address']))
+            except Refused as reason: self.refused.append((row.get('address'), str(reason)))
+            except (KeyError, TypeError, ValueError, AttributeError): self.refused.append((row.get('address'), 'not recognised'))
+        self.refused += [('an action', 'actions are not on the list')
+                         for key in ('action_invocations', 'deferred_action_invocations') for _ in plan.get(key) or []]
+        only_tasks = all(reason == FEWER_TASKS for _, reason in self.refused)
+        require(not self.refused, 'SERVICE_WOULD_RUN_FEWER_TASKS' if only_tasks else 'CHANGES_NEED_CLOUDSHELL')
         self.passed = True
+
+    def fewer_tasks(self):
+        count = sum(reason == FEWER_TASKS for _, reason in self.refused)
+        return ['', 'Services that would run fewer tasks than now: '+str(count)+'. Autoscaling may have added tasks since the last apply, '
+                'and this apply would take them away. Wait until the count is back, then start a new run. '
+                'If the lower count is wanted, it needs CloudShell.'] if count else []
 
     def lines(self):
         if not self.seen: return ['No complete plan was made, so there are no changes to show.']
-        listed = ['    '+name.ljust(8)+address for name, address in sorted(self.allowed, key=lambda row: row[1])]
+        listed = ['    '+name.ljust(8)+address+': '+', '.join(what) for name, what, address in sorted(self.allowed, key=lambda row: row[2])]
         return ['Changes this job may make: '+str(len(self.allowed)), '', *listed, '',
-                'Changes that need CloudShell: '+str(self.refused)+' (not listed here, because this page is public)', '',
+                'Changes that need CloudShell: '+str(len(self.refused))+' (not listed here, because this page is public)', *self.fewer_tasks(), '',
+                'Output values that change: '+str(self.outputs), '',
+                *(['**Terraform checks that fail: '+str(self.failed_checks)+'.** The full plan says which. Read it before you decide.', '']
+                  if self.failed_checks else []),
                 'Resources changed outside Terraform since the last apply: '+str(self.drift)+' (not listed here)']
 
 
@@ -251,6 +331,9 @@ def check():
 
 def run_helper(mode, transcript, manifest, inspect, accepted=None):
     """`terraform init` with the handover's state settings, then the release helper."""
+    # GitHub interrupts a cancelled run, signals again after 7.5 seconds and kills it 2.5 seconds
+    # later. The log and the page still have to be written after this wait.
+    helper.INTERRUPT_WAIT = 3.5
     os.environ.update(TF_IN_AUTOMATION='1', TF_INPUT='0', TF_CLI_ARGS_plan='-no-color', TF_CLI_ARGS_apply='-no-color')
     with private_output(transcript):
         aws = AWS(); aws.account()
@@ -261,6 +344,13 @@ def run_helper(mode, transcript, manifest, inspect, accepted=None):
         os.environ['TF_VAR_cloudflare_origin_secret'] = secret['SecretString']
         try: helper.run(mode, VAR_FILE, manifest, accepted, inspect)
         finally: os.environ.pop('TF_VAR_cloudflare_origin_secret', None)
+
+
+def note(transcript, inspect, error):
+    """End the private log with what stopped the run: the helper and Terraform do not print it."""
+    with open(transcript, 'a', encoding='utf-8') as log:
+        for address, reason in inspect.refused: log.write('\nNot for this job: '+str(address)+': '+reason)
+        log.write('\nStopped: '+type(error).__name__+': '+str(error)+'\n')
 
 
 def private_name(name): return 's3://'+STATE_BUCKET+'/'+RUNS_PREFIX+os.environ['GITHUB_RUN_ID']+'/'+name
@@ -290,7 +380,7 @@ def prepare(folder):
     transcript, manifest, inspect, failure = folder/'plan.txt', folder/'review.json', Inspection(), None
     started = now()
     try: run_helper('plan', transcript, manifest, inspect)
-    except (Exception, KeyboardInterrupt) as error: failure = public_code(error)
+    except (Exception, KeyboardInterrupt) as error: failure = public_code(error); note(transcript, inspect, error)
     saved, lease = transcript.is_file() and save_private(transcript, 'plan.txt'), lease_now()
     if not saved: failure = failure or 'PRIVATE_COPY_NOT_SAVED'
     if lease in ('terraform', 'unknown'): failure = failure or 'LEASE_NOT_RELEASED'
@@ -302,16 +392,17 @@ def prepare(folder):
         say(*lines, '', explain(failure), '', LEASES[lease])
         return 1
     if not inspect.allowed:
-        say(*lines, '', 'Nothing to apply. No approval is needed.')
+        say(*lines, '', 'Nothing to apply. No approval is needed.'
+            +(' Only output values change, which changes nothing in AWS. The next apply records them.' if inspect.outputs else ''))
         output(outcome='empty')
         return 0
     reviewed = json.loads(manifest.read_text())
     say(*lines, '', 'Review SHA-256: `'+helper.file_sha(manifest)+'`', '', 'Release index version: `'+reviewed['index_version_id']+'`', '',
         'Approve before: '+(started+PLAN_VALID).strftime('%Y-%m-%d %H:%M UTC'), '',
         '**Before you press Approve:** read the full plan, and check what was merged to dev since the last apply. '
-        'This page shows what changes, not the values. After Approve, never cancel the run.')
+        'This page names the settings that change, not their values. After Approve, never cancel the run.')
     output(outcome='ready', review_sha256=helper.file_sha(manifest), prepared_at=started.isoformat(),
-           manifest=base64.b64encode(manifest.read_bytes()).decode())
+           task_counts=inspect.counts, manifest=base64.b64encode(manifest.read_bytes()).decode())
     return 0
 
 
@@ -326,7 +417,7 @@ def apply(folder):
     try:
         manifest.write_bytes(base64.b64decode(os.environ.get('MANIFEST', ''), validate=True))
         run_helper('apply', transcript, manifest, inspect, os.environ.get('REVIEW_SHA256', ''))
-    except (Exception, KeyboardInterrupt) as error: failure = public_code(error)
+    except (Exception, KeyboardInterrupt) as error: failure = public_code(error); note(transcript, inspect, error)
     saved = transcript.is_file() and save_private(transcript, 'apply.txt')
     log = 'Full log (private, owner only): '+('`'+private_name('apply.txt')+'`' if saved else 'could not be saved')
     if failure is None:
@@ -335,7 +426,10 @@ def apply(folder):
     lease = LEASES[lease_now()]
     # The helper changes something only after the inspection passed and the plan matched the approved one.
     if not inspect.passed or failure == 'INFRASTRUCTURE_PLAN_CHANGED_REVIEW_REQUIRED':
-        lines = ['## Not applied: nothing was changed', '', explain(failure), '', log, '', lease, '', 'Fix the cause, then start a new run.']
+        moved = inspect.seen and inspect.counts != os.environ.get('TASK_COUNTS')
+        lines = ['## Not applied: nothing was changed', '', explain(failure), *inspect.fewer_tasks(),
+                 *(['', 'The number of tasks of a service changed between the plan and Approve. Autoscaling does that.'] if moved else []),
+                 '', log, '', lease, '', 'Fix the cause, then start a new run.']
     else:
         lines = ['## The apply did NOT finish', '', explain(failure), '', log, '',
                  '- **Do not re-run this.** Part of the change may be live.', '- '+lease,
@@ -355,6 +449,8 @@ def main(mode):
             say('All '+mode+' checks passed.')
             return 0
         switches()
+        # GitHub's second signal: use the 2.5 seconds that are left to finish the page.
+        signal.signal(signal.SIGTERM, lambda *_: None)
         with tempfile.TemporaryDirectory(dir=os.environ.get('RUNNER_TEMP')) as folder:
             return {'prepare': prepare, 'apply': apply}[mode](pathlib.Path(folder))
     except (Exception, KeyboardInterrupt) as error:

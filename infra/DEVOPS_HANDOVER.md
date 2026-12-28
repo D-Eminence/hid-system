@@ -189,14 +189,29 @@ GitHub runs it. Nobody gets AWS keys.
 
 #### What it may change
 
-Routine changes only: ECS settings (a new task definition revision; a service's
-revision, task count, grace period and rollout limits), alarms, log metric
-filters, target group health checks and deregistration delay, document upload
-CORS, and Terraform's own guard records.
+Routine changes only:
+
+- **Task definitions:** a new revision whose image is the one in the release
+  index, or whose environment variables, CPU or memory change. The page names the
+  variables, never their values. Any other change is refused: the set of
+  containers, command, entry point, user, secrets, mounts, volumes, roles, and
+  anything on `workload-token-agent`.
+- **Services:** revision, grace period, rollout limits, and *more* tasks. A plan
+  that would leave a service with fewer tasks than it has now is refused:
+  autoscaling may have added them, and Terraform would take them away. Wait until
+  the count is back, or apply from CloudShell if the lower count is wanted.
+- **Alarms:** new ones that notify somebody; on existing ones the threshold,
+  periods, statistic, comparison, missing-data rule and description. Not what an
+  alarm measures, whom it tells, or whether it is on.
+- **Log metric filters:** new ones only.
+- Target group health checks and deregistration delay, document upload CORS, and
+  Terraform's own guard records.
 
 Everything else is refused when planning and stays in CloudShell: any deletion,
-and anything on IAM, KMS, the database, bucket policies, backups, networks,
-Lambda or new services. One such change in the plan stops the whole run.
+anything on IAM, KMS, the database, bucket policies, backups, networks, Lambda or
+new services, a value that is "known after apply" where the approver should see
+it, and anything the script does not recognise. One such change in the plan stops
+the whole run; the end of the private `plan.txt` lists each one with the reason.
 Widening the list needs a reviewed change to both `CHANGES` in the script and
 `change_writes` in `infra/github-apply/main.tf`, and then the owner's CloudShell
 apply of that root.
@@ -212,9 +227,9 @@ parameter) cannot use this job. It stays in CloudShell.
 - The second plan must have the same fingerprint as the first.
 - Approve within 4 hours of the plan. A run cannot be re-run: start a new one.
 
-This repository is public. The page shows the address and action of the changes
-above, and only a count of everything else: naming a refused change or a drifted
-resource could point at a weakness. The full plan and apply log, with values, are
+This repository is public. The page shows the address, action and changed setting
+names of the changes above, and only a count of everything else: naming a
+refused change or a drifted resource could point at a weakness. The full plan and apply log, with values, are
 in the private, encrypted, versioned state bucket, under
 `health-identity/production/apply-runs/<run id>/`. The two roles can write there
 but not read it.
@@ -238,18 +253,21 @@ Do these in order. Stop at the first one you cannot do.
 
    A separate reviewer account is **not** a substitute: anyone else who can use
    `D-Eminence` could remove that reviewer.
-2. **Have a teammate review the pull request.** In it, set `APPROVER_ID` in
-   `production_apply_job.py` to your numeric GitHub user ID
-   (`https://api.github.com/users/<login>`, field `id`), and put the same number
-   in `test_ships_switched_off` in `test_production_apply_job.py`. The checks
-   fail until both agree.
+2. **Set the approver, then have it reviewed.** In this order:
+   1. Push one commit to the pull request that sets `APPROVER_ID` in
+      `production_apply_job.py` to your numeric GitHub user ID
+      (`https://api.github.com/users/<login>`, field `id`) and puts the same
+      number in `test_ships_switched_off` in `test_production_apply_job.py`. The
+      checks fail until both agree.
+   2. A teammate reviews and approves the pull request **at that commit**. A
+      later push needs a new approval.
+   3. Lock `dev` (step 3), and only then merge.
 3. **Lock `dev`** with a repository *ruleset* (not a classic protection rule; the
    job cannot see those). Require a pull request with 1 approval and code owner
    review, **dismiss stale approvals when new commits are pushed** (otherwise a
    commit added after your review merges on your old approval), block force
-   pushes, restrict deletions, and leave the bypass list **empty**, without the
-   owner exception that `.github/CODEOWNERS` mentions for `main`. The job cannot
-   read the bypass list, so check it yourself. Do not require the `validate`
+   pushes, restrict deletions, and leave the bypass list **empty**, also for the
+   owner. The job cannot read the bypass list, so check it yourself. Do not require the `validate`
    check: it runs only for infrastructure changes. Lock
    `staging-novu-ci-20261005` too: it already deploys production. Then merge
    this pull request. Before the lock, merge or close the other open pull
@@ -282,28 +300,63 @@ Do these in order. Stop at the first one you cannot do.
      -backend-config="bucket=health-identity-tfstate-a9a5ea0aaedf638c8a164acb43" \
      -backend-config="key=health-identity/github-apply/terraform.tfstate" \
      -backend-config="region=eu-west-1" -backend-config="encrypt=true" -backend-config="use_lockfile=true"
-   terraform plan -var open_until=<UTC time, such as 2027-02-01T12:00:00Z> -out=roles.tfplan
+   terraform plan -out=roles.tfplan
    terraform apply roles.tfplan
    rm roles.tfplan
    ```
 
    Expect **9 to add, 0 to change, 0 to destroy**: two roles, and seven policies
-   and attachments on them. Stop on anything else. After `open_until`, AWS
-   refuses both roles; without it, the default is already in the past. A short
-   window (a few hours for each apply) is the safest way to run this.
+   and attachments on them. Stop on anything else. Both roles are created
+   **closed**: AWS refuses them until you open them ("Opening the roles for one
+   apply" below).
 7. **Add three repository variables.** The names are
    `PRODUCTION_INFRASTRUCTURE_PLAN_ROLE_ARN` and
    `PRODUCTION_INFRASTRUCTURE_APPLY_ROLE_ARN` (from `terraform output
    role_arns`), and last `PRODUCTION_INFRASTRUCTURE_APPLY_ENABLED` = `true`.
-8. **Test it.** First, a run with nothing to change: expect "Nothing to apply".
+8. **Test it.** Open the roles, and close them after the tests. First, a run
+   with nothing to change: expect "Nothing to apply".
    Do this straight after a CloudShell apply of the same `dev` commit, with no
    backend release in between; otherwise the plan is not empty and the run may
    rightly say `CHANGES_NEED_CLOUDSHELL`. Then one harmless alarm change.
 
+#### Opening the roles for one apply, and closing them
+
+The roles stay closed between applies. The owner opens them for a few hours
+before a run, and closes them after it. In CloudShell, on the newest commit of
+`dev`:
+
+```bash
+cd infra/github-apply
+terraform init -reconfigure -lockfile=readonly \
+  -backend-config="bucket=health-identity-tfstate-a9a5ea0aaedf638c8a164acb43" \
+  -backend-config="key=health-identity/github-apply/terraform.tfstate" \
+  -backend-config="region=eu-west-1" -backend-config="encrypt=true" -backend-config="use_lockfile=true"
+terraform plan -var open_until=$(date -u -d '+6 hours' +%Y-%m-%dT%H:%M:%SZ) -out=roles.tfplan
+terraform apply roles.tfplan
+rm roles.tfplan
+```
+
+Expect **0 to add, 2 to change, 0 to destroy**: the date in the trust policy of
+the two roles, and nothing else. Stop on anything else. Terraform refuses a date
+more than 7 days ahead. The roles must still be open when the owner presses
+Approve, because the apply signs in to AWS after that.
+
+To close them, run the same block with this plan line instead, without
+`open_until`:
+
+```bash
+terraform plan -out=roles.tfplan
+```
+
+Expect 0 to add, 2 to change, 0 to destroy again. Then `terraform output
+open_until` shows `2000-01-01T00:00:00Z`, and AWS refuses new sessions. One
+already started lasts at most 2 hours. If you forget, AWS closes them at
+`open_until` by itself.
+
 #### Using it
 
-The coordinator starts it with their own account. `terraform.yml` is not on the
-default branch, so GitHub shows no "Run workflow" button; the API works:
+First open the roles (above). The coordinator then starts the run with their own
+account. `terraform.yml` is not on the default branch, so GitHub shows no "Run workflow" button; the API works:
 
 ```bash
 gh api repos/D-Eminence/hid-system/actions/workflows/terraform.yml/dispatches \
@@ -313,9 +366,10 @@ gh api repos/D-Eminence/hid-system/actions/workflows/terraform.yml/dispatches \
 The owner then opens the run, reads the list, checks what was merged to `dev`
 since the last apply, and reads the full plan in CloudShell with the command
 below. Then Review deployments, Approve. To say no, press Reject. **Never cancel
-a run after Approve**: GitHub kills Terraform within seconds, so the change can
-be half done and Terraform's state lock left behind. The job's time limit (110
-minutes) does the same.
+a run after Approve**: the change can be half done. Terraform gets 3.5 seconds to
+save its state and free its lock, because GitHub ends the job soon after; if that
+is not enough, the lock is left behind. The job's time limit (110 minutes) does
+the same.
 
 ```bash
 aws s3 cp s3://health-identity-tfstate-a9a5ea0aaedf638c8a164acb43/health-identity/production/apply-runs/<run id>/plan.txt -
@@ -326,8 +380,7 @@ aws s3 cp s3://health-identity-tfstate-a9a5ea0aaedf638c8a164acb43/health-identit
 - Fast: delete the variable `PRODUCTION_INFRASTRUCTURE_APPLY_ENABLED`. New runs
   then stop; also reject any run already waiting for Approve. This is a switch,
   not a lock: a collaborator may be able to set it.
-- In AWS: apply `infra/github-apply` again without `open_until`. New sessions
-  are refused at once; one already started lasts at most 2 hours.
+- In AWS: close the roles, as above. New sessions are refused at once.
 - To cut off a running session as well: in the IAM console, open the role,
   "Revoke sessions". That can leave an apply half done.
 
@@ -338,7 +391,10 @@ aws s3 cp s3://health-identity-tfstate-a9a5ea0aaedf638c8a164acb43/health-identit
   start a new run. `AWS_ConditionalCheckFailedException` means the lease was
   taken: wait for the release that has it. If the page says a Terraform run
   still holds it, do steps 2 and 3 of the next section first. For
-  `TERRAFORM_FAILED`, read `plan.txt` or `apply.txt`. A cancelled plan can leave
+  `TERRAFORM_FAILED` and `UNEXPECTED_FAILURE`, read `plan.txt` or `apply.txt`; the
+  last line names the error. If the page says the number of tasks of a service
+  changed, autoscaling acted after the plan: a new run shows what is true now.
+  A cancelled plan can leave
   Terraform's state lock behind: see step 4 of the next section.
 - **"The apply did NOT finish"**: do not re-run. Part of it may be live, and the
   lease may still be held, which stops backend releases. Follow the next section
@@ -356,6 +412,10 @@ aws s3 cp s3://health-identity-tfstate-a9a5ea0aaedf638c8a164acb43/health-identit
   it.
 - **Treat both roles as powerful.** They can read the state, and the apply role
   can change what production runs. That is why `open_until` exists: keep it short.
+- **The apply role may hand ECS every role that this stack's task definitions
+  already use, the database migration's included.** Registering a task definition
+  needs that. So treat the apply role as able to reach what those roles can; the
+  script's checks and the review of `dev` set the limit.
 - **Keep the list of people with write access short.** They can start and cancel
   runs, and a planning run holds the release lease for some minutes.
 
@@ -374,6 +434,7 @@ access or stops the plan; the fifth would show up as a stopped apply.
 - The coordinator's token may start workflows.
 - The apply role's write actions are all that Terraform needs for the listed
   changes. Test with one alarm first, then one service.
+- GitHub's signals when a run is cancelled. The timing was tested with stand-ins.
 
 ### If a helper apply stops part-way
 
@@ -396,7 +457,8 @@ written; use `python3` if `python` is not found.
    do "If the apply stops part-way" under item 2 of "AWS cost" below.
 2. Make sure nothing is still running: no `terraform` or `python` process of
    the helper on your machine (`Get-Process terraform, python -ErrorAction
-   SilentlyContinue`), no other operator running the helper, and no unfinished
+   SilentlyContinue`; Terraform can go on after the helper's window was closed), no
+   other operator running the helper, and no unfinished
    "Terraform checks and apply" run on GitHub. Wait three
    minutes after the helper stopped: the release below refuses a lease that is
    still being renewed.

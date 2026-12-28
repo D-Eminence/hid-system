@@ -29,6 +29,10 @@ variable "open_until" {
     condition     = can(regex("^20[0-9]{2}-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9]Z$", var.open_until)) && can(formatdate("YYYY", var.open_until))
     error_message = "open_until must be a UTC time such as 2027-02-01T12:00:00Z."
   }
+  validation {
+    condition     = try(timecmp(var.open_until, timeadd(plantimestamp(), "168h")) <= 0, false)
+    error_message = "open_until may be at most 7 days ahead."
+  }
 }
 
 locals {
@@ -124,7 +128,8 @@ locals {
 
   # ---- Apply role only ----
   # One entry for each resource type in CHANGES (infra/terraform/scripts/production_apply_job.py);
-  # test_production_apply_job.py fails if the two lists differ. A type added here also
+  # test_production_apply_job.py fails if the two lists differ. The script also limits which
+  # settings may change, which AWS cannot do. A type added here also
   # needs a reviewed change there, and the owner's CloudShell apply of this root.
   change_writes = {
     aws_cloudwatch_log_metric_filter = [
@@ -137,7 +142,8 @@ locals {
       { Effect = "Allow", Action = "ecs:UpdateService", Resource = "arn:aws:ecs:${local.arn_suffix}:service/hid-production/hid-production-*" },
     ]
     aws_ecs_task_definition = [
-      # Not limited to a family in AWS (as for the backend deploy role); the job checks the family.
+      # Not limited to a family here (as for the backend deploy role). The job itself refuses
+      # anything but a released image and environment variables in an existing family.
       { Effect = "Allow", Action = "ecs:RegisterTaskDefinition", Resource = "*" },
       { Effect = "Allow", Action = "ecs:TagResource", Resource = "arn:aws:ecs:${local.arn_suffix}:task-definition/*",
       Condition = { StringEquals = { "ecs:CreateAction" = "RegisterTaskDefinition" } } },

@@ -61,6 +61,7 @@ jobs:
       outcome: ${{ steps.plan.outputs.outcome }}
       review_sha256: ${{ steps.plan.outputs.review_sha256 }}
       prepared_at: ${{ steps.plan.outputs.prepared_at }}
+      task_counts: ${{ steps.plan.outputs.task_counts }}
       manifest: ${{ steps.plan.outputs.manifest }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
@@ -99,6 +100,7 @@ jobs:
       MANIFEST: ${{ needs.prepare.outputs.manifest }}
       REVIEW_SHA256: ${{ needs.prepare.outputs.review_sha256 }}
       PREPARED_AT: ${{ needs.prepare.outputs.prepared_at }}
+      TASK_COUNTS: ${{ needs.prepare.outputs.task_counts }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:

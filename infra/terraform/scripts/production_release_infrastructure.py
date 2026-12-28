@@ -12,7 +12,9 @@ SHA-256 and writes nothing; a second run with that SHA-256 writes them.
 import argparse
 import copy
 import json
+import os
 import pathlib
+import signal
 import subprocess
 import tempfile
 import time
@@ -95,13 +97,36 @@ def settled_backend(aws,lease):
     raise ReleaseError('INFRASTRUCTURE_RUNTIME_NOT_SETTLED')
 
 
+# Seconds a cancelled Terraform has to save its state and free its lock. A second Ctrl-C ends
+# it at once. production_apply_job.py sets less, because GitHub allows only a few seconds.
+INTERRUPT_WAIT = 60
+
+
 def terraform(*args, output=False):
+    pipe = subprocess.PIPE if output else None
     try:
-        result = subprocess.run(['terraform',*args],cwd=ROOT,capture_output=output,text=True,timeout=3600)
+        # In its own session: Ctrl-C in a terminal reaches every process of the session, and
+        # Terraform gives up without saving when it is interrupted twice. stop() tells it once.
+        child = subprocess.Popen(['terraform',*args],cwd=ROOT,stdout=pipe,stderr=pipe,text=True,start_new_session=True)
     except OSError as error:
         raise ReleaseError('TERRAFORM_UNAVAILABLE') from error
-    require(result.returncode == 0,'TERRAFORM_FAILED')
-    return json.loads(result.stdout) if output else None
+    try:
+        stdout, _ = child.communicate(timeout=3600)
+    except BaseException:
+        stop(child)
+        raise
+    require(child.returncode == 0,'TERRAFORM_FAILED')
+    return json.loads(stdout) if output else None
+
+
+def stop(child):
+    """Interrupt Terraform, wait while it saves its state and frees its lock, then end it."""
+    try:
+        # Windows has no session to start: its console has already told Terraform.
+        if os.name == 'posix': child.send_signal(signal.SIGINT)
+        child.communicate(timeout=INTERRUPT_WAIT)
+    except (subprocess.TimeoutExpired, KeyboardInterrupt): pass
+    finally: child.kill(); child.wait()
 
 
 def registered_task_definitions():
@@ -115,8 +140,8 @@ def registered_task_definitions():
 
 
 def run(mode, var_file, manifest, accepted_hash=None, inspect=None):
-    # `inspect` (used by production_apply_job.py) sees the plan JSON before anything is
-    # written or changed, and refuses it by raising. It can only add a refusal.
+    # `inspect` (used by production_apply_job.py) sees the plan JSON and the release index before
+    # anything is written or changed, and refuses by raising. It can only add a refusal.
     require(pathlib.Path(var_file).is_file(), 'ENVIRONMENT_INPUT_REQUIRED')
     if mode == 'apply':
         require(accepted_hash == file_sha(manifest), 'EXPLICIT_REVIEWED_MANIFEST_HASH_REQUIRED')
@@ -141,7 +166,7 @@ def run(mode, var_file, manifest, accepted_hash=None, inspect=None):
                 '-var-file='+str(inputs),'-out='+str(saved))
             plan = terraform('show','-json',str(saved),output=True)
             digest = fingerprint(plan)
-            if inspect: inspect(plan)
+            if inspect: inspect(plan,index)
             if mode == 'plan':
                 atomic_json(manifest,{'schema':'hid.infrastructure-review/v1','environment':'production',
                     'index_version_id':meta['VersionId'],'index_sha256':sha(canonical(index)),

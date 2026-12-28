@@ -41,12 +41,19 @@ run "closed_by_default_and_pinned_to_one_workflow" {
 
 run "opens_only_until_the_date_given" {
   command = plan
-  variables { open_until = "2027-02-01T12:00:00Z" }
+  # An hour inside the limit of 7 days, so the clock cannot change the result.
+  variables { open_until = timeadd(timestamp(), "167h") }
   assert {
-    condition = alltrue([for role in aws_iam_role.job :
-    jsondecode(role.assume_role_policy).Statement[0].Condition.DateLessThan["aws:CurrentTime"] == "2027-02-01T12:00:00Z"])
+    condition = output.open_until != "2000-01-01T00:00:00Z" && alltrue([for role in aws_iam_role.job :
+    jsondecode(role.assume_role_policy).Statement[0].Condition.DateLessThan["aws:CurrentTime"] == output.open_until])
     error_message = "Both roles must stop at the owner's date."
   }
+}
+
+run "refuses_to_stay_open_for_more_than_a_week" {
+  command = plan
+  variables { open_until = timeadd(timestamp(), "169h") }
+  expect_failures = [var.open_until]
 }
 
 run "refuses_a_date_aws_could_misread" {
@@ -92,7 +99,7 @@ run "the_apply_role_is_limited" {
   assert {
     condition = [for s in jsondecode(aws_iam_role_policy.changes.policy).Statement : s.Action if contains(flatten([s.Resource]), "*")
     ] == ["ecs:RegisterTaskDefinition"]
-    error_message = "Only RegisterTaskDefinition, which AWS cannot limit, may name every resource."
+    error_message = "Only RegisterTaskDefinition may name every resource."
   }
 
   assert {
