@@ -74,8 +74,9 @@ export function finding(m, code, reason) {
 }
 
 // The per-finding half of scripts/assess-staging-runtime.py assess(), which the
-// production gate runs: exact CVE, package and version, never Critical, and a
-// per-finding expires_at that must be timezone-aware and still in the future.
+// production gate runs: exact CVE, package and version, never Critical, no entry
+// still awaiting owner approval, and a per-finding expires_at that must be
+// timezone-aware and still in the future.
 // { code, reason }, or null when the assessment may cover the finding.
 function gap(m, policy, now) {
   if (m.vulnerability.severity === 'Critical')
@@ -83,6 +84,8 @@ function gap(m, policy, now) {
   const entry = (policy?.findings ?? []).find(f => f.id === m.vulnerability.id
     && f.packages?.includes(m.artifact.name) && f.versions?.[m.artifact.name] === m.artifact.version);
   if (!entry) return { code: 'NOT_ASSESSED', reason: 'no approved assessment for this CVE, package and version' };
+  if (String(entry.rationale ?? '').includes('PENDING OWNER APPROVAL'))
+    return { code: 'NOT_ASSESSED', reason: 'its assessment awaits owner approval' };
   if ('expires_at' in entry && !(typeof entry.expires_at === 'string'
     && /(Z|[+-]\d{2}:\d{2})$/.test(entry.expires_at) && now < Date.parse(entry.expires_at)))
     return { code: 'ASSESSMENT_EXPIRED', reason: `its approved assessment expired at ${entry.expires_at}` };
