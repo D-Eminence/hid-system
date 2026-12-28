@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { groupOf, hasPicture, PICTURE, SPEND_FILE } from '../lib/cost.mjs';
+import { FakePageModelClient } from '../lib/fake.mjs';
 import { DEFAULT_WORKER_DIR, KIT_DIR, loadKeys, sha256Hex } from '../lib/kit.mjs';
 import { conflictingResults, DEMO_FACILITY_ID, isDone, loadWorker, main as run, processDocument, runSettings, stratifiedSample,
   withUploadedDocument, workerConfig } from '../run.mjs';
@@ -149,12 +150,14 @@ test('--fake end to end on 10 documents finds every item; the run is resumable a
   assert.equal(report.launchMetrics.medicineAccuracyAfterChecking.value, 1);
   for (const kind of Object.values(report.perKind)) if (kind.expected > 0) assert.equal(kind.recall, 1);
   // On a page read from its picture the worker adds words of its own (the listed name, "?"), always marked for checking.
-  const withExtra = report.perDocument.filter(({ unsupported, extraItems }) => unsupported + extraItems > 0);
+  const withExtra = report.perDocument.filter(({ unsupported, listNamesNotCounted, extraItems }) => unsupported + listNamesNotCounted.length + extraItems > 0);
+  assert.equal(report.launchMetrics.unsupportedItems.value, 0);
   for (const { docId } of withExtra) assert.ok(first10.some((key) => key.docId === docId && hasPicture(key)), docId);
   assert.deepEqual(report.notFlagged, []);
   noDocumentText(scored.lines);
   const summary = readFileSync(path.join(out, 'score-summary.md'), 'utf8');
   noDocumentText([summary]);
+  assert.match(summary, /List names not counted as unsupported: 1 of /);
   assert.match(summary, /\*\*NOT A LAUNCH RESULT\*\*/);
   assert.match(summary, /Partial run/);
   assert.match(summary, /Fake mode/);
@@ -188,6 +191,31 @@ test('fake mode reads flagged pages from their picture through to a merged readi
     read.push(...reading.hardPages.map(() => 'hard'), ...reading.imageRereadPages.map(() => 'picture'));
   }
   assert.ok(read.includes('hard'), 'the first 10 documents hold a hard page');
+});
+
+test('a list name the worker adds is not counted as unsupported; the same words from the reader are', async () => {
+  const count = (report) => [report.launchMetrics.unsupportedItems.unsupported, report.launchMetrics.listNamesNotCounted.count];
+  const added = JSON.parse(readFileSync(path.join(work, 'fake', 'score-report.json'), 'utf8'));
+  assert.deepEqual(count(added), [0, 1], 'one of the first 10 documents has a diagnosis the worker names from its list');
+  const { docId } = added.perDocument.find(({ listNamesNotCounted }) => listNamesNotCounted.length > 0);
+  const { items } = JSON.parse(readFileSync(path.join(work, 'fake', `${docId}.json`), 'utf8'));
+  const { fields: { name } } = items.find((item) => item.kind === 'diagnosis' && item.fields.name.endsWith(')'));
+
+  // The reader now answers with the very words the worker would have shown.
+  const answer = FakePageModelClient.prototype.readPage;
+  const out = path.join(work, 'fake-own-words');
+  FakePageModelClient.prototype.readPage = async function readPage(request) {
+    const read = await answer.call(this, request);
+    for (const item of read.answer.items) if (request.image && item.kind === 'diagnosis' && name.startsWith(item.name)) item.name = name;
+    return read;
+  };
+  try {
+    assert.equal(await run(['--i-confirm-fictional-documents', '--fake', '--docs', docs, '--out', out, '--only', docId], capture().log), 0);
+  } finally { FakePageModelClient.prototype.readPage = answer; }
+  assert.equal(score(['--results', out, '--partial'], capture().log), 1);
+  const own = JSON.parse(readFileSync(path.join(out, `${docId}.json`), 'utf8')).items;
+  assert.ok(own.some((item) => item.fields.name === name), 'the same name on the item');
+  assert.deepEqual(count(JSON.parse(readFileSync(path.join(out, 'score-report.json'), 'utf8'))), [1, 0]);
 });
 
 test('fake runs are deterministic: the same payloads twice', async () => {

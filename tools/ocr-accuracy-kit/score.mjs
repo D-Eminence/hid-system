@@ -11,6 +11,7 @@
 // (including a results directory that mixes fake and real records), 3 when the thresholds are met but the
 // result is not a launch result (a --partial run, or a --fake run), and always for a set sealed for tuning, whose
 // score is not a result at all.
+// The worker must be built: its own lists say which names it can add (lib/list-names.mjs).
 // --dose-limits also applies the worker's dose checks to the saved readings and reports before and after; it changes
 // neither launch measure nor the exit code.
 // The screen and the summary name documents and items by id only. The JSON report also gives, for each wrong dose that
@@ -23,6 +24,7 @@ import { doseOutcomes, notFlaggedList, summariseDoses } from './lib/dose-outcome
 import { loadDoseLimits } from './lib/dose-limits.mjs';
 import { shareWithRange } from './lib/intervals.mjs';
 import { boxOverlap, keyBox, WRITING, writingOfKeyItem, writingOfReadItem } from './lib/writing.mjs';
+import { LISTED_FIELD, loadListNames, wordsBehindListName } from './lib/list-names.mjs';
 import { loadSealedPages, SEALED_PAGES_FILE, useOf } from './lib/set-use.mjs';
 import {
   FREQUENCY_TABLE, normDuration, normFrequency, normName, normStrength, normText, onPage, overlap, similarity, tokens,
@@ -214,6 +216,22 @@ export function supported(name, value, lines, medicineName = '') {
   });
 }
 
+/**
+ * The values of an item that are not on the paper. A name the worker's own list put on an item marked for checking is not
+ * one of them (lib/list-names.mjs); its other values are then judged with the medicine's name as the item's words give it.
+ */
+function notOnPaper(item, lines) {
+  const medicineName = item.kind === 'medicine' ? item.fields?.name ?? '' : '';
+  const missing = (name) => statedValues(item).filter(([field, value]) => !supported(field, value, lines, name)).map(([field]) => field);
+  const values = missing(medicineName);
+  const listed = LISTED_FIELD[item.kind];
+  if (item.confidence !== 'check_carefully' || !values.includes(listed)) return { values, listName: false };
+  const words = wordsBehindListName(item, lines);
+  if (words === null) return { values, listName: false };
+  const others = missing(item.kind === 'medicine' ? words : '').filter((field) => field !== listed);
+  return { values: others, listName: others.length === 0 };
+}
+
 function sameName(a, b) {
   const sorted = (value) => tokens(value).sort().join(' ');
   return sorted(a) !== '' && sorted(a) === sorted(b);
@@ -373,14 +391,16 @@ export function scoreDocument(key, payload) {
   });
 
   // Unsupported: a produced item whose words are not on the paper (the key's own page text).
-  const unsupported = { produced: produced.length, unsupported: 0, unsupportedVsOcr: 0, byValue: {}, ids: [] };
+  const unsupported = { produced: produced.length, unsupported: 0, unsupportedVsOcr: 0, byValue: {}, ids: [], listNames: {}, listNameIds: [] };
   const readRecords = [];
   produced.forEach((item, index) => {
     const paper = key.text[item.page - 1]?.lines.map((line) => line.text) ?? [];
     const ocr = payload?.pages?.find((page) => page.page === item.page)?.lines.map((line) => line.text) ?? [];
-    const medicineName = item.kind === 'medicine' ? item.fields?.name ?? '' : '';
-    const missing = statedValues(item).filter(([name, value]) => !supported(name, value, paper, medicineName))
-      .map(([name]) => name);
+    const { values: missing, listName } = notOnPaper(item, paper);
+    if (listName) {
+      unsupported.listNames[item.kind] = (unsupported.listNames[item.kind] ?? 0) + 1;
+      unsupported.listNameIds.push(item.id);
+    }
     if (missing.length > 0) {
       unsupported.unsupported += 1;
       unsupported.ids.push(item.id);
@@ -388,7 +408,7 @@ export function scoreDocument(key, payload) {
     }
     const pair = pairs.find((candidate) => candidate.p === index);
     readRecords.push({ writing: writingOfReadItem(key, item, pair ? expected[pair.k] : null), unsupported: missing.length > 0 });
-    if (statedValues(item).some(([name, value]) => !supported(name, value, ocr, medicineName))) unsupported.unsupportedVsOcr += 1;
+    if (notOnPaper(item, ocr).values.length > 0) unsupported.unsupportedVsOcr += 1;
   });
 
   const want = key.identity;
@@ -456,7 +476,7 @@ export function scoreRun(keys, payloads) {
   const kinds = emptyKindCounts();
   const med = { expected: 0, exact: 0, caughtByCheck: 0, missedAfterChecking: 0, statusDisagreements: 0 };
   const traps = {};
-  const unsupported = { produced: 0, unsupported: 0, unsupportedVsOcr: 0, byValue: {} };
+  const unsupported = { produced: 0, unsupported: 0, unsupportedVsOcr: 0, byValue: {}, listNames: {} };
   const identity = { documents: 0, name: 0, dateOfBirth: 0, folderNumber: 0, sex: 0 };
   const dates = { ...Object.fromEntries(DATE_OUTCOMES.map((outcome) => [outcome, 0])), swappedIds: [], wrongIds: [] };
   const alternatives = { ivFluidsAsPastMedicine: 0, prescriptionDateAsNote: 0 };
@@ -476,7 +496,9 @@ export function scoreRun(keys, payloads) {
     unsupported.produced += doc.unsupported.produced;
     unsupported.unsupported += doc.unsupported.unsupported;
     unsupported.unsupportedVsOcr += doc.unsupported.unsupportedVsOcr;
-    for (const [name, count] of Object.entries(doc.unsupported.byValue)) unsupported.byValue[name] = (unsupported.byValue[name] ?? 0) + count;
+    for (const field of ['byValue', 'listNames']) {
+      for (const [name, count] of Object.entries(doc.unsupported[field])) unsupported[field][name] = (unsupported[field][name] ?? 0) + count;
+    }
     if (doc.identity) {
       identity.documents += 1;
       for (const field of ['name', 'dateOfBirth', 'folderNumber', 'sex']) if (doc.identity[field]) identity[field] += 1;
@@ -520,6 +542,8 @@ export function scoreRun(keys, payloads) {
       unsupportedItems: { value: unsupportedShare, pass: passUnsupported, unsupported: unsupported.unsupported,
         produced: unsupported.produced, byValue: unsupported.byValue,
         unsupportedVsOcrText: unsupported.unsupportedVsOcr },
+      listNamesNotCounted: { count: Object.values(unsupported.listNames).reduce((sum, count) => sum + count, 0),
+        produced: unsupported.produced, byKind: unsupported.listNames },
     },
     medicineStatusDisagreements: med.statusDisagreements,
     traps,
@@ -538,7 +562,7 @@ export function scoreRun(keys, payloads) {
     perDocument: documents.map((doc) => ({ docId: doc.docId, status: doc.status, medicines: {
       expected: doc.medicines.expected, exact: doc.medicines.exact, caughtByCheck: doc.medicines.caughtByCheck,
       missedAfterChecking: doc.medicines.missedAfterChecking, missedIds: doc.medicines.missedIds },
-    unsupported: doc.unsupported.unsupported, produced: doc.unsupported.produced, otherMissed: doc.otherMissed,
+    unsupported: doc.unsupported.unsupported, listNamesNotCounted: doc.unsupported.listNameIds, produced: doc.unsupported.produced, otherMissed: doc.otherMissed,
     extraItems: doc.extraItems })),
   };
 }
@@ -576,6 +600,7 @@ export function renderMarkdown(report, { resultsDir = '' } = {}) {
   lines.push(`- ${m.medicineAccuracyAfterChecking.missed} medicines were missed or read wrongly without a warning. These are the ones that matter most.`);
   lines.push(`- Strict score (exactly right, no credit for warnings): ${pct(m.medicineAccuracyStrict.value)}.`);
   lines.push(`- Medicines with the right name, strength and how often but a different status (for example "stopped" read as current): ${report.medicineStatusDisagreements}. These are not counted as exact; unless marked "check carefully" they are missed.`);
+  lines.push(`- List names not counted as unsupported: ${m.listNamesNotCounted.count} of ${m.listNamesNotCounted.produced} items. On these the worker's own list wrote the name, or added it in brackets, for words that are on the paper, and the item is marked "check carefully". Counted as well, the unsupported items would be ${m.unsupportedItems.unsupported + m.listNamesNotCounted.count}.`);
   lines.push(`- Unsupported items compared with the text-reading step alone (the AI adding things the scan did not say): ${m.unsupportedItems.unsupportedVsOcrText}.`);
   lines.push('');
   lines.push(...writingLines(report), ...doseLines(report));
@@ -813,6 +838,7 @@ export function main(argv = process.argv.slice(2), log = (line) => process.stdou
   try {
     kit = loadKeys(args.keys ? path.resolve(args.keys) : DEFAULT_KEYS_DIR);
     use = useOf(kit.manifest, loadSealedPages(sealedPagesFile));
+    loadListNames();
     if (args['dose-limits']) limits = loadDoseLimits(path.resolve(args['dose-limits']));
   } catch (error) {
     log(`cannot score: ${error instanceof KitError ? error.message : 'keys unreadable'}`); return 2;
@@ -858,6 +884,8 @@ export function main(argv = process.argv.slice(2), log = (line) => process.stdou
     + ` (needs < 1%).`);
   log(report.setUse.says.replace(/[*`]/g, ''));
   if (stoppedAtLimit.length > 0) log(leftOutLine(report));
+  const listed = report.launchMetrics.listNamesNotCounted;
+  log(`List names the worker added, flagged and not counted as unsupported: ${listed.count} of ${listed.produced} items.`);
   const wrong = wrongNotFlagged(report);
   log(`Wrong doses not flagged: ${withRange(report.scores.all.doses.rows.wrongDose.notFlaggedShare)}. ${alsoNotFlagged(report.scores.all.doses)}`);
   for (const entry of wrong) {

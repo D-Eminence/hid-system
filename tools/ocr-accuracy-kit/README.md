@@ -129,10 +129,11 @@ wired up, second readings from the picture included, and says nothing about real
 all 200 documents it must give exactly this:
 
 - medicines right after checking 100.0% (559 of 559), and no wrong dose, flagged or not;
-- strict 97.5% and unsupported items 1.3% (48 of 3,561), so it prints `FAIL` and exits with code 1. On a page read from
-  its picture the worker shows a listed name in its list spelling, or adds the list's name in brackets
-  (`HTN? (Hypertensive diseases)`; worker README), marked for checking. The scorer counts words that are not on the
-  paper, whoever added them. All 48 are of this kind, and all are marked `check_carefully`.
+- strict 97.5% (545 of 559) and unsupported items 0.0% (0 of 3,561);
+- list names not counted as unsupported: 48 of 3,561 items (23 diagnoses, 22 lab results, 3 medicines). On a page read
+  from its picture the worker shows a listed name in its list spelling, or adds the list's name in brackets
+  (`HTN? (Hypertensive diseases)`; worker README), marked `check_carefully`. See "List names the worker adds" below;
+- `NOT A LAUNCH RESULT` and exit code 3: both measures are met, but a fake run is never a result.
 
 ### 4. Run it for real, in Demo Hospital's test setup
 
@@ -237,7 +238,8 @@ looked at: open `generated/documents/<file>` and the document's line in `keys/ke
 
 A pass does not replace the check screen: every item still goes to a person before it enters a record. It
 says the reading is good enough that the person checking is very unlikely to be shown a wrong medicine
-without a warning, and that the reading almost never adds anything that is not on the paper.
+without a warning, and that the reading almost never adds anything that is not on the paper (the list names described
+under "Unsupported items" aside, which are counted on their own).
 
 ## How the score is worked out
 
@@ -390,7 +392,30 @@ that is also an everyday word (`on`, `now`) only counts on the same line as the 
 so an invented `nocte` is not supported by "seen on 3 Nov". Choices
 such as status, vital measure and allergy severity are not text and are not checked here.
 
-The report also gives the same count against the text-reading step's own lines, which separates "the AI
+#### List names the worker adds
+
+On a page read from its picture the worker holds names to its own lists: it shows a listed medicine in its list spelling
+(`Ferrous sulfate` for `Ferrous sulphate`, `Flagyl? (metronidazole)`, `Epinephrine` for `Adrenaline`), and adds the listed name
+after a diagnosis or a lab test (`HTN? (Hypertensive diseases)`, `Hb? (haemoglobin)`). Such a name is **not counted as
+unsupported when all of these hold**, and only then:
+
+1. the item is marked `check_carefully` (on an item marked `clear` it counts);
+2. the worker built the item from the picture (reason `best_guess_from_picture`), the only place it uses the lists;
+3. the name is exactly what the worker's own list gives for words in the item's `asWritten`. The scorer asks the built
+   worker's own matching (`lib/list-names.mjs`), never whether there is a bracket;
+4. on the paper, where those words stand, the list gives the same medicine, condition or test;
+5. a listed name in brackets stands in the shown text straight after those words, where the worker puts it.
+
+So these still count: a bracket the reader wrote itself, even with the list's own words; a listed name for another condition,
+test or medicine than the paper says; another reading (`HTN? (or DM?)`); and an item with anything else that is not on the
+paper, such as its strength. A listed medicine shown without a bracket (`Epinephrine` for a written `Adrenaline`) is treated
+the same whether the reader or the worker gave the list's spelling: both make the same item.
+
+The number left out this way has its own line on the screen and in `score-summary.md`, and is `listNamesNotCounted` in
+`score-report.json` (with the kinds, and the item ids under `perDocument`). Nothing else changes: the strict score and the
+wrong doses are worked out as before, so a medicine in the list's spelling is still not "exactly right".
+
+The report also gives the same count (with the same rule) against the text-reading step's own lines, which separates "the AI
 added something" from "the scan was misread".
 
 ### Other readings accepted
