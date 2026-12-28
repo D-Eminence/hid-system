@@ -1,0 +1,21 @@
+# HID sole-owner governance: D-Eminence approves contributor changes.
+# This file only names the reviewer. A branch's ruleset decides whether the review is required
+# and who may skip it. Dev needs such a ruleset, with no exceptions, before the GitHub apply job
+# is switched on (infra/DEVOPS_HANDOVER.md, section 4, "Owner: one-time setup", step 2).
+# This file becomes effective only when installed on the target base branch.
+*                                   @D-Eminence
+/.github/                           @D-Eminence
+/release/                           @D-Eminence
+/tools/tuf-release/                  @D-Eminence
+/infra/                             @D-Eminence
+/scripts/                           @D-Eminence
+/services/ehr-api/database/          @D-Eminence
+/services/ehr-api/scripts/           @D-Eminence
+/apps/ehr/scripts/                  @D-Eminence
+/apps/ehr/public/service-worker.js  @D-Eminence
+/apps/ehr/src/release-service-worker.ts @D-Eminence
+/docs/TUF-*                         @D-Eminence
+/CODEX.md                           @D-Eminence
+/.gitignore                         @D-Eminence
+/package.json                       @D-Eminence
+**/package-lock.json                @D-Eminence

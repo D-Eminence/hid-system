@@ -1,17 +1,17 @@
-name: Terraform checks and plan
+name: Terraform checks and apply
 
 on:
   pull_request:
     paths:
       - "infra/terraform/**"
+      - "infra/github-apply/**"
       - ".github/workflows/terraform.yml"
+      - ".github/workflows/production-infrastructure.yml"
   workflow_dispatch:
     inputs:
-      environment:
-        description: Environment to plan
-        type: choice
+      commit:
+        description: The newest commit on dev, in full (40 characters)
         required: true
-        options: [development, staging, production]
 
 permissions:
   contents: read
@@ -54,18 +54,13 @@ jobs:
       - run: terraform test
         working-directory: infra/terraform
 
-  plan:
-    if: github.event_name == 'workflow_dispatch'
-    needs: validate
+  # The infra/github-apply root: the two AWS roles of the apply job. Validated
+  # here; only the owner applies it, from CloudShell.
+  apply-roles:
     runs-on: ubuntu-latest
-    # Never empty: on pull_request this job is skipped and inputs are empty.
-    environment: ${{ inputs.environment || 'development' }}
-    permissions:
-      contents: read
-      id-token: write
     defaults:
       run:
-        working-directory: infra/terraform
+        working-directory: infra/github-apply
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
@@ -79,35 +74,24 @@ jobs:
           echo "${TERRAFORM_SHA256}  $RUNNER_TEMP/terraform.zip" | sha256sum -c -
           unzip -q -o "$RUNNER_TEMP/terraform.zip" -d "$RUNNER_TEMP/terraform-cli"
           echo "$RUNNER_TEMP/terraform-cli" >> "$GITHUB_PATH"
-      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a
-        with:
-          role-to-assume: ${{ secrets.AWS_TERRAFORM_ROLE_ARN }}
-          aws-region: ${{ vars.AWS_REGION }}
-      - name: Initialize remote state
-        run: |
-          terraform init \
-            -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}" \
-            -backend-config="key=health-identity/${{ inputs.environment }}/terraform.tfstate" \
-            -backend-config="region=${{ vars.AWS_REGION }}" \
-            -backend-config="encrypt=true" \
-            -backend-config="use_lockfile=true"
-      - name: Write environment variables
-        env:
-          TFVARS: ${{ secrets.TFVARS }}
-        run: printf '%s' "$TFVARS" > "environments/${{ inputs.environment }}.tfvars"
-      - name: Plan
-        env:
-          ENVIRONMENT: ${{ inputs.environment }}
-          RELEASE_MANAGED: ${{ vars.STAGING_RELEASE_MANAGED }}
-          PRODUCTION_RELEASE_MANAGED: ${{ vars.PRODUCTION_RELEASE_MANAGED }}
-          RELEASE_BUCKET: ${{ vars.RELEASE_BUCKET }}
-          RELEASE_KMS_KEY_ARN: ${{ vars.RELEASE_KMS_KEY_ARN }}
-          RELEASE_LEASE_TABLE: hid-staging-deployment-leases
-        run: |
-          if [ "$ENVIRONMENT" = production ] && [ "$PRODUCTION_RELEASE_MANAGED" = true ]; then
-            python scripts/production_release_infrastructure.py plan --var-file "environments/production.tfvars" --manifest release-review.json
-          elif [ "$ENVIRONMENT" = staging ] && [ "$RELEASE_MANAGED" = true ]; then
-            python scripts/release_infrastructure.py plan --var-file "environments/staging.tfvars" --manifest release-review.json
-          else
-            terraform plan -input=false -var-file="environments/$ENVIRONMENT.tfvars" -out=deployment.tfplan
-          fi
+      - run: terraform fmt -check -recursive
+      - run: terraform init -backend=false -lockfile=readonly
+      - run: terraform validate
+      - run: terraform test
+
+  # Off by default, and never on a pull request. One run at a time; a run that
+  # waits for Approve keeps the next one waiting.
+  production:
+    if: github.event_name == 'workflow_dispatch'
+    needs: [validate, apply-roles]
+    concurrency:
+      group: production-infrastructure
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+      deployments: read
+      id-token: write
+    uses: ./.github/workflows/production-infrastructure.yml
+    with:
+      commit: ${{ inputs.commit }}

@@ -12,7 +12,9 @@ SHA-256 and writes nothing; a second run with that SHA-256 writes them.
 import argparse
 import copy
 import json
+import os
 import pathlib
+import signal
 import subprocess
 import tempfile
 import time
@@ -95,16 +97,51 @@ def settled_backend(aws,lease):
     raise ReleaseError('INFRASTRUCTURE_RUNTIME_NOT_SETTLED')
 
 
+# Seconds a stopped Terraform has to save its state and free its lock. A second Ctrl-C ends
+# it at once. production_apply_job.py sets less for a cancel: GitHub allows only a few seconds.
+STOP_WAIT = INTERRUPT_WAIT = 60
+
+
 def terraform(*args, output=False):
+    pipe = subprocess.PIPE if output else None
     try:
-        result = subprocess.run(['terraform',*args],cwd=ROOT,capture_output=output,text=True,timeout=3600)
+        # In its own session: Ctrl-C in a terminal reaches every process of the session, and
+        # Terraform gives up without saving when it is interrupted twice. stop() tells it once.
+        child = subprocess.Popen(['terraform',*args],cwd=ROOT,stdout=pipe,stderr=pipe,text=True,start_new_session=True)
     except OSError as error:
         raise ReleaseError('TERRAFORM_UNAVAILABLE') from error
-    require(result.returncode == 0,'TERRAFORM_FAILED')
-    return json.loads(result.stdout) if output else None
+    try:
+        stdout, _ = child.communicate(timeout=3600)
+    except BaseException as error:
+        stop(child, INTERRUPT_WAIT if isinstance(error, KeyboardInterrupt) else STOP_WAIT)
+        raise
+    require(child.returncode == 0,'TERRAFORM_FAILED')
+    return json.loads(stdout) if output else None
 
 
-def run(mode, var_file, manifest, accepted_hash=None):
+def stop(child, wait):
+    """Interrupt Terraform, wait while it saves its state and frees its lock, then end it."""
+    try:
+        # Windows has no session to start: its console has already told Terraform.
+        if os.name == 'posix': child.send_signal(signal.SIGINT)
+        child.communicate(timeout=wait)
+    except (subprocess.TimeoutExpired, KeyboardInterrupt): pass
+    finally: child.kill(); child.wait()
+
+
+def registered_task_definitions():
+    """Component -> the task definition revision Terraform last registered, from its state."""
+    found, modules = {}, [terraform('show','-json',output=True).get('values',{}).get('root_module',{})]
+    while modules:
+        module = modules.pop(); modules.extend(module.get('child_modules',[]))
+        found.update({r['index']:r['values']['arn'] for r in module.get('resources',[]) if r.get('mode') == 'managed'
+                      and r['type'] == 'aws_ecs_task_definition' and r['name'] == 'production'})
+    return found
+
+
+def run(mode, var_file, manifest, accepted_hash=None, inspect=None):
+    # `inspect` (used by production_apply_job.py) sees the plan JSON and the release index before
+    # anything is written or changed, and refuses by raising. It can only add a refusal.
     require(pathlib.Path(var_file).is_file(), 'ENVIRONMENT_INPUT_REQUIRED')
     if mode == 'apply':
         require(accepted_hash == file_sha(manifest), 'EXPLICIT_REVIEWED_MANIFEST_HASH_REQUIRED')
@@ -129,6 +166,7 @@ def run(mode, var_file, manifest, accepted_hash=None):
                 '-var-file='+str(inputs),'-out='+str(saved))
             plan = terraform('show','-json',str(saved),output=True)
             digest = fingerprint(plan)
+            if inspect: inspect(plan,index)
             if mode == 'plan':
                 atomic_json(manifest,{'schema':'hid.infrastructure-review/v1','environment':'production',
                     'index_version_id':meta['VersionId'],'index_sha256':sha(canonical(index)),
@@ -143,6 +181,10 @@ def run(mode, var_file, manifest, accepted_hash=None):
             # Configuration changes can create new ECS revisions. Record actual settled state.
             next_index = copy.deepcopy(index)
             live = settled_backend(aws,lease)
+            # The ECS circuit breaker puts the old revision back when new tasks fail, and
+            # the service then looks settled. Terraform itself reports success.
+            require(registered_task_definitions() == {n:row['task_definition'] for n,row in live.items()},
+                    'SERVICE_ROLLED_BACK')
             require(all(row['image_uri']==index['backend'][name]['image_uri'] for name,row in live.items()),
                     'INFRASTRUCTURE_CHANGED_APPLICATION_IMAGE')
             next_index['backend'] = {n:{**index['backend'][n],**row} for n,row in live.items()}

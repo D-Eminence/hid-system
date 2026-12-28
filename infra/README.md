@@ -7,7 +7,7 @@ The AWS application platform is represented in Terraform and has not been deploy
 ## Deployment sequence
 
 1. Apply `bootstrap/` locally to create the S3 state bucket.
-2. Move the bootstrap state into that bucket and configure the GitHub environment variables used by the plan workflow.
+2. Move the bootstrap state into that bucket.
 3. Review a development foundation plan with the database and runtime gates disabled.
 4. Confirm ACM certificate validation records with the Cloudflare owner.
 5. Build and push all eleven application images, then record immutable image digests.
@@ -15,7 +15,7 @@ The AWS application platform is represented in Terraform and has not been deploy
 7. Enable RDS, run the migration task, then enable ECS and ingress in development.
 8. Complete health, security, backup, restore, and cost checks before staging or production.
 
-The GitHub workflow validates and plans only. An apply job should be added after the AWS role, GitHub environments, review rules, and first plan have been approved.
+On a pull request, the GitHub workflow `terraform.yml` only validates: it has no AWS access and makes no plan. Started by hand, it is the GitHub apply job, which plans production and applies after the owner's approval. That job is switched off, and the AWS roles and GitHub environments it needs do not exist yet. Until then, applies are made from CloudShell. See `DEVOPS_HANDOVER.md`, section 4.
 
 ## Inputs still needed
 
