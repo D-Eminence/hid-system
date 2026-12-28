@@ -50,6 +50,53 @@ describe('Identity production database transport', () => {
       OUTREACH_HEALTH_ID_VOLUNTEER_DAILY_MAX: 1500, OUTREACH_HEALTH_ID_CREATIONS_PER_HOUR: 1000 });
   });
 
+  it('gives patient sign-up a per-network ceiling of 1000 by default, and falls back to it for an unset, empty or invalid value', () => {
+    production();
+    expect(getEnvironment().PATIENT_SIGNUP_NETWORK_MAX).toBe(1000);
+    for (const invalid of ['', ' ', '0', '-5', '2.5', 'abc', '1e3', '5001', '999999', 'Infinity', 'NaN']) {
+      resetEnvironmentForTests();
+      process.env.PATIENT_SIGNUP_NETWORK_MAX = invalid;
+      expect(getEnvironment().PATIENT_SIGNUP_NETWORK_MAX).toBe(1000);
+    }
+    for (const [value, parsed] of [['1', 1], [' 30 ', 30], ['5000', 5000]] as const) {
+      resetEnvironmentForTests();
+      process.env.PATIENT_SIGNUP_NETWORK_MAX = value;
+      expect(getEnvironment().PATIENT_SIGNUP_NETWORK_MAX).toBe(parsed);
+    }
+    // The NIN path's per-network limit is a separate setting.
+    expect(getEnvironment()).toMatchObject({ NIN_START_NETWORK_MAX: 60, OTP_RATE_MAX_REQUESTS: 5 });
+  });
+
+  it('gives the NIN start 1,000 a day per network by default, and falls back to it for an unset, empty or invalid value', () => {
+    production();
+    expect(getEnvironment().NIN_START_NETWORK_DAILY_MAX).toBe(1000);
+    for (const invalid of ['', '0', '-5', '2.5', 'abc', '50001', 'Infinity']) {
+      resetEnvironmentForTests();
+      process.env.NIN_START_NETWORK_DAILY_MAX = invalid;
+      expect(getEnvironment().NIN_START_NETWORK_DAILY_MAX).toBe(1000);
+    }
+    resetEnvironmentForTests();
+    process.env.NIN_START_NETWORK_DAILY_MAX = '2000';
+    expect(getEnvironment()).toMatchObject({ NIN_START_NETWORK_DAILY_MAX: 2000, NIN_START_NETWORK_MAX: 60 });
+  });
+
+  it('gives the NIN start a per-network ceiling of 60 by default, and falls back to it for an unset, empty or invalid value', () => {
+    production();
+    expect(getEnvironment().NIN_START_NETWORK_MAX).toBe(60);
+    for (const invalid of ['', ' ', '0', '-5', '2.5', 'abc', '1e2', '501', '999999', 'Infinity', 'NaN']) {
+      resetEnvironmentForTests();
+      process.env.NIN_START_NETWORK_MAX = invalid;
+      expect(getEnvironment().NIN_START_NETWORK_MAX).toBe(60);
+    }
+    for (const [value, parsed] of [['1', 1], [' 30 ', 30], ['500', 500]] as const) {
+      resetEnvironmentForTests();
+      process.env.NIN_START_NETWORK_MAX = value;
+      expect(getEnvironment().NIN_START_NETWORK_MAX).toBe(parsed);
+    }
+    // Raising it loosens no other limit.
+    expect(getEnvironment()).toMatchObject({ OTP_RATE_MAX_REQUESTS: 5, PATIENT_SIGNUP_NETWORK_MAX: 1000 });
+  });
+
 
   it('rejects database URL TLS overrides and a global verification bypass', () => {
     production(); process.env.DATABASE_URL += '?sslmode=no-verify'; resetEnvironmentForTests();
