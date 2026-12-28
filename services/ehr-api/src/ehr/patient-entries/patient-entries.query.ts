@@ -119,7 +119,7 @@ export function decodePatientEntryCursor(value: string | undefined, patientId: s
  * One page of the patient's active entries, newest first (the date entered,
  * then when it was added, then id), 50 at a time, after `before` when given,
  * with whether there are more and the next page's cursor. Row-level security
- * (0116's read policy) limits the rows to the patient's own session or a
+ * (0181's read policy) limits the rows to the patient's own session or a
  * clinician whose access is granted; withdrawn ones are never read. The date
  * is read as text (node-postgres turns a date into local midnight) and the
  * cursor's time at the microsecond (a JavaScript date keeps milliseconds).

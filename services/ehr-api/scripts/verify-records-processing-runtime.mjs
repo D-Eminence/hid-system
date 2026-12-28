@@ -14,9 +14,10 @@
 // The flow: a hospital, a laboratory and a pharmacy sign up (P4) and support
 // reviews them (P4b); the hospital invites a receptionist. The doctor asks the
 // patient for records processing (X-Purpose-Of-Use healthcare-operations,
-// write_records, 1440 minutes); the pharmacist and the receptionist are
-// refused, and so is any request for a patient under 18 or without a date of
-// birth. The patient sees the purpose in the app and approves. With the grant
+// write_records, 1440 minutes); the pharmacist is refused, and so is the
+// receptionist until 0136 gives the front desk ocr.job.write (then its request
+// meets the same rules), and any request for a patient under 18 or without a
+// date of birth. The patient sees the purpose in the app and approves. With the grant
 // OCR creates and reads a job on the patient's document and EHR shows it the
 // document; a direct-care grant does not; the chart (imported records, an
 // imported attachment, the reported health profile, the encounters), Lab and
@@ -226,6 +227,23 @@ const maintenance = new Pool({ host: socket, port, user: pgUser, database: 'post
 await maintenance.query(`create database ${isolated} template ${process.env.PGDATABASE}`);
 const owner = new Pool({ host: socket, port, user: pgUser, database: isolated, max: 3 });
 const one = async (sql, values = []) => (await owner.query(sql, values)).rows[0];
+// 0114: the sign-up fields Health ID collects (fictional values), and the
+// synthetic key Identity encrypts the applicant's phone with in this run.
+const signupCollectedFields = (label) => ({
+  administratorRole: 'owner',
+  administratorPhone: '+2348000000101',
+  facilityProfile: {
+    tradingName: `Verifier ${label} Clinic`, ownership: 'private', careLevel: 'secondary',
+    addressLine: '1 Synthetic Site Road, Ikeja', city: 'Lagos', stateCode: 'LA', lga: 'Ikeja',
+    gpsLatitude: 6.6018, gpsLongitude: 3.3515, phone: '+2348000000102', email: 'front.desk@verifier.invalid',
+    bedCount: 10, operatingHours: 'Mon-Sun 24 hours', emergency24h: true,
+    departments: ['general_outpatient', 'laboratory'], servicesOffered: 'Synthetic outpatient and laboratory care',
+    smohLicenceNumber: 'LSMOH/VERIFIER/0001', hasRegistryId: false, registryId: null,
+    hasNhiaAccreditation: false, nhiaAccreditationNumber: null, medicalDirectorName: 'Dr Verifier Example',
+    medicalDirectorMdcn: 'MDCN/00001', expectedStaff: 5, migratingRecords: false, needsInteroperability: false,
+  },
+});
+const collectedFieldsKey = randomBytes(32).toString('base64');
 const temporary = await mkdtemp(join(tmpdir(), 'hid-records-processing-'));
 const evidence = { stage, steps };
 const startedAt = Date.now();
@@ -234,8 +252,11 @@ try {
   const code = await one(`select active from identity.purpose_of_use_codes where code = 'healthcare-operations'`);
   const listColumns = (await one(`select count(*)::int as n from pg_proc proc, unnest(proc.proargmodes) mode
     where proc.oid = 'identity.list_my_access_requests()'::regprocedure and mode = 't'`)).n;
+  // 0128 adds the requester's name and role as columns 13 and 14 (its notice
+  // function is the marker); everything this verifier checks is 0104's.
+  const has0128 = (await one(`select to_regprocedure('notification.on_identity_pin_outbox_created()') is not null as present`)).present;
   if (stage === 'before-0104') assert.deepEqual([code, listColumns], [undefined, 11], 'a database without 0104');
-  else assert.deepEqual([code?.active, listColumns], [true, 12], 'a database with 0104');
+  else assert.deepEqual([code?.active, listColumns], [true, has0128 ? 14 : 12], 'a database with 0104');
   evidence.database = { recordsProcessingCode: code ? (code.active ? 'active' : 'inactive') : 'absent', listColumns };
   await new Promise(done => stub.listen(0, '127.0.0.1', done));
   const stubUrl = `http://127.0.0.1:${stub.address().port}`;
@@ -263,6 +284,7 @@ try {
     boot('identity-api', identityDirectory, { ...common, DATABASE_URL: databaseUrl('hid_identity_api_runtime'),
       AUTH_MODE: 'local', AUTH_SIGNING_SECRET: process.env.AUTH_SIGNING_SECRET, AUTH_LOGIN_PEPPER: process.env.AUTH_LOGIN_PEPPER,
       OTP_HMAC_KEY_B64: process.env.OTP_HMAC_KEY_B64, AUTH_COOKIE_SECURE: 'true', HID_DEPLOYMENT_ENV: 'production',
+      NIN_ENCRYPTION_KEY_B64: collectedFieldsKey, NIN_KEY_VERSION: 'verifier-v1',
       NIN_PROVIDER_MODE: 'unavailable', TURNSTILE_MODE: 'disabled', QOREID_ENABLED: 'true',
       QOREID_CLIENT_ID: 'example-qoreid-client', QOREID_CLIENT_SECRET: 'example-qoreid-secret',
       IDENTITY_SERVICE_IDENTITY_MODE: 'local-secret', IDENTITY_EHR_INTERNAL_SERVICE_TOKEN: tokens.identityEhr,
@@ -333,7 +355,8 @@ try {
     const email = synthetic(`admin-${signUps}`);
     const started = await http(identity, 'POST', '/identity/provider-enrollments', { origin: appOrigin,
       forwardedFor: `198.51.160.${signUps}`, body: { cacRegistrationNumber: cac, administratorEmail: email, organizationType,
-        productCode, administratorName, turnstileAction: 'provider-enrollment', turnstileToken: 'disabled-in-this-run' } });
+        productCode, administratorName, turnstileAction: 'provider-enrollment', turnstileToken: 'disabled-in-this-run',
+        ...signupCollectedFields(label) } });
     expectStatus(started, 200, `sign-up start ${label}`);
     const deadline = Date.now() + 15_000;
     while (!otpCodes.has(started.body.challengeId)) {
@@ -346,6 +369,11 @@ try {
     const activated = await http(identity, 'POST', '/identity/provider-enrollments/activate', { origin: appOrigin,
       cookie: verified.cookies.find(value => value.startsWith('hid_provider_enrollment=')), body: { password } });
     expectStatus(activated, 200, `sign-up activation ${label}`);
+    // 0114: the profile sent with the confirmed code is the facility's now.
+    const profile = await one(`select trading_name, submitter_role, submitter_phone_ciphertext is not null as phone_kept
+      from identity.facility_profiles where facility_id=$1`, [activated.body.facilityId]);
+    assert.deepEqual(profile, { trading_name: `Verifier ${label} Clinic`, submitter_role: 'owner', phone_kept: true },
+      `facility profile ${label}`);
     const facility = await one(`select facility.name, application.id as application_id
       from identity.facilities facility join identity.organization_applications application
         on application.organization_id = facility.organization_id where facility.id=$1`, [activated.body.facilityId]);
@@ -366,7 +394,17 @@ try {
     administratorName: 'Bello Musa' });
   const pharmacyFacility = await signUp({ label: 'Pharmacy', organizationType: 'pharmacy', productCode: 'pharmacy',
     administratorName: 'Chioma Eze' });
-  await review(hospital, 'doctor', { body: 'MDCN', number: 'MDCN/71011' });
+  // 0136 (owner Q111 A): a doctor checks readings and confirms their patient,
+  // but no longer starts one (ocr.job.start: the front desk, nurses and
+  // clinicians). This flow starts readings, so once 0136 is applied its
+  // records-processing clinician is a nurse, who holds every permission the
+  // flow uses that a doctor does; before 0136 it is a doctor, as it was.
+  const doctorStartsReadings = (await one(`select not exists (select 1 from auth.permissions where code = 'ocr.job.start')
+      or exists (select 1 from auth.role_permissions where role_code = 'doctor' and permission_code = 'ocr.job.start')
+      as starts`)).starts;
+  await review(hospital, doctorStartsReadings ? 'doctor' : 'nurse',
+    doctorStartsReadings ? { body: 'MDCN', number: 'MDCN/71011' } : { body: 'NMCN', number: 'NMCN/71011' });
+  evidence.recordsProcessingClinician = doctorStartsReadings ? 'doctor' : 'nurse (0136, Q111 A)';
   await review(laboratory, 'lab', { body: 'MLSCN', number: 'MLSCN/71022' });
   await review(pharmacyFacility, 'pharmacist', { body: 'PCN', number: 'PCN/71033' });
   const doctor = await signInStaff(hospital.email, HOSTS.ehr, hospital.facilityId);
@@ -438,7 +476,15 @@ try {
     const denied = stage === 'old-identity' ? [403, 'CONSENT_COMMAND_DENIED'] : [403, 'RECORDS_PROCESSING_NOT_ALLOWED'];
     const minorRefusal = stage === 'old-identity' ? [403, 'CONSENT_COMMAND_DENIED'] : [422, 'RECORDS_PROCESSING_MINOR'];
     refusals.pharmacist = expectProblem(await ask(pharmacist, patient), ...denied, 'pharmacist');
-    refusals.receptionist = expectProblem(await ask(receptionist, patient), ...denied, 'receptionist');
+    // 0136 (owner Q103 A, C1): the front desk holds ocr.job.write and asks the
+    // patient for records processing too, under the same rules. Before 0136 it
+    // is refused; with 0136 it gets past the permission and meets the age rule
+    // (asked for the child, so no live request is left for the later steps).
+    const deskAsks = (await one(`select exists (select 1 from auth.role_permissions
+      where role_code = 'receptionist' and permission_code = 'ocr.job.write') as asks`)).asks;
+    refusals.receptionist = deskAsks
+      ? expectProblem(await ask(receptionist, minor), ...minorRefusal, 'receptionist asking for a minor (0136)')
+      : expectProblem(await ask(receptionist, patient), ...denied, 'receptionist');
     refusals.minor = expectProblem(await ask(doctor, minor), ...minorRefusal, 'minor');
     refusals.undated = expectProblem(await ask(doctor, undated), ...minorRefusal, 'no date of birth');
     refusals.pharmacistForMinor = expectProblem(await ask(pharmacist, minor), ...denied, 'pharmacist asking for a minor');
@@ -500,6 +546,8 @@ try {
     reportedHealthProfile: expectProblem(await chart(doctor, '/reported-health-profile', RECORDS), 400,
       'PURPOSE_OF_USE_REQUIRED', 'reported health profile'),
     encounters: expectProblem(await chart(doctor, '/encounters', RECORDS), 400, 'PURPOSE_OF_USE_REQUIRED', 'encounters'),
+    // Since 0113 the internal OCR note import takes records processing, but only as a draft in the imported paper
+    // records: naming a visit is refused before anything is read or written (INTERFACE_CONTRACT section 42).
     ocrNoteImport: await (async () => {
       const publicationId = randomUUID();
       return expectProblem(await http(ehr, 'POST', `/ehr/internal/ocr/patients/${patient.id}/clinical-notes`, {
@@ -507,7 +555,8 @@ try {
         key: `ocr-publication:${publicationId}`, headers: { 'x-hid-internal-caller': 'ocr-api', 'x-hid-service-token': tokens.ehr },
         body: { encounterId: randomUUID(), noteType: 'imported', title: 'Synthetic imported note', content: 'Synthetic content',
           publicationId, documentId: document, ocrJobId: randomUUID(), extractionId: randomUUID(), validationId: randomUUID(),
-          validationVersion: 1, reviewedBy: 'Synthetic reviewer' } }), 400, 'PURPOSE_OF_USE_REQUIRED', 'OCR note import');
+          validationVersion: 1, reviewedBy: 'Synthetic reviewer' } }), 400, 'OCR_DRAFT_ENCOUNTER_NOT_CHOSEN',
+        'OCR note import into a chosen visit');
     })(),
     labWorkItems: expectProblem(await call(lab, labStaff, 'GET', '/lab/work-items', undefined, { purpose: RECORDS }), 400,
       'PURPOSE_OF_USE_REQUIRED', 'lab work items'),
@@ -620,7 +669,7 @@ try {
         ocrCreate: expectProblem(await createJob(doctor, careDocument), 404, null, 'OCR create after the care revocation'),
         consentStatus: (await statusOf(doctor, carePatient, RECORDS)).readAllowed ? 'allowed' : 'none' };
       assert.equal(afterRevoke.consentStatus, 'none');
-      // The Access PIN: the patient sets one, the doctor opens the record with it (direct care, read only).
+      // The Access PIN: the patient sets one, the doctor opens the record with it (direct care, read and write since 0122).
       expectStatus(await careCall('POST', '/identity/me/access-pin', { pin: '246813' }), 200, 'the patient sets an Access PIN');
       const pinned = expectStatus(await call(identity, doctor, 'POST', '/identity/standard-access/pin',
         { hid: carePatient.hid, pin: '246813', durationMinutes: 30 }, { purpose: 'direct-care' }), 200, 'the doctor uses the PIN');
@@ -640,11 +689,21 @@ try {
       step('the care approval and the Access PIN each covered OCR for the doctor; the patient\'s revocation and turning the PIN off ended it');
     }
 
-    // ── The laboratory may ask (it holds ocr.job.write), and Lab still refuses the purpose ──
-    const labAsked = expectStatus(await ask(labStaff, patient), 201, 'the laboratory asks');
-    expectStatus(await patientCall('POST', `/identity/access-requests/${labAsked.accessRequestId}/approve`), 200, 'lab approval');
-    evidence.laboratory = { asked: 201, labWorkItemsWithGrant: expectProblem(await call(lab, labStaff, 'GET', '/lab/work-items',
-      undefined, { purpose: RECORDS }), 400, 'PURPOSE_OF_USE_REQUIRED', 'lab with a grant') };
+    // ── The laboratory: before 0136 it may ask (it holds ocr.job.write), and Lab still refuses the purpose;
+    //    from 0136 (owner Q103 A, C5) laboratory staff lose paper readings, so the request itself is refused ──
+    const labAsks = (await one(`select exists (select 1 from auth.role_permissions
+      where role_code = 'lab' and permission_code = 'ocr.job.write') as asks`)).asks;
+    if (labAsks) {
+      const labAsked = expectStatus(await ask(labStaff, patient), 201, 'the laboratory asks');
+      expectStatus(await patientCall('POST', `/identity/access-requests/${labAsked.accessRequestId}/approve`), 200, 'lab approval');
+      evidence.laboratory = { asked: 201, labWorkItemsWithGrant: expectProblem(await call(lab, labStaff, 'GET', '/lab/work-items',
+        undefined, { purpose: RECORDS }), 400, 'PURPOSE_OF_USE_REQUIRED', 'lab with a grant') };
+    } else {
+      evidence.laboratory = {
+        asked: expectProblem(await ask(labStaff, patient), 403, 'RECORDS_PROCESSING_NOT_ALLOWED', 'the laboratory asks (0136)'),
+        labWorkItems: expectProblem(await call(lab, labStaff, 'GET', '/lab/work-items', undefined, { purpose: RECORDS }), 400,
+          'PURPOSE_OF_USE_REQUIRED', 'lab with the purpose (0136)') };
+    }
 
     // ── The kill switch: an operator turns the code off, then on again ──
     await owner.query(`update identity.purpose_of_use_codes set active = false where code = $1`, [RECORDS]);
@@ -685,6 +744,11 @@ try {
   await new Promise(done => setTimeout(done, 300));
   for (const child of children) if (child.exitCode === null) child.kill('SIGKILL');
   stub.close();
+  // pg-pool's end() resolves before its connections finish closing, so the
+  // forced drop below can terminate one of them (57P01) once the checks are
+  // over (as identity-api's verify-provider-enrollment-runtime.mjs notes).
+  // Only that is expected here; any other pool error still fails the run.
+  owner.on('error', (error) => { if (error.code !== '57P01') throw error; });
   await owner.end().catch(() => {});
   if (failure && loopback && process.env.HID_VERIFIER_KEEP_DATABASE === '1') console.error(`kept ${isolated}`);
   else await maintenance.query(`drop database if exists ${isolated} with (force)`).catch(() => {});

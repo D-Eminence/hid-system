@@ -8,6 +8,9 @@ import type { DataAccessContext, HidRequest } from '../../common/request-context
 import { DatabaseService } from '../../database/database.service';
 import { IdentityApiService } from '../../integrations/identity-api.service';
 import { ClinicalRepository } from '../shared/clinical.repository';
+import { checkPrescriptionAllergies, recordAllergyAcknowledgement,
+  requireAllergyReadAccess } from '../allergies/prescription-allergy-gate';
+import type { AllergyMatch } from '../allergies/allergy-match';
 import type { SendOrderRouteDto, WithdrawOrderRouteDto } from './dto/order-route.dto';
 import {
   orderRouteSummary,
@@ -18,6 +21,7 @@ import {
   type PatientOrderRoute,
 } from './order-route.mapping';
 import { orderRouteProblem, orderRouteUnavailable, type OrderRouteScope } from './order-route.problems';
+import { requireVisitOpenForWork } from '../shared/visit-guard';
 
 interface SendRow extends QueryResultRow {
   route_id: string;
@@ -61,6 +65,9 @@ const ATTESTATION_KIND: Readonly<Record<OrderRouteKind, string>> = {
   lab_request: 'lab',
   prescription: 'prescription',
 };
+
+/** The prescription statuses ehr.send_order_route accepts (0098; any other is ORDER_ROUTE_ORDER_NOT_ELIGIBLE). */
+const SENDABLE_PRESCRIPTION_STATUSES: ReadonlySet<string> = new Set(['draft', 'active']);
 
 /**
  * The ordering facility's side of cross-facility orders (P4c, SPEC-FINAL
@@ -115,11 +122,23 @@ export class OrderRoutesService {
         patientAgreement: 'clinician_attested',
       },
     }, async (client) => {
+      // EHR-C8a: nothing is sent from a visit entered in error, the same as
+      // activating an order or handing it to this facility's own pharmacy or
+      // laboratory. The visit is locked FOR SHARE before the order row, the
+      // order every other order path takes.
+      await requireVisitOpenForWork(client, patientId, context.facilityId, encounterId);
+      const allergyMatches = kind === 'prescription'
+        ? await this.checkSendablePrescriptionAllergies(client, context, patientId, encounterId, orderId, input)
+        : [];
       const row = await this.single<SendRow>(client,
         'select * from ehr.send_order_route($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
         [routeId, kind, patientId, orderId, encounterId, input.expectedRowVersion, input.receivingFacilityId,
           input.attestationTextVersion, idempotencyKey, digest], 'ORDER_NOT_FOUND');
       const replayed = row.replayed === true;
+      const allergyOverride = allergyMatches.length > 0 && input.allergyAcknowledgement && !replayed
+        ? await recordAllergyAcknowledgement(client, context, patientId, orderId, 'send', allergyMatches,
+          input.allergyAcknowledgement)
+        : {};
       // C1 answers only these columns. A new route is `sent` and was just
       // checked eligible (H4), so its receiver is available; for a replay the
       // stored route is answered as it is and its receiver's availability now
@@ -143,14 +162,52 @@ export class OrderRoutesService {
           replayed,
         },
         resourceId: row.route_id,
-        details: { routeId: row.route_id, replayed },
+        details: { routeId: row.route_id, replayed, ...allergyOverride },
       };
     // SERIALIZABLE (the review of 0100): the send locks the order only FOR NO KEY UPDATE and
     // reads the Lab or Pharmacy work items, so a same-facility acceptance of the same order
     // that overlaps it fails with 40001 (its retry then sees the route) instead of leaving a
     // live route and a dispensable work item. DatabaseService runs a send PostgreSQL cancels
-    // again; ehr.send_order_route replays its own idempotency key.
+    // again; ehr.send_order_route replays its own idempotency key. 0133 D14 (owner's Q121 A):
+    // in this image's sessions (app.own_facility_work, DatabaseService) a prescription this
+    // hospital's pharmacy holds can still be sent, until that pharmacy dispenses it; the send
+    // withdraws its item here in the same transaction ("sent elsewhere"). After a dispensing,
+    // reversed or not, it answers ORDER_ROUTE_ORDER_IN_WORK. "Send to pharmacy" and a create as
+    // active stay READ COMMITTED (0117's allergy check reads after its lock), so a send that
+    // overlaps one of them may leave its route next to the item it creates; the outside
+    // pharmacy's acceptance then ends in R10 (order_in_work). The database decides; nothing
+    // here changes.
     }, undefined, { isolationLevel: 'SERIALIZABLE' });
+  }
+
+  /**
+   * 0117: every prescription the send can accept is checked against the
+   * allergies before it leaves for another facility's pharmacy: a draft (the
+   * send makes it active, as Activate does) and an active one (an allergy
+   * may have been recorded since it became active; the review of PR 218).
+   * A match already covered by a reason stored for this prescription needs
+   * none. Any other status, or a prescription not found, is not checked, so
+   * the send's own refusal answers (ORDER_ROUTE_ORDER_NOT_ELIGIBLE, 404).
+   * Read access comes first (403 CONSENT_REQUIRED without it): the read
+   * below runs under RLS, which hides the prescription from a facility that
+   * may write but not read the patient's records, and ehr.send_order_route
+   * checks only write_records (whether its own read then finds the order
+   * depends on whether its owner bypasses RLS), so "not found" here must
+   * never skip the check.
+   */
+  private async checkSendablePrescriptionAllergies(client: PoolClient, context: DataAccessContext, patientId: string,
+    encounterId: string, prescriptionId: string, input: SendOrderRouteDto): Promise<AllergyMatch[]> {
+    await requireAllergyReadAccess(client, context, patientId);
+    const result = await client.query<{ status: string; medicationDisplay: string; medicationCode: string | null }>(
+      `select status, medication_display as "medicationDisplay", medication_code as "medicationCode"
+         from ehr.prescriptions where id = $1 and encounter_id = $2 and patient_id = $3 and facility_id = $4`,
+      [prescriptionId, encounterId, patientId, context.facilityId],
+    );
+    const prescription = result.rows[0];
+    if (!prescription || !SENDABLE_PRESCRIPTION_STATUSES.has(prescription.status)) return [];
+    return checkPrescriptionAllergies(client, context, patientId,
+      { display: prescription.medicationDisplay, code: prescription.medicationCode }, input.allergyAcknowledgement,
+      prescriptionId);
   }
 
   /** The order's routes, newest first, with the attestation, events and what came back (C3). */

@@ -49,7 +49,7 @@ const ROWS = [
     signedAt: '2026-09-02T10:00:00Z', revisionRecordedAt: '2026-09-02T10:00:00Z' }),
   row('note', 'Fever today', { _encounterStatus: 'in_progress', noteType: 'consultation', text: 'Synthetic open-visit note', signedAt: null }),
   row('vital', 'Vital measurements', { recorded_at: '2026-09-02T10:00:00Z', systolic_mmhg: 138, diastolic_mmhg: 86, source: 'manual', created_by: 'synthetic-account' }),
-  // Records the patient added themselves (0116): cleaned like any other, and a sensitive one left out.
+  // Records the patient added themselves (0181): cleaned like any other, and a sensitive one left out.
   row('patient_entry', 'Malaria test', { type: 'test', place: 'Okafor family pharmacy', date: '2026-09-06',
     notes: 'Done for Adaeze Okafor, call 0803 123 4567.', _internal: 'created_by' }),
   row('patient_entry', 'HIV self-test', { type: 'test', place: null, date: '2026-09-07', notes: null }),
@@ -71,7 +71,7 @@ const DOCUMENT = evidence({ kind: 'document', id: '44444444-4444-4444-8444-00000
 const FORBIDDEN = /Adaeze|Okafor|Chinedu|1994|0803|example\.test|referral_letter|Synthetic (refuted|differential|provisional|unconfirmed|confirmed|sensitive) note|Synthetic request reason|Synthetic instruction text|Synthetic open-visit note|Synthetic correction reason|Synthetic sensitive result|99\.9|HIV|Hepatitis|Tenofovir|Lipid profile|Urinalysis|Ciprofloxacin|Metformin|Lisinopril|Artemether|diabetes|kidney|Asthma|Gout|created_by|Lagos/i;
 
 function setup() {
-  // PATIENT_ENTRIES_ENABLED is on by default (0116), so the chat reads with the records patients add; both queries get every row.
+  // PATIENT_ENTRIES_ENABLED is on by default (0181), so the chat reads with the records patients add; both queries get every row.
   const query = jest.fn(async (sql: string) => ({ rows: sql === PATIENT_EVIDENCE_QUERY || sql === evidenceQuery('patient', true) ? ROWS : [] }));
   const database = { withPatientTransaction: async (_a: unknown, _c: string, work: (c: PoolClient) => Promise<unknown>) => work({ query } as unknown as PoolClient) };
   const records = { authorizeSelf: jest.fn().mockResolvedValue(auth) };

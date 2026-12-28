@@ -1,5 +1,5 @@
 \set ON_ERROR_STOP on
--- Records patients add themselves, text only (0116; Akos handover step 6,
+-- Records patients add themselves, text only (0181; Akos handover step 6,
 -- owner decision 25, D7: a removed entry is hidden everywhere and kept).
 -- Rollback-only; synthetic values only; uuid prefix e6. The EHR commands run
 -- as hid_ehr_api_runtime, as ehr-api runs them.

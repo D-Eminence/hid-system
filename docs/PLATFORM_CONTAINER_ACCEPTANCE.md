@@ -149,6 +149,9 @@ Docker execution is an environment prerequisite, not a hidden acceptance pass.
 | Base references | `node:22-bookworm-slim` and `nginxinc/nginx-unprivileged:1.27-alpine` are statically visible but unresolved mutable tags | STATICALLY VERIFIED |
 | Resolved/pinned base digests | requires the build/release environment | EXTERNALLY PENDING |
 
+Since 2026-12-05 the Node build stages pin `node:22-bookworm-slim` by digest; see
+`docs/STAGING_BACKEND_BUILDS.md`.
+
 ## 8. Runtime users
 
 | Runtime group | Declared user | Status |

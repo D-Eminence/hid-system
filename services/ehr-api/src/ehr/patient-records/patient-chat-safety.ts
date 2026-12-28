@@ -56,7 +56,7 @@ export function patientLines(cited: readonly Cited[]): string[] {
   const lines = new Set<string>();
   if (cited.some(isCorrectionPending)) lines.add(CORRECTING_LINE);
   if (cited.some(givesResult)) lines.add(RESULT_LINE);
-  // A diagnosis the patient added themselves (0116) owes the same line.
+  // A diagnosis the patient added themselves (0181) owes the same line.
   if (cited.some(source => source.kind === 'diagnosis' || (source.kind === 'patient_entry' && source.fields?.type === 'diagnosis'))) lines.add(DIAGNOSIS_LINE);
   return PATIENT_LINES.filter(line => lines.has(line));
 }

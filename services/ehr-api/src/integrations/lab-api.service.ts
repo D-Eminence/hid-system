@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { LabApiClient,LabApiProblem } from '@hid/api-client';
+import { LabApiClient,LabApiProblem,type LabAcceptEhrOrderInput } from '@hid/api-client';
 import { DomainProblem } from '../common/problem';
 import type { DataAccessContext,HidRequest } from '../common/request-context';
 import { getEnvironment } from '../config/environment';
@@ -10,7 +10,14 @@ export class LabApiService {
   private readonly client:LabApiClient;
   constructor(workloadIdentity:ServiceWorkloadIdentityService){const environment=getEnvironment();this.client=new LabApiClient({baseUrl:environment.LAB_API_URL,timeoutMs:10_000,internalServiceToken:environment.LAB_INTERNAL_SERVICE_TOKEN,
     ...(environment.LAB_SERVICE_IDENTITY_MODE==='jwt'?{serviceAuthorizationProvider:()=>workloadIdentity.authorization('lab')}:{})});}
-  acceptEhrOrder(context:DataAccessContext,input:unknown,key:string) {return this.translate(this.client.acceptEhrOrder(input,this.context(context),key));}
+  /**
+   * A request by name only carries both codes null (0166). `signal` (ORD-6's group sends, the time left before their
+   * deadline) cuts the call off, Lab's answer's body included (@hid/api-client holds it until the body is read): a
+   * send cut off is 503 LAB_SERVICE_UNAVAILABLE, as an unreachable Lab is.
+   */
+  acceptEhrOrder(context:DataAccessContext,input:LabAcceptEhrOrderInput,key:string,signal?:AbortSignal) {
+    return this.translate(this.client.acceptEhrOrder(input,this.context(context),key,signal));
+  }
   patientReleasedResults(request:HidRequest,cursor?:string,signal?:AbortSignal) {
     return this.translate(this.client.patientReleasedResults({correlationId:request.correlationId,facilityId:'',purposeOfUse:'patient-self',
       authorization:request.header('authorization'),cookie:request.header('cookie'),origin:request.header('origin')},cursor,signal));

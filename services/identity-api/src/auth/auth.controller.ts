@@ -1,10 +1,13 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { Body, Controller, Get, HttpCode, Post, Req, Res, UnauthorizedException } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Logger, Optional, Post, Req, Res, ServiceUnavailableException,
+  UnauthorizedException, UseFilters, UseGuards } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import type { Request, Response } from 'express';
-import { AuditService } from '../audit/audit.service';
-import { AuditFailuresOnly, FacilityOptional, PatientAllowed, Public } from '../common/decorators';
+import { AuditService, type AuditEventInput } from '../audit/audit.service';
+import { AccountOnlyAllowed, AuditFailuresOnly, FacilityOptional, PatientAllowed, Public,
+  SignedOutAllowed } from '../common/decorators';
 import { DomainProblem } from '../common/problem';
-import type { ActorContext, HidRequest } from '../common/request-context';
+import type { ActorContext, FacilityAssignment, HidRequest } from '../common/request-context';
 import { getEnvironment } from '../config/environment';
 import { AuthService } from './auth.service';
 import { AuthSessionAuditService } from './auth-session-audit.service';
@@ -13,12 +16,20 @@ import { LoginDto } from './dto/login.dto';
 import { PatientLoginDto } from './dto/patient-login.dto';
 import { SelectFacilityDto } from './dto/select-facility.dto';
 import { GoogleAuthenticationService } from './google-authentication.service';
-import type { LoginResult } from './auth.types';
-import { setSessionCookies } from './session-cookies';
+import type { FacilitySelectionState, LoginResult } from './auth.types';
+import { actorAtFacility, FACILITY_SELECTION_UNAVAILABLE_EVENT, keepsFacilityChoice } from './facility-selection';
+import { OPEN_PATIENT_UNAVAILABLE_EVENT, openPatientEnabled } from './open-patient';
+import { OpenPatientService, type OpenPatientRestore } from '../open-patient/open-patient.service';
+import { clearSessionCookies, setSessionCookies } from './session-cookies';
 import { sessionEventFromRequest, sessionSuccessAuditEvent } from './session-success-audit';
 import { AccountSuspendedProblem } from './account-suspended';
 import { loginPrincipalKey } from './patient-principal';
-import { TokenService } from './token.service';
+import { facilityAdmittedOnProduct, isProductGateRefusal, productForOrigin } from './product-gate';
+import { sessionActorWithModules } from './facility-modules';
+import { SsoRouteGuard } from './sso/sso-route.guard';
+import { SsoSessionEndFilter } from './sso/sso-session-end.filter';
+import { SsoService } from './sso/sso.service';
+import { TokenService, type FacilitySelectionOutcome } from './token.service';
 import { WorkloadAuthService } from './workload-auth.service';
 import { TurnstileService } from './turnstile.service';
 
@@ -42,12 +53,21 @@ function credentialRefusal(error: unknown): unknown {
   return error instanceof UnauthorizedException ? new UnauthorizedException('Invalid credentials') : error;
 }
 
+/** The actor a session answer reports and, for a sign-in that keeps a facility choice (0129), where its facility comes from. */
+interface SessionReport {
+  actor: ActorContext;
+  facilitySelection?: FacilitySelectionState;
+}
+
 @Controller('auth')
 @AuditFailuresOnly()
 export class AuthController {
   private static readonly GOOGLE_NONCE_TTL_MS = 5 * 60 * 1_000;
   private readonly environment = getEnvironment();
   private readonly allowedOrigins = new Set(this.environment.CORS_ORIGINS.split(',').map((origin) => origin.trim()));
+  /** 0129: off (today's answers), keep or ask. */
+  private readonly facilitySelectionMode = this.environment.STAFF_FACILITY_SELECTION_MODE;
+  private readonly logger = new Logger(AuthController.name);
 
   constructor(
     private readonly auth: AuthService,
@@ -57,6 +77,14 @@ export class AuthController {
     private readonly workloadAuth: WorkloadAuthService,
     private readonly turnstile: TurnstileService,
     private readonly google: GoogleAuthenticationService,
+    // Single sign-on (ADR-070, 0127): optional so a controller built without
+    // it (older test harnesses) is today's controller; its only route is dark.
+    @Optional() private readonly sso?: SsoService,
+    // SX-8 (0140): OpenPatientService lives in OpenPatientModule, which needs
+    // IdentityModule (which imports this module), so it is resolved here when
+    // a session read needs it. Optional: a controller built without it
+    // reports no open patient.
+    @Optional() private readonly moduleRef?: ModuleRef,
   ) {}
 
   @Post('login')
@@ -151,11 +179,14 @@ export class AuthController {
       await this.recordSuccess('auth.google.login', result.actor, request);
       this.setCookies(response, result);
       response.setHeader('x-csrf-token', result.csrfToken);
-      return this.sessionResponse(result.actor, result.expiresAt);
+      return this.sessionResponse(result.actor, result.expiresAt, this.newSignInSelection(result.actor));
     } catch (error) {
       // A refusal raised while issuing the session (an account that is not a
       // patient, deactivated meanwhile) gets the one Google denial, not its
       // internal reason (LOGIN-DETAIL-ORACLE), and is audited as the denial it is.
+      // Q88: a staff Google sign-in this site's product does not admit is
+      // answered as the password sign-in is, and is not a failed sign-in.
+      if (isProductGateRefusal(error)) throw error;
       const answered = error instanceof UnauthorizedException
         ? new DomainProblem(401, 'GOOGLE_SIGN_IN_DENIED', 'Google sign-in could not be completed for this HID account')
         : error;
@@ -229,8 +260,27 @@ export class AuthController {
       await this.recordSuccess('auth.login', result.actor, request);
       this.setCookies(response, result);
       response.setHeader('x-csrf-token', result.csrfToken);
-      return this.sessionResponse(result.actor, result.expiresAt);
+      return this.sessionResponse(result.actor, result.expiresAt, this.newSignInSelection(result.actor));
     } catch (error) {
+      if (isProductGateRefusal(error)) {
+        // Q88: the right password, but this site's product admits none of
+        // the account's facilities, or the account has none yet. Not a failed
+        // sign-in: it neither counts towards nor clears the lockout, and no
+        // login_failed row is written. One audit row records the refusal.
+        await this.audit.record({
+          correlationId: request.correlationId,
+          actorType: 'staff',
+          ...(error.accountSubject ? { actorSubject: error.accountSubject } : {}),
+          action: 'auth.login.refused',
+          resourceType: 'authentication',
+          outcome: 'denied',
+          sourceIp: request.ip,
+          userAgent: request.header('user-agent'),
+          details: { reason: error.code.toLowerCase(), ...(productForOrigin(request.header('origin'))
+            ? { product: productForOrigin(request.header('origin')) } : {}) },
+        });
+        throw error;
+      }
       if (error instanceof UnauthorizedException) {
         await this.sessionAudit.recordLoginFailure(loginPrincipalKey(input.email, kind), this.event(request));
       } else if (error instanceof AccountSuspendedProblem) {
@@ -273,24 +323,279 @@ export class AuthController {
     }
     try {
       const result = await this.auth.refresh(refreshToken, this.event(request));
-      await this.recordSuccess('auth.refresh', result.actor, request);
+      // 0129: the choice is read once the rotation has committed, through the
+      // new session of the same sign-in, under the product the refresh token
+      // carries (a refresh from another site has ended with 401 above). A
+      // failed read never fails the refresh: it answers 'unavailable'.
+      const reported = await this.withFacilitySelection(result.actor);
+      await this.recordSuccess('auth.refresh', reported.actor, request);
       this.setCookies(response, result);
       response.setHeader('x-csrf-token', result.csrfToken);
-      return this.sessionResponse(result.actor, result.expiresAt);
+      return this.sessionResponse(reported.actor, result.expiresAt, reported.facilitySelection);
     } catch (error) {
       this.clearCookies(response);
       throw error;
     }
   }
 
+  /**
+   * On a single sign-on host, a refused check of a sign-in that has nothing
+   * left to renew (ended by back-channel logout, for one) also clears this
+   * host's session cookies (SsoSessionEndFilter, ADR-070). Anywhere else, and
+   * while single sign-on is off, the answer is today's, byte for byte.
+   */
   @Get('session')
+  @UseFilters(SsoSessionEndFilter)
   @FacilityOptional()
   @PatientAllowed()
+  @AccountOnlyAllowed()
   async session(
     @Req() request: HidRequest,
     @Res({ passthrough: true }) response: Response,
   ) {
     const actor = request.actor;
+    if (!actor) throw new DomainProblem(401, 'AUTHENTICATION_REQUIRED', 'Valid authentication is required');
+    // 0129: the sign-in's chosen facility, re-checked against the actor's
+    // facilities as verify() resolved them under the session's own product; a
+    // valid X-Facility-ID still decides. A failed read answers 'unavailable'.
+    const reported = await this.withFacilitySelection(actor, request.facilityId);
+    // SX-8 (0140): the patient this sign-in had open at the facility reported,
+    // checked again; POST /auth/refresh never carries it.
+    const openPatient = await this.openPatientFor(reported.actor, request);
+    return this.answerSession(request, response, reported.actor, reported.facilitySelection, openPatient);
+  }
+
+  @Get('service-session')
+  @FacilityOptional()
+  @PatientAllowed()
+  async serviceSession(
+    @Req() request: HidRequest,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    await this.workloadAuth.authenticateService(
+      request.header('x-hid-internal-caller'),
+      request.header('x-hid-service-authorization'),
+      request.header('x-hid-service-token'),
+    );
+    // Answered exactly as before 0129: the services (EHR, Lab, Pharmacy, OCR,
+    // Outreach) act on the X-Facility-ID the website sends, so no facility
+    // choice is read or reported here.
+    return this.answerSession(request, response, request.actor);
+  }
+
+  @Post('service-session')
+  @FacilityOptional()
+  @PatientAllowed()
+  @HttpCode(200)
+  async validateServiceMutation(
+    @Req() request: HidRequest,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    return this.serviceSession(request, response);
+  }
+
+  @Post('logout')
+  @FacilityOptional()
+  @PatientAllowed()
+  @AccountOnlyAllowed()
+  @HttpCode(204)
+  async logout(@Req() request: HidRequest, @Res({ passthrough: true }) response: Response): Promise<void> {
+    await this.signOut(request, response);
+  }
+
+  /** Today's sign-out (`logout`, above), unchanged; product sign-out runs it first. */
+  private async signOut(request: HidRequest, response: Response): Promise<void> {
+    await this.auth.revoke(request.actor?.sessionId, request.actor?.subject, this.event(request));
+    if (request.actor) await this.recordSuccess('auth.logout', request.actor, request);
+    this.clearCookies(response);
+  }
+
+  /**
+   * Product sign-out while single sign-on is on for this host (ADR-070,
+   * 0127). With a live session it is admitted exactly as today's sign-out
+   * (`logout`, above): the same session check, Origin and CSRF checks for a
+   * cookie request, and the same session kinds, an account-only outreach
+   * session included. Today's sign-out ends this sign-in and clears its
+   * cookies, with the same audit.
+   *
+   * It also answers a browser whose access token is gone or no longer
+   * verifies (SignedOutAllowed), as hid-system#142 did and as the patient
+   * website relies on (api.ts endSingleSignOn: a sign-out after a refused
+   * refresh must still end the provider's session, or the next person at
+   * that browser is handed this sign-in). Such a request must come from an
+   * allowed Origin (unless it names a bearer token); a refresh cookie must
+   * come with its CSRF token, or nothing ends and nothing is cleared (403
+   * CSRF_VALIDATION_FAILED). A sign-in of this client's kind that the
+   * refresh cookie could still renew is ended as today's sign-out ends one
+   * (TokenService.revokeByRefreshToken, audited `auth.logout`); with none,
+   * nothing ends. The cookies are cleared either way.
+   *
+   * Then, when a sign-in was ended here, every other sign-in of the same
+   * account and kind ends too (SsoService.endAccountSignIns), and the answer
+   * is the provider's end-session address for the frontend to navigate to.
+   * The provider ends its own session there and sends back-channel logout to
+   * every product, so signing out of one product signs out of all of them.
+   * The address names only the client and the product's root: no token
+   * reaches page JavaScript or an address (no `id_token_hint`). While single
+   * sign-on is off, or on a host that is not one of its clients, this is no
+   * route at all (SsoRouteGuard), once the request has passed the session
+   * check every route passes first.
+   */
+  @Post('sso/logout')
+  @UseGuards(SsoRouteGuard)
+  @SignedOutAllowed()
+  @FacilityOptional()
+  @PatientAllowed()
+  @AccountOnlyAllowed()
+  @HttpCode(200)
+  async ssoLogout(@Req() request: HidRequest,
+    @Res({ passthrough: true }) response: Response): Promise<{ endSessionUrl: string }> {
+    const sso = this.sso;
+    const client = sso?.clientFor(request);
+    if (!sso || !client) throw new ServiceUnavailableException('Single sign-on is unavailable');
+    const actor = request.actor;
+    let signedOut: { accountId: string; subject: string; kind: 'staff' | 'patient' } | undefined;
+    if (actor) {
+      await this.signOut(request, response);
+      signedOut = { accountId: actor.accountId, subject: actor.subject, kind: actor.kind === 'patient' ? 'patient' : 'staff' };
+    } else {
+      signedOut = await this.signOutByRefreshCookie(request, client.kind);
+      this.clearCookies(response);
+    }
+    if (signedOut) await sso.endAccountSignIns(client, signedOut, this.event(request));
+    response.setHeader('Cache-Control', 'no-store');
+    response.setHeader('Referrer-Policy', 'no-referrer');
+    return { endSessionUrl: await sso.endSessionUrl(client) };
+  }
+
+  /**
+   * Product sign-out of a browser with no live access token (ssoLogout,
+   * above): Origin first (unless the request names a bearer token), then the
+   * refresh cookie with its CSRF token, as POST /auth/refresh checks them.
+   * Ends the `kind` sign-in that cookie could still renew and answers it, or
+   * answers nothing when there is none.
+   */
+  private async signOutByRefreshCookie(request: HidRequest, kind: 'staff' | 'patient'):
+    Promise<{ accountId: string; subject: string; kind: 'staff' | 'patient' } | undefined> {
+    if (!request.header('authorization')?.startsWith('Bearer ')) this.assertAllowedOrigin(request);
+    const cookies = this.cookies(request);
+    const refreshToken = cookies[`${this.environment.AUTH_COOKIE_NAME}_refresh`];
+    if (!refreshToken) return undefined;
+    if (!this.tokens.verifyRefreshCsrf(refreshToken, cookies[`${this.environment.AUTH_COOKIE_NAME}_csrf`],
+      request.header('x-csrf-token'))) {
+      throw new DomainProblem(403, 'CSRF_VALIDATION_FAILED', 'CSRF validation failed');
+    }
+    const ended = await this.tokens.revokeByRefreshToken(refreshToken, kind, this.event(request));
+    if (!ended) return undefined;
+    await this.audit.record({
+      correlationId: request.correlationId,
+      actorType: kind,
+      actorSubject: ended.subject,
+      actorAccountId: ended.accountId,
+      action: 'auth.logout',
+      resourceType: 'session',
+      resourceId: ended.sessionId,
+      outcome: 'success',
+      sourceIp: request.ip,
+      userAgent: request.header('user-agent'),
+    });
+    return { accountId: ended.accountId, subject: ended.subject, kind };
+  }
+
+  @Post('facility')
+  @FacilityOptional()
+  @HttpCode(200)
+  async selectFacility(
+    @Body() input: SelectFacilityDto,
+    @Req() request: HidRequest,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const actor = request.actor;
+    if (!actor) throw new DomainProblem(401, 'AUTHENTICATION_REQUIRED', 'Valid authentication is required');
+    // Q88-1: the session's facilities already fit the product it was issued
+    // under; a facility choice also keeps only those that fit the product of
+    // the site it comes from (an access token issued before the gate).
+    const product = productForOrigin(request.header('origin'));
+    const facilities = product
+      ? actor.facilities.filter((candidate) => facilityAdmittedOnProduct(candidate, product))
+      : actor.facilities;
+    const facility = facilities.find((candidate) => candidate.id === input.facilityId);
+    if (!facility) throw new DomainProblem(403, 'FACILITY_ACCESS_DENIED', 'The actor is not active at this facility');
+    const selectedActor: ActorContext = {
+      ...actor,
+      facilities,
+      facilityIds: facilities.map((candidate) => candidate.id),
+      facility,
+      roles: facility.roles,
+      role: facility.roles[0],
+      permissions: facility.permissions,
+    };
+    const selectionAudit: AuditEventInput = {
+      correlationId: request.correlationId,
+      actorType: 'staff',
+      actorSubject: actor.subject,
+      actorAccountId: actor.accountId,
+      actorMembershipId: facility.membershipId,
+      organizationId: facility.organizationId,
+      facilityId: facility.id,
+      action: 'auth.facility.select',
+      resourceType: 'session',
+      resourceId: actor.sessionId,
+      outcome: 'success',
+      sourceIp: request.ip,
+      userAgent: request.header('user-agent'),
+    };
+    const csrfToken = this.cookies(request)[`${this.environment.AUTH_COOKIE_NAME}_csrf`];
+    if (this.facilitySelectionMode === 'off' || !keepsFacilityChoice(actor)) {
+      // Today's answer, nothing stored: the setting is off, or there is no
+      // Identity sign-in to keep the choice for (an OIDC bearer caller).
+      // SX-8 (0140): the move still clears an open patient kept at another
+      // facility, with the audit row, in one transaction.
+      if (openPatientEnabled() && keepsFacilityChoice(actor)) {
+        await this.clearOpenPatientElsewhere(actor, facility, selectionAudit, request);
+      } else {
+        await this.audit.record(selectionAudit);
+      }
+      if (csrfToken) response.setHeader('x-csrf-token', csrfToken);
+      return this.sessionResponse(selectedActor);
+    }
+    // 0129: stored for this sign-in with its audit row, in one transaction.
+    const outcome = await this.storeFacilityChoice(actor, facility, selectionAudit, request);
+    if (outcome === 'session_ended') {
+      throw new DomainProblem(401, 'AUTHENTICATION_REQUIRED', 'Valid authentication is required');
+    }
+    if (outcome === 'refused') {
+      throw new DomainProblem(403, 'FACILITY_ACCESS_DENIED', 'The actor is not active at this facility');
+    }
+    if (csrfToken) response.setHeader('x-csrf-token', csrfToken);
+    return this.sessionResponse(selectedActor, undefined, 'selected');
+  }
+
+  /**
+   * SX-1 (Akos N-2b, N-2e, P1-5): every facility of the answer, and the
+   * selected one, also carries `modules`, the product areas its own
+   * permissions show (facility-modules.ts, a pure function: no read, no
+   * write). Every other field, roles[0] included, is unchanged; a patient or
+   * account-only session has no facility, so its answer is unchanged.
+   * `facilitySelection` (0129) is added only when given.
+   */
+  private sessionResponse(actor: ActorContext, expiresAt?: Date, facilitySelection?: FacilitySelectionState,
+    openPatient?: OpenPatientRestore) {
+    return {
+      actor: sessionActorWithModules(actor),
+      ...(expiresAt ? { expiresAt: expiresAt.toISOString() } : {}),
+      ...(facilitySelection ? { facilitySelection } : {}),
+      ...(openPatient ? { openPatient } : {}),
+    };
+  }
+
+  /**
+   * The answer of GET /auth/session and of the service-session routes: the
+   * auth.session.read audit row at the facility reported, the CSRF token
+   * echoed, and the actor (with `facilitySelection` only when given).
+   */
+  private async answerSession(request: HidRequest, response: Response, actor: ActorContext | undefined,
+    facilitySelection?: FacilitySelectionState, openPatient?: OpenPatientRestore) {
     if (!actor) throw new DomainProblem(401, 'AUTHENTICATION_REQUIRED', 'Valid authentication is required');
     await this.audit.record({
       correlationId: request.correlationId,
@@ -309,89 +614,99 @@ export class AuthController {
     });
     const csrfToken = this.cookies(request)[`${this.environment.AUTH_COOKIE_NAME}_csrf`];
     if (csrfToken) response.setHeader('x-csrf-token', csrfToken);
-    return this.sessionResponse(actor);
+    return this.sessionResponse(actor, undefined, facilitySelection, openPatient);
   }
 
-  @Get('service-session')
-  @FacilityOptional()
-  @PatientAllowed()
-  async serviceSession(
-    @Req() request: HidRequest,
-    @Res({ passthrough: true }) response: Response,
-  ) {
-    await this.workloadAuth.authenticateService(
-      request.header('x-hid-internal-caller'),
-      request.header('x-hid-service-authorization'),
-      request.header('x-hid-service-token'),
-    );
-    return this.session(request, response);
+  /**
+   * SX-8 (0140): GET /auth/session's `openPatient`, only for a staff
+   * sign-in reported at a facility while STAFF_OPEN_PATIENT_ENABLED is on.
+   * Never throws: anything that fails answers 'unavailable', so the session
+   * read still answers 200.
+   */
+  private async openPatientFor(actor: ActorContext, request: HidRequest): Promise<OpenPatientRestore | undefined> {
+    if (!openPatientEnabled() || !this.moduleRef) return undefined;
+    try {
+      const openPatients = this.moduleRef.get(OpenPatientService, { strict: false });
+      if (!openPatients.reportsFor(actor)) return undefined;
+      return await openPatients.restore(actor, {
+        correlationId: request.correlationId, sourceIp: request.ip, userAgent: request.header('user-agent'),
+      });
+    } catch {
+      this.logger.warn({ event: OPEN_PATIENT_UNAVAILABLE_EVENT, operation: 'read' });
+      return keepsFacilityChoice(actor) && actor.facility ? { state: 'unavailable' } : undefined;
+    }
   }
 
-  @Post('service-session')
-  @FacilityOptional()
-  @PatientAllowed()
-  @HttpCode(200)
-  async validateServiceMutation(
-    @Req() request: HidRequest,
-    @Res({ passthrough: true }) response: Response,
-  ) {
-    return this.serviceSession(request, response);
+  /**
+   * SX-8 (0140), with 0129's setting off: the move's audit row and the clear
+   * of an open patient kept at another facility, in one transaction
+   * (TokenService). A failure is 503 DEPENDENCY_UNAVAILABLE with nothing
+   * cleared or audited, logged once with no identifiers.
+   */
+  private async clearOpenPatientElsewhere(actor: ActorContext & { sessionId: string }, facility: FacilityAssignment,
+    selectionAudit: AuditEventInput, request: HidRequest): Promise<void> {
+    try {
+      await this.tokens.clearOpenPatientElsewhere({
+        sessionId: actor.sessionId, accountId: actor.accountId, facilityId: facility.id,
+      }, this.event(request), (client) => this.audit.recordWithClient(client, selectionAudit));
+    } catch {
+      this.logger.warn({ event: OPEN_PATIENT_UNAVAILABLE_EVENT, operation: 'clear' });
+      throw new DomainProblem(503, 'DEPENDENCY_UNAVAILABLE', 'The facility choice could not be saved; try again');
+    }
   }
 
-  @Post('logout')
-  @FacilityOptional()
-  @PatientAllowed()
-  @HttpCode(204)
-  async logout(@Req() request: HidRequest, @Res({ passthrough: true }) response: Response): Promise<void> {
-    await this.auth.revoke(request.actor?.sessionId, request.actor?.subject, this.event(request));
-    if (request.actor) await this.recordSuccess('auth.logout', request.actor, request);
-    this.clearCookies(response);
+  /**
+   * A new sign-in's answer (password or Google): 'default' in ask mode for a
+   * staff sign-in with a facility, which has made no choice yet; nothing in
+   * keep mode (today's answer) or for any other sign-in.
+   */
+  private newSignInSelection(actor: ActorContext): FacilitySelectionState | undefined {
+    return this.facilitySelectionMode === 'ask' && keepsFacilityChoice(actor) ? 'default' : undefined;
   }
 
-  @Post('facility')
-  @FacilityOptional()
-  @HttpCode(200)
-  async selectFacility(
-    @Body() input: SelectFacilityDto,
-    @Req() request: HidRequest,
-    @Res({ passthrough: true }) response: Response,
-  ) {
-    const actor = request.actor;
-    if (!actor) throw new DomainProblem(401, 'AUTHENTICATION_REQUIRED', 'Valid authentication is required');
-    const facility = actor.facilities.find((candidate) => candidate.id === input.facilityId);
-    if (!facility) throw new DomainProblem(403, 'FACILITY_ACCESS_DENIED', 'The actor is not active at this facility');
-    const selectedActor: ActorContext = {
-      ...actor,
-      facility,
-      roles: facility.roles,
-      role: facility.roles[0],
-      permissions: facility.permissions,
-    };
-    await this.audit.record({
-      correlationId: request.correlationId,
-      actorType: 'staff',
-      actorSubject: actor.subject,
-      actorAccountId: actor.accountId,
-      actorMembershipId: facility.membershipId,
-      organizationId: facility.organizationId,
-      facilityId: facility.id,
-      action: 'auth.facility.select',
-      resourceType: 'session',
-      resourceId: actor.sessionId,
-      outcome: 'success',
-      sourceIp: request.ip,
-      userAgent: request.header('user-agent'),
-    });
-    const csrfToken = this.cookies(request)[`${this.environment.AUTH_COOKIE_NAME}_csrf`];
-    if (csrfToken) response.setHeader('x-csrf-token', csrfToken);
-    return this.sessionResponse(selectedActor);
+  /**
+   * The actor at the facility its sign-in chose (0129), matched by facility id
+   * against the actor's facilities as resolved on this request (under the
+   * session's own product, never the request's Origin), taking the first
+   * match, as SecurityGuard binds X-Facility-ID. `boundFacilityId` is the
+   * facility a valid X-Facility-ID bound, which keeps the actor there. A
+   * stored facility no longer among them is 'reselect' at the default, and
+   * the row is kept. Nothing stored is today's answer in keep mode and
+   * 'default' in ask mode. A failed read is 'unavailable' at the default,
+   * never "no choice", and is logged once with no identifiers. Never throws.
+   */
+  private async withFacilitySelection(actor: ActorContext, boundFacilityId?: string): Promise<SessionReport> {
+    if (this.facilitySelectionMode === 'off' || !keepsFacilityChoice(actor)) return { actor };
+    let selectedId: string | undefined;
+    try {
+      selectedId = await this.tokens.selectedFacilityId(actor.sessionId, actor.accountId);
+    } catch {
+      this.logger.warn({ event: FACILITY_SELECTION_UNAVAILABLE_EVENT, operation: 'read' });
+      return { actor, facilitySelection: 'unavailable' };
+    }
+    if (!selectedId) return this.facilitySelectionMode === 'ask' ? { actor, facilitySelection: 'default' } : { actor };
+    const selected = actor.facilities.find((candidate) => candidate.id === selectedId);
+    if (!selected) return { actor, facilitySelection: 'reselect' };
+    return { actor: boundFacilityId ? actor : actorAtFacility(actor, selected), facilitySelection: 'selected' };
   }
 
-  private sessionResponse(actor: ActorContext, expiresAt?: Date) {
-    return {
-      actor,
-      ...(expiresAt ? { expiresAt: expiresAt.toISOString() } : {}),
-    };
+  /**
+   * Stores the choice with its audit row on one transaction (TokenService).
+   * Any failure other than the store's own answers (the guard's refusal, a
+   * sign-in that ended) is 503 DEPENDENCY_UNAVAILABLE with nothing stored,
+   * whether the store or the audit row failed, and is logged once with no
+   * identifiers.
+   */
+  private async storeFacilityChoice(actor: ActorContext & { sessionId: string }, facility: FacilityAssignment,
+    selectionAudit: AuditEventInput, request: HidRequest): Promise<FacilitySelectionOutcome> {
+    try {
+      return await this.tokens.recordFacilitySelection({
+        sessionId: actor.sessionId, accountId: actor.accountId, facilityId: facility.id, membershipId: facility.membershipId,
+      }, this.event(request), (client) => this.audit.recordWithClient(client, selectionAudit));
+    } catch {
+      this.logger.warn({ event: FACILITY_SELECTION_UNAVAILABLE_EVENT, operation: 'store' });
+      throw new DomainProblem(503, 'DEPENDENCY_UNAVAILABLE', 'The facility choice could not be saved; try again');
+    }
   }
 
   private recordSuccess(action: string, actor: ActorContext, request: HidRequest): Promise<void> {
@@ -402,14 +717,9 @@ export class AuthController {
     setSessionCookies(response, result, this.environment);
   }
 
+  /** Clears the session cookies (session-cookies.ts). */
   private clearCookies(response: Response): void {
-    const common = {
-      secure: this.environment.AUTH_COOKIE_SECURE,
-      sameSite: 'strict' as const,
-    };
-    response.clearCookie(this.environment.AUTH_COOKIE_NAME, { ...common, httpOnly: true, path: '/' });
-    response.clearCookie(`${this.environment.AUTH_COOKIE_NAME}_refresh`, { ...common, httpOnly: true, path: '/api/v1/auth' });
-    response.clearCookie(`${this.environment.AUTH_COOKIE_NAME}_csrf`, { ...common, httpOnly: false, path: '/' });
+    clearSessionCookies(response, this.environment);
   }
 
   private googleNonceCookieName(): string {

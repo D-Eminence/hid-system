@@ -6,7 +6,7 @@ import { PatientEntriesOffMiddleware } from './patient-entries-off.middleware';
 import { PatientEntriesService } from './patient-entries.service';
 
 /**
- * Records patients add themselves (0116). DatabaseService, IdentityApiService
+ * Records patients add themselves (0181). DatabaseService, IdentityApiService
  * and AuditService come from the global modules. While PATIENT_ENTRIES_ENABLED
  * is off, PatientEntriesOffMiddleware answers the routes' plain 404 before any
  * guard runs; PatientEntriesEnabledGuard on the controller checks again.

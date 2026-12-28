@@ -337,6 +337,20 @@ describe('Pharmacy per-item routes authorize the resource they act on (P12)', ()
     await expect(ITEM_ROUTES[1]![4](h.service)).rejects.toMatchObject({ status: 409, code: 'PHARMACY_PRESCRIPTION_NOT_DISPENSABLE' });
   });
 
+  // 0133 D14: only this facility's own item can be sent elsewhere; a route-backed item maps any 23514 as before.
+  it('answers any 23514 on a route-backed item with today\'s detail and no withdrawnReason', async () => {
+    for (const error of [databaseError('23514', 'PRESCRIPTION_SOURCE_NOT_DISPENSABLE'),
+      Object.assign(databaseError('23514', 'PRESCRIPTION_SOURCE_NOT_DISPENSABLE'), { detail: 'sent_elsewhere' }),
+      Object.assign(databaseError('23514', 'PRESCRIPTION_SOURCE_NOT_DISPENSABLE'), { detail: 'not_claimed' })]) {
+      const h = pharmacyHarness({ outcome: 'allowed', route_id: routeId }, undefined, true, error);
+      const refusal = await ITEM_ROUTES[1]![4](h.service).catch((caught: unknown) => caught) as
+        { extensions?: unknown; message: string };
+      expect(refusal).toMatchObject({ status: 409, code: 'PHARMACY_PRESCRIPTION_NOT_DISPENSABLE',
+        message: 'This prescription can no longer be dispensed here' });
+      expect(refusal.extensions).toBeUndefined();
+    }
+  });
+
   it('leaves the same refusal on a same-facility item unchanged', async () => {
     const h = pharmacyHarness({ outcome: 'none', route_id: null }, { allowed: true, breakGlass: false }, false,
       databaseError('23514', 'Dispensing does not match its eligible Pharmacy work item and actor context'));
@@ -422,7 +436,7 @@ describe('Pharmacy per-item routes authorize the resource they act on (P12)', ()
         crossFacilityWork: false });
       // D17: to a member who may receive prescriptions the work list also says the late correction is served,
       // and D18 that "We can't complete this order" is.
-      expect(Object.keys(answer)).toEqual(['items', 'receives', 'routesHere', 'lateCorrection', 'cannotComplete',
+      expect(Object.keys(answer)).toEqual(['items', 'since', 'receives', 'routesHere', 'lateCorrection', 'cannotComplete',
         'crossFacilityOrders', 'crossFacilityWork']);
       expect(answer.lateCorrection).toBe(true);
       expect(answer.cannotComplete).toBe(true);
@@ -444,7 +458,7 @@ describe('Pharmacy per-item routes authorize the resource they act on (P12)', ()
     const nulls = await pharmacyHarness({ outcome: 'none', route_id: null }).service.listWorkItems(context);
     // D17's lateCorrection and D18's cannotComplete read nothing: a member who may receive prescriptions gets them
     // whatever the facts say.
-    expect(Object.keys(nulls)).toEqual(['items', 'lateCorrection', 'cannotComplete', 'crossFacilityOrders',
+    expect(Object.keys(nulls)).toEqual(['items', 'since', 'lateCorrection', 'cannotComplete', 'crossFacilityOrders',
       'crossFacilityWork']);
     const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     try {
@@ -452,7 +466,7 @@ describe('Pharmacy per-item routes authorize the resource they act on (P12)', ()
         databaseError('42883', 'function pharmacy.order_routes_here() does not exist'));
       const answer = await failing.service.listWorkItems(context);
       expect(answer.items).toHaveLength(1);
-      expect(Object.keys(answer)).toEqual(['items', 'lateCorrection', 'cannotComplete', 'crossFacilityOrders',
+      expect(Object.keys(answer)).toEqual(['items', 'since', 'lateCorrection', 'cannotComplete', 'crossFacilityOrders',
         'crossFacilityWork']);
       expect(failing.statements.map((statement) => statement.sql).slice(-3)).toEqual(['savepoint pharmacy_order_route_receives',
         RECEIVES, 'rollback to savepoint pharmacy_order_route_receives']);

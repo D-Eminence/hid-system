@@ -14,7 +14,7 @@ export const PATIENT_ENTRY_MESSAGES = {
 } as const;
 
 /**
- * POST ehr/me/patient-entries (0116). The shapes are checked here; the exact
+ * POST ehr/me/patient-entries (0181). The shapes are checked here; the exact
  * limits after trimming (PatientEntriesService, normalizePatientEntry: title
  * and place at most 160, notes at most 1000), as the health profile does. attachments and fileIds are declared so that a
  * non-empty list answers 422 PATIENT_ENTRY_FILES_NOT_READY, not the

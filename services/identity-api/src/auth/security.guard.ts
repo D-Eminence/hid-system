@@ -1,6 +1,7 @@
 import {
   CanActivate,
   ExecutionContext,
+  HttpException,
   Injectable,
   Optional,
 } from '@nestjs/common';
@@ -10,19 +11,27 @@ import { AuditService } from '../audit/audit.service';
 import { DatabaseService } from '../database/database.service';
 import { getEnvironment } from '../config/environment';
 import {
+  ACCOUNT_ONLY_ALLOWED,
   DELEGATED_BROWSER_REQUEST,
   FACILITY_OPTIONAL,
   PUBLIC_ROUTE,
   PATIENT_ALLOWED,
   PATIENT_ONLY,
   REQUIRED_PERMISSIONS,
+  SIGNED_OUT_ALLOWED,
 } from '../common/decorators';
 import { DomainProblem } from '../common/problem';
 import type { HidRequest } from '../common/request-context';
+import { NoActiveFacilityMembershipProblem } from './product-gate';
 import { TokenService } from './token.service';
 import { WorkloadAuthService } from './workload-auth.service';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+/** A refusal that means "no valid sign-in": 401, nothing else. */
+function unauthenticated(error: unknown): boolean {
+  return error instanceof HttpException && error.getStatus() === 401;
+}
 
 @Injectable()
 export class SecurityGuard implements CanActivate {
@@ -44,8 +53,10 @@ export class SecurityGuard implements CanActivate {
     if (this.metadata<boolean>(PUBLIC_ROUTE, context)) return true;
 
     try {
-      const { token, transport } = this.extractToken(request);
-      const verified = await this.tokens.verify(token);
+      const signedIn = await this.signedIn(request, this.metadata<boolean>(SIGNED_OUT_ALLOWED, context) === true);
+      // A route that answers a browser with no live sign-in (SignedOutAllowed): admitted with no actor.
+      if (!signedIn) return true;
+      const { verified, transport } = signedIn;
       request.actor = verified.actor;
       request.authTransport = transport;
       await this.enforceRuntimeControls(request);
@@ -56,6 +67,11 @@ export class SecurityGuard implements CanActivate {
       // runs, so the refusal is answered and audited as one (A9).
       if (verified.actor.kind !== 'patient' && this.metadata<boolean>(PATIENT_ONLY, context)) {
         throw new DomainProblem(403, 'PATIENT_SESSION_REQUIRED', 'An active patient session is required');
+      }
+      // Q88-2: an account-only session reaches "Start an outreach group" and
+      // the session routes it needs, nothing else.
+      if (verified.actor.accountOnly && this.metadata<boolean>(ACCOUNT_ONLY_ALLOWED, context) !== true) {
+        throw new NoActiveFacilityMembershipProblem();
       }
       if (transport === 'cookie' && !SAFE_METHODS.has(request.method)
         && !(await this.delegatedSafeBrowserRequest(request, context))) {
@@ -147,6 +163,22 @@ export class SecurityGuard implements CanActivate {
       }
       if (error instanceof DomainProblem) throw error;
       throw new DomainProblem(401, 'AUTHENTICATION_REQUIRED', 'Valid authentication is required');
+    }
+  }
+
+  /**
+   * The request's verified access token. On a SignedOutAllowed route only, a
+   * request with no access token, or one that does not verify (401), is no
+   * sign-in (undefined) rather than a refusal; any other fault still throws.
+   */
+  private async signedIn(request: HidRequest, signedOutAllowed: boolean): Promise<{
+    verified: Awaited<ReturnType<TokenService['verify']>>; transport: 'bearer' | 'cookie' } | undefined> {
+    try {
+      const { token, transport } = this.extractToken(request);
+      return { verified: await this.tokens.verify(token), transport };
+    } catch (error) {
+      if (signedOutAllowed && unauthenticated(error)) return undefined;
+      throw error;
     }
   }
 

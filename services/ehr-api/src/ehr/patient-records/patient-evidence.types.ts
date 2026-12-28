@@ -42,7 +42,7 @@ export function evidenceOrigin(kind: SourceKind, hint?: OriginHint): EvidenceOri
     case 'encounter': case 'diagnosis': case 'prescription': case 'investigation': case 'vital': case 'lab_result':
       return 'health_worker';
     case 'import': case 'import_version': return hint === 'provider-authored' ? 'health_worker' : 'patient';
-    // A record the patient added themselves (0116); no hint makes it anyone else's.
+    // A record the patient added themselves (0181); no hint makes it anyone else's.
     case 'health_profile': case 'patient_entry': return 'patient';
     case 'attachment': case 'document': return 'scanned_paper';
     case 'profile': return 'health_id_profile';
@@ -62,6 +62,16 @@ export interface EvidenceReference extends EvidenceBinding {
   provenance: string; quality: string;
   /** Sent by this backend on every new answer's sources; absent on answers saved before. */
   origin?: EvidenceOrigin; originLabel?: string;
+}
+/**
+ * Coverage gaps shown under an answer, in plain words. A Lab outage is recognised by isLabUnavailable,
+ * which also knows the wording used before, as a snapshot is read in the same release that changes it.
+ */
+export const LAB_UNAVAILABLE = 'The lab service could not be reached, so lab results may be missing from this answer.';
+export const DOCUMENTS_UNAVAILABLE = 'Some documents could not be read right now, so what they say is not included.';
+export const PERMISSIONS_LIMITED = 'Some parts of this record are outside what you are allowed to read, so they are not included.';
+export function isLabUnavailable(note: string): boolean {
+  return note === LAB_UNAVAILABLE || note.startsWith('Laboratory service unavailable');
 }
 export interface Coverage { complete: boolean; unavailable: string[]; pendingDocuments: number; recordCount: number; selectedCount: number }
 export interface EvidenceSnapshot { records: Evidence[]; coverage: Coverage }

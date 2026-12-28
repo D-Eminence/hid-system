@@ -8,7 +8,7 @@ import { AuditService } from '../../audit/audit.service';
 import { STAFF_EVIDENCE_QUERY, evidenceQuery } from './patient-evidence.query';
 import { patientEntriesEnabled } from '../patient-entries/patient-entries.flag';
 import { PatientAttachmentTextService, attachmentTextQuery } from './patient-attachment-text.service';
-import { evidence, evidenceKey, originLabel, type Evidence, type EvidenceBinding, type EvidenceSnapshot, type SourceKind } from './patient-evidence.types';
+import { DOCUMENTS_UNAVAILABLE, LAB_UNAVAILABLE, PERMISSIONS_LIMITED, evidence, evidenceKey, originLabel, type Evidence, type EvidenceBinding, type EvidenceSnapshot, type SourceKind } from './patient-evidence.types';
 import type { AttachmentAccess } from './chat-access';
 import { STAFF_SOURCE_PERMISSIONS, type StaffChatScope } from './staff-chat-scope.service';
 
@@ -17,7 +17,7 @@ import { STAFF_SOURCE_PERMISSIONS, type StaffChatScope } from './staff-chat-scop
 // operation. The staff chat gets no patient-chat policy: it keeps refuted
 // diagnoses with their notes, request reasons, the correction reason, cancelled
 // items (labelled by their status), restricted documents, file names, and the
-// patient's name and date of birth. The records the patient added (0116) are
+// patient's name and date of birth. The records the patient added (0181) are
 // read only while PATIENT_ENTRIES_ENABLED is on (staffEvidenceQuery(true)).
 export { STAFF_EVIDENCE_QUERY };
 export const staffEvidenceQuery = (includePatientEntries: boolean) => evidenceQuery('staff', includePatientEntries);
@@ -68,7 +68,7 @@ export class StaffEvidenceService {
         try { await this.attachments.prepare(request, signal, this.documents(scope)); return []; }
         catch (error) {
           if (signal.aborted || (error instanceof DomainProblem && error.getStatus() < 500)) throw error;
-          return ['Document extraction unavailable; some attachment contents are not included'];
+          return [DOCUMENTS_UNAVAILABLE];
         }
       },
       snapshot: (request: HidRequest, signal?: AbortSignal, ids?: readonly string[]) => this.snapshot(scope, request, signal, ids),
@@ -124,7 +124,7 @@ export class StaffEvidenceService {
       return { records, complete };
     });
     const unavailable: string[] = [];
-    if (allowed.length < kinds.length) unavailable.push('Some record categories are outside your current read permissions.');
+    if (allowed.length < kinds.length) unavailable.push(PERMISSIONS_LIMITED);
     if(scope.allows('profile')) {
       const profile=await this.identity.staffPatientProfile(scope.patientId,scope.context);
       if(profile.patientId!==scope.patientId)throw new DomainProblem(403,'CHAT_ACCESS_DENIED','Patient profile authorization changed');
@@ -149,7 +149,7 @@ export class StaffEvidenceService {
       } catch (error) {
         if (signal?.aborted || (error instanceof DomainProblem && [401, 403].includes(error.getStatus()))) throw error;
         local.records = local.records.filter(r => r.kind !== 'lab_result');
-        unavailable.push('Laboratory service unavailable; result coverage is unknown.');
+        unavailable.push(LAB_UNAVAILABLE);
       }
     }
     const documents = scope.allows('attachment') && scope.allows('document')

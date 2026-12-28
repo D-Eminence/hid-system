@@ -1,8 +1,8 @@
--- 0116 Records patients add themselves, text only (Akos handover step 6,
+-- 0181 Records patients add themselves, text only (Akos handover step 6,
 -- the plan's item 1a and the chat half of item 1c; owner decision 25 of
 -- 2026-11-01, "all recommended except D5", with D7: a record the patient
 -- removes is hidden everywhere and kept; the akos-plan README of
--- 2026-11-03 gives this item the number 0116; the declaration is signed
+-- 2026-11-03 gives this item the number 0181; the declaration is signed
 -- separately). Photos and files on these records are a later migration.
 -- Written on 0103 (34d69557) and released on 0108: every lower number is
 -- assumed applied, and only objects of 0001-0103 are read, with one body as
@@ -20,7 +20,7 @@
 -- 0. Preconditions (catalog reads only; each failure raises 55000 or 42501
 --    and nothing is applied): 0001-0103 applied (0103's
 --    identity.organization_application_admin_account body is the marker);
---    nothing of this file exists yet (else 55000 "0116: already applied");
+--    nothing of this file exists yet (else 55000 "0181: already applied");
 --    the bodies the new commands, the read policy and the no-delete trigger
 --    rely on are byte for byte the ones measured on 0108, the chain head it
 --    is released on (md5 of pg_proc.prosrc; all as on 0103 except
@@ -157,7 +157,7 @@ begin
      or to_regclass('audit.events') is null
      or to_regclass('ehr.patient_evidence_chunks') is null
      or to_regclass('ehr.staff_evidence_chunks') is null then
-    raise exception using errcode = '55000', message = '0116: 0001-0103 must be applied first';
+    raise exception using errcode = '55000', message = '0181: 0001-0103 must be applied first';
   end if;
   -- b. Not applied yet.
   if to_regclass('ehr.patient_entries') is not null
@@ -165,7 +165,7 @@ begin
                  where namespace.nspname = 'ehr'
                    and proc.proname in ('create_my_patient_entry', 'withdraw_my_patient_entry',
                      'patient_entries_guard')) then
-    raise exception using errcode = '55000', message = '0116: already applied';
+    raise exception using errcode = '55000', message = '0181: already applied';
   end if;
   -- c. The bodies the commands, the read policy and the triggers rely on:
   -- the patient-self and clinician read contexts, the consent check and the
@@ -243,7 +243,7 @@ begin
   end if;
   if mismatch is not null then
     raise exception using errcode = '55000',
-      message = format('0116: an object this migration relies on differs from 0001-0108: %s', mismatch);
+      message = format('0181: an object this migration relies on differs from 0001-0108: %s', mismatch);
   end if;
   -- e. Privileges, never through a superuser's bypass (production's
   -- migrator has none).
@@ -281,9 +281,9 @@ begin
         join pg_roles holder on holder.oid = applier
        where not pg_temp.patient_entries_holds(applier, proc.proowner, proc.proacl, 'f', 'EXECUTE')) missing;
   if mismatch is not null then
-    raise exception using errcode = '42501', message = format('0116: missing privileges: %s', mismatch);
+    raise exception using errcode = '42501', message = format('0181: missing privileges: %s', mismatch);
   end if;
-  raise notice '0116: owners checked: %', (
+  raise notice '0181: owners checked: %', (
     select string_agg(format('%s=%s', owned.what, owned.owner), ', ' order by owned.what)
       from (select relation.oid::regclass::text as what, pg_get_userbyid(relation.relowner)::text as owner
               from pg_class relation
@@ -306,7 +306,7 @@ begin
     exception when lock_not_available then
       if attempt >= 500 then
         raise exception using errcode = '55P03',
-          message = '0116: identity.patients stayed busy for 5 seconds; run the release again later';
+          message = '0181: identity.patients stayed busy for 5 seconds; run the release again later';
       end if;
       perform pg_sleep(0.01);
     end;
@@ -595,7 +595,7 @@ begin
      where md5(proc.prosrc) is distinct from expected.digest;
   end if;
   if mismatch is not null then
-    raise exception using errcode = '55000', message = format('0116: post-check failed: %s', mismatch);
+    raise exception using errcode = '55000', message = format('0181: post-check failed: %s', mismatch);
   end if;
 end
 $$;
@@ -613,7 +613,7 @@ begin
     exception when lock_not_available then
       if attempt >= 500 then
         raise exception using errcode = '55P03',
-          message = '0116: the chat search tables stayed busy for 5 seconds; run the release again later';
+          message = '0181: the chat search tables stayed busy for 5 seconds; run the release again later';
       end if;
       perform pg_sleep(0.01);
     end;
@@ -652,7 +652,7 @@ begin
           where constraint_row.conrelid in ('ehr.patient_evidence_chunks'::regclass, 'ehr.staff_evidence_chunks'::regclass)
             and constraint_row.contype = 'c') <> 13 then
     raise exception using errcode = '55000',
-      message = '0116: post-check failed: the chunk tables'' CHECKs are not as this file leaves them';
+      message = '0181: post-check failed: the chunk tables'' CHECKs are not as this file leaves them';
   end if;
 end
 $$;
