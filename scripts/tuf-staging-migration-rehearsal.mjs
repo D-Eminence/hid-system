@@ -269,8 +269,10 @@ try {
   evidence.fixture_sha256 = sha256(await readFile(join(temporary, 'fixture.json')));
   command('initialize private cluster', join(pgBindir, 'initdb'),
     ['-D', data, '-U', admin, '--auth-local=trust', '--auth-host=reject', '--no-locale', '--encoding=UTF8']);
+  // No autovacuum: its lock on a table (SHARE UPDATE EXCLUSIVE) refuses a migration suite that takes the table NOWAIT, and
+  // it visits a freshly migrated or copied database at its own moment, so the same suite would pass or fail by chance.
   command('start socket-only cluster', join(pgBindir, 'pg_ctl'), ['-D', data, '-l', join(temporary, 'postgres.log'),
-    '-o', `-h '' -k ${temporary} -c unix_socket_permissions=0700`, '-w', 'start']);
+    '-o', `-h '' -k ${temporary} -c unix_socket_permissions=0700 -c autovacuum=off`, '-w', 'start']);
   started = true;
   // Exercise the additive upgrade with persisted historical rows separately
   // from the empty-schema bootstrap. Only accepted, checksum-verified files
