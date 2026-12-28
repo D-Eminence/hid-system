@@ -64,6 +64,8 @@ const SERVER_PROBLEM_503 = [
   'IDENTITY_WORKLOAD_IDENTITY_UNAVAILABLE', 'INTEGRATION_UNAVAILABLE', 'LAB_ACCESSION_NOT_CREATED',
   'LAB_EXECUTION_NOT_CREATED', 'LAB_IMPORT_NOT_CREATED', 'LAB_RESULT_NOT_CREATED', 'LAB_SERVICE_AUTH_UNAVAILABLE',
   'LAB_SERVICE_ERROR', 'LAB_SERVICE_UNAVAILABLE', 'LAB_SPECIMEN_NOT_CREATED', 'LAB_WORK_ITEM_NOT_CREATED',
+  // Also answered while approve is switched off (0175); any database failure answers it too, so it must raise the alarm.
+  'MERGE_UNAVAILABLE',
   'METAMAP_AUTH_UNAVAILABLE', 'METAMAP_NOT_CONFIGURED', 'METAMAP_SUBMISSION_UNCONFIRMED', 'MY_ORDERS_UNAVAILABLE',
   'NIN_CHECK_UNAVAILABLE', 'NIN_LINK_UNAVAILABLE', 'NIN_PROTECTION_UNAVAILABLE', 'NIN_PROVIDER_UNAVAILABLE',
   'OCR_CONFIRMATION_NOT_CREATED', 'OCR_JOB_NOT_CREATED', 'OCR_PUBLICATION_NOT_CREATED', 'OCR_USAGE_UNAVAILABLE',
@@ -124,6 +126,8 @@ const COMPUTED_STATUS: Record<string, { why: string; codes503: string[] }> = {
   'services/identity-api/src/identity/staff-role-problems.ts': { why: TABLE, codes503: [] },
   'services/identity-api/src/identity/unknown-patients.service.ts': { why: TABLE, codes503: [] },
   'services/identity-api/src/outreach-organisers/outreach-organisers-admin.ts': { why: TABLE, codes503: [] },
+  // MERGE_UNAVAILABLE is its own literal 503; no row of its refusal table is one.
+  'services/identity-api/src/patient-merges/patient-merges.service.ts': { why: TABLE, codes503: [] },
   'services/lab-api/src/lab/lab-order-route.mapping.ts': { why: TABLE, codes503: [] },
   'services/pharmacy-api/src/pharmacy/pharmacy-order-route.mapping.ts': { why: TABLE, codes503: [] },
   'services/pharmacy-api/src/pharmacy/pharmacy.service.ts': { why: TABLE, codes503: [] },
