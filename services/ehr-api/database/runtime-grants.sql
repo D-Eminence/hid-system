@@ -2354,8 +2354,9 @@ revoke all on function ehr.create_my_patient_entry(text,text,text,date,text,text
 -- runtime and the schema test runtime; the card-share read context (the
 -- eleven read policies' test, which the reader must be able to run) and the
 -- receiver's records context to the EHR runtime and the schema test runtime.
--- No grant on the five tables; the helpers, guards and the deletion trigger's
--- function are granted to no role.
+-- No grant on the five tables; the helpers, guards, the deletion trigger's
+-- function and the owner's own command that undoes a stop are granted to no
+-- role.
 grant execute on function
   identity.create_my_card_share(text,uuid,uuid,text,text,bytea,text,text,text,text,text,text,text),
   identity.list_my_card_shares(text,uuid), identity.end_my_card_share(text,uuid,uuid),
@@ -2375,6 +2376,8 @@ revoke all on function
   identity.end_card_share_row(uuid,text), identity.close_card_share_if_due(identity.card_shares),
   identity.card_share_item(identity.card_shares), identity.card_share_card(identity.card_shares,identity.card_share_views),
   identity.queue_card_share_patient_email(identity.card_shares,text), identity.require_card_share_system(),
+  identity.card_share_email_arrived(uuid,text,uuid,jsonb), identity.card_share_patient_recipient(uuid,text),
+  identity.remove_card_share_address_block(text),
   identity.create_my_card_share(text,uuid,uuid,text,text,bytea,text,text,text,text,text,text,text),
   identity.list_my_card_shares(text,uuid), identity.end_my_card_share(text,uuid,uuid),
   identity.record_my_card_share_delivery(text,uuid,uuid,text,text,text),

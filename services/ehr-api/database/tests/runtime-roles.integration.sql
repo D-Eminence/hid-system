@@ -1264,13 +1264,13 @@ begin
       raise exception 'card links: % is missing (only part of 0182 applied?)', signature;
     end if;
   end loop;
-  -- Every other card-link function is a helper, a guard or a trigger's: no role runs it.
+  -- Every other card-link function is a helper, a guard, a trigger's or the runbook's (the owner's): no role runs it.
   select array_agg(proc.oid::regprocedure::text) into helpers
     from pg_proc proc join pg_namespace namespace on namespace.oid = proc.pronamespace
    where namespace.nspname in ('identity', 'ehr') and proc.proname like '%card\_share%'
      and proc.oid <> all (select name::regprocedure from unnest(identity_commands || ehr_functions) as name);
-  if cardinality(helpers) is distinct from 13 then
-    raise exception 'card links: % helpers, not the 13 of 0182', cardinality(helpers);
+  if cardinality(helpers) is distinct from 16 then
+    raise exception 'card links: % helpers, not the 16 of 0182', cardinality(helpers);
   end if;
 
   foreach signature in array identity_commands || ehr_functions || helpers loop

@@ -9,12 +9,15 @@
 -- release order at integration (hid-system#258), so it was renumbered to
 -- 0182. It needs 0181 (records patients add themselves), whose table it
 -- reads. Every body, CHECK, policy, trigger and attribute it relies on was
--- measured again on 28 December 2026 on staging 4569fbf8, whose chain head
+-- measured again on 28 December 2026 on staging a32fc596, whose chain head
 -- is 0171 (0001-0171 installed), plus 0181; 0172-0180 are booked by other
 -- files and not on staging, so they are measured once more when this file's
 -- turn comes. What 0109-0171 changed under it, and what this file does:
 --   - the patient's access log is 0138's body now (0132's found_in_
---     emergency_search and 0138's nin_added): section 5 keeps both;
+--     emergency_search and 0138's nin_added): section 5 keeps both. If a file
+--     of 0172-0180 replaces it again before this one's turn, section 5 is
+--     first written again from that file's body, never from this one, and
+--     every md5 pin of sections 0, 1 and 7 is measured again;
 --   - the "Imported paper records" visit (0113) is shown to the patient only
 --     once it holds a signed note: the card shows it by the same rule;
 --   - the owner reads on ehr.encounters (0131) and ehr.clinical_notes (0145)
@@ -23,7 +26,8 @@
 --     tenant's own addresses: a card link from one keeps to that (section 3).
 -- A person recorded as unknown (0145) never has a login, so sends no link;
 -- a patient who is inactive, merged, deceased or deleted, or whose login is
--- not active, has no live link (identity.card_share_patient_state).
+-- not active or is disabled for a time (auth.accounts.disabled_until), has no
+-- live link (identity.card_share_patient_state).
 -- No migration number appears in a function body, so a renumber touches
 -- file names, comments, refusals and ledgers only.
 --
@@ -89,9 +93,14 @@
 --       256-bit link token (the token itself is never stored), the end and
 --       its reason, the link that replaced it, the lock, dead codes, the
 --       email's outcome, opens, the Idempotency-Key and request digest. One
---       live link per patient and address. A link that is not emailed (a
---       blocked or capped address) is recorded already ended (not_sent), so
---       it replaces nothing. A guard trigger keeps the
+--       live link whose email was accepted per patient and address: the
+--       earlier one ends (replaced) when the new one's email is accepted, or
+--       when the new one is first used if its outcome never came back, so a
+--       failed send never leaves the patient without a working link. A link
+--       that is not emailed (a blocked or capped address, or an email refused
+--       for good) ends as not_sent and replaces nothing. The address HMAC is
+--       of the mailbox (identity-api's common form of an address), so a +tag
+--       or Gmail's dots are the same address here. A guard trigger keeps the
 --       identity fields, lets an ended link only lose its address data, and
 --       never brings it back.
 --    b. identity.card_share_codes: one 6-digit code (only its keyed HMAC),
@@ -104,14 +113,19 @@
 --       patient on every new link (created) and the first open of each link
 --       each Lagos day (opened), with lease and retry.
 --    e. identity.card_share_address_blocks: addresses (by HMAC) whose owner
---       pressed "Stop these emails"; kept until removed.
+--       pressed "Stop these emails"; the HMAC is kept after the link's own is
+--       erased, so the stop goes on working, until the owner of the address
+--       asks for it to be removed (3e).
 -- 3. Commands, SECURITY DEFINER with search_path pg_catalog, pg_temp. Every
 --    write and every refusal that commits records its audit.events row in
 --    the same transaction, with ids, codes and counts only (never an
 --    address, hint, label, code or token):
 --    a. the patient's (bound to identity.patient_self_session):
 --       create_my_card_share, list_my_card_shares, end_my_card_share,
---       record_my_card_share_delivery. A sealed tenant's patient sends only
+--       record_my_card_share_delivery (accepted: the earlier links to the
+--       address end; refused for good: this one does; unknown: both stay).
+--       2 a day to an address, and 50 across patients, count the emails that
+--       went out or may have. A sealed tenant's patient sends only
 --       to an address identity.sealed_demo_contact_allowed (0098, 0123)
 --       allowed in the same transaction, which records its HMAC there; else
 --       42501 CARD_SHARE_DESTINATION_NOT_ALLOWED and nothing is written (as
@@ -119,14 +133,31 @@
 --    b. the receiver's (system:auth, identity-api's public routes):
 --       issue_card_share_code, record_card_share_code_delivery,
 --       verify_card_share_code, card_share_view, end_card_share_view,
---       stop_card_share_emails;
+--       stop_card_share_emails. Asking for a code proves that a link whose
+--       outcome is unknown arrived: it then counts as sent and ends the
+--       earlier ones;
 --    c. the sweeper's (system:auth): close_expired_card_shares (ends,
 --       erases, and applies retention, the hint also in the patient's
 --       notices), claim_card_share_emails (with whether the link itself was
---       emailed, for E8's wording), record_card_share_email_outcome;
+--       emailed, for E8's wording), record_card_share_email_outcome. The
+--       notice of a new link (E8) is a security notice: it goes to the
+--       login's verified email whatever the notification settings say; the
+--       first-open one (E7) follows them, as 0063 reads them;
 --    d. EHR: ehr.card_share_read_context (the read policies' test) and
 --       ehr.card_share_view_context (the receiver's records read, audited;
---       ehr-api calls it first, then turns the transaction read only).
+--       ehr-api calls it first, then turns the transaction read only, and
+--       asks the first again after its last read, since a view can end
+--       between two statements). A row policy admits whole rows: that "Card
+--       only" is the blood group, genotype and allergies of the health
+--       information is ehr-api's to keep, which selects no other column;
+--    e. the applying role's only, no runtime's: remove_card_share_address_
+--       block, by a link's reference, to undo a stop at the request of the
+--       address's owner (docs/MIGRATION_RUNBOOK.md, "0182").
+--    Every command that takes more than one lock takes them in one order: the
+--    patient's advisory lock, the address's, the links by id, the view, the
+--    code; the sweeper takes only what is free (SKIP LOCKED). So a page's
+--    check, "End", "Stop these emails", a new link and the sweeper wait for
+--    each other and never deadlock.
 --    Opens of one link within 30 minutes share one inbox notice (opens
 --    counted, unread again), so one push per link per 30 minutes.
 -- 4. auth.accounts trigger accounts_deleted_card_shares (0097's clause):
@@ -136,15 +167,17 @@
 --    notices), and pending emails are suppressed.
 -- 5. identity.patient_self_access_log, replaced: 0138's body plus
 --    three kinds, card_opened (actorKind card_recipient), card_shared (with
---    reason not_sent when the link was not emailed) and card_ended (every
---    ending with its reason: the patient's, patient_ended or replaced, and
---    the system's, actorKind system), each with the link's hint as actorName
---    while it is kept.
+--    reason not_sent when the link was not emailed, whether that was known at
+--    once or when its email was refused) and card_ended (every ending with its
+--    reason: the patient's, patient_ended or replaced, and the system's,
+--    actorKind system, replaced too when an unknown email turned out to have
+--    arrived), each with the link's hint as actorName while it is kept.
 -- 6. Grants, here and in runtime-grants.sql: the 13 identity commands to
 --    hid_identity_runtime and hid_schema_test_runtime; the two EHR functions
 --    to hid_ehr_runtime and hid_schema_test_runtime (a read policy's
---    function needs EXECUTE by the reader); nothing else; every new function
---    revoked from PUBLIC. The replaced function keeps its ACL.
+--    function needs EXECUTE by the reader); nothing else; every new function,
+--    the helpers and 3e among them, revoked from PUBLIC. The replaced
+--    function keeps its ACL.
 -- 7. Post-checks: owners, forced row-level security and policies, SECURITY
 --    DEFINER and search_path, the replaced function's attributes and new
 --    body.
@@ -183,7 +216,7 @@
 -- identity.patients, ACCESS EXCLUSIVE on the eleven EHR tables, ACCESS SHARE
 -- on identity.patients, identity.patient_identifiers, ehr.clinical_notes,
 -- audit.events and notification.inbox_items; no other existing table. The
--- whole file took 50 to 61 ms; it scans no existing table, so their size
+-- whole file took 44 to 64 ms; it scans no existing table, so their size
 -- does not change that. With a write held open on identity.patients or
 -- auth.accounts, or a read held open on ehr.encounters or
 -- ehr.patient_entries, it stopped after 5.1 to 5.2 s with 55P03; with an
@@ -566,7 +599,7 @@ create table identity.card_shares (
   constraint card_shares_replaced_ck check (replaced_by is null or ended_reason = 'replaced')
 );
 create unique index card_shares_live_address_uq
-  on identity.card_shares (patient_id, recipient_hmac) where ended_at is null;
+  on identity.card_shares (patient_id, recipient_hmac) where ended_at is null and delivery_outcome = 'sent';
 create index card_shares_patient_idx on identity.card_shares (patient_id, created_at desc);
 create index card_shares_recipient_idx on identity.card_shares (recipient_hmac, created_at) where recipient_hmac is not null;
 create index card_shares_due_idx on identity.card_shares (expires_at) where ended_at is null;
@@ -813,7 +846,8 @@ end
 $$;
 
 -- Whether the patient may still have links: active, with a login that is
--- active and not due for deletion. 'active', 'patient_inactive' or 'account_deleted'.
+-- active, not disabled for a time and not due for deletion (as
+-- identity.patient_self_session asks). 'active', 'patient_inactive' or 'account_deleted'.
 create function identity.card_share_patient_state(requested_patient uuid)
 returns text
 language plpgsql stable security definer
@@ -823,14 +857,17 @@ declare
   patient_status text;
   account_value uuid;
   account_status text;
+  disabled_until_value timestamptz;
 begin
-  select patient.status, account.id, account.status into patient_status, account_value, account_status
+  select patient.status, account.id, account.status, account.disabled_until
+    into patient_status, account_value, account_status, disabled_until_value
     from identity.patients patient left join auth.accounts account on account.id = patient.account_id
    where patient.id = requested_patient;
   if account_value is null or account_status = 'deleted' or identity.patient_account_deletion_due(account_value) then
     return 'account_deleted';
   end if;
-  if patient_status is distinct from 'active' or account_status is distinct from 'active' then
+  if patient_status is distinct from 'active' or account_status is distinct from 'active'
+     or disabled_until_value > statement_timestamp() then
     return 'patient_inactive';
   end if;
   return 'active';
@@ -909,7 +946,9 @@ as $$
       when requested_share.expires_at <= clock_timestamp() then 'expired'
       when requested_share.locked_until > clock_timestamp() then 'locked'
       else 'active' end,
-    'endedAt', coalesce(requested_share.ended_at,
+    -- A refused email's link ends when the refusal is known, a blocked or capped one's at once: both read as at once.
+    'endedAt', coalesce(case when requested_share.ended_reason = 'not_sent' then requested_share.created_at
+        else requested_share.ended_at end,
       case when requested_share.expires_at <= clock_timestamp() then requested_share.expires_at end),
     'endedReason', coalesce(requested_share.ended_reason,
       case when requested_share.expires_at <= clock_timestamp() then 'expired' end),
@@ -945,19 +984,91 @@ as $$
    where patient.id = requested_share.patient_id
 $$;
 
--- An email to the patient, when they have a verified address with notifications on (0063's rule).
+-- The address a patient email goes to: the login's verified one. The new-link
+-- email (created) is a security notice, so it is sent also with notifications
+-- off, as the account deletion emails are (0096); the open's (opened) follows
+-- 0063's rule, notifications on. Null: no email.
+create function identity.card_share_patient_recipient(requested_patient uuid, requested_kind text)
+returns text
+language sql stable security definer
+set search_path = pg_catalog, pg_temp
+as $$
+  select case when requested_kind = 'created' then (
+      select nullif(lower(btrim(account.email)), '')
+        from identity.patients patient join auth.accounts account on account.id = patient.account_id
+       where patient.id = requested_patient and patient.status = 'active' and account.status = 'active'
+         and account.email_verified_at is not null)
+    else (select lower(btrim(recipient.email)) from integration.verified_notification_recipient(requested_patient) recipient)
+    end
+$$;
+
+-- An email to the patient, when they have an address for it.
 create function identity.queue_card_share_patient_email(requested_share identity.card_shares, requested_kind text)
 returns void
 language plpgsql security definer
 set search_path = pg_catalog, pg_temp
 as $$
 begin
-  if not exists (select 1 from integration.verified_notification_recipient(requested_share.patient_id)) then return; end if;
+  if identity.card_share_patient_recipient(requested_share.patient_id, requested_kind) is null then return; end if;
   insert into identity.card_share_patient_emails (id, share_id, patient_id, kind, notice_day, occurred_at, email_status,
     next_attempt_at)
   values (gen_random_uuid(), requested_share.id, requested_share.patient_id, requested_kind,
     (clock_timestamp() at time zone 'Africa/Lagos')::date, clock_timestamp(), 'pending', clock_timestamp())
   on conflict (share_id, kind, notice_day) do nothing;
+end
+$$;
+
+-- A link's email arrived: accepted (the patient's command), or its receiver
+-- used the link before the outcome was known (actor system). Only now does
+-- the link take its place: every earlier live link of the patient to the
+-- same address ends as replaced (owner, 2), with its audit row, and the
+-- outcome is audited with requested_details. Returns the newest link it
+-- replaced, or null: none, the link has ended, or its outcome was known.
+-- Locks in the order of every command that ends links to an address: the
+-- patient, the address, then the links by id.
+create function identity.card_share_email_arrived(requested_share uuid, requested_subject text, requested_account_id uuid,
+  requested_details jsonb)
+returns uuid
+language plpgsql security definer
+set search_path = pg_catalog, pg_temp
+as $$
+declare
+  arrived identity.card_shares%rowtype;
+  earlier identity.card_shares%rowtype;
+  newest identity.card_shares%rowtype;
+  actor_type constant text := case when requested_subject is null then 'system' else 'patient' end;
+begin
+  select * into arrived from identity.card_shares share where share.id = requested_share;
+  if not found or arrived.recipient_hmac is null then return null; end if;
+  perform pg_advisory_xact_lock(hashtextextended('card-share:' || arrived.patient_id::text, 0));
+  perform pg_advisory_xact_lock(hashtextextended('card-share-address:' || arrived.recipient_hmac, 0));
+  perform 1 from identity.card_shares share
+    where share.patient_id = arrived.patient_id and share.recipient_hmac = arrived.recipient_hmac
+      and (share.ended_at is null or share.id = requested_share)
+    order by share.id for update;
+  select * into arrived from identity.card_shares share where share.id = requested_share;
+  if arrived.delivery_outcome <> 'pending' then return null; end if;
+  if arrived.ended_at is null then
+    for earlier in select * from identity.card_shares share
+                    where share.patient_id = arrived.patient_id and share.recipient_hmac = arrived.recipient_hmac
+                      and share.ended_at is null and share.id <> arrived.id and share.created_at <= arrived.created_at
+                    order by share.created_at, share.id loop
+      perform identity.end_card_share_row(earlier.id, 'replaced');
+      update identity.card_shares
+         set replaced_by = arrived.id, updated_at = clock_timestamp(), row_version = row_version + 1
+       where id = earlier.id;
+      perform identity.card_share_audit(actor_type, requested_subject, requested_account_id, arrived.patient_id,
+        'identity.card-share.replace', 'success', earlier.id, jsonb_build_object('replacedBy', arrived.id));
+      newest := earlier;
+    end loop;
+  end if;
+  update identity.card_shares
+     set delivery_outcome = 'sent', delivery_recorded_at = clock_timestamp(), updated_at = clock_timestamp(),
+         row_version = row_version + 1
+   where id = arrived.id;
+  perform identity.card_share_audit(actor_type, requested_subject, requested_account_id, arrived.patient_id,
+    'identity.card-share.delivery', 'success', arrived.id, requested_details);
+  return newest.id;
 end
 $$;
 
@@ -992,7 +1103,7 @@ declare
   patient_id_value uuid := identity.patient_self_session(requested_subject, requested_session);
   account_id_value uuid;
   existing identity.card_shares%rowtype;
-  previous identity.card_shares%rowtype;
+  past_end identity.card_shares%rowtype;
   created identity.card_shares%rowtype;
   blocked boolean;
   capped boolean;
@@ -1000,7 +1111,7 @@ declare
   reference_value text;
   alphabet constant text := 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   random_bytes bytea;
-  created_value timestamptz := clock_timestamp();
+  created_value timestamptz;
   hex constant text := '^[0-9a-f]{64}$';
 begin
   if patient_id_value is null then
@@ -1036,18 +1147,27 @@ begin
       raise exception using errcode = '55000', message = 'IDEMPOTENCY_KEY_REUSED';
     end if;
     return query select 'replayed'::text, existing.id, existing.reference::text, existing.created_at, existing.expires_at,
-      (select share.id from identity.card_shares share where share.replaced_by = existing.id), false, false;
+      (select share.id from identity.card_shares share where share.replaced_by = existing.id
+        order by share.created_at desc, share.id desc limit 1), false, false;
     return;
   end if;
-  -- This patient's links past their end are closed first.
-  for previous in select * from identity.card_shares share
+  -- The address after the patient and before any link, as every command that ends links takes them, so none of them
+  -- waits for another in a circle. The time of the link is that of its turn.
+  perform pg_advisory_xact_lock(hashtextextended('card-share-address:' || requested_recipient_hmac, 0));
+  created_value := clock_timestamp();
+  -- This patient's links past their end are closed first; one that another command holds is left to it.
+  for past_end in select * from identity.card_shares share
                    where share.patient_id = patient_id_value and share.ended_at is null
                      and share.expires_at <= clock_timestamp()
-                   for update loop
-    perform identity.close_card_share_if_due(previous);
+                   order by share.id
+                   for update skip locked loop
+    perform identity.close_card_share_if_due(past_end);
   end loop;
+  -- 2 a day to one address: a link whose email was refused, blocked or capped does not count (all three read
+  -- not_sent to the patient). It counts among the 5 a day.
   if (select count(*) from identity.card_shares share
        where share.patient_id = patient_id_value and share.recipient_hmac = requested_recipient_hmac
+         and share.delivery_outcome in ('pending', 'sent')
          and share.created_at > clock_timestamp() - interval '24 hours') >= 2 then
     raise exception using errcode = 'P0001', message = 'CARD_SHARE_ADDRESS_LIMITED';
   end if;
@@ -1056,17 +1176,16 @@ begin
     raise exception using errcode = 'P0001', message = 'CARD_SHARE_CREATE_LIMITED';
   end if;
   if (select count(*) from identity.card_shares share
-       where share.patient_id = patient_id_value and share.ended_at is null
+       where share.patient_id = patient_id_value and share.ended_at is null and share.expires_at > clock_timestamp()
          and share.recipient_hmac <> requested_recipient_hmac) >= 20 then
     raise exception using errcode = '55000', message = 'CARD_SHARE_LIVE_LIMIT';
   end if;
   -- Across all patients: a blocked address gets nothing; past 50 link emails
   -- in 24 hours the link is made but not emailed (ops alert, never silent).
-  perform pg_advisory_xact_lock(hashtextextended('card-share-address:' || requested_recipient_hmac, 0));
   blocked := exists (select 1 from identity.card_share_address_blocks block
                       where block.recipient_hmac = requested_recipient_hmac and block.removed_at is null);
   capped := (select count(*) from identity.card_shares share
-              where share.recipient_hmac = requested_recipient_hmac and share.delivery_outcome <> 'not_sent'
+              where share.recipient_hmac = requested_recipient_hmac and share.delivery_outcome in ('pending', 'sent')
                 and share.created_at > clock_timestamp() - interval '24 hours') >= 50;
   send := not blocked and not capped;
   loop
@@ -1078,19 +1197,10 @@ begin
     end loop;
     exit when not exists (select 1 from identity.card_shares share where share.reference = reference_value);
   end loop;
-  -- Sending again to the same address ends the earlier link (owner, 2), when this one is emailed. A link that
-  -- is not emailed (a blocked or capped address) is recorded already ended, as not_sent, its address erased:
-  -- nobody holds its token, so it replaces nothing and never counts as live (review F6).
-  previous := null;
-  if send then
-    select * into previous from identity.card_shares share
-     where share.patient_id = patient_id_value and share.recipient_hmac = requested_recipient_hmac
-       and share.ended_at is null
-     for update;
-    if found then
-      perform identity.end_card_share_row(previous.id, 'replaced');
-    end if;
-  end if;
+  -- Sending again to the same address ends the earlier link (owner, 2) once this one's email is accepted
+  -- (card_share_email_arrived); until then both are live. A link that is not emailed (a blocked or capped address)
+  -- is recorded already ended, as not_sent, its address erased: nobody holds its token, so it replaces nothing and
+  -- never counts as live (review F6).
   insert into identity.card_shares (id, patient_id, reference, scope, duration_preset, consent_version,
     recipient_ciphertext, recipient_key_version, recipient_hmac, recipient_hint, token_hmac, created_at, expires_at,
     ended_at, ended_reason, delivery_outcome, delivery_recorded_at, idempotency_key, request_sha256)
@@ -1103,20 +1213,14 @@ begin
     case when send then 'pending' else 'not_sent' end, case when send then null else created_value end,
     requested_idempotency_key, requested_request_sha256)
   returning * into created;
-  if previous.id is not null then
-    update identity.card_shares set replaced_by = created.id, updated_at = clock_timestamp(), row_version = row_version + 1
-     where id = previous.id;
-    perform identity.card_share_audit('patient', requested_subject, account_id_value, patient_id_value,
-      'identity.card-share.replace', 'success', previous.id, jsonb_build_object('replacedBy', created.id));
-  end if;
   perform identity.queue_card_share_patient_email(created, 'created');
   perform identity.card_share_audit('patient', requested_subject, account_id_value, patient_id_value,
     'identity.card-share.create', 'success', created.id,
     jsonb_strip_nulls(jsonb_build_object('scope', created.scope, 'duration', created.duration_preset,
-      'consentVersion', created.consent_version, 'emailSent', send, 'replaced', previous.id is not null,
+      'consentVersion', created.consent_version, 'emailSent', send,
       'notSentReason', case when blocked then 'address_blocked' when capped then 'address_cap' end)));
   return query select 'created'::text, created.id, created.reference::text, created.created_at, created.expires_at,
-    previous.id, send, capped;
+    null::uuid, send, capped;
 end
 $$;
 
@@ -1185,17 +1289,22 @@ begin
 end
 $$;
 
--- 3a. The new link's email outcome (identity-api, after commit).
+-- 3a. The new link's email outcome (identity-api, after commit). Accepted: the
+-- link takes its place and the earlier one to the address ends; its id is
+-- returned (null: none). Refused for good: this link ends as not_sent, its
+-- address erased, and the earlier one stays. Unknown: both stay, until the
+-- outcome is known or the receiver uses the new link.
 create function identity.record_my_card_share_delivery(requested_subject text, requested_session uuid,
   requested_share_id uuid, requested_outcome text, requested_provider text, requested_safe_code text)
-returns void
+returns uuid
 language plpgsql security definer
 set search_path = pg_catalog, pg_temp
 as $$
 declare
   patient_id_value uuid := identity.patient_self_session(requested_subject, requested_session);
   account_id_value uuid;
-  outcome_value text := case requested_outcome when 'accepted' then 'sent' when 'definitive_failure' then 'failed' end;
+  details_value jsonb := jsonb_strip_nulls(jsonb_build_object('outcome', requested_outcome,
+    'provider', requested_provider, 'safeCode', requested_safe_code));
 begin
   if patient_id_value is null then
     raise exception using errcode = '42501', message = 'Patient self session is required';
@@ -1205,23 +1314,32 @@ begin
      or (requested_safe_code is not null and requested_safe_code !~ '^[a-z0-9_]{1,64}$') then
     raise exception using errcode = '22023', message = 'Invalid delivery outcome';
   end if;
-  if outcome_value is null then return; end if;
+  if requested_outcome = 'unknown' then return null; end if;
   select patient.account_id into account_id_value from identity.patients patient where patient.id = patient_id_value;
-  update identity.card_shares share
-     set delivery_outcome = outcome_value, delivery_recorded_at = clock_timestamp(), updated_at = clock_timestamp(),
-         row_version = share.row_version + 1
-   where share.id = requested_share_id and share.patient_id = patient_id_value and share.delivery_outcome = 'pending';
-  if found then
-    perform identity.card_share_audit('patient', requested_subject, account_id_value, patient_id_value,
-      'identity.card-share.delivery', case when outcome_value = 'failed' then 'failure' else 'success' end,
-      requested_share_id, jsonb_strip_nulls(jsonb_build_object('outcome', requested_outcome,
-        'provider', requested_provider, 'safeCode', requested_safe_code)));
+  if not exists (select 1 from identity.card_shares share
+                  where share.id = requested_share_id and share.patient_id = patient_id_value) then
+    return null;
   end if;
+  if requested_outcome = 'accepted' then
+    return identity.card_share_email_arrived(requested_share_id, requested_subject, account_id_value, details_value);
+  end if;
+  update identity.card_shares share
+     set delivery_outcome = 'failed', delivery_recorded_at = clock_timestamp(), updated_at = clock_timestamp(),
+         row_version = share.row_version + 1
+   where share.id = requested_share_id and share.delivery_outcome = 'pending';
+  if found then
+    perform identity.end_card_share_row(requested_share_id, 'not_sent');
+    perform identity.card_share_audit('patient', requested_subject, account_id_value, patient_id_value,
+      'identity.card-share.delivery', 'failure', requested_share_id, details_value);
+  end if;
+  return null;
 end
 $$;
 
 -- 3b. "Email me a code". Unknown, ended and expired links answer the same
 -- 'ended'. At most one code a minute, 3 an hour and 6 a Lagos day per link.
+-- Whoever asks holds the link's token, so its email arrived: a link whose
+-- outcome is not known yet takes its place now.
 create function identity.issue_card_share_code(requested_token_hmac text, requested_code_id uuid,
   requested_verifier_hmac text, requested_key_version text, requested_requester_sha256 text,
   requested_network_hmac text)
@@ -1249,6 +1367,11 @@ begin
      or coalesce(requested_requester_sha256 !~ hex, true)
      or (requested_network_hmac is not null and requested_network_hmac !~ hex) then
     raise exception using errcode = '22023', message = 'CARD_SHARE_REQUEST_INVALID';
+  end if;
+  select * into share from identity.card_shares candidate where candidate.token_hmac = requested_token_hmac;
+  if share.ended_at is null and share.delivery_outcome = 'pending' and share.expires_at > now_value
+     and identity.card_share_patient_state(share.patient_id) = 'active' then
+    perform identity.card_share_email_arrived(share.id, null, null, jsonb_build_object('outcome', 'used'));
   end if;
   select * into share from identity.card_shares candidate where candidate.token_hmac = requested_token_hmac for update;
   if not found or share.ended_at is not null or identity.close_card_share_if_due(share) then
@@ -1464,7 +1587,8 @@ begin
 end
 $$;
 
--- 3b. The card again for a live view (the page checks every 30 seconds).
+-- 3b. The card again for a live view (the page checks every 30 seconds). The
+-- link is locked before its view, as every other command does.
 create function identity.card_share_view(requested_view_id uuid, requested_secret_sha256 text)
 returns table (outcome text, card jsonb)
 language plpgsql security definer
@@ -1476,15 +1600,16 @@ declare
   share identity.card_shares%rowtype;
 begin
   perform identity.require_card_share_system();
-  select * into view_row from identity.card_share_views candidate
-   where candidate.id = requested_view_id and candidate.secret_sha256 = requested_secret_sha256
+  select * into share from identity.card_shares candidate
+   where candidate.id = (select view_seen.share_id from identity.card_share_views view_seen
+                          where view_seen.id = requested_view_id and view_seen.secret_sha256 = requested_secret_sha256)
    for update;
-  if not found or view_row.ended_at is not null then
+  if not found then
     return query select 'ended'::text, null::jsonb;
     return;
   end if;
-  select * into share from identity.card_shares candidate where candidate.id = view_row.share_id for update;
-  if share.ended_at is not null or identity.close_card_share_if_due(share) then
+  select * into view_row from identity.card_share_views candidate where candidate.id = requested_view_id for update;
+  if view_row.ended_at is not null or share.ended_at is not null or identity.close_card_share_if_due(share) then
     return query select 'ended'::text, null::jsonb;
     return;
   end if;
@@ -1546,9 +1671,39 @@ begin
 end
 $$;
 
+-- 3e. The address's owner asks for card emails again: a step of the runbook,
+-- run by hand as the owner of these tables (granted to no role), found by the
+-- reference of any link the address received. 'removed', 'not_blocked', or
+-- 'unknown' (no such link, or its address is already erased).
+create function identity.remove_card_share_address_block(requested_reference text)
+returns text
+language plpgsql security definer
+set search_path = pg_catalog, pg_temp
+as $$
+declare
+  share identity.card_shares%rowtype;
+  block_id uuid;
+begin
+  perform identity.require_card_share_system();
+  select * into share from identity.card_shares candidate
+   where candidate.reference = upper(btrim(requested_reference)) and candidate.recipient_hmac is not null;
+  if not found then return 'unknown'; end if;
+  perform pg_advisory_xact_lock(hashtextextended('card-share-address:' || share.recipient_hmac, 0));
+  update identity.card_share_address_blocks set removed_at = clock_timestamp()
+   where recipient_hmac = share.recipient_hmac and removed_at is null
+  returning id into block_id;
+  if block_id is null then return 'not_blocked'; end if;
+  perform identity.card_share_audit('system', null, null, null, 'identity.card-share.address-block.remove', 'success',
+    share.id, jsonb_build_object('block', block_id));
+  return 'removed';
+end
+$$;
+
 -- 3c. The sweeper: links past their end close; views and codes past theirs
 -- end; network data older than 30 days and the hint and address HMAC of links
--- ended over 12 months ago are erased, the hint also from the patient's notices.
+-- ended over 12 months ago are erased, the hint also from the patient's
+-- notices. It never waits for a row another command holds: that row is left to
+-- the next sweep.
 create function identity.close_expired_card_shares(requested_limit integer)
 returns jsonb
 language plpgsql security definer
@@ -1572,16 +1727,24 @@ begin
     if identity.close_card_share_if_due(share) then closed := closed + 1; end if;
   end loop;
   update identity.card_share_views set ended_at = clock_timestamp(), ended_reason = 'expired'
-   where ended_at is null and expires_at <= clock_timestamp();
+   where id in (select candidate.id from identity.card_share_views candidate
+                 where candidate.ended_at is null and candidate.expires_at <= clock_timestamp()
+                 for update skip locked);
   get diagnostics views_ended = row_count;
   update identity.card_share_codes set invalidated_at = clock_timestamp(), invalidated_reason = 'expired'
-   where consumed_at is null and invalidated_at is null and expires_at <= clock_timestamp();
+   where id in (select candidate.id from identity.card_share_codes candidate
+                 where candidate.consumed_at is null and candidate.invalidated_at is null and candidate.expires_at <= clock_timestamp()
+                 for update skip locked);
   get diagnostics codes_ended = row_count;
   update identity.card_share_codes set network_hmac = null
-   where network_hmac is not null and created_at <= clock_timestamp() - interval '30 days';
+   where id in (select candidate.id from identity.card_share_codes candidate
+                 where candidate.network_hmac is not null and candidate.created_at <= clock_timestamp() - interval '30 days'
+                 for update skip locked);
   get diagnostics networks_erased = row_count;
   update identity.card_share_views set network_hmac = null
-   where network_hmac is not null and created_at <= clock_timestamp() - interval '30 days';
+   where id in (select candidate.id from identity.card_share_views candidate
+                 where candidate.network_hmac is not null and candidate.created_at <= clock_timestamp() - interval '30 days'
+                 for update skip locked);
   get diagnostics anonymised = row_count;
   networks_erased := networks_erased + anonymised;
   -- The hint goes from the link and from the patient's notices about it (review F4).
@@ -1592,7 +1755,8 @@ begin
      where id in (select candidate.id from identity.card_shares candidate
                    where candidate.anonymised_at is null and candidate.ended_at is not null
                      and candidate.ended_at <= clock_timestamp() - interval '12 months'
-                   order by candidate.ended_at limit limit_value)
+                   order by candidate.ended_at limit limit_value
+                   for update skip locked)
     returning id, patient_id
   ), stripped as (
     update notification.inbox_items item
@@ -1613,8 +1777,9 @@ begin
 end
 $$;
 
--- 3c. The patient emails due: the recipient is checked again by 0063's
--- rule; at most 5 attempts within 24 hours. Each says whether the link itself was emailed.
+-- 3c. The patient emails due: the recipient is checked again
+-- (card_share_patient_recipient); at most 5 attempts within 24 hours. Each
+-- says whether the link itself was emailed.
 create function identity.claim_card_share_emails(requested_worker text, requested_limit integer,
   requested_lease_seconds integer)
 returns table (email_id uuid, kind text, recipient text, reference text, recipient_hint text, occurred_at timestamptz,
@@ -1650,8 +1815,7 @@ begin
        where id = email.id;
       continue;
     end if;
-    select lower(btrim(candidate.email)) into recipient_value
-      from integration.verified_notification_recipient(email.patient_id) candidate;
+    recipient_value := identity.card_share_patient_recipient(email.patient_id, email.kind);
     if recipient_value is null then
       update identity.card_share_patient_emails
          set email_status = 'not_sent', safe_code = 'no_recipient', updated_at = clock_timestamp(),
@@ -1756,6 +1920,7 @@ begin
        and share.patient_id = requested_patient
        and (requested_part = 'card' or share.scope = 'card_and_records')
        and patient.status = 'active' and account.status = 'active'
+       and (account.disabled_until is null or account.disabled_until <= statement_timestamp())
        and not identity.patient_account_deletion_due(account.id));
 end
 $$;
@@ -1874,12 +2039,10 @@ begin
            event.facility_id, event.resource_id,
            -- 0138: a desk link's outcome (nin_linked, or already_linked).
            case when event.action = 'identity.patient.nin-link' then event.details ->> 'outcome' end as link_outcome,
-           -- Card links only (0182): why a link ended, or that it was not emailed.
+           -- Card links only (0182): why a link ended.
            case when event.action = 'identity.card-share.replace' then 'replaced'
                 when event.action = 'identity.card-share.expire' then 'expired'
-                when event.action = 'identity.card-share.end' then event.details->>'reason'
-                when event.action = 'identity.card-share.create' and event.details->>'emailSent' = 'false'
-                  then 'not_sent' end as card_reason
+                when event.action = 'identity.card-share.end' then event.details->>'reason' end as card_reason
       from audit.events event
      where event.patient_id = patient_id_value
        and (before_occurred_at is null
@@ -1906,13 +2069,14 @@ begin
         -- Card links (0182): opens by the person the link went to, the
         -- patient's sends, and every ending, the patient's (ended, replaced by
         -- a new link to the same address) and the system's (expired, a second
-        -- lock, the address asked to stop, the patient can no longer share).
+        -- lock, the address asked to stop, the patient can no longer share,
+        -- replaced when the new link was used before its email's outcome was known).
         when raw.actor_type = 'system' and raw.action = 'identity.card-share.open' then 'card_opened'
         when raw.actor_type = 'patient' and raw.action = 'identity.card-share.create' then 'card_shared'
         when raw.actor_type = 'patient' and raw.action in ('identity.card-share.end', 'identity.card-share.replace')
           then 'card_ended'
-        when raw.actor_type = 'system' and raw.action in ('identity.card-share.end', 'identity.card-share.expire')
-          then 'card_ended'
+        when raw.actor_type = 'system' and raw.action in ('identity.card-share.end', 'identity.card-share.expire',
+            'identity.card-share.replace') then 'card_ended'
         when raw.actor_type = 'patient' and raw.action = 'identity.access-request.approve' then 'access_granted'
         when raw.actor_type = 'staff' and raw.action = 'identity.patient-access-pin.verify' then 'access_granted'
         when raw.actor_type = 'staff' and raw.action = 'identity.consent-grant.close' then 'access_ended'
@@ -1989,7 +2153,7 @@ begin
               'membership', case when islands.actor_type = 'staff' then islands.actor_membership_id end,
               'facility', islands.facility_id,
               'share', case when islands.kind in ('card_opened', 'card_shared', 'card_ended') then islands.resource_id end,
-              'reason', case when islands.kind in ('card_shared', 'card_ended') then islands.card_reason end,
+              'reason', case when islands.kind = 'card_ended' then islands.card_reason end,
               'cursor', to_char(islands.oldest_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
                 || '|' || islands.oldest_sequence)
             order by islands.island) from islands), '[]'::jsonb)
@@ -2024,9 +2188,14 @@ begin
          where share.id::text = element.value->>'share' and share.patient_id = patient_id_value) end,
       'facilityName', (select facility.name from identity.facilities facility
                         where facility.id = (element.value->>'facility')::uuid))
-      -- A card link's ending carries its reason, and a send that was not emailed says so (review F5, F6).
+      -- A card link's ending carries its reason, and a send that was not emailed says so (review F5, F6): the
+      -- address is blocked or capped, or its email was refused later, which only the link itself knows.
       || case when element.value->>'reason' is not null
-           then jsonb_build_object('reason', element.value->>'reason') else '{}'::jsonb end
+           then jsonb_build_object('reason', element.value->>'reason')
+         when element.value->>'action' = 'card_shared' and exists (select 1 from identity.card_shares share
+                where share.id::text = element.value->>'share' and share.patient_id = patient_id_value
+                  and share.ended_reason = 'not_sent')
+           then jsonb_build_object('reason', 'not_sent') else '{}'::jsonb end
       order by element.ordinality), '[]'::jsonb) into entries
     from jsonb_array_elements(all_islands) with ordinality element(value, ordinality)
    where element.ordinality <= take_count;
@@ -2046,6 +2215,8 @@ revoke all on function
   identity.end_card_share_row(uuid,text), identity.close_card_share_if_due(identity.card_shares),
   identity.card_share_item(identity.card_shares), identity.card_share_card(identity.card_shares,identity.card_share_views),
   identity.queue_card_share_patient_email(identity.card_shares,text), identity.require_card_share_system(),
+  identity.card_share_email_arrived(uuid,text,uuid,jsonb), identity.card_share_patient_recipient(uuid,text),
+  identity.remove_card_share_address_block(text),
   identity.create_my_card_share(text,uuid,uuid,text,text,bytea,text,text,text,text,text,text,text),
   identity.list_my_card_shares(text,uuid), identity.end_my_card_share(text,uuid,uuid),
   identity.record_my_card_share_delivery(text,uuid,uuid,text,text,text),
@@ -2083,7 +2254,11 @@ end
 $$;
 
 comment on function identity.create_my_card_share(text,uuid,uuid,text,text,bytea,text,text,text,text,text,text,text) is
-  '0182: the patient sends a card link: created or replayed; ends the live link to the same address (replaced) when the new one is emailed; 2 a day per address, 5 a day, 20 live; a link to a blocked or capped address is not emailed and is recorded ended (not_sent).';
+  '0182: the patient sends a card link: created or replayed; the live link to the same address stays until the new one''s email is accepted; 2 a day emailed per address, 5 a day, 20 live; a link to a blocked or capped address is not emailed and is recorded ended (not_sent).';
+comment on function identity.record_my_card_share_delivery(text,uuid,uuid,text,text,text) is
+  '0182: the new link''s email outcome: accepted ends the earlier link to the address (replaced) and returns its id; a definitive failure ends the new link (not_sent) and keeps the earlier; unknown changes nothing.';
+comment on function identity.remove_card_share_address_block(text) is
+  '0182: undoes "Stop these emails" for the address of the link with this reference, when its owner asks (runbook, by hand, as the owner): removed, not_blocked or unknown.';
 comment on function identity.issue_card_share_code(text,uuid,text,text,text,text) is
   '0182: "Email me a code": issued, ended (unknown, ended or expired alike), locked or limited (1 a minute, 3 an hour, 6 a Lagos day).';
 comment on function identity.verify_card_share_code(text,text,text,uuid,text,text) is
@@ -2120,7 +2295,7 @@ begin
   if mismatch is null
      and (select count(*) from pg_proc proc join pg_namespace namespace on namespace.oid = proc.pronamespace
            where namespace.nspname in ('identity', 'ehr')
-             and (proc.proname like '%card_share%' or proc.proname = 'close_card_shares_for_deleted_account')) <> 28 then
+             and (proc.proname like '%card_share%' or proc.proname = 'close_card_shares_for_deleted_account')) <> 31 then
     mismatch := 'the number of new functions';
   end if;
   -- The replaced access log: every attribute but the body as before, and this file's body.
@@ -2134,7 +2309,7 @@ begin
            (replaced.proowner, replaced.proacl::text, replaced.prolang, replaced.provolatile, replaced.prosecdef,
             replaced.proconfig::text, replaced.prorettype, replaced.proretset, replaced.proargnames::text,
             replaced.proallargtypes::text)
-        or md5(proc.prosrc) <> '3ba24eb771cd67a6a6ea91f4ba3bceb6';
+        or md5(proc.prosrc) <> '44b0ed05243b5bccf8117f72296a5c96';
   end if;
   if mismatch is null
      and (select pg_get_triggerdef(trigger_row.oid) from pg_trigger trigger_row

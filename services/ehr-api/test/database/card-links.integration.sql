@@ -11,8 +11,11 @@
 --      functions by the EHR runtimes only, the helpers by nobody; eleven
 --      SELECT-only card_share_read policies; the deletion trigger.
 --   2. Create: created, replayed (same key and body), IDEMPOTENCY_KEY_REUSED;
---      a second link to the same address ends the first (replaced, address
---      erased, view and code ended); invalid input; 2 a day per address, 5 a
+--      a second link to the same address ends the first once its email is
+--      accepted (replaced, address erased, view and code ended), or once it is
+--      used when the outcome never came back; an email refused for good ends
+--      the new link as not_sent, leaves the first and counts for nothing;
+--      invalid input; 2 a day per address, 5 a
 --      day, 20 live; a link to a blocked address or an address past 50
 --      emails a day across patients is not emailed, recorded ended as
 --      not_sent and replaces no live link; the new-link email to the patient
@@ -21,7 +24,8 @@
 --      address identity.sealed_demo_contact_allowed allowed in the same
 --      transaction; anything else is refused and nothing is written.
 --   3. Codes: unknown, ended and expired tokens answer the same 'ended'; a
---      code a minute, 3 an hour, 6 a Lagos day; a new code ends the old one.
+--      code a minute, 3 an hour, 6 a Lagos day, each refusal audited; a new
+--      code ends the old one; a code more than 10 minutes old is refused.
 --   4. Verify: wrong tries, a right code from another browser is wrong, 5
 --      wrong kill the code, 3 dead codes lock the link an hour (patient told),
 --      issue and verify refuse while locked, a second lock ends the link
@@ -35,20 +39,25 @@
 --      "Imported paper records" visit (0113) only once it holds a signed
 --      note, as the patient's own read shows it;
 --      "Card only" reads the reported health information only; nothing for
---      another patient, an ended, expired or replaced view, an ended link, an
---      inactive patient, a deletion-due login, or with a patient, account,
---      session, facility or membership set; SELECT only (no FOR UPDATE rows,
+--      another patient, an ended, expired or replaced view, an ended link or
+--      one past its end, an inactive patient, a login that is not active,
+--      disabled for a time or due for deletion, or with a patient, account,
+--      session, facility or membership set or no correlation id; every table
+--      with rows of the patient's and of others'; SELECT only (no FOR UPDATE rows,
 --      no UPDATE); the runtimes cannot read the identity tables or call each
 --      other's functions; the patient's own read and a clinician's read are
 --      unchanged; the view context audits ehr.card-share.records.read, and the
 --      reads still work once the transaction turns read only after it.
 --   6. View, close and stop: the card again for a live view; Close; "Stop
---      these emails" blocks the address and ends every live link to it.
+--      these emails" blocks the address and ends every live link to it, and
+--      only the tables' owner can undo it.
 --   7. Lifecycle: the sweeper ends links past their end, ends views and codes,
 --      erases network data after 30 days and the hint and address HMAC 12
 --      months after the end, the hint also from the patient's notices;
 --      patient emails claim (saying whether the link was emailed), lease,
---      retry and record; account deletion ends and anonymises at once (the
+--      retry and record, the new-link one also with notifications off; the
+--      receiver's and sweeper's commands need the system actor and a
+--      correlation id; account deletion ends and anonymises at once (the
 --      notices too) and suppresses emails;
 --      guards (identity fields, ended stays ended, counters, DELETE, TRUNCATE).
 --   8. Audit and Activity: no address, hint, code or token in any audit row;
@@ -82,7 +91,8 @@ declare
     'identity.end_card_share_row(uuid,text)', 'identity.close_card_share_if_due(identity.card_shares)',
     'identity.card_share_item(identity.card_shares)', 'identity.card_share_card(identity.card_shares,identity.card_share_views)',
     'identity.queue_card_share_patient_email(identity.card_shares,text)', 'identity.require_card_share_system()',
-    'identity.close_card_shares_for_deleted_account()'];
+    'identity.card_share_email_arrived(uuid,text,uuid,jsonb)', 'identity.card_share_patient_recipient(uuid,text)',
+    'identity.remove_card_share_address_block(text)', 'identity.close_card_shares_for_deleted_account()'];
 begin
   select string_agg(relation.relname, ', ') into mismatch
     from pg_class relation
@@ -144,14 +154,27 @@ begin
      or exists (select 1 from pg_policies where schemaname = 'ehr' and policyname like '%card_share%' and cmd <> 'SELECT') then
     raise exception 'The eleven card-link read policies are not SELECT-only';
   end if;
-  if (select qual from pg_policies where schemaname = 'ehr' and tablename = 'patient_entries'
-       and policyname = 'patient_entries_card_share_read')
-     is distinct from '((status = ''active''::text) AND ehr.card_share_read_context(patient_id, ''records''::text))'
-     or (select qual from pg_policies where schemaname = 'ehr' and tablename = 'patient_reported_health_profiles'
-          and policyname = 'patient_reported_health_profiles_card_share_read')
-        is distinct from 'ehr.card_share_read_context(patient_id, ''card''::text)' then
-    raise exception 'Card-link read policies differ from the design';
-  end if;
+  -- The whole test of each of the eleven, whitespace aside.
+  select string_agg(coalesce(expected.name, policy.tablename::text), ', ') into mismatch
+    from (values
+      ('encounters', $p$((status = 'completed'::text) AND ehr.card_share_read_context(patient_id, 'records'::text) AND ((NOT imported_paper_records) OR ehr.imported_paper_records_signed(id, patient_id, facility_id)))$p$),
+      ('clinical_notes', $p$((status = ANY (ARRAY['signed'::text, 'amended'::text])) AND ehr.card_share_read_context(patient_id, 'records'::text))$p$),
+      ('clinical_note_revisions', $p$(ehr.card_share_read_context(patient_id, 'records'::text) AND (EXISTS ( SELECT 1 FROM ehr.clinical_notes n WHERE ((n.id = clinical_note_revisions.clinical_note_id) AND (n.patient_id = clinical_note_revisions.patient_id) AND (n.facility_id = clinical_note_revisions.facility_id) AND (n.current_revision_no = clinical_note_revisions.revision_no) AND (n.status = ANY (ARRAY['signed'::text, 'amended'::text]))))))$p$),
+      ('imported_medical_records', $p$ehr.card_share_read_context(patient_id, 'records'::text)$p$),
+      ('imported_medical_record_versions', $p$ehr.card_share_read_context(patient_id, 'records'::text)$p$),
+      ('imported_medical_record_files', $p$ehr.card_share_read_context(patient_id, 'records'::text)$p$),
+      ('imported_patient_health_profiles', $p$ehr.card_share_read_context(patient_id, 'records'::text)$p$),
+      ('imported_attachment_bindings', $p$ehr.card_share_read_context(patient_id, 'records'::text)$p$),
+      ('imported_attachment_scan_events', $p$ehr.card_share_read_context(patient_id, 'records'::text)$p$),
+      ('patient_reported_health_profiles', $p$ehr.card_share_read_context(patient_id, 'card'::text)$p$),
+      ('patient_entries', $p$((status = 'active'::text) AND ehr.card_share_read_context(patient_id, 'records'::text))$p$))
+         expected(name, qual)
+    full join (select tablename, policyname, qual, roles from pg_policies
+                where schemaname = 'ehr' and policyname like '%card_share%') policy
+      on policy.tablename = expected.name and policy.policyname = expected.name || '_card_share_read'
+   where policy.qual is null or expected.name is null or policy.roles <> '{public}'::name[]
+      or regexp_replace(policy.qual, '\s+', ' ', 'g') <> expected.qual;
+  if mismatch is not null then raise exception 'Card-link read policies differ from the design: %', mismatch; end if;
   if not exists (select 1 from pg_trigger where tgrelid = 'auth.accounts'::regclass
                   and tgname = 'accounts_deleted_card_shares' and tgenabled = 'O')
      or not exists (select 1 from pg_trigger where tgrelid = 'auth.accounts'::regclass
@@ -197,17 +220,31 @@ begin
 exception when others then
   return sqlstate || ' ' || sqlerrm;
 end $$;
--- Patient n (1 A, 2 B, 3 C) sends a link: 'outcome|share|replaced|send|capped' or the error.
-create function pg_temp.send(n integer, share uuid, address text, token text, scope text, idem text, digest text)
+-- The link email's outcome, as identity-api records it after its commit: the link this one replaced.
+create function pg_temp.delivered(n integer, share uuid, outcome text) returns uuid language plpgsql as $$
+begin
+  perform pg_temp.as_patient('patient:e8a10000-0000-4000-8000-00000000000' || n, 'e8-delivered-' || share);
+  return identity.record_my_card_share_delivery('patient:e8a10000-0000-4000-8000-00000000000' || n,
+    ('e8f10000-0000-4000-8000-00000000000' || n)::uuid, share, outcome, 'ses',
+    case when outcome = 'accepted' then null else 'http_422' end);
+end $$;
+-- Patient n (1 A, 2 B, 3 C) sends a link, its email accepted unless told otherwise (null: nothing recorded):
+-- 'outcome|share|replaced|send|capped' or the error.
+create function pg_temp.send(n integer, share uuid, address text, token text, scope text, idem text, digest text,
+  email text default 'accepted')
 returns text language plpgsql as $$
-declare answer record;
+declare
+  answer record;
+  replaced uuid;
 begin
   perform pg_temp.as_patient('patient:e8a10000-0000-4000-8000-00000000000' || n, 'e8-send-' || idem);
   select * into answer from identity.create_my_card_share('patient:e8a10000-0000-4000-8000-00000000000' || n,
     ('e8f10000-0000-4000-8000-00000000000' || n)::uuid, share, pg_temp.h('address:' || address),
     left(address, 1) || '•••@' || split_part(address, '@', 2), decode(repeat('ab', 40), 'hex'), 'test-v1',
     pg_temp.h('token:' || token), scope, '24h', 'card-share-v1', idem, pg_temp.h(digest));
-  return format('%s|%s|%s|%s|%s', answer.outcome, answer.share_id, coalesce(answer.replaced_share_id::text, ''),
+  replaced := answer.replaced_share_id;
+  if answer.send_email and email is not null then replaced := pg_temp.delivered(n, answer.share_id, email); end if;
+  return format('%s|%s|%s|%s|%s', answer.outcome, answer.share_id, coalesce(replaced::text, ''),
     answer.send_email::text, answer.address_cap_reached::text);
 exception when others then
   return sqlstate || ' ' || sqlerrm;
@@ -236,6 +273,12 @@ begin
     coalesce(answer.retry_after_seconds::text, ''), coalesce(answer.card->>'viewId', ''));
 exception when others then
   return sqlstate || ' ' || sqlerrm;
+end $$;
+-- The page's check of a view: 'live' or 'ended'.
+create function pg_temp.checked(view_id uuid, secret text) returns text language plpgsql as $$
+begin
+  perform pg_temp.as_system('e8-check-' || view_id);
+  return (select outcome from identity.card_share_view(view_id, pg_temp.h('secret:' || secret)));
 end $$;
 -- What a card-share transaction reads, as 'encounters,notes,revisions,imported,profile,reported,entries'.
 create function pg_temp.reads(secret text) returns text language plpgsql as $$
@@ -270,8 +313,9 @@ grant all on e8_claims to public;
 grant all on e8_ids to public;
 grant execute on function pg_temp.as_patient(text, text), pg_temp.as_system(text), pg_temp.as_card(text, text),
   pg_temp.as_staff(text), pg_temp.h(text), pg_temp.sqlstate_of(text),
-  pg_temp.send(integer, uuid, text, text, text, text, text), pg_temp.ask(text, uuid, text, text),
-  pg_temp.open(text, text, text, uuid, text), pg_temp.reads(text), pg_temp.read_only_reads(text) to public;
+  pg_temp.send(integer, uuid, text, text, text, text, text, text), pg_temp.delivered(integer, uuid, text),
+  pg_temp.ask(text, uuid, text, text),
+  pg_temp.open(text, text, text, uuid, text), pg_temp.checked(uuid, text), pg_temp.reads(text), pg_temp.read_only_reads(text) to public;
 
 -- Fixtures. Accounts e8a1...: 1 patient A, 2 patient B, 3 patient C (deleted
 -- later), 6 the doctor. A has visits, notes, history, health information and
@@ -684,6 +728,177 @@ end $$;
 reset role;
 rollback to savepoint e8_sealed;
 
+-- A link takes its place only once its email is accepted, or once its receiver uses it: until then the earlier link
+-- to the address stays, and a link whose email is refused ends as not_sent and counts for nothing. The new-link email
+-- is a security notice, so it goes to the patient's verified address also with notifications off. Undone after.
+savepoint e8_waiting;
+set local session_replication_role = replica;
+update identity.card_shares set created_at = created_at - interval '3 days', expires_at = expires_at - interval '3 days'
+ where patient_id in ('e8b10000-0000-4000-8000-000000000001', 'e8b10000-0000-4000-8000-000000000002');
+set local session_replication_role = origin;
+set local role hid_identity_api_runtime;
+do $$
+declare
+  answer text;
+  listed jsonb;
+begin
+  -- Link 1 is live and open; link 2's email is refused for good; link 3's outcome is not known.
+  if pg_temp.send(2, 'e8540000-0000-4000-8000-000000000001', 'wait@example.com', 'w1', 'card', 'e8-idem-wait000001', 'w1')
+       <> 'created|e8540000-0000-4000-8000-000000000001||true|false'
+     or pg_temp.ask('w1', 'e8640000-0000-4000-8000-0000000000a1', '101010', 'browser-w1') <> 'issued|'
+     or pg_temp.open('w1', '101010', 'browser-w1', 'e8740000-0000-4000-8000-0000000000a1', 'sw1')
+          <> 'opened|||e8740000-0000-4000-8000-0000000000a1' then
+    raise exception 'The first link to wait@example.com';
+  end if;
+  answer := pg_temp.send(2, 'e8540000-0000-4000-8000-000000000002', 'wait@example.com', 'w2', 'card',
+    'e8-idem-wait000002', 'w2', 'definitive_failure');
+  if answer <> 'created|e8540000-0000-4000-8000-000000000002||true|false' then
+    raise exception 'A link whose email was refused: %', answer;
+  end if;
+  if pg_temp.checked('e8740000-0000-4000-8000-0000000000a1', 'sw1') <> 'live' then
+    raise exception 'A refused email ended the link that worked';
+  end if;
+  if pg_temp.ask('w2', 'e8640000-0000-4000-8000-0000000000a2', '202020', 'browser-w2') <> 'ended|' then
+    raise exception 'A link whose email was refused still issues codes';
+  end if;
+  answer := pg_temp.send(2, 'e8540000-0000-4000-8000-000000000003', 'wait@example.com', 'w3', 'card',
+    'e8-idem-wait000003', 'w3', 'unknown');
+  if answer <> 'created|e8540000-0000-4000-8000-000000000003||true|false' then
+    raise exception 'A refused email used up the 2 a day, or an unknown outcome: %', answer;
+  end if;
+  if pg_temp.checked('e8740000-0000-4000-8000-0000000000a1', 'sw1') <> 'live' then
+    raise exception 'An unknown outcome ended the link that worked';
+  end if;
+  answer := pg_temp.send(2, 'e8540000-0000-4000-8000-000000000004', 'wait@example.com', 'w4', 'card',
+    'e8-idem-wait000004', 'w4');
+  if answer not like 'P0001 CARD_SHARE_ADDRESS_LIMITED%' then
+    raise exception 'An emailed and an unknown link are not 2 a day: %', answer;
+  end if;
+  perform pg_temp.as_patient('patient:e8a10000-0000-4000-8000-000000000002', 'e8-wait-list-01');
+  listed := identity.list_my_card_shares('patient:e8a10000-0000-4000-8000-000000000002',
+    'e8f10000-0000-4000-8000-000000000002');
+  if (select string_agg(format('%s/%s/%s', item->>'status', coalesce(item->>'endedReason', ''), item->>'delivery'), ','
+            order by item->>'id') from jsonb_array_elements(listed->'items') item
+       where item->>'id' like 'e8540000-%') is distinct from 'active//sent,ended/not_sent/not_sent,active//pending' then
+    raise exception 'The list while an email waits: %', listed;
+  end if;
+  -- Whoever asks for a code with link 3 got its email: it takes its place now, and a late refusal changes nothing.
+  answer := pg_temp.ask('w3', 'e8640000-0000-4000-8000-0000000000a3', '303030', 'browser-w3');
+  if answer <> 'issued|' then raise exception 'The first use of a waiting link: %', answer; end if;
+  if pg_temp.checked('e8740000-0000-4000-8000-0000000000a1', 'sw1') <> 'ended' then
+    raise exception 'The first use of a link did not end the earlier one';
+  end if;
+  if pg_temp.delivered(2, 'e8540000-0000-4000-8000-000000000003', 'definitive_failure') is not null
+     or pg_temp.ask('w3', 'e8640000-0000-4000-8000-0000000000a4', '313131', 'browser-w3') not like 'limited|%' then
+    raise exception 'A late refusal ended a link in use';
+  end if;
+  -- Two links waiting: the later one accepted first ends the earlier, whose own late acceptance changes nothing ...
+  if pg_temp.send(2, 'e8540000-0000-4000-8000-000000000005', 'order@example.com', 'w5', 'card', 'e8-idem-wait000005',
+         'w5', null) not like 'created|%||true|false'
+     or pg_temp.send(2, 'e8540000-0000-4000-8000-000000000006', 'order@example.com', 'w6', 'card', 'e8-idem-wait000006',
+         'w6', null) not like 'created|%||true|false'
+     or pg_temp.delivered(2, 'e8540000-0000-4000-8000-000000000006', 'accepted')
+          is distinct from 'e8540000-0000-4000-8000-000000000005'
+     or pg_temp.delivered(2, 'e8540000-0000-4000-8000-000000000005', 'accepted') is not null
+     or pg_temp.ask('w6', 'e8640000-0000-4000-8000-0000000000a6', '606060', 'browser-w6') <> 'issued|'
+     or pg_temp.ask('w5', 'e8640000-0000-4000-8000-0000000000a5', '505050', 'browser-w5') <> 'ended|' then
+    raise exception 'The later of two waiting links, accepted first';
+  end if;
+end $$;
+reset role;
+do $$
+declare
+  logged jsonb;
+  answer text;
+begin
+  if (select string_agg(format('%s/%s/%s/%s/%s', share.ended_reason, share.delivery_outcome,
+            share.recipient_ciphertext is null, right(share.replaced_by::text, 1), share.ended_at is null), ','
+            order by share.id)
+        from identity.card_shares share where share.id::text like 'e8540000-%')
+     is distinct from 'replaced/sent/t/3/f,not_sent/failed/t//f,/sent/f//t,replaced/sent/t/6/f,/sent/f//t' then
+    raise exception 'The links after their emails: %', (select string_agg(format('%s/%s/%s/%s/%s', share.ended_reason,
+      share.delivery_outcome, share.recipient_ciphertext is null, right(share.replaced_by::text, 1),
+      share.ended_at is null), ',' order by share.id) from identity.card_shares share
+      where share.id::text like 'e8540000-%');
+  end if;
+  -- Audited: every known outcome once, and each replacement by who caused it.
+  if (select string_agg(format('%s/%s/%s/%s', right(event.resource_id, 1), event.actor_type, event.outcome,
+            event.details->>'outcome'), ',' order by event.resource_id)
+        from audit.events event where event.action = 'identity.card-share.delivery'
+         and event.resource_id like 'e8540000-%')
+     is distinct from '1/patient/success/accepted,2/patient/failure/definitive_failure,3/system/success/used,'
+       || '5/patient/success/accepted,6/patient/success/accepted'
+     or (select string_agg(format('%s/%s/%s', right(event.resource_id, 1), event.actor_type,
+               right(event.details->>'replacedBy', 1)), ',' order by event.resource_id)
+           from audit.events event where event.action = 'identity.card-share.replace'
+            and event.resource_id like 'e8540000-%') is distinct from '1/system/3,5/patient/6' then
+    raise exception 'The outcomes or the replacements are not audited as they happened';
+  end if;
+  -- Activity: the refused one reads not_sent, and only that one.
+  perform pg_temp.as_patient('patient:e8a10000-0000-4000-8000-000000000002', 'e8-wait-log-01');
+  logged := identity.patient_self_access_log('patient:e8a10000-0000-4000-8000-000000000002',
+    'e8f10000-0000-4000-8000-000000000002', 100, null, null);
+  if (select string_agg(coalesce(entry->>'reason', 'sent'), ',' order by entry->>'at')
+        from jsonb_array_elements(logged->'events') entry
+       where entry->>'action' = 'card_shared' and entry->>'actorName' in ('w•••@example.com', 'o•••@example.com'))
+     is distinct from 'sent,not_sent,sent,sent,sent'
+     or not exists (select 1 from jsonb_array_elements(logged->'events') entry
+                     where entry->>'action' = 'card_ended' and entry->>'reason' = 'replaced'
+                       and entry->>'actorKind' = 'system') then
+    raise exception 'Activity of a refused email: %', logged;
+  end if;
+  -- The new-link email says whether each link went out.
+  update identity.patients set notifications_enabled = false where id = 'e8b10000-0000-4000-8000-000000000002';
+  set local role hid_identity_api_runtime;
+  perform pg_temp.as_system('e8-wait-claim-1');
+  select string_agg(format('%s:%s:%s', claim.recipient_hint, claim.link_emailed, claim.recipient), ','
+           order by claim.occurred_at) into answer
+    from identity.claim_card_share_emails('e8-worker-w', 50, 60) claim
+   where claim.kind = 'created' and claim.recipient_hint in ('w•••@example.com', 'o•••@example.com');
+  reset role;
+  if answer is distinct from 'w•••@example.com:t:e8.bola@example.invalid,w•••@example.com:f:e8.bola@example.invalid,'
+       || 'w•••@example.com:t:e8.bola@example.invalid,o•••@example.com:t:e8.bola@example.invalid,'
+       || 'o•••@example.com:t:e8.bola@example.invalid' then
+    raise exception 'The new-link emails with notifications off: %', answer;
+  end if;
+  if (select email_status || '/' || safe_code from identity.card_share_patient_emails
+       where kind = 'opened' and share_id = 'e8540000-0000-4000-8000-000000000001') is distinct from 'not_sent/no_recipient' then
+    raise exception 'An open was emailed with notifications off';
+  end if;
+end $$;
+-- With notifications off: the new link is emailed to its patient, the open is not; without a verified address, neither.
+update identity.patients set notifications_enabled = false where id = 'e8b10000-0000-4000-8000-000000000001';
+set local role hid_identity_api_runtime;
+do $$
+begin
+  if pg_temp.send(1, 'e8550000-0000-4000-8000-000000000001', 'off@example.com', 'o1', 'card', 'e8-idem-off0000001', 'o1')
+       not like 'created|%||true|false'
+     or pg_temp.ask('o1', 'e8640000-0000-4000-8000-0000000000b1', '101010', 'browser-o1') <> 'issued|'
+     or pg_temp.open('o1', '101010', 'browser-o1', 'e8740000-0000-4000-8000-0000000000b1', 'so1') not like 'opened|%'
+  then
+    raise exception 'A link with notifications off';
+  end if;
+end $$;
+reset role;
+update auth.accounts set email_verified_at = null where id = 'e8a10000-0000-4000-8000-000000000001';
+set local role hid_identity_api_runtime;
+do $$
+begin
+  if pg_temp.send(1, 'e8550000-0000-4000-8000-000000000002', 'off2@example.com', 'o2', 'card', 'e8-idem-off0000002', 'o2')
+       not like 'created|%||true|false' then
+    raise exception 'A link without a verified address';
+  end if;
+end $$;
+reset role;
+do $$
+begin
+  if (select string_agg(format('%s/%s', right(share_id::text, 1), kind), ',' order by share_id, kind)
+        from identity.card_share_patient_emails where share_id::text like 'e8550000-%') is distinct from '1/created' then
+    raise exception 'The patient''s emails with notifications off, or without a verified address';
+  end if;
+end $$;
+rollback to savepoint e8_waiting;
+
 -- 3 and 4. Codes and verify on link 2 (t2).
 set local role hid_identity_api_runtime;
 do $$
@@ -989,6 +1204,169 @@ end $$;
 reset role;
 rollback to savepoint e8_paper;
 
+-- All eleven tables, with the same rows of A, of B (who has links of their own) and of a third patient without a link:
+-- each view reads its own patient's only, Card only the health information they entered only, and nothing in every
+-- state in which the patient or the link cannot share. A's signed note is amended first: the old text is not read.
+savepoint e8_all_tables;
+set local session_replication_role = replica;
+update ehr.clinical_notes set status = 'amended', current_revision_no = 2
+ where id = 'e8e20000-0000-4000-8000-000000000001';
+insert into ehr.clinical_note_revisions (clinical_note_id, patient_id, facility_id, revision_no, content, change_reason,
+  created_by, created_by_membership_id)
+values ('e8e20000-0000-4000-8000-000000000001', 'e8b10000-0000-4000-8000-000000000001',
+  'e8d10000-0000-4000-8000-000000000002', 2, 'Synthetic amended content', 'Synthetic fixture amend',
+  'e8a10000-0000-4000-8000-000000000006', 'e8d30000-0000-4000-8000-000000000001');
+insert into ehr.encounters (id, patient_id, facility_id, created_by, created_by_membership_id, encounter_type, status,
+  started_at, ended_at)
+select ('e8e90000-0000-4000-8000-00000000000' || n)::uuid, ('e8b10000-0000-4000-8000-00000000000' || n)::uuid,
+  'e8d10000-0000-4000-8000-000000000002', 'e8a10000-0000-4000-8000-000000000006', 'e8d30000-0000-4000-8000-000000000001',
+  'ambulatory', 'completed', clock_timestamp() - interval '1 hour', clock_timestamp() from unnest(array[2, 4]) n;
+insert into ehr.clinical_notes (id, encounter_id, patient_id, facility_id, created_by, created_by_membership_id,
+  note_type, title, status, current_revision_no, signed_at, signed_by)
+select ('e8ea0000-0000-4000-8000-00000000000' || n)::uuid, ('e8e90000-0000-4000-8000-00000000000' || n)::uuid,
+  ('e8b10000-0000-4000-8000-00000000000' || n)::uuid, 'e8d10000-0000-4000-8000-000000000002',
+  'e8a10000-0000-4000-8000-000000000006', 'e8d30000-0000-4000-8000-000000000001', 'progress', 'Synthetic note', 'signed', 1,
+  clock_timestamp(), 'e8a10000-0000-4000-8000-000000000006' from unnest(array[2, 4]) n;
+insert into ehr.clinical_note_revisions (clinical_note_id, patient_id, facility_id, revision_no, content, change_reason,
+  created_by, created_by_membership_id)
+select id, patient_id, facility_id, 1, 'Synthetic clinical content', 'Synthetic fixture create', created_by,
+  created_by_membership_id from ehr.clinical_notes where id::text like 'e8ea0000-%';
+insert into ehr.imported_medical_records (id, patient_id, author_account_id, origin, current_version_id, source_run_id,
+  source_payload, source_sha256, source_created_at, source_updated_at)
+select ('e8eb0000-0000-4000-8000-00000000000' || n)::uuid, ('e8b10000-0000-4000-8000-00000000000' || n)::uuid,
+  'e8a10000-0000-4000-8000-000000000006', 'patient-provided', ('e8ec0000-0000-4000-8000-00000000000' || n)::uuid,
+  gen_random_uuid(), '{"synthetic": true}', repeat('a', 64), now(), now() from unnest(array[1, 2, 4]) n;
+insert into ehr.imported_medical_record_versions (id, record_id, patient_id, version_no, author_account_id, origin,
+  source_payload, source_sha256, source_created_at)
+select ('e8ec0000-0000-4000-8000-00000000000' || n)::uuid, ('e8eb0000-0000-4000-8000-00000000000' || n)::uuid,
+  ('e8b10000-0000-4000-8000-00000000000' || n)::uuid, 1, 'e8a10000-0000-4000-8000-000000000006', 'patient-provided',
+  '{"synthetic": true}', repeat('a', 64), now() from unnest(array[1, 2, 4]) n;
+insert into ehr.imported_medical_record_files (id, record_id, patient_id, record_version_id, uploader_account_id,
+  source_payload, source_sha256, source_created_at)
+select ('e8ed0000-0000-4000-8000-00000000000' || n)::uuid, ('e8eb0000-0000-4000-8000-00000000000' || n)::uuid,
+  ('e8b10000-0000-4000-8000-00000000000' || n)::uuid, ('e8ec0000-0000-4000-8000-00000000000' || n)::uuid,
+  'e8a10000-0000-4000-8000-000000000006', '{"synthetic": true}', repeat('a', 64), now() from unnest(array[1, 2, 4]) n;
+insert into ehr.imported_patient_health_profiles (patient_id, source_run_id, clinical_payload, source_sha256,
+  source_updated_at)
+select ('e8b10000-0000-4000-8000-00000000000' || n)::uuid, gen_random_uuid(), '{"synthetic": true}', repeat('a', 64), now()
+  from unnest(array[1, 2, 4]) n;
+insert into ehr.imported_attachment_bindings (file_id, patient_id, storage_bucket, storage_key, object_version_id,
+  sha256_hex, size_bytes, manifest_sha256, manifest_version_id)
+select ('e8ed0000-0000-4000-8000-00000000000' || n)::uuid, ('e8b10000-0000-4000-8000-00000000000' || n)::uuid,
+  'e8-synthetic-bucket', 'migration-quarantine/e8/medical-files/' || n, 'v' || n, repeat('a', 64), 10, repeat('b', 64), 'm1'
+  from unnest(array[1, 2, 4]) n;
+insert into ehr.imported_attachment_scan_events (id, file_id, patient_id, sha256_hex, object_version_id, result,
+  detected_media_type, scanner, scanner_version, signatures_version, signatures_updated_at, scanned_at, report_sha256,
+  recorded_by)
+select gen_random_uuid(), ('e8ed0000-0000-4000-8000-00000000000' || n)::uuid,
+  ('e8b10000-0000-4000-8000-00000000000' || n)::uuid, repeat('a', 64), 'v' || n, 'clean', 'application/pdf', 'clamav', '1',
+  '1', now(), now(), repeat('c', 64), 'e8-synthetic' from unnest(array[1, 2, 4]) n;
+insert into ehr.patient_reported_health_profiles (patient_id, blood_group, genotype, allergies, updated_by_account_id)
+values ('e8b10000-0000-4000-8000-000000000004', 'B+', 'AA', null, 'e8a10000-0000-4000-8000-000000000001');
+insert into ehr.patient_entries (id, patient_id, kind, title, occurred_on, status, created_by_account_id, request_sha256)
+select ('e8e30000-0000-4000-8000-00000000009' || n)::uuid, ('e8b10000-0000-4000-8000-00000000000' || n)::uuid, 'visit',
+  'Synthetic visit', current_date - 3, 'active', 'e8a10000-0000-4000-8000-000000000001', repeat('d', 64)
+  from unnest(array[2, 4]) n;
+set local session_replication_role = origin;
+-- A's rows and everyone else's of each table with any, as 'table=mine/others,...'.
+create function pg_temp.reads_all(secret text, correlation text default 'e8-read-all1') returns text
+language plpgsql as $$
+declare
+  table_name text;
+  mine bigint;
+  others bigint;
+  answer text[] := '{}';
+begin
+  perform pg_temp.as_card(pg_temp.h('secret:' || secret), correlation);
+  foreach table_name in array array['encounters', 'clinical_notes', 'clinical_note_revisions', 'imported_medical_records',
+      'imported_medical_record_versions', 'imported_medical_record_files', 'imported_patient_health_profiles',
+      'imported_attachment_bindings', 'imported_attachment_scan_events', 'patient_reported_health_profiles',
+      'patient_entries'] loop
+    execute format('select count(*) filter (where patient_id = %L), count(*) filter (where patient_id <> %L) from ehr.%I',
+      'e8b10000-0000-4000-8000-000000000001', 'e8b10000-0000-4000-8000-000000000001', table_name) into mine, others;
+    if mine > 0 or others > 0 then answer := answer || format('%s=%s/%s', table_name, mine, others); end if;
+  end loop;
+  return array_to_string(answer, ',');
+end $$;
+grant execute on function pg_temp.reads_all(text, text) to public;
+do $$
+declare
+  answer text;
+  state_row record;
+begin
+  set local role hid_ehr_api_runtime;
+  answer := pg_temp.reads_all('s6');
+  if answer <> 'encounters=1/0,clinical_notes=1/0,clinical_note_revisions=1/0,imported_medical_records=1/0,'
+      || 'imported_medical_record_versions=1/0,imported_medical_record_files=1/0,imported_patient_health_profiles=1/0,'
+      || 'imported_attachment_bindings=1/0,imported_attachment_scan_events=1/0,patient_reported_health_profiles=1/0,'
+      || 'patient_entries=1/0' then
+    raise exception 'Card and records, all tables: %', answer;
+  end if;
+  if (select string_agg(content, ',') from ehr.clinical_note_revisions) is distinct from 'Synthetic amended content' then
+    raise exception 'The old text of an amended note was read';
+  end if;
+  answer := pg_temp.reads_all('s7');
+  if answer <> 'patient_reported_health_profiles=1/0' then raise exception 'Card only, all tables: %', answer; end if;
+  if pg_temp.reads_all('s6', '') <> '' then raise exception 'A card read without a correlation id'; end if;
+  reset role;
+  -- Not swept yet, or not an active login: the same view reads nothing.
+  for state_row in select * from (values
+      ('a link past its end',
+       $s$update identity.card_shares set created_at = created_at - interval '25 hours', expires_at = expires_at - interval '25 hours' where id = 'e8510000-0000-4000-8000-000000000006'$s$,
+       $s$update identity.card_shares set created_at = created_at + interval '25 hours', expires_at = expires_at + interval '25 hours' where id = 'e8510000-0000-4000-8000-000000000006'$s$, null),
+      -- Ending a link ends its view too; the read does not depend on that.
+      ('an ended link whose view row was left open',
+       $s$update identity.card_shares set ended_at = now(), ended_reason = 'patient_ended', recipient_ciphertext = null, recipient_key_version = null where id = 'e8510000-0000-4000-8000-000000000006'$s$,
+       $s$update identity.card_shares set ended_at = null, ended_reason = null, recipient_ciphertext = decode(repeat('ab', 40), 'hex'), recipient_key_version = 'test-v1' where id = 'e8510000-0000-4000-8000-000000000006'$s$, null),
+      ('a locked login', $s$update auth.accounts set status = 'locked' where id = 'e8a10000-0000-4000-8000-000000000001'$s$,
+       $s$update auth.accounts set status = 'active' where id = 'e8a10000-0000-4000-8000-000000000001'$s$, 'patient_inactive'),
+      ('a disabled login', $s$update auth.accounts set status = 'disabled' where id = 'e8a10000-0000-4000-8000-000000000001'$s$,
+       $s$update auth.accounts set status = 'active' where id = 'e8a10000-0000-4000-8000-000000000001'$s$, 'patient_inactive'),
+      ('a login disabled until later',
+       $s$update auth.accounts set disabled_until = now() + interval '1 day' where id = 'e8a10000-0000-4000-8000-000000000001'$s$,
+       $s$update auth.accounts set disabled_until = now() - interval '1 day' where id = 'e8a10000-0000-4000-8000-000000000001'$s$, 'patient_inactive'),
+      ('a login due for deletion',
+       $s$insert into identity.patient_account_deletion_requests (account_id, patient_id, requested_session_id, state, confirmation_token_sha256, requested_at, confirmation_expires_at, confirmation_consumed_at, confirmed_at, waiting_period, scheduled_for, correlation_id)
+          values ('e8a10000-0000-4000-8000-000000000001', 'e8b10000-0000-4000-8000-000000000001', 'e8f10000-0000-4000-8000-000000000001', 'pending', repeat('e', 64), now() - interval '8 days', now() - interval '7 days', now() - interval '8 days', now() - interval '8 days', interval '7 days', now() - interval '1 day', 'e8-deletion-0001')$s$,
+       $s$delete from identity.patient_account_deletion_requests where account_id = 'e8a10000-0000-4000-8000-000000000001'$s$, 'account_deleted'))
+      states(name, applied, undone, patient_state) loop
+    set local session_replication_role = replica;
+    execute state_row.applied;
+    set local session_replication_role = origin;
+    set local role hid_ehr_api_runtime;
+    answer := pg_temp.reads_all('s6');
+    reset role;
+    if answer <> '' then raise exception 'With % the card read %', state_row.name, answer; end if;
+    if state_row.patient_state is not null
+       and identity.card_share_patient_state('e8b10000-0000-4000-8000-000000000001') <> state_row.patient_state then
+      raise exception 'The patient state with %', state_row.name;
+    end if;
+    set local session_replication_role = replica;
+    execute state_row.undone;
+    set local session_replication_role = origin;
+  end loop;
+  -- Afterwards (a disabled_until in the past too) the view reads again; while the login is disabled, the page's check
+  -- ends the link.
+  set local role hid_ehr_api_runtime;
+  if pg_temp.reads_all('s7') <> 'patient_reported_health_profiles=1/0' then
+    raise exception 'The view did not read again';
+  end if;
+  reset role;
+  update auth.accounts set disabled_until = now() + interval '1 day' where id = 'e8a10000-0000-4000-8000-000000000001';
+  set local role hid_identity_api_runtime;
+  perform pg_temp.as_system('e8-disabled-01');
+  if (select outcome from identity.card_share_view('e8730000-0000-4000-8000-000000000001', pg_temp.h('secret:s6')))
+     <> 'ended' then
+    raise exception 'The page''s check with a login disabled until later';
+  end if;
+  reset role;
+  if (select ended_reason from identity.card_shares where id = 'e8510000-0000-4000-8000-000000000006')
+     is distinct from 'patient_inactive' then
+    raise exception 'A login disabled until later did not end its link';
+  end if;
+end $$;
+rollback to savepoint e8_all_tables;
+
 -- A second open of link 6 ends the first view (one view per link); then the
 -- link's end, an expired view, an inactive patient and a deletion-due login read nothing.
 do $$
@@ -1065,6 +1443,119 @@ begin
   update identity.patients set status = 'active' where id = 'e8b10000-0000-4000-8000-000000000001';
 end $$;
 
+-- The limits of codes on a link of B's, each refusal audited: an 11-minute-old code with the right digits, a 4th in an
+-- hour, a 7th in a Lagos day. Every receiver's and sweeper's command needs system:auth and a correlation id. Undone after.
+savepoint e8_code_limits;
+set local session_replication_role = replica;
+update identity.card_shares set created_at = created_at - interval '3 days', expires_at = expires_at - interval '3 days'
+ where patient_id = 'e8b10000-0000-4000-8000-000000000002';
+set local session_replication_role = origin;
+create function pg_temp.shift_codes(share uuid, by_interval interval) returns void language plpgsql as $$
+begin
+  set local session_replication_role = replica;
+  update identity.card_share_codes set created_at = created_at - by_interval, expires_at = expires_at - by_interval
+   where share_id = share;
+  set local session_replication_role = origin;
+end $$;
+do $$
+declare
+  limited uuid := 'e8560000-0000-4000-8000-000000000001';
+  answer text;
+  n integer;
+begin
+  set local role hid_identity_api_runtime;
+  if pg_temp.send(2, limited, 'limits@example.com', 'lim', 'card', 'e8-idem-limits0001', 'lim') not like 'created|%'
+     or pg_temp.ask('lim', 'e8650000-0000-4000-8000-000000000001', '121212', 'browser-l') <> 'issued|' then
+    raise exception 'The link for the code limits';
+  end if;
+  reset role;
+  if (select string_agg(format('%s/%s/%s', actor_type, details->>'codesThisHour', details->>'codesToday'), ',')
+        from audit.events where action = 'identity.card-share.code.issue' and outcome = 'success'
+         and resource_id = limited::text) is distinct from 'system/1/1' then
+    raise exception 'An issued code is not audited';
+  end if;
+  perform pg_temp.shift_codes(limited, interval '11 minutes');
+  set local role hid_identity_api_runtime;
+  answer := pg_temp.open('lim', '121212', 'browser-l', 'e8750000-0000-4000-8000-000000000001', 'sl1');
+  reset role;
+  if answer <> 'code_expired|||'
+     or (select invalidated_reason from identity.card_share_codes where id = 'e8650000-0000-4000-8000-000000000001')
+          is distinct from 'expired'
+     or exists (select 1 from identity.card_share_views where share_id = limited) then
+    raise exception 'An 11-minute-old code: %', answer;
+  end if;
+  for n in 2..3 loop
+    set local role hid_identity_api_runtime;
+    answer := pg_temp.ask('lim', ('e8650000-0000-4000-8000-00000000000' || n)::uuid, '121212', 'browser-l');
+    reset role;
+    if answer <> 'issued|' then raise exception 'Code % of the hour: %', n, answer; end if;
+    perform pg_temp.shift_codes(limited, interval '2 minutes');
+  end loop;
+  set local role hid_identity_api_runtime;
+  answer := pg_temp.ask('lim', 'e8650000-0000-4000-8000-000000000004', '121212', 'browser-l');
+  reset role;
+  if answer not like 'limited|%' or split_part(answer, '|', 2)::integer not between 61 and 3600 then
+    raise exception 'A 4th code in an hour: %', answer;
+  end if;
+  -- Codes more than an hour old and of today: not in the first hour of a Lagos day.
+  if (clock_timestamp() at time zone 'Africa/Lagos')::time >= time '01:10' then
+    set local session_replication_role = replica;
+    update identity.card_share_codes set created_at = now() - interval '65 minutes',
+           expires_at = now() - interval '55 minutes', invalidated_at = coalesce(invalidated_at, clock_timestamp()),
+           invalidated_reason = coalesce(invalidated_reason, 'expired')
+     where share_id = limited;
+    insert into identity.card_share_codes (id, share_id, verifier_hmac, key_version, requester_sha256, created_at,
+      expires_at, invalidated_at, invalidated_reason)
+    select gen_random_uuid(), limited, pg_temp.h('v' || other), 'test-v1', pg_temp.h('r'),
+      now() - interval '65 minutes', now() - interval '55 minutes', clock_timestamp(), 'expired'
+      from generate_series(1, 2) other;
+    set local session_replication_role = origin;
+    set local role hid_identity_api_runtime;
+    answer := pg_temp.ask('lim', 'e8650000-0000-4000-8000-000000000006', '121212', 'browser-l');
+    reset role;
+    if answer <> 'issued|' then raise exception 'The 6th code of a Lagos day: %', answer; end if;
+    perform pg_temp.shift_codes(limited, interval '61 seconds');
+    set local role hid_identity_api_runtime;
+    answer := pg_temp.ask('lim', 'e8650000-0000-4000-8000-000000000007', '121212', 'browser-l');
+    reset role;
+    if answer not like 'limited|%' or exists (select 1 from identity.card_share_codes
+         where id = 'e8650000-0000-4000-8000-000000000007') then
+      raise exception 'A 7th code in a Lagos day: %', answer;
+    end if;
+  end if;
+  if (select string_agg(distinct details->>'reason', ',') from audit.events
+        where action = 'identity.card-share.code.issue' and outcome = 'denied' and actor_type = 'system'
+         and resource_id = limited::text)
+     is distinct from (case when (clock_timestamp() at time zone 'Africa/Lagos')::time >= time '01:10'
+       then 'daily_limit,hourly_limit' else 'hourly_limit' end) then
+    raise exception 'A refused code request is not audited';
+  end if;
+  -- The commands of the receiver and the sweeper, as a patient and as the system without a correlation id.
+  foreach answer in array array[
+    format('select identity.issue_card_share_code(%L,gen_random_uuid(),%L,''k'',%L,null)', pg_temp.h('x'), pg_temp.h('x'),
+      pg_temp.h('x')),
+    'select identity.record_card_share_code_delivery(gen_random_uuid(),''accepted'')',
+    format('select identity.verify_card_share_code(%L,%L,%L,gen_random_uuid(),%L,null)', pg_temp.h('x'), pg_temp.h('x'),
+      pg_temp.h('x'), pg_temp.h('x')),
+    format('select identity.card_share_view(gen_random_uuid(),%L)', pg_temp.h('x')),
+    format('select identity.end_card_share_view(gen_random_uuid(),%L)', pg_temp.h('x')),
+    'select identity.stop_card_share_emails(gen_random_uuid())', 'select identity.close_expired_card_shares(1)',
+    'select identity.claim_card_share_emails(''e8-worker-x'',1,60)',
+    'select identity.record_card_share_email_outcome(gen_random_uuid(),''e8-worker-x'',''accepted'',null,null)'] loop
+    set local role hid_identity_api_runtime;
+    perform pg_temp.as_patient('patient:e8a10000-0000-4000-8000-000000000001', 'e8-not-system-1');
+    if pg_temp.sqlstate_of(answer) not like '42501 A system card-link context is required%' then
+      raise exception 'A patient ran %: %', answer, pg_temp.sqlstate_of(answer);
+    end if;
+    perform pg_temp.as_system('');
+    if pg_temp.sqlstate_of(answer) not like '42501 A system card-link context is required%' then
+      raise exception 'Without a correlation id %: %', answer, pg_temp.sqlstate_of(answer);
+    end if;
+    reset role;
+  end loop;
+end $$;
+rollback to savepoint e8_code_limits;
+
 -- 6. View, close and stop.
 set local role hid_identity_api_runtime;
 do $$
@@ -1112,6 +1603,46 @@ begin
     raise exception 'A block did not end every live link to the address and tell each patient';
   end if;
 end $$;
+
+-- The owner of a stopped address asks for card emails again (the runbook's step, by hand, as the tables' owner): found
+-- by a link's reference, audited without the address; the address may be stopped again. Undone after.
+savepoint e8_unblock;
+set local session_replication_role = replica;
+update identity.card_shares set created_at = created_at - interval '3 days', expires_at = expires_at - interval '3 days'
+ where patient_id = 'e8b10000-0000-4000-8000-000000000001';
+set local session_replication_role = origin;
+do $$
+declare
+  stopped text := (select reference from identity.card_shares where id = 'e8510000-0000-4000-8000-000000000006');
+  other text := (select reference from identity.card_shares where id = 'e8510000-0000-4000-8000-000000000007');
+begin
+  if pg_temp.sqlstate_of(format('select identity.remove_card_share_address_block(%L)', stopped)) not like '42501%' then
+    raise exception 'A block removed without the system context';
+  end if;
+  perform pg_temp.as_system('e8-unblock-0001');
+  if identity.remove_card_share_address_block('ZZZZ-ZZZZ') <> 'unknown'
+     or identity.remove_card_share_address_block(other) <> 'not_blocked'
+     or identity.remove_card_share_address_block(stopped) <> 'removed'
+     or identity.remove_card_share_address_block(stopped) <> 'not_blocked' then
+    raise exception 'Removing a block';
+  end if;
+  if (select string_agg(format('%s/%s/%s', actor_type, outcome, details - 'block'), ',') from audit.events
+       where action = 'identity.card-share.address-block.remove' and patient_id is null
+         and resource_id = 'e8510000-0000-4000-8000-000000000006') is distinct from 'system/success/{}' then
+    raise exception 'A removed block is not audited';
+  end if;
+  set local role hid_identity_api_runtime;
+  if pg_temp.send(1, 'e8570000-0000-4000-8000-000000000001', 'dami@example.com', 'again', 'card', 'e8-idem-again00001',
+       'again') <> 'created|e8570000-0000-4000-8000-000000000001||true|false' then
+    raise exception 'The address is still stopped';
+  end if;
+  perform pg_temp.as_system('e8-stop-again1');
+  if identity.stop_card_share_emails('e8570000-0000-4000-8000-000000000001') <> 'blocked' then
+    raise exception 'The address cannot be stopped again';
+  end if;
+  reset role;
+end $$;
+rollback to savepoint e8_unblock;
 
 -- The patient ends a link; ending it again answers already_ended.
 set local role hid_identity_api_runtime;
