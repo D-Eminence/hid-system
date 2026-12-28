@@ -30,6 +30,7 @@ APPROVER, COMMIT, KEY = 4242, 'a'*40, 'arn:aws:kms:eu-west-1:659225405023:key/2d
 SERVICE = 'module.application.aws_ecs_service.production["gateway"]'
 TASK = 'module.application.aws_ecs_task_definition.production["gateway"]'
 TOPIC = 'arn:aws:sns:eu-west-1:659225405023:SECRET'
+REVISION = 'arn:aws:ecs:eu-west-1:659225405023:task-definition/SECRET:'
 
 FAKE = '''#!%s -IS
 import json, os, pathlib, signal, sys, time
@@ -85,6 +86,7 @@ if args[0] == world["cancel"]:
     while not told and time.monotonic() < end: time.sleep(0.02)
     end = time.monotonic()+world["saving"]
     while time.monotonic() < end: time.sleep(0.02)
+    if world["errored_state"]: pathlib.Path("errored.tfstate").write_text("SECRET-state")
     world["stopped_well"] = len(told); save(); sys.exit(1)
 if args[0] == world["fail"]: save(); sys.exit(1)
 if args[0] == "plan": pathlib.Path(opt_out := [a[5:] for a in args if a.startswith("-out=")][0]).write_text("plan")
@@ -101,14 +103,15 @@ def row(address, kind, actions, before=None, after=None, unknown=None, **extra):
             'after': after, 'after_unknown': unknown or {}}}
 
 
-def service(running=1, **changes):
-    before = {'desired_count': running, 'task_definition': 'SECRET-revision', 'tags': {}, 'load_balancer': [{'port': 1}]}
+def service(running=1, revision=REVISION+'4', **changes):
+    before = {'name': 'hid-production-gateway', 'desired_count': running, 'task_definition': revision, 'tags': {}, 'load_balancer': [{'port': 1}],
+              'deployment_minimum_healthy_percent': 100, 'deployment_maximum_percent': 200}
     return row(SERVICE, 'aws_ecs_service', ['update'], before, {**before, **changes}, {'load_balancer': [{}], 'tags': {}})
 
 
-def released(running=1, **changes):
+def released(running=1, revision=REVISION+'4', **changes):
     """The service when its task definition is replaced in the same plan: the revision is not known yet."""
-    change = service(running, **changes)
+    change = service(running, revision, **changes)
     del change['change']['after']['task_definition']; change['change']['after_unknown']['task_definition'] = True
     return change
 
@@ -146,7 +149,7 @@ OLD_RELEASED = [{**OLD[0], 'image': image('gateway')}, OLD[1]]
 
 
 def task(new=None, old=OLD, unknown=None, **changes):
-    before = {'family': 'hid-production-gateway', 'task_role_arn': 'SECRET-role', 'skip_destroy': True, 'cpu': '256', 'arn': 'SECRET-arn',
+    before = {'family': 'hid-production-gateway', 'task_role_arn': 'SECRET-role', 'skip_destroy': True, 'cpu': '256', 'arn': REVISION+'4',
         'revision': 4, 'ipc_mode': '', 'pid_mode': '', 'enable_fault_injection': False, 'volume': [{'name': 'workload-tokens'}],
         'container_definitions': json.dumps(old)}
     after = {**{k: v for k, v in before.items() if k not in ('arn', 'revision', 'enable_fault_injection')}, 'ipc_mode': None, 'pid_mode': None,
@@ -170,7 +173,7 @@ def log_filter(actions=('create',), address='x', unknown=None, **changes):
 
 
 # What a plan also lists: the resources that stay as they are.
-KEPT = [row(TASK, 'aws_ecs_task_definition', ['no-op'], {'arn': 'SECRET-revision'}, {'arn': 'SECRET-revision'}),
+KEPT = [row(TASK, 'aws_ecs_task_definition', ['no-op'], {'arn': REVISION+'4'}, {'arn': REVISION+'4'}),
         {**alarm(('no-op',), alarm_name='hid-kept'), 'address': 'module.operations.aws_cloudwatch_metric_alarm.kept'},
         log_filter(('no-op',), 'kept', name='kept')]
 KEPT[1]['change']['before']['alarm_name'] = 'hid-kept'
@@ -427,13 +430,39 @@ class PlanThenApply(JobTestCase):
     def test_a_terraform_that_does_not_stop_leaves_time_for_the_log_and_the_page(self):
         self.prepared(); self.world(cancel='apply', saving=60)
         real, waited = helper.stop, []
-        def timed(child):
-            start = time.monotonic(); real(child); waited.append(time.monotonic()-start); self.assertIsNotNone(child.returncode)
+        def timed(child, *wait):
+            start = time.monotonic(); real(child, *wait); waited.append(time.monotonic()-start); self.assertIsNotNone(child.returncode)
         with patch.object(helper, 'stop', timed): code, public = self.run_job('apply')
         self.assertEqual(code, 1); self.assertIn('Stopped: CANCELLED', public)
         self.assertEqual(self.world()['stopped_well'], 0)
         self.assertEqual(helper.INTERRUPT_WAIT, 3.5); self.assertTrue(3.4 <= waited[0] < 5, waited)
         self.assertIn(job.STATE_BUCKET+'/'+job.RUNS_PREFIX+'42/apply.txt', self.world()['saved'])
+
+    def test_the_short_wait_is_for_a_cancel_only(self):
+        real, waits = subprocess.Popen.communicate, []
+        for error in (subprocess.TimeoutExpired('terraform', 3600), KeyboardInterrupt()):
+            def interrupted(child, *args, timeout=None, **options):
+                if timeout == 3600: raise error
+                waits.append(timeout); return real(child, *args, timeout=0.1, **options)
+            with patch.dict(os.environ, self.env), patch.object(helper, 'INTERRUPT_WAIT', 3.5), \
+                 patch.object(subprocess.Popen, 'communicate', interrupted), self.assertRaises(type(error)): helper.terraform('version')
+        self.assertEqual(waits, [60, 3.5])
+
+    def test_after_a_cancel_first_a_page_then_the_state_then_the_log(self):
+        self.prepared(); self.world(cancel='apply', errored_state=True); (self.home/'summary').unlink()
+        real, seen = job.save_private, []
+        def watched(path, name):
+            seen.append((name, (self.home/'summary').read_text() if (self.home/'summary').exists() else '')); return real(path, name)
+        with patch.object(job, 'save_private', watched), patch.object(job, 'lease_now', lambda: seen.append(('lease', '')) or 'unknown'):
+            self.assertEqual(self.run_job('apply')[0], 1)
+        self.assertEqual([name for name, _ in seen], ['errored.tfstate', 'apply.txt', 'lease'])
+        for text in ('Cancelled', 'Do not re-run', 'may be live', 'lease', 'could not save its state'): self.assertIn(text, seen[0][1])
+        self.assertEqual(self.world()['saved'][job.STATE_BUCKET+'/'+job.RUNS_PREFIX+'42/errored.tfstate'], 'SECRET-state')
+
+    def test_a_cancel_before_the_apply_says_nothing_changed(self):
+        self.prepared(); self.world(cancel='plan')
+        code, public = self.run_job('apply')
+        self.assertEqual(code, 1); self.assertIn('## Cancelled\n\nNothing was changed.', public); self.assertNotIn('may be live', public)
 
     def in_a_process(self, code):
         """The scripts in a process group of their own, as a terminal or GitHub starts them."""
@@ -520,6 +549,12 @@ class Prepare(JobTestCase):
             self.assertIn(text, public)
         self.assertNotIn(SERVICE, public)
 
+    def test_a_service_on_an_older_revision_is_named_on_the_page(self):
+        said = SERVICE+': desired_count, task_definition, an older revision runs now, so what the newer one changed comes back too\n'
+        self.assertNotIn('older revision', self.prepared())
+        self.world(plans=[{'resource_changes': [task(), released(1, REVISION+'3', desired_count=2)]}])
+        self.assertIn(said, self.prepared())
+
     def test_only_an_output_changes(self):
         self.world(plans=[{'output_changes': {'SECRET': {'actions': ['update']}, 'same': {'actions': ['no-op']}}}])
         code, public = self.run_job('prepare')
@@ -595,13 +630,14 @@ class AllowedChanges(unittest.TestCase):
 
     def test_types_and_actions(self):
         group = lambda key: row('aws_lb_target_group.x', 'aws_lb_target_group', ['update'], {key: 1}, {key: 2})
-        cors = lambda actions, key='cors_rule': row('aws_s3_bucket_cors_configuration.x', 'aws_s3_bucket_cors_configuration', actions, {key: 1}, {key: 2})
+        cors = lambda actions, key='cors_rule', bucket='hid-staging-documents-1': row('aws_s3_bucket_cors_configuration.x',
+            'aws_s3_bucket_cors_configuration', actions, {'bucket': bucket, key: 1}, {'bucket': bucket, key: 2})
         guard = lambda actions: row('terraform_data.x', 'terraform_data', actions, {'input': 1, 'output': 1}, {'input': 2}, {'output': True})
         self.accepts(group('health_check'), 'health_check'); self.accepts(cors(['update']), 'cors_rule')
         self.accepts(guard(['create']), 'input'); self.accepts(guard(['update']), 'input', 'output')
         self.refuses(alarm(('delete',)), alarm(('delete', 'create')), alarm(('forget',)), alarm(row_extra={'previous_address': 'old.x'}),
             alarm(('create',), row_extra={'deposed': '1'}), {**alarm(), 'address': 'x`<b>'}, group('port'), cors(['create']), cors(['delete']),
-            cors(['update'], 'bucket'), guard(['delete']),
+            cors(['update'], 'bucket'), cors(['update'], bucket='other'), guard(['delete']),
             *(row(kind+'.x', kind, [name], {}, {}) for name in ('create', 'update', 'delete') for kind in (
                 'aws_iam_role', 'aws_iam_role_policy', 'aws_kms_key', 'aws_db_instance', 'aws_s3_bucket_policy', 'aws_backup_plan')))
         moved = alarm(); moved['change']['importing'] = {'id': 'x'}
@@ -611,15 +647,22 @@ class AllowedChanges(unittest.TestCase):
         self.accepts(service(desired_count=2), 'desired_count')
         self.refuses(service(desired_count=0), service(2, desired_count=1), service(3, desired_count=2), service(desired_count=None),
             service(tags={'a': 1}), service(network_configuration=[1]), service(enable_execute_command=True), service())
+        self.accepts(service(deployment_maximum_percent=300), 'deployment_maximum_percent')
+        self.refuses(service(deployment_minimum_healthy_percent=0, deployment_maximum_percent=100), service(deployment_minimum_healthy_percent=99),
+            service(deployment_maximum_percent=199), service(deployment_minimum_healthy_percent=None))
         hidden = service(health_check_grace_period_seconds=1); hidden['change']['after_unknown']['desired_count'] = True
         self.refuses(hidden)
 
     def test_a_service_gets_only_its_own_new_task_definition(self):
         kept = KEPT[1:]
         self.accepts(released(), 'task_definition', beside=[*kept, task()])
-        # AWS runs an older revision than the one Terraform knows: the service goes to the known one.
-        behind = service(); behind['change']['before']['task_definition'] = 'SECRET-older'
-        self.accepts(behind, 'task_definition')
+        # After a backend release a newer revision runs than the one Terraform knows.
+        self.accepts(released(revision=REVISION+'5'), 'task_definition', beside=[*kept, task()])
+        # After a rollback an older one runs.
+        self.accepts(released(revision=REVISION+'3'), 'task_definition', job.OLDER_RUNS, beside=[*kept, task()])
+        self.refuses(released(revision='arn:other:5'), released(revision='arn'), released(revision=None), beside=[*kept, task()])
+        # Without a new revision in the plan, nothing shows what the service would go to.
+        for number in '35': self.refuses(service(revision=REVISION+number, task_definition=REVISION+'4'))
         self.refuses(service(task_definition='SECRET-other-family'), service(task_definition=None), released())
         self.refuses(service(task_definition='SECRET-other-family'), service(desired_count=2), beside=[*kept, task()])
         self.refuses(released(), service(desired_count=2), beside=[*kept, {**task(), 'address': TASK.replace('gateway', 'ehr-api')}])
@@ -654,6 +697,34 @@ class AllowedChanges(unittest.TestCase):
         inspection = job.Inspection()
         with self.assertRaises(c.ReleaseError): inspection(plan(*KEPT, *new), self.index)
         self.assertEqual(len(inspection.refused), 2)
+
+    def test_names_that_the_role_may_not_write_are_refused(self):
+        self.refuses(alarm(('create',), alarm_name='x-hid-'), alarm(('create',), alarm_name='HID-x'), log_filter(log_group_name='/aws/rds/instance/x/postgresql'),
+            log_filter(log_group_name='/hid'))
+        other = alarm(); other['change']['before']['alarm_name'] = other['change']['after']['alarm_name'] = 'other'
+        legacy = service(desired_count=2); legacy['change']['before']['name'] = legacy['change']['after']['name'] = 'hid-staging-gateway'
+        self.refuses(other, legacy)
+
+    def test_a_new_filter_does_not_write_to_a_metric_that_an_alarm_measures(self):
+        new = lambda name, space='n': log_filter(metric_transformation=[{'namespace': space, 'name': name, 'value': '0'}])
+        self.accepts(new('m', 'other'), 'log_group_name', 'metric_transformation', 'name', 'pattern')
+        self.refuses(new('m'))
+        sums = copy.deepcopy(KEPT[1])
+        sums['change']['before'] = {'alarm_name': 'hid-sum', 'metric_query': [{'expression': 'a'}, {'metric': [{'namespace': 'n', 'metric_name': 'q'}]}]}
+        self.refuses(new('q'), beside=[*KEPT, sums])
+        # A new alarm may come with its own filter.
+        self.accepts(new('new'), 'log_group_name', 'metric_transformation', 'name', 'pattern', beside=[*KEPT, alarm(('create',), metric_name='new')])
+
+    def test_a_new_external_data_source_is_refused(self):
+        found = {'data.external.'+name for path in (REPO/'infra/terraform').rglob('*.tf') if '.terraform' not in path.parts
+                 for name in re.findall(r'^data "external" "(\w+)"', path.read_text(), re.M)}
+        self.assertEqual(found, job.EXTERNAL)
+        programs = lambda *names: {'root_module': {'resources': [{'address': name, 'mode': 'data', 'type': 'external'} for name in names]}}
+        job.Inspection()(plan(configuration=programs(*job.EXTERNAL)), self.index)
+        inspection = job.Inspection()
+        with self.assertRaisesRegex(c.ReleaseError, 'CHANGES_NEED_CLOUDSHELL'):
+            inspection(plan(configuration=programs(*job.EXTERNAL, 'data.external.SECRET')), self.index)
+        self.assertEqual([address for address, _ in inspection.refused], ['data.external.SECRET'])
 
     def test_a_plan_that_would_run_a_program_is_refused(self):
         program = {'provisioners': [{'type': 'local-exec', 'expressions': {'command': {'constant_value': 'SECRET'}}}]}
@@ -707,6 +778,27 @@ class AllowedChanges(unittest.TestCase):
             self.refuses(task(alone(image('database-migration', 'b')), old), task(alone(image('gateway')), old))
         self.refuses(task(containers('other', image('gateway'))[:1], containers('other', 'SECRET-old')[:1]))
 
+    def test_a_one_off_task_may_only_get_a_new_image(self):
+        for name in ('database-migration', 'identity-promotion'):
+            new = lambda **changes: containers(name, self.index['migration_image_uri'], **changes)[:1]
+            old = containers(name, 'SECRET-old')[:1]
+            kept = old[0]['environment']
+            self.accepts(task(new(), old), name+' image')
+            self.refuses(task(new(environment=[*kept, {'name': 'ADDED', 'value': 'x'}]), old), task(new(environment=kept[:1]), old),
+                task(new(environment=[{**kept[0], 'value': 'x'}, kept[1]]), old), task(new(), new(environment=[])),
+                task(new(), old, cpu='512'), task(new(), old, memory='2048'))
+
+    def test_a_variable_that_steers_the_runtime_is_refused(self):
+        kept = containers()[0]['environment']
+        for name in ('NODE_OPTIONS', 'NODE_PATH', 'NODE_EXTRA_CA_CERTS', 'NODE_TLS_REJECT_UNAUTHORIZED', 'NODE_ENV', 'LD_PRELOAD', 'LD_LIBRARY_PATH',
+                     'HTTP_PROXY', 'https_proxy', 'All_Proxy', 'NO_PROXY', 'AWS_ENDPOINT_URL', 'AWS_ENDPOINT_URL_S3', 'AWS_CONTAINER_CREDENTIALS_FULL_URI',
+                     'node_options', 'Ld_Preload', 'NGINX_ENVSUBST_OUTPUT_DIR', 'OPENSSL_CONF', 'SSL_CERT_FILE', 'PATH'):
+            there = containers(environment=[*kept, {'name': name, 'value': 'x'}])
+            self.refuses(task(there), task(old=there), task(containers(environment=[*kept, {'name': name, 'value': 'y'}]), there))
+            self.accepts(task(there, there), 'a new revision, no setting differs')
+        for name in ('TRUST_PROXY_CIDRS', 'GATEWAY_TRUSTED_PROXY_CIDR', 'SENTRY_RELEASE_PATH', 'BUILD_NODE_LIMIT'):
+            self.accepts(task(containers(environment=[*kept, {'name': name, 'value': 'x'}])), 'gateway image', 'gateway environment ('+name+')')
+
     def test_what_the_approver_cannot_see_yet_is_refused(self):
         for name in ('container_definitions', 'task_role_arn', 'cpu'): self.refuses(task(unknown={name: True}))
         self.refuses(task(unknown={'volume': [{'host_path': True}]}))
@@ -730,6 +822,12 @@ class AllowedChanges(unittest.TestCase):
         roles = (REPO/'infra/github-apply/main.tf').read_text()
         block = roles[roles.index('  change_writes = {\n'):roles.index('\n  }\n', roles.index('  change_writes = {\n'))]
         self.assertEqual(set(re.findall(r'^    (\w+)\s+= \[', block, re.M)), set(job.CHANGES))
+        # The start of the names that the role may write, by type.
+        limits = {}
+        for kind, rules in re.findall(r'^    (\w+)\s+= \[\n(.*?)^    \]$', block, re.M | re.S):
+            for text in re.findall(r'Resource\s+= "arn:[^"]*?(?::log-group:|:alarm:|:service/hid-production/|:s3:::)([^"]+)"', rules):
+                limits.setdefault(kind, set()).add(text)
+        self.assertEqual(limits, {kind: {prefix+'*'} for kind, (_, prefix) in job.WRITABLE.items()})
         for environment in (job.PLAN_ENVIRONMENT, job.APPLY_ENVIRONMENT): self.assertIn('"'+environment+'"', roles)
         for key, arn in job.ROLES.items():
             self.assertEqual(arn.rsplit('/', 1)[1], 'hid-production-infrastructure-'+key.split('_')[0].lower())

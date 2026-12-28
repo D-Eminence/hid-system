@@ -64,7 +64,19 @@ FILLED_IN = {'arn', 'arn_without_revision', 'id', 'revision', 'enable_fault_inje
              'evaluate_low_sample_count_percentiles', 'apply_on_transformed_logs'}
 # AWS overwrites an alarm or a log filter when a new one has the same name.
 NAMES = {'aws_cloudwatch_metric_alarm': ('alarm_name',), 'aws_cloudwatch_log_metric_filter': ('log_group_name', 'name')}
+# The names the apply role may write start like this, in infra/github-apply/main.tf too (a test compares them).
+# Any other name would pass Approve and then stop the apply half-way.
+WRITABLE = {'aws_cloudwatch_metric_alarm': ('alarm_name', 'hid-'), 'aws_cloudwatch_log_metric_filter': ('log_group_name', '/hid/'),
+            'aws_ecs_service': ('name', 'hid-production-'), 'aws_s3_bucket_cors_configuration': ('bucket', 'hid-staging-documents-')}
 TOKEN_AGENT = 'workload-token-agent'
+# The containers of the two one-off tasks. Only their image may change.
+ONE_OFF = ('database-migration', 'identity-promotion')
+# Variables that Node, nginx, the system loader, TLS or the AWS SDK obey by themselves: they
+# can make a container run other code, trust another certificate or call another address.
+STEERING = re.compile(r'(NODE|NGINX|LD|OPENSSL|SSL_CERT|AWS)_.*|.*_PROXY|PATH', re.IGNORECASE)
+# The data sources that run a program while planning. Any other one is refused.
+EXTERNAL = {'data.external.release_state', 'data.external.production_ownership'}
+OLDER_RUNS = 'an older revision runs now, so what the newer one changed comes back too'
 FEWER_TASKS = 'would run fewer tasks'
 ADDRESS = re.compile(r'[A-Za-z0-9_.-]+(?:\[(?:[0-9]+|"[A-Za-z0-9_.:/-]+")\][A-Za-z0-9_.-]*)*')
 VARIABLE = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
@@ -101,6 +113,7 @@ HELP = {
     'LIVE_INDEX_DIFFERS': 'The running services differ from the release index. See the handover.',
     'CANCELLED': 'The run was cancelled.',
 }
+STATE_NOT_SAVED = '**Terraform could not save its state. Stop, and get help before anyone plans or applies.**'
 LEASE_STEPS = 'steps 2 and 3 of "If a helper apply stops part-way" in infra/DEVOPS_HANDOVER.md.'
 LEASES = {
     'free': 'The release lease is free.',
@@ -173,12 +186,13 @@ def by_name(rows):
     return {r['name']: r for r in rows}
 
 
-def container_changes(before, after, index):
-    """What differs inside the containers. Only a released image and environment variables may."""
+def container_changes(before, after, index, resized):
+    """What differs inside the containers. Only a released image and environment variables may.
+    `resized`: the other settings of the task definition that change (cpu, memory)."""
     old, new = by_name(json.loads(before)), by_name(json.loads(after))
     allow(new and set(old) == set(new), 'the set of containers changes')
     images = {name: r['image_uri'] for name, r in index['backend'].items()}
-    images |= dict.fromkeys(('database-migration', 'identity-promotion'), index['migration_image_uri'])
+    images |= dict.fromkeys(ONE_OFF, index['migration_image_uri'])
     found = []
     for name in sorted(new):
         was, now_is = filled(old[name]), filled(new[name])
@@ -193,6 +207,8 @@ def container_changes(before, after, index):
         was, now_is = by_name(old[name].get('environment')), by_name(new[name].get('environment'))
         names = sorted(k for k in {*was, *now_is} if was.get(k) != now_is.get(k))
         allow(all(map(VARIABLE.fullmatch, names)), 'a variable name is not valid')
+        allow(not any(map(STEERING.fullmatch, names)), 'a variable that steers the runtime changes: '+', '.join(names))
+        allow(name not in ONE_OFF or not (names or resized), 'only the image of a one-off task may change')
         if names: found.append(name+' environment ('+', '.join(names)+')')
     return found
 
@@ -212,17 +228,23 @@ def judge(row, index):
     differs = {k for k in {*before, *after}-hidden if filled({k: before.get(k)}) != filled({k: after.get(k)})}
     if name == 'update': differs |= hidden
     allow(allowed[name] is None or differs <= allowed[name], 'other settings change: '+', '.join(sorted(differs-(allowed[name] or set()))))
+    if row['type'] in WRITABLE:
+        key, prefix = WRITABLE[row['type']]
+        allow((after.get(key) or '').startswith(prefix), 'the AWS role of this job may not write that name')
     if row['type'] == 'aws_cloudwatch_metric_alarm':
         allow(after.get('actions_enabled') is True and after.get('alarm_actions'), 'the alarm would tell nobody')
     if row['type'] == 'aws_ecs_service':
         allow(after['desired_count'] >= before['desired_count'], FEWER_TASKS)
+        allow(all(after[k] >= before[k] for k in ('deployment_minimum_healthy_percent', 'deployment_maximum_percent')),
+              'a lower rollout limit can stop the only task before the new one runs')
     if name != 'replace':
         allow(differs, 'no difference was recognised')
         return name, sorted(differs)
     # skip_destroy: the old revision stays in AWS, so this only adds a revision.
     allow(before.get('skip_destroy') is True and after.get('skip_destroy') is True, 'the old revision would be removed')
-    inside = container_changes(before['container_definitions'], after['container_definitions'], index)
-    return name, sorted(differs-{'container_definitions'})+inside or ['a new revision, no setting differs']
+    resized = sorted(differs-{'container_definitions'})
+    inside = container_changes(before['container_definitions'], after['container_definitions'], index, resized)
+    return name, resized+inside or ['a new revision, no setting differs']
 
 
 def configured(module, path=''):
@@ -232,8 +254,15 @@ def configured(module, path=''):
     return found
 
 
+def watched(rows):
+    """(namespace, name) of every metric that an alarm measures now."""
+    alarms = [r['change'].get('before') or {} for r in rows if r.get('type') == 'aws_cloudwatch_metric_alarm']
+    queries = [metric for alarm in alarms for query in alarm.get('metric_query') or [] for metric in query.get('metric') or []]
+    return {(metric.get('namespace'), metric.get('metric_name')) for metric in alarms+queries}
+
+
 def judge_beside(row, rows, resources):
-    """Refuse what an allowed row shows only next to the rest of the plan."""
+    """Refuse what an allowed row shows only next to the rest of the plan. Returns what the page must add."""
     kind, change = row['type'], row['change']
     after = change.get('after') or {}
     if kind in NAMES and change['actions'] == ['create']:
@@ -245,19 +274,30 @@ def judge_beside(row, rows, resources):
             topics = {arn for other in others for arn in (other.get('before') or {}).get('alarm_actions') or [] if arn.startswith('arn:aws:sns:')}
             told = [arn for key in ('alarm_actions', 'ok_actions', 'insufficient_data_actions') for arn in after.get(key) or []]
             allow(set(told) <= topics, 'it tells something else than a topic that alarms tell now')
+        else:
+            written = {(metric['namespace'], metric['name']) for metric in after.get('metric_transformation') or []}
+            allow(not written & watched(rows), 'it writes to a metric that an alarm measures now')
     if kind == 'aws_ecs_service':
         # A service runs the task definition with its own name and key, never another one or an old revision.
         address = row['address'].replace('aws_ecs_service.', 'aws_ecs_task_definition.', 1)
         task = next((r['change'] for r in rows if r.get('address') == address), None)
         allow(task, 'its task definition is not in the plan')
+        running = change['before']['task_definition']
         if change['after_unknown'].get('task_definition'):
             service = resources.get(re.sub(r'\[[^]]*]', '', row['address'])) or {}
             used = service.get('expressions', {}).get('task_definition', {}).get('references')
             allow(sorted(task['actions']) == ['create', 'delete'], 'its new revision is unknown, but its task definition does not change')
             allow(sorted(used or []) == ['aws_ecs_task_definition.'+service['name'], 'each.key'], 'it uses another task definition')
+            # The plan compares with the last revision Terraform made. After a rollback that is not the running one.
+            (family, _, last), (running_family, _, number) = task['before']['arn'].rpartition(':'), running.rpartition(':')
+            allow(family == running_family, 'it runs another task definition now')
+            if int(number) < int(last): return [OLDER_RUNS]
         else:
             arn = (task.get('after') or {}).get('arn')
-            allow(arn and after.get('task_definition') == arn, 'it uses another task definition or an old revision')
+            allow(arn and after.get('task_definition') == arn, 'it uses another task definition')
+            # It then runs another one than Terraform's last: AWS or a release put it there.
+            allow(running == arn, 'it would go to a revision made earlier, whose content this plan does not show')
+    return []
 
 
 class Inspection:
@@ -283,12 +323,13 @@ class Inspection:
             moved = row.get('previous_address') or row.get('deposed') or row.get('change', {}).get('importing')
             if not moved and (row.get('mode'), actions) in (('managed', ['no-op']), ('data', ['no-op']), ('data', ['read'])): continue
             try:
-                found = judge(row, index)
-                judge_beside(row, rows, resources)
-                self.allowed.append((*found, row['address']))
+                name, what = judge(row, index)
+                self.allowed.append((name, what+judge_beside(row, rows, resources), row['address']))
             except Refused as reason: self.refused.append((row.get('address'), str(reason)))
             except (KeyError, TypeError, ValueError, AttributeError): self.refused.append((row.get('address'), 'not recognised'))
-        # The resource rows do not show a provisioner, and it would run with the apply role.
+        # The resource rows do not show these two, and the second plan and the apply run them with the apply role.
+        self.refused += [(address, 'a new external data source, which runs a program') for address, r in resources.items()
+                         if r.get('type') == 'external' and address not in EXTERNAL]
         self.refused += [(address, 'it has a provisioner, which runs a program') for address, r in resources.items() if 'provisioners' in r]
         self.refused += [('an action', 'actions are not on the list')
                          for key in ('action_invocations', 'deferred_action_invocations') for _ in plan.get(key) or []]
@@ -376,7 +417,7 @@ def check():
 
 def run_helper(mode, transcript, manifest, inspect, accepted=None):
     """`terraform init` with the handover's state settings, then the release helper."""
-    # GitHub interrupts a cancelled run, signals again after 7.5 seconds and kills it 2.5 seconds
+    # Only for a cancel: GitHub interrupts the run, signals again after 7.5 seconds and kills it 2.5 seconds
     # later. The log and the page still have to be written after this wait.
     helper.INTERRUPT_WAIT = 3.5
     os.environ.update(TF_IN_AUTOMATION='1', TF_INPUT='0', TF_CLI_ARGS_plan='-no-color', TF_CLI_ARGS_apply='-no-color')
@@ -463,14 +504,21 @@ def apply(folder):
         manifest.write_bytes(base64.b64decode(os.environ.get('MANIFEST', ''), validate=True))
         run_helper('apply', transcript, manifest, inspect, os.environ.get('REVIEW_SHA256', ''))
     except (Exception, KeyboardInterrupt) as error: failure = public_code(error); note(transcript, inspect, error)
+    # The helper changes something only after the inspection passed and the plan matched the approved one.
+    unchanged = not inspect.passed or failure == 'INFRASTRUCTURE_PLAN_CHANGED_REVIEW_REQUIRED'
+    if failure == 'CANCELLED':
+        # GitHub ends the job seconds after a cancel, and every AWS call takes some of them. So this comes first.
+        say('## Cancelled', '', 'Nothing was changed.' if unchanged else '**Do not re-run this.** Part of the change may be live.', '',
+            *([STATE_NOT_SAVED, ''] if broken.is_file() else []), 'The release lease may still be held. Check it: '+LEASE_STEPS, '',
+            'The full report follows, if GitHub leaves enough time.')
+    kept = broken.is_file() and save_private(broken, 'errored.tfstate')
     saved = transcript.is_file() and save_private(transcript, 'apply.txt')
     log = 'Full log (private, owner only): '+('`'+private_name('apply.txt')+'`' if saved else 'could not be saved')
     if failure is None:
         say('## Applied', '', str(len(inspect.allowed))+' approved changes were applied and the release index is up to date.', '', log)
         return 0
     lease = LEASES[lease_now()]
-    # The helper changes something only after the inspection passed and the plan matched the approved one.
-    if not inspect.passed or failure == 'INFRASTRUCTURE_PLAN_CHANGED_REVIEW_REQUIRED':
+    if unchanged:
         moved = inspect.seen and inspect.counts != os.environ.get('TASK_COUNTS')
         lines = ['## Not applied: nothing was changed', '', explain(failure), *inspect.fewer_tasks(),
                  *(['', 'The number of tasks of a service changed between the plan and Approve. Autoscaling does that.'] if moved else []),
@@ -480,8 +528,7 @@ def apply(folder):
                  '- **Do not re-run this.** Part of the change may be live.', '- '+lease,
                  '- Follow "If a helper apply stops part-way" in infra/DEVOPS_HANDOVER.md, in CloudShell.']
     if broken.is_file():
-        kept = save_private(broken, 'errored.tfstate')
-        lines += ['- **Terraform could not save its state. Stop, and get help before anyone plans or applies.** '
+        lines += ['- '+STATE_NOT_SAVED+' '
                   +('Its copy: `'+private_name('errored.tfstate')+'`' if kept else 'Its copy could NOT be saved and is lost with this machine.')]
     say(*lines)
     return 1

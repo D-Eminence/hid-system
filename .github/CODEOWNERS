@@ -1,6 +1,7 @@
 # HID sole-owner governance: D-Eminence approves contributor changes.
-# A branch's ruleset decides whether anyone may skip this review. On dev nobody may,
-# the owner included, before the GitHub apply job is used (infra/DEVOPS_HANDOVER.md, section 4).
+# This file only names the reviewer. A branch's ruleset decides whether the review is required
+# and who may skip it. Dev needs such a ruleset, with no exceptions, before the GitHub apply job
+# is switched on (infra/DEVOPS_HANDOVER.md, section 4, "Owner: one-time setup", step 2).
 # This file becomes effective only when installed on the target base branch.
 *                                   @D-Eminence
 /.github/                           @D-Eminence

@@ -195,28 +195,40 @@ Routine changes only:
   index, or whose environment variables, CPU or memory change. The page names the
   variables, never their values. Any other change is refused: the set of
   containers, command, entry point, user, secrets, mounts, volumes, roles, and
-  anything on `workload-token-agent`.
-- **Services:** the new revision of the service's own task definition, never
-  another task definition or an old revision. Also the grace period, rollout
+  anything on `workload-token-agent`. Also refused is a variable that the runtime
+  itself obeys and that can make a container run other code or call another
+  address: every name that starts with `NODE_`, `NGINX_`, `LD_`, `OPENSSL_`,
+  `SSL_CERT_` or `AWS_` or ends with `_PROXY`, and `PATH`.
+- **The two one-off tasks**, `database-migration` and `identity-promotion`: a new
+  image from the release index, and nothing else.
+- **Services:** a new revision of the service's own task definition, made in the
+  same plan. Never another task definition, or a revision made earlier: the plan
+  does not show what is in that one. Also the grace period, *higher* rollout
   limits, and *more* tasks. A plan that would leave a service with fewer tasks than it has now is refused:
   autoscaling may have added them, and Terraform would take them away. Wait until
-  the count is back, or apply from CloudShell if the lower count is wanted.
+  the count is back, or apply from CloudShell if the lower count is wanted. A
+  higher count in `production.tfvars` normally needs CloudShell too, because it
+  also changes the service's scaling target, which this job may not touch.
 - **Alarms:** new ones that notify only a topic that existing alarms notify; on
   existing ones the threshold, periods, statistic, comparison, missing-data rule
   and description. Not what an alarm measures, whom it tells, or whether it is on.
 - **Log metric filters:** new ones only.
 - A new alarm or filter may not have the name of another one: AWS would replace
-  that one, while the plan only says `create`.
+  that one, while the plan only says `create`. A new filter may not write to a
+  metric that an alarm measures now.
+- Only names that the apply role may write: alarms named `hid-...`, and filters
+  on log groups under `/hid/`. The database's own log group is not one of them.
 - Target group health checks and deregistration delay, document upload CORS, and
   Terraform's own guard records.
 
 Everything else is refused when planning and stays in CloudShell: any deletion,
 anything on IAM, KMS, the database, bucket policies, backups, networks, Lambda or
 new services, a value that is "known after apply" where the approver should see
-it, a provisioner (it runs a program during the apply), and anything the script
-does not recognise. One such change in the plan stops
+it, a provisioner or a new `external` data source (both run a program), and
+anything the script does not recognise. One such change in the plan stops
 the whole run; the end of the private `plan.txt` lists each one with the reason.
-Widening the list needs a reviewed change to both `CHANGES` in the script and
+Widening the list needs a reviewed change to both `CHANGES` (and `WRITABLE`, for
+names) in the script and
 `change_writes` in `infra/github-apply/main.tf`, and then the owner's CloudShell
 apply of that root.
 
@@ -269,7 +281,9 @@ Do these in order. Stop at the first one you cannot do.
      deletions. Leave the bypass list **empty**, also for the owner. The job
      cannot read the bypass list, so check it yourself.
    - Do not require the `validate` check: it runs only for infrastructure changes.
-   - Use the same ruleset for every branch that can deploy.
+   - Only `dev` needs this rule for the job. Do not copy it to the branch that
+     backend releases run from: no open pull request that `D-Eminence` opened
+     could then be merged there.
    - `dev` must also match what is live, including the monitoring apply and
      `production_capacity`, before the first run.
 3. **Set the approver**, in a new pull request to `dev`:
@@ -314,7 +328,8 @@ Do these in order. Stop at the first one you cannot do.
    ```
 
    Expect **9 to add, 0 to change, 0 to destroy**: two roles, and seven policies
-   and attachments on them. Stop on anything else. Both roles are created
+   and attachments on them. The plan also lists the outputs `open_until` and
+   `role_arns`. Stop on anything else. Both roles are created
    **closed**: AWS refuses them until you open them ("Opening the roles for one
    apply" below).
 7. **Add three repository variables.** The names are
@@ -345,7 +360,8 @@ rm roles.tfplan
 ```
 
 Expect **0 to add, 2 to change, 0 to destroy**: the date in the trust policy of
-the two roles, and nothing else. Stop on anything else. Terraform refuses a date
+the two roles. Under "Changes to Outputs" the plan also shows the same date as
+`open_until`. Stop on anything else. Terraform refuses a date
 more than 7 days ahead. The roles must still be open when the owner presses
 Approve, because the apply signs in to AWS after that.
 
@@ -356,7 +372,7 @@ To close them, run the same block with this plan line instead, without
 terraform plan -out=roles.tfplan
 ```
 
-Expect 0 to add, 2 to change, 0 to destroy again. Then `terraform output
+Expect 0 to add, 2 to change, 0 to destroy and the `open_until` output again. Then `terraform output
 open_until` shows `2000-01-01T00:00:00Z`, and AWS refuses new sessions. One
 already started lasts at most 2 hours. If you forget, AWS closes them at
 `open_until` by itself.
@@ -376,7 +392,8 @@ since the last apply, and reads the full plan in CloudShell with the command
 below. Then Review deployments, Approve. To say no, press Reject. **Never cancel
 a run after Approve**: the change can be half done. Terraform gets 3.5 seconds to
 save its state and free its lock, because GitHub ends the job soon after; if that
-is not enough, the lock is left behind. The job's time limit (110 minutes) does
+is not enough, the lock is left behind. The page then first says what to do, and
+the private copies and the full report follow only if there is time. The job's time limit (110 minutes) does
 the same.
 
 ```bash
@@ -394,6 +411,9 @@ aws s3 cp s3://health-identity-tfstate-a9a5ea0aaedf638c8a164acb43/health-identit
 
 #### If it fails
 
+- **The step that signs in to AWS failed** (`configure-aws-credentials`): nothing
+  was changed, and there is no report. Normally the roles are closed: open them
+  (above) and start a new run.
 - **It stopped before the apply, or says "Not applied: nothing was changed"**:
   the page gives the reason and who holds the release lease now. Fix it and
   start a new run. `AWS_ConditionalCheckFailedException` means the lease was
@@ -409,7 +429,13 @@ aws s3 cp s3://health-identity-tfstate-a9a5ea0aaedf638c8a164acb43/health-identit
   in CloudShell; `apply.txt` in the private folder says how far it got.
 - **`SERVICE_ROLLED_BACK`**: a service did not start on its new version and AWS
   put the old one back, so patients still have the old one. Read that service's
-  log group for the cause before anyone applies it again.
+  log group for the cause before anyone applies it again. Terraform still wants
+  the new version, so this job answers `CHANGES_NEED_CLOUDSHELL` until `dev` has
+  a fix, or no longer has the change: either one makes a new revision, which the
+  plan shows. The page then says `an older revision runs now, so what the newer
+  one changed comes back too`: check that this is what you want. Do it before the
+  next backend release of that service. After that release the running revision is
+  the newest, and the page can no longer tell.
 - **It names `errored.tfstate`**: Terraform changed AWS but could not save its
   record. Nobody should plan or apply until that copy has been looked at.
 
@@ -1008,10 +1034,7 @@ and metric name only), plus a `container_insights` field in the
 other dev change is pending). The retired legacy cluster has count 0 in
 production, so it is not in the plan. Plan and apply with the section 4 helper,
 which reads the committed production.tfvars; other changes in the plan come
-from other dev commits not yet applied. A plan from the Terraform CI workflow
-replaces production.tfvars with the `TFVARS` secret, so it shows the 12 alarm
-updates but not the Insights change unless that secret also has
-`ecs_container_insights = "disabled"`; update the secret first if you use it.
+from other dev commits not yet applied.
 
 After applying, within a few minutes all 12 alarms should be `OK` on
 `AWS/ECS`/`LiveTaskCount`, and the cluster setting `disabled`:
@@ -1051,10 +1074,7 @@ The fix is item 4 of "AWS cost" below, a separate commit on this branch.
 Further cost items the owner approved on 1 November 2026, each a reviewed
 setting in this Terraform. Plan and apply them with the section 4 helper,
 together with the Monitoring cost change above. The helper reads the committed
-`production.tfvars`; a plan from the Terraform CI workflow uses the `TFVARS`
-secret instead and shows the Bedrock and ECR changes only if that secret also
-has the `bedrock_endpoint_az_count` line and the two `ecr_` lines. That workflow
-only plans; nothing in it applies, so the secret cannot undo these settings.
+`production.tfvars`.
 
 #### Expected plan for this branch
 

@@ -97,9 +97,9 @@ def settled_backend(aws,lease):
     raise ReleaseError('INFRASTRUCTURE_RUNTIME_NOT_SETTLED')
 
 
-# Seconds a cancelled Terraform has to save its state and free its lock. A second Ctrl-C ends
-# it at once. production_apply_job.py sets less, because GitHub allows only a few seconds.
-INTERRUPT_WAIT = 60
+# Seconds a stopped Terraform has to save its state and free its lock. A second Ctrl-C ends
+# it at once. production_apply_job.py sets less for a cancel: GitHub allows only a few seconds.
+STOP_WAIT = INTERRUPT_WAIT = 60
 
 
 def terraform(*args, output=False):
@@ -112,19 +112,19 @@ def terraform(*args, output=False):
         raise ReleaseError('TERRAFORM_UNAVAILABLE') from error
     try:
         stdout, _ = child.communicate(timeout=3600)
-    except BaseException:
-        stop(child)
+    except BaseException as error:
+        stop(child, INTERRUPT_WAIT if isinstance(error, KeyboardInterrupt) else STOP_WAIT)
         raise
     require(child.returncode == 0,'TERRAFORM_FAILED')
     return json.loads(stdout) if output else None
 
 
-def stop(child):
+def stop(child, wait):
     """Interrupt Terraform, wait while it saves its state and frees its lock, then end it."""
     try:
         # Windows has no session to start: its console has already told Terraform.
         if os.name == 'posix': child.send_signal(signal.SIGINT)
-        child.communicate(timeout=INTERRUPT_WAIT)
+        child.communicate(timeout=wait)
     except (subprocess.TimeoutExpired, KeyboardInterrupt): pass
     finally: child.kill(); child.wait()
 

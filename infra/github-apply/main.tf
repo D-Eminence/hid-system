@@ -128,7 +128,7 @@ locals {
 
   # ---- Apply role only ----
   # One entry for each resource type in CHANGES (infra/terraform/scripts/production_apply_job.py);
-  # test_production_apply_job.py fails if the two lists differ. The script also limits which
+  # test_production_apply_job.py fails if the two lists, or the names in them, differ. The script also limits which
   # settings may change, which AWS cannot do. A type added here also
   # needs a reviewed change there, and the owner's CloudShell apply of this root.
   change_writes = {
