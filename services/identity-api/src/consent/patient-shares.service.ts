@@ -67,6 +67,11 @@ export interface ShareCreated {
   facilityName: string;
   replacedConsentGrantId: string | null;
   replayed: boolean;
+  /**
+   * Whether this answer's share is emailed to the clinician: false when their account has no verified email. Null on a
+   * repeat: it sends nothing, and the first answer said it. True is that the email is sent, not that it arrived.
+   */
+  emailsClinician: boolean | null;
 }
 
 /** A clinician's name as the patient and the clinician see it: a person's name, or null. */
@@ -374,6 +379,7 @@ export class PatientSharesService implements BeforeApplicationShutdown {
       duration: row.duration_preset, startsAt: new Date(row.starts_at), expiresAt: new Date(row.expires_at),
       clinicianName: shownClinicianName(row.clinician_name), facilityName: row.facility_name,
       replacedConsentGrantId: row.replaced_consent_grant_id, replayed: row.replayed,
+      emailsClinician: row.replayed ? null : Boolean(row.notify_email),
     };
   }
 

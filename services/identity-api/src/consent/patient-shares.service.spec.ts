@@ -125,7 +125,8 @@ describe('PatientSharesService (0095)', () => {
       const answer = await service.create(patientRequest, input, key);
       expect(answer).toEqual({ consentGrantId: grantId, membershipId, scope: 'write_records', level: 'clinical_collaboration',
         duration: 'until_revoked', startsAt: new Date('2026-10-28T10:00:00Z'), expiresAt: new Date('2027-10-28T10:00:00Z'),
-        clinicianName: 'Adaeze Okafor', facilityName: 'Lagos General Hospital', replacedConsentGrantId: null, replayed: false });
+        clinicianName: 'Adaeze Okafor', facilityName: 'Lagos General Hospital', replacedConsentGrantId: null, replayed: false,
+        emailsClinician: true });
       const order = calls.map((call) => (/otp_challenges/.test(call.sql) ? 'hold' : /sessions current_session/.test(call.sql)
         ? 'recent' : /create_my_consent_share/.test(call.sql) ? 'share' : null)).filter(Boolean);
       expect(order).toEqual(['hold', 'recent', 'share']);
@@ -152,13 +153,26 @@ describe('PatientSharesService (0095)', () => {
       }
     });
 
-    it('sends nothing on a replay, or without a verified clinician email', async () => {
-      for (const row of [shareRow({ replayed: true, notify_email: null }), shareRow({ notify_email: null })]) {
-        const { service, notification } = harness([[/create_my_consent_share/, { rows: [row] }]]);
-        await service.create(patientRequest, input, key);
-        await service.settleEmails();
-        expect(notification.deliverShareReceived).not.toHaveBeenCalled();
-      }
+    it.each([
+      ['a repeat', { replayed: true, notify_email: null }, null],
+      ['a clinician without a verified email', { notify_email: null }, false],
+    ])('sends nothing on %s, and says so', async (_case, overrides, emailsClinician) => {
+      const { service, notification } = harness([[/create_my_consent_share/, { rows: [shareRow(overrides)] }]]);
+      const answer = await service.create(patientRequest, input, key);
+      expect(answer).toMatchObject({ consentGrantId: grantId, emailsClinician });
+      await service.settleEmails();
+      expect(notification.deliverShareReceived).not.toHaveBeenCalled();
+    });
+
+    it('says that the clinician is emailed without waiting for the email, and never the address', async () => {
+      const { service, notification } = harness([[/create_my_consent_share/, { rows: [shareRow()] }]]);
+      let finish: (value: { outcome: string }) => void = () => undefined;
+      notification.deliverShareReceived.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+      const answer = await service.create(patientRequest, input, key);
+      expect(answer.emailsClinician).toBe(true);
+      expect(JSON.stringify(answer)).not.toContain('dr@example.test');
+      finish({ outcome: 'accepted' });
+      await service.settleEmails();
     });
 
     it('answers the re-authentication, recovery, eligibility, limit and key refusals the contract names', async () => {
@@ -271,11 +285,22 @@ describe('PatientSharesService (0095)', () => {
         scope: 'read_records', duration_preset: '7d' }), membership_id: null, invitation_id: invitationId }] }]]);
       const answer = await confirm.service.confirm(patientRequest, invitationId);
       expect(answer).toMatchObject({ invitationId, status: 'confirmed', consentGrantId: grantId, scope: 'read_records',
-        level: 'clinical_review', duration: '7d', replayed: false });
+        level: 'clinical_review', duration: '7d', replayed: false, emailsClinician: true });
       expect(answer).not.toHaveProperty('membershipId');
       expect(confirm.calls.some((call) => /sessions current_session/.test(call.sql))).toBe(true);
       await confirm.service.settleEmails();
       expect(confirm.notification.deliverShareReceived).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['a clinician without a verified email', { notify_email: null }, false],
+      ['a repeat', { replayed: true, notify_email: null }, null],
+    ])('confirm says that nothing is emailed: %s', async (_case, overrides, emailsClinician) => {
+      const { service, notification } = harness([[/confirm_my_share_invitation/, { rows: [{ ...shareRow(overrides),
+        membership_id: null, invitation_id: invitationId }] }]]);
+      await expect(service.confirm(patientRequest, invitationId)).resolves.toMatchObject({ status: 'confirmed', emailsClinician });
+      await service.settleEmails();
+      expect(notification.deliverShareReceived).not.toHaveBeenCalled();
     });
   });
 
