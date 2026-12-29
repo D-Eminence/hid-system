@@ -168,7 +168,7 @@ describe('"Discussed with the patient": Lab results the clinician marked (0180)'
     expect(JSON.stringify(s.history.save.mock.calls)).not.toMatch(/_discussed|_earlierHeld/);
   });
 
-  it('gives Claude a corrected result whose earlier version was held only once this version is marked, with the talk-to-your-doctor line', async () => {
+  it('gives the model a corrected result whose earlier version was held only once this version is marked, with the talk-to-your-doctor line', async () => {
     const corrected = (n: number, numericValue: string, _discussed: boolean) => result(n, 'Potassium', { resultType: 'numeric', numericValue,
       unit: 'mmol/L', revisionKind: 'correction', _earlierHeld: true, _discussed });
     const s = setup([corrected(6, '4.1', true), corrected(7, '4.7', false)]);
