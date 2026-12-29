@@ -1083,6 +1083,18 @@ describe('Chart summary: released results being corrected (recentResults.beingCo
     expect(JSON.stringify(section)).not.toContain('5.1');
   });
 
+  it('shows a result that came twice in one group once, by its last release, and does not call the list complete', async () => {
+    const again = { ...result(at(1), day(3)), version: '2:again' };
+    for (const answer of [page, olderPage]) {
+      const { section } = await recentResults(answer([result(at(1), day(1)), again, result(at(2), day(2))]));
+      expect([section?.items.map((item) => [item.id, item.version]), section?.more, section?.complete]).toEqual(
+        [[[at(1), '2:again'], [at(2), `1:${at(2)}`]], true, false]);
+    }
+    const { section } = await recentResults(page([result(at(2), day(2)), marked(1, day(1)), marked(1, day(1))]));
+    expect(section).toMatchObject({ complete: false, beingCorrected: { items: [{ id: at(1) }] } });
+    expect(section?.beingCorrected?.items).toHaveLength(1);
+  });
+
   it('does not call a short list complete when Lab says that there are more', async () => {
     const nine = Array.from({ length: 9 }, (_, n) => result(at(100 + n), day(200 + n)));
     expect((await recentResults(page(nine, { moreReleased: true }))).section).toMatchObject({ complete: false, more: true });

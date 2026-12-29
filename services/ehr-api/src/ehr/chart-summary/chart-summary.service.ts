@@ -223,10 +223,12 @@ export interface ResultBeingCorrected extends FromMergedRecord, ResultOrder {
 }
 
 /**
- * The newest released results. `complete` says that these are the newest there
- * are; `more` says whether there are older ones. `complete` is false when only
- * a part of them was read, from an older lab-api that answers page by page in
- * the order of the ids: a newer result may then be missing.
+ * The newest released results, by the time of their last release: the one that
+ * the laboratory's computer sent with it (`occurredAt`), not the server's.
+ * `complete` says that these are the newest there are by that time; `more` says
+ * whether there are older ones. `complete` is false when only a part of them
+ * was read, from an older lab-api that answers page by page in the order of
+ * the ids: a newer result may then be missing.
  *
  * `beingCorrected` stands apart, with its own limit, so that a result being
  * corrected neither reads as a released one nor falls off after newer ones. It
@@ -669,7 +671,7 @@ export class ChartSummaryService {
    * request asks for the marks: with them there is no cursor.
    *
    * A row that looks marked never reaches `items`, whatever Lab answered, nor does a result that also came as one being
-   * corrected. `complete` is true only when the rows are what Lab says they are.
+   * corrected; one that came twice stands there once. `complete` is true only when the rows are what Lab says they are.
    */
   private async recentResults(context: DataAccessContext, patientId: string, requestVisits: RequestVisits | undefined,
     labWait: AbortSignal): Promise<{ value: RecentResults } | { leftOut: LeftOut }> {
@@ -703,7 +705,8 @@ export class ChartSummaryService {
     const limit = CHART_LIMITS.recentResults;
     const pending = new Set(corrected.map((result) => result.id));
     const items = released.filter((result) => !pending.has(result.id));
-    asSaid &&= items.length === released.length;
+    // Lab answers each result once, in one of the two groups.
+    asSaid &&= new Set([...released, ...corrected].map((result) => result.id)).size === released.length + corrected.length;
     // Too few rows although there are more: these are not the newest ones either.
     const complete = asSaid && (newest ? !newest.moreReleased || items.length >= limit : allRead);
     return { value: { ...newestFirst(items, (result) => result.recordedAt, limit, complete && !newest?.moreReleased), complete,
@@ -783,10 +786,15 @@ function resultBeingCorrected(result: ReleasedResult): ResultBeingCorrected {
     ...(result.labRequestId ? { labRequestId: result.labRequestId, encounterId: result.encounterId } : {}) };
 }
 
-/** The newest `limit` by a time (recordedAt is when the laboratory released it); `more` also when these are not `all`. */
+/**
+ * The newest `limit` by a time (recordedAt is when the laboratory released it), each id once, by its newest row; `more`
+ * also when these are not `all`.
+ */
 function newestFirst<Item extends { id: string }>(items: readonly Item[], at: (item: Item) => string | Date | null,
   limit: number, all: boolean): ChartList<Item> {
-  const sorted = [...items].sort((a, b) => timeOf(at(b)) - timeOf(at(a)) || (a.id < b.id ? 1 : -1));
+  const seen = new Set<string>();
+  const sorted = [...items].sort((a, b) => timeOf(at(b)) - timeOf(at(a)) || (a.id < b.id ? 1 : -1))
+    .filter(({ id }) => !seen.has(id) && seen.add(id));
   return { items: sorted.slice(0, limit), more: sorted.length > limit || !all };
 }
 
