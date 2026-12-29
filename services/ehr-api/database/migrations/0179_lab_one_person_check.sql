@@ -282,10 +282,15 @@
 -- Undo. Switch One-person lab off with the setter (a facility administrator,
 -- through the new Identity API). The tables, rows and columns stay, and every
 -- image still reads self-checked versions (the columns are only added). What
--- was released stays released. A version its author checked and nobody has
--- released stays checked and unreleased, and from then on only someone else
--- at the facility may release it (6). Where there is no one else, release
--- what is ready before switching off, or switch on again and then release.
+-- was released stays released, a value whose correction still waits
+-- included. A version its author checked and nobody has released stays
+-- checked and unreleased, and from then on only someone else at the facility
+-- may release it (6). A first version that waits is in no released view. A
+-- correction that waits leaves the earlier value, known to be wrong, in the
+-- released views clinicians read (marked correctionPending) until someone
+-- else releases the correction, so waiting corrections are released first of
+-- all, before switching off. Where there is no one else, release everything
+-- that is ready before switching off, or switch on again and then release.
 -- With 6, a Lab API rollback with the switch on answers a same-person check
 -- with today's 409, never a 500. The one refusal today's image has no words
 -- for is the release rule's (a self-check the new image recorded, the switch

@@ -692,10 +692,18 @@ facility was switched before:
 released, and a self-checked version keeps its check, its reason and its mark. A version that was self-checked and not
 released can no longer be released by the person who entered and checked it: lab-api answers them 409
 `LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED`. Anyone else at the facility who may release does it, without a new check (a
-version is checked once). Until then the result stays unreleased, in no released view and not shown to the patient. A
-place with nobody else who may release releases what it means to before it switches off, or switches on again. A
-switch-off waits for such a release in flight, and a release that meets a committed switch-off is refused
-(`lab-one-person-race-checks.mjs` cases 7 and 8). Versions checked by a second person are not affected.
+version is checked once). What is read until then depends on what waits:
+- A first version is in no released view, and the patient does not see it.
+- A correction of a released result leaves the earlier value, known to be wrong, as what clinicians read until someone
+  else releases the correction. The result's history and the order's released results mark it `correctionPending`; the
+  chart's recent results and the staff chat leave the result out; a facility that sent the order reads the value returned
+  to it, with no mark. A patient who could read the result is told that the lab is correcting it, with no value.
+
+So before a facility switches off, its lab releases waiting corrections first of all, then everything else it means to
+release. A correction entered but not checked yet waits the same way, for a second person's check. A place with nobody
+else who may release has to switch on again to release what was left. A switch-off waits for such a release in flight,
+and a release that meets a committed switch-off is refused (`lab-one-person-race-checks.mjs` cases 7 and 8). Versions
+checked by a second person are not affected.
 
 **The undo.** Switch One-person lab off with the setter (a facility administrator, through the new identity-api). The
 tables, rows and columns stay, and every image still reads self-checked versions; those not released then need someone
