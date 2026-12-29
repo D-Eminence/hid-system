@@ -70,7 +70,10 @@
 -- must be eligible' (0077:648), and the Lab API with 409
 -- LAB_RESULT_VERIFIER_NOT_INDEPENDENT (lab-executions.service.ts:41, :50-54).
 -- 0179 lets a facility's administrator allow the person who entered a result
--- to check it, with a typed reason that is kept.
+-- to check it, with a typed reason that is kept. It lasts as long as the
+-- switch is on, for the release too: once it is off, a version its own author
+-- checked and nobody has released yet is released by someone else (the
+-- clinical owner's decision).
 --
 -- The change (additive; no existing row is touched):
 -- 1. identity.facility_lab_check_settings (new, append-only): each switch of
@@ -83,13 +86,14 @@
 --    Amazon RDS, section 4's audit row).
 -- 2. identity.facility_lab_check_current (new): one row per facility that
 --    ever switched, naming its newest setting row. The setter updates it;
---    a self-check reads it FOR SHARE. That row lock (not an advisory lock)
---    is what makes a switch-off and a self-check exclusive even under the Lab
---    API's SERIALIZABLE transactions: a switch-off waits for an open
---    self-check to commit, and a self-check whose snapshot predates a
---    committed switch-off fails 40001 on the lock (the Lab API retries it and
---    the retry sees "off"). An advisory lock alone would not do: a
---    SERIALIZABLE self-check reads its old snapshot after the lock.
+--    a self-check, and a release by the person who made that self-check (6),
+--    read it FOR SHARE. That row lock (not an advisory lock) is what makes a
+--    switch-off and either of the two exclusive even under the Lab API's
+--    SERIALIZABLE transactions: a switch-off waits for an open self-check or
+--    such a release to commit, and one whose snapshot predates a committed
+--    switch-off fails 40001 on the lock (the Lab API retries it and the retry
+--    sees "off"). An advisory lock alone would not do: a SERIALIZABLE
+--    self-check reads its old snapshot after the lock.
 -- 3. lab.result_verifications: self_check boolean not null default false and
 --    one_person_setting_id uuid null (FK (one_person_setting_id, facility_id)
 --    to the setting row), with result_verifications_self_check_ck: a
@@ -116,9 +120,9 @@
 -- 5. lab.one_person_lab_enabled() for the Lab API: the caller's own
 --    facility's switch (false without an active membership there).
 -- 6. lab.validate_result_governance(): a new body. The binding checks, the
---    actor checks and the release and invalidation branches are byte for
---    byte 0077's. In the verification branch, when the person checking
---    entered the version:
+--    actor checks, the release branch's own refusals and the invalidation
+--    branch are byte for byte 0077's. In the verification branch, when the
+--    person checking entered the version:
 --      switch  self_check  the database answers
 --      off     false       23514, 0077's message
 --      on      false       23514, 0077's message, DETAIL
@@ -138,12 +142,29 @@
 --    LAB_RESULT_VERIFIER_NOT_INDEPENDENT, with the switch on or off. The
 --    DETAIL is used as 0119 (:293-310) and 0144 (:817-818) use one; the new
 --    Lab API reads it and answers 409 LAB_RESULT_SELF_CHECK_REASON_REQUIRED.
---    The new codes are raised only when self_check is true, which only the
---    new Lab API sends: someone other than the person who entered the
+--    A check's new codes are raised only when self_check is true, which only
+--    the new Lab API sends: someone other than the person who entered the
 --    version asking for a self-check is 23514 LAB_RESULT_SELF_CHECK_NOT_YOURS.
 --    A version marked entered in error keeps 0077's message, whoever checks
 --    it and whatever is asked. A different person's ordinary check is as
---    before. Release is unchanged (it never had an independence rule).
+--    before.
+--    In the release branch, after 0077's refusals (the actor, the exact valid
+--    check), one rule is added, for a version its own author checked
+--    (self_check true), by who releases it:
+--      switch  released by          the database answers
+--      on      who checked it       accepted, as 0077 does
+--      off     who checked it       23514
+--                                   LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED
+--      on/off  anyone else who may  accepted, as 0077 does
+--    A version is checked once (unique (result_id, result_version)), so a
+--    second person cannot check it again; refusing them the release too would
+--    leave the result stuck. A version a second person checked is released as
+--    before, by its author too, and reads no setting. The setting is the
+--    facility's now, not the one the self-check was recorded under: switched
+--    on again, the same person may release again. A version already released
+--    keeps the refusal of its unique key (23505), whoever sends it again. A
+--    refusal an AFTER trigger raises (a closed order route's 23514
+--    ORDER_ROUTE_CLOSED) is answered to a release that passes this rule.
 --    Messages are bare codes or 0077's words; the typed reason is never in
 --    an error, notice or log.
 -- 7. The sealed demo (owner decision of 3 Nov 2026 13:00): One-person lab is
@@ -204,8 +225,11 @@
 -- Services. Today's images need nothing and give the same answers: a
 -- same-person check stays 409 LAB_RESULT_VERIFIER_NOT_INDEPENDENT in today's
 -- Lab API for good, with the switch on or off (6), so no later migration is
--- needed and old images keep their 409. The new Lab API (today's service and
--- DTO) sends selfCheck, maps the new codes and the DETAIL, reads the switch
+-- needed and old images keep their 409. Today's Lab API records no
+-- self-check, so it can meet the release rule only after a rollback (Undo).
+-- The new Lab API (today's service and DTO) sends selfCheck, maps the new
+-- codes and the DETAIL (the release rule's as 409
+-- LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED), reads the switch
 -- (onePersonLab) and shows checkedBySamePerson and, to lab staff, the
 -- self-check's reason; released views keep enteredByYou, add
 -- checkedBySamePerson and never show the reason. The same image calls 0180's
@@ -250,12 +274,23 @@
 -- FOR UPDATE, the check asks FOR SHARE): a READ COMMITTED check's snapshot
 -- does not see the new setting row when the switch-on commits (case 4),
 -- while the Lab API's SERIALIZABLE check (today's image and the new one)
--- fails 40001 then, and its retry sees the switch on (case 5).
+-- fails 40001 then, and its retry sees the switch on (case 5). A release by
+-- the person who made the self-check always finds a current row, so it waits
+-- on a switch-on the same two ways: a READ COMMITTED one is refused as with
+-- the switch off, and the Lab API's is retried and accepted (case 9).
 --
 -- Undo. Switch One-person lab off with the setter (a facility administrator,
 -- through the new Identity API). The tables, rows and columns stay, and every
--- image still reads self-checked versions (the columns are only added). With
--- 6, a Lab API rollback with the switch on answers today's 409, never a 500.
+-- image still reads self-checked versions (the columns are only added). What
+-- was released stays released. A version its author checked and nobody has
+-- released stays checked and unreleased, and from then on only someone else
+-- at the facility may release it (6). Where there is no one else, release
+-- what is ready before switching off, or switch on again and then release.
+-- With 6, a Lab API rollback with the switch on answers a same-person check
+-- with today's 409, never a 500. The one refusal today's image has no words
+-- for is the release rule's (a self-check the new image recorded, the switch
+-- off, the same person releasing): it answers 500 and releases nothing, and
+-- someone else's release goes through.
 -- The setter has no route until the new Identity API's image is live; in
 -- that window today's Lab API answers 409 with the switch on, so no undo is
 -- needed. If one is, it is an owner-signed call (by hand, not in the
@@ -734,8 +769,8 @@ comment on table identity.facility_lab_check_settings is
   'Owner decision 33.3: each switch of One-person lab by a facility administrator (append-only). Only owner functions read or write it.';
 
 -- 2b. The newest setting of each facility that ever switched. Updated by the
--- setter only; a self-check holds it FOR SHARE (see the header). Never
--- deleted.
+-- setter only; a self-check, and a release by the person who made it, hold it
+-- FOR SHARE (see the header). Never deleted.
 create table identity.facility_lab_check_current (
   facility_id uuid primary key,
   setting_id uuid not null,
@@ -847,7 +882,8 @@ begin
   -- One setter at a time per facility (the first switch inserts the current
   -- row); under READ COMMITTED the reads below see the previous setter.
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('one-person-lab:' || actor_facility::text, 0));
-  -- Waits for any open self-check of this facility (it holds the row FOR SHARE).
+  -- Waits for any open self-check of this facility, and any open release by
+  -- the person who made one (each holds the row FOR SHARE).
   select current_state.* into current_row from identity.facility_lab_check_current current_state
    where current_state.facility_id = actor_facility
    for update;
@@ -955,8 +991,9 @@ begin
 end
 $$;
 
--- 2g. Result governance. Only the verification branch after the actor check
--- changes (see the header, 6); everything else is 0077's text.
+-- 2g. Result governance. Two parts change (see the header, 6): the
+-- verification branch after the actor check, and the end of the release
+-- branch, after 0077's own refusals; everything else is 0077's text.
 create or replace function lab.validate_result_governance()
 returns trigger language plpgsql security definer
 set search_path = lab, platform, pg_temp as $$
@@ -966,6 +1003,7 @@ declare head lab.results%rowtype; rev lab.result_revisions%rowtype; verifier uui
   actor_membership uuid := platform.current_membership_id();
   one_person_setting uuid;
   one_person_on boolean;
+  verifier_self_check boolean;
 begin
   select * into head from lab.results where id=new.result_id;
   select * into rev from lab.result_revisions where result_id=new.result_id and version=new.result_version;
@@ -1027,11 +1065,30 @@ begin
        or new.released_by_membership_id is distinct from actor_membership then
       raise exception using errcode='42501',message='Release actor must match authenticated database context';
     end if;
-    select verified_by into verifier from lab.result_verifications
+    select verified_by, self_check into verifier, verifier_self_check from lab.result_verifications
      where id=new.verification_id and result_id=new.result_id and result_version=new.result_version;
     if verifier is null
        or exists(select 1 from lab.result_invalidations i where i.result_id=new.result_id and i.result_version=new.result_version) then
       raise exception using errcode='23514',message='Release requires exact valid verification';
+    end if;
+    if verifier_self_check and new.released_by is not distinct from verifier
+       and not exists(select 1 from lab.result_releases r where r.result_id=new.result_id and r.result_version=new.result_version) then
+      -- The person who entered and checked this version releases it only while
+      -- the facility is a One-person lab; with the switch off anyone else who
+      -- may release does (a version is checked once, so refusing them too
+      -- would leave the result stuck). The setting is held FOR SHARE until
+      -- commit, as above: a switch-off waits for this release, and a snapshot
+      -- older than a committed switch-off fails 40001 here. A version already
+      -- released keeps the refusal of its unique key.
+      select setting.one_person into one_person_on
+        from identity.facility_lab_check_current current_state
+        join identity.facility_lab_check_settings setting
+          on setting.id = current_state.setting_id and setting.facility_id = current_state.facility_id
+       where current_state.facility_id = new.facility_id
+         for share of current_state;
+      if not coalesce(one_person_on, false) then
+        raise exception using errcode='23514',message='LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED';
+      end if;
     end if;
   else
     if actor_account is null or actor_membership is null
@@ -1134,7 +1191,7 @@ declare
   owner_oid oid := (select namespace.nspowner from pg_namespace namespace where namespace.nspname = 'identity');
 begin
   if (select md5(proc.prosrc) from pg_proc proc where proc.oid = 'lab.validate_result_governance()'::regprocedure)
-       is distinct from '62cd50bf300bff1f8ba333be5fe5f13e' then
+       is distinct from '8fb4f23d623d06677f25b1904d90696c' then
     mismatch := 'the body of lab.validate_result_governance()';
   end if;
   if mismatch is null and not exists (
