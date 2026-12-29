@@ -895,21 +895,27 @@ describe('Chart summary: medicines sent to another facility\'s pharmacy (orderRo
       expect(answer.leftOut).toEqual([]);
     });
 
-    it.each<[string, unknown[] | null, true | undefined]>([
+    it.each<[string, unknown[] | null, true | null | undefined]>([
       ['one dispensing, reversed', reversed, true],
       ['two, both reversed', [...reversed, dispensingReport('b', 'dispensed'), dispensingReport('b', 'reversed')], true],
       ['two, one of them reversed', [dispensingReport('b', 'dispensed'), ...reversed], undefined],
       ['dispensed again after the reversal', [...reversed, dispensingReport('b', 'dispensed', '2026-01-05T08:00:00Z')], undefined],
       ['one that stands', [dispensingReport('a', 'dispensed')], undefined],
       ['reports that name no dispensing', [{ ...dispensingReport('a', 'dispensed'), dispensingId: null },
-        { ...dispensingReport('a', 'reversed'), dispensingId: null }], undefined],
-      ['reports without a dispensing', [], undefined],
-      ['no reports', null, undefined],
-    ])('answers the key only when none stands any more: %s', async (_what, reports, mark) => {
+        { ...dispensingReport('a', 'reversed'), dispensingId: null }], null],
+      ['reports without a dispensing', [], null],
+      ['no reports', null, null],
+    ])('answers true when none stands any more, null when nobody can tell, else no key: %s', async (_what, reports, mark) => {
       const { items } = await read(0, { ...allCompleted, rows: { medications },
         reports: (_patient, ids) => ids.map((id) => ({ order_id: id, reports: reports as unknown[] })) });
       expect(marks(items)).toEqual(all.map(() => mark));
       if (mark === undefined) for (const item of items) expect(item).not.toHaveProperty('routeDispensingReversed');
+    });
+
+    it('says null for a medicine that the answer of the reports leaves out', async () => {
+      const { items } = await read(0, { ...allCompleted, rows: { medications },
+        reports: (_patient, ids) => ids.filter((id) => id !== at(2)).map((id) => ({ order_id: id, reports: reversed })) });
+      expect(marks(items)).toEqual([true, true, null, true, true]);
     });
 
     it('asks only for completed routes that were not for the wrong person', async () => {
@@ -933,7 +939,7 @@ describe('Chart summary: medicines sent to another facility\'s pharmacy (orderRo
       expect(standing.map((item) => item.countedFrom)).toEqual(['dispensed', null, null, null, null]);
     });
 
-    it('leaves the key out when what came back cannot be read, and only of the medicines in that read', async () => {
+    it('says null when what came back cannot be read, and only of the medicines in that read; without a route there is no key', async () => {
       const failing = (reads: number[]) => {
         let read = 0;
         return (_patient: string, ids: readonly string[]) => {
@@ -942,8 +948,8 @@ describe('Chart summary: medicines sent to another facility\'s pharmacy (orderRo
           return ids.map((id) => ({ order_id: id, reports: reversed }));
         };
       };
-      for (const [reads, expected] of [[[1, 2], [undefined, undefined, undefined, undefined, undefined]],
-        [[1], [undefined, true, true, true, true]], [[2], [true, undefined, undefined, undefined, undefined]]] as const) {
+      for (const [reads, expected] of [[[1, 2], [null, null, null, null, null]],
+        [[1], [null, true, true, true, true]], [[2], [true, null, null, null, null]]] as const) {
         const { items, answer } = await read(0, { ...allCompleted, rows: { medications }, reports: failing([...reads]) });
         expect(marks(items)).toEqual(expected);
         expect(items.map((item) => item.orderRoute?.effectiveState)).toEqual(all.map(() => 'completed'));
@@ -951,7 +957,7 @@ describe('Chart summary: medicines sent to another facility\'s pharmacy (orderRo
       }
       const noRoutes = await read(0, { rows: { medications }, medicineRoutes: () => {
         throw Object.assign(new Error('fictional timeout'), { code: '57014' }); } });
-      expect(marks(noRoutes.items)).toEqual(all.map(() => undefined));
+      for (const item of noRoutes.items) expect(item).not.toHaveProperty('routeDispensingReversed');
       expect(reportReads(noRoutes.queries)).toEqual([]);
     });
 
@@ -973,7 +979,7 @@ describe('Chart summary: medicines sent to another facility\'s pharmacy (orderRo
         // Three seconds are used up: the two reads before have their answers, this one is not started.
         const slow = await run(1_500);
         expect(reportReads(slow.queries)).toEqual([['prescription', [at(0)]], ['lab_request', [at(50)]]]);
-        expect(marks(slow.items)).toEqual([true, undefined, undefined, undefined, undefined]);
+        expect(marks(slow.items)).toEqual([true, null, null, null, null]);
         expect(slow.answer.sections.openLabRequests!.finished.count).toBe(1);
         expect(slow.answer.leftOut).toEqual([]);
       } finally { jest.useRealTimers(); }

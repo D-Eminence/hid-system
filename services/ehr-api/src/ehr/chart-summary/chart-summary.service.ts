@@ -166,12 +166,13 @@ type RoutedMedication = Medication & { orderRoute?: OrderRouteSummary | null };
 /** With the time of the row's last change, which prescribedTimePassed is counted with; the answer does not carry it. */
 type ReadMedication = RoutedMedication & { updatedAt: Date };
 /**
- * A current medicine as the summary answers it. `routeDispensingReversed` is there, and true, when the other pharmacy
- * took back every dispensing of it that it reported: `orderRoute` stays completed after that, and the patient does not
- * have the medicine from there. No key means that a dispensing still stands, or that it is not known (what came back
- * could not be read, or not in time).
+ * A current medicine as the summary answers it. `routeDispensingReversed` is true when the other pharmacy took back
+ * every dispensing of it that it reported: `orderRoute` stays completed after that, and the patient does not have the
+ * medicine from there. It is null when nobody can tell (what came back could not be read, or not in time, or says
+ * nothing of a dispensing): then "dispensed" must not stand alone. No key means that a dispensing still stands, or that
+ * no other pharmacy completed it.
  */
-export type ChartMedication = RoutedMedication & { ownProgress: PharmacyOwnProgress; routeDispensingReversed?: true }
+export type ChartMedication = RoutedMedication & { ownProgress: PharmacyOwnProgress; routeDispensingReversed?: true | null }
   & PrescribedTime;
 /** testCodeSystem and testCode are both null for a test ordered by its name only (0166). */
 interface LabRequestRow extends QueryResultRow, FromMergedRecord {
@@ -550,8 +551,10 @@ export class ChartSummaryService {
       sections.medications = { ...local.medications, items: local.medications.items.map(({ updatedAt, ...item }) => {
         const ownProgress = medicationProgress.get(item.id)!;
         const returned = routeReturns.get(item.id);
+        const reversed = completedElsewhere(item.orderRoute) && !returned?.stands
+          ? { routeDispensingReversed: returned ? true as const : null } : {};
         return { ...item, ownProgress, ...prescribedTime({ ...item, updatedAt }, ownProgress, item.orderRoute, today, returned),
-          ...(returned?.stands === false ? { routeDispensingReversed: true as const } : {}) };
+          ...reversed };
       }) };
       if ([...medicationProgress.values()].some((value) => value.status === 'unknown')) {
         leftOut.push({ section: 'medications.ownProgress', reason: 'unavailable', message: LEFT_OUT_MESSAGES.pharmacyProgress });
