@@ -101,7 +101,7 @@ export async function chartSummaryRuntimeChecks({ admin, connect, password }) {
       pharmacy: async (_context, _patient, items) => new Map(items.map((item) => [item.id, { ...nothing,
         ...[pharmacy(item)].map((own) => (typeof own === 'string' ? { status: own } : own))[0] }])),
       lab: async (_context, _patient, items) => new Map(items.map((item) => [item.id, { status: 'received', receivedAt: null,
-        collectedAt: null, lastResultAt: null, correctionPending: false }])),
+        collectedAt: null, lastResultAt: null, correctionPending: false, resultPending: false }])),
     }, new OrderRouteReader(database));
     const answer = await service.read({ facilityId: facility, membershipId: MEMBERSHIP[facility], purposeOfUse: 'direct-care',
       correlationId: 'synthetic-chart-summary', actor: { subject: CLINICIAN.subject, accountId: CLINICIAN.account, permissions,

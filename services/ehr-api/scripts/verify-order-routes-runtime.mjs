@@ -1119,6 +1119,25 @@ try {
   const dispensed = expectStatus(await pharmacyCall(pharmacist, 'POST', `/work-items/${rx2Accepted.workItemId}/dispensings`,
     { expectedWorkItemVersion: Number(rx2Item.version), quantityDispensed: 60, quantityUnit: 'tablet',
       reason: 'Synthetic dispensing at the counter' }, { key: freshKey('dispense') }), 201, 'dispense');
+  // The chart summary's medicines carry the same routes: rx1's was cancelled, rx2's completed. Only rx2's seven days are
+  // counted, from its dispensing there, and only until that dispensing is reversed; rx1 may never have been dispensed.
+  // (The length is written into the rows, because the prescription form's length is off here and it cannot be changed
+  // afterwards.)
+  await owner.query(`begin; set local session_replication_role = replica;
+    update ehr.prescriptions set duration_value = 7, duration_unit = 'day' where id in ('${rx1.id}', '${rx2.id}'); commit;`);
+  const chartMedicines = async expected => {
+    const items = expectStatus(await call(ehr, doctor, 'GET', `/ehr/patients/${patient.id}/chart-summary`), 200,
+      'the chart summary after the outside pharmacy').sections.medications.items;
+    for (const [rx, state, passed, countedFrom] of expected) {
+      const listed = expectStatus(await ehrCall(doctor, 'GET', `${enc}/prescriptions/${rx.id}`), 200, `the ${state} prescription`);
+      const medicineItem = items.find(item => item.id === rx.id);
+      assert.equal(medicineItem?.orderRoute?.effectiveState, state, `the ${state} medicine: ${JSON.stringify(medicineItem)}`);
+      assert.deepEqual(medicineItem.orderRoute, listed.orderRoute, 'the route of the prescriptions list');
+      assert.deepEqual([medicineItem.ownProgress.status, medicineItem.prescribedTimePassed, medicineItem.countedFrom],
+        ['not_received', passed, countedFrom], `the ${state} medicine: ${JSON.stringify(medicineItem)}`);
+    }
+  };
+  await chartMedicines([[rx1, 'cancelled', null, null], [rx2, 'completed', false, 'dispensed']]);
   const reversed = expectStatus(await pharmacyCall(pharmacist, 'POST', `/dispensings/${dispensed.id}/reversals`,
     { expectedDispensingVersion: Number(dispensed.version), reason: 'Synthetic reversal: wrong strength handed over' },
   { key: freshKey('reverse') }), 201, 'reverse');
@@ -1128,21 +1147,8 @@ try {
   assert.deepEqual(rx2View.dispensings.map(item => [item.kind, Number(item.quantityDispensed), item.quantityUnit,
     item.medication.display]), [['dispensed', 60, 'tablet', medicine.medicationDisplay],
     ['reversed', 60, 'tablet', medicine.medicationDisplay]]);
-  // The chart summary's medicines carry the same routes: rx1's was cancelled, rx2's completed. Only rx2's seven days are
-  // counted, from its dispensing there; rx1 may never have been dispensed. (The length is written into the rows, because
-  // the prescription form's length is off here and it cannot be changed afterwards.)
-  await owner.query(`begin; set local session_replication_role = replica;
-    update ehr.prescriptions set duration_value = 7, duration_unit = 'day' where id in ('${rx1.id}', '${rx2.id}'); commit;`);
-  const chartMedicines = expectStatus(await call(ehr, doctor, 'GET', `/ehr/patients/${patient.id}/chart-summary`), 200,
-    'the chart summary after the outside pharmacy').sections.medications.items;
-  for (const [rx, state, passed, countedFrom] of [[rx1, 'cancelled', null, null], [rx2, 'completed', false, 'dispensed']]) {
-    const listed = expectStatus(await ehrCall(doctor, 'GET', `${enc}/prescriptions/${rx.id}`), 200, `the ${state} prescription`);
-    const medicineItem = chartMedicines.find(item => item.id === rx.id);
-    assert.equal(medicineItem?.orderRoute?.effectiveState, state, `the ${state} medicine: ${JSON.stringify(medicineItem)}`);
-    assert.deepEqual(medicineItem.orderRoute, listed.orderRoute, 'the route of the prescriptions list');
-    assert.deepEqual([medicineItem.ownProgress.status, medicineItem.prescribedTimePassed, medicineItem.countedFrom],
-      ['not_received', passed, countedFrom], `the ${state} medicine: ${JSON.stringify(medicineItem)}`);
-  }
+  // The route stays completed, and the patient no longer has the medicine: nothing is counted from it.
+  await chartMedicines([[rx2, 'completed', null, null]]);
   // Same-facility pull of a routed prescription is refused (the pharmacist role holds the permission).
   evidence.prescriptions = { preview: 'medicine, no patient or instructions', healthIdInGetUrl: pharmacyUrlRefusal,
     acceptNeedsReason: 400,
@@ -3422,6 +3428,56 @@ try {
     supportCounts: unable.supportCounts, limits: unable.limits, audit: unable.audit };
   step('cannot complete (D18): lab with nothing recorded, with a sample, a checked result and a critical value, pharmacy; '
     + 'refusals, the readers, the patient\'s notice, support\'s counts, the limits, D17\'s late correction after the ending');
+
+  // ── 12f. The chart summary: a result that the other laboratory marked entered in error is no result ──
+  const { order: lrE, route: routeE } = await sendU();
+  const acceptedE = await acceptU(routeE);
+  const workE = await ulWork(acceptedE.workItemId, { release: true });
+  const chartRequests = async () => {
+    const section = expectStatus(await call(ehr, doctor, 'GET', `/ehr/patients/${patient.id}/chart-summary`), 200,
+      'the chart summary after the other laboratory').sections.openLabRequests;
+    const place = [['waiting', section.items], ['finished', section.finished.items]].find(([, items]) =>
+      items.some(item => item.id === lrE.id));
+    return [place?.[0], place?.[1].find(item => item.id === lrE.id).orderRoute.effectiveState, section.finishedKnown];
+  };
+  assert.deepEqual(await chartRequests(), ['finished', 'completed', true], 'a released result from the other laboratory');
+  // No route of lab-api marks a result by itself, so the row is written as the laboratory's runtime role, in the
+  // administrator's session and with every trigger on; 0086 reports it to the ordering facility.
+  const ulLabSession = new Client({ connectionString: databaseUrl('hid_lab_api_runtime') });
+  await ulLabSession.connect();
+  try {
+    await ulLabSession.query('begin');
+    const { subject, membership } = await one(`select account.subject, membership.id::text as membership from auth.accounts account
+        join identity.staff_facility_memberships membership on membership.account_id = account.id
+       where account.id = $1 and membership.facility_id = $2`, [ulLabAdmin.accountId, ulLab.facilityId]);
+    await ulLabSession.query(`select set_config('app.actor_subject', $1, true), set_config('app.facility_id', $2, true),
+        set_config('app.membership_id', $3, true), set_config('app.correlation_id', 'order-routes-verifier-in-error', true),
+        set_config('app.purpose_of_use', 'direct-care', true)`, [subject, ulLab.facilityId, membership]);
+    await ulLabSession.query(`insert into lab.result_invalidations (result_id, execution_id, patient_id, facility_id,
+        result_version, disposition, actor_id, actor_membership_id, reason, idempotency_key, request_sha256, correlation_id)
+      values ($1, $2, $3, $4, 1, 'entered_in_error', $5, $6, 'Synthetic: the analyser was out of calibration', $7, $8,
+        'order-routes-verifier-in-error')`, [workE.resultId, workE.run.id, patient.id, ulLab.facilityId, ulLabAdmin.accountId,
+      membership, freshKey('in-error'), randomBytes(32).toString('hex')]);
+    await ulLabSession.query('commit');
+  } finally { await ulLabSession.end(); }
+  const viewE = expectStatus(await ehrCall(doctor, 'GET', routesPath('lab_request', lrE.id)), 200, 'the marked order').items[0];
+  assert.deepEqual([viewE.effectiveState, viewE.endedKind, viewE.results.map(item => item.kind)],
+    ['completed', null, ['released', 'entered_in_error']]);
+  assert.deepEqual(await chartRequests(), ['waiting', 'completed', true], 'its only result was marked entered in error');
+  // A corrected version puts it back, once it is released.
+  expectStatus(await labCall(ulLabMember, 'POST', `/executions/${workE.run.id}/results/${workE.resultId}/corrections`,
+    { expectedExecutionVersion: workE.run.version, resultType: 'numeric', numericValue: 5.1, unit: '%',
+      referenceRange: '4.0-5.6', abnormalFlag: 'normal', expectedResultVersion: 1,
+      reason: 'Synthetic correction after the calibration' }, { key: freshKey('correct') }), 201, 'the corrected version');
+  assert.deepEqual(await chartRequests(), ['waiting', 'completed', true], 'the corrected version is not released yet');
+  for (const step of ['verify', 'release']) {
+    expectStatus(await labCall(ulLabAdmin, 'POST', `/results/${workE.resultId}/${step}`, { expectedResultVersion: 2,
+      occurredAt: now(), reason: `Synthetic ${step} of the corrected version` }, { key: freshKey(step) }), 201, step);
+  }
+  assert.deepEqual(await chartRequests(), ['finished', 'completed', true], 'the corrected version is released');
+  evidence.chartSummaryInError = { released: 'finished', markedInError: 'waiting', correctionEntered: 'waiting',
+    correctionReleased: 'finished' };
+  step('the chart summary keeps a request waiting while the other laboratory\'s only result is marked in error');
 
   // ── Timing (p95 of 25 calls each, with this run's routes and work) ──
   const p95 = async request => {

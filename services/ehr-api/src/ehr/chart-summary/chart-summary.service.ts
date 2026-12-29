@@ -9,14 +9,16 @@ import { type LabOwnProgress, OWN_PROGRESS_BATCH, type PharmacyOwnProgress, unti
   WorkItemProgressService } from '../../integrations/work-item-progress.service';
 import { emergencyAllergies, type EmergencyAllergies } from '../allergies/allergy-reader';
 import { lagosCalendarDate } from '../encounters/lagos-day';
-import { OrderRouteReader, summariesByRowPatient } from '../order-routes/order-route-reader';
-import { completedElsewhere, type OrderRouteSummary, withOrderRoute } from '../order-routes/order-route.mapping';
+import { OrderRouteReader, returnedByRowPatient, RouteReadTime,
+  summariesByRowPatient } from '../order-routes/order-route-reader';
+import { completedElsewhere, type OrderRouteKind, type OrderRouteSummary, type RouteReturn,
+  withOrderRoute } from '../order-routes/order-route.mapping';
 import { calendarDate } from '../shared/calendar-date';
 import { ClinicalRepository } from '../shared/clinical.repository';
 import { chartRecordIds, LINKED_RECORD_IDS_SQL, linkedRecordIds, linkedSql,
   mergedReadDetails } from '../shared/patient-record-ids';
 import { type LatestVitals, readLatestVitals } from '../vitals/vitals.service';
-import { type DurationUnit, durationUnit, prescribedTime, type PrescribedTime } from './prescribed-time';
+import { countableCourse, type DurationUnit, durationUnit, prescribedTime, type PrescribedTime } from './prescribed-time';
 
 /*
  * EHR-C4 (Akos P1-1, N-11): GET ehr/patients/:patientId/chart-summary. One
@@ -104,6 +106,12 @@ export const RESULT_PAGE_LIMIT = 5;
  * the first is sent: a slow laboratory costs the chart its laboratory parts, and at most this much time.
  */
 export const LAB_WAIT_MS = 5_000;
+
+/**
+ * All route reads of one summary (the medicines', the lab requests' and what came back by them) share this, inside the
+ * transaction: a slow route read costs the chart its later route parts, and at most this much time.
+ */
+export const ROUTE_READS_MS = 3_000;
 
 export type LeftOutReason = 'permission' | 'unavailable';
 export type LeftOutPart = ChartSection | 'medications.ownProgress' | 'openLabRequests.ownProgress'
@@ -407,8 +415,13 @@ type LocalSections = Pick<ChartSummary['sections'], 'problems' | 'allergies' | '
 /** Each lab request a result may name, with its visit. */
 type RequestVisits = ReadonlyMap<string, string>;
 
-/** What the authorized transaction answers: the EHR's sections, the linked records they include, and those requests. */
-interface LocalRead { sections: LocalSections; sourcePatientIds: string[]; requestVisits?: RequestVisits }
+/** What came back by the completed routes of the medicines and lab requests, by order; none for an order not read. */
+type RouteReturns = ReadonlyMap<string, RouteReturn>;
+
+/** What the authorized transaction answers: the EHR's sections, the linked records they include, and what they need. */
+interface LocalRead {
+  sections: LocalSections; sourcePatientIds: string[]; routeReturns: RouteReturns; requestVisits?: RequestVisits;
+}
 
 @Injectable()
 export class ChartSummaryService {
@@ -445,7 +458,7 @@ export class ChartSummaryService {
     // One consent check and one audit row (ehr.chart-summary.read), as every EHR read; a refusal
     // is 403 CONSENT_REQUIRED, audited as denied, and reads nothing. Counts only, never values.
     // ID-8b: a read that reached a linked record adds viaMerge and the linked records' ids.
-    const { sections: local, sourcePatientIds, requestVisits } = await this.repository.run(
+    const { sections: local, sourcePatientIds, routeReturns, requestVisits } = await this.repository.run(
       context, patientId, 'read_records',
       { action: 'ehr.chart-summary.read', resourceType: 'chart-summary', resourceId: patientId,
         ...(emergency ? { breakGlassOnly: true } : {}),
@@ -477,7 +490,8 @@ export class ChartSummaryService {
       const today = lagosCalendarDate(new Date());
       sections.medications = { ...local.medications, items: local.medications.items.map(({ updatedAt, ...item }) => {
         const ownProgress = medicationProgress.get(item.id)!;
-        return { ...item, ownProgress, ...prescribedTime({ ...item, updatedAt }, ownProgress, item.orderRoute, today) };
+        return { ...item, ownProgress, ...prescribedTime({ ...item, updatedAt }, ownProgress, item.orderRoute, today,
+          routeReturns.get(item.id)) };
       }) };
       if ([...medicationProgress.values()].some((value) => value.status === 'unknown')) {
         leftOut.push({ section: 'medications.ownProgress', reason: 'unavailable', message: LEFT_OUT_MESSAGES.pharmacyProgress });
@@ -488,7 +502,7 @@ export class ChartSummaryService {
     if (local.recentVisits) sections.recentVisits = local.recentVisits;
     if (local.openLabRequests && labProgress) {
       sections.openLabRequests = splitLabRequests({ ...local.openLabRequests,
-        items: local.openLabRequests.items.map((item) => ({ ...item, ownProgress: labProgress.get(item.id)! })) });
+        items: local.openLabRequests.items.map((item) => ({ ...item, ownProgress: labProgress.get(item.id)! })) }, routeReturns);
       if ([...labProgress.values()].some((value) => value.status === 'unknown')) {
         leftOut.push({ section: 'openLabRequests.ownProgress', reason: 'unavailable', message: LEFT_OUT_MESSAGES.labProgress });
       }
@@ -525,35 +539,51 @@ export class ChartSummaryService {
         more: rows.length > limit };
     };
     const value: LocalSections = {};
+    // Every route read of this chart shares one time limit, in the order the reads run.
+    const routeTime = new RouteReadTime(ROUTE_READS_MS);
+    const routeReturns = new Map<string, RouteReturn>();
+    const readReturns = async (kind: OrderRouteKind, orders: ReadonlyArray<{ id: string; orderRoute?: OrderRouteSummary | null }>,
+      owners: ReadonlyArray<{ id: string; patientId?: unknown }>) => {
+      const patientOf = new Map(owners.map((row) => [row.id, row.patientId]));
+      const asked = orders.flatMap(({ id, orderRoute }) => orderRoute && completedElsewhere(orderRoute)
+        ? [{ id, routeId: orderRoute.id, patientId: patientOf.get(id) }] : []);
+      const found = await returnedByRowPatient(this.orderRoutes, client, context, kind, patientId, asked, routeTime);
+      for (const [id, said] of found ?? []) routeReturns.set(id, said);
+    };
     if (wanted.has('recentVisits')) {
       value.recentVisits = await list<VisitRow>(emergency ? EMERGENCY_VISITS_SQL : RECENT_VISITS_SQL,
         CHART_LIMITS.recentVisits);
     }
     if (wanted.has('allergies')) value.allergies = await emergencyAllergies(client, patientId, facilityId);
-    if (emergency) return { sections: value, sourcePatientIds };
+    if (emergency) return { sections: value, sourcePatientIds, routeReturns };
     if (wanted.has('problems')) value.problems = await list<ProblemRow>(ACTIVE_PROBLEMS_SQL, CHART_LIMITS.problems);
     if (wanted.has('medications')) {
       const page = await list<MedicationRow>(CURRENT_MEDICATIONS_SQL, CHART_LIMITS.medications);
       // As the prescriptions list reads them: a read that fails or takes too long leaves only `orderRoute` out.
-      const routes = await summariesByRowPatient(this.orderRoutes, client, context, 'prescription', patientId,
-        page.items.map((row) => ({ id: row.id, patientId: row.prescriptionPatientId })));
+      const owners = page.items.map((row) => ({ id: row.id, patientId: row.prescriptionPatientId }));
+      const routes = await summariesByRowPatient(this.orderRoutes, client, context, 'prescription', patientId, owners, routeTime);
       value.medications = { ...page, items: page.items.map(({ prescriptionPatientId: _own, ...row }) => withOrderRoute({ ...row,
         startsOn: calendarDate(row.startsOn) ?? null, endsOn: calendarDate(row.endsOn) ?? null,
         durationUnit: durationUnit(row.durationUnit) } as ReadMedication, routes)) };
+      await readReturns('prescription', value.medications.items.filter(countableCourse), owners);
     }
     if (wanted.has('latestVitals')) value.latestVitals = await readLatestVitals(client, patientId, facilityId);
     if (wanted.has('openLabRequests')) {
-      value.openLabRequests = await this.routedLabRequests(client, context, patientId,
-        await list<LabRequestRow & { requestPatientId?: string }>(OPEN_LAB_REQUESTS_SQL, CHART_LIMITS.openLabRequestsRead));
+      const page = await list<LabRequestRow & { requestPatientId?: string }>(OPEN_LAB_REQUESTS_SQL,
+        CHART_LIMITS.openLabRequestsRead);
+      value.openLabRequests = await this.routedLabRequests(client, context, patientId, page, routeTime);
+      await readReturns('lab_request', value.openLabRequests.items.filter((item) => item.status === 'active'),
+        page.items.map((row) => ({ id: row.id, patientId: row.requestPatientId })));
     }
     if (wanted.has('importedRecords')) {
       value.importedRecords = await this.importedRecords(client, context, patientId, linked);
     }
-    if (!wanted.has('recentResults') || !wanted.has('openLabRequests')) return { sections: value, sourcePatientIds };
+    if (!wanted.has('recentResults') || !value.openLabRequests) return { sections: value, sourcePatientIds, routeReturns };
     // Read here, under this transaction's own consent check, for the results that Lab answers after it.
     const requests = await client.query<{ id: string; encounterId: string }>(linkedSql(RESULT_REQUESTS_SQL, linked),
       [patientId, facilityId, CHART_LIMITS.resultRequestsRead]);
-    return { sections: value, sourcePatientIds, requestVisits: new Map(requests.rows.map((row) => [row.id, row.encounterId])) };
+    return { sections: value, sourcePatientIds, routeReturns, requestVisits: new Map(
+      requests.rows.map((row) => [row.id, row.encounterId])) };
   }
 
   /** The counts of older history, or undefined where the row policy does not let this reader see the old records. */
@@ -575,14 +605,15 @@ export class ChartSummaryService {
    * transaction and with the same reader as the per-visit list: a route read
    * that fails leaves `orderRoute` out of its rows and never fails the chart.
    * The newest 50 are read by themselves and the older ones after them, each
-   * read in its own savepoint and time limit, so that a slow read of the
-   * older ones costs the newest nothing. When the first read fails the second
-   * is not started: it would most likely wait for the same thing.
+   * read in its own savepoint, so that a slow read of the older ones costs the
+   * newest nothing; both within what the chart's route reads have left
+   * (`time`). When the first read fails the second is not started: it would
+   * most likely wait for the same thing.
    */
   private async routedLabRequests(client: PoolClient, context: DataAccessContext, patientId: string,
-    page: ChartList<LabRequestRow & { requestPatientId?: string }>): Promise<ChartList<RoutedLabRequest>> {
+    page: ChartList<LabRequestRow & { requestPatientId?: string }>, time: RouteReadTime): Promise<ChartList<RoutedLabRequest>> {
     const read = (items: typeof page.items) => summariesByRowPatient(this.orderRoutes, client, context, 'lab_request',
-      patientId, items.map((item) => ({ id: item.id, patientId: item.requestPatientId })));
+      patientId, items.map((item) => ({ id: item.id, patientId: item.requestPatientId })), time);
     const newest = page.items.slice(0, CHART_LIMITS.openLabRequests);
     const older = page.items.slice(CHART_LIMITS.openLabRequests);
     const newestRoutes = await read(newest);
@@ -723,33 +754,41 @@ function timeOf(value: string | Date | null): number {
   return Number.isFinite(time) ? time : 0;
 }
 
-/** The own laboratory released every result and corrects none of them now. */
-const ownResultsBack = ({ ownProgress }: ChartLabRequest) =>
-  ownProgress.status === 'results_ready' && ownProgress.correctionPending !== true;
+/** The own laboratory released every result, corrects none of them now and has no other started test to finish. */
+const ownResultsBack = ({ ownProgress }: ChartLabRequest) => ownProgress.status === 'results_ready'
+  && ownProgress.correctionPending !== true && ownProgress.resultPending !== true;
 
-/** Another laboratory sent results back, and did not report that they were not this patient's. */
-const routeResultsBack = ({ orderRoute }: ChartLabRequest) => completedElsewhere(orderRoute);
+/**
+ * Another laboratory sent results back that still stand: not reported as another patient's, and not all marked entered
+ * in error since. Not known counts as not back.
+ */
+const routeResultsBack = ({ id, orderRoute }: ChartLabRequest, returns: RouteReturns) =>
+  completedElsewhere(orderRoute) && returns.get(id)?.stands === true;
 
 /**
  * Whether the answer above can be relied on for a request. One on hold stays
  * with the waiting ones whatever the laboratories say. Without
- * `correctionPending` (an older lab-api) a result being corrected beside a
- * released one of the same test cannot be seen.
+ * `correctionPending` and `resultPending` (an older lab-api) a result being
+ * corrected or still to come beside a released one of the same test cannot be
+ * seen.
  */
-function resultsKnown(item: ChartLabRequest): boolean {
-  if (item.status !== 'active' || routeResultsBack(item)) return true;
-  if (item.ownProgress.status === 'unknown' || item.ownProgress.correctionPending === undefined) return false;
-  return ownResultsBack(item) || item.orderRoute !== undefined;
+function resultsKnown(item: ChartLabRequest, returns: RouteReturns): boolean {
+  if (item.status !== 'active' || routeResultsBack(item, returns)) return true;
+  const { status, correctionPending, resultPending } = item.ownProgress;
+  if (status === 'unknown' || correctionPending === undefined || resultPending === undefined) return false;
+  if (ownResultsBack(item)) return true;
+  return completedElsewhere(item.orderRoute) ? returns.has(item.id) : item.orderRoute !== undefined;
 }
 
 /**
  * The requests read, newest first, split into those still waiting and those
  * with results back. What is not known stays with the waiting ones: under
  * `finished` a test that nobody did would be hidden. Results back does not
- * mean that anyone has read them.
+ * mean that anyone has read them. `returns` says what came back by the
+ * completed routes.
  */
-export function splitLabRequests(read: ChartList<ChartLabRequest>): OpenLabRequests {
-  const back = read.items.filter((item) => item.status === 'active' && (ownResultsBack(item) || routeResultsBack(item)));
+export function splitLabRequests(read: ChartList<ChartLabRequest>, returns: RouteReturns): OpenLabRequests {
+  const back = read.items.filter((item) => item.status === 'active' && (ownResultsBack(item) || routeResultsBack(item, returns)));
   const waiting = read.items.filter((item) => !back.includes(item));
   return {
     items: waiting.slice(0, CHART_LIMITS.openLabRequests),
@@ -757,7 +796,7 @@ export function splitLabRequests(read: ChartList<ChartLabRequest>): OpenLabReque
     finished: { count: back.length, ...newestFirst(back,
       (item) => item.ownProgress.lastResultAt ?? item.orderRoute?.completedAt ?? item.createdAt,
       CHART_LIMITS.finishedLabRequests, true) },
-    finishedKnown: read.items.every(resultsKnown),
+    finishedKnown: read.items.every((item) => resultsKnown(item, returns)),
     allRead: !read.more,
   };
 }

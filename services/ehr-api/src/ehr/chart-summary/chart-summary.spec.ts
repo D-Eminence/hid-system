@@ -12,7 +12,7 @@ import { AllergiesController } from '../allergies/allergies.controller';
 import { DiagnosesController } from '../diagnoses/diagnoses.controller';
 import { EncountersController } from '../encounters/encounters.controller';
 import { LabRequestsController } from '../lab-requests/lab-requests.controller';
-import { OrderRouteReader } from '../order-routes/order-route-reader';
+import { OrderRouteReader, ROUTE_REPORTS_SQL } from '../order-routes/order-route-reader';
 import { PatientRecordsController } from '../patient-records/patient-records.controller';
 import { PrescriptionsController } from '../prescriptions/prescriptions.controller';
 import { STAFF_SOURCE_PERMISSIONS } from '../patient-records/staff-chat-scope.service';
@@ -25,6 +25,7 @@ import {
   ACTIVE_PROBLEMS_SQL, CHART_LIMITS, CHART_SECTION_PERMISSIONS, CHART_SECTIONS, CURRENT_MEDICATIONS_SQL,
   ChartSummaryService, EMERGENCY_VISITS_SQL, IMPORTED_PAPER_VISITS_SQL, IMPORTED_RECORDS_SQL, LAB_WAIT_MS, LEFT_OUT_MESSAGES,
   MERGED_RECORDS_SQL, NO_MERGED_RECORDS, OPEN_LAB_REQUESTS_SQL, RECENT_VISITS_SQL, RESULT_PAGE_LIMIT, RESULT_REQUESTS_SQL,
+  ROUTE_READS_MS,
 } from './chart-summary.service';
 
 // Fictional identifiers and fictional clinical content only.
@@ -111,9 +112,17 @@ interface Setup {
    * failed read. The medicines' routes likewise. */
   routes?: (patientId: string, orderIds: readonly string[]) => { order_id: string; summary: unknown }[];
   medicineRoutes?: (patientId: string, orderIds: readonly string[]) => { order_id: string; summary: unknown }[];
+  /** What came back by completed routes, as C3's reports; by default one released result, or one dispensing, each. */
+  reports?: (patientId: string, orderIds: readonly string[], kind: string) => { order_id: string; reports: unknown }[];
   /** The real clients of lab-api, for a test that plays the network under them. */
   labClients?: { lab: LabApiService; progress: WorkItemProgressService };
 }
+
+/** A report of a completed route as the database answers it: of a result (`resultId`) or of a dispensing. */
+const resultReport = (resultId: string, resultVersion: number, kind: 'released' | 'entered_in_error') =>
+  ({ resultId, resultVersion, dispensingId: null, kind, occurredAt: '2026-11-18T11:00:00Z' });
+const dispensingReport = (dispensingId: string, kind: 'dispensed' | 'reversed', occurredAt = '2026-01-02T08:00:00Z') =>
+  ({ resultId: null, resultVersion: null, dispensingId, kind, occurredAt });
 
 function setup(options: Setup = {}) {
   const queries: { sql: string; values: unknown[] }[] = [];
@@ -141,6 +150,11 @@ function setup(options: Setup = {}) {
       const routes = values[0] === 'prescription' ? options.medicineRoutes : options.routes;
       return { rows: routes?.(values[1] as string, values[2] as string[]) ?? [] };
     }
+    if (sql === ROUTE_REPORTS_SQL) {
+      const [kind, asked, ids] = values as [string, string, string[]];
+      return { rows: options.reports?.(asked, ids, kind) ?? ids.map((id) => ({ order_id: id,
+        reports: [kind === 'prescription' ? dispensingReport(id, 'dispensed') : resultReport(id, 1, 'released')] })) };
+    }
     if (/savepoint order_route_summaries$/.test(sql)) return { rows: [] };
     // The route read's time limit, set and put back in its savepoint.
     if (sql.includes('statement_timeout')) return { rows: [{ usual: '15s' }] };
@@ -165,7 +179,8 @@ function setup(options: Setup = {}) {
         reversedAt: null }]))))(items)),
     lab: jest.fn(async (_context: unknown, _patient: string, items: readonly { id: string }[]) =>
       (options.lab ?? ((list) => new Map(list.map((item) => [item.id, { status: 'received',
-        receivedAt: '2026-11-18T09:00:00Z', collectedAt: null, lastResultAt: null, correctionPending: false }]))))(items)),
+        receivedAt: '2026-11-18T09:00:00Z', collectedAt: null, lastResultAt: null, correctionPending: false,
+        resultPending: false }]))))(items)),
   };
   const repository = new ClinicalRepository(database as never, audit as never, identity as never);
   const service = new ChartSummaryService(repository, identity as never, (options.labClients?.lab ?? lab) as never,
@@ -732,7 +747,32 @@ describe('Chart summary: medicines sent to another facility\'s pharmacy (orderRo
     // The prescription's own patient is only for the route read; the answer does not carry it.
     expect(JSON.stringify(items)).not.toContain('prescriptionPatientId');
     expect(queries.filter((query) => query.values[0] === 'prescription').map((query) => query.values))
-      .toEqual([['prescription', patientId, [at(0), at(1), at(2)]]]);
+      .toEqual([['prescription', patientId, [at(0), at(1), at(2)]], ['prescription', patientId, [at(2)], [labRoute.id]]]);
+  });
+
+  it('does not count a dispensing that the other pharmacy reversed, or that cannot be checked', async () => {
+    const completed = pharmacyRoute({ effectiveState: 'completed', completedAt: '2026-01-02T08:00:00Z' });
+    const reports: Record<string, unknown[]> = {
+      [at(0)]: [dispensingReport('a', 'dispensed'), dispensingReport('a', 'reversed')],
+      // Dispensed again after the reversal: the count starts then.
+      [at(1)]: [dispensingReport('a', 'dispensed'), dispensingReport('a', 'reversed'),
+        dispensingReport('b', 'dispensed', new Date(Date.now() - 86_400_000).toISOString())],
+      [at(2)]: [dispensingReport('a', 'dispensed')],
+    };
+    const options: Setup = { medicineRoutes: (_patient, ids) => ids.map((id) => ({ order_id: id, summary: completed })) };
+    const { items, queries } = await read(4, { ...options, reports: (_patient, ids) => ids.flatMap((id) =>
+      (reports[id] ? [{ order_id: id, reports: reports[id] }] : [])) });
+    expect(items.map((item) => [item.prescribedTimePassed, item.countedFrom]))
+      .toEqual([[null, null], [false, 'dispensed'], [true, 'dispensed'], [null, null]]);
+    expect(queries.filter((query) => query.sql === ROUTE_REPORTS_SQL).map((query) => query.values))
+      .toEqual([['prescription', patientId, [at(0), at(1), at(2), at(3)], Array(4).fill(labRoute.id)]]);
+    const failed = await read(1, { ...options, reports: () => { throw Object.assign(new Error('x'), { code: '57014' }); } });
+    expect(failed.items[0]).toMatchObject({ prescribedTimePassed: null, countedFrom: null,
+      orderRoute: { effectiveState: 'completed' } });
+    expect(failed.answer.leftOut).toEqual([]);
+    // Without a length there is nothing to count, so nothing is asked.
+    const plain = await read(0, { ...options, rows: { medications: [medicationRow] } });
+    expect(plain.queries.some((query) => query.sql === ROUTE_REPORTS_SQL)).toBe(false);
   });
 
   it('leaves orderRoute out, says nothing in leftOut and changes no other section when the routes cannot be read', async () => {
@@ -1003,7 +1043,7 @@ describe('Chart summary: one time limit for all calls to the laboratory', () => 
   const page = (n: number, nextCursor: string | null) => ({ nextCursor, corrections: 'marked', records: [
     { ...result(at(n), '2026-11-18T10:00:00Z'), version: '1:release' }] });
   const progressOf = (ids: string[]) => ({ items: ids.map((id) => ({ sourceEhrOrderId: id, status: 'received', receivedAt: null,
-    collectedAt: null, lastResultAt: null, correctionPending: false })) });
+    collectedAt: null, lastResultAt: null, correctionPending: false, resultPending: false })) });
 
   beforeEach(() => {
     jest.useFakeTimers({ now: new Date('2026-11-24T10:00:00Z'), doNotFake: ['nextTick', 'setImmediate'] });
@@ -1104,7 +1144,7 @@ describe('Chart summary: lab requests still waiting, and those with results back
       createdAt: new Date(Date.UTC(2026, 10, 18) - n * 86_400_000), ...row(n) }));
   const own = (status: LabOwnProgress['status'], extra: Partial<LabOwnProgress> = {}): LabOwnProgress => ({ status,
     receivedAt: null, collectedAt: null, lastResultAt: status === 'results_ready' ? '2026-11-18T12:00:00Z' : null,
-    correctionPending: false, ...extra });
+    correctionPending: false, resultPending: false, ...extra });
   const none = LAB_PROGRESS_NOT_RECEIVED;
   /** The section, with each request's own progress by its place in the list. */
   const read = async (rows: unknown[], progressOf: (n: number) => LabOwnProgress, options: Setup = {}) => {
@@ -1170,6 +1210,15 @@ describe('Chart summary: lab requests still waiting, and those with results back
     expect(await one(taken)).toEqual(['waiting', false]);
   });
 
+  it('keeps a request waiting while another started test of it has no released result', async () => {
+    // One test on two samples: the first result is released, the second is still to come.
+    expect(await one(own('results_ready', { resultPending: true }))).toEqual(['waiting', true]);
+    const { resultPending: _none, ...older } = own('results_ready');
+    expect(await one(older)).toEqual(['finished', false]);
+    const { resultPending: _left, ...taken } = own('sample_collected');
+    expect(await one(taken)).toEqual(['waiting', false]);
+  });
+
   it('reads a route to another laboratory by its results sent back, never by a wrong patient\'s', async () => {
     const elsewhere = own('not_received');
     expect(await one(elsewhere, route())).toEqual(['finished', true]);
@@ -1180,6 +1229,49 @@ describe('Chart summary: lab requests still waiting, and those with results back
     // Reported after the order had ended for another reason, which it keeps.
     expect(await one(elsewhere, route({ endedKind: 'support_closed', wrongPatient: { reportedAt: '2026-11-19T08:00:00Z',
       late: true } }))).toEqual(['waiting', true]);
+  });
+
+  it.each<[string, ReturnType<typeof resultReport>[], string, boolean]>([
+    ['its only result was marked entered in error', [resultReport('a', 1, 'released'), resultReport('a', 1, 'entered_in_error')],
+      'waiting', true],
+    ['a corrected version was released after that', [resultReport('a', 1, 'released'), resultReport('a', 1, 'entered_in_error'),
+      resultReport('a', 2, 'released')], 'finished', true],
+    ['the corrected version was marked too', [resultReport('a', 1, 'released'), resultReport('a', 2, 'released'),
+      resultReport('a', 2, 'entered_in_error')], 'waiting', true],
+    ['an older version was marked after the new one', [resultReport('a', 1, 'released'), resultReport('a', 2, 'released'),
+      resultReport('a', 1, 'entered_in_error')], 'finished', true],
+    ['one of two results was marked', [resultReport('a', 1, 'released'), resultReport('b', 1, 'released'),
+      resultReport('a', 1, 'entered_in_error')], 'finished', true],
+    ['the reports say nothing', [], 'waiting', false],
+  ])('reads what another laboratory sent back: %s', async (_what, reports, place, known) => {
+    const { section, queries } = await read(requests(1), () => own('not_received'), { routes: (_patient, ids) =>
+      [{ order_id: ids[0]!, summary: route() }], reports: (_patient, ids) => [{ order_id: ids[0]!, reports }] });
+    expect([section.items.length === 1 ? 'waiting' : 'finished', section.finishedKnown]).toEqual([place, known]);
+    // The route is answered as it is, and what was read to judge it is not.
+    expect([...section.items, ...section.finished.items][0]!.orderRoute).toMatchObject({ effectiveState: 'completed' });
+    expect(JSON.stringify(section)).not.toMatch(/entered_in_error|resultVersion|stands/);
+    expect(queries.filter((query) => query.sql === ROUTE_REPORTS_SQL).map((query) => query.values))
+      .toEqual([['lab_request', patientId, [at(0)], [labRoute.id]]]);
+  });
+
+  it('keeps those sent back waiting, and says so, when what came back cannot be read', async () => {
+    const { section, answer, queries } = await read(requests(2), (n) => own(n === 1 ? 'results_ready' : 'not_received'), {
+      routes: (_patient, ids) => [{ order_id: ids[0]!, summary: route() }],
+      reports: () => { throw Object.assign(new Error('fictional timeout'), { code: '57014' }); } });
+    expect([places(section.items), places(section.finished.items), section.finishedKnown]).toEqual([[0], [1], false]);
+    expect(answer.leftOut).toEqual([]);
+    expect(savepoints(queries)).toEqual(['savepoint', 'release', 'savepoint', 'rollback']);
+  });
+
+  it('asks what came back only for active requests with a completed route, each under its own record', async () => {
+    const source = '123e4567-e89b-42d3-a456-426614174114';
+    const states = ['completed', 'sent', 'completed', 'completed'];
+    const { queries, section } = await read(requests(4, (n) => ({ requestPatientId: n === 3 ? source : patientId,
+      status: n === 2 ? 'on_hold' : 'active' })), () => none, { sourcePatientIds: [source], routes: (_patient, ids) =>
+      ids.map((id) => ({ order_id: id, summary: route({ effectiveState: states[Number(id.slice(-1))] }) })) });
+    expect(queries.filter((query) => query.sql === ROUTE_REPORTS_SQL).map((query) => query.values.slice(1, 3)))
+      .toEqual([[patientId, [at(0)]], [source, [at(3)]]]);
+    expect(places(section.items)).toEqual([1, 2]);
   });
 
   it('keeps a request on hold with the waiting ones, results or not', async () => {
@@ -1239,6 +1331,29 @@ describe('Chart summary: lab requests still waiting, and those with results back
     expect(many.queries.filter((query) => query.values[0] === '15s')).toHaveLength(2);
   });
 
+  it('gives all route reads of one chart three seconds together, and starts none without time left', async () => {
+    jest.useFakeTimers({ now: new Date('2026-11-24T10:00:00Z'), doNotFake: ['nextTick', 'setImmediate'] });
+    try {
+      const slow = (ms: number, answer: { order_id: string; summary: unknown }[] = []) => () => {
+        jest.setSystemTime(Date.now() + ms);
+        jest.advanceTimersByTime(ms);
+        return answer;
+      };
+      const limits = async (medicines: number, tests: number) => {
+        const { queries, section } = await read(requests(120), () => own('results_ready'), {
+          rows: { labRequests: requests(120), medications: [medicationRow] }, medicineRoutes: slow(medicines),
+          routes: slow(tests) });
+        return { limits: queries.map((query) => query.values[0]).filter((value) => /^\d+ms$/.test(String(value))),
+          reads: routeReads(queries), count: section.finished.count };
+      };
+      expect(ROUTE_READS_MS).toBe(3_000);
+      expect(await limits(0, 0)).toEqual({ limits: ['2000ms', '2000ms', '2000ms'], reads: [1, 50, 70], count: 120 });
+      expect(await limits(1_700, 500)).toEqual({ limits: ['2000ms', '1300ms', '800ms'], reads: [1, 50, 70], count: 120 });
+      // Nothing is left for the older ones: their read is not started, and they have no orderRoute.
+      expect(await limits(1_700, 1_300)).toEqual({ limits: ['2000ms', '1300ms'], reads: [1, 50], count: 120 });
+    } finally { jest.useRealTimers(); }
+  });
+
   it('leaves orderRoute out of the older rows alone when their read is too slow', async () => {
     let reads = 0;
     const { section, queries, answer } = await read(requests(120), (n) => own(n === 110 ? 'results_ready' : 'not_received'), {
@@ -1252,7 +1367,8 @@ describe('Chart summary: lab requests still waiting, and those with results back
     expect(section.items.map((item) => 'orderRoute' in item)).toEqual(Array.from({ length: 50 }, (_, n) => n + 1 < 50));
     expect(places(section.finished.items).sort((a, b) => a - b)).toEqual([0, 110]);
     expect(section).toMatchObject({ finishedKnown: false, allRead: true, more: true });
-    expect(savepoints(queries)).toEqual(['savepoint', 'release', 'savepoint', 'rollback']);
+    // The last one asks what came back by the first one's route.
+    expect(savepoints(queries)).toEqual(['savepoint', 'release', 'savepoint', 'rollback', 'savepoint', 'release']);
     expect(answer.leftOut).toEqual([]);
   });
 

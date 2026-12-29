@@ -1,6 +1,6 @@
 import type { PharmacyOwnProgress } from '../../integrations/work-item-progress.service';
 import { lagosCalendarDate } from '../encounters/lagos-day';
-import { completedElsewhere, type OrderRouteSummary } from '../order-routes/order-route.mapping';
+import { completedElsewhere, type OrderRouteSummary, type RouteReturn } from '../order-routes/order-route.mapping';
 
 /** The units a prescription's length is stored in (0125). */
 export type DurationUnit = 'day' | 'week' | 'month';
@@ -36,6 +36,13 @@ export interface PrescribedTime {
 }
 const NOT_KNOWN: PrescribedTime = Object.freeze({ prescribedTimePassed: null, countedFrom: null });
 
+/** An active prescription whose length can be counted at all, whatever the pharmacies say. */
+export function countableCourse<Course extends PrescribedCourse>(course: Course):
+  course is Course & { durationValue: number; durationUnit: DurationUnit } {
+  return course.status === 'active' && course.endsOn === null && course.durationValue !== null
+    && course.durationUnit !== null && course.refillsAllowed <= 0;
+}
+
 /**
  * The rule of `prescribedTimePassed` for the Lagos calendar day `today`. It answers only for an active prescription
  * with a recorded length, no end date of its own and no refills (each refill starts a new count), that this facility's
@@ -44,23 +51,25 @@ const NOT_KNOWN: PrescribedTime = Object.freeze({ prescribedTimePassed: null, co
  *
  * `route` is the latest route to another facility's pharmacy: null for none, undefined when it could not be read. While
  * that pharmacy has the prescription and has not dispensed it, the answer is null. Never received here is not enough
- * either when the route ended without a dispensing or is not known.
+ * either when the route ended without a dispensing or is not known. `returned` says whether that pharmacy's dispensing
+ * still stands (undefined when it could not be read): one it reversed is no dispensing, and there is no second fill.
  *
  * The count starts on the latest of the start date (else the day it was written), the day of its last change and the
  * day it was dispensed: a doubt makes the course look longer, never shorter. The length is never read from the free
  * text, and nothing leaves the list because of this answer.
  */
 export function prescribedTime(course: PrescribedCourse, progress: PharmacyOwnProgress,
-  route: OrderRouteSummary | null | undefined, today: string): PrescribedTime {
-  if (course.status !== 'active' || course.endsOn !== null || course.durationValue === null
-    || course.durationUnit === null || course.refillsAllowed > 0) return NOT_KNOWN;
+  route: OrderRouteSummary | null | undefined, today: string, returned?: RouteReturn): PrescribedTime {
+  if (!countableCourse(course)) return NOT_KNOWN;
   if (progress.status !== 'dispensed' && progress.status !== 'not_received') return NOT_KNOWN;
   if (route && (route.effectiveState === 'sent' || route.effectiveState === 'accepted')) return NOT_KNOWN;
   const here = progress.status === 'dispensed';
-  const there = completedElsewhere(route);
+  const completed = completedElsewhere(route);
+  const there = completed && returned?.stands === true;
   if (!here && !there && route !== null) return NOT_KNOWN;
   const days = [course.startsOn ?? lagosDay(course.createdAt), lagosDay(course.updatedAt),
-    ...(here ? [lagosDay(progress.dispensedAt)] : []), ...(there ? [lagosDay(route?.completedAt)] : [])];
+    ...(here ? [lagosDay(progress.dispensedAt)] : []), ...(completed ? [lagosDay(route?.completedAt)] : []),
+    ...(there ? [lagosDay(returned.at)] : [])];
   if (days.some((day) => day === null)) return NOT_KNOWN;
   // YYYY-MM-DD sorts as the days do.
   const start = (days as string[]).sort().at(-1)!;
