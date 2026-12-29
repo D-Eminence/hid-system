@@ -1,5 +1,5 @@
 import { ALIASES, DRUG_CLASSES, matchAllergies, near, normalizeMedicineText, type AllergyForCheck, type AllergyMatchKind } from './allergy-match';
-import { BRANDS, TWO_NAMES } from './medicine-names';
+import { BRANDS, HOLDS_OR_BECOMES, TWO_NAMES } from './medicine-names';
 
 const recorded = (substance: string): AllergyForCheck =>
   ({ source: 'recorded', id: '123e4567-e89b-42d3-a456-426614174010', substance, reaction: 'Rash', severity: 'moderate' });
@@ -80,11 +80,11 @@ describe('medicines with two official names', () => {
 
   it('never takes another medicine for the second name', () => {
     for (const [medicine, allergy] of [
-      ['Prednisolone 5 mg', 'Prednisone'], ['Aminophylline 100 mg', 'Theophylline'], ['Quinidine 200 mg', 'Quinine'],
+      ['Prednisolone 5 mg', 'Hydrocortisone'], ['Quinidine 200 mg', 'Quinine'],
       ['Noradrenaline 4 mg', 'Adrenaline'], ['Norepinephrine 4 mg', 'Epinephrine'], ['Ephedrine 30 mg', 'Epinephrine'],
       ['Cortisone 25 mg', 'Hydrocortisone'], ['Folic acid 5 mg', 'Leucovorin'], ['Vitamin D3 1000 IU', 'Vitamin K'],
       ['Vitamin C 100 mg', 'Vitamin B1'], ['Sulfasalazine 500 mg', 'Aspirin'], ['Mebendazole 100 mg', 'Methimazole'],
-      ['Hyoscyamine 0.125 mg', 'Hyoscine'], ['Liothyronine 25 mcg', 'Thyroxine'], ['Esomeprazole 20 mg', 'Omeprazole'],
+      ['Hyoscyamine 0.125 mg', 'Hyoscine'], ['Liothyronine 25 mcg', 'Thyroxine'], ['Esomeprazole 20 mg', 'Lansoprazole'],
     ] as const) {
       expect([medicine, allergy, kind(medicine, allergy)]).toEqual([medicine, allergy, undefined]);
     }
@@ -93,6 +93,31 @@ describe('medicines with two official names', () => {
     expect(kind('Phenoxymethylpenicillin 250 mg', 'Penicillin G')).toBe('same_class');
     expect(kind('Cloxacillin 500 mg', 'Flucloxacillin')).toBe('same_class');
     expect(kind('Flucloxacillin 500 mg', 'Cloxacillin')).toBe('same_class');
+  });
+});
+
+describe('medicines that hold or become another', () => {
+  it.each(HOLDS_OR_BECOMES.map(([medicine, other]): [string, string] => [medicine, other]))('%s and %s warn on each other', (medicine, other) => {
+    expect([kind(`${medicine} 5 mg`, other), kind(`${other} 5 mg`, medicine)]).toEqual(['same_medicine', 'same_medicine']);
+    expect(matchAllergies({ display: `${other} 5 mg` }, [reported(`eggs, ${medicine}`)])[0]).toMatchObject({ substance: medicine });
+  });
+
+  it('has every medicine once, in the check\'s own spelling and under its first name', () => {
+    const medicines = HOLDS_OR_BECOMES.map(([medicine]) => medicine);
+    expect(new Set(medicines).size).toBe(medicines.length);
+    expect(HOLDS_OR_BECOMES.flat().filter((name) => normalizeMedicineText(name).trim() !== name)).toEqual([]);
+    const second = new Set(TWO_NAMES.flatMap(([, ...others]) => others));
+    expect(HOLDS_OR_BECOMES.flat().filter((name) => second.has(name) || name in ALIASES)).toEqual([]);
+  });
+
+  it('reads them from a brand and from a second name too', () => {
+    expect(kind('Xyzal 5 mg', 'Cetirizine')).toBe('same_medicine');
+    expect(kind('Hydroxocobalamin 1 mg', 'Vitamin B12')).toBe('same_medicine');
+    expect(kind('Methimazole 5 mg', 'Carbimazole')).toBe('same_medicine');
+    expect(kind('Levalbuterol inhaler', 'Ventolin')).toBe('same_medicine');
+    // Two medicines that become the same one are the same to the patient; two that are only alike are not.
+    expect(kind('Prednisone 5 mg', 'Methylprednisolone')).toBeUndefined();
+    expect(kind('Theophylline 200 mg', 'Caffeine')).toBeUndefined();
   });
 });
 

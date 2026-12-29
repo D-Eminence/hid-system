@@ -250,8 +250,7 @@ describe('allergy matching (0117)', () => {
       .toMatchObject({ matchKind: 'same_medicine' });
     expect(matchAllergies({ display: 'Tetracycline 250 mg' }, [recorded('Tetracyclines')])[0])
       .toMatchObject({ matchKind: 'same_medicine' });
-    for (const [display, allergy] of [['Prednisolone 5 mg', 'Prednisone'], ['Clonazepam 0.5 mg', 'Lorazepam'],
-      ['Hydroxychloroquine 200 mg', 'Chloroquine']] as const) {
+    for (const [display, allergy] of [['Clonazepam 0.5 mg', 'Lorazepam'], ['Hydroxychloroquine 200 mg', 'Chloroquine']] as const) {
       expect(matchAllergies({ display }, [recorded(allergy)])).toEqual([]);
     }
     // Two fluoroquinolones: the same group, never taken for one medicine misspelled.
@@ -260,6 +259,8 @@ describe('allergy matching (0117)', () => {
     expect(near('amoxicilin', 'amoxicillin')).toBe(true);
     expect(near('metronidazole', 'metrondiazole')).toBe(true);
     expect(near('amoxicillin', 'ampicillin')).toBe(false);
+    // No misspelling: prednisone is read as prednisolone because the body makes it so (medicine-names.ts).
+    expect(near('prednisolone', 'prednisone')).toBe(false);
     expect(near('amoxil', 'amoxyl')).toBe(false);
   });
 

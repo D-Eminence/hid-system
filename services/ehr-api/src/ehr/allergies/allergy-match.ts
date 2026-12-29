@@ -1,10 +1,11 @@
 /**
  * Allergy check at prescribing (0117). A small, conservative matcher: it
  * warns when the medicine's name (display text and code) names the same
- * medicine as an allergy (brand names read as their generics and a medicine's
- * second official name as its first, medicine-names.ts; one-letter
- * misspellings of a long medicine name allowed, but a brand is found only as
- * the list spells it), a medicine of the same class
+ * medicine as an allergy (brand names read as their generics, a medicine's
+ * second official name as its first, and one that holds or becomes another as
+ * that one too, medicine-names.ts; one-letter misspellings of a long medicine
+ * name allowed, but a brand is found only as the list spells it), a medicine
+ * of the same class
  * (penicillins, cephalosporins, carbapenems, sulfonamides, NSAIDs,
  * fluoroquinolones, macrolides), or a class with known cross-reactivity (the
  * beta-lactams; ceftazidime and aztreonam; aspirin and the other salicylates).
@@ -12,7 +13,7 @@
  * means "safe".
  */
 
-import { BRANDS, TWO_NAMES } from './medicine-names';
+import { BRANDS, HOLDS_OR_BECOMES, TWO_NAMES } from './medicine-names';
 
 export type AllergySource = 'recorded' | 'patient_reported';
 export type AllergyMatchKind = 'same_medicine' | 'same_class' | 'cross_reactivity';
@@ -379,18 +380,20 @@ interface TableName { words: readonly string[]; readAs: readonly string[] }
  * it the same medicine as every other penicillin.
  */
 const TABLE_NAMES: ReadonlyMap<string, readonly TableName[]> = (() => {
-  const byFirstWord = new Map<string, TableName[]>();
-  const add = (name: string, readAs: readonly string[]) => {
-    if (!readAs.length) return;
-    const nameWords = name.split(' ');
-    byFirstWord.set(nameWords[0]!, [...byFirstWord.get(nameWords[0]!) ?? [], { words: nameWords, readAs }]);
-  };
+  const names = new Map<string, string[]>();
+  const add = (name: string, readAs: readonly string[]) => names.set(name, [...names.get(name) ?? [], ...readAs]);
   for (const [brand, medicines] of BRANDS) add(brand, medicines.split(' + '));
+  for (const [medicine, other] of HOLDS_OR_BECOMES) add(medicine, [other]);
   for (const [first, ...others] of TWO_NAMES) {
     add(first, others.filter((other) => !other.includes(' ')));
     for (const other of others) add(other, [first]);
   }
-  for (const names of byFirstWord.values()) names.sort((a, b) => b.words.length - a.words.length);
+  const byFirstWord = new Map<string, TableName[]>();
+  for (const [name, readAs] of names) {
+    const nameWords = name.split(' ');
+    byFirstWord.set(nameWords[0]!, [...byFirstWord.get(nameWords[0]!) ?? [], { words: nameWords, readAs }]);
+  }
+  for (const entries of byFirstWord.values()) entries.sort((a, b) => b.words.length - a.words.length);
   return byFirstWord;
 })();
 

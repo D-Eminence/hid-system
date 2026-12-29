@@ -1,20 +1,19 @@
 /**
- * Other names of medicines for the allergy check (allergy-match.ts), as data only: medicines with two official names, and
- * brands with the medicines they hold. A row only ever adds a warning: it says that one name is, or contains, another, on
- * the prescription and in the allergy alike. No row never means "safe". A pharmacist's review of both tables is pending.
+ * Other names of medicines for the allergy check (allergy-match.ts), as data only: medicines with two official names,
+ * medicines that hold or become another, and brands with the medicines they hold. A row only ever adds a warning: it says
+ * that one name is, or contains, another, on the prescription and in the allergy alike. No row never means "safe". A
+ * pharmacist's review of the three tables is pending.
  *
  * The brands come from the NAFDAC Greenbook, Nigeria's public register of medicines (greenbook.nafdac.gov.ng), categories
- * Drugs and Vaccines and Biologics, read on 29 December 2026. Nothing in a brand's row is from memory. The names of the
- * first table are the well-known changes of medicine names, not the register's.
+ * Drugs and Vaccines and Biologics, read on 29 December 2026. Nothing in a brand's row is from memory. The first two
+ * tables are textbook facts about the medicines, not the register's.
  */
 
 /**
  * Names of the same medicine: the international name first, then the older British, American or everyday names of the
- * same active substance. Left out on purpose: a medicine the body turns into another (prednisone, carbimazole,
- * valaciclovir), one half of a mirror-image pair (levocetirizine, esomeprazole), a mixture that holds the other
- * (aminophylline, dimenhydrinate), short forms that mean more than one thing (AZT, INH, HCT), and names one letter apart
- * (aciclovir and acyclovir), which the check reads as one already. Paracetamol, cefalexin, vitamin K and co-trimoxazole
- * are in allergy-match.ts.
+ * same active substance. Left out on purpose: a medicine that holds or becomes another (HOLDS_OR_BECOMES), short forms that
+ * mean more than one thing (AZT, INH, HCT), and names one letter apart (aciclovir and acyclovir), which the check reads as
+ * one already. Paracetamol, cefalexin, vitamin K and co-trimoxazole are in allergy-match.ts.
  */
 export const TWO_NAMES: readonly (readonly [string, ...string[]])[] = [
   // Pain, anaesthesia and muscle relaxants
@@ -152,6 +151,39 @@ export const TWO_NAMES: readonly (readonly [string, ...string[]])[] = [
   ['riboflavin', 'vitamin b2'],
   ['thiamine', 'thiamin', 'vitamin b1'],
   ['zoledronic', 'zoledronate'],
+];
+
+/**
+ * Medicines of which the patient gets the same active part under another name: [medicine, the medicine it holds, becomes in
+ * the body, or is one half of]. The first is read as the second, so each warns against the other. Only pairs of which the
+ * second is the same substance or its mirror image, never two medicines that are only alike (quinine and quinidine). Left
+ * out because the check warns on the pair already: levofloxacin and ofloxacin, and the forms of penicillin.
+ */
+export const HOLDS_OR_BECOMES: readonly (readonly [medicine: string, other: string])[] = [
+  // It holds the other, as a salt or mixture of it
+  ['aminophylline', 'theophylline'],
+  ['dimenhydrinate', 'diphenhydramine'],
+  // The body turns one into the other
+  ['carbimazole', 'thiamazole'],
+  ['fosphenytoin', 'phenytoin'],
+  ['loratadine', 'desloratadine'],
+  ['prednisone', 'prednisolone'],
+  ['valaciclovir', 'aciclovir'],
+  ['valacyclovir', 'aciclovir'],
+  ['valganciclovir', 'ganciclovir'],
+  // It is one half of the mirror-image pair that is the other
+  ['dexchlorpheniramine', 'chlorphenamine'],
+  ['dexibuprofen', 'ibuprofen'],
+  ['dexketoprofen', 'ketoprofen'],
+  ['escitalopram', 'citalopram'],
+  ['esketamine', 'ketamine'],
+  ['esomeprazole', 'omeprazole'],
+  ['levobupivacaine', 'bupivacaine'],
+  ['levocetirizine', 'cetirizine'],
+  ['levosalbutamol', 'salbutamol'],
+  // Both are vitamin B12
+  ['hydroxocobalamin', 'cyanocobalamin'],
+  ['mecobalamin', 'cyanocobalamin'],
 ];
 
 /**
