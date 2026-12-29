@@ -243,40 +243,23 @@ const ORDINARY_WORDS = `
 const ALL_MAKERS = [...MAKERS, ...`
   chemiron juhel evans greenlife vitabiotics pfizer gsk ranbaxy glenmark neimeth swipha`.trim().split(/\s+/)];
 
-/** What an allergy to a brand warns on: not the lidocaine of the packs of ceftriaxone, which is there to mix it with. */
-const warnsOn = (medicines: string): string[] => medicines.split(' + ').filter((medicine, _, all) =>
-  !(medicine === 'lidocaine' && all.includes('ceftriaxone')));
-
 describe('brands of the national register', () => {
   const brands = BRANDS.map(([brand]) => brand);
   const medicinesOf = new Map(BRANDS.map(([brand, medicines]) => [brand, medicines.split(' + ')]));
 
   it('warns on each medicine a brand holds, whichever side the brand is on', () => {
     const silent: string[] = [];
-    for (const [brand, medicines] of BRANDS) {
-      for (const medicine of medicines.split(' + ')) {
+    for (const [brand, medicines] of medicinesOf) {
+      for (const medicine of medicines) {
         if (kind(`${brand.toUpperCase()} 500 mg`, medicine) !== 'same_medicine') silent.push(`${brand} given, allergy to ${medicine}`);
-        if ((kind(`${medicine} 5 mg`, brand) === 'same_medicine') !== warnsOn(medicines).includes(medicine)) silent.push(`${medicine} given, allergy to ${brand}`);
+        if (kind(`${medicine} 5 mg`, brand) !== 'same_medicine') silent.push(`${medicine} given, allergy to ${brand}`);
       }
     }
     expect(silent).toEqual([]);
   });
 
-  it('warns on the lidocaine of a pack after a lidocaine allergy, not on lidocaine after an allergy to the pack', () => {
-    for (const brand of ['Rocephin 1 g', 'Rocephine', 'Bleorcefin for I.M Injection', 'Syceph SB 1.5 g', 'Cevmid']) {
-      for (const lidocaine of ['Lidocaine', 'Lignocaine', 'Xylocaine']) {
-        expect([brand, lidocaine, kind(brand, lidocaine)]).toEqual([brand, lidocaine, 'same_medicine']);
-        expect([brand, lidocaine, kind(`${lidocaine} 2%`, `${brand}: rash`)]).toEqual([brand, lidocaine, undefined]);
-      }
-      expect([brand, kind('Ceftriaxone 1 g', `${brand}: rash`)]).toEqual([brand, 'same_medicine']);
-    }
-    // Where the text says both, both count.
-    expect(kind('Lidocaine 2%', 'Rocephin, xylocaine')).toBe('same_medicine');
-    expect(kind('Lidocaine 2%', 'Rocephin with lignocaine: collapse')).toBe('same_medicine');
-  });
-
   it('finds a brand in the patient\'s own text, which is parted at commas and at "and"', () => {
-    const silent = BRANDS.filter(([brand, medicines]) => !warnsOn(medicines).every((medicine) =>
+    const silent = BRANDS.filter(([brand, medicines]) => !medicines.split(' + ').every((medicine) =>
       matchAllergies({ display: `${medicine} 5 mg` }, [reported(`dust, ${brand}`)])[0]?.matchKind === 'same_medicine'));
     // "Avrolin cough" alone is also a linctus that holds none of these.
     expect(silent.map(([brand]) => brand)).toEqual(['avrolin cough and cold']);
@@ -347,7 +330,8 @@ describe('brands of the national register', () => {
     ['Anchorage Tablets', 'Ampicillin'], ['Giga 1 g injection', 'Ceftriaxone'], ['Zanitin 625', 'Augmentin'],
     ['Moxikind625', 'Amoxicillin'], ['Laridox tablets', 'Fansidar'], ['Baxcef 1.5g', 'Rocephin'], ['Pepto-Bismol', 'Salicylate'],
     ['Palaxin', 'P-Alaxin DS'], ['Depoprovera 150mg', 'Medroxyprogesterone'], ['Tutolin cough', 'Diphenhydramine'],
-    ['Andralocain AD', 'Adrenaline'],
+    // An ampoule of lidocaine in the pack.
+    ['Bleorcefin for I.M Injection', 'Lignocaine'], ['Syceph SB 1.5 g', 'Lidocaine'], ['Andralocain AD', 'Adrenaline'],
     // No registration number in the register, and other names of its list.
     ['Glamentin 625mg', 'Augmentin'], ['Avocomb', 'Zidovudine'], ['Wosan mouth wash', 'Povidone iodine'],
     ['Savlon', 'Chlorhexidine'], ['Vixa Daytime', 'Guaifenesin'], ['Veelam', 'Pseudoephedrine'],
@@ -472,9 +456,8 @@ describe('well-known brands from other sources', () => {
     for (const [brand, medicines] of KNOWN_BRANDS) {
       for (const medicine of held(medicines)) {
         if (kind(`${brand.toUpperCase()} 500 mg`, medicine) !== 'same_medicine') silent.push(`${brand} given, allergy to ${medicine}`);
-        const expected = warnsOn(medicines).includes(medicine);
-        if ((kind(`${medicine} 5 mg`, brand) === 'same_medicine') !== expected) silent.push(`${medicine} given, allergy to ${brand}`);
-        if ((matchAllergies({ display: `${medicine} 5 mg` }, [reported(`dust, ${brand}`)])[0]?.substance === brand) !== expected) silent.push(`${brand} in a list`);
+        if (kind(`${medicine} 5 mg`, brand) !== 'same_medicine') silent.push(`${medicine} given, allergy to ${brand}`);
+        if (matchAllergies({ display: `${medicine} 5 mg` }, [reported(`dust, ${brand}`)])[0]?.substance !== brand) silent.push(`${brand} in a list`);
       }
     }
     expect(silent).toEqual([]);
