@@ -17265,6 +17265,10 @@ call S2):
   answer 400 `RESULT_DISCUSSION_INVALID`). It returns the gated ones among
   them, up to `limit`. A page can hold fewer than `limit` results, or none,
   while `nextCursor` is set: follow `nextCursor` until it is `null`.
+- A page that takes longer than lab-api's 15 s statement timeout answers
+  503 `LAB_SERVICE_UNAVAILABLE`, on every try. A very long history, most of
+  it corrected, gets there. Nothing can then be marked from the screen for
+  that patient, and what is held back stays held back.
 - `nextCursor` is the release of the last result returned when more gated
   results followed within the 200 read; otherwise it is the release of the
   200th result read when the list goes on; otherwise it is `null`.
@@ -17307,27 +17311,30 @@ call S2):
   version of a result, so when one of these is the reason, a correction has
   both `sensitive` and `earlierVersion`.
 - The list's gate reads the test (name and codes) and the flag that
-  `lab.list_result_discussions` returns and, for the facility's own
-  results, the result's own text as the patient's gate reads it (#426;
-  the clinical owner's call 1 on the review of #404's merge with #426, 8 Dec 2026): a
-  result whose value's text, unit or specimen names a sensitive test, or
-  whose reference range does (read without the pregnancy words), is listed
-  with `gate.sensitive` `true` whatever its test's name. lab-api reads this
-  in one more statement for the page, under the clinician's own read grant,
-  and the answer carries the gate only, never the text. A routed result's
-  own text is the performing facility's, which the ordering facility's
-  session cannot read: there it is listed by its test and flag only. At the
-  performing facility it is a local result, offered for its text only to a
-  member there who holds `lab.result.released.read` and an active
+  `lab.list_result_discussions` returns, and the result's own text as the
+  patient's gate reads it (#426; the clinical owner's call 1 on the review
+  of #404's merge with #426, 8 Dec 2026): a result whose value's text, unit
+  or specimen names a sensitive test, or whose reference range does (read
+  without the pregnancy words), is listed with `gate.sensitive` `true`
+  whatever its test's name. lab-api reads the facility's own results' text
+  in one more statement for the page, under the clinician's own read grant.
+  For a result reported back through an order route,
+  `lab.list_result_discussions` returns the value's text, the unit and the
+  reference range as they were reported back, of the version shown and of
+  each version reported back before it, and lab-api judges them by the same
+  patterns (`gate.sensitive`, `gate.earlierVersion`). The answer carries the
+  gate only: the text is in no answer, log or audit row.
+- One limit: a route does not report the specimen's type back. A routed
+  result held by its specimen alone (a dried blood spot), and each
+  correction of it, is held from the patient and is not in the ordering
+  facility's list. At the performing facility it is a local result, offered
+  only to a member there who holds `lab.result.released.read` and an active
   direct-care `read_records` grant for the patient. Route access alone does
-  not open the list (`lab.list_result_discussions` admits a caller only
-  with that grant, and refuses one who reaches the patient through the
-  route alone with 403 `PATIENT_ACCESS_DENIED`), so where nobody there
-  holds such a grant the result is offered to nobody. A mark on it, sent
-  from the ordering facility by its id and version, still releases it like
-  any other. The same holds for its earlier versions: the ordering
-  facility's `earlierVersion` reads the test and the flags of the versions
-  reported back before, not their text.
+  not open the list (403 `PATIENT_ACCESS_DENIED`), so where nobody there
+  holds such a grant the result is offered to nobody. The ordering doctor
+  still sees the result on the order's screen and can speak with the
+  patient about it from there. A mark sent from the ordering facility by
+  its id and version releases it like any other, but no screen sends one.
 - `critical` is the flag the laboratory person picked when they recorded the
   result (`abnormalFlag` `critical_candidate`). Nothing compares the value
   with a limit, so a critical value recorded with another flag is not held
@@ -17421,7 +17428,7 @@ then the database.
 | 409 | `RESULT_DISCUSSION_CHANGED` | The mark on this result was changed after this request; reload it | a repeated request whose event is no longer the version's current state, or a repeated mark whose version a later released version (for a routed result, one reported back) has replaced |
 | 409 | `IDEMPOTENCY_KEY_REUSED` | The Idempotency-Key was used for another request | the key was used for another request |
 | 503 | `IDENTITY_SERVICE_UNAVAILABLE` | The service could not complete the request. | Identity could not be reached |
-| 503 | `LAB_SERVICE_UNAVAILABLE` | The service could not complete the request. | anything else; the database's text is never sent. Before 0180 is applied, the list answers this (its function is not there); a mark or a withdrawal is refused earlier, by the guard's 403 `PERMISSION_DENIED` |
+| 503 | `LAB_SERVICE_UNAVAILABLE` | The service could not complete the request. | anything else; the database's text is never sent. The list answers this when a page takes longer than 15 s: nothing can then be marked from the screen for that patient. Before 0180 is applied, the list answers this too (its function is not there); a mark or a withdrawal is refused earlier, by the guard's 403 `PERMISSION_DENIED` |
 
 ### Audit
 

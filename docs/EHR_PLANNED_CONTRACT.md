@@ -5150,13 +5150,14 @@ The words are given exactly as sent, with no added full stop where lab-api sends
 | 409 | `RESULT_NOT_RELEASED` | This version of the result is not released | a version newer than the last released (or reported) one |
 | 409 | `RESULT_NOT_DISCUSSED` | This result is not marked as discussed | nothing to withdraw |
 | 409 | `RESULT_DISCUSSION_CHANGED` | The mark on this result was changed after this request; reload it | reload |
-| 503 | `LAB_SERVICE_UNAVAILABLE` | The service could not complete the request. | the list before 0180 is applied (marks and withdrawals then answer 403 `PERMISSION_DENIED`), or the Lab service failed |
+| 503 | `LAB_SERVICE_UNAVAILABLE` | The service could not complete the request. | the list before 0180 is applied (marks and withdrawals then answer 403 `PERMISSION_DENIED`), a list page that takes longer than 15 s (a very long history, most of it corrected), or the Lab service failed |
 
 ### Screen notes
 
 - **Before this ships:** no button. Sensitive results stay out of the patient chat as today.
 - **After:**
   - Load the next page with `nextCursor` while it is set. An empty page with a `nextCursor` is not the end.
+  - A 503 `LAB_SERVICE_UNAVAILABLE` from the list does not mean that nothing is held back. For a very long history every try can answer it, and then nothing can be marked from the screen for that patient.
   - On each result the list returns, show a "Mark as discussed with the patient" button until it is marked; once marked, show the state "Discussed with the patient" with the date, and a "Withdraw" button.
   - On `RESULT_DISCUSSION_CHANGED`, reload the list: the mark changed after the request (withdrawn, marked again, or replaced by a released correction).
   - On 503 `CHAT_HISTORY_SOURCE_UNAVAILABLE` in the patient's chat (Lab unavailable while recent exchanges cite Lab results), say that the chat is unavailable for now and can be cleared.
@@ -5176,7 +5177,7 @@ The words are given exactly as sent, with no added full stop where lab-api sends
 
 - 0166 (#346, names only): a name-only test has no code, so its result is held back whatever its name (#426) until marked.
 - 0165 (#347): its sensitive-test list, widened by #426, is the one the mark lets through; 0180 changes no list. It is in this tree since release J, so the two services read a test's code alike and "R.V.S." and other dotted initialisms are gated by name. `LAB_REQUEST_NAME_ONLY_ENABLED` stays off until the clinical owner's conditions on #258 are met.
-- #426 (staging `0e506f02`): the result's own text and the no-code rule are parts of the gate. The list reads each of the facility's own results' text as the patient's gate does, so a result held back only by its own text is offered for a mark (the clinical owner's call 1 on the review of #404's merge with #426, 8 Dec 2026); a routed result is offered for its own text at the performing facility, whose result it is, and there only to a member with `lab.result.released.read` and an active direct-care `read_records` grant for the patient: route access alone does not open the list, so where nobody there holds such a grant it is offered to nobody, and a mark sent from the ordering facility by its id and version still releases it. The same goes for an earlier version's own text.
+- #426 (staging `0e506f02`): the result's own text and the no-code rule are parts of the gate. The list reads each result's text as the patient's gate does, at the version shown and at the ones released before it, so a result held back only by its own text is offered for a mark (the clinical owner's call 1 on the review of #404's merge with #426, 8 Dec 2026). That goes for a result another laboratory reported back through an order route too, by the text it reported back. One limit: a route does not report the specimen's type, so a routed result held back by its specimen alone (a dried blood spot), and each correction of it, is not in the ordering facility's list. The performing facility's list offers it only to a member with `lab.result.released.read` and an active direct-care `read_records` grant for the patient (route access alone does not open the list), so mostly it is offered to nobody. The doctor still sees it on the order's screen and can speak with the patient about it from there.
 - ID-8b: `lab.result_discussion_events` is on the "kept" list (ID-8 above).
 - Owner questions still open: should nurses mark results (3); is a write grant needed to withdraw (4).
 

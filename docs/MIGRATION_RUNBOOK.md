@@ -871,6 +871,16 @@ they saw before.
 The result stays in the patient's record: the doctor who treats the patient can go through it with them, and marks it on
 the patient's chart after that.
 
+Two kinds of held results cannot be marked from the screen, so they stay out of the patient's chat. The doctor can still
+speak with the patient about them.
+- A result that another laboratory did for an order sent to it, when the only reason to hold it is the sample's type (a
+  dried blood spot), and any correction of it, an ordinary one too. That laboratory's report does not say the sample's
+  type, so the list on the patient's chart does not offer the result. The doctor sees it on the order's screen and can
+  speak with the patient about it from there. Such a result held for any other reason (the test, the critical flag, or
+  what the report itself says) is offered on the patient's chart like the others.
+- Any held result of a patient whose list of results to mark does not load: with a very long history, most of it
+  corrected, the list can take longer than 15 seconds and then answers 503 `LAB_SERVICE_UNAVAILABLE`, on every try.
+
 **Known limits.** "Critical" means the flag the laboratory person picked for the result. Nothing compares the value with
 a limit: a critical value recorded with another flag is shown like an ordinary one, and a result flagged critical by
 mistake is held until it is marked, its correction too. 0180's header, "Stated limits", has the others.
