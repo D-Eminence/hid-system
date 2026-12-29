@@ -606,7 +606,9 @@ execute.
 ## 0173 to 0176: own password and name, merge requests, community health worker (role bootstrap)
 
 **After these files are applied, never run the role bootstrap of an older release.** Use this release's
-`runtime-grants.sql` (`9330de9c…`: 0172's file `ef797dfd…` followed by the blocks of 0173, 0174 and 0175) or a later one.
+`runtime-grants.sql` (`9330de9c…`: 0172's file `ef797dfd…` followed by the blocks of 0173, 0174 and 0175), and only until
+0179 or 0180 is applied: from then on this one is an older release's too, and only release 6's file or a later one may run
+("Before 0179", Grants).
 
 - An older file takes EXECUTE on eleven functions away again: 0173's three, 0174's five commands, and 0175's
   `identity.approve_patient_merge` and `identity.undo_patient_merge` from Identity's runtime, and 0175's
@@ -664,7 +666,15 @@ back. Record the time and the answer in the schema declaration's evidence.
 **Grants.** `runtime-grants.sql` ships with 0179's block (the setter and the state to `hid_identity_runtime`,
 `lab.one_person_lab_enabled()` to `hid_lab_runtime`). The role bootstrap revokes every runtime grant before it applies
 the file, so the file of releases 3 and 4 (`9330de9c…`, the first 163,897 bytes of this one) or any earlier one alone after 0179
-would drop them; the runtime-roles suite then fails that bootstrap.
+would drop them, and 0180's four commands with them.
+- **After 0179 or 0180, never run the role bootstrap of an older release,** also not after a failed release has brought the
+  old images back. It runs its own runtime-roles suite, which knows neither file, so it reports "provisioned and verified"
+  while the seven functions of 0179 and 0180 have lost their grants. lab-api stays ready, but entering, checking and
+  releasing a result, the patient's laboratory page and the administrator's facility settings fail with 42501.
+- **To check or repair,** use this release's own: `bootstrap-database-roles.mjs --verify-only` fails and names the first
+  function whose grant is missing, and the bootstrap itself puts them all back.
+- **Apply both 0179 and 0180 before any bootstrap with this file.** Between the two it stops at 0180's first function
+  (`function lab.patient_self_result_gates(uuid, uuid[]) does not exist`) and rolls back, so the grants stay as they were.
 
 **The hold.** From its lock step to commit 0179 holds `lab.result_verifications` at ACCESS EXCLUSIVE (Lab checks and
 releases, execution reads and history, released results for an order, both chats' Lab queries and the routed

@@ -520,9 +520,15 @@
 --    applied: EXECUTE on the four commands for the Lab and schema test
 --    runtimes only, none on the three helpers and the trigger function, none
 --    for PUBLIC, and no
---    privilege on the event table or its columns; so a grants file without
---    0180's block, run after 0180, fails the bootstrap instead of reporting
---    "verified" (the backend review of #404, S3).
+--    privilege on the event table or its columns; so this release's
+--    bootstrap and its --verify-only fail, naming what is missing, where a
+--    grants file without 0180's block ran after 0180 (the backend review of
+--    #404, S3). The older release's own bootstrap does not: it runs that
+--    release's suite, which does not know 0180, and reports "provisioned and
+--    verified" while the four commands' EXECUTE is gone and the patient's
+--    laboratory page fails (42501). So after 0179 or 0180 the role bootstrap
+--    of an older release is never run; to repair, run this release's own
+--    (docs/MIGRATION_RUNBOOK.md, "Before 0179", Grants).
 --
 -- THE PATIENT KEY (decision 3). lab.result_discussion_events keeps its
 -- foreign key to identity.patients. ID-8b finds clinical tables by their

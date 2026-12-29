@@ -314,7 +314,14 @@
 -- runtime grant before it applies the file, so that file (or any earlier one)
 -- alone, run after 0179, drops the setter's and the state's EXECUTE from
 -- hid_identity_runtime and lab.one_person_lab_enabled()'s from
--- hid_lab_runtime; the runtime-roles suite then fails that bootstrap.
+-- hid_lab_runtime. Nothing in that run says so: an older release's bootstrap
+-- runs its own runtime-roles suite, which does not know 0179, and reports
+-- "provisioned and verified"; lab-api stays ready, while entering, checking
+-- and releasing a result fail (42501). So after 0179 or 0180 the role
+-- bootstrap of an older release is never run. This release's own shows the
+-- loss with --verify-only and repairs it. Both files are applied before any
+-- bootstrap with this release's file: between the two it stops at 0180's
+-- first function and leaves the grants as they were.
 --
 -- 0. Preconditions (catalog reads only; each failure raises 55000 or 42501
 --    and nothing is applied): checked first, the applier is the owner of

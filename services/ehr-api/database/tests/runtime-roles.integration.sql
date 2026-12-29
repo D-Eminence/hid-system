@@ -1360,8 +1360,11 @@ $$;
 -- setter's and the state's EXECUTE from hid_identity_runtime and
 -- lab.one_person_lab_enabled()'s from hid_lab_runtime, and still report
 -- "provisioned and verified": the Identity API's facility settings and the
--- Lab API's onePersonLab would then fail (42501). Here that bootstrap fails
--- instead. Before 0179 (an older database) nothing is asked; a database with
+-- Lab API's onePersonLab would then fail (42501). This suite fails instead,
+-- so it stops this release's bootstrap run with such a file, and its
+-- --verify-only shows the loss after an older release's bootstrap, which
+-- runs that release's own suite and does report "verified": never run one
+-- after 0179 (docs/MIGRATION_RUNBOOK.md, "Before 0179"). Before 0179 (an older database) nothing is asked; a database with
 -- only part of 0179 fails (a missing function).
 do $$
 declare
@@ -1464,8 +1467,10 @@ $$;
 -- 0180's four commands (the patient gate, the mark, the withdrawal and the
 -- list) and would still report "provisioned and verified": the patient chat
 -- would then carry no Lab result, and the clinician's three routes would fail
--- (the backend review of #404, S3, 7427580230). Here that bootstrap fails
--- instead. Before 0180 nothing is asked, and a database with only part of
+-- (the backend review of #404, S3, 7427580230). This suite fails instead:
+-- this release's bootstrap run with such a file, and its --verify-only after
+-- an older release's bootstrap, which runs that release's own suite and does
+-- report "verified" (never run one after 0180). Before 0180 nothing is asked, and a database with only part of
 -- 0180 fails (a missing function or table).
 do $$
 declare
