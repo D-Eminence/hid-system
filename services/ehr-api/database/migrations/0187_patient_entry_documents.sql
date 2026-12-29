@@ -192,7 +192,7 @@
 -- table, it stopped after about 5 s with 55P03; with an earlier lock held in
 -- its own transaction, at once; nothing applied each time. Measured again on
 -- 29 December 2026 on 0001-0177 and 0179-0186 with JIT off in the step (and
--- on again after it): the same locks and answers, and 39 to 41 ms with empty
+-- on again after it): the same locks and answers, and 39 to 42 ms with empty
 -- chunk tables.
 --
 -- Old services on this schema: every change is additive. The EHR image 0185

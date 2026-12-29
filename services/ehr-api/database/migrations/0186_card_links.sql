@@ -55,9 +55,9 @@
 --    log is pinned below), else 55000 "0186: 0001-0145 and 0185 must be
 --    applied first". Release 6 (0179, 0180) and billing (0181-0184) go before
 --    it by number and by the signed declaration; it uses no object of theirs
---    (section 5 names two of 0180's audit actions, which are only words
---    here), nor of 0187, so it does not ask for them. Nothing of this file
---    exists (else 55000
+--    (section 5 names 0180's three audit actions, which are only words here),
+--    nor of 0187, so it does not ask for them. Nothing of this file exists
+--    (else 55000
 --    "0186: already applied"); the bodies the new ones call or rely on are
 --    byte for byte the ones measured on that chain
 --    (md5 of pg_proc.prosrc): identity.patient_self_session and
@@ -248,7 +248,7 @@
 -- time. A read of 3,000 visits as the owner and as the EHR runtime took no
 -- longer with the new policies than without them. Measured again on 29
 -- December 2026 on 0001-0177 and 0179-0185 with JIT off in the step (and on
--- again after it): the same locks and answers, and 58 to 59 ms.
+-- again after it): the same locks and answers, and 58 to 63 ms.
 --
 -- Old services on this schema: every change is additive. Today's images call
 -- none of the new functions; the new read policies are false outside a
