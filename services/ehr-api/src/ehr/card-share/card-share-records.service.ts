@@ -33,6 +33,19 @@ export const CARD_ONLY_HEALTH_SQL = `select blood_group, genotype, allergies, fa
       from ehr.imported_patient_health_profiles where patient_id = $1
        and not exists (select 1 from ehr.patient_reported_health_profiles where patient_id = $1)`;
 
+/**
+ * "Card and records": the signed notes, each with its current revision, none of a visit entered in error (as the two
+ * note policies of 0186). card-links.integration.sql runs it word for word.
+ */
+export const CARD_NOTES_SQL = `select n.id, n.encounter_id as "encounterId", n.facility_id as "facilityId",
+      n.note_type as "noteType", n.title, n.status, n.current_revision_no as "revisionNo", r.content, n.signed_at as "signedAt"
+      from ehr.clinical_notes n join ehr.clinical_note_revisions r
+        on r.clinical_note_id = n.id and r.revision_no = n.current_revision_no
+        and r.patient_id = n.patient_id and r.facility_id = n.facility_id
+      where n.patient_id = $1 and n.status in ('signed', 'amended')
+        and not ehr.note_visit_entered_in_error(n.encounter_id, n.patient_id, n.facility_id)
+      order by n.signed_at desc, n.id desc limit $2`;
+
 /** 410 CARD_SHARE_VIEW_ENDED: the view is gone, timed out, closed, replaced or its link ended. Never 401. */
 export function cardShareViewEnded(): DomainProblem {
   return new DomainProblem(410, 'CARD_SHARE_VIEW_ENDED', 'This card is no longer shared with you.');
@@ -47,7 +60,7 @@ export function cardShareViewEnded(): DomainProblem {
  * first save any, the ones their old Health ID kept); "Card and records"
  * also completed visits (the "Imported paper records" one, labelled, only
  * once it holds a signed note: 0113, as the patient's own read), signed notes
- * (current revision), the imported
+ * (current revision, and none of a visit entered in error), the imported
  * history (each record's current version alone) and profile, all the health
  * information the patient entered, and the records the patient added (while
  * PATIENT_ENTRIES_ENABLED is on: while it is off patientEntries is null, not
@@ -114,13 +127,7 @@ export class CardShareRecordsService {
       where patient_id = $1 and status = 'completed'
         and (not imported_paper_records or ehr.imported_paper_records_signed(id, patient_id, facility_id))
       order by started_at desc, id desc limit $2`, [patientId, LIST_LIMIT + 1]);
-    const notes = await client.query(`select n.id, n.encounter_id as "encounterId", n.facility_id as "facilityId",
-      n.note_type as "noteType", n.title, n.status, n.current_revision_no as "revisionNo", r.content, n.signed_at as "signedAt"
-      from ehr.clinical_notes n join ehr.clinical_note_revisions r
-        on r.clinical_note_id = n.id and r.revision_no = n.current_revision_no
-        and r.patient_id = n.patient_id and r.facility_id = n.facility_id
-      where n.patient_id = $1 and n.status in ('signed', 'amended')
-      order by n.signed_at desc, n.id desc limit $2`, [patientId, LIST_LIMIT + 1]);
+    const notes = await client.query(CARD_NOTES_SQL, [patientId, LIST_LIMIT + 1]);
     const imported = (await readImportedRecords(client, patientId, 51, 'current')) as Array<Record<string, unknown>>;
     const profile = (await client.query<{ blood_group: string | null; genotype: string | null; allergies: string | null;
       current_medications: string | null; chronic_conditions: string | null; medical_notes: string | null }>(

@@ -7,7 +7,7 @@
 -- replica), as only a test may.
 --   1. Shape and privileges: five tables under forced RLS with one owner
 --      policy, no grant, no-delete and no-truncate triggers; the 13 identity
---      commands executable by the identity runtimes only, the two EHR
+--      commands executable by the identity runtimes only, the three EHR
 --      functions by the EHR runtimes only, the helpers by nobody; eleven
 --      SELECT-only card_share_read policies; the deletion trigger.
 --   2. Create: created, replayed (same key and body), IDEMPOTENCY_KEY_REUSED;
@@ -40,7 +40,9 @@
 --      record's current version alone) and profile, the reported health
 --      information and active entries only; the "Imported paper records"
 --      visit (0113) only once it holds a signed note, as the patient's own
---      read shows it;
+--      read shows it; a signed or amended note stays off the card once its
+--      visit is entered in error, by each note policy alone and by ehr-api's
+--      own query alone, and the function that says so answers nobody else;
 --      "Card only" reads the reported health information only or, until the
 --      patient's first save, what their old Health ID kept; nothing for
 --      another patient, an ended, expired or replaced view, an ended link or
@@ -97,7 +99,8 @@ declare
     'identity.end_card_share_view(uuid,text)', 'identity.stop_card_share_emails(uuid,text)',
     'identity.close_expired_card_shares(integer)', 'identity.claim_card_share_emails(text,integer,integer)',
     'identity.record_card_share_email_outcome(uuid,text,text,text,text)'];
-  ehr_functions text[] := array['ehr.card_share_read_context(uuid,text)', 'ehr.card_share_view_context()'];
+  ehr_functions text[] := array['ehr.card_share_read_context(uuid,text)', 'ehr.card_share_view_context()',
+    'ehr.note_visit_entered_in_error(uuid,uuid,uuid)'];
   helpers text[] := array['identity.guard_card_share_mutation()', 'identity.guard_card_share_code_mutation()',
     'identity.guard_card_share_view_mutation()', 'identity.guard_card_share_block_mutation()',
     'identity.card_share_audit(text,text,uuid,uuid,text,text,uuid,jsonb)', 'identity.card_share_patient_state(uuid)',
@@ -171,8 +174,8 @@ begin
   select string_agg(coalesce(expected.name, policy.tablename::text), ', ') into mismatch
     from (values
       ('encounters', $p$((status = 'completed'::text) AND ehr.card_share_read_context(patient_id, 'records'::text) AND ((NOT imported_paper_records) OR ehr.imported_paper_records_signed(id, patient_id, facility_id)))$p$),
-      ('clinical_notes', $p$((status = ANY (ARRAY['signed'::text, 'amended'::text])) AND ehr.card_share_read_context(patient_id, 'records'::text))$p$),
-      ('clinical_note_revisions', $p$(ehr.card_share_read_context(patient_id, 'records'::text) AND (EXISTS ( SELECT 1 FROM ehr.clinical_notes n WHERE ((n.id = clinical_note_revisions.clinical_note_id) AND (n.patient_id = clinical_note_revisions.patient_id) AND (n.facility_id = clinical_note_revisions.facility_id) AND (n.current_revision_no = clinical_note_revisions.revision_no) AND (n.status = ANY (ARRAY['signed'::text, 'amended'::text]))))))$p$),
+      ('clinical_notes', $p$((status = ANY (ARRAY['signed'::text, 'amended'::text])) AND ehr.card_share_read_context(patient_id, 'records'::text) AND (NOT ehr.note_visit_entered_in_error(encounter_id, patient_id, facility_id)))$p$),
+      ('clinical_note_revisions', $p$(ehr.card_share_read_context(patient_id, 'records'::text) AND (EXISTS ( SELECT 1 FROM ehr.clinical_notes n WHERE ((n.id = clinical_note_revisions.clinical_note_id) AND (n.patient_id = clinical_note_revisions.patient_id) AND (n.facility_id = clinical_note_revisions.facility_id) AND (n.current_revision_no = clinical_note_revisions.revision_no) AND (n.status = ANY (ARRAY['signed'::text, 'amended'::text])) AND (NOT ehr.note_visit_entered_in_error(n.encounter_id, n.patient_id, n.facility_id))))))$p$),
       ('imported_medical_records', $p$ehr.card_share_read_context(patient_id, 'records'::text)$p$),
       ('imported_medical_record_versions', $p$(ehr.card_share_read_context(patient_id, 'records'::text) AND (EXISTS ( SELECT 1 FROM ehr.imported_medical_records r WHERE ((r.id = imported_medical_record_versions.record_id) AND (r.patient_id = imported_medical_record_versions.patient_id) AND (r.current_version_id = imported_medical_record_versions.id)))))$p$),
       ('imported_medical_record_files', $p$ehr.card_share_read_context(patient_id, 'records'::text)$p$),
@@ -1350,9 +1353,137 @@ do $$
 declare answer text := pg_temp.reads('s6');
 begin
   if answer <> '2,2,2,0,0,1,1' then raise exception 'Signed paper records missing from the card: %', answer; end if;
+  -- The same whatever way the planner reads the visit: the visit's policy asks for its notes and the notes' policy for
+  -- the visit's status, and neither goes round.
+  perform set_config('enable_indexscan', 'off', true), set_config('enable_bitmapscan', 'off', true),
+    set_config('enable_indexonlyscan', 'off', true), set_config('plan_cache_mode', 'force_generic_plan', true);
+  answer := pg_temp.reads('s6');
+  if answer <> '2,2,2,0,0,1,1' then raise exception 'Signed paper records, read without an index: %', answer; end if;
 end $$;
 reset role;
 rollback to savepoint e8_paper;
+
+-- A visit entered in error after its notes were signed. Visit 2 is open: note 3 on it is signed and note 4 amended, and
+-- both are on the card until the visit is entered in error; note 1, of a completed visit, stays. The notes keep their
+-- own status, so only the visit's says so. Undone after.
+savepoint e8_visit_in_error;
+set local session_replication_role = replica;
+insert into ehr.clinical_notes (id, encounter_id, patient_id, facility_id, created_by, created_by_membership_id,
+  note_type, title, status, current_revision_no, signed_at, signed_by)
+select ('e8e20000-0000-4000-8000-00000000000' || n)::uuid, 'e8e10000-0000-4000-8000-000000000002',
+  'e8b10000-0000-4000-8000-000000000001', 'e8d10000-0000-4000-8000-000000000002', 'e8a10000-0000-4000-8000-000000000006',
+  'e8d30000-0000-4000-8000-000000000001', 'progress', 'Synthetic note', case n when 3 then 'signed' else 'amended' end,
+  n - 2, clock_timestamp(), 'e8a10000-0000-4000-8000-000000000006'
+  from unnest(array[3, 4]) n;
+insert into ehr.clinical_note_revisions (clinical_note_id, patient_id, facility_id, revision_no, content, change_reason,
+  created_by, created_by_membership_id)
+select ('e8e20000-0000-4000-8000-00000000000' || revision.note)::uuid, 'e8b10000-0000-4000-8000-000000000001',
+  'e8d10000-0000-4000-8000-000000000002', revision.no, 'Synthetic content ' || revision.note || '.' || revision.no,
+  'Synthetic fixture', 'e8a10000-0000-4000-8000-000000000006', 'e8d30000-0000-4000-8000-000000000001'
+  from (values (3, 1), (4, 1), (4, 2)) revision(note, no);
+-- B's visit 3 is entered in error too, for the questions about somebody else's visit.
+update ehr.encounters set status = 'entered_in_error' where id = 'e8e10000-0000-4000-8000-000000000003';
+set local session_replication_role = origin;
+-- What the card reads of notes: the rows of each table with nothing asked but the table, so that only its policy
+-- decides, and ehr-api's own query, word for word (CARD_NOTES_SQL).
+create function pg_temp.card_notes(secret text) returns text language plpgsql as $$
+declare
+  own text;
+begin
+  perform pg_temp.as_card(pg_temp.h('secret:' || secret), 'e8-read-notes');
+  execute $read$select string_agg(right(note.id::text, 1) || '.' || note."revisionNo", ',' order by note.id) from (select n.id, n.encounter_id as "encounterId", n.facility_id as "facilityId",
+      n.note_type as "noteType", n.title, n.status, n.current_revision_no as "revisionNo", r.content, n.signed_at as "signedAt"
+      from ehr.clinical_notes n join ehr.clinical_note_revisions r
+        on r.clinical_note_id = n.id and r.revision_no = n.current_revision_no
+        and r.patient_id = n.patient_id and r.facility_id = n.facility_id
+      where n.patient_id = $1 and n.status in ('signed', 'amended')
+        and not ehr.note_visit_entered_in_error(n.encounter_id, n.patient_id, n.facility_id)
+      order by n.signed_at desc, n.id desc limit $2) note$read$
+    into own using 'e8b10000-0000-4000-8000-000000000001'::uuid, 51;
+  return format('notes %s|revisions %s|query %s',
+    (select string_agg(right(id::text, 1), ',' order by id) from ehr.clinical_notes),
+    (select string_agg(right(clinical_note_id::text, 1) || '.' || revision_no, ',' order by clinical_note_id, revision_no)
+       from ehr.clinical_note_revisions), own);
+end $$;
+grant execute on function pg_temp.card_notes(text) to public;
+do $$
+declare
+  answer text;
+  ada constant uuid := 'e8b10000-0000-4000-8000-000000000001';
+  bola constant uuid := 'e8b10000-0000-4000-8000-000000000002';
+  hospital constant uuid := 'e8d10000-0000-4000-8000-000000000002';
+  visits constant uuid[] := array['e8e10000-0000-4000-8000-000000000001', 'e8e10000-0000-4000-8000-000000000002',
+    'e8e10000-0000-4000-8000-000000000003', 'e8e10000-0000-4000-8000-00000000000f'];
+begin
+  set local role hid_ehr_api_runtime;
+  answer := pg_temp.card_notes('s6');
+  if answer <> 'notes 1,3,4|revisions 1.1,3.1,4.2|query 1.1,3.1,4.2' then
+    raise exception 'The signed notes of an open visit: %', answer;
+  end if;
+  reset role;
+  set local session_replication_role = replica;
+  update ehr.encounters set status = 'entered_in_error' where id = visits[2];
+  set local session_replication_role = origin;
+  set local role hid_ehr_api_runtime;
+  answer := pg_temp.card_notes('s6');
+  if answer <> 'notes 1|revisions 1.1|query 1.1' then
+    raise exception 'The notes of a visit entered in error: %', answer;
+  end if;
+  -- The function answers the live "Card and records" view about its own patient's visits: true for the one in error,
+  -- false for a completed one and for none at all; null about another patient's, named rightly or as this patient's own.
+  if (select string_agg(coalesce(ehr.note_visit_entered_in_error(visit, ada, hospital)::text, 'null'), ',' order by place)
+        from unnest(visits) with ordinality asked(visit, place)) is distinct from 'false,true,false,false'
+     or ehr.note_visit_entered_in_error(visits[3], bola, hospital) is not null
+     or ehr.note_visit_entered_in_error(visits[2], bola, hospital) is not null
+     or ehr.note_visit_entered_in_error(visits[2], null, hospital) is not null
+     or ehr.note_visit_entered_in_error(visits[2], ada, gen_random_uuid()) then
+    raise exception 'The question about a visit answers beyond the card''s patient';
+  end if;
+  -- "Card only", an unknown view, and a clinician or the patient in their own context: no answer.
+  foreach answer in array array['s7', 'nobody'] loop
+    perform pg_temp.as_card(pg_temp.h('secret:' || answer), 'e8-read-notes');
+    if ehr.note_visit_entered_in_error(visits[2], ada, hospital) is not null then
+      raise exception 'The question about a visit answered the view %', answer;
+    end if;
+  end loop;
+  perform pg_temp.as_staff('e8-staff-notes');
+  if ehr.note_visit_entered_in_error(visits[2], ada, hospital) is not null then
+    raise exception 'The question about a visit answered a clinician';
+  end if;
+  reset role;
+end $$;
+-- Each of the three alone keeps the notes off the card: with the notes' policy without the condition, the revisions'
+-- policy and the query; with the revisions' policy without it, the notes' policy; without it in both, the query.
+do $$
+declare
+  answer text;
+  round record;
+begin
+  for round in select * from (values
+      (1, true, false, 'notes 1,3,4|revisions 1.1|query 1.1'), (2, false, true, 'notes 1|revisions 1.1|query 1.1'),
+      (3, true, true, 'notes 1,3,4|revisions 1.1,3.1,4.2|query 1.1')) as rounds(no, notes_open, revisions_open, expected)
+      order by no loop
+    begin
+      if round.notes_open then
+        alter policy clinical_notes_card_share_read on ehr.clinical_notes
+          using (status in ('signed', 'amended') and ehr.card_share_read_context(patient_id, 'records'));
+      end if;
+      if round.revisions_open then
+        alter policy clinical_note_revisions_card_share_read on ehr.clinical_note_revisions
+          using (ehr.card_share_read_context(patient_id, 'records') and exists (
+            select 1 from ehr.clinical_notes n
+             where n.id = clinical_note_revisions.clinical_note_id and n.current_revision_no = clinical_note_revisions.revision_no));
+      end if;
+      set local role hid_ehr_api_runtime;
+      answer := pg_temp.card_notes('s6');
+      reset role;
+      raise exception using errcode = 'P0003', message = answer;
+    exception when sqlstate 'P0003' then answer := sqlerrm;
+    end;
+    if answer <> round.expected then raise exception 'Round %, one condition alone: %', round.no, answer; end if;
+  end loop;
+end $$;
+rollback to savepoint e8_visit_in_error;
 
 -- All eleven tables, with the same rows of A, of B (who has links of their own) and of a third patient without a link:
 -- each view reads its own patient's only, Card only the health information they entered only, and nothing in every

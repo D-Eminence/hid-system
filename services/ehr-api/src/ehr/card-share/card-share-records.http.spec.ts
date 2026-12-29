@@ -16,7 +16,7 @@ import { resetEnvironmentForTests } from '../../config/environment';
 import { DatabaseService } from '../../database/database.service';
 import { IdentityApiService } from '../../integrations/identity-api.service';
 import { importedRecordsSql } from '../patient-records/imported-records.query';
-import { CARD_ONLY_HEALTH_SQL } from './card-share-records.service';
+import { CARD_NOTES_SQL, CARD_ONLY_HEALTH_SQL } from './card-share-records.service';
 import { CardShareModule } from './card-share.module';
 
 // GET /api/v1/card-share/records, as main.ts composes it: cookie parser,
@@ -225,6 +225,16 @@ describe('The card-link records read (0186) while on', () => {
     // The database suite runs the same text on a record with a replaced version, under 0186's row policies.
     expect(readFileSync(resolve(__dirname, '../../../test/database/card-links.integration.sql'), 'utf8'))
       .toContain(importedRecordsSql(51, 'current'));
+  });
+
+  it('asks for no note of a visit entered in error, whatever the note\'s own status', async () => {
+    await start('true');
+    await get({ cookie: COOKIE, 'x-card-view': VIEW_ID });
+    expect(statements.filter((sql) => /ehr\.clinical_note/.test(sql))).toEqual([CARD_NOTES_SQL]);
+    expect(CARD_NOTES_SQL).toContain('and not ehr.note_visit_entered_in_error(n.encounter_id, n.patient_id, n.facility_id)');
+    // The database suite runs the same text, before and after the visit is entered in error, under 0186's row policies.
+    expect(readFileSync(resolve(__dirname, '../../../test/database/card-links.integration.sql'), 'utf8'))
+      .toContain(CARD_NOTES_SQL);
   });
 
   it('answers patientEntries null, not read, while PATIENT_ENTRIES_ENABLED is off, and an empty list only when there are none',

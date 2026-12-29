@@ -2496,7 +2496,8 @@ revoke all on function ehr.create_my_patient_entry(text,text,text,date,text,text
 -- Card links (0186), as that migration grants them (its section 6): the
 -- patient's, the receiver's and the sweeper's commands to the Identity
 -- runtime and the schema test runtime; the card-share read context (the
--- eleven read policies' test, which the reader must be able to run) and the
+-- eleven read policies' test, which the reader must be able to run), the
+-- question the two note policies ask about the note's visit and the
 -- receiver's records context to the EHR runtime and the schema test runtime.
 -- No grant on the five tables; the helpers, guards, the deletion trigger's
 -- function and the owner's own command that undoes a stop are granted to no
@@ -2511,7 +2512,8 @@ grant execute on function
   identity.close_expired_card_shares(integer), identity.claim_card_share_emails(text,integer,integer),
   identity.record_card_share_email_outcome(uuid,text,text,text,text)
   to hid_identity_runtime, hid_schema_test_runtime;
-grant execute on function ehr.card_share_read_context(uuid,text), ehr.card_share_view_context()
+grant execute on function ehr.card_share_read_context(uuid,text), ehr.card_share_view_context(),
+  ehr.note_visit_entered_in_error(uuid,uuid,uuid)
   to hid_ehr_runtime, hid_schema_test_runtime;
 revoke all on function
   identity.guard_card_share_mutation(), identity.guard_card_share_code_mutation(),
@@ -2531,6 +2533,7 @@ revoke all on function
   identity.close_expired_card_shares(integer), identity.claim_card_share_emails(text,integer,integer),
   identity.record_card_share_email_outcome(uuid,text,text,text,text),
   ehr.card_share_read_context(uuid,text), ehr.card_share_view_context(),
+  ehr.note_visit_entered_in_error(uuid,uuid,uuid),
   identity.close_card_shares_for_deleted_account() from public;
 
 -- Photos and files on the records patients add (0187), as that migration

@@ -161,7 +161,14 @@
 --       ehr.card_share_view_context (the receiver's records read, audited;
 --       ehr-api calls it first, then turns the transaction read only, and
 --       asks the first again after its last read, since a view can end
---       between two statements). A row policy admits whole rows: that "Card
+--       between two statements), and ehr.note_visit_entered_in_error, which
+--       the two note policies ask: a signed note keeps its status when the
+--       visit it was written in is entered in error afterwards, and the card
+--       shows no note of such a visit. It answers only for the patient of a
+--       live "Card and records" view, else null, so nothing is learned from it
+--       about another patient's visit. Another reader of notes can use it
+--       later: its context is added to the function's one test, and the
+--       answer stays as it is. A row policy admits whole rows: that "Card
 --       only" is the blood group, genotype and allergies of the health
 --       information is ehr-api's to keep, which selects no other column;
 --    e. the applying role's only, no runtime's: remove_card_share_address_
@@ -198,7 +205,7 @@
 --    results as viewed. 0179's self-check needs none: it is an ordinary
 --    check (changed), and its facility switch names no patient.
 -- 6. Grants, here and in runtime-grants.sql: the 13 identity commands to
---    hid_identity_runtime and hid_schema_test_runtime; the two EHR functions
+--    hid_identity_runtime and hid_schema_test_runtime; the three EHR functions
 --    to hid_ehr_runtime and hid_schema_test_runtime (a read policy's
 --    function needs EXECUTE by the reader); nothing else; every new function,
 --    the helpers and 3e among them, revoked from PUBLIC. The replaced
@@ -212,11 +219,12 @@
 --    signed or amended notes and their current revision, the imported history
 --    (0061, 0062), and active patient entries (0185) for "Card and records"; the
 --    patient-reported health information (0094) for both scopes, and until the
---    patient first saves it the old Health ID's (0062) for "Card only" too. One
---    thing is narrower than the patient's own read: of an imported record the
+--    patient first saves it the old Health ID's (0062) for "Card only" too. Two
+--    things are narrower than the patient's own read. Of an imported record the
 --    card shows the current version only, never one a newer version replaced
 --    (clinical decision, 28 December 2026), as it shows a note's current
---    revision only.
+--    revision only. And no note of a visit entered in error is read, whatever
+--    the note's own status (ehr.note_visit_entered_in_error, 3d).
 --    No existing policy or function body of those tables changes.
 --
 -- Locks, taken first (section 1), NOWAIT, in one attempt: SHARE ROW EXCLUSIVE
@@ -272,8 +280,8 @@
 -- 0001-0185 are immutable.
 -- After this file never run the role bootstrap of an older release, also not
 -- when a failed release has put the old images back: its runtime-grants.sql
--- takes the EHR runtime's EXECUTE on ehr.card_share_read_context away, which
--- the new read policies call, and it reports success, while every read of
+-- takes the EHR runtime's EXECUTE on ehr.card_share_read_context and
+-- ehr.note_visit_entered_in_error away, which the new read policies call, and it reports success, while every read of
 -- visits, notes, the imported history and the reported health information then
 -- fails (42501). docs/MIGRATION_RUNBOOK.md, "0186", says how to check and
 -- repair.
@@ -361,7 +369,8 @@ begin
                  where policy.polrelid = any (pg_temp.card_links_tables())
                    and policy.polname like '%card_share%')
      or exists (select 1 from pg_proc proc join pg_namespace namespace on namespace.oid = proc.pronamespace
-                 where namespace.nspname in ('identity', 'ehr') and proc.proname like '%card_share%') then
+                 where namespace.nspname in ('identity', 'ehr')
+                   and (proc.proname like '%card_share%' or proc.proname = 'note_visit_entered_in_error')) then
     raise exception using errcode = '55000', message = '0186: already applied';
   end if;
   -- c. The bodies the new ones call or rely on, and the one section 5
@@ -2055,6 +2064,29 @@ begin
 end
 $$;
 
+-- 3d. EHR: whether the visit a note was written in is entered in error, for the read policies of notes: a signed or
+-- amended note keeps its status when its visit is entered in error afterwards. Null, so that "not ..." hides the row,
+-- unless the transaction may read that patient's notes: today a live "Card and records" view of the patient
+-- (ehr.card_share_read_context), and a second reader of notes adds its own context to this one test. False also for a
+-- visit that isn't there, so the answer says nothing else about a visit.
+-- The status is part of the query, not read from the row afterwards: ehr.encounters' policies ask
+-- ehr.imported_paper_records_signed (0113) about a completed "Imported paper records" visit, which reads its notes,
+-- whose policy asks here again. The planner compares the status before it asks a policy, so such a visit is left out.
+create function ehr.note_visit_entered_in_error(request_encounter_id uuid, request_patient_id uuid,
+  request_facility_id uuid)
+returns boolean
+language plpgsql stable security definer
+set search_path = pg_catalog, pg_temp
+as $$
+begin
+  if ehr.card_share_read_context(request_patient_id, 'records') is not true then return null; end if;
+  return exists (
+    select 1 from ehr.encounters visit
+     where visit.id = request_encounter_id and visit.patient_id = request_patient_id
+       and visit.facility_id = request_facility_id and visit.status = 'entered_in_error');
+end
+$$;
+
 -- 4. When a login is deleted (0096's completion), its patient's links end
 -- and are anonymised at once (also the hint in their notices); pending emails are suppressed. It holds the login's row
 -- already, so every command that needs that row takes it before a link.
@@ -2345,6 +2377,7 @@ revoke all on function
   identity.close_expired_card_shares(integer), identity.claim_card_share_emails(text,integer,integer),
   identity.record_card_share_email_outcome(uuid,text,text,text,text),
   ehr.card_share_read_context(uuid,text), ehr.card_share_view_context(),
+  ehr.note_visit_entered_in_error(uuid,uuid,uuid),
   identity.close_card_shares_for_deleted_account() from public;
 do $$
 declare grantee text;
@@ -2365,8 +2398,8 @@ begin
   end loop;
   foreach grantee in array array['hid_ehr_runtime', 'hid_schema_test_runtime'] loop
     if exists (select 1 from pg_roles where rolname = grantee) then
-      execute format('grant execute on function ehr.card_share_read_context(uuid,text), ehr.card_share_view_context() '
-        || 'to %I', grantee);
+      execute format('grant execute on function ehr.card_share_read_context(uuid,text), ehr.card_share_view_context(), '
+        || 'ehr.note_visit_entered_in_error(uuid,uuid,uuid) to %I', grantee);
     end if;
   end loop;
 end
@@ -2386,6 +2419,8 @@ comment on function ehr.card_share_read_context(uuid,text) is
   '0186: true only in a card-share transaction whose digest names a live view of this patient''s live link; records only under "Card and records".';
 comment on function ehr.card_share_view_context() is
   '0186: the live card-link view of this transaction, audited as ehr.card-share.records.read; 55000 CARD_SHARE_VIEW_ENDED otherwise.';
+comment on function ehr.note_visit_entered_in_error(uuid,uuid,uuid) is
+  '0186: whether the visit of a note is entered in error, for a read policy of notes; null outside a live "Card and records" view of that patient.';
 
 -- 7. Post-checks.
 do $$
@@ -2406,7 +2441,8 @@ begin
     select string_agg(proc.oid::regprocedure::text, ', ') into mismatch
       from pg_proc proc join pg_namespace namespace on namespace.oid = proc.pronamespace
      where namespace.nspname in ('identity', 'ehr')
-       and (proc.proname like '%card_share%' or proc.proname = 'close_card_shares_for_deleted_account')
+       and (proc.proname like '%card_share%'
+         or proc.proname in ('close_card_shares_for_deleted_account', 'note_visit_entered_in_error'))
        and (proc.proowner <> applier
          or proc.proconfig is distinct from '{"search_path=pg_catalog, pg_temp"}'::text[]
          or (proc.proname not like 'guard_%' and proc.proname <> 'require_card_share_system' and not proc.prosecdef));
@@ -2414,7 +2450,8 @@ begin
   if mismatch is null
      and (select count(*) from pg_proc proc join pg_namespace namespace on namespace.oid = proc.pronamespace
            where namespace.nspname in ('identity', 'ehr')
-             and (proc.proname like '%card_share%' or proc.proname = 'close_card_shares_for_deleted_account')) <> 31 then
+             and (proc.proname like '%card_share%'
+               or proc.proname in ('close_card_shares_for_deleted_account', 'note_visit_entered_in_error'))) <> 32 then
     mismatch := 'the number of new functions';
   end if;
   -- The replaced access log: every attribute but the body as before, and this file's body.
@@ -2450,13 +2487,15 @@ create policy encounters_card_share_read on ehr.encounters
   for select using (status = 'completed' and ehr.card_share_read_context(patient_id, 'records')
     and (not imported_paper_records or ehr.imported_paper_records_signed(id, patient_id, facility_id)));
 create policy clinical_notes_card_share_read on ehr.clinical_notes
-  for select using (status in ('signed', 'amended') and ehr.card_share_read_context(patient_id, 'records'));
+  for select using (status in ('signed', 'amended') and ehr.card_share_read_context(patient_id, 'records')
+    and not ehr.note_visit_entered_in_error(encounter_id, patient_id, facility_id));
 create policy clinical_note_revisions_card_share_read on ehr.clinical_note_revisions
   for select using (ehr.card_share_read_context(patient_id, 'records') and exists (
     select 1 from ehr.clinical_notes n
      where n.id = clinical_note_revisions.clinical_note_id and n.patient_id = clinical_note_revisions.patient_id
        and n.facility_id = clinical_note_revisions.facility_id and n.current_revision_no = clinical_note_revisions.revision_no
-       and n.status in ('signed', 'amended')));
+       and n.status in ('signed', 'amended')
+       and not ehr.note_visit_entered_in_error(n.encounter_id, n.patient_id, n.facility_id)));
 create policy imported_medical_records_card_share_read on ehr.imported_medical_records
   for select using (ehr.card_share_read_context(patient_id, 'records'));
 create policy imported_medical_record_versions_card_share_read on ehr.imported_medical_record_versions

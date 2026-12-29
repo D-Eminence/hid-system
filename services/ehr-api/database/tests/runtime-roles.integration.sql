@@ -1701,7 +1701,7 @@ $$;
 -- block of runtime-grants.sql give. The bootstrap revokes every runtime grant
 -- in schemas identity and ehr before it applies a file, so a grants file
 -- without that block run after 0186 would take away the 13 commands' and the
--- two EHR functions' EXECUTE: every card-link route would answer 503, and
+-- three EHR functions' EXECUTE: every card-link route would answer 503, and
 -- every read of the eleven EHR tables with a card-link policy would fail for
 -- the EHR runtime (a policy's function needs EXECUTE by the reader), while
 -- the bootstrap still reported "provisioned and verified". Here that
@@ -1723,7 +1723,8 @@ declare
     'identity.end_card_share_view(uuid,text)', 'identity.stop_card_share_emails(uuid,text)',
     'identity.close_expired_card_shares(integer)', 'identity.claim_card_share_emails(text,integer,integer)',
     'identity.record_card_share_email_outcome(uuid,text,text,text,text)'];
-  ehr_functions constant text[] := array['ehr.card_share_read_context(uuid,text)', 'ehr.card_share_view_context()'];
+  ehr_functions constant text[] := array['ehr.card_share_read_context(uuid,text)', 'ehr.card_share_view_context()',
+    'ehr.note_visit_entered_in_error(uuid,uuid,uuid)'];
   helpers text[];
   name_row text;
   role_name text;
