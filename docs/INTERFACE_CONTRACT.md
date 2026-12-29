@@ -15422,9 +15422,10 @@ names the patient only while the referral is open.
   there. An older image still can, as since 0159: `bills`, `dueKobo` and `oldestDays` are then `null` for a patient whose
   last open bill is paid while the list is read, so a page should still leave such a patient out.
   **Release order: this image needs the repeat of hid-system#486 in ehr-api's `database.service.ts` (up to three attempts
-  for `REPEATABLE READ`) and may not be released before it.** Without it, a read during which the facility's, the
-  member's or a listed patient's record is locked and changed is cancelled by the database (40001) and answers 503
-  `BILLING_UNAVAILABLE`; the read can be sent again, and does nothing outside the database.
+  for `REPEATABLE READ`) and may not be released before it** (how to look: runbook, "Before 0184"). Without it, a read
+  during which the facility's, its organization's, the member's or a listed patient's record is locked and changed is
+  cancelled by the database (40001) and answers 503 `BILLING_UNAVAILABLE`; the read can be sent again, and does nothing
+  outside the database.
 - **Free text stays (tell staff).** Text that staff typed on the bill (a line's note, a transfer's reference, a paper
   receipt number) is answered as typed after the referral closes too. So staff must not type a patient's name there.
 - **What staff must know (as built).** Three cases need a person:

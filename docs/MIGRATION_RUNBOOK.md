@@ -1106,6 +1106,11 @@ rollback;
   its basis, and makes none), then the website's "Referred patient" label and the lab's "Take payment" on a referred
   test. An older ehr-api image works on 0184's schema unchanged (it passes the bill through, with `referral`).
   lab-api's bill badge (#403) needs nothing more: it reads `commercial.work_item_bills`, unchanged.
+- **ehr-api's image waits for hid-system#486 too.** Its Outstanding asks for `REPEATABLE READ`, so `withTransaction` must
+  run such a transaction again when PostgreSQL cancels it (40001, 40P01). That repeat comes with hid-system#486, but its
+  head `bdf18f27` of 29 December 2026 does not have it yet, so #486 being in is not enough. Look in
+  `services/ehr-api/src/database/database.service.ts` of the release: if only `SERIALIZABLE` gets more than one attempt,
+  do not release this image, or leave out the change that makes Outstanding ask for it (nothing else needs it).
 - **With other files:** ADT-1's admission charges (`0172_inpatient_admission_charges.sql`, numbered at integration)
   restates the whole of `commercial.bill_json`; whichever ships second re-pins, and ADT-1's `bill_json` must keep
   0184's `referral` and the referral-open rule.
