@@ -4,7 +4,7 @@ import { DomainProblem } from '../../common/problem';
 import type { DataAccessContext } from '../../common/request-context';
 import { IdentityApiService } from '../../integrations/identity-api.service';
 import { LabApiService } from '../../integrations/lab-api.service';
-import { type LabOwnProgress, type PharmacyOwnProgress,
+import { type LabOwnProgress, OWN_PROGRESS_BATCH, type PharmacyOwnProgress,
   WorkItemProgressService } from '../../integrations/work-item-progress.service';
 import { emergencyAllergies, type EmergencyAllergies } from '../allergies/allergy-reader';
 import { OrderRouteReader, summariesByRowPatient } from '../order-routes/order-route-reader';
@@ -73,7 +73,12 @@ export const CHART_LIMITS = Object.freeze({
   recentVisits: 10,
   problems: 50,
   medications: 50,
+  /** Those still waiting for a result, of the openLabRequestsRead newest active or on-hold ones. */
   openLabRequests: 50,
+  /** As many as two progress calls (100 ids each) can ask about. */
+  openLabRequestsRead: 200,
+  /** Those with their results back, listed apart (`finished`). */
+  finishedLabRequests: 5,
   /** The allergy reader's own bound. */
   allergies: 200,
   recentResults: 10,
@@ -131,8 +136,25 @@ interface LabRequestRow extends QueryResultRow, FromMergedRecord {
  * facility's laboratory can be told from one sent to another laboratory.
  */
 type RoutedLabRequest = LabRequestRow & { orderRoute?: OrderRouteSummary | null };
+/** A lab request as the summary answers it. */
+export type ChartLabRequest = RoutedLabRequest & { ownProgress: LabOwnProgress };
 
 export interface ChartList<Item> { items: Item[]; more: boolean }
+
+/**
+ * The active and on-hold lab requests. The EHR's status stays active after
+ * the results are back (nothing but a person's entry completes it), so the
+ * list is split by what the laboratories say: `items` are those still waiting
+ * for a result, newest first, and `finished` those with results back.
+ */
+export interface OpenLabRequests extends ChartList<ChartLabRequest> {
+  /** The newest by the time of the result; `count` is all of them among the requests read. */
+  finished: ChartList<ChartLabRequest> & { count: number };
+  /** False when it could not be told for every request: `items` may hold finished ones, and `count` is a minimum. */
+  finishedKnown: boolean;
+  /** False when there are more requests than were read: the older ones were not looked at, waiting or not. */
+  allRead: boolean;
+}
 export interface Demographics {
   patientId: string; fullName: string | null; firstName: string | null; lastName: string | null;
   dateOfBirth: string | null; gender: string | null;
@@ -184,7 +206,7 @@ export interface ChartSummary {
     allergies?: EmergencyAllergies;
     latestVitals?: LatestVitals;
     recentVisits?: ChartList<VisitRow>;
-    openLabRequests?: ChartList<RoutedLabRequest & { ownProgress: LabOwnProgress }>;
+    openLabRequests?: OpenLabRequests;
     recentResults?: RecentResults;
   };
   leftOut: LeftOut[];
@@ -321,7 +343,7 @@ export class ChartSummaryService {
       wanted.has('demographics') ? this.demographics(context, patientId) : undefined,
       wanted.has('recentResults') ? this.recentResults(context, patientId) : undefined,
       local.medications ? this.progress.pharmacy(context, patientId, local.medications.items) : undefined,
-      local.openLabRequests ? this.progress.lab(context, patientId, local.openLabRequests.items) : undefined,
+      local.openLabRequests ? this.labProgress(context, patientId, local.openLabRequests.items) : undefined,
     ]);
 
     const sections: ChartSummary['sections'] = {};
@@ -339,8 +361,8 @@ export class ChartSummaryService {
     if (local.latestVitals) sections.latestVitals = local.latestVitals;
     if (local.recentVisits) sections.recentVisits = local.recentVisits;
     if (local.openLabRequests && labProgress) {
-      sections.openLabRequests = { ...local.openLabRequests,
-        items: local.openLabRequests.items.map((item) => ({ ...item, ownProgress: labProgress.get(item.id)! })) };
+      sections.openLabRequests = splitLabRequests({ ...local.openLabRequests,
+        items: local.openLabRequests.items.map((item) => ({ ...item, ownProgress: labProgress.get(item.id)! })) });
       if ([...labProgress.values()].some((value) => value.status === 'unknown')) {
         leftOut.push({ section: 'openLabRequests.ownProgress', reason: 'unavailable', message: LEFT_OUT_MESSAGES.labProgress });
       }
@@ -386,7 +408,7 @@ export class ChartSummaryService {
     if (wanted.has('latestVitals')) value.latestVitals = await readLatestVitals(client, patientId, facilityId);
     if (wanted.has('openLabRequests')) {
       value.openLabRequests = await this.routedLabRequests(client, context, patientId,
-        await list<LabRequestRow & { requestPatientId?: string }>(OPEN_LAB_REQUESTS_SQL, CHART_LIMITS.openLabRequests));
+        await list<LabRequestRow & { requestPatientId?: string }>(OPEN_LAB_REQUESTS_SQL, CHART_LIMITS.openLabRequestsRead));
     }
     return { sections: value, sourcePatientIds };
   }
@@ -394,14 +416,36 @@ export class ChartSummaryService {
   /**
    * The requests with their routes to other facilities, read in the same
    * transaction and with the same reader as the per-visit list: a route read
-   * that fails leaves `orderRoute` out of every row and never fails the chart.
+   * that fails leaves `orderRoute` out of its rows and never fails the chart.
+   * The newest 50 are read by themselves and the older ones after them, each
+   * read in its own savepoint and time limit, so that a slow read of the
+   * older ones costs the newest nothing. When the first read fails the second
+   * is not started: it would most likely wait for the same thing.
    */
   private async routedLabRequests(client: PoolClient, context: DataAccessContext, patientId: string,
     page: ChartList<LabRequestRow & { requestPatientId?: string }>): Promise<ChartList<RoutedLabRequest>> {
-    const routes = await summariesByRowPatient(this.orderRoutes, client, context, 'lab_request', patientId,
-      page.items.map((item) => ({ id: item.id, patientId: item.requestPatientId })));
-    return { ...page, items: page.items.map(({ requestPatientId: _own, ...item }) =>
-      withOrderRoute(item as LabRequestRow, routes)) };
+    const read = (items: typeof page.items) => summariesByRowPatient(this.orderRoutes, client, context, 'lab_request',
+      patientId, items.map((item) => ({ id: item.id, patientId: item.requestPatientId })));
+    const newest = page.items.slice(0, CHART_LIMITS.openLabRequests);
+    const older = page.items.slice(CHART_LIMITS.openLabRequests);
+    const newestRoutes = await read(newest);
+    const olderRoutes = older.length > 0 && newestRoutes ? await read(older) : undefined;
+    const routed = (items: typeof page.items, routes: Awaited<ReturnType<typeof read>>) =>
+      items.map(({ requestPatientId: _own, ...item }) => withOrderRoute(item as LabRequestRow, routes));
+    return { ...page, items: [...routed(newest, newestRoutes), ...routed(older, olderRoutes)] };
+  }
+
+  /**
+   * Each request's progress in the own laboratory. lab() asks its calls of 100 ids one after another; here they go at
+   * the same time, so that 200 requests wait no longer than 100. A call that fails leaves only its own ids unknown.
+   */
+  private async labProgress(context: DataAccessContext, patientId: string, items: readonly RoutedLabRequest[]):
+    Promise<Map<string, LabOwnProgress>> {
+    const calls: Array<Promise<Map<string, LabOwnProgress>>> = [];
+    for (let start = 0; start === 0 || start < items.length; start += OWN_PROGRESS_BATCH) {
+      calls.push(this.progress.lab(context, patientId, items.slice(start, start + OWN_PROGRESS_BATCH)));
+    }
+    return new Map((await Promise.all(calls)).flatMap((found) => [...found]));
   }
 
   /** The patient card Identity gives the EHR (name, date of birth, gender); never the Health ID. */
@@ -503,6 +547,46 @@ function newestFirst<Item extends { id: string }>(items: readonly Item[], at: (i
 function timeOf(value: string | Date | null): number {
   const time = value instanceof Date ? value.getTime() : Date.parse(value ?? '');
   return Number.isFinite(time) ? time : 0;
+}
+
+/** The own laboratory released every result and corrects none of them now. */
+const ownResultsBack = ({ ownProgress }: ChartLabRequest) =>
+  ownProgress.status === 'results_ready' && ownProgress.correctionPending !== true;
+
+/** Another laboratory sent results back, and did not report that they were not this patient's. */
+const routeResultsBack = ({ orderRoute }: ChartLabRequest) =>
+  orderRoute?.effectiveState === 'completed' && !orderRoute.wrongPatient && orderRoute.endedKind !== 'wrong_patient';
+
+/**
+ * Whether the answer above can be relied on for a request. One on hold stays
+ * with the waiting ones whatever the laboratories say. Without
+ * `correctionPending` (an older lab-api) a result being corrected beside a
+ * released one of the same test cannot be seen.
+ */
+function resultsKnown(item: ChartLabRequest): boolean {
+  if (item.status !== 'active' || routeResultsBack(item)) return true;
+  if (item.ownProgress.status === 'unknown' || item.ownProgress.correctionPending === undefined) return false;
+  return ownResultsBack(item) || item.orderRoute !== undefined;
+}
+
+/**
+ * The requests read, newest first, split into those still waiting and those
+ * with results back. What is not known stays with the waiting ones: under
+ * `finished` a test that nobody did would be hidden. Results back does not
+ * mean that anyone has read them.
+ */
+export function splitLabRequests(read: ChartList<ChartLabRequest>): OpenLabRequests {
+  const back = read.items.filter((item) => item.status === 'active' && (ownResultsBack(item) || routeResultsBack(item)));
+  const waiting = read.items.filter((item) => !back.includes(item));
+  return {
+    items: waiting.slice(0, CHART_LIMITS.openLabRequests),
+    more: waiting.length > CHART_LIMITS.openLabRequests || read.more,
+    finished: { count: back.length, ...newestFirst(back,
+      (item) => item.ownProgress.lastResultAt ?? item.orderRoute?.completedAt ?? item.createdAt,
+      CHART_LIMITS.finishedLabRequests, true) },
+    finishedKnown: read.items.every(resultsKnown),
+    allRead: !read.more,
+  };
 }
 
 function localCounts(value: LocalSections): Record<string, number> {

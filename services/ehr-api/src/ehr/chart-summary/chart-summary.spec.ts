@@ -4,8 +4,8 @@ import type { PoolClient } from 'pg';
 import { ANY_PERMISSIONS, AUDIT_FAILURES_ONLY, REQUIRED_PERMISSIONS } from '../../common/decorators';
 import { DomainProblem } from '../../common/problem';
 import type { DataAccessContext, HidRequest } from '../../common/request-context';
-import { LAB_PROGRESS_UNKNOWN, PHARMACY_PROGRESS_UNKNOWN, type LabOwnProgress,
-  type PharmacyOwnProgress } from '../../integrations/work-item-progress.service';
+import { LAB_PROGRESS_NOT_RECEIVED, LAB_PROGRESS_UNKNOWN, OWN_PROGRESS_BATCH, PHARMACY_PROGRESS_UNKNOWN,
+  type LabOwnProgress, type PharmacyOwnProgress } from '../../integrations/work-item-progress.service';
 import { AllergiesController } from '../allergies/allergies.controller';
 import { DiagnosesController } from '../diagnoses/diagnoses.controller';
 import { EncountersController } from '../encounters/encounters.controller';
@@ -94,7 +94,7 @@ interface Setup {
   profile?: () => Promise<Record<string, unknown>>;
   results?: (cursor?: string) => Promise<{ records: unknown[]; nextCursor: string | null; corrections?: unknown }>;
   pharmacy?: (items: readonly { id: string }[]) => Map<string, PharmacyOwnProgress>;
-  lab?: (items: readonly { id: string }[]) => Map<string, LabOwnProgress>;
+  lab?: (items: readonly { id: string }[]) => Map<string, LabOwnProgress> | Promise<Map<string, LabOwnProgress>>;
   /** The routes to other facilities, by the patient and orders asked; none by default. A throw plays a failed read. */
   routes?: (patientId: string, orderIds: readonly string[]) => { order_id: string; summary: unknown }[];
 }
@@ -145,7 +145,7 @@ function setup(options: Setup = {}) {
         reversedAt: null }]))))(items)),
     lab: jest.fn(async (_context: unknown, _patient: string, items: readonly { id: string }[]) =>
       (options.lab ?? ((list) => new Map(list.map((item) => [item.id, { status: 'received',
-        receivedAt: '2026-11-18T09:00:00Z', collectedAt: null, lastResultAt: null }]))))(items)),
+        receivedAt: '2026-11-18T09:00:00Z', collectedAt: null, lastResultAt: null, correctionPending: false }]))))(items)),
   };
   const repository = new ClinicalRepository(database as never, audit as never, identity as never);
   const service = new ChartSummaryService(repository, identity as never, lab as never, progress as never,
@@ -219,8 +219,9 @@ describe('EHR-C4 chart summary: sections by permission', () => {
     expect(answer.sections.medications).toEqual({ more: false, items: [{ ...medication, startsOn: '2026-11-18',
       endsOn: null, ownProgress: { status: 'dispensed', receivedAt: '2026-11-18T09:00:00Z',
         acceptedAt: '2026-11-18T09:02:00Z', dispensedAt: '2026-11-18T09:05:00Z', reversedAt: null } }] });
-    expect(answer.sections.openLabRequests?.items[0]).toEqual({ ...labRequest, orderRoute: null,
-      ownProgress: expect.objectContaining({ status: 'received' }) });
+    expect(answer.sections.openLabRequests).toEqual({ items: [{ ...labRequest, orderRoute: null,
+      ownProgress: expect.objectContaining({ status: 'received' }) }], more: false,
+      finished: { items: [], count: 0, more: false }, finishedKnown: true, allRead: true });
     expect(answer.sections.problems).toEqual({ items: [problem], more: false });
     expect(answer.sections.recentVisits).toEqual({ items: [visit], more: false });
     expect(answer.sections.latestVitals).toEqual({ facilityId, measures: { pulseBpm: { value: 76,
@@ -484,9 +485,11 @@ describe('EHR-C4 chart summary: entered in error and bounded sizes', () => {
     expect(limits[ownRecordOnly(RECENT_VISITS_SQL)]).toEqual([patientId, facilityId, CHART_LIMITS.recentVisits + 1]);
     expect(limits[ownRecordOnly(ACTIVE_PROBLEMS_SQL)]).toEqual([patientId, facilityId, CHART_LIMITS.problems + 1]);
     expect(limits[ownRecordOnly(CURRENT_MEDICATIONS_SQL)]).toEqual([patientId, facilityId, CHART_LIMITS.medications + 1]);
-    expect(limits[ownRecordOnly(OPEN_LAB_REQUESTS_SQL)]).toEqual([patientId, facilityId, CHART_LIMITS.openLabRequests + 1]);
+    expect(limits[ownRecordOnly(OPEN_LAB_REQUESTS_SQL)]).toEqual([patientId, facilityId, CHART_LIMITS.openLabRequestsRead + 1]);
     expect(CHART_LIMITS).toEqual({ recentVisits: 10, problems: 50, medications: 50, openLabRequests: 50,
-      allergies: 200, recentResults: 10, resultsBeingCorrected: 10 });
+      openLabRequestsRead: 200, finishedLabRequests: 5, allergies: 200, recentResults: 10, resultsBeingCorrected: 10 });
+    // Two calls to the laboratory at most.
+    expect(CHART_LIMITS.openLabRequestsRead).toBe(2 * OWN_PROGRESS_BATCH);
   });
 
   it('answers the 10 newest released results, reading at most a few pages from Lab', async () => {
@@ -712,5 +715,190 @@ describe('Chart summary: released results being corrected (recentResults.beingCo
     });
     expect(section).toBeUndefined();
     expect(answer.leftOut).toEqual([{ section: 'recentResults', reason: 'unavailable', message: LEFT_OUT_MESSAGES.unavailable }]);
+  });
+});
+
+describe('Chart summary: lab requests still waiting, and those with results back', () => {
+  const at = (n: number) => `123e4567-e89b-42d3-a456-${String(426614190000 + n)}`;
+  /** `count` requests, newest first, as the list reads them. */
+  const requests = (count: number, row: (n: number) => Record<string, unknown> = () => ({})) =>
+    Array.from({ length: count }, (_, n) => ({ ...labRequest, id: at(n),
+      createdAt: new Date(Date.UTC(2026, 10, 18) - n * 86_400_000), ...row(n) }));
+  const own = (status: LabOwnProgress['status'], extra: Partial<LabOwnProgress> = {}): LabOwnProgress => ({ status,
+    receivedAt: null, collectedAt: null, lastResultAt: status === 'results_ready' ? '2026-11-18T12:00:00Z' : null,
+    correctionPending: false, ...extra });
+  const none = LAB_PROGRESS_NOT_RECEIVED;
+  /** The section, with each request's own progress by its place in the list. */
+  const read = async (rows: unknown[], progressOf: (n: number) => LabOwnProgress, options: Setup = {}) => {
+    const s = setup({ rows: { labRequests: rows }, lab: (items) => new Map(items.map((item) =>
+      [item.id, progressOf(Number(item.id.slice(-12)) - 426614190000)])), ...options });
+    const answer = await s.service.read(contextFor(ROLES.doctor!), patientId);
+    return { ...s, answer, section: answer.sections.openLabRequests! };
+  };
+  const places = (items: readonly { id: string }[]) => items.map((item) => Number(item.id.slice(-12)) - 426614190000);
+  const route = (extra: Record<string, unknown> = {}) => ({ ...labRoute, effectiveState: 'completed',
+    completedAt: '2026-11-18T11:00:00Z', ...extra });
+  /** One request, as the laboratory here (`progress`) and the route to another one (`summary`) say. */
+  const one = async (progress: LabOwnProgress, summary: unknown = null, row: Record<string, unknown> = {}) => {
+    const { section } = await read(requests(1, () => row), () => progress,
+      { routes: (_patient, ids) => (summary ? [{ order_id: ids[0]!, summary }] : []) });
+    return [section.items.length === 1 ? 'waiting' : 'finished', section.finishedKnown];
+  };
+
+  it('shows the older requests still waiting behind sixty newer ones with results back', async () => {
+    const back = (n: number) => new Date(Date.UTC(2026, 10, 1 + (n % 20), 0, n)).toISOString();
+    const { section, progress } = await read(requests(65), (n) => (n < 60 ? own('results_ready', { lastResultAt: back(n) })
+      : own('received')));
+    expect(places(section.items)).toEqual([60, 61, 62, 63, 64]);
+    expect([section.more, section.finishedKnown, section.allRead]).toEqual([false, true, true]);
+    // The newest five by the time of their result, not of the request.
+    expect(section.finished).toMatchObject({ count: 60, more: true });
+    expect(places(section.finished.items)).toEqual([59, 39, 19, 58, 38]);
+    // The same shape as the waiting ones.
+    expect(Object.keys(section.finished.items[0]!).sort()).toEqual(Object.keys(section.items[0]!).sort());
+    expect(progress.lab).toHaveBeenCalledTimes(1);
+  });
+
+  it('answers at most fifty waiting, newest first, and says when there are more', async () => {
+    const { section } = await read(requests(51), () => own('sample_collected'));
+    expect(places(section.items)).toEqual(Array.from({ length: 50 }, (_, n) => n));
+    expect(section).toMatchObject({ more: true, allRead: true, finishedKnown: true,
+      finished: { items: [], count: 0, more: false } });
+  });
+
+  it('reads the newest two hundred and says when older ones were not looked at, even with none waiting', async () => {
+    const { section, audit } = await read(requests(201), () => own('results_ready'));
+    expect(section).toMatchObject({ items: [], more: true, allRead: false, finished: { count: 200, more: true } });
+    expect(section.finished.items).toHaveLength(5);
+    const row = (audit.recordWithClient.mock.calls[0] as unknown[])[1] as { details: { counts: Record<string, number> } };
+    // The audit row counts what was read, not what is shown.
+    expect(row.details.counts.openLabRequests).toBe(200);
+  });
+
+  it.each([
+    ['not_received', 'waiting'], ['received', 'waiting'], ['sample_collected', 'waiting'], ['some_results_ready', 'waiting'],
+    ['results_ready', 'finished'],
+  ] as const)('reads own progress %s as %s', async (status, place) => {
+    expect(await one(own(status))).toEqual([place, true]);
+  });
+
+  it('keeps a request with a result being corrected waiting, also when another specimen\'s result is released', async () => {
+    expect(await one(own('sample_collected', { correctionPending: true }))).toEqual(['waiting', true]);
+    expect(await one(own('results_ready', { correctionPending: true }))).toEqual(['waiting', true]);
+    // An older lab-api does not say: the results are back, and whether one is being corrected is not known.
+    const { correctionPending: _none, ...older } = own('results_ready');
+    expect(await one(older)).toEqual(['finished', false]);
+    const { correctionPending: _left, ...taken } = own('sample_collected');
+    expect(await one(taken)).toEqual(['waiting', false]);
+  });
+
+  it('reads a route to another laboratory by its results sent back, never by a wrong patient\'s', async () => {
+    const elsewhere = own('not_received');
+    expect(await one(elsewhere, route())).toEqual(['finished', true]);
+    for (const state of ['sent', 'accepted', 'declined', 'withdrawn', 'expired', 'cancelled']) {
+      expect([state, ...await one(elsewhere, route({ effectiveState: state }))]).toEqual([state, 'waiting', true]);
+    }
+    expect(await one(elsewhere, route({ endedKind: 'wrong_patient' }))).toEqual(['waiting', true]);
+    // Reported after the order had ended for another reason, which it keeps.
+    expect(await one(elsewhere, route({ endedKind: 'support_closed', wrongPatient: { reportedAt: '2026-11-19T08:00:00Z',
+      late: true } }))).toEqual(['waiting', true]);
+  });
+
+  it('keeps a request on hold with the waiting ones, results or not', async () => {
+    expect(await one(own('results_ready'), null, { status: 'on_hold' })).toEqual(['waiting', true]);
+    expect(await one(LAB_PROGRESS_UNKNOWN, route(), { status: 'on_hold' })).toEqual(['waiting', true]);
+  });
+
+  it('keeps everything waiting when the laboratory cannot be reached, but a completed route is still known', async () => {
+    expect(await one(LAB_PROGRESS_UNKNOWN)).toEqual(['waiting', false]);
+    expect(await one(LAB_PROGRESS_UNKNOWN, route())).toEqual(['finished', true]);
+    const { section, answer } = await read(requests(60), () => LAB_PROGRESS_UNKNOWN);
+    expect(places(section.items)).toEqual(Array.from({ length: 50 }, (_, n) => n));
+    expect(section).toMatchObject({ more: true, finishedKnown: false, finished: { items: [], count: 0, more: false } });
+    expect(answer.leftOut).toEqual([{ section: 'openLabRequests.ownProgress', reason: 'unavailable',
+      message: LEFT_OUT_MESSAGES.labProgress }]);
+  });
+
+  it('asks the laboratory in two calls of a hundred at the same time; one that fails leaves only its own unknown', async () => {
+    const asked: number[] = [];
+    let release: (value: Map<string, LabOwnProgress>) => void = () => undefined;
+    const { service, progress } = setup({ rows: { labRequests: requests(150) }, lab: (items) => {
+      asked.push(items.length);
+      if (asked.length === 1) return new Promise((resolve) => { release = resolve; });
+      // The second call was started while the first still waits; it fails, and lets the first answer.
+      release(new Map(requests(100).map((item) => [item.id, own('results_ready')])));
+      return new Map(items.map((item) => [item.id, LAB_PROGRESS_UNKNOWN]));
+    } });
+    const answer = await service.read(contextFor(ROLES.doctor!), patientId);
+    expect(asked).toEqual([100, 50]);
+    expect(progress.lab).toHaveBeenCalledTimes(2);
+    const section = answer.sections.openLabRequests!;
+    expect(places(section.items)).toEqual(Array.from({ length: 50 }, (_, n) => 100 + n));
+    expect(section).toMatchObject({ more: false, finishedKnown: false, finished: { count: 100 } });
+    expect(leftOutSections(answer)).toEqual(['openLabRequests.ownProgress']);
+  });
+
+  it('says that progress is missing also when the unknown rows are past the fifty shown', async () => {
+    const { answer, section } = await read(requests(120), (n) => (n < 100 ? own('received') : LAB_PROGRESS_UNKNOWN));
+    expect(places(section.items).every((n) => n < 50)).toBe(true);
+    expect(section.finishedKnown).toBe(false);
+    expect(leftOutSections(answer)).toEqual(['openLabRequests.ownProgress']);
+  });
+
+  const routeReads = (queries: { sql: string; values: unknown[] }[]) => queries.filter((query) =>
+    query.sql.includes('ehr.order_route_summaries')).map((query) => (query.values[2] as string[]).length);
+  const savepoints = (queries: { sql: string }[]) => queries.map((query) => query.sql)
+    .filter((sql) => /savepoint order_route_summaries$/.test(sql)).map((sql) => sql.split(' ')[0]);
+
+  it('reads the routes of the newest fifty as before, and the older ones in a read of their own', async () => {
+    const few = await read(requests(50), () => none);
+    expect(routeReads(few.queries)).toEqual([50]);
+    const many = await read(requests(200), () => none);
+    expect(routeReads(many.queries)).toEqual([50, 150]);
+    expect(savepoints(many.queries)).toEqual(['savepoint', 'release', 'savepoint', 'release']);
+    // Each with its own time limit, put back after it.
+    expect(many.queries.filter((query) => query.values[0] === '2000ms')).toHaveLength(2);
+    expect(many.queries.filter((query) => query.values[0] === '15s')).toHaveLength(2);
+  });
+
+  it('leaves orderRoute out of the older rows alone when their read is too slow', async () => {
+    let reads = 0;
+    const { section, queries, answer } = await read(requests(120), (n) => own(n === 110 ? 'results_ready' : 'not_received'), {
+      routes: (_patient, ids) => {
+        reads += 1;
+        if (reads === 2) throw Object.assign(new Error('fictional timeout'), { code: '57014' });
+        return [{ order_id: ids[0]!, summary: route() }];
+      } });
+    // The newest keep their routes, and the first is finished by its own; the older ones stay waiting, not known.
+    expect(places(section.items)).toEqual(Array.from({ length: 50 }, (_, n) => n + 1));
+    expect(section.items.map((item) => 'orderRoute' in item)).toEqual(Array.from({ length: 50 }, (_, n) => n + 1 < 50));
+    expect(places(section.finished.items).sort((a, b) => a - b)).toEqual([0, 110]);
+    expect(section).toMatchObject({ finishedKnown: false, allRead: true, more: true });
+    expect(savepoints(queries)).toEqual(['savepoint', 'release', 'savepoint', 'rollback']);
+    expect(answer.leftOut).toEqual([]);
+  });
+
+  it('does not start the second route read when the first one failed, and still answers the chart', async () => {
+    const { section, queries } = await read(requests(120), (n) => own(n === 5 ? 'results_ready' : 'not_received'), {
+      routes: () => { throw Object.assign(new Error('fictional timeout'), { code: '57014' }); } });
+    expect(routeReads(queries)).toEqual([50]);
+    expect(section.items.some((item) => 'orderRoute' in item)).toBe(false);
+    // The own laboratory's finished ones are still apart.
+    expect(places(section.finished.items)).toEqual([5]);
+    expect(section.finishedKnown).toBe(false);
+  });
+
+  it('keeps fromMergedRecord on a linked record\'s request in both lists, and its patient in neither', async () => {
+    const source = '123e4567-e89b-42d3-a456-426614174114';
+    const { section, queries } = await read(requests(60, (n) => (n % 2 ? { requestPatientId: source, fromMergedRecord: true }
+      : { requestPatientId: patientId })), (n) => own(n === 1 ? 'results_ready' : 'received'), { sourcePatientIds: [source] });
+    expect(section.finished.items).toEqual([expect.objectContaining({ id: at(1), fromMergedRecord: true })]);
+    expect(section.items.slice(0, 2).map((item) => item.fromMergedRecord)).toEqual([false, false]);
+    expect(section.items[2]).toMatchObject({ id: at(3), fromMergedRecord: true });
+    expect(JSON.stringify(section)).not.toContain('requestPatientId');
+    // Both reads ask each record's requests under that record.
+    expect(queries.filter((query) => query.sql.includes('ehr.order_route_summaries'))
+      .map((query) => [query.values[1], (query.values[2] as string[]).length]))
+      .toEqual([[patientId, 25], [source, 25], [patientId, 5], [source, 5]]);
   });
 });
