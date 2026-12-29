@@ -6,7 +6,8 @@
 // steps 2, 3 and 4 refuse in the same words and step 5 finds the columns and functions missing. Either way nothing
 // outside the session's pg_temp is made or changed (commercial.bills keeps its columns and its file), and the file
 // then applies in one transaction (psql --single-transaction with ON_ERROR_STOP, as the runbook says). Last, the
-// header's undo beside a session that has read a facility, and the runbook's put-back beside a payment under way.
+// header's undo beside a session that has read a facility, and the runbook's put-back: as a role that is only a member
+// of the owner role, and beside a payment under way.
 //
 // Runs only when HID_BUSY_CASE_ADMIN_URL names a superuser of a disposable PostgreSQL 16 with pgvector, and needs psql
 // (HID_PSQL, else psql on PATH); skipped otherwise, so a run without a database is unchanged. It makes its own database
@@ -62,6 +63,7 @@ test('0183 run by plain psql outside one transaction refuses at each step and le
   const suffix = randomBytes(5).toString('hex');
   const database = `${prefix}_${number}_${suffix}`;
   const migrator = `${prefix}_migrator_${suffix}`;
+  const ownerMember = `${prefix}_member_${suffix}`;
   const password = randomBytes(18).toString('hex');
   const admin = new pg.Client({ connectionString: adminUrl });
   await admin.connect();
@@ -171,8 +173,7 @@ test('0183 run by plain psql outside one transaction refuses at each step and le
       { code: '42P07', message: `relation "bill_payers_before_undo_${number}" already exists` });
     await owner.query('rollback');
     assert.deepEqual({ ...await state(), bills_file: '' }, { ...applied, bills_file: '' });
-    // The runbook's put-back beside a payment under way on one of the bills: it waits for the payment and then leaves
-    // that bill as it is and in the copy, because the receipt names the patient. Made-up rows, without triggers and keys.
+    // The runbook's put-back. Made-up rows, without triggers and keys.
     const runbook = await readFile(path.resolve(scripts, '../../../docs/MIGRATION_RUNBOOK.md'), 'utf8');
     const putBack = /^do \$payers\$\n.*?^\$payers\$;$/ms.exec(runbook)[0];
     const id = (n) => `b1830000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -187,6 +188,27 @@ test('0183 run by plain psql outside one transaction refuses at each step and le
       insert into commercial.bill_payers_before_undo_${number} (bill_id, facility_id, payer_kind, payer_hmo_id,
         payer_hmo_reference, copied_at)
       select bill.id, bill.facility_id, 'hmo', '${hmo}', 'NHIA/PAY/01', clock_timestamp() from commercial.bills bill`);
+    const payers = async () => (await setup.query(`select bill.number, bill.payer_kind, bill.payer_hmo_reference as reference,
+        bill.row_version::int as version,
+        exists (select 1 from commercial.bill_payers_before_undo_${number} kept where kept.bill_id = bill.id) as kept
+      from commercial.bills bill order by bill.number`)).rows;
+    const asPatient = await payers();
+    assert.deepEqual(asPatient.map((bill) => [bill.number, bill.payer_kind, bill.kept]),
+      [['B-900001', 'patient', true], ['B-900002', 'patient', true]]);
+    // As a login that is only a member of the owner role: it may read the copy but sees no bill, so the block refuses at
+    // the first one, and nothing changed. Without that check it ended without an error and with nothing put back.
+    await admin.query(`create role ${ownerMember} login nosuperuser nobypassrls password '${password}' in role ${migrator}`);
+    const { client: asMember } = await connect(ownerMember, password);
+    assert.equal((await asMember.query(`select count(*)::int as kept from commercial.bill_payers_before_undo_${number}`))
+      .rows[0].kept, 2);
+    await assert.rejects(asMember.query(`begin; ${putBack} commit;`), { code: 'P0001', message: `payers: ${ownerMember} cannot see `
+      + `bill ${paying}: run this as the owner of schema commercial; nothing changed` });
+    await asMember.query('rollback');
+    assert.deepEqual(await payers(), asPatient);
+    // As the owner, beside a payment under way on one of the bills: it waits for the payment, then leaves that bill as it
+    // is and in the copy, because the receipt names the patient, and says how many it put back and how many it left.
+    const notices = [];
+    owner.on('notice', (notice) => notices.push(notice.message));
     await setup.query('begin');
     await setup.query(`insert into commercial.payments (facility_id, bill_id, method, status, amount_kobo,
         received_by_membership_id, received_at, till_day_id, receipt_number, idempotency_key, request_sha256)
@@ -204,16 +226,15 @@ test('0183 run by plain psql outside one transaction refuses at each step and le
     }
     await setup.query('commit');
     assert.equal(await back, 'done');
-    assert.deepEqual((await setup.query(`select bill.number, bill.payer_kind, bill.payer_hmo_reference as reference,
-        exists (select 1 from commercial.bill_payers_before_undo_${number} kept where kept.bill_id = bill.id) as kept
-      from commercial.bills bill order by bill.number`)).rows,
-    [{ number: 'B-900001', payer_kind: 'patient', reference: null, kept: true },
-      { number: 'B-900002', payer_kind: 'hmo', reference: 'NHIA/PAY/01', kept: false }]);
+    assert.deepEqual((await payers()).map((bill) => [bill.number, bill.payer_kind, bill.reference, bill.kept]),
+      [['B-900001', 'patient', null, true], ['B-900002', 'hmo', 'NHIA/PAY/01', false]]);
+    assert.deepEqual(notices, ['payers: 1 put back, 1 left in the copy']);
     process.stdout.write(`# ${number} under plain psql: ${plain.errors.length} refusals without ON_ERROR_STOP, `
       + `${stopped.errors.length} with it, nothing changed; applied with --single-transaction\n`);
   } finally {
     for (const client of clients) await client.end().catch(() => {});
     await admin.query(`drop database if exists ${database} with (force)`).catch(() => {});
+    await admin.query(`drop role if exists ${ownerMember}`).catch(() => {});
     await admin.query(`drop role if exists ${migrator}`).catch(() => {});
     await admin.end();
     await rm(before, { recursive: true, force: true });

@@ -15253,7 +15253,8 @@ counter sale's bill and the receipt's `bill`, all `commercial.bill_json`) gains
   (optional, must match) }` or `{ "kind": "hmo", "hmoId", "reference" }`, with
   `expectedVersion`. Answers the bill (200). 400 `VALIDATION_FAILED` (`field:
   payer`) for any other key or shape, and for an HMO reference with fewer than three
-  letters or digits (white space and characters nobody sees do not count); 404 `HMO_NOT_FOUND` (not one of this
+  letters or digits (the plain letters A to Z, large or small, and the digits 0 to 9; letters with marks, white space
+  and characters nobody sees do not count); 404 `HMO_NOT_FOUND` (not one of this
   facility's active HMOs; "This was not found at this facility."); 409
   `PAYER_NOT_REFERRED`; 409 `PAYER_LOCKED` ("Money was recorded on this bill, so
   who pays it cannot change now.") once any payment of any method and status (a
@@ -15288,8 +15289,9 @@ counter sale's bill and the receipt's `bill`, all `commercial.bill_json`) gains
   /commercial/bills` with a payer, answer 503 `BILLING_UNAVAILABLE`; the latter
   checks for the payer command in the same transaction before making the bill,
   so a payer is never dropped by 0159's `bill_create`. An older ehr-api image on
-  this schema answers 404 to the payer route and 503 to the refusals it does not
-  know (`PAYER_NOT_REFERRED`, `PAYER_LOCKED`, `PAYER_DIFFERS`, and 0184's two), but
+  this schema answers 404 to the payer route and 503 to the refusals of a new bill
+  that it does not know (`HMO_NOT_FOUND`, `PAYER_NOT_REFERRED`, `PAYER_DIFFERS`,
+  and 0184's two; never `PAYER_LOCKED`, which only the payer route gives), but
   passes the `payer` of a new bill on. So the website's payer choice, and its
   "Take payment" on a referred test, go back before that image does (runbook,
   "Before 0183"). pharmacy-api, lab-api and
@@ -15313,12 +15315,13 @@ counter sale's bill and the receipt's `bill`, all `commercial.bill_json`) gains
   `billing.bill.create`, so it refuses after 0183; its suite puts 0183's bodies
   back before it runs 0182 as written. The runbook's "Before 0183" has the
   pre-sign count and the release.
-Tests: `services/ehr-api/database/tests/billing-payer.integration.sql` (115
+Tests: `services/ehr-api/database/tests/billing-payer.integration.sql` (119
 cases), `runtime-roles.integration.sql` (the payer command's grants),
 `services/ehr-api/scripts/dry-run-attempts.test.mjs` (its busy refusals and
 header undo), `services/ehr-api/scripts/billing-payer-one-transaction.test.mjs`
-(plain `psql -f` leaves nothing, and the undo refuses at once while a facility is
-being read; against a disposable server) and ehr-api
+(plain `psql -f` leaves nothing, the undo refuses at once while a facility is
+being read, and the runbook's put-back of the payers refuses a login that is only
+a member of the owner role; against a disposable server) and ehr-api
 `src/commercial/commercial-payer.spec.ts`.
 
 **0184: referred tests (Billing 2c, the referred-test functions; owner answers 1, 2 and 6 of 4 December 2026, #258
@@ -15412,8 +15415,9 @@ names the patient only while the referral is open.
   bill). Every field it had stays as it was, and the sums still count every open bill whoever pays it, so a page that
   reads neither new field shows what it showed. A page that says "Patients who owe" should show the payer where it is
   not the patient, and call a bill with no patient a counter sale only when `patientWithheld` is `false`. The bills with
-  no patient come in one group on page 1, however many they are (about 280 bytes a bill), so a page should not show them
-  all at once. As since 0159, `bills`, `dueKobo` and `oldestDays` can be `null` for a patient whose last open bill is
+  no patient come in one group, which is never split over pages: it comes whole on the page where the oldest of them puts
+  it (the groups are listed by their oldest open bill, 25 a page). That is not always page 1, so do not look for it there
+  only. However many they are (about 280 bytes a bill), they come together, so a page should not show them all at once. As since 0159, `bills`, `dueKobo` and `oldestDays` can be `null` for a patient whose last open bill is
   paid while the list is read; a page should leave that patient out.
 - **Free text stays (tell staff).** Text that staff typed on the bill (a line's note, a transfer's reference, a paper
   receipt number) is answered as typed after the referral closes too. So staff must not type a patient's name there.

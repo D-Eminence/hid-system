@@ -880,8 +880,9 @@ either applier kind; a table many times larger takes longer to validate, and eve
   website's payer choice. An older ehr-api image works on 0183's schema unchanged (it passes the bill through, with
   `payer`).
 - **Going back in ehr-api** (0183 and 0184 alike). An older image answers 404 to the payer route and 503
-  `BILLING_UNAVAILABLE` to the five refusals it does not know (`PAYER_NOT_REFERRED`, `PAYER_LOCKED`, `PAYER_DIFFERS`,
-  `REFERRAL_CLOSED`, `WORK_ITEM_ALREADY_BILLED`), which staff would read as "billing is down". So first take back the
+  `BILLING_UNAVAILABLE` to the five refusals of a new bill that it does not know (`HMO_NOT_FOUND`, `PAYER_NOT_REFERRED`,
+  `PAYER_DIFFERS`, `REFERRAL_CLOSED`, `WORK_ITEM_ALREADY_BILLED`), which staff would read as "billing is down"
+  (`PAYER_LOCKED` cannot happen there: only the payer route gives it). So first take back the
   website's payer choice and its "Take payment" on a referred test, then the image, and go back to an image that has
   hid-system#478. The database can stay as it is; an undo, if one is needed, comes last (0184's, then 0183's).
 - **With other files:** ADT-1's admission charges (the inpatient sprint's `0172_inpatient_admission_charges.sql`,
@@ -907,19 +908,24 @@ to be applied again.
 audit rows (`commercial.bill.payer-set`) stay too, but never name the reference. The copy belongs to the owner of schema
 `commercial` and nobody else may read it. It holds patients' HMO numbers, so do not leave it longer than needed. After
 0183 is applied again, put the payers back as the owner of schema `commercial`, in one transaction (`begin;`, this block,
-`commit;`):
+`commit;`). Do this directly after 0183 is applied again, before the website offers another payer: a payer set back to
+the patient in between is replaced by the one in the copy.
 
 ```sql
 do $payers$
 declare
   kept record;
   patient_value uuid;
+  back integer := 0;
 begin
   for kept in select * from commercial.bill_payers_before_undo_0183 order by facility_id, bill_id loop
     -- The bills and payments show their owner one facility at a time.
     perform set_config('app.facility_id', kept.facility_id::text, true);
     -- A payment under way holds the bill: wait for it, so that the next statement sees it.
     perform 1 from commercial.bills bill where bill.id = kept.bill_id for update;
+    if not found then
+      raise exception 'payers: % cannot see bill %: run this as the owner of schema commercial; nothing changed', current_user, kept.bill_id;
+    end if;
     update commercial.bills bill
        set payer_kind = kept.payer_kind, payer_facility_id = kept.payer_facility_id, payer_hmo_id = kept.payer_hmo_id,
            payer_hmo_reference = kept.payer_hmo_reference, row_version = bill.row_version + 1, updated_at = clock_timestamp()
@@ -932,18 +938,35 @@ begin
         jsonb_build_object('from', 'patient', 'to', kept.payer_kind, 'payerFacilityId', kept.payer_facility_id,
           'hmoId', kept.payer_hmo_id, 'by', 'system'), 'hid-billing');
       delete from commercial.bill_payers_before_undo_0183 copy where copy.bill_id = kept.bill_id;
+      back := back + 1;
     end if;
   end loop;
+  raise notice 'payers: % put back, % left in the copy', back, (select count(*) from commercial.bill_payers_before_undo_0183);
 end
 $payers$;
 ```
 
 It takes each payer that is back out of the copy and writes one audit row for it, by the system. A payment under way on
-one of the bills makes it wait, and it holds each bill until `commit;`, so commit at once. What is left in the copy
-is a bill that took a payment since the undo (its receipt names the patient) or that has another payer by now; the
-owner decides about those. Then drop the copy: `drop table commercial.bill_payers_before_undo_0183;`. The undo does not write
-over an earlier copy: it stops while the table is there (42P07, "already exists"), nothing changed. To put back one
-payer alone, use the payer route while nothing is paid on the bill, with the reference from the copy.
+one of the bills makes it wait, and it holds each bill until `commit;`, so commit at once.
+- At its end it says two numbers: `payers: <n> put back, <n> left in the copy`. Do not drop the copy before you have read
+  them.
+- If it stops with "cannot see bill", nothing changed: the login is not the owner of schema `commercial` itself (a login
+  that is only a member of the owner role sees no bill). Run it again as the owner.
+- If it stops with 40P01 (deadlock detected), nothing changed: run it again.
+
+What is left in the copy is a bill that took a payment since the undo (its receipt names the patient) or that has
+another payer by now; the owner decides about those. To list them:
+
+```sql
+select bill_id, facility_id, payer_kind, copied_at from commercial.bill_payers_before_undo_0183 order by facility_id, bill_id;
+```
+
+Do not join it with the bills: the owner sees them one facility at a time and would get no rows. The payer of a bill that
+took a payment cannot change any more, but the HMO's cover can still be recorded, with the reference from the copy.
+
+When nothing in the copy is needed any more, drop it: `drop table commercial.bill_payers_before_undo_0183;`. The undo does
+not write over an earlier copy: it stops while the table is there (42P07, "already exists"), nothing changed. To put back
+one payer alone, use the payer route while nothing is paid on the bill, with the reference from the copy.
 
 ## Before 0184: referred tests (pre-sign count, release, undo)
 
@@ -1018,8 +1041,8 @@ Record the time and both counts in the schema declaration's evidence. Measured o
 or validated, so it does not grow with the data. Outstanding (R6) at a facility with 5,000 open lab bills of closed
 referrals took 243-283 ms with a superuser owner and 371-390 ms with an owner like production's, the same from the
 first call to the seventh on one connection; with 14,000, 699-763 ms. The answer is large there: the bills with no
-patient come in one group on page 1, 1.3 MB for 4,643 bills (0.7 MB before the payer was added), so a page should not
-show the whole group at once.
+patient come in one group, whole, on the page where the oldest of them puts it (not always page 1), 1.3 MB for 4,643
+bills (0.7 MB before the payer was added), so a page should not show the whole group at once.
 
 **Which laboratories start billing referred tests in the first minute.** That needs saved payment settings and a price
 for the test's code. This block only reads. Its answer names facilities, so it goes to the owner and stays with the
@@ -1090,6 +1113,6 @@ rollback;
 file's header (the lock step, then one block: step 3's edits applied backwards, each body md5-checked against 0159's,
 0162's and 0183's, the two helpers dropped; no row). `services/ehr-api/database/tests/billing-referred-tests.integration.sql`
 runs that undo word for word, and `dry-run-attempts.test.mjs` checks that it is the header's. Bills made since stay
-as they are (ordinary bills and lines). A bill list or a payment running at that moment may fail once; it can be sent
-again. No `runtime-grants.sql` change and no bootstrap. Run 0184's undo before
+as they are (ordinary bills and lines). Any billing request running at that moment can fail once (a list, one bill, a
+new bill, a payment); it can be sent again. No `runtime-grants.sql` change and no bootstrap. Run 0184's undo before
 0183's. The ledger row stays unless 0184 is to be applied again.

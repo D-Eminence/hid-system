@@ -63,6 +63,8 @@
 --      tables' definitions and rows, and every other function, compared
 --      before and after); a second run answers "0183: already applied", and a
 --      run after a change to what it made answers "not in the reviewed state".
+--      The runbook's put-back of the payers, word for word: refused for a role
+--      that is only a member of the owner role, and run as the owner.
 -- After an ownership transfer (the rehearsal's non-superuser definer check),
 -- the Billing tables' facility_owner_rows policies name the old owner; inside
 -- this transaction only, each such policy is re-pointed to its table's
@@ -1526,20 +1528,23 @@ select pg_temp.note(:'b188_d', 'D3 the bill made and paid before 0183 reads the 
 select pg_temp.ehr('d:late', 13, format($s$select commercial.payment_record(%L, '{"method":"cash","amountKobo":100000}', null, %L, %L)$s$,
          pg_temp.v('c11a')->'bill'->>'id', pg_temp.k('d:late'), pg_temp.h('d:late'))) as b188_late \gset
 select set_config('app.facility_id', '', true) as nowhere \gset
-savepoint put_back;
-set local role :"b188_owner";
-\set ON_ERROR_STOP off
+-- The block is kept in a variable, so that both runs below use the same text.
+select $b188$
 -- The runbook's put-back, word for word (dry-run-attempts.test.mjs compares them):
 do $payers$
 declare
   kept record;
   patient_value uuid;
+  back integer := 0;
 begin
   for kept in select * from commercial.bill_payers_before_undo_0183 order by facility_id, bill_id loop
     -- The bills and payments show their owner one facility at a time.
     perform set_config('app.facility_id', kept.facility_id::text, true);
     -- A payment under way holds the bill: wait for it, so that the next statement sees it.
     perform 1 from commercial.bills bill where bill.id = kept.bill_id for update;
+    if not found then
+      raise exception 'payers: % cannot see bill %: run this as the owner of schema commercial; nothing changed', current_user, kept.bill_id;
+    end if;
     update commercial.bills bill
        set payer_kind = kept.payer_kind, payer_facility_id = kept.payer_facility_id, payer_hmo_id = kept.payer_hmo_id,
            payer_hmo_reference = kept.payer_hmo_reference, row_version = bill.row_version + 1, updated_at = clock_timestamp()
@@ -1552,11 +1557,40 @@ begin
         jsonb_build_object('from', 'patient', 'to', kept.payer_kind, 'payerFacilityId', kept.payer_facility_id,
           'hmoId', kept.payer_hmo_id, 'by', 'system'), 'hid-billing');
       delete from commercial.bill_payers_before_undo_0183 copy where copy.bill_id = kept.bill_id;
+      back := back + 1;
     end if;
   end loop;
+  raise notice 'payers: % put back, % left in the copy', back, (select count(*) from commercial.bill_payers_before_undo_0183);
 end
 $payers$;
 -- The end of the runbook's put-back.
+$b188$ as b188_put_back \gset
+-- A role that is only a member of the owner role: the bills' row security names the owner itself, so the member reads the
+-- copy but sees no bill, and the block says so at the first one instead of ending with nothing put back. That nothing
+-- changes when this happens in a transaction of its own is in scripts/billing-payer-one-transaction.test.mjs.
+\set b188_name 'D3 a role that is only a member of the owner role sees no bill, and the put-back refuses at the first one'
+\if :b188_session_super
+select format('P0001 payers: b188_member cannot see bill %s: run this as the owner of schema commercial; nothing changed',
+              kept.bill_id) as b188_expected
+  from commercial.bill_payers_before_undo_0183 kept order by kept.facility_id, kept.bill_id limit 1 \gset
+savepoint as_member;
+create role b188_member in role :"b188_owner";
+set local role b188_member;
+\set LAST_ERROR_SQLSTATE 00000
+\set LAST_ERROR_MESSAGE 'ran to its end'
+\set ON_ERROR_STOP off
+:b188_put_back
+\set ON_ERROR_STOP on
+rollback to savepoint as_member;
+select pg_temp.note(:'b188_d', :'b188_name', :'b188_expected', :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE')
+  as b188_d \gset
+\else
+select pg_temp.note(:'b188_d', :'b188_name', 'not run: no superuser', 'not run: no superuser') as b188_d \gset
+\endif
+savepoint put_back;
+set local role :"b188_owner";
+\set ON_ERROR_STOP off
+:b188_put_back
 \set ON_ERROR_STOP on
 \if :ERROR
 rollback to savepoint put_back;
