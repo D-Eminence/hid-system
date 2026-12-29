@@ -602,13 +602,14 @@ try {
     ]) {
       const withheld=await withheldIf(change),listed=await listedIf(change);
       assert.equal(withheld,heldBack,`The patient's page ${heldBack?'holds back':'shows'} ${why}`);
-      assert.deepEqual(listed,heldBack?[{sensitive:true,critical:false}]:[],
+      assert.deepEqual(listed,heldBack?[{sensitive:true,critical:false,earlierVersion:false}]:[],
         `The clinician's list ${heldBack?'offers':'leaves out'} ${why}, as the patient's page ${heldBack?'holds it back':'shows it'}`);
     }
     assert.deepEqual(await listedIf(`update lab.result_revisions set abnormal_flag='critical_candidate',unit='HIV-1 RNA copies/mL' where ${labRevision}`),
-      [{sensitive:true,critical:true}],'A critical result whose unit names the test is listed as both');
+      [{sensitive:true,critical:true,earlierVersion:false}],'A critical result whose unit names the test is listed as both');
     // The review of d5f1d19f (F3): the list reads the version it lists, as the patient's page gates the last released
-    // version, so a version that is not the listed one changes nothing. The fixture's result has version 1 and its
+    // version, so a version that was never released changes nothing (one that was released before it does: 0180, D-B;
+    // lab-result-hold-runtime-checks.mjs, below). The fixture's result has version 1 and its
     // correction, version 2, which is the one released. In the last two cases version 1 is the one released (its
     // release and verification are moved to it) and version 2 is a correction still waiting, so the list shows version 1.
     const labRevision1="result_id='f2000000-0000-4000-8000-000000000002' and version=1";
@@ -618,7 +619,7 @@ try {
     const ordinaryValue="result_type='text',numeric_value=null,unit=null,text_value='Malaria parasite seen (++)'";
     for(const [change,version,heldBack,why] of [
       [`update lab.result_revisions set ${testValue} where ${labRevision1}`,2,false,
-        'an earlier version whose value names the test, when the released version is ordinary'],
+        'an earlier version, never released, whose value names the test, when the released version is ordinary'],
       [`update lab.result_revisions set ${testValue} where ${labRevision};update lab.result_revisions set ${ordinaryValue} where ${labRevision1}`,
         2,true,'a released version whose value names the test, when the earlier version is ordinary'],
       [`${releasedVersion1}update lab.result_revisions set ${testValue} where ${labRevision1};
@@ -630,7 +631,7 @@ try {
     ]) {
       const withheld=await withheldIf(change),listed=await listedIf(change,true);
       assert.equal(withheld,heldBack,`The patient's page ${heldBack?'holds back':'shows'} ${why}`);
-      assert.deepEqual(listed,heldBack?[{version,sensitive:true,critical:false}]:[],
+      assert.deepEqual(listed,heldBack?[{version,sensitive:true,critical:false,earlierVersion:false}]:[],
         `The clinician's list ${heldBack?`offers version ${version} of`:'leaves out'} ${why}, as the patient's page ${heldBack?'holds it back':'shows it'}`);
     }
     // Joined patient records (0175; 0180's D-C), with lab-api's own code as the restricted Lab login (set as its role), in
@@ -651,8 +652,8 @@ try {
       await admin.query(`insert into identity.patient_merges(id,facility_id,source_patient_id,target_patient_id,requested_by_account_id,
         requested_by_membership_id,reason,status,request_idempotency_key,request_sha256,decided_by_account_id,decided_by_membership_id,decided_at,
         decision_reason,decision_idempotency_key,decision_request_sha256,merged_at,undo_until)
-        values($1,$6,$2,$3,$4,$5,'Synthetic duplicate record','merged','synthetic-merge-request-key',repeat('a',64),$4,$5,clock_timestamp(),
-        'Synthetic duplicate record','synthetic-merge-decision-key',repeat('b',64),clock_timestamp(),clock_timestamp()+interval '30 days')`,
+        values($1,$6,$2,$3,$4,$5,'Synthetic duplicate record','merged','synthetic-merge-request-key',repeat('a',64),$4,$5,now(),
+        'Synthetic duplicate record','synthetic-merge-decision-key',repeat('b',64),now(),now()+interval '30 days')`,
         [link,labPatient,kept,...member]);
       await admin.query(`insert into identity.consent_grants(id,patient_id,staff_id,account_id,membership_id,facility_id,scope,status,reason,starts_at,
         expires_at,break_glass,purpose_of_use) values(gen_random_uuid(),$1,'30000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000001',
@@ -827,7 +828,11 @@ try {
   // A busy laboratory's work list: over 1,000 work items, read as lab-api reads it, within its 15-second limit.
   const {labWorkListRuntimeChecks}=await import('./lab-work-list-runtime-checks.mjs');
   const labWorkList=await labWorkListRuntimeChecks({admin,connect,password});
-  console.log(JSON.stringify({passed:true,restricted_login:true,legacy_checks:15,labWorkList,
+  // A corrected result keeps its hold: the patient's page, the clinicians' list and ehr-api's policy against the rule,
+  // over some hundreds of made-up results.
+  const {labResultHoldRuntimeChecks}=await import('./lab-result-hold-runtime-checks.mjs');
+  const labResultHold=await labResultHoldRuntimeChecks({admin});
+  console.log(JSON.stringify({passed:true,restricted_login:true,legacy_checks:15,labWorkList,labResultHold,
     evidence_checks:['typed imports','patient-reported provenance','draft exclusion','cross-patient vectors','restricted Lab released results',
       'Lab results from finished visits only','discussed mark on sensitive and critical results','QA Hospital marks and QA Patient One\'s chat (A5)',
       'staff Lab patient and facility isolation','exact result invalidation','server-set record origin','sensitive and name-only requests withheld',
@@ -836,6 +841,7 @@ try {
       'a kanjamau diagnosis withheld','antenatal panel and pregnancy test ranges withheld',
       'the clinician\'s list offers a result held back only by its own text, exactly when the patient\'s page holds it back',
       'the clinician\'s list reads the version it lists, released or not the latest',
+      'a corrected result keeps its hold: the page, the list and ehr-api\'s policy agree over many made-up results',
       'a merged record\'s held result: found and marked on the kept record\'s chart, never on the kept patient\'s page, withdrawn by the undo'],
     conversation_checks:['bounded context','patient isolation','clear generation','current source bindings','stale inherited reply withheld'],customer_data:false}));
 } finally {

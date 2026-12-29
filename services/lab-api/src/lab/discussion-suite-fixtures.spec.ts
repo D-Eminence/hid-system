@@ -27,7 +27,9 @@ const SUITE = readFileSync(join(__dirname, '../../../ehr-api/database/tests/lab-
 const PROSE = SUITE.replace(/\n--\s*/g, ' ');
 
 interface Chain { n: string; flag: string; name: string; nameOnly: boolean }
-const chains: Chain[] = [...SUITE.matchAll(/^select pg_temp\.lrd_chain\(([^;)]*)\)(?:\s*from generate_series[^;]*)?;$/gm)].map(([, args]) => {
+// Section 7d makes its chains in a function (run twice), so their lines begin with perform; it gives their later versions
+// and flags itself (lrd_versions), and the ones made in its loop are Haemoglobin.
+const chains: Chain[] = [...SUITE.matchAll(/^(?:select| +perform) pg_temp\.lrd_chain\(([^;)]*)\)(?:\s*from generate_series[^;]*)?;$/gm)].map(([, args]) => {
   const parts = args!.split(',').map((part) => part.trim());
   const unquote = (value: string) => /^'(.*)'$/.exec(value)?.[1] ?? value;
   return { n: parts[0]!, flag: unquote(parts[9]!), name: unquote(parts[11]!), nameOnly: parts[13] === 'true' };
@@ -81,7 +83,7 @@ describe('0180\'s suite fixtures: the sensitive ones are gated by lab-api and eh
     const { system, code } = codes(critical[0]!);
     expect(isGatedLabResult('Potassium', code, system, 'critical_candidate')).toEqual({ sensitive: false, critical: true });
     expect(sqlGated('Potassium', code, system, 'critical_candidate')).toBe(true);
-    expect(PATIENT_SELF_LAB_QUERY).toContain(' or v.abnormal_flag=\'critical_candidate\') gated');
+    expect(PATIENT_SELF_LAB_QUERY).toContain(' or v.abnormal_flag=\'critical_candidate\'\n or earlier.held is not null) gated');
     expect(isSensitiveTest('Potassium', code, system)).toBe(false);
   });
 
@@ -89,7 +91,7 @@ describe('0180\'s suite fixtures: the sensitive ones are gated by lab-api and eh
     const sensitive = new Set([...PROSE.matchAll(/"([^"]+)"\s*\(?\d+\)?;?\s*\(?a sensitive name/g)].map(([, name]) => name));
     const ordinary = chains.filter((chain) => !sensitive.has(chain.name));
     expect(new Set(ordinary.map((chain) => chain.name))).toEqual(new Set(['Haemoglobin', 'Routed Test 7', 'Routed Test 8',
-      'Routed Test 13', 'Routed Test 15', 'Potassium', 'Full blood count']));
+      'Routed Test 13', 'Routed Test 15', 'Routed Test 58', 'Routed Test 59', 'Routed Test 60', 'Potassium', 'Full blood count']));
     for (const chain of ordinary.filter((candidate) => !candidate.nameOnly)) {
       const { system, code } = codes(chain);
       expect([chain.n, isGatedLabResult(chain.name, code, system, 'normal')]).toEqual([chain.n, { sensitive: false, critical: false }]);
@@ -103,7 +105,7 @@ describe('0180\'s suite fixtures: the sensitive ones are gated by lab-api and eh
       isSensitiveTest('Full blood count', null, null)]).toEqual([{ sensitive: true, critical: false }, true, false]);
     expect([isGatedLabResult('Full blood count', '718-7', 'http://loinc.org', 'normal').sensitive,
       sqlGated('Full blood count', '718-7', 'http://loinc.org', 'normal')]).toEqual([false, false]);
-    for (const n of ['7', '8', '13', '15'])
+    for (const n of ['7', '8', '13', '15', '58', '59', '60'])
       expect(isSensitiveTest(`Routed Test ${n}`, '718-7', 'http://loinc.org') || isGatedLabResult(`Routed Test ${n}`, '718-7',
         'http://loinc.org', 'normal').sensitive).toBe(false);
   });

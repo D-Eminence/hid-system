@@ -390,10 +390,13 @@ test('0180\'s two busy refusals, read from the file, name its tables and are ret
   const file = '0180_lab_result_discussions.sql';
   const refusals = await busyRefusalsOf(file);
   const tables = 'lab.work_items or a table 0180 locks (its Lab, EHR, identity, role and audit tables, or their indexes)';
+  // Once 0179 is in, the release's declaration (it names both files) no longer fits: each refusal says what must be signed.
+  const declaration = 'if 0179 is already applied, a new declaration naming 0180 and runtime-grants.sql must be signed '
+    + 'before the release is run again';
   assert.deepEqual(refusals, [
-    `0180: ${tables} is busy, and this transaction already holds an earlier migration's locks, so it does not wait; `
-      + `nothing applied; ${tail}`,
-    `0180: ${tables} stayed busy for 5 seconds; nothing applied; ${tail}`,
+    `0180: ${declaration}; ${tables} is busy, and this transaction already holds an earlier migration's locks, `
+      + `so it does not wait; nothing applied; ${tail}`,
+    `0180: ${declaration}; ${tables} stayed busy for 5 seconds; nothing applied; ${tail}`,
   ]);
   for (const message of refusals) {
     assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55P03', message))), true, message);
@@ -407,6 +410,27 @@ test('0180\'s two busy refusals, read from the file, name its tables and are ret
   const pending = '0180: the permission lab.result.discuss is already there (a row of auth.permissions or '
     + 'auth.role_permissions); nothing applied';
   assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55000', pending))), false);
+});
+
+// The owner asks production the runbook's question before signing, so it must be the check 0180 makes under its locks
+// (section 1b): the same roles, the same two permissions, and code for code the same lists.
+test('the runbook\'s question about the doctor and clinician roles asks what 0180 checks', async () => {
+  const sql = await readFile(path.join(scripts, '../database/migrations/0180_lab_result_discussions.sql'), 'utf8');
+  const runbook = await readFile(path.join(scripts, '../../../docs/MIGRATION_RUNBOOK.md'), 'utf8');
+  const question = /```sql\n(with wanted\(role_code, codes\) as [\s\S]*?) as in_the_way from problem;\n```/.exec(runbook)?.[1];
+  assert.ok(question, 'the runbook has the question');
+  const check = sql.slice(sql.indexOf('-- 1b. Under section 1\'s locks'), sql.indexOf('perform set_config(\'hid.m0180_roles_before\''));
+  const lists = (text) => Object.fromEntries([...text.matchAll(/\('(doctor|clinician)',(?: '[0-9a-f]{32}',)?\s*array\[([^\]]*)\]\)/g)]
+    .map(([, role, codes]) => [role, [...codes.matchAll(/'([^']+)'/g)].map(([, code]) => code)]));
+  assert.deepEqual(Object.keys(lists(check)).sort(), ['clinician', 'doctor']);
+  assert.deepEqual(lists(question), lists(check));
+  const words = (text) => text.replace(/\s+/g, ' ');
+  for (const part of ['role_row.active', "permission_row.code = 'lab.result.released.read' and permission_row.active",
+    "exists (select 1 from auth.permissions permission_row where permission_row.code = 'lab.result.discuss') "
+      + "or exists (select 1 from auth.role_permissions grant_row where grant_row.permission_code = 'lab.result.discuss')"])
+    for (const [where, text] of [['0180', check], ['the runbook', question]]) assert.ok(words(text).includes(part), `${where}: ${part}`);
+  // It reads only: one statement, a SELECT.
+  assert.doesNotMatch(question.replace(/'[^']*'/g, "''"), /;|\b(insert|update|delete|lock|create|drop|alter|grant|revoke)\b/i);
 });
 
 test('0180 locks, NOWAIT, every table it opens before it opens one, and lab.work_items last', async () => {

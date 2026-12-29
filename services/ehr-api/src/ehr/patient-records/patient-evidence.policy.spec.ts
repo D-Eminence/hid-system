@@ -22,8 +22,10 @@ const profile: PatientProfileInput = { firstName: 'Adaeze', lastName: 'Okafor', 
 const today = new Date('2026-10-05T09:00:00.000Z');
 const encounterId = '60000000-0000-4000-8000-000000000001';
 let n = 0;
-const record = (kind: SourceKind, fields: Record<string, unknown>, extra: Partial<Evidence> & { originHint?: string } = {}) => {
+// A Lab result says whether an earlier released version was held, as lab-api sends it (0180): none was, unless the test says so.
+const record = (kind: SourceKind, given: Record<string, unknown>, extra: Partial<Evidence> & { originHint?: string } = {}) => {
   n += 1;
+  const fields = kind === 'lab_result' ? { _earlierHeld: false, ...given } : given;
   return evidence({ kind, id: `22222222-2222-4222-8222-${String(n).padStart(12, '0')}`, version: '1', title: `Synthetic ${kind}`,
     recordedAt: '2026-10-01T10:00:00.000Z', effectiveAt: null, provenance: 'Synthetic provenance', quality: 'recorded',
     ...extra, fields });
@@ -1766,6 +1768,41 @@ describe('"Discussed with the patient": the mark on Lab results (0180)', () => {
     expect(kept.fields.recordedFlag).toBe('critical_candidate');
     expect(clean([lab('Haemoglobin', { recordedFlag: 'low' }), lab('Haemoglobin', { recordedFlag: 'high', _discussed: false }),
       lab('Haemoglobin', { recordedFlag: 'normal', _discussed: true })])).toHaveLength(3);
+  });
+
+  // The clinical lead's decision: a corrected result keeps its hold. lab-api reads the earlier released versions and says
+  // in `_earlierHeld` whether one of them was held; this version is itself neither sensitive nor critical.
+  it('holds back a corrected result an earlier released version of which was held, until this version is discussed', () => {
+    const corrected = { revisionKind: 'correction', _earlierHeld: true };
+    for (const mark of [undefined, false, 'true', 1, null, {}])
+      expect([mark, clean([lab('Potassium', mark === undefined ? corrected : { ...corrected, _discussed: mark })])]).toEqual([mark, []]);
+    const kept = one(lab('Potassium', { ...corrected, _discussed: true }));
+    expect(kept.fields).toMatchObject({ test: 'Potassium', textValue: 'Synthetic value', recordedFlag: 'normal', revisionKind: 'correction' });
+    // Marked, it carries the talk-to-your-doctor line, and nothing tells the patient that an earlier version was held.
+    expect(sourceView(kept).notices).toEqual([RESULT_LINE]);
+    expect(Object.keys(kept.fields).filter(key => key.startsWith('_'))).toEqual([]);
+    expect(kept.content + JSON.stringify(sourceView(kept))).not.toMatch(/earlier|held/i);
+    // A correction of an ordinary result is shown, marked or not.
+    for (const mark of [true, false])
+      expect(clean([lab('Potassium', { revisionKind: 'correction', _earlierHeld: false, _discussed: mark })])).toHaveLength(1);
+  });
+
+  it('holds back a correction that does not say whether an earlier version was held (an older lab-api), and never an original', () => {
+    for (const said of [undefined, null, 'false', 0, {}]) for (const revisionKind of ['correction', 'amendment', undefined, null])
+      expect([said, revisionKind, clean([lab('Potassium', { revisionKind, _earlierHeld: said, _discussed: false })])]).toEqual([said, revisionKind, []]);
+    expect(clean([lab('Potassium', { revisionKind: 'original', _earlierHeld: undefined })])).toHaveLength(1);
+    expect(clean([lab('Potassium', { revisionKind: 'correction', _earlierHeld: undefined, _discussed: true })])).toHaveLength(1);
+    // What is said is taken: an original said to have a held earlier version is held.
+    expect(clean([lab('Potassium', { revisionKind: 'original', _earlierHeld: true })])).toEqual([]);
+  });
+
+  it('holds back the placeholder of a waiting correction by the same rule, judged on the last released version', () => {
+    const pending = (more: Record<string, unknown>) => record('lab_result', { test: 'Potassium', codeSystem: 'LOCAL', code: 'X1',
+      specimen: 'Blood', correctionPending: true, status: LAB_CORRECTING, ...more }, { title: 'Potassium', version: '3:pending:r' });
+    expect(clean([pending({ _earlierHeld: true, _discussed: false }), pending({ _earlierHeld: undefined, _discussed: false })])).toEqual([]);
+    for (const more of [{ _earlierHeld: true, _discussed: true }, { _earlierHeld: false, _discussed: false }])
+      expect(one(pending(more)).fields).toEqual({ test: 'Potassium', codeSystem: 'LOCAL', code: 'X1', specimen: 'Blood',
+        correctionPending: true, status: LAB_CORRECTING });
   });
 
   it('holds back a name-only test (0166, both codes null) until discussed, whatever its name (#426; the clinical owner\'s call of 8 Dec 2026)', () => {

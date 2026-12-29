@@ -17110,6 +17110,12 @@ fails and the patient chat treats Lab as unavailable; its three routes call
 0180's commands), then ehr-api, then identity-api (0179's switch), then the
 health website (health#366, after health#157). An older lab-api never calls 0180's functions, and its patient
 query reads as before.
+That is how they depend on each other; the release starts the services'
+rollouts together, so for some minutes any of them may be ahead of another,
+and after a failed release the old images come back. A new ehr-api shows no
+sensitive or critical result, and no correction, that an older lab-api
+sends it, and an older ehr-api is sent only what a new lab-api lets through;
+the finished-visit rule holds from when lab-api is new.
 
 ### What the patient chat gets
 
@@ -17120,18 +17126,25 @@ query reads as before.
   open, cancelled or wrong-patient visit stays out. The staff chat keeps
   every released result, as today.
 - A gated result only while a clinician's mark is active on its last
-  released version. Gated means a sensitive test or a critical result
-  (`recordedFlag` `critical_candidate`), both judged on that version. A
-  test is sensitive by the services' list, by name or by a listed LOINC
-  code (ehr-api also reads the code against the names), and, since #426
+  released version. A version is held when it is a sensitive test or a
+  critical result (`recordedFlag` `critical_candidate`), and a result is
+  gated when its last released version, or any version released before it,
+  was held. A test is sensitive by the services' list, by name or by a
+  listed LOINC code (ehr-api also reads the code against the names), and, since #426
   (staging `0e506f02`), by the result's own text (the value's text, the
   unit, the reference range read without the pregnancy words, or the
   specimen type matching the list) or by having no code. The clinical owner's call of 8
   December 2026 (#258): a result #426 holds back is released by a mark,
   the same as a result with a sensitive name, and by nothing else; while
-  it is not marked it stays out exactly as #426 leaves it out. A new
-  released version needs a new mark. A mark changes only whether a gated
-  result is read, never which results are gated: the lists are unchanged.
+  it is not marked it stays out exactly as #426 leaves it out. A mark
+  changes only whether a gated result is read, never which results are
+  gated: the lists are unchanged.
+- A corrected result keeps its hold (0180's D-B and D-E). A mark is on one
+  version, so a new released version of a gated result needs a new mark,
+  even when that version is itself neither sensitive nor critical. A version
+  that was never released does not count; one released and entered in error
+  since does. lab-api's patient query reads the earlier released versions in
+  the patient's own session, by the result's key.
 - A test ordered by its name only (0166) is gated whatever its name: it
   has no code (#426). 0180's suite uses "Retroviral screening" as its
   gated name-only result. lab-api's `discussion-suite-fixtures.spec.ts`
@@ -17158,9 +17171,11 @@ query reads as before.
 - lab-api tells ehr-api whether the result is marked in an internal field,
   `_discussed`; ehr-api lets a gated result through only when it is `true`
   and strips the field before the model, the search index, saved history or
-  the source viewer sees it. An older lab-api sends no `_discussed`, so a
-  gated result stays out. Do not roll lab-api back past this release; ask the
-  owner first.
+  the source viewer sees it. A second one, `_earlierHeld`, says whether an
+  earlier released version was held by its own text or flag, which ehr-api
+  cannot see; it is judged and stripped in the same way. An older lab-api
+  sends neither, so a gated result stays out, and so does every correction.
+  Do not roll lab-api back past this release; ask the owner first.
 - lab-api's patient page is slower with 0180: it gates each candidate
   result in the database (the clinical owner's call S2, 4 December 2026: shipped as
   built; 0180's header, "Stated limits", has the measurements). At 615
@@ -17229,8 +17244,10 @@ with `Cache-Control: no-store`. The types are `@hid/api-client`'s
 needs `lab.result.released.read` and a direct-care read grant for the
 patient. It lists the patient's gated results this facility can see (its
 own, and those reported back through routes it ordered), each at its last
-released version that is not entered in error, newest released first. The
-list comes one page at a time, paged as `GET /api/v1/lab/imports` is (the clinical owner's
+released version that is not entered in error, newest released first. A
+correction of a result that was held is one of them, whatever it says
+itself (`gate.earlierVersion`), or nobody could release it to the patient.
+The list comes one page at a time, paged as `GET /api/v1/lab/imports` is (the clinical owner's
 call S2):
 
 - `cursor`: the previous page's `nextCursor` (a v4 UUID; treat it as
@@ -17265,7 +17282,7 @@ call S2):
     "resultId": "uuid", "resultVersion": 2,
     "test": { "codeSystem": "http://loinc.org", "code": "75622-1", "name": "HIV 1+2 Ab/Ag" },
     "releasedAt": "2026-11-01T08:00:00.000Z",
-    "gate": { "sensitive": true, "critical": false },
+    "gate": { "sensitive": true, "critical": false, "earlierVersion": false },
     "finishedVisit": true,
     "discussion": { "state": "discussed", "eventNo": 1, "at": "2026-11-02T08:00:00.000Z",
       "actorKind": "staff", "byMembershipId": "uuid", "bySystem": null, "reasonCode": null },
@@ -17279,6 +17296,16 @@ call S2):
   #426). A facility's own test (0165: code system `HID-FACILITY` and the
   item's UUID) is gated by its name only; its UUID is never read as a test
   name.
+- `gate` says what holds the result back until it is marked; at least one of
+  the three is `true`. `sensitive` and `critical` are the version shown
+  (`resultVersion`). `earlierVersion` is `true` when a version released
+  before it was held, for any reason, entered in error since or not; when it
+  is the only one, the version shown is itself ordinary and the screen says
+  "An earlier version of this result was held back. Mark this one only after
+  you have discussed the correction." It is `false` when nothing was released
+  before. A test's name and codes and the specimen are the same for every
+  version of a result, so when one of these is the reason, a correction has
+  both `sensitive` and `earlierVersion`.
 - The list's gate reads the test (name and codes) and the flag that
   `lab.list_result_discussions` returns and, for the facility's own
   results, the result's own text as the patient's gate reads it (#426;
@@ -17298,7 +17325,13 @@ call S2):
   route alone with 403 `PATIENT_ACCESS_DENIED`), so where nobody there
   holds such a grant the result is offered to nobody. A mark on it, sent
   from the ordering facility by its id and version, still releases it like
-  any other.
+  any other. The same holds for its earlier versions: the ordering
+  facility's `earlierVersion` reads the test and the flags of the versions
+  reported back before, not their text.
+- `critical` is the flag the laboratory person picked when they recorded the
+  result (`abnormalFlag` `critical_candidate`). Nothing compares the value
+  with a limit, so a critical value recorded with another flag is not held
+  for being critical, and does not hold a correction.
 - `discussion`: the latest event on that version, or `null` when there is
   none. A clinician's (`actorKind` `staff`) names the member who wrote it in
   `byMembershipId`. One written by Health ID (`actorKind` `system`) names no

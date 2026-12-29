@@ -1,4 +1,4 @@
-import {nextPatientLabBatch,PATIENT_LAB_BATCH_MAX,PATIENT_LAB_FIRST_BATCH,PatientResultsService,PATIENT_SELF_LAB_QUERY,readPatientLabPage,STAFF_LAB_QUERY} from './patient-results.service';
+import {nextPatientLabBatch,PATIENT_LAB_BATCH_MAX,PATIENT_LAB_FIRST_BATCH,PATIENT_LAB_JIT_OFF,PatientResultsService,PATIENT_SELF_LAB_QUERY,readPatientLabPage,STAFF_LAB_QUERY} from './patient-results.service';
 jest.mock('@hid/api-client',()=>({IdentityApiClient:jest.fn().mockImplementation(()=>({authorizePatientSelf:authorize,authorizeStaffRecordRead:authorizeStaff})),IdentityApiProblem:class extends Error{}}));
 jest.mock('../config/environment',()=>({getEnvironment:()=>({IDENTITY_API_URL:'https://identity.example.test'})}));
 const authorize=jest.fn(),authorizeStaff=jest.fn();
@@ -13,9 +13,11 @@ function setup() {
 beforeEach(()=>authorize.mockResolvedValue(auth));
 it('derives the patient from fresh Identity authorization and uses exact release/verification/invalidation joins',async()=>{
  const s=setup();expect((await s.service.read(s.request)).records).toHaveLength(1);
- expect(s.query.mock.calls[0][1]).toEqual(['patient-a','',225]);
- expect(s.query.mock.calls[0][0]).toContain('result_invalidations');expect(s.query.mock.calls[0][0]).toContain('result_verifications');
- expect(s.query.mock.calls[0][0]).toBe(PATIENT_SELF_LAB_QUERY);
+ // Before the page, for this transaction only: no compiled plan (its cost estimate passes PostgreSQL's limit at a few hundred results).
+ expect(PATIENT_LAB_JIT_OFF).toBe('set local jit = off');expect(s.query.mock.calls[0]).toEqual([PATIENT_LAB_JIT_OFF]);
+ expect(s.query.mock.calls[1][1]).toEqual(['patient-a','',225]);
+ expect(s.query.mock.calls[1][0]).toContain('result_invalidations');expect(s.query.mock.calls[1][0]).toContain('result_verifications');
+ expect(s.query.mock.calls[1][0]).toBe(PATIENT_SELF_LAB_QUERY);
 });
 it('rejects a mismatched authorization before querying results',async()=>{
  const s=setup();authorize.mockResolvedValue({...auth,patientId:'other-patient'});
@@ -117,7 +119,7 @@ describe('the patient page in batches, each gated in its own statement (the clin
   const query=jest.fn(async(_sql:string,[,after,limit]:[string,string,number])=>{
    const candidates=Array.from({length:total},(_,n)=>n).filter(n=>id(n)>after).slice(0,limit);
    const batch={scanned:candidates.length,last_key:candidates.length?id(candidates.at(-1)!):null};
-   const rows=candidates.filter(shown).map(n=>({id:id(n),version:'1:release',title:'Haemoglobin',recordedAt:null,effectiveAt:null,fields:{_discussed:false},...batch}));
+   const rows=candidates.filter(shown).map(n=>({id:id(n),version:'1:release',title:'Haemoglobin',recordedAt:null,effectiveAt:null,fields:{_discussed:false,_earlierHeld:false},...batch}));
    return {rows:rows.length?rows:[{id:null,version:null,title:null,recordedAt:null,effectiveAt:null,fields:null,...batch}]};
   });
   return {query};
@@ -178,7 +180,7 @@ describe('the patient page in batches, each gated in its own statement (the clin
 it('pages the patient\'s results with the cursor as before: 200 records and the 200th as nextCursor',async()=>{
  const s=setup();
  const rows=Array.from({length:201},(_,n)=>({id:`r${String(n).padStart(4,'0')}`,version:'1:release',title:null,recordedAt:null,effectiveAt:null,fields:{},scanned:225,last_key:'r0224'}));
- s.query.mockResolvedValueOnce({rows});
+ s.query.mockResolvedValueOnce({rows:[]}).mockResolvedValueOnce({rows});
  const result=await s.service.read(s.request);
  expect(result.records).toHaveLength(200);expect(result.nextCursor).toBe('r0199');
  expect(result.records[0]).toEqual({id:'r0000',version:'1:release',title:null,recordedAt:null,effectiveAt:null,fields:{}});

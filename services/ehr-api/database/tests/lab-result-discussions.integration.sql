@@ -82,6 +82,10 @@
 --    51 results, and under another owner), with its limit and cursor
 --    refusals; a routed version newer than the last reported one is not
 --    released, an older one changed;
+--    a corrected result keeps its hold (D-B; section 7d, again under another
+--    owner, and E5g for a merged record): the list gives the flag of every
+--    version released before the one shown, and the patient's own session
+--    reads those same versions, by the real policies;
 --    S2: every owner-run function and trigger that reads lab.work_items,
 --    run in a patient-self session with and without the owner-only policy:
 --    the same refusal or no row. The table refuses a staff row with a null
@@ -1128,17 +1132,21 @@ begin
       lock table lab.work_items in access exclusive mode nowait;
       exit;
     exception when lock_not_available then
-      -- Both endings are the runner's busy refusal (dry-run-attempts.mjs), so a dry run tries again.
+      -- Both endings are the runner's busy refusal (dry-run-attempts.mjs), so a dry run tries again. The release's
+      -- one declaration names 0179 and this file, so once 0179 is in, a run with it is refused: both say what to sign.
       if holding then
         raise exception using errcode = '55P03',
-          message = '0180: lab.work_items or a table 0180 locks (its Lab, EHR, identity, role and audit tables, or '
-            || 'their indexes) is busy, and this transaction already holds an earlier migration''s locks, so it does '
-            || 'not wait; nothing applied; run the release again at a quieter time';
+          message = '0180: if 0179 is already applied, a new declaration naming 0180 and runtime-grants.sql must be '
+            || 'signed before the release is run again; lab.work_items or a table 0180 locks (its Lab, EHR, identity, '
+            || 'role and audit tables, or their indexes) is busy, and this transaction already holds an earlier '
+            || 'migration''s locks, so it does not wait; nothing applied; run the release again at a quieter time';
       end if;
       if attempt >= 50 then
         raise exception using errcode = '55P03',
-          message = '0180: lab.work_items or a table 0180 locks (its Lab, EHR, identity, role and audit tables, or '
-            || 'their indexes) stayed busy for 5 seconds; nothing applied; run the release again at a quieter time';
+          message = '0180: if 0179 is already applied, a new declaration naming 0180 and runtime-grants.sql must be '
+            || 'signed before the release is run again; lab.work_items or a table 0180 locks (its Lab, EHR, identity, '
+            || 'role and audit tables, or their indexes) stayed busy for 5 seconds; nothing applied; run the release '
+            || 'again at a quieter time';
       end if;
       perform pg_sleep(0.1);
     end;
@@ -1624,14 +1632,15 @@ create function pg_temp.lrd_route(n integer, ended text) returns void language s
     case when ended is not null then timestamptz '2026-10-02 07:30+00' end, ended,
     'lrd-fixture-route-' || lpad(n::text, 4, '0'), repeat('d', 64), 'lrd-fixture')
 $f$;
-create function pg_temp.lrd_report(n integer, kind text, v integer) returns void language sql as $f$
+create function pg_temp.lrd_report(n integer, kind text, v integer, flag text default 'normal') returns void
+language sql as $f$
   insert into lab.order_route_result_reports (route_id, work_item_id, result_id, result_version, kind,
     test_code_system, test_code, test_name, result_type, numeric_value, unit, abnormal_flag, revision_kind,
     occurred_at, performing_facility_id)
   values (pg_temp.lrd_id(1019, n), pg_temp.lrd_id(1011, n), pg_temp.lrd_id(1014, n), v, kind, 'http://loinc.org',
     '718-7', 'Routed Test ' || n, case when kind = 'released' then 'numeric' end,
     case when kind = 'released' then 6 end, case when kind = 'released' then 'g/dL' end,
-    case when kind = 'released' then 'normal' end, case when kind = 'released' then 'original' end,
+    case when kind = 'released' then flag end, case when kind = 'released' then 'original' end,
     timestamptz '2026-10-01 08:00+00' + make_interval(hours => n), pg_temp.lrd_id(1002, 2))
 $f$;
 
@@ -1971,7 +1980,8 @@ create function pg_temp.gate_same(p integer) returns text language sql as $f$
 $f$;
 -- Patient p's list walked as lab-api pages it (one row more than the page, to know whether another follows; the
 -- cursor is the release_id of the last row shown), against the whole list (its rows have none of release_id,
--- record_patient_id and on_merged_record; every row here is on patient p's own record, not a merged one): (rows, pages, the same rows in the same order).
+-- record_patient_id, on_merged_record and earlier_flags; every row here is on patient p's own record, not a merged
+-- one, and section 7d reads the flags): (rows, pages, the same rows in the same order).
 create function pg_temp.list_walk(p integer, page integer, out walked_rows integer, out walked_pages integer,
   out as_whole boolean) language plpgsql as $f$
 declare
@@ -1989,7 +1999,8 @@ begin
     select coalesce(array_agg((to_jsonb(l) - 'ordinality')::text order by l.ordinality), '{}')
       into got from lab.list_result_discussions(patient, after_id, page + 1) with ordinality l;
     more := cardinality(got) > page;
-    walked := walked || array(select (got_row::jsonb - 'release_id' - 'record_patient_id' - 'on_merged_record')::text
+    walked := walked || array(select (got_row::jsonb - 'release_id' - 'record_patient_id' - 'on_merged_record'
+                                       - 'earlier_flags')::text
                                        || case when got_row::jsonb ->> 'record_patient_id' = patient::text
                                                  and got_row::jsonb ->> 'on_merged_record' = 'false' then ''
                                                else ' on another record' end
@@ -2612,6 +2623,141 @@ select pg_temp.lrd_case('L6c a later row''s correction released between pages: p
     format('("%s rows, as the whole list after the first two but for 5: t; next first page begins with 5 at v2")',
       :q180_whole_count - 3)));
 
+-- 7d. A corrected result keeps its hold (0180, D-B): what the two services judge by. Results of PA at FA, each of
+-- several versions: 51 to 55 and 57 "Haemoglobin" with a code, 56 "Retroviral screening" (56; a sensitive name) by its
+-- name only, and 58 to 60 routed ones that came back to FA. The word lists and the gate are the services' (D-G;
+-- scripts/test-patient-evidence-runtime.mjs compares the two services over these cases and more), so the cases here are
+-- the facts they read, under the real policies as hid_lab_runtime, and, in section 9, under a non-bypass owner too:
+-- C1     the clinician's list gives each result's earlier_flags: the flag of every version released before the one
+--        shown, by version, one entered in error since included, one never released not;
+-- C2     the patient's own session reads every one of those releases and versions itself, a value's unit included: the
+--        patient-self policies ask for the patient and never for a version (were a later file to hide an earlier version
+--        there, the patient query would take the result as never held: this case fails first);
+-- C3     the two agree for every result of PA that both see, the fixtures' own included.
+create function pg_temp.lrd_versions(n integer, flags text[], released integer[]) returns void language plpgsql as $f$
+declare
+  v integer;
+begin
+  update lab.result_revisions set abnormal_flag = flags[1] where result_id = pg_temp.lrd_id(1014, n) and version = 1;
+  for v in 2 .. cardinality(flags) loop
+    perform pg_temp.lrd_revision(n, v, flags[v]);
+  end loop;
+  update lab.results set current_version = cardinality(flags) where id = pg_temp.lrd_id(1014, n);
+  foreach v in array released loop
+    perform pg_temp.lrd_release(n, v);
+  end loop;
+end $f$;
+create function pg_temp.corrected_fixtures() returns void language plpgsql as $f$
+declare
+  n integer;
+begin
+  set local session_replication_role = replica;
+  foreach n in array array[51, 52, 53, 54, 55, 57] loop
+    perform pg_temp.lrd_chain(n, 1, 1, 1, 'completed', 'active', null, 0, 1, 'normal', false, 'Haemoglobin');
+  end loop;
+  perform pg_temp.lrd_chain(56, 1, 1, 1, 'completed', 'active', null, 0, 1, 'normal', false, 'Retroviral screening', false, true);
+  perform pg_temp.lrd_chain(58, 1, 2, 1, 'completed', 'active', 58, 0, 1, 'normal', false, 'Routed Test 58');
+  perform pg_temp.lrd_chain(59, 1, 2, 1, 'completed', 'active', 59, 0, 1, 'normal', false, 'Routed Test 59');
+  perform pg_temp.lrd_chain(60, 1, 2, 1, 'completed', 'active', 60, 0, 1, 'normal', false, 'Routed Test 60');
+  -- 51 critical, then not; 52 held by its unit's text, then not; 53 critical, entered in error, then corrected; 54 three
+  -- versions, the first one critical; 55 a critical version 2 that was never released; 56 name only, twice; 57 one version.
+  perform pg_temp.lrd_versions(51, array['critical_candidate', 'normal'], array[1, 2]),
+          pg_temp.lrd_versions(52, array['normal', 'low'], array[1, 2]),
+          pg_temp.lrd_versions(53, array['critical_candidate', 'normal'], array[1, 2]),
+          pg_temp.lrd_versions(54, array['critical_candidate', 'high', 'normal'], array[1, 2, 3]),
+          pg_temp.lrd_versions(55, array['normal', 'critical_candidate', 'normal'], array[1, 3]),
+          pg_temp.lrd_versions(56, array['normal', 'normal'], array[1, 2]),
+          pg_temp.lrd_versions(57, array['normal'], array[1]);
+  update lab.result_revisions set unit = 'HIV-1 RNA copies/mL' where result_id = pg_temp.lrd_id(1014, 52) and version = 1;
+  insert into lab.result_invalidations (result_id, execution_id, patient_id, facility_id, result_version, disposition,
+    actor_id, actor_membership_id, reason, idempotency_key, request_sha256, correlation_id)
+  select r.id, r.execution_id, r.patient_id, r.facility_id, 1, 'entered_in_error', r.created_by,
+         r.created_by_membership_id, 'Synthetic entered in error', 'lrd-fixture-void-0053', repeat('a', 64), 'lrd-fixture'
+    from lab.results r where r.id = pg_temp.lrd_id(1014, 53);
+  -- Routed, each release reported back with its flag: 58 critical, then not; 59 critical, reported entered in error, then
+  -- corrected; 60 not critical at either.
+  perform pg_temp.lrd_versions(58, array['critical_candidate', 'normal'], array[1, 2]),
+          pg_temp.lrd_versions(59, array['critical_candidate', 'normal'], array[1, 2]),
+          pg_temp.lrd_versions(60, array['high', 'normal'], array[1, 2]);
+  perform pg_temp.lrd_route(58, null), pg_temp.lrd_route(59, null), pg_temp.lrd_route(60, null);
+  perform pg_temp.lrd_report(58, 'released', 1, 'critical_candidate'), pg_temp.lrd_report(58, 'released', 2),
+          pg_temp.lrd_report(59, 'released', 1, 'critical_candidate'), pg_temp.lrd_report(59, 'entered_in_error', 1),
+          pg_temp.lrd_report(59, 'released', 2),
+          pg_temp.lrd_report(60, 'released', 1, 'high'), pg_temp.lrd_report(60, 'released', 2);
+  set local session_replication_role = origin;
+end $f$;
+-- Results lo to hi of the list at hand, as "number:version shown:earlier flags".
+create function pg_temp.earlier_listed(lo integer, hi integer) returns text language sql as $f$
+  select pg_temp.list_rows(format('string_agg(numbered.n || '':'' || l.result_version || '':'' || array_to_string(l.earlier_flags, '','', ''unread''), '
+    || ''' '' order by numbered.n)')) || format(' join generate_series(%s, %s) numbered(n) on '
+    || 'l.result_id = format(''c1791014-0000-4000-8000-%%s'', lpad(numbered.n::text, 12, ''0''))::uuid', lo, hi)
+$f$;
+-- The same from the tables themselves, as the session at hand may read them: what the patient's query reads (0180's
+-- lab-api, earlierHeldSql), with the unit of an earlier version that is not g/dL after its flag.
+create function pg_temp.earlier_read(lo integer, hi integer, units boolean) returns text language sql as $f$
+  select format($q$select string_agg(numbered.n || ':' || latest.version || ':' || coalesce((
+      select string_agg(coalesce(version.abnormal_flag, 'unread')
+                          || case when %3$L and version.unit <> 'g/dL' then ' in ' || version.unit else '' end, ','
+                        order by earlier.result_version)
+        from lab.result_releases earlier
+        left join lab.result_revisions version on version.result_id = earlier.result_id
+         and version.version = earlier.result_version and version.patient_id = earlier.patient_id
+         and version.facility_id = earlier.facility_id
+       where earlier.result_id = result_row.id and earlier.result_version < latest.version), ''), ' ' order by numbered.n)
+    from generate_series(%1$s, %2$s) numbered(n)
+    join lab.results result_row
+      on result_row.id = format('c1791014-0000-4000-8000-%%s', lpad(numbered.n::text, 12, '0'))::uuid
+    join lateral (select max(release.result_version) as version from lab.result_releases release
+                   where release.result_id = result_row.id) latest on latest.version is not null
+    where result_row.patient_id = %4$L$q$, lo, hi, units, pg_temp.lrd_id(1006, 1))
+$f$;
+create function pg_temp.corrected(stage text) returns void language plpgsql as $f$
+declare
+  listed text;
+  read_by_patient text;
+begin
+  perform pg_temp.corrected_fixtures();
+  perform pg_temp.as_staff(1);
+  perform pg_temp.lrd_case(stage || ' C1 the list: the flag of each earlier released version (53''s entered in error, '
+    || '55''s version 2 never released, 57 has none)', 'ok', pg_temp.lrd_q(pg_temp.earlier_listed(51, 57),
+    '("51:2:critical_candidate 52:2:normal 53:2:critical_candidate 54:3:critical_candidate,high 55:3:normal 56:2:normal 57:1:")'));
+  perform pg_temp.lrd_case(stage || ' C1b routed: the flags of the earlier released reports (59''s entered in error)', 'ok',
+    pg_temp.lrd_q(pg_temp.earlier_listed(58, 60), '("58:2:critical_candidate 59:2:critical_candidate 60:2:high")'));
+  perform pg_temp.lrd_case(stage || ' C1c each on the patient''s own record, unmarked', 'ok',
+    pg_temp.lrd_q(pg_temp.list_rows('count(*), count(l.discussion_state)') || format(' where l.result_id = any (%L::uuid[])',
+      array(select pg_temp.lrd_id(1014, n) from generate_series(51, 60) n)), '(10,0)'));
+  set local role hid_lab_runtime;
+  execute pg_temp.earlier_listed(1, 60) into listed;
+  reset role;
+  perform pg_temp.as_patient(1);
+  perform pg_temp.lrd_case(stage || ' C2 the patient''s own session reads every earlier released version, its unit too',
+    'ok', pg_temp.lrd_q(pg_temp.earlier_read(51, 60, true),
+      '("51:2:critical_candidate 52:2:normal in HIV-1 RNA copies/mL 53:2:critical_candidate 54:3:critical_candidate,high '
+      || '55:3:normal 56:2:normal 57:1: 58:2:critical_candidate 59:2:critical_candidate 60:2:high")'));
+  set local role hid_lab_runtime;
+  execute pg_temp.earlier_read(1, 60, false) into read_by_patient;
+  reset role;
+  -- The patient's session also reads what the list leaves out (another facility's result 10, results 12 and 13 entered in
+  -- error): compared for the results both have.
+  insert into lrd_cases (name, expected, actual)
+  select stage || ' C3 the list and the patient''s session read the same earlier versions, for every result both have',
+         '21 results, 0 differ', count(*) || ' results, ' || count(*) filter (where of_list.row_text <> of_patient.row_text)
+           || ' differ'
+    from unnest(string_to_array(listed, ' ')) of_list(row_text)
+    join unnest(string_to_array(read_by_patient, ' ')) of_patient(row_text)
+      on split_part(of_patient.row_text, ':', 1) = split_part(of_list.row_text, ':', 1);
+  perform pg_temp.as_patient(2);
+  perform pg_temp.lrd_case(stage || ' C4 another patient''s session reads none of them', 'ok',
+    pg_temp.lrd_q(format('select (select count(*) from lab.result_releases r where r.result_id = any (%1$L::uuid[])), '
+      || '(select count(*) from lab.result_revisions v where v.result_id = any (%1$L::uuid[]))',
+      array(select pg_temp.lrd_id(1014, n) from generate_series(51, 60) n)), '(0,0)'));
+  perform pg_temp.as_nobody();
+end $f$;
+savepoint corrected_results;
+select pg_temp.corrected('7d');
+select pg_temp.lrd_outcome('section 7d');
+rollback to savepoint corrected_results;
+
 -- 8. What the cases alone do not show, as the suite owner: the stored rows,
 -- one per kept call, and no audit row from the database (lab-api writes those).
 insert into lrd_cases (name, expected, actual)
@@ -2702,6 +2848,10 @@ select pg_temp.lrd_case('N-O4 nor the schema test runtime', 'ok',
   pg_temp.lrd_q('select count(*) from lab.work_items', '(0)'), false, 'hid_schema_test_runtime');
 select pg_temp.as_nobody();
 select pg_temp.equivalent('EQ4 under the new owner:');
+savepoint corrected_results;
+select pg_temp.corrected('Section 9, under the new owner,');
+select pg_temp.lrd_outcome('section 9, corrected results');
+rollback to savepoint corrected_results;
 select pg_temp.as_patient(1);
 select pg_temp.lrd_case('N-G1 non-bypass owner: finished, discussed v2', 'ok', pg_temp.lrd_q(pg_temp.gate(1, 1), '(2,t,t)'));
 select pg_temp.lrd_case('N-G2 non-bypass owner: encounter in progress', 'ok', pg_temp.lrd_q(pg_temp.gate(1, 2), '(1,f,f)'));
@@ -3576,7 +3726,7 @@ select pg_temp.lrd_case('E5a and page by page: one row a page, the cursor the ro
     || ''','' order by l.position) from lab.list_result_discussions(%1$L, null, 201) with ordinality '
     || 'l(result_id, result_version, test_code_system, test_code, test_name, abnormal_flag, released_at, finished_visit, '
     || 'discussion_state, discussion_event_no, discussion_at, discussion_by_membership_id, discussion_by_system, '
-    || 'withdrawal_reason_code, release_id, record_patient_id, on_merged_record, position)) from page', pg_temp.lrd_id(1006, 5)), '(5,t)'));
+    || 'withdrawal_reason_code, release_id, record_patient_id, on_merged_record, earlier_flags, position)) from page', pg_temp.lrd_id(1006, 5)), '(5,t)'));
 select pg_temp.as_staff(5);
 select pg_temp.expect('E5b a read grant on the kept record (staff 5) lists them and marks or withdraws nothing',
   'ok | 42501 PATIENT_ACCESS_DENIED | 42501 PATIENT_ACCESS_DENIED',
@@ -3588,6 +3738,23 @@ select pg_temp.expect('E5b a read grant on the kept record (staff 5) lists them 
 select pg_temp.expect('E5f the tables the list''s own-text lookup reads, by row-level security alone: on a read grant on '
   || 'the kept record (staff 5) the merged record''s rows too, on that record',
   'ok', pg_temp.lrd_try('hid_lab_runtime', pg_temp.lrd_q(pg_temp.lrd_tables(), '("41:PS 42:PS 43:PT 44:PS 45:PS")'), true));
+-- A corrected result on the merged record keeps its hold as one on the patient's own does (0180, D-B): PS's critical 42,
+-- corrected and released again without the flag, is in the kept record's list with its earlier version's flag, and the
+-- list's own lookup of the versions (the session's own read) finds the same.
+savepoint corrected_on_merged;
+set local session_replication_role = replica;
+select pg_temp.lrd_versions(42, array['critical_candidate', 'normal'], array[2]);
+set local session_replication_role = origin;
+select pg_temp.as_staff(4);
+select pg_temp.lrd_case('E5g a corrected result on the merged record: the kept record''s list has its earlier version''s '
+  || 'flag', 'ok', pg_temp.lrd_q(pg_temp.list_rows('l.result_version, l.abnormal_flag, l.earlier_flags, l.on_merged_record', 5)
+    || format(' where l.result_id = %L', pg_temp.r(42)), '(2,normal,{critical_candidate},t)'));
+select pg_temp.lrd_case('E5h and the doctor''s own session reads that version', 'ok',
+  pg_temp.lrd_q(format('select r.result_version, v.abnormal_flag from lab.result_releases r join lab.result_revisions v '
+    || 'on v.result_id = r.result_id and v.version = r.result_version where r.result_id = %L', pg_temp.r(42)),
+    '(1,critical_candidate)|(2,normal)'));
+select pg_temp.lrd_outcome('E5, corrected');
+rollback to savepoint corrected_on_merged;
 -- A deny directive of either record: on the merged record, for everything or for writing only, and on the kept one.
 create function pg_temp.lrd_denied(p integer, denied_actions text[]) returns text language plpgsql as $f$
 declare answer text;
