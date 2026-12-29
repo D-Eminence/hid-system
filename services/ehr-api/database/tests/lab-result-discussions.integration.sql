@@ -2232,6 +2232,57 @@ select pg_temp.expect('R14e a replay of a v1 mark once v2 is released (local) or
   || pg_temp.lrd_try('hid_lab_runtime', pg_temp.mark(15, 1, 'lrd-key-0027-record', repeat('d', 64)), false) || ' | '
   || pg_temp.lrd_try('hid_lab_runtime', pg_temp.mark(11, 1, 'lrd-key-0028-record', repeat('c', 64)), false));
 rollback to savepoint corrected;
+-- Entered in error since the mark, this version or a later one (D-E): a repeat is refused as a first mark is, never
+-- "discussed", on the local path (lab.result_invalidations) and on the routed one (the route's report). A repeated
+-- withdrawal answers its event all the same: the result is withdrawn and hidden, as the event says. Rolled back.
+create function pg_temp.lrd_void(n integer, v integer) returns void language sql as $f$
+  insert into lab.result_invalidations (result_id, execution_id, patient_id, facility_id, result_version,
+    disposition, actor_id, actor_membership_id, reason, idempotency_key, request_sha256, correlation_id)
+  select r.id, r.execution_id, r.patient_id, r.facility_id, v, 'entered_in_error', r.created_by,
+         r.created_by_membership_id, 'Synthetic entered in error', 'lrd-suite-void-' || lpad((n * 10 + v)::text, 4, '0'),
+         repeat('a', 64), 'lrd-suite'
+    from lab.results r where r.id = pg_temp.lrd_id(1014, n)
+$f$;
+savepoint in_error;
+select pg_temp.lrd_try('hid_lab_runtime', pg_temp.lrd_q(pg_temp.mark(15, 1, 'lrd-key-0029-record', repeat('d', 64)),
+  '(1,discussed,t,f)'), true) as q180_routed_marked \gset
+set local session_replication_role = replica;
+select pg_temp.lrd_void(11, 1);
+select pg_temp.lrd_report(15, 'entered_in_error', 1);
+set local session_replication_role = origin;
+select pg_temp.expect('R14f a replay of a mark once its version is entered in error (local: R14a''s; routed: reported '
+  || 'back so, v1 of result 15 marked first): refused as a first mark is, never "discussed"',
+  'ok | P0001 RESULT_ENTERED_IN_ERROR | P0001 RESULT_ENTERED_IN_ERROR | P0001 RESULT_ENTERED_IN_ERROR | '
+  || 'P0001 RESULT_ENTERED_IN_ERROR',
+  :'q180_routed_marked' || ' | '
+  || pg_temp.lrd_try('hid_lab_runtime', pg_temp.mark(11, 1, 'lrd-key-0016-record', repeat('c', 64)), false) || ' | '
+  || pg_temp.lrd_try('hid_lab_runtime', pg_temp.mark(11, 1, 'lrd-key-0028-record', repeat('c', 64)), false) || ' | '
+  || pg_temp.lrd_try('hid_lab_runtime', pg_temp.mark(15, 1, 'lrd-key-0029-record', repeat('d', 64)), false) || ' | '
+  || pg_temp.lrd_try('hid_lab_runtime', pg_temp.mark(15, 1, 'lrd-key-0030-record', repeat('d', 64)), false));
+rollback to savepoint in_error;
+set local session_replication_role = replica;
+select pg_temp.lrd_release(11, 2);
+select pg_temp.lrd_void(11, 2);
+set local session_replication_role = origin;
+select pg_temp.expect('R14f2 a later version entered in error: the replay of the v1 mark is refused so too',
+  'P0001 RESULT_ENTERED_IN_ERROR',
+  pg_temp.lrd_try('hid_lab_runtime', pg_temp.mark(11, 1, 'lrd-key-0016-record', repeat('c', 64)), false));
+rollback to savepoint in_error;
+select pg_temp.lrd_try('hid_lab_runtime', pg_temp.lrd_q(pg_temp.withdraw(11, 1, 'marked_in_error',
+  'Fictional withdrawal reason of result eleven', 'lrd-key-0121-withdraw', repeat('d', 64)), '(2,withdrawn,t,f)'),
+  true) as q180_withdrawn \gset
+set local session_replication_role = replica;
+select pg_temp.lrd_void(11, 1);
+set local session_replication_role = origin;
+select pg_temp.expect('R14g withdrawn, then entered in error: the repeated withdrawal still answers its event, the '
+  || 'repeated mark is refused as entered in error',
+  'ok | ok | P0001 RESULT_ENTERED_IN_ERROR',
+  :'q180_withdrawn' || ' | '
+  || pg_temp.lrd_try('hid_lab_runtime', pg_temp.lrd_q(pg_temp.withdraw(11, 1, 'marked_in_error',
+       'Fictional withdrawal reason of result eleven', 'lrd-key-0121-withdraw', repeat('d', 64)), '(2,withdrawn,t,t)'),
+       false) || ' | '
+  || pg_temp.lrd_try('hid_lab_runtime', pg_temp.mark(11, 1, 'lrd-key-0016-record', repeat('c', 64)), false));
+rollback to savepoint in_error;
 select pg_temp.lrd_case('R15 invalidated', 'P0001 RESULT_ENTERED_IN_ERROR',
   pg_temp.mark(12, 1, 'lrd-key-0018-record', repeat('c', 64)));
 select pg_temp.lrd_case('R16a routed: the ordering facility marks a released report', 'ok',

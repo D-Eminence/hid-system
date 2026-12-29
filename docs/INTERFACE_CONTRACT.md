@@ -17372,7 +17372,10 @@ version the clinician discussed. 201:
 ```
 
 The same key and body, or a mark of a version already marked, answers the
-existing mark with `replayed` true.
+existing mark with `replayed` true. Once that version or a later one was
+entered in error, both are refused as a first mark is (409
+`RESULT_ENTERED_IN_ERROR`): no answer says "discussed" for a result the
+patient's chat leaves out.
 
 `POST /api/v1/lab/patients/:patientId/results/:resultId/discussion/withdrawal`
 needs the same. Body `{ "resultVersion": 2, "reasonCode": "not_yet_discussed",
@@ -17396,7 +17399,9 @@ into an audit row, a log, an error or an answer (its code does). 200:
   "visibleToPatient": false, "replayed": false }
 ```
 
-Withdrawing needs no currency check (the safe direction).
+Withdrawing needs no currency check (the safe direction). So a repeated
+withdrawal answers its event also after the version was entered in error: the
+result is withdrawn and held back, as the answer says.
 
 ### Errors
 
@@ -17423,7 +17428,7 @@ then the database.
 | 404 | `RESULT_NOT_FOUND` | The result was not found | no such result for this patient that this facility can see (a formerly joined record's result, once the merge is undone, included). A withdrawal of a version that was never released (or, for a routed result, never reported back released) also answers this: no mark can be on it |
 | 409 | `RESULT_VERSION_CHANGED` | The result has a newer version; reload it | a mark of a version older than the last released one (for a routed result, the last reported one): reload |
 | 409 | `RESULT_NOT_RELEASED` | This version of the result is not released | a mark of a version newer than the last released one, including a routed result's version newer than the last one reported back |
-| 409 | `RESULT_ENTERED_IN_ERROR` | This result was entered in error | a mark of a version that was entered in error |
+| 409 | `RESULT_ENTERED_IN_ERROR` | This result was entered in error | a mark, sent first or repeated with the same key, once that version or a later one was entered in error (for a routed result, reported back so). A repeated withdrawal still answers its event then |
 | 409 | `RESULT_NOT_DISCUSSED` | This result is not marked as discussed | a withdrawal with no active mark on that version |
 | 409 | `RESULT_DISCUSSION_CHANGED` | The mark on this result was changed after this request; reload it | a repeated request whose event is no longer the version's current state, or a repeated mark whose version a later released version (for a routed result, one reported back) has replaced |
 | 409 | `IDEMPOTENCY_KEY_REUSED` | The Idempotency-Key was used for another request | the key was used for another request |

@@ -104,6 +104,18 @@ describe('Marking a result as discussed with the patient', () => {
       resourceId: RESULT, patientId: PATIENT, details: { resultVersion: 1, code: 'RESULT_VERSION_CHANGED', status: 409 } }));
   });
 
+  it('refuses a repeated request whose version was entered in error since, never answering the mark again', async () => {
+    const s = setup([recorded]);
+    await expect(s.service.record(staffRequest(), PATIENT, RESULT, { resultVersion: 1 }, KEY)).resolves.toMatchObject({ state: 'discussed' });
+    // 0180 refuses the same key and body from then on, as it refuses a first mark.
+    s.query.mockRejectedValueOnce(Object.assign(new Error('RESULT_ENTERED_IN_ERROR'), { code: 'P0001' }));
+    await expect(s.service.record(staffRequest(), PATIENT, RESULT, { resultVersion: 1 }, KEY))
+      .rejects.toMatchObject({ status: 409, code: 'RESULT_ENTERED_IN_ERROR', message: 'This result was entered in error' });
+    expect((s.query.mock.calls as unknown[][])[1]).toEqual((s.query.mock.calls as unknown[][])[0]);
+    expect(s.audit.recordRequestedPatient).toHaveBeenCalledWith(expect.objectContaining({ action: 'lab.result.discussion.record', outcome: 'failure',
+      details: { resultVersion: 1, code: 'RESULT_ENTERED_IN_ERROR', status: 409 } }));
+  });
+
   it('audits a permission or consent refusal as denied', async () => {
     const s = setup([], Object.assign(new Error('PATIENT_ACCESS_DENIED'), { code: '42501' }));
     await expect(s.service.record(staffRequest(), PATIENT, RESULT, { resultVersion: 1 }, KEY))
