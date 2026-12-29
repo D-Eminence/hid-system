@@ -658,6 +658,10 @@ try {
   const medication = fromSource(section('medications').items, prescription.id);
   assert.deepEqual([medication?.fromMergedRecord, medication?.ownProgress?.status], [true, 'dispensed'],
     `MR-MED-1 and MR-MED-4 medications: ${JSON.stringify(section('medications'))}`);
+  // It was written without a length, so nobody can say whether its time has passed.
+  assert.deepEqual([medication.durationValue, medication.durationUnit, medication.refillsAllowed,
+    medication.prescribedTimePassed, medication.countedFrom, 'updatedAt' in medication], [null, null, 0, null, null, false],
+  `the medicine's length: ${JSON.stringify(medication)}`);
   const chartAllergy = section('allergies').recorded.find(item => item.id === allergy.id);
   assert.deepEqual([chartAllergy?.fromMergedRecord, chartAllergy?.recordedHere], [true, true],
     `MR-ALG allergies: ${JSON.stringify(section('allergies'))}`);
@@ -677,6 +681,9 @@ try {
   assert.deepEqual([linkedResults.length, sourceResult?.fields?.numericValue, sourceResult?.fields?.recordedFlag],
     [1, '9.4', 'high'],
     `MR-RES-1 recentResults: ${JSON.stringify(section('recentResults'))} leftOut ${JSON.stringify(linked.leftOut)}`);
+  // Older history: nobody here has records of the old system, and the counts say so to a reader who may see them.
+  assert.deepEqual(section('importedRecords'), { count: 0, more: false, newestAt: null, paperVisits: [] },
+    `importedRecords: ${JSON.stringify(section('importedRecords'))} leftOut ${JSON.stringify(linked.leftOut)}`);
   evidence.chart = { mergedRecords: linked.mergedRecords, fromMergedRecord: ['recentVisits', 'problems', 'medications',
     'allergies', 'latestVitals', 'openLabRequests', 'recentResults'], medicationOwnProgress: 'dispensed' };
   step('MR-CHART-1: the chart summary answers mergedRecords {included, 1} and each source row with fromMergedRecord '

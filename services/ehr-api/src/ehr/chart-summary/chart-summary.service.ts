@@ -45,7 +45,7 @@ import { type DurationUnit, durationUnit, prescribedTime, type PrescribedTime } 
  */
 
 export const CHART_SECTIONS = ['demographics', 'problems', 'medications', 'allergies', 'latestVitals',
-  'recentVisits', 'openLabRequests', 'recentResults'] as const;
+  'recentVisits', 'openLabRequests', 'recentResults', 'importedRecords'] as const;
 export type ChartSection = (typeof CHART_SECTIONS)[number];
 
 /** The permission each section's own route needs (unchanged; no new permission). */
@@ -58,6 +58,7 @@ export const CHART_SECTION_PERMISSIONS: Readonly<Record<ChartSection, string>> =
   recentVisits: 'ehr.encounter.read',
   openLabRequests: 'ehr.lab-request.read',
   recentResults: 'lab.result.released.read',
+  importedRecords: 'ehr.note.read',
 });
 
 /** The route is open to anyone who may read at least one EHR section; each section is then checked on its own. */
@@ -87,13 +88,16 @@ export const CHART_LIMITS = Object.freeze({
   recentResults: 10,
   /** Released results being corrected, listed apart (`recentResults.beingCorrected`). */
   resultsBeingCorrected: 10,
+  /** The old records are counted up to this many: their own route lists no more. */
+  importedRecords: 50,
 });
 
 /** Released results are read from Lab page by page (200 a page); at most this many pages. */
 export const RESULT_PAGE_LIMIT = 5;
 
 export type LeftOutReason = 'permission' | 'unavailable';
-export type LeftOutPart = ChartSection | 'medications.ownProgress' | 'openLabRequests.ownProgress';
+export type LeftOutPart = ChartSection | 'medications.ownProgress' | 'openLabRequests.ownProgress'
+  | 'importedRecords.paperVisits';
 export interface LeftOut { section: LeftOutPart; reason: LeftOutReason; message: string }
 
 export const LEFT_OUT_MESSAGES = Object.freeze({
@@ -196,6 +200,20 @@ export interface RecentResults extends ChartList<ReleasedResult> {
   beingCorrected?: ChartList<ResultBeingCorrected>;
 }
 
+/** This facility's visit that holds the notes read from a patient's paper records (0113), with its notes by state. */
+export interface PaperVisit extends FromMergedRecord { encounterId: string; signedNotes: number; unsignedNotes: number }
+
+/**
+ * That there is older history, as counts only: the records come from the old
+ * Health ID system (GET ehr/patients/:patientId/imported-records lists them,
+ * the chart patient's own), `newestAt` being the newest one's time there, not
+ * the day it was imported. `paperVisits` needs ehr.encounter.read as well: no
+ * key means not known, never none. A count of 0 is not "no older history":
+ * uploaded files, the old health profile, and results and medicines read from
+ * paper are not counted.
+ */
+export interface ImportedRecords { count: number; more: boolean; newestAt: Date | null; paperVisits?: PaperVisit[] }
+
 /**
  * ID-8b: whether the chart includes the rows of records merged into it, and
  * how many such records are linked (0 and false where there is no link, or on
@@ -219,6 +237,7 @@ export interface ChartSummary {
     recentVisits?: ChartList<VisitRow>;
     openLabRequests?: OpenLabRequests;
     recentResults?: RecentResults;
+    importedRecords?: ImportedRecords;
   };
   leftOut: LeftOut[];
 }
@@ -292,13 +311,42 @@ export const OPEN_LAB_REQUESTS_SQL = `select l.id, l.encounter_id as "encounterI
   order by l.created_at desc, l.id desc limit $3`;
 
 /**
+ * The records from the old Health ID system of the chart patient ($1) alone,
+ * as their own route lists them, counted up to $2. `readable` is the row
+ * policy's own test: rows it hides would otherwise count as 0.
+ */
+export const IMPORTED_RECORDS_SQL = `select ehr.imported_record_read_context($1::uuid) as readable,
+    count(*)::int as found, max(r.source_created_at) as "newestAt"
+  from (select source_created_at from ehr.imported_medical_records
+         where patient_id = $1::uuid order by source_created_at desc, id desc limit $2) r`;
+
+/**
+ * The visits at this facility ($2) that hold notes read from paper records:
+ * one for each patient (0113), so the chart patient's ($1) and one for each
+ * linked record. Notes entered in error are not counted, and a visit left
+ * without any other note is not answered.
+ */
+export const IMPORTED_PAPER_VISITS_SQL = `select e.id as "encounterId", notes.signed as "signedNotes",
+    notes.unsigned as "unsignedNotes", e.patient_id <> $1::uuid as "fromMergedRecord"
+  from ehr.encounters e
+  cross join lateral (
+    select count(*) filter (where n.status in ('signed', 'amended'))::int as signed,
+           count(*) filter (where n.status = 'draft')::int as unsigned
+      from ehr.clinical_notes n
+     where n.encounter_id = e.id and n.patient_id = e.patient_id and n.facility_id = e.facility_id) notes
+  where e.patient_id = any(${chartRecordIds(1)}) and e.facility_id = $2 and e.imported_paper_records
+    and e.status <> 'entered_in_error' and notes.signed + notes.unsigned > 0
+  order by e.started_at desc, e.id desc`;
+
+/**
  * ID-8b: the records linked to the chart patient ($1) by a live merge whose
  * rows the chart reads (the helper's answer less the chart patient), oldest
  * link first.
  */
 export const MERGED_RECORDS_SQL = LINKED_RECORD_IDS_SQL;
 
-type LocalSections = Pick<ChartSummary['sections'], 'problems' | 'allergies' | 'latestVitals' | 'recentVisits'> & {
+type LocalSections = Pick<ChartSummary['sections'], 'problems' | 'allergies' | 'latestVitals' | 'recentVisits'
+  | 'importedRecords'> & {
   medications?: ChartList<ReadMedication>;
   openLabRequests?: ChartList<RoutedLabRequest>;
 };
@@ -389,6 +437,12 @@ export class ChartSummaryService {
     }
     if (recentResults && 'value' in recentResults) sections.recentResults = recentResults.value;
     else if (recentResults) leftOut.push(recentResults.leftOut);
+    if (local.importedRecords) {
+      sections.importedRecords = local.importedRecords;
+      if (!local.importedRecords.paperVisits) {
+        leftOut.push({ section: 'importedRecords.paperVisits', reason: 'permission', message: LEFT_OUT_MESSAGES.permission });
+      }
+    } else if (wanted.has('importedRecords')) leftOut.push(left('importedRecords', 'unavailable'));
 
     return { patientId, facilityId: context.facilityId, purposeOfUse: emergency ? 'emergency' : 'direct-care',
       limits: CHART_LIMITS, mergedRecords, sections, leftOut };
@@ -431,7 +485,24 @@ export class ChartSummaryService {
       value.openLabRequests = await this.routedLabRequests(client, context, patientId,
         await list<LabRequestRow & { requestPatientId?: string }>(OPEN_LAB_REQUESTS_SQL, CHART_LIMITS.openLabRequestsRead));
     }
+    if (wanted.has('importedRecords')) {
+      value.importedRecords = await this.importedRecords(client, context, patientId, linked);
+    }
     return { sections: value, sourcePatientIds };
+  }
+
+  /** The counts of older history, or undefined where the row policy does not let this reader see the old records. */
+  private async importedRecords(client: PoolClient, context: DataAccessContext, patientId: string, linked: boolean):
+    Promise<ImportedRecords | undefined> {
+    const limit = CHART_LIMITS.importedRecords;
+    const old = (await client.query<{ readable: boolean | null; found: number; newestAt: Date | null }>(
+      IMPORTED_RECORDS_SQL, [patientId, limit + 1])).rows[0];
+    if (old?.readable !== true) return undefined;
+    const counted = { count: Math.min(old.found, limit), more: old.found > limit, newestAt: old.newestAt };
+    if (!context.actor.permissions.includes(CHART_SECTION_PERMISSIONS.recentVisits)) return counted;
+    const visits = await client.query<QueryResultRow & PaperVisit>(linkedSql(IMPORTED_PAPER_VISITS_SQL, linked),
+      [patientId, context.facilityId]);
+    return { ...counted, paperVisits: visits.rows.map((row) => ({ ...row, fromMergedRecord: row.fromMergedRecord === true })) };
   }
 
   /**
@@ -618,5 +689,7 @@ function localCounts(value: LocalSections): Record<string, number> {
   if (value.medications) counts.medications = value.medications.items.length;
   if (value.latestVitals) counts.latestVitals = Object.keys(value.latestVitals.measures).length;
   if (value.openLabRequests) counts.openLabRequests = value.openLabRequests.items.length;
+  if (value.importedRecords) counts.importedRecords = value.importedRecords.count;
+  if (value.importedRecords?.paperVisits) counts.importedPaperVisits = value.importedRecords.paperVisits.length;
   return counts;
 }

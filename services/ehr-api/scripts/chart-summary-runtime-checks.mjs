@@ -14,11 +14,14 @@ const { OrderRouteReader } = require('../dist/ehr/order-routes/order-route-reade
 const { ClinicalRepository } = require('../dist/ehr/shared/clinical.repository.js');
 
 const FACILITY = '10000000-0000-4000-8000-000000000002';
-const CLINICIAN = { account: '20000000-0000-4000-8000-000000000001', subject: 'staff:test-clinician',
-  membership: '40000000-0000-4000-8000-000000000001' };
+const OTHER_FACILITY = '10000000-0000-4000-8000-000000000003';
+/** The clinician works at both facilities, with a membership for each. */
+const MEMBERSHIP = { [FACILITY]: '40000000-0000-4000-8000-000000000001', [OTHER_FACILITY]: '40000000-0000-4000-8000-000000000002' };
+const CLINICIAN = { account: '20000000-0000-4000-8000-000000000001', subject: 'staff:test-clinician' };
 const GRANT = '70000000-0000-4000-8000-000000000001';
 const id = (prefix, n) => `${prefix}000000-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
-const CHART = id('e0', 1);
+/** The chart's patient, a record linked to it by a merge, and a patient who gave the clinician no consent. */
+const CHART = id('e0', 1), LINKED = id('e0', 2), STRANGER = id('e0', 3);
 const DAY = 86_400_000;
 
 export async function chartSummaryRuntimeChecks({ admin, connect, password }) {
@@ -38,7 +41,7 @@ export async function chartSummaryRuntimeChecks({ admin, connect, password }) {
     return admin.query(`insert into ${table}(${names.join(',')}) values(${names.map((_, i) => `$${i + 1}`).join(',')})`,
       Object.values(row));
   };
-  const written = { facility_id: FACILITY, created_by: CLINICIAN.account, created_by_membership_id: CLINICIAN.membership };
+  const written = { facility_id: FACILITY, created_by: CLINICIAN.account, created_by_membership_id: MEMBERSHIP[FACILITY] };
   const visit = (visitId, patient, extra = {}) => add('ehr.encounters', { id: visitId, patient_id: patient, ...written,
     encounter_type: 'ambulatory', status: 'in_progress', started_at: daysAgo(1), chief_complaint: 'Synthetic visit', ...extra });
   const medicine = (medicineId, visitId, patient, at, extra = {}) => add('ehr.prescriptions', { id: medicineId, encounter_id: visitId,
@@ -46,12 +49,24 @@ export async function chartSummaryRuntimeChecks({ admin, connect, password }) {
     instructions: 'Synthetic instructions', status: 'active', created_at: at, updated_at: at, ...extra });
 
   await seed(async () => {
-    await add('identity.patients', { id: CHART, hid_code: 'HID-CHSM2A', first_name: 'Synthetic', last_name: 'Chart',
-      full_name: 'Synthetic Chart', gender: 'female', dob: '1990-01-02', status: 'active' });
-    await admin.query(`insert into identity.consent_grants
-      select (jsonb_populate_record(null::identity.consent_grants, to_jsonb(g) || $2::jsonb)).*
-        from identity.consent_grants g where g.id = $1`, [GRANT, JSON.stringify({ id: id('e1', 1), patient_id: CHART,
-      request_id: null })]);
+    for (const [n, patient] of [CHART, LINKED, STRANGER].entries()) {
+      await add('identity.patients', { id: patient, hid_code: `HID-CHSM${n + 2}A`, first_name: 'Synthetic',
+        last_name: `Chart ${n + 1}`, full_name: `Synthetic Chart ${n + 1}`, gender: 'female', dob: '1990-01-02',
+        status: patient === LINKED ? 'merged' : 'active' });
+    }
+    for (const [n, facility] of [FACILITY, OTHER_FACILITY].entries()) {
+      await admin.query(`insert into identity.consent_grants
+        select (jsonb_populate_record(null::identity.consent_grants, to_jsonb(g) || $2::jsonb)).*
+          from identity.consent_grants g where g.id = $1`, [GRANT, JSON.stringify({ id: id('e1', n + 1), patient_id: CHART,
+        request_id: null, facility_id: facility, membership_id: MEMBERSHIP[facility] })]);
+    }
+    await add('identity.patient_merges', { id: id('e1', 9), facility_id: FACILITY, source_patient_id: LINKED,
+      target_patient_id: CHART, requested_by_account_id: CLINICIAN.account, requested_by_membership_id: MEMBERSHIP[FACILITY],
+      reason: 'Synthetic duplicate record', status: 'merged', request_idempotency_key: 'synthetic-chart-merge-0001',
+      request_sha256: 'a'.repeat(64), decided_by_account_id: id('e1', 10), decided_by_membership_id: id('e1', 11),
+      decided_at: daysAgo(2), decision_reason: 'Synthetic approval of the link',
+      decision_idempotency_key: 'synthetic-chart-merge-0002', decision_request_sha256: 'b'.repeat(64), merged_at: daysAgo(2),
+      undo_until: daysAgo(-28) });
     await visit(id('e2', 1), CHART);
   });
 
@@ -66,16 +81,16 @@ export async function chartSummaryRuntimeChecks({ admin, connect, password }) {
         set_config('app.membership_id',$3,true),set_config('app.purpose_of_use','direct-care',true),
         set_config('app.correlation_id','synthetic-chart-summary',true),set_config('app.patient_id','',true),
         set_config('app.self_authorized_until','',true),set_config('statement_timeout','15000',true)`,
-      [facility, CLINICIAN.subject, CLINICIAN.membership]);
+      [facility, CLINICIAN.subject, MEMBERSHIP[facility]]);
       return await work(ehr);
     } finally { await ehr.query('rollback'); }
   };
   const PERMISSIONS = ['ehr.encounter.read', 'ehr.diagnosis.read', 'ehr.prescription.read', 'ehr.lab-request.read',
     'ehr.vital.read', 'ehr.note.read'];
   /** The chart summary's answer and its audit row; `pharmacy` answers each medicine's own progress. */
-  const chart = async (patient, { permissions = PERMISSIONS, pharmacy = () => 'not_received' } = {}) => {
+  const chart = async (patient, { permissions = PERMISSIONS, pharmacy = () => 'not_received', facility = FACILITY } = {}) => {
     const audited = [];
-    const database = { withTransaction: (_context, work) => asClinician(work) };
+    const database = { withTransaction: (_context, work) => asClinician(work, facility) };
     const repository = new ClinicalRepository(database, { record: async () => {},
       recordWithClient: async (_client, row) => { audited.push(row); } },
     { authorize: async () => ({ allowed: true, breakGlass: false }) });
@@ -86,7 +101,7 @@ export async function chartSummaryRuntimeChecks({ admin, connect, password }) {
       lab: async (_context, _patient, items) => new Map(items.map((item) => [item.id, { status: 'received', receivedAt: null,
         collectedAt: null, lastResultAt: null, correctionPending: false }])),
     }, new OrderRouteReader(database));
-    const answer = await service.read({ facilityId: FACILITY, membershipId: CLINICIAN.membership, purposeOfUse: 'direct-care',
+    const answer = await service.read({ facilityId: facility, membershipId: MEMBERSHIP[facility], purposeOfUse: 'direct-care',
       correlationId: 'synthetic-chart-summary', actor: { subject: CLINICIAN.subject, accountId: CLINICIAN.account, permissions,
         facility: null } }, patient);
     return { answer, audited };
@@ -136,8 +151,68 @@ export async function chartSummaryRuntimeChecks({ admin, connect, password }) {
     return { medicines: items.length, lengthsCompared: rows.length };
   };
 
+  /** Older history: the old records' count, and the visits that hold notes read from paper records. */
+  const importedRecords = async () => {
+    const run = id('e5', 1);
+    const oldRecords = async (first, count, patient) => {
+      for (let n = first; n < first + count; n++) {
+        const at = new Date(Date.parse('2025-09-12T08:00:00Z') - n * DAY);
+        await add('ehr.imported_medical_records', { id: id('e6', n), patient_id: patient, author_account_id: CLINICIAN.account,
+          origin: 'provider-authored', current_version_id: id('e7', n), source_run_id: run, source_payload: '{"title":"Synthetic"}',
+          source_sha256: 'c'.repeat(64), source_created_at: at, source_updated_at: at });
+      }
+    };
+    const paperVisit = async (n, patient, facility, statuses) => {
+      const at = daysAgo(3 + n);
+      const here = { facility_id: facility, created_by_membership_id: MEMBERSHIP[facility] };
+      await visit(id('e8', n), patient, { ...here, encounter_type: 'other', status: 'completed', started_at: at, ended_at: at,
+        chief_complaint: 'Imported paper records (Migrate)', imported_paper_records: true });
+      for (const [i, status] of statuses.entries()) {
+        await add('ehr.clinical_notes', { id: id('e9', n * 16 + i), encounter_id: id('e8', n), patient_id: patient, ...written, ...here,
+          note_type: 'historical-record', title: 'Synthetic paper note', status,
+          ...(['signed', 'amended'].includes(status) ? { signed_at: at, signed_by: CLINICIAN.account } : {}) });
+      }
+    };
+    await seed(async () => {
+      await add('migration.runs', { id: run, source_system: 'synthetic-chart', source_snapshot: 'synthetic-chart', mode: 'stage',
+        status: 'running', started_by: 'synthetic-test' });
+      await oldRecords(0, 3, CHART);
+      await oldRecords(100, 2, LINKED);
+      await oldRecords(200, 4, STRANGER);
+      await paperVisit(1, CHART, FACILITY, ['signed', 'amended', 'draft', 'entered_in_error']);
+      await paperVisit(2, LINKED, FACILITY, ['draft']);
+      await paperVisit(3, CHART, OTHER_FACILITY, ['entered_in_error']);
+      await paperVisit(4, STRANGER, FACILITY, ['signed']);
+    });
+    const here = await chart(CHART);
+    const paper = [{ encounterId: id('e8', 1), signedNotes: 2, unsignedNotes: 1, fromMergedRecord: false },
+      { encounterId: id('e8', 2), signedNotes: 0, unsignedNotes: 1, fromMergedRecord: true }];
+    // The linked record's old records are not counted: their own route lists the chart patient's alone.
+    assert.deepEqual(here.answer.sections.importedRecords, { count: 3, more: false, newestAt: new Date('2025-09-12T08:00:00Z'),
+      paperVisits: paper });
+    assert.deepEqual([here.audited.length, here.audited[0].details.counts.importedRecords,
+      here.audited[0].details.counts.importedPaperVisits], [1, 3, 2], 'One audit row, with counts');
+    // Another facility with consent of its own: the same old records, and no paper visit (its one note is in error).
+    assert.deepEqual((await chart(CHART, { facility: OTHER_FACILITY })).answer.sections.importedRecords,
+      { count: 3, more: false, newestAt: new Date('2025-09-12T08:00:00Z'), paperVisits: [] });
+    const notesOnly = (await chart(CHART, { permissions: ['ehr.note.read'] })).answer;
+    assert.deepEqual([Object.keys(notesOnly.sections.importedRecords), notesOnly.leftOut.at(-1).section],
+      [['count', 'more', 'newestAt'], 'importedRecords.paperVisits']);
+    // Identity's answer alone does not open the rows. The policy hides this patient's four, and they are not said to be none.
+    const hidden = (await chart(STRANGER)).answer;
+    assert.equal(hidden.sections.importedRecords, undefined, 'No count of rows that this reader may not see');
+    assert.deepEqual(hidden.leftOut.find((entry) => entry.section === 'importedRecords')?.reason, 'unavailable');
+    await seed(() => oldRecords(3, 47, CHART));
+    const fifty = (await chart(CHART)).answer.sections.importedRecords;
+    assert.deepEqual([fifty.count, fifty.more], [50, false]);
+    await seed(() => oldRecords(50, 1, CHART));
+    const more = (await chart(CHART)).answer.sections.importedRecords;
+    assert.deepEqual([more.count, more.more, more.newestAt.toISOString()], [50, true, '2025-09-12T08:00:00.000Z']);
+    return { oldRecords: 51, paperVisits: paper.length };
+  };
+
   try {
     assert.equal(CHART_LIMITS.medications, 100);
-    return { prescribedTime: await prescribedTime() };
+    return { prescribedTime: await prescribedTime(), importedRecords: await importedRecords() };
   } finally { await ehr.end(); }
 }
