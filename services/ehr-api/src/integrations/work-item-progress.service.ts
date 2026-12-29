@@ -91,6 +91,11 @@ export interface LabOwnProgress {
    * this field. A missing key never means that nothing is being corrected.
    */
   correctionPending?: boolean;
+  /**
+   * lab-api's second mark: a test it started for the request still has no released result. With two samples one released
+   * result already makes the status 'results_ready' while the other's is still to come. No key when it is not known.
+   */
+  resultPending?: boolean;
 }
 
 export const PHARMACY_PROGRESS_UNKNOWN: PharmacyOwnProgress = Object.freeze({ status: 'unknown', receivedAt: null,
@@ -667,13 +672,14 @@ function labItems(answer: unknown, ids: readonly string[]): Map<string, LabOwnPr
   if (!parsed) return undefined;
   // Copied only when it is a boolean: a missing or odd mark leaves the key out and never makes the answer unknown.
   const marks = new Map((answer as { items: Array<Record<string, unknown>> }).items
-    .map((item) => [item.sourceEhrOrderId, item.correctionPending]));
+    .map((item) => [item.sourceEhrOrderId, item]));
   return new Map([...parsed].map(([id, found]) => {
-    const correctionPending = marks.get(id);
+    const { correctionPending, resultPending } = marks.get(id) ?? {};
     return [id, { status: found.status as LabOwnProgressStatus,
       receivedAt: found.receivedAt ?? null, collectedAt: found.collectedAt ?? null,
       lastResultAt: found.lastResultAt ?? null,
-      ...(typeof correctionPending === 'boolean' ? { correctionPending } : {}) }];
+      ...(typeof correctionPending === 'boolean' ? { correctionPending } : {}),
+      ...(typeof resultPending === 'boolean' ? { resultPending } : {}) }];
   }));
 }
 

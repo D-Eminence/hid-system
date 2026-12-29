@@ -237,6 +237,17 @@ describe('own laboratory progress on lab requests (ORD-3)', () => {
     for (const n of [3, 4, 5]) expect(progress.get(rx(n))).toStrictEqual(ready);
   });
 
+  it('copies its mark of a result still to come the same way, each mark by itself', async () => {
+    const item = (n: number, extra: Record<string, unknown>) => ({ sourceEhrOrderId: rx(n), status: 'results_ready',
+      receivedAt: null, collectedAt: null, lastResultAt: '2026-11-18T12:00:00.000Z', ...extra });
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue(json({ items: [item(1, { resultPending: true, correctionPending: false }),
+      item(2, { resultPending: false }), item(3, { resultPending: 'false', correctionPending: true })] }));
+    const progress = await service().lab(context, patientId, [1, 2, 3].map((n) => ({ id: rx(n), status: 'active' })));
+    expect([1, 2, 3].map((n) => [progress.get(rx(n))?.correctionPending, progress.get(rx(n))?.resultPending]))
+      .toEqual([[false, true], [undefined, false], [true, undefined]]);
+    expect(progress.get(rx(3))).not.toHaveProperty('resultPending');
+  });
+
   it('answers unknown when the laboratory cannot be reached', async () => {
     jest.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('fetch failed'));
     const progress = await service().lab(context, patientId, [{ id: rx(2), status: 'on_hold' }]);

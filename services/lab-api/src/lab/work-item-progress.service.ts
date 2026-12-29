@@ -36,6 +36,13 @@ export interface LabProgressItem {
    * since ehr-api reads a status it does not know as no answer at all.
    */
   correctionPending: boolean;
+  /**
+   * A test of the request that was started here still has no released result: none is entered, or the one entered was
+   * never released. Whatever the status too: with two specimens one result makes a test results_ready while the other's
+   * is still to come. False for a test that failed or was cancelled, for a result entered in error, and for one being
+   * corrected, which was released before (correctionPending says that).
+   */
+  resultPending: boolean;
 }
 
 /** At most this many Identity checks at once in one batch progress read (decision 4). */
@@ -65,6 +72,7 @@ interface ProgressRow extends QueryResultRow {
   patient_id?: string;
   work_item_id: string; source_ehr_order_id: string; accepted_at: Date; collected_at: Date | null;
   test_count: number; released_count: number; released_at: Date | null; correction_pending?: boolean;
+  result_pending?: boolean;
 }
 
 /**
@@ -82,12 +90,14 @@ interface ProgressRow extends QueryResultRow {
  * patient, for the audit row. correction_pending: any result of the request has
  * an earlier version released and its current one neither released nor marked
  * entered in error (a first version has no earlier one, so its releases are not
- * looked for). It is read with the released results, in one pass: every row read
- * costs a consent check. Exported for the tests.
+ * looked for). result_pending: any test started for it (not failed or cancelled)
+ * has no result, or one of which no version was released. Both are read with the
+ * released results, in one pass: every row read costs a consent check. Exported
+ * for the tests.
  */
 export const LAB_WORK_ITEM_PROGRESS_QUERY = `select w.id::text as work_item_id, w.patient_id::text as patient_id,
   w.source_ehr_order_id::text as source_ehr_order_id, w.accepted_at,
-  c.collected_at, t.test_count, rl.released_count, rl.released_at, rl.correction_pending
+  c.collected_at, t.test_count, rl.released_count, rl.released_at, rl.correction_pending, rl.result_pending
   from lab.work_items w
   cross join lateral (select min(s.collected_at) as collected_at from lab.accessions a
     join lab.specimens s on s.accession_id=a.id
@@ -97,10 +107,13 @@ export const LAB_WORK_ITEM_PROGRESS_QUERY = `select w.id::text as work_item_id, 
   cross join lateral (select count(distinct e.requested_test_id) filter (where rel.id is not null)::int as released_count,
       max(rel.released_at) as released_at,
       coalesce(bool_or(rel.id is null and r.current_version>1 and exists(select 1 from lab.result_releases o
-        where o.result_id=r.id and o.result_version<r.current_version)), false) as correction_pending
+        where o.result_id=r.id and o.result_version<r.current_version)), false) as correction_pending,
+      coalesce(bool_or(rel.id is null and e.status not in ('failed','cancelled') and not (coalesce(r.current_version,1)>1
+        and exists(select 1 from lab.result_releases o
+          where o.result_id=r.id and o.result_version<r.current_version))), false) as result_pending
     from lab.work_item_requested_tests rt
     join lab.test_executions e on e.requested_test_id=rt.id
-    join lab.results r on r.execution_id=e.id
+    left join lab.results r on r.execution_id=e.id
     left join lab.result_releases rel on rel.result_id=r.id and rel.result_version=r.current_version
     where rt.work_item_id=w.id and not exists(select 1 from lab.result_invalidations i
       where i.result_id=r.id and i.result_version=r.current_version)) rl
@@ -324,13 +337,14 @@ async function withinBudget<T>(check: Promise<T>, signal: AbortSignal): Promise<
 
 function project(id: string, row: ProgressRow | undefined): LabProgressItem {
   if (!row) return { sourceEhrOrderId: id, status: 'not_received', receivedAt: null, collectedAt: null,
-    lastResultAt: null, correctionPending: false };
+    lastResultAt: null, correctionPending: false, resultPending: false };
   const tests = Number(row.test_count);
   const released = Number(row.released_count);
   const status: LabProgressStatus = tests > 0 && released >= tests ? 'results_ready'
     : released > 0 ? 'some_results_ready' : row.collected_at ? 'sample_collected' : 'received';
   return { sourceEhrOrderId: id, status, receivedAt: iso(row.accepted_at), collectedAt: iso(row.collected_at),
-    lastResultAt: released > 0 ? iso(row.released_at) : null, correctionPending: row.correction_pending === true };
+    lastResultAt: released > 0 ? iso(row.released_at) : null, correctionPending: row.correction_pending === true,
+    resultPending: row.result_pending === true };
 }
 
 function iso(value: Date | string | null): string | null {

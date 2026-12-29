@@ -5,7 +5,8 @@
 // hid_lab_api_runtime under row-level security, in the consent-backed clinician's staff context. The chart summary's
 // read (STAFF_LAB_MARKED_QUERY, corrections=marked) answers what the staff query answers and, beside it, one marked row
 // for each result whose current version is newer than its last released one and not marked entered in error. The
-// progress of a lab request (LabWorkItemProgressService) says the same with correctionPending. A result found through
+// progress of a lab request (LabWorkItemProgressService) says the same with correctionPending, and with resultPending
+// that a test started for it still has no released result. A result found through
 // a merge link, more than one page, and what must stay out are read as well. Each row has the EHR lab request and visit
 // that it answers, null where this reader may not see the order or another facility sent it.
 import assert from 'node:assert/strict';
@@ -30,11 +31,12 @@ const FIXTURE = { patient: '50000000-0000-4000-8000-000000000001', grant: '70000
   execution: 'f2000000-0000-4000-8000-000000000001', result: 'f2000000-0000-4000-8000-000000000002' };
 
 // One letter for each version of a result: e entered, c checked (verified), r released, x released and then marked
-// entered in error, i entered in error without a release.
+// entered in error, i entered in error without a release. An empty one is a test that was started and has no result.
 const STATES = {
   released: 'r', correction_entered: 're', correction_checked: 'rc', correction_released: 'rr',
   corrected_twice_unreleased: 'ree', second_correction_entered: 'rre', error_and_new_version_waiting: 'xe',
   released_then_error: 'x', correction_in_error: 'ri', never_released: 'c', never_released_corrected: 'ee',
+  started: '',
 };
 /** The states that are marked, with the last released version. */
 const MARKED = { correction_entered: 1, correction_checked: 1, corrected_twice_unreleased: 1, second_correction_entered: 2,
@@ -47,7 +49,7 @@ const MANY = 230;
 const releasedAt = (n, version) => new Date(Date.parse('2026-03-01T08:00:00Z') + n * 3_600_000 + version * 60_000).toISOString();
 
 export async function labCorrectedResultsRuntimeChecks({ admin, connect, password }) {
-  const names = Object.keys(STATES);
+  const names = Object.keys(STATES).filter((state) => state !== 'started');
   const plan = [
     ...names.map((state, i) => ({ n: i + 1, state, patient: CHART, facility: FACILITY })),
     { n: 101, state: 'released', patient: LINKED, facility: FACILITY },
@@ -57,6 +59,13 @@ export async function labCorrectedResultsRuntimeChecks({ admin, connect, passwor
     // One test run on two specimens: one result released, the other being corrected.
     { n: 301, state: 'released', patient: CHART, facility: FACILITY },
     { n: 302, state: 'correction_entered', patient: CHART, facility: FACILITY, sameRequestAs: 301 },
+    // The same with the other result not released yet, with none entered yet, and with a second run that failed.
+    { n: 303, state: 'released', patient: CHART, facility: FACILITY },
+    { n: 304, state: 'never_released', patient: CHART, facility: FACILITY, sameRequestAs: 303 },
+    { n: 305, state: 'released', patient: CHART, facility: FACILITY },
+    { n: 306, state: 'started', patient: CHART, facility: FACILITY, sameRequestAs: 305 },
+    { n: 307, state: 'released', patient: CHART, facility: FACILITY },
+    { n: 308, state: 'started', patient: CHART, facility: FACILITY, sameRequestAs: 307, failed: true },
     // Beside the results of the request sent here, older ones of this facility's own requests for the same patient.
     { n: 401, state: 'released', patient: SENT_HERE, facility: FACILITY },
     { n: 402, state: 'released', patient: SENT_HERE, facility: FACILITY, routed: true },
@@ -133,8 +142,10 @@ export async function labCorrectedResultsRuntimeChecks({ admin, connect, passwor
         requirement_id: id('d7', n), specimen_identifier: `CRT-S-${String(n).padStart(10, '0')}` });
       await add('lab.test_executions', { ...source.execution, ...own, id: id('d8', n), accession_id: id('d5', request),
         specimen_id: id('d6', n), requested_test_id: id('d4', request), idempotency_key: key,
-        completed_idempotency_key: `${key}-c` });
+        completed_idempotency_key: `${key}-c`, ...(item.state === 'started' ? { status: item.failed ? 'failed' : 'in_progress',
+          completed_at: null, completed_by: null, completed_by_membership_id: null, completed_idempotency_key: null } : {}) });
       const versions = [...STATES[item.state]];
+      if (versions.length === 0) continue;
       const result = { result_id: id('d9', n), execution_id: id('d8', n), ...own };
       await add('lab.results', { ...source.result, ...own, id: id('d9', n), execution_id: id('d8', n),
         current_version: versions.length });
@@ -210,7 +221,8 @@ export async function labCorrectedResultsRuntimeChecks({ admin, connect, passwor
     const nameOf = (row) => plan.find((item) => id('d9', item.n) === row.id);
     assert.deepEqual(few(today.rows).map((row) => [nameOf(row).n, nameOf(row).state, row.version.split(':')[0],
       row.fromMergedRecord]), [[1, 'released', '1', false], [4, 'correction_released', '2', false], [101, 'released', '1', true],
-      [301, 'released', '1', false]], 'The released results are those whose current version is released');
+      ...[301, 303, 305, 307].map((n) => [n, 'released', '1', false])],
+    'The released results are those whose current version is released');
     const readable = plan.filter((item) => [CHART, LINKED].includes(item.patient) && item.facility === FACILITY);
     const expected = readable.filter((item) => item.n < 1000 && item.state in MARKED);
     assert.deepEqual(few(marked.rows).filter(isMarked).map((row) => row.id), expected.map((item) => id('d9', item.n)),
@@ -281,18 +293,20 @@ export async function labCorrectedResultsRuntimeChecks({ admin, connect, passwor
     const ids = asked.map((item) => id('d3', item.n));
     const { items } = await service.read(context, { patientId: CHART, sourceEhrOrderIds: ids });
     assert.deepEqual(Object.fromEntries(items.map((item, i) => [`${asked[i].n} ${asked[i].state}`,
-      [item.status, item.correctionPending]])), {
-      '1 released': ['results_ready', false], '2 correction_entered': ['sample_collected', true],
-      '3 correction_checked': ['sample_collected', true], '4 correction_released': ['results_ready', false],
-      '5 corrected_twice_unreleased': ['sample_collected', true], '6 second_correction_entered': ['sample_collected', true],
-      '7 error_and_new_version_waiting': ['sample_collected', true], '8 released_then_error': ['sample_collected', false],
-      '9 correction_in_error': ['sample_collected', false], '10 never_released': ['sample_collected', false],
-      '11 never_released_corrected': ['sample_collected', false],
-      '101 released': ['results_ready', false], '102 correction_entered': ['sample_collected', true],
-      '201 correction_entered': ['not_received', false], '202 correction_entered': ['not_received', false],
-      // Two specimens: the test has its result, and the other result of it is being corrected.
-      '301 released': ['results_ready', true],
-    }, 'The status as before, with correctionPending beside it');
+      [item.status, item.correctionPending, item.resultPending]])), {
+      '1 released': ['results_ready', false, false], '2 correction_entered': ['sample_collected', true, false],
+      '3 correction_checked': ['sample_collected', true, false], '4 correction_released': ['results_ready', false, false],
+      '5 corrected_twice_unreleased': ['sample_collected', true, false],
+      '6 second_correction_entered': ['sample_collected', true, false],
+      '7 error_and_new_version_waiting': ['sample_collected', true, false],
+      '8 released_then_error': ['sample_collected', false, false], '9 correction_in_error': ['sample_collected', false, false],
+      '10 never_released': ['sample_collected', false, true], '11 never_released_corrected': ['sample_collected', false, true],
+      '101 released': ['results_ready', false, false], '102 correction_entered': ['sample_collected', true, false],
+      '201 correction_entered': ['not_received', false, false], '202 correction_entered': ['not_received', false, false],
+      // Two specimens: the test has its result, and the other result of it is being corrected, or is still to come.
+      '301 released': ['results_ready', true, false], '303 released': ['results_ready', false, true],
+      '305 released': ['results_ready', false, true], '307 released': ['results_ready', false, false],
+    }, 'The status as before, with correctionPending and resultPending beside it');
     assert.ok(items.every((item) => item.status !== 'sample_collected' || item.lastResultAt === null));
     const batch = await service.readBatch(context, { patients: [{ patientId: CHART, sourceEhrOrderIds: ids }] });
     assert.deepEqual(batch.patients, [{ patientId: CHART, outcome: 'answered', items }], 'The batch form answers the same');
