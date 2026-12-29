@@ -480,6 +480,30 @@ describe('allergy matching (0117)', () => {
       ['Septrin, potassium chloride', 'Potassium chloride'], ['Penicillin and TT', 'TT injection'], ['Penicillin and B12', 'Vitamin B12 injection'], ['Penicillin and eye drops', 'Timolol eye drops'],
       ['Eye and ear drops', 'Timolol eye drops'], ['Melanov - M', 'Metformin 500 mg'], ['La-Tesen Tablets - Combi', 'Paracetamol 500 mg'],
       ['Emzor and penicillin', 'Emzor amoxicillin 500 mg'], ['Septrin, medicine for cough', 'Cough syrup'],
+      // The second medicine is another one, whatever parts the two.
+      ...['Penicillin. Medicine for cough', 'Penicillin or medicine for cough', 'Penicillin - medicine for cough', '1. Penicillin 2. Medicine for cough',
+        'I am allergic to penicillin. Medicine for cough also makes me itch.', 'Penicillin: rash. Medicine for cough: vomiting', 'Penicillin & syrup for cough',
+        'Penicillin or syrup for cough', 'Septrin (rash). Drugs for cough: vomiting', 'cough med', 'medicine used in treating cough', 'Tab. for cough', 'Syrup for night cough',
+        'Medicine for cold, night cough',
+      ].map((text) => [text, 'Cough syrup']),
+      ['Penicillin plus drugs for cold', 'Cold tablets'], ['Septrin. Ointment for pain', 'Pain balm'],
+      ['Penicillin and peroxide', 'Hydrogen peroxide 6%'], ['Penicillin, vaccine', 'BCG vaccine'], ['Penicillin and INH', 'INH 300 mg'],
+      ['Septrin and KCl', 'KCl 20 mmol'], ['Penicillin: dry mouth, eye drops', 'Timolol eye drops'], ['Diclofenac for pain and eye drops', 'Timolol eye drops'],
+      // Eye drops, with a reaction and with a maker.
+      ...['Eye drops: rash', 'I am allergic to eye drops', 'Eye drops burned my eyes', 'Eye drops caused swelling of face, eye', 'Drops for eye'].map((text) => [text, 'Timolol eye drops']),
+      ['Eye ointment: rash', 'Tetracycline eye ointment'], ['Drugfield ear drops: rash', 'Drugfield Chloramphenicol Ear Drop'],
+      ['Emzor eye drops caused itching', 'Emzor chloramphenicol eye drops'], ['Eye and ear drops', 'Boric acid ear drops'],
+      // Gentian violet, whatever follows.
+      ...['GV', 'GV allergy', 'GV (rash)', 'GV caused rash', 'GV for mouth'].flatMap((text) => ['GV paint', 'GV mouth paint', 'GV 0.5%'].map((display) => [text, display])),
+      ['GV-Rox: rash', 'GV-Rox 500 mg'],
+      // A peroxide gel, cream or lotion may be either.
+      ...['Peroxide gel 5%', 'Peroxide 5% cream', 'Peroxide lotion'].flatMap((display) => [['Benzoyl peroxide', display], ['Hydrogen peroxide', display]]),
+      // "I am allergic to" and "all" say nothing of their own.
+      ['I am allergic to calcium', 'Calcium 500 mg'], ["I'm allergic to calcium", 'Calcium 500 mg'], ['I react to all vaccines', 'BCG vaccine'], ['Vaccines', 'BCG vaccine'],
+      ['HCT', 'HCT25mg'], ['INH300', 'INH 300 mg'], ['INH tablets for pain', 'INH 300 mg'],
+      ['Ibucap (cold sweat)', 'Ibuprofen 400 mg'], ['Ibucap- cold sweat', 'Ibuprofen 400 mg'], ['Ibucap \u2013 cold sweat', 'Ibuprofen 400 mg'],
+      ['Benylin 1 spoonful', 'Diphenhydramine'], ['Benylin 1 wk ago: rash', 'Diphenhydramine'], ['Benylin 1 pill', 'Diphenhydramine'], ['Benylin 1 sachet: rash', 'Diphenhydramine'], ['Benylin 1 pack', 'Diphenhydramine'], ['Tylenol 4 pills', 'Codeine 30 mg'], ['Tylenol 4 pills', 'Paracetamol 500 mg'],
+      ['Cough, cold tablets', 'Cold tablets'], ['Syrup: cough', 'Benylin cough syrup'], ['Syrup - cough', 'Cough syrup'],
     ] as [string, string][])('"%s" warns on %s, whoever wrote it', (allergy, display) =>
       expect(both(display, allergy)).toEqual(['same_medicine', 'same_medicine']));
 
@@ -506,7 +530,45 @@ describe('allergy matching (0117)', () => {
       // One letter from a brand, a vaccine and "freeze-dried".
       ['Lisinopril: cough and chest tightness', 'Avro Chesty Cough Syrup'], ['Vaccine for babies', 'Verorab Rabies Vaccine'],
       ['I tried the vaccine, my arm swelled', 'Measles Vaccine (Freeze-dried)'],
+      ['Dry eye for years', 'Aqua-Tears Eye Drops'], ['Eye color changed', 'MB-Chlor Eye Drops'],
+      // A form with what it is for is not every medicine of that form.
+      ['Syrup for cough', 'Paracetamol syrup'], ['Syrup: cough', 'Paracetamol syrup'], ['Capsule: dry mouth', 'Amoxicillin 500 mg capsule'], ['Injection: pain', 'Artesunate injection'], ['Syrup for my child', 'Paracetamol syrup'], ['Capsules for cold', 'Amoxicillin 500 mg capsule'],
+      ['Cream for skin', 'Clotrimazole cream'], ['Medicine for my child', 'Child multivitamin'],
+      ['Penicillin, low BP', 'Aspirin low dose 75 mg'], ['Low BP', 'Low molecular weight heparin 40 mg'],
+      // The reaction, by a word that no list has.
+      ['Medicine for malaria wey swell my eye', 'Timolol eye drops'], ['Tablets for malaria turned my skin dark', 'Skin ointment'],
+      ['Tablets for malaria swelling of eye', 'Timolol eye drops'], ['Medicine for BP (dry cough)', 'Cough syrup'], ['Medicine for BP - dry cough', 'Cough syrup'],
+      ['Lisinopril (drug for BP) dry cough', 'Cough syrup'], ['Drugs for malaria, I cough', 'Cough syrup'], ['Took tablets, went for cough', 'Cough syrup'],
+      ['I was treated for cough', 'Cough syrup'], ['Took the drug for two weeks, dry mouth', 'Mouth paint'],
+      ['Calcium gluconate syrup for cough', 'Benylin cough syrup'], ['Vitamin C injection for skin', 'Skin ointment'], ['Septrin DS syrup for cough', 'Benylin cough syrup'],
+      ['Septrin (syrup for cough)', 'Benylin cough syrup'], ['Septrin 480 mg syrup for her cough', 'Benylin cough syrup'], ['Septrin tab. for her cough', 'Benylin cough syrup'],
+      ['Emzor tablets for pain', 'Pain balm'], ['Magnesium tablets for her pain', 'Pain balm'], ['TT injection for pain', 'Pain balm'],
+      // The form after a comma is another thing.
+      ['Lisinopril: cough, tablets stopped', 'Benylin cough syrup'], ['Penicillin: dry mouth, injection stopped', 'Mouth paint'], ['Dry skin, cream burns', 'Skin cream'],
+      ['Drugfield ear drops: rash', 'Timolol eye drops'], ['Emzor eye drops: rash', 'Timolol eye drops'],
+      ['GV allergy', 'GV-Rox 500 mg'], ['Tylenol 4 wks ago: rash', 'Codeine 30 mg'],
     ])('"%s" does not warn on %s, whoever wrote it', (allergy, display) => expect(both(display, allergy)).toEqual([undefined, undefined]));
+
+    it.each(['gave', 'give', 'gives', 'made', 'make', 'makes', 'caused', 'cause', 'causes', 'brought', 'bring', 'brings', 'started', 'start', 'starts', 'had', 'has',
+      'have', 'was', 'were', 'is', 'got', 'get', 'gets', 'dey', 'then', 'but', 'when', 'because', 'after', 'reacted', 'reaction'])('"drug for ulcer %s ..." starts the reaction', (word) =>
+      expect(both('Skin ointment', `Drug for ulcer ${word} me skin rash`)).toEqual([undefined, undefined]));
+
+    it.each(['for', 'against', 'to stop', 'that stops', 'to treat', 'that treats', 'treating', 'to relieve', 'that relieves', 'to cure', 'that cures', 'to prevent', 'that prevents'])(
+      '"drug %s cough" is a cough medicine', (word) => expect(both('Cough syrup', `Drug ${word} cough`)).toEqual(['same_medicine', 'same_medicine']));
+
+    it.each([['cold', 'Cold tablets'], ['cough', 'Cough syrup'], ['catarrh', 'Catarrh syrup'], ['pain', 'Pain balm'], ['heat', 'Heat rub'], ['nose', 'Nose drops'],
+      ['mouth', 'Mouth paint'], ['skin', 'Skin ointment'], ['eye', 'Eye drops'], ['ear', 'Ear drops'], ['lip', 'Lip balm'], ['leg', 'Leg cream'], ['arm', 'Arm cream'], ['toe', 'Toe cream']])(
+      '"medicine for %s" is %s, and the word alone is nothing', (word, display) => {
+        expect(both(display, `Medicine for ${word}`)).toEqual(['same_medicine', 'same_medicine']);
+        expect(both(display, `Penicillin: swelling of my ${word}`)).toEqual([undefined, undefined]);
+      });
+
+    it.each(['TT', 'BCG', 'OPV', 'IPV', 'MMR', 'HPV', 'DPT', 'ATS', 'ORS', 'HCT', 'INH', 'KCl', 'B1', 'B2', 'B3', 'B6', 'B12', 'D2', 'D3', 'K1', 'K3'])(
+      'the short name %s counts beside a reaction and beside another medicine', (name) => {
+        for (const text of [`${name}: swelling`, `${name} made me vomit`, `Penicillin and ${name}`]) {
+          expect([text, ...both(`${name} 10 ml`, text)]).toEqual([text, 'same_medicine', 'same_medicine']);
+        }
+      });
 
     it('reads a recorded allergy with more than one medicine whole and in parts, and warns once', () => {
       const all = (display: string, allergy: string) => matchAllergies({ display }, [recorded(allergy)]);
