@@ -67,8 +67,8 @@ const medication = { id: prescriptionId, encounterId, medicationCodeSystem: null
   frequency: 'twice a day', instructions: 'after food', startsOn: new Date(2026, 10, 18), endsOn: null,
   status: 'active', durationValue: null, durationUnit: null, refillsAllowed: 0,
   createdAt: new Date('2026-11-18T08:20:00Z'), fromMergedRecord: false };
-/** A prescription as the list reads it, with the time of its last change (never answered). */
-const medicationRow = { ...medication, updatedAt: new Date('2026-11-18T08:20:00Z') };
+/** A prescription as the list reads it, with the time of its last change and its own patient (never answered). */
+const medicationRow = { ...medication, updatedAt: new Date('2026-11-18T08:20:00Z'), prescriptionPatientId: patientId };
 const labRequest = { id: labRequestId, encounterId, testCodeSystem: 'HID-LAB', testCode: 'MP-SMEAR',
   testDisplay: 'Malaria smear', priority: 'routine', status: 'active', specimenTypeCode: null,
   clinicalInformation: null, createdAt: new Date('2026-11-18T08:30:00Z'), fromMergedRecord: false };
@@ -103,8 +103,10 @@ interface Setup {
   results?: (cursor?: string) => Promise<{ records: unknown[]; nextCursor: string | null; corrections?: unknown }>;
   pharmacy?: (items: readonly { id: string }[]) => Map<string, PharmacyOwnProgress>;
   lab?: (items: readonly { id: string }[]) => Map<string, LabOwnProgress> | Promise<Map<string, LabOwnProgress>>;
-  /** The routes to other facilities, by the patient and orders asked; none by default. A throw plays a failed read. */
+  /** The lab requests' routes to other facilities, by the patient and orders asked; none by default. A throw plays a
+   * failed read. The medicines' routes likewise. */
   routes?: (patientId: string, orderIds: readonly string[]) => { order_id: string; summary: unknown }[];
+  medicineRoutes?: (patientId: string, orderIds: readonly string[]) => { order_id: string; summary: unknown }[];
 }
 
 function setup(options: Setup = {}) {
@@ -129,7 +131,8 @@ function setup(options: Setup = {}) {
     if (sql.includes('from ehr.recorded_allergies')) return { rows: rows.allergies ?? [allergyRow] };
     if (sql.includes('from ehr.patient_reported_health_profiles')) return { rows: [] };
     if (sql.includes('ehr.order_route_summaries')) {
-      return { rows: options.routes?.(values[1] as string, values[2] as string[]) ?? [] };
+      const routes = values[0] === 'prescription' ? options.medicineRoutes : options.routes;
+      return { rows: routes?.(values[1] as string, values[2] as string[]) ?? [] };
     }
     if (/savepoint order_route_summaries$/.test(sql)) return { rows: [] };
     // The route read's time limit, set and put back in its savepoint.
@@ -228,7 +231,7 @@ describe('EHR-C4 chart summary: sections by permission', () => {
       lastName: 'Fictional', dateOfBirth: '1990-01-01', gender: 'female' });
     // ORD-4: the medication's ownProgress carries acceptedAt as the progress read gave it.
     expect(answer.sections.medications).toEqual({ more: false, items: [{ ...medication, startsOn: '2026-11-18',
-      endsOn: null, ownProgress: { status: 'dispensed', receivedAt: '2026-11-18T09:00:00Z',
+      endsOn: null, orderRoute: null, ownProgress: { status: 'dispensed', receivedAt: '2026-11-18T09:00:00Z',
         acceptedAt: '2026-11-18T09:02:00Z', dispensedAt: '2026-11-18T09:05:00Z', reversedAt: null },
       prescribedTimePassed: null, countedFrom: null }] });
     expect(answer.sections.openLabRequests).toEqual({ items: [{ ...labRequest, orderRoute: null,
@@ -290,7 +293,7 @@ describe('EHR-C4 chart summary: sections by permission', () => {
     ]);
     // The request's own patient is only for the route read; the answer does not carry it.
     expect(items.every((item) => !('requestPatientId' in item))).toBe(true);
-    const reads = queries.filter((query) => query.sql.includes('ehr.order_route_summaries'));
+    const reads = queries.filter((query) => query.sql.includes('ehr.order_route_summaries') && query.values[0] === 'lab_request');
     expect(reads.map((query) => query.values)).toEqual([['lab_request', patientId, [labRequestId, elsewhere]]]);
   });
 
@@ -300,6 +303,10 @@ describe('EHR-C4 chart summary: sections by permission', () => {
     const [item] = answer.sections.openLabRequests!.items;
     expect(item).toMatchObject({ id: labRequestId, ownProgress: { status: 'received' } });
     expect(item).not.toHaveProperty('orderRoute');
+    // No route (null) and a route not known (no key) are told apart on the row alone.
+    expect(answer.leftOut).toEqual([]);
+    // The medicines' routes are a read of their own.
+    expect(answer.sections.medications!.items[0]!.orderRoute).toBeNull();
     expect(Object.keys(answer.sections).sort()).toEqual([...CHART_SECTIONS].sort());
   });
 
@@ -312,7 +319,8 @@ describe('EHR-C4 chart summary: sections by permission', () => {
       routes: (asked, ids) => (asked === source ? [{ order_id: ids[0]!, summary: labRoute }] : []) });
     const items = (await linked.service.read(contextFor(ROLES.doctor!), patientId)).sections.openLabRequests!.items;
     expect(items.map((item) => item.orderRoute?.id ?? null)).toEqual([null, labRoute.id]);
-    expect(linked.queries.filter((query) => query.sql.includes('ehr.order_route_summaries')).map((query) => query.values))
+    expect(linked.queries.filter((query) => query.sql.includes('ehr.order_route_summaries')
+      && query.values[0] === 'lab_request').map((query) => query.values))
       .toEqual([['lab_request', patientId, [labRequestId]], ['lab_request', source, [sourceRequest]]]);
     const reception = setup();
     await reception.service.read(contextFor(ROLES.receptionist!), patientId);
@@ -687,6 +695,64 @@ describe('Chart summary: a medicine\'s recorded length (prescribedTimePassed)', 
   });
 });
 
+describe('Chart summary: medicines sent to another facility\'s pharmacy (orderRoute)', () => {
+  const at = (n: number) => `123e4567-e89b-42d3-a456-${String(426614183500 + n)}`;
+  const pharmacyRoute = (extra: Record<string, unknown> = {}) => ({ ...labRoute, kind: 'prescription',
+    receivingFacility: { ...labRoute.receivingFacility, name: 'Fictional Pharmacy' }, ...extra });
+  const notReceived = (items: readonly { id: string }[]) => new Map(items.map((item) => [item.id, { status: 'not_received',
+    receivedAt: null, acceptedAt: null, dispensedAt: null, reversedAt: null } as PharmacyOwnProgress]));
+  const passed = { durationValue: 7, durationUnit: 'day', startsOn: '2026-01-01', createdAt: new Date('2026-01-01T08:00:00Z'),
+    updatedAt: new Date('2026-01-01T08:00:00Z') };
+  const read = async (count: number, options: Setup) => {
+    const s = setup({ rows: { medications: Array.from({ length: count }, (_, n) => ({ ...medicationRow, ...passed, id: at(n) })) },
+      pharmacy: notReceived, ...options });
+    const answer = await s.service.read(contextFor(ROLES.doctor!), patientId);
+    return { ...s, answer, items: answer.sections.medications!.items };
+  };
+
+  it('answers each medicine\'s latest route, null for none, as the prescriptions list does', async () => {
+    const { items, queries } = await read(3, { medicineRoutes: () => [{ order_id: at(1), summary: pharmacyRoute() },
+      { order_id: at(2), summary: pharmacyRoute({ effectiveState: 'completed', completedAt: '2026-01-02T08:00:00Z' }) }] });
+    expect(items.map((item) => [item.orderRoute?.effectiveState ?? item.orderRoute, item.prescribedTimePassed, item.countedFrom]))
+      .toEqual([[null, true, 'prescribed'], ['sent', null, null], ['completed', true, 'dispensed']]);
+    expect(items[1]!.orderRoute).toMatchObject({ kind: 'prescription', receivingFacility: { name: 'Fictional Pharmacy' } });
+    // The prescription's own patient is only for the route read; the answer does not carry it.
+    expect(JSON.stringify(items)).not.toContain('prescriptionPatientId');
+    expect(queries.filter((query) => query.values[0] === 'prescription').map((query) => query.values))
+      .toEqual([['prescription', patientId, [at(0), at(1), at(2)]]]);
+  });
+
+  it('leaves orderRoute out, says nothing in leftOut and changes no other section when the routes cannot be read', async () => {
+    const { items, answer } = await read(2, { medicineRoutes: () => {
+      throw Object.assign(new Error('fictional timeout'), { code: '57014' }); } });
+    expect(items).toHaveLength(2);
+    for (const item of items) {
+      expect(item).not.toHaveProperty('orderRoute');
+      // It may be waiting at another pharmacy: the prescribing day alone is not enough.
+      expect(item).toMatchObject({ durationValue: 7, prescribedTimePassed: null, countedFrom: null,
+        ownProgress: { status: 'not_received' } });
+    }
+    expect(answer.leftOut).toEqual([]);
+    // The lab requests' routes are a read of their own.
+    expect(answer.sections.openLabRequests!.items[0]!.orderRoute).toBeNull();
+  });
+
+  it('reads a linked record\'s prescription under that record', async () => {
+    const source = '123e4567-e89b-42d3-a456-426614174114';
+    const { items, queries } = await read(0, { sourcePatientIds: [source], rows: { medications: [medicationRow,
+      { ...medicationRow, id: at(7), prescriptionPatientId: source, fromMergedRecord: true }] },
+    medicineRoutes: (asked, ids) => (asked === source ? [{ order_id: ids[0]!, summary: pharmacyRoute() }] : []) });
+    expect(items.map((item) => item.orderRoute?.effectiveState ?? null)).toEqual([null, 'sent']);
+    expect(queries.filter((query) => query.values[0] === 'prescription').map((query) => query.values))
+      .toEqual([['prescription', patientId, [prescriptionId]], ['prescription', source, [at(7)]]]);
+  });
+
+  it('puts those over by their own dates after the ones still running, before the newest first', () => {
+    const order = CURRENT_MEDICATIONS_SQL.slice(CURRENT_MEDICATIONS_SQL.lastIndexOf('order by')).replace(/\s+/g, ' ');
+    expect(order).toMatch(/^order by \(p\.status = 'active' and p\.ends_on is null and p\.duration_value is not null .*\), p\.created_at desc, p\.id desc limit \$3$/);
+  });
+});
+
 describe('Chart summary: older history (importedRecords)', () => {
   const paperVisit = { encounterId, signedNotes: 2, unsignedNotes: 1, fromMergedRecord: false };
   const read = async (options: Setup = {}, permissions = ROLES.doctor!) => {
@@ -856,7 +922,7 @@ describe('Chart summary: lab requests still waiting, and those with results back
   const none = LAB_PROGRESS_NOT_RECEIVED;
   /** The section, with each request's own progress by its place in the list. */
   const read = async (rows: unknown[], progressOf: (n: number) => LabOwnProgress, options: Setup = {}) => {
-    const s = setup({ rows: { labRequests: rows }, lab: (items) => new Map(items.map((item) =>
+    const s = setup({ rows: { labRequests: rows, medications: [] }, lab: (items) => new Map(items.map((item) =>
       [item.id, progressOf(Number(item.id.slice(-12)) - 426614190000)])), ...options });
     const answer = await s.service.read(contextFor(ROLES.doctor!), patientId);
     return { ...s, answer, section: answer.sections.openLabRequests! };

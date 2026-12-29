@@ -538,9 +538,11 @@ try {
   const medicine = { medicationCodeSystem: 'http://snomed.info/sct', medicationCode: '325072002',
     medicationDisplay: 'Synthetic metformin 500 mg tablet', doseQuantity: 1, doseUnit: 'tablet', routeCode: 'oral',
     frequency: 'twice daily', instructions: 'Synthetic instructions: take with food' };
-  const newPrescription = async (status = 'draft') => expectStatus(await ehrCall(doctor, 'POST', `${enc}/prescriptions`,
-    { ...medicine, status, startsOn: '2026-10-25', endsOn: '2026-11-24' }, { key: freshKey('prescription') }), 201,
+  const newPrescription = async (status = 'draft', extra = {}) => expectStatus(await ehrCall(doctor, 'POST', `${enc}/prescriptions`,
+    { ...medicine, status, startsOn: '2026-10-25', endsOn: '2026-11-24', ...extra }, { key: freshKey('prescription') }), 201,
   'prescription');
+  /** One that stays among the chart summary's current medicines, whatever day this runs on. */
+  const openEnded = { endsOn: undefined };
   const lr1 = await newLabRequest();
   assert.equal(lr1.status, 'draft');
 
@@ -1067,7 +1069,7 @@ try {
     prescriptionVersion), 201, 'send prescription').route;
   const acceptPrescription = (routeId, version, identifier) => accept(pharmacist, pharmacy, routeId, version, identifier,
     { body: { reason: 'Synthetic acceptance with the patient at the counter' } });
-  const rx1 = await newPrescription('active');
+  const rx1 = await newPrescription('active', openEnded);
   const rxRoute1 = await sendPrescription(rx1);
   const rxIncoming = expectStatus(await pharmacyCall(pharmacist, 'GET', '/order-routes?view=incoming'), 200, 'pharmacy incoming');
   const pharmacyUrlRefusal = await refusedInUrl(extra => pharmacyCall(pharmacist, 'GET',
@@ -1109,7 +1111,7 @@ try {
     from ehr.order_routes where id=$1`, [rxRoute1.id]);
   assert.deepEqual(cancelledWindow, { writes_closed: true, reads_7_days: true });
   // A second prescription: accepted, dispensed and reversed; both come back.
-  const rx2 = await newPrescription('active');
+  const rx2 = await newPrescription('active', openEnded);
   const rxRoute2 = await sendPrescription(rx2);
   const rx2Accepted = expectStatus(await acceptPrescription(rxRoute2.id, 1, { kind: 'health_id', value: patient.hid }), 201,
     'accept rx2');
@@ -1126,6 +1128,21 @@ try {
   assert.deepEqual(rx2View.dispensings.map(item => [item.kind, Number(item.quantityDispensed), item.quantityUnit,
     item.medication.display]), [['dispensed', 60, 'tablet', medicine.medicationDisplay],
     ['reversed', 60, 'tablet', medicine.medicationDisplay]]);
+  // The chart summary's medicines carry the same routes: rx1's was cancelled, rx2's completed. Only rx2's seven days are
+  // counted, from its dispensing there; rx1 may never have been dispensed. (The length is written into the rows, because
+  // the prescription form's length is off here and it cannot be changed afterwards.)
+  await owner.query(`begin; set local session_replication_role = replica;
+    update ehr.prescriptions set duration_value = 7, duration_unit = 'day' where id in ('${rx1.id}', '${rx2.id}'); commit;`);
+  const chartMedicines = expectStatus(await call(ehr, doctor, 'GET', `/ehr/patients/${patient.id}/chart-summary`), 200,
+    'the chart summary after the outside pharmacy').sections.medications.items;
+  for (const [rx, state, passed, countedFrom] of [[rx1, 'cancelled', null, null], [rx2, 'completed', false, 'dispensed']]) {
+    const listed = expectStatus(await ehrCall(doctor, 'GET', `${enc}/prescriptions/${rx.id}`), 200, `the ${state} prescription`);
+    const medicineItem = chartMedicines.find(item => item.id === rx.id);
+    assert.equal(medicineItem?.orderRoute?.effectiveState, state, `the ${state} medicine: ${JSON.stringify(medicineItem)}`);
+    assert.deepEqual(medicineItem.orderRoute, listed.orderRoute, 'the route of the prescriptions list');
+    assert.deepEqual([medicineItem.ownProgress.status, medicineItem.prescribedTimePassed, medicineItem.countedFrom],
+      ['not_received', passed, countedFrom], `the ${state} medicine: ${JSON.stringify(medicineItem)}`);
+  }
   // Same-facility pull of a routed prescription is refused (the pharmacist role holds the permission).
   evidence.prescriptions = { preview: 'medicine, no patient or instructions', healthIdInGetUrl: pharmacyUrlRefusal,
     acceptNeedsReason: 400,
@@ -1392,7 +1409,7 @@ try {
   // 0133 D14 (owner's Q121 A): rx9 is in the hospital's pharmacy, undispensed. The doctor sends it to the outside
   // pharmacy (201); the send withdraws the hospital's item in the same transaction ("sent elsewhere").
   const SENT_TO_OWN = { status: 'sent', message: 'Sent to this hospital\'s pharmacy.' };
-  const rx9 = await newPrescription('active');
+  const rx9 = await newPrescription('active', openEnded);
   assert.deepEqual(rx9.pharmacyHandoff, SENT_TO_OWN, `rx9's automatic send: ${JSON.stringify(rx9.pharmacyHandoff)}`);
   const rx9Own = expectStatus(await pharmacyCall(hospitalPharmacist, 'GET', '/work-items'), 200, 'hospital list with rx9')
     .items.find(item => item.sourceEhrPrescriptionId === rx9.id);
@@ -1477,6 +1494,10 @@ try {
   assert.equal(typeof rx9Progress.ownProgress.receivedAt, 'string');
   assert.deepEqual([rx9Progress.orderRoute?.id, rx9Progress.orderRoute?.receivingFacility?.name],
     [rx9Route.id, pharmacyFacility.name]);
+  const rx9Medicine = expectStatus(await call(ehr, doctor, 'GET', `/ehr/patients/${patient.id}/chart-summary`), 200,
+    'the chart summary with rx9').sections.medications.items.find(item => item.id === rx9.id);
+  assert.deepEqual([rx9Medicine?.ownProgress, rx9Medicine?.orderRoute], [rx9Progress.ownProgress, rx9Progress.orderRoute],
+    `rx9 in the chart summary: ${JSON.stringify(rx9Medicine)}`);
   // Q132 A (V5): after rx9's dispensing at the outside pharmacy, the hospital's doctor puts rx9 on hold. The outside
   // pharmacist, who dispensed it, reads on_hold (one change) beside the route's card naming the ordering facility;
   // rx2's item, dispensed (and reversed) at the same outside pharmacy for the same patient and never changed, shows

@@ -141,6 +141,7 @@ export async function chartSummaryRuntimeChecks({ admin, connect, password }) {
         [columns.duration_value ?? null, columns.duration_unit ?? null, columns.refills_allowed ?? 0, passed, countedFrom],
         `Medicine ${n}, written ${days} days ago: ${JSON.stringify(item)}`);
       assert.ok(!('updatedAt' in item), 'The time of the last change is not answered');
+      assert.equal(item.orderRoute, null, 'Read by the summary command as this role, and not sent anywhere');
     }
     // The count adds a length as PostgreSQL does, month ends and leap years included.
     const { rows } = await admin.query(`select to_char(day, 'YYYY-MM-DD') as day, value::int as value, unit,
@@ -149,6 +150,29 @@ export async function chartSummaryRuntimeChecks({ admin, connect, password }) {
         generate_series(1, 14) value, unnest(array['day', 'week', 'month']) unit`);
     for (const row of rows) assert.equal(addLength(row.day, row.value, row.unit), row.last, JSON.stringify(row));
     return { medicines: items.length, lengthsCompared: rows.length };
+  };
+
+  /** Which medicines the hundred answered are: those over by their own dates come last, and only they are cut off. */
+  const longTermFirst = async () => {
+    const week = { duration_value: 7, duration_unit: 'day' };
+    const longTerm = [{}, { ...week, status: 'on_hold' }, { ...week, refills_allowed: 3 }];
+    await seed(async () => {
+      for (let n = 0; n < 120; n++) await medicine(id('e4', n), id('e2', 1), CHART, daysAgo(20 + n), week);
+      for (const [n, columns] of longTerm.entries()) await medicine(id('ea', n), id('e2', 1), CHART, daysAgo(900 + n), columns);
+    });
+    const { items, more } = (await chart(CHART)).answer.sections.medications;
+    assert.deepEqual([items.length, more], [100, true]);
+    assert.deepEqual(items.map((item) => item.id).filter((item) => item.startsWith('ea')), longTerm.map((_, n) => id('ea', n)),
+      'The three long-term medicines are answered, though 120 newer courses are over');
+    // The statement and the count agree on every row where only the prescription is known, the last day included.
+    const over = items.map((item) => item.prescribedTimePassed === true);
+    const running = over.indexOf(true);
+    assert.ok(running > longTerm.length && over.slice(running).every(Boolean), `Over by their own dates last: ${JSON.stringify(over)}`);
+    for (const group of [items.slice(0, running), items.slice(running)]) {
+      const times = group.map((item) => new Date(item.createdAt).getTime());
+      assert.deepEqual(times, [...times].sort((a, b) => b - a), 'Newest first in each');
+    }
+    return { running, over: 100 - running };
   };
 
   /** Older history: the old records' count, and the visits that hold notes read from paper records. */
@@ -213,6 +237,7 @@ export async function chartSummaryRuntimeChecks({ admin, connect, password }) {
 
   try {
     assert.equal(CHART_LIMITS.medications, 100);
-    return { prescribedTime: await prescribedTime(), importedRecords: await importedRecords() };
+    return { prescribedTime: await prescribedTime(), longTermFirst: await longTermFirst(),
+      importedRecords: await importedRecords() };
   } finally { await ehr.end(); }
 }

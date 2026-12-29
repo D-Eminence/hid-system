@@ -9,7 +9,7 @@ import { type LabOwnProgress, OWN_PROGRESS_BATCH, type PharmacyOwnProgress,
 import { emergencyAllergies, type EmergencyAllergies } from '../allergies/allergy-reader';
 import { lagosCalendarDate } from '../encounters/lagos-day';
 import { OrderRouteReader, summariesByRowPatient } from '../order-routes/order-route-reader';
-import { type OrderRouteSummary, withOrderRoute } from '../order-routes/order-route.mapping';
+import { completedElsewhere, type OrderRouteSummary, withOrderRoute } from '../order-routes/order-route.mapping';
 import { calendarDate } from '../shared/calendar-date';
 import { ClinicalRepository } from '../shared/clinical.repository';
 import { chartRecordIds, LINKED_RECORD_IDS_SQL, linkedRecordIds, linkedSql,
@@ -131,13 +131,18 @@ export interface Medication extends FromMergedRecord {
   /** How many more times it may be dispensed (0154); 0 when nothing was said. */
   refillsAllowed: number;
 }
-/** With the time of the row's last change, which prescribedTimePassed is counted with; the answer does not carry it. */
-type ReadMedication = Medication & { updatedAt: Date };
-interface MedicationRow extends QueryResultRow, Omit<ReadMedication, 'startsOn' | 'endsOn'> {
-  startsOn: Date | string | null; endsOn: Date | string | null;
+interface MedicationRow extends QueryResultRow, Omit<Medication, 'startsOn' | 'endsOn'> {
+  startsOn: Date | string | null; endsOn: Date | string | null; updatedAt: Date; prescriptionPatientId?: string;
 }
+/**
+ * A medicine with its latest route to another facility's pharmacy (`orderRoute`), as the prescriptions list answers it:
+ * null when it was not sent, and no field at all when the routes could not be read.
+ */
+type RoutedMedication = Medication & { orderRoute?: OrderRouteSummary | null };
+/** With the time of the row's last change, which prescribedTimePassed is counted with; the answer does not carry it. */
+type ReadMedication = RoutedMedication & { updatedAt: Date };
 /** A current medicine as the summary answers it. */
-export type ChartMedication = Medication & { ownProgress: PharmacyOwnProgress } & PrescribedTime;
+export type ChartMedication = RoutedMedication & { ownProgress: PharmacyOwnProgress } & PrescribedTime;
 /** testCodeSystem and testCode are both null for a test ordered by its name only (0166). */
 interface LabRequestRow extends QueryResultRow, FromMergedRecord {
   id: string; encounterId: string; testCodeSystem: string | null; testCode: string | null; testDisplay: string;
@@ -280,9 +285,28 @@ export const ACTIVE_PROBLEMS_SQL = `select d.id, d.encounter_id as "encounterId"
   order by d.created_at desc, d.id desc limit $3`;
 
 /**
+ * Whether a prescription's own row says that its course is over: the same days as prescribedTimePassed (Lagos days, a
+ * month ending on its last day where it lacks the day), without the pharmacy. On hold, without a length, with refills or
+ * with an end date still ahead counts as running.
+ */
+const OVER_BY_ITS_OWN_DATES = (alias: string) => `${alias}.status = 'active' and ${alias}.ends_on is null
+    and ${alias}.duration_value is not null and coalesce(${alias}.refills_allowed, 0) = 0
+    and greatest(${alias}.starts_on, (${alias}.created_at at time zone 'Africa/Lagos')::date,
+        (${alias}.updated_at at time zone 'Africa/Lagos')::date)
+      + case ${alias}.duration_unit when 'day' then make_interval(days => ${alias}.duration_value)
+          when 'week' then make_interval(weeks => ${alias}.duration_value)
+          else make_interval(months => ${alias}.duration_value) end
+      <= (now() at time zone 'Africa/Lagos')::date`;
+
+/**
  * Current medicines: active or on hold, not ended before today (Lagos). The length and the refills are read whether or
  * not a prescription can be given them here (PRESCRIPTION_DISPENSING_DETAILS_ENABLED, ORD-12), since a row that has
- * them keeps them. `updatedAt` is for prescribedTimePassed only.
+ * them keeps them. `updatedAt` is for prescribedTimePassed only, and `prescriptionPatientId` is the prescription's own
+ * patient, which its route is read under; the answer carries neither.
+ *
+ * Those still running come before those that are over by their own dates, each newest first, so that old short courses
+ * cannot push a long-term medicine past the limit. A course that was dispensed late can stand with the second although
+ * its prescribedTimePassed is false: here only the prescription is known.
  */
 export const CURRENT_MEDICATIONS_SQL = `select p.id, p.encounter_id as "encounterId",
     p.medication_code_system as "medicationCodeSystem", p.medication_code as "medicationCode",
@@ -290,12 +314,12 @@ export const CURRENT_MEDICATIONS_SQL = `select p.id, p.encounter_id as "encounte
     p.route_code as "routeCode", p.frequency, p.instructions, p.starts_on as "startsOn", p.ends_on as "endsOn",
     p.status, p.duration_value as "durationValue", p.duration_unit as "durationUnit",
     coalesce(p.refills_allowed, 0) as "refillsAllowed", p.created_at as "createdAt", p.updated_at as "updatedAt",
-    p.patient_id <> $1::uuid as "fromMergedRecord"
+    p.patient_id as "prescriptionPatientId", p.patient_id <> $1::uuid as "fromMergedRecord"
   from ehr.prescriptions p
   where p.patient_id = any(${chartRecordIds(1)}) and p.facility_id = $2 and p.status in ('active', 'on_hold')
     and (p.ends_on is null or p.ends_on >= (now() at time zone 'Africa/Lagos')::date)
     and ${VISIT_NOT_IN_ERROR('p')}
-  order by p.created_at desc, p.id desc limit $3`;
+  order by (${OVER_BY_ITS_OWN_DATES('p')}), p.created_at desc, p.id desc limit $3`;
 
 /**
  * Open lab requests: active or on hold. `requestPatientId` is the request's
@@ -419,7 +443,7 @@ export class ChartSummaryService {
       const today = lagosCalendarDate(new Date());
       sections.medications = { ...local.medications, items: local.medications.items.map(({ updatedAt, ...item }) => {
         const ownProgress = medicationProgress.get(item.id)!;
-        return { ...item, ownProgress, ...prescribedTime({ ...item, updatedAt }, ownProgress, today) };
+        return { ...item, ownProgress, ...prescribedTime({ ...item, updatedAt }, ownProgress, item.orderRoute, today) };
       }) };
       if ([...medicationProgress.values()].some((value) => value.status === 'unknown')) {
         leftOut.push({ section: 'medications.ownProgress', reason: 'unavailable', message: LEFT_OUT_MESSAGES.pharmacyProgress });
@@ -476,9 +500,12 @@ export class ChartSummaryService {
     if (wanted.has('problems')) value.problems = await list<ProblemRow>(ACTIVE_PROBLEMS_SQL, CHART_LIMITS.problems);
     if (wanted.has('medications')) {
       const page = await list<MedicationRow>(CURRENT_MEDICATIONS_SQL, CHART_LIMITS.medications);
-      value.medications = { ...page, items: page.items.map((row) => ({ ...row,
+      // As the prescriptions list reads them: a read that fails or takes too long leaves only `orderRoute` out.
+      const routes = await summariesByRowPatient(this.orderRoutes, client, context, 'prescription', patientId,
+        page.items.map((row) => ({ id: row.id, patientId: row.prescriptionPatientId })));
+      value.medications = { ...page, items: page.items.map(({ prescriptionPatientId: _own, ...row }) => withOrderRoute({ ...row,
         startsOn: calendarDate(row.startsOn) ?? null, endsOn: calendarDate(row.endsOn) ?? null,
-        durationUnit: durationUnit(row.durationUnit) })) };
+        durationUnit: durationUnit(row.durationUnit) } as ReadMedication, routes)) };
     }
     if (wanted.has('latestVitals')) value.latestVitals = await readLatestVitals(client, patientId, facilityId);
     if (wanted.has('openLabRequests')) {
@@ -646,8 +673,7 @@ const ownResultsBack = ({ ownProgress }: ChartLabRequest) =>
   ownProgress.status === 'results_ready' && ownProgress.correctionPending !== true;
 
 /** Another laboratory sent results back, and did not report that they were not this patient's. */
-const routeResultsBack = ({ orderRoute }: ChartLabRequest) =>
-  orderRoute?.effectiveState === 'completed' && !orderRoute.wrongPatient && orderRoute.endedKind !== 'wrong_patient';
+const routeResultsBack = ({ orderRoute }: ChartLabRequest) => completedElsewhere(orderRoute);
 
 /**
  * Whether the answer above can be relied on for a request. One on hold stays

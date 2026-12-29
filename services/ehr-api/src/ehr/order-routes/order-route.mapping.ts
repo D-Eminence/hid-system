@@ -465,6 +465,15 @@ export function withOrderRoute<Row extends { id: string }>(row: Row,
 }
 
 /**
+ * Whether the other facility did the order: its laboratory sent results back, or its pharmacy dispensed (`completedAt`
+ * is when the first was recorded there), and it did not report that this was for the wrong person. A dispensing that it
+ * reversed afterwards leaves the route completed, and the summary does not say so.
+ */
+export function completedElsewhere(route: OrderRouteSummary | null | undefined): boolean {
+  return route?.effectiveState === 'completed' && !route.wrongPatient && route.endedKind !== 'wrong_patient';
+}
+
+/**
  * One order on the ordering facility's Overview card (C28, item 3 D10): an
  * order this member sent that the receiving laboratory or pharmacy reported
  * it accepted for someone who was not the patient (the database decides).

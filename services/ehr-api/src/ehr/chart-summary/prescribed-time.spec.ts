@@ -1,5 +1,6 @@
 import { PHARMACY_PROGRESS_NOT_RECEIVED, PHARMACY_PROGRESS_UNKNOWN,
   type PharmacyOwnProgress } from '../../integrations/work-item-progress.service';
+import { orderRouteSummary, type OrderRouteSummary } from '../order-routes/order-route.mapping';
 import { addLength, durationUnit, type PrescribedCourse, prescribedTime } from './prescribed-time';
 
 // Fictional courses only.
@@ -9,15 +10,18 @@ const course = (extra: Partial<PrescribedCourse> = {}): PrescribedCourse => ({ s
 const dispensed = (at: string | null): PharmacyOwnProgress => ({ status: 'dispensed', receivedAt: '2026-11-01T09:00:00Z',
   acceptedAt: null, dispensedAt: at, reversedAt: null });
 const here = dispensed('2026-11-01T10:00:00Z');
+/** The latest route to another facility's pharmacy, as the summary command answers it. */
+const route = (effectiveState: string, extra: Record<string, unknown> = {}): OrderRouteSummary => orderRouteSummary({
+  id: '123e4567-e89b-42d3-a456-426614174000', effectiveState, ...extra }, 'prescription');
 const today = '2026-12-01';
 const notKnown = { prescribedTimePassed: null, countedFrom: null };
 
 describe('Chart summary: whether the time a medicine was prescribed for has passed', () => {
   it('passes on the first day after the course, counted in whole Lagos days', () => {
     // Seven days from 1 November are the 1st to the 7th.
-    expect(prescribedTime(course(), here, '2026-11-07')).toEqual({ prescribedTimePassed: false, countedFrom: 'dispensed' });
-    expect(prescribedTime(course(), here, '2026-11-08')).toEqual({ prescribedTimePassed: true, countedFrom: 'dispensed' });
-    expect(prescribedTime(course(), PHARMACY_PROGRESS_NOT_RECEIVED, '2026-11-08'))
+    expect(prescribedTime(course(), here, null, '2026-11-07')).toEqual({ prescribedTimePassed: false, countedFrom: 'dispensed' });
+    expect(prescribedTime(course(), here, null, '2026-11-08')).toEqual({ prescribedTimePassed: true, countedFrom: 'dispensed' });
+    expect(prescribedTime(course(), PHARMACY_PROGRESS_NOT_RECEIVED, null, '2026-11-08'))
       .toEqual({ prescribedTimePassed: true, countedFrom: 'prescribed' });
   });
 
@@ -30,23 +34,23 @@ describe('Chart summary: whether the time a medicine was prescribed for has pass
     ['with a time of change that cannot be read', course({ updatedAt: 'not a time' })],
   ])('is not known for a medicine %s, however long ago it was', (_name, prescription) => {
     for (const progress of [here, PHARMACY_PROGRESS_NOT_RECEIVED]) {
-      expect(prescribedTime(prescription, progress, '2030-01-01')).toEqual(notKnown);
+      expect(prescribedTime(prescription, progress, null, '2030-01-01')).toEqual(notKnown);
     }
   });
 
   it.each(['received', 'accepted', 'dispensing_reversed', 'withdrawn', 'sent_elsewhere'] as const)(
     'is not known when the pharmacy says %s: the patient may not have it', (status) => {
-      expect(prescribedTime(course(), { ...here, status }, '2030-01-01')).toEqual(notKnown);
+      expect(prescribedTime(course(), { ...here, status }, null, '2030-01-01')).toEqual(notKnown);
     });
 
   it('is not known when the pharmacy could not be asked, or gives no time for the dispensing', () => {
-    expect(prescribedTime(course(), PHARMACY_PROGRESS_UNKNOWN, '2030-01-01')).toEqual(notKnown);
-    expect(prescribedTime(course(), dispensed(null), '2030-01-01')).toEqual(notKnown);
+    expect(prescribedTime(course(), PHARMACY_PROGRESS_UNKNOWN, null, '2030-01-01')).toEqual(notKnown);
+    expect(prescribedTime(course(), dispensed(null), null, '2030-01-01')).toEqual(notKnown);
   });
 
   it('counts from the latest of the start, the last change and the dispensing', () => {
     const passed = (prescription: PrescribedCourse, progress: PharmacyOwnProgress, day: string) =>
-      prescribedTime(prescription, progress, day).prescribedTimePassed;
+      prescribedTime(prescription, progress, null, day).prescribedTimePassed;
     // Dispensed late: 20 November plus 7 days.
     expect(passed(course(), dispensed('2026-11-20T10:00:00Z'), '2026-11-26')).toBe(false);
     expect(passed(course(), dispensed('2026-11-20T10:00:00Z'), '2026-11-27')).toBe(true);
@@ -59,17 +63,52 @@ describe('Chart summary: whether the time a medicine was prescribed for has pass
     expect(passed(course({ ...written, startsOn: '2026-10-01' }), here, '2026-11-16')).toBe(false);
   });
 
+  describe('sent to another facility\'s pharmacy', () => {
+    const far = '2030-01-01';
+    const completed = (extra: Record<string, unknown> = {}) => route('completed', { completedAt: '2026-11-10T10:00:00Z', ...extra });
+
+    it.each(['sent', 'accepted'])('is not known while that pharmacy has it and has not dispensed it (%s)', (state) => {
+      for (const progress of [here, PHARMACY_PROGRESS_NOT_RECEIVED]) {
+        expect(prescribedTime(course(), progress, route(state), far)).toEqual(notKnown);
+      }
+    });
+
+    it.each(['declined', 'withdrawn', 'expired', 'cancelled'])(
+      'is not known after a route that ended without a dispensing (%s), unless it was dispensed here', (state) => {
+        expect(prescribedTime(course(), PHARMACY_PROGRESS_NOT_RECEIVED, route(state), far)).toEqual(notKnown);
+        expect(prescribedTime(course(), here, route(state), far)).toEqual({ prescribedTimePassed: true, countedFrom: 'dispensed' });
+      });
+
+    it('is not known when the route could not be read, unless it was dispensed here', () => {
+      expect(prescribedTime(course(), PHARMACY_PROGRESS_NOT_RECEIVED, undefined, far)).toEqual(notKnown);
+      expect(prescribedTime(course(), here, undefined, far)).toEqual({ prescribedTimePassed: true, countedFrom: 'dispensed' });
+    });
+
+    it('counts from the dispensing there', () => {
+      const day = (on: string) => prescribedTime(course(), PHARMACY_PROGRESS_NOT_RECEIVED, completed(), on);
+      expect(day('2026-11-16')).toEqual({ prescribedTimePassed: false, countedFrom: 'dispensed' });
+      expect(day('2026-11-17')).toEqual({ prescribedTimePassed: true, countedFrom: 'dispensed' });
+      expect(prescribedTime(course(), PHARMACY_PROGRESS_NOT_RECEIVED, completed({ completedAt: null }), far)).toEqual(notKnown);
+    });
+
+    it('never counts a dispensing to the wrong person', () => {
+      for (const extra of [{ endedKind: 'wrong_patient' }, { wrongPatient: { reportedAt: '2026-11-12T08:00:00Z', late: true } }]) {
+        expect(prescribedTime(course(), PHARMACY_PROGRESS_NOT_RECEIVED, completed(extra), far)).toEqual(notKnown);
+      }
+    });
+  });
+
   it('has not passed for a course that starts in the future', () => {
-    expect(prescribedTime(course({ startsOn: '2027-01-03' }), PHARMACY_PROGRESS_NOT_RECEIVED, today))
+    expect(prescribedTime(course({ startsOn: '2027-01-03' }), PHARMACY_PROGRESS_NOT_RECEIVED, null, today))
       .toEqual({ prescribedTimePassed: false, countedFrom: 'prescribed' });
   });
 
   it('reads each time as its Lagos day, one hour ahead of UTC', () => {
     // 23:30 UTC on 1 November is 2 November in Lagos.
     const late = course({ startsOn: null, createdAt: '2026-11-01T23:30:00Z', updatedAt: '2026-11-01T23:30:00Z' });
-    expect(prescribedTime(late, PHARMACY_PROGRESS_NOT_RECEIVED, '2026-11-08').prescribedTimePassed).toBe(false);
-    expect(prescribedTime(late, PHARMACY_PROGRESS_NOT_RECEIVED, '2026-11-09').prescribedTimePassed).toBe(true);
-    expect(prescribedTime(course(), dispensed('2026-11-01T23:30:00Z'), '2026-11-08').prescribedTimePassed).toBe(false);
+    expect(prescribedTime(late, PHARMACY_PROGRESS_NOT_RECEIVED, null, '2026-11-08').prescribedTimePassed).toBe(false);
+    expect(prescribedTime(late, PHARMACY_PROGRESS_NOT_RECEIVED, null, '2026-11-09').prescribedTimePassed).toBe(true);
+    expect(prescribedTime(course(), dispensed('2026-11-01T23:30:00Z'), null, '2026-11-08').prescribedTimePassed).toBe(false);
   });
 
   it.each([
