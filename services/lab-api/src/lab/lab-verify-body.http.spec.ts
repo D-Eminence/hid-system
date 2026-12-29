@@ -130,4 +130,12 @@ describe('POST lab/results/:id/verify and /release bodies (owner decision 33.3, 
     expect(released.status).toBe(201);
     expect(executions.releaseResult).toHaveBeenCalledTimes(1);
   });
+
+  it('answers the release\'s refusals as problems with their codes', async () => {
+    for (const code of ['LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED', 'RESULT_NOT_VERIFIED', 'ORDER_ROUTE_CLOSED']) {
+      executions.releaseResult.mockRejectedValueOnce(new DomainProblem(409, code, 'Synthetic words'));
+      const answer = await post('release', base);
+      expect([answer.status, answer.body.code]).toEqual([409, code]);
+    }
+  });
 });
