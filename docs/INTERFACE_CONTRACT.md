@@ -5725,7 +5725,9 @@ row; `application_cac` and `connection_test` stay refused. 0219 also makes a
 seeded QA login (contact verified, assurance source `hid-sealed-qa`, a sealed
 QA patient) eligible to bind its own NIN as a sign-up patient is
 (`identity.patient_self_nin_eligibility`, N2); a real patient with that source,
-and a demo login, stay refused (`409 PATIENT_NIN_BINDING_CONFLICT`). The seeded
+a login a QA outreach group made for somebody (QA item B3: a sealed QA patient
+with the sign-up's source; its quota row is refused too, so it can start no paid
+check) and a demo login stay refused (`409 PATIENT_NIN_BINDING_CONFLICT`). The seeded
 logins have fictional names and dates of birth, so a real NIN typed on them can
 only answer "does not match", and each such check is paid. A QA patient whose
 login is not sealed gets `503 PATIENT_NIN_BINDING_UNAVAILABLE` and is not

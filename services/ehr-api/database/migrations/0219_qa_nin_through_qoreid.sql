@@ -37,8 +37,11 @@
 -- N1 identity.qoreid_quota_counters_sealed_qa (0123's G6q body): a sealed QA
 --    account's quota row is admitted for existing_cac and patient_nin only
 --    (application_cac and connection_test stay refused, 42501
---    QOREID_QUOTA_PERMISSION_DENIED); a patient_nin row is admitted only when
---    the declared side is the account's side: a QA account with 'sealed_qa',
+--    QOREID_QUOTA_PERMISSION_DENIED), and patient_nin only for a seeded QA
+--    login (assurance source hid-sealed-qa), so that a login a QA outreach
+--    group makes for a person outside (QA item B3) starts nothing that is
+--    paid; a patient_nin row is admitted only when the declared side is the
+--    account's side: a QA account with 'sealed_qa',
 --    a real account with anything else, otherwise 42501
 --    QOREID_QUOTA_SIDE_MISMATCH before QoreID is asked. So an Identity that
 --    declares nothing (today's) never reaches QoreID for a QA patient. Its
@@ -46,7 +49,8 @@
 -- N2 identity.patient_self_nin_eligibility (0092's body): a sealed QA login
 --    (contact verified, assurance source hid-sealed-qa, a sealed QA patient:
 --    the seeded QA logins) may bind a NIN as a sign-up patient does; a real
---    patient with that source, and a demo login, stay denied. Its reads by
+--    patient with that source, a QA patient with the sign-up's (a QA outreach
+--    group's Health ID), and a demo login, stay denied. Its reads by
 --    lookup (the identifiers, the legacy crosswalk) are per side already: a
 --    QA login's lookup is the QA side's. bind_my_verified_nin calls it and is
 --    not replaced.
@@ -218,14 +222,14 @@ declare
   -- migrations), and text only this file's body holds.
   targets constant text[][] := array[
     ['quota', 'identity.qoreid_quota_counters_sealed_qa()',
-     'a7b7ea103bc3228cf932f4c8538c9f17', '7f9e60cbb38cb2d8bc1c7e097e15f4c7',
+     'a7b7ea103bc3228cf932f4c8538c9f17', '8f36c65dec9bd9eb41fc314ba6cc1999',
      'plpgsql|v|true|search_path=pg_catalog, pg_temp|', '', 'QOREID_QUOTA_SIDE_MISMATCH'],
     ['enrol', 'identity.enroll_registered_patient(uuid,bigint,text,text,text,character)',
      'a5e4ad2f5ee81f554eea59c8ba1ee117', '9e7092d1dd87bad18c3349d0310e7971',
      'plpgsql|v|true|search_path=pg_catalog, identity, auth, platform, audit, pg_temp|', 'hid_identity_runtime',
      'PATIENT_ENROLLMENT_SEALED_FACILITY'],
     ['eligibility', 'identity.patient_self_nin_eligibility(text,uuid,character)',
-     '2d454e5cf6a0a8dd1305148b24ff446d', '7aa1427e866306913fa7d1c3b68e451f',
+     '2d454e5cf6a0a8dd1305148b24ff446d', 'b55b3acc34da3df0a7808fce575657db',
      'plpgsql|s|true|search_path=pg_catalog, identity, migration, platform, pg_temp|',
      'hid_identity_runtime,hid_schema_test_runtime', 'assurance_source = ''hid-sealed-qa''']];
   -- The unchanged functions the bodies call or read, and the rows G6q reads: md5 of pg_proc.prosrc.
@@ -254,8 +258,14 @@ declare
      || E'         is distinct from identity.sealed_qa_account(new.scope_id) then\n'
      || E'    raise exception using errcode = ''42501'', message = ''QOREID_QUOTA_SIDE_MISMATCH'';\n'
      || E'  end if;\n'
-     || E'  -- A QA account''s own NIN and CAC checks are paid QoreID checks, as a real account''s; nothing else.\n'
-     || E'  if identity.sealed_qa_account(new.scope_id) and new.operation not in (''patient_nin'', ''existing_cac'') then\n'
+     || E'  -- A QA account''s own NIN and CAC checks are paid QoreID checks, as a real account''s; nothing else. The NIN\n'
+     || E'  -- check is for a seeded QA login only: a login a QA group made for a person outside starts nothing that is paid.\n'
+     || E'  if identity.sealed_qa_account(new.scope_id)\n'
+     || E'     and (new.operation not in (''patient_nin'', ''existing_cac'')\n'
+     || E'          or (new.operation = ''patient_nin''\n'
+     || E'              and not exists (select 1 from identity.patient_assurance_states assurance\n'
+     || E'                               where assurance.account_id = new.scope_id\n'
+     || E'                                 and assurance.source_system = ''hid-sealed-qa''))) then\n'
      || E'    raise exception using errcode = ''42501'', message = ''QOREID_QUOTA_PERMISSION_DENIED'';\n'
      || E'  end if;\n'],
     -- N3 the enrolment.
@@ -284,16 +294,19 @@ declare
     -- N2 a seeded QA login's eligibility.
     ['eligibility',
      E'  if assurance_state = ''CONTACT_VERIFIED'' and assurance_source = ''hid-public-signup''\n',
-     E'  -- A sealed QA login (seeded with ''hid-sealed-qa'') binds a NIN as a sign-up does; a demo login does not.\n'
+     E'  -- A seeded sealed QA login (''hid-sealed-qa'') binds a NIN as a sign-up does. A QA patient whose login was made\n'
+     || E'  -- any other way (a QA outreach group''s Health ID has the sign-up''s source) does not: the check is paid. Nor does\n'
+     || E'  -- a demo login.\n'
      || E'  if assurance_state = ''CONTACT_VERIFIED''\n'
-     || E'    and (assurance_source = ''hid-public-signup''\n'
-     || E'         or (assurance_source = ''hid-sealed-qa'' and identity.sealed_qa_patient(patient_id_value)))\n']];
+     || E'    and (assurance_source = case when identity.sealed_qa_patient(patient_id_value)\n'
+     || E'                                 then ''hid-sealed-qa'' else ''hid-public-signup'' end)\n']];
   -- The comments the three bodies get (before this file they have none).
   quota_comment constant text := '0123 G6q, lifted by QA item B1 (owner, 7 December 2026) for a QA account''s own '
     || 'NIN and CAC checks: a sealed QA account''s QoreID quota row is refused (42501 QOREID_QUOTA_PERMISSION_DENIED) '
-    || 'unless it is existing_cac or patient_nin, which are paid QoreID checks as a real account''s. A patient_nin row '
-    || 'is admitted only when the side Identity declares in its transaction (hid.nin_lookup_side: ''sealed_qa'', or '
-    || 'nothing for the real side) is the account''s side; otherwise 42501 QOREID_QUOTA_SIDE_MISMATCH, before QoreID '
+    || 'unless it is existing_cac or patient_nin, which are paid QoreID checks as a real account''s; patient_nin only '
+    || 'for a seeded QA login (assurance source hid-sealed-qa). A patient_nin row is admitted only when the side '
+    || 'Identity declares in its transaction (hid.nin_lookup_side: ''sealed_qa'', or nothing for the real side) is the '
+    || 'account''s side; otherwise 42501 QOREID_QUOTA_SIDE_MISMATCH, before QoreID '
     || 'is asked. A setting any session can set: it catches a mismatch, not a forger. Trigger '
     || 'qoreid_quota_counters_sealed_qa, before an insert of an account row; 0098 G6 still refuses every demo account.';
   enrol_comment constant text := '0032 (governed patient enrollment), with QA item B1 (owner, 7 December 2026): an '
@@ -304,8 +317,8 @@ declare
   eligibility_comment constant text := '0058 and 0092 (a patient''s own NIN check: may this login bind this NIN '
     || 'lookup), with QA item B1 (owner, 7 December 2026): a sealed QA login (contact verified, assurance source '
     || 'hid-sealed-qa, a sealed QA patient: the seeded QA logins) binds a NIN as a sign-up patient does, on the QA '
-    || 'side''s lookup; a real patient with that source, and a demo login, stay denied. Its reads by lookup are per '
-    || 'side.';
+    || 'side''s lookup; a real patient with that source, a QA patient with the sign-up''s, and a demo login, stay '
+    || 'denied. Its reads by lookup are per side.';
   comments text[];
   -- N4-N6: the function (signature, md5 of its body, body, comment), its table and its trigger as PostgreSQL prints
   -- it.

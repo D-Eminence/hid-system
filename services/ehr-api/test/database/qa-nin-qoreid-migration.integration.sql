@@ -108,9 +108,9 @@ create function pg_temp.targets() returns text[] language sql immutable as $$
     'identity.patient_self_nin_eligibility(text,uuid,character)'];
 $$;
 create function pg_temp.pins() returns text[] language sql immutable as $$
-  select array[['a7b7ea103bc3228cf932f4c8538c9f17', '7f9e60cbb38cb2d8bc1c7e097e15f4c7'],
+  select array[['a7b7ea103bc3228cf932f4c8538c9f17', '8f36c65dec9bd9eb41fc314ba6cc1999'],
                ['a5e4ad2f5ee81f554eea59c8ba1ee117', '9e7092d1dd87bad18c3349d0310e7971'],
-               ['2d454e5cf6a0a8dd1305148b24ff446d', '7aa1427e866306913fa7d1c3b68e451f']];
+               ['2d454e5cf6a0a8dd1305148b24ff446d', 'b55b3acc34da3df0a7808fce575657db']];
 $$;
 create function pg_temp.new_functions() returns text[] language sql immutable as $$
   select array['identity.patients_sealed_qa_nin_registration()', 'identity.patient_identifiers_nin_lookup_side()',
@@ -192,8 +192,14 @@ create function pg_temp.edits() returns text[] language sql immutable as $$
      || E'         is distinct from identity.sealed_qa_account(new.scope_id) then\n'
      || E'    raise exception using errcode = ''42501'', message = ''QOREID_QUOTA_SIDE_MISMATCH'';\n'
      || E'  end if;\n'
-     || E'  -- A QA account''s own NIN and CAC checks are paid QoreID checks, as a real account''s; nothing else.\n'
-     || E'  if identity.sealed_qa_account(new.scope_id) and new.operation not in (''patient_nin'', ''existing_cac'') then\n'
+     || E'  -- A QA account''s own NIN and CAC checks are paid QoreID checks, as a real account''s; nothing else. The NIN\n'
+     || E'  -- check is for a seeded QA login only: a login a QA group made for a person outside starts nothing that is paid.\n'
+     || E'  if identity.sealed_qa_account(new.scope_id)\n'
+     || E'     and (new.operation not in (''patient_nin'', ''existing_cac'')\n'
+     || E'          or (new.operation = ''patient_nin''\n'
+     || E'              and not exists (select 1 from identity.patient_assurance_states assurance\n'
+     || E'                               where assurance.account_id = new.scope_id\n'
+     || E'                                 and assurance.source_system = ''hid-sealed-qa''))) then\n'
      || E'    raise exception using errcode = ''42501'', message = ''QOREID_QUOTA_PERMISSION_DENIED'';\n'
      || E'  end if;\n'],
     -- N3 the enrolment.
@@ -222,10 +228,12 @@ create function pg_temp.edits() returns text[] language sql immutable as $$
     -- N2 a seeded QA login's eligibility.
     ['eligibility',
      E'  if assurance_state = ''CONTACT_VERIFIED'' and assurance_source = ''hid-public-signup''\n',
-     E'  -- A sealed QA login (seeded with ''hid-sealed-qa'') binds a NIN as a sign-up does; a demo login does not.\n'
+     E'  -- A seeded sealed QA login (''hid-sealed-qa'') binds a NIN as a sign-up does. A QA patient whose login was made\n'
+     || E'  -- any other way (a QA outreach group''s Health ID has the sign-up''s source) does not: the check is paid. Nor does\n'
+     || E'  -- a demo login.\n'
      || E'  if assurance_state = ''CONTACT_VERIFIED''\n'
-     || E'    and (assurance_source = ''hid-public-signup''\n'
-     || E'         or (assurance_source = ''hid-sealed-qa'' and identity.sealed_qa_patient(patient_id_value)))\n']]::text[];
+     || E'    and (assurance_source = case when identity.sealed_qa_patient(patient_id_value)\n'
+     || E'                                 then ''hid-sealed-qa'' else ''hid-public-signup'' end)\n']]::text[];
 $$;
 -- 0219 taken away: its triggers and functions dropped, each body from its definition with the replacements reversed
 -- (each inserted text found once), and the comments back to none.
@@ -525,7 +533,8 @@ insert into qn_members values
   (5, 'D', 'receptionist', 'Ife Deskdemo'), (6, 'D', 'admin', 'Jide Approverdemo');
 -- Patients with an app login: QL a seeded QA login (patient and account sealed QA, assurance from hid-sealed-qa), RL
 -- a real sign-up login, DL a demo login, RF a real patient with a forged hid-sealed-qa assurance, QU a QA patient
--- whose login is not sealed (a login route that sealed the patient only).
+-- whose login is not sealed (a login route that sealed the patient only), QO a login a QA outreach group made for
+-- somebody (QA item B3: patient and account sealed QA, the sign-up's assurance source).
 create temporary table qn_logins (label text primary key, k integer, patient_side text, account_side text,
   source_system text, first_name text, last_name text, born date);
 insert into qn_logins values
@@ -533,7 +542,8 @@ insert into qn_logins values
   ('RL', 2, 'real', 'real', 'hid-public-signup', 'Rela', 'Logintwo', '1992-02-02'),
   ('DL', 3, 'demo', 'demo', 'hid-sealed-qa', 'Dela', 'Loginthree', '1993-03-03'),
   ('RF', 4, 'real', 'real', 'hid-sealed-qa', 'Rofa', 'Loginfour', '1994-04-04'),
-  ('QU', 5, 'qa', 'real', 'hid-sealed-qa', 'Quna', 'Loginfive', '1995-05-05');
+  ('QU', 5, 'qa', 'real', 'hid-sealed-qa', 'Quna', 'Loginfive', '1995-05-05'),
+  ('QO', 6, 'qa', 'qa', 'hid-public-signup', 'Qora', 'Loginsix', '1996-06-06');
 create temporary table qn_patients (label text primary key, id uuid not null);
 grant select on qn_facilities, qn_members, qn_logins, qn_patients to public;
 
@@ -1443,6 +1453,10 @@ select pg_temp.expect('5c a real login: charged with nothing declared (as today)
 select pg_temp.expect('5d a QA patient whose login is not sealed, with the QA side Identity takes from the patient: refused (never charged); a demo login: refused (G6)',
   '42501 QOREID_QUOTA_SIDE_MISMATCH | 42501 QOREID_QUOTA_PERMISSION_DENIED',
   pg_temp.patient_quota('QU', 'sealed_qa') || ' | ' || pg_temp.patient_quota('DL', 'sealed_qa'));
+select pg_temp.expect('5da a login a QA outreach group made for somebody: no paid check, whichever side is declared',
+  '42501 QOREID_QUOTA_PERMISSION_DENIED | 42501 QOREID_QUOTA_SIDE_MISMATCH | 42501 QOREID_QUOTA_SIDE_MISMATCH',
+  pg_temp.patient_quota('QO', 'sealed_qa') || ' | ' || pg_temp.patient_quota('QO', null) || ' | '
+  || pg_temp.patient_quota('QO', 'real'));
 -- The QA administrator's CAC check at QA Hospital's stand-in (Q1): its account and target rows.
 create function pg_temp.cac_quota(n integer) returns text language plpgsql as $$
 declare
@@ -1919,12 +1933,13 @@ reset role;
 \if :qn_as_runtime
 set local role hid_identity_api_runtime;
 \endif
-select pg_temp.expect('5zx eligibility: a seeded QA login binds like a sign-up, and so does a QA patient whose login is not sealed (the quota refuses that one); a real patient with a forged hid-sealed-qa assurance and a demo login stay denied',
-  'legacy_unbound | legacy_unbound | denied | denied',
+select pg_temp.expect('5zx eligibility: a seeded QA login binds like a sign-up, and so does a QA patient whose login is not sealed (the quota refuses that one); a real patient with a forged hid-sealed-qa assurance, a demo login and a login a QA outreach group made stay denied',
+  'legacy_unbound | legacy_unbound | denied | denied | denied',
   pg_temp.eligibility('QL', pg_temp.lookup('W', 'sealed_qa')) || ' | '
   || pg_temp.eligibility('QU', pg_temp.lookup('W', 'sealed_qa')) || ' | '
   || pg_temp.eligibility('RF', pg_temp.lookup('W', 'real')) || ' | '
-  || pg_temp.eligibility('DL', pg_temp.lookup('W', 'real')));
+  || pg_temp.eligibility('DL', pg_temp.lookup('W', 'real')) || ' | '
+  || pg_temp.eligibility('QO', pg_temp.lookup('W', 'sealed_qa')));
 select pg_temp.expect('5zy a seeded QA login is denied QA(X), which another QA patient holds on the QA side',
   'denied', pg_temp.eligibility('QL', pg_temp.lookup('X', 'sealed_qa')));
 select pg_temp.expect('5zz the bind: a seeded QA login binds QA(W) with the QA side declared; with nothing or the real side declared it is refused (N5), nothing written',
