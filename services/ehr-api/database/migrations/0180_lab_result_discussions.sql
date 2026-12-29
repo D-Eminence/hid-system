@@ -180,8 +180,9 @@
 --       names the clinician who wrote it, or, written by the undo of a
 --       merge (D-C) or the owner-signed undo, no member (CHANGES 9).
 --
--- CHANGES FROM #177's 0107 (the note's items 1-8 and the addendum's 9;
--- nothing else changed):
+-- CHANGES FROM #177's 0107 (the note's items 1-8, the addendum's 9, and 10,
+-- the speed change of 29 December 2026, which also rewrites two live access
+-- checks of 0086):
 -- 1. The number and the marker. "0180: " in every message and comment, the
 --    header, and the temporary function pg_temp.result_discussions_0180_holds.
 --    The marker is 0166's: its two pair CHECKs on the code pairs this file
@@ -297,11 +298,13 @@
 --    Lab tables' policies ask for each row, in PL/pgSQL with the same
 --    expression: PostgreSQL then plans the consent gate once in a transaction,
 --    not again for each row. The plan is kept, never an answer: a grant or a
---    membership ended by another session in the middle of a transaction closes
---    the next row, as before. lab.patient_self_result_gates takes a third
---    argument, the ids lab-api holds back, and answers no row for one of them
---    without an active mark, so its visit is not read. lab-api reads the list
---    without JIT, as it reads the patient's page.
+--    membership ended by another session in the middle of a READ COMMITTED
+--    transaction closes the next statement, as before; a REPEATABLE READ or
+--    SERIALIZABLE transaction keeps the snapshot of its first statement to its
+--    end, as before. lab.patient_self_result_gates takes a third argument, the
+--    ids lab-api holds back, and answers no row for one of them without an
+--    active mark, so its visit is not read. lab-api reads the list without
+--    JIT, as it reads the patient's page.
 -- And, from the shared sections: a NOWAIT lock step at the start (Locks),
 -- the print of order_routes_command_read moved under it (section 1b), a
 -- one-transaction guard (as 0166), and the undo the note and the addendum
@@ -715,10 +718,11 @@
 -- mark states, joined and separated records, routed results), under a
 -- superuser and a NOSUPERUSER NOBYPASSRLS owner.
 -- STATED LIMITS.
--- - The patient's page costs about 2 to 4 ms for each result it gates, so its
---   time follows the results read, not only those shown: 0.4 to 1.1 s for page
---   1 at 215 results, 1.0 to 1.5 s at 615 and 1.3 to 3.1 s at 2,015 (LAB-API'S
---   PAGES, above). No case measured comes near ehr-api's 10 s for a page.
+-- - The patient's page costs about 1.5 to 6 ms for each result it gates (least
+--   for a held one, most for a shown one), so its time follows the results
+--   read, not only those shown: 0.4 to 1.1 s for page 1 at 215 results, 1.0 to
+--   1.5 s at 615 and 1.3 to 3.1 s at 2,015 (LAB-API'S PAGES, above). No case
+--   measured comes near ehr-api's 10 s for a page.
 -- - Where a page did take longer than ehr-api's 10 s Lab timeout
 --   (integrations/lab-api.service.ts:11; each page has its own 10 s), or Lab
 --   is down, ehr-api treats Lab as unavailable and leaves out every Lab
@@ -794,11 +798,13 @@
 -- refuses before any lock or change (55000 "0180: runs only inside one
 -- transaction ...; nothing applied"). That stops psql only with
 -- ON_ERROR_STOP. Without it psql goes on after the refusal and commits what
--- follows, statement by statement: the permission, its role rows, the table,
--- the functions and the policy are in, unchecked, no ledger row is written,
--- psql still ends with exit code 0, and the runner's next run stops on
--- section 0's "already applied". Section 7 says so (55000 "0180: section 0's mark is gone,
--- ..."), which undoes nothing. So the file is never run with plain psql -f.
+-- follows, statement by statement: the permission, its role rows, their three
+-- audit rows (audit.events is append-only: they can't be removed), the table,
+-- the functions (the two rewritten checks of 0086 too) and the policy are in,
+-- unchecked, no ledger row is written, psql still ends with exit code 0, and
+-- the runner's next run stops on section 0's "already applied". Section 7 says
+-- so (55000 "0180: section 0's mark is gone, ..."), which undoes nothing. So
+-- the file is never run with plain psql -f.
 --
 -- RELEASE. After release 3 (0173-0176), release 4 (0177), then 0178,
 -- with the one-person lab check (0179) in one release, 0179 first; both
@@ -2616,6 +2622,9 @@ comment on function lab.list_result_discussions(uuid, uuid, integer) is
 -- kept, never an answer: each call reads the grants, the membership and the
 -- session settings again. ehr.context_allows has the same cost and stays as it
 -- is: 0168 and 0175 pin its text, and are run again by their suites.
+-- For a later migration: don't read a Lab table through these policies and
+-- then, in the same transaction, change an index, a column type or a policy of
+-- a table that the consent gate reads.
 create or replace function lab.context_allows(row_patient_id uuid, row_facility_id uuid, requested_action text)
 returns boolean
 language plpgsql

@@ -261,7 +261,9 @@
 -- follows, statement by statement: the tables, the columns, the functions and
 -- the new governance body are in, no ledger row is written, psql still ends
 -- with exit code 0, and the runner's next run stops on section 0's "already
--- applied". So the file is never run with plain psql -f.
+-- applied". On Amazon RDS it would also switch One-person lab on at Demo
+-- Laboratory and write that switch's audit row, which can't be removed
+-- (audit.events is append-only). So the file is never run with plain psql -f.
 -- Applied, with either service not yet released (or rolled back): the
 -- Lab API answers as Services says; Demo Laboratory reads on (on Amazon RDS)
 -- but nobody can switch until the new Identity API is live.
