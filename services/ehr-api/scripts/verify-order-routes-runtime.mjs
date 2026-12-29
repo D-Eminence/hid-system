@@ -1560,6 +1560,31 @@ try {
     'the chart summary with rx9').sections.medications.items.find(item => item.id === rx9.id);
   assert.deepEqual([rx9Medicine?.ownProgress, rx9Medicine?.orderRoute], [rx9Progress.ownProgress, rx9Progress.orderRoute],
     `rx9 in the chart summary: ${JSON.stringify(rx9Medicine)}`);
+  // The hospital's pharmacy says sent elsewhere for a second one too, which the outside pharmacy then takes back. A length
+  // is counted from the dispensing there only while it stands: not before it, and not after its reversal. (Written into
+  // the rows, as rx2's above.)
+  const rx9b = await newPrescription('active', openEnded);
+  const rx9bRoute = await sendPrescription(rx9b);
+  await owner.query(`begin; set local session_replication_role = replica;
+    update ehr.prescriptions set duration_value = 7, duration_unit = 'day' where id in ('${rx9.id}', '${rx9b.id}'); commit;`);
+  await chartMedicines([[rx9, 'completed', false, 'dispensed'], [rx9b, 'sent', null, null]], 'sent_elsewhere');
+  const rx9bAccepted = expectStatus(await acceptPrescription(rx9bRoute.id, 1, { kind: 'date_of_birth', value: patient.dob }),
+    201, 'the outside pharmacy accepts rx9b');
+  const rx9bItem = expectStatus(await pharmacyCall(pharmacist, 'GET', `/work-items/${rx9bAccepted.workItemId}`), 200,
+    'rx9b at the outside pharmacy');
+  await chartMedicines([[rx9b, 'accepted', null, null]], 'sent_elsewhere');
+  const rx9bDispensed = expectStatus(await pharmacyCall(pharmacist, 'POST', `/work-items/${rx9bItem.id}/dispensings`,
+    { expectedWorkItemVersion: Number(rx9bItem.version), quantityDispensed: 60, quantityUnit: 'tablet',
+      reason: 'Synthetic dispensing at the outside pharmacy' }, { key: freshKey('dispense') }), 201,
+  'the outside pharmacy dispenses rx9b');
+  await chartMedicines([[rx9b, 'completed', false, 'dispensed']], 'sent_elsewhere');
+  expectStatus(await pharmacyCall(pharmacist, 'POST', `/dispensings/${rx9bDispensed.id}/reversals`,
+    { expectedDispensingVersion: Number(rx9bDispensed.version), reason: 'Synthetic reversal: not collected after all' },
+    { key: freshKey('reverse') }), 201, 'the outside pharmacy reverses rx9b');
+  await chartMedicines([[rx9, 'completed', false, 'dispensed'], [rx9b, 'completed', null, null, true]], 'sent_elsewhere');
+  evidence.chartSummarySentElsewhere = { before: 'not known', dispensedThere: 'counted from there', reversedThere: 'not known, said' };
+  await owner.query(`begin; set local session_replication_role = replica;
+    update ehr.prescriptions set duration_value = null, duration_unit = null where id = '${rx9.id}'; commit;`);
   // Q132 A (V5): after rx9's dispensing at the outside pharmacy, the hospital's doctor puts rx9 on hold. The outside
   // pharmacist, who dispensed it, reads on_hold (one change) beside the route's card naming the ordering facility;
   // rx2's item, dispensed (and reversed) at the same outside pharmacy for the same patient and never changed, shows

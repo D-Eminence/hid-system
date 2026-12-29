@@ -46,8 +46,9 @@ export function countableCourse<Course extends PrescribedCourse>(course: Course)
 /**
  * The rule of `prescribedTimePassed` for the Lagos calendar day `today`. It answers only for an active prescription
  * with a recorded length, no end date of its own and no refills (each refill starts a new count), that this facility's
- * pharmacy dispensed or never received. Received, accepted, reversed, withdrawn, sent elsewhere or not known: the
- * patient may not have it yet, so the answer is null.
+ * pharmacy dispensed or never received. Received, accepted, reversed, withdrawn or not known: the patient may not have
+ * it yet, so the answer is null. Sent elsewhere is the same, until the other pharmacy has dispensed it: while that
+ * dispensing stands the count is from there, as for one never received here.
  *
  * `route` is the latest route to another facility's pharmacy: null for none, undefined when it could not be read. While
  * that pharmacy has the prescription and has not dispensed it, the answer is null. Never received here is not enough
@@ -61,11 +62,11 @@ export function countableCourse<Course extends PrescribedCourse>(course: Course)
 export function prescribedTime(course: PrescribedCourse, progress: PharmacyOwnProgress,
   route: OrderRouteSummary | null | undefined, today: string, returned?: RouteReturn): PrescribedTime {
   if (!countableCourse(course)) return NOT_KNOWN;
-  if (progress.status !== 'dispensed' && progress.status !== 'not_received') return NOT_KNOWN;
   if (route && (route.effectiveState === 'sent' || route.effectiveState === 'accepted')) return NOT_KNOWN;
   const here = progress.status === 'dispensed';
   const completed = completedElsewhere(route);
   const there = completed && returned?.stands === true;
+  if (!here && progress.status !== 'not_received' && !(there && progress.status === 'sent_elsewhere')) return NOT_KNOWN;
   if (!here && !there && route !== null) return NOT_KNOWN;
   const days = [course.startsOn ?? lagosDay(course.createdAt), lagosDay(course.updatedAt),
     ...(here ? [lagosDay(progress.dispensedAt)] : []), ...(completed ? [lagosDay(route?.completedAt)] : []),

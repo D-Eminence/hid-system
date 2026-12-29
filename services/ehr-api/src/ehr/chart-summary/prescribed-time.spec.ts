@@ -1,6 +1,6 @@
 import { PHARMACY_PROGRESS_NOT_RECEIVED, PHARMACY_PROGRESS_UNKNOWN,
   type PharmacyOwnProgress } from '../../integrations/work-item-progress.service';
-import { orderRouteSummary, type OrderRouteSummary } from '../order-routes/order-route.mapping';
+import { orderRouteSummary, type OrderRouteSummary, type RouteReturn } from '../order-routes/order-route.mapping';
 import { addLength, durationUnit, type PrescribedCourse, prescribedTime } from './prescribed-time';
 
 // Fictional courses only.
@@ -108,6 +108,28 @@ describe('Chart summary: whether the time a medicine was prescribed for has pass
       for (const returned of [undefined, { stands: false, at: null }]) {
         expect(prescribedTime(course(), here, completed(), far, returned))
           .toEqual({ prescribedTimePassed: true, countedFrom: 'dispensed' });
+      }
+    });
+
+    it('counts from a dispensing there that stands when this pharmacy says sent elsewhere, and from nothing else', () => {
+      const sentElsewhere: PharmacyOwnProgress = { ...PHARMACY_PROGRESS_NOT_RECEIVED, status: 'sent_elsewhere',
+        receivedAt: '2026-11-01T09:00:00Z' };
+      const read = (own: PharmacyOwnProgress, to: OrderRouteSummary | null | undefined, returned: RouteReturn | undefined,
+        on = far) => prescribedTime(course(), own, to, on, returned);
+      // Dispensed there on 10 November: the 10th to the 16th.
+      expect([read(sentElsewhere, completed(), given, '2026-11-16'), read(sentElsewhere, completed(), given, '2026-11-17')])
+        .toEqual([{ prescribedTimePassed: false, countedFrom: 'dispensed' }, { prescribedTimePassed: true, countedFrom: 'dispensed' }]);
+      for (const returned of [{ stands: false, at: null }, { stands: true, at: null }, undefined]) {
+        expect(read(sentElsewhere, completed(), returned)).toEqual(notKnown);
+      }
+      // Whatever is said to stand, the route has to be completed, and for this patient.
+      for (const to of [null, undefined, route('sent'), route('accepted'), route('withdrawn'), route('declined'), route('expired'),
+        completed({ endedKind: 'wrong_patient' })]) {
+        expect(read(sentElsewhere, to, given)).toEqual(notKnown);
+      }
+      // What this pharmacy itself has, took back or cannot say decides as before.
+      for (const status of ['received', 'accepted', 'dispensing_reversed', 'withdrawn', 'unknown'] as const) {
+        expect(read({ ...sentElsewhere, status }, completed(), given)).toEqual(notKnown);
       }
     });
 
