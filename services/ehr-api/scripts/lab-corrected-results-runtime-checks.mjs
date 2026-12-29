@@ -9,13 +9,18 @@
 // (LabWorkItemProgressService) says the same with correctionPending, and with resultPending that a test started for it
 // still has no released result. A result found through a merge link, a chart with some hundred results, and what must
 // stay out are read as well. Each row has the EHR lab request and visit that it answers, null where this reader may not
-// see the order or another facility sent it.
+// see the order or another facility sent it. Last, lab-api's page goes through ehr-api's ChartSummaryService: a result
+// whose request, or whose visit, is entered in error keeps its place and its value, and is said to be so.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
-const { MARKED_READ_LIMIT, STAFF_LAB_MARKED_QUERY, STAFF_LAB_QUERY } = require('../../lab-api/dist/lab/patient-results.service.js');
+const { MARKED_READ_LIMIT, PatientResultsService, STAFF_LAB_MARKED_QUERY,
+  STAFF_LAB_QUERY } = require('../../lab-api/dist/lab/patient-results.service.js');
 const { LabWorkItemProgressService } = require('../../lab-api/dist/lab/work-item-progress.service.js');
 const { ownRecordOnly } = require('../../lab-api/dist/common/patient-record-ids.js');
+const { ChartSummaryService } = require('../dist/ehr/chart-summary/chart-summary.service.js');
+const { OrderRouteReader } = require('../dist/ehr/order-routes/order-route-reader.js');
+const { ClinicalRepository } = require('../dist/ehr/shared/clinical.repository.js');
 
 const FACILITY = '10000000-0000-4000-8000-000000000002';
 const OTHER_FACILITY = '10000000-0000-4000-8000-000000000003';
@@ -206,17 +211,20 @@ export async function labCorrectedResultsRuntimeChecks({ admin, connect, passwor
   await admin.query(`create role lab_corrected_results_test login inherit nosuperuser nobypassrls password '${password}';
     grant hid_lab_api_runtime to lab_corrected_results_test;`);
   const lab = await connect('lab_corrected_results_test');
-  /** One staff transaction, as lab-api's DatabaseService opens it. */
-  const asClinician = async (work, facility = FACILITY, ownWork = '0133') => {
-    await lab.query('begin');
+  await admin.query(`create role lab_corrected_results_ehr_test login inherit nosuperuser nobypassrls password '${password}';
+    grant hid_ehr_api_runtime to lab_corrected_results_ehr_test;`);
+  const ehr = await connect('lab_corrected_results_ehr_test');
+  /** One staff transaction, as lab-api's DatabaseService (or, as `login`, ehr-api's) opens it. */
+  const asClinician = async (work, facility = FACILITY, ownWork = '0133', login = lab) => {
+    await login.query('begin');
     try {
-      await lab.query(`select set_config('app.actor_subject',$2,true),set_config('app.facility_id',$1,true),
+      await login.query(`select set_config('app.actor_subject',$2,true),set_config('app.facility_id',$1,true),
         set_config('app.membership_id',$3,true),set_config('app.purpose_of_use','direct-care',true),
         set_config('app.correlation_id','synthetic-corrected-results',true),set_config('app.patient_id','',true),
         set_config('app.self_authorized_until','',true),set_config('app.own_facility_work',$4,true),
         set_config('statement_timeout','15000',true)`, [facility, CLINICIAN.subject, CLINICIAN.membership, ownWork]);
-      return await work(lab);
-    } finally { await lab.query('rollback'); }
+      return await work(login);
+    } finally { await login.query('rollback'); }
   };
   /**
    * The staff query's rows, page by page: 200 a page, by the last id. They are what the other read is compared with, so
@@ -249,6 +257,9 @@ export async function labCorrectedResultsRuntimeChecks({ admin, connect, passwor
     return { released: released.slice(0, MARKED_READ_LIMIT), corrected: corrected.slice(0, MARKED_READ_LIMIT),
       moreReleased: released.length > MARKED_READ_LIMIT, moreBeingCorrected: corrected.length > MARKED_READ_LIMIT, ms };
   };
+  /** lab-api's one page for the chart summary, as its service builds it from these rows. */
+  const pageOf = (patient) => asClinician((client) => PatientResultsService.prototype.markedPage(client, patient))
+    .then((answer) => answer.page);
   /** Newest last release first, and of the same moment the highest id first. */
   const inOrder = (rows) => [...rows].sort((a, b) => b.recordedAt - a.recordedAt || (a.id < b.id ? 1 : -1));
   /** A row as the staff query has it. */
@@ -354,6 +365,7 @@ export async function labCorrectedResultsRuntimeChecks({ admin, connect, passwor
     assert.deepEqual(hiddenOrders.map(plain), sentHere.map(plain), 'The same results, whether or not the order can be read');
     assert.deepEqual(hiddenOrders.filter((row) => !row.beingCorrected).map(plain),
       inOrder(await staffRows(SENT_HERE, FACILITY, '')), 'The released ones as the staff query answers them');
+    const sentHerePage = await pageOf(SENT_HERE);
     await admin.query('delete from auth.account_roles where id=$1', [id('d1', 7)]);
 
     // The progress of each request, one patient at a time and in a batch, by the service itself.
@@ -389,6 +401,66 @@ export async function labCorrectedResultsRuntimeChecks({ admin, connect, passwor
     const progressMs = Math.round(performance.now() - started);
     assert.equal(answered.filter((item) => item.correctionPending).length, 34,
       'Every third of a hundred requests is being corrected');
+
+    // The chart itself: lab-api's own page, read as that role, through ehr-api's service, which reads the requests as
+    // its own role. Each request is written directly in its state. Lab's rows stay as they are.
+    const visits = { usual: id('d1', 20), error: id('d1', 21), linked: id('d1', 22), linkedError: id('d1', 23), other: id('d1', 24) };
+    /** [the results' request, its visit, its status]; a result of 301 is released and one is being corrected. */
+    const requests = [[1, 'usual', 'entered_in_error'], [4, 'error', 'completed'], [301, 'error', 'entered_in_error'],
+      [101, 'linked', 'entered_in_error'], [2, 'usual', 'entered_in_error'], [3, 'error', 'completed'], [102, 'linkedError', 'completed'],
+      [303, 'usual', 'completed'], [5, 'usual', 'completed'], [402, 'other', 'entered_in_error']];
+    const facilityOf = (name) => (name === 'other' ? OTHER_FACILITY : FACILITY);
+    const patientOf = (name) => (name === 'other' ? SENT_HERE : name.startsWith('linked') ? LINKED : CHART);
+    const insert = (table, row) => admin.query(`insert into ${table}(${Object.keys(row).join(',')})
+      values(${Object.keys(row).map((_, i) => `$${i + 1}`).join(',')})`, Object.values(row));
+    await admin.query('begin');
+    try {
+      await admin.query('set local session_replication_role = replica');
+      const writer = { created_by: actor.by, created_by_membership_id: actor.membership };
+      for (const [name, visitId] of Object.entries(visits)) {
+        await insert('ehr.encounters', { id: visitId, patient_id: patientOf(name), facility_id: facilityOf(name), ...writer,
+          encounter_type: 'ambulatory', status: /error/i.test(name) ? 'entered_in_error' : 'in_progress',
+          started_at: new Date(hour(0)), chief_complaint: 'Synthetic visit' });
+      }
+      for (const [n, name, status] of requests) {
+        await insert('ehr.lab_requests', { id: id('d3', n), encounter_id: visits[name], patient_id: patientOf(name),
+          facility_id: facilityOf(name), ...writer, test_display: `Synthetic test ${n}`, status });
+        await admin.query('update lab.work_items set source_encounter_id=$2 where source_ehr_order_id=$1', [id('d3', n), visits[name]]);
+      }
+      await admin.query('commit');
+    } catch (error) { await admin.query('rollback'); throw error; }
+    /** The chart's answer over Lab's page to a reader with these permissions. */
+    const throughChart = async (patient, page, permissions) => {
+      const database = { withTransaction: (_context, work) => asClinician(work, FACILITY, '', ehr) };
+      const repository = new ClinicalRepository(database, { record: async () => {}, recordWithClient: async () => {} },
+        { authorize: async () => ({ allowed: true, breakGlass: false }) });
+      const none = async () => new Map();
+      const chartService = new ChartSummaryService(repository, {}, { staffReleasedResults: async () => page },
+        { pharmacy: none, lab: none }, new OrderRouteReader(database));
+      const { sections } = await chartService.read({ ...context, actor: { ...context.actor, permissions } }, patient);
+      return sections.recentResults;
+    };
+    const said = (item) => [numbers([item])[0], item.requestInError ?? null, item.labRequestId ?? null, item.encounterId ?? null];
+    const openIds = (n) => [n, null, id('d3', n), visits.usual];
+    for (const permissions of [['ehr.lab-request.read', 'lab.result.released.read'], ['ehr.encounter.read', 'lab.result.released.read']]) {
+      const mayOpen = permissions[0] === 'ehr.lab-request.read';
+      const opened = (n) => (mayOpen ? openIds(n) : [n, null, null, null]);
+      const page = await pageOf(CHART);
+      const { items, beingCorrected, complete } = await throughChart(CHART, page, permissions);
+      assert.deepEqual(items.map(said), [[307, null, null, null], [305, null, null, null], opened(303), [301, true, null, null],
+        [101, true, null, null], [4, true, null, null], [1, true, null, null]], 'The released results, in Lab\'s order');
+      assert.deepEqual(beingCorrected.items.map(said), [[302, true, null, null], [102, true, null, null], [7, null, null, null],
+        [6, null, null, null], opened(5), [3, true, null, null], [2, true, null, null]], 'And those being corrected');
+      assert.equal(complete, true);
+      // Nothing of a result is held back or changed for the mark.
+      const released = page.records.filter((row) => row.fields.correctionPending !== true);
+      assert.deepEqual(items.map((item) => [item.id, item.title, item.recordedAt, item.fields]),
+        released.map((row) => [row.id, row.title, row.recordedAt, row.fields]));
+      assert.ok(items.every((item) => item.fields.numericValue !== undefined), 'Every released result has its value');
+      // The request that another facility sent is in error there: this facility's rows say nothing of it.
+      const sent = await throughChart(SENT_HERE, sentHerePage, permissions);
+      assert.deepEqual(sent.items.map(said).filter(([n]) => n === 402), [[402, null, null, null]]);
+    }
     return { results: plan.filter((item) => item.patient === BUSY).length, newestMs: busy.ms, progressOf100Ms: progressMs };
-  } finally { await lab.end(); }
+  } finally { await lab.end(); await ehr.end(); }
 }

@@ -25,8 +25,8 @@ import { ChartSummaryController } from './chart-summary.controller';
 import {
   ACTIVE_PROBLEMS_SQL, CHART_LIMITS, CHART_SECTION_PERMISSIONS, CHART_SECTIONS, CURRENT_MEDICATIONS_SQL,
   ChartSummaryService, EMERGENCY_VISITS_SQL, IMPORTED_PAPER_VISITS_SQL, IMPORTED_RECORDS_SQL, LAB_WAIT_MS, LEFT_OUT_MESSAGES,
-  MERGED_RECORDS_SQL, NO_MERGED_RECORDS, OPEN_LAB_REQUESTS_SQL, RECENT_VISITS_SQL, RESULT_PAGE_LIMIT, RESULT_REQUESTS_SQL,
-  ROUTE_READS_MS,
+  MERGED_RECORDS_SQL, NO_MERGED_RECORDS, OPEN_LAB_REQUESTS_SQL, RECENT_VISITS_SQL, RESULT_PAGE_LIMIT,
+  RESULT_REQUESTS_IN_ERROR_SQL, RESULT_REQUESTS_SQL, ROUTE_READS_MS,
 } from './chart-summary.service';
 
 // Fictional identifiers and fictional clinical content only.
@@ -104,6 +104,7 @@ interface Setup {
   paperVisits?: unknown[];
   /** The chart's own lab requests with their visits, which a result's ids are checked against; none by default. */
   resultRequests?: { id: string; encounterId: string }[];
+  requestsInError?: { id: string }[];
   /** ID-8b: the records linked to the chart by a live merge (MERGED_RECORDS_SQL's answer). */
   sourcePatientIds?: string[];
   /** ID-8b: false plays a schema without 0175, as the transaction's opening statement reports it. */
@@ -149,6 +150,7 @@ function setup(options: Setup = {}) {
     if (sql === IMPORTED_RECORDS_SQL) return { rows: [options.imported ?? { readable: true, found: 3, newestAt: oldRecordAt }] };
     if (sql === reading(IMPORTED_PAPER_VISITS_SQL)) return { rows: options.paperVisits ?? [] };
     if (sql === reading(RESULT_REQUESTS_SQL)) return { rows: options.resultRequests ?? [] };
+    if (sql === reading(RESULT_REQUESTS_IN_ERROR_SQL)) return { rows: options.requestsInError ?? [] };
     if (sql.includes('from ehr.recorded_allergies')) return { rows: rows.allergies ?? [allergyRow] };
     if (sql === PATIENT_OWN_ALLERGIES_SQL) {
       return { rows: rows.ownAllergies ?? [{ allergies: null, updated_at: null, old_health_id: null, readable: true }] };
@@ -557,9 +559,11 @@ describe('EHR-C4 chart summary: entered in error and bounded sizes', () => {
     expect(limits[ownRecordOnly(CURRENT_MEDICATIONS_SQL)]).toEqual([patientId, facilityId, CHART_LIMITS.medications + 1]);
     expect(limits[ownRecordOnly(OPEN_LAB_REQUESTS_SQL)]).toEqual([patientId, facilityId, CHART_LIMITS.labRequestsRead + 1]);
     expect(limits[ownRecordOnly(RESULT_REQUESTS_SQL)]).toEqual([patientId, facilityId, CHART_LIMITS.resultRequestsRead]);
+    expect(limits[ownRecordOnly(RESULT_REQUESTS_IN_ERROR_SQL)])
+      .toEqual([patientId, facilityId, CHART_LIMITS.resultRequestsInErrorRead]);
     expect(CHART_LIMITS).toEqual({ recentVisits: 10, problems: 50, medications: 100, openLabRequests: 50,
       labRequestsRead: 200, finishedLabRequests: 5, allergies: 200, recentResults: 10, resultsBeingCorrected: 10,
-      resultRequestsRead: 200, importedRecords: 50 });
+      resultRequestsRead: 200, resultRequestsInErrorRead: 200, importedRecords: 50 });
     // Two calls to the laboratory at most, and one to the pharmacy.
     expect(CHART_LIMITS.labRequestsRead).toBe(2 * OWN_PROGRESS_BATCH);
     expect(CHART_LIMITS.medications).toBe(OWN_PROGRESS_BATCH);
@@ -682,9 +686,9 @@ describe('ID-8b chart summary: records linked by a merge (MR-CHART-1)', () => {
     const answer = await service.read(contextFor(ROLES.doctor!), patientId);
     expect(answer.mergedRecords).toEqual(NO_MERGED_RECORDS);
     expect(queries.some((query) => query.sql.includes('identity.patient_record_ids'))).toBe(false);
-    // Visits, allergies, problems, medicines, latest vitals, open lab requests, old records, the paper records' visit
-    // and the requests that a result may name.
-    expect(queries.filter((query) => /patient_id = \$1::uuid/.test(query.sql))).toHaveLength(9);
+    // Visits, allergies, problems, medicines, latest vitals, open lab requests, old records, the paper records' visit,
+    // the requests that a result may name and those of them in error.
+    expect(queries.filter((query) => /patient_id = \$1::uuid/.test(query.sql))).toHaveLength(10);
     expect(queries.some((query) => query.sql.includes('(select array['))).toBe(false);
     expect(Object.keys(answer.sections).sort()).toEqual([...CHART_SECTIONS].sort());
   });
@@ -938,10 +942,13 @@ describe('Chart summary: the lab request and visit that a result answers', () =>
     expect(JSON.stringify((audit.recordWithClient.mock.calls[0] as unknown[])[1])).not.toContain(at(101));
     const noRequests = await read([row(1, order)], { permissions: ROLES.doctor!.filter((item) => item !== 'ehr.lab-request.read') });
     expect(noRequests.orders).toEqual([[at(1), undefined, undefined]]);
-    expect(noRequests.queries.some((query) => query.sql.includes('ehr.lab_requests'))).toBe(false);
+    // Of the requests, only which are in error is read for this reader.
+    expect(noRequests.queries.map((query) => query.sql).filter((sql) => sql.includes('ehr.lab_requests')))
+      .toEqual([ownRecordOnly(RESULT_REQUESTS_IN_ERROR_SQL)]);
     const noResults = setup();
     await noResults.service.read(contextFor(ROLES.doctor!.filter((item) => item !== 'lab.result.released.read')), patientId);
     expect(noResults.queries.some((query) => query.sql === ownRecordOnly(RESULT_REQUESTS_SQL))).toBe(false);
+    expect(noResults.queries.some((query) => query.sql === ownRecordOnly(RESULT_REQUESTS_IN_ERROR_SQL))).toBe(false);
   });
 
   it('takes the open requests from the list just read, and reads only the others for it', async () => {
@@ -960,6 +967,74 @@ describe('Chart summary: the lab request and visit that a result answers', () =>
     expect(orders).toEqual([[at(1), at(101), at(201)]]);
     expect(queries.map((query) => query.sql)).toContain(RESULT_REQUESTS_SQL);
     expect(RESULT_REQUESTS_SQL).toContain("e.status = 'entered_in_error'");
+  });
+
+  describe('a request or visit entered in error (requestInError)', () => {
+    const inError = { requestsInError: [{ id: at(103) }] };
+    const named = (n: number, extra: Record<string, unknown> = {}) =>
+      row(n, { sourceEhrOrderId: at(103), sourceEncounterId: at(203), ...extra });
+
+    it('marks the result in place of both ids, released or being corrected, and answers its value as it is', async () => {
+      const { items, beingCorrected, text } = await read([
+        named(1, { fields: { test: 'Malaria smear', textValue: 'Fictional positive' } }), named(2, correcting),
+        row(3, { sourceEhrOrderId: at(101), sourceEncounterId: at(201) })], inError);
+      // Newest first, whatever its request is.
+      expect(items.map((item) => item.id)).toEqual([at(3), at(1)]);
+      expect(items[1]).toEqual({ ...result(at(1), '2026-11-18T10:01:00Z'), fromMergedRecord: false, requestInError: true,
+        fields: { test: 'Malaria smear', textValue: 'Fictional positive' } });
+      expect(beingCorrected).toEqual([{ id: at(2), title: 'Malaria smear', recordedAt: '2026-11-18T10:02:00Z',
+        collectedAt: null, releasedInError: false, fromMergedRecord: false, requestInError: true }]);
+      expect(items[0]).toMatchObject({ labRequestId: at(101), encounterId: at(201) });
+      expect(items[0]).not.toHaveProperty('requestInError');
+      expect(text).not.toContain(at(103));
+    });
+
+    it.each<[string, Record<string, unknown>]>([
+      ['in capitals', { sourceEhrOrderId: at(103).toUpperCase(), sourceEncounterId: at(203).toUpperCase() }],
+      ['with another visit', { sourceEncounterId: at(201) }],
+      ['with no visit', { sourceEncounterId: null }],
+    ])('goes by the request that Lab names, %s', async (_what, order) => {
+      const { items } = await read([named(1, order)], inError);
+      expect(items[0]).toMatchObject({ requestInError: true });
+      expect(items[0]).not.toHaveProperty('labRequestId');
+    });
+
+    it('is not named when the chart holds no such request in error, nor taken from Lab under the summary\'s name', async () => {
+      const { items, beingCorrected } = await read([named(1, { sourceEhrOrderId: at(104), requestInError: true }),
+        row(2, { requestInError: true, ...correcting }), named(3, { sourceEhrOrderId: null })], inError);
+      expect([items.length, beingCorrected.length]).toEqual([2, 1]);
+      for (const item of [...items, ...beingCorrected]) expect(item).not.toHaveProperty('requestInError');
+    });
+
+    it('says it to whoever sees the result, also without the permission to open requests', async () => {
+      const permissions = ROLES.doctor!.filter((item) => item !== 'ehr.lab-request.read');
+      const { items, beingCorrected, queries, answer, audit } = await read([named(1), named(2, correcting),
+        row(3, { sourceEhrOrderId: at(101), sourceEncounterId: at(201) })], { ...inError, permissions });
+      expect(items.map((item) => [item.id, item.requestInError, item.labRequestId]))
+        .toEqual([[at(3), undefined, undefined], [at(1), true, undefined]]);
+      expect(beingCorrected[0]).toMatchObject({ requestInError: true });
+      expect(answer.leftOut).toContainEqual(expect.objectContaining({ section: 'openLabRequests', reason: 'permission' }));
+      expect(queries.some((query) => query.sql === ownRecordOnly(RESULT_REQUESTS_SQL))).toBe(false);
+      expect(JSON.stringify((audit.recordWithClient.mock.calls[0] as unknown[])[1])).not.toContain(at(103));
+    });
+
+    it('goes before the ids when the request was marked while the chart was read', async () => {
+      const open = { ...labRequest, id: at(103), encounterId: at(203) };
+      const { items, queries } = await read([named(1)], { ...inError, rows: { labRequests: [open] } });
+      expect(items[0]).toMatchObject({ requestInError: true });
+      expect(items[0]).not.toHaveProperty('labRequestId');
+      // So they are asked last of what the chart reads itself.
+      expect(queries.at(-1)!.sql).toBe(ownRecordOnly(RESULT_REQUESTS_IN_ERROR_SQL));
+    });
+
+    it('reads them by themselves, by their own status or their visit\'s, for the linked records too', async () => {
+      const { queries } = await read([named(1)], { ...inError, sourcePatientIds: ['123e4567-e89b-42d3-a456-426614174301'] });
+      expect(queries.filter((query) => query.sql === RESULT_REQUESTS_IN_ERROR_SQL).map((query) => query.values))
+        .toEqual([[patientId, facilityId, 200]]);
+      expect(RESULT_REQUESTS_IN_ERROR_SQL.replace(/\s+/g, ' ')).toContain("(l.status = 'entered_in_error' or l.encounter_id = any(");
+      expect(RESULT_REQUESTS_IN_ERROR_SQL).toContain("e.status = 'entered_in_error'");
+      expect(RESULT_REQUESTS_IN_ERROR_SQL.match(/facility_id = \$2/g)).toHaveLength(2);
+    });
   });
 });
 

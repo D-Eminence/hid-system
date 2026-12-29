@@ -9,7 +9,8 @@ import { PATIENT_OWN_ALLERGIES_SQL, ALLERGIES_FOR_CHECK_SQL, allergiesForCheck, 
 } from '../allergies/allergy-reader';
 import { ALLERGY_ACKNOWLEDGEMENTS_SQL, checkPrescriptionAllergies } from '../allergies/prescription-allergy-gate';
 import { ACTIVE_PROBLEMS_SQL, CURRENT_MEDICATIONS_SQL, EMERGENCY_VISITS_SQL, IMPORTED_PAPER_VISITS_SQL, MERGED_RECORDS_SQL,
-  OPEN_LAB_REQUESTS_SQL, RECENT_VISITS_SQL, RESULT_REQUESTS_SQL } from '../chart-summary/chart-summary.service';
+  OPEN_LAB_REQUESTS_SQL, RECENT_VISITS_SQL, RESULT_REQUESTS_IN_ERROR_SQL,
+  RESULT_REQUESTS_SQL } from '../chart-summary/chart-summary.service';
 import { NOTE_LIST_SQL, NOTE_READ_SQL, NOTE_REVISIONS_SQL } from '../clinical-notes/clinical-notes.service';
 import { DIAGNOSIS_LIST_SQL, DIAGNOSIS_READ_SQL, DiagnosesService } from '../diagnoses/diagnoses.service';
 import { LAB_REQUEST_LIST_SQL, LAB_REQUEST_READ_SQL } from '../lab-requests/lab-requests.service';
@@ -143,6 +144,15 @@ describe('ID-8b: every chart read takes identity.patient_record_ids once, bindin
     expect(helperParameters(MERGED_RECORDS_SQL)).toEqual(['$1']);
     expect(MERGED_RECORDS_SQL).toContain('ids[2:]');
     expect(ownRecordOnly(MERGED_RECORDS_SQL)).toContain('(select array[$1::uuid])::uuid[]');
+  });
+
+  it('reads the lab requests in error, and the visits in error, of the same records (one InitPlan each)', () => {
+    const sql = RESULT_REQUESTS_IN_ERROR_SQL;
+    expect(helperParameters(sql)).toEqual(['$1', '$1']);
+    expect(sql.match(/\b[le]\.patient_id = any\(\(select identity\.patient_record_ids\(\$1::uuid\)\)::uuid\[\]\)/g)).toHaveLength(2);
+    expect(sql).not.toMatch(/patient_id = \$1\b/);
+    expect(ownRecordOnly(sql).match(/\b[le]\.patient_id = \$1::uuid/g)).toHaveLength(2);
+    expect(ownRecordOnly(sql)).not.toContain('patient_record_ids');
   });
 
   it('answers fromMergedRecord as the row\'s own patient against the chart patient on every chart row', () => {

@@ -23,6 +23,8 @@ const id = (prefix, n) => `${prefix}000000-0000-4000-8000-${n.toString(16).padSt
 /** The chart's patient, a record linked to it by a merge, and a patient who gave the clinician no consent. */
 const CHART = id('e0', 1), LINKED = id('e0', 2), STRANGER = id('e0', 3);
 const DAY = 86_400_000;
+/** Closed lab requests of the chart: more than are read for the results' own requests. */
+const CLOSED = 230;
 
 export async function chartSummaryRuntimeChecks({ admin, connect, password }) {
   const now = Date.now();
@@ -179,7 +181,10 @@ export async function chartSummaryRuntimeChecks({ admin, connect, password }) {
     return { running, over: 100 - running };
   };
 
-  /** The request and visit of a result: only those that this reader's own rows confirm, whatever Lab names. */
+  /**
+   * The request and visit of a result: only those that this reader's own rows confirm, whatever Lab names. One marked
+   * entered in error, or whose visit is, is said to be so in their place, whoever reads the result.
+   */
   const resultRequests = async () => {
     const request = (n, encounter, patient, extra = {}) => add('ehr.lab_requests', { id: id('eb', n), encounter_id: encounter,
       patient_id: patient, ...written, test_display: `Synthetic test ${n}`, status: 'active', created_at: daysAgo(n),
@@ -198,25 +203,64 @@ export async function chartSummaryRuntimeChecks({ admin, connect, password }) {
       await request(5, id('ec', 5), CHART);
       await request(6, id('ec', 3), STRANGER);
       await request(7, id('ec', 4), CHART, other);
+      // In error in both ways, a linked record's in each way, and at the other facility in each way.
+      await visit(id('ec', 6), LINKED, { status: 'entered_in_error' });
+      await visit(id('ec', 7), CHART, { ...other, status: 'entered_in_error' });
+      await request(8, id('ec', 5), CHART, { status: 'entered_in_error' });
+      await request(9, id('ec', 2), LINKED, { status: 'entered_in_error' });
+      await request(10, id('ec', 6), LINKED, { status: 'completed' });
+      await request(11, id('ec', 4), CHART, { ...other, status: 'entered_in_error' });
+      await request(12, id('ec', 7), CHART, { ...other, status: 'completed' });
+      await request(13, id('ec', 3), STRANGER, { status: 'entered_in_error' });
+      // Two in error and one that is not, all three older than the newest 200 closed ones.
+      for (let n = 0; n < CLOSED; n++) await request(100 + n, id('ec', 1), CHART, { status: 'completed' });
+      await request(901, id('ec', 1), CHART, { status: 'entered_in_error' });
+      await request(902, id('ec', 5), CHART, { status: 'cancelled' });
+      await request(903, id('ec', 1), CHART, { status: 'completed' });
     });
-    // [the request that Lab names, the visit that Lab names, whether the ids are answered]
-    const cases = [[1, 1, true], [2, 1, true], [3, 2, true], [4, 1, false], [5, 5, false], [6, 3, false], [7, 4, false], [1, 2, false]];
-    const results = cases.map(([n, v], i) => ({ id: id('ed', i), version: '1:synthetic', title: 'Synthetic result',
-      recordedAt: daysAgo(i).toISOString(), effectiveAt: null, fields: {}, sourceEhrOrderId: id('eb', n), sourceEncounterId: id('ec', v) }));
-    const permissions = [...PERMISSIONS, 'lab.result.released.read'];
-    const { answer, audited } = await chart(CHART, { results, permissions });
-    assert.deepEqual(answer.sections.recentResults.items.map((item) => [item.labRequestId, item.encounterId]),
-      cases.map(([n, v, confirmed]) => (confirmed ? [id('eb', n), id('ec', v)] : [undefined, undefined])),
-      'Own requests and a linked record\'s, not those in error, of another patient or facility, or of another visit');
-    assert.ok(!JSON.stringify(audited).includes(id('eb', 1)), 'No request is named in the audit row');
-    const elsewhere = (await chart(CHART, { results, permissions, facility: OTHER_FACILITY })).answer.sections.recentResults.items;
-    assert.deepEqual(elsewhere.flatMap((item) => item.labRequestId ?? []), [id('eb', 7)], 'At the other facility its own one only');
-    // Without the allergies, whose read refuses the whole chart of such a patient (importedRecords, below).
-    const stranger = (await chart(STRANGER, { results, permissions: ['ehr.lab-request.read', 'lab.result.released.read'] }))
-      .answer.sections.recentResults.items;
-    assert.equal(stranger.length, results.length);
-    assert.ok(stranger.every((item) => !('labRequestId' in item)), 'None of a patient whose rows the policy hides');
-    return { results: cases.length, confirmed: 3 };
+    /** One chart with a result for each [request that Lab names, visit that Lab names]: what is answered of the two. */
+    const orders = async (cases, { permissions = [...PERMISSIONS, 'lab.result.released.read'], corrected = false, patient = CHART,
+      facility = FACILITY } = {}) => {
+      const fields = { test: 'Synthetic result', numericValue: '7001', unit: 'synthetic unit' };
+      const results = cases.map(([n, v], i) => ({ id: id('ed', i), title: 'Synthetic result', recordedAt: daysAgo(i).toISOString(),
+        effectiveAt: null, sourceEhrOrderId: id('eb', n), sourceEncounterId: id('ec', v), ...(corrected
+          ? { version: '1:pending:synthetic', fields: { test: 'Synthetic result', correctionPending: true, releasedInError: false } }
+          : { version: '1:synthetic', fields }) }));
+      const { answer, audited } = await chart(patient, { results, permissions, facility });
+      const { items, beingCorrected } = answer.sections.recentResults;
+      const [rows, others] = corrected ? [beingCorrected.items, items] : [items, beingCorrected.items];
+      assert.deepEqual([rows.map((item) => item.id), others], [results.map((item) => item.id), []], 'Every result in its place');
+      assert.ok(corrected || rows.every((item) => JSON.stringify(item.fields) === JSON.stringify(fields)), 'With its value');
+      assert.ok(!JSON.stringify(audited).includes(id('eb', 1).slice(0, 24)), 'No request is named in the audit row');
+      return rows.map((item) => ('requestInError' in item ? { inError: item.requestInError, ids: 'labRequestId' in item || 'encounterId' in item }
+        : 'labRequestId' in item ? [item.labRequestId, item.encounterId] : 'none'));
+    };
+    const ids = (n, v) => [id('eb', n), id('ec', v)];
+    const inError = { inError: true, ids: false };
+    // [the request that Lab names, the visit that Lab names, what is answered]
+    const own = [[1, 1, ids(1, 1)], [2, 1, ids(2, 1)], [3, 2, ids(3, 2)], [6, 3, 'none'], [7, 4, 'none'], [1, 2, 'none'], [903, 1, 'none']];
+    // By its own status, by its visit's, by both, a linked record's in both ways, two older than the newest 200 closed
+    // ones, and with another visit than its own; the other facility's in both ways, and another patient's, say nothing.
+    const marked = [[4, 1, inError], [5, 5, inError], [8, 5, inError], [9, 2, inError], [10, 6, inError], [901, 1, inError],
+      [902, 5, inError], [4, 2, inError]];
+    const silent = [[11, 4, 'none'], [12, 7, 'none'], [13, 3, 'none']];
+    for (const corrected of [false, true]) {
+      for (const cases of [own, marked, silent]) {
+        assert.deepEqual(await orders(cases, { corrected }), cases.map(([, , answered]) => answered),
+          'Own requests and a linked record\'s; in error said so; nothing of another patient, facility or visit');
+      }
+      // A reader of results who may not open requests has no ids, and the same word of those in error.
+      const permissions = ['ehr.encounter.read', 'lab.result.released.read'];
+      assert.deepEqual(await orders([...own.slice(0, 3), ...marked.slice(0, 7)], { corrected, permissions }),
+        ['none', 'none', 'none', ...Array(7).fill(inError)], 'In error is not hidden by the permission to open requests');
+      assert.deepEqual(await orders([[7, 4], [11, 4], [12, 7], [1, 1], [4, 1], [5, 5]], { corrected, facility: OTHER_FACILITY }),
+        [ids(7, 4), inError, inError, 'none', 'none', 'none'], 'At the other facility its own ones only');
+      // Without the allergies, whose read refuses the whole chart of such a patient (importedRecords, below).
+      assert.deepEqual(await orders([[6, 3], [13, 3], [1, 1]], { corrected, patient: STRANGER,
+        permissions: ['ehr.lab-request.read', 'lab.result.released.read'] }), ['none', 'none', 'none'],
+      'None of a patient whose rows the policy hides');
+    }
+    return { closed: CLOSED, inError: marked.length };
   };
 
   /** Older history: the old records' count, and the visits that hold notes read from paper records. */
