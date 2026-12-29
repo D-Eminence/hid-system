@@ -23,8 +23,8 @@ export class LabApiService {
       authorization:request.header('authorization'),cookie:request.header('cookie'),origin:request.header('origin')},cursor,signal));
   }
   /**
-   * `markCorrections`: the chart summary only, which lists the results being corrected apart. The staff chat never
-   * asks for them: it labels every row it reads as verified and released.
+   * `markCorrections`: the chart summary only, which shows the newest results and lists those being corrected apart. The
+   * staff chat never asks for them: it reads every result, page by page, and labels each as verified and released.
    */
   staffReleasedResults(context:DataAccessContext,patientId:string,cursor?:string,signal?:AbortSignal,
     options:{markCorrections?:boolean}={}) {

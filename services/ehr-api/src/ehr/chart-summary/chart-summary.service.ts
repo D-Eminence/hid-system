@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { HidRequestTimeoutError } from '@hid/api-client';
+import { HidRequestTimeoutError, type PatientLabPage } from '@hid/api-client';
 import type { PoolClient, QueryResultRow } from 'pg';
 import { DomainProblem } from '../../common/problem';
 import type { DataAccessContext } from '../../common/request-context';
@@ -98,11 +98,11 @@ export const CHART_LIMITS = Object.freeze({
   importedRecords: 50,
 });
 
-/** Released results are read from Lab page by page (200 a page); at most this many pages. */
+/** An older lab-api answers the released results page by page (200 a page, by id); at most this many are read. */
 export const RESULT_PAGE_LIMIT = 5;
 
 /**
- * All of one summary's calls to lab-api (the pages of results and the requests' progress) share this, from the moment
+ * All of one summary's calls to lab-api (the read of the results and the requests' progress) share this, from the moment
  * the first is sent: a slow laboratory costs the chart its laboratory parts, and at most this much time.
  */
 export const LAB_WAIT_MS = 5_000;
@@ -222,10 +222,15 @@ export interface ResultBeingCorrected extends FromMergedRecord, ResultOrder {
 }
 
 /**
- * The newest released results. `beingCorrected` stands apart, with its own
- * limit, so that a result being corrected neither reads as a released one nor
- * falls off after newer ones. It is left out when Lab did not confirm on every
- * page that it marks them (an older lab-api): that means not known, never none.
+ * The newest released results. `complete` says that these are the newest there
+ * are; `more` says whether there are older ones. `complete` is false when only
+ * a part of them was read, from an older lab-api that answers page by page in
+ * the order of the ids: a newer result may then be missing.
+ *
+ * `beingCorrected` stands apart, with its own limit, so that a result being
+ * corrected neither reads as a released one nor falls off after newer ones. It
+ * is left out when Lab did not confirm that it marks them (an older lab-api):
+ * that means not known, never none.
  */
 export interface RecentResults extends ChartList<ReleasedResult> {
   complete: boolean;
@@ -655,38 +660,68 @@ export class ChartSummaryService {
 
   /**
    * The newest released results Lab gives the EHR for this patient (Lab checks the access and audits the read), and
-   * apart from them those being corrected. A row that looks marked never reaches `items`, whatever Lab answered. When
-   * `labWait` ends, the pages read by then are answered as an incomplete read.
+   * apart from them those being corrected. Lab answers both in one page, the newest of each kind, and says whether there
+   * are more (isNewestPage), so one read is enough.
+   *
+   * An older lab-api answers page by page in the order of the ids. Its pages are read one after another, up to
+   * RESULT_PAGE_LIMIT; when `labWait` ends, those read by then are answered as an incomplete read. Only the first
+   * request asks for the marks: with them there is no cursor.
+   *
+   * A row that looks marked never reaches `items`, whatever Lab answered, nor does a result that also came as one being
+   * corrected. `complete` is true only when the rows are what Lab says they are.
    */
   private async recentResults(context: DataAccessContext, patientId: string, requestVisits: RequestVisits | undefined,
     labWait: AbortSignal): Promise<{ value: RecentResults } | { leftOut: LeftOut }> {
-    const records: ReleasedResult[] = [];
+    const released: ReleasedResult[] = [];
     const corrected: ResultBeingCorrected[] = [];
+    let newest: NewestPage | undefined;
     let cursor: string | undefined;
-    let complete = false;
-    let marked = true;
+    let allRead = false;
+    let asSaid = true;
     let pages = 0;
     try {
       for (; pages < RESULT_PAGE_LIMIT; pages++) {
         const answer = await untilStopped(this.lab.staffReleasedResults(context, patientId, cursor, labWait,
-          { markCorrections: true }), labWait);
-        marked &&= answer.corrections === 'marked';
+          { markCorrections: pages === 0 }), labWait);
+        if (pages === 0 && isNewestPage(answer)) newest = answer;
+        asSaid &&= newest !== undefined || !hasPartOfNewestPage(answer);
         for (const record of answer.records as Record<string, unknown>[]) {
           const result = releasedResult(record, patientId, requestVisits);
-          if (looksMarked(record)) corrected.push(resultBeingCorrected(result));
-          else records.push(result);
+          if (looksMarked(record)) {
+            corrected.push(resultBeingCorrected(result));
+            asSaid &&= newest !== undefined && result.fields.correctionPending === true;
+          } else released.push(result);
         }
-        if (!answer.nextCursor || answer.nextCursor === cursor) { complete = !answer.nextCursor; break; }
+        if (!answer.nextCursor || answer.nextCursor === cursor) { allRead = !answer.nextCursor; break; }
         cursor = answer.nextCursor;
       }
     } catch (error) {
       // Only the time running out leaves the pages before it: after a refusal or a failure nothing is shown.
       if (pages === 0 || !labWait.aborted) return { leftOut: left('recentResults', reasonFor(error)) };
     }
-    return { value: { ...newestFirst(records, (result) => result.recordedAt, CHART_LIMITS.recentResults, complete), complete,
-      ...(marked ? { beingCorrected: newestFirst(corrected, (result) => result.lastReleasedAt,
-        CHART_LIMITS.resultsBeingCorrected, complete) } : {}) } };
+    const limit = CHART_LIMITS.recentResults;
+    const pending = new Set(corrected.map((result) => result.id));
+    const items = released.filter((result) => !pending.has(result.id));
+    asSaid &&= items.length === released.length;
+    // Too few rows although there are more: these are not the newest ones either.
+    const complete = asSaid && (newest ? !newest.moreReleased || items.length >= limit : allRead);
+    return { value: { ...newestFirst(items, (result) => result.recordedAt, limit, complete && !newest?.moreReleased), complete,
+      ...(newest ? { beingCorrected: newestFirst(corrected, (result) => result.lastReleasedAt,
+        CHART_LIMITS.resultsBeingCorrected, !newest.moreBeingCorrected) } : {}) } };
   }
+}
+
+/** Lab's one page of corrections=marked: the newest of each kind, and for each whether there are more. */
+type NewestPage = PatientLabPage & { moreReleased: boolean; moreBeingCorrected: boolean };
+
+function isNewestPage(answer: PatientLabPage): answer is NewestPage {
+  return answer.corrections === 'marked' && !answer.nextCursor && typeof answer.moreReleased === 'boolean'
+    && typeof answer.moreBeingCorrected === 'boolean';
+}
+
+/** An older lab-api's page has none of these. One with only some is read as such a page, and never as a complete one. */
+function hasPartOfNewestPage({ corrections, moreReleased, moreBeingCorrected }: PatientLabPage): boolean {
+  return [corrections, moreReleased, moreBeingCorrected].some((said) => said !== undefined);
 }
 
 function left(section: ChartSection, reason: LeftOutReason): LeftOut {
@@ -747,11 +782,11 @@ function resultBeingCorrected(result: ReleasedResult): ResultBeingCorrected {
     ...(result.labRequestId ? { labRequestId: result.labRequestId, encounterId: result.encounterId } : {}) };
 }
 
-/** The newest `limit` by a time (recordedAt is when the laboratory released it); `more` also when not all were read. */
+/** The newest `limit` by a time (recordedAt is when the laboratory released it); `more` also when these are not `all`. */
 function newestFirst<Item extends { id: string }>(items: readonly Item[], at: (item: Item) => string | Date | null,
-  limit: number, complete: boolean): ChartList<Item> {
+  limit: number, all: boolean): ChartList<Item> {
   const sorted = [...items].sort((a, b) => timeOf(at(b)) - timeOf(at(a)) || (a.id < b.id ? 1 : -1));
-  return { items: sorted.slice(0, limit), more: sorted.length > limit || !complete };
+  return { items: sorted.slice(0, limit), more: sorted.length > limit || !all };
 }
 
 function timeOf(value: string | Date | null): number {

@@ -93,11 +93,16 @@ export interface PatientLabPage {
     sourceEhrOrderId?:string|null;sourceEncounterId?:string|null}>;
   nextCursor: string | null;
   /**
-   * The staff read with `markCorrections` only: 'marked' says that lab-api also answered the results being corrected,
-   * as marked rows (`fields.correctionPending` true, no value). Missing from a lab-api that does not know the option:
-   * such a result is then missing from the page, and nothing says so.
+   * The staff read with `markCorrections` only: 'marked' says that this is lab-api's one page of the newest released
+   * results, by the time of their last release, and apart from them the results being corrected, as marked rows
+   * (`fields.correctionPending` true, no value), a few of each and without a cursor. `moreReleased` and
+   * `moreBeingCorrected` say whether there are more of each kind. All three are missing from a lab-api that does not
+   * know the option: its page is in the order of the ids, and a result being corrected is missing from it without a
+   * word.
    */
   corrections?: 'marked';
+  moreReleased?: boolean;
+  moreBeingCorrected?: boolean;
 }
 
 /** One imported (OCR or external) Lab report with its transcribed observations, as GET /api/v1/lab/imports returns it. */
@@ -137,9 +142,10 @@ export class LabApiClient {
   }
 
   /**
-   * `markCorrections` also asks for the results being corrected, as marked rows without a value (`corrections:
-   * 'marked'` on the page says that lab-api answered them). Only for a caller that keeps them apart from the released
-   * ones; without it the request is the one an older lab-api knows.
+   * `markCorrections` asks for the newest released results and, apart from them, the results being corrected, as marked
+   * rows without a value (`corrections: 'marked'` on the page says that lab-api answered them). Only for a caller that
+   * keeps the two apart, and not together with a cursor, which lab-api then refuses; without it the request is the one
+   * an older lab-api knows.
    */
   async staffReleasedResults(patientId:string,context:LabRequestContext,cursor?:string,signal?:AbortSignal,
     options:{markCorrections?:boolean}={}):Promise<PatientLabPage> {
