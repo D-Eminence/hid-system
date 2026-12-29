@@ -17354,7 +17354,9 @@ call S2):
   result, or one reported back through a route it ordered). `null` for this
   facility's own result of a test another facility ordered from it: that
   facility holds the visit, and it is not known here. Never show `null` as an
-  unfinished visit.
+  unfinished visit. Once that order's route has ended as wrong patient or
+  entered in error, it is `false` here too: the patient's chat never uses such
+  a result.
 - `fromMergedRecord`: the result is on a record merged into this patient's.
 - `visibleToPatient`: the visit is finished, a mark on this version is active
   and the result is on the patient's own record (not a merged one, whichever
@@ -17383,7 +17385,8 @@ version the clinician discussed. 201:
 
 The same key and body, or a mark of a version already marked, answers the
 existing mark with `replayed` true. `visibleToPatient` is as in the list:
-`null` at the facility that performed a test another facility ordered. Once
+`null` at the facility that performed a test another facility ordered, unless
+that order's route has ended as wrong patient or entered in error (`false`). Once
 that version or a later one was entered in error, both are refused as a first mark is (409
 `RESULT_ENTERED_IN_ERROR`): no answer says "discussed" for a result the
 patient's chat leaves out.

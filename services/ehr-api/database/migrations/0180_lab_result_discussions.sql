@@ -144,12 +144,15 @@
 --       session's facility, routed or not. The facility that performed a
 --       routed test does not: the lab request is the ordering facility's row,
 --       closed to it. There finished_visit is null, "not known here", never
---       false: a mark made there counts, so the patient's chat may use the
---       result. No route runs within one facility (0086's
+--       a false read off a row it cannot see: a mark made there counts, so
+--       the patient's chat may use the result. The route is the one thing
+--       known at both: ended wrong_patient or entered_in_error, its results
+--       never reach the patient chat, and finished_visit is false there too.
+--       No route runs within one facility (0086's
 --       order_routes_distinct_facilities_ck) and a work item without a route
 --       is its own facility's order (0169), so null is exactly the performing
---       facility's own result of a routed order. A merged record never has
---       one (0175's L2).
+--       facility's own result of a routed order whose route has not ended so.
+--       A merged record never has one (0175's L2).
 --   D-G the sensitive-test list stays in the services' code (0165's list, as
 --       0165 leaves it; this file changes no list, and #177's Q28 list
 --       additions are not ported); this database stores only the marks. A
@@ -439,7 +442,8 @@
 --      once this version or a later one is entered in error (on the routed
 --      path, reported back so); a repeated withdrawal still answers its
 --      event then, which stays true: withdrawn, and hidden. Both answer
---      finished_visit, null where the visit is another facility's (D-F). The
+--      finished_visit, null where the visit is another facility's and the
+--      route has not ended wrong_patient or entered_in_error (D-F). The
 --      record command checks the
 --      local path's version against the result's last released version (the
 --      one the list and the patient gate use), not
@@ -469,7 +473,8 @@
 --      their last released, not
 --      invalidated version, with test (a name-only test with both codes
 --      null), flag, release time, finished_visit (null for this facility's
---      own result of an order another facility routed to it, D-F) and the
+--      own result of an order another facility routed to it, false once that
+--      route ended wrong_patient or entered_in_error, D-F) and the
 --      latest event on that version (state, number, time, the clinician's
 --      membership or, for a system row, no membership and its words in
 --      discussion_by_system, and the withdrawal reason code; never a
@@ -2012,9 +2017,15 @@ begin
   -- The visit, unless another facility holds it: this facility's own result of
   -- a routed order has its request at the ordering facility (never this one,
   -- 0086), which row-level security shows to that facility alone. Not known
-  -- here, so null, never false: the patient gate can see that visit.
+  -- here, so null, never false: the patient gate can see that visit. But the
+  -- route is known here: ended wrong patient or entered in error, the gate
+  -- never lets its results through (lab.result_visit_finished), so false.
   if v_target.routed or v_target.route_id is null then
     v_finished := lab.result_visit_finished(v_target.encounter_id, v_target.lab_request_id, v_target.route_id);
+  elsif exists (select 1 from ehr.order_routes route
+                 where route.id = v_target.route_id
+                   and route.ended_kind in ('wrong_patient', 'entered_in_error')) then
+    v_finished := false;
   end if;
   -- 7. The version (a replay skips this, step 9): the last released one
   -- (D-E). On the local path that is the newest release, not
@@ -2118,7 +2129,7 @@ begin
 end
 $$;
 comment on function lab.record_result_discussion(uuid, uuid, bigint, text, text) is
-  '0180: marks one released Lab result version (the last released one) as discussed with the patient (D-A to D-F). 42501 LAB_CONTEXT_REQUIRED, PURPOSE_OF_USE_REQUIRED, PERMISSION_DENIED (lab.result.discuss), PATIENT_ACCESS_DENIED (direct-care write_records); 22023 RESULT_DISCUSSION_INVALID; P0001 IDEMPOTENCY_KEY_REUSED, RESULT_VERSION_CHANGED, RESULT_NOT_RELEASED, RESULT_ENTERED_IN_ERROR (this version or a later one, a repeated request too), RESULT_DISCUSSION_CHANGED (a repeated request whose mark was withdrawn, or whose version a later released version replaced, since); P0002 RESULT_NOT_FOUND. A repeated request or a version already discussed answers the existing mark with replayed true. finished_visit is null for this facility''s own result of an order another facility routed to it: that visit is not known here. A result of a record merged into p_patient_id by a live link (0175) is marked by the kept record''s id, on the kept record''s write grant and both records'' deny directives; the event stays on the result''s own record (record_patient_id, returned) and names the link. A merged record''s own id answers PATIENT_ACCESS_DENIED.';
+  '0180: marks one released Lab result version (the last released one) as discussed with the patient (D-A to D-F). 42501 LAB_CONTEXT_REQUIRED, PURPOSE_OF_USE_REQUIRED, PERMISSION_DENIED (lab.result.discuss), PATIENT_ACCESS_DENIED (direct-care write_records); 22023 RESULT_DISCUSSION_INVALID; P0001 IDEMPOTENCY_KEY_REUSED, RESULT_VERSION_CHANGED, RESULT_NOT_RELEASED, RESULT_ENTERED_IN_ERROR (this version or a later one, a repeated request too), RESULT_DISCUSSION_CHANGED (a repeated request whose mark was withdrawn, or whose version a later released version replaced, since); P0002 RESULT_NOT_FOUND. A repeated request or a version already discussed answers the existing mark with replayed true. finished_visit is null for this facility''s own result of an order another facility routed to it: that visit is not known here. Once that route ended wrong patient or entered in error it is false. A result of a record merged into p_patient_id by a live link (0175) is marked by the kept record''s id, on the kept record''s write grant and both records'' deny directives; the event stays on the result''s own record (record_patient_id, returned) and names the link. A merged record''s own id answers PATIENT_ACCESS_DENIED.';
 
 create function lab.withdraw_result_discussion(p_patient_id uuid, p_result_id uuid, p_result_version bigint,
   p_reason_code text, p_reason text, p_idempotency_key text, p_request_sha256 text)
@@ -2202,9 +2213,15 @@ begin
   -- The visit, unless another facility holds it: this facility's own result of
   -- a routed order has its request at the ordering facility (never this one,
   -- 0086), which row-level security shows to that facility alone. Not known
-  -- here, so null, never false: the patient gate can see that visit.
+  -- here, so null, never false: the patient gate can see that visit. But the
+  -- route is known here: ended wrong patient or entered in error, the gate
+  -- never lets its results through (lab.result_visit_finished), so false.
   if v_target.routed or v_target.route_id is null then
     v_finished := lab.result_visit_finished(v_target.encounter_id, v_target.lab_request_id, v_target.route_id);
+  elsif exists (select 1 from ehr.order_routes route
+                 where route.id = v_target.route_id
+                   and route.ended_kind in ('wrong_patient', 'entered_in_error')) then
+    v_finished := false;
   end if;
   -- 7. The version was released (no currency check: withdrawing is the safe
   -- direction, D-E). A replay skips this (step 9). A version never released
@@ -2483,7 +2500,8 @@ begin
       -- whose result, test or revision this facility cannot read, or whose
       -- version was entered in error, is left out here, before the limit. A
       -- local row of a routed order has its visit at the ordering facility, not
-      -- known here: finished_visit null, as the commands answer it.
+      -- known here: finished_visit null, or false once the route ended wrong
+      -- patient or entered in error, as the commands answer it.
       -- Each step a lookup by its key (limit 1: a key has one row), so the plan
       -- follows the chain whatever the statistics. earlier_flags: the flag of
       -- each version released before the one shown (a routed row: reported back
@@ -2498,6 +2516,9 @@ begin
                requested.name as test_name, revision.abnormal_flag,
                case when work_item.order_route_id is null then
                  lab.result_visit_finished(work_item.source_encounter_id, work_item.source_ehr_order_id, null)
+                    when exists (select 1 from ehr.order_routes route
+                                  where route.id = work_item.order_route_id
+                                    and route.ended_kind in ('wrong_patient', 'entered_in_error')) then false
                end as finished_visit,
                array(select version.abnormal_flag
                        from lab.result_releases earlier
@@ -2565,7 +2586,7 @@ begin
 end
 $$;
 comment on function lab.list_result_discussions(uuid, uuid, integer) is
-  '0180: with lab.result.released.read and a direct-care read_records grant, one page of the results of the patient this facility can see (its own, those reported back through routes it ordered, and its own on each record merged into this patient''s by a live link, 0175, that the session may read) at its last released, not invalidated version: test (a name-only test, 0166, with its two codes null), flag, release time, finished visit (D-F; null for this facility''s own result of an order another facility routed to it: that visit is not known here), the latest discussion event on that version (state, number, time, the clinician''s membership or, for a system row, the words it was written with, and the withdrawal reason code; never a clinician''s reason text), release_id, the release (for a routed row, the released report) the row shows, which is the cursor for the page after it, record_patient_id, the record the result is on, and on_merged_record, whether that record is merged into another by a live link (also when the list is asked for by the merged record''s own id): the patient''s session reads no result of one; and earlier_flags, the flag of each version released before the one shown, oldest first (for a routed row, of each earlier released report), entered in error since or not: empty when there is none, a null in it for a version this facility could not read. For a routed row only, also the result''s own text as reported back: reported_text, reported_unit and reported_range (value text, unit and reference range) of the version shown, and earlier_texts, earlier_units and earlier_ranges, one entry for each of earlier_flags; null and empty for a local row, whose text lab-api reads itself. The text is there for lab-api to judge the gate; lab-api answers the gate and never the text. Newest first (release time, then result id); at most p_limit rows (1-201: lab-api asks for 201, its read of 200 and the one more row that says the list goes on) after the key (release time, result id) of the release or report p_cursor names (null: the first page; one that is not on those records at this facility: no row). Releases and reports never change, so a correction or an entered-in-error report since the page before neither repeats a row nor skips one; a correction released while a clinician pages is at the top of the next first page. Each row''s test, flags, reported text, visit and event are read for the page only. lab-api applies the sensitive and critical gate (D-G), at the version shown and at the ones released before it (D-B).';
+  '0180: with lab.result.released.read and a direct-care read_records grant, one page of the results of the patient this facility can see (its own, those reported back through routes it ordered, and its own on each record merged into this patient''s by a live link, 0175, that the session may read) at its last released, not invalidated version: test (a name-only test, 0166, with its two codes null), flag, release time, finished visit (D-F; null for this facility''s own result of an order another facility routed to it: that visit is not known here; false once that route ended wrong patient or entered in error), the latest discussion event on that version (state, number, time, the clinician''s membership or, for a system row, the words it was written with, and the withdrawal reason code; never a clinician''s reason text), release_id, the release (for a routed row, the released report) the row shows, which is the cursor for the page after it, record_patient_id, the record the result is on, and on_merged_record, whether that record is merged into another by a live link (also when the list is asked for by the merged record''s own id): the patient''s session reads no result of one; and earlier_flags, the flag of each version released before the one shown, oldest first (for a routed row, of each earlier released report), entered in error since or not: empty when there is none, a null in it for a version this facility could not read. For a routed row only, also the result''s own text as reported back: reported_text, reported_unit and reported_range (value text, unit and reference range) of the version shown, and earlier_texts, earlier_units and earlier_ranges, one entry for each of earlier_flags; null and empty for a local row, whose text lab-api reads itself. The text is there for lab-api to judge the gate; lab-api answers the gate and never the text. Newest first (release time, then result id); at most p_limit rows (1-201: lab-api asks for 201, its read of 200 and the one more row that says the list goes on) after the key (release time, result id) of the release or report p_cursor names (null: the first page; one that is not on those records at this facility: no row). Releases and reports never change, so a correction or an entered-in-error report since the page before neither repeats a row nor skips one; a correction released while a clinician pages is at the top of the next first page. Each row''s test, flags, reported text, visit and event are read for the page only. lab-api applies the sensitive and critical gate (D-G), at the version shown and at the ones released before it (D-B).';
 
 -- 4. The permission and its two role rows (S4, D-A), with their audit rows.
 -- A plain insert: section 1b refused any row of the code already there.
@@ -2683,10 +2704,10 @@ begin
         'TABLE(result_id uuid, released_version bigint, finished_visit boolean, discussed boolean)', 'f1a0dc3b8712a0bb8ccb7e558bcfc6ac'),
       ('lab.record_result_discussion(uuid,uuid,bigint,text,text)', true, 'v', 'plpgsql',
         'TABLE(event_id uuid, event_no integer, state text, occurred_at timestamp with time zone, '
-        || 'finished_visit boolean, replayed boolean, record_patient_id uuid)', '570e30886b6c15c2fde778807631ca4b'),
+        || 'finished_visit boolean, replayed boolean, record_patient_id uuid)', '728f770465464d5623a497b77a0d429f'),
       ('lab.withdraw_result_discussion(uuid,uuid,bigint,text,text,text,text)', true, 'v', 'plpgsql',
         'TABLE(event_id uuid, event_no integer, state text, occurred_at timestamp with time zone, '
-        || 'finished_visit boolean, replayed boolean, record_patient_id uuid)', 'e16dacdfbe91b5a98d99fd29c7177655'),
+        || 'finished_visit boolean, replayed boolean, record_patient_id uuid)', 'ee9c3dbf60a4dcc48c7c670aaeadf272'),
       ('lab.list_result_discussions(uuid,uuid,integer)', true, 's', 'plpgsql',
         'TABLE(result_id uuid, result_version bigint, test_code_system text, test_code text, test_name text, '
         || 'abnormal_flag text, released_at timestamp with time zone, finished_visit boolean, '
@@ -2694,7 +2715,7 @@ begin
         || 'discussion_by_membership_id uuid, discussion_by_system text, withdrawal_reason_code text, release_id uuid, '
         || 'record_patient_id uuid, on_merged_record boolean, earlier_flags text[], reported_text text, '
         || 'reported_unit text, reported_range text, earlier_texts text[], earlier_units text[], earlier_ranges text[])',
-        '630f1ef86820d57b4df5f06c557fb8c1'))
+        'c6e467b671760088ea7796250399686b'))
          expected(signature, definer, volatility, language_name, result, body_md5)
     join pg_proc proc on proc.oid = expected.signature::regprocedure
     join pg_language language_row on language_row.oid = proc.prolang

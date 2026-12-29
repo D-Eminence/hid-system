@@ -161,7 +161,8 @@ export interface LabResultDiscussionItem {
   /**
    * D-F: a result from an unfinished visit may be marked, but it stays out of the patient chat. null: not known here,
    * this facility's own result of a test another facility ordered from it (that facility holds the visit). Never shown
-   * as an unfinished visit.
+   * as an unfinished visit. false there too once that order's route has ended as wrong patient or entered in error: the
+   * patient's chat never uses such a result.
    */
   finishedVisit: boolean | null;
   discussion: LabResultDiscussionEvent | null;
@@ -212,8 +213,9 @@ export interface LabResultDiscussionRecorded {
   discussedAt: string;
   fromMergedRecord: boolean;
   /**
-   * As LabResultDiscussionItem's: false for a merged record's result, and for one from an unfinished visit; null where
-   * the visit is not known here (another facility ordered the test), when the patient's chat may use the result.
+   * As LabResultDiscussionItem's: false for a merged record's result, and for one from an unfinished visit or a route
+   * that ended as wrong patient or entered in error; null where the visit is not known here (another facility ordered
+   * the test), when the patient's chat may use the result.
    */
   visibleToPatient: boolean | null;
   replayed: boolean;
