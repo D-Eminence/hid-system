@@ -604,7 +604,7 @@ function matchTerm(
       ? termWords.words.length > 0 && termWords.words.every(named)
       : termWords.words.some(named);
   })
-    // A name of medicine-names.ts counts only as a whole: "hepatitis B" is not "hepatitis A".
+    // A name of medicine-names.ts counts only as a whole: "menotropin" is menopausal gonadotropin, not chorionic gonadotropin.
     || otherNames(rawTerm).some((name) => hasWord(drugText, name) || (!name.includes(' ') && named(name)))
     || drugMembers.some((member) => hasWord(normalizedTerm, member));
   if (sameMedicine) {
