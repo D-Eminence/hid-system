@@ -1014,6 +1014,19 @@ describe('Chart summary: released results being corrected (recentResults.beingCo
     expect([other?.more, other?.complete, other?.beingCorrected?.more]).toEqual([false, true, true]);
   });
 
+  it('orders both kinds by the last release, whatever the ids, and those of the same moment by id, once each', async () => {
+    const linked = { ...result(at(7), day(300)), fromMergedRecord: true };
+    // Corrected and released again: the second version, at the time of its release.
+    const again = { ...result(at(5), day(302)), version: `2:${at(5)}`, fields: { revisionKind: 'correction', numericValue: '4.9' } };
+    const { section } = await recentResults(page([result(at(4), day(300)), linked, again, result(at(1), day(304)),
+      result(at(9), day(303)), marked(2, day(301)), marked(8, day(1), { fromMergedRecord: true }), marked(3, day(301))]));
+    expect(section?.items.map((item) => [item.id, item.version, item.fromMergedRecord])).toEqual([[at(1), `1:${at(1)}`, false],
+      [at(9), `1:${at(9)}`, false], [at(5), `2:${at(5)}`, false], [at(7), `1:${at(7)}`, true], [at(4), `1:${at(4)}`, false]]);
+    expect(section?.beingCorrected?.items.map((item) => [item.id, item.fromMergedRecord])).toEqual(
+      [[at(3), false], [at(2), false], [at(8), true]]);
+    expect(section?.complete).toBe(true);
+  });
+
   it.each<[string, Record<string, unknown>]>([
     ['another word than marked', { corrections: true }],
     ['an empty word', { corrections: '' }],

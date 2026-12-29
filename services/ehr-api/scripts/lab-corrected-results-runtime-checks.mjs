@@ -3,16 +3,17 @@
 //
 // Results being corrected, in every state, read exactly as lab-api reads them: a restricted login of
 // hid_lab_api_runtime under row-level security, in the consent-backed clinician's staff context. The chart summary's
-// read (STAFF_LAB_MARKED_QUERY, corrections=marked) answers what the staff query answers and, beside it, one marked row
-// for each result whose current version is newer than its last released one and not marked entered in error. The
-// progress of a lab request (LabWorkItemProgressService) says the same with correctionPending, and with resultPending
-// that a test started for it still has no released result. A result found through
-// a merge link, more than one page, and what must stay out are read as well. Each row has the EHR lab request and visit
-// that it answers, null where this reader may not see the order or another facility sent it.
+// read (STAFF_LAB_MARKED_QUERY, corrections=marked) answers the ten newest of the staff query's rows, by their last
+// release, and apart from them the ten last released of the results being corrected: one marked row for each whose
+// current version is newer than its last released one and not marked entered in error. The progress of a lab request
+// (LabWorkItemProgressService) says the same with correctionPending, and with resultPending that a test started for it
+// still has no released result. A result found through a merge link, a chart with some hundred results, and what must
+// stay out are read as well. Each row has the EHR lab request and visit that it answers, null where this reader may not
+// see the order or another facility sent it.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
-const { STAFF_LAB_MARKED_QUERY, STAFF_LAB_QUERY } = require('../../lab-api/dist/lab/patient-results.service.js');
+const { MARKED_READ_LIMIT, STAFF_LAB_MARKED_QUERY, STAFF_LAB_QUERY } = require('../../lab-api/dist/lab/patient-results.service.js');
 const { LabWorkItemProgressService } = require('../../lab-api/dist/lab/work-item-progress.service.js');
 const { ownRecordOnly } = require('../../lab-api/dist/common/patient-record-ids.js');
 
@@ -21,10 +22,12 @@ const OTHER_FACILITY = '10000000-0000-4000-8000-000000000003';
 const CLINICIAN = { subject: 'staff:test-clinician', membership: '40000000-0000-4000-8000-000000000001' };
 const id = (prefix, n) => `${prefix}000000-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
 /**
- * The chart's patient, a record linked to it by a merge, a patient who gave the clinician no consent, and one who is
- * here only because another facility sent a lab request, which this laboratory accepted.
+ * The chart's patient, a record linked to it by a merge, a patient who gave the clinician no consent, one who is here
+ * only because another facility sent a lab request, which this laboratory accepted, one with some hundred results, and
+ * one with more than ten of each kind.
  */
-const CHART = id('d0', 1), LINKED = id('d0', 2), STRANGER = id('d0', 3), SENT_HERE = id('d0', 4);
+const CHART = id('d0', 1), LINKED = id('d0', 2), STRANGER = id('d0', 3), SENT_HERE = id('d0', 4), BUSY = id('d0', 5),
+  MIXED = id('d0', 6);
 const FIXTURE = { patient: '50000000-0000-4000-8000-000000000001', grant: '70000000-0000-4000-8000-000000000001',
   workItem: 'f1000000-0000-4000-8000-000000000002', test: 'f1000000-0000-4000-8000-000000000006',
   accession: 'f1000000-0000-4000-8000-000000000003', specimen: 'f1000000-0000-4000-8000-000000000005',
@@ -41,12 +44,16 @@ const STATES = {
 /** The states that are marked, with the last released version. */
 const MARKED = { correction_entered: 1, correction_checked: 1, corrected_twice_unreleased: 1, second_correction_entered: 2,
   error_and_new_version_waiting: 1 };
-const ANSWERED_AS_RELEASED = ['released', 'correction_released'];
 const ROUTE = id('d1', 8);
-/** Results of the busy part of the chart, every third one being corrected: more than one page of 200. */
-const MANY = 230;
+/** The other released results of the busy chart: more than one page of the staff query. */
+const MANY = 300;
+/** The results of the chart with both kinds, every third one being corrected, and how many share the time of their release. */
+const HUNDRED = 100, AT_ONCE = 11;
 
-const releasedAt = (n, version) => new Date(Date.parse('2026-03-01T08:00:00Z') + n * 3_600_000 + version * 60_000).toISOString();
+const hour = (n) => Date.parse('2026-03-01T08:00:00Z') + n * 3_600_000;
+const TWO_YEARS_AGO = Date.parse('2024-03-01T08:00:00Z');
+/** When a version of a result was released: as `times` says for it, else each result has its own hour. */
+const releasedAt = ({ n, times }, version) => new Date(times?.[version - 1] ?? hour(n) + version * 60_000).toISOString();
 
 export async function labCorrectedResultsRuntimeChecks({ admin, connect, password }) {
   const names = Object.keys(STATES).filter((state) => state !== 'started');
@@ -71,9 +78,22 @@ export async function labCorrectedResultsRuntimeChecks({ admin, connect, passwor
     { n: 402, state: 'released', patient: SENT_HERE, facility: FACILITY, routed: true },
     { n: 403, state: 'correction_entered', patient: SENT_HERE, facility: FACILITY },
     { n: 404, state: 'correction_entered', patient: SENT_HERE, facility: FACILITY, sameRequestAs: 402 },
-    ...Array.from({ length: MANY }, (_, i) => ({ n: 1001 + i, state: i % 3 ? 'released' : 'correction_entered', patient: CHART,
-      facility: FACILITY })),
-  ];
+    // The busy chart. Its newest result has the lowest id and the next one the highest, and the ids of the many say
+    // nothing of their times.
+    { n: 1000, state: 'released', times: [hour(9009)] },
+    { n: 1999, state: 'released', times: [hour(9008)] },
+    ...Array.from({ length: MANY }, (_, i) => ({ n: 1001 + i, state: 'released', times: [hour(8000 + (i * 7) % MANY)] })),
+    // Released two years ago: one is being corrected now, the other one's correction was released today.
+    { n: 1401, state: 'correction_entered', times: [TWO_YEARS_AGO] },
+    { n: 1402, state: 'correction_released', times: [TWO_YEARS_AGO, hour(9007)] },
+    // Newer than all of them, and marked entered in error: after the release, or a correction of it.
+    { n: 1403, state: 'released_then_error', times: [hour(9010)] },
+    { n: 1404, state: 'correction_in_error', times: [hour(9010), hour(9010)] },
+    // Three released at the same moment.
+    ...[1405, 1406, 1407].map((n) => ({ n, state: 'released', times: [hour(9006)] })),
+    ...Array.from({ length: HUNDRED }, (_, i) => ({ n: 2000 + i, state: i % 3 ? 'released' : 'correction_entered', patient: MIXED,
+      times: [hour(Math.floor(i / AT_ONCE))] })),
+  ].map((item) => ({ patient: BUSY, facility: FACILITY, ...item }));
   const source = Object.fromEntries((await admin.query(`
     select 'grant' as name, to_jsonb(x) as value from identity.consent_grants x where id=$1
     union all select 'patient', to_jsonb(x) from identity.patients x where id=$2
@@ -94,12 +114,14 @@ export async function labCorrectedResultsRuntimeChecks({ admin, connect, passwor
   try {
     // The states are written as they stand, past the triggers that would take each one through its commands.
     await admin.query('set local session_replication_role = replica');
-    for (const [n, patient] of [CHART, LINKED, STRANGER, SENT_HERE].entries()) {
+    for (const [n, patient] of [CHART, LINKED, STRANGER, SENT_HERE, BUSY, MIXED].entries()) {
       await admin.query(`insert into identity.patients(id,hid_code,first_name,last_name,full_name,gender,dob,status)
         values($1,$2,'Synthetic',$3,$3,'female','1990-01-02',$4)`,
       [patient, `HID-CRCT${n + 2}A`, `Correction ${n + 1}`, patient === LINKED ? 'merged' : 'active']);
     }
-    await add('identity.consent_grants', { ...source.grant, id: id('d1', 1), patient_id: CHART, request_id: null });
+    for (const [patient, n] of [[CHART, 1], [BUSY, 9], [MIXED, 10]]) {
+      await add('identity.consent_grants', { ...source.grant, id: id('d1', n), patient_id: patient, request_id: null });
+    }
     await admin.query(`insert into identity.patient_merges(id,facility_id,source_patient_id,target_patient_id,
         requested_by_account_id,requested_by_membership_id,reason,status,request_idempotency_key,request_sha256,
         decided_by_account_id,decided_by_membership_id,decided_at,decision_reason,decision_idempotency_key,
@@ -156,7 +178,7 @@ export async function labCorrectedResultsRuntimeChecks({ admin, connect, passwor
         numeric_value: 7000 + n + version / 10, unit: `unit-of-version-${version}`, abnormal_flag: 'high',
         reference_range: `range-of-version-${version}`, idempotency_key: `${key}-r${version}` });
         const stage = [id('db', n * 8 + version), ...Object.values(result), version, actor.by, actor.membership,
-          releasedAt(n, version), `${key}-${version}`];
+          releasedAt(item, version), `${key}-${version}`];
         if ('crx'.includes(step)) {
           await admin.query(`insert into lab.result_verifications(id,result_id,execution_id,patient_id,facility_id,result_version,
               verified_by,verified_by_membership_id,verified_at,reason,idempotency_key,request_sha256,correlation_id)
@@ -196,46 +218,81 @@ export async function labCorrectedResultsRuntimeChecks({ admin, connect, passwor
       return await work(lab);
     } finally { await lab.query('rollback'); }
   };
-  /** Every page of 200, by the last id, as ehr-api follows the cursor. */
-  const pages = async (sql, patient, facility, ownWork) => {
-    const rows = []; const sizes = []; let cursor = ''; let slowest = 0;
-    for (;;) {
-      const started = performance.now();
-      const answer = (await asClinician((client) => client.query(sql, [patient, cursor]), facility, ownWork)).rows;
-      slowest = Math.max(slowest, Math.round(performance.now() - started));
-      const page = answer.slice(0, 200);
-      rows.push(...page); sizes.push(page.length);
-      if (answer.length <= 200) return { rows, sizes, slowest };
-      cursor = page.at(-1).id;
+  /**
+   * The staff query's rows, page by page: 200 a page, by the last id. They are what the other read is compared with, so
+   * PostgreSQL joins in the order of the text: with the few rows here it else begins with every patient's tests.
+   */
+  const staffRows = async (patient, facility, ownWork) => {
+    const rows = [];
+    for (let cursor = ''; ;) {
+      const answer = (await asClinician(async (client) => {
+        await client.query("select set_config('join_collapse_limit','1',true),set_config('jit','off',true)");
+        return client.query(STAFF_LAB_QUERY, [patient, cursor]);
+      }, facility, ownWork)).rows;
+      rows.push(...answer.slice(0, 200));
+      if (answer.length <= 200) return rows;
+      cursor = rows.at(-1).id;
     }
   };
-  const isMarked = (row) => row.fields.correctionPending === true;
+  /** The chart summary's one read: the rows of each kind as lab-api answers them, and whether there are more. */
+  const newest = async (patient, facility, ownWork, sql = STAFF_LAB_MARKED_QUERY) => {
+    const started = performance.now();
+    const answer = (await asClinician(async (client) => {
+      await client.query("select set_config('jit','off',true)");
+      return client.query(sql, [patient]);
+    }, facility, ownWork)).rows;
+    const ms = Math.round(performance.now() - started);
+    const [released, corrected] = [false, true].map((kind) => answer.filter((row) => row.beingCorrected === kind));
+    assert.equal(released.length + corrected.length, answer.length, 'Every row says which kind it is');
+    assert.ok(answer.every((row) => row.beingCorrected === (row.fields.correctionPending === true)), 'A marked row is marked');
+    assert.ok([released, corrected].every((rows) => rows.length <= MARKED_READ_LIMIT + 1), 'One row more than are answered');
+    return { released: released.slice(0, MARKED_READ_LIMIT), corrected: corrected.slice(0, MARKED_READ_LIMIT),
+      moreReleased: released.length > MARKED_READ_LIMIT, moreBeingCorrected: corrected.length > MARKED_READ_LIMIT, ms };
+  };
+  /** Newest last release first, and of the same moment the highest id first. */
+  const inOrder = (rows) => [...rows].sort((a, b) => b.recordedAt - a.recordedAt || (a.id < b.id ? 1 : -1));
+  /** A row as the staff query has it. */
+  const plain = ({ ehrOrder: _order, beingCorrected: _kind, ...row }) => row;
+  const itemOf = (row) => plan.find((item) => id('d9', item.n) === row.id);
+  const numbers = (rows) => rows.map((row) => itemOf(row).n);
+  /** The results of a chart that are being corrected, last released first, as the plan has them. */
+  const planned = (...patients) => inOrder(plan.filter((item) => patients.includes(item.patient) && item.facility === FACILITY
+    && item.state in MARKED).map((item) => ({ ...item, id: id('d9', item.n),
+    recordedAt: new Date(releasedAt(item, MARKED[item.state])) })));
+  /** One read against the staff query's rows and the plan: the newest of each kind, in order, and whether there are more. */
+  const check = async (what, ...patients) => {
+    const staff = await staffRows(patients[0]);
+    const read = await newest(patients[0]);
+    assert.ok(!staff.some((row) => row.fields.correctionPending), `${what}: the staff query answers no marked row`);
+    assert.deepEqual(read.released.map(plain), inOrder(staff).slice(0, MARKED_READ_LIMIT),
+      `${what}: the newest of the staff query's rows, unchanged`);
+    assert.equal(read.moreReleased, staff.length > MARKED_READ_LIMIT, `${what}: whether there are more released ones`);
+    const corrected = planned(...patients);
+    assert.deepEqual(numbers(read.corrected), corrected.slice(0, MARKED_READ_LIMIT).map((item) => item.n),
+      `${what}: every result being corrected, and none that was never released or whose newest version is in error`);
+    assert.equal(read.moreBeingCorrected, corrected.length > MARKED_READ_LIMIT, `${what}: whether there are more being corrected`);
+    assert.ok([...read.released, ...read.corrected].every((row) => row.ehrOrder?.id && row.ehrOrder.encounterId),
+      `${what}: every order of the chart's own`);
+    return { ...read, staff };
+  };
   try {
-    const today = await pages(STAFF_LAB_QUERY, CHART);
-    const marked = await pages(STAFF_LAB_MARKED_QUERY, CHART);
-    // What the staff query answers is answered unchanged, whatever else the page holds.
-    assert.deepEqual(marked.rows.filter((row) => !isMarked(row)).map(({ ehrOrder: _order, ...row }) => row), today.rows,
-      'The released rows are those of the staff query, unchanged');
-    assert.ok(!today.rows.some(isMarked), 'The staff query answers no marked row');
-    const few = (rows) => rows.filter((row) => plan.some((item) => item.n < 1000 && id('d9', item.n) === row.id));
-    const nameOf = (row) => plan.find((item) => id('d9', item.n) === row.id);
-    assert.deepEqual(few(today.rows).map((row) => [nameOf(row).n, nameOf(row).state, row.version.split(':')[0],
-      row.fromMergedRecord]), [[1, 'released', '1', false], [4, 'correction_released', '2', false], [101, 'released', '1', true],
-      ...[301, 303, 305, 307].map((n) => [n, 'released', '1', false])],
-    'The released results are those whose current version is released');
-    const readable = plan.filter((item) => [CHART, LINKED].includes(item.patient) && item.facility === FACILITY);
-    const expected = readable.filter((item) => item.n < 1000 && item.state in MARKED);
-    assert.deepEqual(few(marked.rows).filter(isMarked).map((row) => row.id), expected.map((item) => id('d9', item.n)),
-      'Every result being corrected is marked, and none that was never released or whose newest version is in error');
-    for (const row of marked.rows.filter(isMarked)) {
-      const { n, state, patient, sameRequestAs } = nameOf(row);
+    // Every state, and a linked record's results in their places between the chart's own.
+    const chart = await check('The chart', CHART, LINKED);
+    assert.deepEqual(chart.released.map((row) => [itemOf(row).n, itemOf(row).state, row.version.split(':')[0], row.fromMergedRecord]),
+      [...[307, 305, 303, 301].map((n) => [n, 'released', '1', false]), [101, 'released', '1', true],
+        [4, 'correction_released', '2', false], [1, 'released', '1', false]],
+      'The released results are those whose current version is released');
+    assert.deepEqual(numbers(chart.corrected), [302, 102, 7, 6, 5, 3, 2], 'Each result being corrected, the linked record\'s too');
+    for (const row of chart.corrected) {
+      const item = itemOf(row);
+      const { n, state, patient, sameRequestAs } = item;
       const version = MARKED[state];
-      const last = releasedAt(n, version);
+      const last = releasedAt(item, version);
       const test = `Synthetic test ${sameRequestAs ?? n}`;
       // These fields and no other: no value, unit, range, flag or reason of any version.
       assert.deepEqual({ ...row, recordedAt: row.recordedAt.toISOString() }, { id: id('d9', n),
         version: `${version}:pending:${id('db', n * 8 + version)}`, title: test, recordedAt: last, effectiveAt: row.effectiveAt,
-        patientId: patient, fromMergedRecord: patient === LINKED,
+        patientId: patient, fromMergedRecord: patient === LINKED, beingCorrected: true,
         ehrOrder: { id: id('d3', sameRequestAs ?? n), encounterId: source.workItem.source_encounter_id },
         fields: { test, codeSystem: 'http://loinc.org', code: '718-7', specimen: 'whole blood',
           collectedAt: row.fields.collectedAt, releasedAt: row.fields.releasedAt, correctionPending: true,
@@ -243,22 +300,38 @@ export async function labCorrectedResultsRuntimeChecks({ admin, connect, passwor
       assert.equal(new Date(row.fields.releasedAt).toISOString(), last, `${state}: its last release`);
       assert.equal(new Date(row.fields.collectedAt).getTime(), row.effectiveAt.getTime(), `${state}: when its sample was taken`);
     }
-    // Paging: both kinds together, in id order, none lost and none twice.
-    const visible = readable.filter((item) => item.state in MARKED || ANSWERED_AS_RELEASED.includes(item.state));
-    assert.deepEqual(marked.rows.map((row) => row.id), visible.map((item) => id('d9', item.n)),
-      'Every page together, once each, in order');
-    assert.deepEqual(marked.sizes, [200, visible.length - 200], 'More than one page');
-    const firstPage = marked.rows.slice(0, 200).filter(isMarked).length;
-    assert.ok(firstPage > 0 && firstPage < marked.rows.filter(isMarked).length, 'Marked rows on both pages');
 
-    assert.ok(marked.rows.every((row) => row.ehrOrder?.id && row.ehrOrder.encounterId), 'Every order of the chart\'s own');
+    // Some hundred results: the newest ones whatever their ids, the corrected one once and at its new release, those of
+    // the same moment by id, and nothing that is marked entered in error. A correction of a result released two years
+    // ago stands on its own.
+    const busy = await check('A busy chart', BUSY);
+    assert.ok(busy.staff.length > MANY, 'More than one page of the staff query');
+    assert.ok(numbers(busy.staff.slice(0, 200)).every((n) => n < 1201), 'By id, its first page has few of the newest');
+    assert.deepEqual(numbers(busy.released).slice(0, 6), [1000, 1999, 1402, 1407, 1406, 1405], 'The newest results of all');
+    assert.equal(busy.released[2].version.split(':')[0], '2', 'The corrected result in its new version');
+    assert.deepEqual([numbers(busy.corrected), busy.moreReleased, busy.moreBeingCorrected], [[1401], true, false],
+      'The correction of an old result, among all the newer ones');
+    assert.equal(busy.corrected[0].recordedAt.getTime(), TWO_YEARS_AGO, 'Its last release');
+
+    // More than ten of each kind, and the tenth and the eleventh of each released at the same moment.
+    const mixed = await check('Both kinds', MIXED);
+    assert.deepEqual([mixed.moreReleased, mixed.moreBeingCorrected], [true, true], 'More of each kind');
+    for (const rows of [inOrder(mixed.staff), planned(MIXED)]) {
+      assert.equal(rows[MARKED_READ_LIMIT - 1].recordedAt.getTime(), rows[MARKED_READ_LIMIT].recordedAt.getTime(),
+        'The limit falls between two of the same moment');
+    }
 
     // No consent, no row; another facility's session, no row; and on a schema without 0175 the chart's own record alone.
-    assert.equal((await pages(STAFF_LAB_MARKED_QUERY, STRANGER)).rows.length, 0, 'No marked row of a patient without consent');
-    assert.equal((await pages(STAFF_LAB_MARKED_QUERY, CHART, OTHER_FACILITY)).rows.length, 0,
-      'No marked row in another facility\'s session');
-    const own = await pages(ownRecordOnly(STAFF_LAB_MARKED_QUERY), CHART);
-    assert.deepEqual(own.rows, marked.rows.filter((row) => row.patientId === CHART), 'Without the merge link: the own results');
+    const nothing = { released: [], corrected: [], moreReleased: false, moreBeingCorrected: false };
+    for (const [what, patient, facility] of [['a patient without consent', STRANGER], ['another facility\'s session', CHART, OTHER_FACILITY],
+      ['another facility\'s session on a busy chart', BUSY, OTHER_FACILITY]]) {
+      const { ms: _ms, ...answer } = await newest(patient, facility);
+      assert.deepEqual(answer, nothing, `No row, and no word of more: ${what}`);
+    }
+    const own = await newest(CHART, FACILITY, undefined, ownRecordOnly(STAFF_LAB_MARKED_QUERY));
+    for (const kind of ['released', 'corrected']) {
+      assert.deepEqual(own[kind], chart[kind].filter((row) => row.patientId === CHART), `Without the merge link: the own results (${kind})`);
+    }
 
     // The clinician is given the laboratory's role as well, with its permission to receive requests, for these reads.
     await admin.query(`insert into auth.account_roles(id,account_id,role_code,scope_type,membership_id,facility_id,grant_reason)
@@ -266,21 +339,21 @@ export async function labCorrectedResultsRuntimeChecks({ admin, connect, passwor
        where id=$2`, [id('d1', 7), CLINICIAN.membership]);
     // A patient sent here: this laboratory's own orders have their ids, and the order that was sent has none, since its
     // request and visit are the other facility's.
-    const withoutOrder = (rows) => rows.map(({ ehrOrder: _order, ...row }) => row);
-    const sentHere = (await pages(STAFF_LAB_MARKED_QUERY, SENT_HERE)).rows;
-    assert.deepEqual(sentHere.map((row) => [nameOf(row).n, isMarked(row), row.ehrOrder?.id ?? null]),
-      [[401, false, id('d3', 401)], [402, false, null], [403, true, id('d3', 403)], [404, true, null]],
+    const both = ({ released, corrected }) => [...released, ...corrected];
+    const sentHere = both(await newest(SENT_HERE));
+    assert.deepEqual(sentHere.map((row) => [itemOf(row).n, row.beingCorrected, row.ehrOrder?.id ?? null]),
+      [[402, false, null], [401, false, id('d3', 401)], [404, true, null], [403, true, id('d3', 403)]],
       'The ids of this laboratory\'s own orders only');
     // The same reader without the laboratory's own-work basis reads every one of these results still, and of their
     // orders only the one that was sent. A hidden order leaves its result as it is, in its place, once, without ids.
     const seen = await asClinician((client) => client.query('select id from lab.work_items where patient_id=$1', [SENT_HERE]),
       FACILITY, '');
     assert.deepEqual(seen.rows, [{ id: id('d2', 402) }], 'This reader sees one of the three orders');
-    const hiddenOrders = (await pages(STAFF_LAB_MARKED_QUERY, SENT_HERE, FACILITY, '')).rows;
+    const hiddenOrders = both(await newest(SENT_HERE, FACILITY, ''));
     assert.deepEqual(hiddenOrders.map((row) => row.ehrOrder), [null, null, null, null], 'No ids of an order that is hidden');
-    assert.deepEqual(withoutOrder(hiddenOrders), withoutOrder(sentHere), 'The same results, whether or not the order can be read');
-    assert.deepEqual(withoutOrder(hiddenOrders.filter((row) => !isMarked(row))),
-      (await pages(STAFF_LAB_QUERY, SENT_HERE, FACILITY, '')).rows, 'The released ones as the staff query answers them');
+    assert.deepEqual(hiddenOrders.map(plain), sentHere.map(plain), 'The same results, whether or not the order can be read');
+    assert.deepEqual(hiddenOrders.filter((row) => !row.beingCorrected).map(plain),
+      inOrder(await staffRows(SENT_HERE, FACILITY, '')), 'The released ones as the staff query answers them');
     await admin.query('delete from auth.account_roles where id=$1', [id('d1', 7)]);
 
     // The progress of each request, one patient at a time and in a batch, by the service itself.
@@ -310,13 +383,12 @@ export async function labCorrectedResultsRuntimeChecks({ admin, connect, passwor
     assert.ok(items.every((item) => item.status !== 'sample_collected' || item.lastResultAt === null));
     const batch = await service.readBatch(context, { patients: [{ patientId: CHART, sourceEhrOrderIds: ids }] });
     assert.deepEqual(batch.patients, [{ patientId: CHART, outcome: 'answered', items }], 'The batch form answers the same');
-    const hundred = plan.filter((item) => item.n > 1000).slice(0, 100).map((item) => id('d3', item.n));
+    const hundred = plan.filter((item) => item.patient === MIXED).map((item) => id('d3', item.n));
     const started = performance.now();
-    const answered = (await service.read(context, { patientId: CHART, sourceEhrOrderIds: hundred })).items;
+    const answered = (await service.read(context, { patientId: MIXED, sourceEhrOrderIds: hundred })).items;
     const progressMs = Math.round(performance.now() - started);
     assert.equal(answered.filter((item) => item.correctionPending).length, 34,
       'Every third of a hundred requests is being corrected');
-    return { rows: marked.rows.length, marked: marked.rows.filter(isMarked).length, pageMs: marked.slowest,
-      staffQueryPageMs: today.slowest, progressOf100Ms: progressMs };
+    return { results: plan.filter((item) => item.patient === BUSY).length, newestMs: busy.ms, progressOf100Ms: progressMs };
   } finally { await lab.end(); }
 }

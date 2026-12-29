@@ -96,7 +96,8 @@ export async function chartSummaryRuntimeChecks({ admin, connect, password }) {
       recordWithClient: async (_client, row) => { audited.push(row); } },
     { authorize: async () => ({ allowed: true, breakGlass: false }) });
     const nothing = { receivedAt: null, acceptedAt: null, dispensedAt: null, reversedAt: null };
-    const lab = { staffReleasedResults: async () => ({ records: results, nextCursor: null, corrections: 'marked' }) };
+    const lab = { staffReleasedResults: async () => ({ records: results, nextCursor: null, corrections: 'marked',
+      moreReleased: false, moreBeingCorrected: false }) };
     const service = new ChartSummaryService(repository, {}, lab, {
       pharmacy: async (_context, _patient, items) => new Map(items.map((item) => [item.id, { ...nothing,
         ...[pharmacy(item)].map((own) => (typeof own === 'string' ? { status: own } : own))[0] }])),
@@ -210,7 +211,10 @@ export async function chartSummaryRuntimeChecks({ admin, connect, password }) {
     assert.ok(!JSON.stringify(audited).includes(id('eb', 1)), 'No request is named in the audit row');
     const elsewhere = (await chart(CHART, { results, permissions, facility: OTHER_FACILITY })).answer.sections.recentResults.items;
     assert.deepEqual(elsewhere.flatMap((item) => item.labRequestId ?? []), [id('eb', 7)], 'At the other facility its own one only');
-    const stranger = (await chart(STRANGER, { results, permissions })).answer.sections.recentResults.items;
+    // Without the allergies, whose read refuses the whole chart of such a patient (importedRecords, below).
+    const stranger = (await chart(STRANGER, { results, permissions: ['ehr.lab-request.read', 'lab.result.released.read'] }))
+      .answer.sections.recentResults.items;
+    assert.equal(stranger.length, results.length);
     assert.ok(stranger.every((item) => !('labRequestId' in item)), 'None of a patient whose rows the policy hides');
     return { results: cases.length, confirmed: 3 };
   };
@@ -262,10 +266,9 @@ export async function chartSummaryRuntimeChecks({ admin, connect, password }) {
     const notesOnly = (await chart(CHART, { permissions: ['ehr.note.read'] })).answer;
     assert.deepEqual([Object.keys(notesOnly.sections.importedRecords), notesOnly.leftOut.at(-1).section],
       [['count', 'more', 'newestAt'], 'importedRecords.paperVisits']);
-    // Identity's answer alone does not open the rows. The policy hides this patient's four, and they are not said to be none.
-    const hidden = (await chart(STRANGER)).answer;
-    assert.equal(hidden.sections.importedRecords, undefined, 'No count of rows that this reader may not see');
-    assert.deepEqual(hidden.leftOut.find((entry) => entry.section === 'importedRecords')?.reason, 'unavailable');
+    // Identity's answer alone does not open the rows. The policy hides this patient's four, and they are not said to be
+    // none: the allergies are read with the same permission, and without consent that read refuses the whole chart.
+    await assert.rejects(chart(STRANGER), { status: 403, code: 'CONSENT_REQUIRED' }, 'No count of rows that this reader may not see');
     await seed(() => oldRecords(3, 47, CHART));
     const fifty = (await chart(CHART)).answer.sections.importedRecords;
     assert.deepEqual([fifty.count, fifty.more], [50, false]);

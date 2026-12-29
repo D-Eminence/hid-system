@@ -962,7 +962,7 @@ try {
   };
   const waitingChart = await summaryOf(doctor, target.id, 'the kept record\'s chart while the result is corrected');
   const waitingResults = waitingChart.sections.recentResults;
-  assert.deepEqual([waitingResults?.items, waitingResults?.beingCorrected?.more], [[], false],
+  assert.deepEqual([waitingResults?.items, waitingResults?.beingCorrected?.more, waitingResults?.complete], [[], false, true],
     `a result being corrected is not among the released ones: ${JSON.stringify(waitingResults)}`);
   assert.deepEqual(waitingResults.beingCorrected.items.map(({ title, recordedAt, collectedAt, ...item }) =>
     [item, title === sourceResult.title, recordedAt === sourceResult.recordedAt, collectedAt === sourceResult.effectiveAt]),
