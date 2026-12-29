@@ -413,6 +413,11 @@ try {
   // The origin is outside the content and hash, so saved bindings and stored vectors stay current.
   const scanned=snapshot.records.find(r=>r.id===scannedNote);
   assert.ok(!scanned.content.includes('scanned_paper')&&!('originHint' in scanned));
+  // An answer that outlives the patient's permission, through each service's own transaction.
+  const {patientTimeLimitRuntimeChecks}=await import('./patient-time-limit-runtime-checks.mjs');
+  await patientTimeLimitRuntimeChecks({admin,connection:{host:'127.0.0.1',port,password,database:'postgres'},liveSession,
+    patients:{ehr:{account:accountA,subject:'chat-synthetic-a',patient:a},
+      lab:{account:'20000000-0000-4000-8000-000000000002',subject:'patient:test-person',patient:'50000000-0000-4000-8000-000000000001'}}});
   const {staffChatRuntimeChecks}=await import('./staff-chat-runtime-checks.mjs');
   await staffChatRuntimeChecks({admin,runtime,patientA:a,patientB:b,staffAccount});
   // A busy laboratory's work list: over 1,000 work items, read as lab-api reads it, within its 15-second limit.
