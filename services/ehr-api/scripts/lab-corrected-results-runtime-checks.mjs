@@ -97,6 +97,9 @@ export async function labCorrectedResultsRuntimeChecks({ admin, connect, passwor
     { n: 1404, state: 'correction_in_error', times: [hour(9010), hour(9010)] },
     // Three released at the same moment.
     ...[1405, 1406, 1407].map((n) => ({ n, state: 'released', times: [hour(9006)] })),
+    // Older than those: two requests with one test on two samples each, whose results were released a day apart.
+    ...[[1408, 7000], [1409, 7024, 1408], [1410, 7024], [1411, 7000, 1410]].map(([n, at, sameRequestAs]) => ({ n, state: 'released',
+      times: [hour(at)], sameRequestAs })),
     ...Array.from({ length: HUNDRED }, (_, i) => ({ n: 2000 + i, state: i % 3 ? 'released' : 'correction_entered', patient: MIXED,
       times: [hour(Math.floor(i / AT_ONCE))] })),
   ].map((item) => ({ patient: BUSY, facility: FACILITY, ...item }));
@@ -408,6 +411,10 @@ export async function labCorrectedResultsRuntimeChecks({ admin, connect, passwor
     for (const status of ['failed', 'cancelled', 'in_progress']) {
       await assert.rejects(end(status), { code: '23514', message: 'Illegal or stale execution transition' }, status);
     }
+    // The time of a request's result is that of its last release, whichever of its results that is.
+    const apart = await service.read(context, { patientId: BUSY, sourceEhrOrderIds: [id('d3', 1408), id('d3', 1410)] });
+    assert.deepEqual(apart.items.map((item) => [item.status, item.lastResultAt, item.resultPending]),
+      Array(2).fill(['results_ready', new Date(hour(7024)).toISOString(), false]), 'Two results released a day apart');
     const batch = await service.readBatch(context, { patients: [{ patientId: CHART, sourceEhrOrderIds: ids }] });
     assert.deepEqual(batch.patients, [{ patientId: CHART, outcome: 'answered', items }], 'The batch form answers the same');
     const hundred = plan.filter((item) => item.patient === MIXED).map((item) => id('d3', item.n));
