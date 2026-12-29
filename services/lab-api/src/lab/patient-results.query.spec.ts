@@ -852,6 +852,8 @@ describe('The chart summary\'s read of the newest results and those being correc
     // Nothing of any version's row: no value, unit, range, flag or reason, in the fields or beside them.
     expect(corrected).not.toMatch(/\bv\.(?!result_id\b|version\b|patient_id\b|facility_id\b)/);
     expect(released).not.toContain('correctionPending');
+    // Whether the version that was released is in error; the current one, entered in error, is left out below.
+    expect(fields(corrected)).toMatch(/'correctionPending',true, 'releasedInError',exists\(select 1 from lab\.result_invalidations i where i\.result_id=r\.id and i\.result_version=r\.result_version and i\.patient_id=r\.patient_id\)$/);
   });
 
   it('looks the order up beside each result and never joins it: one that cannot be read leaves the row as it is', () => {

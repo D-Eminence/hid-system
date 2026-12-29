@@ -1027,6 +1027,19 @@ describe('Chart summary: released results being corrected (recentResults.beingCo
     expect(section?.complete).toBe(true);
   });
 
+  it('goes by the release and not by when the sample was taken, on the new page and on an older lab-api\'s', async () => {
+    // The later the release, the older the sample: a correction of an old sample that was released today stands first.
+    const taken = (n: number) => ({ effectiveAt: day(400 - n) });
+    const some = (count: number) => Array.from({ length: count }, (_, n) => ({ ...result(at(100 + n), day(200 + n)), ...taken(n) }));
+    const newestFew = (count: number, from: number) => Array.from({ length: count }, (_, n) => at(from - n));
+    const { section } = await recentResults(page([...some(3), ...[1, 2, 3].map((n) => marked(n, day(n), taken(n)))]));
+    expect(section?.items.map((item) => item.id)).toEqual(newestFew(3, 102));
+    expect(section?.beingCorrected?.items.map((item) => item.id)).toEqual(newestFew(3, 3));
+    // Of more than ten, those released first are the ones that are not shown.
+    const older = (await recentResults(olderPage(some(12)))).section;
+    expect([older?.items.map((item) => item.id), older?.more, older?.complete]).toEqual([newestFew(10, 111), true, true]);
+  });
+
   it.each<[string, Record<string, unknown>]>([
     ['another word than marked', { corrections: true }],
     ['an empty word', { corrections: '' }],
@@ -1034,6 +1047,10 @@ describe('Chart summary: released results being corrected (recentResults.beingCo
     ['no word on more released ones', { moreReleased: undefined }],
     ['no word on more being corrected', { moreBeingCorrected: undefined }],
     ['odd words on both', { moreReleased: 'false', moreBeingCorrected: 0 }],
+    ['a text on more released ones', { moreReleased: 'false' }],
+    ['null on more released ones', { moreReleased: null }],
+    ['a text on more being corrected', { moreBeingCorrected: 'false' }],
+    ['null on more being corrected', { moreBeingCorrected: null }],
     ['the marks and nothing else', { moreReleased: undefined, moreBeingCorrected: undefined }],
   ])('neither confirms the corrections nor calls the list complete for half of the new answer: %s', async (_what, extra) => {
     const { section } = await recentResults(page([result(at(2), day(2)), marked(1, day(3), {}, { numericValue: '5.1' })], extra));
