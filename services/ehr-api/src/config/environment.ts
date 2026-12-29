@@ -149,6 +149,10 @@ const environmentSchema = z
     // answered (requestGroupId, the list's ?requestGroupId=). This image selects the column whatever the setting, so
     // it needs 0169 applied.
     LAB_REQUEST_GROUPS_ENABLED: booleanString,
+    // Records patients add themselves (0181): on by default (the owner's decision of 4 November 2026). 'false' answers a
+    // plain 404 on their routes and leaves them out of the records answer and both chats. This image needs 0181 applied,
+    // or 'false', and the website that reads them live first (INTERFACE_CONTRACT.md, "Records patients add themselves").
+    PATIENT_ENTRIES_ENABLED: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
   })
   .superRefine((environment, context) => {
     if (environment.AI_ENABLED) {

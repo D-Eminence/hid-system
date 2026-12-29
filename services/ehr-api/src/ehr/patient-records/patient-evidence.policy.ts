@@ -37,6 +37,8 @@ export const PATIENT_FIELDS: Partial<Record<SourceKind, readonly string[]>> = {
   lab_result: ['test', 'codeSystem', 'code', 'specimen', 'resultType', 'numericValue', 'textValue', 'unit', 'referenceRange',
     'recordedFlag', 'revisionKind', 'collectedAt', 'releasedAt', 'verification', 'correctionPending', 'status'],
   profile: ['ageYears', 'sex'],
+  // A record the patient added themselves (0181): what the evidence query reads, nothing more.
+  patient_entry: ['type', 'place', 'date', 'notes'],
 };
 
 /**
@@ -48,8 +50,9 @@ const FREE_TEXT_FIELDS: Partial<Record<SourceKind, readonly string[]>> = {
   import: ['record', 'notes', 'structuredData', 'transcriptionText'],
   import_version: ['record', 'notes', 'structuredData', 'transcriptionText'],
   health_profile: ['medical_notes', 'medicalNotes'],
+  patient_entry: ['place', 'notes'],
 };
-const FREE_TEXT_TITLES = new Set<SourceKind>(['note', 'import', 'import_version']);
+const FREE_TEXT_TITLES = new Set<SourceKind>(['note', 'import', 'import_version', 'patient_entry']);
 
 /*
  * Sensitive tests, conditions and medicines (S4). A sensitive Lab result (by
@@ -902,6 +905,12 @@ function sensitive(record: Evidence): boolean {
     case 'diagnosis': return SENSITIVE_CONDITION.test(text(f.condition)) || SENSITIVE_CONDITION.test(record.title)
       || isSensitiveDiagnosisCode(f.code, f.codeSystem);
     case 'prescription': return SENSITIVE_MEDICINE.test(text(f.medication)) || SENSITIVE_MEDICINE.test(record.title);
+    // A record the patient added (0181) names its test, scan, medicine or condition in its title, whatever
+    // type the patient chose, or in its place or notes; the same three lists read all three texts of every type. The
+    // name-only rule above does not apply: no record the patient adds carries a code, so it would leave out every test
+    // they add.
+    case 'patient_entry': return [record.title, text(f.place), text(f.notes)].some(value =>
+      isSensitiveTest(value) || SENSITIVE_CONDITION.test(value) || SENSITIVE_MEDICINE.test(value));
     default: return false;
   }
 }

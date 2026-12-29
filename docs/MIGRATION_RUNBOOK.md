@@ -808,3 +808,28 @@ leave `runtime-grants.sql` before the next role bootstrap
 (which otherwise fails, 42883), and then 0166's undo runs. Once any event is recorded, 0180 stays and 0166 is not undone.
 0174's undo drops `identity.patient_merges`, which 0180's events name, so the same removal goes before it, on the same
 condition.
+
+## 0181: records patients add themselves (release set, busy, switch-off)
+
+0181 adds `ehr.patient_entries` and the two commands a patient writes it with, and one source kind, `patient_entry`, to
+the CHECK both chat chunk tables share. Its header gives the details and the measurements; the routes are in
+`docs/INTERFACE_CONTRACT.md` section 58.
+
+- **Release set.** It needs 0001-0171 and nothing of 0172-0180, whose numbers other work holds. Every body it relies
+  on is pinned as measured on 0171, so it is measured once more on the chain it will really follow, before the owner
+  signs. A file before it that replaces `identity.has_active_consent_grant` or any other pinned body stops it at its
+  precondition ("differs from 0001-0171"), with nothing applied, until the pin is measured again.
+- **Busy.** The locks come first, in one attempt: ACCESS EXCLUSIVE on `ehr.patient_evidence_chunks` and
+  `ehr.staff_evidence_chunks`, SHARE ROW EXCLUSIVE on `identity.patients`, ACCESS SHARE on `audit.events`. An open chat
+  search, sign-up or profile write, or an autovacuum of one of the first three, makes it stop after 5 seconds with its
+  busy refusal (55P03), nothing applied; at once when the same transaction already holds an earlier file's locks. The
+  dry run tries again; the apply does not, so run the release again at a quieter time.
+- **Order.** 0181, then the website that reads the kind `patient_entry` in chat answers and in the source viewer
+  (health#363), then ehr-api:
+  `PATIENT_ENTRIES_ENABLED` is on unless it is exactly `false`, so that image goes live with the feature on. Where
+  ehr-api has to ship before either of the others, set `PATIENT_ENTRIES_ENABLED=false` first and remove it after.
+- **Switching off,** or before an ehr-api image rollback: `PATIENT_ENTRIES_ENABLED=false`. The routes answer a plain
+  404, the records answer loses its three keys and neither chat reads the entries. Nothing is deleted; switched on
+  again, every active entry is back.
+- **Undo.** There is none to run: the entries are the patients' own records and are kept, removed ones included. The
+  wider CHECK does not disturb an older image.

@@ -213,6 +213,9 @@ const acceptedMigrations = new Map([
   // "Discussed with the patient" (owner decisions Q24, Q28, Q31), booked as 0179 and renumbered 0180 for release 6 (#258,
   // 28 December 2026), unsigned.
   ['0180_lab_result_discussions.sql', '570936eca5f03d5795f57cb548e3d099dc2f25459fef12f08592d9f78a1d5ca7'],
+  // Records patients add themselves (Akos handover step 6), first written as 0116 and booked as 0181 (0172-0180 belong to
+  // others and are not here yet; renumbered or re-measured at its turn), unsigned.
+  ['0181_patient_entries.sql', '9ab7af19db98e530df4a035d3407137dc784568852b9671e587b4eb3408c8959'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

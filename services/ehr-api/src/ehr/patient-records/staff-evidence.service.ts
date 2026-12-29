@@ -6,7 +6,8 @@ import { IdentityApiService } from '../../integrations/identity-api.service';
 import { LabApiService } from '../../integrations/lab-api.service';
 import { AuditService } from '../../audit/audit.service';
 import { chartRecordSql, linkedRecordIds, mergedReadDetails } from '../shared/patient-record-ids';
-import { STAFF_EVIDENCE_QUERY } from './patient-evidence.query';
+import { STAFF_EVIDENCE_QUERY, evidenceQuery } from './patient-evidence.query';
+import { patientEntriesEnabled } from '../patient-entries/patient-entries.flag';
 import { PatientAttachmentTextService, attachmentTextQuery } from './patient-attachment-text.service';
 import { DOCUMENTS_UNAVAILABLE, LAB_UNAVAILABLE, MERGED_DOCUMENTS_NOT_READ, PERMISSIONS_LIMITED, evidence, evidenceKey,
   originLabel, type Evidence, type EvidenceBinding, type EvidenceSnapshot, type SourceKind } from './patient-evidence.types';
@@ -18,8 +19,10 @@ import { STAFF_SOURCE_PERMISSIONS, type StaffChatScope } from './staff-chat-scop
 // operation. The staff chat gets no patient-chat policy: it keeps refuted
 // diagnoses with their notes, request reasons, the correction reason, cancelled
 // items (labelled by their status), restricted documents, file names, and the
-// patient's name and date of birth.
+// patient's name and date of birth. The records the patient added (0181) are
+// read only while PATIENT_ENTRIES_ENABLED is on (staffEvidenceQuery(true)).
 export { STAFF_EVIDENCE_QUERY };
+export const staffEvidenceQuery = (includePatientEntries: boolean) => evidenceQuery('staff', includePatientEntries);
 /** The staff document query: staff extraction tables, completed visits, every classification. */
 export const STAFF_ATTACHMENT_TEXT_QUERY = attachmentTextQuery('staff');
 
@@ -109,7 +112,12 @@ export class StaffEvidenceService {
   private async snapshot(scope: StaffChatScope, request: HidRequest, signal?: AbortSignal, ids?: readonly string[]): Promise<EvidenceSnapshot> {
     const auth = await scope.authorize(request);
     if (auth.patientId !== scope.patientId) denyOtherPatient();
-    const allowed = (Object.keys(STAFF_SOURCE_PERMISSIONS) as SourceKind[]).filter(kind => scope.allows(kind));
+    // While the setting is off the records the patient added are not a kind
+    // at all, so they never make the coverage incomplete.
+    const withEntries = patientEntriesEnabled();
+    const kinds = (Object.keys(STAFF_SOURCE_PERMISSIONS) as SourceKind[]).filter(kind => withEntries || kind !== 'patient_entry');
+    const allowed = kinds.filter(kind => scope.allows(kind));
+    const query = staffEvidenceQuery(withEntries);
     const local = await scope.transaction(auth, request.correlationId, async client => {
       const records: Evidence[] = []; let kind = '', id = '', complete = false;
       // ID-8b: the records linked to the chart by a merge, whose rows the evidence query reads too.
@@ -118,7 +126,7 @@ export class StaffEvidenceService {
       const read: { patientId: string }[] = [];
       for (let page = 0; page < 10; page++) {
         signal?.throwIfAborted();
-        const rows = (await client.query(chartRecordSql(client, STAFF_EVIDENCE_QUERY),
+        const rows = (await client.query(chartRecordSql(client, query),
           [scope.patientId, kind, id, allowed])).rows;
         // Defence behind RLS and the $1 filter: a row for any patient outside the chart's records refuses the read.
         assertChartRecords(rows, recordIds);
@@ -139,7 +147,7 @@ export class StaffEvidenceService {
       return { records, complete, linked: linked.length > 0 };
     });
     const unavailable: string[] = [];
-    if (allowed.length < Object.keys(STAFF_SOURCE_PERMISSIONS).length) unavailable.push(PERMISSIONS_LIMITED);
+    if (allowed.length < kinds.length) unavailable.push(PERMISSIONS_LIMITED);
     // ID-8b: documents and imported files are read for the chart patient alone, so with a record merged into this
     // one the answer cannot cover everything (coverage stays truthful).
     if (local.linked && scope.allows('attachment') && scope.allows('document')) unavailable.push(MERGED_DOCUMENTS_NOT_READ);

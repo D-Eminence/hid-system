@@ -46,7 +46,7 @@ export function givesResult(source: Cited): boolean {
   if (source.kind === 'lab_result') return !isCorrectionPending(source);
   if (source.kind === 'health_profile' && Object.entries(source.fields ?? {})
     .some(([key, value]) => RESULT_FIELDS.test(key) && value !== null && value !== undefined && String(value).trim() !== '')) return true;
-  if (['import','import_version','document','attachment','note','health_profile'].includes(source.kind)) {
+  if (['import','import_version','document','attachment','note','health_profile','patient_entry'].includes(source.kind)) {
     return RESULT_TEXT.test(source.content ?? JSON.stringify(source.fields ?? {}));
   }
   return false;
@@ -56,7 +56,8 @@ export function patientLines(cited: readonly Cited[]): string[] {
   const lines = new Set<string>();
   if (cited.some(isCorrectionPending)) lines.add(CORRECTING_LINE);
   if (cited.some(givesResult)) lines.add(RESULT_LINE);
-  if (cited.some(source => source.kind === 'diagnosis')) lines.add(DIAGNOSIS_LINE);
+  // A diagnosis the patient added themselves (0181) owes the same line.
+  if (cited.some(source => source.kind === 'diagnosis' || (source.kind === 'patient_entry' && source.fields?.type === 'diagnosis'))) lines.add(DIAGNOSIS_LINE);
   return PATIENT_LINES.filter(line => lines.has(line));
 }
 /**
@@ -150,7 +151,7 @@ export const KIND_LABELS: Record<SourceKind,string> = {
   note: 'Clinic note', encounter: 'Visit', diagnosis: 'Diagnosis', prescription: 'Prescription',
   investigation: 'Test request', lab_result: 'Lab result', vital: 'Vital signs', document: 'Clinical document',
   attachment: 'Imported document', import: 'Imported history', import_version: 'Earlier version of imported history',
-  health_profile: 'Imported health profile', profile: 'Age and sex',
+  health_profile: 'Imported health profile', profile: 'Age and sex', patient_entry: 'Record you added',
 };
 const FIELD_LABELS: Record<string,string> = {
   noteType: 'Note type', text: 'Text', signedAt: 'Signed', type: 'Type', startedAt: 'Started', endedAt: 'Ended',
@@ -179,11 +180,14 @@ function items(fields: Record<string,unknown>, prefix = '', depth = 0): Array<{l
   }
   return out.slice(0, 100);
 }
+/** The type of a record the patient added (0181), where the stored word is not the one they chose it by. */
+const ENTRY_TYPE_LABELS: Record<string,string> = { imaging: 'Scan or X-ray' };
 export function sourceView(source: Evidence): PatientSourceView {
   const pending = isCorrectionPending(source);
   const notices = patientLines([source]);
   if (source.origin === 'patient' || source.kind === 'document' || source.kind === 'attachment') notices.push(NOT_CHECKED_LINE);
-  const fields = pending && source.fields.status === CORRECTING_LINE ? { ...source.fields, status: null } : source.fields;
+  let fields = pending && source.fields.status === CORRECTING_LINE ? { ...source.fields, status: null } : source.fields;
+  if (source.kind === 'patient_entry') fields = { ...fields, type: ENTRY_TYPE_LABELS[String(fields.type)] ?? fields.type };
   return { kind: source.kind, id: source.id, kindLabel: KIND_LABELS[source.kind], title: source.title,
     recordedAt: source.recordedAt, effectiveAt: source.effectiveAt, originLabel: originLabel(source.origin,'patient'),
     provenance: source.provenance, items: items(fields), notices };

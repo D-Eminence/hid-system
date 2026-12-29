@@ -627,6 +627,45 @@ test('0180\'s undo and its removal before 0166\'s undo, in its header, are the o
   assert.doesNotMatch(step0a, /'0180'/);
 });
 
+// 0181 (records patients add themselves): one NOWAIT attempt on the two chat search tables, identity.patients and
+// audit.events, before anything is created or printed; both refusals name the four tables and are retried. The
+// preconditions (55000) are not.
+test('0181\'s two busy refusals, read from the file, name the four tables and are retried', async () => {
+  const file = '0181_patient_entries.sql';
+  const refusals = await busyRefusalsOf(file);
+  const tables = 'ehr.patient_evidence_chunks, ehr.staff_evidence_chunks, identity.patients or audit.events';
+  assert.deepEqual(refusals, [
+    `0181: ${tables} is busy, and this transaction already holds an earlier migration's locks, so it does not wait; `
+      + `nothing applied; ${tail}`,
+    `0181: ${tables} stayed busy for 5 seconds; nothing applied; ${tail}`,
+  ]);
+  for (const message of refusals) {
+    assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55P03', message))), true, message);
+    assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55000', message))), false, message);
+    assert.equal(isBusyRefusal(new MigrationFileError('0116_outreach_retention.sql',
+      databaseError('55P03', message))), false);
+  }
+  for (const refusal of ['0181: already applied', '0181: 0001-0171 must be applied first']) {
+    assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55000', refusal))), false, refusal);
+  }
+  const sql = await readFile(path.join(scripts, '../database/migrations', file), 'utf8');
+  // The code without its comments (the header names what the code does).
+  const code = sql.split('\n').filter((line) => !line.trimStart().startsWith('--')).join('\n');
+  const chunks = code.indexOf('lock table ehr.patient_evidence_chunks, ehr.staff_evidence_chunks in access exclusive '
+    + 'mode nowait;');
+  const patients = code.indexOf('lock table identity.patients in share row exclusive mode nowait;');
+  const events = code.indexOf('lock table audit.events in access share mode nowait;');
+  const handler = code.indexOf('exception when lock_not_available then', events);
+  assert.ok(chunks > 0 && chunks < patients && patients < events && events < handler, 'the four tables in one attempt');
+  assert.equal(code.split('lock table ').length - 1, 3, 'no other lock statement');
+  // Nothing of the file exists, and nothing is changed or printed, before the locks (0169's test says why printing
+  // waits too).
+  for (const change of ['create table ', 'create function ehr.', 'create trigger ', 'alter table ',
+    'pg_get_constraintdef(', 'pg_get_triggerdef(']) {
+    assert.ok(handler < code.indexOf(change), `${change.trim()} after the locks`);
+  }
+});
+
 test('anything else is not retried', () => {
   const file = '0131_own_facility_patient_access.sql';
   for (const error of [

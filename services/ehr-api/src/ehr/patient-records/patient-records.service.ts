@@ -9,6 +9,8 @@ import { ClinicalRepository } from '../shared/clinical.repository';
 import { chartRecordIds, chartRecordSql, mergedReadDetails } from '../shared/patient-record-ids';
 import { emergencyAllergiesWithRecords } from '../allergies/allergy-reader';
 import { readImportedRecords, readImportedHealthProfile } from './imported-records.query';
+import { patientEntriesEnabled } from '../patient-entries/patient-entries.flag';
+import { readPatientEntries } from '../patient-entries/patient-entries.query';
 
 const ENCOUNTER_COLUMNS = `id,facility_id as "facilityId",encounter_type as "encounterType",
       status,started_at as "startedAt",ended_at as "endedAt",imported_paper_records as "importedPaperRecords"`;
@@ -71,15 +73,23 @@ export class PatientRecordsService {
   async self(request: HidRequest) {
     const authorization = await this.authorizeSelf(request);
     const actor = request.actor!;
+    // The records the patient added (0181) only while PATIENT_ENTRIES_ENABLED
+    // is on: while off, nothing reads ehr.patient_entries and the answer keeps
+    // exactly today's keys (the website reads the key as "served").
+    const withEntries = patientEntriesEnabled();
     return this.database.withPatientTransaction(authorization, request.correlationId, async (client) => {
       const value = await this.read(client, authorization.patientId);
+      const entries = withEntries ? await readPatientEntries(client, authorization.patientId) : undefined;
       await this.audit.recordWithClient(client, {
         correlationId: request.correlationId, actorType: 'patient', actorSubject: actor.subject,
         actorAccountId: actor.accountId, patientId: authorization.patientId,
         action: 'ehr.patient.self.records.read', resourceType: 'patient-record-summary', outcome: 'success',
-        purposeOfUse: 'patient-self', details: { encounterCount: value.encounters.length, noteCount: value.notes.length, importedRecordCount: value.importedRecords.length },
+        purposeOfUse: 'patient-self', details: { encounterCount: value.encounters.length, noteCount: value.notes.length,
+          importedRecordCount: value.importedRecords.length, ...(entries ? { patientEntryCount: entries.items.length } : {}) },
       });
-      return value;
+      // The rest of the list pages on with GET ehr/me/patient-entries?before=patientEntriesNextBefore.
+      return entries ? { ...value, patientEntries: entries.items, patientEntriesMore: entries.more,
+        patientEntriesNextBefore: entries.nextBefore } : value;
     });
   }
 

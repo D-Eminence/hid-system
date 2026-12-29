@@ -2467,3 +2467,15 @@ revoke all on function lab.patient_self_result_gates(uuid, uuid[]),
   lab.result_discussion_target(uuid, uuid), lab.result_discussion_link_check(uuid, uuid),
   lab.withdraw_marks_on_merge_undo() from public;
 revoke all on lab.result_discussion_events from public;
+
+-- Records patients add themselves (0181), as that migration grants it (its
+-- section 4): SELECT on ehr.patient_entries (forced RLS: active entries in a
+-- patient-self or consented clinician read) and the patient's add and
+-- withdraw commands to the EHR runtime and the schema test runtime; no write
+-- grant on the table. The one-way guard is granted to no role (a trigger
+-- needs no EXECUTE to fire). The chunk tables keep their grants above.
+grant select on ehr.patient_entries to hid_ehr_runtime, hid_schema_test_runtime;
+grant execute on function ehr.create_my_patient_entry(text,text,text,date,text,text,text),
+  ehr.withdraw_my_patient_entry(uuid) to hid_ehr_runtime, hid_schema_test_runtime;
+revoke all on function ehr.create_my_patient_entry(text,text,text,date,text,text,text),
+  ehr.withdraw_my_patient_entry(uuid), ehr.patient_entries_guard() from public;
