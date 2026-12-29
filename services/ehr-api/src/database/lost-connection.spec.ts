@@ -21,7 +21,7 @@ class SyntheticClient extends EventEmitter {
   connect(done: (error?: Error) => void) { process.nextTick(done); }
   query(sql: string, _values?: unknown[], done?: Answer) {
     const error = this.lost || (this.failing && /^rollback$/i.test(sql)) ? new Error('synthetic driver message') : null;
-    const result = { rows: [], rowCount: 0 };
+    const result = { rows: sql.includes('patient_self_context(') ? [{ current: true, in_time: true }] : [], rowCount: 0 };
     if (done) { process.nextTick(done, error, result); return undefined; }
     return error ? Promise.reject(error) : Promise.resolve(result);
   }

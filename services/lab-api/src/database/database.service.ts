@@ -1,5 +1,6 @@
 import { Injectable, OnApplicationShutdown } from '@nestjs/common';
 import { Pool, type PoolClient, type PoolConfig, type QueryResult, type QueryResultRow } from 'pg';
+import { DomainProblem } from '../common/problem';
 import { getEnvironment } from '../config/environment';
 import type { DataAccessContext } from '../common/request-context';
 
@@ -41,6 +42,29 @@ export const SERIALIZABLE_ATTEMPTS = 12;
  */
 export function retryDelayMs(attempt: number, random: () => number = Math.random): number {
   return Math.floor(random() * Math.min(1000, 20 * 2 ** (attempt - 1)));
+}
+
+/**
+ * The patient's own transaction, asked last: is this still their live session, and within the time Identity gave it?
+ * The row-level policies ask the same for each statement, so a statement that runs after the end reads no rows and
+ * raises nothing. Without this last question an answer read in several statements could be cut short and look complete.
+ * A session that has ended does not come back, so one yes at the end covers every statement before it.
+ */
+export const PATIENT_SELF_STILL_CURRENT_SQL = `select ehr.patient_self_context($1) as current,
+  nullif(current_setting('app.self_authorized_until',true),'')::timestamptz > statement_timestamp() as in_time`;
+interface PatientSelfStillCurrent { current: boolean | null; in_time: boolean | null }
+
+/**
+ * Refuses the answer when the last question does not say yes; the caller then rolls back, so nothing was saved and
+ * asking again is safe. Out of time: 503, "can't be shown now". The session ended, or was renewed meanwhile (a renewal
+ * ends the old session): the 401 of any ended session, which the website answers with a renewed session and one repeat,
+ * or with its sign-in page.
+ */
+function assertPatientSelfStillCurrent(answer: PatientSelfStillCurrent | undefined): void {
+  if (answer?.in_time !== true) {
+    throw new DomainProblem(503, 'PATIENT_TIME_LIMIT_REACHED', 'The request took longer than the patient authorization lasts');
+  }
+  if (answer.current !== true) throw new DomainProblem(401, 'AUTHENTICATION_REQUIRED', 'Valid authentication is required');
 }
 
 /**
@@ -97,7 +121,10 @@ export class DatabaseService implements OnApplicationShutdown {
         set_config('app.correlation_id',$6,true),set_config('app.purpose_of_use','patient-self',true),
         set_config('app.facility_id','',true),set_config('app.membership_id','',true)`,
         [auth.subject,auth.accountId,auth.patientId,auth.sessionId,auth.expiresAt,correlationId]);
-      const result=await operation(client);await client.query('commit');return result;
+      const result=await operation(client);
+      const still=await client.query<PatientSelfStillCurrent>(PATIENT_SELF_STILL_CURRENT_SQL,[auth.patientId]);
+      assertPatientSelfStillCurrent(still.rows[0]);
+      await client.query('commit');return result;
     } catch(error) {await client.query('rollback').catch((failure: Error) => { unusable = failure; throw failure; });throw error;} finally {client.release(unusable);}
   }
 
