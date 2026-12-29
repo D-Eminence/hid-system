@@ -128,7 +128,10 @@
 --      column is classified here: forced row-level security, a chart's read
 --      through the helper ('helper read') or 'not a chart read'; not forced,
 --      read only by its owner's functions (ehr.order_notices among them: S4).
---      A new table fails until it is classified.
+--      A new table fails until it is classified. The patient's card links
+--      (0186) are in schema identity, so their tables are classified beside
+--      them (10d); patient-merge-own-records.integration.sql runs a join and
+--      its undo with rows of 0185 to 0187 on the kept record.
 -- The cases are counted in a temporary sequence, so a case inside a savepoint
 -- that is later rolled back still counts.
 -- 5p4: app.merged_record_correction made in a transaction of its own (this statement), which ends before the begin.
@@ -2698,6 +2701,25 @@ select pg_temp.expect('10c the forced tables classified here', '40 ehr, 21 lab, 
           || count(*) filter (where table_name like 'pharmacy.%' and forced) || ' pharmacy forced; '
           || count(*) filter (where kind = 'helper read') || ' helper reads'
      from chart_catalogue));
+-- 10d. 0186's tables, in schema identity. The patient sends a card link with their own login and a merge source has no
+-- login (0174), so a source has none; what the opened card reads of the EHR is the sender's own rows (0186's policies
+-- compare the row's patient with the link's, never identity.patient_record_ids). Before 0186 there is none to find.
+select pg_temp.expect('10d the card-link tables are classified, forced, and none is a chart read', '',
+  (select coalesce(string_agg(coalesce(listed.table_name, relation.relname) || case when listed.table_name is null
+                                then ' (not classified)' else ' (not forced or not there)' end, ', '), '')
+     from (values ('card_shares', 'links the patient sent'), ('card_share_codes', 'with their link'),
+                  ('card_share_views', 'with their link'), ('card_share_patient_emails', 'with their link'),
+                  ('card_share_address_blocks', 'names no patient')) listed(table_name, why)
+     full join (select found.relname, found.relforcerowsecurity from pg_class found
+                 where found.relnamespace = 'identity'::regnamespace and found.relkind in ('r', 'p')
+                   and found.relname like 'card\_share%') relation on relation.relname = listed.table_name
+    where to_regclass('identity.card_shares') is not null
+      and (listed.table_name is null or relation.relforcerowsecurity is distinct from true)));
+select pg_temp.expect('10e the opened card follows no link: its read test and its policies name no record ids', '0',
+  (select count(*)::text from (
+     select proc.prosrc as body from pg_proc proc where proc.oid = to_regprocedure('ehr.card_share_read_context(uuid,text)')
+     union all select policy.qual from pg_policies policy where policy.policyname like '%\_card\_share\_read') card
+    where card.body ~ 'patient_record_ids'));
 
 select last_value as passed from pg_temp.m208_link_passed \gset
 \echo '0175 merge link suite: ' :passed ' cases passed'
