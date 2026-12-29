@@ -51,6 +51,9 @@
 // the limits (20 a member, 50 a facility in 24 hours). Owner SQL there only
 // ages routes, writes and then removes synthetic endings for the limits, and
 // reads what the database holds.
+// "Discussed with the patient" for a routed result (0180, step 13b): what the patient's page holds back by the
+// result's value text, unit or range is offered to the ordering doctor, and so is its ordinary correction; the text
+// itself is in no answer, audit row or log line.
 // ORD-3 (step 10b): the doctor, signed in with the cookie, reads through ehr-api where each order is in the
 // hospital's own pharmacy and laboratory (dispensed with its time, results ready) under the doctor's own grant
 // only; routed orders stay not received; one sent elsewhere reads sent_elsewhere; a doctor without a grant is
@@ -3500,6 +3503,104 @@ try {
     { withdrawn: 2, accessEnded: 1, acceptedLifetime: 1, patientsLifetime: 1 }, sendAfter: 'ORDER_ROUTE_DESTINATION_INELIGIBLE' },
   ordering: 'withdrawn (ordering_released)', patientsTold: 'ORDER_ROUTE_CANCELLED for each' };
   step('release closes the released facility\'s routes both ways and tells the patients');
+
+  // ── 13b. "Discussed with the patient" for a routed result (0180, D-B): the ordering doctor is offered what the
+  // patient's page holds back, by the result's own text as it was reported back, at the version shown and at the ones
+  // released before it. The answer carries the reason and never the text. ──
+  const heldTexts = ['Synthetic: HIV-1/2 antibodies REACTIVE', 'HIV-1 RNA copies/mL', 'Synthetic range: HIV-1/2 non-reactive'];
+  const listAnswers = [];
+  const routedResult = async (first, specimenType = 'blood') => {
+    const order = await newLabRequest();
+    const route = expectStatus(await send(doctor, 'lab_request', order, wpLab.facilityId, labVersion), 201, 'send').route;
+    const accepted = expectStatus(await accept(wpLabAdmin, lab, route.id, 1, { kind: 'health_id', value: patient.hid }), 201, 'accept');
+    const accessioned = expectStatus(await labCall(wpLabMember, 'POST', `/work-items/${accepted.workItemId}/accession`,
+      { requirements: [{ specimenType }], reason: 'Synthetic accession of an order from another facility' },
+    { key: freshKey('accession') }), 201, 'accession');
+    let sample = accessioned.specimens[0];
+    sample = expectStatus(await labCall(wpLabMember, 'POST', `/accessions/${accessioned.id}/specimens/${sample.id}/collect`,
+      { expectedVersion: sample.version, collectedAt: now() }, { key: freshKey('collect') }), 201, 'collect');
+    sample = expectStatus(await labCall(wpLabMember, 'POST', `/accessions/${accessioned.id}/specimens/${sample.id}/receive`,
+      { expectedVersion: sample.version, receivedAt: now() }, { key: freshKey('receive') }), 201, 'receive');
+    let run = expectStatus(await labCall(wpLabMember, 'POST', `/specimens/${sample.id}/executions`,
+      { expectedSpecimenVersion: sample.version, startedAt: now(), reason: 'Synthetic run of a routed order' },
+    { key: freshKey('execution') }), 201, 'execution');
+    run = expectStatus(await labCall(wpLabMember, 'POST', `/executions/${run.id}/complete`,
+      { expectedVersion: run.version, completedAt: now() }, { key: freshKey('complete') }), 201, 'complete');
+    const entered = expectStatus(await labCall(wpLabMember, 'POST', `/executions/${run.id}/results`,
+      { expectedExecutionVersion: run.version, ...first }, { key: freshKey('result') }), 201, 'result');
+    const result = { id: entered.id ?? entered.result?.id, version: 1, run, order, route };
+    await releaseVersion(result);
+    return result;
+  };
+  const releaseVersion = async result => {
+    expectStatus(await labCall(wpLabAdmin, 'POST', `/results/${result.id}/verify`, { expectedResultVersion: result.version,
+      occurredAt: now(), reason: 'Verified by a second laboratory member' }, { key: freshKey('verify') }), 201, 'verify');
+    expectStatus(await labCall(wpLabAdmin, 'POST', `/results/${result.id}/release`, { expectedResultVersion: result.version,
+      occurredAt: now(), reason: 'Released to the ordering facility' }, { key: freshKey('release') }), 201, 'release');
+  };
+  const correctAndRelease = async (result, body) => {
+    expectStatus(await labCall(wpLabMember, 'POST', `/executions/${result.run.id}/results/${result.id}/corrections`,
+      { expectedExecutionVersion: result.run.version, expectedResultVersion: result.version, reason: 'Synthetic correction',
+        ...body }, { key: freshKey('correct') }), 201, 'correction');
+    result.version += 1;
+    await releaseVersion(result);
+  };
+  /** The ordering doctor's list: this result's version and gate, or null; and whether the patient's page has it. */
+  const seen = async result => {
+    const answer = await labCall(doctor, 'GET', `/patients/${patient.id}/result-discussions?limit=100`);
+    const page = expectStatus(answer, 200, 'the ordering doctor\'s list');
+    listAnswers.push(JSON.stringify(answer.body));
+    assert.equal(page.nextCursor, null);
+    const row = page.results.find(item => item.resultId === result.id);
+    const patientSees = (await myLabResults()).includes(result.id);
+    if (row) assert.equal(row.visibleToPatient, patientSees);
+    return { offered: row ? { version: row.resultVersion, ...row.gate } : null, patientSees };
+  };
+  const mark = async result => expectStatus(await labCall(doctor, 'POST', `/patients/${patient.id}/results/${result.id}/discussion`,
+    { resultVersion: result.version }, { key: freshKey('discussed') }), 201, 'mark as discussed');
+  const ordinary = { resultType: 'numeric', numericValue: 5.1, unit: '%', referenceRange: '4.0-5.6', abnormalFlag: 'normal' };
+  const heldBy = { text: { resultType: 'text', textValue: heldTexts[0], abnormalFlag: 'abnormal' },
+    unit: { ...ordinary, unit: heldTexts[1] }, range: { ...ordinary, referenceRange: heldTexts[2] } };
+  const gate = (version, sensitive, earlierVersion) => ({ version, sensitive, critical: false, earlierVersion });
+  const byText = {};
+  for (const [what, first] of Object.entries(heldBy)) {
+    // Held by its own text, then corrected to an ordinary one: held until the correction itself is marked.
+    const result = await routedResult(first);
+    assert.deepEqual(await seen(result), { offered: gate(1, true, false), patientSees: false }, `held by its ${what}`);
+    await correctAndRelease(result, ordinary);
+    assert.deepEqual(await seen(result), { offered: gate(2, false, true), patientSees: false }, `${what}, corrected`);
+    const marked = await mark(result);
+    assert.deepEqual([marked.state, marked.visibleToPatient], ['discussed', true]);
+    assert.deepEqual(await seen(result), { offered: gate(2, false, true), patientSees: true }, `${what}, corrected and marked`);
+    byText[what] = 'offered as sensitive; its ordinary correction offered as an earlier version that was held; seen once marked';
+  }
+  // Ordinary, then corrected to an ordinary one: never offered, always the patient's. Then to one held by its text.
+  const ordinaryResult = await routedResult(ordinary);
+  assert.deepEqual(await seen(ordinaryResult), { offered: null, patientSees: true });
+  await correctAndRelease(ordinaryResult, { ...ordinary, numericValue: 5.3 });
+  assert.deepEqual(await seen(ordinaryResult), { offered: null, patientSees: true });
+  await correctAndRelease(ordinaryResult, heldBy.text);
+  assert.deepEqual(await seen(ordinaryResult), { offered: gate(3, true, false), patientSees: false });
+  // The stated limit: the specimen's type is not reported back. Held from the patient and offered to nobody at the
+  // ordering facility; the order's own screen has the result, for the doctor to speak with the patient about it.
+  const spot = await routedResult(ordinary, 'Dried blood spot');
+  assert.deepEqual(await seen(spot), { offered: null, patientSees: false });
+  const spotOnScreen = expectStatus(await ehrCall(doctor, 'GET', routesPath('lab_request', spot.order.id)), 200, 'the order\'s screen')
+    .items.find(item => item.id === spot.route.id);
+  assert.deepEqual(spotOnScreen.results.map(item => item.numericValue), [ordinary.numericValue]);
+  // The text is in no answer of the list, no audit row of a discussion call and no line of a service's log.
+  const heldTextRows = await all(`select action from audit.events where action like 'lab.result.discussion%'
+    and exists (select 1 from unnest($1::text[]) held(text) where position(held.text in events::text) > 0)`, [heldTexts]);
+  assert.deepEqual(heldTextRows, []);
+  assert(listAnswers.length >= 10 && listAnswers.some(answer => answer.includes('"earlierVersion":true')));
+  for (const held of heldTexts) {
+    assert(!listAnswers.some(answer => answer.includes(JSON.stringify(held).slice(1, -1))), 'the list answered a result\'s text');
+    for (const [name, log] of childLogs) assert(!log.join('').includes(held), `${name} logged a result's text`);
+  }
+  evidence.routedResultDiscussions = { ...byText, ordinaryCorrected: 'never offered, seen by the patient', ordinaryThenHeld:
+    'offered as sensitive', specimenOnly: 'held, offered to nobody at the ordering facility; on the order\'s screen',
+  text: 'in no answer, audit row or log line' };
+  step('a routed result held by its own text is offered to the ordering doctor, its correction too; seen once marked; no text leaves');
 
   // ── 14. Audit: what each facility's rows carry ──
   const routes = await all('select id, accepted_at, ordering_facility_id, receiving_facility_id from ehr.order_routes');

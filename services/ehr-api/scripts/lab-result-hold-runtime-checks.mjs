@@ -11,8 +11,10 @@
 //   decision and not from the code.
 // They are compared over every pair of versions of several kinds (released, never released, or entered in error), over
 // three-version results made by a fixed seed, over sensitive names, a listed LOINC code, names with no code and
-// dried-blood-spot specimens, for results reported back through an order route, and again once the record is merged into
-// another (0175). Both services read as the Lab API's own runtime role, so the real policies and grants apply.
+// dried-blood-spot specimens, for results reported back through an order route (whose text the ordering clinic's list
+// judges as it was reported back), and again once the record is merged into another (0175). One difference is stated and
+// checked as such: a route does not report the specimen's type, so a routed result held by its specimen alone is held
+// from the patient and not offered at the clinic that ordered it. Both services read as the Lab API's own runtime role, so the real policies and grants apply.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
@@ -76,6 +78,14 @@ const NAMED = [
   made('routed: critical, then not', [['critical', 'released'], ['plain', 'released']], { routed: true }),
   made('routed: critical, entered in error, then corrected', [['critical', 'in error'], ['plain', 'released']], { routed: true }),
   made('routed: ordinary, corrected', [['low', 'released'], ['plain', 'released']], { routed: true }),
+  made('routed: held by its value, then not', [['value', 'released'], ['words', 'released']], { routed: true }),
+  made('routed: held by its unit, then twice not', [['unit', 'released'], ['plain', 'released'], ['low', 'released']], { routed: true }),
+  made('routed: held by its range, then not', [['range', 'released'], ['pregnancyRow', 'released']], { routed: true }),
+  made('routed: ordinary, then held by its value', [['words', 'released'], ['value', 'released']], { routed: true }),
+  made('routed: held by its value, that version never released', [['value', 'never'], ['words', 'released']], { routed: true }),
+  made('routed: a dried blood spot', [['words', 'released']], { routed: true, specimen: 'dbs' }),
+  made('routed: a dried blood spot, corrected', [['words', 'released'], ['words', 'released']], { routed: true, specimen: 'dbs' }),
+  made('routed: a dried blood spot, critical, then not', [['critical', 'released'], ['plain', 'released']], { routed: true, specimen: 'dbs' }),
 ];
 /** A small fixed-seed generator (mulberry32), so every run makes the same results. */
 const seeded = (seed) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
@@ -88,10 +98,11 @@ function results() {
   const pairs = ['plain', 'low', 'critical', 'value', 'unit', 'range'];
   for (const first of pairs) for (const second of pairs) for (const state of STATES)
     all.push(made(`${first} (${state}), then ${second}`, [[first, state], [second, 'released']]));
-  // Routed: the ordering clinic is told a version's test and flag, so only these are varied here.
+  // Routed: the ordering clinic is told each released version's test, flag, value, unit and range.
+  for (const first of pairs) for (const second of pairs) for (const state of STATES)
+    all.push(made(`routed: ${first} (${state}), then ${second}`, [[first, state], [second, 'released']], { routed: true }));
   for (const first of ['plain', 'critical']) for (const second of ['plain', 'critical']) for (const state of STATES)
-    for (const test of ['ordinary', 'sensitiveName'])
-      all.push(made(`routed ${test}: ${first} (${state}), then ${second}`, [[first, state], [second, 'released']], { test, routed: true }));
+    all.push(made(`routed, a sensitive name: ${first} (${state}), then ${second}`, [[first, state], [second, 'released']], { test: 'sensitiveName', routed: true }));
   const random = seeded(180), one = (list) => list[Math.floor(random() * list.length)];
   const kinds = [...Object.keys(VERSION), 'plain', 'plain', 'low', 'words'];
   for (let i = 0; i < 90; i += 1) {
@@ -101,17 +112,24 @@ function results() {
   }
   return all.map((result, i) => ({ ...result, n: i + 1, id: id('0014', i + 1) }));
 }
-/** The decision, over the versions as made: null when no version that stands is the last released one. */
-function expected(result) {
+/**
+ * The decision, over the versions as made: null when no version that stands is the last released one. `specimenKnown`
+ * false: as a reader judges it who is not told the specimen's type.
+ */
+function expected(result, specimenKnown = true) {
   const released = result.versions.map((version, i) => ({ ...version, number: i + 1 })).filter((version) => version.state !== 'never');
   const last = released.at(-1);
   if (!last || last.state === 'in error') return null;
-  const always = TEST[result.test].held || SPECIMEN[result.specimen].held;
+  const always = TEST[result.test].held || (specimenKnown && SPECIMEN[result.specimen].held);
   const { flag, held } = VERSION[last.kind];
   return { version: last.number, gate: { sensitive: always || (held && flag !== 'critical_candidate'), critical: flag === 'critical_candidate',
     earlierVersion: released.slice(0, -1).some((version) => always || VERSION[version.kind].held) } };
 }
 const heldBack = (gate) => gate.sensitive || gate.critical || gate.earlierVersion;
+/** What the ordering clinic's list says of a result: null when it leaves it out. A route does not report the specimen. */
+const offer = (result) => { const want = expected(result, !result.routed); return want && heldBack(want.gate) ? want : null; };
+/** Everything a version says. No answer of the list, and no audit entry of it, may have any of it. */
+const SAID = [...new Set(Object.values(VERSION).flatMap(({ text, unit, range }) => [text, unit, range]).filter(Boolean))];
 
 /** The people, and each result's chain from its visit to its releases, with triggers off (session_replication_role replica). */
 async function write(admin, all) {
@@ -200,9 +218,9 @@ insert into identity.consent_grants(id,patient_id,staff_id,account_id,membership
       timestamptz '2026-10-01 07:30+00',worker,member,'hold-check-accept-key-'||n,repeat('c',64),pg_temp.hold_id('0011',n),timestamptz '2026-10-20 07:30+00',
       timestamptz '2026-10-30 07:30+00','hold-check-route-key-'||n,repeat('d',64),'synthetic-hold-checks' from item where routed`,
     `insert into lab.order_route_result_reports(route_id,work_item_id,result_id,result_version,kind,test_code_system,test_code,test_name,result_type,numeric_value,
-        text_value,unit,abnormal_flag,revision_kind,occurred_at,performing_facility_id)
+        text_value,unit,reference_range,abnormal_flag,revision_kind,occurred_at,performing_facility_id)
       select pg_temp.hold_id('0019',n),pg_temp.hold_id('0011',n),pg_temp.hold_id('0014',n),v,'released',test->>'system',test->>'code',test->>'name',said->>'type',
-      (said->>'number')::numeric,said->>'text',said->>'unit',said->>'flag',case when v=1 then 'original' else 'correction' end,
+      (said->>'number')::numeric,said->>'text',said->>'unit',said->>'range',said->>'flag',case when v=1 then 'original' else 'correction' end,
       timestamptz '2026-10-01 08:00+00'+make_interval(mins=>n*10+v),lab from version where routed and said->>'state'<>'never'`,
     `insert into lab.order_route_result_reports(route_id,work_item_id,result_id,result_version,kind,test_code_system,test_code,test_name,occurred_at,performing_facility_id)
       select pg_temp.hold_id('0019',n),pg_temp.hold_id('0011',n),pg_temp.hold_id('0014',n),v,'entered_in_error',test->>'system',test->>'code',test->>'name',
@@ -246,9 +264,11 @@ export async function labResultHoldRuntimeChecks({ admin }) {
       cursor = shown.at(-1).id;
     }
   });
+  const audited = [], answered = [];
   const discussions = new ResultDiscussionsService({ withTransaction: (context, work) => as({ actor_subject: context.actor.subject, facility_id: context.facilityId,
     membership_id: context.membershipId, purpose_of_use: context.purposeOfUse, own_facility_work: '0133' }, () => work(admin)) },
-  { recordWithClient: async () => undefined, record: async () => undefined, recordRequestedPatient: async () => undefined });
+  { recordWithClient: async (_client, entry) => { audited.push(entry); }, record: async (entry) => { audited.push(entry); },
+    recordRequestedPatient: async (entry) => { audited.push(entry); } });
   const request = (doctor) => ({ correlationId: 'synthetic-hold-checks', facilityId: id('0002', doctor), method: 'GET',
     actor: { kind: 'staff', id: id('0004', doctor), subject: `synthetic:hold-${doctor}`, accountId: id('0003', doctor), sessionId: id('0007', 90 + doctor), roles: ['doctor'],
       permissions: ['lab.result.released.read', 'lab.result.discuss'], facilityIds: [id('0002', doctor)], facilities: [],
@@ -259,6 +279,7 @@ export async function labResultHoldRuntimeChecks({ admin }) {
     const rows = new Map();
     for (let cursor; ;) {
       const page = await discussions.list(request(doctor), id('0006', n), { limit: 100, ...(cursor ? { cursor } : {}) });
+      answered.push(page);
       for (const row of page.results) { assert.ok(!rows.has(row.resultId), 'No result is on two pages'); rows.set(row.resultId, row); }
       if (page.nextCursor === null) return rows;
       cursor = page.nextCursor;
@@ -290,18 +311,21 @@ export async function labResultHoldRuntimeChecks({ admin }) {
     'The patient\'s session reads every released version, its flag and its text');
 
     // 1. Unmarked: the page has exactly the results that stand and are not held; the list offers exactly the held ones,
-    // each with the reason.
+    // each with the reason, but for the routed ones held by their specimen alone (unoffered).
     const own = await pageOf(PATIENT), offered = await listOf(DOCTOR, PATIENT);
-    const held = [];
+    const held = [], unoffered = new Set();
     for (const result of all) {
       const want = expected(result);
       compare(result, 'on the patient\'s page', own.has(result.id), want !== null && !heldBack(want.gate));
       const row = offered.get(result.id);
-      compare(result, 'on the clinicians\' list', row ? { version: row.resultVersion, gate: row.gate } : null, want && heldBack(want.gate) ? want : null);
+      compare(result, 'on the clinicians\' list', row ? { version: row.resultVersion, gate: row.gate } : null, offer(result));
       if (row) compare(result, 'visible to the patient', row.visibleToPatient, false);
       if (want && heldBack(want.gate)) held.push(result);
+      if (want && heldBack(want.gate) && !offer(result)) unoffered.add(result);
     }
     agreed('Unmarked');
+    assert.deepEqual([...unoffered].map((result) => result.why), ['routed: a dried blood spot', 'routed: a dried blood spot, corrected'],
+      'Only a routed result held by its specimen alone is held from the patient and not offered');
     assert.equal(chatOf(own.values()).size, own.size, 'ehr-api holds back none that lab-api shows unmarked');
     const onlyEarlier = held.filter((result) => { const { gate } = expected(result); return !gate.sensitive && !gate.critical; });
     assert.ok(onlyEarlier.length >= 20 && own.size >= 40 && held.length >= 100, 
@@ -317,7 +341,7 @@ export async function labResultHoldRuntimeChecks({ admin }) {
     assert.deepEqual([...(await pageOf(PATIENT)).keys()], [...own.keys()], 'Marks on earlier versions change nothing on the patient\'s page');
 
     // 3. The doctor marks each offered result at the version shown, by lab-api's own command. Then the page has every
-    // result that stands, and ehr-api, told of the marks, lets each one in; without them it holds back the very results
+    // result that stands (but the ones nobody was offered), and ehr-api, told of the marks, lets each one in; without them it holds back the very results
     // the list offered, so the two services judge each alike.
     let n = 0;
     for (const row of offered.values()) {
@@ -328,7 +352,7 @@ export async function labResultHoldRuntimeChecks({ admin }) {
     const chat = chatOf(afterMarks.values()), unmarkedChat = chatOf(afterMarks.values(), (fields) => ({ ...fields, _discussed: false }));
     const olderImage = chatOf(afterMarks.values(), ({ _discussed, _earlierHeld, ...fields }) => fields);
     for (const result of all) {
-      const want = expected(result), stands = want !== null, isHeld = stands && heldBack(want.gate);
+      const want = expected(result), stands = want !== null && !unoffered.has(result), isHeld = stands && heldBack(want.gate);
       compare(result, 'on the patient\'s page once marked', afterMarks.has(result.id), stands);
       compare(result, 'marked, by the page', afterMarks.get(result.id)?.fields._discussed ?? null, stands ? isHeld : null);
       compare(result, 'visible to the patient, by the list', listed.get(result.id)?.visibleToPatient ?? null, isHeld ? true : null);
@@ -343,24 +367,25 @@ export async function labResultHoldRuntimeChecks({ admin }) {
     }
     agreed('Marked');
 
-    // 4. Where the ordering clinic cannot see the reason (the stated limit: a routed result held by its own text alone),
-    // the patient's page holds it all the same, and the list at the laboratory that did the test offers it.
-    await admin.query('savepoint own_text_only');
-    const routed = all.find((result) => result.why === 'routed: ordinary, corrected');
-    await admin.query(`set local session_replication_role = replica`);
-    await admin.query(`delete from lab.result_discussion_events where result_id=$1`, [routed.id]);
-    await admin.query(`update lab.result_revisions set unit='HIV-1 RNA copies/mL' where result_id=$1 and version=1`, [routed.id]);
-    await admin.query(`set local session_replication_role = origin`);
-    assert.equal((await pageOf(PATIENT)).has(routed.id), false, 'Held by an earlier version\'s own text at the other laboratory: not on the patient\'s page');
-    assert.equal((await listOf(DOCTOR, PATIENT)).has(routed.id), false, 'The ordering clinic\'s list cannot tell');
-    assert.deepEqual((await listOf(LAB_DOCTOR, PATIENT)).get(routed.id)?.gate, { sensitive: false, critical: false, earlierVersion: true }, 'The laboratory\'s own list offers it');
+    // 4. Where the ordering clinic cannot see the reason (the stated limit: a routed result held by its specimen alone),
+    // the patient's page holds it all the same, and the list at the laboratory that did the test offers it to a doctor
+    // there with a grant for the patient, whose mark shows it to the patient.
+    await admin.query('savepoint specimen_only');
+    const atLaboratory = await listOf(LAB_DOCTOR, PATIENT);
+    for (const result of unoffered) {
+      assert.equal((await pageOf(PATIENT)).has(result.id), false, 'Held by its specimen: not on the patient\'s page');
+      const row = atLaboratory.get(result.id), want = expected(result);
+      assert.deepEqual([row?.resultVersion, row?.gate], [want.version, want.gate], 'The laboratory\'s own list offers it');
+      await discussions.record(request(LAB_DOCTOR), id('0006', PATIENT), result.id, { resultVersion: want.version }, `hold-check-lab-mark-${result.n}`);
+      assert.equal((await pageOf(PATIENT)).has(result.id), true, 'Marked there, it is on the patient\'s page');
+    }
     // In doubt, held: were a later policy to hide an earlier released version's text and flag from the patient's session, the
     // result would leave the page, not be shown as one never held.
     const hidden = NAMED.findIndex((result) => result.why === 'ordinary, corrected') + 1;
     assert.equal(own.has(id('0014', hidden)), true);
     await admin.query(`create policy hold_check_hidden on lab.result_revisions as restrictive for select using (result_id<>'${id('0014', hidden)}' or version>1)`);
     assert.equal((await pageOf(PATIENT)).has(id('0014', hidden)), false, 'An earlier released version that cannot be read holds the result');
-    await admin.query('rollback to savepoint own_text_only');
+    await admin.query('rollback to savepoint specimen_only');
 
     // 5. The record merged into another (0175): the kept record's doctor is offered the clinic's own held results of the
     // merged record, by the same reasons, and the kept record's patient sees none of them, marked or not.
@@ -385,7 +410,14 @@ export async function labResultHoldRuntimeChecks({ admin }) {
     const joinedMark = await discussions.record(request(DOCTOR), id('0006', KEPT), corrected.id, { resultVersion: expected(corrected).version }, 'hold-check-joined-mark-01');
     assert.deepEqual([joinedMark.state, joinedMark.fromMergedRecord, joinedMark.visibleToPatient], ['discussed', true, false]);
     assert.equal((await pageOf(KEPT)).size, 0, 'The kept record\'s patient sees no result of the merged record');
+
+    // 6. No answer of the list, and nothing it audits, says what a result says: the text stays in lab-api.
+    const said = JSON.stringify([answered, audited]);
+    assert.ok(answered.length >= 5 && audited.length > offered.size, `${answered.length} pages, ${audited.length} audit entries`);
+    assert.deepEqual(SAID.filter((text) => said.includes(JSON.stringify(text).slice(1, -1))), [], 'No result text in the list\'s answers or audit entries');
     return { results: all.length, held: held.length, heldByAnEarlierVersionOnly: onlyEarlier.length, shown: own.size, routed: all.filter((result) => result.routed).length,
+      routedOfferedByTheirText: held.filter((result) => result.routed && !unoffered.has(result)
+        && TEST[result.test] === TEST.ordinary && result.versions.every(({ kind }) => kind !== 'critical')).length,
       offeredOnTheKeptRecord: joined.size };
   } finally { await admin.query('rollback'); }
 }
