@@ -1,3 +1,4 @@
+import { isCardRecipientHint } from '../card-links/card-links.protector';
 import { DomainProblem } from '../common/problem';
 
 /**
@@ -23,9 +24,30 @@ import { DomainProblem } from '../common/problem';
  * kept record's log has them; the linked rows themselves are never shown in
  * the patient's own portal (Q3).
  */
+/**
+ * card_shared, card_opened, card_ended (0186): the patient's card links. The
+ * masked address the link went to is `recipientHint`; the database answers it
+ * as the event's name, whoever acted, so `actorName` keeps it only for an open
+ * (by card_recipient: whoever used the link sent there) and is null for the
+ * patient and the system. `reason` is why a link ended, or not_sent for a card
+ * that was never emailed. No other event carries either key.
+ */
+/**
+ * result_discussed and result_discussion_withdrawn (0180's marks, in the log
+ * since 0186): a clinician marked a test result as discussed with the patient
+ * (the screen says "<clinician> at <facility> marked a test result as
+ * discussed with you"), or took that mark back. Never which test, nor why.
+ */
 export const ACCESS_LOG_ACTIONS = ['viewed', 'changed', 'access_granted', 'access_ended', 'emergency_access',
-  'found_in_emergency_search', 'nin_added', 'records_merged_in', 'records_merge_undone'] as const;
-export const ACCESS_LOG_ACTOR_KINDS = ['clinician', 'facility', 'patient', 'support', 'system'] as const;
+  'found_in_emergency_search', 'nin_added', 'records_merged_in', 'records_merge_undone',
+  'card_shared', 'card_opened', 'card_ended', 'result_discussed', 'result_discussion_withdrawn'] as const;
+export const ACCESS_LOG_ACTOR_KINDS = ['clinician', 'facility', 'patient', 'support', 'system', 'card_recipient'] as const;
+export const CARD_ENDED_REASONS = ['patient_ended', 'replaced', 'expired', 'account_deleted', 'patient_inactive',
+  'address_blocked', 'too_many_wrong_codes'] as const;
+/** Who can do each card event (0186). */
+const CARD_EVENT_ACTORS: Partial<Record<string, readonly string[]>> = {
+  card_shared: ['patient'], card_opened: ['card_recipient'], card_ended: ['patient', 'system'],
+};
 
 export interface AccessLogEvent {
   id: string;
@@ -34,6 +56,10 @@ export interface AccessLogEvent {
   actorKind: typeof ACCESS_LOG_ACTOR_KINDS[number];
   actorName: string | null;
   facilityName: string | null;
+  /** Card events only, while it is kept: the masked address the link went to (d•••@gmail.com), never a full one. */
+  recipientHint?: string;
+  /** Card events only: not_sent for a card that was not emailed, or why the link ended. */
+  reason?: 'not_sent' | typeof CARD_ENDED_REASONS[number];
 }
 
 export interface AccessLogPage {
@@ -83,6 +109,18 @@ function shownName(value: unknown): string | null {
   return name ? name.slice(0, 200) : null;
 }
 
+/** A card event's own part, or null when it is not one 0186 writes: left out rather than shown wrongly. */
+function cardEvent(row: Record<string, unknown>): Pick<AccessLogEvent, 'actorName' | 'recipientHint' | 'reason'> | null {
+  if (!CARD_EVENT_ACTORS[row.action as string]?.includes(row.actorKind as string)) return null;
+  // A send with a reason this service does not know may be one that never went out.
+  if (row.action === 'card_shared' && (row.reason ?? 'not_sent') !== 'not_sent') return null;
+  const reason = row.action === 'card_shared' ? (row.reason === 'not_sent' ? row.reason : undefined)
+    : row.action === 'card_ended' ? CARD_ENDED_REASONS.find((known) => known === row.reason) : undefined;
+  const recipientHint = isCardRecipientHint(row.actorName) ? row.actorName : undefined;
+  return { actorName: row.action === 'card_opened' ? recipientHint ?? null : null,
+    ...(recipientHint ? { recipientHint } : {}), ...(reason ? { reason } : {}) };
+}
+
 /** The database's answer as the route publishes it; anything unexpected is dropped, never passed through. */
 export function publishAccessLog(value: unknown): AccessLogPage {
   const answer = (typeof value === 'object' && value !== null ? value : {}) as { events?: unknown; next?: unknown };
@@ -92,11 +130,12 @@ export function publishAccessLog(value: unknown): AccessLogPage {
     if (typeof row.id !== 'string' || !UUID.test(row.id) || typeof row.at !== 'string' || !EVENT_TIME.test(row.at)
       || !ACCESS_LOG_ACTIONS.includes(row.action as AccessLogEvent['action'])
       || !ACCESS_LOG_ACTOR_KINDS.includes(row.actorKind as AccessLogEvent['actorKind'])) return [];
-    return [{
-      id: row.id, at: row.at, action: row.action as AccessLogEvent['action'],
+    const shown = { id: row.id, at: row.at, action: row.action as AccessLogEvent['action'],
       actorKind: row.actorKind as AccessLogEvent['actorKind'],
-      actorName: shownName(row.actorName), facilityName: shownName(row.facilityName),
-    }];
+      actorName: shownName(row.actorName), facilityName: shownName(row.facilityName) };
+    if (!(shown.action in CARD_EVENT_ACTORS)) return shown.actorKind === 'card_recipient' ? [] : [shown];
+    const card = cardEvent(row);
+    return card ? [{ ...shown, facilityName: null, ...card }] : [];
   });
   const next = answer.next as { occurredAt?: unknown; sequenceId?: unknown } | null | undefined;
   const occurredAt = typeof next?.occurredAt === 'string' ? next.occurredAt : undefined;

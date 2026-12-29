@@ -1,5 +1,5 @@
-import { readdirSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
 import type { PoolClient } from 'pg';
 import type { DataAccessContext } from '../../common/request-context';
 import { DOCUMENT_LIST_SQL } from '../../documents/document.service';
@@ -407,7 +407,10 @@ const PATIENT_TABLES = ['encounters', 'diagnoses', 'prescriptions', 'vitals', 'v
   'staff_chat_messages', 'staff_chat_state', 'patient_chat_messages', 'patient_chat_state', 'patient_evidence_chunks',
   'patient_attachment_extractions', 'patient_document_extractions', 'patient_record_embeddings',
   'patient_reported_health_profiles', 'consultation_drafts', 'idempotency_keys', 'record_versions', 'ocr_import_provenance',
-  'order_routes', 'order_route_correction_capabilities'];
+  'order_routes', 'order_route_correction_capabilities',
+  // 0185 and 0187, written by the patient's own login alone: a merge source has no login (0174), so it holds none.
+  'patient_entries', 'patient_entry_documents', 'patient_entry_documents_effective', 'patient_entry_document_scan_events',
+  'patient_entry_document_extractions'];
 const READS_PATIENT_TABLE = new RegExp(`\\b(from|join)\\s+ehr\\.(${PATIENT_TABLES.join('|')})\\b`);
 
 /**
@@ -417,22 +420,27 @@ const READS_PATIENT_TABLE = new RegExp(`\\b(from|join)\\s+ehr\\.(${PATIENT_TABLE
  * through the helper.
  */
 const NOT_LINKED: Readonly<Record<string, string>> = {
+  CARD_ONLY_HEALTH_SQL: 'not a chart read: the opened card, the sender\'s record alone, as their own pages show it (0186, Q3)',
   PATIENT_EVIDENCE_QUERY: 'not a chart read: the patient\'s own portal chat, which shows no linked record (Q3)',
   STAFF_ATTACHMENT_TEXT_QUERY: 'a chart read kept on the chart patient: the staff chat\'s documents and imported files; '
     + 'with a linked record its coverage says they are not read (MERGED_DOCUMENTS_NOT_READ)',
   REFILLS_COLLECTABLE_QUERY: 'not a chart read: one prescription by id, just written on the chart patient (ORD-12)',
 };
 
-/** Every string constant exported by an ehr-api module (not a spec, not main.ts), by name. */
-function exportedQueries(): Map<string, string> {
-  const root = join(__dirname, '../..');
-  const files = (dir: string): string[] => readdirSync(dir).flatMap((name) => {
+const SOURCES = join(__dirname, '../..');
+/** Every ehr-api module (not a spec, not main.ts). */
+function moduleFiles(dir: string = SOURCES): string[] {
+  return readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);
-    if (statSync(path).isDirectory()) return files(path);
+    if (statSync(path).isDirectory()) return moduleFiles(path);
     return path.endsWith('.ts') && !path.endsWith('.spec.ts') && !path.endsWith('main.ts') ? [path] : [];
   });
+}
+
+/** Every string constant exported by an ehr-api module, by name. */
+function exportedQueries(): Map<string, string> {
   const found = new Map<string, string>();
-  for (const file of files(root)) {
+  for (const file of moduleFiles()) {
     for (const [name, value] of Object.entries(require(file) as Record<string, unknown>)) {
       if (typeof value === 'string' && READS_PATIENT_TABLE.test(value)) found.set(name, value);
     }
@@ -458,6 +466,67 @@ describe('ID-8b: every exported query that reads a patient table takes the helpe
     for (const name of Object.keys(NOT_LINKED)) {
       expect(queries.has(name)).toBe(true);
       expect(queries.get(name)).not.toContain('patient_record_ids');
+    }
+  });
+});
+
+/**
+ * Every place where ehr-api's code names an object of 0185 (records the
+ * patient adds), 0186 (card links) or 0187 (files on those records), with how
+ * often and why it does not follow a joined record. Most of these statements
+ * are not exported constants, so they are listed by module: a new one fails
+ * until someone classifies it here. The patient writes all of these rows with
+ * their own login and a merge source has none (0174, checked again by 0175's
+ * approve), so a source has no such row to read; patient-merge-own-records.
+ * integration.sql runs that on the database, with the database's own
+ * statements (identity-api's too, which are calls of its functions).
+ */
+const OWN = 'the patient\'s own session: their record alone (Q3)';
+const CHART = 'a chart read kept on the chart patient: a merge source holds none';
+const FILE = 'one file by its storage key or id, or the scanner\'s work list: no chart';
+const OWN_RECORD_STATEMENTS: Readonly<Record<string, Readonly<{ names: Record<string, number>; why: string }>>> = {
+  'ehr/patient-entries/patient-entries.service.ts': { why: OWN,
+    names: { 'ehr.create_my_patient_entry': 1, 'ehr.withdraw_my_patient_entry': 1 } },
+  'ehr/patient-entries/patient-entries.query.ts': { why: `${CHART}; the patient's own list and the opened card read it too, `
+    + 'and the two statements that delete vectors name the chart patient',
+    names: { 'ehr.patient_entries': 2, 'ehr.patient_entry_documents_effective': 2 } },
+  'ehr/patient-entries/patient-entry-documents.service.ts': { why: `${OWN}; the clinician's download is ${CHART}`,
+    names: { 'ehr.create_my_patient_entry_document_intent': 1, 'ehr.complete_my_patient_entry_document': 1,
+      'ehr.patient_entry_documents_effective': 2 } },
+  'ehr/patient-records/patient-evidence.query.ts': { why: 'the chat\'s evidence: the patient\'s own (Q3), and the staff '
+    + 'chat\'s through the helper as every other source of it, where a linked record adds none',
+    names: { 'ehr.patient_entries': 1 } },
+  'ehr/patient-records/patient-attachment-text.service.ts': { why: `the files the patient's own chat reads: ${OWN}`,
+    names: { 'ehr.patient_entry_documents_effective': 1, 'ehr.patient_entry_document_extractions': 2,
+      'ehr.patient_entry_documents': 1, 'ehr.patient_entries': 1 } },
+  'documents/document.service.ts': { why: FILE, names: { 'ehr.append_patient_entry_document_scan_event': 2,
+    'ehr.resolve_patient_entry_document_scan_target': 1, 'ehr.list_patient_entry_documents_awaiting_scan': 1 } },
+  'database/database.service.ts': { why: 'the opened card\'s own link', names: { 'ehr.card_share_view_context': 1 } },
+  'ehr/card-share/card-share-records.service.ts': { why: 'the opened card: the sender\'s record alone, as their own pages '
+    + 'show it', names: { 'ehr.card_share_read_context': 1 } },
+};
+const OWN_RECORD_OBJECT = /\behr\.(?:\w*patient_entr(?:y|ies)\w*|\w*card_share\w*)/g;
+
+describe('ID-8b: what patients keep with their own login (0185 to 0187) is read on the patient alone', () => {
+  const named = new Map(moduleFiles().map((file) => {
+    const code = readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+    const names: Record<string, number> = {};
+    for (const [name] of code.matchAll(OWN_RECORD_OBJECT)) names[name] = (names[name] ?? 0) + 1;
+    return [relative(SOURCES, file).split(sep).join('/'), names] as const;
+  }).filter(([, names]) => Object.keys(names).length > 0));
+
+  it('classifies every statement that names one of their objects', () => {
+    expect(Object.fromEntries(named)).toEqual(Object.fromEntries(
+      Object.entries(OWN_RECORD_STATEMENTS).map(([file, { names }]) => [file, names])));
+  });
+
+  it('and none of those modules but the chat\'s evidence reads the chart\'s record ids', () => {
+    for (const file of named.keys()) {
+      const code = readFileSync(join(SOURCES, file), 'utf8');
+      const follows = /chartRecordIds\(|chartRecordSql\(|linkedSql\(/.test(code);
+      // document.service.ts reads the visit's documents (F9), which are clinicians' uploads; its scanner calls take no patient.
+      expect([file, follows]).toEqual([file, ['ehr/patient-records/patient-evidence.query.ts',
+        'documents/document.service.ts'].includes(file)]);
     }
   });
 });

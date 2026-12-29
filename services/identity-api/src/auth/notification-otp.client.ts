@@ -510,9 +510,75 @@ export class NotificationOtpClient {
     return { outcome: 'retry', safeCode: `http_${status}` };
   }
 
+  /**
+   * E5 (0186): the card link, to the address the patient typed. The link
+   * (notification-api builds it on this deployment's patient site) and the
+   * reference only; never a name, Health ID, label or code. Keyed
+   * card-share:<link>. An older notification-api answers 404, a non-send. As
+   * the code (E6): without a delivery plan or a workload token nothing is sent
+   * and the outcome is definitive_failure, which ends the new link and keeps
+   * the earlier one (identity.record_my_card_share_delivery).
+   */
+  async deliverCardShareLink(input: {
+    shareId: string; recipient: string; token: string; reference: string; expiresAt: Date; stopToken: string;
+    correlationId: string;
+  }): Promise<{ outcome: OtpDeliveryOutcome; provider?: string; safeCode?: string }> {
+    const plan = await this.integrations.deliveryPlan('email').catch(() => null);
+    if (!plan) return { outcome: 'definitive_failure', safeCode: 'delivery_policy_unavailable' };
+    return this.post('card-share', `card-share:${input.shareId}`, input.correlationId, {
+      channel: 'email', recipient: input.recipient, token: input.token, reference: input.reference,
+      expiresAt: input.expiresAt.toISOString(), stopToken: input.stopToken, plan,
+    }, OTP_TIMEOUT_MS);
+  }
+
+  /**
+   * E6 (0186): the one-time code, to the same address; never the card link. Keyed card-share-code:<code>. As every
+   * code: without a delivery plan or a workload token nothing is sent and the outcome is definitive_failure, which
+   * ends the code (identity.record_card_share_code_delivery).
+   */
+  async deliverCardShareCode(input: {
+    codeId: string; recipient: string; code: string; reference: string; stopToken: string; correlationId: string;
+  }): Promise<{ outcome: OtpDeliveryOutcome; provider?: string; safeCode?: string }> {
+    const plan = await this.integrations.deliveryPlan('email').catch(() => null);
+    if (!plan) return { outcome: 'definitive_failure', safeCode: 'delivery_policy_unavailable' };
+    return this.post('card-share-code', `card-share-code:${input.codeId}`, input.correlationId, {
+      channel: 'email', recipient: input.recipient, code: input.code, reference: input.reference,
+      stopToken: input.stopToken, plan,
+    }, OTP_TIMEOUT_MS);
+  }
+
+  /** E7 (0186): to the patient, the first open of a link each Lagos day. Keyed card-share-email:<row>. */
+  async deliverCardShareOpened(input: {
+    emailId: string; recipient: string; reference: string; openedAt: Date; correlationId: string;
+  }): Promise<{ outcome: OtpDeliveryOutcome; provider?: string; safeCode?: string }> {
+    const plan = await this.integrations.deliveryPlan('email').catch(() => null);
+    if (!plan) return { outcome: 'unknown', safeCode: 'delivery_policy_unavailable' };
+    return this.post('card-share-opened', `card-share-email:${input.emailId}`, input.correlationId, {
+      channel: 'email', recipient: input.recipient, reference: input.reference, openedAt: input.openedAt.toISOString(),
+      plan,
+    }, OTP_TIMEOUT_MS);
+  }
+
+  /**
+   * E8 (0186): to the patient, every new link: the masked address, reference and end, and whether the link
+   * was emailed. Keyed card-share-email:<row>.
+   */
+  async deliverCardShareCreated(input: {
+    emailId: string; recipient: string; reference: string; recipientHint: string; expiresAt: Date; linkEmailed: boolean;
+    correlationId: string;
+  }): Promise<{ outcome: OtpDeliveryOutcome; provider?: string; safeCode?: string }> {
+    const plan = await this.integrations.deliveryPlan('email').catch(() => null);
+    if (!plan) return { outcome: 'unknown', safeCode: 'delivery_policy_unavailable' };
+    return this.post('card-share-created', `card-share-email:${input.emailId}`, input.correlationId, {
+      channel: 'email', recipient: input.recipient, reference: input.reference, recipientHint: input.recipientHint,
+      expiresAt: input.expiresAt.toISOString(), linkEmailed: input.linkEmailed, plan,
+    }, OTP_TIMEOUT_MS);
+  }
+
   private async post(path: 'otp' | 'emergency-contact-alert' | 'staff-invitation' | 'patient-welcome'
     | 'password-reset-code' | 'staff-password-reset-code' | 'password-updated' | 'email-change-code' | 'contact-changed'
-    | 'patient-share-invitation' | 'share-received' | 'record-access-alert' | 'account-deletion' | 'appointment-notice',
+    | 'patient-share-invitation' | 'share-received' | 'record-access-alert' | 'account-deletion' | 'appointment-notice'
+    | 'card-share' | 'card-share-code' | 'card-share-opened' | 'card-share-created',
     idempotencyKey: string, correlationId: string,
     body: Record<string, unknown>, timeoutMs: number,
   ): Promise<{ outcome: OtpDeliveryOutcome; provider?: string; safeCode?: string }> {
@@ -526,7 +592,7 @@ export class NotificationOtpClient {
       this.logger.warn(`Notification workload token unavailable; nothing was sent `
         + `(event=notification_workload_token_unavailable reason=${credential.unavailable} count=${this.unavailableTokens})`);
       return { outcome: path === 'otp' || path === 'password-reset-code' || path === 'staff-password-reset-code'
-        || path === 'email-change-code' ? 'definitive_failure' : 'unknown',
+        || path === 'email-change-code' || path === 'card-share' || path === 'card-share-code' ? 'definitive_failure' : 'unknown',
         safeCode: 'workload_token_unavailable' };
     }
     let response: Response;
@@ -554,7 +620,7 @@ export class NotificationOtpClient {
       // A staff invitation likewise: a 401 is Notification's own key fetch, not
       // the address, so it must not count towards the facility's delivery pause.
       if (path !== 'otp' && path !== 'password-reset-code' && path !== 'staff-password-reset-code'
-        && path !== 'email-change-code' && response.status === 401) {
+        && path !== 'email-change-code' && path !== 'card-share' && path !== 'card-share-code' && response.status === 401) {
         return { outcome: 'unknown', safeCode: 'http_401' };
       }
       return { outcome: response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429

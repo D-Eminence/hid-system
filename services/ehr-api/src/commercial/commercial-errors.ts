@@ -23,6 +23,8 @@ export const BILLING_MESSAGES: Readonly<Record<string, readonly [number, string]
   SHIFT_NOT_FOUND: [404, 'This was not found at this facility.'],
   RECEIPT_NOT_FOUND: [404, 'This was not found at this facility.'],
   PATIENT_NOT_FOUND: [404, 'This was not found at this facility.'],
+  // 0183 (billing 2c, the payer): an HMO that is not one of this facility's active HMOs.
+  HMO_NOT_FOUND: [404, 'This was not found at this facility.'],
   ONLINE_PAYMENT_NOT_AVAILABLE: [404, 'Online payment is not switched on.'],
   OVERPAYMENT: [409, 'That is more than is due. Enter the amount due or less.'],
   PAYMENT_METHOD_NOT_ACCEPTED: [409, 'This facility does not take that payment method.'],
@@ -32,6 +34,17 @@ export const BILLING_MESSAGES: Readonly<Record<string, readonly [number, string]
   PAYMENT_PENDING_CHECK: [409, 'A transfer on this bill is waiting to be checked.'],
   BILL_VOID: [409, 'This bill was cancelled.'],
   BILL_HAS_PAYMENTS: [409, 'This bill has payments. Cancel them first.'],
+  // 0183: the payer changes only while nothing is paid (no payment of any kind, a waiver too, voided or not; an HMO
+  // cover is not a payment and does not lock it).
+  PAYER_LOCKED: [409, 'Money was recorded on this bill, so who pays it cannot change now.'],
+  // 0183: the referring facility pays only a bill for a test it referred here (one referrer on the bill).
+  PAYER_NOT_REFERRED: [409, 'Only a bill for a referred test can be paid by the facility that referred it.'],
+  // 0183: lines that join a visit's open bill never change its payer; another payer is refused, nothing added.
+  PAYER_DIFFERS: [409, 'This visit\'s bill has another payer. Leave the payer out, or change who pays that bill first.'],
+  // 0184 (billing 2c, referred tests): a lab work item as a bill's basis. A test is on one live bill line at most (the
+  // billing hook's, or a bill made on it before); a test referred here is billed by hand only while its referral is open.
+  WORK_ITEM_ALREADY_BILLED: [409, 'This test is already on a bill. Open that bill instead.'],
+  REFERRAL_CLOSED: [409, 'The referral for this test has closed, so it cannot be billed here now.'],
   LINE_CANCEL_BELOW_PAID: [409, 'More has been paid than the bill would total. Cancel a payment first.'],
   BILL_NOT_A_COUNTER_SALE: [409, 'Only a counter sale can be put on a Health ID or handed over here.'],
   TILL_DAY_NOT_OPEN: [409, 'Open your day first.'],

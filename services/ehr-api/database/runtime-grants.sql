@@ -2424,3 +2424,136 @@ revoke all on function identity.patient_record_ids(uuid),
   identity.undo_patient_merge(uuid, bigint, text, text, text),
   identity.record_merge_source_held(uuid),
   identity.record_merge_target_deletion_pending(uuid) from public;
+
+-- One-person lab check (0179, owner decision 33.3; the clinical owner's
+-- design note on hid-system#258, 27 November 2026, porting #387's 0111),
+-- exactly as 0179 grants it: the facility administrator's switch and its
+-- read run as the Identity runtime, the Lab API's one-boolean read as the
+-- Lab runtime; nothing to any other runtime or to PUBLIC. The two new
+-- tables (identity.facility_lab_check_settings,
+-- identity.facility_lab_check_current) are granted to no role: only these
+-- owner functions and the governance trigger read or write them.
+-- lab.validate_result_governance keeps its ACL; hid_lab_runtime's INSERT on
+-- lab.result_verifications (above) covers the new self_check column.
+revoke all on identity.facility_lab_check_settings, identity.facility_lab_check_current from public;
+revoke all on function identity.set_facility_one_person_lab(boolean,text),
+  identity.facility_one_person_lab_state(), lab.one_person_lab_enabled() from public;
+grant execute on function identity.set_facility_one_person_lab(boolean,text),
+  identity.facility_one_person_lab_state() to hid_identity_runtime;
+grant execute on function lab.one_person_lab_enabled() to hid_lab_runtime;
+-- The sealed demo's switch at Demo Laboratory (0179) is the owner's alone.
+revoke all on function identity.demo_one_person_lab_install() from public;
+
+-- Lab result discussions, "Discussed with the patient" (0180, a port of #177's
+-- 0107; the clinical owner's design note on hid-system#258, 27 November
+-- 2026), exactly as 0180 grants them: the patient gate the Lab API's patient
+-- query calls with its page's result ids, and the clinician's record,
+-- withdraw and list (paged) commands, to the
+-- Lab runtime and the schema test runtime only, never PUBLIC. Each command
+-- checks lab.result.discuss (or lab.result.released.read to list) and the
+-- patient's direct-care grant itself. The visit check, the target and link
+-- helpers and the trigger function of a merge's undo are the owner's alone;
+-- the event table is granted to no role (the commands and that function
+-- write it as its owner). 0180's removal before 0166's undo (its header)
+-- takes these lines out before the next role bootstrap.
+grant execute on function lab.patient_self_result_gates(uuid, uuid[], uuid[]),
+  lab.record_result_discussion(uuid, uuid, bigint, text, text),
+  lab.withdraw_result_discussion(uuid, uuid, bigint, text, text, text, text),
+  lab.list_result_discussions(uuid, uuid, integer) to hid_lab_runtime, hid_schema_test_runtime;
+revoke all on function lab.patient_self_result_gates(uuid, uuid[], uuid[]),
+  lab.record_result_discussion(uuid, uuid, bigint, text, text),
+  lab.withdraw_result_discussion(uuid, uuid, bigint, text, text, text, text),
+  lab.list_result_discussions(uuid, uuid, integer), lab.result_visit_finished(uuid, uuid, uuid),
+  lab.result_discussion_target(uuid, uuid), lab.result_discussion_link_check(uuid, uuid),
+  lab.withdraw_marks_on_merge_undo() from public;
+revoke all on lab.result_discussion_events from public;
+
+-- The payer of a bill (0183, billing 2c: owner answer 1 of 4 December 2026,
+-- hid-system#258), exactly as 0183 grants and revokes them: setting a bill's
+-- payer (POST /commercial/bills/:billId/payer) to the EHR runtime and the
+-- schema test runtime, as every other bill command; no runtime executes the
+-- helper commercial.bill_payer_put, which the payer command and bill_create
+-- run as their owner. The replaced bill_json and bill_create keep their
+-- grants above; no table privilege changes (the new columns of
+-- commercial.bills are its owner's alone, as the table is).
+grant execute on function commercial.bill_payer_set(uuid, jsonb, bigint, text, text)
+  to hid_ehr_runtime, hid_schema_test_runtime;
+revoke all on function commercial.bill_payer_set(uuid, jsonb, bigint, text, text),
+  commercial.bill_payer_put(uuid, jsonb, uuid, boolean) from public;
+
+-- Records patients add themselves (0185), as that migration grants it (its
+-- section 4): SELECT on ehr.patient_entries (forced RLS: active entries in a
+-- patient-self or consented clinician read) and the patient's add and
+-- withdraw commands to the EHR runtime and the schema test runtime; no write
+-- grant on the table. The one-way guard is granted to no role (a trigger
+-- needs no EXECUTE to fire). The chunk tables keep their grants above.
+grant select on ehr.patient_entries to hid_ehr_runtime, hid_schema_test_runtime;
+grant execute on function ehr.create_my_patient_entry(text,text,text,date,text,text,text),
+  ehr.withdraw_my_patient_entry(uuid) to hid_ehr_runtime, hid_schema_test_runtime;
+revoke all on function ehr.create_my_patient_entry(text,text,text,date,text,text,text),
+  ehr.withdraw_my_patient_entry(uuid), ehr.patient_entries_guard() from public;
+
+-- Card links (0186), as that migration grants them (its section 6): the
+-- patient's, the receiver's and the sweeper's commands to the Identity
+-- runtime and the schema test runtime; the card-share read context (the
+-- eleven read policies' test, which the reader must be able to run) and the
+-- receiver's records context to the EHR runtime and the schema test runtime.
+-- No grant on the five tables; the helpers, guards, the deletion trigger's
+-- function and the owner's own command that undoes a stop are granted to no
+-- role.
+grant execute on function
+  identity.create_my_card_share(text,uuid,uuid,text,text,bytea,text,text,text,text,text,text,text),
+  identity.list_my_card_shares(text,uuid), identity.end_my_card_share(text,uuid,uuid),
+  identity.record_my_card_share_delivery(text,uuid,uuid,text,text,text),
+  identity.issue_card_share_code(text,uuid,text,text,text,text), identity.record_card_share_code_delivery(uuid,text),
+  identity.verify_card_share_code(text,text,text,uuid,text,text), identity.card_share_view(uuid,text),
+  identity.end_card_share_view(uuid,text), identity.stop_card_share_emails(uuid,text),
+  identity.close_expired_card_shares(integer), identity.claim_card_share_emails(text,integer,integer),
+  identity.record_card_share_email_outcome(uuid,text,text,text,text)
+  to hid_identity_runtime, hid_schema_test_runtime;
+grant execute on function ehr.card_share_read_context(uuid,text), ehr.card_share_view_context()
+  to hid_ehr_runtime, hid_schema_test_runtime;
+revoke all on function
+  identity.guard_card_share_mutation(), identity.guard_card_share_code_mutation(),
+  identity.guard_card_share_view_mutation(), identity.guard_card_share_block_mutation(),
+  identity.card_share_audit(text,text,uuid,uuid,text,text,uuid,jsonb), identity.card_share_patient_state(uuid),
+  identity.end_card_share_row(uuid,text), identity.close_card_share_if_due(identity.card_shares),
+  identity.card_share_item(identity.card_shares), identity.card_share_card(identity.card_shares,identity.card_share_views),
+  identity.queue_card_share_patient_email(identity.card_shares,text), identity.require_card_share_system(),
+  identity.card_share_email_arrived(uuid,text,uuid,jsonb), identity.card_share_patient_recipient(uuid,text),
+  identity.remove_card_share_address_block(text),
+  identity.create_my_card_share(text,uuid,uuid,text,text,bytea,text,text,text,text,text,text,text),
+  identity.list_my_card_shares(text,uuid), identity.end_my_card_share(text,uuid,uuid),
+  identity.record_my_card_share_delivery(text,uuid,uuid,text,text,text),
+  identity.issue_card_share_code(text,uuid,text,text,text,text), identity.record_card_share_code_delivery(uuid,text),
+  identity.verify_card_share_code(text,text,text,uuid,text,text), identity.card_share_view(uuid,text),
+  identity.end_card_share_view(uuid,text), identity.stop_card_share_emails(uuid,text),
+  identity.close_expired_card_shares(integer), identity.claim_card_share_emails(text,integer,integer),
+  identity.record_card_share_email_outcome(uuid,text,text,text,text),
+  ehr.card_share_read_context(uuid,text), ehr.card_share_view_context(),
+  identity.close_card_shares_for_deleted_account() from public;
+
+-- Photos and files on the records patients add (0187), as that migration
+-- grants it (its section 5): SELECT on the files, their scan events and the
+-- effective view (forced RLS: a readable record's confirmed files, and the
+-- patient's own) and the patient's intent and confirm commands to the EHR
+-- runtime and the schema test runtime; SELECT, INSERT and UPDATE on the
+-- chat's extractions to the EHR runtime, as 0069 grants
+-- ehr.patient_document_extractions; the scanner's resolve, work-list and
+-- append commands to hid_document_scanner alone; no write grant on the files
+-- or the scan events. The one-way guard is granted to no role.
+grant select on ehr.patient_entry_documents, ehr.patient_entry_document_scan_events,
+  ehr.patient_entry_documents_effective to hid_ehr_runtime, hid_schema_test_runtime;
+grant execute on function ehr.create_my_patient_entry_document_intent(uuid,text,text,bigint,text,text,text,text,text),
+  ehr.complete_my_patient_entry_document(uuid,uuid,text,bigint,text) to hid_ehr_runtime, hid_schema_test_runtime;
+grant select, insert, update on ehr.patient_entry_document_extractions to hid_ehr_runtime;
+grant execute on function ehr.resolve_patient_entry_document_scan_target(text,text,text,text),
+  ehr.list_patient_entry_documents_awaiting_scan(integer,integer,text),
+  ehr.append_patient_entry_document_scan_event(uuid,text,text,text,text,text,text,text,text,text)
+  to hid_document_scanner;
+revoke all on function ehr.create_my_patient_entry_document_intent(uuid,text,text,bigint,text,text,text,text,text),
+  ehr.complete_my_patient_entry_document(uuid,uuid,text,bigint,text),
+  ehr.resolve_patient_entry_document_scan_target(text,text,text,text),
+  ehr.list_patient_entry_documents_awaiting_scan(integer,integer,text),
+  ehr.append_patient_entry_document_scan_event(uuid,text,text,text,text,text,text,text,text,text),
+  ehr.patient_entry_documents_guard() from public;

@@ -21,7 +21,8 @@ class SyntheticClient extends EventEmitter {
   connect(done: (error?: Error) => void) { process.nextTick(done); }
   query(sql: string, _values?: unknown[], done?: Answer) {
     const error = this.lost || (this.failing && /^rollback$/i.test(sql)) ? new Error('synthetic driver message') : null;
-    const result = { rows: [], rowCount: 0 };
+    const rows = sql.includes('ehr.card_share_view_context()') ? [{ view_id: 'view', scope: 'card' }] : [];
+    const result = { rows, rowCount: rows.length };
     if (done) { process.nextTick(done, error, result); return undefined; }
     return error ? Promise.reject(error) : Promise.resolve(result);
   }
@@ -62,6 +63,7 @@ describe('EHR DatabaseService lost connections', () => {
     ['withSystemTransaction', (operation) => database.withSystemTransaction('correlation', operation)],
     ['withPatientTransaction', (operation) => database.withPatientTransaction({ subject: 'synthetic:patient', accountId: 'account', sessionId: 'session', patientId: 'patient',
       expiresAt: new Date(Date.now() + 30_000).toISOString() }, 'correlation', operation)],
+    ['withCardShareTransaction', (operation) => database.withCardShareTransaction('a'.repeat(64), 'correlation', operation)],
     ['withWorkloadTransaction', (operation) => database.withWorkloadTransaction('workload:synthetic', 'correlation', operation)],
   ];
 

@@ -4,6 +4,7 @@ import type { PoolClient } from 'pg';
 import type { AuditService } from '../audit/audit.service';
 import type { HidRequest } from '../common/request-context';
 import type { DatabaseService } from '../database/database.service';
+import { cardRecipientHint } from '../card-links/card-links.protector';
 import { decodeAccessLogCursor, encodeAccessLogCursor, publishAccessLog } from './patient-access-log';
 import { PatientSelfController } from './patient-self.controller';
 import { PatientSelfService } from './patient-self.service';
@@ -115,6 +116,80 @@ describe('GET /identity/me/access-log (0093; owner decision of 2026-10-28)', () 
       facilityName: 'Lagos General' });
     expect(publishAccessLog({ events: [merged, undone, event({ action: 'records_merged_out' }),
       event({ action: 'patient-merge.approve' })], next: null })).toEqual({ events: [merged, undone], nextBefore: null });
+  });
+
+  it('publishes a mark "discussed with the patient" and its withdrawal (0180, since 0186), never the test or the reason', () => {
+    const marked = event({ action: 'result_discussed' });
+    const withdrawn = event({ id: '9b2c1d4e-0000-4000-8000-000000000003', action: 'result_discussion_withdrawn' });
+    expect(publishAccessLog({ events: [{ ...marked, resultId: 'never', test: 'never' },
+      { ...withdrawn, reason: 'wrong_patient', reasonCode: 'wrong_patient' }, event({ action: 'result_discussion_listed' })],
+    next: null })).toEqual({ events: [marked, withdrawn], nextBefore: null });
+  });
+});
+
+describe('Card links in the access log (0186)', () => {
+  const hint = 'd•••@gmail.com';
+  // As identity.patient_self_access_log answers them: the link's masked address as actorName, whoever did it.
+  const stored = (action: string, actorKind: string, overrides: Record<string, unknown> = {}) =>
+    event({ action, actorKind, actorName: hint, facilityName: null, ...overrides });
+  const publish = (...events: unknown[]) => publishAccessLog({ events, next: null }).events;
+
+  it('publishes an open, a send and an ending with the masked address apart from who did it', () => {
+    expect(publish(stored('card_opened', 'card_recipient'), stored('card_shared', 'patient'),
+      stored('card_ended', 'patient', { reason: 'patient_ended' }), stored('card_ended', 'system', { reason: 'expired' })))
+      .toEqual([
+        stored('card_opened', 'card_recipient', { actorName: hint, recipientHint: hint }),
+        stored('card_shared', 'patient', { actorName: null, recipientHint: hint }),
+        stored('card_ended', 'patient', { actorName: null, recipientHint: hint, reason: 'patient_ended' }),
+        stored('card_ended', 'system', { actorName: null, recipientHint: hint, reason: 'expired' }),
+      ]);
+  });
+
+  it('says that a card was not emailed, so it is never shown as sent', () => {
+    expect(publish(stored('card_shared', 'patient', { reason: 'not_sent' }))).toEqual([
+      stored('card_shared', 'patient', { actorName: null, recipientHint: hint, reason: 'not_sent' })]);
+  });
+
+  it.each(['patient_ended', 'replaced', 'expired', 'account_deleted', 'patient_inactive', 'address_blocked',
+    'too_many_wrong_codes'])('publishes the ending\'s reason %s', (reason) => {
+    expect(publish(stored('card_ended', 'system', { reason }))[0]).toMatchObject({ action: 'card_ended', reason });
+  });
+
+  it.each([
+    ['a sent card whose reason is not known, which could be one that was not sent', stored('card_shared', 'patient', { reason: 'other' })],
+    ['a sent card with an ending\'s reason', stored('card_shared', 'patient', { reason: 'expired' })],
+    ['a card event with another kind of actor', stored('card_opened', 'patient')],
+    ['a card event by a clinician', stored('card_ended', 'clinician')],
+    ['a send by the system', stored('card_shared', 'system')],
+    ['the card\'s recipient on another event', stored('viewed', 'card_recipient')],
+  ])('drops %s', (_label, entry) => {
+    expect(publish(entry)).toEqual([]);
+  });
+
+  it.each([['other'], ['not_sent'], [''], [5], [null], [{ code: 'expired' }]])('leaves out an ending\'s reason it does not know (%j)', (reason) => {
+    expect(publish(stored('card_ended', 'system', { reason }))).toEqual([
+      stored('card_ended', 'system', { actorName: null, recipientHint: hint })]);
+  });
+
+  it.each([
+    'dada@gmail.com', 'd@gmail.com', 'da•••@gmail.com', 'd•••@work@example.com', 'd•••@gmail.com, x@example.com', 'd•••@',
+    'd•••@example.org', 'd•••@ex•••.org', '•••@gmail.com', `d•••@g•••.${'x'.repeat(120)}`, 'd•••@gmail.com\u0000', 'Ada Doctor', 7, null,
+  ])('never publishes %j as an address: the event stays, without it', (actorName) => {
+    expect(publish(stored('card_opened', 'card_recipient', { actorName }))).toEqual([
+      stored('card_opened', 'card_recipient', { actorName: null })]);
+    expect(publish(stored('card_ended', 'patient', { actorName, reason: 'replaced' }))).toEqual([
+      stored('card_ended', 'patient', { actorName: null, reason: 'replaced' })]);
+  });
+
+  it.each(['dada@gmail.com', 'Kemi.Doctor@yahoo.co.uk', 'o@example.org', 'a@b.co', 'zoë@hôpital.example', '😀x@mail.example.ng'])(
+    'reads every hint the card links are written with (%s)', (address) => {
+      const written = cardRecipientHint(address.toLowerCase());
+      expect(publish(stored('card_opened', 'card_recipient', { actorName: written }))[0]?.recipientHint).toBe(written);
+    });
+
+  it('gives no other event a masked address or a reason', () => {
+    expect(publish(event({ recipientHint: hint, reason: 'expired' }), event({ action: 'changed', actorName: hint, reason: 'not_sent' })))
+      .toEqual([event(), event({ action: 'changed', actorName: hint })]);
   });
 });
 

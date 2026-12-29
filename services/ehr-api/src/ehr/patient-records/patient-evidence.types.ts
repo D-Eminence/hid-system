@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-export const SOURCE_KINDS = ['note','encounter','diagnosis','prescription','investigation','vital','import','import_version','health_profile','lab_result','attachment','document','profile'] as const;
+export const SOURCE_KINDS = ['note','encounter','diagnosis','prescription','investigation','vital','import','import_version','health_profile','lab_result','attachment','document','profile','patient_entry','patient_entry_document'] as const;
 export type SourceKind = typeof SOURCE_KINDS[number];
 export type RecordIntent = 'summary' | 'medications' | 'condition' | 'labs' | 'search';
 
@@ -42,7 +42,10 @@ export function evidenceOrigin(kind: SourceKind, hint?: OriginHint): EvidenceOri
     case 'encounter': case 'diagnosis': case 'prescription': case 'investigation': case 'vital': case 'lab_result':
       return 'health_worker';
     case 'import': case 'import_version': return hint === 'provider-authored' ? 'health_worker' : 'patient';
-    case 'health_profile': return 'patient';
+    // A record the patient added themselves (0185); no hint makes it anyone else's.
+    case 'health_profile': case 'patient_entry': return 'patient';
+    // A photo or file the patient added to such a record (0187), read by machine.
+    case 'patient_entry_document': return 'patient';
     case 'attachment': case 'document': return 'scanned_paper';
     case 'profile': return 'health_id_profile';
     default: { const unknown: never = kind; throw new Error(`Unknown evidence kind ${String(unknown)}`); }
@@ -73,6 +76,11 @@ export interface EvidenceReference extends EvidenceBinding {
 /**
  * Coverage gaps shown under an answer, in plain words. A Lab outage is recognised by isLabUnavailable,
  * which also knows the wording used before, as a snapshot is read in the same release that changes it.
+ *
+ * The website knows these two notes by how they begin ("The lab service", "Some documents") and shows the
+ * patient its own words for them, that a list could not be checked and not that it is empty. Keep the
+ * beginnings, or change UNAVAILABLE_WORDS in the website's PatientRecordChat.tsx first: with a beginning it does
+ * not know, the patient is told only that some records could not be read, not which.
  */
 export const LAB_UNAVAILABLE = 'The lab service could not be reached, so lab results may be missing from this answer.';
 export const DOCUMENTS_UNAVAILABLE = 'Some documents could not be read right now, so what they say is not included.';

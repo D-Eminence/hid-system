@@ -914,6 +914,59 @@ begin
 end
 $$;
 
+-- The payer of a bill (0183, billing 2c; number provisional), once 0183 is
+-- applied: exactly the grants its block of runtime-grants.sql gives. The
+-- payer command, commercial.bill_payer_set, to the EHR runtime and the schema
+-- test runtime (as every bill command), directly and to no one else; the
+-- helper commercial.bill_payer_put, which the command and bill_create run as
+-- their owner, to no runtime. The bootstrap revokes no runtime grant in
+-- schema commercial before it applies a file, so this asks what is there:
+-- a grants file without the block leaves the migration's own grants, and a
+-- grant beyond them fails here. Before 0183 nothing is asked, and a database
+-- with only one of the two functions fails.
+do $$
+declare
+  runtimes constant text[] := array['hid_identity_runtime', 'hid_ehr_runtime', 'hid_pharmacy_runtime', 'hid_lab_runtime',
+    'hid_ocr_runtime', 'hid_ocr_worker', 'hid_outreach_runtime', 'hid_notification_runtime', 'hid_event_dispatcher',
+    'hid_schema_test_runtime'];
+  command_signature constant text := 'commercial.bill_payer_set(uuid,jsonb,bigint,text,text)';
+  helper_signature constant text := 'commercial.bill_payer_put(uuid,jsonb,uuid,boolean)';
+  expected_names constant text[] := array['hid_ehr_runtime', 'hid_schema_test_runtime'];
+  grantee_names text[];
+  role_name text;
+  signature text;
+begin
+  if to_regprocedure(command_signature) is null and to_regprocedure(helper_signature) is null then
+    return;
+  end if;
+  if to_regprocedure(command_signature) is null or to_regprocedure(helper_signature) is null then
+    raise exception 'billing payer: only one of 0183''s two functions is there (only part of 0183 applied?)';
+  end if;
+  foreach signature in array array[command_signature, helper_signature] loop
+    select coalesce(array_agg(names.name order by names.name), '{}'::text[]) into grantee_names
+      from (select case when acl.grantee = 0 then 'PUBLIC' else acl.grantee::regrole::text end as name
+              from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
+             where proc.oid = signature::regprocedure and acl.privilege_type = 'EXECUTE'
+               and acl.grantee <> proc.proowner) names;
+    if grantee_names is distinct from (case when signature = command_signature then expected_names else '{}'::text[] end)
+    then
+      raise exception 'billing payer: EXECUTE on % is held by %, not as 0183''s block grants it', signature, grantee_names;
+    end if;
+    foreach role_name in array runtimes loop
+      if (signature = helper_signature or not role_name = any (expected_names))
+         and has_function_privilege(role_name, signature, 'EXECUTE') then
+        raise exception 'billing payer: % may execute %, which 0183''s block does not grant it', role_name, signature;
+      end if;
+      if signature = command_signature and role_name = any (expected_names)
+         and not has_function_privilege(role_name, signature, 'EXECUTE') then
+        raise exception 'billing payer: % cannot execute % (a runtime-grants.sql without 0183''s block?)', role_name,
+          signature;
+      end if;
+    end loop;
+  end loop;
+end
+$$;
+
 -- Emergency (0163 and 0164, ED-1, Backend release I; booked as 0168 and 0169),
 -- once 0163 is applied: exactly the grants Emergency's block of
 -- runtime-grants.sql gives (0164, who holds the four codes, adds none). The
@@ -1348,6 +1401,516 @@ begin
     if exists (select 1 from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
                 where proc.oid = signature::regprocedure and acl.grantee = 0 and acl.privilege_type = 'EXECUTE') then
       raise exception '0175 merge link: PUBLIC can execute %', signature;
+    end if;
+  end loop;
+end
+$$;
+
+-- One-person lab check (0179, owner decision 33.3), once 0179 is applied:
+-- exactly the grants its block of runtime-grants.sql gives. The bootstrap
+-- revokes every runtime grant before it applies a file, so an older file
+-- (release 3's 9330de9c..., or any earlier one) run after 0179 would drop the
+-- setter's and the state's EXECUTE from hid_identity_runtime and
+-- lab.one_person_lab_enabled()'s from hid_lab_runtime, and still report
+-- "provisioned and verified": the Identity API's facility settings and the
+-- Lab API's onePersonLab would then fail (42501). This suite fails instead,
+-- so it stops this release's bootstrap run with such a file, and its
+-- --verify-only shows the loss after an older release's bootstrap, which
+-- runs that release's own suite and does report "verified": never run one
+-- after 0179 (docs/MIGRATION_RUNBOOK.md, "Before 0179"). Before 0179 (an older database) nothing is asked; a database with
+-- only part of 0179 fails (a missing function).
+do $$
+declare
+  role_name text;
+  identity_functions text[] := array['identity.set_facility_one_person_lab(boolean,text)',
+    'identity.facility_one_person_lab_state()'];
+  lab_read text := 'lab.one_person_lab_enabled()';
+  demo_install text := 'identity.demo_one_person_lab_install()';
+  signature text;
+  table_name text;
+  owner_oid oid;
+  grantee_names text[];
+  expected_names text[];
+begin
+  if to_regprocedure(identity_functions[1]) is null and to_regprocedure(identity_functions[2]) is null
+     and to_regprocedure(lab_read) is null and to_regprocedure(demo_install) is null then
+    return;
+  end if;
+  foreach signature in array identity_functions loop
+    if not has_function_privilege('hid_identity_runtime', signature, 'EXECUTE') then
+      raise exception '0179 one-person lab: hid_identity_runtime cannot execute % (an older runtime-grants.sql after 0179?)',
+        signature;
+    end if;
+  end loop;
+  if not has_function_privilege('hid_lab_runtime', lab_read, 'EXECUTE') then
+    raise exception '0179 one-person lab: hid_lab_runtime cannot execute % (an older runtime-grants.sql after 0179?)',
+      lab_read;
+  end if;
+  foreach role_name in array array['hid_ehr_runtime', 'hid_lab_runtime', 'hid_pharmacy_runtime', 'hid_ocr_runtime',
+      'hid_ocr_worker', 'hid_outreach_runtime', 'hid_notification_runtime', 'hid_event_dispatcher',
+      'hid_schema_test_runtime'] loop
+    foreach signature in array identity_functions loop
+      if has_function_privilege(role_name, signature, 'EXECUTE') then
+        raise exception '0179 one-person lab: % may execute %, which only the Identity runtime may', role_name, signature;
+      end if;
+    end loop;
+  end loop;
+  foreach role_name in array array['hid_identity_runtime', 'hid_ehr_runtime', 'hid_pharmacy_runtime', 'hid_ocr_runtime',
+      'hid_ocr_worker', 'hid_outreach_runtime', 'hid_notification_runtime', 'hid_event_dispatcher',
+      'hid_schema_test_runtime'] loop
+    if has_function_privilege(role_name, lab_read, 'EXECUTE') then
+      raise exception '0179 one-person lab: % may execute %, which only the Lab runtime may', role_name, lab_read;
+    end if;
+  end loop;
+  -- And no one else, whatever its name: no other direct EXECUTE grant on the four (the owner's own aside; PUBLIC
+  -- included). The demo seed's install is the owner's alone.
+  foreach signature in array identity_functions || lab_read || demo_install loop
+    select coalesce(array_agg(names.name order by names.name), '{}'::text[]) into grantee_names
+      from (select case when acl.grantee = 0 then 'PUBLIC' else acl.grantee::regrole::text end as name
+              from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
+             where proc.oid = signature::regprocedure and acl.privilege_type = 'EXECUTE'
+               and acl.grantee <> proc.proowner) names;
+    expected_names := case when signature = any(identity_functions) then array['hid_identity_runtime']
+                           when signature = lab_read then array['hid_lab_runtime'] else '{}'::text[] end;
+    if grantee_names is distinct from expected_names then
+      raise exception '0179 one-person lab: EXECUTE on % is held by %, not by % as 0179''s block grants it',
+        signature, grantee_names, expected_names;
+    end if;
+  end loop;
+  -- The two tables: no privilege for any role but the owner, on the table or on a column (the owner's functions and the
+  -- governance trigger read and write them).
+  foreach table_name in array array['identity.facility_lab_check_settings', 'identity.facility_lab_check_current'] loop
+    select relation.relowner into owner_oid from pg_class relation where relation.oid = table_name::regclass;
+    select coalesce(array_agg(distinct names.name order by names.name), '{}'::text[]) into grantee_names
+      from (select case when acl.grantee = 0 then 'PUBLIC' else acl.grantee::regrole::text end as name
+              from pg_class relation,
+                   lateral aclexplode(coalesce(relation.relacl, acldefault('r', relation.relowner))) acl
+             where relation.oid = table_name::regclass and acl.grantee <> owner_oid
+            union all
+            select case when acl.grantee = 0 then 'PUBLIC' else acl.grantee::regrole::text end
+              from pg_attribute attribute_row, lateral aclexplode(attribute_row.attacl) acl
+             where attribute_row.attrelid = table_name::regclass and attribute_row.attnum > 0
+               and not attribute_row.attisdropped and acl.grantee <> owner_oid) names;
+    if grantee_names <> '{}'::text[] then
+      raise exception '0179 one-person lab: % or one of its columns is granted to %, and 0179''s block grants it to no role',
+        table_name, grantee_names;
+    end if;
+  end loop;
+  if exists (select 1 from pg_roles role_row
+              where role_row.rolname like 'hid\_%' and not role_row.rolsuper
+                and (has_function_privilege(role_row.oid, demo_install, 'EXECUTE')
+                     or has_table_privilege(role_row.oid, 'identity.facility_lab_check_settings',
+                          'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+                     or has_table_privilege(role_row.oid, 'identity.facility_lab_check_current',
+                          'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'))
+                and not pg_has_role(role_row.oid, (select relation.relowner from pg_class relation
+                                                    where relation.oid = 'identity.facility_lab_check_settings'::regclass),
+                                    'MEMBER')) then
+    raise exception '0179 one-person lab: a runtime role may run the demo install or use a one-person lab table';
+  end if;
+end
+$$;
+
+-- "Discussed with the patient" (0180, lane D), once 0180 is
+-- applied: exactly the grants 0180's block of runtime-grants.sql gives, which
+-- are also the grants 0180 gives where the role exists. The bootstrap revokes
+-- every function in schema lab from the Lab and schema test runtimes before it
+-- applies a file, so a grants file without 0180's block (an older one, or a
+-- union that dropped it) run after 0180 would take away their EXECUTE on
+-- 0180's four commands (the patient gate, the mark, the withdrawal and the
+-- list) and would still report "provisioned and verified": the patient chat
+-- would then carry no Lab result, and the clinician's three routes would fail
+-- (the backend review of #404, S3, 7427580230). This suite fails instead:
+-- this release's bootstrap run with such a file, and its --verify-only after
+-- an older release's bootstrap, which runs that release's own suite and does
+-- report "verified" (never run one after 0180). Before 0180 nothing is asked, and a database with only part of
+-- 0180 fails (a missing function or table).
+do $$
+declare
+  runtimes constant text[] := array['hid_identity_runtime', 'hid_ehr_runtime', 'hid_pharmacy_runtime', 'hid_lab_runtime',
+    'hid_ocr_runtime', 'hid_ocr_worker', 'hid_outreach_runtime', 'hid_notification_runtime', 'hid_event_dispatcher',
+    'hid_schema_test_runtime'];
+  commands constant text[] := array[
+    'lab.patient_self_result_gates(uuid,uuid[],uuid[])',
+    'lab.record_result_discussion(uuid,uuid,bigint,text,text)',
+    'lab.withdraw_result_discussion(uuid,uuid,bigint,text,text,text,text)',
+    'lab.list_result_discussions(uuid,uuid,integer)'];
+  helpers constant text[] := array[
+    'lab.result_visit_finished(uuid,uuid,uuid)',
+    'lab.result_discussion_target(uuid,uuid)',
+    'lab.result_discussion_link_check(uuid,uuid)',
+    'lab.withdraw_marks_on_merge_undo()'];
+  callers constant text[] := array['hid_lab_runtime', 'hid_schema_test_runtime'];
+  role_name text;
+  signature text;
+  owner_oid oid;
+  grantee_names text[];
+  expected_names text[];
+begin
+  if to_regclass('lab.result_discussion_events') is null
+     and not exists (select 1 from unnest(commands || helpers) as name where to_regprocedure(name) is not null) then
+    return;
+  end if;
+  foreach signature in array commands || helpers loop
+    if to_regprocedure(signature) is null then
+      raise exception 'lab result discussions: % is missing (only part of 0180 applied?)', signature;
+    end if;
+  end loop;
+  if to_regclass('lab.result_discussion_events') is null then
+    raise exception 'lab result discussions: lab.result_discussion_events is missing (only part of 0180 applied?)';
+  end if;
+
+  -- The grants the block gives: the Lab and schema test runtimes run the four commands.
+  foreach signature in array commands loop
+    foreach role_name in array callers loop
+      if not has_function_privilege(role_name, signature, 'EXECUTE') then
+        raise exception 'lab result discussions: % cannot execute % (a runtime-grants.sql without 0180''s block, run after 0180?)',
+          role_name, signature;
+      end if;
+    end loop;
+  end loop;
+  -- And no one else: no other direct EXECUTE grant (the owner's own aside; PUBLIC included), none on the visit check
+  -- or the target helper, and no other runtime through membership.
+  foreach signature in array commands || helpers loop
+    select coalesce(array_agg(names.name order by names.name), '{}'::text[]) into grantee_names
+      from (select case when acl.grantee = 0 then 'PUBLIC' else acl.grantee::regrole::text end as name
+              from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
+             where proc.oid = signature::regprocedure and acl.privilege_type = 'EXECUTE'
+               and acl.grantee <> proc.proowner) names;
+    expected_names := case when signature = any(commands) then callers else '{}'::text[] end;
+    if grantee_names is distinct from expected_names then
+      raise exception 'lab result discussions: EXECUTE on % is held by %, not by % as 0180''s block grants it',
+        signature, grantee_names, expected_names;
+    end if;
+    foreach role_name in array runtimes loop
+      if not role_name = any (expected_names) and has_function_privilege(role_name, signature, 'EXECUTE') then
+        raise exception 'lab result discussions: % may execute %, which 0180''s block does not grant it', role_name, signature;
+      end if;
+    end loop;
+  end loop;
+
+  -- The event table: no privilege for any role but its owner, on the table or on a column (the two commands write it
+  -- and the list and the gate read it, as its owner), and no runtime role may read or write it.
+  select relation.relowner into owner_oid from pg_class relation
+   where relation.oid = 'lab.result_discussion_events'::regclass;
+  if exists (select 1 from pg_class relation,
+                    lateral aclexplode(coalesce(relation.relacl, acldefault('r', relation.relowner))) acl
+              where relation.oid = 'lab.result_discussion_events'::regclass and acl.grantee <> relation.relowner)
+     or exists (select 1 from pg_attribute attribute_row
+                 where attribute_row.attrelid = 'lab.result_discussion_events'::regclass and attribute_row.attnum > 0
+                   and not attribute_row.attisdropped and attribute_row.attacl is not null)
+     or exists (select 1 from pg_roles role_row
+                 where role_row.rolname like 'hid\_%' and not role_row.rolsuper
+                   and not pg_has_role(role_row.oid, owner_oid, 'MEMBER')
+                   and (has_table_privilege(role_row.oid, 'lab.result_discussion_events',
+                          'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+                        or has_any_column_privilege(role_row.oid, 'lab.result_discussion_events',
+                          'SELECT,INSERT,UPDATE,REFERENCES'))) then
+    raise exception 'lab result discussions: a role other than its owner holds a privilege on lab.result_discussion_events or one of its columns';
+  end if;
+end
+$$;
+
+-- Records patients add themselves (0185), once 0185 is applied: exactly the
+-- grants 0185 and its block of runtime-grants.sql give. The bootstrap revokes
+-- every runtime grant in schema ehr before it applies a file, so a grants file
+-- without that block run after 0185 would take away the EHR runtime's SELECT
+-- on the entries and its EXECUTE on the two commands: the records page, the
+-- staff read and both chats would then fail, while the bootstrap still
+-- reported "provisioned and verified". Here that bootstrap fails instead.
+-- Before 0185 nothing is asked, and a database with only part of 0185 fails.
+do $$
+declare
+  runtimes constant text[] := array['hid_identity_runtime', 'hid_pharmacy_runtime', 'hid_lab_runtime',
+    'hid_ocr_runtime', 'hid_ocr_worker', 'hid_outreach_runtime', 'hid_notification_runtime', 'hid_event_dispatcher'];
+  commands constant text[] := array['ehr.create_my_patient_entry(text,text,text,date,text,text,text)',
+    'ehr.withdraw_my_patient_entry(uuid)'];
+  guard constant text := 'ehr.patient_entries_guard()';
+  callers constant text[] := array['hid_ehr_runtime', 'hid_schema_test_runtime'];
+  role_name text;
+  signature text;
+  owner_oid oid;
+  grantee_names text[];
+  expected_names text[];
+begin
+  if to_regclass('ehr.patient_entries') is null
+     and not exists (select 1 from unnest(commands || guard) as name where to_regprocedure(name) is not null) then
+    return;
+  end if;
+  if to_regclass('ehr.patient_entries') is null then
+    raise exception 'patient entries: ehr.patient_entries is missing (only part of 0185 applied?)';
+  end if;
+  foreach signature in array commands || guard loop
+    if to_regprocedure(signature) is null then
+      raise exception 'patient entries: % is missing (only part of 0185 applied?)', signature;
+    end if;
+  end loop;
+
+  -- The grants: both callers read the entries and run the two commands.
+  foreach role_name in array callers loop
+    if not has_table_privilege(role_name, 'ehr.patient_entries', 'SELECT') then
+      raise exception 'patient entries: % lacks SELECT on ehr.patient_entries (a runtime-grants.sql without 0185''s block, after 0185?)',
+        role_name;
+    end if;
+    foreach signature in array commands loop
+      if not has_function_privilege(role_name, signature, 'EXECUTE') then
+        raise exception 'patient entries: % cannot execute % (a runtime-grants.sql without 0185''s block, after 0185?)',
+          role_name, signature;
+      end if;
+    end loop;
+  end loop;
+
+  -- And no one else: no other direct EXECUTE grant (PUBLIC included), none on the guard, and no other runtime
+  -- through membership.
+  foreach signature in array commands || guard loop
+    select coalesce(array_agg(names.name order by names.name), '{}'::text[]) into grantee_names
+      from (select case when acl.grantee = 0 then 'PUBLIC' else acl.grantee::regrole::text end as name
+              from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
+             where proc.oid = signature::regprocedure and acl.privilege_type = 'EXECUTE'
+               and acl.grantee <> proc.proowner) names;
+    expected_names := case when signature = any (commands) then callers else '{}'::text[] end;
+    if grantee_names is distinct from expected_names then
+      raise exception 'patient entries: EXECUTE on % is held by %, not by % as 0185 grants it',
+        signature, grantee_names, expected_names;
+    end if;
+    foreach role_name in array runtimes loop
+      if has_function_privilege(role_name, signature, 'EXECUTE') then
+        raise exception 'patient entries: % may execute %, which 0185 does not grant it', role_name, signature;
+      end if;
+    end loop;
+  end loop;
+
+  -- The table: no runtime writes it (only the two commands do, as its owner), and none but the two callers (and
+  -- their login roles, members) reads it.
+  select relation.relowner into owner_oid from pg_class relation where relation.oid = 'ehr.patient_entries'::regclass;
+  if exists (select 1 from pg_roles role_row
+              where role_row.rolname like 'hid\_%' and not role_row.rolsuper
+                and not pg_has_role(role_row.oid, owner_oid, 'MEMBER')
+                and (has_table_privilege(role_row.oid, 'ehr.patient_entries',
+                                         'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+                     or has_any_column_privilege(role_row.oid, 'ehr.patient_entries', 'INSERT,UPDATE,REFERENCES')
+                     or (not pg_has_role(role_row.oid, 'hid_ehr_runtime', 'MEMBER')
+                         and not pg_has_role(role_row.oid, 'hid_schema_test_runtime', 'MEMBER')
+                         and has_table_privilege(role_row.oid, 'ehr.patient_entries', 'SELECT')))) then
+    raise exception 'patient entries: a runtime role holds a privilege on ehr.patient_entries that 0185 does not grant it';
+  end if;
+end
+$$;
+
+-- Card links (0186), once 0186 is applied: exactly the grants 0186 and its
+-- block of runtime-grants.sql give. The bootstrap revokes every runtime grant
+-- in schemas identity and ehr before it applies a file, so a grants file
+-- without that block run after 0186 would take away the 13 commands' and the
+-- two EHR functions' EXECUTE: every card-link route would answer 503, and
+-- every read of the eleven EHR tables with a card-link policy would fail for
+-- the EHR runtime (a policy's function needs EXECUTE by the reader), while
+-- the bootstrap still reported "provisioned and verified". Here that
+-- bootstrap fails instead. Before 0186 nothing is asked, and a database with
+-- only part of 0186 fails.
+do $$
+declare
+  runtimes constant text[] := array['hid_identity_runtime', 'hid_ehr_runtime', 'hid_pharmacy_runtime', 'hid_lab_runtime',
+    'hid_ocr_runtime', 'hid_ocr_worker', 'hid_outreach_runtime', 'hid_notification_runtime', 'hid_event_dispatcher',
+    'hid_schema_test_runtime'];
+  tables constant text[] := array['identity.card_shares', 'identity.card_share_codes', 'identity.card_share_views',
+    'identity.card_share_patient_emails', 'identity.card_share_address_blocks'];
+  identity_commands constant text[] := array[
+    'identity.create_my_card_share(text,uuid,uuid,text,text,bytea,text,text,text,text,text,text,text)',
+    'identity.list_my_card_shares(text,uuid)', 'identity.end_my_card_share(text,uuid,uuid)',
+    'identity.record_my_card_share_delivery(text,uuid,uuid,text,text,text)',
+    'identity.issue_card_share_code(text,uuid,text,text,text,text)', 'identity.record_card_share_code_delivery(uuid,text)',
+    'identity.verify_card_share_code(text,text,text,uuid,text,text)', 'identity.card_share_view(uuid,text)',
+    'identity.end_card_share_view(uuid,text)', 'identity.stop_card_share_emails(uuid,text)',
+    'identity.close_expired_card_shares(integer)', 'identity.claim_card_share_emails(text,integer,integer)',
+    'identity.record_card_share_email_outcome(uuid,text,text,text,text)'];
+  ehr_functions constant text[] := array['ehr.card_share_read_context(uuid,text)', 'ehr.card_share_view_context()'];
+  helpers text[];
+  name_row text;
+  role_name text;
+  signature text;
+  grantee_names text[];
+  expected_names text[];
+begin
+  if not exists (select 1 from unnest(tables) as name where to_regclass(name) is not null)
+     and not exists (select 1 from unnest(identity_commands || ehr_functions) as name
+                      where to_regprocedure(name) is not null) then
+    return;
+  end if;
+  foreach name_row in array tables loop
+    if to_regclass(name_row) is null then
+      raise exception 'card links: % is missing (only part of 0186 applied?)', name_row;
+    end if;
+  end loop;
+  foreach signature in array identity_commands || ehr_functions loop
+    if to_regprocedure(signature) is null then
+      raise exception 'card links: % is missing (only part of 0186 applied?)', signature;
+    end if;
+  end loop;
+  -- Every other card-link function is a helper, a guard, a trigger's or the runbook's (the owner's): no role runs it.
+  select array_agg(proc.oid::regprocedure::text) into helpers
+    from pg_proc proc join pg_namespace namespace on namespace.oid = proc.pronamespace
+   where namespace.nspname in ('identity', 'ehr') and proc.proname like '%card\_share%'
+     and proc.oid <> all (select name::regprocedure from unnest(identity_commands || ehr_functions) as name);
+  if cardinality(helpers) is distinct from 16 then
+    raise exception 'card links: % helpers, not the 16 of 0186', cardinality(helpers);
+  end if;
+
+  foreach signature in array identity_commands || ehr_functions || helpers loop
+    expected_names := case
+      when signature = any (identity_commands) then array['hid_identity_runtime', 'hid_schema_test_runtime']
+      when signature = any (ehr_functions) then array['hid_ehr_runtime', 'hid_schema_test_runtime']
+      else '{}'::text[] end;
+    foreach role_name in array expected_names loop
+      if not has_function_privilege(role_name, signature, 'EXECUTE') then
+        raise exception 'card links: % cannot execute % (a runtime-grants.sql without 0186''s block, after 0186?)',
+          role_name, signature;
+      end if;
+    end loop;
+    -- And no one else: no other direct EXECUTE grant (PUBLIC included), and no other runtime through membership.
+    select coalesce(array_agg(names.name order by names.name), '{}'::text[]) into grantee_names
+      from (select case when acl.grantee = 0 then 'PUBLIC' else acl.grantee::regrole::text end as name
+              from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
+             where proc.oid = signature::regprocedure and acl.privilege_type = 'EXECUTE'
+               and acl.grantee <> proc.proowner) names;
+    if grantee_names is distinct from expected_names then
+      raise exception 'card links: EXECUTE on % is held by %, not by % as 0186 grants it',
+        signature, grantee_names, expected_names;
+    end if;
+    foreach role_name in array runtimes loop
+      if not role_name = any (expected_names) and has_function_privilege(role_name, signature, 'EXECUTE') then
+        raise exception 'card links: % may execute %, which 0186 does not grant it', role_name, signature;
+      end if;
+    end loop;
+  end loop;
+
+  -- The tables: only the commands touch them, as their owner.
+  if exists (select 1 from pg_roles role_row
+              cross join unnest(tables) as table_name
+              join pg_class relation on relation.oid = table_name::regclass
+              where role_row.rolname like 'hid\_%' and not role_row.rolsuper
+                and not pg_has_role(role_row.oid, relation.relowner, 'MEMBER')
+                and (has_table_privilege(role_row.oid, relation.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+                     or has_any_column_privilege(role_row.oid, relation.oid, 'SELECT,INSERT,UPDATE,REFERENCES'))) then
+    raise exception 'card links: a runtime role holds a privilege on a card-link table, which 0186 gives nobody';
+  end if;
+end
+$$;
+
+-- Photos and files on those records (0187), once 0187 is applied: exactly the
+-- grants 0187 and its block of runtime-grants.sql give, for the same reason as
+-- 0185's above. A grants file without that block run after 0187 would take
+-- away the EHR runtime's reads and its two commands, and the document
+-- scanner's three: the records page, uploads, the clinician's download and the
+-- virus scan of these files would fail. Before 0187 nothing is asked, and a
+-- database with only part of 0187 fails.
+do $$
+declare
+  runtimes constant text[] := array['hid_identity_runtime', 'hid_pharmacy_runtime', 'hid_lab_runtime',
+    'hid_ocr_runtime', 'hid_ocr_worker', 'hid_outreach_runtime', 'hid_notification_runtime', 'hid_event_dispatcher'];
+  patient_commands constant text[] := array[
+    'ehr.create_my_patient_entry_document_intent(uuid,text,text,bigint,text,text,text,text,text)',
+    'ehr.complete_my_patient_entry_document(uuid,uuid,text,bigint,text)'];
+  scanner_commands constant text[] := array[
+    'ehr.resolve_patient_entry_document_scan_target(text,text,text,text)',
+    'ehr.list_patient_entry_documents_awaiting_scan(integer,integer,text)',
+    'ehr.append_patient_entry_document_scan_event(uuid,text,text,text,text,text,text,text,text,text)'];
+  guard constant text := 'ehr.patient_entry_documents_guard()';
+  callers constant text[] := array['hid_ehr_runtime', 'hid_schema_test_runtime'];
+  readable constant text[] := array['ehr.patient_entry_documents', 'ehr.patient_entry_document_scan_events',
+    'ehr.patient_entry_documents_effective'];
+  extractions constant text := 'ehr.patient_entry_document_extractions';
+  role_name text;
+  signature text;
+  relation_name text;
+  wanted text;
+  owner_oid oid;
+  grantee_names text[];
+  expected_names text[];
+begin
+  if not exists (select 1 from unnest(readable || extractions) as name where to_regclass(name) is not null)
+     and not exists (select 1 from unnest(patient_commands || scanner_commands || guard) as name
+                      where to_regprocedure(name) is not null) then
+    return;
+  end if;
+  foreach relation_name in array readable || extractions loop
+    if to_regclass(relation_name) is null then
+      raise exception 'patient files: % is missing (only part of 0187 applied?)', relation_name;
+    end if;
+  end loop;
+  foreach signature in array patient_commands || scanner_commands || guard loop
+    if to_regprocedure(signature) is null then
+      raise exception 'patient files: % is missing (only part of 0187 applied?)', signature;
+    end if;
+  end loop;
+
+  -- The grants: both callers read the files, their scans and the view and run the patient's two commands; the EHR
+  -- runtime writes the chat's readings; the scanner runs its three.
+  foreach role_name in array callers loop
+    foreach relation_name in array readable loop
+      if not has_table_privilege(role_name, relation_name, 'SELECT') then
+        raise exception 'patient files: % lacks SELECT on % (a runtime-grants.sql without 0187''s block, after 0187?)',
+          role_name, relation_name;
+      end if;
+    end loop;
+    foreach signature in array patient_commands loop
+      if not has_function_privilege(role_name, signature, 'EXECUTE') then
+        raise exception 'patient files: % cannot execute % (a runtime-grants.sql without 0187''s block, after 0187?)',
+          role_name, signature;
+      end if;
+    end loop;
+  end loop;
+  foreach wanted in array array['SELECT', 'INSERT', 'UPDATE'] loop
+    if not has_table_privilege('hid_ehr_runtime', extractions, wanted) then
+      raise exception 'patient files: hid_ehr_runtime lacks % on % (a runtime-grants.sql without 0187''s block, after 0187?)',
+        wanted, extractions;
+    end if;
+  end loop;
+  foreach signature in array scanner_commands loop
+    if not has_function_privilege('hid_document_scanner', signature, 'EXECUTE') then
+      raise exception 'patient files: hid_document_scanner cannot execute % (a runtime-grants.sql without 0187''s block, after 0187?)',
+        signature;
+    end if;
+  end loop;
+
+  -- And no one else: no other direct EXECUTE grant (PUBLIC included), none on the guard, and no other runtime
+  -- through membership.
+  foreach signature in array patient_commands || scanner_commands || guard loop
+    select coalesce(array_agg(names.name order by names.name), '{}'::text[]) into grantee_names
+      from (select case when acl.grantee = 0 then 'PUBLIC' else acl.grantee::regrole::text end as name
+              from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
+             where proc.oid = signature::regprocedure and acl.privilege_type = 'EXECUTE'
+               and acl.grantee <> proc.proowner) names;
+    expected_names := case when signature = any (patient_commands) then callers
+      when signature = any (scanner_commands) then array['hid_document_scanner'] else '{}'::text[] end;
+    if grantee_names is distinct from expected_names then
+      raise exception 'patient files: EXECUTE on % is held by %, not by % as 0187 grants it',
+        signature, grantee_names, expected_names;
+    end if;
+    foreach role_name in array runtimes loop
+      if has_function_privilege(role_name, signature, 'EXECUTE') then
+        raise exception 'patient files: % may execute %, which 0187 does not grant it', role_name, signature;
+      end if;
+    end loop;
+  end loop;
+
+  -- The tables: no runtime writes the files or their scans (only the commands do, as their owner), the EHR runtime
+  -- alone writes the readings (never deletes one), and none but the two callers (and their login roles, members)
+  -- reads anything here, the scanner included.
+  foreach relation_name in array readable || extractions loop
+    select relation.relowner into owner_oid from pg_class relation where relation.oid = relation_name::regclass;
+    if exists (select 1 from pg_roles role_row
+                where role_row.rolname like 'hid\_%' and not role_row.rolsuper
+                  and not pg_has_role(role_row.oid, owner_oid, 'MEMBER')
+                  and (has_table_privilege(role_row.oid, relation_name, 'DELETE,TRUNCATE,REFERENCES,TRIGGER')
+                       or has_any_column_privilege(role_row.oid, relation_name, 'REFERENCES')
+                       or ((has_table_privilege(role_row.oid, relation_name, 'INSERT,UPDATE')
+                            or has_any_column_privilege(role_row.oid, relation_name, 'INSERT,UPDATE'))
+                           and not (relation_name = extractions and pg_has_role(role_row.oid, 'hid_ehr_runtime', 'MEMBER')))
+                       or (has_table_privilege(role_row.oid, relation_name, 'SELECT')
+                           and not pg_has_role(role_row.oid, 'hid_ehr_runtime', 'MEMBER')
+                           and not (relation_name <> extractions
+                                    and pg_has_role(role_row.oid, 'hid_schema_test_runtime', 'MEMBER'))))) then
+      raise exception 'patient files: a runtime role holds a privilege on % that 0187 does not grant it', relation_name;
     end if;
   end loop;
 end

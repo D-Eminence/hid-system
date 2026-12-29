@@ -272,6 +272,9 @@ drop function identity.request_patient_merge(uuid, text, text, text, text),
   identity.patient_merge_actor(), identity.patient_merge_audit(record, text, text, uuid, uuid, text, jsonb),
   identity.patient_merge_source_state(uuid, uuid), identity.patient_merge_target(text, uuid, uuid, uuid),
   identity.patient_merge_items(uuid[], uuid), identity.patient_merge_refusal(text, text, uuid, uuid, uuid);
+-- 0180, when it is there, names the merge its discussion events were written through (a foreign key; its trigger goes
+-- with the table).
+alter table if exists lab.result_discussion_events drop constraint if exists result_discussion_events_merge_fk;
 drop table identity.patient_merges;
 select pg_temp.expect('3a the state before 0174, for this transaction', '0 table, 0 functions, 0 granted', pg_temp.made());
 savepoint s3;
@@ -408,7 +411,8 @@ select pg_temp.expect('3g2i the vitals'' reference to their visit dropped (D4 co
 -- afterwards (3h-3l cannot see it), so a second session holds the tables while the file runs. Every ehr., lab. and
 -- pharmacy. table, and the identity tables whose policies the file reads (identity.registration_cases,
 -- identity.outreach_health_id_claims), held in ACCESS EXCLUSIVE: the file applies, with lock_timeout set so a wait
--- would fail the case instead of hanging. identity.patient_search_refs (whose CHECKs it reads) held so: busy at once.
+-- would fail the case instead of hanging. (0180's event table, which this transaction altered above and which is not
+-- there when 0174 is applied, is left out.) identity.patient_search_refs (whose CHECKs it reads) held so: busy at once.
 \if :m207_dblink_available
 select public.dblink_connect('m207_blocker',
   format('dbname=%s user=%s host=%s port=%s', quote_ident(current_database()), quote_ident(:'m207_login'),
@@ -423,7 +427,8 @@ select string_agg(format('%I.%I', namespace.nspname, relation.relname), ', ' ord
   from pg_class relation join pg_namespace namespace on namespace.oid = relation.relnamespace
  where relation.relkind in ('r', 'p')
    and (namespace.nspname in ('ehr', 'lab', 'pharmacy')
-        or relation.oid in ('identity.registration_cases'::regclass, 'identity.outreach_health_id_claims'::regclass)) \gset
+        or relation.oid in ('identity.registration_cases'::regclass, 'identity.outreach_health_id_claims'::regclass))
+   and relation.oid is distinct from to_regclass('lab.result_discussion_events') \gset
 select public.dblink_exec('m207_blocker', 'begin') as began \gset
 select public.dblink_exec('m207_blocker', 'lock table ' || :'held_tables' || ' in access exclusive mode nowait') as held \gset
 :run0174
@@ -454,7 +459,8 @@ set local lock_timeout = default;
 \echo '0174 migrations suite: dblink is not available on this server, so 3g3 (no clinical table even for a moment) is skipped'
 \endif
 
--- The locks the file adds, on tables that were there before it ran.
+-- The locks the file adds, on tables that were there before it ran (0180's event table, altered above, left out here
+-- and of 3h, as in 3g3).
 create temporary table locks_seen (label text, table_name text, mode text);
 create function pg_temp.record_locks(label text) returns void language sql as $$
   insert into locks_seen
@@ -465,7 +471,8 @@ create function pg_temp.record_locks(label text) returns void language sql as $$
    where held.pid = pg_backend_pid() and held.locktype = 'relation' and held.granted
      and relation.relkind in ('r', 'p', 'v', 'm')
      and namespace.nspname not in ('pg_catalog', 'information_schema', 'migration')
-     and namespace.nspname not like 'pg_temp%' and namespace.nspname not like 'pg_toast%';
+     and namespace.nspname not like 'pg_temp%' and namespace.nspname not like 'pg_toast%'
+     and relation.oid is distinct from to_regclass('lab.result_discussion_events');
 $$;
 create function pg_temp.lock_rank(mode text) returns integer language sql immutable as $$
   select array_position(array['AccessShareLock', 'RowShareLock', 'RowExclusiveLock', 'ShareUpdateExclusiveLock',
@@ -476,7 +483,8 @@ select pg_temp.expect('3h before the run this transaction holds no lock on any e
               from pg_locks held join pg_class relation on relation.oid = held.relation
               join pg_namespace namespace on namespace.oid = relation.relnamespace
              where held.pid = pg_backend_pid() and held.locktype = 'relation'
-               and namespace.nspname in ('ehr', 'lab', 'pharmacy')), ''));
+               and namespace.nspname in ('ehr', 'lab', 'pharmacy')
+               and relation.oid is distinct from to_regclass('lab.result_discussion_events')), ''));
 select pg_temp.record_locks('before');
 :run0174
 select pg_temp.record_locks('after');

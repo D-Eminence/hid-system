@@ -292,7 +292,7 @@ for (const [app, base] of Object.entries(bases).filter(([name]) => name !== 'web
 }
 assert.match(gatewayConfig, /error_page 502 503 504 = @upstream_unavailable/)
 assert.match(gatewayConfig, /UPSTREAM_UNAVAILABLE/)
-// Q299 A: every location that proxies to ehr-api (EHR, patient chat and Billing) replaces the
+// Q299 A: every location that proxies to ehr-api (EHR, patient chat, card-link records and Billing) replaces the
 // server's error pages with 502 and 504 only, so ehr-api's own 503 and problem code pass through
 // while any 502 or 504 there still answers UPSTREAM_UNAVAILABLE: nginx's own (ehr-api down or slow)
 // and ehr-api's own (the lab request create's 502 LAB_HANDOFF_UNCONFIRMED); Q299 A covers 503s only.
@@ -300,7 +300,7 @@ const gatewayLocations = [...gatewayConfig.matchAll(/^  location ([^{\n]+?) \{(?
   .map(([, selector, oneLine, block]) => [selector, oneLine ?? block])
 const ehrLocations = gatewayLocations.filter(([, body]) => /proxy_pass \$hid_ehr_upstream;/.test(body))
 assert.deepEqual(ehrLocations.map(([selector]) => selector).sort(), [
-  '= /api/v1/ehr', '= /api/v1/ehr/me/chat', '^~ /api/v1/commercial/bills', '^~ /api/v1/commercial/catalogue-items',
+  '= /api/v1/card-share/records', '= /api/v1/ehr', '= /api/v1/ehr/me/chat', '^~ /api/v1/commercial/bills', '^~ /api/v1/commercial/catalogue-items',
   '^~ /api/v1/commercial/hmo-receivables', '^~ /api/v1/commercial/outstanding', '^~ /api/v1/commercial/payment-settings',
   '^~ /api/v1/commercial/paystack', '^~ /api/v1/commercial/shifts', '^~ /api/v1/ehr/',
 ].sort(), 'the gateway locations that proxy to ehr-api changed; review their error pages')

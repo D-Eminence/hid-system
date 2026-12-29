@@ -2,8 +2,11 @@ import type { PoolClient } from 'pg';
 import type { DataAccessContext, HidRequest } from '../../common/request-context';
 import { DocumentService } from '../../documents/document.service';
 import { AllergiesService } from '../allergies/allergies.service';
+import { CardShareRecordsService } from '../card-share/card-share-records.service';
 import { ClinicalNotesService } from '../clinical-notes/clinical-notes.service';
 import { LabRequestsService } from '../lab-requests/lab-requests.service';
+import { PatientEntriesService } from '../patient-entries/patient-entries.service';
+import { PatientEntryDocumentsService } from '../patient-entries/patient-entry-documents.service';
 import { PatientRecordsService } from '../patient-records/patient-records.service';
 import { LIST_READ_LIMIT_MS } from '../order-routes/order-route-reader';
 import { PrescriptionsService } from '../prescriptions/prescriptions.service';
@@ -245,5 +248,71 @@ describe('ID-8b, F14: the allergy check and the prescribing gates name the linke
     draft.status = OrderStatus.Active;
     await service.acceptForPharmacy(context, T, visitS, rowId, { expectedRowVersion: 1, reason: 'Fictional' } as never, 'key-r3');
     expect(lastDetails(audit)).toMatchObject({ details: { prescriptionVersion: 1, viaMerge: true, sourcePatientIds: [S] } });
+  });
+});
+
+describe('ID-8b, 0185 to 0187: records, files and card links the patient made stay on the chart patient alone', () => {
+  const entryId = '123e4567-e89b-42d3-a456-426614177011';
+  const fileId = '123e4567-e89b-42d3-a456-426614177012';
+  const environment = { ...process.env };
+  beforeEach(() => { Object.assign(process.env, { PATIENT_ENTRIES_ENABLED: 'true', PATIENT_ENTRY_FILES_ENABLED: 'true',
+    CARD_LINKS_ENABLED: 'true' }); });
+  afterEach(() => { process.env = { ...environment }; });
+  const entry = { id: entryId, kind: 'test', title: 'Fictional test', facility_name: null, occurred_on: '2026-10-20', notes: null,
+    created_at: '2026-10-21T08:00:00.000Z', cursor_at: '2026-10-21T08:00:00.000000Z' };
+  const file = { id: fileId, entry_id: entryId, original_file_name: 'photo.jpg', media_type: 'image/jpeg', size_bytes: '2048',
+    status: 'available', scan_status: 'clean', created_at: '2026-10-21T08:01:00.000Z', storage_bucket: 'fictional-documents',
+    storage_key: 'clinical/objects/123e4567-e89b-42d3-a456-426614177013', object_version_id: 'version-1',
+    declared_media_type: 'image/jpeg', detected_media_type: 'image/jpeg', sha256_hex: 'a'.repeat(64) };
+  const added = (sql: string) => (/from ehr\.patient_entry_documents_effective/.test(sql) ? [file]
+    : /from ehr\.patient_entries/.test(sql) ? [entry] : undefined);
+  /** The reads of the patient's own rows, each on one patient, with a record linked to T in this transaction. */
+  const onOwnRows = (calls: Call[]) => calls.filter(({ sql }) => added(sql) !== undefined);
+
+  it('a clinician\'s list of added records and their files: T alone, and the audit row names no linked record', async () => {
+    const { client, calls } = linkedClient(() => [], added);
+    rememberPatientRecordLink(client, true);
+    const { repository, audit } = repositoryOver(client);
+    const page = await new PatientEntriesService({} as never, {} as never, repository, {} as never)
+      .staffList(T, context, undefined);
+    expect(page.items).toMatchObject([{ id: entryId, documents: [{ id: fileId }] }]);
+    expect(onOwnRows(calls).map(({ values }) => values[0])).toEqual([T, T]);
+    for (const { sql } of onOwnRows(calls)) {
+      expect(sql).toContain('where patient_id = $1');
+      expect(sql).not.toContain('patient_record_ids');
+    }
+    expect(lastDetails(audit).patientId).toBe(T);
+    expect(lastDetails(audit).details).not.toHaveProperty('viaMerge');
+  });
+
+  it('a clinician\'s download of a file: T alone', async () => {
+    const { client, calls } = linkedClient(() => [], added);
+    rememberPatientRecordLink(client, true);
+    const { repository, audit } = repositoryOver(client);
+    const storage = { bucket: () => 'fictional-documents', createDownload: async () => ({ url: 'https://files.invalid/x',
+      expiresAt: '2026-10-21T09:00:00.000Z' }) };
+    await new PatientEntryDocumentsService({} as never, {} as never, repository, storage as never)
+      .staffDownload(T, entryId, fileId, context);
+    // Read, then read again once the link is made.
+    expect(onOwnRows(calls).map(({ values }) => values)).toEqual([[fileId, entryId, T], [fileId, entryId, T]]);
+    for (const { sql } of onOwnRows(calls)) expect(sql).not.toContain('patient_record_ids');
+    expect(lastDetails(audit).details).not.toHaveProperty('viaMerge');
+  });
+
+  it('the opened card: every read names the sender alone, so a linked record\'s visits and notes are not in it', async () => {
+    const viewId = '123e4567-e89b-42d3-a456-426614177014';
+    const { client, calls } = linkedClient(() => [{ id: 'visit-linked' }], (sql) => added(sql)
+      ?? (/card_share_read_context\(\$1/.test(sql) ? [{ open: true }] : undefined));
+    const database = { withCardShareTransaction: async (_digest: string, _correlation: string,
+      work: (c: PoolClient, view: unknown) => unknown) => work(client, { patient_id: T, view_id: viewId,
+      scope: 'card_and_records' }) };
+    const answer = await new CardShareRecordsService(database as never).read({ correlationId: 'correlation-card-0001',
+      header: () => viewId, cookies: { [`hid_cv_${viewId.replace(/-/g, '')}`]: 'A'.repeat(43) } } as unknown as HidRequest);
+    expect(answer).toMatchObject({ encounters: [], notes: [], patientEntries: [{ id: entryId, documents: [] }] });
+    expect(calls.length).toBeGreaterThanOrEqual(7);
+    for (const { sql, values } of calls) {
+      expect(sql).not.toContain('patient_record_ids');
+      expect(values[0]).toBe(T);
+    }
   });
 });

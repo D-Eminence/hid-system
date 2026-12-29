@@ -1769,7 +1769,7 @@ insert into d18_pins values
    case when to_regprocedure('identity.patient_record_ids(uuid)') is not null then '470e0ea4abc292065b1fc13dd55482cd'
         else 'ef568a87ef2d6d35004638e12796f969' end),
   ('identity.facility_work_session_membership(text)', '36de1f00307dd5602972253b23f22f9f'),
-  ('lab.context_allows(uuid,uuid,text)', '57e689661a6227e34d3bde9562468951'),
+  ('lab.context_allows(uuid,uuid,text)', 'ca64d102ef04bcd23f06bea04f9e8f9c'),
   ('lab.patient_self_context(uuid)', '39aeca12d2c59b69877800a9a3a7c50b'),
   ('notification.enqueue_patient_inbox_item(uuid,text,text,uuid,jsonb)', '0b5689f31a3ce00f9313fe1e55244fad'),
   -- 0115 (outreach organisers) added the key outreach_organiser_signup_enabled, and 0156 (APPT-1)

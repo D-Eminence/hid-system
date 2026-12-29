@@ -128,7 +128,10 @@
 --      column is classified here: forced row-level security, a chart's read
 --      through the helper ('helper read') or 'not a chart read'; not forced,
 --      read only by its owner's functions (ehr.order_notices among them: S4).
---      A new table fails until it is classified.
+--      A new table fails until it is classified. The patient's card links
+--      (0186) are in schema identity, so their tables are classified beside
+--      them (10d); patient-merge-own-records.integration.sql runs a join and
+--      its undo with rows of 0185 to 0187 on the kept record.
 -- The cases are counted in a temporary sequence, so a case inside a savepoint
 -- that is later rolled back still counts.
 -- 5p4: app.merged_record_correction made in a transaction of its own (this statement), which ends before the begin.
@@ -2616,6 +2619,11 @@ insert into chart_catalogue values
   ('ehr.patient_attachment_extractions', true, 'not a chart read', 'the portal chat''s evidence'),
   ('ehr.patient_document_extractions', true, 'not a chart read', 'the portal chat''s evidence'),
   ('ehr.patient_record_embeddings', true, 'not a chart read', 'no service reads it'),
+  ('ehr.patient_entries', true, 'not a chart read',
+   'records the patient added with their own login (0185); a merge source has no login (0174), so it holds none'),
+  ('ehr.patient_entry_documents', true, 'not a chart read', 'photos and files on those records (0187), as above'),
+  ('ehr.patient_entry_document_scan_events', true, 'not a chart read', 'with their file (0187)'),
+  ('ehr.patient_entry_document_extractions', true, 'not a chart read', 'with their file (0187)'),
   ('ehr.consultation_drafts', true, 'not a chart read', 'a clinician''s unsaved draft (Q4: a live one refuses approve)'),
   ('ehr.idempotency_keys', true, 'not a chart read', 'the command replay store'),
   ('ehr.record_versions', true, 'not a chart read', 'change history'),
@@ -2652,6 +2660,8 @@ insert into chart_catalogue values
   ('lab.specimen_requirements', true, 'not a chart read', 'the lab''s collection step'),
   ('lab.specimen_command_idempotency', true, 'not a chart read', 'the command replay store'),
   ('lab.outbox_events', true, 'not a chart read', 'the outbox'),
+  ('lab.result_discussion_events', true, 'not a chart read',
+   'the marks "discussed with the patient" (0180), read only by its functions'),
   -- Pharmacy (pharmacy-api).
   ('pharmacy.work_items', true, 'helper read', 'work item progress'),
   ('pharmacy.dispensings', true, 'helper read', 'work item progress'),
@@ -2681,13 +2691,35 @@ select pg_temp.expect('10a every table in ehr, lab and pharmacy with a patient_i
 select pg_temp.expect('10b ... and every classified table is one (the lanes'' tables only where their release is applied)', '',
   coalesce((select string_agg(listed.table_name, ', ' order by listed.table_name) from chart_catalogue listed
              where to_regclass(listed.table_name) is null
-               and listed.table_name not in ('ehr.ed_attendances', 'ehr.ed_attendance_events')), ''));
-select pg_temp.expect('10c the forced tables classified here', '36 ehr, 20 lab, 7 pharmacy forced; 29 helper reads',
+               and listed.table_name not in ('ehr.ed_attendances', 'ehr.ed_attendance_events',
+                                             'lab.result_discussion_events', 'ehr.patient_entries',
+                                             'ehr.patient_entry_documents', 'ehr.patient_entry_document_scan_events',
+                                             'ehr.patient_entry_document_extractions')), ''));
+select pg_temp.expect('10c the forced tables classified here', '40 ehr, 21 lab, 7 pharmacy forced; 29 helper reads',
   (select count(*) filter (where table_name like 'ehr.%' and forced) || ' ehr, '
           || count(*) filter (where table_name like 'lab.%' and forced) || ' lab, '
           || count(*) filter (where table_name like 'pharmacy.%' and forced) || ' pharmacy forced; '
           || count(*) filter (where kind = 'helper read') || ' helper reads'
      from chart_catalogue));
+-- 10d. 0186's tables, in schema identity. The patient sends a card link with their own login and a merge source has no
+-- login (0174), so a source has none; what the opened card reads of the EHR is the sender's own rows (0186's policies
+-- compare the row's patient with the link's, never identity.patient_record_ids). Before 0186 there is none to find.
+select pg_temp.expect('10d the card-link tables are classified, forced, and none is a chart read', '',
+  (select coalesce(string_agg(coalesce(listed.table_name, relation.relname) || case when listed.table_name is null
+                                then ' (not classified)' else ' (not forced or not there)' end, ', '), '')
+     from (values ('card_shares', 'links the patient sent'), ('card_share_codes', 'with their link'),
+                  ('card_share_views', 'with their link'), ('card_share_patient_emails', 'with their link'),
+                  ('card_share_address_blocks', 'names no patient')) listed(table_name, why)
+     full join (select found.relname, found.relforcerowsecurity from pg_class found
+                 where found.relnamespace = 'identity'::regnamespace and found.relkind in ('r', 'p')
+                   and found.relname like 'card\_share%') relation on relation.relname = listed.table_name
+    where to_regclass('identity.card_shares') is not null
+      and (listed.table_name is null or relation.relforcerowsecurity is distinct from true)));
+select pg_temp.expect('10e the opened card follows no link: its read test and its policies name no record ids', '0',
+  (select count(*)::text from (
+     select proc.prosrc as body from pg_proc proc where proc.oid = to_regprocedure('ehr.card_share_read_context(uuid,text)')
+     union all select policy.qual from pg_policies policy where policy.policyname like '%\_card\_share\_read') card
+    where card.body ~ 'patient_record_ids'));
 
 select last_value as passed from pg_temp.m208_link_passed \gset
 \echo '0175 merge link suite: ' :passed ' cases passed'

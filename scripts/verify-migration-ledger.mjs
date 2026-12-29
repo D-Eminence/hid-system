@@ -207,6 +207,32 @@ const acceptedMigrations = new Map([
   ['0176_community_health_worker_role.sql', '10a7f128c07191db86d5237c4cde6724b8c6f40650a65ff9f844e1693773ffa9'],
   // A second approver may register a NIN case under review as a new patient, unsigned.
   ['0177_registration_second_approval.sql', '4622587938f443ebf3ed09e2536b4708da3fd7803a646bccb890fc6da79b810a'],
+  // One-person lab check (owner decision 33.3), booked as 0178 and renumbered 0179 for release 6 (#258, 28 December 2026:
+  // 0178 is booked for other work and comes in before this release), unsigned.
+  ['0179_lab_one_person_check.sql', '6975d56a92fc255336ae3aa3714dc1f9d7b51fd1031483b75e6da5aa32b13ac9'],
+  // "Discussed with the patient" (owner decisions Q24, Q28, Q31), booked as 0179 and renumbered 0180 for release 6 (#258,
+  // 28 December 2026), unsigned.
+  ['0180_lab_result_discussions.sql', 'e2b3cad8bfa753d6bd5a54d2a86e174b9d898726efdbafb795285bb7934652c9'],
+  // Billing gap 2A (lane D, #375; owner answer 3 of 4 December 2026), booked as 0186 and renumbered 0181 for the
+  // one billing release, unsigned.
+  ['0181_billing_counter_default.sql', 'f617bb63f7843d055f2b35aab69a0b3b570b1033ae9b03e7e8b81ab6fad42a85'],
+  // Billing 2b, the lab role's billing.bill.create (lane D), booked as 0187 and renumbered 0182, unsigned.
+  ['0182_lab_bill_create.sql', '858e0187429f237d62408f100039da592b106823031bf7f5d05d94dd7a2f8af6'],
+  // Billing 2c, the payer (lane D, #375; owner answer 1 of 4 December 2026), booked as 0188 and renumbered
+  // 0183, unsigned.
+  ['0183_billing_payer.sql', '8dbc72bb4d0f9f93ab1bd67f8b037e4b250299d594e701a1c6ae7c6419c062e5'],
+  // Billing 2c, the referred-test functions (lane D, #375; owner answers 1, 2 and 6 of 4 December 2026), booked as
+  // 0189 and renumbered 0184, unsigned.
+  ['0184_billing_referred_tests.sql', '2c1f44a2a5968a36334b423b9406538f20f00fa3c39fcd7bb28d452c2c379663'],
+  // Records patients add themselves (Akos handover step 6), first written as 0116 and booked as 0185; re-measured for
+  // release 8 on 0001-0184 without 0178, unsigned.
+  ['0185_patient_entries.sql', '12a5f24e57698c249b9260d67fbd019b171fd79dde92ffec5fead080134e8673'],
+  // Card links (Akos handover step 8), first written as 0118 and booked as 0186 (it needs 0185; its access log is built
+  // from 0175's body); re-measured for release 8, unsigned.
+  ['0186_card_links.sql', 'be21fcceb43490a144116dabcbfab51713a5237f90f01f77481b0af8f26ffe7c'],
+  // Photos and files on those records, first written as 0117 and booked as 0187 (it needs 0185, not 0186); re-measured for
+  // release 8, unsigned.
+  ['0187_patient_entry_documents.sql', 'c1386f002843d18e2d79b8458b09e084110ca65acae366d4c1dbe83f10af049c'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

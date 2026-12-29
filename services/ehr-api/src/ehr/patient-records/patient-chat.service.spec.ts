@@ -1,11 +1,18 @@
+import {readFileSync} from 'node:fs';
+import {resolve} from 'node:path';
 import type {PoolClient} from 'pg';
-import {withPatientLines} from './patient-chat-safety';
+import {combineLines,withPatientLines} from './patient-chat-safety';
 import {Logger} from '@nestjs/common';
 import {ClaudeCallError} from './claude-ai.service';
 import {PatientChatService} from './patient-chat.service';
-import {evidence,binding,type Evidence} from './patient-evidence.types';
+import {evidence,binding,chunks,type Evidence} from './patient-evidence.types';
 import {patientEvidence} from './patient-evidence.policy';
+import {nearestChunksWithPatientFilesSql,withdrawnPatientEntryChunksSql,withdrawnPatientEntryDocumentChunksSql} from '../patient-entries/patient-entries.query';
 jest.mock('../../config/environment',()=>({getEnvironment:()=>({AI_ENABLED:true,AI_EMBEDDING_MODEL_ID:'amazon.titan-embed-text-v2:0'})}));
+// PATIENT_ENTRIES_ENABLED (0185), off unless a test turns it on.
+let mockEntriesEnabled=false;
+jest.mock('../patient-entries/patient-entries.flag',()=>({patientEntriesEnabled:()=>mockEntriesEnabled}));
+afterEach(()=>{mockEntriesEnabled=false;});
 const patientId='11111111-1111-4111-8111-111111111111';
 const auth={patientId,subject:'subject-a',accountId:'account-a',sessionId:'session-a',expiresAt:new Date(Date.now()+30000).toISOString()};
 const request={actor:{kind:'patient',patientId},correlationId:'synthetic-chat'} as never;
@@ -112,6 +119,14 @@ describe('Patient evidence chat',()=>{
   // The saved reply keeps the labels for history; it still carries no hash.
   expect(s.save.mock.calls[0][3].sources[0]).toHaveProperty('originLabel');
  });
+ it('labels a record the patient added as theirs: "You added this" to the patient',async()=>{
+  const records=[item('patient_entry',5,{type:'medicine',place:null,date:'2026-10-01',notes:'Twice a day'}),item('prescription',6)];
+  const s=setup(records);s.plan.mockResolvedValue({intent:'records',recordIntent:'summary',query:'history'});
+  s.answer.mockResolvedValue('Recorded facts [1] [2].');
+  const reply=await s.service.answer(request,'Summarise my history');
+  const added=reply.sources.find(source=>(source as {kind:string}).kind==='patient_entry');
+  expect(added).toMatchObject({id:records[0]!.id,origin:'patient',originLabel:'You added this'});
+ });
 });
 
 describe('Shared engine with explicit staff access',()=>{
@@ -129,6 +144,20 @@ describe('Shared engine with explicit staff access',()=>{
   // Staff read the patient's own entries as the patient's, not as "you".
   expect(s.answer.mock.calls[0][5]).toBe('staff');
   expect(s.authorizeSelf).not.toHaveBeenCalled();expect(s.snapshot).not.toHaveBeenCalled();expect(transaction).toHaveBeenCalled();
+ });
+ it('labels a record the patient added "Added by the patient" to staff',async()=>{
+  const s=setup([]);
+  const added=item('patient_entry',7,{type:'test',place:'Lagoon Lab',date:'2026-10-01',notes:null});
+  const staffSnapshot=jest.fn().mockResolvedValue({records:[added],coverage:{complete:true,recordCount:1,selectedCount:0,pendingDocuments:0,unavailable:[]}});
+  const access={audience:'staff',authorize:jest.fn().mockResolvedValue({...auth,subject:'staff-a',accountId:'staff-account'}),
+    transaction:jest.fn(async(_auth:unknown,_correlation:string,work:(client:unknown)=>Promise<unknown>)=>work({query:jest.fn()})),
+    admissionKey:'staff:staff-account:facility-b',chunksTable:'ehr.staff_evidence_chunks',
+    audit:{actorType:'staff',facilityId:'facility-a',actorMembershipId:'member-a',purposeOfUse:'direct-care'},
+    evidence:{snapshot:staffSnapshot,assertCurrent:jest.fn(),prepareDocuments:jest.fn().mockResolvedValue([])},
+    history:{start:jest.fn().mockResolvedValue('staff-generation'),context:s.context,save:s.save}} as never;
+  s.plan.mockResolvedValue({intent:'records',recordIntent:'summary',query:'history'});s.answer.mockResolvedValue('Recorded fact [1].');
+  const reply=await s.service.answer(request,'Summarise this patient',access);
+  expect(reply.sources[0]).toMatchObject({id:added.id,kind:'patient_entry',origin:'patient',originLabel:'Added by the patient'});
  });
  it('shares the per-clinician admission key across different selected patients',async()=>{
   const s=setup();let finish!:(value:unknown)=>void;s.plan.mockImplementation(()=>new Promise(resolve=>{finish=resolve}));
@@ -170,6 +199,117 @@ describe('Shared engine with explicit staff access',()=>{
   for(let n=0;n<10;n+=1)await s.service.answer(request,'Question',staffAccess(s,'asker-a'));
   await expect(s.service.answer(request,'Question',staffAccess(s,'asker-a'))).rejects.toMatchObject({code:'PATIENT_CHAT_RATE_LIMITED'});
   await expect(s.service.answer(request,'Question',staffAccess(s,'asker-b'))).resolves.toBeDefined();
+ });
+});
+
+describe('Vectors of a record the patient removed (0185)',()=>{
+ // Every current source already indexed: nothing new is embedded, so nothing else is refreshed.
+ const indexed=(records:Evidence[])=>async(sql:string)=>({rows:sql.includes('order by embedding<=>')?[]:
+  sql.includes('select source_kind,source_id,source_version,source_hash,chunk_no')?records.flatMap(r=>chunks(r).map((_,chunk_no)=>
+   ({source_kind:r.kind,source_id:r.id,source_version:r.version,source_hash:r.hash,chunk_no}))):[]});
+ it('are deleted from the patient chat\'s vectors at its next search, even when nothing else is refreshed',async()=>{
+  mockEntriesEnabled=true;
+  const records=[item('patient_entry',3,{type:'medicine',place:null,date:'2026-10-01',notes:'Twice a day'})];
+  const s=setup(records);s.plan.mockResolvedValue({intent:'records',recordIntent:'search',query:'Twice a day'});
+  s.query.mockImplementation(indexed(records));
+  await s.service.answer(request,'How often do I take it?');
+  expect(s.embed).toHaveBeenCalledTimes(1);
+  const calls=(s.query.mock.calls as unknown as Array<[string,unknown[]]>).map(([sql,args])=>[sql.trim(),args] as const);
+  const cleanup=calls.findIndex(([sql])=>sql===withdrawnPatientEntryChunksSql('ehr.patient_evidence_chunks'));
+  expect(cleanup).toBeGreaterThanOrEqual(0);
+  expect(calls[cleanup]![1]).toEqual([patientId]);
+  // The only statement that names the removed records' table; the patient chat's own purge (#167) runs too,
+  // and counts patient_entry among the local kinds it may purge in full.
+  expect(calls.filter(([sql])=>sql.includes('ehr.patient_entries')).length).toBe(1);
+  const purge=calls.find(([sql])=>sql.startsWith('delete from')&&!sql.includes('ehr.patient_entries')
+   &&!sql.includes('ehr.patient_entry_documents_effective'));
+  expect(purge?.[1][2]).toContain('patient_entry');
+  expect(cleanup).toBeLessThan(calls.findIndex(([sql])=>sql.includes('order by embedding<=>')));
+ });
+ it('are deleted from the staff chat\'s vectors at its next search, for the patient in scope',async()=>{
+  mockEntriesEnabled=true;
+  const records=[item('patient_entry',4,{type:'test',place:'Lagoon Lab',date:'2026-10-01',notes:null})];
+  const s=setup([]);
+  const query=jest.fn(indexed(records));
+  const access={audience:'staff',authorize:jest.fn().mockResolvedValue({...auth,subject:'staff-a',accountId:'staff-account'}),
+    transaction:jest.fn(async(_auth:unknown,_correlation:string,work:(client:unknown)=>Promise<unknown>)=>work({query})),
+    admissionKey:'staff:staff-account:facility-a',chunksTable:'ehr.staff_evidence_chunks',
+    audit:{actorType:'staff',facilityId:'facility-a',actorMembershipId:'member-a',purposeOfUse:'direct-care'},
+    evidence:{snapshot:jest.fn().mockResolvedValue({records,coverage:{complete:true,recordCount:1,selectedCount:0,pendingDocuments:0,unavailable:[]}}),
+     assertCurrent:jest.fn(),prepareDocuments:jest.fn().mockResolvedValue([])},
+    history:{start:jest.fn().mockResolvedValue('staff-generation'),context:s.context,save:s.save}} as never;
+  s.plan.mockResolvedValue({intent:'records',recordIntent:'search',query:'Lagoon'});s.answer.mockResolvedValue('Recorded fact [1].');
+  await s.service.answer(request,'Lagoon results?',access);
+  const cleanup=(query.mock.calls as unknown as Array<[string,unknown[]]>).filter(([sql])=>sql.trim()===withdrawnPatientEntryChunksSql('ehr.staff_evidence_chunks'));
+  expect(cleanup).toEqual([[withdrawnPatientEntryChunksSql('ehr.staff_evidence_chunks'),[patientId]]]);
+ });
+ it('are left alone, and the records patients add are never named, while the setting is off',async()=>{
+  const records=[item('note',1)];
+  const s=setup(records);s.plan.mockResolvedValue({intent:'records',recordIntent:'search',query:'Synthetic history'});
+  s.query.mockImplementation(indexed(records));
+  await s.service.answer(request,'What does this history mean?');
+  const sqls=(s.query.mock.calls as unknown as Array<[string]>).map(([sql])=>sql.trim());
+  expect(sqls.some(sql=>sql.includes('ehr.patient_entries'))).toBe(false);
+  expect(sqls).not.toContain(withdrawnPatientEntryChunksSql('ehr.patient_evidence_chunks'));
+ });
+ it('are deleted by the statement the database suite proves under row-level security, for both chats',()=>{
+  const suite=readFileSync(resolve(__dirname,'../../../test/database/patient-entries.integration.sql'),'utf8');
+  for(const table of ['ehr.patient_evidence_chunks','ehr.staff_evidence_chunks']) {
+   expect(withdrawnPatientEntryChunksSql(table)).toBe(`delete from ${table} chunk where chunk.patient_id = $1 and chunk.source_kind = 'patient_entry' and not exists (select 1 from ehr.patient_entries entry where entry.id = chunk.source_id and entry.patient_id = chunk.patient_id)`);
+   expect(suite).toContain(withdrawnPatientEntryChunksSql(table));
+  }
+ });
+});
+
+describe('Vectors of a removed record\'s photos and files (0187)',()=>{
+ const indexed=(records:Evidence[])=>async(sql:string)=>({rows:sql.includes('order by embedding<=>')?[]:
+  sql.includes('select source_kind,source_id,source_version,source_hash,chunk_no')?records.flatMap(r=>chunks(r).map((_,chunk_no)=>
+   ({source_kind:r.kind,source_id:r.id,source_version:r.version,source_hash:r.hash,chunk_no}))):[]});
+ const saved=process.env.PATIENT_ENTRY_FILES_ENABLED;
+ afterEach(()=>{if(saved===undefined)delete process.env.PATIENT_ENTRY_FILES_ENABLED;else process.env.PATIENT_ENTRY_FILES_ENABLED=saved;});
+ it('are deleted at the chat\'s next search while the files\' setting is on, and never named while it is off',async()=>{
+  for(const files of ['true','false']) {
+   mockEntriesEnabled=true;process.env.PATIENT_ENTRY_FILES_ENABLED=files;
+   const records=[item('patient_entry',5,{type:'test',place:null,date:'2026-10-20',notes:null})];
+   const s=setup(records);s.plan.mockResolvedValue({intent:'records',recordIntent:'search',query:'Malaria'});
+   s.query.mockImplementation(indexed(records));
+   await s.service.answer(request,'What did the test show?');
+   const calls=(s.query.mock.calls as unknown as Array<[string,unknown[]]>).map(([sql,args])=>[sql.trim(),args] as const);
+   const cleanup=calls.filter(([sql])=>sql===withdrawnPatientEntryDocumentChunksSql('ehr.patient_evidence_chunks'));
+   expect(cleanup).toEqual(files==='true'?[[withdrawnPatientEntryDocumentChunksSql('ehr.patient_evidence_chunks'),[patientId]]]:[]);
+   if(files==='false')expect(calls.some(([sql])=>sql.includes('patient_entry_document'))).toBe(false);
+  }
+ });
+ it('are deleted by the statement the database suite proves under row-level security',()=>{
+  const suite=readFileSync(resolve(__dirname,'../../../test/database/patient-entry-documents.integration.sql'),'utf8');
+  expect(withdrawnPatientEntryDocumentChunksSql('ehr.patient_evidence_chunks')).toBe(`delete from ehr.patient_evidence_chunks chunk where chunk.patient_id = $1 and chunk.source_kind = 'patient_entry_document' and not exists (select 1 from ehr.patient_entry_documents_effective file where file.id = chunk.source_id and file.patient_id = chunk.patient_id and file.status = 'available')`);
+  expect(suite).toContain(withdrawnPatientEntryDocumentChunksSql('ehr.patient_evidence_chunks'));
+ });
+});
+
+describe('A search question and the patient\'s photos and files (0187)',()=>{
+ // The statement every search sends while the snapshot holds no file, as it was before the files.
+ const nearest=`select source_kind,source_id,chunk_no from ehr.patient_evidence_chunks
+       where patient_id=$1 and model_id=$2 and normalizer_version=1
+       and source_kind||':'||source_id::text||':'||source_version||':'||source_hash=any($3::text[])
+       order by embedding<=>$4::vector limit 12`;
+ const sent=async(records:Evidence[])=>{
+  const s=setup(records);s.plan.mockResolvedValue({intent:'records',recordIntent:'search',query:'kidneys'});
+  await s.service.answer(request,'How are my kidneys?');
+  return (s.query.mock.calls as unknown as Array<[string,unknown[]]>).filter(([sql])=>sql.includes('order by embedding<=>'));
+ };
+ it('reads at most 4 of the 12 closest pieces from files before every other record has its place',async()=>{
+  const [ranked,...rest]=await sent([item('note',1),item('patient_entry_document',2)]);
+  expect(rest).toEqual([]);
+  expect(ranked![0]).toBe(nearestChunksWithPatientFilesSql('ehr.patient_evidence_chunks'));
+  expect(ranked![1].slice(0,2)).toEqual([patientId,'amazon.titan-embed-text-v2:0']);
+ });
+ it('sends the statement of before when the snapshot holds no file',async()=>{
+  expect((await sent([item('note',1),item('patient_entry',2,{type:'test',place:null,date:'2026-10-01',notes:null})])).map(([sql])=>sql)).toEqual([nearest]);
+ });
+ it('sends the statement the database suite proves on real vectors under row-level security',()=>{
+  const suite=readFileSync(resolve(__dirname,'../../../test/database/patient-entry-documents.integration.sql'),'utf8');
+  expect(suite).toContain(nearestChunksWithPatientFilesSql('ehr.patient_evidence_chunks'));
  });
 });
 
@@ -464,6 +604,27 @@ describe('The result line for results outside Lab (health profile, notes that st
   const s=summary([note],'Your haemoglobin was 9.2 g/dL [1].');
   expect((await s.service.answer(request,'What was my haemoglobin?')).answer).toBe('Your haemoglobin was 9.2 g/dL [1].\n\n'+RESULT_LINE);
  });
+ // A test, scan or X-ray the patient added (0185) always owes the line: patients seldom write a value with its unit.
+ it.each(['test','imaging'])('adds the result line to every answer citing a record of kind %s the patient added',async type=>{
+  const stated=item('patient_entry',9,{type,place:'Lagoon Imaging',date:'2026-10-01',notes:'Report: nothing abnormal detected.'});
+  const s=setup([stated,item('patient_entry',10,{type:'visit',place:null,date:'2026-10-02',notes:null})]);
+  s.plan.mockResolvedValue({intent:'records',recordIntent:'labs',query:'scan results'});s.answer.mockResolvedValue('You added this: nothing abnormal detected [1].');
+  const reply=await s.service.answer(request,'What did my scan show?');
+  expect((s.answer.mock.calls[0][1] as Evidence[])[0]!.id).toBe(stated.id);
+  expect(reply.answer).toBe('You added this: nothing abnormal detected [1].\n\n'+RESULT_LINE);
+  for(const notes of [null,'Blood pressure 180/110','Sugar 14 fasting','Kidney function: high creatinine','Shadow on the lung']) {
+   const plain=summary([item('patient_entry',11,{type,place:null,date:'2026-10-01',notes})],'You added a record on 1 October 2026 [1].');
+   expect((await plain.service.answer(request,'Summarise')).answer).toBe('You added a record on 1 October 2026 [1].\n\n'+RESULT_LINE);
+  }
+ });
+ it('adds no result line for a medicine the patient added by its strength alone, only by words that state a result',async()=>{
+  const owed=async(type:string,notes:string|null)=>(await summary([item('patient_entry',12,{type,place:null,date:'2026-10-01',notes})],'You added a record [1].')
+   .service.answer(request,'Summarise')).answer.includes(RESULT_LINE);
+  for(const notes of [null,'Amoxicillin 5% gel, twice a day','Insulin 100 IU/L','Cream 1 %'])expect([notes,await owed('medicine',notes)]).toEqual([notes,false]);
+  expect(await owed('medicine','Started after a malaria test was positive')).toBe(true);
+  // Every other type as before: by its words or a value with its unit.
+  expect([await owed('visit','Hb 9.2 g/dL'),await owed('visit','Rest and fluids'),await owed('other','PCV 30%')]).toEqual([true,false,true]);
+ });
  it('adds no result line for a note without any result, nor for a health profile without genotype or blood group',async()=>{
   const note=item('note',8,{noteType:'consultation',text:'Synthetic review; advised rest and fluids. Return in one week.'});
   const hp=evidence({kind:'health_profile',id:patientId,version:'2026-10-01',title:'Imported health profile',recordedAt:null,effectiveAt:null,
@@ -639,5 +800,58 @@ describe('Record chat answers: dated questions and no dashes',()=>{
   const p=setup();p.plan.mockResolvedValue({intent:'conversation',answer:`Hello ${EM} ask me about your record.`});
   const reply=await p.service.answer(request,'Hello');
   expect(reply.answer).not.toMatch(/[\u2013\u2014\u2015]/);expect(p.save.mock.calls[0][3].answer).toBe(reply.answer);
+ });
+});
+
+describe('Records answers after a result answer keep its line (0180: a discussed result is still spoken of)',()=>{
+ const VITAL=item('vital',40,{recorded_at:'2026-10-02T10:00:00Z',pulse_bpm:80,systolic_mmhg:120,diastolic_mmhg:80});
+ const afterResult=(answer:string,exchangeAnswer=`Haemoglobin 12.5 g/dL [1].\n\n${RESULT_LINE}`,cited=[binding(LAB)])=>{
+  const s=setup([VITAL]);s.plan.mockResolvedValue({intent:'records',recordIntent:'summary',query:'vitals'});s.answer.mockResolvedValue(answer);
+  s.context.mockResolvedValue({exchanges:[{question:'Blood test?',answer:exchangeAnswer}],bindings:[binding(LAB)],cited});
+  return s;
+ };
+ it('adds the result line to a vitals answer that follows a lab answer, once, at the end',async()=>{
+  const reply=await afterResult('Your pulse was 80 and blood pressure 120/80 [1].').service.answer(request,'And my vitals?');
+  expect(reply.answer).toBe(`Your pulse was 80 and blood pressure 120/80 [1].\n\n${RESULT_LINE}`);
+  expect(reply.sources.map(source=>source.kind)).toEqual(['vital']);
+ });
+ it('adds it from the cited binding when the earlier answer was saved without the line',async()=>{
+  const reply=await afterResult('Your pulse was 80 [1].','Haemoglobin 12.5 g/dL [1].').service.answer(request,'And my pulse?');
+  expect(reply.answer).toBe(`Your pulse was 80 [1].\n\n${RESULT_LINE}`);
+ });
+ it('carries the correcting line of a cited result whose correction is pending',async()=>{
+  const reply=await afterResult('Your pulse was 80 [1].','Your blood sugar is being corrected [1].',[binding(PENDING)]).service.answer(request,'And my pulse?');
+  expect(reply.answer).toBe(`Your pulse was 80 [1].\n\n${CORRECTING_LINE}`);
+ });
+ it('never duplicates a line the model or the cited sources also bring',async()=>{
+  const s=setup([LAB,VITAL]);s.plan.mockResolvedValue({intent:'records',recordIntent:'summary',query:'history'});
+  s.context.mockResolvedValue({exchanges:[{question:'Blood test?',answer:`Haemoglobin 12.5 g/dL [1].\n\n${RESULT_LINE}`}],bindings:[binding(LAB)],cited:[binding(LAB)]});
+  s.answer.mockImplementation(async()=>`Hb [${numberOf(s,LAB)}] and pulse [${numberOf(s,VITAL)}].\n\n${RESULT_LINE}\n\n${RESULT_LINE}`);
+  const reply=await s.service.answer(request,'Both again?');
+  expect(count(reply.answer,RESULT_LINE)).toBe(1);expect(reply.answer.endsWith('\n\n'+RESULT_LINE)).toBe(true);
+ });
+ it('keeps the fixed order when the earlier answer owes a diagnosis line and this one a result line',async()=>{
+  const s=setup([LAB]);s.plan.mockResolvedValue({intent:'records',recordIntent:'summary',query:'history'});s.answer.mockResolvedValue('Hb 12.5 g/dL [1].');
+  s.context.mockResolvedValue({exchanges:[{question:'Conditions?',answer:'Hypertension [1].'}],bindings:[binding(DIAGNOSIS)],cited:[binding(DIAGNOSIS)]});
+  expect((await s.service.answer(request,'Blood test?')).answer).toBe(`Hb 12.5 g/dL [1].\n\n${RESULT_LINE}\n\n${DIAGNOSIS_LINE}`);
+ });
+ it('adds no line when the earlier answer cited no result, and none from a binding the answer selected but did not cite',async()=>{
+  const reply=await afterResult('Your pulse was 80 [1].','A prescription is recorded [1].',[binding(RX)]).service.answer(request,'And my pulse?');
+  expect(reply.answer).toBe('Your pulse was 80 [1].');
+ });
+ it('adds no line to an answer whose citations are invalid',async()=>{
+  const reply=await afterResult('Your pulse was 80 [7].').service.answer(request,'And my pulse?');
+  expect(reply.answer).toBe('I could not verify an answer from the available records.');
+ });
+ it('combineLines gives every owed line once, in the fixed order, and nothing else',()=>{
+  expect(combineLines([DIAGNOSIS_LINE,RESULT_LINE],[RESULT_LINE,CORRECTING_LINE])).toEqual([CORRECTING_LINE,RESULT_LINE,DIAGNOSIS_LINE]);
+  expect(combineLines([DIAGNOSIS_LINE],[],['Something the model wrote.'])).toEqual([DIAGNOSIS_LINE]);
+  expect(combineLines()).toEqual([]);expect(combineLines([],[])).toEqual([]);
+ });
+ it('adds no line to a staff answer after a staff result answer',async()=>{
+  const s=setup();s.plan.mockResolvedValue({intent:'records',recordIntent:'summary',query:'vitals'});s.answer.mockResolvedValue('Pulse 80 [1].');
+  s.context.mockResolvedValue({exchanges:[{question:'Hb?',answer:`Hb 12.5 g/dL [1].\n\n${RESULT_LINE}`}],bindings:[binding(LAB)],cited:[binding(LAB)]});
+  const reply=await s.service.answer(request,'Pulse?',staffAccess(s,[VITAL]));
+  expect(reply.answer).toBe('Pulse 80 [1].');
  });
 });

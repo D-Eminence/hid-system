@@ -5,6 +5,13 @@ import type { DatabaseService } from '../../database/database.service';
 import type { IdentityApiService } from '../../integrations/identity-api.service';
 import { ClinicalRepository } from '../shared/clinical.repository';
 import { PatientRecordsService } from './patient-records.service';
+import { decodePatientEntryCursor } from '../patient-entries/patient-entries.query';
+import { importedRecordsSql } from './imported-records.query';
+
+// PATIENT_ENTRIES_ENABLED (0185), off unless a test turns it on.
+let mockEntriesEnabled = false;
+jest.mock('../patient-entries/patient-entries.flag', () => ({ patientEntriesEnabled: () => mockEntriesEnabled }));
+afterEach(() => { mockEntriesEnabled = false; });
 
 const actor = { kind: 'patient', patientId: 'patient-id', accountId: 'account-id', subject: 'subject', sessionId: 'session-id' };
 const request = { actor, correlationId: 'patient-record-test', header: () => undefined } as unknown as HidRequest;
@@ -14,7 +21,8 @@ function setup() {
   const query = jest.fn().mockResolvedValue({ rows: [] });
   const transaction = jest.fn(async (_auth: unknown, _correlation: string, work: (c: PoolClient) => Promise<unknown>) => work({ query } as unknown as PoolClient));
   const recordWithClient = jest.fn().mockResolvedValue(undefined);
-  const run = jest.fn().mockResolvedValue({ encounters: [], notes: [], limit: 50 });
+  const run = jest.fn(async (_context: unknown, _patient: string, _access: string, _event: unknown,
+    operation: (c: PoolClient) => Promise<{ value: unknown }>) => (await operation({ query } as unknown as PoolClient)).value);
   const service = new PatientRecordsService({ withPatientTransaction: transaction } as unknown as DatabaseService,
     { authorizeSelf } as unknown as IdentityApiService, { recordWithClient } as unknown as AuditService,
     { run } as unknown as ClinicalRepository);
@@ -77,6 +85,106 @@ describe('Owning EHR patient and emergency read boundary', () => {
     expect(sql).not.toContain('storage_path');
     expect(sql).not.toContain('author_account_id');
     expect(sql).toContain('v.patient_id=r.patient_id');
+  });
+  it('reads every version of an imported record for the patient, the emergency read and the chart (a card link shows the '
+    + 'current one alone, card-share-records.http.spec.ts)', async () => {
+    const { service, query } = setup();
+    const chart = { purposeOfUse: 'direct-care', facilityId: 'facility' } as DataAccessContext;
+    for (const read of [() => service.self(request), () => service.emergency('patient-id', chart),
+      () => service.imported('patient-id', chart)]) {
+      query.mockClear();
+      await read();
+      expect(query.mock.calls.filter(([sql]) => String(sql).includes('from ehr.imported_medical_records ')))
+        .toEqual([[importedRecordsSql(50, 'all'), ['patient-id']]]);
+    }
+    expect(importedRecordsSql(50, 'all')).not.toContain('v.id=r.current_version_id');
+  });
+  it('answers exactly today\'s keys, and never reads the records patients add, while the setting is off', async () => {
+    const { service, query } = setup();
+    const value = await service.self(request);
+    expect(Object.keys(value).sort()).toEqual(['encounters', 'importedHealthProfile', 'importedRecords', 'limit', 'notes']);
+    expect(query.mock.calls.some(([sql]) => String(sql).includes('patient_entries'))).toBe(false);
+  });
+  it('adds the patient\'s own active entries, newest first, and counts them in the audit, while the setting is on', async () => {
+    mockEntriesEnabled = true;
+    const { service, query, recordWithClient } = setup();
+    const stored = (n: number) => ({ id: `33333333-3333-4333-8333-${String(n).padStart(12, '0')}`, kind: 'medicine',
+      title: `Synthetic medicine ${n}`, facility_name: null, occurred_on: '2026-10-01', notes: 'Twice a day',
+      created_at: new Date('2026-10-01T08:00:00.000Z'), cursor_at: `2026-10-01T08:00:00.${String(n).padStart(6, '0')}Z` });
+    query.mockImplementation(async (sql: string) => ({ rows: sql.includes('from ehr.patient_entries')
+      ? Array.from({ length: 51 }, (_, i) => stored(i)) : [] }));
+    const value = await service.self(request) as Record<string, unknown>;
+    expect(value).toMatchObject({ encounters: [], notes: [], importedRecords: [], importedHealthProfile: null, limit: 50,
+      patientEntriesMore: true, patientEntriesNextBefore: expect.stringMatching(/^[A-Za-z0-9_-]{16,512}$/) });
+    // The cursor continues the list on GET ehr/me/patient-entries?before=, after the 50th entry.
+    expect(decodePatientEntryCursor(value.patientEntriesNextBefore as string, 'patient-id'))
+      .toEqual({ occurredOn: '2026-10-01', createdAt: '2026-10-01T08:00:00.000049Z', id: stored(49).id });
+    expect(value.patientEntries).toHaveLength(50);
+    expect((value.patientEntries as unknown[])[0]).toEqual({ id: stored(0).id, source: 'patient', kind: 'medicine',
+      title: 'Synthetic medicine 0', facilityName: null, occurredOn: '2026-10-01', notes: 'Twice a day',
+      createdAt: '2026-10-01T08:00:00.000Z', documents: [] });
+    const entriesQuery = query.mock.calls.find(([sql]) => String(sql).includes('from ehr.patient_entries'))!;
+    expect(entriesQuery[1]).toEqual(['patient-id', null, null, null]);
+    expect(entriesQuery[0]).toContain("status = 'active'");
+    expect(recordWithClient).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      action: 'ehr.patient.self.records.read', details: expect.objectContaining({ patientEntryCount: 50 }) }));
+  });
+  describe('their photos and files (0187)', () => {
+    const saved = process.env.PATIENT_ENTRY_FILES_ENABLED;
+    afterEach(() => {
+      if (saved === undefined) delete process.env.PATIENT_ENTRY_FILES_ENABLED; else process.env.PATIENT_ENTRY_FILES_ENABLED = saved;
+    });
+    const entryId = '33333333-3333-4333-8333-000000000001';
+    const answers = async (sql: string) => ({ rows: sql.includes('from ehr.patient_entries\n') || sql.includes('from ehr.patient_entries ')
+      ? [{ id: entryId, kind: 'test', title: 'Malaria test', facility_name: null, occurred_on: '2026-10-20', notes: null,
+        created_at: new Date('2026-11-04T09:00:00.000Z'), cursor_at: '2026-11-04T09:00:00.000000Z' }]
+      : sql.includes('from ehr.patient_entry_documents_effective')
+        ? [{ id: 'document-1', entry_id: entryId, original_file_name: 'rdt.jpg', media_type: 'image/jpeg', size_bytes: '2048',
+          status: 'uploaded', scan_status: 'pending', created_at: new Date('2026-11-04T09:01:00.000Z') }] : [] });
+
+    it('lists each record\'s confirmed files and says uploads are served (patientEntryFiles: true) while on', async () => {
+      mockEntriesEnabled = true;
+      process.env.PATIENT_ENTRY_FILES_ENABLED = 'true';
+      const { service, query } = setup();
+      query.mockImplementation(answers);
+      const value = await service.self(request) as Record<string, unknown>;
+      expect(value.patientEntryFiles).toBe(true);
+      expect(Object.keys(value).indexOf('patientEntryFiles')).toBe(Object.keys(value).indexOf('patientEntries') + 1);
+      expect((value.patientEntries as Array<{ documents: unknown[] }>)[0]!.documents).toEqual([{ id: 'document-1',
+        fileName: 'rdt.jpg', mediaType: 'image/jpeg', sizeBytes: 2048, status: 'uploaded', scanStatus: 'pending',
+        createdAt: '2026-11-04T09:01:00.000Z' }]);
+    });
+
+    it.each([[undefined], ['false']])('leaves the flag out, every documents list empty and the files unread while '
+      + 'PATIENT_ENTRY_FILES_ENABLED is off (%s; off is the default)', async (setting) => {
+      mockEntriesEnabled = true;
+      if (setting === undefined) delete process.env.PATIENT_ENTRY_FILES_ENABLED;
+      else process.env.PATIENT_ENTRY_FILES_ENABLED = setting;
+      const { service, query } = setup();
+      query.mockImplementation(answers);
+      const value = await service.self(request) as Record<string, unknown>;
+      expect(value).not.toHaveProperty('patientEntryFiles');
+      expect(value.patientEntries).toEqual([expect.objectContaining({ id: entryId, documents: [] })]);
+      expect(query.mock.calls.some(([sql]) => String(sql).includes('patient_entry_documents'))).toBe(false);
+    });
+
+    it('leaves the flag out while the records patients add are off, whatever the files\' setting', async () => {
+      process.env.PATIENT_ENTRY_FILES_ENABLED = 'true';
+      const { service, query } = setup();
+      const value = await service.self(request) as Record<string, unknown>;
+      expect(value).not.toHaveProperty('patientEntryFiles');
+      expect(value).not.toHaveProperty('patientEntries');
+      expect(query.mock.calls.some(([sql]) => String(sql).includes('patient_entry'))).toBe(false);
+    });
+  });
+  it('never adds them to the emergency read or the imported history read', async () => {
+    mockEntriesEnabled = true;
+    const { service, query } = setup();
+    const emergency = await service.emergency('patient-id', { purposeOfUse: 'emergency', facilityId: 'facility' } as DataAccessContext);
+    expect(emergency).not.toHaveProperty('patientEntries');
+    const imported = await service.imported('patient-id', { purposeOfUse: 'direct-care', facilityId: 'facility' } as DataAccessContext);
+    expect(imported).not.toHaveProperty('patientEntries');
+    expect(query.mock.calls.some(([sql]) => String(sql).includes('patient_entries'))).toBe(false);
   });
 });
 

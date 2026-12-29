@@ -37,6 +37,8 @@ export const PATIENT_FIELDS: Partial<Record<SourceKind, readonly string[]>> = {
   lab_result: ['test', 'codeSystem', 'code', 'specimen', 'resultType', 'numericValue', 'textValue', 'unit', 'referenceRange',
     'recordedFlag', 'revisionKind', 'collectedAt', 'releasedAt', 'verification', 'correctionPending', 'status'],
   profile: ['ageYears', 'sex'],
+  // A record the patient added themselves (0185): what the evidence query reads, nothing more.
+  patient_entry: ['type', 'place', 'date', 'notes'],
 };
 
 /**
@@ -44,17 +46,25 @@ export const PATIENT_FIELDS: Partial<Record<SourceKind, readonly string[]>> = {
  * Codes, test and medicine names, units and dates are never rewritten.
  */
 const FREE_TEXT_FIELDS: Partial<Record<SourceKind, readonly string[]>> = {
-  note: ['text'], document: ['text'], attachment: ['text'],
+  note: ['text'], document: ['text'], attachment: ['text'], patient_entry_document: ['text'],
   import: ['record', 'notes', 'structuredData', 'transcriptionText'],
   import_version: ['record', 'notes', 'structuredData', 'transcriptionText'],
   health_profile: ['medical_notes', 'medicalNotes'],
+  patient_entry: ['place', 'notes'],
 };
-const FREE_TEXT_TITLES = new Set<SourceKind>(['note', 'import', 'import_version']);
+const FREE_TEXT_TITLES = new Set<SourceKind>(['note', 'import', 'import_version', 'patient_entry']);
 
 /*
- * Sensitive tests, conditions and medicines (S4). Until the clinician
- * "Discussed with the patient" mark exists, these are left out of the patient
- * chat outright: hiding is the safe direction. The list is a default for Ola
+ * Sensitive tests, conditions and medicines (S4). A sensitive Lab result (by
+ * its test, its own text or no code, #426; and a critical one; and a corrected
+ * one an earlier released version of which was held) reaches the
+ * patient chat only while a clinician's "Discussed with the patient" mark is
+ * active on its last released version (0180; lab-api says so in
+ * `_discussed`; gatedLabResult); sensitive test requests, requests with no
+ * code, diagnoses and medicines are still left out outright: hiding is the
+ * safe direction. A
+ * mark changes only whether a gated result is read, never which results are
+ * gated: the lists below are unchanged by it. The list is a default for the clinical owner
  * to approve (D7, D10). Fragments use only syntax that means the same in a
  * JavaScript RegExp and a PostgreSQL ARE (letters, digits, [], [^], ?, *, +,
  * {m,n}, |, (?:), and one look-ahead, (?!ydophila)), so the SQL filter and
@@ -387,8 +397,15 @@ export const SENSITIVE_TEST_ONLY_INITIALISMS = ['rvd', 'rvt', 'hei', 'hbsag', 'h
  * "Prenancy", "Pragnancy"), but "Pregnenolone" and "Pregabalin level" are
  * shown; the condition list has 'pregnan[a-z]*' and the misspellings too. A
  * medicine is never read with the test pattern, so "Pregabalin" as a
- * prescription is judged by the medicine list alone.
+ * prescription is judged by the medicine list alone. A record the patient
+ * added (0185) is read with all three lists, whatever its type
+ * (isSensitivePatientEntry), but for SICKLE_CELL_NAME in one of type
+ * diagnosis: there "Sickle cell disease" names the condition, as a
+ * clinician's diagnosis does, while "Sickle cell test" and "Genotype AS" are
+ * still hidden.
  */
+/** "Sickle cell" with or without a word after it, the one name a test and a condition share. */
+const SICKLE_CELL_NAME = 'sickle?[^a-z0-9]*cells?';
 const SENSITIVE_TEST_ONLY_FRAGMENTS = [
   // Pregnancy tests, and "Serum PT" or "Urine PT" (LAB-0027, and a urine pregnancy test). "PT" alone is shown: to every
   // clinician it is prothrombin time ("PT/INR", "PT & APTT", "Clotting screen: PT, APTT"), though the national code
@@ -490,7 +507,7 @@ const SENSITIVE_TEST_ONLY_FRAGMENTS = [
   // sickle cell disease is shown as before (a test word only).
   'geno[^a-z0-9]*typ[a-z]*', 'h(?:a?emoglobin|gb|b)[^a-z0-9]*geno?', 'h(?:a?emoglobin|gb|b)[^a-z0-9]*types?',
   'h(?:a?emoglobin|gb|b)[^a-z0-9]*(?:electro|e[^a-z0-9]*p)',
-  'h(?:a?emoglobin|gb|b)[^a-z0-9]*(?:a[^a-z0-9]*[sc]|s[^a-z0-9]*[sc]|cc)', '(?:as|ss)[^a-z0-9]*(?:ss|sc)', 'sickle?[^a-z0-9]*cells?',
+  'h(?:a?emoglobin|gb|b)[^a-z0-9]*(?:a[^a-z0-9]*[sc]|s[^a-z0-9]*[sc]|cc)', '(?:as|ss)[^a-z0-9]*(?:ss|sc)', SICKLE_CELL_NAME,
   'h(?:a?emoglobin|gb|b)[^a-z0-9]*phenotyp[a-z]*', 'chromosom[a-z]*',
   // Drug screens by the drug's name alone or with test after it: a drug test (or tests, testing), tramadol, codeine,
   // opioid(s), marijuana (or marihuana), Indian hemp, toxicology, cotinine, an alcohol test or blood alcohol, Rohypnol,
@@ -734,6 +751,8 @@ export const SENSITIVE_RANGE_SQL_PATTERN = `(^|[^a-z0-9])(?:${SENSITIVE_RANGE_FR
 const SENSITIVE_RANGE = jsPattern(SENSITIVE_RANGE_FRAGMENTS);
 const SENSITIVE_CONDITION = jsPattern([...SENSITIVE_TEST_FRAGMENTS, ...SENSITIVE_CONDITION_FRAGMENTS]);
 const SENSITIVE_MEDICINE = jsPattern(SENSITIVE_MEDICINE_FRAGMENTS);
+const SENSITIVE_TEST_IN_DIAGNOSIS = jsPattern([...SENSITIVE_TEST_FRAGMENTS, ...SENSITIVE_TEST_ONLY_FRAGMENTS]
+  .filter(fragment => fragment !== SICKLE_CELL_NAME));
 const text = (value: unknown) => typeof value === 'string' ? value : '';
 const LOINC_CODES = new Set<string>(SENSITIVE_LOINC_CODES);
 const LOINC_SYSTEM = new RegExp(LOINC_SYSTEM_SQL_PATTERN, 'i');
@@ -869,12 +888,15 @@ export function isSensitiveDiagnosisCode(code: unknown, codeSystem: unknown): bo
 
 /**
  * A lab request or result with no code: 0166's name-only path, which saves a test with its code and code system both
- * null (LAB_REQUEST_NAME_ONLY_ENABLED). Ola's decision of 7 Dec 2026 (#258, 7496653943) keeps it out of the patient's
- * record chat (both patient queries and this second layer) until 0179's "Discussed with the patient" mark is live,
- * since no name list can foresee every typo, local term or vague name ("Rapid test", "Serology"); 0179 is where this
- * rule is to be relaxed. The two patient queries leave the same rows out (PATIENT_EVIDENCE_QUERY: l.test_code is not
- * null; lab-api: t.code is not null). Nothing else gives a request or a requested test a null or blank code (both were
- * NOT NULL before 0166, the API trims the code and refuses a blank one, and lab-api copies the request's pair), so
+ * null (LAB_REQUEST_NAME_ONLY_ENABLED). The clinical owner's decision of 7 Dec 2026 (#258, 7496653943; #426) keeps it out of the
+ * patient's record chat (both patient queries and this second layer) until 0180's "Discussed with the patient" mark is
+ * live, since no name list can foresee every typo, local term or vague name ("Rapid test", "Serology"); 0180 is where
+ * this rule is relaxed. The clinical owner's call when #426 met 0180 (#258, 8 Dec 2026): a Lab result with no code is held back as a
+ * result with a sensitive name is, and released only while a clinician's mark is active on its last released version
+ * (gatedLabResult, below; lab-api gates it with t.code is null). A request (order) with no code follows what 0180 does
+ * for sensitive requests: it stays out outright (PATIENT_EVIDENCE_QUERY: l.test_code is not null; sensitive(), below),
+ * as a mark is on a result version only. Nothing else gives a request or a requested test a null or blank code (both
+ * were NOT NULL before 0166, the API trims the code and refuses a blank one, and lab-api copies the request's pair), so
  * nothing a patient sees today is hidden by it. A blank or missing code counts as none here, the safe side; the SQL
  * keeps a blank code, which no writer can store (ehr-api trims it, and lab-api's column refuses it), so the two agree
  * on every row that can exist. A routed order still shows its test name on the patient's Sent orders card (another
@@ -882,26 +904,51 @@ export function isSensitiveDiagnosisCode(code: unknown, codeSystem: unknown): bo
  */
 const withoutCode = (f: Record<string, unknown>) => text(f.code).trim() === '';
 
+/**
+ * Whether a record the patient added (0185) stays out of their chat: it names its test, scan, medicine or condition in
+ * its title, whatever type the patient chose, or in its place or notes; the same three lists read all three texts of
+ * every type. One name is read otherwise in a record of type diagnosis: "sickle cell" with no test word after it is the
+ * condition's name there, shown as a clinician's diagnosis of it is (the clinical lead confirms). The name-only rule
+ * above does not apply: no record the patient adds carries a code, so it would leave out every test they add. A photo or
+ * file on such a record (0187) follows it, and is read with the lists itself (isSensitivePatientFile):
+ * patient-attachment-text.service.ts asks both before a file is read by machine, and patientEvidence() before one is
+ * shown.
+ */
+export function isSensitivePatientEntry(entry: { type: unknown; title: unknown; place: unknown; notes: unknown }): boolean {
+  const test = entry.type === 'diagnosis' ? SENSITIVE_TEST_IN_DIAGNOSIS : SENSITIVE_TEST;
+  return [entry.title, entry.place, entry.notes].map(text).some(value => namesSensitive(value, test));
+}
+const namesSensitive = (value: string, test: RegExp = SENSITIVE_TEST) =>
+  test.test(value) || SENSITIVE_CONDITION.test(value) || SENSITIVE_MEDICINE.test(value);
+/** A file's name with its words set apart: "HIVResult2026" and "hivresult" as well as "HIV_result". */
+const fileNameWords = (name: string) => name.replace(/(\p{Ll})(?=\p{Lu})|(\p{L})(?=\p{N})|(\p{N})(?=\p{L})/gu, '$& ')
+  .replace(/(?<=\p{L})(?=(?:results?|tests?|reports?|scans?|labs?|clinic)(?!\p{L}))/giu, ' ');
+/**
+ * Whether a photo or file the patient added to a record of theirs (0187) stays out of their chat by its own name or by
+ * the text a machine read from it, by the same three lists ("HIV result.pdf" on a record titled "Blood test", or a
+ * report that says "HIV 1/2 antibodies: REACTIVE"). The lists read a whole page here, not a name, so an ordinary report
+ * that names one of their words anywhere (a pregnancy row in a reference range) is left out too: the safe side. A word
+ * the machine could not read clearly is not in the text, so it is not seen. The clinical lead confirms.
+ */
+export function isSensitivePatientFile(file: { name: unknown; text?: unknown }): boolean {
+  const name = text(file.name);
+  return [name, fileNameWords(name), text(file.text)].some(value => value !== '' && namesSensitive(value));
+}
+
 function sensitive(record: Evidence): boolean {
   const f = record.fields;
-  if ((record.kind === 'lab_result' || record.kind === 'investigation') && withoutCode(f)) return true;
+  // A request with no code stays out outright, as a sensitive request does.
+  if (record.kind === 'investigation' && withoutCode(f)) return true;
   switch (record.kind) {
-    // A Lab result is also sensitive by its own text (Ola's decision of 7 Dec 2026, #258, 7496653943): its value's text
-    // or its specimen type matching the test list ("Rapid test" with "HIV-1/2 antibodies: REACTIVE", "Infant PCR" on a
-    // DBS specimen), and since her call 2 for round 2 its unit or reference range, which reach the patient too
-    // (PATIENT_FIELDS) and are free text as well ("Non-reactive (HIV-1/2)" as a range). lab-api's patient query leaves
-    // the same results out. A request carries none of these. The whole test list is read in the value, specimen and
-    // unit, so a few ordinary words hide a result too ("P 24%" in a differential reads as p24, "Hb as expected" as Hb
-    // AS): the safe side, which Ola kept. The reference range is read without the pregnancy words since her call 2 for
-    // round 3 (SENSITIVE_RANGE), so an Hb, TSH or prolactin range with a pregnancy row ("Women (non-pregnant): 12-16
-    // g/dL") no longer hides the result; a range with HIV, hepatitis or any other word of the list still does.
-    case 'lab_result': return isSensitiveTest(f.test, f.code, f.codeSystem) || isSensitiveTest(record.title)
-      || isSensitiveTest(f.textValue) || isSensitiveTest(f.specimen) || isSensitiveTest(f.unit) || SENSITIVE_RANGE.test(text(f.referenceRange));
+    // A Lab result is judged by gatedLabResult() in excluded(), with the clinician's mark.
     case 'investigation': return isSensitiveTest(f.test, f.code, f.codeSystem) || isSensitiveTest(record.title);
     // The display text is checked whatever the code system (ICD-10, ICD-11, SNOMED CT, local); ICD-10 and ICD-11 codes as well.
     case 'diagnosis': return SENSITIVE_CONDITION.test(text(f.condition)) || SENSITIVE_CONDITION.test(record.title)
       || isSensitiveDiagnosisCode(f.code, f.codeSystem);
     case 'prescription': return SENSITIVE_MEDICINE.test(text(f.medication)) || SENSITIVE_MEDICINE.test(record.title);
+    case 'patient_entry': return isSensitivePatientEntry({ type: f.type, title: record.title, place: f.place, notes: f.notes });
+    // A photo or file on such a record (0187): by its own name and text, and with its record (patientEvidence).
+    case 'patient_entry_document': return isSensitivePatientFile({ name: record.title, text: f.text });
     default: return false;
   }
 }
@@ -1031,9 +1078,43 @@ function excluded(record: Evidence): boolean {
       if (!ALLOWED_ORDER_STATUSES.has(text(f.status)) || f._encounterStatus !== 'completed') return true; break;
     case 'note': if (f._encounterStatus !== 'completed') return true; break;
     case 'encounter': if (f.status !== 'completed') return true; break;
+    // A sensitive test (by its name or code, its own text, or no code: #426), a critical result, or a corrected one an
+    // earlier released version of which was held, is shown only
+    // while a clinician's "Discussed with the patient" mark is active on its last released version (0180; the clinical owner's
+    // call of 8 Dec 2026, #258): lab-api says so in `_discussed` (true, and nothing else, is a mark), which
+    // internal() then strips. lab-api reads only results from a finished visit, and gates them the same way; an
+    // older lab-api image sends no `_discussed`, so this holds them.
+    case 'lab_result': return gatedLabResult(record) && f._discussed !== true;
     default: break;
   }
   return sensitive(record);
+}
+/**
+ * What holds a Lab result back until a clinician's mark (0180, D-B), judged on what lab-api sends of its last released
+ * version: a sensitive test, or a critical result. A test is sensitive by its name, code or LOINC code (as before
+ * 0180), and since the clinical owner's decision of 7 Dec 2026 (#258, 7496653943; #426) by the result's own text, or by having no code
+ * (withoutCode, above). Its own text: its value's text or its specimen type matching the test list ("Rapid test" with
+ * "HIV-1/2 antibodies: REACTIVE", "Infant PCR" on a DBS specimen), and since her call 2 for round 2 its unit or
+ * reference range, which reach the patient too (PATIENT_FIELDS) and are free text as well ("Non-reactive (HIV-1/2)" as
+ * a range). lab-api's patient query gates the same results. A request carries none of these. The whole test list is
+ * read in the value, specimen and unit, so a few ordinary words hold a result back too ("P 24%" in a differential
+ * reads as p24, "Hb as expected" as Hb AS): the safe side, which the clinical owner kept. The reference range is read without the
+ * pregnancy words since her call 2 for round 3 (SENSITIVE_RANGE), so an Hb, TSH or prolactin range with a pregnancy
+ * row ("Women (non-pregnant): 12-16 g/dL") does not hold the result back; a range with HIV, hepatitis or any other
+ * word of the list still does. The clinical owner's call when #426 met 0180 (#258, 8 Dec 2026): each of these is released by a mark,
+ * as a sensitive name is, and none is released without one; the critical-result gate is unchanged.
+ *
+ * A corrected result keeps its hold (0180, D-B): lab-api, which alone reads the earlier released versions, says in
+ * `_earlierHeld` whether one of them was held by its own text or flag, and then this version needs a mark too, though it
+ * is itself neither. A correction that does not say (an older lab-api image) is held; an original has no earlier
+ * version. Its mark given, it carries the talk-to-your-doctor line every result does (RESULT_LINE).
+ */
+function gatedLabResult(record: Evidence): boolean {
+  const f = record.fields;
+  const earlierHeld = f._earlierHeld === true || (f._earlierHeld !== false && f.revisionKind !== 'original');
+  return earlierHeld || withoutCode(f) || isSensitiveTest(f.test, f.code, f.codeSystem) || isSensitiveTest(record.title)
+    || isSensitiveTest(f.textValue) || isSensitiveTest(f.specimen) || isSensitiveTest(f.unit) || SENSITIVE_RANGE.test(text(f.referenceRange))
+    || f.recordedFlag === 'critical_candidate';
 }
 
 /** The patient's Health ID profile as the chat may see it: age and sex only. */
@@ -1043,8 +1124,12 @@ export function profileFields(profile: PatientProfileInput, today: Date) {
 
 export function patientEvidence(records: Evidence[], profile: PatientProfileInput, today: Date): Evidence[] {
   const result: Evidence[] = [];
+  // A photo or file the patient added (0187) is shown only with the record it is on: left out when that record is left
+  // out, and when it is not in this snapshot at all (removed meanwhile, or beyond the snapshot's page limit). Its own
+  // name and text can leave it out as well (sensitive).
+  const entries = new Set(records.filter(r => r.kind === 'patient_entry' && !excluded(r)).map(r => r.id));
   for (const record of records) {
-    if (excluded(record)) continue;
+    if (excluded(record) || (record.kind === 'patient_entry_document' && !entries.has(text(record.fields._entryId)))) continue;
     let fields = internal(record.fields);
     let { title, provenance, quality } = record;
     const allowed = PATIENT_FIELDS[record.kind];
@@ -1056,6 +1141,8 @@ export function patientEvidence(records: Evidence[], profile: PatientProfileInpu
     if (record.kind === 'lab_result' && fields.correctionPending !== true) { delete fields.correctionPending; delete fields.status; }
     if (record.kind === 'document') title = 'Clinical document';
     if (record.kind === 'attachment') title = 'Imported document';
+    // A file the patient added (0187): its name never reaches the chat.
+    if (record.kind === 'patient_entry_document') title = 'File you added';
     for (const key of FREE_TEXT_FIELDS[record.kind] ?? []) if (Object.hasOwn(fields, key)) fields[key] = redactIdentifiers(fields[key], profile);
     if (FREE_TEXT_TITLES.has(record.kind)) title = redactIdentifiers(title, profile);
     const rebuilt = evidence({ kind: record.kind, id: record.id, version: record.version, title, recordedAt: record.recordedAt,

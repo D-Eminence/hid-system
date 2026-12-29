@@ -51,4 +51,52 @@ describe('EHR production database transport', () => {
     process.env.AI_ENABLED = 'false'; delete process.env.ANTHROPIC_API_KEY; resetEnvironmentForTests();
     expect(getEnvironment().AI_ENABLED).toBe(false);
   });
+
+  it('keeps the records patients add on unless PATIENT_ENTRIES_ENABLED is exactly false', () => {
+    Object.assign(process.env, { NODE_ENV: 'test', DATABASE_URL: 'postgresql://synthetic:test@localhost/hid',
+      CORS_ORIGINS: 'https://app.example', STORAGE_MODE: 'disabled' });
+    delete process.env.PATIENT_ENTRIES_ENABLED; resetEnvironmentForTests();
+    expect(getEnvironment().PATIENT_ENTRIES_ENABLED).toBe(true);
+    process.env.PATIENT_ENTRIES_ENABLED = 'false'; resetEnvironmentForTests();
+    expect(getEnvironment().PATIENT_ENTRIES_ENABLED).toBe(false);
+    process.env.PATIENT_ENTRIES_ENABLED = 'true'; resetEnvironmentForTests();
+    expect(getEnvironment().PATIENT_ENTRIES_ENABLED).toBe(true);
+    for (const value of ['yes', '1', 'TRUE', '0', 'FALSE', '']) {
+      process.env.PATIENT_ENTRIES_ENABLED = value; resetEnvironmentForTests();
+      expect(() => getEnvironment()).toThrow();
+    }
+  });
+
+  it('serves card links by default (the owner\'s decision of 4 Nov 2026, after legal approval); false switches them off', () => {
+    Object.assign(process.env, { NODE_ENV: 'test', DATABASE_URL: 'postgresql://synthetic:test@localhost/hid',
+      CORS_ORIGINS: 'https://app.example', STORAGE_MODE: 'disabled' });
+    delete process.env.CARD_LINKS_ENABLED; resetEnvironmentForTests();
+    expect(getEnvironment().CARD_LINKS_ENABLED).toBe(true);
+    process.env.CARD_LINKS_ENABLED = 'true'; resetEnvironmentForTests();
+    expect(getEnvironment().CARD_LINKS_ENABLED).toBe(true);
+    process.env.CARD_LINKS_ENABLED = 'false'; resetEnvironmentForTests();
+    expect(getEnvironment().CARD_LINKS_ENABLED).toBe(false);
+    for (const value of ['yes', '1', 'TRUE', '0', 'FALSE', '']) {
+      process.env.CARD_LINKS_ENABLED = value; resetEnvironmentForTests();
+      expect(() => getEnvironment()).toThrow();
+    }
+  });
+
+  it('keeps photos and files on the records patients add off unless PATIENT_ENTRY_FILES_ENABLED is exactly true', () => {
+    Object.assign(process.env, { NODE_ENV: 'test', DATABASE_URL: 'postgresql://synthetic:test@localhost/hid',
+      CORS_ORIGINS: 'https://app.example', STORAGE_MODE: 'disabled' });
+    delete process.env.PATIENT_ENTRIES_ENABLED;
+    // Off by default: patients' uploads wait for the written approval. Text entries keep their own switch, on.
+    delete process.env.PATIENT_ENTRY_FILES_ENABLED; resetEnvironmentForTests();
+    expect(getEnvironment().PATIENT_ENTRY_FILES_ENABLED).toBe(false);
+    expect(getEnvironment().PATIENT_ENTRIES_ENABLED).toBe(true);
+    process.env.PATIENT_ENTRY_FILES_ENABLED = 'true'; resetEnvironmentForTests();
+    expect(getEnvironment().PATIENT_ENTRY_FILES_ENABLED).toBe(true);
+    process.env.PATIENT_ENTRY_FILES_ENABLED = 'false'; resetEnvironmentForTests();
+    expect(getEnvironment().PATIENT_ENTRY_FILES_ENABLED).toBe(false);
+    for (const value of ['yes', '1', 'TRUE', '0', 'FALSE', '']) {
+      process.env.PATIENT_ENTRY_FILES_ENABLED = value; resetEnvironmentForTests();
+      expect(() => getEnvironment()).toThrow();
+    }
+  });
 });
