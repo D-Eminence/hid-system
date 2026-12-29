@@ -735,8 +735,8 @@ describe('the patient\'s own allergies until their first save: what their old He
     await expect(create(null)).resolves.toBeDefined();
   });
 
-  it.each([null, '', '  \n ', '-', '?', 'None', 'none.', 'NIL', 'NKDA', 'N/A', 'Unknown', 'No known allergy', 'Nothing',
-    'No  known allergies', 'None, N/A', 'No known food or drug allergies'])(
+  it.each([null, '', '  \n ', '-', '?', 'None', 'none.', 'NIL', 'NKDA', 'N/A', 'No known allergy', 'Nothing',
+    'No  known allergies', 'Allergies: none', 'No known food or drug allergies'])(
     'reads an old %j as nothing reported, never as "no known allergies"', async (text) => {
       const { client, allergies } = services(old(text));
       expect((await allergies.list(context, patientId, false)).patientReported)
@@ -745,10 +745,11 @@ describe('the patient\'s own allergies until their first save: what their old He
         .toEqual({ source: 'patient_reported', allergies: null, updatedAt: null, fromOldHealthId: false });
     });
 
-  it('keeps an old text that says "none" and names an allergy whole', async () => {
-    const { client } = services(old('None at first, now penicillin'));
-    expect((await patientReportedAllergies(client as never, patientId)).text).toBe('None at first, now penicillin');
-  });
+  it.each(['None at first, now penicillin', 'Food allergies - NKDA', 'Food allergy na', 'Unknown', '[ ] No known allergies'])(
+    'keeps an old %j whole: it names an allergy, or may', async (text) => {
+      const { client } = services(old(text));
+      expect((await patientReportedAllergies(client as never, patientId)).text).toBe(text);
+    });
 
   it('leaves the patient\'s own saved "None" as they wrote it', async () => {
     const { client } = services(own('None', false));

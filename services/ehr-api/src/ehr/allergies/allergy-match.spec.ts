@@ -1,4 +1,6 @@
-import { allergyTerms, isNoKnownAllergy, saysNoAllergy, matchAllergies, near, type AllergyForCheck } from './allergy-match';
+import {
+  allergyTerms, isNoKnownAllergy, saysNoAllergy, matchAllergies, near, OLD_TEXTS_THAT_SAY_NONE, type AllergyForCheck,
+} from './allergy-match';
 
 const recorded = (substance: string, id = '123e4567-e89b-42d3-a456-426614174010'): AllergyForCheck =>
   ({ source: 'recorded', id, substance, reaction: 'Rash', severity: 'moderate' });
@@ -335,57 +337,95 @@ describe('allergy matching (0117)', () => {
   });
 
   describe('saysNoAllergy: an old Health ID text that only says "none"', () => {
-    it.each(['', ' \n ', '\u200b', '\ufeff \u200e', '-', '--', '?', '...', 'None', 'none.', 'NONE!', 'none?', '(none)', '- none', 'None -', 'Nil', 'nill', 'No',
-      'Nope', 'NKDA', 'N.K.D.A.', 'n.k.d.a', 'NKA', 'NKFA', 'N/A', 'n / a', 'N.A.', 'NA', 'null', 'undefined', 'false', '0', 'Unknown',
-      'Not known', 'None known', 'nil known', 'None reported', 'None that I know of', 'None that I am aware of', 'Not that I know of',
-      'None at this time', 'None at the moment', 'None currently', 'Nothing', 'Not applicable',
-      'No allergies', 'No  known allergies', 'No\u00a0known allergies', 'No known allergy', 'no allergies known', 'No alergies',
-      'No any allergy', 'No history of allergies', 'Denies allergies', 'Patient denies any drug allergies',
-      'No drug allergies', 'No known food allergies', 'No known food or drug allergies', 'No known drug/food allergies',
-      'No food & drug allergies', 'No food and/or drug allergies', 'No known medical allergies',
-      'no known medication allergies', 'No known allergies at this time', 'No known allergies to any medication', 'I have no allergies',
-      'I have no known allergies.', 'I don\'t have any allergies', 'I don’t have any known drug allergies', 'I do not have allergies',
-      'Not allergic', 'I am not allergic to anything', 'I\'m not allergic to anything', 'Non-allergic', 'No known drug reactions',
-      'No known drug allergies (NKDA)', 'NKDA - no known drug allergies', 'NKA (no known allergies)',
-      'Allergies: none', 'Allergies none', 'Allergy - nil', 'Allergies: No known drug allergies', 'Allergies: no allergies', 'No known adverse drug reactions.',
-      'Drug allergies: nil', 'Drug allergy nil',
-      'Drug allergy: none known', 'Drug: nil, Food: nil', 'Drug allergy - none. Food allergy - none.',
-      'None, N/A', 'N/A, N/A', 'None/NKDA', 'None\nNKDA', 'NKDA, no food allergies'])(
-      'takes %j for a "none"', (text) => expect(saysNoAllergy(text)).toBe(true));
+    /** The whole list, spelled out: a text can't join it without somebody reading it here. */
+    it('takes these texts for a "none", and no other', () => {
+      const labelled = ['allergies', 'allergy', 'drug allergies', 'drug allergy'].flatMap((label) =>
+        ['none', 'none known', 'nil', 'no', 'nka', 'nkda'].flatMap((answer) => [`${label}: ${answer}`, `${label} ${answer}`]));
+      expect([...OLD_TEXTS_THAT_SAY_NONE].filter((text) => !labelled.includes(text))).toEqual([
+        // Nothing was written.
+        '', '-', '--', '\u2013', '\u2014', '.', '..', '?', 'null', 'undefined',
+        // One word.
+        'none', 'nil', 'nill', 'no', 'nope', 'nothing', 'na', 'n/a', 'n / a', 'n.a', 'not applicable', 'nka', 'n.k.a', 'nkda',
+        'n.k.d.a', 'none known', 'nil known', 'none reported', 'none that i know of', 'none that i am aware of', 'not that i know of',
+        // No allergy at all.
+        'no allergy', 'no allergies', 'no any allergy', 'no known allergy', 'no known allergies', 'no allergies known',
+        'nil allergies', 'nil known allergies', 'no history of allergy', 'no history of allergies', 'no known allergies (nka)',
+        'nka (no known allergies)',
+        // None to drugs, which is what NKDA says too.
+        'no drug allergy', 'no drug allergies', 'no known drug allergy', 'no known drug allergies', 'nil known drug allergies',
+        'no known medicine allergies', 'no known medication allergies', 'no known drug allergies (nkda)',
+        'nkda (no known drug allergies)', 'no drug or food allergies', 'no food or drug allergies', 'no known drug or food allergies',
+        'no known food or drug allergies', 'no known drug and food allergies', 'no known food and drug allergies',
+        'no known drug/food allergies', 'no known food/drug allergies',
+        // In the patient's own voice.
+        'not allergic', 'not allergic to anything', 'i am not allergic', 'i am not allergic to anything',
+        'im not allergic to anything', 'i have no allergy', 'i have no allergies', 'i have no known allergies',
+        'i dont have allergies', 'i dont have any allergy', 'i dont have any allergies', 'i do not have allergies',
+        'i do not have any allergies',
+        // With the form's own words before it: "Allergies: none", "Drug allergy nil".
+        'allergies: na', 'allergies: n/a', 'allergies: no known allergies', 'allergies: no known drug allergies',
+        'known allergies: none', 'known allergies: nil', 'known drug allergies: none', 'known drug allergies: nil',
+        'known drug allergies: nkda',
+      ]);
+      expect(labelled.every((text) => OLD_TEXTS_THAT_SAY_NONE.has(text))).toBe(true);
+      for (const text of OLD_TEXTS_THAT_SAY_NONE) expect([text, saysNoAllergy(text)]).toEqual([text, true]);
+    });
+
+    it('is a none only as a whole: one more word before it or after it, and it is shown', () => {
+      const more = ['penicillin', 'peanuts', 'food', 'food allergy', 'yes', 'but', 'except', 'unknown', 'reaction', 'rash', '+', '\u2713', '*', '\ud83e\udd5c'];
+      for (const text of [...OLD_TEXTS_THAT_SAY_NONE].filter((one) => one !== '')) {
+        for (const word of more) {
+          for (const joined of [`${text} ${word}`, `${word} ${text}`, `${text}, ${word}`, `${text}. ${word}`, `${text}\n${word}`, `${word}\n${text}`,
+            `${word}: ${text}`, `${text}: ${word}`, `${text}/${word}`, `${word} - ${text}`, `${text} (${word})`]) {
+            expect([joined, saysNoAllergy(joined)]).toEqual([joined, false]);
+          }
+        }
+      }
+    });
+
+    it.each([' \n ', '\u200b', '\ufeff \u200e', '...', 'None', 'none.', 'NONE', ' None \n', 'NKDA', 'N.K.D.A.', 'n.k.d.a', 'N/A', 'N.A.',
+      'No Known Allergies', 'No  known allergies', 'No\u00a0known allergies', 'No known allergies.', 'I have no known allergies.',
+      'I don\'t have any allergies', 'I don\u2019t have any allergies', 'I\'m not allergic to anything', 'No known drug allergies (NKDA)',
+      'Allergies: none', 'Allergies : None', 'ALLERGIES:NIL', 'Allergy - nil', 'Allergy \u2013 nil', 'Allergies none', 'Drug allergy: NKDA', 'Allergies: NKDA'])(
+      'takes %j for a "none", however it is typed', (text) => expect(saysNoAllergy(text)).toBe(true));
 
     it.each(['Penicillin', 'No penicillin', 'none except penicillin', 'nil. penicillin', 'no; penicillin', 'N/A penicillin',
       'None at first, now penicillin', 'No known allergies except Septrin', 'No known drug allergies. Food: groundnuts',
       'Not allergic to penicillin', 'not allergic to drugs, only to eggs', 'No latex', 'Drug allergy', 'Food allergies',
       'Drug allergy: yes', 'No drug allergies. Food allergies', 'No drug allergies\nFood allergies', 'Allergic to food, not drugs',
-      'No other allergies', 'Unknown drug', 'I don\'t know', 'Not sure', 'Yes', 'Y', '+', '+++', '✓', '🥜', 'no 🥜', '102', 'E102',
-      'NSAIDs', 'Nuts', 'Nitrates', 'NAN', 'Пенициллин', 'بنسلين', 'አይ', 'Babu', 'Ko si'])(
+      'No other allergies', 'Unknown drug', 'I don\'t know', 'Not sure', 'Yes', 'Y', '+', '+++', '\u2713', '\ud83e\udd5c', 'no \ud83e\udd5c', '102', 'E102',
+      'NSAIDs', 'Nuts', 'Nitrates', 'NAN', 'NaCl', 'K', '\u041f\u0435\u043d\u0438\u0446\u0438\u043b\u043b\u0438\u043d', '\u0628\u0646\u0633\u0644\u064a\u0646', 'Babu', 'Ko si', 'No ????', '????', '/', '*'])(
       'keeps %j as the patient\'s own words', (text) => expect(saysNoAllergy(text)).toBe(false));
 
-    it.each(['Medicine: not known', 'Medicine not known', 'Drug unknown', 'Drug allergy (unknown)', 'Drug allergy: unknown',
-      'Food: unknown', 'Food allergy - unknown', 'Allergy: not known', 'Allergies unknown', 'Unknown allergy', 'Allergy. Unknown.',
-      'Known drug allergy: unknown', 'Drugs: no. Foods: unknown'])(
-      'keeps %j: allergic, and it isn\'t known to what', (text) => expect(saysNoAllergy(text)).toBe(false));
+    it.each(['Food allergies - NKDA', 'Food allergies NKDA', 'Food allergy: NKDA', 'Food/NKDA', 'Environmental allergies NKDA', 'Drug and food allergies: NKDA',
+      'Drug allergy: NKFA', 'Drug allergy NKFA', 'Medicines: NKFA', 'Known allergy: NKDA', 'Known allergies NKFA', 'NKDA - food allergy',
+      'NKDA (food allergies)', 'NKDA food allergy', 'NKFA', 'Allergies: NKFA', 'No known food allergies', 'No environmental allergies'])(
+      'keeps %j: NKDA speaks of drugs only, and NKFA of food only', (text) => expect(saysNoAllergy(text)).toBe(false));
 
-    it.each(['Non-drug allergies', 'Non drug allergies', 'Non-food allergies', 'Non-medication allergies',
-      'Non-allergic reaction to drugs', 'Not drug allergies', 'No drug, food allergy'])(
+    it.each(['Unknown', 'Not known', 'Medicine: not known', 'Drug allergy (unknown)', 'Drug allergy: unknown', 'Food allergy - unknown', 'Allergies unknown',
+      'Known drug allergy: unknown', 'Drug allergy: nothing known', 'Known drug allergy: N/A', 'Food allergy na', 'Drug allergy na', 'Allergies na'])(
+      'keeps %j: it may be an allergy, and it isn\'t known to what', (text) => expect(saysNoAllergy(text)).toBe(false));
+
+    it.each(['Non-drug allergies', 'Non-food allergies', 'Not drug allergies', 'No drug, food allergy', 'Non-allergic reaction to drugs',
+      'Allergy: no drug allergy', 'Known allergy: no drug allergy', 'Food allergy: no drug allergy', 'Drug allergy: no food allergy'])(
       'keeps %j: allergic, but to something else', (text) => expect(saysNoAllergy(text)).toBe(false));
 
-    it.each(['Known allergy: no reaction', 'Known allergy - no reaction yet', 'Allergy - no known reaction', 'Allergy: no drug reaction',
-      'Known allergy: no drug allergy', 'Allergy: no drug allergy', 'Known allergies / no known drug allergies', 'No reaction',
-      'No reaction for now', 'No reactions at the moment', 'Unknown: no reaction', 'Unknown, no reaction', 'Unknown. No drug allergy'])(
-      'keeps %j: it may be an allergy without a reaction now, or not to a drug', (text) => expect(saysNoAllergy(text)).toBe(false));
+    it.each(['Known allergy: no reaction', 'Allergy - no known reaction', 'No reaction', 'No recorded reaction', 'No reaction for now', 'No allergies at the moment',
+      'Not allergic at the moment', 'Known allergy: nothing yet', 'Known allergy - none yet', 'Patient denies recorded drug allergy'])(
+      'keeps %j: it may be an allergy that is quiet now, or that the patient disputes', (text) => expect(saysNoAllergy(text)).toBe(false));
 
-    it.each(['No\nFood allergy', 'Nil\nDrug allergy', 'No (food allergy)', 'No - food allergy', 'No/food allergy', 'No, food allergy',
-      'No: drug allergy', 'No known\nallergies', 'Drug allergy: no food allergy', 'Food allergy: no drug allergy', 'Drug allergy\nNo',
-      'No. Allergic to food', 'No allergic to food', 'No known allergies: no', 'No allergies? No', 'No known allergies = false',
-      'Denies allergies: no', 'No known allergies: nope', 'Not allergic? Nope', 'No allergies? No at the moment'])(
-      'keeps %j: the "no" may not belong to that allergy', (text) => expect(saysNoAllergy(text)).toBe(false));
+    it.each(['Non-NKDA', 'False: NKDA', 'No known allergies: no', 'No known allergies: N/A', 'NKDA: nil', 'No allergies? No', 'No known allergies = false',
+      '[ ] No known allergies', 'NKDA ( )', 'No known allergies: ____', 'Food allergy / none', 'Drug/no', 'Allergies =/= none', 'Allergy \u2116', 'No\nFood allergy',
+      'Nil\nDrug allergy', 'Drug allergy\nNo', 'No known\nallergies', 'No (food allergy)', 'No - food allergy', 'No, food allergy', 'No allergic to food', 'NKDA*'])(
+      'keeps %j: the "none" may be denied, unticked or of something else', (text) => expect(saysNoAllergy(text)).toBe(false));
 
-    it('never takes a long text for a "none", and answers a very long one at once', () => {
-      expect(saysNoAllergy('none, '.repeat(40))).toBe(false);
+    it.each(['None at the moment', 'Patient denies any drug allergies', 'No food and/or drug allergies', 'Drug: nil, Food: nil', 'Known allergies: NKDA', 'None, N/A'])(
+      'shows %j as written, a rarer way to say none: that harms nobody', (text) => expect(saysNoAllergy(text)).toBe(false));
+
+    it('answers a very long text at once', () => {
       expect(saysNoAllergy(' '.repeat(5000))).toBe(true);
       const started = Date.now();
-      for (const text of ['no known drug and food '.repeat(5000), 'n.'.repeat(50_000), 'none '.repeat(39), `${'drug '.repeat(38)}x`]) {
+      for (const text of ['no known drug and food '.repeat(5000), 'n.'.repeat(50_000), `${' '.repeat(50_000)}x`, `x${' '.repeat(50_000)}`, ' - '.repeat(20_000)]) {
         expect(saysNoAllergy(text)).toBe(false);
       }
       expect(Date.now() - started).toBeLessThan(200);
