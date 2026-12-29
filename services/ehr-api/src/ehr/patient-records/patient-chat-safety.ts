@@ -29,10 +29,15 @@ export function isCorrectionPending(source: Pick<Evidence,'kind'|'version'> & { 
  * "RVS non-reactive"), a test written as it is reported ("Hb 9.2", "PCV 30%"),
  * or a value with a laboratory unit ("9.2 g/dL", "5.4 mmol/L").
  */
-const RESULT_TEXT = new RegExp([
+const RESULT_WORDS = [
   String.raw`\b(?:lab|laboratory|results?|lab_results?|test_results?|investigations?|genotype|blood[ _-]?group)\b`,
   String.raw`\b(?:positive|negative|reactive|non-reactive|detected|not detected)\b`,
   String.raw`\b(?:hb|pcv|wbc|fbs|rbs|fbc|mrdt|mp|hba1c|e\/?u\/?cr|lft|urinalysis|widal|esr|crp|ogtt|rdt)\b`,
+];
+/** The words alone, without a value and its unit, which on a medicine is its strength ("Amoxicillin 5% gel"). */
+const RESULT_WORDS_ONLY = new RegExp(RESULT_WORDS.join('|'), 'i');
+const RESULT_TEXT = new RegExp([
+  ...RESULT_WORDS,
   String.raw`\d(?:\.\d+)?\s*(?:g\/dl|mg\/dl|mmol\/l|µmol\/l|umol\/l|iu\/l|u\/l|mg\/l|g\/l|ng\/ml|miu\/ml|cells\/|\/hpf|\/µl|\/ul|%)`,
 ].join('|'), 'i');
 /** Imported health profile fields that are results (genotype, blood group). */
@@ -40,14 +45,20 @@ const RESULT_FIELDS = /^(?:genotype|blood[_ ]?group|bloodgroup)$/i;
 /**
  * Does a cited source give the patient a result? A released lab result does.
  * So does an imported health profile holding a genotype or blood group, and an
- * imported record, a scanned document or a note that states one.
+ * imported record, a scanned document or a note that states one. A test or a
+ * scan the patient added themselves (0185) always does, as few patients write
+ * a value with its unit ("Blood pressure 180/110", "high creatinine"); a
+ * medicine they added does by its words, never by its strength alone. The
+ * clinical lead confirms.
  */
 export function givesResult(source: Cited): boolean {
   if (source.kind === 'lab_result') return !isCorrectionPending(source);
   if (source.kind === 'health_profile' && Object.entries(source.fields ?? {})
     .some(([key, value]) => RESULT_FIELDS.test(key) && value !== null && value !== undefined && String(value).trim() !== '')) return true;
+  const added = source.kind === 'patient_entry' ? source.fields?.type : undefined;
+  if (added === 'test' || added === 'imaging') return true;
   if (['import','import_version','document','attachment','note','health_profile','patient_entry','patient_entry_document'].includes(source.kind)) {
-    return RESULT_TEXT.test(source.content ?? JSON.stringify(source.fields ?? {}));
+    return (added === 'medicine' ? RESULT_WORDS_ONLY : RESULT_TEXT).test(source.content ?? JSON.stringify(source.fields ?? {}));
   }
   return false;
 }

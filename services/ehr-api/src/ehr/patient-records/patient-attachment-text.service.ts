@@ -11,7 +11,7 @@ import type { HidRequest } from '../../common/request-context';
 import { evidence,type Evidence } from './patient-evidence.types';
 import { DomainProblem } from '../../common/problem';
 import type { EvidenceAudience } from './patient-evidence.query';
-import { isSensitivePatientEntry } from './patient-evidence.policy';
+import { isSensitivePatientEntry,isSensitivePatientFile } from './patient-evidence.policy';
 import { patientEntryFilesEnabled } from '../patient-entries/patient-entry-files.flag';
 
 const BASE_ATTACHMENT_TEXT_QUERY=`with files as (select 'attachment' kind,null::uuid facility_id,f.id,f.patient_id,f.source_created_at,
@@ -59,23 +59,25 @@ const PATIENT_FILE_BRANCH=`
  where d.patient_id=$1 and d.status='available'`;
 /**
  * The record each such file is on (0185), read beside it, so a file follows
- * its record (followsRecord) and takes the date the patient gave for it. They
+ * its record (servedToPatient) and takes the date the patient gave for it. They
  * are ordered after every other document: read() takes the first 8 and
  * prepare() the first 2, so, as in the answer itself, what the patient added
  * only takes the room the others leave.
  */
-const PATIENT_FILES_END=`) select files.*,entry.* from files left join lateral(select pe.id entry_id,pe.title entry_title,
+const PATIENT_FILES_END=`) select files.*,entry.* from files left join lateral(select pe.id entry_id,pe.kind entry_type,pe.title entry_title,
  pe.facility_name entry_place,pe.notes entry_notes,(pe.occurred_on::timestamp at time zone 'UTC') entry_date
  from ehr.patient_entry_documents f join ehr.patient_entries pe on pe.id=f.entry_id and pe.patient_id=f.patient_id and pe.status='active'
  where files.kind='patient_entry_document' and f.id=files.id) entry on true where`;
 const PATIENT_FILES_ORDER=`order by (kind='patient_entry_document'),source_created_at desc,kind,id desc limit 201`;
 /**
  * A file the patient added (0187) follows the record it is on: when that record stays out of the patient's chat, or is
- * not there to ask, the file is neither sent for machine reading, nor read, nor counted as still to be read. Every
- * other document is always kept here.
+ * not there to ask, or when the file's own name or the text read from it so far keeps it out, the file is neither sent
+ * for machine reading, nor read, nor counted as still to be read. Every other document is always kept here.
  */
-const followsRecord=(row:Record<string,unknown>)=>row.kind!=='patient_entry_document'
-  ||(typeof row.entry_id==='string'&&!isSensitivePatientEntry({title:row.entry_title,place:row.entry_place,notes:row.entry_notes}));
+const servedToPatient=(row:Record<string,unknown>)=>row.kind!=='patient_entry_document'
+  ||(typeof row.entry_id==='string'
+    &&!isSensitivePatientEntry({type:row.entry_type,title:row.entry_title,place:row.entry_place,notes:row.entry_notes})
+    &&!isSensitivePatientFile({name:row.title,text:row.extracted_text}));
 /** How each kind's machine reading is labelled for the chat. */
 export const ATTACHMENT_PROVENANCE: Readonly<Record<string,string>> = {
   document: 'Machine extracted clinical document; not clinician verified',
@@ -122,7 +124,7 @@ export class PatientAttachmentTextService {
   async read(request:HidRequest,signal?:AbortSignal,ids?:readonly string[],access:AttachmentAccess=this.selfAccess()):Promise<{records:Evidence[];pending:number;complete:boolean}> {
     const auth=await access.authorize(request);
     const listed=await access.transaction(auth,request.correlationId,async client=>(await client.query(access.query,[auth.patientId,ids??null])).rows);
-    const rows=listed.filter(followsRecord);
+    const rows=listed.filter(servedToPatient);
     const eligible=rows.slice(0,200).filter(r=>r.scan_result==='clean'&&['ready','partial'].includes(r.status)&&r.extracted_text);
     const limit=ids?64:8;
     if(ids&&ids.length>64)throw new DomainProblem(409,'CHAT_CONTEXT_TOO_LARGE','Please start a new conversation to narrow the document context');
@@ -151,7 +153,7 @@ export class PatientAttachmentTextService {
   async prepare(request:HidRequest,signal:AbortSignal,access:AttachmentAccess=this.selfAccess()) {
     const auth=await access.authorize(request);
     const rows=await access.transaction(auth,request.correlationId,async client=>(await client.query(access.query,[auth.patientId,null])).rows);
-    const candidates=rows.filter(followsRecord).filter(r=>r.scan_result==='clean'&&['application/pdf','image/png','image/jpeg','image/tiff','text/plain'].includes(r.detected_media_type)
+    const candidates=rows.filter(servedToPatient).filter(r=>r.scan_result==='clean'&&['application/pdf','image/png','image/jpeg','image/tiff','text/plain'].includes(r.detected_media_type)
       &&(!r.status||r.status==='processing')).slice(0,2);
     for(const row of candidates) {
       signal.throwIfAborted();

@@ -937,7 +937,7 @@ declare
  x.status,x.job_id,x.next_token,x.extracted_text,x.minimum_confidence,x.unclear_lines,x.page_count,x.started_at,x.updated_at,x.updated_at::text
  from ehr.patient_entry_documents_effective d left join ehr.patient_entry_document_extractions x on x.file_id=d.id and x.patient_id=d.patient_id
  and x.object_version_id=d.object_version_id and x.sha256_hex=d.sha256_hex and x.extractor_version=1
- where d.patient_id=$1 and d.status='available') select files.*,entry.* from files left join lateral(select pe.id entry_id,pe.title entry_title,
+ where d.patient_id=$1 and d.status='available') select files.*,entry.* from files left join lateral(select pe.id entry_id,pe.kind entry_type,pe.title entry_title,
  pe.facility_name entry_place,pe.notes entry_notes,(pe.occurred_on::timestamp at time zone 'UTC') entry_date
  from ehr.patient_entry_documents f join ehr.patient_entries pe on pe.id=f.entry_id and pe.patient_id=f.patient_id and pe.status='active'
  where files.kind='patient_entry_document' and f.id=files.id) entry on true where($2::uuid[] is null or id=any($2::uuid[])) order by (kind='patient_entry_document'),source_created_at desc,kind,id desc limit 201$q$;

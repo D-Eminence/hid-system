@@ -4,7 +4,7 @@ import { LAB_CORRECTING, PATIENT_FIELDS, LOINC_SYSTEM_SQL_PATTERN, SENSITIVE_CON
   SENSITIVE_ICD11_GROUPS, SENSITIVE_LOINC_CODES, SENSITIVE_MEDICINE_FRAGMENTS, SENSITIVE_PREGNANCY_FRAGMENTS, SENSITIVE_RANGE_SQL_PATTERN,
   SENSITIVE_TEST_FRAGMENTS, SENSITIVE_TEST_INITIALISMS, SENSITIVE_TEST_ONLY_INITIALISMS, SENSITIVE_TEST_SQL_PATTERN, VITAL_FIELDS, ageYears, anyAccents, dottedInitialism, icdRevision,
   initialismForm, isSensitiveDiagnosisCode, isSensitiveTest, oneLetterTypos, patientEvidence, redactIdentifiers,
-  type PatientProfileInput } from './patient-evidence.policy';
+  isSensitivePatientEntry, isSensitivePatientFile, type PatientProfileInput } from './patient-evidence.policy';
 import { evidence, type Evidence, type SourceKind } from './patient-evidence.types';
 import { RESULT_LINE, sourceView } from './patient-chat-safety';
 
@@ -2462,5 +2462,62 @@ describe("Ola's calls for round 3: \"Determined\" results, ranges without the pr
     expect(SENSITIVE_TEST_SQL_PATTERN).toContain(`|${KANJAMAU}|`);
     expect(['\u0199anjamau', 'Cutar \u0199anjamau', '\u0198ANJAMAU', "K'anjamau", "Gwajin k'anjamau"]
       .filter(name => !isSensitiveTest(name) || !sql.test(name))).toEqual([]);
+  });
+});
+
+describe('Records and files the patient added: what stays out of their chat (0185, 0187)', () => {
+  const diagnosis = (condition: string) => record('diagnosis', { _encounterId: encounterId, codeSystem: 'ICD-10', code: 'I10', condition,
+    clinicalStatus: 'active', verificationStatus: 'confirmed', onsetAt: null, abatementAt: null, notes: null }, { title: condition });
+  const entry = (title: string, type: string, more: Record<string, unknown> = {}): Evidence => evidence({ kind: 'patient_entry',
+    id: '55555555-5555-4555-8555-000000000001', version: '1', title, recordedAt: '2026-10-20T09:00:00.000Z', effectiveAt: null,
+    provenance: 'Synthetic', quality: 'patient reported', fields: { type, place: null, date: '2026-10-01', notes: null, ...more } });
+  const file = (name: string, text: string, entryId = '55555555-5555-4555-8555-000000000001'): Evidence => evidence({
+    kind: 'patient_entry_document', id: '66666666-6666-4666-8666-000000000001', version: '1', title: name,
+    recordedAt: '2026-10-20T09:00:00.000Z', effectiveAt: null, provenance: 'Synthetic', quality: 'machine extracted, unverified',
+    fields: { text, _entryId: entryId } });
+
+  // The clinical lead confirms: a condition the patient names is judged as a clinician's diagnosis of it is.
+  it('shows "Sickle cell disease" the patient added as a diagnosis, as a clinician\'s, and hides the tests for it', () => {
+    for (const name of ['Sickle cell disease', 'Sickle cell anaemia', 'Sickle cell crisis', 'Sickle-cell disease', 'Diabetes'])
+      expect([name, clean([entry(name, 'diagnosis')]).length, clean([diagnosis(name)]).length]).toEqual([name, 1, 1]);
+    expect(clean([entry('Sickle cell disease', 'diagnosis', { place: 'Sickle cell clinic, Synthetic Hospital',
+      notes: 'Last sickle cell crisis in March' })])).toHaveLength(1);
+    // A test's name, whatever type the patient chose; "sickle cell" on any other type may be the test.
+    for (const name of ['Genotype AS', 'Genotype SS', 'Sickle cell test', 'Sickle cell screening', 'Sickle cell status', 'Sickling test', 'Hb SS',
+      'Hepatitis B', 'Depression', 'HIV'])
+      expect([name, isSensitivePatientEntry({ type: 'diagnosis', title: name, place: null, notes: null })]).toEqual([name, true]);
+    expect(clean([entry('Sickle cell disease', 'diagnosis', { notes: 'Genotype SS' }),
+      entry('Sickle cell disease', 'diagnosis', { notes: 'Sickle cell test done at school' })])).toEqual([]);
+    for (const type of ['test', 'imaging', 'visit', 'medicine', 'vaccination', 'other', undefined])
+      expect([type, isSensitivePatientEntry({ type, title: 'Sickle cell', place: null, notes: null })]).toEqual([type, true]);
+  });
+
+  const REPORT = 'Page 1: Synthetic Laboratory\nPage 1: Malaria parasite: not seen\nPage 1: Haemoglobin 12.5 g/dL';
+  it('reads a file\'s own text with the three lists, whatever its record is called', () => {
+    const blood = entry('Blood test', 'test');
+    expect(clean([blood, file('scan.pdf', REPORT)]).map(record => record.kind)).toEqual(['patient_entry', 'patient_entry_document']);
+    for (const words of ['HIV 1/2 antibodies REACTIVE', 'Hepatitis B surface antigen: negative', 'VDRL non-reactive', 'Pregnancy test: positive',
+      'Tab. Tenofovir/Lamivudine/Dolutegravir once a day', 'Impression: invasive carcinoma', 'Genotype: AS', 'Assessment: major depression'])
+      expect([words, clean([blood, file('scan.pdf', `${REPORT}\nPage 2: ${words}`)]).map(record => record.kind)]).toEqual([words, ['patient_entry']]);
+    // A file goes by its text also on a diagnosis: a page that names sickle cell may be the test's.
+    expect(clean([entry('Sickle cell disease', 'diagnosis'), file('scan.pdf', 'Page 1: Sickle cell solubility: positive')])
+      .map(record => record.kind)).toEqual(['patient_entry']);
+  });
+
+  it('reads a file\'s own name, however its words are joined, and leaves the names a phone gives alone', () => {
+    for (const name of ['HIV result.pdf', 'HIV_result.pdf', 'hiv-test.jpg', 'HIVResult2026.pdf', 'HIVresult.pdf', 'hivresult.pdf', 'MyHIVTest.pdf',
+      'VDRL.png', 'HepatitisBReport.pdf', 'pregnancytest.jpg', 'CD4count.pdf', 'Genotype_AS.png', 'biopsy.pdf', 'tenofovir.jpg'])
+      expect([name, isSensitivePatientFile({ name }), clean([entry('Blood test', 'test'), file(name, REPORT)]).length]).toEqual([name, true, 1]);
+    for (const name of ['WhatsApp Image 2026-10-20 at 9.12.33 PM (1).jpeg', 'IMG-20261020-WA0004.jpg', 'IMG_20261020_091233.jpg',
+      'Screenshot 2026-10-20 at 9.12.33 AM.png', 'CamScanner 10-20-2026 09.12.pdf', 'PXL_20261020_091233123.jpg', 'Scan_0001.pdf', 'image.png',
+      'DSC_0123.JPG', 'LatestReport.pdf', 'Lab result 24.pdf', 'Malaria test.pdf', 'heart clinic.pdf', ''])
+      expect([name, isSensitivePatientFile({ name })]).toEqual([name, false]);
+  });
+
+  it('reads a long page quickly, also one made of marks, so one file never holds the service up', () => {
+    const started = Date.now();
+    for (const page of ['.'.repeat(200_000), 'h.'.repeat(100_000), `sickle${' '.repeat(199_000)}`, REPORT.repeat(2_000)])
+      expect(isSensitivePatientFile({ name: 'scan.pdf', text: page })).toBe(false);
+    expect(Date.now() - started).toBeLessThan(5_000);
   });
 });

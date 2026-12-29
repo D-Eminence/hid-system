@@ -57,6 +57,7 @@ const ROWS = [
     notes: 'Done for Adaeze Okafor, call 0803 123 4567.', _internal: 'created_by' }),
   row('patient_entry', 'HIV self-test', { type: 'test', place: null, date: '2026-09-07', notes: null }),
   row('patient_entry', 'Chest X-ray', { type: 'imaging', place: 'Lagoon Imaging', date: '2026-09-08', notes: 'Clear, told to Adaeze Okafor.' }),
+  row('patient_entry', 'Sickle cell disease', { type: 'diagnosis', place: null, date: '2026-09-08', notes: null }),
   // A record of any type that names a sensitive test, condition or medicine in its notes or place, not its title, is left out.
   ...['visit', 'test', 'imaging', 'medicine', 'diagnosis', 'vaccination', 'other'].flatMap(type => [
     { notes: 'My HIV test was positive' }, { notes: 'I was told I have syphilis' }, { notes: 'Started tenofovir and dolutegravir' },
@@ -134,7 +135,7 @@ describe('The patient chat still answers normally with what the policy leaves', 
     const titles = sources.map(source => `${source.kind}:${source.title}`).sort();
     expect(titles).toEqual(['diagnosis:Essential hypertension', 'document:Clinical document', 'investigation:Full blood count',
       'lab_result:Fasting blood sugar', 'lab_result:Haemoglobin', 'note:Blood pressure review', 'prescription:Amlodipine 5 mg tablets',
-      'patient_entry:Malaria test', 'patient_entry:Chest X-ray', 'profile:Age and sex', 'vital:Vital measurements'].sort());
+      'patient_entry:Malaria test', 'patient_entry:Chest X-ray', 'patient_entry:Sickle cell disease', 'profile:Age and sex', 'vital:Vital measurements'].sort());
     expect(sources.find(source => source.title === 'Chest X-ray')!.fields).toEqual({ type: 'imaging', place: 'Lagoon Imaging',
       date: '2026-09-08', notes: 'Clear, told to the patient.' });
     expect(sources.find(source => source.title === 'Malaria test')!.fields).toEqual({ type: 'test', place: '[name removed] family pharmacy',

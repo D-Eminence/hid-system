@@ -138,12 +138,14 @@ describe('PatientEvidenceService patient policy', () => {
     const id=(n:number)=>`22222222-2222-4222-8222-0000000000${n}`;
     const entry=(n:number,title:string,fields:Record<string,unknown>)=>({...row('patient_entry',id(n),null),title,
       fields:{type:'imaging',place:null,date:'2026-10-02',notes:null,...fields}});
-    const file=(n:number,entryId:unknown)=>evidence({kind:'patient_entry_document',id:id(n),version:'v'+n,title:'adaeze_okafor_scan.jpg',
+    const file=(n:number,entryId:unknown,name='adaeze_okafor_scan.jpg',read='Page 1: Adaeze Okafor. No fracture seen.')=>evidence({kind:'patient_entry_document',id:id(n),version:'v'+n,title:name,
       recordedAt:'2026-11-04T09:00:00.000Z',effectiveAt:'2026-10-02T00:00:00.000Z',provenance:'Synthetic provenance',quality:'machine extracted, unverified',
-      fields:{text:'Page 1: Adaeze Okafor. No fracture seen.',_entryId:entryId}});
+      fields:{text:read,_entryId:entryId}});
     const rows=[entry(31,'Chest X-ray',{}),entry(32,'CT scan for hepatitis B',{}),entry(33,'Chest X-ray',{place:'STI clinic'}),
       entry(34,'Chest X-ray',{notes:'Taking tenofovir'})];
-    const files=[file(41,id(31)),file(42,id(32)),file(43,id(33)),file(44,id(34)),file(45,id(39)),file(46,undefined)];
+    const files=[file(41,id(31)),file(42,id(32)),file(43,id(33)),file(44,id(34)),file(45,id(39)),file(46,undefined),
+      // By their own name, and by the text read from them.
+      file(47,id(31),'HIV result.jpg'),file(48,id(31),'scan.jpg','Page 1: HIV 1/2 antibodies REACTIVE')];
     const s=setup(rows,profile);
     s.lab.patientReleasedResults.mockResolvedValue({records:[],nextCursor:null});
     s.attachments.read.mockResolvedValue({records:files,pending:0,complete:true});

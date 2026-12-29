@@ -397,8 +397,15 @@ export const SENSITIVE_TEST_ONLY_INITIALISMS = ['rvd', 'rvt', 'hei', 'hbsag', 'h
  * "Prenancy", "Pragnancy"), but "Pregnenolone" and "Pregabalin level" are
  * shown; the condition list has 'pregnan[a-z]*' and the misspellings too. A
  * medicine is never read with the test pattern, so "Pregabalin" as a
- * prescription is judged by the medicine list alone.
+ * prescription is judged by the medicine list alone. A record the patient
+ * added (0185) is read with all three lists, whatever its type
+ * (isSensitivePatientEntry), but for SICKLE_CELL_NAME in one of type
+ * diagnosis: there "Sickle cell disease" names the condition, as a
+ * clinician's diagnosis does, while "Sickle cell test" and "Genotype AS" are
+ * still hidden.
  */
+/** "Sickle cell" with or without a word after it, the one name a test and a condition share. */
+const SICKLE_CELL_NAME = 'sickle?[^a-z0-9]*cells?';
 const SENSITIVE_TEST_ONLY_FRAGMENTS = [
   // Pregnancy tests, and "Serum PT" or "Urine PT" (LAB-0027, and a urine pregnancy test). "PT" alone is shown: to every
   // clinician it is prothrombin time ("PT/INR", "PT & APTT", "Clotting screen: PT, APTT"), though the national code
@@ -500,7 +507,7 @@ const SENSITIVE_TEST_ONLY_FRAGMENTS = [
   // sickle cell disease is shown as before (a test word only).
   'geno[^a-z0-9]*typ[a-z]*', 'h(?:a?emoglobin|gb|b)[^a-z0-9]*geno?', 'h(?:a?emoglobin|gb|b)[^a-z0-9]*types?',
   'h(?:a?emoglobin|gb|b)[^a-z0-9]*(?:electro|e[^a-z0-9]*p)',
-  'h(?:a?emoglobin|gb|b)[^a-z0-9]*(?:a[^a-z0-9]*[sc]|s[^a-z0-9]*[sc]|cc)', '(?:as|ss)[^a-z0-9]*(?:ss|sc)', 'sickle?[^a-z0-9]*cells?',
+  'h(?:a?emoglobin|gb|b)[^a-z0-9]*(?:a[^a-z0-9]*[sc]|s[^a-z0-9]*[sc]|cc)', '(?:as|ss)[^a-z0-9]*(?:ss|sc)', SICKLE_CELL_NAME,
   'h(?:a?emoglobin|gb|b)[^a-z0-9]*phenotyp[a-z]*', 'chromosom[a-z]*',
   // Drug screens by the drug's name alone or with test after it: a drug test (or tests, testing), tramadol, codeine,
   // opioid(s), marijuana (or marihuana), Indian hemp, toxicology, cotinine, an alcohol test or blood alcohol, Rohypnol,
@@ -744,6 +751,8 @@ export const SENSITIVE_RANGE_SQL_PATTERN = `(^|[^a-z0-9])(?:${SENSITIVE_RANGE_FR
 const SENSITIVE_RANGE = jsPattern(SENSITIVE_RANGE_FRAGMENTS);
 const SENSITIVE_CONDITION = jsPattern([...SENSITIVE_TEST_FRAGMENTS, ...SENSITIVE_CONDITION_FRAGMENTS]);
 const SENSITIVE_MEDICINE = jsPattern(SENSITIVE_MEDICINE_FRAGMENTS);
+const SENSITIVE_TEST_IN_DIAGNOSIS = jsPattern([...SENSITIVE_TEST_FRAGMENTS, ...SENSITIVE_TEST_ONLY_FRAGMENTS]
+  .filter(fragment => fragment !== SICKLE_CELL_NAME));
 const text = (value: unknown) => typeof value === 'string' ? value : '';
 const LOINC_CODES = new Set<string>(SENSITIVE_LOINC_CODES);
 const LOINC_SYSTEM = new RegExp(LOINC_SYSTEM_SQL_PATTERN, 'i');
@@ -898,13 +907,32 @@ const withoutCode = (f: Record<string, unknown>) => text(f.code).trim() === '';
 /**
  * Whether a record the patient added (0185) stays out of their chat: it names its test, scan, medicine or condition in
  * its title, whatever type the patient chose, or in its place or notes; the same three lists read all three texts of
- * every type. The name-only rule above does not apply: no record the patient adds carries a code, so it would leave out
- * every test they add. A photo or file on such a record (0187) follows it: patient-attachment-text.service.ts asks this
- * before a file is read by machine, and patientEvidence() before one is shown.
+ * every type. One name is read otherwise in a record of type diagnosis: "sickle cell" with no test word after it is the
+ * condition's name there, shown as a clinician's diagnosis of it is (the clinical lead confirms). The name-only rule
+ * above does not apply: no record the patient adds carries a code, so it would leave out every test they add. A photo or
+ * file on such a record (0187) follows it, and is read with the lists itself (isSensitivePatientFile):
+ * patient-attachment-text.service.ts asks both before a file is read by machine, and patientEvidence() before one is
+ * shown.
  */
-export function isSensitivePatientEntry(entry: { title: unknown; place: unknown; notes: unknown }): boolean {
-  return [entry.title, entry.place, entry.notes].map(text).some(value =>
-    isSensitiveTest(value) || SENSITIVE_CONDITION.test(value) || SENSITIVE_MEDICINE.test(value));
+export function isSensitivePatientEntry(entry: { type: unknown; title: unknown; place: unknown; notes: unknown }): boolean {
+  const test = entry.type === 'diagnosis' ? SENSITIVE_TEST_IN_DIAGNOSIS : SENSITIVE_TEST;
+  return [entry.title, entry.place, entry.notes].map(text).some(value => namesSensitive(value, test));
+}
+const namesSensitive = (value: string, test: RegExp = SENSITIVE_TEST) =>
+  test.test(value) || SENSITIVE_CONDITION.test(value) || SENSITIVE_MEDICINE.test(value);
+/** A file's name with its words set apart: "HIVResult2026" and "hivresult" as well as "HIV_result". */
+const fileNameWords = (name: string) => name.replace(/(\p{Ll})(?=\p{Lu})|(\p{L})(?=\p{N})|(\p{N})(?=\p{L})/gu, '$& ')
+  .replace(/(?<=\p{L})(?=(?:results?|tests?|reports?|scans?|labs?|clinic)(?!\p{L}))/giu, ' ');
+/**
+ * Whether a photo or file the patient added to a record of theirs (0187) stays out of their chat by its own name or by
+ * the text a machine read from it, by the same three lists ("HIV result.pdf" on a record titled "Blood test", or a
+ * report that says "HIV 1/2 antibodies: REACTIVE"). The lists read a whole page here, not a name, so an ordinary report
+ * that names one of their words anywhere (a pregnancy row in a reference range) is left out too: the safe side. A word
+ * the machine could not read clearly is not in the text, so it is not seen. The clinical lead confirms.
+ */
+export function isSensitivePatientFile(file: { name: unknown; text?: unknown }): boolean {
+  const name = text(file.name);
+  return [name, fileNameWords(name), text(file.text)].some(value => value !== '' && namesSensitive(value));
 }
 
 function sensitive(record: Evidence): boolean {
@@ -918,8 +946,9 @@ function sensitive(record: Evidence): boolean {
     case 'diagnosis': return SENSITIVE_CONDITION.test(text(f.condition)) || SENSITIVE_CONDITION.test(record.title)
       || isSensitiveDiagnosisCode(f.code, f.codeSystem);
     case 'prescription': return SENSITIVE_MEDICINE.test(text(f.medication)) || SENSITIVE_MEDICINE.test(record.title);
-    case 'patient_entry': return isSensitivePatientEntry({ title: record.title, place: f.place, notes: f.notes });
-    // A photo or file on such a record (0187) goes with its record (patientEvidence); its own text is a document's.
+    case 'patient_entry': return isSensitivePatientEntry({ type: f.type, title: record.title, place: f.place, notes: f.notes });
+    // A photo or file on such a record (0187): by its own name and text, and with its record (patientEvidence).
+    case 'patient_entry_document': return isSensitivePatientFile({ name: record.title, text: f.text });
     default: return false;
   }
 }
@@ -1096,7 +1125,8 @@ export function profileFields(profile: PatientProfileInput, today: Date) {
 export function patientEvidence(records: Evidence[], profile: PatientProfileInput, today: Date): Evidence[] {
   const result: Evidence[] = [];
   // A photo or file the patient added (0187) is shown only with the record it is on: left out when that record is left
-  // out, and when it is not in this snapshot at all (removed meanwhile, or beyond the snapshot's page limit).
+  // out, and when it is not in this snapshot at all (removed meanwhile, or beyond the snapshot's page limit). Its own
+  // name and text can leave it out as well (sensitive).
   const entries = new Set(records.filter(r => r.kind === 'patient_entry' && !excluded(r)).map(r => r.id));
   for (const record of records) {
     if (excluded(record) || (record.kind === 'patient_entry_document' && !entries.has(text(record.fields._entryId)))) continue;

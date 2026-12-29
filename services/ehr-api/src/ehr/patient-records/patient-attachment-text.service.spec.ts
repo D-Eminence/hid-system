@@ -61,7 +61,7 @@ describe('the photos and files patients add (0187)',()=>{
   const row={kind:'patient_entry_document',id:'file-p',source_created_at:new Date('2026-11-04T09:00:00Z'),object_version_id:'version-p',
    storage_bucket:'owned-bucket',storage_key:'clinical/objects/k',sha256_hex:'c'.repeat(64),size_bytes:'2048',scan_result:'clean',
    status:'ready',extracted_text:'Page 1: Malaria RDT positive',unclear_lines:0,page_count:1,updated_at_token:'2026-11-04 09:05:00+00',
-   entry_id:'entry-p',entry_title:'Malaria test',entry_place:null,entry_notes:null,entry_date:new Date('2026-10-20T00:00:00Z')};
+   entry_id:'entry-p',entry_type:'test',entry_title:'Malaria test',entry_place:null,entry_notes:null,entry_date:new Date('2026-10-20T00:00:00Z')};
   const query=jest.fn().mockResolvedValue({rows:[row]});const transact=jest.fn(async(_a:unknown,_c:string,work:(client:unknown)=>Promise<unknown>)=>work({query}));
   const storage={bucket:()=> 'owned-bucket',inspectVersion:jest.fn().mockResolvedValue({versionId:'version-p',sha256Hex:'c'.repeat(64),sizeBytes:2048})};
   const svc=new PatientAttachmentTextService({withPatientTransaction:transact} as never,{authorizeSelf:jest.fn().mockResolvedValue({patientId:'patient-a'})} as never,storage as never);
@@ -74,9 +74,9 @@ describe('the photos and files patients add (0187)',()=>{
  });
  // Fictional files: each row as the query answers it, with the record it is on.
  const file=(id:string,entry:Record<string,unknown>,more:Record<string,unknown>={})=>({kind:'patient_entry_document',id,facility_id:null,
-  source_created_at:new Date('2026-11-04T09:00:00Z'),object_version_id:'version-'+id,storage_bucket:'owned-bucket',storage_key:'clinical/objects/'+id,
+  title:'scan.jpg',source_created_at:new Date('2026-11-04T09:00:00Z'),object_version_id:'version-'+id,storage_bucket:'owned-bucket',storage_key:'clinical/objects/'+id,
   sha256_hex:'c'.repeat(64),size_bytes:'2048',scan_result:'clean',detected_media_type:'image/jpeg',status:'ready',extracted_text:'Page 1: Synthetic text',
-  unclear_lines:0,page_count:1,updated_at_token:'t',entry_id:'entry-'+id,entry_title:'Malaria test',entry_place:null,entry_notes:null,
+  unclear_lines:0,page_count:1,updated_at_token:'t',entry_id:'entry-'+id,entry_type:'test',entry_title:'Malaria test',entry_place:null,entry_notes:null,
   entry_date:new Date('2026-10-20T00:00:00Z'),...entry,...more});
  const document=(id:string,more:Record<string,unknown>={})=>({...file(id,{entry_id:null,entry_title:null,entry_date:null}),kind:'document',facility_id:'facility-a',...more});
  const setup=(rows:unknown[])=>{
@@ -89,16 +89,31 @@ describe('the photos and files patients add (0187)',()=>{
   const inspected=()=>storage.inspectVersion.mock.calls.map(([key])=>key.replace('clinical/objects/',''));
   return {svc,query,send,inspected};
  };
- const LEFT_OUT:Array<[string,Record<string,unknown>]>=[['title',{entry_title:'HIV test'}],['place',{entry_place:'STI clinic'}],
-  ['notes',{entry_notes:'Taking tenofovir'}],['record, which is not there,',{entry_id:null,entry_title:null}]];
- it.each(LEFT_OUT)('neither reads nor counts a file whose record stays out of the chat by its %s',async(_name,entry)=>{
+ const LEFT_OUT:Array<[string,Record<string,unknown>]>=[["record's title",{entry_title:'HIV test'}],["record's place",{entry_place:'STI clinic'}],
+  ["record's notes",{entry_notes:'Taking tenofovir'}],['record, which is not there',{entry_id:null,entry_title:null}],
+  ['own name',{title:'HIV result.pdf'}]];
+ it.each(LEFT_OUT)('neither reads nor counts a file that stays out of the chat by its %s',async(_name,entry)=>{
   const s=setup([document('doc'),file('left-out',entry),file('left-out-unread',entry,{status:null,extracted_text:null}),file('shown',{})]);
   const reply=await s.svc.read({correlationId:'synthetic-document'} as never);
   expect(reply.records.map(r=>r.id)).toEqual(['doc','shown']);
   expect(reply).toMatchObject({pending:0,complete:true});
   expect(s.inspected()).toEqual(['doc','shown']);
  });
- it.each(LEFT_OUT)('does not send a file for machine reading when its record stays out of the chat by its %s, and reads the next one',async(_name,entry)=>{
+ it('neither shows, reads from storage nor counts a file whose own text keeps it out, and reads no further page of it',async()=>{
+  const words={extracted_text:'Page 1: HIV 1/2 antibodies REACTIVE'};
+  const s=setup([document('doc'),file('left-out',{},words),file('half-read',{},{...words,status:'processing',job_id:'job',started_at:new Date()}),file('shown',{})]);
+  const reply=await s.svc.read({correlationId:'synthetic-document'} as never);
+  expect(reply.records.map(r=>r.id)).toEqual(['doc','shown']);
+  expect(reply).toMatchObject({pending:0,complete:true});
+  expect(s.inspected()).toEqual(['doc','shown']);
+  await s.svc.prepare({correlationId:'synthetic-document'} as never,new AbortController().signal);
+  expect(s.send).not.toHaveBeenCalled();
+ });
+ it('reads a file on a condition the patient named, "Sickle cell disease", as its record is shown',async()=>{
+  const s=setup([file('shown',{entry_type:'diagnosis',entry_title:'Sickle cell disease'}),file('left-out',{entry_type:'test',entry_title:'Sickle cell'})]);
+  expect((await s.svc.read({correlationId:'synthetic-document'} as never)).records.map(r=>r.id)).toEqual(['shown']);
+ });
+ it.each(LEFT_OUT)('does not send a file for machine reading when it stays out of the chat by its %s, and reads the next one',async(_name,entry)=>{
   const unread={status:null,extracted_text:null};
   const s=setup([file('left-out-1',entry,unread),file('left-out-2',entry,{...unread,status:'processing',job_id:'job',started_at:new Date()}),
    file('shown',{},unread)]);

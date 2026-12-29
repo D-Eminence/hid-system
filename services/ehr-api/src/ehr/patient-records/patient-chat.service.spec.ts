@@ -604,16 +604,26 @@ describe('The result line for results outside Lab (health profile, notes that st
   const s=summary([note],'Your haemoglobin was 9.2 g/dL [1].');
   expect((await s.service.answer(request,'What was my haemoglobin?')).answer).toBe('Your haemoglobin was 9.2 g/dL [1].\n\n'+RESULT_LINE);
  });
- // A scan or X-ray the patient added (0185, kind imaging) owes the line exactly where a test they added does.
- it.each(['test','imaging'])('adds the result line to an answer citing a record of kind %s the patient added that states a result, and none when it states none',async type=>{
+ // A test, scan or X-ray the patient added (0185) always owes the line: patients seldom write a value with its unit.
+ it.each(['test','imaging'])('adds the result line to every answer citing a record of kind %s the patient added',async type=>{
   const stated=item('patient_entry',9,{type,place:'Lagoon Imaging',date:'2026-10-01',notes:'Report: nothing abnormal detected.'});
   const s=setup([stated,item('patient_entry',10,{type:'visit',place:null,date:'2026-10-02',notes:null})]);
   s.plan.mockResolvedValue({intent:'records',recordIntent:'labs',query:'scan results'});s.answer.mockResolvedValue('You added this: nothing abnormal detected [1].');
   const reply=await s.service.answer(request,'What did my scan show?');
   expect((s.answer.mock.calls[0][1] as Evidence[])[0]!.id).toBe(stated.id);
   expect(reply.answer).toBe('You added this: nothing abnormal detected [1].\n\n'+RESULT_LINE);
-  const plain=summary([item('patient_entry',11,{type,place:null,date:'2026-10-01',notes:null})],'You added a record on 1 October 2026 [1].');
-  expect((await plain.service.answer(request,'Summarise')).answer).toBe('You added a record on 1 October 2026 [1].');
+  for(const notes of [null,'Blood pressure 180/110','Sugar 14 fasting','Kidney function: high creatinine','Shadow on the lung']) {
+   const plain=summary([item('patient_entry',11,{type,place:null,date:'2026-10-01',notes})],'You added a record on 1 October 2026 [1].');
+   expect((await plain.service.answer(request,'Summarise')).answer).toBe('You added a record on 1 October 2026 [1].\n\n'+RESULT_LINE);
+  }
+ });
+ it('adds no result line for a medicine the patient added by its strength alone, only by words that state a result',async()=>{
+  const owed=async(type:string,notes:string|null)=>(await summary([item('patient_entry',12,{type,place:null,date:'2026-10-01',notes})],'You added a record [1].')
+   .service.answer(request,'Summarise')).answer.includes(RESULT_LINE);
+  for(const notes of [null,'Amoxicillin 5% gel, twice a day','Insulin 100 IU/L','Cream 1 %'])expect([notes,await owed('medicine',notes)]).toEqual([notes,false]);
+  expect(await owed('medicine','Started after a malaria test was positive')).toBe(true);
+  // Every other type as before: by its words or a value with its unit.
+  expect([await owed('visit','Hb 9.2 g/dL'),await owed('visit','Rest and fluids'),await owed('other','PCV 30%')]).toEqual([true,false,true]);
  });
  it('adds no result line for a note without any result, nor for a health profile without genotype or blood group',async()=>{
   const note=item('note',8,{noteType:'consultation',text:'Synthetic review; advised rest and fluids. Return in one week.'});
