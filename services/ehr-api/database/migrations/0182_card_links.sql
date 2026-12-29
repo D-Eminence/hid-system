@@ -175,7 +175,13 @@
 --    once or when its email was refused) and card_ended (every ending with its
 --    reason: the patient's, patient_ended or replaced, and the system's,
 --    actorKind system, replaced too when an unknown email turned out to have
---    arrived), each with the link's hint as actorName while it is kept.
+--    arrived), each with the link's hint as actorName while it is kept; and
+--    the words 0180 left to this file: result_discussed and
+--    result_discussion_withdrawn, a clinician's mark "discussed with the
+--    patient" on a test result and its withdrawal, with the member's name and
+--    facility, never the test or the reason, and a clinician's list of those
+--    results as viewed. 0179's self-check needs none: it is an ordinary
+--    check (changed), and its facility switch names no patient.
 -- 6. Grants, here and in runtime-grants.sql: the 13 identity commands to
 --    hid_identity_runtime and hid_schema_test_runtime; the two EHR functions
 --    to hid_ehr_runtime and hid_schema_test_runtime (a read policy's
@@ -2013,7 +2019,8 @@ create trigger accounts_deleted_card_shares
   for each row when (new.status = 'deleted' and old.status is distinct from 'deleted')
   execute function identity.close_card_shares_for_deleted_account();
 
--- 5. The patient's access log: 0175's text plus the card links.
+-- 5. The patient's access log: 0175's text plus the card links and 0180's
+-- marks.
 create or replace function identity.patient_self_access_log(
   requested_subject text, requested_session uuid, requested_limit integer,
   before_occurred_at timestamptz, before_sequence_id bigint
@@ -2051,7 +2058,10 @@ begin
            -- Card links only (0182): why a link ended.
            case when event.action = 'identity.card-share.replace' then 'replaced'
                 when event.action = 'identity.card-share.expire' then 'expired'
-                when event.action = 'identity.card-share.end' then event.details->>'reason' end as card_reason
+                when event.action = 'identity.card-share.end' then event.details->>'reason' end as card_reason,
+           -- 0180's marks, shown since 0182: a replayed mark or withdrawal is not a second one.
+           case when event.action in ('lab.result.discussion.record', 'lab.result.discussion.withdraw')
+             then event.details ->> 'replayed' end as discussion_replayed
       from audit.events event
      where event.patient_id = patient_id_value
        and (before_occurred_at is null
@@ -2092,6 +2102,14 @@ begin
           then 'card_ended'
         when raw.actor_type = 'system' and raw.action in ('identity.card-share.end', 'identity.card-share.expire',
             'identity.card-share.replace') then 'card_ended'
+        -- "Discussed with the patient" (0180): a clinician marked a test
+        -- result, or took the mark back. Never which test, nor why. Health
+        -- ID's own withdrawals (the undo of a merge, 0175) are written on the
+        -- merged record, which has no login.
+        when raw.actor_type = 'staff' and raw.action = 'lab.result.discussion.record'
+          and raw.discussion_replayed = 'false' then 'result_discussed'
+        when raw.actor_type = 'staff' and raw.action = 'lab.result.discussion.withdraw'
+          and raw.discussion_replayed = 'false' then 'result_discussion_withdrawn'
         when raw.actor_type = 'patient' and raw.action = 'identity.access-request.approve' then 'access_granted'
         when raw.actor_type = 'staff' and raw.action = 'identity.patient-access-pin.verify' then 'access_granted'
         when raw.actor_type = 'staff' and raw.action = 'identity.consent-grant.close' then 'access_ended'
@@ -2113,6 +2131,7 @@ begin
             || '|imported\.attachment\.download|staff\.chat\.evidence\.read|record\.read)'
             || '|identity\.(patient\.lookup|staff\.chat\.profile\.read)'
             || '|lab\.((work-item|accession|execution|import)\.(read|list)|result\.(history|released)\.read'
+            || '|result\.discussion\.list'
             || '|staff\.chat\.released-results\.read|order-route\.(read|accept))'
             || '|pharmacy\.((work-item|dispensing|import)\.(read|list)|order-route\.(read|accept))'
             || '|ocr\.(job\.read|(extraction|validation|publication)\.list))$')
@@ -2220,7 +2239,7 @@ begin
 end
 $$;
 comment on function identity.patient_self_access_log(text,uuid,integer,timestamptz,bigint) is
-  '0093, 0132, 0138, 0175, 0182: who viewed or changed the live patient session''s record, newest first, from its successful audit events; since 0132 also each emergency search that found the patient (found_in_emergency_search, owner Q104), since 0138 each NIN a facility''s desk linked (nin_added, ID-6), since 0175 each merge of another record into this one and its undo (records_merged_in, records_merge_undone, ID-8b), and since 0182 the patient''s card links: sent, opened and ended (card_shared, card_opened, card_ended), each with the masked address while it is kept and the ending''s reason; no record contents.';
+  '0093, 0132, 0138, 0175, 0182: who viewed or changed the live patient session''s record, newest first, from its successful audit events; since 0132 also each emergency search that found the patient (found_in_emergency_search, owner Q104), since 0138 each NIN a facility''s desk linked (nin_added, ID-6), since 0175 each merge of another record into this one and its undo (records_merged_in, records_merge_undone, ID-8b), and since 0182 the patient''s card links: sent, opened and ended (card_shared, card_opened, card_ended), each with the masked address while it is kept and the ending''s reason, and 0180''s marks: a test result marked as discussed with the patient and the mark taken back (result_discussed, result_discussion_withdrawn), without the test or the reason; no record contents.';
 
 -- 6. Grants (here and in runtime-grants.sql).
 revoke all on function
@@ -2324,7 +2343,7 @@ begin
            (replaced.proowner, replaced.proacl::text, replaced.prolang, replaced.provolatile, replaced.prosecdef,
             replaced.proconfig::text, replaced.prorettype, replaced.proretset, replaced.proargnames::text,
             replaced.proallargtypes::text)
-        or md5(proc.prosrc) <> 'da07246588c51bad7d0df9a416be30a8';
+        or md5(proc.prosrc) <> 'c96a7233fab221453a722c7f9cece707';
   end if;
   if mismatch is null
      and (select pg_get_triggerdef(trigger_row.oid) from pg_trigger trigger_row

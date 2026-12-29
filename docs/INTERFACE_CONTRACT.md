@@ -17320,10 +17320,11 @@ writes for every refusal of its guard, `auth.refusal.<action>` (for example
 `auth.refusal.lab.result.discussion.record.request`), within its rate limits. The event
 table is the clinical record of every mark and withdrawal.
 
-The patient's own Activity shows none of these yet: a list, a mark and a
-withdrawal, by a clinician or by Health ID, are in the audit trail only
-(`identity.patient_self_access_log`, 0175, picks the actions it shows by
-name). Migration 0182, in a later release, adds them with their words.
+The patient's own Activity shows none of these until migration 0182 (a later
+release): 0175's `identity.patient_self_access_log` picks the actions it
+shows by name, so until then a list, a mark and a withdrawal are in the audit
+trail only. From 0182 a clinician's list is a "viewed" entry, and a mark and
+its withdrawal have kinds of their own (section 59, "Inbox and Activity").
 
 Two sessions that meet (a mark or a withdrawal and the undo of a merge):
 `services/ehr-api/scripts/lab-result-discussion-race-checks.mjs`.
@@ -17807,8 +17808,8 @@ push per 30 minutes (0097 pushes for new items only). `recipientHint` is
 removed from a link's notices when the link is anonymised (12 months after it
 ends) and from all card-link notices when the login is deleted.
 
-Activity, `GET /api/v1/identity/me/access-log`, gains three actions beside
-the ones it has (0175's list is unchanged) and the actor kind
+Activity, `GET /api/v1/identity/me/access-log`, gains three actions for the
+card links, beside the ones it has (all of 0175's stay), and the actor kind
 `card_recipient`:
 
 ```
@@ -17833,6 +17834,29 @@ reasons: a `card_shared` with another reason is left out, since it may not
 have been sent, and a `card_ended` with one is shown without it. A website
 that does not know an action or an actor leaves the event out and still shows
 the list, so the order of the website's release and this one is free here.
+
+0182 also gives the marks "discussed with the patient" (0180) their entries,
+two more actions with the usual keys and no other:
+
+```
+{ id, at, action: 'result_discussed' | 'result_discussion_withdrawn',
+  actorKind: 'clinician', actorName: string | null, facilityName: string | null }
+```
+
+| `action` | When | Words (the clinical lead confirms them) |
+|---|---|---|
+| `result_discussed` | a clinician marked a test result as discussed with the patient | "<name> at <facility> marked a test result as discussed with you" |
+| `result_discussion_withdrawn` | a clinician took such a mark back | "<name> at <facility> took back a 'discussed with you' mark on a test result" |
+
+Neither says which test, which version or why a mark was taken back; those
+stay in Lab's record and the audit trail. A repeated request (a replay) makes
+no second entry. A clinician's read of the list of those results is a
+"viewed" entry, as any chart read is. Marks made before 0182 is applied show
+too, since the log is read from the audit trail. Two withdrawals make no
+entry: Health ID's own at the undo of a merge, which is written on the merged
+record (it has no login), and the owner-signed undo of 0180. A self-check in
+a one-person laboratory (0179) needs no action of its own: it is a "changed"
+entry, as any check is, and the facility's switch names no patient.
 
 ### Database (0182)
 

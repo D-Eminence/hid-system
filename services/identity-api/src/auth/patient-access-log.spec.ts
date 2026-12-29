@@ -117,6 +117,14 @@ describe('GET /identity/me/access-log (0093; owner decision of 2026-10-28)', () 
     expect(publishAccessLog({ events: [merged, undone, event({ action: 'records_merged_out' }),
       event({ action: 'patient-merge.approve' })], next: null })).toEqual({ events: [merged, undone], nextBefore: null });
   });
+
+  it('publishes a mark "discussed with the patient" and its withdrawal (0180, since 0182), never the test or the reason', () => {
+    const marked = event({ action: 'result_discussed' });
+    const withdrawn = event({ id: '9b2c1d4e-0000-4000-8000-000000000003', action: 'result_discussion_withdrawn' });
+    expect(publishAccessLog({ events: [{ ...marked, resultId: 'never', test: 'never' },
+      { ...withdrawn, reason: 'wrong_patient', reasonCode: 'wrong_patient' }, event({ action: 'result_discussion_listed' })],
+    next: null })).toEqual({ events: [marked, withdrawn], nextBefore: null });
+  });
 });
 
 describe('Card links in the access log (0182)', () => {

@@ -839,8 +839,10 @@ the CHECK both chat chunk tables share. Its header gives the details and the mea
 ## 0182: card links (release set, busy, switch-off)
 
 0182 adds the five `identity.card_share*` tables with their commands, a SELECT-only read policy on eleven EHR record
-tables, a trigger on `auth.accounts` and three kinds in the patient's Activity. Its header gives the details and the
-measurements; the routes, emails and limits are in `docs/INTERFACE_CONTRACT.md` section 59.
+tables, a trigger on `auth.accounts` and five kinds in the patient's Activity: three for the card links, and two for
+0180's marks "discussed with the patient". Its header gives the details and the measurements; the routes, emails,
+limits and Activity entries are in `docs/INTERFACE_CONTRACT.md` section 59. The two marks' entries do not depend on
+`CARD_LINKS_ENABLED`; an older identity-api leaves them out.
 
 - **Release set.** It needs 0001-0181. Every body, CHECK, policy and trigger it relies on was measured again for
   release 7 on 0001-0177 and 0179-0181; 0178 was not in the chain yet, so it is measured once more when it is, before

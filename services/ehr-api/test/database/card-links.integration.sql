@@ -66,6 +66,12 @@
 --      ending with its reason, the patient's and the system's (expiry, a
 --      second lock, a block); opens of two links stay two entries; the EHR
 --      records read is not an entry.
+--   9. What the replaced access log keeps and 0180's marks: 0175's merge and
+--      its undo (the kept record's row, a replay not again); a clinician's
+--      mark "discussed with the patient" and its withdrawal, once each, with
+--      the clinician and the facility and without the test or the reason; a
+--      replay, a refusal, Health ID's own withdrawal and a patient's row are
+--      no entry; the list is a view, and a self-check (0179) a change.
 set plpgsql.variable_conflict = error;
 begin;
 set constraints all deferred;
@@ -1851,6 +1857,63 @@ begin
         from jsonb_array_elements(logged->'events') entry where entry->>'action' = 'card_ended')
      is distinct from 'expired/system/b•••@example.com' then
     raise exception 'Activity of an expiry: %', logged;
+  end if;
+end $$;
+
+-- 9. What the replaced access log keeps, and 0180's marks: audit rows for patient B as identity-api and lab-api
+-- write them, newest last.
+do $$
+declare
+  logged jsonb;
+begin
+  insert into audit.events (occurred_at, correlation_id, actor_type, actor_subject, actor_account_id, actor_membership_id,
+    organization_id, facility_id, patient_id, action, resource_type, resource_id, outcome, provenance, source_system, details)
+  select clock_timestamp() - (100 - 20 * item.at_step) * interval '1 minute', 'e8-marks-0001', item.actor_type,
+         case when item.actor_type = 'staff' then 'staff:e8-doctor' end,
+         case when item.actor_type = 'staff' then 'e8a10000-0000-4000-8000-000000000006'::uuid end,
+         case when item.actor_type = 'staff' then 'e8d30000-0000-4000-8000-000000000001'::uuid end,
+         'e8d10000-0000-4000-8000-000000000001', 'e8d10000-0000-4000-8000-000000000002',
+         'e8b10000-0000-4000-8000-000000000002', item.action, 'lab-result', 'e8980000-0000-4000-8000-000000000001',
+         item.outcome, item.provenance, 'e8-marks', item.details::jsonb
+    from (values
+      (0.0, 'staff', 'identity.patient-merge.approve', 'success', 'application', '{"record": "target", "replayed": false}'),
+      (0.1, 'staff', 'identity.patient-merge.approve', 'success', 'application', '{"record": "target", "replayed": true}'),
+      (0.2, 'staff', 'identity.patient-merge.approve', 'success', 'application', '{"record": "source", "replayed": false}'),
+      (0.3, 'staff', 'identity.patient-merge.undo', 'success', 'application', '{"record": "target", "replayed": false}'),
+      (1.0, 'staff', 'lab.result.discussion.list', 'success', 'application', '{"results": 2}'),
+      (1.1, 'staff', 'lab.result.discussion.list', 'denied', 'application', '{}'),
+      (2.0, 'staff', 'lab.result.discussion.record', 'success', 'application',
+       '{"resultVersion": 2, "eventNo": 1, "replayed": false, "finishedVisit": true}'),
+      (2.1, 'staff', 'lab.result.discussion.record', 'success', 'application',
+       '{"resultVersion": 2, "eventNo": 1, "replayed": true, "finishedVisit": true}'),
+      (2.2, 'staff', 'lab.result.discussion.record', 'failure', 'application', '{"resultVersion": 2, "replayed": false}'),
+      (2.3, 'staff', 'api.lab.result.discussion.record.request', 'success', 'application', '{"replayed": false}'),
+      (3.0, 'staff', 'lab.result.discussion.withdraw', 'success', 'application',
+       '{"resultVersion": 2, "eventNo": 2, "replayed": false, "reasonCode": "wrong_patient"}'),
+      (3.1, 'staff', 'lab.result.discussion.withdraw', 'success', 'application',
+       '{"resultVersion": 2, "eventNo": 2, "replayed": true, "reasonCode": "wrong_patient"}'),
+      (3.2, 'system', 'lab.result.discussion.withdraw', 'success', 'system', '{"replayed": false, "reasonCode": "other"}'),
+      (3.3, 'system', 'lab.result.discussion.withdraw', 'success', 'application', '{"replayed": false}'),
+      (3.4, 'patient', 'lab.result.discussion.record', 'success', 'application', '{"replayed": false}'),
+      (4.0, 'staff', 'lab.result.verify', 'success', 'application', '{"selfCheck": true}'))
+      item(at_step, actor_type, action, outcome, provenance, details);
+  perform pg_temp.as_patient('patient:e8a10000-0000-4000-8000-000000000002', 'e8-marks-0002');
+  logged := identity.patient_self_access_log('patient:e8a10000-0000-4000-8000-000000000002',
+    'e8f10000-0000-4000-8000-000000000002', 100, null, null);
+  if (select string_agg(concat_ws('/', entry->>'action', entry->>'actorKind', entry->>'actorName', entry->>'facilityName'), ', '
+            order by ordinality)
+        from jsonb_array_elements(logged->'events') with ordinality item(entry, ordinality)
+       where entry->>'facilityName' is not null)
+     is distinct from 'changed/clinician/Cardlink Doctor/Cardlink Test Hospital, '
+       || 'result_discussion_withdrawn/clinician/Cardlink Doctor/Cardlink Test Hospital, '
+       || 'result_discussed/clinician/Cardlink Doctor/Cardlink Test Hospital, '
+       || 'viewed/clinician/Cardlink Doctor/Cardlink Test Hospital, '
+       || 'records_merge_undone/clinician/Cardlink Doctor/Cardlink Test Hospital, '
+       || 'records_merged_in/clinician/Cardlink Doctor/Cardlink Test Hospital'
+     or exists (select 1 from jsonb_array_elements(logged->'events') entry
+                 where entry->>'action' like 'result\_%' and (entry ? 'reason' or entry ? 'share'))
+     or logged::text ~ 'wrong_patient|e8980000|resultVersion' then
+    raise exception 'Merges, marks and a self-check in the Activity: %', logged;
   end if;
 end $$;
 

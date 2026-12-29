@@ -32,9 +32,15 @@ import { DomainProblem } from '../common/problem';
  * patient and the system. `reason` is why a link ended, or not_sent for a card
  * that was never emailed. No other event carries either key.
  */
+/**
+ * result_discussed and result_discussion_withdrawn (0180's marks, in the log
+ * since 0182): a clinician marked a test result as discussed with the patient
+ * (the screen says "<clinician> at <facility> marked a test result as
+ * discussed with you"), or took that mark back. Never which test, nor why.
+ */
 export const ACCESS_LOG_ACTIONS = ['viewed', 'changed', 'access_granted', 'access_ended', 'emergency_access',
   'found_in_emergency_search', 'nin_added', 'records_merged_in', 'records_merge_undone',
-  'card_shared', 'card_opened', 'card_ended'] as const;
+  'card_shared', 'card_opened', 'card_ended', 'result_discussed', 'result_discussion_withdrawn'] as const;
 export const ACCESS_LOG_ACTOR_KINDS = ['clinician', 'facility', 'patient', 'support', 'system', 'card_recipient'] as const;
 export const CARD_ENDED_REASONS = ['patient_ended', 'replaced', 'expired', 'account_deleted', 'patient_inactive',
   'address_blocked', 'too_many_wrong_codes'] as const;

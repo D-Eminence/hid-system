@@ -222,7 +222,10 @@ $b$),
            -- Card links only (0182): why a link ended.
            case when event.action = 'identity.card-share.replace' then 'replaced'
                 when event.action = 'identity.card-share.expire' then 'expired'
-                when event.action = 'identity.card-share.end' then event.details->>'reason' end as card_reason
+                when event.action = 'identity.card-share.end' then event.details->>'reason' end as card_reason,
+           -- 0180's marks, shown since 0182: a replayed mark or withdrawal is not a second one.
+           case when event.action in ('lab.result.discussion.record', 'lab.result.discussion.withdraw')
+             then event.details ->> 'replayed' end as discussion_replayed
 $b$, $b$             then event.details ->> 'record' end as merge_record
 $b$),
     ($b$        -- Card links (0182): opens by the person the link went to, the
@@ -236,6 +239,16 @@ $b$),
           then 'card_ended'
         when raw.actor_type = 'system' and raw.action in ('identity.card-share.end', 'identity.card-share.expire',
             'identity.card-share.replace') then 'card_ended'
+        -- "Discussed with the patient" (0180): a clinician marked a test
+        -- result, or took the mark back. Never which test, nor why. Health
+        -- ID's own withdrawals (the undo of a merge, 0175) are written on the
+        -- merged record, which has no login.
+        when raw.actor_type = 'staff' and raw.action = 'lab.result.discussion.record'
+          and raw.discussion_replayed = 'false' then 'result_discussed'
+        when raw.actor_type = 'staff' and raw.action = 'lab.result.discussion.withdraw'
+          and raw.discussion_replayed = 'false' then 'result_discussion_withdrawn'
+$b$, ''),
+    ($b$            || '|result\.discussion\.list'
 $b$, ''),
     ($b$      (array_agg(numbered.facility_id order by numbered.occurred_at desc, numbered.sequence_id desc))[1] as facility_id,
       (array_agg(numbered.resource_id order by numbered.occurred_at desc, numbered.sequence_id desc))[1] as resource_id,
