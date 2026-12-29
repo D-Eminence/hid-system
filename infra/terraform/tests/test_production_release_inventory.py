@@ -27,12 +27,12 @@ class InventoryTests(unittest.TestCase):
                 return result
         return Cloud()
     def test_live_production_workers(self):self.assertEqual(set(i.live_workers(self.cloud())),set(i.HOSTS))
-    def backend(self,staging=False):
+    def backend(self,staging=False,desired=1,running=1):
         aws=mock.Mock()
         def call(service,operation,args):
             if operation=='describe-services':
                 component=args['services'][0].removeprefix('hid-production-')
-                return {'services':[{'status':'ACTIVE','desiredCount':1,'runningCount':1,'pendingCount':0,
+                return {'services':[{'status':'ACTIVE','desiredCount':desired,'runningCount':running,'pendingCount':0,
                     'deployments':[{'rolloutState':'COMPLETED'}],'taskDefinition':component}]}
             component=args['taskDefinition']
             return {'taskDefinition':{'containerDefinitions':[{'name':component,
@@ -43,6 +43,12 @@ class InventoryTests(unittest.TestCase):
     def test_services_without_profile_switch_use_their_real_contract(self):
         with mock.patch.object(i,'task_config_hash',return_value='a'*64):
             self.assertEqual(set(i.live_backend(self.backend())),set(i.COMPONENTS))
+    def test_services_may_run_more_than_one_settled_task(self):
+        with mock.patch.object(i,'task_config_hash',return_value='a'*64):
+            self.assertEqual(set(i.live_backend(self.backend(desired=2,running=2))),set(i.COMPONENTS))
+        for desired,running in [(2,1),(0,0)]:
+            with self.assertRaisesRegex(i.ReleaseError,'LIVE_PRODUCTION_SERVICE_UNSETTLED'):
+                i.live_backend(self.backend(desired=desired,running=running))
     def test_staging_api_profile_cannot_be_relabelled(self):
         with self.assertRaisesRegex(i.ReleaseError,'STAGING_RUNTIME_CANNOT_BOOTSTRAP_PRODUCTION'):
             i.live_backend(self.backend(staging=True))

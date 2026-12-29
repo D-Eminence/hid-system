@@ -176,7 +176,7 @@ def live_backend(aws):
         body=aws.call('ecs','describe-services',{'cluster':CLUSTER,'services':['hid-production-'+component]})
         require(not body.get('failures') and len(body.get('services',[]))==1,'LIVE_PRODUCTION_SERVICE_MISSING')
         service=body['services'][0]
-        require(service.get('status')=='ACTIVE' and service.get('desiredCount')==service.get('runningCount')==1
+        require(service.get('status')=='ACTIVE' and service.get('desiredCount',0)>0 and service.get('runningCount')==service['desiredCount']
                 and service.get('pendingCount')==0 and len(service.get('deployments',[]))==1
                 and service['deployments'][0].get('rolloutState')=='COMPLETED','LIVE_PRODUCTION_SERVICE_UNSETTLED')
         task=aws.call('ecs','describe-task-definition',{'taskDefinition':service['taskDefinition']})['taskDefinition']

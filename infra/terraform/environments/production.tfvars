@@ -23,6 +23,20 @@ staging_mode                = "sleep"
 staging_worker_min_capacity = 1
 staging_prelaunch_sizing    = false
 
+# Room for many people signing up at once (owner, 28 Dec 2026). These are the
+# numbers set by hand in AWS on 18 Dec 2026, recorded here so that an apply
+# keeps them. Services not listed run one task and grow to two. All ceilings
+# together may open 152 database connections: over the profile's usual 120,
+# within its emergency 180. The connections alarm still warns above 102.
+# See DEVOPS_HANDOVER.md "Capacity".
+production_capacity = {
+  identity-api = { min = 2, max = 6 }
+  gateway      = { min = 2, max = 6 }
+  ehr-api      = { min = 2, max = 4 }
+  ocr-worker   = { min = 1, max = 4 }
+}
+production_connection_budget = 152
+
 staging_novu_api_url          = "https://api.novu.co"
 notification_delivery_profile = "email-brevo"
 
@@ -374,6 +388,14 @@ sentry_dsns = {
   pharmacy-api        = "https://275126d38e2c03a57cb709129a6ea86c@o4512373598519296.ingest.de.sentry.io/4512373635219536"
   support-api         = "https://275126d38e2c03a57cb709129a6ea86c@o4512373598519296.ingest.de.sentry.io/4512373635219536"
 }
+
+# Public-site visits on the admin dashboard (monitoring plan, owner 3 Dec
+# 2026): Cloudflare Web Analytics for healthidentitydirectory.com only. Not
+# secrets. Store the token in /hid/production/cloudflare-analytics-read first
+# (see DEVOPS_HANDOVER.md "Operations health"), then set both tags; while
+# either is empty identity-api gets nothing and the card says not configured.
+cloudflare_account_tag            = ""
+cloudflare_web_analytics_site_tag = ""
 
 # Document virus scanning: this account's Lambda limit is 10 until AWS raises
 # it, and AWS refuses any reservation below its minimum unreserved, so the

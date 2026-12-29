@@ -109,23 +109,7 @@ resource "aws_appautoscaling_policy" "notification_backlog" {
 # and AWS scales in only when every policy agrees, so those policies also kept
 # both services from scaling back in after a CPU or memory scale-out.
 
-# Operational alarms
-// Running-task alarms are now owned by the operations module for every workload.
-
-resource "aws_cloudwatch_metric_alarm" "notification_queue_age" {
-  count = var.enable_runtime ? 1 : 0
-
-  alarm_name          = "${var.name_prefix}-notification-queue-age"
-  namespace           = "AWS/SQS"
-  metric_name         = "ApproximateAgeOfOldestMessage"
-  statistic           = "Maximum"
-  period              = 60
-  evaluation_periods  = 3
-  threshold           = 300
-  comparison_operator = "GreaterThanThreshold"
-  treat_missing_data  = "notBreaching"
-  dimensions = {
-    QueueName = element(reverse(split("/", var.notification_queue_url)), 0)
-  }
-  alarm_actions = [var.alarm_topic_arn]
-}
+# Operational alarms are owned by the operations module for every workload:
+# running tasks, and the notification queue age
+# (hid-staging-notification-backlog-age, the same metric and threshold as the
+# duplicate hid-staging-notification-queue-age that used to be defined here).
