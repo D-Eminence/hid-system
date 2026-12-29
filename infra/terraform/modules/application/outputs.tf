@@ -102,12 +102,17 @@ output "go_live_feature_environment" {
   }
 }
 
-output "patient_record_feature_environment" {
-  description = "PATIENT_ENTRIES_ENABLED, PATIENT_ENTRY_FILES_ENABLED and CARD_LINKS_ENABLED in each workload's container environment (the map each production task definition is built from), for tests; not exported by the root module."
+output "patient_record_feature_settings" {
+  description = "Every place PATIENT_ENTRIES_ENABLED, PATIENT_ENTRY_FILES_ENABLED or CARD_LINKS_ENABLED stands in a registered task definition, as \"container NAME=value\", for the hid-staging-* (legacy) and hid-production-* (production) families; a secret of that name counts too. Read from the task definitions themselves, for tests; not exported by the root module."
   value = {
-    for name, environment in local.container_environment : name => {
-      for key, value in environment : key => value if contains(local.patient_record_feature_keys, key)
-    }
+    for family, definitions in { legacy = aws_ecs_task_definition.workload, production = aws_ecs_task_definition.production } : family => sort(flatten([
+      for definition in definitions : [
+        for container in jsondecode(definition.container_definitions) : concat(
+          [for pair in try(container.environment, []) : "${container.name} ${pair.name}=${pair.value}" if contains(local.patient_record_feature_keys, pair.name)],
+          [for secret in try(container.secrets, []) : "${container.name} ${secret.name} as a secret" if contains(local.patient_record_feature_keys, secret.name)]
+        )
+      ]
+    ]))
   }
 }
 

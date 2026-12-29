@@ -585,30 +585,43 @@ that have payment settings.
 hid-system #481 (migrations 0185 to 0187) brings records patients add
 themselves, photos and files on them, and card links: a patient sends their
 card by email, opened with a one-time code. Without a key the services have the
-added records and card links **on**. This Terraform therefore always writes
-each key, `"true"` or `"false"`, as it does for emergency contacts, and
-`environments/production.tfvars` has all of them on `false`.
+added records and card links **on**; photos and files are off without one. This
+Terraform therefore always writes each key, `"true"` or `"false"`, as it does
+for emergency contacts, and `environments/production.tfvars` has all of them on
+`false`.
 
 | Terraform input | Container setting | Services | What it turns on |
 | --- | --- | --- | --- |
 | `patient_entries_enabled` | `PATIENT_ENTRIES_ENABLED` | ehr-api | The records patients add, for the patient, for staff with consent and in both chats (0185). |
 | `patient_entry_files_enabled` | `PATIENT_ENTRY_FILES_ENABLED` | ehr-api | Photos and files on those records (0187). Needs `patient_entries_enabled`. Waits for the written approval for patients' uploads and the other conditions in #481's runbook. |
 | `card_links_services_enabled` | `CARD_LINKS_ENABLED` | ehr-api, notification-api | What an opened card shows, and the card link emails (0186). On first, off last. |
-| `card_links_enabled` | `CARD_LINKS_ENABLED` | identity-api | Sending, opening and ending a card link (0186). Needs `card_links_services_enabled`; Terraform refuses it otherwise. |
+| `card_links_enabled` | `CARD_LINKS_ENABLED` | identity-api | Sending, opening and ending a card link (0186). Needs `card_links_services_enabled`. |
 
-**1. Before the release of #481: write the keys.** Plan and apply this change as
-in section 4. Nothing changes for anybody: the images live today do not know
-the keys and ignore them. The release then keeps them, because it copies the
-live task definition and changes only the image, so all three features arrive
-switched off. Without this apply they would arrive switched on, before the
-gateway passes the receiver's routes on. Never set a key by hand: the release
-controller compares each service's configuration with the release index and
-stops with `LIVE_BASELINE_DIFFERS_FROM_INDEX`.
+Terraform refuses `card_links_enabled` or `patient_entry_files_enabled` without
+the input it needs. It checks the values, not the order: two switches that
+belong in two steps are two commits and two applies.
 
-Expected plan: two task definitions replaced per service for three services
-(the `hid-staging-<service>` and `hid-production-<service>` families, both
-built from the same container environment) and those three services updated in
-place, with no image change. Nothing else comes from this change.
+**Once #481 is live, never take these keys away:** not by reverting this change,
+not by applying a branch that does not have it, and never by hand. Without the
+keys the added records and card links go on in all three services at once. To
+switch something off, set its input to `false`. A key changed by hand also stops
+the next release with `LIVE_BASELINE_DIFFERS_FROM_INDEX`. Where another text
+says to take a key away, set the input to `true` here instead.
+
+#### Part A, before the release of #481: write the keys
+
+Plan and apply this change as in section 4, with all four inputs on `false`.
+Nothing changes for anybody: the images live today do not know the keys and
+ignore them. The release keeps them, because it copies the live task definition
+and changes only the image, so all three features arrive switched off. Without
+this apply the added records and card links would arrive switched on: the
+records perhaps before the website that reads them, and card links before the
+gateway passes the receiver's routes on.
+
+Apply it early enough that an ordinary backend release goes out between it and
+#481, and apply nothing else that changes a service's settings after that
+release and before #481. That release is then the one to go back to (see
+"Rolling back").
 
 | Service | New environment names, all `false` |
 | --- | --- |
@@ -616,9 +629,27 @@ place, with no image change. Nothing else comes from this change.
 | ehr-api | `PATIENT_ENTRIES_ENABLED`, `PATIENT_ENTRY_FILES_ENABLED`, `CARD_LINKS_ENABLED` |
 | notification-api | `CARD_LINKS_ENABLED` |
 
-Check afterwards, as in "Post-apply check" above, that each of the three
-services finished its rollout on the new revision, and that the revision holds
-the values:
+Expected plan, in this part and in part B:
+
+| Backend release since the last apply | Add | Change | Destroy |
+| --- | --- | --- | --- |
+| none | 2 per service whose setting changes | 1 per such service | 2 per such service |
+| all twelve services and the migration image | 26 | 12 | 26 |
+
+- Each service has two task definitions, `hid-staging-<service>` and
+  `hid-production-<service>`, built from the same settings, and one ECS service.
+  Part A without a release in between is therefore 6, 3 and 6.
+- A release since the last apply is in the plan too, with its images, and every
+  service it lists restarts at about the same time: apply only when
+  `DatabaseConnections` is below 90 (section 3 "Capacity"). A release of fewer
+  services gives numbers in between.
+- Whatever the numbers, the only `environment` entries that change are the ones
+  of this step. Stop and report anything else, unless it comes from another dev
+  commit not yet applied.
+
+Check afterwards, as in "Post-apply check" above, that each listed service
+finished its rollout on the new revision, and that the revision holds the
+values:
 
 ```powershell
 foreach ($s in 'identity-api','ehr-api','notification-api') {
@@ -629,32 +660,52 @@ foreach ($s in 'identity-api','ehr-api','notification-api') {
 }
 ```
 
-**2. After the release: switch on,** each step as its own reviewed commit to
-`environments/production.tfvars` on dev, together with its `PRODUCTION` entry
-in `tests/test_production_patient_record_switches.py` and the assertions in
-`tests/patient-record-switches.tftest.hcl`, planned and applied from that
-commit.
+#### Part B, after the release of #481: switch on
+
+Each step is its own reviewed commit to `environments/production.tfvars` on dev,
+together with its `PRODUCTION` entry in
+`tests/test_production_patient_record_switches.py` and the assertions in
+`tests/patient-record-switches.tftest.hcl`, planned and applied from that commit
+and checked with the command above. The first plan after #481 always records
+that release too.
 
 1. `patient_entries_enabled = true` and `card_links_services_enabled = true`,
-   once the website that reads the added records is live. ehr-api and
-   notification-api change.
-2. `card_links_enabled = true`, once step 1 has finished and the gateway passes
-   `/api/v1/card-share/` on. Only identity-api changes. The other way round, for
-   some minutes a card could be sent that nobody can open.
+   once the website release with health#442 is live: it reads the added records
+   and has the card pages. The settings change on ehr-api and notification-api.
+   Check: `GET /api/v1/ehr/me/patient-entries` without a sign-in no longer
+   answers 404.
+2. `card_links_enabled = true`, once step 1 has finished and the new gateway is
+   live. The setting changes on identity-api only. Check before it:
+   `GET /api/v1/card-share/availability` on the patient site answers 404 with
+   the code `NOT_FOUND`. The code `API_ROUTE_NOT_FOUND` means that the gateway
+   does not pass the route on: stop, because a patient could then send a card
+   that nobody can open. Check after it: the same address answers 204. If not,
+   set `card_links_enabled = false` again.
 3. `patient_entry_files_enabled = true` only when its own conditions are met.
 
-**Switching off** is the same in reverse: `card_links_enabled` first, then the
-others. While card links are off, or identity-api runs an older image, nothing
-erases the addresses of links that have ended; #481's runbook says what to run
-by hand.
+#### Switching off
 
-**Rolling back a release.** The backend rollback refuses a release whose
-services were recorded with other settings than the live ones
-(`ROLLBACK_CONFIGURATION_NO_LONGER_COMPATIBLE`). So after each of these applies
-the releases made before it are no rollback target until their settings are
-back. Apply step 1 early enough that an ordinary backend release goes out
-between it and #481: that release then is the one to go back to. After
-switching on, going back to it needs the switches off again first.
+The same in reverse: `card_links_enabled` first, then the others. Do this also
+**before the website goes back** to a release without health#442: that website
+cannot read a chat answer or saved conversation that cites an added record.
+
+While card links are off, or identity-api runs an older image, nothing erases
+the addresses of links whose time runs out meanwhile: identity-api then does not
+call `identity.close_expired_card_shares`. How to run it by hand belongs in
+#481's runbook; read it there before switching off for longer than a few hours.
+
+#### Rolling back a release
+
+The backend rollback refuses a release that was recorded with other settings
+than the live ones (`ROLLBACK_CONFIGURATION_NO_LONGER_COMPATIBLE`):
+
+- Releases from before part A have no keys. They are no rollback target from
+  part A on, and must not become one again once #481 is live, because that would
+  take the keys away.
+- The ordinary release between part A and #481 is the one to go back to. Without
+  it there is none after #481.
+- After a step of part B it is a target again only when everything is back on
+  `false`: switch off first, then roll back.
 
 ### Support chat Health ID check
 

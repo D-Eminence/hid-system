@@ -13,7 +13,7 @@ src/config/environment.ts):
 An absent key would therefore turn the added records and card links on, so
 Terraform always writes each key, never leaves one out, and any other spelling
 would stop the service at start-up. tests/patient-record-switches.tftest.hcl
-checks the container environments themselves.
+checks the registered task definitions themselves.
 
 These tests pin the production values: switching one on commits true in
 production.tfvars, the matching PRODUCTION entry below and the assertions in the

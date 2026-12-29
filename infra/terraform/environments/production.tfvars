@@ -100,8 +100,9 @@ ed_board_enabled = true
 #
 # Records patients add, their files, and card links (hid-system #481, 0185 to
 # 0187). Off, and written as "false": without a key the services would have the
-# added records and card links on. Applied before that release goes out; each is
-# switched on afterwards by its own reviewed commit, in the order of
+# added records and card links on. Applied before that release goes out. Never
+# remove these four lines or their inputs after it; to switch something off, set
+# false. Each is switched on by its own reviewed commit, in the order of
 # DEVOPS_HANDOVER.md "Records patients add and card links".
 # ehr-api: the records patients add, and photos and files on them (these wait
 # for the written approval for patients' uploads).

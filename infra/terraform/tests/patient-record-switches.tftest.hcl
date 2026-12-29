@@ -1,4 +1,41 @@
 mock_provider "aws" {
+  # Known at plan time, so that the plan renders every container definition.
+  mock_resource "aws_kms_key" {
+    override_during = plan
+    defaults = {
+      key_id = "00000000-0000-0000-0000-000000000000"
+      arn    = "arn:aws:kms:eu-west-1:123456789012:key/00000000-0000-0000-0000-000000000000"
+    }
+  }
+  mock_resource "aws_s3_bucket" {
+    override_during = plan
+    defaults = {
+      id  = "fixture-bucket"
+      arn = "arn:aws:s3:::fixture-bucket"
+    }
+  }
+  mock_resource "aws_secretsmanager_secret" {
+    override_during = plan
+    defaults        = { arn = "arn:aws:secretsmanager:eu-west-1:123456789012:secret:fixture" }
+  }
+  mock_resource "aws_cloudwatch_event_bus" {
+    override_during = plan
+    defaults        = { arn = "arn:aws:events:eu-west-1:123456789012:event-bus/fixture" }
+  }
+  mock_resource "aws_sqs_queue" {
+    override_during = plan
+    defaults = {
+      url = "https://sqs.eu-west-1.amazonaws.com/123456789012/fixture"
+      arn = "arn:aws:sqs:eu-west-1:123456789012:fixture"
+    }
+  }
+  mock_resource "aws_lb" {
+    override_during = plan
+    defaults = {
+      arn_suffix = "app/fixture/id"
+      arn        = "arn:aws:elasticloadbalancing:eu-west-1:123456789012:loadbalancer/app/fixture/id"
+    }
+  }
   mock_data "aws_caller_identity" {
     defaults = {
       account_id = "123456789012"
@@ -38,6 +75,107 @@ mock_provider "aws" {
 
 mock_provider "awscc" {}
 
+override_resource {
+  target          = module.application.aws_lb_target_group.gateway[0]
+  override_during = plan
+  values = {
+    arn_suffix = "targetgroup/legacy-gateway/id"
+    arn        = "arn:aws:elasticloadbalancing:eu-west-1:123456789012:targetgroup/legacy-gateway/id"
+  }
+}
+override_resource {
+  target          = module.application.aws_lb_target_group.production_gateway[0]
+  override_during = plan
+  values = {
+    arn_suffix = "targetgroup/production-gateway/id"
+    arn        = "arn:aws:elasticloadbalancing:eu-west-1:123456789012:targetgroup/production-gateway/id"
+  }
+}
+
+# The Lex bot and alias IDs come from the support bot's CloudFormation stack.
+# Known synthetic values let the plan render the support-api containers.
+override_resource {
+  target          = module.support_bot[0].aws_cloudformation_stack.support
+  override_during = plan
+  values = {
+    outputs = {
+      BotId    = "SUPPORTBOT"
+      AliasId  = "SUPPORTALS"
+      AliasArn = "arn:aws:lex:eu-west-1:123456789012:bot-alias/SUPPORTBOT/SUPPORTALS"
+    }
+  }
+}
+
+mock_provider "external" {
+  mock_data "external" {
+    defaults = { result = { valid = "true" } }
+  }
+}
+
+variables {
+  expected_account_id           = "123456789012"
+  environment                   = "production"
+  staging_mode                  = "sleep"
+  staging_worker_min_capacity   = 1
+  availability_zones            = ["eu-west-1a", "eu-west-1b"]
+  public_subnet_cidrs           = ["10.30.0.0/24", "10.30.1.0/24"]
+  application_subnet_cidrs      = ["10.30.10.0/24", "10.30.11.0/24"]
+  database_subnet_cidrs         = ["10.30.20.0/24", "10.30.21.0/24"]
+  enable_database               = true
+  enable_runtime                = true
+  enable_ingress                = true
+  enable_backup_plan            = false
+  staging_novu_api_url          = "https://eu.api.novu.co"
+  notification_delivery_profile = "email-sms-brevo"
+  enable_ai                     = true
+  ai_allow_eu_processing        = true
+  enable_support_bot            = true
+  support_contact               = "mailto:support@example.invalid"
+  support_faqs = {
+    Help = {
+      utterances = ["I need help", "How do I get help"]
+      answer     = "Public: https://www.staging.healthidentitydirectory.com/about Patient: https://staging.healthidentitydirectory.com/sign-in"
+    }
+  }
+  rds_ca_bundle_base64     = "dGVzdC1jYS1idW5kbGU="
+  regional_certificate_arn = "arn:aws:acm:eu-west-1:123456789012:certificate/11111111-1111-1111-1111-111111111111"
+  internal_certificate_arn = "arn:aws:acm:eu-west-1:123456789012:certificate/22222222-2222-2222-2222-222222222222"
+  cloudflare_origin_secret = "0123456789abcdef0123456789abcdef"
+  migration_image_uri      = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/staging/hid/ehr-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  image_uris = {
+    identity-api        = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/staging/hid/identity-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ehr-api             = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/staging/hid/ehr-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    lab-api             = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/staging/hid/lab-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    pharmacy-api        = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/staging/hid/pharmacy-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ocr-api             = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/staging/hid/ocr-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ocr-worker          = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/staging/hid/ocr-worker@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    outreach-api        = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/staging/hid/outreach-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    notification-api    = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/staging/hid/notification-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    notification-worker = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/staging/hid/notification-worker@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    event-dispatcher    = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/staging/hid/event-dispatcher@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    support-api         = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/staging/hid/support-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    gateway             = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/staging/hid/gateway@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+  promote_existing_staging                  = true
+  use_existing_secrets                      = true
+  production_workload_token_agent_image_uri = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/staging/hid/identity-api@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  activate_production_runtime               = true
+  production_hosts = {
+    admin    = "admin.healthidentitydirectory.com"
+    web      = "healthidentitydirectory.com"
+    ehr      = "ehr.healthidentitydirectory.com"
+    lab      = "lab.healthidentitydirectory.com"
+    pharmacy = "pharmacy.healthidentitydirectory.com"
+    ocr      = "migrate.healthidentitydirectory.com"
+    outreach = "outreach.healthidentitydirectory.com"
+    public   = "www.healthidentitydirectory.com"
+    api      = "api.healthidentitydirectory.com"
+  }
+  production_api_certificate_arn = "arn:aws:acm:eu-west-1:123456789012:certificate/33333333-3333-3333-3333-333333333333"
+  # Production\'s phase: both task definition families exist, as they do there.
+  ecs_migration_phase = "retired"
+}
+
 # Records patients add, their files, and card links (hid-system #481, 0185 to
 # 0187; each service's src/config/environment.ts):
 #   ehr-api           PATIENT_ENTRIES_ENABLED      true | false, default true
@@ -46,60 +184,23 @@ mock_provider "awscc" {}
 #   ehr-api           CARD_LINKS_ENABLED           true | false, default true
 #   notification-api  CARD_LINKS_ENABLED           true | false, default true
 # Because an absent key means on for two of the three, each is always written.
-variables {
-  expected_account_id      = "123456789012"
-  environment              = "production"
-  availability_zones       = ["eu-west-1a", "eu-west-1b", "eu-west-1c"]
-  public_subnet_cidrs      = ["10.40.0.0/24", "10.40.1.0/24", "10.40.2.0/24"]
-  application_subnet_cidrs = ["10.40.10.0/24", "10.40.11.0/24", "10.40.12.0/24"]
-  database_subnet_cidrs    = ["10.40.20.0/24", "10.40.21.0/24", "10.40.22.0/24"]
-  enable_database          = true
-  enable_runtime           = true
-  enable_ingress           = true
-  rds_ca_bundle_base64     = "dGVzdC1jYS1idW5kbGU="
-  regional_certificate_arn = "arn:aws:acm:eu-west-1:123456789012:certificate/11111111-1111-1111-1111-111111111111"
-  internal_certificate_arn = "arn:aws:acm:eu-west-1:123456789012:certificate/22222222-2222-2222-2222-222222222222"
-  cloudflare_origin_secret = "0123456789abcdef0123456789abcdef"
-  migration_image_uri      = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/production/hid/ehr-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-  image_uris = {
-    identity-api        = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/production/hid/identity-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    ehr-api             = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/production/hid/ehr-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    lab-api             = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/production/hid/lab-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    pharmacy-api        = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/production/hid/pharmacy-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    ocr-api             = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/production/hid/ocr-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    ocr-worker          = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/production/hid/ocr-worker@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    outreach-api        = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/production/hid/outreach-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    notification-api    = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/production/hid/notification-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    notification-worker = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/production/hid/notification-worker@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    event-dispatcher    = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/production/hid/event-dispatcher@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    gateway             = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/production/hid/gateway@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-  }
-}
-
+# Every run compares the complete list of these settings in the registered task
+# definitions, so one that is lost, doubled, on a wrong service or in one family
+# only fails here.
 run "patient_record_switches_explicitly_off_by_default" {
   command = plan
 
   assert {
-    condition = module.application.patient_record_feature_environment["ehr-api"] == {
-      PATIENT_ENTRIES_ENABLED     = "false"
-      PATIENT_ENTRY_FILES_ENABLED = "false"
-      CARD_LINKS_ENABLED          = "false"
-    }
-    error_message = "ehr-api must receive all three switches as \"false\": without a key it has the added records and card links on."
-  }
-
-  assert {
-    condition = alltrue([for name in ["identity-api", "notification-api"] :
-      module.application.patient_record_feature_environment[name] == { CARD_LINKS_ENABLED = "false" }
+    condition = alltrue([for family in ["legacy", "production"] :
+      jsonencode(module.application.patient_record_feature_settings[family]) == jsonencode([
+        "ehr-api CARD_LINKS_ENABLED=false",
+        "ehr-api PATIENT_ENTRIES_ENABLED=false",
+        "ehr-api PATIENT_ENTRY_FILES_ENABLED=false",
+        "identity-api CARD_LINKS_ENABLED=false",
+        "notification-api CARD_LINKS_ENABLED=false",
+      ])
     ])
-    error_message = "identity-api and notification-api must receive CARD_LINKS_ENABLED=false, and neither of the other two."
-  }
-
-  assert {
-    condition = alltrue([for name, environment in module.application.patient_record_feature_environment :
-      length(environment) == 0 if !contains(["identity-api", "ehr-api", "notification-api"], name)
-    ])
-    error_message = "No other container may receive one of these switches."
+    error_message = "Without any input the five settings must be written as \"false\" in both families, and nowhere else: without a key the added records and card links are on."
   }
 }
 
@@ -122,61 +223,57 @@ run "patient_record_switches_production_values" {
   }
 
   assert {
-    condition = alltrue(flatten([for name, environment in module.application.patient_record_feature_environment :
-      [for value in values(environment) : value == "false"]
-      ])) && sum([for name, environment in module.application.patient_record_feature_environment :
-      length(environment)
-    ]) == 5
-    error_message = "Production must write the five keys (three on ehr-api, one each on identity-api and notification-api), each \"false\"."
+    condition = alltrue([for family in ["legacy", "production"] :
+      jsonencode(module.application.patient_record_feature_settings[family]) == jsonencode([
+        "ehr-api CARD_LINKS_ENABLED=false",
+        "ehr-api PATIENT_ENTRIES_ENABLED=false",
+        "ehr-api PATIENT_ENTRY_FILES_ENABLED=false",
+        "identity-api CARD_LINKS_ENABLED=false",
+        "notification-api CARD_LINKS_ENABLED=false",
+      ])
+    ])
+    error_message = "Production must write the five settings, each \"false\", until its own reviewed commit."
   }
 }
 
 run "card_link_services_first" {
   command = plan
-
   variables { card_links_services_enabled = true }
 
   assert {
-    condition = (
-      module.application.patient_record_feature_environment["notification-api"] == { CARD_LINKS_ENABLED = "true" } &&
-      module.application.patient_record_feature_environment["ehr-api"]["CARD_LINKS_ENABLED"] == "true" &&
-      module.application.patient_record_feature_environment["identity-api"] == { CARD_LINKS_ENABLED = "false" }
-    )
+    condition = alltrue([for family in ["legacy", "production"] :
+      jsonencode(module.application.patient_record_feature_settings[family]) == jsonencode([
+        "ehr-api CARD_LINKS_ENABLED=true",
+        "ehr-api PATIENT_ENTRIES_ENABLED=false",
+        "ehr-api PATIENT_ENTRY_FILES_ENABLED=false",
+        "identity-api CARD_LINKS_ENABLED=false",
+        "notification-api CARD_LINKS_ENABLED=true",
+      ])
+    ])
     error_message = "card_links_services_enabled alone must turn ehr-api and notification-api on and keep identity-api, which sends the links, off."
-  }
-
-  assert {
-    condition = (
-      module.application.patient_record_feature_environment["ehr-api"]["PATIENT_ENTRIES_ENABLED"] == "false" &&
-      module.application.patient_record_feature_environment["ehr-api"]["PATIENT_ENTRY_FILES_ENABLED"] == "false"
-    )
-    error_message = "Card links must not turn the added records or their files on."
   }
 }
 
 run "patient_entries_without_files" {
   command = plan
-
   variables { patient_entries_enabled = true }
 
   assert {
-    condition = (
-      module.application.patient_record_feature_environment["ehr-api"] == {
-        PATIENT_ENTRIES_ENABLED     = "true"
-        PATIENT_ENTRY_FILES_ENABLED = "false"
-        CARD_LINKS_ENABLED          = "false"
-      } &&
-      alltrue([for name in ["identity-api", "notification-api"] :
-        module.application.patient_record_feature_environment[name] == { CARD_LINKS_ENABLED = "false" }
+    condition = alltrue([for family in ["legacy", "production"] :
+      jsonencode(module.application.patient_record_feature_settings[family]) == jsonencode([
+        "ehr-api CARD_LINKS_ENABLED=false",
+        "ehr-api PATIENT_ENTRIES_ENABLED=true",
+        "ehr-api PATIENT_ENTRY_FILES_ENABLED=false",
+        "identity-api CARD_LINKS_ENABLED=false",
+        "notification-api CARD_LINKS_ENABLED=false",
       ])
-    )
+    ])
     error_message = "patient_entries_enabled alone must turn the added records on, and neither their files nor card links."
   }
 }
 
 run "patient_record_switches_all_on" {
   command = plan
-
   variables {
     patient_entries_enabled     = true
     patient_entry_files_enabled = true
@@ -185,17 +282,16 @@ run "patient_record_switches_all_on" {
   }
 
   assert {
-    condition = (
-      module.application.patient_record_feature_environment["ehr-api"] == {
-        PATIENT_ENTRIES_ENABLED     = "true"
-        PATIENT_ENTRY_FILES_ENABLED = "true"
-        CARD_LINKS_ENABLED          = "true"
-      } &&
-      alltrue([for name in ["identity-api", "notification-api"] :
-        module.application.patient_record_feature_environment[name] == { CARD_LINKS_ENABLED = "true" }
+    condition = alltrue([for family in ["legacy", "production"] :
+      jsonencode(module.application.patient_record_feature_settings[family]) == jsonencode([
+        "ehr-api CARD_LINKS_ENABLED=true",
+        "ehr-api PATIENT_ENTRIES_ENABLED=true",
+        "ehr-api PATIENT_ENTRY_FILES_ENABLED=true",
+        "identity-api CARD_LINKS_ENABLED=true",
+        "notification-api CARD_LINKS_ENABLED=true",
       ])
-    )
-    error_message = "With all four inputs on every key must be exactly \"true\", the only other spelling the services accept."
+    ])
+    error_message = "With all four inputs on every setting must be exactly \"true\", the only other spelling the services accept."
   }
 }
 
