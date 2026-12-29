@@ -227,9 +227,10 @@
 --    facility, never the test or the reason, and a clinician's list of those
 --    results as viewed. 0179's self-check needs none: it is an ordinary
 --    check (changed), and its facility switch names no patient. A page still
---    reads 2,000 rows at most, and the refusals and failures of card links are
---    not among them: whoever holds a link decides how many there are, and none
---    is ever shown.
+--    reads 2,000 rows at most. The refusals and failures of card links are not
+--    among them, nor are the reads of an opened card's records (3d, one row
+--    each): whoever holds a link decides how many there are, and none is ever
+--    shown.
 -- 6. Grants, here and in runtime-grants.sql: the 13 identity commands to
 --    hid_identity_runtime and hid_schema_test_runtime; the three EHR functions
 --    to hid_ehr_runtime and hid_schema_test_runtime (a read policy's
@@ -2220,9 +2221,10 @@ begin
              then event.details ->> 'replayed' end as discussion_replayed
       from audit.events event
      where event.patient_id = patient_id_value
-       -- 0186: never a card link's refusal or failure. None is ever an entry (classified, below), and whoever holds a
-       -- link decides how many there are, so they would use up the rows of a page.
+       -- 0186: never a card link's refusal or failure, nor a read of an opened card's records. None is ever an entry
+       -- (classified, below), and whoever holds a link decides how many there are, so they would use up the rows of a page.
        and not (event.outcome <> 'success' and event.action like 'identity.card-share.%')
+       and event.action <> 'ehr.card-share.records.read'
        and (before_occurred_at is null
          or (event.occurred_at, event.sequence_id) < (before_occurred_at, before_sequence_id))
      order by event.occurred_at desc, event.sequence_id desc
@@ -2507,7 +2509,7 @@ begin
            (replaced.proowner, replaced.proacl::text, replaced.prolang, replaced.provolatile, replaced.prosecdef,
             replaced.proconfig::text, replaced.prorettype, replaced.proretset, replaced.proargnames::text,
             replaced.proallargtypes::text)
-        or md5(proc.prosrc) <> '2d8475932bdac2ae7b6b9feb4f300d6c';
+        or md5(proc.prosrc) <> '1c1e669a012de1b13cf24b5ae2e1ec6a';
   end if;
   if mismatch is null
      and (select pg_get_triggerdef(trigger_row.oid) from pg_trigger trigger_row

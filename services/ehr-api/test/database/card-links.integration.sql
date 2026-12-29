@@ -43,7 +43,8 @@
 --      visit (0113) only once it holds a signed note, as the patient's own
 --      read shows it; a signed or amended note stays off the card once its
 --      visit is entered in error, by each note policy alone and by ehr-api's
---      own query alone, and the function that says so answers nobody else;
+--      own query alone, and stays on it while the visit has any other status,
+--      cancelled too; the function that says so answers nobody else;
 --      "Card only" reads the reported health information only or, until the
 --      patient's first save, what their old Health ID kept; nothing for
 --      another patient, an ended, expired or replaced view, an ended link or
@@ -84,8 +85,10 @@
 --      the clinician and the facility and without the test or the reason; a
 --      replay, a refusal, Health ID's own withdrawal and a patient's row are
 --      no entry; the list is a view, and a self-check (0179) a change.
---  10. 3,000 refusals of card links, newer than everything else, change
---      nothing of a page of the Activity or of the next one.
+--  10. More rows than a page of the Activity reads, newer than everything
+--      else, change nothing of a page or of the next one, one kind at a time:
+--      codes refused, codes asked for in vain, emails that failed, sends
+--      refused, and reads of an opened card's records.
 set plpgsql.variable_conflict = error;
 begin;
 set constraints all deferred;
@@ -1605,6 +1608,7 @@ grant execute on function pg_temp.card_notes(text) to public;
 do $$
 declare
   answer text;
+  visit_status text;
   ada constant uuid := 'e8b10000-0000-4000-8000-000000000001';
   bola constant uuid := 'e8b10000-0000-4000-8000-000000000002';
   hospital constant uuid := 'e8d10000-0000-4000-8000-000000000002';
@@ -1617,6 +1621,20 @@ begin
     raise exception 'The signed notes of an open visit: %', answer;
   end if;
   reset role;
+  -- Only "entered in error" says that a visit should not be in the record. A cancelled one keeps its signed notes, on the
+  -- card as in the patient's own record; so do one that is planned and one on hold.
+  foreach visit_status in array array['planned', 'on_hold', 'cancelled'] loop
+    set local session_replication_role = replica;
+    update ehr.encounters set status = visit_status where id = visits[2];
+    set local session_replication_role = origin;
+    set local role hid_ehr_api_runtime;
+    answer := pg_temp.card_notes('s6');
+    if answer <> 'notes 1,3,4|revisions 1.1,3.1,4.2|query 1.1,3.1,4.2'
+       or ehr.note_visit_entered_in_error(visits[2], ada, hospital) is distinct from false then
+      raise exception 'The signed notes of a visit that is %: %', visit_status, answer;
+    end if;
+    reset role;
+  end loop;
   set local session_replication_role = replica;
   update ehr.encounters set status = 'entered_in_error' where id = visits[2];
   set local session_replication_role = origin;
@@ -2668,14 +2686,27 @@ begin
   end if;
 end $$;
 
--- 10. Refusals of card links never use up a page. B has 150 more entries, each view by the hospital half an hour after
--- the one before; then come 3,000 refusals of B's links, all newer, half of them for a code asked for too soon and half
--- for a code typed, a failed email and a send refused by a limit: the page is full, and the same as before them, and so
--- is the next one.
+-- 10. What whoever holds a link can repeat never uses up a page. B has 150 more entries, each view by the hospital half
+-- an hour after the one before. Then come 2,100 rows of B's links, all newer and all of one kind, more than the 2,000 a
+-- page reads: the page is full, and the same as before them, and so is the next one. Each kind is tried alone and undone
+-- before the next, so a kind that counts empties the page and none hides behind another.
+create function pg_temp.activity_pages() returns jsonb language sql volatile as $$
+  with recursive pages(no, answer) as (
+    select 1, identity.patient_self_access_log('patient:e8a10000-0000-4000-8000-000000000002',
+      'e8f10000-0000-4000-8000-000000000002', 100, null, null)
+    union all
+    select no + 1, identity.patient_self_access_log('patient:e8a10000-0000-4000-8000-000000000002',
+        'e8f10000-0000-4000-8000-000000000002', 100, (answer->'next'->>'occurredAt')::timestamptz,
+        (answer->'next'->>'sequenceId')::bigint)
+      from pages where no < 2)
+  select jsonb_agg(answer order by no) from pages;
+$$;
 do $$
 declare
-  before_refusals jsonb;
-  after_refusals jsonb;
+  pages_before jsonb;
+  pages_after jsonb;
+  kind record;
+  told text;
 begin
   insert into audit.events (occurred_at, correlation_id, actor_type, actor_subject, actor_account_id, actor_membership_id,
     organization_id, facility_id, patient_id, action, resource_type, resource_id, outcome, provenance, source_system, details)
@@ -2686,44 +2717,42 @@ begin
          'ehr-api', '{}'::jsonb
     from generate_series(5, 154) n;
   perform pg_temp.as_patient('patient:e8a10000-0000-4000-8000-000000000002', 'e8-page-0002');
-  select jsonb_agg(page.answer order by page.no) into before_refusals from (
-    with recursive pages(no, answer) as (
-      select 1, identity.patient_self_access_log('patient:e8a10000-0000-4000-8000-000000000002',
-        'e8f10000-0000-4000-8000-000000000002', 100, null, null)
-      union all
-      select no + 1, identity.patient_self_access_log('patient:e8a10000-0000-4000-8000-000000000002',
-          'e8f10000-0000-4000-8000-000000000002', 100, (answer->'next'->>'occurredAt')::timestamptz,
-          (answer->'next'->>'sequenceId')::bigint)
-        from pages where no < 2)
-    select no, answer from pages) page;
-  if jsonb_array_length(before_refusals->0->'events') <> 100 or before_refusals->0->'next' = 'null'::jsonb
-     or jsonb_array_length(before_refusals->1->'events') < 50 then
-    raise exception 'The pages before the refusals: %, %', jsonb_array_length(before_refusals->0->'events'),
-      jsonb_array_length(before_refusals->1->'events');
+  pages_before := pg_temp.activity_pages();
+  if jsonb_array_length(pages_before->0->'events') <> 100 or pages_before->0->'next' = 'null'::jsonb
+     or jsonb_array_length(pages_before->1->'events') < 50 then
+    raise exception 'The pages before the rows of the links: %, %', jsonb_array_length(pages_before->0->'events'),
+      jsonb_array_length(pages_before->1->'events');
   end if;
-  insert into audit.events (correlation_id, actor_type, patient_id, action, resource_type, resource_id, outcome,
-    provenance, source_system, details)
-  select 'e8-page-0003', case when n > 2998 then 'patient' else 'system' end, 'e8b10000-0000-4000-8000-000000000002',
-         case when n = 2999 then 'identity.card-share.delivery' when n = 3000 then 'identity.card-share.create'
-           when n % 2 = 0 then 'identity.card-share.open.refused' else 'identity.card-share.code.issue' end,
-         'card-share', 'e8520000-0000-4000-8000-000000000002', case when n = 2999 then 'failure' else 'denied' end,
-         'application', 'identity-api', '{"reason": "resend_wait"}'::jsonb
-    from generate_series(1, 3000) n;
-  select jsonb_agg(page.answer order by page.no) into after_refusals from (
-    with recursive pages(no, answer) as (
-      select 1, identity.patient_self_access_log('patient:e8a10000-0000-4000-8000-000000000002',
-        'e8f10000-0000-4000-8000-000000000002', 100, null, null)
-      union all
-      select no + 1, identity.patient_self_access_log('patient:e8a10000-0000-4000-8000-000000000002',
-          'e8f10000-0000-4000-8000-000000000002', 100, (answer->'next'->>'occurredAt')::timestamptz,
-          (answer->'next'->>'sequenceId')::bigint)
-        from pages where no < 2)
-    select no, answer from pages) page;
-  if after_refusals is distinct from before_refusals then
-    raise exception 'The refusals changed the Activity: % and % entries, next %',
-      jsonb_array_length(after_refusals->0->'events'), jsonb_array_length(after_refusals->1->'events'),
-      after_refusals->0->'next';
-  end if;
+  -- written: the commands wrote such a row above, so its words here are the ones they use.
+  for kind in select * from (values
+      ('identity.card-share.open.refused', 'denied', 'system', 'identity-api', true),
+      ('identity.card-share.code.issue', 'denied', 'system', 'identity-api', true),
+      ('identity.card-share.delivery', 'failure', 'patient', 'identity-api', false),
+      ('identity.card-share.create', 'denied', 'patient', 'identity-api', false),
+      ('ehr.card-share.records.read', 'success', 'system', 'ehr-api', true))
+      as kinds(action, outcome, actor_type, source_system, written) loop
+    if kind.written and not exists (select 1 from audit.events event
+         where event.action = kind.action and event.outcome = kind.outcome and event.actor_type = kind.actor_type
+           and event.source_system = kind.source_system and event.provenance = 'application'
+           and event.resource_type = 'card-share' and event.patient_id is not null) then
+      raise exception 'No command wrote % % above', kind.action, kind.outcome;
+    end if;
+    begin
+      insert into audit.events (correlation_id, actor_type, patient_id, action, resource_type, resource_id, outcome,
+        provenance, source_system)
+      select 'e8-page-0003', kind.actor_type, 'e8b10000-0000-4000-8000-000000000002', kind.action, 'card-share',
+             'e8520000-0000-4000-8000-000000000002', kind.outcome, 'application', kind.source_system
+        from generate_series(1, 2100);
+      pages_after := pg_temp.activity_pages();
+      raise exception using errcode = 'P0003', message = case when pages_after = pages_before then 'same' else
+        format('%s and %s entries, next %s', jsonb_array_length(pages_after->0->'events'),
+          jsonb_array_length(pages_after->1->'events'), pages_after->0->'next') end;
+    exception when sqlstate 'P0003' then told := sqlerrm;
+    end;
+    if told is distinct from 'same' then
+      raise exception '2,100 rows % % changed the Activity: %', kind.action, kind.outcome, told;
+    end if;
+  end loop;
 end $$;
 
 rollback;
