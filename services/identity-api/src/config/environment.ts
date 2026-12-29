@@ -394,7 +394,7 @@ const environmentSchema = z.object({
   // with HID_COMMUNITY_HEALTH_WORKER_ENABLED at synth time, only once 0176 is
   // applied and the website's screens for the role ship.
   COMMUNITY_HEALTH_WORKER_ENABLED: booleanString,
-  // SX-7 (0206): a staff member's language and up to 12 Home shortcuts per
+  // SX-7 (0206): a staff member's language and up to 6 Home shortcuts per
   // membership. Off (the default): GET and POST /identity/me/preferences and
   // POST /identity/me/shortcuts answer 404, and SX-5's
   // canChange.preferences stays false. Turn it on only once 0206 is applied:

@@ -1,5 +1,5 @@
 \set ON_ERROR_STOP on
--- 0206 (SX-7): staff preferences (language) and up to 12 Home shortcuts per
+-- 0206 (SX-7): staff preferences (language) and up to 6 Home shortcuts per
 -- membership. On a migrated database 0206 has run already; the migration
 -- file is also run here as written (psql \ir), as the runner runs it inside
 -- its transaction. Rollback-only, apart from the dblink extension (made
@@ -61,10 +61,11 @@
 --      correlation id are refused (42501).
 --   4. shortcuts: the membership must be the caller's, active, unheld, at
 --      the named facility (42501 otherwise: another facility's, another
---      account's, an ended one, a held one); 0 and 12 items, the order
---      kept; 13 items, repeats, NULL, a nested array and every non-key
---      string (UUID, Health ID, matchRef, NIN, hyphenated, capitalised, too
---      short, too long) refused; replay, key reuse, version conflict; no
+--      account's, an ended one, a held one); 0 and 6 items, the order
+--      kept; 7 items, repeats, NULL, a nested array and every string that
+--      is not a page address (UUID, Health ID, matchRef, NIN, a digit, a
+--      capital, a query string, a second slash, a stray hyphen, a space,
+--      a line end, too short, too long) refused; replay, key reuse, version conflict; no
 --      correlation id and a malformed SHA-256 refused; an array that does
 --      not start at subscript 1 stored from 1; each membership's own row and
 --      key; a reactivated membership reads its old row again; each of the
@@ -133,8 +134,8 @@ $$;
 -- 0206's objects as found: each name and its oid.
 create function pg_temp.made() returns text language sql as $$
   select concat_ws(' ', to_regclass('identity.staff_preferences')::oid, to_regclass('identity.staff_shortcuts')::oid,
-    to_regprocedure('identity.staff_shortcut_keys_valid(text[])')::oid,
-    to_regprocedure('identity.staff_shortcut_keys_distinct(text[])')::oid,
+    to_regprocedure('identity.staff_shortcut_pages_valid(text[])')::oid,
+    to_regprocedure('identity.staff_shortcut_pages_distinct(text[])')::oid,
     to_regprocedure('identity.read_my_staff_preferences()')::oid,
     to_regprocedure('identity.save_my_staff_preferences(text,bigint,text,text)')::oid,
     to_regprocedure('identity.save_my_staff_shortcuts(text[],bigint,text,text)')::oid);
@@ -163,11 +164,11 @@ begin
   alter table identity.staff_shortcuts rename to sx7_suite_old_shortcuts;
   alter index identity.staff_preferences_pkey rename to sx7_suite_old_preferences_pkey;
   alter index identity.staff_shortcuts_pkey rename to sx7_suite_old_shortcuts_pkey;
-  alter function identity.staff_shortcut_keys_valid(text[]) rename to sx7_suite_old_keys_valid;
-  alter function identity.staff_shortcut_keys_distinct(text[]) rename to sx7_suite_old_keys_distinct;
+  alter function identity.staff_shortcut_pages_valid(text[]) rename to sx7_suite_old_pages_valid;
+  alter function identity.staff_shortcut_pages_distinct(text[]) rename to sx7_suite_old_pages_distinct;
   alter function identity.read_my_staff_preferences() rename to sx7_suite_old_read;
   alter function identity.save_my_staff_preferences(text, bigint, text, text) rename to sx7_suite_old_save_language;
-  alter function identity.save_my_staff_shortcuts(text[], bigint, text, text) rename to sx7_suite_old_save_modules;
+  alter function identity.save_my_staff_shortcuts(text[], bigint, text, text) rename to sx7_suite_old_save_pages;
 end
 $$;
 -- A body the functions call, changed by a comment (its md5 then differs).
@@ -226,11 +227,11 @@ alter table identity.staff_preferences rename to sx7_suite_old_preferences;
 alter table identity.staff_shortcuts rename to sx7_suite_old_shortcuts;
 alter index identity.staff_preferences_pkey rename to sx7_suite_old_preferences_pkey;
 alter index identity.staff_shortcuts_pkey rename to sx7_suite_old_shortcuts_pkey;
-alter function identity.staff_shortcut_keys_valid(text[]) rename to sx7_suite_old_keys_valid;
-alter function identity.staff_shortcut_keys_distinct(text[]) rename to sx7_suite_old_keys_distinct;
+alter function identity.staff_shortcut_pages_valid(text[]) rename to sx7_suite_old_pages_valid;
+alter function identity.staff_shortcut_pages_distinct(text[]) rename to sx7_suite_old_pages_distinct;
 alter function identity.read_my_staff_preferences() rename to sx7_suite_old_read;
 alter function identity.save_my_staff_preferences(text, bigint, text, text) rename to sx7_suite_old_save_language;
-alter function identity.save_my_staff_shortcuts(text[], bigint, text, text) rename to sx7_suite_old_save_modules;
+alter function identity.save_my_staff_shortcuts(text[], bigint, text, text) rename to sx7_suite_old_save_pages;
 select coalesce(string_agg(lock_row.relation::text || ' ' || lock_row.mode, ',' order by lock_row.relation, lock_row.mode), '')
          as locks_before
   from pg_locks lock_row
@@ -275,7 +276,7 @@ create function identity.staff_shortcuts_extra() returns integer language sql as
 :run0206
 select :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE' as half_stray \gset
 rollback to savepoint half;
-create or replace function identity.staff_shortcut_keys_distinct(requested_keys text[]) returns boolean
+create or replace function identity.staff_shortcut_pages_distinct(requested_pages text[]) returns boolean
   language sql immutable parallel safe set search_path = pg_catalog, pg_temp as 'select true';
 :run0206
 select :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE' as half_body \gset
@@ -457,12 +458,12 @@ select answer from unnest(array['sx7_first', 'sx7_second']) conn,
     || 'set_config(''app.membership_id'', ''c2063000-0000-4000-8000-0000000000d9'', true) || '
     || 'set_config(''app.facility_id'', ''c2060000-0000-4000-8000-0000000000d2'', true)') as result(answer text);
 select answer as first_shortcuts from public.dblink('sx7_first',
-  'select saved.shortcuts_modules::text || '' v'' || saved.shortcuts_version || '' '' || saved.replayed '
-  || 'from identity.save_my_staff_shortcuts(array[''patients''], 0, ''sx7-race-first-mod-0001'', repeat(''a'', 64)) saved')
+  'select saved.shortcuts_pages::text || '' v'' || saved.shortcuts_version || '' '' || saved.replayed '
+  || 'from identity.save_my_staff_shortcuts(array[''patients''], 0, ''sx7-race-first-page-0001'', repeat(''a'', 64)) saved')
   as result(answer text) \gset
 select public.dblink_send_query('sx7_second',
-  'select saved.shortcuts_modules::text || '' v'' || saved.shortcuts_version || '' '' || saved.replayed '
-  || 'from identity.save_my_staff_shortcuts(array[''triage''], 0, ''sx7-race-second-mod-01'', repeat(''b'', 64)) saved')
+  'select saved.shortcuts_pages::text || '' v'' || saved.shortcuts_version || '' '' || saved.replayed '
+  || 'from identity.save_my_staff_shortcuts(array[''triage''], 0, ''sx7-race-second-page-01'', repeat(''b'', 64)) saved')
   as sent \gset
 do $$
 declare
@@ -484,8 +485,8 @@ select public.dblink_exec('sx7_first', 'rollback') as first_gone \gset
 select answer as second_shortcuts from public.dblink_get_result('sx7_second') as result(answer text) \gset
 select answer as second_done from public.dblink_get_result('sx7_second') as result(answer text);
 select count(*) as old_first_shortcut_rows from public.dblink('sx7_second',
-  'select saved.shortcuts_modules::text from identity.save_my_staff_shortcuts(array[''patients''], 0, '
-  || '''sx7-race-first-mod-0001'', repeat(''a'', 64)) saved', false) as result(answer text) \gset
+  'select saved.shortcuts_pages::text from identity.save_my_staff_shortcuts(array[''patients''], 0, '
+  || '''sx7-race-first-page-0001'', repeat(''a'', 64)) saved', false) as result(answer text) \gset
 select coalesce(substring(public.dblink_error_message('sx7_second') from '(VERSION_CONFLICT|IDEMPOTENCY_KEY_REUSED|duplicate key)'),
                 public.dblink_error_message('sx7_second')) as old_first_shortcuts_again \gset
 select pg_temp.expect('1d4 once the first is gone the second saves the shortcuts as the first save: version 1, no unique violation, no key reuse; the old first save sent after it is a version conflict',
@@ -509,7 +510,7 @@ select setval('pg_temp.sx7_passed', coalesce(nullif(current_setting('sx7.passed'
 select pg_temp.expect('2a columns',
   'staff_preferences: account_id uuid!, language text!, version bigint!, last_idempotency_key text!, '
   || 'last_request_sha256 text!, created_at timestamp with time zone!, updated_at timestamp with time zone! | '
-  || 'staff_shortcuts: membership_id uuid!, facility_id uuid!, account_id uuid!, modules text[]!, version bigint!, '
+  || 'staff_shortcuts: membership_id uuid!, facility_id uuid!, account_id uuid!, pages text[]!, version bigint!, '
   || 'last_idempotency_key text!, last_request_sha256 text!, created_at timestamp with time zone!, '
   || 'updated_at timestamp with time zone!',
   (select string_agg(table_columns, ' | ' order by table_name) from (
@@ -536,7 +537,7 @@ select pg_temp.expect('2c row-level security on and not forced, no policy, no tr
      from pg_class class where class.oid in ('identity.staff_preferences'::regclass, 'identity.staff_shortcuts'::regclass)));
 select pg_temp.expect('2d functions: the read STABLE and the saves VOLATILE SECURITY DEFINER, the helpers IMMUTABLE invokers; all search_path pg_catalog, pg_temp, all the memberships'' owner''s',
   'read_my_staff_preferences s t | save_my_staff_preferences v t | save_my_staff_shortcuts v t | '
-  || 'staff_shortcut_keys_distinct i f | staff_shortcut_keys_valid i f | 5 5',
+  || 'staff_shortcut_pages_distinct i f | staff_shortcut_pages_valid i f | 5 5',
   (select string_agg(proc.proname || ' ' || proc.provolatile::text || ' ' || case when proc.prosecdef then 't' else 'f' end, ' | '
                      order by proc.proname)
          || ' | ' || count(*) filter (where proc.proconfig = array['search_path=pg_catalog, pg_temp'])
@@ -577,7 +578,7 @@ select pg_temp.expect('2e privileges: only the Identity runtime and its API logi
                        'hid_audit_writer', 'public']) with ordinality as wanted(role_name, position)));
 select pg_temp.expect('2f the tables'' grants are the owner''s alone, the functions'' the owner''s and the Identity runtime''s (no PUBLIC)',
   'identity.staff_preferences: owner | identity.staff_shortcuts: owner | read: hid_identity_runtime,owner | '
-  || 'save language: hid_identity_runtime,owner | save modules: hid_identity_runtime,owner | helpers: owner,owner',
+  || 'save language: hid_identity_runtime,owner | save pages: hid_identity_runtime,owner | helpers: owner,owner',
   (select string_agg(class.oid::regclass::text || ': ' || (select string_agg(distinct case when acl.grantee = class.relowner then 'owner'
                                                                      else coalesce(pg_get_userbyid(nullif(acl.grantee, 0)), 'PUBLIC') end, ',')
                                                       from aclexplode(coalesce(class.relacl, acldefault('r', class.relowner))) acl),
@@ -591,15 +592,15 @@ select pg_temp.expect('2f the tables'' grants are the owner''s alone, the functi
                        else coalesce(pg_get_userbyid(nullif(acl.grantee, 0)), 'PUBLIC') end, ',')
                        from pg_proc proc, aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
                       where proc.oid = 'identity.save_my_staff_preferences(text,bigint,text,text)'::regprocedure)
-  || ' | save modules: ' || (select string_agg(distinct case when acl.grantee = proc.proowner then 'owner'
+  || ' | save pages: ' || (select string_agg(distinct case when acl.grantee = proc.proowner then 'owner'
                        else coalesce(pg_get_userbyid(nullif(acl.grantee, 0)), 'PUBLIC') end, ',')
                        from pg_proc proc, aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
                       where proc.oid = 'identity.save_my_staff_shortcuts(text[],bigint,text,text)'::regprocedure)
   || ' | helpers: ' || (select string_agg(case when acl.grantee = proc.proowner then 'owner'
                        else coalesce(pg_get_userbyid(nullif(acl.grantee, 0)), 'PUBLIC') end, ',' order by proc.proname)
                        from pg_proc proc, aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
-                      where proc.oid in ('identity.staff_shortcut_keys_valid(text[])'::regprocedure,
-                                         'identity.staff_shortcut_keys_distinct(text[])'::regprocedure)));
+                      where proc.oid in ('identity.staff_shortcut_pages_valid(text[])'::regprocedure,
+                                         'identity.staff_shortcut_pages_distinct(text[])'::regprocedure)));
 
 -- Fixtures. Organisation O with facilities F1 and F2. Accounts:
 --   A staff, active memberships mA1 at F1 and mA2 at F2;
@@ -654,11 +655,11 @@ $$;
 -- SAVE_STAFF_SHORTCUTS_SQL. staff-preferences.spec.ts compares each body
 -- here with the constant, so sections 3, 4 and 6 test what the service sends.
 create function pg_temp.service_read() returns table (preferences_language text, preferences_version text,
-  shortcuts_facility_id text, shortcuts_modules text[], shortcuts_version text) language sql as $$
+  shortcuts_facility_id text, shortcuts_pages text[], shortcuts_version text) language sql as $$
 select read.preferences_language,
        read.preferences_version::text as preferences_version,
        read.shortcuts_facility_id::text as shortcuts_facility_id,
-       read.shortcuts_modules,
+       read.shortcuts_pages,
        read.shortcuts_version::text as shortcuts_version
   from identity.read_my_staff_preferences() read
 $$;
@@ -673,12 +674,12 @@ $$;
 -- The read, as "language vN | shortcuts".
 create function pg_temp.read() returns text language sql as $$
   select pg_temp.try('select read.preferences_language || '' v'' || read.preferences_version || '' | '' || '
-    || 'coalesce(''at '' || right(read.shortcuts_facility_id, 2) || '' '' || array_to_string(read.shortcuts_modules, '','') '
+    || 'coalesce(''at '' || right(read.shortcuts_facility_id, 2) || '' '' || array_to_string(read.shortcuts_pages, '','') '
     || '|| '' v'' || read.shortcuts_version, ''null'') from pg_temp.service_read() read');
 $$;
 -- A save as the service makes it: the save, then the read in the same
 -- transaction; answered "(language,version,replayed)" for the preferences and
--- "facility {modules} vN replayed" for the shortcuts, or the refusal.
+-- "facility {pages} vN replayed" for the shortcuts, or the refusal.
 create function pg_temp.save_language(wanted_language text, expected bigint, idempotency_key text, body text default null,
   request_sha256 text default null) returns text language plpgsql as $$
 declare
@@ -695,19 +696,19 @@ exception when others then
   return sqlstate || ' ' || sqlerrm;
 end
 $$;
-create function pg_temp.save_modules(modules text, expected bigint, idempotency_key text, body text default null,
+create function pg_temp.save_pages(wanted_pages text, expected bigint, idempotency_key text, body text default null,
   request_sha256 text default null) returns text language plpgsql as $$
 declare
   wanted text[];
   was_replayed boolean;
   answer record;
 begin
-  execute format('select %s::text[]', modules) into wanted;
+  execute format('select %s::text[]', wanted_pages) into wanted;
   select saved.replayed into was_replayed
     from pg_temp.service_save_shortcuts(wanted, expected, idempotency_key,
-      coalesce(request_sha256, pg_temp.sha(coalesce(body, modules || expected)))) saved;
+      coalesce(request_sha256, pg_temp.sha(coalesce(body, wanted_pages || expected)))) saved;
   select read.* into answer from pg_temp.service_read() read;
-  return right(answer.shortcuts_facility_id, 2) || ' ' || answer.shortcuts_modules::text || ' v' || answer.shortcuts_version
+  return right(answer.shortcuts_facility_id, 2) || ' ' || answer.shortcuts_pages::text || ' v' || answer.shortcuts_version
     || ' ' || was_replayed::text;
 exception when others then
   return sqlstate || ' ' || sqlerrm;
@@ -720,11 +721,11 @@ begin
   return pg_temp.read();
 end
 $$;
-create function pg_temp.save_modules_as(who text, membership text, facility text, modules text, expected bigint,
+create function pg_temp.save_pages_as(who text, membership text, facility text, wanted_pages text, expected bigint,
   idempotency_key text) returns text language plpgsql as $$
 begin
   perform pg_temp.as_caller(who, membership, facility);
-  return pg_temp.save_modules(modules, expected, idempotency_key);
+  return pg_temp.save_pages(wanted_pages, expected, idempotency_key);
 end
 $$;
 create function pg_temp.audit_rows() returns text language sql as $$
@@ -771,7 +772,7 @@ select pg_temp.read() || ' | ' || pg_temp.save_language('en', 0, 'sx7-suite-c-ke
 select pg_temp.expect('3l a disabled account: refused read and saves',
   '42501 STAFF_PREFERENCES_NOT_ALLOWED | 42501 STAFF_PREFERENCES_NOT_ALLOWED | 42501 STAFF_PREFERENCES_NOT_ALLOWED | 42501 STAFF_PREFERENCES_NOT_ALLOWED',
   :'disabled_language' || ' | ' || pg_temp.read_as('c', 'c1', 'f1') || ' | '
-  || pg_temp.save_modules_as('c', 'c1', 'f1', 'array[''patients'']', 0, 'sx7-suite-c-key-000002'));
+  || pg_temp.save_pages_as('c', 'c1', 'f1', 'array[''patients'']', 0, 'sx7-suite-c-key-000002'));
 select pg_temp.as_caller('g');
 select pg_temp.expect('3m an account that is not active (locked): refused', '42501 STAFF_PREFERENCES_NOT_ALLOWED | 42501 STAFF_PREFERENCES_NOT_ALLOWED',
   pg_temp.read() || ' | ' || pg_temp.save_language('en', 0, 'sx7-suite-g-key-000001'));
@@ -788,87 +789,97 @@ select pg_temp.expect('3p a malformed membership in the request is refused by th
 -- 4. Shortcuts.
 select pg_temp.as_caller('a', 'a1', 'f1');
 select pg_temp.expect('4a at a membership never saved: none, version 0', 'fr v2 | at f1  v0', pg_temp.read());
-select pg_temp.expect('4b the first save, version 0, the order kept', 'f1 {triage,patients,labResults} v1 false',
-  pg_temp.save_modules('array[''triage'', ''patients'', ''labResults'']', 0, 'sx7-suite-a-mod-000001'));
-select pg_temp.expect('4c read back at that membership; not at the other', 'fr v2 | at f1 triage,patients,labResults v1 / fr v2 | at f2  v0',
+select pg_temp.expect('4b the first save, version 0, the order kept', 'f1 {triage,patients,laboratory/results} v1 false',
+  pg_temp.save_pages('array[''triage'', ''patients'', ''laboratory/results'']', 0, 'sx7-suite-a-page-000001'));
+select pg_temp.expect('4c read back at that membership; not at the other', 'fr v2 | at f1 triage,patients,laboratory/results v1 / fr v2 | at f2  v0',
   pg_temp.read_as('a', 'a1', 'f1') || ' / ' || pg_temp.read_as('a', 'a2', 'f2'));
 select pg_temp.as_caller('a', 'a1', 'f1');
 select pg_temp.expect('4d replay, key reuse, version conflict',
-  'f1 {triage,patients,labResults} v1 true | 23505 IDEMPOTENCY_KEY_REUSED | 40001 VERSION_CONFLICT',
-  concat_ws(' | ', pg_temp.save_modules('array[''triage'', ''patients'', ''labResults'']', 0, 'sx7-suite-a-mod-000001'),
-    pg_temp.save_modules('array[''triage'']', 1, 'sx7-suite-a-mod-000001'),
-    pg_temp.save_modules('array[''triage'']', 0, 'sx7-suite-a-mod-000002')));
-select pg_temp.expect('4e twelve items, then none',
-  'f1 {patients,registration,accessRequests,emergencyAccess,triage,consultation,orders,lab,labResults,pharmacy,prescriptions,migrate} v2 false | f1 {} v3 false',
-  pg_temp.save_modules('array[''patients'', ''registration'', ''accessRequests'', ''emergencyAccess'', ''triage'', '
-    || '''consultation'', ''orders'', ''lab'', ''labResults'', ''pharmacy'', ''prescriptions'', ''migrate'']', 1,
-    'sx7-suite-a-mod-000003')
-  || ' | ' || pg_temp.save_modules('array[]::text[]', 2, 'sx7-suite-a-mod-000004'));
-select pg_temp.expect('4f thirteen items, a repeat, a NULL, a nested array',
+  'f1 {triage,patients,laboratory/results} v1 true | 23505 IDEMPOTENCY_KEY_REUSED | 40001 VERSION_CONFLICT',
+  concat_ws(' | ', pg_temp.save_pages('array[''triage'', ''patients'', ''laboratory/results'']', 0, 'sx7-suite-a-page-000001'),
+    pg_temp.save_pages('array[''triage'']', 1, 'sx7-suite-a-page-000001'),
+    pg_temp.save_pages('array[''triage'']', 0, 'sx7-suite-a-page-000002')));
+select pg_temp.expect('4e six items, then none',
+  'f1 {patients,end-of-day,emergency-department,laboratory/new-walk-in,pharmacy/till,hr} v2 false | f1 {} v3 false',
+  pg_temp.save_pages('array[''patients'', ''end-of-day'', ''emergency-department'', ''laboratory/new-walk-in'', '
+    || '''pharmacy/till'', ''hr'']', 1, 'sx7-suite-a-page-000003')
+  || ' | ' || pg_temp.save_pages('array[]::text[]', 2, 'sx7-suite-a-page-000004'));
+select pg_temp.expect('4f seven items, a repeat, a NULL, a nested array, no array',
   '22023 SHORTCUTS_TOO_MANY | 22023 SHORTCUT_DUPLICATE | 22023 SHORTCUT_INVALID | 22023 SHORTCUT_INVALID | 22023 SHORTCUT_INVALID',
   concat_ws(' | ',
-    pg_temp.save_modules('array[''patients'', ''registration'', ''accessRequests'', ''emergencyAccess'', ''triage'', '
-      || '''consultation'', ''orders'', ''lab'', ''labResults'', ''pharmacy'', ''prescriptions'', ''migrate'', ''outreach'']', 3,
-      'sx7-suite-a-mod-000005'),
-    pg_temp.save_modules('array[''triage'', ''patients'', ''triage'']', 3, 'sx7-suite-a-mod-000005'),
-    pg_temp.save_modules('array[''triage'', null]', 3, 'sx7-suite-a-mod-000005'),
-    pg_temp.save_modules('array[array[''triage''], array[''lab'']]', 3, 'sx7-suite-a-mod-000005'),
-    pg_temp.save_modules('null::text[]', 3, 'sx7-suite-a-mod-000005')));
-select pg_temp.expect('4g no string but a key''s shape: a UUID, a Health ID, a matchRef, a NIN, hyphens, a capital first, too short, too long, a space',
-  '22023 SHORTCUT_INVALID (x9)',
-  (select case when count(distinct outcome) = 1 then min(outcome) || ' (x' || count(*) || ')'
-               else string_agg(outcome, ' | ') end
-     from unnest(array['c2063000-0000-4000-8000-0000000000a1', 'HID-QPA2B3C4', 'psr_' || repeat('A', 43), '12345678901',
-                       'find-patient', 'Patients', 'p', 'p' || repeat('a', 40), 'lab queue']) with ordinality item(value, n),
-          lateral (select pg_temp.save_modules(format('array[%L]', item.value), 3, 'sx7-suite-a-mod-000006')) result(outcome)));
-select pg_temp.expect('4h a key of the shape SX-1 does not know is the database''s to keep (identity-api refuses it first); 40 letters fit',
-  'f1 {futureDepartmentKey,p' || repeat('a', 39) || '} v4 false',
-  pg_temp.save_modules(format('array[''futureDepartmentKey'', %L]', 'p' || repeat('a', 39)), 3, 'sx7-suite-a-mod-000007'));
+    pg_temp.save_pages('array[''patients'', ''end-of-day'', ''emergency-department'', ''laboratory/new-walk-in'', '
+      || '''pharmacy/till'', ''hr'', ''triage'']', 3, 'sx7-suite-a-page-000005'),
+    pg_temp.save_pages('array[''triage'', ''patients'', ''triage'']', 3, 'sx7-suite-a-page-000005'),
+    pg_temp.save_pages('array[''triage'', null]', 3, 'sx7-suite-a-page-000005'),
+    pg_temp.save_pages('array[array[''triage''], array[''laboratory'']]', 3, 'sx7-suite-a-page-000005'),
+    pg_temp.save_pages('null::text[]', 3, 'sx7-suite-a-page-000005')));
+-- Each string that is not a page address, one at a time, against the save
+-- and against the CHECK's helper; the answer lists any that got through.
+create temporary table not_a_page (n integer generated always as identity, value text not null);
+insert into not_a_page (value) values
+  ('c2063000-0000-4000-8000-0000000000a1'), ('HID-QPA2B3C4'), ('hid-qpa2b3c4'), ('psr_' || repeat('A', 43)),
+  ('12345678901'), ('ward-2'), ('patients2'), ('labResults'), ('Patients'), ('PATIENTS'), ('p'), (''),
+  ('p' || repeat('a', 40)), (repeat('a', 20) || '/' || repeat('b', 20)), ('lab queue'), (' patients'), ('patients '),
+  ('patients' || chr(10)), (chr(10) || 'patients'), ('patients' || chr(10) || 'triage'),
+  ('/patients'), ('patients/'), ('/'), ('patients//list'), ('laboratory/new/extra'),
+  ('-patients'), ('patients-'), ('end--of-day'), ('laboratory/-new'), ('laboratory/new-'), ('laboratory-/new'),
+  ('patients?id=a'), ('patients#a'), ('patients.html'), ('patients_list'), ('../patients'), ('patients,triage'),
+  ('p' || chr(225) || 'tients'), ('*');
+select pg_temp.expect('4g every string that is not a page address is refused, by the save and by the CHECK''s helper (a UUID, a Health ID, a matchRef, a NIN, digits, capitals, too short, too long, spaces, line ends, stray slashes and hyphens, a query string)',
+  '39 strings; let through: none',
+  (select count(*) || ' strings; let through: ' || coalesce(string_agg(quote_literal(value), ' ' order by n)
+            filter (where outcome is distinct from '22023 SHORTCUT_INVALID' or by_helper is distinct from false), 'none')
+     from (select n, value, pg_temp.save_pages(format('array[%L]', value), 3, 'sx7-suite-a-page-000006') as outcome,
+                  identity.staff_shortcut_pages_valid(array['patients', value]) as by_helper from not_a_page) tried));
+select pg_temp.expect('4h an address of the shape the website does not have is the database''s to keep (identity-api refuses it first); 2 and 40 characters fit',
+  'f1 {future-department/new-page,hr,' || repeat('a', 20) || '/' || repeat('b', 19) || '} v4 false',
+  pg_temp.save_pages(format('array[''future-department/new-page'', ''hr'', %L]', repeat('a', 20) || '/' || repeat('b', 19)), 3,
+    'sx7-suite-a-page-000007'));
 select pg_temp.as_caller('a', 'a1', 'f1', '');
-select pg_temp.save_modules('array[''triage'']', 4, 'sx7-suite-a-mod-000008') as shortcuts_no_correlation \gset
+select pg_temp.save_pages('array[''triage'']', 4, 'sx7-suite-a-page-000008') as shortcuts_no_correlation \gset
 select pg_temp.as_caller('a', 'a1', 'f1');
 select pg_temp.expect('4i input refusals: no correlation id (its audit row needs one), key, SHA-256, version',
   '42501 STAFF_PREFERENCES_NOT_ALLOWED | 22023 IDEMPOTENCY_KEY_REQUIRED | 22023 IDEMPOTENCY_KEY_REQUIRED | 22023 STAFF_PREFERENCES_INVALID',
-  concat_ws(' | ', :'shortcuts_no_correlation', pg_temp.save_modules('array[''triage'']', 4, 'short'),
-    pg_temp.save_modules('array[''triage'']', 4, 'sx7-suite-a-mod-000008', null, 'nothex'),
-    pg_temp.save_modules('array[''triage'']', -1, 'sx7-suite-a-mod-000008')));
+  concat_ws(' | ', :'shortcuts_no_correlation', pg_temp.save_pages('array[''triage'']', 4, 'short'),
+    pg_temp.save_pages('array[''triage'']', 4, 'sx7-suite-a-page-000008', null, 'nothex'),
+    pg_temp.save_pages('array[''triage'']', -1, 'sx7-suite-a-page-000008')));
 select pg_temp.as_caller('a', 'a2', 'f2');
 select pg_temp.expect('4j each membership has its own row and its own key: the same key at F2 is a new first save there',
-  'f2 {patients} v1 false', pg_temp.save_modules('array[''patients'']', 0, 'sx7-suite-a-mod-000007'));
-select pg_temp.save_modules('''[0:1]={lab,triage}''::text[]', 1, 'sx7-suite-a-mod-000010') as zero_based \gset
+  'f2 {patients} v1 false', pg_temp.save_pages('array[''patients'']', 0, 'sx7-suite-a-page-000007'));
+select pg_temp.save_pages('''[0:1]={laboratory,triage}''::text[]', 1, 'sx7-suite-a-page-000010') as zero_based \gset
 select pg_temp.expect('4j2 an array that does not start at subscript 1 is stored from 1, in order',
-  'f2 {lab,triage} v2 false | stored from 1: {lab,triage}',
-  :'zero_based' || ' | stored from ' || (select array_lower(shortcut.modules, 1) || ': ' || shortcut.modules::text from identity.staff_shortcuts shortcut
+  'f2 {laboratory,triage} v2 false | stored from 1: {laboratory,triage}',
+  :'zero_based' || ' | stored from ' || (select array_lower(shortcut.pages, 1) || ': ' || shortcut.pages::text from identity.staff_shortcuts shortcut
                             where shortcut.membership_id = 'c2063000-0000-4000-8000-0000000000a2'));
 select pg_temp.expect('4k refused memberships: the caller''s at another facility, another account''s, half named (read and save); none named (save)',
   '42501 STAFF_SHORTCUTS_NOT_ALLOWED (x9)',
   (select case when count(distinct outcome) = 1 then min(outcome) || ' (x' || count(*) || ')'
                else string_agg(outcome, ' | ' order by n) end
-     from unnest(array[pg_temp.read_as('a', 'a1', 'f2'), pg_temp.save_modules_as('a', 'a1', 'f2', 'array[''triage'']', 0, 'sx7-suite-a-mod-000009'),
-                       pg_temp.read_as('a', 'b1', 'f1'), pg_temp.save_modules_as('a', 'b1', 'f1', 'array[''triage'']', 0, 'sx7-suite-a-mod-000009'),
-                       pg_temp.read_as('a', 'a1', ''), pg_temp.save_modules_as('a', 'a1', '', 'array[''triage'']', 0, 'sx7-suite-a-mod-000009'),
-                       pg_temp.read_as('a', '', 'f1'), pg_temp.save_modules_as('a', '', 'f1', 'array[''triage'']', 0, 'sx7-suite-a-mod-000009'),
-                       pg_temp.save_modules_as('a', '', '', 'array[''triage'']', 0, 'sx7-suite-a-mod-000009')])
+     from unnest(array[pg_temp.read_as('a', 'a1', 'f2'), pg_temp.save_pages_as('a', 'a1', 'f2', 'array[''triage'']', 0, 'sx7-suite-a-page-000009'),
+                       pg_temp.read_as('a', 'b1', 'f1'), pg_temp.save_pages_as('a', 'b1', 'f1', 'array[''triage'']', 0, 'sx7-suite-a-page-000009'),
+                       pg_temp.read_as('a', 'a1', ''), pg_temp.save_pages_as('a', 'a1', '', 'array[''triage'']', 0, 'sx7-suite-a-page-000009'),
+                       pg_temp.read_as('a', '', 'f1'), pg_temp.save_pages_as('a', '', 'f1', 'array[''triage'']', 0, 'sx7-suite-a-page-000009'),
+                       pg_temp.save_pages_as('a', '', '', 'array[''triage'']', 0, 'sx7-suite-a-page-000009')])
           with ordinality result(outcome, n)));
 select pg_temp.expect('4l an ended membership and a membership held for migration: refused',
   '42501 STAFF_SHORTCUTS_NOT_ALLOWED | 42501 STAFF_SHORTCUTS_NOT_ALLOWED | 42501 STAFF_SHORTCUTS_NOT_ALLOWED | 42501 STAFF_SHORTCUTS_NOT_ALLOWED',
-  concat_ws(' | ', pg_temp.read_as('e', 'e1', 'f1'), pg_temp.save_modules_as('e', 'e1', 'f1', 'array[''triage'']', 0, 'sx7-suite-e-mod-000001'),
-    pg_temp.read_as('e', 'e2', 'f2'), pg_temp.save_modules_as('e', 'e2', 'f2', 'array[''triage'']', 0, 'sx7-suite-e-mod-000002')));
+  concat_ws(' | ', pg_temp.read_as('e', 'e1', 'f1'), pg_temp.save_pages_as('e', 'e1', 'f1', 'array[''triage'']', 0, 'sx7-suite-e-page-000001'),
+    pg_temp.read_as('e', 'e2', 'f2'), pg_temp.save_pages_as('e', 'e2', 'f2', 'array[''triage'']', 0, 'sx7-suite-e-page-000002')));
 -- B saves at F1, then the membership ends and is reactivated (as 0086's attach_invited_member does).
 select pg_temp.as_caller('b', 'b1', 'f1');
-select pg_temp.expect('4m B''s own save at F1', 'f1 {lab} v1 false', pg_temp.save_modules('array[''lab'']', 0, 'sx7-suite-b-mod-000001'));
+select pg_temp.expect('4m B''s own save at F1', 'f1 {laboratory} v1 false', pg_temp.save_pages('array[''laboratory'']', 0, 'sx7-suite-b-page-000001'));
 update identity.staff_facility_memberships set active = false where id = 'c2063000-0000-4000-8000-0000000000b1';
 select pg_temp.expect('4n once the membership ends its row is not read or written', '42501 STAFF_SHORTCUTS_NOT_ALLOWED | 42501 STAFF_SHORTCUTS_NOT_ALLOWED',
-  pg_temp.read() || ' | ' || pg_temp.save_modules('array[''lab'']', 1, 'sx7-suite-b-mod-000002'));
+  pg_temp.read() || ' | ' || pg_temp.save_pages('array[''laboratory'']', 1, 'sx7-suite-b-page-000002'));
 update identity.staff_facility_memberships set active = true where id = 'c2063000-0000-4000-8000-0000000000b1';
-select pg_temp.expect('4o a reactivated membership (the same id) reads its old row again', 'en v0 | at f1 lab v1', pg_temp.read());
+select pg_temp.expect('4o a reactivated membership (the same id) reads its old row again', 'en v0 | at f1 laboratory v1', pg_temp.read());
 -- A direct write's refusal: its SQLSTATE and the constraint that refused it.
 create function pg_temp.refused(statement text) returns text language sql as $$
   select split_part(outcome, ' ', 1) || ' ' || coalesce(substring(outcome from 'constraint "([^"]+)"'), outcome)
     from pg_temp.try(statement) outcome;
 $$;
 select pg_temp.expect('4p each of the tables'' own CHECKs refuses a direct write (as the owner) that the save refuses, by name',
-  '23514 staff_shortcuts_keys_check | 23514 staff_shortcuts_distinct_check | 23514 staff_shortcuts_distinct_check'
+  '23514 staff_shortcuts_pages_check | 23514 staff_shortcuts_distinct_check | 23514 staff_shortcuts_distinct_check'
   || ' | 23514 staff_shortcuts_count_check | 23514 staff_shortcuts_shape_check | 23514 staff_preferences_language_check'
   || ' | 23503 staff_shortcuts_membership_fkey | 23514 staff_preferences_version_check | 23514 staff_shortcuts_version_check'
   || ' | 23514 staff_preferences_key_check | 23514 staff_shortcuts_key_check | 23514 staff_preferences_sha256_check'
@@ -876,14 +887,13 @@ select pg_temp.expect('4p each of the tables'' own CHECKs refuses a direct write
   (select string_agg(pg_temp.refused(format('update %s set %s where %s returning 1', target, change, row_filter)), ' | '
                      order by position)
      from (values
-       (1, 'identity.staff_shortcuts', 'modules = array[''HID-QPA2B3C4'']', 'membership_id = ''c2063000-0000-4000-8000-0000000000b1'''),
-       (2, 'identity.staff_shortcuts', 'modules = array[''lab'', ''lab'']', 'membership_id = ''c2063000-0000-4000-8000-0000000000b1'''),
-       (3, 'identity.staff_shortcuts', 'modules = array[''lab'', null]', 'membership_id = ''c2063000-0000-4000-8000-0000000000b1'''),
-       -- Thirteen different keys of the right shape: only the count is wrong.
-       (4, 'identity.staff_shortcuts', 'modules = array[''patients'', ''registration'', ''accessRequests'', ''emergencyAccess'', '
-          || '''triage'', ''consultation'', ''orders'', ''lab'', ''labResults'', ''pharmacy'', ''prescriptions'', ''migrate'', '
-          || '''outreach'']', 'membership_id = ''c2063000-0000-4000-8000-0000000000b1'''),
-       (5, 'identity.staff_shortcuts', 'modules = ''[0:0]={lab}''::text[]', 'membership_id = ''c2063000-0000-4000-8000-0000000000b1'''),
+       (1, 'identity.staff_shortcuts', 'pages = array[''HID-QPA2B3C4'']', 'membership_id = ''c2063000-0000-4000-8000-0000000000b1'''),
+       (2, 'identity.staff_shortcuts', 'pages = array[''laboratory'', ''laboratory'']', 'membership_id = ''c2063000-0000-4000-8000-0000000000b1'''),
+       (3, 'identity.staff_shortcuts', 'pages = array[''laboratory'', null]', 'membership_id = ''c2063000-0000-4000-8000-0000000000b1'''),
+       -- Seven different addresses of the right shape: only the count is wrong.
+       (4, 'identity.staff_shortcuts', 'pages = array[''patients'', ''end-of-day'', ''emergency-department'', '
+          || '''laboratory/new-walk-in'', ''pharmacy/till'', ''hr'', ''triage'']', 'membership_id = ''c2063000-0000-4000-8000-0000000000b1'''),
+       (5, 'identity.staff_shortcuts', 'pages = ''[0:0]={laboratory}''::text[]', 'membership_id = ''c2063000-0000-4000-8000-0000000000b1'''),
        (6, 'identity.staff_preferences', 'language = ''EN''', 'account_id = ''c2061000-0000-4000-8000-00000000000a'''),
        (7, 'identity.staff_shortcuts', 'facility_id = ''c2060000-0000-4000-8000-0000000000f2''',
           'membership_id = ''c2063000-0000-4000-8000-0000000000b1'''),
@@ -901,14 +911,14 @@ select pg_temp.expect('5a one row per save and per replay, in order; none for a 
   || ' / auth.staff-preferences.update success session account facility:- membership:- organization:- staff 0a {"version": 1, "language": "en", "replayed": true}'
   || ' / auth.staff-preferences.update success session account facility:- membership:- organization:- staff 0a {"version": 2, "language": "fr"}'
   || ' / auth.staff-preferences.update success session account facility:- membership:- organization:- staff 0d {"version": 1, "language": "en"}'
-  || ' / identity.staff-shortcuts.update success staff-membership membership facility:f1 membership:a1 organization:a1 staff 0a {"modules": ["triage", "patients", "labResults"], "version": 1}'
-  || ' / identity.staff-shortcuts.update success staff-membership membership facility:f1 membership:a1 organization:a1 staff 0a {"modules": ["triage", "patients", "labResults"], "version": 1, "replayed": true}'
-  || ' / identity.staff-shortcuts.update success staff-membership membership facility:f1 membership:a1 organization:a1 staff 0a {"modules": ["patients", "registration", "accessRequests", "emergencyAccess", "triage", "consultation", "orders", "lab", "labResults", "pharmacy", "prescriptions", "migrate"], "version": 2}'
-  || ' / identity.staff-shortcuts.update success staff-membership membership facility:f1 membership:a1 organization:a1 staff 0a {"modules": [], "version": 3}'
-  || ' / identity.staff-shortcuts.update success staff-membership membership facility:f1 membership:a1 organization:a1 staff 0a {"modules": ["futureDepartmentKey", "p' || repeat('a', 39) || '"], "version": 4}'
-  || ' / identity.staff-shortcuts.update success staff-membership membership facility:f2 membership:a2 organization:a1 staff 0a {"modules": ["patients"], "version": 1}'
-  || ' / identity.staff-shortcuts.update success staff-membership membership facility:f2 membership:a2 organization:a1 staff 0a {"modules": ["lab", "triage"], "version": 2}'
-  || ' / identity.staff-shortcuts.update success staff-membership membership facility:f1 membership:b1 organization:a1 staff 0b {"modules": ["lab"], "version": 1}',
+  || ' / identity.staff-shortcuts.update success staff-membership membership facility:f1 membership:a1 organization:a1 staff 0a {"pages": ["triage", "patients", "laboratory/results"], "version": 1}'
+  || ' / identity.staff-shortcuts.update success staff-membership membership facility:f1 membership:a1 organization:a1 staff 0a {"pages": ["triage", "patients", "laboratory/results"], "version": 1, "replayed": true}'
+  || ' / identity.staff-shortcuts.update success staff-membership membership facility:f1 membership:a1 organization:a1 staff 0a {"pages": ["patients", "end-of-day", "emergency-department", "laboratory/new-walk-in", "pharmacy/till", "hr"], "version": 2}'
+  || ' / identity.staff-shortcuts.update success staff-membership membership facility:f1 membership:a1 organization:a1 staff 0a {"pages": [], "version": 3}'
+  || ' / identity.staff-shortcuts.update success staff-membership membership facility:f1 membership:a1 organization:a1 staff 0a {"pages": ["future-department/new-page", "hr", "' || repeat('a', 20) || '/' || repeat('b', 19) || '"], "version": 4}'
+  || ' / identity.staff-shortcuts.update success staff-membership membership facility:f2 membership:a2 organization:a1 staff 0a {"pages": ["patients"], "version": 1}'
+  || ' / identity.staff-shortcuts.update success staff-membership membership facility:f2 membership:a2 organization:a1 staff 0a {"pages": ["laboratory", "triage"], "version": 2}'
+  || ' / identity.staff-shortcuts.update success staff-membership membership facility:f1 membership:b1 organization:a1 staff 0b {"pages": ["laboratory"], "version": 1}',
   pg_temp.audit_rows());
 select pg_temp.expect('5b every row has the subject, the correlation id, provenance application and source identity-api; no patient, no purpose',
   '12 12 0',
@@ -929,14 +939,14 @@ select pg_temp.try('select pg_has_role(current_user, ''hid_identity_api_runtime'
 select pg_temp.as_caller('a', 'a1', 'f1');
 set local role hid_identity_api_runtime;
 select pg_temp.read() as api_read,
-       pg_temp.save_modules('array[''orders'']', 4, 'sx7-suite-a-api-00001') as api_save,
+       pg_temp.save_pages('array[''billing'']', 4, 'sx7-suite-a-api-00001') as api_save,
        pg_temp.try('select count(*)::text from identity.staff_preferences') as api_select_preferences,
        pg_temp.try('select count(*)::text from identity.staff_shortcuts') as api_select_shortcuts,
        pg_temp.try('update identity.staff_shortcuts set version = version returning 1') as api_update,
-       pg_temp.try('select identity.staff_shortcut_keys_valid(array[''lab''])::text') as api_helper \gset
+       pg_temp.try('select identity.staff_shortcut_pages_valid(array[''laboratory''])::text') as api_helper \gset
 reset role;
 select pg_temp.expect('6 as the Identity API login: the read and the save run; the tables and the helpers are refused',
-  'fr v2 | at f1 futureDepartmentKey,p' || repeat('a', 39) || ' v4 | f1 {orders} v5 false | 42501 | 42501 | 42501 | 42501',
+  'fr v2 | at f1 future-department/new-page,hr,' || repeat('a', 20) || '/' || repeat('b', 19) || ' v4 | f1 {billing} v5 false | 42501 | 42501 | 42501 | 42501',
   :'api_read' || ' | ' || :'api_save' || ' | ' || split_part(:'api_select_preferences', ' ', 1) || ' | '
   || split_part(:'api_select_shortcuts', ' ', 1) || ' | ' || split_part(:'api_update', ' ', 1) || ' | '
   || split_part(:'api_helper', ' ', 1));

@@ -1,11 +1,10 @@
 import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
-import { FACILITY_MODULE_RULES, facilityModules, type FacilityModuleKey } from '../auth/facility-modules';
 import { getEnvironment } from '../config/environment';
 import { DatabaseService } from '../database/database.service';
 
 /**
- * SX-7 (0206): a staff member's language (per account) and up to 12 Home
- * shortcuts (per membership). STAFF_PREFERENCES_ENABLED switches the three
+ * SX-7 (0206): a staff member's language (per account) and up to 6 Home
+ * shortcuts (per membership), each a page address (staff-shortcut-pages.ts). STAFF_PREFERENCES_ENABLED switches the three
  * routes on; SX-5's canChange.preferences follows it.
  */
 
@@ -18,7 +17,7 @@ export function staffPreferencesEnabled(): boolean {
 export const STAFF_LANGUAGES = Object.freeze(['en'] as const);
 
 /** The most shortcuts a membership keeps (0206's CHECK holds the same bound). */
-export const STAFF_SHORTCUTS_MAX = 12;
+export const STAFF_SHORTCUTS_MAX = 6;
 
 /**
  * The notice choices, answered and never stored: ORD-11's notices (0168)
@@ -32,35 +31,6 @@ export const STAFF_NOTICE_DEFAULTS = Object.freeze({
   criticalResult: true,
   criticalResultCanChange: false,
 });
-
-/**
- * The keys a shortcut may name: SX-1's module keys, in their order. Read from
- * FACILITY_MODULE_RULES, so a key a department adds there is accepted with no
- * change here; 0206 stores any key of the shape ^[a-z][A-Za-z]{1,39}$.
- */
-export const SHORTCUT_MODULE_KEYS: readonly FacilityModuleKey[] = Object.freeze(FACILITY_MODULE_RULES.map((rule) => rule.key));
-
-/** 0206's staff_shortcut_keys_valid shape: letters only, so no UUID, Health ID or match reference. */
-export const SHORTCUT_KEY_SHAPE = /^[a-z][A-Za-z]{1,39}$/;
-
-/** Whether a string is one of SX-1's module keys. */
-export function isShortcutModuleKey(value: string): value is FacilityModuleKey {
-  return (SHORTCUT_MODULE_KEYS as readonly string[]).includes(value);
-}
-
-/**
- * Whether a saved shortcut can be opened now: the key is one of SX-1's and
- * the membership's permissions at this facility show its area. A key no
- * longer known (a rollback to an older image) is answered unavailable, never
- * an error.
- *
- * TODO(SX-6): once the session states the product site it was issued on,
- * also answer false for an area another product's site serves (lab,
- * pharmacy, migrate, outreach), as the design note's open question 7 asks.
- */
-export function shortcutAvailable(module: string, permissions: readonly string[]): boolean {
-  return isShortcutModuleKey(module) && facilityModules(permissions)[module] === true;
-}
 
 /** The three functions 0206 grants to the Identity runtime. */
 export const STAFF_PREFERENCES_FUNCTIONS = Object.freeze([

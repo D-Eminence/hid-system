@@ -17,6 +17,7 @@ import { resetEnvironmentForTests } from '../config/environment';
 import { DatabaseService } from '../database/database.service';
 import { STAFF_PREFERENCES_STARTUP_SQL } from './staff-preferences';
 import { StaffPreferencesModule } from './staff-preferences.module';
+import { STAFF_SHORTCUT_PAGES } from './staff-shortcut-pages';
 
 // SX-7 (0206): the three routes through the real StaffPreferencesModule (its
 // controller, service, start-up check and its own wiring of
@@ -139,7 +140,7 @@ describe('staff preferences and Home shortcuts over HTTP (SX-7, 0206)', () => {
     if (options.key !== null) call = call.set('Idempotency-Key', options.key ?? nextKey());
     return call.send(body as object);
   };
-  const items = (...modules: string[]) => modules.map((module) => ({ module }));
+  const items = (...pages: string[]) => pages.map((page) => ({ page }));
   const sessionOf = (token: string) => token.slice('access-'.length);
   const recorded = () => audit.record.mock.calls.map(([event]) => ({ action: event.action, outcome: event.outcome,
     resourceType: event.resourceType, resourceId: event.resourceId ?? null, facilityId: event.facilityId ?? null,
@@ -193,7 +194,7 @@ describe('staff preferences and Home shortcuts over HTTP (SX-7, 0206)', () => {
       const token = signIn();
       const response = await read(token, secondary.id);
       expect(response.status).toBe(200);
-      expect(response.body.shortcuts).toEqual({ facilityId: secondary.id, version: 0, max: 12, items: [] });
+      expect(response.body.shortcuts).toEqual({ facilityId: secondary.id, version: 0, max: 6, items: [] });
       expect(fake.contexts[0]).toMatchObject({ facilityId: secondary.id, membershipId: secondary.membershipId });
       expect(recorded()).toEqual([{ action: 'auth.staff-preferences.read', outcome: 'success', resourceType: 'session',
         resourceId: sessionOf(token), facilityId: secondary.id, actorMembershipId: secondary.membershipId,
@@ -241,8 +242,8 @@ describe('staff preferences and Home shortcuts over HTTP (SX-7, 0206)', () => {
       await http().get('/api/v1/identity/me/preferences').set('Authorization', `Bearer ${token}`)
         .set('X-Facility-ID', primary.id).set('X-Purpose-Of-Use', 'treatment');
       await savePreferences(token, { language: 'en', expectedVersion: 7 }).set('X-Purpose-Of-Use', 'treatment');
-      await saveShortcuts(token, { items: items('pharmacy'), expectedVersion: 0 });
-      await saveShortcuts(token, { items: items('pharmacy'), expectedVersion: 0 }).set('X-Purpose-Of-Use', 'treatment');
+      await saveShortcuts(token, { items: items('new-page'), expectedVersion: 0 });
+      await saveShortcuts(token, { items: items('new-page'), expectedVersion: 0 }).set('X-Purpose-Of-Use', 'treatment');
       expect(recorded().map((row) => `${row.action} ${row.outcome} ${row.purposeOfUse}`)).toEqual([
         'auth.staff-preferences.read success null', 'auth.staff-preferences.update failure null',
         'api.identity.staff-shortcuts.update failure null', 'api.identity.staff-shortcuts.update failure treatment']);
@@ -284,7 +285,7 @@ describe('staff preferences and Home shortcuts over HTTP (SX-7, 0206)', () => {
     it('POST preferences with X-Facility-ID answers that facility\'s shortcuts too', async () => {
       const response = await savePreferences(signIn(), { language: 'en', expectedVersion: 0 }, { facilityId: primary.id });
       expect(response.status).toBe(200);
-      expect(response.body.shortcuts).toEqual({ facilityId: primary.id, version: 0, max: 12, items: [] });
+      expect(response.body.shortcuts).toEqual({ facilityId: primary.id, version: 0, max: 6, items: [] });
     });
 
     it('a platform administrator with no facility saves their own language', async () => {
@@ -326,45 +327,41 @@ describe('staff preferences and Home shortcuts over HTTP (SX-7, 0206)', () => {
 
     it('POST shortcuts: saved in order at the X-Facility-ID membership, then read back there and not elsewhere', async () => {
       const token = signIn();
-      const saved = await saveShortcuts(token, { items: items('triage', 'patients', 'consultation'), expectedVersion: 0 });
+      const saved = await saveShortcuts(token, { items: items('triage', 'laboratory/new-walk-in', 'end-of-day'), expectedVersion: 0 });
       expect(saved.status).toBe(200);
       expect(saved.body).toEqual({ version: 0, language: 'en', languagesAvailable: ['en'],
         notices: expect.objectContaining({ served: false }), replayed: false,
-        shortcuts: { facilityId: primary.id, version: 1, max: 12, items: [{ module: 'triage', available: true },
-          { module: 'patients', available: true }, { module: 'consultation', available: true }] } });
-      expect(fake.state().shortcuts.get(primary.membershipId)?.modules).toEqual(['triage', 'patients', 'consultation']);
-      expect((await read(token, primary.id)).body.shortcuts.items.map((item: { module: string }) => item.module))
-        .toEqual(['triage', 'patients', 'consultation']);
-      expect((await read(token, secondary.id)).body.shortcuts).toEqual({ facilityId: secondary.id, version: 0, max: 12, items: [] });
+        shortcuts: { facilityId: primary.id, version: 1, max: 6, items: [{ page: 'triage' },
+          { page: 'laboratory/new-walk-in' }, { page: 'end-of-day' }] } });
+      expect(fake.state().shortcuts.get(primary.membershipId)?.pages).toEqual(['triage', 'laboratory/new-walk-in', 'end-of-day']);
+      expect((await read(token, primary.id)).body.shortcuts.items)
+        .toEqual([{ page: 'triage' }, { page: 'laboratory/new-walk-in' }, { page: 'end-of-day' }]);
+      expect((await read(token, secondary.id)).body.shortcuts).toEqual({ facilityId: secondary.id, version: 0, max: 6, items: [] });
       expect(fake.state().audit).toEqual([{ action: 'identity.staff-shortcuts.update', accountId,
         membershipId: primary.membershipId, facilityId: primary.id,
-        details: { modules: ['triage', 'patients', 'consultation'], version: 1 } }]);
+        details: { pages: ['triage', 'laboratory/new-walk-in', 'end-of-day'], version: 1 } }]);
     });
 
-    it('POST shortcuts with 0 and 12 items', async () => {
+    it('POST shortcuts takes each of the website\'s 71 pages, six at a time, from a person with no permission at all', async () => {
       const token = signIn();
-      const twelve = ['patients', 'registration', 'accessRequests', 'emergencyAccess', 'triage', 'consultation', 'orders',
-        'lab', 'labResults', 'pharmacy', 'prescriptions', 'migrate'];
-      primary = { ...primary, permissions: [...primary.permissions, 'identity.registration.write', 'identity.consent.write',
-        'identity.break-glass.write', 'lab.result.enter', 'lab.result.released.read', 'pharmacy.dispensing.create',
-        'ocr.job.read', 'ocr.publication.write'] };
-      const full = await saveShortcuts(token, { items: items(...twelve), expectedVersion: 0 });
-      expect([full.status, full.body.shortcuts.items.length]).toEqual([200, 12]);
-      const none = await saveShortcuts(token, { items: [], expectedVersion: 1 });
+      primary = { ...primary, permissions: [] };
+      let expectedVersion = 0;
+      for (let start = 0; start < STAFF_SHORTCUT_PAGES.length; start += 6) {
+        const pages = STAFF_SHORTCUT_PAGES.slice(start, start + 6);
+        const saved = await saveShortcuts(token, { items: items(...pages), expectedVersion });
+        expect([saved.status, saved.body.shortcuts?.items]).toEqual([200, pages.map((page) => ({ page }))]);
+        expectedVersion += 1;
+      }
+      const none = await saveShortcuts(token, { items: [], expectedVersion });
       expect([none.status, none.body.shortcuts.items]).toEqual([200, []]);
     });
 
     it.each([
-      ['13 items', ['patients', 'registration', 'accessRequests', 'emergencyAccess', 'triage', 'consultation', 'orders',
-        'lab', 'labResults', 'pharmacy', 'prescriptions', 'migrate', 'outreach'], 'SHORTCUTS_TOO_MANY'],
-      ['a key SX-1 does not know', ['patients', 'find-patient'], 'SHORTCUT_UNKNOWN'],
-      ['a UUID', [randomUUID()], 'SHORTCUT_UNKNOWN'],
-      ['a Health ID', ['HID-QPA2B3C4'], 'SHORTCUT_UNKNOWN'],
-      ['a matchRef', [`psr_${'A'.repeat(43)}`], 'SHORTCUT_UNKNOWN'],
+      ['7 items', ['patients', 'triage', 'end-of-day', 'laboratory/work', 'pharmacy/till', 'hr', 'wards'], 'SHORTCUTS_TOO_MANY'],
+      ['a page the website does not have', ['patients', 'new-page'], 'SHORTCUT_UNKNOWN'],
       ['a repeat', ['patients', 'triage', 'patients'], 'SHORTCUT_DUPLICATE'],
-      ['a page the roles here do not show', ['patients', 'pharmacy'], 'SHORTCUT_NOT_ALLOWED'],
-    ])('POST shortcuts with %s is 400 with its own code, nothing saved, the refusal recorded by the interceptor', async (_label, modules, code) => {
-      const response = await saveShortcuts(signIn(), { items: items(...modules), expectedVersion: 0 });
+    ])('POST shortcuts with %s is 400 with its own code, nothing saved, the refusal recorded by the interceptor', async (_label, pages, code) => {
+      const response = await saveShortcuts(signIn(), { items: items(...pages), expectedVersion: 0 });
       expect([response.status, response.body.code]).toEqual([400, code]);
       expect(fake.state().shortcuts.size).toBe(0);
       expect(recorded()).toEqual([{ action: 'api.identity.staff-shortcuts.update', outcome: 'failure',
@@ -372,10 +369,50 @@ describe('staff preferences and Home shortcuts over HTTP (SX-7, 0206)', () => {
         organizationId: primary.organizationId, purposeOfUse: null, code }]);
     });
 
+    it('SHORTCUT_UNKNOWN names each address it could not keep in unknownPages; the saved shortcuts stay, and the save without them goes through', async () => {
+      const token = signIn();
+      await saveShortcuts(token, { items: items('patients'), expectedVersion: 0 });
+      const refused = await saveShortcuts(token,
+        { items: items('triage', 'new-page', 'patients', 'laboratory/new-page'), expectedVersion: 1 });
+      expect(refused.status).toBe(400);
+      expect(refused.headers['content-type']).toMatch(/^application\/problem\+json/);
+      expect(refused.body).toEqual({ type: 'https://healthidentitydirectory.com/problems/shortcut-unknown', title: 'BAD_REQUEST',
+        status: 400, detail: 'Your shortcuts were not saved: at least one is not a page Health ID knows yet.',
+        instance: 'urn:hid:request:sx7-http-correlation', correlationId: 'sx7-http-correlation', code: 'SHORTCUT_UNKNOWN',
+        unknownPages: ['new-page', 'laboratory/new-page'] });
+      expect(fake.state().shortcuts.get(primary.membershipId)).toMatchObject({ pages: ['patients'], version: 1 });
+      const without = await saveShortcuts(token, { items: items('triage', 'patients'), expectedVersion: 1 });
+      expect([without.status, without.body.shortcuts.version]).toEqual([200, 2]);
+    });
+
     it.each([
-      ['an item with a patientId', { items: [{ module: 'patients', patientId: randomUUID() }], expectedVersion: 0 }],
+      ['a UUID', randomUUID()],
+      ['a Health ID', 'HID-QPA2B3C4'],
+      ['a Health ID in small letters', 'hid-qpa2b3c4'],
+      ['a matchRef', `psr_${'A'.repeat(43)}`],
+      ['a NIN', '12345678901'],
+      ['a query string', 'patients?id=fictional'],
+      ['a second slash', 'laboratory/new/fictional'],
+      ['a leading slash', '/patients'],
+      ['a capital', 'labResults'],
+      ['a line end', 'patients\n'],
+      ['one letter', 'x'],
+      ['41 letters', 'q'.repeat(41)],
+      ['an empty string', ''],
+    ])('POST shortcuts with %s as the page is 400 VALIDATION_FAILED on items, not sent back, nothing read or saved', async (_label, page) => {
+      const response = await saveShortcuts(signIn(), { items: items('patients', page), expectedVersion: 0 });
+      expect(response.status).toBe(400);
+      expect(response.body).toEqual({ type: 'https://healthidentitydirectory.com/problems/validation-failed', title: 'BAD_REQUEST',
+        status: 400, detail: 'One or more request fields are invalid.', instance: 'urn:hid:request:sx7-http-correlation',
+        correlationId: 'sx7-http-correlation', code: 'VALIDATION_FAILED', errors: [{ field: 'items', messages: [] }] });
+      expect(fake.database.withStaffAccountTransaction).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['an item with a patientId', { items: [{ page: 'patients', patientId: randomUUID() }], expectedVersion: 0 }],
       ['an item that is a bare string', { items: ['patients'], expectedVersion: 0 }],
-      ['a numeric module', { items: [{ module: 7 }], expectedVersion: 0 }],
+      ['a numeric page', { items: [{ page: 7 }], expectedVersion: 0 }],
+      ['an item with the old name module', { items: [{ module: 'patients' }], expectedVersion: 0 }],
       ['no items', { expectedVersion: 0 }],
       ['a hid field', { items: [], expectedVersion: 0, hid: 'HID-QPA2B3C4' }],
       ['no expectedVersion', { items: [] }],
@@ -399,41 +436,35 @@ describe('staff preferences and Home shortcuts over HTTP (SX-7, 0206)', () => {
       expect(fake.database.withStaffAccountTransaction).not.toHaveBeenCalled();
     });
 
-    it('a saved shortcut the roles no longer show is kept: answered unavailable, and may be sent again', async () => {
+    it('the roles change nothing: a saved shortcut is answered the same after they are removed (Home hides the page)', async () => {
       const token = signIn();
-      await saveShortcuts(token, { items: items('triage', 'patients'), expectedVersion: 0 });
-      // SX-4 removes the role that showed triage; the session is resolved again on the next request.
-      primary = { ...primary, permissions: ['identity.patient.read'] };
-      const after = await read(token, primary.id);
-      expect(after.body.shortcuts.items).toEqual([{ module: 'triage', available: false }, { module: 'patients', available: true }]);
-      const kept = await saveShortcuts(token, { items: items('patients', 'triage'), expectedVersion: 1 });
-      expect([kept.status, kept.body.shortcuts.items]).toEqual([200,
-        [{ module: 'patients', available: true }, { module: 'triage', available: false }]]);
-      const added = await saveShortcuts(token, { items: items('patients', 'triage', 'consultation'), expectedVersion: 2 });
-      expect([added.status, added.body.code]).toEqual([400, 'SHORTCUT_NOT_ALLOWED']);
+      await saveShortcuts(token, { items: items('triage', 'pharmacy/till'), expectedVersion: 0 });
+      // SX-4 removes every role; the session is resolved again on the next request.
+      primary = { ...primary, permissions: [] };
+      expect((await read(token, primary.id)).body.shortcuts.items).toEqual([{ page: 'triage' }, { page: 'pharmacy/till' }]);
+      const again = await saveShortcuts(token, { items: items('pharmacy/till', 'triage', 'billing'), expectedVersion: 1 });
+      expect([again.status, again.body.shortcuts.items]).toEqual([200, [{ page: 'pharmacy/till' }, { page: 'triage' }, { page: 'billing' }]]);
     });
 
-    it('a saved key this image does not know (a newer image\'s, or retired) is kept when sent back; one not saved is SHORTCUT_UNKNOWN', async () => {
+    it('a saved address this image does not know (a newer image\'s, or retired) is kept when sent back; one not saved is SHORTCUT_UNKNOWN', async () => {
       const token = signIn();
-      fake.state().shortcuts.set(primary.membershipId, { facilityId: primary.id, modules: ['retiredDepartment', 'patients'],
+      fake.state().shortcuts.set(primary.membershipId, { facilityId: primary.id, pages: ['new-page', 'patients'],
         version: 4, key: 'sx7-http-older-image-01', sha: 'a'.repeat(64) });
       const after = await read(token, primary.id);
-      expect(after.body.shortcuts.items).toEqual([{ module: 'retiredDepartment', available: false },
-        { module: 'patients', available: true }]);
-      const kept = await saveShortcuts(token, { items: items('patients', 'retiredDepartment', 'triage'), expectedVersion: 4 });
-      expect([kept.status, kept.body.shortcuts]).toEqual([200, { facilityId: primary.id, version: 5, max: 12, items: [
-        { module: 'patients', available: true }, { module: 'retiredDepartment', available: false },
-        { module: 'triage', available: true }] }]);
-      expect(fake.state().shortcuts.get(primary.membershipId)?.modules).toEqual(['patients', 'retiredDepartment', 'triage']);
+      expect(after.body.shortcuts.items).toEqual([{ page: 'new-page' }, { page: 'patients' }]);
+      const kept = await saveShortcuts(token, { items: items('patients', 'new-page', 'triage'), expectedVersion: 4 });
+      expect([kept.status, kept.body.shortcuts]).toEqual([200, { facilityId: primary.id, version: 5, max: 6, items: [
+        { page: 'patients' }, { page: 'new-page' }, { page: 'triage' }] }]);
+      expect(fake.state().shortcuts.get(primary.membershipId)?.pages).toEqual(['patients', 'new-page', 'triage']);
       // Not saved for this membership (the other one's, or dropped by the save above): refused, nothing changed.
-      const elsewhere = await saveShortcuts(token, { items: items('retiredDepartment'), expectedVersion: 0 },
+      const elsewhere = await saveShortcuts(token, { items: items('new-page'), expectedVersion: 0 },
         { facilityId: secondary.id });
-      expect([elsewhere.status, elsewhere.body.code]).toEqual([400, 'SHORTCUT_UNKNOWN']);
+      expect([elsewhere.status, elsewhere.body.code, elsewhere.body.unknownPages]).toEqual([400, 'SHORTCUT_UNKNOWN', ['new-page']]);
       const dropped = await saveShortcuts(token, { items: items('patients'), expectedVersion: 5 });
       expect(dropped.status).toBe(200);
-      const again = await saveShortcuts(token, { items: items('patients', 'retiredDepartment'), expectedVersion: 6 });
+      const again = await saveShortcuts(token, { items: items('patients', 'new-page'), expectedVersion: 6 });
       expect([again.status, again.body.code]).toEqual([400, 'SHORTCUT_UNKNOWN']);
-      expect(fake.state().shortcuts.get(primary.membershipId)?.modules).toEqual(['patients']);
+      expect(fake.state().shortcuts.get(primary.membershipId)?.pages).toEqual(['patients']);
       expect(fake.state().shortcuts.has(secondary.membershipId)).toBe(false);
     });
 

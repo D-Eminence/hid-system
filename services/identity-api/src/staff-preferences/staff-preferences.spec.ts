@@ -5,7 +5,6 @@ import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { databaseError, fakeStaffPreferencesDatabase } from '../../test/staff-preferences.fixtures';
-import { FACILITY_MODULE_RULES, facilityModules } from '../auth/facility-modules';
 import {
   ACCOUNT_ONLY_ALLOWED, AUDIT_ACTION, AUDIT_FAILURES_ONLY, FACILITY_OPTIONAL, NO_AUDIT, PATIENT_ALLOWED, PUBLIC_ROUTE,
   REQUIRED_PERMISSIONS,
@@ -15,8 +14,7 @@ import { DomainProblem } from '../common/problem';
 import type { ActorContext, FacilityAssignment, StaffAccountContext } from '../common/request-context';
 import type { DatabaseService } from '../database/database.service';
 import {
-  SHORTCUT_KEY_SHAPE, SHORTCUT_MODULE_KEYS, shortcutAvailable, STAFF_NOTICE_DEFAULTS, STAFF_PREFERENCES_FUNCTIONS,
-  STAFF_PREFERENCES_STARTUP_SQL,
+  STAFF_NOTICE_DEFAULTS, STAFF_PREFERENCES_FUNCTIONS, STAFF_PREFERENCES_STARTUP_SQL, STAFF_SHORTCUTS_MAX,
 } from './staff-preferences';
 import {
   STAFF_PREFERENCES_READ_ACTION, STAFF_PREFERENCES_UPDATE_ACTION, STAFF_SHORTCUTS_UPDATE_ACTION,
@@ -26,6 +24,9 @@ import {
   READ_STAFF_PREFERENCES_SQL, SAVE_STAFF_PREFERENCES_SQL, SAVE_STAFF_SHORTCUTS_SQL, shortcutRefusal,
   STAFF_PREFERENCES_OPERATION, STAFF_SHORTCUTS_OPERATION, staffPreferencesProblem, StaffPreferencesService,
 } from './staff-preferences.service';
+import {
+  hasShortcutPageShape, SHORTCUT_PAGE_MAX_LENGTH, SHORTCUT_PAGE_MIN_LENGTH, SHORTCUT_PAGE_SHAPE, STAFF_SHORTCUT_PAGES,
+} from './staff-shortcut-pages';
 
 const ACCOUNT = '20000000-0000-4000-8000-000000000071';
 const FACILITY = '30000000-0000-4000-8000-000000000071';
@@ -34,7 +35,6 @@ const MEMBERSHIP = '40000000-0000-4000-8000-000000000071';
 const SECOND_MEMBERSHIP = '40000000-0000-4000-8000-000000000072';
 const KEY = 'sx7-unit-key-000000001';
 
-// A doctor-like set: shows patients, triage, consultation, orders, prescriptions; not lab, pharmacy, admin.
 const DOCTOR = ['identity.patient.read', 'ehr.vital.read', 'ehr.vital.write', 'ehr.diagnosis.read', 'ehr.diagnosis.write',
   'ehr.note.write', 'ehr.lab-request.write', 'ehr.prescription.write', 'ehr.prescription.read'];
 const facility = (id: string, membershipId: string, permissions: string[]): FacilityAssignment => ({
@@ -82,57 +82,74 @@ describe('SX-7 (0206): the routes', () => {
   });
 });
 
-describe('SX-7 (0206): the shortcut keys', () => {
-  it('accepts exactly SX-1\'s module keys, in their order, so a key a department adds is accepted with no change here', () => {
-    expect(SHORTCUT_MODULE_KEYS).toEqual(FACILITY_MODULE_RULES.map((rule) => rule.key));
-    expect(Object.keys(facilityModules([]))).toEqual([...SHORTCUT_MODULE_KEYS]);
+describe('SX-7 (0206): the shortcut pages', () => {
+  const MIGRATION = readFileSync(join(__dirname,
+    '../../../ehr-api/database/migrations/0206_staff_preferences_and_shortcuts.sql'), 'utf8');
+
+  it('are the website\'s 71 page addresses: 57 with no slash, 7 of the laboratory, 7 of the pharmacy, no repeats', () => {
+    expect(STAFF_SHORTCUT_PAGES).toHaveLength(71);
+    expect(new Set(STAFF_SHORTCUT_PAGES).size).toBe(71);
+    expect(STAFF_SHORTCUT_PAGES.filter((page) => !page.includes('/'))).toHaveLength(57);
+    expect(STAFF_SHORTCUT_PAGES.filter((page) => page.startsWith('laboratory/'))).toHaveLength(7);
+    expect(STAFF_SHORTCUT_PAGES.filter((page) => page.startsWith('pharmacy/'))).toHaveLength(7);
+    expect(Object.isFrozen(STAFF_SHORTCUT_PAGES)).toBe(true);
   });
 
-  it('every SX-1 key fits 0206\'s stored shape (the CHECK and the save refuse any other)', () => {
-    const migration = readFileSync(join(__dirname, '../../../ehr-api/database/migrations/0206_staff_preferences_and_shortcuts.sql'), 'utf8');
-    expect(migration).toContain(`key_value ~ '${SHORTCUT_KEY_SHAPE.source}'`);
-    for (const key of SHORTCUT_MODULE_KEYS) expect(key).toMatch(SHORTCUT_KEY_SHAPE);
+  it('all have the stored shape, the longest 22 characters', () => {
+    expect(STAFF_SHORTCUT_PAGES.filter((page) => !hasShortcutPageShape(page))).toEqual([]);
+    expect(Math.max(...STAFF_SHORTCUT_PAGES.map((page) => page.length))).toBe(22);
+  });
+
+  it('the shape, its lengths and the most shortcuts are 0206\'s own (its CHECKs and its save)', () => {
+    expect(MIGRATION).toContain(`char_length(page) between ${SHORTCUT_PAGE_MIN_LENGTH} and ${SHORTCUT_PAGE_MAX_LENGTH}`);
+    expect(MIGRATION).toContain(`page ~ '${SHORTCUT_PAGE_SHAPE.source.replaceAll('\\/', '/')}'`);
+    expect(STAFF_SHORTCUTS_MAX).toBe(6);
+    expect(MIGRATION).toContain(`check (cardinality(pages) <= ${STAFF_SHORTCUTS_MAX})`);
+    expect(MIGRATION).toContain(`if cardinality(requested_pages) > ${STAFF_SHORTCUTS_MAX} then`);
   });
 
   it.each([
     ['a UUID', '30000000-0000-4000-8000-000000000071'],
     ['a Health ID', 'HID-QPA2B3C4'],
+    ['a Health ID in small letters', 'hid-qpa2b3c4'],
     ['a matchRef', `psr_${'A'.repeat(43)}`],
     ['a NIN', '12345678901'],
-    ['the contract\'s example find-patient', 'find-patient'],
-    ['the contract\'s example lab-queue', 'lab-queue'],
-    ['a key with a capital first', 'Patients'],
+    ['a digit', 'ward-2'],
+    ['a capital', 'labResults'],
+    ['a query string', 'patients?id=a'],
+    ['a fragment', 'patients#a'],
+    ['a leading slash', '/patients'],
+    ['a trailing slash', 'patients/'],
+    ['two slashes', 'laboratory/new/extra'],
+    ['a double hyphen', 'end--of-day'],
+    ['a trailing hyphen', 'patients-'],
+    ['a line end', 'patients\n'],
+    ['one letter', 'p'],
+    ['41 letters', 'p'.repeat(41)],
     ['an empty string', ''],
-  ])('refuses %s as SHORTCUT_UNKNOWN', (_label, module) => {
-    expect(shortcutRefusal([module], new Set(), DOCTOR)).toMatchObject({ code: 'SHORTCUT_UNKNOWN' });
-    expect(shortcutRefusal([module], new Set([module]), DOCTOR)).toMatchObject({ code: 'SHORTCUT_UNKNOWN' });
+  ])('%s is not a page address: VALIDATION_FAILED, never named in the answer, saved or not', (_label, value) => {
+    for (const kept of [new Set<string>(), new Set([value])]) {
+      const refusal = shortcutRefusal(['patients', value], kept)!;
+      expect(refusal).toMatchObject({ code: 'VALIDATION_FAILED', errors: [{ field: 'items', messages: [] }] });
+      expect(refusal.extensions).toBeUndefined();
+    }
   });
 
-  it('refuses more than 12, repeats, and a key the roles here do not show unless it is already saved', () => {
-    const thirteen = SHORTCUT_MODULE_KEYS.slice(0, 13);
-    expect(thirteen).toHaveLength(13);
-    expect(shortcutRefusal(thirteen, new Set(thirteen), DOCTOR)).toMatchObject({ code: 'SHORTCUTS_TOO_MANY' });
-    expect(shortcutRefusal(['patients', 'triage', 'patients'], new Set(), DOCTOR)).toMatchObject({ code: 'SHORTCUT_DUPLICATE' });
-    expect(shortcutRefusal(['patients', 'lab'], new Set(), DOCTOR)).toMatchObject({ code: 'SHORTCUT_NOT_ALLOWED' });
-    expect(shortcutRefusal(['patients', 'lab'], new Set(['lab']), DOCTOR)).toBeUndefined();
-    expect(shortcutRefusal([], new Set(), [])).toBeUndefined();
-    expect(shortcutRefusal(SHORTCUT_MODULE_KEYS.slice(0, 12), new Set(SHORTCUT_MODULE_KEYS), [])).toBeUndefined();
+  it('refuses more than 6 and repeats, and takes any of the pages whatever the person\'s roles', () => {
+    expect(shortcutRefusal(STAFF_SHORTCUT_PAGES.slice(0, 7), new Set(STAFF_SHORTCUT_PAGES))).toMatchObject({ code: 'SHORTCUTS_TOO_MANY' });
+    expect(shortcutRefusal(['patients', 'triage', 'patients'], new Set())).toMatchObject({ code: 'SHORTCUT_DUPLICATE' });
+    expect(shortcutRefusal([], new Set())).toBeUndefined();
+    for (const page of STAFF_SHORTCUT_PAGES) expect(shortcutRefusal([page], new Set())).toBeUndefined();
+    expect(shortcutRefusal(STAFF_SHORTCUT_PAGES.slice(-6), new Set())).toBeUndefined();
   });
 
-  it('keeps a saved key this image does not know (of 0206\'s shape); refuses it when it is not saved', () => {
-    expect(shortcutRefusal(['retiredDepartment', 'patients'], new Set(['retiredDepartment']), DOCTOR)).toBeUndefined();
-    expect(shortcutRefusal(['retiredDepartment'], new Set(['retiredDepartment']), [])).toBeUndefined();
-    expect(shortcutRefusal(['retiredDepartment', 'patients'], new Set(['patients']), DOCTOR))
-      .toMatchObject({ code: 'SHORTCUT_UNKNOWN' });
-    expect(shortcutRefusal(['retiredDepartment'], new Set(), DOCTOR)).toMatchObject({ code: 'SHORTCUT_UNKNOWN' });
-    expect(shortcutRefusal(['retiredDepartment', 'retiredDepartment'], new Set(['retiredDepartment']), DOCTOR))
-      .toMatchObject({ code: 'SHORTCUT_DUPLICATE' });
-  });
-
-  it('answers available from the current permissions, and a key no longer known as unavailable', () => {
-    expect(shortcutAvailable('patients', DOCTOR)).toBe(true);
-    expect(shortcutAvailable('lab', DOCTOR)).toBe(false);
-    expect(shortcutAvailable('retiredDepartment', DOCTOR)).toBe(false);
+  it('names every address it does not know, in the order sent, and keeps one that is already saved', () => {
+    expect(shortcutRefusal(['new-page', 'patients', 'laboratory/new-page'], new Set())).toMatchObject({
+      code: 'SHORTCUT_UNKNOWN', extensions: { unknownPages: ['new-page', 'laboratory/new-page'] } });
+    expect(shortcutRefusal(['new-page', 'patients', 'laboratory/new-page'], new Set(['new-page']))).toMatchObject({
+      code: 'SHORTCUT_UNKNOWN', extensions: { unknownPages: ['laboratory/new-page'] } });
+    expect(shortcutRefusal(['new-page', 'patients'], new Set(['new-page']))).toBeUndefined();
+    expect(shortcutRefusal(['new-page', 'new-page'], new Set(['new-page']))).toMatchObject({ code: 'SHORTCUT_DUPLICATE' });
   });
 });
 
@@ -152,10 +169,10 @@ describe('SX-7 (0206): StaffPreferencesService', () => {
     expect(STAFF_NOTICE_DEFAULTS.served).toBe(false);
   });
 
-  it('reads a facility\'s empty shortcuts with max 12', async () => {
+  it('reads a facility\'s empty shortcuts with max 6', async () => {
     const s = setup();
     await expect(s.service.read(at(doctorAt))).resolves.toMatchObject({
-      shortcuts: { facilityId: FACILITY, version: 0, max: 12, items: [] } });
+      shortcuts: { facilityId: FACILITY, version: 0, max: 6, items: [] } });
   });
 
   it('saves the language (en only) under the request digest and answers the read shape with replayed', async () => {
@@ -165,7 +182,7 @@ describe('SX-7 (0206): StaffPreferencesService', () => {
     expect(s.statements).toEqual([]);
     const saved = await s.service.savePreferences(at(doctorAt), { language: 'en', expectedVersion: 0 }, KEY);
     expect(saved).toEqual({ version: 1, language: 'en', languagesAvailable: ['en'], notices: { ...STAFF_NOTICE_DEFAULTS },
-      shortcuts: { facilityId: FACILITY, version: 0, max: 12, items: [] }, replayed: false });
+      shortcuts: { facilityId: FACILITY, version: 0, max: 6, items: [] }, replayed: false });
     expect(s.statements).toEqual([SAVE_STAFF_PREFERENCES_SQL, READ_STAFF_PREFERENCES_SQL]);
     expect(s.state().preferences.get(ACCOUNT)!.sha)
       .toBe(requestDigest('auth.staff-preferences.update', { language: 'en', expectedVersion: 0 }));
@@ -177,60 +194,55 @@ describe('SX-7 (0206): StaffPreferencesService', () => {
       .rejects.toMatchObject({ code: 'VERSION_CONFLICT', status: 412 });
   });
 
-  it('saves shortcuts in order, scoped by facility, and keeps a saved key the roles no longer show', async () => {
+  it('saves shortcuts in order, scoped by facility, and answers them whatever the roles', async () => {
     const s = setup();
     const saved = await s.service.saveShortcuts(at(doctorAt),
-      { items: [{ module: 'triage' }, { module: 'patients' }], expectedVersion: 0 }, KEY);
-    expect(saved.shortcuts).toEqual({ facilityId: FACILITY, version: 1, max: 12,
-      items: [{ module: 'triage', available: true }, { module: 'patients', available: true }] });
+      { items: [{ page: 'triage' }, { page: 'laboratory/new-walk-in' }], expectedVersion: 0 }, KEY);
+    expect(saved.shortcuts).toEqual({ facilityId: FACILITY, version: 1, max: 6,
+      items: [{ page: 'triage' }, { page: 'laboratory/new-walk-in' }] });
     expect(s.statements).toEqual([READ_STAFF_PREFERENCES_SQL, SAVE_STAFF_SHORTCUTS_SQL, READ_STAFF_PREFERENCES_SQL]);
     expect(s.state().shortcuts.get(MEMBERSHIP)!.sha).toBe(requestDigest('identity.staff-shortcuts.update',
-      { facilityId: FACILITY, modules: ['triage', 'patients'], expectedVersion: 0 }));
-    // The role that showed triage is removed (SX-4): the saved shortcut is kept and answered unavailable.
-    const narrowed = { ...doctorAt, permissions: ['identity.patient.read'] };
+      { facilityId: FACILITY, pages: ['triage', 'laboratory/new-walk-in'], expectedVersion: 0 }));
+    // Every permission is gone (SX-4): the saved shortcuts are answered the same, and any page may be saved.
+    const narrowed = { ...doctorAt, permissions: [] };
     await expect(s.service.read(at(narrowed))).resolves.toMatchObject({ shortcuts: { items: [
-      { module: 'triage', available: false }, { module: 'patients', available: true }] } });
-    // Sent again it is kept; a key never saved that the roles do not show is refused.
-    await expect(s.service.saveShortcuts(at(narrowed), { items: [{ module: 'patients' }, { module: 'triage' }],
-      expectedVersion: 1 }, 'sx7-unit-key-000000003')).resolves.toMatchObject({ shortcuts: { version: 2, items: [
-      { module: 'patients', available: true }, { module: 'triage', available: false }] } });
-    await expect(s.service.saveShortcuts(at(narrowed), { items: [{ module: 'consultation' }], expectedVersion: 2 },
-      'sx7-unit-key-000000004')).rejects.toMatchObject({ code: 'SHORTCUT_NOT_ALLOWED', status: 400 });
-    expect(s.state().shortcuts.get(MEMBERSHIP)!.modules).toEqual(['patients', 'triage']);
+      { page: 'triage' }, { page: 'laboratory/new-walk-in' }] } });
+    await expect(s.service.saveShortcuts(at(narrowed), { items: [{ page: 'pharmacy/till' }], expectedVersion: 1 },
+      'sx7-unit-key-000000003')).resolves.toMatchObject({ shortcuts: { version: 2, items: [{ page: 'pharmacy/till' }] } });
+    expect(s.state().shortcuts.get(MEMBERSHIP)!.pages).toEqual(['pharmacy/till']);
   });
 
-  it('answers a stored key no longer known (an older image) unavailable, never an error', async () => {
+  it('answers a stored address this image does not know as it is, and keeps it when it is sent back; refuses one that is not saved', async () => {
     const s = setup();
-    s.state().shortcuts.set(MEMBERSHIP, { facilityId: FACILITY, modules: ['retiredDepartment', 'patients'], version: 3,
+    s.state().shortcuts.set(MEMBERSHIP, { facilityId: FACILITY, pages: ['new-page', 'patients'], version: 3,
       key: KEY, sha: 'a'.repeat(64) });
     await expect(s.service.read(at(doctorAt))).resolves.toMatchObject({ shortcuts: { version: 3, items: [
-      { module: 'retiredDepartment', available: false }, { module: 'patients', available: true }] } });
-  });
-
-  it('keeps a saved key this image does not know when it is sent back, and refuses one that is not saved', async () => {
-    const s = setup();
-    s.state().shortcuts.set(MEMBERSHIP, { facilityId: FACILITY, modules: ['retiredDepartment', 'patients'], version: 3,
-      key: KEY, sha: 'a'.repeat(64) });
-    await expect(s.service.saveShortcuts(at(doctorAt), { items: [{ module: 'patients' }, { module: 'retiredDepartment' }],
+      { page: 'new-page' }, { page: 'patients' }] } });
+    await expect(s.service.saveShortcuts(at(doctorAt), { items: [{ page: 'patients' }, { page: 'new-page' }],
       expectedVersion: 3 }, 'sx7-unit-key-000000005')).resolves.toMatchObject({ replayed: false, shortcuts: { version: 4,
-      items: [{ module: 'patients', available: true }, { module: 'retiredDepartment', available: false }] } });
-    expect(s.state().shortcuts.get(MEMBERSHIP)!.modules).toEqual(['patients', 'retiredDepartment']);
-    await expect(s.service.saveShortcuts(at(nurseAt), { items: [{ module: 'retiredDepartment' }], expectedVersion: 0 },
-      'sx7-unit-key-000000006')).rejects.toMatchObject({ code: 'SHORTCUT_UNKNOWN', status: 400 });
+      items: [{ page: 'patients' }, { page: 'new-page' }] } });
+    expect(s.state().shortcuts.get(MEMBERSHIP)!.pages).toEqual(['patients', 'new-page']);
+    await expect(s.service.saveShortcuts(at(nurseAt), { items: [{ page: 'patients' }, { page: 'new-page' }], expectedVersion: 0 },
+      'sx7-unit-key-000000006')).rejects.toMatchObject({ code: 'SHORTCUT_UNKNOWN', status: 400,
+      extensions: { unknownPages: ['new-page'] } });
     expect(s.state().shortcuts.has(SECOND_MEMBERSHIP)).toBe(false);
   });
 
-  it('refuses too many, unknown and repeated keys before any statement', async () => {
+  it('refuses too many, wrong-shaped and repeated addresses before any statement, and an unknown one before the save', async () => {
     const s = setup();
-    for (const [items, code] of [
-      [SHORTCUT_MODULE_KEYS.slice(0, 13), 'SHORTCUTS_TOO_MANY'],
-      [['patients', 'HID-QPA2B3C4'], 'SHORTCUT_UNKNOWN'],
+    const save = (pages: readonly string[]) => s.service.saveShortcuts(at(doctorAt),
+      { items: pages.map((page) => ({ page })), expectedVersion: 0 }, KEY);
+    for (const [pages, code] of [
+      [STAFF_SHORTCUT_PAGES.slice(0, 7), 'SHORTCUTS_TOO_MANY'],
+      [['patients', 'HID-QPA2B3C4'], 'VALIDATION_FAILED'],
       [['patients', 'patients'], 'SHORTCUT_DUPLICATE'],
     ] as const) {
-      await expect(s.service.saveShortcuts(at(doctorAt), { items: items.map((module) => ({ module })), expectedVersion: 0 }, KEY))
-        .rejects.toMatchObject({ code, status: 400 });
+      await expect(save(pages)).rejects.toMatchObject({ code, status: 400 });
     }
     expect(s.statements).toEqual([]);
+    await expect(save(['patients', 'new-page'])).rejects.toMatchObject({ code: 'SHORTCUT_UNKNOWN', status: 400 });
+    expect(s.statements).toEqual([READ_STAFF_PREFERENCES_SQL]);
+    expect(s.state().shortcuts.size).toBe(0);
   });
 
   it('refuses a shortcuts save with no resolved facility', async () => {
@@ -243,7 +255,7 @@ describe('SX-7 (0206): StaffPreferencesService', () => {
     const cases: [unknown, number, string][] = [
       [databaseError('22023', 'LANGUAGE_NOT_AVAILABLE'), 400, 'LANGUAGE_NOT_AVAILABLE'],
       [databaseError('22023', 'SHORTCUTS_TOO_MANY'), 400, 'SHORTCUTS_TOO_MANY'],
-      [databaseError('22023', 'SHORTCUT_INVALID'), 400, 'SHORTCUT_UNKNOWN'],
+      [databaseError('22023', 'SHORTCUT_INVALID'), 400, 'VALIDATION_FAILED'],
       [databaseError('22023', 'SHORTCUT_DUPLICATE'), 400, 'SHORTCUT_DUPLICATE'],
       [databaseError('22023', 'IDEMPOTENCY_KEY_REQUIRED'), 400, 'IDEMPOTENCY_KEY_REQUIRED'],
       [databaseError('22023', 'STAFF_PREFERENCES_INVALID'), 400, 'VALIDATION_FAILED'],
@@ -263,7 +275,7 @@ describe('SX-7 (0206): StaffPreferencesService', () => {
       expect([problem.getStatus(), problem.code]).toEqual([status, code]);
       expect(JSON.stringify(problem.getResponse())).not.toMatch(/staff_preferences|function|ECONNREFUSED/);
     }
-    const passed = new DomainProblem(400, 'SHORTCUT_NOT_ALLOWED', 'x');
+    const passed = new DomainProblem(400, 'SHORTCUT_UNKNOWN', 'x');
     expect(staffPreferencesProblem(passed)).toBe(passed);
   });
 

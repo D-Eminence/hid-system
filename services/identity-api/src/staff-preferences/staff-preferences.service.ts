@@ -5,15 +5,14 @@ import { DomainProblem } from '../common/problem';
 import type { StaffAccountContext } from '../common/request-context';
 import { DatabaseService } from '../database/database.service';
 import { databaseMessage, isDatabaseError } from '../patient-safety/database-error';
-import {
-  isShortcutModuleKey, SHORTCUT_KEY_SHAPE, shortcutAvailable, STAFF_LANGUAGES, STAFF_NOTICE_DEFAULTS, STAFF_SHORTCUTS_MAX,
-} from './staff-preferences';
+import { STAFF_LANGUAGES, STAFF_NOTICE_DEFAULTS, STAFF_SHORTCUTS_MAX } from './staff-preferences';
+import { hasShortcutPageShape, isStaffShortcutPage } from './staff-shortcut-pages';
 
 /** 0206's read: the caller's language and version, and the request membership's shortcuts (nulls without one). */
 export const READ_STAFF_PREFERENCES_SQL = `select read.preferences_language,
        read.preferences_version::text as preferences_version,
        read.shortcuts_facility_id::text as shortcuts_facility_id,
-       read.shortcuts_modules,
+       read.shortcuts_pages,
        read.shortcuts_version::text as shortcuts_version
   from identity.read_my_staff_preferences() read`;
 
@@ -21,7 +20,7 @@ export const READ_STAFF_PREFERENCES_SQL = `select read.preferences_language,
 export const SAVE_STAFF_PREFERENCES_SQL = `select saved.replayed
   from identity.save_my_staff_preferences($1::text, $2::bigint, $3::text, $4::text) saved`;
 
-/** 0206's shortcuts save: $1 module keys in order, $2 expected version, $3 Idempotency-Key, $4 request SHA-256. */
+/** 0206's shortcuts save: $1 page addresses in order, $2 expected version, $3 Idempotency-Key, $4 request SHA-256. */
 export const SAVE_STAFF_SHORTCUTS_SQL = `select saved.replayed
   from identity.save_my_staff_shortcuts($1::text[], $2::bigint, $3::text, $4::text) saved`;
 
@@ -33,13 +32,12 @@ interface ReadRow extends QueryResultRow {
   preferences_language: string;
   preferences_version: string;
   shortcuts_facility_id: string | null;
-  shortcuts_modules: string[] | null;
+  shortcuts_pages: string[] | null;
   shortcuts_version: string | null;
 }
 
 export interface StaffShortcutItem {
-  module: string;
-  available: boolean;
+  page: string;
 }
 
 export interface StaffPreferencesAnswer {
@@ -55,9 +53,8 @@ export type StaffPreferencesSaveAnswer = StaffPreferencesAnswer & { replayed: bo
 export const STAFF_PREFERENCES_MESSAGES = Object.freeze({
   languageNotAvailable: 'Only English is available for now.',
   tooMany: `You can keep up to ${STAFF_SHORTCUTS_MAX} shortcuts.`,
-  unknown: 'One of these shortcuts is not a page Health ID knows. Reload and try again.',
+  unknown: 'Your shortcuts were not saved: at least one is not a page Health ID knows yet.',
   duplicate: 'Each shortcut can appear only once.',
-  notAllowed: 'Your role here cannot open one of these pages.',
   versionConflict: 'This changed meanwhile; reload before retrying.',
   keyReused: 'This request was already used for a different change. Please reload and try again.',
   keyRequired: 'Please try again.',
@@ -67,29 +64,38 @@ export const STAFF_PREFERENCES_MESSAGES = Object.freeze({
   facilityDenied: 'You are not working at this facility.',
 });
 
+/** VALIDATION_FAILED on `items`, as the validation pipe answers it for a field inside an item. */
+const SHORTCUT_ITEMS_INVALID = Object.freeze([{ field: 'items', messages: [] as string[] }]);
+
 /**
- * Refusals of the shortcuts the database cannot make itself: it stores any
- * key of the right shape, so which keys exist (SX-1's) and which this
- * membership may use now are checked here, before the save. A key already
- * saved for this membership may be sent again and is kept, even when the
- * member's roles no longer show it, and even when this image does not know
- * it (a key of a newer image, or one since retired): it is then answered
- * available: false, never an error. Such a key must still have 0206's shape,
- * so no UUID, Health ID or match reference passes as "kept".
+ * The refusals of a list of shortcuts, before 0206's save. 0206 stores any
+ * address of the right shape, so which pages exist is checked here
+ * (STAFF_SHORTCUT_PAGES). Whether the member may open a page is not checked:
+ * Home hides a page the member cannot open.
+ *
+ * SHORTCUT_UNKNOWN names the addresses that could not be kept in
+ * `unknownPages`, so Home can say which. They have the shape of a page
+ * address by then; a value that has not is VALIDATION_FAILED and is never
+ * sent back.
+ *
+ * `kept` holds the addresses already saved for this membership. One of them
+ * may be sent again although this image does not know it (a page of a newer
+ * image, before a rollback, or one since retired).
  */
-export function shortcutRefusal(modules: readonly string[], kept: ReadonlySet<string>,
-  permissions: readonly string[]): DomainProblem | undefined {
-  if (modules.length > STAFF_SHORTCUTS_MAX) {
+export function shortcutRefusal(pages: readonly string[], kept: ReadonlySet<string>): DomainProblem | undefined {
+  if (pages.length > STAFF_SHORTCUTS_MAX) {
     return new DomainProblem(400, 'SHORTCUTS_TOO_MANY', STAFF_PREFERENCES_MESSAGES.tooMany);
   }
-  if (!modules.every((module) => isShortcutModuleKey(module) || (kept.has(module) && SHORTCUT_KEY_SHAPE.test(module)))) {
-    return new DomainProblem(400, 'SHORTCUT_UNKNOWN', STAFF_PREFERENCES_MESSAGES.unknown);
+  if (!pages.every(hasShortcutPageShape)) {
+    return new DomainProblem(400, 'VALIDATION_FAILED', STAFF_PREFERENCES_MESSAGES.invalid, SHORTCUT_ITEMS_INVALID);
   }
-  if (new Set(modules).size !== modules.length) {
+  if (new Set(pages).size !== pages.length) {
     return new DomainProblem(400, 'SHORTCUT_DUPLICATE', STAFF_PREFERENCES_MESSAGES.duplicate);
   }
-  if (modules.some((module) => !kept.has(module) && !shortcutAvailable(module, permissions))) {
-    return new DomainProblem(400, 'SHORTCUT_NOT_ALLOWED', STAFF_PREFERENCES_MESSAGES.notAllowed);
+  const unknownPages = pages.filter((page) => !isStaffShortcutPage(page) && !kept.has(page));
+  if (unknownPages.length > 0) {
+    return new DomainProblem(400, 'SHORTCUT_UNKNOWN', STAFF_PREFERENCES_MESSAGES.unknown, undefined,
+      { extensions: { unknownPages } });
   }
   return undefined;
 }
@@ -108,7 +114,7 @@ export function staffPreferencesProblem(error: unknown): unknown {
       case 'SHORTCUTS_TOO_MANY':
         return new DomainProblem(400, 'SHORTCUTS_TOO_MANY', STAFF_PREFERENCES_MESSAGES.tooMany);
       case 'SHORTCUT_INVALID':
-        return new DomainProblem(400, 'SHORTCUT_UNKNOWN', STAFF_PREFERENCES_MESSAGES.unknown);
+        return new DomainProblem(400, 'VALIDATION_FAILED', STAFF_PREFERENCES_MESSAGES.invalid, SHORTCUT_ITEMS_INVALID);
       case 'SHORTCUT_DUPLICATE':
         return new DomainProblem(400, 'SHORTCUT_DUPLICATE', STAFF_PREFERENCES_MESSAGES.duplicate);
       case 'IDEMPOTENCY_KEY_REQUIRED':
@@ -179,27 +185,27 @@ export class StaffPreferencesService {
   }
 
   /** POST /identity/me/shortcuts: replaces this facility's shortcuts (the facility is the guard's). */
-  async saveShortcuts(context: StaffAccountContext, input: { items: readonly { module: string }[]; expectedVersion: number },
+  async saveShortcuts(context: StaffAccountContext, input: { items: readonly { page: string }[]; expectedVersion: number },
     idempotencyKey: string): Promise<StaffPreferencesSaveAnswer> {
     const facility = context.actor.facility;
     if (!context.facilityId || !context.membershipId || !facility || facility.id !== context.facilityId) {
       throw new DomainProblem(403, 'FACILITY_ACCESS_DENIED', STAFF_PREFERENCES_MESSAGES.facilityDenied);
     }
-    const modules = input.items.map((item) => item.module);
-    // What can be refused without the saved row is refused first (every key
-    // sent taken as saved: a key this image does not know, of 0206's shape,
-    // is refused below unless it really is saved for this membership).
-    const early = shortcutRefusal(modules, new Set(modules), facility.permissions);
+    const pages = input.items.map((item) => item.page);
+    // What can be refused without the saved row is refused first (every
+    // address sent taken as saved: one this image does not know is refused
+    // below unless it really is saved for this membership).
+    const early = shortcutRefusal(pages, new Set(pages));
     if (early) throw early;
     const digest = requestDigest(STAFF_SHORTCUTS_OPERATION,
-      { facilityId: context.facilityId, modules, expectedVersion: input.expectedVersion });
+      { facilityId: context.facilityId, pages, expectedVersion: input.expectedVersion });
     try {
       return await this.database.withStaffAccountTransaction(context, async (client) => {
-        const kept = new Set((await this.readRow(client)).shortcuts_modules ?? []);
-        const refusal = shortcutRefusal(modules, kept, facility.permissions);
+        const kept = new Set((await this.readRow(client)).shortcuts_pages ?? []);
+        const refusal = shortcutRefusal(pages, kept);
         if (refusal) throw refusal;
         const saved = await client.query<{ replayed: boolean }>(SAVE_STAFF_SHORTCUTS_SQL,
-          [modules, input.expectedVersion, idempotencyKey, digest]);
+          [pages, input.expectedVersion, idempotencyKey, digest]);
         return { ...this.answer(context, await this.readRow(client)), replayed: saved.rows[0]?.replayed === true };
       });
     } catch (error) {
@@ -214,7 +220,6 @@ export class StaffPreferencesService {
   }
 
   private answer(context: StaffAccountContext, row: ReadRow): StaffPreferencesAnswer {
-    const permissions = context.actor.facility?.id === context.facilityId ? context.actor.facility?.permissions ?? [] : [];
     return {
       version: Number(row.preferences_version),
       language: row.preferences_language,
@@ -225,7 +230,7 @@ export class StaffPreferencesService {
           facilityId: row.shortcuts_facility_id,
           version: Number(row.shortcuts_version ?? 0),
           max: STAFF_SHORTCUTS_MAX,
-          items: (row.shortcuts_modules ?? []).map((module) => ({ module, available: shortcutAvailable(module, permissions) })),
+          items: (row.shortcuts_pages ?? []).map((page) => ({ page })),
         }
         : null,
     };

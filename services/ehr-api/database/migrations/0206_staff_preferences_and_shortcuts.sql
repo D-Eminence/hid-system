@@ -1,9 +1,11 @@
--- 0206 Staff preferences (language) and up to 12 Home shortcuts per
+-- 0206 Staff preferences (language) and up to 6 Home shortcuts per
 -- membership (SX-7 of the Akos EHR plan: P1-8 and the Home shortcuts raised
 -- after the review). The planned contract's section "SX-7: Preferences and
 -- up to 12 home shortcuts", as corrected by the design note on
 -- hid-system#258 (comment 7192268473) with its recommended owner answers
--- taken as defaults. Written on staging at 0cfddcc9 (0001-0153 applied:
+-- taken as defaults, and by the website's answer there (comment 8174131533,
+-- 29 December 2026): a shortcut is a page address, and there are at most 6.
+-- Written on staging at 0cfddcc9 (0001-0153 applied:
 -- Release E, live). The number is provisional, given in merge order; no
 -- migration number appears inside a function body. This file uses objects
 -- of 0001, 0002 and 0074 only, so it does not need 0154-0205 and can be
@@ -24,22 +26,27 @@
 --    read answers notices.served false with the defaults and a save that
 --    sends notices is refused by identity-api. They come with ORD-11.
 -- P2 identity.staff_shortcuts: one row per membership (so per facility):
---    0 to 12 module keys, in the order saved, no NULL, no repeats, each two
---    to forty letters starting lower-case (^[a-z][A-Za-z]{1,39}$), so no
---    UUID, Health ID or match reference can be stored; a version; the last
---    save's key and SHA-256. The keys are SX-1's (identity-api's
---    FACILITY_MODULE_RULES), which grow with each department, so they are
---    NOT listed here: identity-api refuses an unknown key or one the
---    member's roles do not show (SHORTCUT_UNKNOWN, SHORTCUT_NOT_ALLOWED)
---    before it calls the save. The membership is referenced by
+--    0 to 6 page addresses, in the order saved, no NULL, no repeats, each
+--    of 2 to 40 characters: small letters and single hyphens between them,
+--    with at most one slash
+--    (^[a-z]+(-[a-z]+)*(/[a-z]+(-[a-z]+)*)?$), for example patients or
+--    laboratory/new-walk-in. No digit, capital, underscore, question mark
+--    or second slash fits, so no UUID, Health ID, match reference, NIN,
+--    phone number or query string can be stored; a version; the last save's
+--    key and SHA-256. The addresses are the website's pages, which grow
+--    with its releases, so they are NOT listed here: identity-api holds the
+--    list (STAFF_SHORTCUT_PAGES) and refuses an address that is not on it
+--    (SHORTCUT_UNKNOWN) before it calls the save. Whether the member may
+--    open a page is not checked here or there: Home hides a page the member
+--    cannot open. The membership is referenced by
 --    (id, facility_id, account_id), as 0129 and 0140 do, ON DELETE
 --    RESTRICT. No patient column.
 --    Both tables: row-level security on, no policy, no privilege for any
 --    runtime role: only the three functions below, as the tables' owner,
 --    read or write them.
 -- P3 Two IMMUTABLE helpers for the shortcut CHECKs (a CHECK cannot hold a
---    subquery): identity.staff_shortcut_keys_valid(text[]) (every element
---    matches the format; no NULL) and identity.staff_shortcut_keys_distinct
+--    subquery): identity.staff_shortcut_pages_valid(text[]) (every element
+--    matches the format; no NULL) and identity.staff_shortcut_pages_distinct
 --    (text[]) (no element twice). No role may execute them; the CHECKs and
 --    the save run them as the owner.
 -- P4 identity.read_my_staff_preferences() (SECURITY DEFINER): the caller's
@@ -53,7 +60,7 @@
 -- P5 identity.save_my_staff_preferences(language, expected version,
 --    Idempotency-Key, request SHA-256) (SECURITY DEFINER): replaces the
 --    caller's preferences.
--- P6 identity.save_my_staff_shortcuts(modules, expected version,
+-- P6 identity.save_my_staff_shortcuts(pages, expected version,
 --    Idempotency-Key, request SHA-256) (SECURITY DEFINER): replaces the
 --    shortcuts of the request's membership at its facility (the caller's,
 --    active, not held).
@@ -68,8 +75,8 @@
 --   otherwise 42501 STAFF_SHORTCUTS_NOT_ALLOWED. Then, 22023 with a stable
 --   message: IDEMPOTENCY_KEY_REQUIRED (the key is not 16-128 URL-safe
 --   characters or the SHA-256 not 64 lower-case hex), LANGUAGE_NOT_AVAILABLE
---   (not two lower-case letters), SHORTCUTS_TOO_MANY (more than 12),
---   SHORTCUT_INVALID (a NULL, a nested array or a string not of the key
+--   (not two lower-case letters), SHORTCUTS_TOO_MANY (more than 6),
+--   SHORTCUT_INVALID (a NULL, a nested array or a string not of the page
 --   format), SHORTCUT_DUPLICATE, STAFF_PREFERENCES_INVALID (no expected
 --   version, or one below 0).
 --   Each save first takes a transaction advisory lock on its row's key (the
@@ -92,7 +99,7 @@
 --        'session'), details {language, version};
 --     P6 identity.staff-shortcuts.update, staff actor with the account,
 --        membership, organization and facility, resource 'staff-membership'
---        with the membership id, details {modules, version}.
+--        with the membership id, details {pages, version}.
 --   Refusals raise, so nothing of them is kept; identity-api records them.
 --
 -- Locks (measured with pg_locks before commit and compared by the suite),
@@ -161,11 +168,11 @@ declare
   v_present integer;
   v_owner name;
   -- The bodies this file makes (md5 of pg_proc.prosrc).
-  v_keys_valid_md5 constant text := '4c6edb9bc0c0bc56bc0418338d38fda1';
-  v_keys_distinct_md5 constant text := 'b745006fc65f3e06295608040a3b23ef';
-  v_read_md5 constant text := '1591ecd0364fc1dfefcd7b32a033c575';
+  v_pages_valid_md5 constant text := '2bea077c66b4f186428b62f3ffe78640';
+  v_pages_distinct_md5 constant text := '1ec8cfedb45b05ae2464067f1a844cea';
+  v_read_md5 constant text := 'e7844bf01dd06d8286850bcf724d0320';
   v_save_preferences_md5 constant text := 'c9c56010234ab7709b6450b0c7c9120e';
-  v_save_shortcuts_md5 constant text := 'cff6f9bd787fde0b23d63a72903ca007';
+  v_save_shortcuts_md5 constant text := '68a39955934941a5de177ebed00a5e96';
 begin
   -- 0. The locks, NOWAIT.
   loop
@@ -192,8 +199,8 @@ begin
   -- 1. Preconditions.
   select count(*) into v_present
     from (values (to_regclass('identity.staff_preferences')::oid), (to_regclass('identity.staff_shortcuts')::oid),
-                 (to_regprocedure('identity.staff_shortcut_keys_valid(text[])')::oid),
-                 (to_regprocedure('identity.staff_shortcut_keys_distinct(text[])')::oid),
+                 (to_regprocedure('identity.staff_shortcut_pages_valid(text[])')::oid),
+                 (to_regprocedure('identity.staff_shortcut_pages_distinct(text[])')::oid),
                  (to_regprocedure('identity.read_my_staff_preferences()')::oid),
                  (to_regprocedure('identity.save_my_staff_preferences(text,bigint,text,text)')::oid),
                  (to_regprocedure('identity.save_my_staff_shortcuts(text[],bigint,text,text)')::oid)) present(object_id)
@@ -201,8 +208,8 @@ begin
   if v_present = 7
      and (select count(*) from pg_proc proc
            where (proc.oid, md5(proc.prosrc)) in (
-             (to_regprocedure('identity.staff_shortcut_keys_valid(text[])')::oid, v_keys_valid_md5),
-             (to_regprocedure('identity.staff_shortcut_keys_distinct(text[])')::oid, v_keys_distinct_md5),
+             (to_regprocedure('identity.staff_shortcut_pages_valid(text[])')::oid, v_pages_valid_md5),
+             (to_regprocedure('identity.staff_shortcut_pages_distinct(text[])')::oid, v_pages_distinct_md5),
              (to_regprocedure('identity.read_my_staff_preferences()')::oid, v_read_md5),
              (to_regprocedure('identity.save_my_staff_preferences(text,bigint,text,text)')::oid, v_save_preferences_md5),
              (to_regprocedure('identity.save_my_staff_shortcuts(text[],bigint,text,text)')::oid, v_save_shortcuts_md5))) = 5
@@ -322,40 +329,41 @@ begin
     '0206 (SX-7): one row per account: the staff member''s language (two lower-case letters; identity-api accepts en only until P2-2), a version and the last save''s Idempotency-Key and SHA-256. No patient data. Row-level security on, no policy, no grant: read and written only by identity.read_my_staff_preferences and identity.save_my_staff_preferences, as its owner.';
 
   -- P3. The helpers of the shortcut CHECKs (made before the table that uses them).
-  create function identity.staff_shortcut_keys_valid(requested_keys text[])
+  create function identity.staff_shortcut_pages_valid(requested_pages text[])
   returns boolean
   language sql
   immutable
   parallel safe
   set search_path = pg_catalog, pg_temp
   as $fn$
-    select coalesce(bool_and(key_value is not null and key_value ~ '^[a-z][A-Za-z]{1,39}$'), true)
-      from pg_catalog.unnest(requested_keys) as key_value
+    select coalesce(bool_and(page is not null and char_length(page) between 2 and 40
+             and page ~ '^[a-z]+(-[a-z]+)*(/[a-z]+(-[a-z]+)*)?$'), true)
+      from pg_catalog.unnest(requested_pages) as page
   $fn$;
-  comment on function identity.staff_shortcut_keys_valid(text[]) is
-    '0206 (SX-7): true when every element is a module key''s shape (^[a-z][A-Za-z]{1,39}$: letters only, so no UUID, Health ID or match reference) and none is NULL; true for an empty array. For the identity.staff_shortcuts CHECK and identity.save_my_staff_shortcuts only.';
-  revoke all on function identity.staff_shortcut_keys_valid(text[]) from public;
+  comment on function identity.staff_shortcut_pages_valid(text[]) is
+    '0206 (SX-7): true when every element is a page address''s shape (2 to 40 characters, ^[a-z]+(-[a-z]+)*(/[a-z]+(-[a-z]+)*)?$: small letters, single hyphens and at most one slash, so no UUID, Health ID, match reference, number or query string) and none is NULL; true for an empty array. For the identity.staff_shortcuts CHECK and identity.save_my_staff_shortcuts only.';
+  revoke all on function identity.staff_shortcut_pages_valid(text[]) from public;
 
-  create function identity.staff_shortcut_keys_distinct(requested_keys text[])
+  create function identity.staff_shortcut_pages_distinct(requested_pages text[])
   returns boolean
   language sql
   immutable
   parallel safe
   set search_path = pg_catalog, pg_temp
   as $fn$
-    select count(*) = count(distinct key_value collate "C")
-      from pg_catalog.unnest(requested_keys) as key_value
+    select count(*) = count(distinct page collate "C")
+      from pg_catalog.unnest(requested_pages) as page
   $fn$;
-  comment on function identity.staff_shortcut_keys_distinct(text[]) is
+  comment on function identity.staff_shortcut_pages_distinct(text[]) is
     '0206 (SX-7): true when no element appears twice (and none is NULL). For the identity.staff_shortcuts CHECK and identity.save_my_staff_shortcuts only.';
-  revoke all on function identity.staff_shortcut_keys_distinct(text[]) from public;
+  revoke all on function identity.staff_shortcut_pages_distinct(text[]) from public;
 
   -- P2. The shortcuts.
   create table identity.staff_shortcuts (
     membership_id uuid not null,
     facility_id uuid not null,
     account_id uuid not null,
-    modules text[] not null,
+    pages text[] not null,
     version bigint not null,
     last_idempotency_key text not null,
     last_request_sha256 text not null,
@@ -365,12 +373,12 @@ begin
     -- The membership is this account's, at this facility.
     constraint staff_shortcuts_membership_fkey foreign key (membership_id, facility_id, account_id)
       references identity.staff_facility_memberships(id, facility_id, account_id) on delete restrict,
-    constraint staff_shortcuts_count_check check (cardinality(modules) <= 12),
-    constraint staff_shortcuts_shape_check check (array_ndims(modules) is null
-      or (array_ndims(modules) = 1 and array_lower(modules, 1) = 1)),
-    constraint staff_shortcuts_no_null_check check (array_position(modules, null) is null),
-    constraint staff_shortcuts_keys_check check (identity.staff_shortcut_keys_valid(modules)),
-    constraint staff_shortcuts_distinct_check check (identity.staff_shortcut_keys_distinct(modules)),
+    constraint staff_shortcuts_count_check check (cardinality(pages) <= 6),
+    constraint staff_shortcuts_shape_check check (array_ndims(pages) is null
+      or (array_ndims(pages) = 1 and array_lower(pages, 1) = 1)),
+    constraint staff_shortcuts_no_null_check check (array_position(pages, null) is null),
+    constraint staff_shortcuts_pages_check check (identity.staff_shortcut_pages_valid(pages)),
+    constraint staff_shortcuts_distinct_check check (identity.staff_shortcut_pages_distinct(pages)),
     constraint staff_shortcuts_version_check check (version > 0),
     constraint staff_shortcuts_key_check check (last_idempotency_key ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{15,127}$'),
     constraint staff_shortcuts_sha256_check check (last_request_sha256 ~ '^[0-9a-f]{64}$')
@@ -378,12 +386,12 @@ begin
   alter table identity.staff_shortcuts enable row level security;
   revoke all on identity.staff_shortcuts from public;
   comment on table identity.staff_shortcuts is
-    '0206 (SX-7): one row per staff membership: 0 to 12 Home shortcut module keys (SX-1''s keys, checked by identity-api; here only their shape, no NULL and no repeats), in the order saved, a version and the last save''s Idempotency-Key and SHA-256. No patient data. Row-level security on, no policy, no grant: read and written only by identity.read_my_staff_preferences and identity.save_my_staff_shortcuts, as its owner.';
+    '0206 (SX-7): one row per staff membership: 0 to 6 Home shortcuts, each a website page address (which addresses exist is checked by identity-api; here only their shape, no NULL and no repeats), in the order saved, a version and the last save''s Idempotency-Key and SHA-256. No patient data. Row-level security on, no policy, no grant: read and written only by identity.read_my_staff_preferences and identity.save_my_staff_shortcuts, as its owner.';
 
   -- P4. The read.
   create function identity.read_my_staff_preferences()
   returns table (preferences_language text, preferences_version bigint, shortcuts_facility_id uuid,
-    shortcuts_modules text[], shortcuts_version bigint)
+    shortcuts_pages text[], shortcuts_version bigint)
   language plpgsql
   stable
   security definer
@@ -413,12 +421,12 @@ begin
         raise exception using errcode = '42501', message = 'STAFF_SHORTCUTS_NOT_ALLOWED';
       end if;
       shortcuts_facility_id := v_facility;
-      select shortcut.modules, shortcut.version into shortcuts_modules, shortcuts_version
+      select shortcut.pages, shortcut.version into shortcuts_pages, shortcuts_version
         from identity.staff_shortcuts shortcut
        where shortcut.membership_id = v_membership and shortcut.facility_id = v_facility
          and shortcut.account_id = v_account;
       if not found then
-        shortcuts_modules := array[]::text[];
+        shortcuts_pages := array[]::text[];
         shortcuts_version := 0;
       end if;
     end if;
@@ -506,9 +514,9 @@ begin
   revoke all on function identity.save_my_staff_preferences(text, bigint, text, text) from public;
 
   -- P6. The shortcuts save.
-  create function identity.save_my_staff_shortcuts(requested_modules text[], expected_version bigint,
+  create function identity.save_my_staff_shortcuts(requested_pages text[], expected_version bigint,
     requested_idempotency_key text, requested_request_sha256 text)
-  returns table (shortcuts_facility_id uuid, shortcuts_modules text[], shortcuts_version bigint, replayed boolean)
+  returns table (shortcuts_facility_id uuid, shortcuts_pages text[], shortcuts_version bigint, replayed boolean)
   language plpgsql
   volatile
   security definer
@@ -523,7 +531,7 @@ begin
     v_organization uuid;
     v_wanted text[];
     v_found boolean;
-    v_modules text[];
+    v_pages text[];
     v_version bigint;
     v_key text;
     v_sha text;
@@ -546,28 +554,28 @@ begin
        or requested_request_sha256 is null or requested_request_sha256 !~ '^[0-9a-f]{64}$' then
       raise exception using errcode = '22023', message = 'IDEMPOTENCY_KEY_REQUIRED';
     end if;
-    if requested_modules is null or coalesce(array_ndims(requested_modules), 1) <> 1 then
+    if requested_pages is null or coalesce(array_ndims(requested_pages), 1) <> 1 then
       raise exception using errcode = '22023', message = 'SHORTCUT_INVALID';
     end if;
-    if cardinality(requested_modules) > 12 then
+    if cardinality(requested_pages) > 6 then
       raise exception using errcode = '22023', message = 'SHORTCUTS_TOO_MANY';
     end if;
-    if not identity.staff_shortcut_keys_valid(requested_modules) then
+    if not identity.staff_shortcut_pages_valid(requested_pages) then
       raise exception using errcode = '22023', message = 'SHORTCUT_INVALID';
     end if;
-    if not identity.staff_shortcut_keys_distinct(requested_modules) then
+    if not identity.staff_shortcut_pages_distinct(requested_pages) then
       raise exception using errcode = '22023', message = 'SHORTCUT_DUPLICATE';
     end if;
     if expected_version is null or expected_version < 0 then
       raise exception using errcode = '22023', message = 'STAFF_PREFERENCES_INVALID';
     end if;
     -- Stored from subscript 1, in the order sent.
-    v_wanted := array(select item.key_value from unnest(requested_modules) with ordinality item(key_value, position)
+    v_wanted := array(select item.page from unnest(requested_pages) with ordinality item(page, position)
                        order by item.position);
     -- One save of a membership at a time: the second reads the first's committed row.
     perform pg_advisory_xact_lock(hashtextextended('identity.staff-shortcuts:' || v_membership::text, 0));
-    select shortcut.modules, shortcut.version, shortcut.last_idempotency_key, shortcut.last_request_sha256
-      into v_modules, v_version, v_key, v_sha
+    select shortcut.pages, shortcut.version, shortcut.last_idempotency_key, shortcut.last_request_sha256
+      into v_pages, v_version, v_key, v_sha
       from identity.staff_shortcuts shortcut
      where shortcut.membership_id = v_membership
        for update;
@@ -581,16 +589,16 @@ begin
       raise exception using errcode = '40001', message = 'VERSION_CONFLICT';
     elsif v_found then
       update identity.staff_shortcuts shortcut
-         set modules = v_wanted, version = shortcut.version + 1,
+         set pages = v_wanted, version = shortcut.version + 1,
              last_idempotency_key = requested_idempotency_key, last_request_sha256 = requested_request_sha256,
              updated_at = clock_timestamp()
        where shortcut.membership_id = v_membership
-      returning shortcut.modules, shortcut.version into v_modules, v_version;
+      returning shortcut.pages, shortcut.version into v_pages, v_version;
     else
-      insert into identity.staff_shortcuts (membership_id, facility_id, account_id, modules, version,
+      insert into identity.staff_shortcuts (membership_id, facility_id, account_id, pages, version,
         last_idempotency_key, last_request_sha256)
       values (v_membership, v_facility, v_account, v_wanted, 1, requested_idempotency_key, requested_request_sha256)
-      returning modules, version into v_modules, v_version;
+      returning pages, version into v_pages, v_version;
     end if;
     insert into audit.events (
       correlation_id, actor_type, actor_subject, actor_account_id, actor_membership_id, organization_id, facility_id,
@@ -599,14 +607,14 @@ begin
       v_correlation, 'staff', v_subject, v_account, v_membership, v_organization, v_facility,
       'identity.staff-shortcuts.update', 'success', 'staff-membership', v_membership::text, 'application',
       'identity-api',
-      jsonb_build_object('modules', to_jsonb(v_modules), 'version', v_version)
+      jsonb_build_object('pages', to_jsonb(v_pages), 'version', v_version)
         || case when v_replayed then jsonb_build_object('replayed', true) else '{}'::jsonb end
     );
-    return query select v_facility, v_modules, v_version, v_replayed;
+    return query select v_facility, v_pages, v_version, v_replayed;
   end
   $fn$;
   comment on function identity.save_my_staff_shortcuts(text[], bigint, text, text) is
-    '0206 (SX-7): replaces the shortcuts of the request''s membership (the caller''s, active, unheld, at the request''s facility; else 42501 STAFF_SHORTCUTS_NOT_ALLOWED): 0 to 12 module keys in order, no repeats (22023 SHORTCUTS_TOO_MANY, SHORTCUT_INVALID, SHORTCUT_DUPLICATE), with the version read (0 when never saved), under an Idempotency-Key and the request''s SHA-256 (replay, 23505 IDEMPOTENCY_KEY_REUSED and 40001 VERSION_CONFLICT as identity.save_my_staff_preferences). Which keys exist and which the member may use is identity-api''s check. One audit row identity.staff-shortcuts.update on staff-membership, details modules and version (and replayed).';
+    '0206 (SX-7): replaces the shortcuts of the request''s membership (the caller''s, active, unheld, at the request''s facility; else 42501 STAFF_SHORTCUTS_NOT_ALLOWED): 0 to 6 page addresses in order, no repeats (22023 SHORTCUTS_TOO_MANY, SHORTCUT_INVALID, SHORTCUT_DUPLICATE), with the version read (0 when never saved), under an Idempotency-Key and the request''s SHA-256 (replay, 23505 IDEMPOTENCY_KEY_REUSED and 40001 VERSION_CONFLICT as identity.save_my_staff_preferences). Which addresses exist is identity-api''s check; whether the member may open one is not checked (Home hides it). One audit row identity.staff-shortcuts.update on staff-membership, details pages and version (and replayed).';
   revoke all on function identity.save_my_staff_shortcuts(text[], bigint, text, text) from public;
 
   -- Owners (the owner of identity.staff_facility_memberships, 0002's; the
@@ -616,8 +624,8 @@ begin
   if v_owner <> current_user then
     execute format('alter table identity.staff_preferences owner to %I', v_owner);
     execute format('alter table identity.staff_shortcuts owner to %I', v_owner);
-    execute format('alter function identity.staff_shortcut_keys_valid(text[]) owner to %I', v_owner);
-    execute format('alter function identity.staff_shortcut_keys_distinct(text[]) owner to %I', v_owner);
+    execute format('alter function identity.staff_shortcut_pages_valid(text[]) owner to %I', v_owner);
+    execute format('alter function identity.staff_shortcut_pages_distinct(text[]) owner to %I', v_owner);
     execute format('alter function identity.read_my_staff_preferences() owner to %I', v_owner);
     execute format('alter function identity.save_my_staff_preferences(text, bigint, text, text) owner to %I', v_owner);
     execute format('alter function identity.save_my_staff_shortcuts(text[], bigint, text, text) owner to %I', v_owner);
@@ -660,7 +668,7 @@ begin
           where attribute.attrelid = 'identity.staff_shortcuts'::regclass and attribute.attnum > 0
             and not attribute.attisdropped)
         is distinct from 'membership_id uuid not null, facility_id uuid not null, account_id uuid not null, '
-          || 'modules text[] not null, version bigint not null, last_idempotency_key text not null, '
+          || 'pages text[] not null, version bigint not null, last_idempotency_key text not null, '
           || 'last_request_sha256 text not null, created_at timestamp with time zone not null, '
           || 'updated_at timestamp with time zone not null' then
     raise exception using errcode = '55000', message = '0206: post-check failed (the tables'' columns)';
@@ -676,17 +684,17 @@ begin
        || ' | staff_preferences_pkey: PRIMARY KEY (account_id)'
        || ' | staff_preferences_sha256_check: CHECK ((last_request_sha256 ~ ''^[0-9a-f]{64}$''::text))'
        || ' | staff_preferences_version_check: CHECK ((version > 0))'
-       || ' | staff_shortcuts_count_check: CHECK ((cardinality(modules) <= 12))'
-       || ' | staff_shortcuts_distinct_check: CHECK (identity.staff_shortcut_keys_distinct(modules))'
+       || ' | staff_shortcuts_count_check: CHECK ((cardinality(pages) <= 6))'
+       || ' | staff_shortcuts_distinct_check: CHECK (identity.staff_shortcut_pages_distinct(pages))'
        || ' | staff_shortcuts_key_check: CHECK ((last_idempotency_key ~ ''^[A-Za-z0-9][A-Za-z0-9._:-]{15,127}$''::text))'
-       || ' | staff_shortcuts_keys_check: CHECK (identity.staff_shortcut_keys_valid(modules))'
        || ' | staff_shortcuts_membership_fkey: FOREIGN KEY (membership_id, facility_id, account_id) REFERENCES '
        || 'identity.staff_facility_memberships(id, facility_id, account_id) ON DELETE RESTRICT'
-       || ' | staff_shortcuts_no_null_check: CHECK ((array_position(modules, NULL::text) IS NULL))'
+       || ' | staff_shortcuts_no_null_check: CHECK ((array_position(pages, NULL::text) IS NULL))'
+       || ' | staff_shortcuts_pages_check: CHECK (identity.staff_shortcut_pages_valid(pages))'
        || ' | staff_shortcuts_pkey: PRIMARY KEY (membership_id)'
        || ' | staff_shortcuts_sha256_check: CHECK ((last_request_sha256 ~ ''^[0-9a-f]{64}$''::text))'
-       || ' | staff_shortcuts_shape_check: CHECK (((array_ndims(modules) IS NULL) OR ((array_ndims(modules) = 1) '
-       || 'AND (array_lower(modules, 1) = 1))))'
+       || ' | staff_shortcuts_shape_check: CHECK (((array_ndims(pages) IS NULL) OR ((array_ndims(pages) = 1) '
+       || 'AND (array_lower(pages, 1) = 1))))'
        || ' | staff_shortcuts_version_check: CHECK ((version > 0))'
      or exists (select 1 from pg_constraint constraint_row
                  where constraint_row.conrelid in ('identity.staff_preferences'::regclass, 'identity.staff_shortcuts'::regclass)
@@ -699,8 +707,8 @@ begin
        where proc.proowner = (select role_row.oid from pg_roles role_row where role_row.rolname = v_owner)
          and proc.proconfig = array['search_path=pg_catalog, pg_temp']
          and ((proc.oid, md5(proc.prosrc), proc.prosecdef, proc.provolatile) in (
-               ('identity.staff_shortcut_keys_valid(text[])'::regprocedure, v_keys_valid_md5, false, 'i'),
-               ('identity.staff_shortcut_keys_distinct(text[])'::regprocedure, v_keys_distinct_md5, false, 'i'),
+               ('identity.staff_shortcut_pages_valid(text[])'::regprocedure, v_pages_valid_md5, false, 'i'),
+               ('identity.staff_shortcut_pages_distinct(text[])'::regprocedure, v_pages_distinct_md5, false, 'i'),
                ('identity.read_my_staff_preferences()'::regprocedure, v_read_md5, true, 's'),
                ('identity.save_my_staff_preferences(text,bigint,text,text)'::regprocedure, v_save_preferences_md5, true, 'v'),
                ('identity.save_my_staff_shortcuts(text[],bigint,text,text)'::regprocedure, v_save_shortcuts_md5, true, 'v')))) <> 5
@@ -708,15 +716,15 @@ begin
           where namespace.nspname = 'identity'
             and (proc.proname like '%staff\_preferences%' or proc.proname like '%staff\_shortcut%')) <> 5
      or exists (select 1 from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
-                 where proc.oid in ('identity.staff_shortcut_keys_valid(text[])'::regprocedure,
-                                    'identity.staff_shortcut_keys_distinct(text[])'::regprocedure,
+                 where proc.oid in ('identity.staff_shortcut_pages_valid(text[])'::regprocedure,
+                                    'identity.staff_shortcut_pages_distinct(text[])'::regprocedure,
                                     'identity.read_my_staff_preferences()'::regprocedure,
                                     'identity.save_my_staff_preferences(text,bigint,text,text)'::regprocedure,
                                     'identity.save_my_staff_shortcuts(text[],bigint,text,text)'::regprocedure)
                    and acl.grantee <> proc.proowner
                    and (acl.grantee = 0 or pg_get_userbyid(acl.grantee) <> 'hid_identity_runtime'
                         or acl.privilege_type <> 'EXECUTE' or acl.is_grantable
-                        or proc.proname like 'staff\_shortcut\_keys\_%'))
+                        or proc.proname like 'staff\_shortcut\_pages\_%'))
      or (exists (select 1 from pg_roles where rolname = 'hid_identity_runtime')
          and (select count(*) from pg_proc proc, lateral aclexplode(proc.proacl) acl
                where proc.oid in ('identity.read_my_staff_preferences()'::regprocedure,

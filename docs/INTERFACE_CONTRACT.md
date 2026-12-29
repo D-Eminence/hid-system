@@ -16766,23 +16766,25 @@ the reason is `AWS_ACCESS_DENIED`, not `NOT_FOUND`.
 
 Akos P1-8 (language) and the Home shortcuts raised after the review. The
 planned contract's "SX-7" is the spec; this section is what is built, with the
-corrections of the design note on hid-system#258 (comment 7192268473):
+corrections of the design note on hid-system#258 (comment 7192268473) and of
+the website's answer there (comment 8174131533, 29 December 2026):
 
 - the audit actions are `auth.staff-preferences.read` and
   `auth.staff-preferences.update` (not `identity.*`): a staff audit row with no
   facility must be an `auth.` action on `session` (the audit CHECKs
   `audit_actor_facility_ck` and `events_check4`), and these routes answer a
   platform administrator with no facility;
-- shortcut keys are SX-1's module keys (section "SX-1: modules map per
-  facility"), for example `patients` and `lab`, never `find-patient` or
-  `lab-queue`; the set grows with each department and is accepted with no
-  change here;
+- a shortcut is a page address of the website, for example `patients` or
+  `laboratory/new-walk-in`, not a module key: `items` holds `{ "page": … }`,
+  and Identity keeps the list of the 71 addresses;
+- at most 6 shortcuts, not 12, as Home shows;
+- Identity does not look at the person's roles for a shortcut: there is no
+  `available` and no `SHORTCUT_NOT_ALLOWED`. Home hides a page the person
+  cannot open, each time it is shown;
 - `VERSION_CONFLICT` is `412` (Identity's convention), not `409`;
 - the routes answer `404` while the setting is off;
 - the notice choices are not stored yet: `notices.served` is `false`, and a
-  save that sends `notices` is refused (they come with ORD-11);
-- a saved shortcut the member's roles no longer show is kept and may be sent
-  again; only a key not saved before must be allowed now.
+  save that sends `notices` is refused (they come with ORD-11).
 
 The language is English only (the owner's default "Staff language is English
 only for now"); P2-2 adds others.
@@ -16827,22 +16829,19 @@ resolves first for that facility is the one whose shortcuts are read and saved
 { "version": 2, "language": "en", "languagesAvailable": ["en"],
   "notices": { "served": false, "labResultReady": true, "prescriptionDispensed": true,
                "criticalResult": true, "criticalResultCanChange": false },
-  "shortcuts": { "facilityId": "uuid", "version": 5, "max": 12,
-                 "items": [ { "module": "patients", "available": true },
-                            { "module": "lab", "available": false } ] } }
+  "shortcuts": { "facilityId": "uuid", "version": 5, "max": 6,
+                 "items": [ { "page": "patients" }, { "page": "laboratory/new-walk-in" } ] } }
 ```
 
 - `version` is the person's preferences version: `0` until the first save.
   `language` is `en` until saved.
 - `shortcuts` is `null` without `X-Facility-ID`. With it: that membership's
-  keys in the saved order, `version` `0` and no items until the first save
-  there, `max` `12`.
-- `available` is computed on every read from the session's current
-  permissions at that facility (SX-1's rule: every `show` code held), so a role
-  removed by SX-4, or a later role table change, changes it with no write. A
-  stored key Identity no longer knows (an older image) is answered
-  `available: false`, never an error. The Home screen hides `available: false`
-  items.
+  page addresses in the saved order, `version` `0` and no items until the
+  first save there, `max` `6`.
+- The items are answered as they were saved, whatever the person's roles are
+  now, and also when the running Identity does not know an address (one saved
+  by a newer image before a rollback): never an error. Home hides a page the
+  person cannot open; the shortcut comes back when the page does.
 - `notices` is the fixed answer above until ORD-11 is built and reads these
   choices: nothing is stored, `served` is `false`, and a critical result always
   notifies.
@@ -16871,25 +16870,23 @@ stale `expectedVersion` answers `412`.
 Headers: `Idempotency-Key`. Body, exactly:
 
 ```json
-{ "items": [ { "module": "patients" }, { "module": "triage" } ], "expectedVersion": 5 }
+{ "items": [ { "page": "patients" }, { "page": "laboratory/new-walk-in" } ], "expectedVersion": 5 }
 ```
 
-- 0 to 12 items, kept in the order sent, no repeats.
-- `module` must be one of SX-1's module keys (today `patients`,
-  `registration`, `accessRequests`, `emergencyAccess`, `triage`,
-  `consultation`, `orders`, `lab`, `labResults`, `pharmacy`, `prescriptions`,
-  `migrate`, `outreach`, `admin`, `audit`, `billing`, `priceList`,
-  `endOfDay`, `pharmacyStock`, `emergencyBoard`; more as departments are
-  added).
-  Only a page, never a patient: an item may carry `module` alone (any other
-  field is `VALIDATION_FAILED`), and the database stores only letters, so no
-  patient id, Health ID or `matchRef` can be stored.
-- A key not saved before for this membership must be shown by the member's
-  roles here now (`SHORTCUT_NOT_ALLOWED` otherwise). A key already saved may be
-  sent again and is kept, even when the roles no longer show it, and even when
-  the running Identity does not know it (a key of a newer or an older image,
-  of the stored shape): it is then answered `available: false`, never an
-  error. A key not sent is dropped.
+- 0 to 6 items, kept in the order sent, no repeats.
+- `page` has the shape of a page address: 2 to 40 characters, small letters
+  with single hyphens between them and at most one slash
+  (`^[a-z]+(-[a-z]+)*(/[a-z]+(-[a-z]+)*)?$`), with no slash in front. Any
+  other value is `VALIDATION_FAILED` on `items` and is never sent back. Only a
+  page, never a patient: an item may carry `page` alone (any other field is
+  `VALIDATION_FAILED`), and the database stores only that shape, so no patient
+  id, Health ID, `matchRef`, number or query string can be stored.
+- `page` must be one of the website's pages (the list below). One that is not
+  is `SHORTCUT_UNKNOWN`: only that save is refused, nothing is written, and
+  the answer names each such address in `unknownPages`, in the order sent.
+- An address already saved for this membership may be sent again and is kept,
+  even when the running Identity does not know it. An address not sent is
+  dropped.
 - `expectedVersion` is the `shortcuts.version` read at this facility: `0` for
   the first save there.
 
@@ -16897,16 +16894,50 @@ Headers: `Idempotency-Key`. Body, exactly:
 replay rules as the preferences save. The request's digest includes the
 facility, so the same key at another facility is that membership's own save.
 
+`400 SHORTCUT_UNKNOWN`, for `"items": [ { "page": "patients" }, { "page":
+"new-page" } ]`:
+
+```json
+{ "type": "https://healthidentitydirectory.com/problems/shortcut-unknown", "title": "BAD_REQUEST",
+  "status": 400, "detail": "Your shortcuts were not saved: at least one is not a page Health ID knows yet.",
+  "instance": "urn:hid:request:…", "correlationId": "…", "code": "SHORTCUT_UNKNOWN",
+  "unknownPages": [ "new-page" ] }
+```
+
+`400 VALIDATION_FAILED`, for a `page` that has not the shape of an address
+(`errors` names `items`; no message and no value):
+
+```json
+{ "type": "https://healthidentitydirectory.com/problems/validation-failed", "title": "BAD_REQUEST",
+  "status": 400, "detail": "One or more request fields are invalid.",
+  "instance": "urn:hid:request:…", "correlationId": "…", "code": "VALIDATION_FAILED",
+  "errors": [ { "field": "items", "messages": [] } ] }
+```
+
+### The pages
+
+The 71 page addresses are held in identity-api
+(`src/staff-preferences/staff-shortcut-pages.ts`), taken from the website's own
+page registry: 57 with no slash, 7 under `laboratory/` and 7 under
+`pharmacy/`. The sample pages (`wards`, `icu`, `dental` and others) are in the
+list on purpose: Home offers them at the demo hospital.
+
+A page the website adds must be added there first, and Identity released,
+before the website release that offers it as a shortcut. Until then Identity
+refuses a save that names it, and only that save. The database keeps no list,
+so no migration is needed for a new page. A page the website removes may stay
+in the list; taking it out does not touch a saved shortcut, which is answered,
+and kept when it is sent again.
+
 ### Errors
 
 | HTTP | Code | When |
 |---|---|---|
-| 400 | `VALIDATION_FAILED` | A field missing, of the wrong type, or not allowed (`notices`, `criticalResult`, an item field other than `module`). |
+| 400 | `VALIDATION_FAILED` | A field missing, of the wrong type, or not allowed (`notices`, `criticalResult`, an item field other than `page`), or a `page` that has not the shape of a page address (never sent back). |
 | 400 | `LANGUAGE_NOT_AVAILABLE` | A language other than `en`. "Only English is available for now." |
-| 400 | `SHORTCUTS_TOO_MANY` | More than 12 items. "You can keep up to 12 shortcuts." |
-| 400 | `SHORTCUT_UNKNOWN` | A key that is not an SX-1 module key and is not already saved for this membership. "One of these shortcuts is not a page Health ID knows. Reload and try again." |
-| 400 | `SHORTCUT_DUPLICATE` | A key twice. "Each shortcut can appear only once." |
-| 400 | `SHORTCUT_NOT_ALLOWED` | A key not saved before that the roles here do not show. "Your role here cannot open one of these pages." |
+| 400 | `SHORTCUTS_TOO_MANY` | More than 6 items. "You can keep up to 6 shortcuts." |
+| 400 | `SHORTCUT_DUPLICATE` | An address twice. "Each shortcut can appear only once." |
+| 400 | `SHORTCUT_UNKNOWN` | An address of the right shape that is not in the list and is not already saved for this membership. `unknownPages` names each one. "Your shortcuts were not saved: at least one is not a page Health ID knows yet." |
 | 400 | `FACILITY_REQUIRED` | Shortcuts without `X-Facility-ID`. |
 | 400 | `IDEMPOTENCY_KEY_REQUIRED` | A save without a valid `Idempotency-Key`. |
 | 401 | `AUTHENTICATION_REQUIRED` | No sign-in, or the account is no longer active. |
@@ -16935,7 +16966,7 @@ facility, so the same key at another facility is that membership's own save.
 - A shortcuts save writes, in its transaction, one
   `identity.staff-shortcuts.update` row with the account, membership,
   organization and facility, resource `staff-membership` with the membership
-  id, details `modules` and `version` (and `replayed`). A refused or failed
+  id, details `pages` and `version` (and `replayed`). A refused or failed
   save writes the audit interceptor's `api.identity.staff-shortcuts.update`
   failure row at that facility, with the problem code.
 - No row holds a patient. Identity's and 0206's rows hold no purpose of use;
@@ -16947,8 +16978,8 @@ facility, so the same key at another facility is that membership's own save.
 - `identity.staff_preferences`: one row per account (language, version, the
   last save's key and request SHA-256). `identity.staff_shortcuts`: one row per
   membership, referenced by `(id, facility_id, account_id)` with `ON DELETE
-  RESTRICT` (0 to 12 keys, no NULL, no repeats, each `^[a-z][A-Za-z]{1,39}$`;
-  version; the last key and SHA-256). Neither holds patient data. Row-level
+  RESTRICT` (`pages`: 0 to 6 addresses, no NULL, no repeats, each of the
+  shape above; version; the last key and SHA-256). Neither holds patient data. Row-level
   security on with no policy and no grant: only 0206's three SECURITY DEFINER
   functions, `EXECUTE` for the Identity runtime only, read or write them. Each
   save takes an advisory lock on its row's key first, so two saves of one row
@@ -16963,13 +16994,19 @@ facility, so the same key at another facility is that membership's own save.
 - Settings: show the language read-only as English while `languagesAvailable`
   has one entry; send `"language": "en"`. Show no notice switches while
   `notices.served` is `false`.
-- Home: the saved order; hide `available: false` items; "Edit shortcuts"
-  offers only pages the session's `modules` shows at this facility, and stops
-  at 12. To keep a hidden (unavailable) shortcut, send it back with the
-  others, whether or not its key is in the session's `modules` map; leaving it
-  out drops it. Save on "Done". On `503`, keep the tab's shortcuts and show
-  "Your shortcuts could not be saved." On a `503` from a read, show "Your
-  settings could not be loaded. Please try again."
+- Home: the saved order; hide a page the person cannot open here; "Edit
+  shortcuts" offers only pages the person can open and stops at 6 (`max`). To
+  keep a hidden shortcut, send it back with the others; leaving it out drops
+  it. Save on "Done".
+- On `SHORTCUT_UNKNOWN`, say which shortcut could not be kept from
+  `unknownPages` (the website holds the pages' names) and save again without
+  it, with a new `Idempotency-Key` and the same `expectedVersion`: nothing was
+  written.
+- On `503`, keep the tab's shortcuts and show "Your shortcuts could not be
+  saved." On a `503` from a read, show "Your settings could not be loaded.
+  Please try again."
+- Before a website release that adds a page, the page is added to Identity's
+  list and that Identity is live (section "The pages").
 - While `canChange.preferences` is `false`: today's tab-only shortcuts, no
   language or notice settings.
 

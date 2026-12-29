@@ -2438,6 +2438,6 @@ grant execute on function identity.read_my_staff_preferences(),
 revoke all on function identity.read_my_staff_preferences(),
   identity.save_my_staff_preferences(text, bigint, text, text),
   identity.save_my_staff_shortcuts(text[], bigint, text, text),
-  identity.staff_shortcut_keys_valid(text[]),
-  identity.staff_shortcut_keys_distinct(text[]) from public;
+  identity.staff_shortcut_pages_valid(text[]),
+  identity.staff_shortcut_pages_distinct(text[]) from public;
 revoke all on identity.staff_preferences, identity.staff_shortcuts from public;

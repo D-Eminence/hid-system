@@ -208,7 +208,7 @@ const acceptedMigrations = new Map([
   // A second approver may register a NIN case under review as a new patient, unsigned.
   ['0177_registration_second_approval.sql', '4622587938f443ebf3ed09e2536b4708da3fd7803a646bccb890fc6da79b810a'],
   // SX-7 (staff preferences and Home shortcuts), number provisional (given at integration, in release order: #258), unsigned.
-  ['0206_staff_preferences_and_shortcuts.sql', '4f7836e4cdbc63c8014c646ef450ba332b64ff661f3c2c3eb0cf38979dcacbe3'],
+  ['0206_staff_preferences_and_shortcuts.sql', 'f8577a928153ebbfc35b4ea36a510d284039f19d44d5b706c737b8b65cd5e369'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

@@ -16,7 +16,7 @@ import {
  * the operation succeeds.
  */
 export interface FakePreferenceRow { language: string; version: number; key: string; sha: string }
-export interface FakeShortcutRow { facilityId: string; modules: string[]; version: number; key: string; sha: string }
+export interface FakeShortcutRow { facilityId: string; pages: string[]; version: number; key: string; sha: string }
 
 export interface FakeStaffPreferencesState {
   preferences: Map<string, FakePreferenceRow>;
@@ -30,12 +30,12 @@ export function databaseError(code: string, message: string): Error & { code: st
 
 const KEY = /^[A-Za-z0-9][A-Za-z0-9._:-]{15,127}$/;
 const SHA = /^[0-9a-f]{64}$/;
-const MODULE = /^[a-z][A-Za-z]{1,39}$/;
+const PAGE = /^(?=.{2,40}$)[a-z]+(-[a-z]+)*(\/[a-z]+(-[a-z]+)*)?$/;
 
 function clone(state: FakeStaffPreferencesState): FakeStaffPreferencesState {
   return {
     preferences: new Map([...state.preferences].map(([key, row]) => [key, { ...row }])),
-    shortcuts: new Map([...state.shortcuts].map(([key, row]) => [key, { ...row, modules: [...row.modules] }])),
+    shortcuts: new Map([...state.shortcuts].map(([key, row]) => [key, { ...row, pages: [...row.pages] }])),
     audit: [...state.audit],
   };
 }
@@ -71,7 +71,7 @@ export function fakeStaffPreferencesDatabase(options: { inactiveAccounts?: Set<s
         preferences_language: preference?.language ?? 'en',
         preferences_version: String(preference?.version ?? 0),
         shortcuts_facility_id: named ? context.facilityId! : null,
-        shortcuts_modules: named ? [...(shortcuts?.modules ?? [])] : null,
+        shortcuts_pages: named ? [...(shortcuts?.pages ?? [])] : null,
         shortcuts_version: named ? String(shortcuts?.version ?? 0) : null,
       }] };
     }
@@ -95,13 +95,13 @@ export function fakeStaffPreferencesDatabase(options: { inactiveAccounts?: Set<s
       return { rows: [{ replayed }] };
     }
     if (sql === SAVE_STAFF_SHORTCUTS_SQL) {
-      const [modules, expected, key, sha] = values as [string[], number, string, string];
+      const [pages, expected, key, sha] = values as [string[], number, string, string];
       const member = membership(context);
       if (!member) throw databaseError('42501', 'STAFF_SHORTCUTS_NOT_ALLOWED');
       if (!KEY.test(key ?? '') || !SHA.test(sha ?? '')) throw databaseError('22023', 'IDEMPOTENCY_KEY_REQUIRED');
-      if (modules.length > 12) throw databaseError('22023', 'SHORTCUTS_TOO_MANY');
-      if (!modules.every((module) => MODULE.test(module))) throw databaseError('22023', 'SHORTCUT_INVALID');
-      if (new Set(modules).size !== modules.length) throw databaseError('22023', 'SHORTCUT_DUPLICATE');
+      if (pages.length > 6) throw databaseError('22023', 'SHORTCUTS_TOO_MANY');
+      if (!pages.every((page) => PAGE.test(page))) throw databaseError('22023', 'SHORTCUT_INVALID');
+      if (new Set(pages).size !== pages.length) throw databaseError('22023', 'SHORTCUT_DUPLICATE');
       const row = work.shortcuts.get(member);
       let replayed = false;
       if (row && row.key === key) {
@@ -110,12 +110,12 @@ export function fakeStaffPreferencesDatabase(options: { inactiveAccounts?: Set<s
       } else if ((row?.version ?? 0) !== Number(expected)) {
         throw databaseError('40001', 'VERSION_CONFLICT');
       } else {
-        work.shortcuts.set(member, { facilityId: context.facilityId!, modules: [...modules],
+        work.shortcuts.set(member, { facilityId: context.facilityId!, pages: [...pages],
           version: (row?.version ?? 0) + 1, key, sha });
       }
       const saved = work.shortcuts.get(member)!;
       work.audit.push({ action: 'identity.staff-shortcuts.update', accountId: account, membershipId: member,
-        facilityId: context.facilityId, details: { modules: [...saved.modules], version: saved.version,
+        facilityId: context.facilityId, details: { pages: [...saved.pages], version: saved.version,
           ...(replayed ? { replayed } : {}) } });
       return { rows: [{ replayed }] };
     }

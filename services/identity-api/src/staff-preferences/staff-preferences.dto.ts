@@ -1,5 +1,6 @@
 import { Type } from 'class-transformer';
-import { IsArray, IsInt, IsString, Max, Min, ValidateNested } from 'class-validator';
+import { IsArray, IsInt, IsString, Length, Matches, Max, Min, ValidateNested } from 'class-validator';
+import { SHORTCUT_PAGE_MAX_LENGTH, SHORTCUT_PAGE_MIN_LENGTH, SHORTCUT_PAGE_SHAPE } from './staff-shortcut-pages';
 
 /**
  * POST /identity/me/preferences: exactly these two fields. `notices` (and
@@ -19,17 +20,23 @@ export class SaveStaffPreferencesDto {
   expectedVersion!: number;
 }
 
-/** One shortcut: a module key only, never a patient (any other field is VALIDATION_FAILED). */
+/**
+ * One shortcut: a page address only, never a patient. A value that has not
+ * the shape of a page address, or any other field, is VALIDATION_FAILED on
+ * `items`; the value itself is never sent back.
+ */
 export class StaffShortcutItemDto {
   @IsString()
-  module!: string;
+  @Length(SHORTCUT_PAGE_MIN_LENGTH, SHORTCUT_PAGE_MAX_LENGTH)
+  @Matches(SHORTCUT_PAGE_SHAPE)
+  page!: string;
 }
 
 /**
  * POST /identity/me/shortcuts: the facility's shortcuts in order and the
- * version read. How many (SHORTCUTS_TOO_MANY), which keys (SHORTCUT_UNKNOWN,
- * SHORTCUT_NOT_ALLOWED) and repeats (SHORTCUT_DUPLICATE) are the service's
- * checks, so they answer their own codes.
+ * version read. How many (SHORTCUTS_TOO_MANY), repeats (SHORTCUT_DUPLICATE)
+ * and which pages exist (SHORTCUT_UNKNOWN) are the service's checks, so they
+ * answer their own codes.
  */
 export class SaveStaffShortcutsDto {
   @IsArray()
