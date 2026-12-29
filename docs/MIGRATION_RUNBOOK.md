@@ -962,7 +962,8 @@ select bill_id, facility_id, payer_kind, copied_at from commercial.bill_payers_b
 ```
 
 Do not join it with the bills: the owner sees them one facility at a time and would get no rows. The payer of a bill that
-took a payment cannot change any more, but the HMO's cover can still be recorded, with the reference from the copy.
+took a payment cannot change any more, but the HMO's cover can still be recorded, with the reference from the copy, for
+what is still due on the bill (on a bill that is paid in full it is refused: 409 `OVERPAYMENT`).
 
 When nothing in the copy is needed any more, drop it: `drop table commercial.bill_payers_before_undo_0183;`. The undo does
 not write over an earlier copy: it stops while the table is there (42P07, "already exists"), nothing changed. To put back
