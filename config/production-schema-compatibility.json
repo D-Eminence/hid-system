@@ -3,7 +3,7 @@
   "backward_compatible": true,
   "reviewed_by": "",
   "review_reference": "UNSIGNED DRAFT: reviewed_by stays empty until the owner signs 0216_qa_self_service_organisations.sql at a614fe903071f365f1c62d4ba7950b18b88e40b890d17f06b7baba6a1bf9d4b9 and this declaration. QA class A item 5 (#258 7427965685), provisional 0216: QA Hospital, QA Laboratory and QA Pharmacy become self-service facilities in the reviewed state, verification method in_person, so the laboratory and the pharmacy go on receiving orders (rows written only where 0123 installed the QA tenant); G10q: a QA facility invites only the owner's addresses, and the account its acceptance creates is sealed before its membership is written; support's self-service list leaves QA out. No grant changes; runtime-grants.sql does not change.",
-  "evidence": "To be completed: npm run check:db on this head.",
+  "evidence": "npm run check:db PASSED on commit 6609ce1c (29 December 2026, 17 minutes, evidence sha256 6d4532a34398d6f41701530620cc02fcf3d168d8eac5a65094e9ae2665bd6b7b) against 8bdcbf4b (0001 to 0177) as the live release, so 0216 was the one pending file; only this declaration came after it.",
   "files": {
     "services/ehr-api/database/migrations/0216_qa_self_service_organisations.sql": "a614fe903071f365f1c62d4ba7950b18b88e40b890d17f06b7baba6a1bf9d4b9"
   }
