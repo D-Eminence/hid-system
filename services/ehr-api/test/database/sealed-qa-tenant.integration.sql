@@ -328,23 +328,27 @@ begin
       and runtime.oid <> (select relation.relowner from pg_class relation where relation.oid = 'identity.sealed_qa_members'::regclass)
       and (has_table_privilege(runtime.oid, 'identity.sealed_qa_members', 'SELECT')
         or has_table_privilege(runtime.oid, 'identity.sealed_qa_members', 'INSERT'))));
-  -- 0134 adds an 18th, identity.sealed_qa_hospital_work_staff_install(), the owner's alone.
-  perform pg_temp.assert('helper ACLs: sealed_qa_ids and sealed_qa_facility to the Identity and schema test runtimes only',
+  -- 0134 adds an 18th, identity.sealed_qa_hospital_work_staff_install(), the owner's alone. QA item 16 (0218) adds
+  -- identity.sealed_qa_application(uuid), for the Identity and schema test runtimes as sealed_qa_ids and
+  -- sealed_qa_facility are: 19. QA item 5 (0216), where it is applied, adds its two G10q trigger functions, the
+  -- owner's alone: 21.
+  perform pg_temp.assert('helper ACLs: sealed_qa_ids, sealed_qa_facility and sealed_qa_application to the Identity and schema test runtimes only',
     (select count(*) from pg_proc proc
       where proc.pronamespace = 'identity'::regnamespace
-        and (proc.proname like 'sealed\_qa\_%' or proc.proname like '%\_sealed\_qa' or proc.proname = 'demo_members_never_qa')) = 18
+        and (proc.proname like 'sealed\_qa\_%' or proc.proname like '%\_sealed\_qa' or proc.proname = 'demo_members_never_qa'))
+      = 19 + case when to_regprocedure('identity.staff_invitations_sealed_qa()') is not null then 2 else 0 end
     and (select array_agg(proc.oid::regprocedure::text order by proc.oid::regprocedure::text)
            from pg_proc proc
           where proc.pronamespace = 'identity'::regnamespace
             and (proc.proname like 'sealed\_qa\_%' or proc.proname like '%\_sealed\_qa' or proc.proname = 'demo_members_never_qa')
             and has_function_privilege('hid_identity_runtime', proc.oid, 'EXECUTE'))
-      = array['identity.sealed_qa_facility(uuid)', 'identity.sealed_qa_ids(text)']
+      = array['identity.sealed_qa_application(uuid)', 'identity.sealed_qa_facility(uuid)', 'identity.sealed_qa_ids(text)']
     and (select array_agg(proc.oid::regprocedure::text order by proc.oid::regprocedure::text)
            from pg_proc proc
           where proc.pronamespace = 'identity'::regnamespace
             and (proc.proname like 'sealed\_qa\_%' or proc.proname like '%\_sealed\_qa' or proc.proname = 'demo_members_never_qa')
             and has_function_privilege('hid_schema_test_runtime', proc.oid, 'EXECUTE'))
-      = array['identity.sealed_qa_facility(uuid)', 'identity.sealed_qa_ids(text)']
+      = array['identity.sealed_qa_application(uuid)', 'identity.sealed_qa_facility(uuid)', 'identity.sealed_qa_ids(text)']
     and not exists (select 1 from pg_proc proc, pg_roles runtime
                      where proc.pronamespace = 'identity'::regnamespace
                        and (proc.proname like 'sealed\_qa\_%' or proc.proname like '%\_sealed\_qa'

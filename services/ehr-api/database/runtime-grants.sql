@@ -2424,3 +2424,13 @@ revoke all on function identity.patient_record_ids(uuid),
   identity.undo_patient_merge(uuid, bigint, text, text, text),
   identity.record_merge_source_held(uuid),
   identity.record_merge_target_deletion_pending(uuid) from public;
+
+-- A desk's own side of the seals and the QA application marker (0218, QA
+-- items 16 and 18; hid-system #258, 5 December 2026), exactly as 0218 grants
+-- them: whether a Health ID exists on the desk's facility's side, to the
+-- Identity runtime alone (as 0109's check); whether an organization
+-- application is a sealed QA facility's, to the Identity runtime and the
+-- schema test runtime (as 0098's demo marker). No table privilege changes.
+grant execute on function identity.desk_health_id_issued(uuid, text) to hid_identity_runtime;
+grant execute on function identity.sealed_qa_application(uuid) to hid_identity_runtime, hid_schema_test_runtime;
+revoke all on function identity.desk_health_id_issued(uuid, text), identity.sealed_qa_application(uuid) from public;

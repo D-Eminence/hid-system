@@ -6,6 +6,7 @@ import { DomainProblem } from '../common/problem';
 import type { PlatformAdminContext, HidRequest } from '../common/request-context';
 import { getEnvironment } from '../config/environment';
 import { DatabaseService } from '../database/database.service';
+import { qaApplicationIds } from '../admin/sealed-qa-flags';
 import { IntegrationRuntimeService } from '../integrations/integration-runtime.service';
 import { QoreIdVerificationAdapter } from './qoreid-verification.adapter';
 import type { QoreIdVerificationResult, VerificationFailureCategory } from './qoreid-verification.types';
@@ -79,11 +80,13 @@ export class OrganizationApplicationsService {
   async list(context: PlatformAdminContext, status?: string) {
     try {
       // 0098: each row says whether it is the sealed demo tenant's (in the function's order; Identity may not read
-      // the applications table, so the database's marker answers).
-      const result = await this.database.withPlatformTransaction(context, (client) =>
-        client.query<ApplicationRow>(`select list.*, identity.sealed_demo_application(list.application_id) as demo
-            from identity.admin_list_organization_applications($1) list`, [status ?? null]),
-        { readOnly: true });
+      // the applications table, so the database's marker answers). QA item 16: and whether it is the sealed QA
+      // tenant's, from 0218's marker, in one read for the listed rows.
+      const { result, qa } = await this.database.withPlatformTransaction(context, async (client) => {
+        const listed = await client.query<ApplicationRow>(`select list.*, identity.sealed_demo_application(list.application_id) as demo
+            from identity.admin_list_organization_applications($1) list`, [status ?? null]);
+        return { result: listed, qa: await qaApplicationIds(client, listed.rows.map((row) => row.application_id)) };
+      }, { readOnly: true });
       return { items: result.rows.map((row) => ({
         applicationId: row.application_id, productCode: row.product_code,
         organizationName: row.organization_name, organizationType: row.organization_type,
@@ -110,6 +113,7 @@ export class OrganizationApplicationsService {
         verifiedAt: row.verified_at?.toISOString() ?? null,
         reviewedAt: row.reviewed_at?.toISOString() ?? null,
         demo: row.demo === true,
+        qa: qa.has(row.application_id),
       })) };
     } catch (error) {
       throw this.mapDatabaseError(error);

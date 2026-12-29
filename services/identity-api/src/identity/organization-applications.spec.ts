@@ -10,6 +10,7 @@ import { AdminOrganizationApplicationsController, PublicOrganizationApplications
 import type { SubmitOrganizationApplicationDto } from './dto/organization-application.dto';
 import { matchingCacIncompleteProfile, OrganizationApplicationsService,
   verifiedCacBinding } from './organization-applications.service';
+import { QA_APPLICATIONS_SQL } from '../admin/sealed-qa-flags';
 
 const applicationId = 'c4600000-0000-4000-8000-000000000002';
 const input: SubmitOrganizationApplicationDto = {
@@ -50,6 +51,58 @@ describe('organization onboarding boundary', () => {
         /select list\.\*, identity\.sealed_demo_application\(list\.application_id\) as demo\s+from identity\.admin_list_organization_applications\(\$1\) list/);
       expect(query.mock.calls[0]?.[1]).toEqual(['approved']);
     });
+
+  it('marks the sealed QA tenant\'s applications qa beside demo (QA item 16, 0218), from one read of the listed ids',
+    async () => {
+      const qaApplication = 'c0a00007-0000-4000-8000-000000000012';
+      const demoApplication = '98d00007-0000-4000-8000-000000000002';
+      const listed = (id: string, demo: boolean) => ({ application_id: id, product_code: 'laboratory',
+        organization_name: 'Laboratory', organization_type: 'laboratory', cac_hint: 'RC…3012',
+        administrator_name: 'Admin', administrator_email: 'admin@healthidentitydirectory.com',
+        application_status: 'approved', verification_result: 'verified', row_version: '1',
+        created_at: new Date('2026-12-05T10:00:00Z'), verified_at: null, reviewed_at: null, demo });
+      const query = jest.fn(async (sql: string) => sql === QA_APPLICATIONS_SQL
+        ? { rows: [{ id: qaApplication }] }
+        : { rows: [listed(qaApplication, false), listed(demoApplication, true), listed(applicationId, false)] });
+      const database = { withPlatformTransaction: jest.fn(async (_context, work, options) => {
+        expect(options).toEqual({ readOnly: true });
+        return work({ query });
+      }) };
+      const service = new OrganizationApplicationsService(database as unknown as DatabaseService,
+        {} as QoreIdVerificationAdapter, {} as IntegrationRuntimeService);
+      const answer = await service.list(context, undefined);
+      expect(answer.items.map((item) => [item.applicationId, item.demo, item.qa])).toEqual([
+        [qaApplication, false, true], [demoApplication, true, false], [applicationId, false, false]]);
+      // The list query is as it was; the QA read names exactly the listed ids, in the same transaction.
+      expect(String(query.mock.calls[0]?.[0])).not.toMatch(/sealed_qa/);
+      expect(query.mock.calls[1]).toEqual([QA_APPLICATIONS_SQL, [[qaApplication, demoApplication, applicationId]]]);
+      expect(database.withPlatformTransaction).toHaveBeenCalledTimes(1);
+    });
+
+  it('answers no application qa when the QA read names none or an unlisted id, and 503 when it fails', async () => {
+    const listed = { application_id: applicationId, product_code: 'ehr', organization_name: 'Clinic',
+      organization_type: 'clinic', cac_hint: 'RC…4567', administrator_name: 'Ada Admin',
+      administrator_email: 'ada@example.invalid', application_status: 'approved', verification_result: 'verified',
+      row_version: '1', created_at: new Date('2026-12-05T10:00:00Z'), verified_at: null, reviewed_at: null, demo: false };
+    const answers: Array<{ rows: unknown[] } | Error> = [{ rows: [] }, { rows: [{ id: 'c0a00007-0000-4000-8000-000000000099' }] },
+      Object.assign(new Error('function identity.sealed_qa_application(uuid) does not exist'), { code: '42883' })];
+    for (const qa of answers) {
+      const query = jest.fn(async (sql: string) => {
+        if (sql !== QA_APPLICATIONS_SQL) return { rows: [listed] };
+        if (qa instanceof Error) throw qa;
+        return qa;
+      });
+      const database = { withPlatformTransaction: jest.fn(async (_context, work) => work({ query })) };
+      const service = new OrganizationApplicationsService(database as unknown as DatabaseService,
+        {} as QoreIdVerificationAdapter, {} as IntegrationRuntimeService);
+      if (qa instanceof Error) {
+        await expect(service.list(context, undefined)).rejects.toMatchObject({ status: 503,
+          code: 'ORGANIZATION_APPLICATION_UNAVAILABLE' });
+      } else {
+        expect((await service.list(context, undefined)).items.map((item) => item.qa)).toEqual([false]);
+      }
+    }
+  });
 
   it('requires an allowed origin and Turnstile before public intake, and returns no identifier', async () => {
     jest.spyOn(environment, 'getEnvironment').mockReturnValue({
