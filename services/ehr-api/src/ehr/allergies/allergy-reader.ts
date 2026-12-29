@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import type { PoolClient, QueryResultRow } from 'pg';
+import { DomainProblem } from '../../common/problem';
 import { chartRecordIds, chartRecordSql, linkedReadDetails, linkedRecordIds, mergedReadDetails,
   type MergedReadDetails } from '../shared/patient-record-ids';
-import { allergyTerms, matchAllergies, normalizeMedicineText, type AllergyForCheck,
+import { allergyTerms, matchAllergies, normalizeMedicineText, saysNoAllergy, type AllergyForCheck,
   type AllergyMatch } from './allergy-match';
 
 export interface RecordedAllergyRow extends QueryResultRow {
@@ -31,9 +32,11 @@ export const RECORDED_ALLERGY_COLUMNS = `
   created_at as "createdAt", updated_at as "updatedAt"`;
 
 export interface PatientReportedAllergies {
-  /** The patient's own text (0094), or null when they entered none. */
+  /** The patient's own text (0094; until their first save, their old Health ID's, 0062), or null when they entered none. */
   text: string | null;
   updatedAt: Date | null;
+  /** The text is what their old Health ID kept: not entered here, and perhaps not by the patient. */
+  fromOldHealthId: boolean;
 }
 
 /**
@@ -52,7 +55,7 @@ export const ALLERGIES_FOR_CHECK_SQL = `select id, substance, reaction, severity
  * active recorded allergies (any facility, with where and when each was
  * recorded; ID-8b: of any record linked to the chart too) and the patient's
  * own allergy text (the chart patient's only: a merged source never had a
- * login).
+ * login, here or in the old Health ID).
  */
 export async function allergiesForCheck(
   client: PoolClient, patientId: string, facilityId: string,
@@ -68,17 +71,57 @@ export async function allergiesForCheck(
       ...(row.facility_id ? { facilityId: row.facility_id, recordedHere: row.facility_id === facilityId } : {}),
       ...(row.created_at ? { recordedOn: new Date(row.created_at) } : {}) })),
     ...(reported.text && allergyTerms(reported.text).length > 0
-      ? [{ source: 'patient_reported' as const, substance: reported.text }] : []),
+      ? [{ source: 'patient_reported' as const, substance: reported.text, fromOldHealthId: reported.fromOldHealthId }] : []),
   ];
 }
 
+/**
+ * The patient's own allergy text ($1 the chart patient, never a record linked
+ * to it): what they saved here (0094) or, until their first save, what their
+ * old Health ID kept (0062). A saved row is the patient's own answer, also
+ * with no allergies in it, and the old text is then no longer read: the rule
+ * of the patient's own pages. One statement, so one snapshot: a first save
+ * committed meanwhile gives the old text or the saved one, never neither. A
+ * list is answered as its items; any other form (none is expected) as it is
+ * written, so that nothing is dropped.
+ * It always answers one row, which says whether this reader may read the
+ * patient's records at all (`readable`): row-level security admits the same
+ * reader to both tables (ehr.imported_record_read_context) and hides their
+ * rows from any other without an error.
+ * recorded-allergies.integration.sql runs it word for word.
+ */
+export const PATIENT_OWN_ALLERGIES_SQL = `select own.allergies, own.updated_at, own.old_health_id,
+      ehr.imported_record_read_context($1) as readable
+    from (select 1) one left join (
+      select allergies, updated_at, false as old_health_id
+        from ehr.patient_reported_health_profiles where patient_id = $1
+      union all
+      select case jsonb_typeof(clinical_payload -> 'allergies')
+          when 'array' then (select string_agg(item.value, ', ' order by item.place)
+            from jsonb_array_elements_text(clinical_payload -> 'allergies') with ordinality item(value, place))
+          else clinical_payload ->> 'allergies' end, source_updated_at, true
+        from ehr.imported_patient_health_profiles where patient_id = $1
+         and not exists (select 1 from ehr.patient_reported_health_profiles where patient_id = $1)
+    ) own on true`;
+
+/**
+ * The patient's own allergies, for a clinician. When they can't be read (the
+ * statement fails, or the access to the patient's records ended after Identity
+ * allowed the request) this throws, so the caller answers an error and never
+ * "nothing reported".
+ */
 export async function patientReportedAllergies(client: PoolClient, patientId: string): Promise<PatientReportedAllergies> {
-  const result = await client.query<{ allergies: string | null; updated_at: Date | null }>(
-    'select allergies, updated_at from ehr.patient_reported_health_profiles where patient_id = $1',
-    [patientId],
-  );
+  const result = await client.query<{ allergies: string | null; updated_at: Date | null; old_health_id: boolean | null;
+    readable: boolean | null }>(PATIENT_OWN_ALLERGIES_SQL, [patientId]);
   const row = result.rows[0];
-  return { text: row?.allergies ?? null, updatedAt: row?.updated_at ?? null };
+  if (row?.readable !== true) {
+    throw new DomainProblem(403, 'CONSENT_REQUIRED', 'Active consent to read the patient\'s records is required to read their allergies');
+  }
+  const text = row.allergies?.trim() || null;
+  const fromOldHealthId = row.old_health_id === true;
+  // An old "none" is not an answer of today: it reads as nothing reported.
+  if (fromOldHealthId && (text === null || saysNoAllergy(text))) return { text: null, updatedAt: null, fromOldHealthId: false };
+  return { text, updatedAt: row.updated_at, fromOldHealthId };
 }
 
 /**
@@ -100,7 +143,8 @@ export interface EmergencyAllergies {
     /** ID-8b: recorded in a record merged into this one (read through the link). */
     fromMergedRecord: boolean;
   }[];
-  patientReported: { source: 'patient_reported'; allergies: string | null; updatedAt: Date | null };
+  /** `fromOldHealthId`: the text is what the patient's old Health ID kept, until their first save here. */
+  patientReported: { source: 'patient_reported'; allergies: string | null; updatedAt: Date | null; fromOldHealthId: boolean };
 }
 
 /**
@@ -136,7 +180,8 @@ export async function emergencyAllergiesWithRecords(
       recorded: recorded.rows.map((row) => ({ source: 'recorded' as const, id: row.id, substance: row.substance,
         reaction: row.reaction, severity: row.severity, recordedHere: row.facilityId === facilityId,
         recordedOn: row.createdAt, fromMergedRecord: row.fromMergedRecord === true })),
-      patientReported: { source: 'patient_reported', allergies: reported.text, updatedAt: reported.updatedAt },
+      patientReported: { source: 'patient_reported', allergies: reported.text, updatedAt: reported.updatedAt,
+        fromOldHealthId: reported.fromOldHealthId },
     },
     mergedRead: mergedReadDetails(recorded.rows, patientId),
   };

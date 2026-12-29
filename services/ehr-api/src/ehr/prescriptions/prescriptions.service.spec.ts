@@ -1,7 +1,7 @@
 import { types } from 'pg';
 import type { DataAccessContext } from '../../common/request-context';
 import { matchAllergies } from '../allergies/allergy-match';
-import { warningToken } from '../allergies/allergy-reader';
+import { PATIENT_OWN_ALLERGIES_SQL, warningToken } from '../allergies/allergy-reader';
 import { OrderStatus } from '../shared/clinical.dto';
 import { PrescriptionsService, type PrescriptionRow } from './prescriptions.service';
 
@@ -66,6 +66,7 @@ describe('PrescriptionsService Pharmacy handoff', () => {
       if (/from ehr\.prescriptions/.test(sql)) return { rows: [row] };
       if (/from ehr\.recorded_allergies/.test(sql)) return { rows: recorded };
       if (/from ehr\.prescription_allergy_acknowledgements/.test(sql)) return { rows: stored };
+      if (sql === PATIENT_OWN_ALLERGIES_SQL) return { rows: [{ allergies: null, updated_at: null, old_health_id: null, readable: true }] };
       return { rows: [] };
     }) };
     repository.run.mockImplementation(async (_context, _patientId, _access, event, operation) => {

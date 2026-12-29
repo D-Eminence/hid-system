@@ -1,5 +1,6 @@
 import { ValidationPipe } from '@nestjs/common';
 import type { PoolClient } from 'pg';
+import { PATIENT_OWN_ALLERGIES_SQL } from '../allergies/allergy-reader';
 import type { AuditService } from '../../audit/audit.service';
 import type { HidRequest } from '../../common/request-context';
 import type { DataAccessContext } from '../../common/request-context';
@@ -160,7 +161,8 @@ describe('EHR-C8a what the patient sees afterwards (patient-self re-run)', () =>
   function patientRecords() {
     const authorizeSelf = jest.fn().mockResolvedValue({ ...actor, allowed: true,
       expiresAt: new Date(Date.now() + 30_000).toISOString() });
-    const query = jest.fn().mockResolvedValue({ rows: [] });
+    const query = jest.fn(async (sql: string, _values?: unknown[]) => ({ rows: sql === PATIENT_OWN_ALLERGIES_SQL
+      ? [{ allergies: null, updated_at: null, old_health_id: null, readable: true }] : [] }));
     const transaction = jest.fn(async (_auth: unknown, _correlation: string, work: (c: PoolClient) => Promise<unknown>) =>
       work({ query } as unknown as PoolClient));
     const run = jest.fn(async (_c, _p, _a, _e, operation) => (await operation({ query })).value);

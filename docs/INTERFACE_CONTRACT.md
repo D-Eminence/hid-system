@@ -5450,6 +5450,11 @@ Two sources, always kept apart and labelled on screens:
 
 - **Recorded** (`ehr.recorded_allergies`, 0117): what a clinician recorded at a facility.
 - **Reported by the patient** (`ehr.patient_reported_health_profiles.allergies`, 0094): free text the patient typed.
+  Until their first save here, the allergies their old Health ID kept (`ehr.imported_patient_health_profiles`, 0062),
+  with that record's date and `fromOldHealthId: true`; an old text that is, as a whole, a listed way
+  to say "none" answers null, any other is answered as written. From the first
+  save on, only what they saved, also when they saved no allergies. An old text can be longer than 1,000 characters.
+  Only the chart patient's own, never a linked record's.
 
 All routes are direct care only (`X-Purpose-Of-Use: direct-care`), go through `ClinicalRepository.run` (Identity's
 authorization, then forced RLS) and are audited by action, resource and counts, never by substance, reaction or
@@ -5457,7 +5462,7 @@ reason text.
 
 | Route | Permission | Answer |
 | --- | --- | --- |
-| `GET ehr/patients/:patientId/allergies[?includeEnteredInError=true]` | `ehr.note.read` | `{ recorded: RecordedAllergy[], patientReported: { allergies: string \| null, updatedAt } }` |
+| `GET ehr/patients/:patientId/allergies[?includeEnteredInError=true]` | `ehr.note.read` | `{ recorded: RecordedAllergy[], patientReported: { allergies: string \| null, updatedAt: string \| null, fromOldHealthId: boolean } }` |
 | `POST ehr/patients/:patientId/allergies` (`Idempotency-Key`) | `ehr.note.write` | 201 `RecordedAllergy` |
 | `POST ehr/patients/:patientId/allergies/:allergyId/entered-in-error` | `ehr.note.write` | 200 `RecordedAllergy` |
 | `POST ehr/patients/:patientId/allergy-check` | `ehr.prescription.write` | `{ matches: AllergyMatch[], acknowledgementRequired, warningToken }` |
@@ -5468,6 +5473,11 @@ enteredInErrorReason, rowVersion, createdAt, updatedAt, recordedHere`. Recorded 
 clinician with read access at any facility sees those recorded at every facility; only the recording facility
 (`recordedHere: true`) may mark one entered in error (else 409 `ALLERGY_RECORDED_ELSEWHERE`, decided from a plain
 read before the row is locked, because under forced RLS a locking read at another facility sees no row).
+
+`patientReported` is `{ allergies: string | null, updatedAt: string | null, fromOldHealthId: boolean }` in the list; the
+emergency read and the chart summary add `source`. `fromOldHealthId` is false whenever `allergies` is null. Where the
+access to the patient's records ended after the request was allowed, every read of it (the list, the check, the chart
+summary and the emergency read) answers `403 CONSENT_REQUIRED`, never an empty text.
 
 Create body: `{ substance (1-200, one line), reaction? (1-500, one line), severity }`. "NKDA", "No known allergies",
 "none" and the like are refused with 400 `ALLERGY_NOT_A_SUBSTANCE` (they are not an allergy). The list answers active
@@ -5481,7 +5491,8 @@ matchKind (same_medicine | same_class | cross_reactivity), className?, recordedH
 whether it was recorded at the current facility, and when), message`. The message is plain English: the allergy with
 its severity and reaction ("Penicillin allergy: SEVERE (Anaphylaxis)." or "Patient-reported allergy: “…”."), why
 it matched, then where it came from ("Recorded by a clinician at this facility on 3 Mar 2026.", "… at another
-facility …", or "Entered by the patient in their Health ID portal, not checked by a clinician."). The same substance,
+facility …", "Entered by the patient in their Health ID portal, not checked by a clinician.", or "Kept from the
+patient's old Health ID, not checked by a clinician."). The same substance,
 severity and reaction recorded more than once is one line with every id in `allergyIds` ("recorded at 2
 facilities"). The medicine's display text and code are compared with each allergy (the patient's text is split into
 terms on commas, semicolons, slashes, new lines and "and"; "none", "nil", "NKDA" and the like are ignored; a hyphen
@@ -5549,7 +5560,8 @@ of three letters, no control character but new lines) and the token are checked 
 refusals are the 409 above with the current warning, never a 400. A valid acknowledgement writes the prescription (or
 the change, or the route, or lets the hand-off go on) and one `ehr.prescription_allergy_acknowledgements` row with
 its stage (`create | activate | resume | send | handoff`), the reason, the matched recorded allergy ids and the
-patient's own terms that matched. The audit of that create, update, send or hand-off
+patient's own terms that matched. One row names at most 50 ids and 50 terms (0117): a reason that covers more is
+stored in several rows, with the same stage and reason; their `createdAt` differ by milliseconds. The audit of that create, update, send or hand-off
 (`ehr.prescription.pharmacy-handoff.eligibility-checked`) adds `allergyOverride: true, matchedRecordedCount,
 patientReportedMatched` (counts and a flag, never the substance or the reason). The hand-off stores its row in the
 EHR transaction that ends before pharmacy-api is called, as it does its audit row, so a refusal by Pharmacy after
@@ -5581,12 +5593,12 @@ current break-glass grant, as before) also answers `allergies`, read-only and la
 allergies: {
   recorded: [{ source: "recorded", id, substance, reaction | null, severity (mild | moderate | severe | unknown),
                recordedHere, recordedOn }],          // active only, every facility, most serious first, at most 200
-  patientReported: { source: "patient_reported", allergies: string | null, updatedAt | null }
+  patientReported: { source: "patient_reported", allergies: string | null, updatedAt | null, fromOldHealthId }
 }
 ```
 
 `recordedHere` is whether it was recorded at the current facility; `recordedOn` when. No route changes an allergy
-under the emergency purpose. RLS needs no new policy: 0117's and 0094's read policies
+under the emergency purpose. RLS needs no new policy: 0117's, 0094's and 0062's read policies
 (`ehr.imported_record_read_context`) go through `ehr.context_allows` at the current facility, which admits the
 reasoned break-glass grant for `read_records` under purpose `emergency` (and only that action). The audit
 (`ehr.emergency.records.read`) adds `recordedAllergyCount` and `patientReportedAllergies` (a flag), never the
@@ -8429,34 +8441,71 @@ What is compared: only this patient's prescriptions at this facility that
 the clinician may read under consent, and only current ones (draft, active
 or on hold, not ended before today in Lagos), at most 500, newest first.
 They match when the codes are the same (and the code systems are the same, or
-one is missing), or when the two name a medicine in common once numbers,
-units, dose form and anything in brackets are set aside (`matchedBy: name`). A
+one is missing), or when the two name a medicine in common once numbers, units,
+dose form and anything in brackets are set aside (`matchedBy: name`). A
 strength ends the name of its medicine and a separator (`/`, `+`, `&`, `,`,
 "and", "with", "plus") starts the next, so a combination product names each of
-its medicines. A hyphen between two words may join two medicines or belong to
-one name, so it is read both ways: the whole name as before (also with the
-hyphens inside words left out, so "Co-trimoxazole" and "Cotrimoxazole" match),
-and each part that names a medicine on its own. A part does when it has a word
-of at least 5 letters that is not a salt, a group, a form or a direction
-("sodium", "vitamin", "syringe", "daily"), is a metal with its salt ("ferrous
-sulphate"), or is a short name staff write (ORS, HCTZ, PCM and HIV
-abbreviations, for example; zinc beside ORS and INH beside another TB
-medicine). After a strength, in brackets or not, a part counts only with a
-strength of its own, so a form, a note or a maker does not ("40 mg pre-filled
-syringe", "120 mg/5 ml - after meals"), and the words between the strength and
-the hyphen are left out, as is half of a form ("Aspirin enteric-coated"); a
-strength may also come first ("Tab 500mg Paracetamol - Emzor"). Insulin ranges
-and pens name no medicine alone, so a short-acting and a long-acting insulin
-("Humulin-R", "Humulin-N") do not match. A word that is missing from these
-lists can only add a warning. A display that says 3TC names lamivudine as
-well. A number is set aside on its own: the word after it is kept, and a name
-such as B12 or D3 keeps its digits. Examples: "Amoxicillin 500 mg capsules"
-and "amoxicillin 250mg" match; "Codeine 30 paracetamol 500" and "Paracetamol 1
-g" match (both hold paracetamol); "Amoxicillin-clavulanic acid" and
-"Amoxicillin" match; "Co-trimoxazole" and "Co-amoxiclav" do not; "Amoxicillin"
-and "Ampicillin" do not; "Vitamin B12 1000 mcg" and "Vitamin B6 50mg" do not;
-"Insulin 70/30 mixtard" and "Insulin" do not (words after the last strength
-with no separator before them belong to the medicine before it).
+its medicines, and also all of them together, as the next prescriber may type
+them with only a space between ("20mg Artemether + 120mg Lumefantrine" and
+"Artemether Lumefantrine 20/120"). A hyphen between two words may join two
+medicines or belong to one name, so it is read both ways: the whole name as
+before (also with the hyphens inside words left out, so "Co-trimoxazole" and
+"Cotrimoxazole" match), and each part that names a medicine on its own. A part
+does when it has a word of at least 5 letters that is not a salt, a group, a
+form or a direction ("sodium", "vitamin", "syringe", "daily"), is a metal with
+its salt ("ferrous sulphate"), or is a short name staff write (ORS, HCTZ, PCM
+and HIV abbreviations, for example; zinc beside ORS and INH beside another TB
+medicine). After a strength a part counts only with a strength of its own, so a
+form, a note or a maker does not ("40 mg pre-filled syringe", "120 mg/5 ml -
+after meals"), and the words between the strength and the hyphen are left out,
+as is half of a form ("Aspirin enteric-coated"). A strength may also come first
+("Tab 500mg Paracetamol - Emzor"), and then each medicine of a combination
+counts, up to a hyphen with spaces ("500 mg Amoxicillin-clavulanic acid"). A
+word joined straight after a strength in brackets counts too ("Losartan (50
+mg)-hydrochlorothiazide"). Insulin ranges and pens name no medicine alone, so a
+short-acting and a long-acting insulin ("Humulin-R", "Humulin-N") do not match.
+A display that says 3TC names lamivudine as well, and "Vitamin B-complex" and
+"Vit B Co" name B complex. Common directions typed before or after a name are
+no part of it ("Metformin 500 mg bd" and "Metformin 850 mg" match, "Humulin R -
+before meals" and "Humulin R" too), and those directions alone do not match
+beside a medicine ("Amoxicillin 500 mg tds x 5/7" and "Paracetamol 1 g tds x
+5/7" do not), nor does the reason after "for" ("od for hypertension"). A note
+after the last number is read with the name and without it ("Ciprofloxacin 500
+mg bd x 5/7 for typhoid"), as is all that follows a route or a time with a
+slash after a dose ("Soluble insulin 10 units S/C tds premeals"). Words that
+start with a direction are a note, not a medicine ("od R/V 2/52"), unless a
+form or a word such as "then" or "add" stands before what is left, or a strength
+beside it ("tds Tab Zinc 20 mg", "bd then Cefuroxime"). A form or a device names
+no medicine beside one ("100 IU/ml pen"), but "Pen V", "Pen G" and "X-pen" are
+names. The fluid a medicine is given in is no part of its name and no order of
+its own ("Oxytocin 20 units in 1 L N/S", "Quinine 600 mg D/W"); any other fluid
+is ("IVF N/S 1 L alternate with D/S 1 L"). So is a fluid
+that something is added to ("N/S 1 L + 40 units oxytocin" is both), but up to
+100 ml added to a medicine only dilutes it ("Neb Salbutamol 2.5 mg + 2 ml
+N/S"). N/S, D/S, D/W and R/L are read as fluids, also without the slash beside
+a volume, a strength or "IVF", and NS, DNS, DW and RL when they are the whole
+name; so are D5W and 0.9% NaCl, and dextrose alone is dextrose water. A fluid
+used locally ("N/S nasal drops") is not the infusion, but two local uses of one
+fluid match, as do two strengths (dextrose 5% and 50%). The forms, makers and
+directions are lists: a word missing from them can add a warning (two medicines
+that share only an unusual note, such as ", hold if BP low") or lose one
+("Crushed Metformin 500 mg" and "Metformin 850 mg"), so no warning is never a
+promise that there is no repeat. Nor is a brand, a salt or another spelling
+matched ("Augmentin" and "Amoxiclav", "Losartan potassium" and "Losartan",
+"Frusemide" and "Furosemide"). A strength in mg, g, mcg, %, units, mmol,
+ampoules or vials straight after a "+", "&", "and", "with" or "plus" belongs to
+the medicine that follows it ("Paracetamol 120 mg/5 ml syrup + 500 mg
+amoxicillin"). Any other number there, and any number after a comma, starts a
+note on the medicine before it (", 1 tube", "with 3 ml saline"), which then
+counts with the note and without it. A number is set aside on its own: the word
+after it is kept, and a name such as B12 or D3 keeps its digits.
+Examples: "Amoxicillin 500 mg capsules" and "amoxicillin 250mg" match;
+"Codeine 30 paracetamol 500" and "Paracetamol 1 g" match (both hold
+paracetamol); "Amoxicillin-clavulanic acid" and "Amoxicillin" match;
+"Co-trimoxazole" and "Co-amoxiclav" do not; "Amoxicillin" and "Ampicillin" do
+not; "Vitamin B12 1000 mcg" and "Vitamin B6 50mg" do not; "Insulin 70/30
+mixtard" and "Insulin" do not (words after the last strength belong to the
+medicine before it, unless a "+" or an "and" stands before that strength).
 
 Refusals: `403 CONSENT_REQUIRED` when Identity refuses the read, or when the
 database does not allow this patient's records to be read here (so "no
@@ -9080,7 +9129,7 @@ Answer `200`:
     "demographics": { "patientId": "<uuid>", "fullName": "...", "firstName": "...", "lastName": "...", "dateOfBirth": "1990-01-01", "gender": "female" },
     "problems": { "items": [{ "id": "<uuid>", "encounterId": "<uuid>", "codeSystem": "ICD-10", "code": "B50.9", "display": "...", "clinicalStatus": "active", "verificationStatus": "confirmed", "onsetAt": null, "notes": null, "createdAt": "..." }], "more": false },
     "medications": { "items": [{ "id": "<uuid>", "encounterId": "<uuid>", "medicationDisplay": "...", "medicationCodeSystem": null, "medicationCode": null, "doseQuantity": "1", "doseUnit": "tablet", "routeCode": "oral", "frequency": "...", "instructions": "...", "startsOn": "2026-11-18", "endsOn": null, "status": "active", "createdAt": "...", "ownProgress": { "status": "dispensed", "receivedAt": "...", "dispensedAt": "...", "reversedAt": null } }], "more": false },
-    "allergies": { "recorded": [{ "source": "recorded", "id": "<uuid>", "substance": "...", "reaction": "...", "severity": "severe", "recordedHere": true, "recordedOn": "..." }], "patientReported": { "source": "patient_reported", "allergies": null, "updatedAt": null } },
+    "allergies": { "recorded": [{ "source": "recorded", "id": "<uuid>", "substance": "...", "reaction": "...", "severity": "severe", "recordedHere": true, "recordedOn": "..." }], "patientReported": { "source": "patient_reported", "allergies": null, "updatedAt": null, "fromOldHealthId": false } },
     "latestVitals": { "facilityId": "<uuid>", "measures": { "pulseBpm": { "value": 76, "recordedAt": "...", "vitalId": "<uuid>", "encounterId": "<uuid>", "corrected": false } } },
     "recentVisits": { "items": [{ "id": "<uuid>", "encounterNumber": "...", "encounterType": "ambulatory", "status": "in_progress", "startedAt": "...", "endedAt": null, "chiefComplaint": "...", "importedPaperRecords": false }], "more": false },
     "openLabRequests": { "items": [{ "id": "<uuid>", "encounterId": "<uuid>", "testCodeSystem": "HID-LAB", "testCode": "MP-SMEAR", "testDisplay": "...", "priority": "routine", "status": "active", "specimenTypeCode": null, "clinicalInformation": null, "createdAt": "...", "ownProgress": { "status": "received", "receivedAt": "...", "collectedAt": null, "lastResultAt": null }, "orderRoute": null }], "more": false },
