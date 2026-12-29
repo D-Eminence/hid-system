@@ -6,6 +6,8 @@ import {
 
 const request = {
   nin: '12345678901',
+  // QA item B1: every request names its side; the test and unavailable providers ignore it.
+  side: 'real' as const,
   claimedDemographics: {
     firstName: 'Amina',
     lastName: 'Okafor',

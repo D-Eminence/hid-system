@@ -16,6 +16,9 @@ import {
 import { ninStatusOf, patientHasVerifiedNinSql } from './nin-status';
 import { PostgresIdentityProvider } from './postgres-identity.provider';
 
+/** A real desk's seals (DESK_SEALS_SQL, QA item B1): resolve reads them for every provider. */
+const REAL_DESK_SEALS = { demo: false, qa_facility: false, qa_account: false, qa_ready: true };
+
 /**
  * ID-0 (Akos wave 1): "NIN Verified" / "NIN Not Verified" on staff answers,
  * and the NIN service breaker behind registration-capabilities.
@@ -96,7 +99,8 @@ describe('ID-0 NIN status', () => {
       const query = jest.fn(async () => ({ rows: [{ id: patientId, hid_code: 'HID-QX7K2M', first_name: 'Ada',
         last_name: 'Fictional', full_name: 'Ada Fictional', dob: '1991-04-05', gender: 'female', row_version: '3',
         nin_verified: false }] }));
-      const database = { withTransaction: jest.fn(async (_c: unknown, work: (c: unknown) => unknown) => work({ query })) };
+      const database = { withTransaction: jest.fn(async (_c: unknown, work: (c: unknown) => unknown) => work({ query })),
+        query: jest.fn(async () => ({ rows: [REAL_DESK_SEALS] })) };
       const provider = new PostgresIdentityProvider(database as never);
       await expect(provider.lookupExactHid('HID-QX7K2M', context)).resolves.toMatchObject({ id: patientId, ninVerified: false });
       const [sql] = query.mock.calls[0] as unknown as [string];
@@ -114,7 +118,8 @@ describe('ID-0 NIN status', () => {
         if (/from identity\.registration_case_candidates candidate join/.test(sql)) return { rows: [] };
         return { rows: [row] };
       });
-      const database = { withTransaction: jest.fn(async (_c: unknown, work: (c: unknown) => unknown) => work({ query })) };
+      const database = { withTransaction: jest.fn(async (_c: unknown, work: (c: unknown) => unknown) => work({ query })),
+        query: jest.fn(async () => ({ rows: [REAL_DESK_SEALS] })) };
       const audit = { recordWithClient: jest.fn(async () => undefined), record: jest.fn(async () => undefined) };
       return { service: new NinRegistrationService(database as never, audit as never, {} as never, {} as never, {} as never),
         statements };
@@ -260,7 +265,8 @@ describe('ID-0 NIN service breaker', () => {
       purpose: 'healthcare-operations' as const };
     function resolver(verify: jest.Mock) {
       const query = jest.fn(async () => ({ rows: [] }));
-      const database = { withTransaction: jest.fn(async (_c: unknown, work: (c: unknown) => unknown) => work({ query })) };
+      const database = { withTransaction: jest.fn(async (_c: unknown, work: (c: unknown) => unknown) => work({ query })),
+        query: jest.fn(async () => ({ rows: [REAL_DESK_SEALS] })) };
       const audit = { recordWithClient: jest.fn(async () => undefined), record: jest.fn(async () => undefined) };
       const protector = { lookup: jest.fn(() => 'a'.repeat(64)) };
       const breaker = new NinProviderBreaker();
@@ -316,7 +322,8 @@ describe('ID-0 NIN service breaker', () => {
 
     it('treats NIN checks switched off as a setting, not an outage', async () => {
       const query = jest.fn(async () => ({ rows: [] }));
-      const database = { withTransaction: jest.fn(async (_c: unknown, work: (c: unknown) => unknown) => work({ query })) };
+      const database = { withTransaction: jest.fn(async (_c: unknown, work: (c: unknown) => unknown) => work({ query })),
+        query: jest.fn(async () => ({ rows: [REAL_DESK_SEALS] })) };
       const audit = { recordWithClient: jest.fn(async () => undefined), record: jest.fn(async () => undefined) };
       const protector = { lookup: jest.fn(() => 'a'.repeat(64)) };
       const breaker = new NinProviderBreaker();
@@ -330,7 +337,7 @@ describe('ID-0 NIN service breaker', () => {
         expect(breaker.state()).toBe('closed');
       }
       // The same message as the provider's own, not "try again in a minute".
-      await expect(provider.verify({ nin: input.nin, claimedDemographics: input, correlationId: 'c' }))
+      await expect(provider.verify({ nin: input.nin, side: 'real', claimedDemographics: input, correlationId: 'c' }))
         .rejects.toMatchObject({ code: 'NIN_PROVIDER_UNAVAILABLE', message: 'NIN verification is not configured' });
       expect(verify).toHaveBeenCalledTimes(1);
       expect(warn).not.toHaveBeenCalled();
@@ -366,6 +373,7 @@ describe('ID-0 NIN service breaker', () => {
         withoutNin: { enabled: true, phoneRequiredUnlessChild: true,
           reasons: ['nin_service_unavailable', 'no_nin', 'not_carried', 'child', 'foreign_national'] },
         newPatientRegistrationRequiresNin: false,
+        enrollment: { enabled: true },
       });
     });
 

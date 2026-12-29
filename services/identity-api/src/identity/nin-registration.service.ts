@@ -13,8 +13,9 @@ import { assertSafeNinVerificationResult, implausibleClaimedDemographics, isNinC
   isNinCheckOwnFault, isNinCheckRefusedUnsent, isNinCheckStillRunning, isNinNotConfigured, isStoredNinAnswer,
   ninCheckNotStarted, ninCouldNotBeVerified, ninNotConfigured } from './nin-verification.provider';
 import { NIN_VERIFICATION_PROVIDER, type NinCheckOutcome, type NinCheckSettlement, type NinClaimedDemographics,
-  type NinVerificationProvider, type NinVerificationResult } from './nin.types';
+  type NinSide, type NinVerificationProvider, type NinVerificationResult } from './nin.types';
 import { NinProviderBreaker } from './nin-provider-breaker';
+import { declareNinSide, isNinSideMismatch, logNinSideMismatch } from './nin-side';
 import { ninStatusOf, patientHasVerifiedNinSql, type NinStatus } from './nin-status';
 import { QOREID_PROVIDER } from './qoreid-verification.types';
 import type { ApproveRegistrationCaseDto } from './dto/approve-registration-case.dto';
@@ -130,18 +131,119 @@ interface NinHolderRow extends QueryResultRow {
 }
 
 /**
- * 0098 G6 ("a demo account ... never causes a QoreID call"), 0123 G6q ("a QA
- * account consumes no QoreID quota") and 0123 D9 ("facility registration
- * needs a QoreID NIN check, refused for QA"): whether the desk's facility
- * ($1) or staff account ($2) is a member of the sealed demo or QA tenant,
- * through the helpers 0098 and 0123 grant Identity's runtime (security
- * definer; the members themselves are not readable). False for neither, and
- * for a null id. desk-nin-holder.integration.sql runs it word for word.
+ * The desk's seals (QA item B1, 0219; it replaces the sealed-tenant read): for
+ * the desk's facility ($1) and staff account ($2), through the helpers 0098
+ * and 0123 grant Identity's runtime (security definer; the members themselves
+ * are not readable) and pg_catalog:
+ * - demo: the facility or the account is in the sealed demo tenant (0098 G6:
+ *   its desks never cause a QoreID call);
+ * - qa_facility, qa_account: the facility and the account are in the sealed
+ *   QA tenant (0123; G2q keeps them equal);
+ * - qa_ready: 0219's three triggers are present and fire in Identity's own
+ *   sessions (enabled, 'O', or enabled always, 'A'; not disabled, 'D', and not
+ *   enabled for replication only, 'R', which fires only while
+ *   session_replication_role is replica), so a QA desk's patient is sealed in
+ *   the statement that writes it and every lookup is stored only under its
+ *   declared side.
+ * False for a null id. desk-nin-holder.integration.sql and
+ * qa-nin-qoreid-migration.integration.sql run it word for word.
  */
-export const SEALED_TENANT_SQL = `select coalesce(identity.sealed_demo_facility($1::uuid)
-           or identity.sealed_qa_facility($1::uuid)
-           or $2::uuid = any(identity.sealed_demo_ids('account'))
-           or $2::uuid = any(identity.sealed_qa_ids('account')), false) as sealed`;
+export const DESK_SEALS_SQL = `select coalesce(identity.sealed_demo_facility($1::uuid) or $2::uuid = any(identity.sealed_demo_ids('account')), false) as demo,
+       coalesce(identity.sealed_qa_facility($1::uuid), false) as qa_facility,
+       coalesce($2::uuid = any(identity.sealed_qa_ids('account')), false) as qa_account,
+       (select count(*) = 3 from pg_catalog.pg_trigger t
+         where (t.tgrelid, t.tgname) in (('identity.patients'::regclass, 'patients_sealed_qa_nin_registration'),
+                                         ('identity.patient_identifiers'::regclass, 'patient_identifiers_nin_lookup_side'),
+                                         ('identity.registration_cases'::regclass, 'registration_cases_nin_lookup_side'))
+           and t.tgenabled in ('O', 'A')) as qa_ready`;
+
+/**
+ * QA item B1: what the desk's seals mean for a NIN check. 'demo': the sealed
+ * demo tenant (no QoreID call); 'closed': a QA desk while 0219's triggers are
+ * not in place (refused as before); 'open': the side the desk's NIN lookups
+ * are keyed on, the QA side at a QA desk.
+ */
+export type DeskSeal = { kind: 'demo' } | { kind: 'closed' } | { kind: 'open'; side: NinSide };
+
+/**
+ * The seal from DESK_SEALS_SQL's row. Throws (so every caller fails closed)
+ * when the row is not four booleans, or reads a QA facility with a real
+ * account or the reverse (G2q makes that impossible: a fault).
+ */
+export function deskSealOf(row: unknown): DeskSeal {
+  const value = (typeof row === 'object' && row !== null ? row : {}) as Record<string, unknown>;
+  const { demo, qa_facility: qaFacility, qa_account: qaAccount, qa_ready: qaReady } = value;
+  if (typeof demo !== 'boolean' || typeof qaFacility !== 'boolean' || typeof qaAccount !== 'boolean'
+    || typeof qaReady !== 'boolean') {
+    throw new Error('The desk seal read gave no answer');
+  }
+  if (demo) return { kind: 'demo' };
+  if (qaFacility !== qaAccount) throw new Error('The desk seal read is inconsistent');
+  if (qaFacility) return qaReady ? { kind: 'open', side: 'sealed_qa' } : { kind: 'closed' };
+  return { kind: 'open', side: 'real' };
+}
+
+/**
+ * The side a desk's writes declare (0219's N5 and N6): the QA side at a QA
+ * facility (ready or not), the real side anywhere else (the sealed demo
+ * facility included: it is not the QA tenant).
+ */
+export function declaredSideOf(seal: DeskSeal): NinSide {
+  if (seal.kind === 'open') return seal.side;
+  return seal.kind === 'closed' ? 'sealed_qa' : 'real';
+}
+
+/**
+ * resolve's case (Identity's runtime, the desk's context). Its lookup is the
+ * desk's side's (0219's N6 checks the declaration).
+ * qa-nin-qoreid-migration.integration.sql runs it word for word.
+ */
+export const NIN_CASE_INSERT_SQL = `insert into identity.registration_cases (
+  id, facility_id, created_by_account_id, created_by_membership_id,
+  status, first_name, last_name, full_name, dob, gender,
+  nin_ciphertext, nin_lookup_hmac, nin_last4, nin_key_version,
+  verification_provider, verification_reference, verified_at,
+  idempotency_key, request_sha256, resolved_patient_id
+) values (
+  $1, $2, $3, $4, $5, $6, $7, $8, $9::date, $10,
+  $11, $12, $13, $14, $15, $16, $17, $18, $19, $20
+) returning id::text`;
+
+/** resolve's possible duplicates. qa-nin-qoreid-migration.integration.sql runs it word for word. */
+export const NIN_CASE_CANDIDATE_INSERT_SQL = `insert into identity.registration_case_candidates (case_id, patient_id, match_score, match_reasons)
+values ($1, $2, $3, $4::jsonb)`;
+
+/**
+ * approveNew's patient. No RETURNING: at a QA facility 0219's N4 seals the
+ * patient after its row is written, so the new row is not yet visible to the
+ * desk's registration read when the insert's own checks run (a RETURNING
+ * would fail closed there). qa-nin-qoreid-migration.integration.sql runs it
+ * word for word.
+ */
+export const NIN_REGISTRATION_PATIENT_INSERT_SQL = `insert into identity.patients (id, hid_code, first_name, last_name, full_name, dob, gender, status, source_system)
+values ($1, $2, $3, $4, $5, $6::date, $7, 'active', 'hid-nin-registration')`;
+
+/**
+ * approveNew's and linkExisting's NIN identifier, the case's lookup (0219's
+ * N5 checks the declaration against the patient).
+ * qa-nin-qoreid-migration.integration.sql runs it word for word.
+ */
+export const NIN_IDENTIFIER_INSERT_SQL = `insert into identity.patient_identifiers (
+  id, patient_id, identifier_type, value_ciphertext, lookup_hmac,
+  encryption_key_version, display_hint, verified, verified_at,
+  verification_provider, verification_reference, registration_case_id
+) values ($1, $2, 'nin', $3, $4, $5, $6, true, $7, $8, $9, $10)`;
+
+/** 0219: a NIN lookup and its declared side disagree (HID's fault): nothing was written. */
+function ninProtectionInconsistent(): DomainProblem {
+  return new DomainProblem(503, 'NIN_PROTECTION_UNAVAILABLE', 'NIN protection lookup is inconsistent');
+}
+
+/** 0219's N4 refused a NIN registration's patient at the sealed demo facility (unreachable in production). */
+function isNinRegistrationSealedFacility(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === '42501'
+    && 'message' in error && error.message === 'NIN_REGISTRATION_SEALED_FACILITY';
+}
 
 /** SX-10: one row of the registration-case list (never NIN digits). */
 interface CaseListRow extends RegistrationCaseRow {
@@ -241,16 +343,22 @@ export class NinRegistrationService {
     // (no desk fields, contract 43.0) needs no key.
     const deskFields = deskFieldsOf(input);
     if (deskFields) this.fieldProtector.assertConfigured();
-    let ninLookupHmac: string;
+    // QA item B1 (0219): the NIN's lookup on each side, and the request's digest on each. A replay is this
+    // facility's own case started by this account, so its stored digest is its side's and the two cannot be
+    // equal: the replay needs no seal read, and a real desk answers exactly as before whatever the seals say.
+    let realLookup: string;
+    let qaLookup: string;
     try {
-      ninLookupHmac = this.protector.lookup(input.nin);
+      realLookup = this.protector.lookup(input.nin, 'real');
+      qaLookup = this.protector.lookup(input.nin, 'sealed_qa');
     } catch (error) {
       await this.auditFailure(context, 'identity.nin.protect', error);
       throw error;
     }
-    const requestSha256 = ninResolutionRequestDigest(input, ninLookupHmac);
+    // Both digests bind to a keyed lookup HMAC, never to the raw NIN (apps/web's identity contract check).
+    const digests = [realLookup, qaLookup].map((ninLookupHmac) => ninResolutionRequestDigest(input, ninLookupHmac));
     const replay = await this.database.withTransaction(context, async (client) => {
-      const row = await this.findByIdempotency(client, context, idempotencyKey, requestSha256);
+      const row = await this.findByIdempotency(client, context, idempotencyKey, digests);
       return row ? this.auditAndProject(client, context, row, 'identity.nin.resolve.replay') : null;
     });
     if (replay) return replay;
@@ -298,28 +406,34 @@ export class NinRegistrationService {
       throw error;
     }
 
-    // 0098 G6, 0123 G6q and D9: a desk of the sealed demo or QA tenant never
-    // causes a QoreID call. Both seals relied on QoreID's quota refusing
-    // their accounts, and the desk's QoreID check takes no quota (Q109), so
-    // the desk asks the seals itself, before anything else is read or sent:
-    // for a sealed facility or account NIN checks are off, as they were
-    // before Q108 ("not configured"; the holder read, 0137's guard and its
-    // stored answers are never reached, the breaker is not touched). A seal
-    // that cannot be read fails closed: "cannot be started", nothing sent.
-    if (this.provider.name === QOREID_PROVIDER) {
-      let sealed: boolean;
-      try {
-        sealed = await this.sealedTenant(context.facilityId, context.actor.accountId);
-      } catch (error) {
-        await this.auditFailure(context, 'identity.nin.verify', error, { providerCalled: false });
-        throw ninCheckNotStarted();
-      }
-      if (sealed) {
-        const error = ninNotConfigured();
-        await this.auditFailure(context, 'identity.nin.verify', error, { providerCalled: false, sealedTenant: true });
-        throw error;
-      }
+    // 0098 G6 and QA item B1 (0219): the desk's seals, read here for every
+    // check (where the demo and QA refusal was read before). The desk's QoreID
+    // check takes no quota (Q109), so the desk asks the seals itself, before
+    // anything else is read or sent. A desk of the sealed demo tenant never
+    // causes a QoreID call: "not configured" (the holder read, 0137's guard
+    // and its stored answers are never reached, the breaker is not touched);
+    // the test provider, which sends nothing, goes on there as before. A QA
+    // desk checks like a real desk, on the QA side (owner, 7 December 2026:
+    // "QA NIN B"), once 0219's triggers are in place, and is "not configured"
+    // while they are not. A seal that cannot be read, or reads a QA facility
+    // with a real account, fails closed: "cannot be started", nothing sent.
+    let seal: DeskSeal;
+    try {
+      seal = await this.deskSeal(context.facilityId, context.actor.accountId);
+    } catch (error) {
+      await this.auditFailure(context, 'identity.nin.verify', error, { providerCalled: false });
+      throw ninCheckNotStarted();
     }
+    if (seal.kind === 'closed' || (seal.kind === 'demo' && this.provider.name === QOREID_PROVIDER)) {
+      const error = ninNotConfigured();
+      await this.auditFailure(context, 'identity.nin.verify', error, { providerCalled: false, sealedTenant: true });
+      throw error;
+    }
+    const side: NinSide = seal.kind === 'open' ? seal.side : 'real';
+    const ninLookupHmac = side === 'sealed_qa' ? qaLookup : realLookup;
+    const requestSha256 = side === 'sealed_qa' ? digests[1] : digests[0];
+    // The QA side's audit rows say so; a real desk's keep exactly their keys.
+    const sideDetails = side === 'sealed_qa' ? { sealedQa: true as const } : {};
 
     // Q110: a NIN on a Health ID keeps its checked answer with the record,
     // and the record is the answer. A NIN an active patient holds verified
@@ -343,34 +457,38 @@ export class NinRegistrationService {
         resourceType: 'registration-case',
         outcome: 'success',
         purposeOfUse: context.purposeOfUse,
-        details: { provider: verification.provider, ninCheck: 'match', providerCalled: false, healthIdRecord: true },
+        details: { provider: verification.provider, ninCheck: 'match', providerCalled: false, healthIdRecord: true,
+          ...sideDetails },
       });
     } else if (onHealthId) {
       // The desk's "does not match" from the record: nothing is sent, kept
       // or written, and the breaker is not asked.
       throw await this.ninNotVerified(context, onHealthId.provider, 'name_mismatch',
-        { providerCalled: false, healthIdRecord: true });
+        { providerCalled: false, healthIdRecord: true, ...sideDetails });
     } else {
-      verification = await this.verifyWithProvider(input, claimedDemographics, context);
+      verification = await this.verifyWithProvider(input, claimedDemographics, context, side);
     }
 
     const caseId = randomUUID();
     let protectedNin: ProtectedNin;
     try {
-      protectedNin = this.protector.protect(input.nin, caseId);
+      protectedNin = this.protector.protect(input.nin, caseId, side);
     } catch (error) {
       await this.auditFailure(context, 'identity.nin.protect', error);
       throw error;
     }
+    // Also a side slip: the case's lookup is the one the check and the holder read used.
     if (protectedNin.lookupHmac !== ninLookupHmac) {
-      throw new DomainProblem(503, 'NIN_PROTECTION_UNAVAILABLE', 'NIN protection lookup is inconsistent');
+      throw ninProtectionInconsistent();
     }
     const contact = deskFields ? this.protectContact(caseId, deskFields) : null;
     const statedHid = deskFields?.hasExistingHealthId && input.existingHealthId ? input.existingHealthId : null;
     try {
       return await this.database.withTransaction(context, async (client) => {
-      const replay = await this.findByIdempotency(client, context, idempotencyKey, requestSha256);
+      const replay = await this.findByIdempotency(client, context, idempotencyKey, digests);
       if (replay) return this.auditAndProject(client, context, replay, 'identity.nin.resolve.replay');
+      // 0219's N6: the case's lookup is stored under the side it was keyed on.
+      await declareNinSide(client, side);
 
       const existing = await client.query<{
         patient_id: string;
@@ -410,16 +528,7 @@ export class NinRegistrationService {
         ? 'resolved_existing_identity'
         : candidates.length > 0 ? 'review_required' : 'pending_new_identity_approval';
       const inserted = await client.query<{ id: string }>(
-        `insert into identity.registration_cases (
-           id, facility_id, created_by_account_id, created_by_membership_id,
-           status, first_name, last_name, full_name, dob, gender,
-           nin_ciphertext, nin_lookup_hmac, nin_last4, nin_key_version,
-           verification_provider, verification_reference, verified_at,
-           idempotency_key, request_sha256, resolved_patient_id
-         ) values (
-           $1, $2, $3, $4, $5, $6, $7, $8, $9::date, $10,
-           $11, $12, $13, $14, $15, $16, $17, $18, $19, $20
-         ) returning id::text`,
+        NIN_CASE_INSERT_SQL,
         [
           caseId,
           context.facilityId,
@@ -456,8 +565,7 @@ export class NinRegistrationService {
       }
       for (const candidate of candidates) {
         await client.query(
-          `insert into identity.registration_case_candidates (case_id, patient_id, match_score, match_reasons)
-           values ($1, $2, $3, $4::jsonb)`,
+          NIN_CASE_CANDIDATE_INSERT_SQL,
           [caseId, candidate.patientId, candidate.score, JSON.stringify(candidate.reasons)],
         );
       }
@@ -504,15 +612,20 @@ export class NinRegistrationService {
           matchedExistingIdentity: Boolean(existingPatient),
           contactRecorded: Boolean(contact),
           statedHealthId: statedOutcome,
+          ...sideDetails,
         },
       });
       const row = await this.loadCase(client, caseId);
       return this.project(row);
       });
     } catch (error) {
+      if (isNinSideMismatch(error)) {
+        logNinSideMismatch('resolve', context.correlationId);
+        throw ninProtectionInconsistent();
+      }
       if (isConstraintViolation(error, 'registration_cases_facility_id_created_by_account_id_idempotency_key_key')) {
         return this.database.withTransaction(context, async (client) => {
-          const concurrentReplay = await this.findByIdempotency(client, context, idempotencyKey, requestSha256);
+          const concurrentReplay = await this.findByIdempotency(client, context, idempotencyKey, digests);
           if (!concurrentReplay) throw error;
           return this.auditAndProject(client, context, concurrentReplay, 'identity.nin.resolve.replay');
         });
@@ -678,18 +791,19 @@ export class NinRegistrationService {
           }
           const existing = await client.query('select 1 from identity.patient_identifiers where identifier_type = \'nin\' and lookup_hmac = $1 and verified and revoked_at is null limit 1', [row.nin_lookup_hmac]);
           if ((existing.rowCount ?? 0) > 0) throw new ConflictException('This NIN is already linked to a canonical patient');
+          // QA item B1 (0219): the desk's seals, read in this transaction. At a QA facility 0219's N4 makes the
+          // patient below a sealed QA patient in its own insert statement (no RETURNING: see the statement); the
+          // identifier is stored under the case's side, declared first (N5).
+          const side = declaredSideOf(deskSealOf((await client.query(DESK_SEALS_SQL,
+            [context.facilityId ?? null, context.actor.accountId ?? null])).rows[0]));
           const patientId = randomUUID();
           await client.query(
-            `insert into identity.patients (id, hid_code, first_name, last_name, full_name, dob, gender, status, source_system)
-             values ($1, $2, $3, $4, $5, $6::date, $7, 'active', 'hid-nin-registration')`,
+            NIN_REGISTRATION_PATIENT_INSERT_SQL,
             [patientId, candidateHid, row.first_name, row.last_name, row.full_name, row.dob, row.gender],
           );
+          await declareNinSide(client, side);
           await client.query(
-            `insert into identity.patient_identifiers (
-               id, patient_id, identifier_type, value_ciphertext, lookup_hmac,
-               encryption_key_version, display_hint, verified, verified_at,
-               verification_provider, verification_reference, registration_case_id
-             ) values ($1, $2, 'nin', $3, $4, $5, $6, true, $7, $8, $9, $10)`,
+            NIN_IDENTIFIER_INSERT_SQL,
             [randomUUID(), patientId, row.nin_ciphertext, row.nin_lookup_hmac, row.nin_key_version, `****${row.nin_last4}`, row.verified_at, row.verification_provider, row.verification_reference, caseId],
           );
           await client.query(
@@ -737,6 +851,13 @@ export class NinRegistrationService {
         if (isConstraintViolation(error, 'patient_identifiers_lookup_uq')) {
           throw new DomainProblem(409, 'NIN_ALREADY_LINKED', 'This verified identity is already linked to a canonical patient');
         }
+        if (isNinSideMismatch(error)) {
+          logNinSideMismatch('approve-new', context.correlationId);
+          throw ninProtectionInconsistent();
+        }
+        if (isNinRegistrationSealedFacility(error)) {
+          throw new DomainProblem(403, 'NIN_REGISTRATION_NOT_AVAILABLE', 'NIN registration is off at this facility.');
+        }
         throw error;
       }
     });
@@ -758,6 +879,12 @@ export class NinRegistrationService {
       const code = error && typeof error === 'object' && 'code' in error ? error.code : null;
       if (code === '23505' || code === '23514' || code === '40001') {
         throw new DomainProblem(409, 'PATIENT_ENROLLMENT_CONFLICT', 'Registration or account state changed; review this case before retrying');
+      }
+      // QA item B1 (0219's N3): no app login at a QA facility's desk, nor for a QA patient at any desk.
+      if (code === '42501' && error && typeof error === 'object' && 'message' in error
+        && error.message === 'PATIENT_ENROLLMENT_SEALED_FACILITY') {
+        throw new DomainProblem(403, 'PATIENT_ENROLLMENT_NOT_AVAILABLE',
+          'QA test patients can\'t be given an app login at the desk.');
       }
       if (code === '42501') throw new DomainProblem(403, 'PATIENT_ENROLLMENT_DENIED', 'Patient enrollment is not authorized');
       if (code === 'P0002') throw new DomainProblem(404, 'REGISTRATION_CASE_NOT_FOUND', 'Registration case was not found');
@@ -789,12 +916,11 @@ export class NinRegistrationService {
         if ((candidate.rowCount ?? 0) === 0) throw new DomainProblem(409, 'PATIENT_NOT_A_REVIEW_CANDIDATE', 'The selected patient was not a reviewed candidate');
         const existing = await client.query('select 1 from identity.patient_identifiers where identifier_type = \'nin\' and lookup_hmac = $1 and verified and revoked_at is null limit 1', [row.nin_lookup_hmac]);
         if ((existing.rowCount ?? 0) > 0) throw new ConflictException('This NIN is already linked to a canonical patient');
+        // QA item B1 (0219's N5): the identifier is stored under the case's side, declared in this transaction.
+        await declareNinSide(client, declaredSideOf(deskSealOf((await client.query(DESK_SEALS_SQL,
+          [context.facilityId ?? null, context.actor.accountId ?? null])).rows[0])));
         await client.query(
-          `insert into identity.patient_identifiers (
-             id, patient_id, identifier_type, value_ciphertext, lookup_hmac,
-             encryption_key_version, display_hint, verified, verified_at,
-             verification_provider, verification_reference, registration_case_id
-           ) values ($1, $2, 'nin', $3, $4, $5, $6, true, $7, $8, $9, $10)`,
+          NIN_IDENTIFIER_INSERT_SQL,
           [randomUUID(), input.patientId, row.nin_ciphertext, row.nin_lookup_hmac, row.nin_key_version, `****${row.nin_last4}`, row.verified_at, row.verification_provider, row.verification_reference, caseId],
         );
         await client.query(
@@ -839,6 +965,10 @@ export class NinRegistrationService {
     } catch (error) {
       if (isConstraintViolation(error, 'patient_identifiers_lookup_uq')) {
         throw new DomainProblem(409, 'NIN_ALREADY_LINKED', 'This verified identity is already linked to a canonical patient');
+      }
+      if (isNinSideMismatch(error)) {
+        logNinSideMismatch('link-existing', context.correlationId);
+        throw ninProtectionInconsistent();
       }
       throw error;
     }
@@ -923,12 +1053,13 @@ export class NinRegistrationService {
    * behind the breaker. Returns a match; any other answer is thrown.
    */
   private async verifyWithProvider(input: ResolveNinDto, claimedDemographics: NinClaimedDemographics,
-    context: DataAccessContext): Promise<NinVerificationResult> {
-    const verification = await this.checkWithProvider(input.nin, claimedDemographics, context);
+    context: DataAccessContext, side: NinSide): Promise<NinVerificationResult> {
+    const verification = await this.checkWithProvider(input.nin, claimedDemographics, context, side);
+    const sideDetails = side === 'sealed_qa' ? { sealedQa: true as const } : {};
     if (!verification.verified) {
       const ninCheck = verification.outcome === 'name_mismatch' ? 'name_mismatch' : 'no_match';
       throw await this.ninNotVerified(context, verification.provider, ninCheck,
-        verification.stored ? { storedAnswer: true } : {});
+        { ...(verification.stored ? { storedAnswer: true as const } : {}), ...sideDetails });
     }
     // Q108: every NIN check is audited on its own, before the case is
     // written, so a charged check that matched is on record even when the
@@ -946,7 +1077,7 @@ export class NinRegistrationService {
       outcome: 'success',
       purposeOfUse: context.purposeOfUse,
       details: { provider: verification.provider, ninCheck: 'match',
-        ...(verification.stored ? { storedAnswer: true } : {}) },
+        ...(verification.stored ? { storedAnswer: true } : {}), ...sideDetails },
     });
     return verification;
   }
@@ -959,7 +1090,7 @@ export class NinRegistrationService {
    * breaker as D4 says. resolve's and ID-6's (checkNinForLink) checks.
    */
   private async checkWithProvider(nin: string, claimedDemographics: NinClaimedDemographics,
-    context: DataAccessContext): Promise<NinVerificationResult> {
+    context: DataAccessContext, side: NinSide): Promise<NinVerificationResult> {
     let verification: NinVerificationResult;
     try {
       // ID-0: while the NIN service breaker is tripped, no check is sent.
@@ -994,6 +1125,7 @@ export class NinRegistrationService {
     try {
       verification = await this.provider.verify({
         nin,
+        side,
         claimedDemographics,
         correlationId: context.correlationId,
         onSettled,
@@ -1071,9 +1203,15 @@ export class NinRegistrationService {
    * resolve. Details that cannot be anyone's are answered "not matched"
    * without a (charged) check. `holderPatientId` is the record that holds
    * the NIN under Q110, for the caller's audit only.
+   *
+   * QA item B1 (0219): `seal` is the desk's seals, which the link read in
+   * its precheck's transaction (the precheck's answers depend on the side,
+   * so it is read first); `ninLookupHmac` is the seal's side's lookup. The
+   * sealed demo tenant's desk (QoreID) and a QA desk before 0219 are "not
+   * configured"; a QA desk with 0219 checks on the QA side.
    */
   async checkNinForLink(nin: string, ninLookupHmac: string, claimed: NinClaimedDemographics,
-    context: DataAccessContext): Promise<NinLinkCheck> {
+    context: DataAccessContext, seal: DeskSeal): Promise<NinLinkCheck> {
     if (this.provider.name === 'deferred') {
       const error = new DomainProblem(503, 'NIN_PROVIDER_DEFERRED', 'NIN verification is deferred for this staging environment');
       await this.auditFailure(context, 'identity.nin.verify', error, { providerCalled: false });
@@ -1096,27 +1234,21 @@ export class NinRegistrationService {
       await this.auditFailure(context, 'identity.nin.verify', error, { providerCalled: false });
       throw error;
     }
-    if (this.provider.name === QOREID_PROVIDER) {
-      let sealed: boolean;
-      try {
-        sealed = await this.sealedTenant(context.facilityId, context.actor.accountId);
-      } catch (error) {
-        await this.auditFailure(context, 'identity.nin.verify', error, { providerCalled: false });
-        throw ninCheckNotStarted();
-      }
-      if (sealed) {
-        const error = ninNotConfigured();
-        await this.auditFailure(context, 'identity.nin.verify', error, { providerCalled: false, sealedTenant: true });
-        throw error;
-      }
+    // 0098 G6: no QoreID call from the sealed demo tenant's desk (the test provider, which sends nothing, goes on
+    // there as before); a QA desk before 0219 is refused as before.
+    if (seal.kind === 'closed' || (seal.kind === 'demo' && this.provider.name === QOREID_PROVIDER)) {
+      const error = ninNotConfigured();
+      await this.auditFailure(context, 'identity.nin.verify', error, { providerCalled: false, sealedTenant: true });
+      throw error;
     }
+    const side: NinSide = seal.kind === 'open' ? seal.side : 'real';
     const onHealthId = await this.ninOnHealthId(context, ninLookupHmac, claimed);
     if (onHealthId) {
       return { verified: onHealthId.verification !== undefined,
         outcome: onHealthId.verification ? 'match' : 'name_mismatch', providerCalled: false, stored: false,
         healthIdRecord: true, holderPatientId: onHealthId.patientId };
     }
-    const verification = await this.checkWithProvider(nin, claimed, context);
+    const verification = await this.checkWithProvider(nin, claimed, context, side);
     return { verified: verification.verified,
       outcome: verification.outcome ?? (verification.verified ? 'match' : 'no_match'),
       providerCalled: !verification.stored, stored: verification.stored === true, healthIdRecord: false,
@@ -1124,17 +1256,13 @@ export class NinRegistrationService {
   }
 
   /**
-   * 0098 G6, 0123 G6q and D9: true when the facility or the staff account is
-   * a member of the sealed demo or QA tenant, whose desks make no QoreID
-   * call (SEALED_TENANT_SQL). Throws when the seal gives no answer, so a
-   * caller fails closed.
+   * 0098 G6 and QA item B1 (0219): the desk's seals (DESK_SEALS_SQL), read
+   * outside any transaction. Throws when the read gives no usable answer, so
+   * a caller fails closed.
    */
-  async sealedTenant(facilityId: string | undefined, accountId: string | undefined): Promise<boolean> {
-    const result = await this.database.query<{ sealed: unknown }>(SEALED_TENANT_SQL,
-      [facilityId ?? null, accountId ?? null]);
-    const sealed = result?.rows?.[0]?.sealed;
-    if (typeof sealed !== 'boolean') throw new Error('The sealed tenant read gave no answer');
-    return sealed;
+  async deskSeal(facilityId: string | undefined, accountId: string | undefined): Promise<DeskSeal> {
+    const result = await this.database.query<QueryResultRow>(DESK_SEALS_SQL, [facilityId ?? null, accountId ?? null]);
+    return deskSealOf(result?.rows?.[0]);
   }
 
   /** The active patient who holds this NIN verified and not revoked, with that check's evidence. */
@@ -1224,7 +1352,7 @@ export class NinRegistrationService {
    * record whose name or date of birth is not the desk's.
    */
   private async ninNotVerified(context: DataAccessContext, provider: string, ninCheck: 'no_match' | 'name_mismatch',
-    extra: { storedAnswer?: true; providerCalled?: false; healthIdRecord?: true } = {}): Promise<DomainProblem> {
+    extra: { storedAnswer?: true; providerCalled?: false; healthIdRecord?: true; sealedQa?: true } = {}): Promise<DomainProblem> {
     await this.audit.record({
       correlationId: context.correlationId,
       actorType: 'staff',
@@ -1244,7 +1372,8 @@ export class NinRegistrationService {
       : ninCouldNotBeVerified();
   }
 
-  private async findByIdempotency(client: PoolClient, context: DataAccessContext, key: string, digest: string) {
+  /** The case this facility's account started under the key; its stored digest must be one of `digests`. */
+  private async findByIdempotency(client: PoolClient, context: DataAccessContext, key: string, digests: string[]) {
     const result = await client.query<RegistrationCaseRow>(
       `${CASE_SELECT}
        where registration.facility_id = $1
@@ -1259,7 +1388,8 @@ export class NinRegistrationService {
       `select request_sha256 from identity.registration_cases where id = $1`,
       [row.id],
     );
-    if (digestResult.rows[0]?.request_sha256 !== digest) {
+    const stored = digestResult.rows[0]?.request_sha256;
+    if (typeof stored !== 'string' || !digests.includes(stored)) {
       throw new DomainProblem(409, 'IDEMPOTENCY_KEY_REUSED', 'Idempotency-Key was already used with a different request');
     }
     return row;

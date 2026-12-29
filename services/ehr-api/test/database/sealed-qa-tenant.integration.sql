@@ -41,7 +41,9 @@
 --      share, the order directory and send, the share directory, share
 --      invitation acceptance, and identity.patients' registration read by
 --      Health ID and by name;
---   5. QA-only rules: no platform role, no QoreID quota, no phone; share
+--   5. QA-only rules: no platform role; QoreID quota only for a QA
+--      account's own CAC check and its own NIN check with the QA side
+--      declared (0219, QA item B1), nothing else; no phone; share
 --      invitations, email change and emergency contacts (the check C and
 --      G7q) to the owner's domain only; the demo branch of C keeps its three
 --      exact mailboxes (patientdemo1@ and patientdemo2@ now), and a demo
@@ -1254,22 +1256,39 @@ select pg_temp.assert('a QA account holds no platform role (owner SQL)',
   and pg_temp.try($q$insert into auth.account_roles (id, account_id, role_code, scope_type, grant_reason)
     values (gen_random_uuid(), 'c0a00008-0000-4000-8000-000000000001', 'support_admin', 'platform',
       'Owner SQL platform role')$q$) = '42501 SEALED_QA_PLATFORM_ROLE_REFUSED');
-select pg_temp.assert('a QA account consumes no QoreID quota (owner SQL; a real account''s row is accepted, undone)',
-  pg_temp.try($q$insert into platform.qoreid_quota_counters (operation, scope_type, scope_id, bucket_period,
-    bucket_start, attempt_count) values ('existing_cac', 'account', 'c0a00003-0000-4000-8000-000000000006', 'day',
+-- 0219 (QA item B1) lifts G6q for a QA account's own CAC check and its own NIN check with the QA side declared.
+select pg_temp.assert('a QA account''s QoreID quota (owner SQL; the admitted rows and a real account''s are undone): '
+    || 'its CAC check admitted; application CAC and connection tests refused; a NIN check with no side declared '
+    || 'refused as a side mismatch',
+  pg_temp.value_of($q$with written as (insert into platform.qoreid_quota_counters (operation, scope_type, scope_id,
+    bucket_period, bucket_start, attempt_count) values ('existing_cac', 'account', 'c0a00003-0000-4000-8000-000000000006',
+    'day', date_trunc('day', clock_timestamp()), 1) returning 1) select count(*)::text from written$q$) = '1'
+  and pg_temp.try($q$insert into platform.qoreid_quota_counters (operation, scope_type, scope_id, bucket_period,
+    bucket_start, attempt_count) values ('application_cac', 'account', 'c0a00003-0000-4000-8000-000000000006', 'day',
+    date_trunc('day', clock_timestamp()), 1)$q$) = '42501 QOREID_QUOTA_PERMISSION_DENIED'
+  and pg_temp.try($q$insert into platform.qoreid_quota_counters (operation, scope_type, scope_id, bucket_period,
+    bucket_start, attempt_count) values ('connection_test', 'account', 'c0a00003-0000-4000-8000-000000000006', 'day',
     date_trunc('day', clock_timestamp()), 1)$q$) = '42501 QOREID_QUOTA_PERMISSION_DENIED'
   and pg_temp.try($q$insert into platform.qoreid_quota_counters (operation, scope_type, scope_id, bucket_period,
     bucket_start, attempt_count) values ('patient_nin', 'account', 'c0a00008-0000-4000-8000-000000000002', 'hour',
-    date_trunc('hour', clock_timestamp()), 1)$q$) = '42501 QOREID_QUOTA_PERMISSION_DENIED'
+    date_trunc('hour', clock_timestamp()), 1)$q$) = '42501 QOREID_QUOTA_SIDE_MISMATCH'
   and pg_temp.value_of($q$with written as (insert into platform.qoreid_quota_counters (operation, scope_type, scope_id,
     bucket_period, bucket_start, attempt_count) values ('existing_cac', 'account', 'a1230003-0000-4000-8000-000000000001',
     'day', date_trunc('day', clock_timestamp()), 1) returning 1) select count(*)::text from written$q$) = '1');
-delete from platform.qoreid_quota_counters where scope_id = 'a1230003-0000-4000-8000-000000000001';
+delete from platform.qoreid_quota_counters
+ where scope_id in ('a1230003-0000-4000-8000-000000000001', 'c0a00003-0000-4000-8000-000000000006');
 set local role hid_identity_api_runtime;
 select pg_temp.as_qa_patient(1);
-select pg_temp.assert('a QA patient''s NIN check consumes no QoreID quota',
+select pg_temp.assert('a QA patient''s NIN check with no side declared (an older Identity) consumes no QoreID quota',
   pg_temp.try($q$select platform.consume_qoreid_quota('patient_nin', null, 'a123000b-0000-4000-8000-000000000021', null, null)$q$)
-    = '42501 QOREID_QUOTA_PERMISSION_DENIED');
+    = '42501 QOREID_QUOTA_SIDE_MISMATCH');
+-- 0219: with the QA side declared (as Identity declares it for a QA patient), the check is charged as a real
+-- patient's (undone).
+savepoint qa_nin_quota;
+select pg_temp.assert('a QA patient''s NIN check with the QA side declared is charged',
+  pg_temp.try($q$select set_config('hid.nin_lookup_side', 'sealed_qa', true),
+    platform.consume_qoreid_quota('patient_nin', null, 'a123000b-0000-4000-8000-000000000021', null, null)$q$) = 'ok');
+rollback to savepoint qa_nin_quota;
 select pg_temp.assert('a QA patient never holds a phone',
   pg_temp.try($q$select * from identity.change_my_phone('patient:c0a00008-0000-4000-8000-000000000001',
     'a123000b-0000-4000-8000-000000000021', gen_random_uuid(), repeat('d', 64), array[]::char(64)[],
@@ -1415,7 +1434,8 @@ select pg_temp.assert('the one QA contact added is the checked address, now remo
   = array['email|deactivated']);
 rollback to savepoint contact_probe;
 reset role;
-select pg_temp.assert('no QA counter, no phone, no contact outside the owner''s domain',
+select pg_temp.assert('no QA counter left (the rows 0219 admits were undone; none for an operation G6q still refuses), '
+    || 'no phone, no contact outside the owner''s domain',
   not exists (select 1 from platform.qoreid_quota_counters counter
                where counter.scope_type = 'account' and identity.sealed_qa_account(counter.scope_id))
   and not exists (select 1 from identity.patient_contact_changes change_row

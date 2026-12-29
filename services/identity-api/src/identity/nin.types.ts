@@ -5,8 +5,18 @@ export interface NinClaimedDemographics {
   gender?: string;
 }
 
+/**
+ * QA item B1 (0219): which side a NIN's lookup is keyed on. 'real' is every
+ * real facility, patient and sign-up (today's lookup, byte for byte);
+ * 'sealed_qa' is the sealed QA tenant's own key, so a NIN checked at QA never
+ * answers a real desk and a real record never answers QA.
+ */
+export type NinSide = 'real' | 'sealed_qa';
+
 export interface NinVerificationRequest {
   nin: string;
+  /** QA item B1: the side the NIN's lookup is keyed on (the desk's seal). */
+  side: NinSide;
   claimedDemographics: NinClaimedDemographics;
   correlationId: string;
   /**

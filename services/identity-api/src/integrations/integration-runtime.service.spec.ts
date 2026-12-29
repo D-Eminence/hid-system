@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { DomainProblem } from '../common/problem';
 import type { DatabaseService } from '../database/database.service';
 import { IntegrationRuntimeService } from './integration-runtime.service';
@@ -57,10 +58,39 @@ describe('provider runtime decisions', () => {
     const database = { withSystemTransaction: jest.fn(async (_correlation, work) => work({ query })) };
     const service = new IntegrationRuntimeService(database as unknown as DatabaseService);
     await service.consumePatientQuota('quota-test-correlation', 'patient:one',
-      'a0000000-0000-4000-8000-000000000003');
+      'a0000000-0000-4000-8000-000000000003', 'real');
     expect(query.mock.calls[0]?.[1]).toEqual(['patient:one']);
-    expect(query.mock.calls[1]?.[1]).toEqual(['patient_nin', null,
+    // QA item B1 (0219): the side is declared in the quota's own transaction, before the charge.
+    expect(query.mock.calls[1]).toEqual(["select set_config('hid.nin_lookup_side', $1, true)", ['real']]);
+    expect(query.mock.calls[2]?.[1]).toEqual(['patient_nin', null,
       'a0000000-0000-4000-8000-000000000003', null, null]);
+  });
+
+  it('declares the QA side for a QA patient, and answers a side the account refuses 503 with a log, not 403', async () => {
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const mismatch = Object.assign(new Error('QOREID_QUOTA_SIDE_MISMATCH'), { code: '42501' });
+    const query = jest.fn(async (sql: string) => {
+      if (sql.includes('consume_qoreid_quota')) throw mismatch;
+      return { rows: [] };
+    });
+    const database = { withSystemTransaction: jest.fn(async (_correlation, work) => work({ query })) };
+    const service = new IntegrationRuntimeService(database as unknown as DatabaseService);
+    await expect(service.consumePatientQuota('quota-test-qa', 'patient:qa',
+      'a0000000-0000-4000-8000-000000000005', 'sealed_qa')).rejects.toEqual(
+      new DomainProblem(503, 'PATIENT_NIN_BINDING_UNAVAILABLE', 'Patient NIN binding is temporarily unavailable'));
+    expect(query.mock.calls[1]).toEqual(["select set_config('hid.nin_lookup_side', $1, true)", ['sealed_qa']]);
+    expect(error).toHaveBeenCalledWith({ event: 'nin-side-mismatch', where: 'patient-quota',
+      correlationId: 'quota-test-qa' });
+    // Any other refusal of the quota is 403 as before.
+    const denied = Object.assign(new Error('QOREID_QUOTA_PERMISSION_DENIED'), { code: '42501' });
+    const deniedQuery = jest.fn(async (sql: string) => {
+      if (sql.includes('consume_qoreid_quota')) throw denied;
+      return { rows: [] };
+    });
+    await expect(new IntegrationRuntimeService({ withSystemTransaction: jest.fn(async (_c, work) =>
+      work({ query: deniedQuery })) } as unknown as DatabaseService).consumePatientQuota('quota-test-qa', 'patient:qa',
+      'a0000000-0000-4000-8000-000000000005', 'real')).rejects.toEqual(
+      new DomainProblem(403, 'PERMISSION_DENIED', 'Verification is not permitted'));
   });
 
   it('charges an accountless CAC lookup only by application, keyed network digest and the platform daily cap', async () => {

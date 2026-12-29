@@ -9,7 +9,10 @@ import { FacilityProfileDto, facilityProfileForDatabase } from './dto/facility-p
 import { StartProviderEnrollmentDto } from './dto/provider-enrollment.dto';
 import { ResolveNinDto } from './dto/resolve-nin.dto';
 import { FacilityProfileService, facilityProfileProblem, facilityProfileVersion } from './facility-profile.service';
-import { ninResolutionRequestDigest, NinRegistrationService } from './nin-registration.service';
+import { DESK_SEALS_SQL, ninResolutionRequestDigest, NinRegistrationService } from './nin-registration.service';
+
+/** A real desk's seals (DESK_SEALS_SQL, QA item B1). */
+const REAL_DESK_SEALS = { demo: false, qa_facility: false, qa_account: false, qa_ready: true };
 
 /**
  * 0114: the sign-up, setup wizard and registration desk fields Health ID now
@@ -255,6 +258,7 @@ describe('the registration desk fields (0114)', () => {
       const statements: Array<{ sql: string; values: unknown[] }> = [];
       const client = {
         query: jest.fn(async (sql: string, values: unknown[] = []) => {
+          if (sql === DESK_SEALS_SQL) return { rows: [REAL_DESK_SEALS] };
           statements.push({ sql: sql.replace(/\s+/g, ' ').trim(), values });
           if (sql.includes('registration.idempotency_key = $3')) return { rows: [] };
           if (sql.includes('identifier.lookup_hmac = $1') && sql.includes('identifier.verification_reference')) {
@@ -282,7 +286,8 @@ describe('the registration desk fields (0114)', () => {
           return { rows: [], rowCount: 1 };
         }),
       };
-      const database = { withTransaction: jest.fn(async (_c: unknown, work: (c: unknown) => unknown) => work(client)) };
+      const database = { withTransaction: jest.fn(async (_c: unknown, work: (c: unknown) => unknown) => work(client)),
+        query: jest.fn(async () => ({ rows: [REAL_DESK_SEALS] })) };
       const audit = { recordWithClient: jest.fn(async () => undefined), record: jest.fn(async () => undefined) };
       const protector = { lookup: jest.fn(() => 'h'.repeat(64)),
         protect: jest.fn(() => ({ ciphertext: Buffer.alloc(40, 1), lookupHmac: 'h'.repeat(64), last4: '8901',
@@ -402,6 +407,7 @@ describe('the registration desk fields (0114)', () => {
     it('links an existing patient and copies the case\'s contact after the case points to that patient', async () => {
       const statements: Array<{ sql: string; values: unknown[] }> = [];
       const client = { query: jest.fn(async (sql: string, values: unknown[] = []) => {
+        if (sql === DESK_SEALS_SQL) return { rows: [REAL_DESK_SEALS] };
         statements.push({ sql: sql.replace(/\s+/g, ' ').trim(), values });
         if (/for update/i.test(sql)) return { rows: [{ id: caseId }] };
         if (sql.includes('has_contact')) {

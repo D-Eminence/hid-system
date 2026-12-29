@@ -8,8 +8,11 @@ import type { DataAccessContext } from '../common/request-context';
 import { DatabaseService } from '../database/database.service';
 import type { LinkPatientNinDto } from './dto/link-patient-nin.dto';
 import { NinIdentifierProtector } from './nin-identifier-protector';
-import { type NinLinkCheck, NinRegistrationService } from './nin-registration.service';
-import type { NinClaimedDemographics } from './nin.types';
+import { declaredSideOf, DESK_SEALS_SQL, type DeskSeal, deskSealOf, type NinLinkCheck,
+  NinRegistrationService } from './nin-registration.service';
+import { declareNinSide, isNinSideMismatch, logNinSideMismatch } from './nin-side';
+import { ninCheckNotStarted } from './nin-verification.provider';
+import type { NinClaimedDemographics, NinSide } from './nin.types';
 
 /**
  * ID-6 (0138, Akos P0-1): verify a NIN later and link it. The desk checks a
@@ -26,7 +29,12 @@ import type { NinClaimedDemographics } from './nin.types';
  * anyone else holds it, and nothing is charged for a refusal the database
  * can give first. The database decides (identity.patient_nin_link_precheck
  * and identity.link_patient_nin); this service asks QoreID between them and
- * maps each answer to the contract's words.
+ * maps each answer to the contract's words. QA item B1 (0219): first of
+ * all the desk's seals, in the precheck's own transaction, because the
+ * precheck's answers depend on the side the NIN's lookup is keyed on (the QA
+ * side at a QA desk); seals that cannot be read are refused before the
+ * precheck answers (an intended change: nothing is sent or written either
+ * way).
  *
  * Each answer and each refusal writes one identity.patient.nin-link audit
  * row with the patient, the outcome or refusal kind and whether QoreID was
@@ -62,7 +70,11 @@ interface LinkRow extends QueryResultRow {
 
 /** The refusal kinds an audit row may name (never the NIN). */
 type RefusalKind = 'not_found' | 'not_permitted' | 'already_has_nin' | 'no_record' | 'details_mismatch'
-  | 'on_another_record' | 'key_reused' | 'not_identified' | 'source_nin_differs' | 'legacy_records_pending';
+  | 'on_another_record' | 'key_reused' | 'not_identified' | 'source_nin_differs' | 'legacy_records_pending'
+  | 'seal_unavailable';
+
+/** The desk's seals could not be read in the precheck's transaction (QA item B1). */
+class DeskSealUnreadable extends Error {}
 
 const MESSAGES = {
   nin_linked: 'NIN Verified. It is now on this patient\'s record.',
@@ -71,6 +83,9 @@ const MESSAGES = {
 
 @Injectable()
 export class PatientNinLinkService {
+  /** QA item B1: the side of each request's link, for its audit rows (sealedQa on the QA side). */
+  private readonly sides = new WeakMap<DataAccessContext, NinSide>();
+
   constructor(
     private readonly database: DatabaseService,
     private readonly audit: AuditService,
@@ -81,21 +96,43 @@ export class PatientNinLinkService {
   async link(patientId: string, input: LinkPatientNinDto, idempotencyHeader: string | undefined,
     context: DataAccessContext): Promise<LinkedPatientNin> {
     const idempotencyKey = requireIdempotencyKey(idempotencyHeader);
-    let lookupHmac: string;
+    let lookups: Record<NinSide, string>;
     try {
-      lookupHmac = this.protector.lookup(input.nin);
+      lookups = { real: this.protector.lookup(input.nin, 'real'), sealed_qa: this.protector.lookup(input.nin, 'sealed_qa') };
     } catch (error) {
       await this.auditRow(context, patientId, 'failure', { refusal: 'protection_unavailable', qoreidCalled: false });
       throw error;
     }
-    const requestSha256 = patientNinLinkDigest(patientId, lookupHmac);
-    const precheck = await this.database.withTransaction(context, async (client) => {
-      const result = await client.query<PrecheckRow>(
-        `select decision, first_name, last_name, date_of_birth::text as date_of_birth
-           from identity.patient_nin_link_precheck($1, $2, $3, $4)`,
-        [patientId, lookupHmac, idempotencyKey, requestSha256]);
-      return result.rows[0];
-    });
+    // QA item B1 (0219): the precheck takes one lookup and one digest, and its answers (a replay, already_linked,
+    // has_nin) depend on the side, so the desk's seals are read first, in the precheck's own transaction: the QA
+    // side at a QA desk, the real side elsewhere (the demo desk's check is refused below, as before). Seals that
+    // cannot be read are refused here, before the precheck's answer ("cannot be started"; nothing sent or written).
+    let read: { seal: DeskSeal; side: NinSide; lookupHmac: string; requestSha256: string; precheck?: PrecheckRow };
+    try {
+      read = await this.database.withTransaction(context, async (client) => {
+        let seal: DeskSeal;
+        try {
+          seal = deskSealOf((await client.query(DESK_SEALS_SQL,
+            [context.facilityId ?? null, context.actor.accountId ?? null])).rows[0]);
+        } catch {
+          throw new DeskSealUnreadable();
+        }
+        const side = declaredSideOf(seal);
+        const lookupHmac = lookups[side];
+        const requestSha256 = patientNinLinkDigest(patientId, lookupHmac);
+        const result = await client.query<PrecheckRow>(
+          `select decision, first_name, last_name, date_of_birth::text as date_of_birth
+             from identity.patient_nin_link_precheck($1, $2, $3, $4)`,
+          [patientId, lookupHmac, idempotencyKey, requestSha256]);
+        return { seal, side, lookupHmac, requestSha256, precheck: result.rows[0] };
+      });
+    } catch (error) {
+      if (!(error instanceof DeskSealUnreadable)) throw error;
+      await this.refuse(context, patientId, 'seal_unavailable', false);
+      throw ninCheckNotStarted();
+    }
+    const { seal, side, lookupHmac, requestSha256, precheck } = read;
+    this.sides.set(context, side);
     if (!precheck) throw new DomainProblem(503, 'DEPENDENCY_UNAVAILABLE', 'Something went wrong on our side. Please try again.');
     switch (precheck.decision) {
       case 'replay':
@@ -148,12 +185,12 @@ export class PatientNinLinkService {
     // The NIN record's names in the record's order, else (as the patient's
     // own check compares a profile's) the other way round: the second check
     // is answered by what the first kept, never charged again.
-    let check: NinLinkCheck = await this.registrations.checkNinForLink(input.nin, lookupHmac, record, context);
+    let check: NinLinkCheck = await this.registrations.checkNinForLink(input.nin, lookupHmac, record, context, seal);
     let qoreidCalled = check.providerCalled;
     if (!check.verified && check.outcome === 'name_mismatch'
       && normalizedName(record.firstName) !== normalizedName(record.lastName)) {
       check = await this.registrations.checkNinForLink(input.nin, lookupHmac,
-        { firstName: record.lastName, lastName: record.firstName, dateOfBirth: record.dateOfBirth }, context);
+        { firstName: record.lastName, lastName: record.firstName, dateOfBirth: record.dateOfBirth }, context, seal);
       qoreidCalled ||= check.providerCalled;
     }
     if (!check.verified) {
@@ -172,18 +209,29 @@ export class PatientNinLinkService {
     const reference = check.reference;
     if (!reference) throw new DomainProblem(502, 'QOREID_PROVIDER_RESPONSE_INVALID', 'External verification returned an invalid response');
     const linkId = randomUUID();
-    const protectedNin = this.protector.protectLink(input.nin, linkId);
+    const protectedNin = this.protector.protectLink(input.nin, linkId, side);
     if (protectedNin.lookupHmac !== lookupHmac) {
       throw new DomainProblem(503, 'NIN_PROTECTION_UNAVAILABLE', 'NIN protection lookup is inconsistent');
     }
-    const linked = await this.database.withTransaction(context, async (client) => {
-      const result = await client.query<LinkRow>(
-        `select outcome, other_patient_id::text as other_patient_id
-           from identity.link_patient_nin($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-        [patientId, linkId, lookupHmac, protectedNin.ciphertext, protectedNin.keyVersion, protectedNin.last4,
-          reference, qoreidCalled, idempotencyKey, requestSha256]);
-      return result.rows[0];
-    });
+    let linked: LinkRow | undefined;
+    try {
+      linked = await this.database.withTransaction(context, async (client) => {
+        // QA item B1 (0219's N5): the NIN identifier the link writes is stored under the side its lookup is keyed on.
+        await declareNinSide(client, side);
+        const result = await client.query<LinkRow>(
+          `select outcome, other_patient_id::text as other_patient_id
+             from identity.link_patient_nin($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+          [patientId, linkId, lookupHmac, protectedNin.ciphertext, protectedNin.keyVersion, protectedNin.last4,
+            reference, qoreidCalled, idempotencyKey, requestSha256]);
+        return result.rows[0];
+      });
+    } catch (error) {
+      if (!isNinSideMismatch(error)) throw error;
+      // The lookup and the patient's side disagree: HID's fault; nothing was written.
+      logNinSideMismatch('patient-nin-link', context.correlationId);
+      await this.auditRow(context, patientId, 'failure', { refusal: 'protection_unavailable', qoreidCalled });
+      throw new DomainProblem(503, 'NIN_PROTECTION_UNAVAILABLE', 'NIN protection lookup is inconsistent');
+    }
     switch (linked?.outcome) {
       case 'nin_linked':
         return this.answer(patientId, 'nin_linked', false);
@@ -256,7 +304,8 @@ export class PatientNinLinkService {
       resourceId: patientId ?? requestedPatientId,
       outcome,
       purposeOfUse: context.purposeOfUse,
-      details,
+      // A QA desk's link says so; a real desk's keeps exactly its keys.
+      details: this.sides.get(context) === 'sealed_qa' ? { ...details, sealedQa: true } : details,
     });
   }
 }

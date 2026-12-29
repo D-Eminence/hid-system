@@ -8,7 +8,8 @@ import type { QoreIdVerificationAdapter } from './qoreid-verification.adapter';
 import type { NinCheckOnce } from './nin-check-once';
 import { passThroughNinCheck } from '../testing/nin-check-store.fake';
 import type { NinIdentifierProtector } from './nin-identifier-protector';
-import { QoreIdVerificationService } from './qoreid-verification.service';
+import { PATIENT_NIN_SIDE_SQL, QoreIdVerificationService } from './qoreid-verification.service';
+import { Logger } from '@nestjs/common';
 
 const patientRequest = {
   correlationId: 'qoreid-service-test-01',
@@ -24,12 +25,16 @@ const patientRequest = {
 function setup(enabled: boolean, selfBinding = true) {
   let profileDateOfBirth: string | null = '1991-03-04';
   let ninEligibility: 'bound_exact' | 'legacy_unbound' | 'denied' = 'bound_exact';
+  // QA item B1: what the patient's side read answers (PATIENT_NIN_SIDE_SQL), or the error it raises.
+  let patientSide: { qa: unknown; demo: unknown } | Error = { qa: false, demo: false };
+  let bindError: unknown;
   const query = jest.fn(async (sql: string, _values?: readonly unknown[]) => {
     if (sql.includes('patient_self_profile')) return { rows: [{ profile: {
       patientId: 'a0000000-0000-4000-8000-000000000001', firstName: 'Samplefirst', lastName: 'Samplelast',
       dateOfBirth: profileDateOfBirth,
     } }] };
     if (sql.includes('patient_self_nin_eligibility')) return { rows: [{ state: ninEligibility }] };
+    if (sql.includes('bind_my_verified_nin') && bindError) throw bindError;
     if (sql.includes('bind_my_verified_nin')) return { rows: [{
       evidenceId: 'a0000000-0000-4000-8000-000000000004', recordedAt: new Date('2026-01-01T00:00:00.000Z'),
     }] };
@@ -42,6 +47,11 @@ function setup(enabled: boolean, selfBinding = true) {
   const database = {
     withSystemTransaction: jest.fn(async (_correlation: string, operation: (value: PoolClient) => Promise<unknown>) => operation(client)),
     withTransaction: jest.fn(),
+    query: jest.fn(async (sql: string) => {
+      if (sql !== PATIENT_NIN_SIDE_SQL) return { rows: [] };
+      if (patientSide instanceof Error) throw patientSide;
+      return { rows: [patientSide] };
+    }),
   } as unknown as DatabaseService;
   const provider = {
     verifyNin: jest.fn().mockResolvedValue({ provider: 'qoreid', state: 'verified', providerReference: '99',
@@ -64,7 +74,9 @@ function setup(enabled: boolean, selfBinding = true) {
     ninCheck as unknown as NinCheckOnce), provider, query, database, ninCheck,
     integrations, ninProtector,
     setProfileDateOfBirth: (value: string | null) => { profileDateOfBirth = value; },
-    setNinEligibility: (value: 'bound_exact' | 'legacy_unbound' | 'denied') => { ninEligibility = value; } };
+    setNinEligibility: (value: 'bound_exact' | 'legacy_unbound' | 'denied') => { ninEligibility = value; },
+    setPatientSide: (value: { qa: unknown; demo: unknown } | Error) => { patientSide = value; },
+    setBindError: (value: unknown) => { bindError = value; } };
 }
 
 describe('QoreID verification service', () => {
@@ -123,7 +135,7 @@ describe('QoreID verification service', () => {
       firstName: 'Samplefirst', lastName: 'Samplelast', dateOfBirth: '1991-03-04',
     }, 'exact', { timeoutMs: expect.any(Number) });
     expect(integrations.consumePatientQuota).toHaveBeenCalledWith(patientRequest.correlationId,
-      'patient:subject', patientRequest.actor!.sessionId);
+      'patient:subject', patientRequest.actor!.sessionId, 'real');
     expect(query.mock.calls.some(([sql]) => sql.includes('record_my_verified_nin_date_of_birth'))).toBe(false);
     const bindingCall = query.mock.calls.find(([sql]) => sql.includes('bind_my_verified_nin'));
     expect(bindingCall?.[1]).toEqual([
@@ -357,5 +369,87 @@ describe('QoreID verification service', () => {
     expect(organizationQuery.mock.calls[0]?.[0]).toContain('record_organization_cac_verification_evidence');
     expect(organizationQuery.mock.calls[0]?.[1]).toEqual(['hospital', 'incomplete', '8643', 'incomplete']);
     expect(JSON.stringify(organizationQuery.mock.calls)).not.toContain('Synthetic Registry Office');
+  });
+});
+
+describe('a patient\'s own NIN check on its side (QA item B1, 0219)', () => {
+  afterEach(() => jest.restoreAllMocks());
+  const DECLARE = "select set_config('hid.nin_lookup_side', $1, true)";
+
+  it('keys a sealed QA login\'s check on the QA side: lookup, eligibility, quota, the guard and the bind, declared there', async () => {
+    const { service, provider, integrations, query, ninCheck, ninProtector, setPatientSide } = setup(true);
+    setPatientSide({ qa: true, demo: false });
+    await expect(service.verifyPatientNin(patientRequest, '12345678901')).resolves.toMatchObject({ state: 'verified' });
+    expect(ninProtector.lookup).toHaveBeenCalledWith('12345678901', 'sealed_qa');
+    expect(integrations.consumePatientQuota).toHaveBeenCalledWith(patientRequest.correlationId, 'patient:subject',
+      patientRequest.actor!.sessionId, 'sealed_qa');
+    expect(ninCheck.check).toHaveBeenCalledWith(expect.objectContaining({ side: 'sealed_qa', path: 'profile' }));
+    expect(ninProtector.protectPatientSelf).toHaveBeenCalledWith('12345678901', expect.any(String), 'sealed_qa');
+    expect(provider.verifyNin).toHaveBeenCalledTimes(1);
+    // The bind's own transaction declares the QA side before it binds.
+    const sqls = query.mock.calls.map(([sql]) => sql);
+    const declared = query.mock.calls.findIndex(([sql, values]) => sql === DECLARE && values?.[0] === 'sealed_qa');
+    expect(declared).toBeGreaterThanOrEqual(0);
+    expect(declared).toBeLessThan(sqls.findIndex((sql) => sql.includes('bind_my_verified_nin')));
+  });
+
+  it('declares the real side for a real (or demo) patient, at the quota and the bind', async () => {
+    for (const side of [{ qa: false, demo: false }, { qa: false, demo: true }]) {
+      const { service, integrations, query, ninProtector, setPatientSide } = setup(true);
+      setPatientSide(side);
+      await service.verifyPatientNin(patientRequest, '12345678901');
+      expect(ninProtector.lookup).toHaveBeenCalledWith('12345678901', 'real');
+      expect(integrations.consumePatientQuota).toHaveBeenCalledWith(patientRequest.correlationId, 'patient:subject',
+        patientRequest.actor!.sessionId, 'real');
+      expect(query.mock.calls.some(([sql, values]) => sql === DECLARE && values?.[0] === 'real')).toBe(true);
+      jest.restoreAllMocks();
+    }
+  });
+
+  it.each([
+    ['cannot be read', new Error('connection reset')],
+    ['gives no answer', { qa: null, demo: false }],
+  ])('answers 503 PATIENT_NIN_BINDING_UNAVAILABLE when the side %s, before any lookup or charge', async (_label, side) => {
+    const { service, provider, integrations, query, ninProtector, setPatientSide } = setup(true);
+    setPatientSide(side as never);
+    await expect(service.verifyPatientNin(patientRequest, '12345678901')).rejects.toMatchObject({ status: 503,
+      code: 'PATIENT_NIN_BINDING_UNAVAILABLE' });
+    expect(ninProtector.lookup).not.toHaveBeenCalled();
+    expect(integrations.consumePatientQuota).not.toHaveBeenCalled();
+    expect(provider.verifyNin).not.toHaveBeenCalled();
+    expect(query.mock.calls.some(([sql]) => sql.includes('record_my_nin_verification_evidence'))).toBe(false);
+  });
+
+  it('answers a quota the database refuses as a side mismatch 503 (a QA patient whose login is not sealed: not charged, nothing bound)', async () => {
+    const { service, provider, integrations, query, setPatientSide } = setup(true);
+    setPatientSide({ qa: true, demo: false });
+    (integrations.consumePatientQuota as jest.Mock).mockRejectedValue(
+      new DomainProblem(503, 'PATIENT_NIN_BINDING_UNAVAILABLE', 'Patient NIN binding is temporarily unavailable'));
+    await expect(service.verifyPatientNin(patientRequest, '12345678901')).rejects.toMatchObject({ status: 503,
+      code: 'PATIENT_NIN_BINDING_UNAVAILABLE' });
+    expect(provider.verifyNin).not.toHaveBeenCalled();
+    expect(query.mock.calls.some(([sql]) => sql.includes('bind_my_verified_nin')
+      || sql.includes('record_my_nin_verification_evidence'))).toBe(false);
+  });
+
+  it('answers a bind the database refuses as a side mismatch 503 with a log, not 409', async () => {
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const { service, setPatientSide, setBindError } = setup(true);
+    setPatientSide({ qa: true, demo: false });
+    setBindError(Object.assign(new Error('NIN_LOOKUP_SIDE_MISMATCH'), { code: '42501' }));
+    await expect(service.verifyPatientNin(patientRequest, '12345678901')).rejects.toMatchObject({ status: 503,
+      code: 'PATIENT_NIN_BINDING_UNAVAILABLE' });
+    expect(error).toHaveBeenCalledWith(expect.objectContaining({ event: 'nin-side-mismatch', where: 'patient-nin-bind' }));
+    expect(JSON.stringify(error.mock.calls)).not.toContain('12345678901');
+  });
+
+  it('refuses a bind whose protected lookup is not the checked one (a side slip): 503, nothing bound', async () => {
+    const { service, query, ninProtector, setPatientSide } = setup(true);
+    setPatientSide({ qa: true, demo: false });
+    (ninProtector.protectPatientSelf as jest.Mock).mockReturnValue({ lookupHmac: 'c'.repeat(64),
+      ciphertext: Buffer.alloc(32, 1), keyVersion: 'test-v1', last4: '8901' });
+    await expect(service.verifyPatientNin(patientRequest, '12345678901')).rejects.toMatchObject({ status: 503,
+      code: 'NIN_PROTECTION_UNAVAILABLE' });
+    expect(query.mock.calls.some(([sql]) => sql.includes('bind_my_verified_nin'))).toBe(false);
   });
 });

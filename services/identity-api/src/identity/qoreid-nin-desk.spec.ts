@@ -12,7 +12,8 @@ import { DatabaseService } from '../database/database.service';
 import { HidCodeGenerator } from './hid-code-generator.service';
 import { NinIdentifierProtector } from './nin-identifier-protector';
 import { NinRegistrationController } from './nin-registration.controller';
-import { NinRegistrationService, SEALED_TENANT_SQL } from './nin-registration.service';
+import { DESK_SEALS_SQL, type DeskSeal, NinRegistrationService, ninResolutionRequestDigest } from './nin-registration.service';
+import { NIN_SIDE_DECLARATION_SQL } from './nin-side';
 import {
   DeferredNinVerificationProvider,
   DeterministicTestNinVerificationProvider,
@@ -58,6 +59,19 @@ const context = {
 const input = { nin: NIN, firstName: 'Ada', lastName: 'Fictional', dateOfBirth: '1991-04-05',
   purpose: 'healthcare-operations' as const };
 const claimed = { firstName: 'Ada', lastName: 'Fictional', dateOfBirth: '1991-04-05' };
+/** QA item B1: what DESK_SEALS_SQL answers at each kind of desk. */
+const SEALS = {
+  real: { demo: false, qa_facility: false, qa_account: false, qa_ready: true },
+  demo: { demo: true, qa_facility: false, qa_account: false, qa_ready: true },
+  qa: { demo: false, qa_facility: true, qa_account: true, qa_ready: true },
+  qaNotReady: { demo: false, qa_facility: true, qa_account: true, qa_ready: false },
+  qaFacilityRealAccount: { demo: false, qa_facility: true, qa_account: false, qa_ready: true },
+  realFacilityQaAccount: { demo: false, qa_facility: false, qa_account: true, qa_ready: true },
+} as const;
+type SealRow = (typeof SEALS)[keyof typeof SEALS] | Record<string, unknown>;
+/** The fake protector's lookups: one per side (QA item B1). */
+const REAL_LOOKUP = 'a'.repeat(64);
+const QA_LOOKUP = 'b'.repeat(64);
 
 function record(overrides: Partial<VerifiedPublicPatientIdentity> = {}): VerifiedPublicPatientIdentity {
   return { nin: NIN, firstName: 'ADA', lastName: 'FICTIONAL', dateOfBirth: '1991-04-05', gender: 'female',
@@ -103,7 +117,7 @@ function gate(overrides: Partial<Record<keyof PublicPatientIdentityProvider, jes
 }
 
 /** What the desk hands the guard: the request's correlation id, path 'desk' and its own details to expect. */
-const deskCheck = { correlationId: 'correlation-q108', path: 'desk', expects: expect.any(Function) };
+const deskCheck = { correlationId: 'correlation-q108', path: 'desk', side: 'real', expects: expect.any(Function) };
 
 function qoreIdProvider(qoreId = gate()) {
   return new QoreIdNinVerificationProvider(qoreId as never);
@@ -114,7 +128,8 @@ beforeEach(() => {
 });
 afterEach(() => jest.restoreAllMocks());
 
-const request: NinVerificationRequest = { nin: NIN, claimedDemographics: claimed, correlationId: 'correlation-q108' };
+const request: NinVerificationRequest = { nin: NIN, side: 'real', claimedDemographics: claimed,
+  correlationId: 'correlation-q108' };
 
 describe('Q108 choosing the desk NIN check', () => {
   const providers = {
@@ -152,7 +167,8 @@ describe('Q108 QoreID NIN check for the desk', () => {
     // The request's correlation id and path 'desk' go to the guard (its audit row); nothing else but the NIN.
     expect(qoreId.verifyNinRecord).toHaveBeenCalledTimes(1);
     expect(qoreId.verifyNinRecord).toHaveBeenCalledWith(NIN, deskCheck);
-    expect(Object.keys(qoreId.verifyNinRecord.mock.calls[0][1]).sort()).toEqual(['correlationId', 'expects', 'path']);
+    expect(Object.keys(qoreId.verifyNinRecord.mock.calls[0][1]).sort()).toEqual(['correlationId', 'expects', 'path',
+      'side']);
     expect(qoreId.verifyNin).not.toHaveBeenCalled();
     expect(answer).toEqual({
       verified: true, outcome: 'match', provider: 'qoreid', reference: '700123',
@@ -362,20 +378,35 @@ describe('Q108 desk NIN resolve through QoreID', () => {
 
   /**
    * `holders`: what each read of the NIN's verified holder (identity.patient_identifiers) finds, in turn;
-   * none by default. `sealed`: what the read of the sealed demo and QA tenants answers (SEALED_TENANT_SQL),
-   * or the error it raises; not sealed by default.
+   * none by default. `sealed`: what the desk's seal read answers (DESK_SEALS_SQL: true a demo desk, false a
+   * real one, or the row), or the error it raises; a real desk by default. `options.replayDigest`: the stored
+   * digest of a case this account started under the request's key (a replay); `options.caseInsertError`: what the
+   * case insert raises.
    */
   function desk(provider: NinVerificationProvider, breaker = new NinProviderBreaker(),
-    holders: Array<Record<string, unknown> | Error | undefined> = [], sealed: boolean | Error = false) {
+    holders: Array<Record<string, unknown> | Error | undefined> = [], sealed: boolean | Error | SealRow = false,
+    options: { replayDigest?: string; caseInsertError?: unknown } = {}) {
     const statements: Array<{ sql: string; values: unknown[] }> = [];
+    const sealRow = sealed === true ? SEALS.demo : sealed === false ? SEALS.real : sealed;
     const query = jest.fn(async (sql: string, values: unknown[] = []) => {
       statements.push({ sql: sql.replace(/\s+/g, ' '), values });
+      if (options.replayDigest && /registration\.idempotency_key = \$3/.test(sql)) {
+        return { rows: [{ id: caseId, status: 'pending_new_identity_approval', row_version: '1',
+          resolved_patient_id: null, resolved_hid_code: null, candidate_count: '0', contact_recorded: false,
+          nin_verified: true }] };
+      }
+      if (options.replayDigest && /^select request_sha256 from/.test(sql)) {
+        return { rows: [{ request_sha256: options.replayDigest }] };
+      }
       if (sql.includes('from identity.patient_identifiers identifier')) {
         const holder = holders.shift();
         if (holder instanceof Error) throw holder;
         return { rows: holder ? [holder] : [] };
       }
-      if (/insert into identity\.registration_cases \(/.test(sql)) return { rows: [{ id: caseId }] };
+      if (/insert into identity\.registration_cases \(/.test(sql)) {
+        if (options.caseInsertError) throw options.caseInsertError;
+        return { rows: [{ id: caseId }] };
+      }
       if (/where registration\.id = \$1/.test(sql)) {
         return { rows: [{ id: caseId, status: 'pending_new_identity_approval', row_version: '1',
           resolved_patient_id: null, resolved_hid_code: null, candidate_count: '0', contact_recorded: false,
@@ -386,22 +417,23 @@ describe('Q108 desk NIN resolve through QoreID', () => {
     const database = {
       withTransaction: jest.fn(async (_c: unknown, work: (c: unknown) => unknown) => work({ query })),
       withSystemTransaction: jest.fn(async (_c: unknown, work: (c: unknown) => unknown) => work({ query })),
-      // The sealed tenant read, outside any transaction (as the code sends it).
+      // The desk's seal read, outside any transaction (as the code sends it).
       query: jest.fn(async (sql: string, values: unknown[] = []) => {
         statements.push({ sql: sql.replace(/\s+/g, ' '), values });
-        if (sealed instanceof Error) throw sealed;
-        return { rows: sql === SEALED_TENANT_SQL ? [{ sealed }] : [] };
+        if (sealRow instanceof Error) throw sealRow;
+        return { rows: sql === DESK_SEALS_SQL ? [sealRow] : [] };
       }),
     };
     const audit = { recordWithClient: jest.fn(async () => undefined), record: jest.fn(async () => undefined) };
     const protector = {
-      lookup: jest.fn(() => 'a'.repeat(64)),
-      protect: jest.fn(() => ({ lookupHmac: 'a'.repeat(64), ciphertext: Buffer.from('sealed'), last4: '8901',
+      lookup: jest.fn((_nin: string, side: string) => side === 'sealed_qa' ? QA_LOOKUP : REAL_LOOKUP),
+      protect: jest.fn((_nin: string, _caseId: string, side: string) => ({
+        lookupHmac: side === 'sealed_qa' ? QA_LOOKUP : REAL_LOOKUP, ciphertext: Buffer.from('sealed'), last4: '8901',
         keyVersion: 'local-v1' })),
     };
     const service = new NinRegistrationService(database as never, audit as never, protector as never, {} as never,
       provider, breaker);
-    return { service, audit, statements, breaker };
+    return { service, audit, statements, breaker, protector };
   }
 
   /** Every audit row written, with no NIN, record name or date of birth in any of them. */
@@ -745,7 +777,7 @@ describe('Q108 desk NIN resolve through QoreID', () => {
       expect(qoreId.verifyNinRecord).not.toHaveBeenCalled();
       expect(qoreId.verifyNin).not.toHaveBeenCalled();
       // The seal is asked with the desk's facility and staff account, and nothing else is read.
-      expect(statements.filter(({ sql }) => sql === words(SEALED_TENANT_SQL)).map(({ values }) => values))
+      expect(statements.filter(({ sql }) => sql === words(DESK_SEALS_SQL)).map(({ values }) => values))
         .toEqual([[context.facilityId, context.actor.accountId], [context.facilityId, context.actor.accountId]]);
       expect(statements.some(({ sql }) => sql.includes('from identity.patient_identifiers identifier'))).toBe(false);
       expect(statements.some(({ sql }) => /insert into identity\.registration_cases \(/.test(sql))).toBe(false);
@@ -775,27 +807,142 @@ describe('Q108 desk NIN resolve through QoreID', () => {
       const { service, statements } = desk(qoreIdProvider(qoreId));
       await expect(service.resolve(input, 'resolve-key-seal-000004', context)).resolves.toMatchObject({ caseId });
       expect(qoreId.verifyNinRecord).toHaveBeenCalledTimes(1);
-      expect(statements.filter(({ sql }) => sql === words(SEALED_TENANT_SQL))).toHaveLength(1);
+      expect(statements.filter(({ sql }) => sql === words(DESK_SEALS_SQL))).toHaveLength(1);
       // Not asked while NIN checks are switched off: that answer is the same.
       const off = desk(qoreIdProvider(gate({ isAvailable: jest.fn(async () => false) })));
       await expect(off.service.resolve(input, 'resolve-key-seal-000005', context)).rejects.toMatchObject({
         status: 503, message: NIN_NOT_CONFIGURED_DETAIL });
-      expect(off.statements.some(({ sql }) => sql === words(SEALED_TENANT_SQL))).toBe(false);
+      expect(off.statements.some(({ sql }) => sql === words(DESK_SEALS_SQL))).toBe(false);
     });
 
-    it('is not asked for a NIN check that sends nothing to QoreID (the test provider)', async () => {
+    it('with the test provider (which sends nothing) the seal is read too, and the demo desk goes on as before', async () => {
       const { service, statements } = desk(new DeterministicTestNinVerificationProvider(), undefined, [], true);
       await expect(service.resolve(input, 'resolve-key-seal-000006', context)).resolves.toMatchObject({ caseId });
-      expect(statements.some(({ sql }) => sql === words(SEALED_TENANT_SQL))).toBe(false);
+      expect(statements.filter(({ sql }) => sql === words(DESK_SEALS_SQL))).toHaveLength(1);
     });
 
-    it('runs, in the database suite, the seal read the desk sends, word for word', () => {
-      // desk-nin-holder.integration.sql runs this read as Identity's runtime role: a demo or QA facility or
-      // account is sealed; a real facility and account, and null ids, are not.
-      const suite = readFileSync(join(__dirname, '../../../ehr-api/test/database/desk-nin-holder.integration.sql'), 'utf8');
-      const body = /create function pg_temp\.desk_sealed_tenant\([\s\S]*?as \$\$([\s\S]*?)\$\$/.exec(suite)?.[1]
-        ?? 'pg_temp.desk_sealed_tenant is missing';
-      expect(words(body)).toBe(words(SEALED_TENANT_SQL));
+    it('runs, in both database suites, the seal read the desk sends, word for word', () => {
+      // desk-nin-holder.integration.sql and qa-nin-qoreid-migration.integration.sql run this read as Identity's
+      // runtime role: demo for a demo facility or account; QA facility and account apart; QA ready while 0219's
+      // three triggers are in place and enabled; a real desk and null ids are neither.
+      for (const path of [join(__dirname, '../../../ehr-api/test/database/desk-nin-holder.integration.sql'),
+        join(__dirname, '../../../ehr-api/test/database/qa-nin-qoreid-migration.integration.sql')]) {
+        const suite = readFileSync(path, 'utf8');
+        const body = /create function pg_temp\.desk_seals\([\s\S]*?as \$\$([\s\S]*?)\$\$/.exec(suite)?.[1]
+          ?? `pg_temp.desk_seals is missing from ${path}`;
+        expect(words(body)).toBe(words(DESK_SEALS_SQL));
+      }
+    });
+  });
+
+  describe('a QA facility\'s desk (QA item B1, 0219)', () => {
+    /** The case transaction's statements from its first (the declaration) to the case insert. */
+    function caseWrite(statements: Array<{ sql: string; values: unknown[] }>) {
+      const declared = statements.findIndex(({ sql }) => sql === words(NIN_SIDE_DECLARATION_SQL));
+      const inserted = statements.findIndex(({ sql }) => sql.includes('insert into identity.registration_cases ('));
+      return { declared, inserted, side: statements[declared]?.values[0], lookup: statements[inserted]?.values[11],
+        digest: statements[inserted]?.values[18] };
+    }
+
+    it('checks the NIN with QoreID on the QA side: the QA lookup, the case declared and written on it, audit rows say sealedQa', async () => {
+      const qoreId = gate();
+      const { service, audit, statements } = desk(qoreIdProvider(qoreId), undefined, [], SEALS.qa);
+      await expect(service.resolve(input, 'resolve-key-qa-000001', context)).resolves.toMatchObject({ caseId,
+        status: 'pending_new_identity_approval' });
+      expect(qoreId.verifyNinRecord).toHaveBeenCalledTimes(1);
+      expect(qoreId.verifyNinRecord.mock.calls[0][1]).toMatchObject({ side: 'sealed_qa', path: 'desk' });
+      // The holder read (Q110) asks the QA lookup; the case is declared on the QA side before it is written with it.
+      const holder = statements.find(({ sql }) => sql.includes('from identity.patient_identifiers identifier'));
+      expect(holder?.values).toEqual([QA_LOOKUP]);
+      const write = caseWrite(statements);
+      expect(write.declared).toBeGreaterThanOrEqual(0);
+      expect(write.declared).toBeLessThan(write.inserted);
+      expect(write).toMatchObject({ side: 'sealed_qa', lookup: QA_LOOKUP,
+        digest: ninResolutionRequestDigest(input as never, QA_LOOKUP) });
+      const [checked, resolved] = auditRows(audit);
+      expect(checked).toMatchObject({ action: 'identity.nin.verify', details: { ninCheck: 'match', sealedQa: true } });
+      expect(resolved).toMatchObject({ action: 'identity.nin.resolve', details: expect.objectContaining({
+        sealedQa: true }) });
+    });
+
+    it('declares the real side at a real desk, whose audit rows keep exactly their keys', async () => {
+      const { service, audit, statements } = desk(qoreIdProvider(gate()));
+      await expect(service.resolve(input, 'resolve-key-qa-000002', context)).resolves.toMatchObject({ caseId });
+      expect(caseWrite(statements)).toMatchObject({ side: 'real', lookup: REAL_LOOKUP,
+        digest: ninResolutionRequestDigest(input as never, REAL_LOOKUP) });
+      const [checked, resolved] = auditRows(audit);
+      expect(checked.details).toEqual({ provider: 'qoreid', ninCheck: 'match' });
+      expect(resolved.details).not.toHaveProperty('sealedQa');
+    });
+
+    it('answers "not configured" at a QA desk while 0219 is not in place, sending nothing', async () => {
+      const qoreId = gate();
+      const { service, audit, statements } = desk(qoreIdProvider(qoreId), undefined, [], SEALS.qaNotReady);
+      await expect(service.resolve(input, 'resolve-key-qa-000003', context)).rejects.toMatchObject({ status: 503,
+        code: 'NIN_PROVIDER_UNAVAILABLE', message: NIN_NOT_CONFIGURED_DETAIL });
+      expect(qoreId.verifyNinRecord).not.toHaveBeenCalled();
+      expect(statements.some(({ sql }) => sql.includes('from identity.patient_identifiers identifier'))).toBe(false);
+      expect(auditRows(audit)).toEqual([expect.objectContaining({ details: expect.objectContaining({
+        providerCalled: false, sealedTenant: true }) })]);
+    });
+
+    it.each([
+      ['a QA facility with a real account', SEALS.qaFacilityRealAccount],
+      ['a real facility with a QA account', SEALS.realFacilityQaAccount],
+      ['a read that is not four booleans', { demo: false, qa_facility: null, qa_account: false, qa_ready: true }],
+      ['a read without qa_ready', { demo: false, qa_facility: true, qa_account: true }],
+      ['a qa_ready that is not a boolean', { demo: false, qa_facility: true, qa_account: true, qa_ready: 'O' }],
+    ])('fails closed on %s: "cannot be started", nothing sent', async (_label, seal) => {
+      const qoreId = gate();
+      const { service, statements } = desk(qoreIdProvider(qoreId), undefined, [], seal);
+      await expect(service.resolve(input, 'resolve-key-qa-000004', context)).rejects.toMatchObject({ status: 503,
+        code: 'NIN_PROVIDER_UNAVAILABLE', message: 'NIN checks cannot be started right now. Please try again in a minute.' });
+      expect(qoreId.verifyNinRecord).not.toHaveBeenCalled();
+      expect(statements.some(({ sql }) => sql.includes('from identity.patient_identifiers identifier'))).toBe(false);
+      expect(statements.some(({ sql }) => /insert into identity\.registration_cases \(/.test(sql))).toBe(false);
+    });
+
+    it('refuses a QA desk\'s case whose protected lookup is not the checked one (a side slip): 503, no case written', async () => {
+      const qoreId = gate();
+      const { service, statements, protector } = desk(qoreIdProvider(qoreId), undefined, [], SEALS.qa);
+      // The protected NIN comes back keyed on the real side while the check and the holder read used the QA one.
+      protector.protect.mockImplementation(() => ({ lookupHmac: REAL_LOOKUP, ciphertext: Buffer.from('sealed'),
+        last4: '8901', keyVersion: 'local-v1' }));
+      await expect(service.resolve(input, 'resolve-key-qa-000010', context)).rejects.toMatchObject({ status: 503,
+        code: 'NIN_PROTECTION_UNAVAILABLE', message: 'NIN protection lookup is inconsistent' });
+      expect(protector.protect).toHaveBeenCalledWith(NIN, expect.any(String), 'sealed_qa');
+      expect(statements.some(({ sql }) => /insert into identity\.registration_cases \(/.test(sql))).toBe(false);
+      expect(statements.some(({ sql }) => sql === words(NIN_SIDE_DECLARATION_SQL))).toBe(false);
+    });
+
+    it('keeps today\'s order at a real desk: a replay and a switched-off QoreID answer without the seal, which may be unreadable', async () => {
+      const lost = Object.assign(new Error('connection reset'), { code: '08006' });
+      const replay = desk(qoreIdProvider(gate()), undefined, [], lost,
+        { replayDigest: ninResolutionRequestDigest(input as never, REAL_LOOKUP) });
+      await expect(replay.service.resolve(input, 'resolve-key-qa-000005', context)).resolves.toMatchObject({ caseId });
+      expect(replay.statements.some(({ sql }) => sql === words(DESK_SEALS_SQL))).toBe(false);
+      const off = desk(qoreIdProvider(gate({ isAvailable: jest.fn(async () => false) })), undefined, [], lost);
+      await expect(off.service.resolve(input, 'resolve-key-qa-000006', context)).rejects.toMatchObject({
+        status: 503, message: NIN_NOT_CONFIGURED_DETAIL });
+    });
+
+    it('finds a QA desk\'s replay by its QA digest without reading the seal; a key reused for another request is 409', async () => {
+      const replay = desk(qoreIdProvider(gate()), undefined, [], new Error('not read'),
+        { replayDigest: ninResolutionRequestDigest(input as never, QA_LOOKUP) });
+      await expect(replay.service.resolve(input, 'resolve-key-qa-000007', context)).resolves.toMatchObject({ caseId });
+      const reused = desk(qoreIdProvider(gate()), undefined, [], SEALS.qa, { replayDigest: 'c'.repeat(64) });
+      await expect(reused.service.resolve(input, 'resolve-key-qa-000008', context)).rejects.toMatchObject({
+        status: 409, code: 'IDEMPOTENCY_KEY_REUSED' });
+    });
+
+    it('answers a lookup stored under the wrong side (0219 refuses the case) 503 NIN_PROTECTION_UNAVAILABLE with a log', async () => {
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      const mismatch = Object.assign(new Error('NIN_LOOKUP_SIDE_MISMATCH'), { code: '42501' });
+      const { service } = desk(qoreIdProvider(gate()), undefined, [], SEALS.qa, { caseInsertError: mismatch });
+      await expect(service.resolve(input, 'resolve-key-qa-000009', context)).rejects.toMatchObject({ status: 503,
+        code: 'NIN_PROTECTION_UNAVAILABLE', message: 'NIN protection lookup is inconsistent' });
+      expect(error).toHaveBeenCalledWith(expect.objectContaining({ event: 'nin-side-mismatch', where: 'resolve' }));
+      expect(JSON.stringify(error.mock.calls)).not.toContain(NIN);
     });
   });
 
@@ -1089,19 +1236,22 @@ describe('Q108 desk NIN resolve through QoreID', () => {
 describe('Q108 registration-capabilities with QoreID', () => {
   afterEach(() => jest.restoreAllMocks());
 
-  /** The desk's capabilities; `sealed`: what the seal read answers for this desk (or the error it raises). */
+  /**
+   * The desk's capabilities; `sealed`: what the seal read answers for this desk (true a demo desk, false a real
+   * one, or the seal), or the error it raises.
+   */
   function capabilities(qoreId: ReturnType<typeof gate>, breaker = new NinProviderBreaker(),
-    sealed: boolean | Error = false) {
+    sealed: boolean | Error | DeskSeal = false) {
     jest.spyOn(environment, 'getEnvironment').mockReturnValue({ NIN_PROVIDER_MODE: 'unavailable' } as never);
-    registrations.sealedTenant.mockImplementation(async () => {
+    registrations.deskSeal.mockImplementation(async () => {
       if (sealed instanceof Error) throw sealed;
-      return sealed;
+      return sealed === true ? { kind: 'demo' } : sealed === false ? { kind: 'open', side: 'real' } : sealed;
     });
     return new NinRegistrationController(registrations as never, breaker, undefined, qoreIdProvider(qoreId))
       .capabilities({ facilityId: context.facilityId, actor: context.actor } as HidRequest);
   }
-  const registrations = { sealedTenant: jest.fn() };
-  beforeEach(() => registrations.sealedTenant.mockReset());
+  const registrations = { deskSeal: jest.fn() };
+  beforeEach(() => registrations.deskSeal.mockReset());
 
   it('reports NIN checks on and available while QoreID\'s switch is on', async () => {
     const answer = await capabilities(gate());
@@ -1111,6 +1261,8 @@ describe('Q108 registration-capabilities with QoreID', () => {
       withoutNin: { enabled: true, phoneRequiredUnlessChild: true,
         reasons: ['nin_service_unavailable', 'no_nin', 'not_carried', 'child', 'foreign_national'] },
       newPatientRegistrationRequiresNin: false,
+      // QA item B1: an app login can be made at this (real) desk.
+      enrollment: { enabled: true },
     });
     expect(JSON.stringify(answer)).not.toMatch(FORBIDDEN_WORD);
   });
@@ -1132,15 +1284,26 @@ describe('Q108 registration-capabilities with QoreID', () => {
     expect((await capabilities(qoreId)).nin).toEqual({ enabled: true, state: 'live', available: false });
   });
 
-  it('reports them off at a desk of the sealed demo or QA tenant (0098 G6, 0123 G6q), as resolve answers there', async () => {
+  it('reports them off at a desk of the sealed demo tenant (0098 G6), and at a QA desk before 0219, as resolve answers there', async () => {
     expect((await capabilities(gate(), undefined, true)).nin).toEqual({ enabled: false, state: 'unavailable',
       available: false });
-    expect(registrations.sealedTenant).toHaveBeenCalledWith(context.facilityId, context.actor.accountId);
+    expect(registrations.deskSeal).toHaveBeenCalledWith(context.facilityId, context.actor.accountId);
+    expect((await capabilities(gate(), undefined, { kind: 'closed' })).nin).toEqual({ enabled: false,
+      state: 'unavailable', available: false });
   });
 
-  it('reports them on but not available when the seal cannot be read', async () => {
-    expect((await capabilities(gate(), undefined, new Error('connection reset'))).nin).toEqual({ enabled: true,
-      state: 'live', available: false });
+  it('reports them live at a QA desk (QA item B1), as at a real one, with no app login there', async () => {
+    const answer = await capabilities(gate(), undefined, { kind: 'open', side: 'sealed_qa' });
+    expect(answer.nin).toEqual({ enabled: true, state: 'live', available: true });
+    expect(answer.enrollment).toEqual({ enabled: false });
+    expect((await capabilities(gate(), undefined, { kind: 'closed' })).enrollment).toEqual({ enabled: false });
+    expect((await capabilities(gate(), undefined, true)).enrollment).toEqual({ enabled: true });
+  });
+
+  it('reports them on but not available when the seal cannot be read; an app login stays offered (the database refuses)', async () => {
+    const answer = await capabilities(gate(), undefined, new Error('connection reset'));
+    expect(answer.nin).toEqual({ enabled: true, state: 'live', available: false });
+    expect(answer.enrollment).toEqual({ enabled: true });
   });
 });
 
@@ -1154,8 +1317,8 @@ describe('Q108 desk NIN details refused before any check, over HTTP', () => {
     const audit = { record: jest.fn(async () => undefined), recordWithClient: jest.fn(async () => undefined) };
     const database = { withTransaction: jest.fn(async (_c: unknown, work: (c: unknown) => unknown) =>
       work({ query: jest.fn(async () => ({ rows: [] })) })),
-    // Not a sealed demo or QA desk.
-    query: jest.fn(async () => ({ rows: [{ sealed: false }] })) };
+    // A real desk's seals.
+    query: jest.fn(async () => ({ rows: [SEALS.real] })) };
     const module = await Test.createTestingModule({ controllers: [NinRegistrationController], providers: [
       NinRegistrationService, NinProviderBreaker,
       { provide: DatabaseService, useValue: database },
