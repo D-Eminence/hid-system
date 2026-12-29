@@ -17396,10 +17396,11 @@ version the clinician discussed. 201:
 The same key and body, or a mark of a version already marked, answers the
 existing mark with `replayed` true. `visibleToPatient` is as in the list:
 `null` at the facility that performed a test another facility ordered, unless
-that order's route has ended as wrong patient or entered in error (`false`). Once
-that version or a later one was entered in error, both are refused as a first mark is (409
-`RESULT_ENTERED_IN_ERROR`): no answer says "discussed" for a result the
-patient's chat leaves out.
+that order's route has ended as wrong patient or entered in error (`false`).
+Once that version or a later one was entered in error, both are refused as a
+first mark is (409 `RESULT_ENTERED_IN_ERROR`): no answer says that the
+patient's chat can use a result that was entered in error, but for the
+unreleased correction of a routed result (the limit above).
 
 `POST /api/v1/lab/patients/:patientId/results/:resultId/discussion/withdrawal`
 needs the same. Body `{ "resultVersion": 2, "reasonCode": "not_yet_discussed",

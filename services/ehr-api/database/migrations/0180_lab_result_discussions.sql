@@ -2067,8 +2067,9 @@ begin
   end if;
   -- 9. Not entered in error, this version or a later one (D-E): one test for a
   -- first mark and for a repeat, before the version is compared, so the two
-  -- cannot differ. The patient chat leaves such a version out, and so does the
-  -- list.
+  -- cannot differ. The patient chat never shows such a version's value (while a
+  -- newer correction waits for release, only that the lab is correcting the
+  -- result), and the list has no row for it.
   if (not v_target.routed
       and exists (select 1 from lab.result_invalidations invalidation
                    where invalidation.result_id = p_result_id and invalidation.result_version >= p_result_version))
@@ -2720,7 +2721,7 @@ begin
         'TABLE(result_id uuid, released_version bigint, finished_visit boolean, discussed boolean)', 'f1a0dc3b8712a0bb8ccb7e558bcfc6ac'),
       ('lab.record_result_discussion(uuid,uuid,bigint,text,text)', true, 'v', 'plpgsql',
         'TABLE(event_id uuid, event_no integer, state text, occurred_at timestamp with time zone, '
-        || 'finished_visit boolean, replayed boolean, record_patient_id uuid)', 'c59e54b64ebd16d2bf84f98d2a29b78e'),
+        || 'finished_visit boolean, replayed boolean, record_patient_id uuid)', '90a7021a99961315db8d187af84fbbb6'),
       ('lab.withdraw_result_discussion(uuid,uuid,bigint,text,text,text,text)', true, 'v', 'plpgsql',
         'TABLE(event_id uuid, event_no integer, state text, occurred_at timestamp with time zone, '
         || 'finished_visit boolean, replayed boolean, record_patient_id uuid)', 'ee9c3dbf60a4dcc48c7c670aaeadf272'),
