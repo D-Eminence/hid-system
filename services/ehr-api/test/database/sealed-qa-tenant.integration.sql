@@ -54,7 +54,8 @@
 --      group's (0119's forward hook to identity.sealed_qa_facility is gone; the
 --      sealed demo stays refused, and qa-outreach-external-email-migration
 --      tests the QA group's Health IDs); since B3 a QA group invites any
---      address (G9q), and a real group too;
+--      address (G9q) while qa_external_mail_enabled is on, the owner's domain
+--      only while it is off (as seeded), and a real group any address always;
 --   7. within QA: the seeded share opens Patient One's chart, a request, the
 --      PIN, a share and an invitation work, an order from QA Hospital to QA
 --      Laboratory is sent and accepted; then another install inserts
@@ -334,12 +335,13 @@ begin
   -- 0134 adds an 18th, identity.sealed_qa_hospital_work_staff_install(), the owner's alone. QA item 16 (0218) adds
   -- identity.sealed_qa_application(uuid), for the Identity and schema test runtimes as sealed_qa_ids and
   -- sealed_qa_facility are; QA item B3 (0221) adds G11q, identity.outreach_health_id_claims_sealed_qa(), the owner's
-  -- alone: 20. QA item 5 (0216), where it is applied, adds its two G10q trigger functions, the owner's alone: 22.
+  -- alone, and its off switch's rule, identity.sealed_qa_mail_off(uuid, text), the owner's alone: 21. QA item 5
+  -- (0216), where it is applied, adds its two G10q trigger functions, the owner's alone: 23.
   perform pg_temp.assert('helper ACLs: sealed_qa_ids, sealed_qa_facility and sealed_qa_application to the Identity and schema test runtimes only',
     (select count(*) from pg_proc proc
       where proc.pronamespace = 'identity'::regnamespace
         and (proc.proname like 'sealed\_qa\_%' or proc.proname like '%\_sealed\_qa' or proc.proname = 'demo_members_never_qa'))
-      = 20 + case when to_regprocedure('identity.staff_invitations_sealed_qa()') is not null then 2 else 0 end
+      = 21 + case when to_regprocedure('identity.staff_invitations_sealed_qa()') is not null then 2 else 0 end
     and (select array_agg(proc.oid::regprocedure::text order by proc.oid::regprocedure::text)
            from pg_proc proc
           where proc.pronamespace = 'identity'::regnamespace
@@ -1549,8 +1551,8 @@ select pg_temp.assert('G8q directly (owner SQL): a QA organiser''s group row nam
     'c0a00004-0000-4000-8000-000000000007', 'Second Group', 'group', null, repeat('a', 64),
     decode(repeat('cd', 32), 'hex'), 'k1', '2026-11-01', 'existing_account', null, false)::text$q$)
     = '22023 OUTREACH_ORGANISER_SIGNUP_INVALID');
--- G9q, changed by QA item B3 (0221): a QA outreach group invites any address, as a real group does (owner SQL, as
--- the command writes it); only the sealed demo invites no one (qa-outreach-external-email-migration tests it).
+-- G9q, changed by QA item B3 (0221): a QA outreach group invites any address, as a real group does, once the platform
+-- control qa_external_mail_enabled is on (seeded off: the owner's domain only) (owner SQL, as the command writes it); only the sealed demo invites no one (qa-outreach-external-email-migration tests it).
 create function pg_temp.outreach_invite(organiser uuid, invitee text)
 returns text language plpgsql as $f$
 begin
@@ -1565,7 +1567,12 @@ begin
 end
 $f$;
 savepoint outreach_invitations_qa;
-select pg_temp.assert('G9q (QA item B3): a QA group''s invitation to another domain, a subdomain and the owner''s domain are all accepted',
+select pg_temp.assert('G9q (QA item B3): while qa_external_mail_enabled is off, a QA group''s invitation to another domain or a subdomain is refused',
+  pg_temp.outreach_invite('c0a00003-0000-4000-8000-000000000007', 'volunteer@gmail.com') = '55000 SEALED_QA_EXTERNAL_MAIL_OFF'
+  and pg_temp.outreach_invite('c0a00003-0000-4000-8000-000000000007', 'volunteer@sub.healthidentitydirectory.com')
+    = '55000 SEALED_QA_EXTERNAL_MAIL_OFF');
+update platform.control_settings set enabled = true where control_key = 'qa_external_mail_enabled';
+select pg_temp.assert('G9q (QA item B3): once it is on, a QA group''s invitation to another domain, a subdomain and the owner''s domain are all accepted',
   pg_temp.outreach_invite('c0a00003-0000-4000-8000-000000000007', 'volunteer@gmail.com') = 'ok'
   and pg_temp.outreach_invite('c0a00003-0000-4000-8000-000000000007', 'volunteer@sub.healthidentitydirectory.com')
     = 'ok'

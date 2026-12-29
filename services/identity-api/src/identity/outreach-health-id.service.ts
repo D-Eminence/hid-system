@@ -23,6 +23,12 @@ export const OUTREACH_PHONE_TAKEN_SQL = 'select identity.outreach_phone_taken($1
 /** 0058's global read (every patient, any side): the phone preflight before 0221, and while its reader is missing. */
 const PHONE_BOUND_ANY_SIDE_SQL = 'select identity.public_patient_contact_already_bound($1,$2) as bound';
 
+/**
+ * QA item B3: whether the registration's group is a test (sealed QA) group, read in the transaction that writes the
+ * code. The code's email then begins by saying that this is a test. Never decided from the group's name.
+ */
+export const REGISTRATION_GROUP_IS_TEST_SQL = 'select identity.sealed_qa_facility($1::uuid) as test_group';
+
 /** identity.outreach_health_id_registration(case) (0119). */
 interface RegistrationRow {
   registration_case_id: string;
@@ -98,6 +104,7 @@ const MESSAGES = {
   codeInvalid: "That code isn't right. Check the email and try again.",
   codeExpired: 'That code has expired. Send a new one.',
   tooManyTries: 'Too many wrong codes. Send a new one.',
+  testMailOff: 'Test codes can go only to Health ID\'s own test addresses right now. Use one of those, or choose "No email".',
 } as const;
 
 /**
@@ -117,6 +124,13 @@ const MESSAGES = {
  * no-contact path) reads the registration's own side of the seals too
  * (OUTREACH_PHONE_TAKEN_SQL, Q4 option B), as the database's PHONE_TAKEN does;
  * while 0221's reader is missing it reads 0058's global preflight instead.
+ *
+ * A test (sealed QA) group's email begins by saying that this is a test
+ * (`testGroup`, decided from the database in the transaction that writes the
+ * code; when it can't be decided, no code is written or sent). While the
+ * platform control qa_external_mail_enabled is off, a test group sends codes,
+ * and confirms them, for the owner's own addresses only (409
+ * SEALED_QA_EXTERNAL_MAIL_OFF, the database's rule).
  */
 @Injectable()
 export class OutreachHealthIdService {
@@ -192,20 +206,26 @@ export class OutreachHealthIdService {
 
     const code = randomInt(0, 1_000_000).toString().padStart(6, '0');
     const encryption = currentContactEncryption(this.env);
-    const started = await this.run(() => this.database.withTransaction(context, async (client) =>
-      (await client.query<{ challenge_id: string; expires_at: Date }>(
+    let testGroup = false;
+    const started = await this.run(() => this.database.withTransaction(context, async (client) => {
+      const answer = (await client.query<{ test_group: unknown }>(REGISTRATION_GROUP_IS_TEST_SQL,
+        [registration.facility_id])).rows[0]?.test_group;
+      if (typeof answer !== 'boolean') throw this.unavailable();
+      testGroup = answer;
+      return (await client.query<{ challenge_id: string; expires_at: Date }>(
         `select * from identity.outreach_health_id_start($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
         [input.caseId, challengeId, email, emailLookup,
           encryptContactValue(encryption.key, challengeId, 'contact', email),
           phone ? createContactLookupHmac('phone', phone) : null, encryption.version,
           this.verifier(input.caseId, challengeId, code), this.env.OTP_HMAC_KEY_VERSION,
-          this.env.OTP_EXPIRY_SECONDS, this.env.OTP_MAX_ATTEMPTS])).rows[0]));
+          this.env.OTP_EXPIRY_SECONDS, this.env.OTP_MAX_ATTEMPTS])).rows[0];
+    }));
     if (!started) throw this.unavailable();
 
     const delivered = await this.notification.deliverOutreachHealthIdCode({
       challengeId, recipient: email, code,
       ...(registration.group_name?.trim() ? { groupName: registration.group_name.trim().slice(0, 200) } : {}),
-      expiresInMinutes: Math.max(1, Math.ceil(this.env.OTP_EXPIRY_SECONDS / 60)),
+      testGroup, expiresInMinutes: Math.max(1, Math.ceil(this.env.OTP_EXPIRY_SECONDS / 60)),
       correlationId: context.correlationId,
     });
     if (delivered.outcome === 'definitive_failure') {
@@ -436,6 +456,9 @@ export class OutreachHealthIdService {
     }
     if (has('OUTREACH_HEALTH_ID_REQUEST_USED')) {
       return new DomainProblem(409, 'OUTREACH_HEALTH_ID_REQUEST_USED', MESSAGES.requestUsed);
+    }
+    if (has('SEALED_QA_EXTERNAL_MAIL_OFF')) {
+      return new DomainProblem(409, 'SEALED_QA_EXTERNAL_MAIL_OFF', MESSAGES.testMailOff);
     }
     // Our own arguments were refused (a bug, not the volunteer's): unavailable.
     if (has('OUTREACH_HEALTH_ID_REQUEST_INVALID')) return this.unavailable();

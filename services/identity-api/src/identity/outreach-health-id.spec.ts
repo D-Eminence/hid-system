@@ -14,7 +14,8 @@ import type { HidCodeGenerator } from './hid-code-generator.service';
 import { OUTREACH_CLAIM_CODE_ALPHABET, OUTREACH_CLAIM_KEY_VERSION, generateOutreachClaimCode,
   outreachClaimCodeHmac } from './outreach-claim-code';
 import { OutreachHealthIdController } from './outreach-health-id.controller';
-import { emailHint, OUTREACH_PHONE_TAKEN_SQL, OutreachHealthIdService } from './outreach-health-id.service';
+import { emailHint, OUTREACH_PHONE_TAKEN_SQL, OutreachHealthIdService, REGISTRATION_GROUP_IS_TEST_SQL }
+  from './outreach-health-id.service';
 import { PatientProfileCrypto } from '../patient-profile/patient-profile-crypto';
 import { contactKeyForVersion, currentContactEncryption, decryptContactValue,
   encryptContactValue } from './patient-contact-crypto';
@@ -59,6 +60,8 @@ describe('OutreachHealthIdService (0119)', () => {
   let createResult: (parameters: unknown[]) => unknown;
   let rateBlocked: boolean;
   let phoneReaderError: Error | undefined;
+  /** identity.sealed_qa_facility's answer for the registration's group (QA item B3). */
+  let testGroup: unknown;
   const blockedBuckets = new Set<string>();
   const queries: { sql: string; parameters: unknown[]; system: boolean }[] = [];
   const notification = { deliverOutreachHealthIdCode: jest.fn() };
@@ -81,6 +84,7 @@ describe('OutreachHealthIdService (0119)', () => {
         if (sql.includes('public_patient_contact_already_bound')) {
           return { rows: [{ bound: bound[`${parameters[0]}:${parameters[1]}`] === true }] };
         }
+        if (sql === REGISTRATION_GROUP_IS_TEST_SQL) return { rows: [{ test_group: testGroup }] };
         if (sql.includes('outreach_phone_taken(')) {
           if (phoneReaderError) throw phoneReaderError;
           // A phone held on any side ('phone:<lookup>'), or only on one facility's side ('<facility>:phone:<lookup>').
@@ -125,6 +129,7 @@ describe('OutreachHealthIdService (0119)', () => {
     bound = {};
     rateBlocked = false;
     phoneReaderError = undefined;
+    testGroup = false;
     startResult = () => ({ challenge_id: queries.find((q) => q.sql.includes('outreach_health_id_start('))?.parameters[1],
       expires_at: new Date(OPEN_UNTIL) });
     confirmResult = () => ({ outcome: 'created', hid_code: 'HID-AB2CD3', patient_id: 'p' });
@@ -171,21 +176,60 @@ describe('OutreachHealthIdService (0119)', () => {
       expect([ttl, attempts]).toEqual([600, 5]);
       const delivery = notification.deliverOutreachHealthIdCode.mock.calls[0][0];
       expect(delivery).toEqual({ challengeId, recipient: 'ada.example@example.test', code: expect.stringMatching(/^\d{6}$/),
-        groupName: 'Lagos Health Walk', expiresInMinutes: 10, correlationId: context.correlationId });
+        groupName: 'Lagos Health Walk', testGroup: false, expiresInMinutes: 10, correlationId: context.correlationId });
       expect(verifier).toBe(service().verifier(caseId, challengeId, delivery.code));
       expect(JSON.stringify(call.parameters)).not.toContain(delivery.code);
     });
 
     it('sends the code to any address as typed, a QA group\'s included: no address rule here (QA item B3)', async () => {
-      // A QA outreach group's registration is answered by the database like any other since 0221; Identity neither
-      // knows nor checks the group's side, and the address is the person's own, outside the owner's domain too.
+      // A QA outreach group's registration is answered by the database like any other since 0221, and the address rule
+      // (the off switch) is the database's; Identity reads the group's side only for the email's first sentence.
       registration.group_name = 'QA Suite Group';
+      testGroup = true;
       await service().start({ caseId, channel: 'email', email: ' Someone@Gmail.Example ' }, context);
       const call = queries.find((q) => q.sql.includes('outreach_health_id_start('))!;
       expect(call.parameters[2]).toBe('someone@gmail.example');
       expect(notification.deliverOutreachHealthIdCode).toHaveBeenCalledWith(expect.objectContaining({
-        recipient: 'someone@gmail.example', groupName: 'QA Suite Group' }));
-      expect(queries.some((q) => /sealed_(qa|demo)/.test(q.sql))).toBe(false);
+        recipient: 'someone@gmail.example', groupName: 'QA Suite Group', testGroup: true }));
+      expect(queries.filter((q) => /sealed_(qa|demo)/.test(q.sql)).map((q) => q.sql)).toEqual([REGISTRATION_GROUP_IS_TEST_SQL]);
+    });
+
+    it('says that the group is a test group from the database, in the code\'s own transaction, never from its name', async () => {
+      expect(REGISTRATION_GROUP_IS_TEST_SQL).toBe('select identity.sealed_qa_facility($1::uuid) as test_group');
+      registration.group_name = null;
+      registration.facility_id = '10000000-0000-4000-8000-00000000000c';
+      testGroup = true;
+      await service().start({ caseId, channel: 'email', email: 'ada@example.test' }, context);
+      const read = queries.findIndex((q) => q.sql === REGISTRATION_GROUP_IS_TEST_SQL);
+      expect(queries[read]).toMatchObject({ parameters: ['10000000-0000-4000-8000-00000000000c'], system: false });
+      expect(queries[read + 1]!.sql).toContain('outreach_health_id_start(');
+      expect(notification.deliverOutreachHealthIdCode.mock.calls[0][0]).toMatchObject({ testGroup: true });
+      expect(notification.deliverOutreachHealthIdCode.mock.calls[0][0]).not.toHaveProperty('groupName');
+      testGroup = false;
+      registration.group_name = 'QA Lagos Walk';
+      await service().start({ caseId, channel: 'email', email: 'ada@example.test' }, context);
+      expect(notification.deliverOutreachHealthIdCode.mock.calls[1][0]).toMatchObject({ testGroup: false });
+    });
+
+    it('writes and sends no code when it cannot be decided whether the group is a test group', async () => {
+      for (const undecided of [null, undefined, 't', 1]) {
+        testGroup = undecided;
+        expect(await refusal(service().start({ caseId, channel: 'email', email: 'ada@example.test' }, context)))
+          .toMatchObject({ status: 503, code: 'OUTREACH_HEALTH_ID_UNAVAILABLE' });
+      }
+      expect(queries.some((q) => q.sql.includes('outreach_health_id_start('))).toBe(false);
+      expect(notification.deliverOutreachHealthIdCode).not.toHaveBeenCalled();
+    });
+
+    it('answers the off switch (0221) 409 in words at start and confirm, and sends nothing', async () => {
+      const off = { status: 409, code: 'SEALED_QA_EXTERNAL_MAIL_OFF',
+        message: 'Test codes can go only to Health ID\'s own test addresses right now. Use one of those, or choose "No email".' };
+      testGroup = true;
+      startResult = () => { throw pgError('SEALED_QA_EXTERNAL_MAIL_OFF', '55000'); };
+      expect(await refusal(service().start({ caseId, channel: 'email', email: 'someone@gmail.example' }, context)))
+        .toMatchObject(off);
+      expect(notification.deliverOutreachHealthIdCode).not.toHaveBeenCalled();
+      expect(service().problem(pgError('SEALED_QA_EXTERNAL_MAIL_OFF', '55000'))).toMatchObject(off);
     });
 
     it('passes no phone lookup when the registration has no phone (the phone is optional)', async () => {

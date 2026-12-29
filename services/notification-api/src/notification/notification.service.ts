@@ -66,12 +66,13 @@ export class NotificationService {
    * content is set, so no WhatsApp template is ever used.
    */
   deliverOutreachHealthIdCode(input: { recipient: string; code: string; groupName?: string; expiresInMinutes: number;
-    idempotencyKey: string }, rawPlan?: unknown): Promise<DeliveryResult> {
+    testGroup?: boolean; idempotencyKey: string }, rawPlan?: unknown): Promise<DeliveryResult> {
     return this.deliver({
       channel: 'email', recipient: input.recipient, code: input.code, purpose: 'OUTREACH_HEALTH_ID_VERIFY',
       idempotencyKey: input.idempotencyKey,
       content: outreachHealthIdCodeContent({ ...(input.groupName !== undefined ? { groupName: input.groupName } : {}),
-        code: input.code, expiresInMinutes: input.expiresInMinutes }),
+        code: input.code, expiresInMinutes: input.expiresInMinutes,
+        ...(input.testGroup !== undefined ? { testGroup: input.testGroup } : {}) }),
     }, rawPlan);
   }
 
@@ -122,6 +123,7 @@ export class NotificationService {
     token: string;
     code: string;
     expiresAt: Date;
+    testGroup?: boolean;
     idempotencyKey: string;
   }, rawPlan?: unknown): Promise<DeliveryResult> {
     return this.deliver({
@@ -132,6 +134,7 @@ export class NotificationService {
         token: input.token, code: input.code, expiresAt: input.expiresAt,
         origin: staffSiteOrigin(this.environment.HID_DEPLOYMENT_ENV, staffInvitationSite(input.roleCode, input.site)),
         supportEmail: this.environment.EMERGENCY_CONTACT_SUPPORT_EMAIL,
+        ...(input.testGroup !== undefined ? { testGroup: input.testGroup } : {}),
       }),
     }, rawPlan);
   }

@@ -21,9 +21,9 @@ identity-api (all under `/api/v1`):
 | `POST identity/outreach-organisers/activate` | signed out, the cookie | `{ termsVersion: '2026-11-01' or '2026-11-14', acceptTerms: true, password }`; signs the organiser in |
 | `GET/POST identity/outreach-organisers/for-my-account` | a signed-in staff account | "Start an outreach group" with the same login; 409 `SEALED_QA_ORGANISER_REFUSED` for a sealed QA login whose email is outside the owner's domain (QA item B3, 0221's G8q rule): "Test groups can be started only from Health ID's own test addresses." |
 | `GET identity/outreach-invitations` | the organiser at the X-Facility-ID group | `{ members, invitations }` (pending invitations) |
-| `POST identity/outreach-invitations` | the organiser | `{ name, email }`: invite a helper as `outreach_volunteer`; 409 if already invited or in the team; 429 at 50 waiting, 30 made today, or after 10 undeliverable emails today |
+| `POST identity/outreach-invitations` | the organiser | `{ name, email }`: invite a helper as `outreach_volunteer`; 409 if already invited or in the team; 429 at 50 waiting, 30 made today, or after 10 undeliverable emails today; 409 `SEALED_QA_EXTERNAL_MAIL_OFF` for a sealed QA group's invitation to an outside address while `qa_external_mail_enabled` is off (QA item B3, 0221) |
 | `POST identity/outreach-invitations/:invitationId/revoke` | the organiser | cancel a waiting invitation |
-| `POST identity/outreach-invitations/preview` | anyone with the link | `{ invitationId, token }`: the group, who invited, `accountCase` new, existing or patient_login |
+| `POST identity/outreach-invitations/preview` | anyone with the link | `{ invitationId, token }`: the group, who invited, `accountCase` new, existing or patient_login, and `testGroup` (true for a sealed QA group: the page says first that this is a test, INTERFACE_CONTRACT.md section 52); 409 `SEALED_QA_EXTERNAL_MAIL_OFF` as below |
 | `POST identity/outreach-invitations/accept` | signed out, Turnstile `outreach-invitation` | `{ invitationId, token, password }`; signs the helper in; 409 `SEALED_QA_MEMBERSHIP_REFUSED` across the sealed QA tenant (below) |
 | `POST identity/outreach-invitations/signed-in/accept` | a signed-in account | `{ invitationId, token }`; 409 `SEALED_QA_MEMBERSHIP_REFUSED` across the sealed QA tenant (below) |
 | `GET admin/outreach-organisers?status=active` | `platform.facility.read` | the groups (`active`, `suspended`, or `all` by default), each with its `version`, the phone, `status` (`active`/`suspended`) and `label` ("Unverified organiser" or "Paused") |
@@ -51,7 +51,11 @@ group: at most 50 invitations wait at once and 30 are made a day per group, canc
 on memberships (42501 `SEALED_QA_MEMBERSHIP_REFUSED`: a QA login joining a real group, or another login joining a
 QA group) with 409 `SEALED_QA_MEMBERSHIP_REFUSED`, "This login can't join this outreach group. Test logins work
 only in test groups, and other logins can't join a test group." (QA item B3; before, a wrong 403
-`OUTREACH_ORGANISER_REQUIRED`). `POST identity/outreach/patient-authorization` refuses 403 `OUTREACH_TENANT_NO_HEALTH_ID_LINK`
+`OUTREACH_ORGANISER_REQUIRED`). A sealed QA group's invitation begins by saying that it is a test, and while the control
+`qa_external_mail_enabled` (seeded off) is off the link of one sent to an outside address answers 409
+`SEALED_QA_EXTERNAL_MAIL_OFF` at preview and both accept routes, "This test invitation can't be used right now. Ask the
+person who invited you." (0221; the words, the switch and what the website shows: INTERFACE_CONTRACT.md section 52).
+`POST identity/outreach/patient-authorization` refuses 403 `OUTREACH_TENANT_NO_HEALTH_ID_LINK`
 at an outreach group. A staff session signed in or refreshed from an `outreach.` origin idles out after
 `AUTH_OUTREACH_REFRESH_TTL_SECONDS` (default 900). Activation and "Start an outreach group" answer
 `organiserStatus: 'active'` and `label: 'Unverified organiser'`. There is no review route.

@@ -567,7 +567,8 @@ drop function ehr.appointment_events_notify(), ehr.appointment_notice(uuid, text
   identity.appointment_sms_record(uuid, text, text, text), identity.appointment_email_claim(text, integer, integer),
   identity.appointment_email_record(uuid, text, text, text);
 drop table ehr.appointment_email_outbox, ehr.appointment_sms_outbox;
-delete from platform.control_settings where control_key = 'appointment_sms_reminders_enabled';
+-- (0221, QA item B3, adds a control after 0156's: its key and row go too, for this transaction.)
+delete from platform.control_settings where control_key in ('appointment_sms_reminders_enabled', 'qa_external_mail_enabled');
 alter table platform.control_settings drop constraint control_settings_control_key_check;
 alter table platform.control_settings add constraint control_settings_control_key_check check (control_key in (
   'patient_portal_enabled', 'provider_portal_enabled', 'outreach_portal_enabled',
@@ -577,7 +578,8 @@ alter table platform.control_settings add constraint control_settings_control_ke
   'outreach_organiser_signup_enabled'));
 do $$
 begin
-  execute replace(pg_get_functiondef('platform.control_enabled(text)'::regprocedure),
+  execute replace(replace(pg_get_functiondef('platform.control_enabled(text)'::regprocedure),
+      E',\n    ''qa_external_mail_enabled''\n  ) then', E'\n  ) then'),
     E'    ''outreach_organiser_signup_enabled'',''appointment_sms_reminders_enabled''\n  ) then',
     E'    ''outreach_organiser_signup_enabled''\n  ) then');
 end $$;

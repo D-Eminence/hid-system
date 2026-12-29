@@ -422,7 +422,8 @@ exception when others then
   return sqlstate || ' ' || sqlerrm;
 end
 $f$;
-select pg_temp.check_case('2 the SMS control is seeded off, one of 12', 'false/12/1',
+select pg_temp.check_case('2 the SMS control is seeded off, one of 12 (13 with 0221''s)',
+  'false/' || case when to_regprocedure('identity.sealed_qa_mail_off(uuid,text)') is not null then '13' else '12' end || '/1',
   (select enabled::text from platform.control_settings where control_key = 'appointment_sms_reminders_enabled')
   || '/' || (select count(*) from platform.control_settings)
   || '/' || (select count(*) from pg_proc where oid = 'platform.control_enabled(text)'::regprocedure

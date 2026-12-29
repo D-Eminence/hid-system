@@ -90,6 +90,38 @@ describe('Outreach assisted Health ID code (0119, OUTREACH_HEALTH_ID_VERIFY)', (
     expect(email.send).not.toHaveBeenCalled();
   });
 
+  it('begins a test group\'s email with the test sentence and marks the subject, also without a usable group name', async () => {
+    const sentence = 'This is a test. If you go on, this email address gets a test login for good, '
+      + 'and you can\'t use it for a real Health ID later.';
+    const real = outreachHealthIdCodeContent({ groupName: 'QA Lagos Walk', code: '482913', expiresInMinutes: 10 });
+    expect(outreachHealthIdCodeContent({ groupName: 'QA Lagos Walk', code: '482913', expiresInMinutes: 10, testGroup: true }))
+      .toEqual({ subject: '[Test] Your Health ID code', text: `${sentence}\n\n${real.text}` });
+    // The name an email leaves out, or that is missing, changes nothing: the field decides, never the name.
+    for (const groupName of ['go to bit.ly/abc', '\n\r', undefined]) {
+      const content = outreachHealthIdCodeContent({ ...(groupName !== undefined ? { groupName } : {}), code: '482913',
+        expiresInMinutes: 10, testGroup: true });
+      expect(content.subject).toBe('[Test] Your Health ID code');
+      expect(content.text.startsWith(`${sentence}\n\nAn outreach team is creating a Health ID for you.`)).toBe(true);
+    }
+    // A real group's email stays as it was, whatever the group is called.
+    expect(real.subject).toBe('Your Health ID code');
+    expect(real.text).toMatch(/^QA Lagos Walk is creating a Health ID for you\./);
+    expect(outreachHealthIdCodeContent({ groupName: 'QA Lagos Walk', code: '482913', expiresInMinutes: 10, testGroup: false }))
+      .toEqual(real);
+    const email = provider('ses');
+    await controller(email).otp({ ...body, testGroup: true }, request, `otp:${challengeId}`);
+    expect((email.send as jest.Mock).mock.calls[0][0].content.text.startsWith(sentence)).toBe(true);
+  });
+
+  it('refuses testGroup on any other purpose, true or false', async () => {
+    const email = provider('ses');
+    for (const testGroup of [true, false]) {
+      await expect(controller(email).otp({ channel: 'email', recipient: 'ada@example.test', code: '482913',
+        purpose: OtpPurpose.SIGNUP_VERIFY, testGroup }, request, `otp:${challengeId}`)).rejects.toBeInstanceOf(BadRequestException);
+    }
+    expect(email.send).not.toHaveBeenCalled();
+  });
+
   it('leaves a generic code unchanged', async () => {
     const email = provider('ses');
     await controller(email).otp({ channel: 'email', recipient: 'ada@example.test', code: '482913',
@@ -102,7 +134,8 @@ describe('Outreach assisted Health ID code (0119, OUTREACH_HEALTH_ID_VERIFY)', (
     const pipe = new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true });
     await expect(pipe.transform({ ...body }, { type: 'body', metatype: DeliverOtpDto })).resolves.toBeInstanceOf(DeliverOtpDto);
     for (const [field, value] of [['expiresInMinutes', 0], ['expiresInMinutes', 61], ['expiresInMinutes', '10'],
-      ['groupName', 'x'.repeat(201)], ['groupName', 5]] as const) {
+      ['groupName', 'x'.repeat(201)], ['groupName', 5],
+      ['testGroup', null], ['testGroup', 'true'], ['testGroup', 1]] as const) {
       await expect(pipe.transform({ ...body, [field]: value }, { type: 'body', metatype: DeliverOtpDto }))
         .rejects.toBeInstanceOf(BadRequestException);
     }

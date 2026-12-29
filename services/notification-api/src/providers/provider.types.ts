@@ -78,21 +78,40 @@ export function outreachGroupName(value: string | undefined): string {
 const OUTREACH_GROUP_NAME_LINK = /:\/\/|www\.|\S\.[a-z]{2,}/i;
 
 /**
+ * The first sentence of both emails a test (sealed QA) outreach group sends:
+ * its helper invitation and its Health ID code. Whoever goes on gets a sealed
+ * test login on that address, for good. Identity decides that a group is a
+ * test group from its database (QA item B3, 0221) and says so with
+ * `testGroup`; nothing here reads it from the group's name, which an email
+ * may leave out.
+ */
+export const TEST_GROUP_SENTENCE = 'This is a test. If you go on, this email address gets a test login for good, '
+  + 'and you can\'t use it for a real Health ID later.';
+
+/** A test group's email: the subject marked, and the sentence above before everything else. */
+function forTestGroup(content: MessageContent, testGroup: boolean | undefined): MessageContent {
+  if (testGroup !== true) return content;
+  return { ...content, subject: `[Test] ${content.subject}`, text: `${TEST_GROUP_SENTENCE}\n\n${content.text}` };
+}
+
+/**
  * The code that proves a person's email when an outreach volunteer creates
  * their Health ID (0119, OUTREACH_HEALTH_ID_VERIFY): plain text only, in the
  * owner's words, naming the group (or "An outreach team") and how long the
- * code works. The code is never in the subject.
+ * code works. The code is never in the subject. A test group's begins with
+ * TEST_GROUP_SENTENCE.
  */
-export function outreachHealthIdCodeContent(input: { groupName?: string; code: string; expiresInMinutes: number }): MessageContent {
+export function outreachHealthIdCodeContent(input: { groupName?: string; code: string; expiresInMinutes: number;
+  testGroup?: boolean }): MessageContent {
   const group = outreachGroupName(input.groupName) || 'An outreach team';
   const minutes = `${input.expiresInMinutes} minute${input.expiresInMinutes === 1 ? '' : 's'}`;
-  return {
+  return forTestGroup({
     subject: 'Your Health ID code',
     text: `${group} is creating a Health ID for you. Your code is ${input.code}. It works for ${minutes}. `
       + 'If you are with their volunteer now, read this code to them. If you didn\'t ask for this, ignore this email: '
       + 'no Health ID is made without the code. Afterwards, set your password in the Health ID app with '
       + '\'Forgot password\'.',
-  };
+  }, input.testGroup);
 }
 
 export function messageContent(message: OtpMessage): MessageContent {
@@ -265,6 +284,8 @@ export function staffInvitationContent(input: {
   expiresAt: Date;
   origin: string;
   supportEmail: string;
+  /** outreach_volunteer only: the group is a test group (TEST_GROUP_SENTENCE). */
+  testGroup?: boolean;
 }): MessageContent {
   if (input.roleCode === OUTREACH_VOLUNTEER_ROLE) return outreachInvitationContent(input);
   const facility = input.facilityName || 'a facility';
@@ -285,7 +306,8 @@ export function staffInvitationContent(input: {
  * An outreach organiser's invitation to a helper: the group's name when
  * Identity found it safe, otherwise "an outreach group". The link opens the
  * outreach site's invitation page. Outreach invitations are accepted by
- * link only (0115), so no code is shown.
+ * link only (0115), so no code is shown. A test group's begins with
+ * TEST_GROUP_SENTENCE.
  */
 function outreachInvitationContent(input: {
   facilityName?: string | null;
@@ -295,10 +317,11 @@ function outreachInvitationContent(input: {
   expiresAt: Date;
   origin: string;
   supportEmail: string;
+  testGroup?: boolean;
 }): MessageContent {
   const group = input.facilityName || 'an outreach group';
   const page = `${input.origin}/provider/outreach-invitation`;
-  return {
+  return forTestGroup({
     subject: `Invitation to help ${group} on Health ID Outreach`,
     text: 'Hello,\n\n'
       + `The organiser of ${group} has invited you to help register people at their outreach events on Health ID.\n\n`
@@ -307,5 +330,5 @@ function outreachInvitationContent(input: {
       + `The invitation expires on ${alertTime(input.expiresAt)} (WAT). If you were not expecting it, you can ignore this email: `
       + 'nothing happens unless you accept. To report it, write to Health ID support at '
       + `${input.supportEmail} and quote reference ${staffInvitationReference(input.invitationId)}.`,
-  };
+  }, input.testGroup);
 }

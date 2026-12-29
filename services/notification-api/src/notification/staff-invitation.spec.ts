@@ -122,6 +122,22 @@ describe('Facility staff invitation email (P4b)', () => {
         supportEmail: 'support@healthidentitydirectory.com' }).subject).toBe('Invitation to help an outreach group on Health ID Outreach');
     });
 
+    it('begins a test group\'s invitation with the test sentence and marks the subject, with or without the group\'s name', () => {
+      const sentence = 'This is a test. If you go on, this email address gets a test login for good, '
+        + 'and you can\'t use it for a real Health ID later.';
+      const input = { roleCode: 'outreach_volunteer' as const, invitationId, token, code: '482913',
+        expiresAt: new Date(expiresAt), origin: 'https://outreach.healthidentitydirectory.com',
+        supportEmail: 'support@healthidentitydirectory.com' };
+      for (const [facilityName, group] of [['QA Lagos Walk', 'QA Lagos Walk'], [null, 'an outreach group']] as const) {
+        const real = staffInvitationContent({ ...input, facilityName });
+        expect(real.subject).toBe(`Invitation to help ${group} on Health ID Outreach`);
+        expect(real.text).toMatch(/^Hello,/);
+        expect(staffInvitationContent({ ...input, facilityName, testGroup: false })).toEqual(real);
+        expect(staffInvitationContent({ ...input, facilityName, testGroup: true })).toEqual({
+          subject: `[Test] Invitation to help ${group} on Health ID Outreach`, text: `${sentence}\n\n${real.text}` });
+      }
+    });
+
     it('takes the link origin from the deployment and the site, never from a request', () => {
       expect(staffSiteOrigin('production', 'ehr')).toBe('https://ehr.healthidentitydirectory.com');
       expect(staffSiteOrigin('production', 'lab')).toBe('https://lab.healthidentitydirectory.com');
@@ -199,6 +215,20 @@ describe('Facility staff invitation email (P4b)', () => {
       expect(email.send).toHaveBeenCalledWith(expect.objectContaining({
         content: { subject: 'Invitation to join Synthetic Clinic Ltd on Health ID',
           text: expectedText('Synthetic Clinic Ltd', STAFF_ROLE_LABELS[roleCode], origin) } }));
+    });
+
+    it('passes testGroup on for an outreach volunteer, and refuses it for any other role', async () => {
+      const email = provider('ses');
+      await controller(email).staffInvitation({ ...body, facilityName: undefined, roleCode: 'outreach_volunteer', testGroup: true },
+        request, `staff-invitation:${invitationId}`);
+      expect((email.send as jest.Mock).mock.calls[0][0].content).toMatchObject({
+        subject: '[Test] Invitation to help an outreach group on Health ID Outreach',
+        text: expect.stringMatching(/^This is a test\. If you go on, this email address gets a test login for good, /) });
+      for (const testGroup of [true, false]) {
+        await expect(controller(email).staffInvitation({ ...body, testGroup }, request, `staff-invitation:${invitationId}`))
+          .rejects.toBeInstanceOf(BadRequestException);
+      }
+      expect(email.send).toHaveBeenCalledTimes(1);
     });
 
     it('renders the configured support email', async () => {
@@ -320,6 +350,7 @@ describe('Facility staff invitation email (P4b)', () => {
       ['token', token.slice(1)], ['token', `${token}A`], ['token', `${token.slice(1)}=`],
       ['code', '12345'], ['code', '1234567'], ['code', 'abcdef'],
       ['expiresAt', '1 Nov 2026'], ['expiresAt', '2026-02-30T10:00:00Z'],
+      ['testGroup', null], ['testGroup', 'true'], ['testGroup', 1],
     ])('refuses %s %p', async (field, value) => {
       await expect(validate({ ...body, [field]: value })).rejects.toBeInstanceOf(BadRequestException);
     });

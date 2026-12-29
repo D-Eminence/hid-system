@@ -5262,6 +5262,8 @@ only after the person proves it. The email
 > their volunteer now, read this code to them. If you didn't ask for this, ignore this email: no Health ID
 > is made without the code. Afterwards, set your password in the Health ID app with 'Forgot password'.
 
+A test (sealed QA) group's email begins with the test sentence of section 52 and its subject with "[Test]".
+
 | Status | `code` | When |
 |---|---|---|
 | 404 | `OUTREACH_REGISTRATION_NOT_FOUND` | not visible to this session |
@@ -5275,6 +5277,7 @@ only after the person proves it. The email
 | 409 | `OUTREACH_HEALTH_ID_PHONE_TAKEN` | the registration's phone is already on a Health ID of the group's own side of the seals (since 0221, Q4 option B: a QA patient's at a sealed QA group, any other patient's at a real group; refuses only this registration): "This phone number already has a Health ID. Ask them to sign in with it." |
 | 429 | `OUTREACH_HEALTH_ID_TOO_MANY_CODES` | one code, its own words: "Too many codes for this person today. Try again tomorrow." (3 per registration in 24 hours); "Too many codes were sent to this email today. Try again tomorrow, or use another email." (3 per email across registrations); "You have sent too many codes today. Try again tomorrow." (per volunteer: OUTREACH_HEALTH_ID_VOLUNTEER_DAILY_MAX, 1000 a day by default, with a database backstop of 2000); "Wait a minute before sending another code." with `Retry-After: <seconds>` (60-second cooldown); "Too many codes were sent just now. Try again in N minutes." with `Retry-After` (the short per-volunteer window, OUTREACH_HEALTH_ID_VOLUNTEER_WINDOW_MAX, 120 per 15 minutes by default, and the per-email window) |
 | 409 | `OUTREACH_HEALTH_ID_REQUEST_USED` | "This request was already used. Start again to send a new code." (retry with a new `Idempotency-Key`) |
+| 409 | `SEALED_QA_EXTERNAL_MAIL_OFF` | a sealed QA group only, while `qa_external_mail_enabled` is off (section 52): "Test codes can go only to Health ID's own test addresses right now. Use one of those, or choose "No email"." |
 | 503 | `OUTREACH_HEALTH_ID_UNAVAILABLE` | `channel: "sms"` ("Codes by SMS aren't available yet. Use the person's email."), or the email could not be sent (that code is ended) |
 
 ### 49.2. Confirm the code and create the Health ID
@@ -5293,7 +5296,7 @@ Identity recognises answers `201` too. A retry after the Health ID was created (
 | 422 | `OUTREACH_HEALTH_ID_CODE_EXPIRED` | "That code has expired. Send a new one." (no open code) |
 | 429 | `OUTREACH_HEALTH_ID_TOO_MANY_TRIES` | "Too many wrong codes. Send a new one." (the code's 5 tries), or "Too many codes were tried for this email today. Try again tomorrow." (30 confirmations a day per volunteer and email) |
 | 409 | `OUTREACH_HEALTH_ID_EMAIL_TAKEN` | "This email is already used by another Health ID or account. Use another email." (after the code is proved; any sign-in with that email, or one created meanwhile) |
-| 409 | `OUTREACH_HEALTH_ID_PHONE_TAKEN`, `OUTREACH_REGISTRATION_REDACTED`, `OUTREACH_HEALTH_ID_ALREADY_CREATED` (+ `healthId`) | as in 49.1 |
+| 409 | `OUTREACH_HEALTH_ID_PHONE_TAKEN`, `OUTREACH_REGISTRATION_REDACTED`, `OUTREACH_HEALTH_ID_ALREADY_CREATED` (+ `healthId`), `SEALED_QA_EXTERNAL_MAIL_OFF` | as in 49.1 |
 | 404, 403, 422, 423 | as in 49.1 | |
 | 503 | `OUTREACH_HEALTH_ID_UNAVAILABLE` | try again |
 
@@ -5376,8 +5379,8 @@ is kept (encrypted, with its lookup HMAC and key version) on the Health ID's cla
 `identity.outreach_health_id_claims`. Public sign-up and 0119 never see these unclaimed phones, so the
 number's real owner can still sign up with it; 0120 reads them only to flag a duplicate (below). `OUTREACH_HEALTH_ID_PHONE_TAKEN` is answered only when
 the phone (in any stored form) is on a **patient** (not a claim) of the group's own side of the seals: at a
-sealed QA group a QA patient, at a real group any patient but a QA one (0221, Q4 option B; Q4 follows the
-owner's ruling on B2's Q3, still open; Identity's preflight reads the same side, §49.4). The unique index on patients' phones stays
+sealed QA group a QA patient, at a real group any patient but a QA one (0221, Q4 option B;
+Identity's preflight reads the same side, §49.4). The unique index on patients' phones stays
 global, so the claim (50.4) still moves the phone onto its patient only if no patient of any side holds it.
 When it is already on another unclaimed Health
 ID's live claim (not expired, not out of attempts, not invalidated), the new one is still created and
@@ -5793,8 +5796,9 @@ outreach group" (with `outreach_organiser_signup_enabled` on), naming it "QA
 ..."; a group whose organiser is a QA account becomes QA as it is made, and its
 name must start with "QA " (else 22023 `OUTREACH_ORGANISER_SIGNUP_INVALID`).
 Since QA item B3 (0221) a QA group invites a helper at any address 0115 accepts,
-as a real group does (G9q; before, `@healthidentitydirectory.com` addresses
-only). Only the sealed demo invites no one (400 `OUTREACH_INVITATION_INVALID`):
+as a real group does, while the control `qa_external_mail_enabled` is on (G9q;
+before, and while it is off, `@healthidentitydirectory.com` addresses only;
+"Mail to outside addresses" below). Only the sealed demo invites no one (400 `OUTREACH_INVITATION_INVALID`):
 no demo outreach group can exist today, so that clause is never reached and has
 no words of its own. A new helper who accepts a QA group's invitation with a
 password becomes a sealed QA staff login: the new account is sealed QA in the
@@ -5818,7 +5822,8 @@ QA outreach Health IDs (QA item B3, 0221; the owner, 7 December 2026: "QA
 outreach allow external mail"). A QA outreach group creates Health IDs (§49,
 §50) as a real group does; only the sealed demo (and a facility that is not an
 outreach group) is refused, 403 `OUTREACH_HEALTH_ID_NOT_AVAILABLE`. The email
-code goes to any address the person gives, outside the owner's domain too. In
+code goes to any address the person gives, outside the owner's domain too, while
+`qa_external_mail_enabled` is on (below). In
 the same transaction, the account and the patient a QA group creates (the
 patient only, on the no-contact path: it has no account until the claim) are
 sealed QA members, and the audit row adds `sealedQa: true` (a real group's keeps
@@ -5833,6 +5838,75 @@ desk's "No such patient" answer reads its own side (QA item 18, 0218; deploy
 0218's Identity before 0221 is applied, or a real desk could learn that a QA
 outreach Health ID exists). The claim, when it is built, must seal its account
 first (§50.4, G11q).
+
+Mail to outside addresses: the test sentence and the off switch (QA item B3,
+0221). A QA group sends two emails to people outside: the helper invitation and
+the Health ID code. Whoever goes on with either gets a test login on that
+address for good (next paragraph), so both begin with this sentence, and their
+subjects with "[Test]":
+
+> This is a test. If you go on, this email address gets a test login for good,
+> and you can't use it for a real Health ID later.
+
+It does not depend on the group's name, which an email may leave out. Identity
+decides it from the seal of the group's facility (`identity.sealed_qa_facility`)
+in the transaction that makes the invitation or the code, and tells
+notification-api with `testGroup: true` (`POST notifications/otp` with purpose
+`OUTREACH_HEALTH_ID_VERIFY`, and `POST notifications/staff-invitation` with role
+`outreach_volunteer`; `true` or `false`, 400 for anything else or with any other
+purpose or role; a real group's request leaves it out). If it can't be decided,
+nothing is written and nothing is sent (503 `OUTREACH_INVITATION_UNAVAILABLE` or
+`OUTREACH_HEALTH_ID_UNAVAILABLE`).
+
+What the website reads, and the words it shows first:
+
+- The page an invitation's link opens: `testGroup: boolean` in the answer of
+  `POST /api/v1/identity/outreach-invitations/preview`. The page calls preview
+  before it shows the password form or "Accept" (previews and acceptances share
+  20 an hour from one network), and while `testGroup` is `true` shows above
+  everything else: "This is a test. If
+  you go on, your email address gets a test login for good, and you can't use it
+  for a real Health ID later. If you didn't expect this, close the page." When
+  the answer is an error, show its words and no form.
+- The volunteer's screen, before a code is sent: the session's facility has
+  `sealed: 'qa'` (QA item 17, the session answers). While it is `'qa'`, show
+  above the email field: "This is a test group. The person's email address gets
+  a test login for good, and they can't use it for a real Health ID later. Tell
+  them before you send the code, and don't use an address they need." When
+  `sealed` is missing (the seal could not be read), show nothing: the email
+  itself still says it.
+
+The off switch is the platform control `qa_external_mail_enabled`, seeded off, in
+`GET` and `POST /api/v1/admin/controls` like the others (suggested name on the
+admin page: "Test groups' emails to outside addresses"; suggested note: "Lets
+test outreach groups send invitations and Health ID codes to people outside
+Health ID. Turn it on only when the website says first that it is a test.
+Turning it off stops invitations and codes already sent, until it is on
+again."). While it is off, or can't be read, a QA group invites, sends codes to
+and confirms codes for the owner's test addresses only
+(`identity.sealed_qa_recipient`); everything else is refused, 409
+`SEALED_QA_EXTERNAL_MAIL_OFF`:
+
+- inviting: "Test invitations can go only to Health ID's own test addresses
+  right now.";
+- a code's start and its confirmation (§49.1, §49.2);
+- opening or accepting an invitation's link (preview, accept, signed-in accept):
+  "This test invitation can't be used right now. Ask the person who invited
+  you."
+
+What went out before it was switched off is stopped, not cancelled: an invitation
+to an outside address stays pending and a code stays open, neither can be used,
+no try is counted against them, and they work again if it is switched on before
+they expire. What was already accepted or created stays. Real groups are not
+affected, and a Health ID with no email (§50) sends nothing, so it is not
+affected either. There is no resend route: a second invitation (after a cancel)
+and a second code are new sends under the same rule.
+
+If the release with 0221 has to go back, roll back images only, never the grants
+file (`runtime-grants.sql`): 0221 and its grants stay, and with the switch off the
+older images send nothing to an outside address. An older notification-api
+refuses `testGroup` (400), so a QA group's email is then not sent; a real group's
+is.
 
 An address used at a QA group stays tied to the test side (owner question Q1).
 The proven email becomes a sealed QA patient's: the patients' email index is
@@ -5890,7 +5964,8 @@ Known limits (accepted): a QA facility admin cannot invite a new login (the new
 account is real, and the seal refuses a real account at a QA facility); no new
 patient is created inside QA at a desk (facility registration needs a QoreID NIN
 check, kept off, and app. sign-ups are platform-wide). Testing uses the seeded logins
-and patients, and, since 0221, a QA outreach group's Health IDs and helpers:
+and patients, and, since 0221, a QA outreach group's Health IDs and helpers
+(outside the owner's domain only while `qa_external_mail_enabled` is on):
 outreach is now a way to create QA patients, their accounts and QA staff logins.
 
 ## 53. Each staff product is its own site; the staff reset email (owner decision of 17 November 2026, Q88, Q89 and Q97)

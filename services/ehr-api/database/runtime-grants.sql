@@ -2440,8 +2440,11 @@ revoke all on function identity.desk_health_id_issued(uuid, text), identity.seal
 -- trigger, as its owner, so no role holds EXECUTE on it. The bodies 0221 replaces keep their grants above (0115's,
 -- 0119's, 0120's and 0123's); no table privilege changes.
 revoke all on function identity.outreach_health_id_claims_sealed_qa() from public;
--- With Q4 option B (Q4 follows the owner's ruling on B2's Q3, still open): identity.outreach_phone_taken(uuid,
--- char(64)[]), Identity's outreach phone preflight on the registration's own side of the seals, for the Identity
--- runtime only, exactly as 0221 grants it.
-revoke all on function identity.outreach_phone_taken(uuid, char(64)[]) from public;
-grant execute on function identity.outreach_phone_taken(uuid, char(64)[]) to hid_identity_runtime;
+-- For the Identity runtime only: identity.outreach_phone_taken(uuid, char(64)[]), Identity's outreach phone preflight;
+-- identity.outreach_invitation_test_group(uuid, char(64)), whether an invitation's link is a test group's, so that
+-- its page says so. For no role: identity.sealed_qa_mail_off(uuid, text), the off switch's rule, which only the
+-- bodies above read, as their owner.
+revoke all on function identity.outreach_phone_taken(uuid, char(64)[]),
+  identity.outreach_invitation_test_group(uuid, char(64)), identity.sealed_qa_mail_off(uuid, text) from public;
+grant execute on function identity.outreach_phone_taken(uuid, char(64)[]),
+  identity.outreach_invitation_test_group(uuid, char(64)) to hid_identity_runtime;

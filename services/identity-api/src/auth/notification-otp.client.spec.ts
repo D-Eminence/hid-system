@@ -396,6 +396,45 @@ describe('NotificationOtpClient staff invitation delivery', () => {
     timeout.mockRestore();
   });
 
+  it('sends testGroup for a test group\'s helper only when true, and no outreach invitation without a true or false', async () => {
+    const sent = async (input: Parameters<NotificationOtpClient['deliverStaffInvitation']>[0]) => {
+      global.fetch = jest.fn().mockResolvedValue(new Response(JSON.stringify({ outcome: 'accepted' }), { status: 202 }));
+      const result = await client().deliverStaffInvitation(input);
+      const [call] = (global.fetch as jest.Mock).mock.calls as [string, RequestInit][];
+      return { result, body: call ? JSON.parse(String(call[1].body)) as Record<string, unknown> : null };
+    };
+    const helper = { ...invitation, roleCode: 'outreach_volunteer' };
+    expect((await sent({ ...helper, testGroup: true })).body).toMatchObject({ roleCode: 'outreach_volunteer', testGroup: true });
+    // A real group's request is as it was before QA item B3, so an older notification-api accepts it.
+    expect((await sent({ ...helper, testGroup: false })).body).not.toHaveProperty('testGroup');
+    for (const undecided of [{}, { testGroup: null }, { testGroup: 'true' }]) {
+      expect(await sent({ ...helper, ...undecided } as typeof helper)).toEqual({ body: null,
+        result: { outcome: 'definitive_failure', safeCode: 'test_group_undecided' } });
+    }
+    expect((await sent(invitation)).body).not.toHaveProperty('testGroup');
+  });
+
+  it('sends a test group\'s Health ID code with testGroup, a real group\'s without, and none without a true or false', async () => {
+    const code = { challengeId: 'e0000000-0000-4000-8000-000000000002', recipient: 'ada@example.test', code: '482913',
+      groupName: 'Lagos Health Walk', expiresInMinutes: 10, correlationId: 'request-22' };
+    const sent = async (testGroup: unknown) => {
+      global.fetch = jest.fn().mockResolvedValue(new Response(JSON.stringify({ outcome: 'accepted' }), { status: 202 }));
+      const result = await client().deliverOutreachHealthIdCode({ ...code, testGroup: testGroup as boolean });
+      const [call] = (global.fetch as jest.Mock).mock.calls as [string, RequestInit][];
+      return { outcome: result.outcome, safeCode: result.safeCode, url: call?.[0],
+        body: call ? JSON.parse(String(call[1].body)) as Record<string, unknown> : null };
+    };
+    const real = { channel: 'email', recipient: 'ada@example.test', code: '482913', purpose: 'OUTREACH_HEALTH_ID_VERIFY',
+      groupName: 'Lagos Health Walk', expiresInMinutes: 10, plan };
+    expect(await sent(false)).toMatchObject({ outcome: 'accepted', body: real });
+    expect((await sent(false)).body).not.toHaveProperty('testGroup');
+    expect((await sent(true)).body).toEqual({ ...real, testGroup: true });
+    for (const undecided of [undefined, null, 'true']) {
+      expect(await sent(undecided)).toEqual({ outcome: 'definitive_failure', safeCode: 'test_group_undecided',
+        url: undefined, body: null });
+    }
+  });
+
   it('omits the facility name when Identity left it out', async () => {
     global.fetch = jest.fn().mockResolvedValue(new Response(JSON.stringify({ outcome: 'accepted' }), { status: 202 }));
     const { facilityName: _name, ...withoutName } = invitation;
