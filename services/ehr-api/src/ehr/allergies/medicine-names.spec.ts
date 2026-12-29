@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { ALIASES, DRUG_CLASSES, matchAllergies, near, normalizeMedicineText, type AllergyForCheck, type AllergyMatchKind } from './allergy-match';
 import { BRANDS, HOLDS_OR_BECOMES, TWO_NAMES } from './medicine-names';
 
@@ -76,6 +77,7 @@ describe('medicines with two official names', () => {
     // A misspelling of the second name is still found on the first.
     expect(kind('Chlorphenamine 4 mg', 'Chlorpheniramin')).toBe('same_medicine');
     expect(kind('Chlorpheniramin 4 mg', 'Chlorphenamine')).toBe('same_medicine');
+    expect(kind('Augmentin 625 mg', 'Clavulanat')).toBe('same_medicine');
   });
 
   it('never takes another medicine for the second name', () => {
@@ -360,6 +362,18 @@ describe('brands of the national register', () => {
     }).sort((a, b) => a - b);
     // About 3 ms on a quiet machine. The limit is wide, so that a busy one does not fail the build.
     expect(times[30]).toBeLessThan(50);
+  });
+});
+
+describe('the tables as a whole', () => {
+  // A wrong row breaks no other test when it is well formed. So a row changes only on purpose: read the changed rows against
+  // the register or a textbook once more, then write the new number and sum here.
+  it.each([
+    ['TWO_NAMES', TWO_NAMES, 127, '144529468061d1b5af7685b1783ef65c8193c4ee2d2bf2dfc6d638ecd3aa430b'],
+    ['HOLDS_OR_BECOMES', HOLDS_OR_BECOMES, 20, '2c64756f8e7c216ec53bb73109b88e437b700ca3f9b4b3711527bf0608db7f98'],
+    ['BRANDS', BRANDS, 2621, 'deae78535814591031309c7303f5ed7a8659ca3fe121064762042756c9b17c80'],
+  ] as const)('%s has not changed by a slip', (_name, table, rows, sum) => {
+    expect([table.length, createHash('sha256').update(JSON.stringify(table)).digest('hex')]).toEqual([rows, sum]);
   });
 });
 
