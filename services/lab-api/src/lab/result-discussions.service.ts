@@ -11,7 +11,7 @@ import { DatabaseService } from '../database/database.service';
 import { RESULT_DISCUSSION_PAGE_DEFAULT, RESULT_DISCUSSION_PAGE_MAX, WITHDRAWAL_REASON_CODES, WITHDRAWAL_REASON_MAX,
   WITHDRAWAL_REASON_MIN, type ListResultDiscussionsQueryDto, type RecordResultDiscussionDto,
   type WithdrawResultDiscussionDto } from './dto/result-discussion.dto';
-import { earlierHeldSql, isGatedLabResult, OWN_TEXT_SQL, SENSITIVE_TEST_SQL_PATTERN } from './patient-results.service';
+import { earlierHeldSql, isGatedLabResult, isHeldByOwnText, OWN_TEXT_SQL, SENSITIVE_TEST_SQL_PATTERN } from './patient-results.service';
 
 /**
  * "Discussed with the patient" (patient chat part 2, migration 0180, owner
@@ -63,13 +63,20 @@ interface CommandRow { event_id: string; event_no: number | string; state: strin
  * so also when the list is asked for by a merged record's own id.
  * earlier_flags has the abnormal flag of each earlier released version (for a
  * routed result, of each earlier released report), so an empty one says that
- * the version shown is the only one released.
+ * the version shown is the only one released. For a routed result only,
+ * reported_text, reported_unit and reported_range are the version's own text as
+ * it was reported back, and earlier_texts, earlier_units and earlier_ranges the
+ * earlier reports', in the order of earlier_flags; a local result has null and
+ * empty arrays. They are read here to judge the gate (reportedTextHolds) and
+ * go nowhere else: not into an answer, a log, an error or an audit row.
  */
 interface ListRow { result_id: string; result_version: number | string; test_code_system: string | null; test_code: string | null;
   test_name: string | null; abnormal_flag: string | null; released_at: Date | string; finished_visit: boolean;
   discussion_state: string | null; discussion_event_no: number | string | null; discussion_at: Date | string | null;
   discussion_by_membership_id: string | null; discussion_by_system: string | null; withdrawal_reason_code: string | null;
-  release_id: string; record_patient_id: string; on_merged_record: boolean; earlier_flags: (string | null)[] | null }
+  release_id: string; record_patient_id: string; on_merged_record: boolean; earlier_flags: (string | null)[] | null;
+  reported_text: string | null; reported_unit: string | null; reported_range: string | null;
+  earlier_texts: (string | null)[] | null; earlier_units: (string | null)[] | null; earlier_ranges: (string | null)[] | null }
 
 export type ResultDiscussionItem = LabResultDiscussionItem;
 
@@ -103,10 +110,13 @@ export const RESULT_DISCUSSION_PAGE_READ = 200;
  * leaves the database. Each step is a lookup by its key (limit 1). A local row
  * is always found. A routed row's
  * result is the performing facility's (0086's order_routes_distinct_facilities_ck),
- * which this session cannot read: it is looked up, not found, and keeps the
- * test-and-flag gate (the clinical owner's call: what stays). At the performing facility it is
- * a local row, offered for its text only to a member holding this list's grant
- * (direct-care read_records; route access alone does not open the list).
+ * whose rows this session cannot read: it is looked up and not found. Its text
+ * comes with the list's row instead, as it was reported back to this facility
+ * (reportedTextHolds). Only the specimen type is not reported, so a routed
+ * result held by its specimen alone is not offered here (0180's stated
+ * limits). At the performing facility it is a local row, offered to a member
+ * holding this list's grant (direct-care read_records; route access alone does
+ * not open the list).
  *
  * earlier_held says the same of the versions released before the one shown: one
  * of them was held by its own text or its flag, by the patient query's own
@@ -182,12 +192,13 @@ export class ResultDiscussionsService {
    * after the cursor and keeps the gated ones; nextCursor is the last gated
    * row's release when more gated ones followed within what it read, else the
    * last row read's release when the list goes on, else null. A row is gated
-   * by its test or flag (isGatedLabResult), or, for a local row, by its own
-   * text (RESULT_DISCUSSION_OWN_TEXT_QUERY: one more statement for the page's
-   * rows its test does not already make sensitive), and then its gate says
-   * sensitive; or by a version released before the one shown that was held for
-   * any of these reasons (earlierVersion), so the correction is offered for a
-   * mark of its own, as the patient's page holds it back.
+   * by its test or flag (isGatedLabResult), or by its own text, and then its
+   * gate says sensitive: a local row's is read by one more statement for the
+   * page's rows its test does not already make sensitive
+   * (RESULT_DISCUSSION_OWN_TEXT_QUERY), a routed row's comes with the row
+   * (reportedTextHolds); or by a version released before the one shown that was
+   * held for any of these reasons (earlierVersion), so the correction is
+   * offered for a mark of its own, as the patient's page holds it back.
    */
   async list(request: HidRequest, patientId: string, query: ListResultDiscussionsQueryDto = {}): Promise<LabResultDiscussionList> {
     const context = this.context(request);
@@ -203,7 +214,7 @@ export class ResultDiscussionsService {
       const results: LabResultDiscussionItem[] = [];
       let nextCursor: string | null = null, lastReturned: string | null = null;
       for (const [i, row] of read.entries()) {
-        const gate = gateOf(row, named[i]!, ownText.get(versionKey(row)));
+        const gate = gateOf(row, named[i]!, ownText.get(versionKey(row)) ?? reportedTextHolds(row));
         if (!gate.sensitive && !gate.critical && !gate.earlierVersion) continue;
         if (results.length === limit) { nextCursor = lastReturned; break; }
         results.push(listItem(row, gate, patientId));
@@ -351,19 +362,32 @@ async function ownTextHolds(client: PoolClient, rows: readonly ListRow[]): Promi
 }
 
 /**
+ * The same for a row RESULT_DISCUSSION_OWN_TEXT_QUERY did not find, a routed
+ * one: judged here on the text its route reported back, at the version shown
+ * and at each earlier released report, by the patterns of the patient's page
+ * (isHeldByOwnText). The specimen type is not reported, so it never holds here.
+ * A local row has none of these columns, and nothing here holds it.
+ */
+function reportedTextHolds(row: ListRow): OwnTextHolds {
+  const texts = row.earlier_texts ?? [], units = row.earlier_units ?? [], ranges = row.earlier_ranges ?? [];
+  return { own_text: isHeldByOwnText(row.reported_text, row.reported_unit, row.reported_range), specimen_text: false,
+    earlier_held: texts.some((text, i) => isHeldByOwnText(text, units[i], ranges[i])) };
+}
+
+/**
  * A row's gate (0180, D-B). `named` is its test and flag at the version shown;
- * `text` its own text, for a local row its test does not already make
- * sensitive. earlierVersion: a version released before the one shown was held.
+ * `text` what its own text holds back, read in the database for a local row its
+ * test does not already make sensitive, else judged on what the row carries.
+ * earlierVersion: a version released before the one shown was held.
  * The test and the specimen are every version's, so when either holds the
  * version shown it held the earlier ones; a flag and the value's text are each
- * version's own (for a routed row, whose text this facility cannot read, the
- * flags of its earlier released reports). A null flag is an earlier release
- * whose version could not be read: it counts as held, as in the patient query.
+ * version's own. A null flag is an earlier release whose version could not be
+ * read: it counts as held, as in the patient query.
  */
-function gateOf(row: ListRow, named: { sensitive: boolean; critical: boolean }, text: OwnTextHolds | undefined): LabResultDiscussionItem['gate'] {
+function gateOf(row: ListRow, named: { sensitive: boolean; critical: boolean }, text: OwnTextHolds): LabResultDiscussionItem['gate'] {
   const earlier = row.earlier_flags ?? [];
-  return { sensitive: named.sensitive || text?.own_text === true, critical: named.critical,
-    earlierVersion: text?.earlier_held === true || (earlier.length > 0 && (named.sensitive || text?.specimen_text === true))
+  return { sensitive: named.sensitive || text.own_text, critical: named.critical,
+    earlierVersion: text.earlier_held || (earlier.length > 0 && (named.sensitive || text.specimen_text))
       || earlier.some(flag => flag === null || flag === 'critical_candidate') };
 }
 

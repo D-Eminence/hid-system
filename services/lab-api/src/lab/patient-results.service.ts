@@ -391,7 +391,8 @@ export const OWN_TEXT_SQL=`${revisionTextSql('v')}
  * release whose revision the session could not read counts as held.
  * This and OWN_TEXT_SQL are written once, for the patient's query and for the
  * clinician's list (RESULT_DISCUSSION_OWN_TEXT_QUERY), so the two read every
- * version alike.
+ * version alike. For a result reported back through an order route the list
+ * judges the reported text by the same patterns (isHeldByOwnText).
  */
 export const earlierHeldSql=(result:string,patient:string,facility:string,version:string)=>`left join lateral(select true held from lab.result_releases x
  left join lateral(select h.text_value,h.unit,h.reference_range,h.abnormal_flag from lab.result_revisions h
@@ -551,6 +552,7 @@ export const PATIENT_SELF_LAB_QUERY = `with page as materialized (select r.id,
 export const PATIENT_LAB_JIT_OFF='set local jit = off';
 
 const SENSITIVE_TEST=new RegExp(SENSITIVE_TEST_SQL_PATTERN,'i');
+const SENSITIVE_RANGE=new RegExp(SENSITIVE_RANGE_SQL_PATTERN,'i');
 const LOINC_SYSTEM=new RegExp(LOINC_SYSTEM_SQL_PATTERN,'i');
 const LOINC_CODES=new Set<string>(SENSITIVE_LOINC_CODES);
 const text=(value:unknown)=>typeof value==='string'?value:'';
@@ -576,6 +578,14 @@ export function isGatedLabResult(name:unknown,code:unknown,codeSystem:unknown,ab
   const sensitive=text(code).trim()===''||SENSITIVE_TEST.test(text(name))||(!facilityItemCode&&SENSITIVE_TEST.test(text(code)))
     ||(LOINC_SYSTEM.test(text(codeSystem).trim())&&LOINC_CODES.has(text(code).trim()));
   return {sensitive,critical:abnormalFlag==='critical_candidate'};
+}
+/**
+ * Whether one version of a result is held by its own text: revisionTextSql's rule, by the same two patterns, for a
+ * version whose text lab-api holds rather than reads in the statement. The clinician's list asks it of what an order
+ * route reported back (0180's reported_text and the columns beside it).
+ */
+export function isHeldByOwnText(value:unknown,unit:unknown,referenceRange:unknown):boolean {
+  return SENSITIVE_TEST.test(text(value))||SENSITIVE_TEST.test(text(unit))||SENSITIVE_RANGE.test(text(referenceRange));
 }
 
 /** The patient's page: 200 records and the one more that says another page follows (as before 0180). */

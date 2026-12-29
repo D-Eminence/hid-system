@@ -141,8 +141,10 @@ export type LabResultDiscussionEvent =
 /**
  * One result the clinician may mark, at its last released version: a sensitive one, a critical one, or a corrected one an
  * earlier released version of which was held back for either reason. `gate.sensitive` is true for a
- * sensitive test by name or code, for a test with no code (0166's name-only path; #426), and for the facility's own result
- * whose value's text, unit, reference range or specimen names a sensitive test (#426; the clinical owner's call of 8 Dec 2026, (a)).
+ * sensitive test by name or code, for a test with no code (0166's name-only path; #426), and for a result whose value's
+ * text, unit, reference range or specimen names a sensitive test (#426; the clinical owner's call of 8 Dec 2026, (a)). For a
+ * result another facility reported back through an order route the specimen is not told, so one held by its specimen alone
+ * is not in the list. The text itself is never answered.
  * `gate.earlierVersion` is true when an earlier released version was held back: the patient's chat does not have this
  * version until it is marked too, though it may itself be neither sensitive nor critical. The screen then says "An
  * earlier version of this result was held back. Mark this one only after you have discussed the correction."

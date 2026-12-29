@@ -40,7 +40,7 @@ const loincCodes = new Set<string>(SENSITIVE_LOINC_CODES);
 /**
  * The patient query's gate on the test, in JavaScript: the name against the pattern, or a listed code under LOINC, or
  * no code (#426), or critical. (The result's own text, #426's other rules, is not the test's: the suite's values are
- * ordinary.)
+ * ordinary, but for the held ones of its section 7d.)
  */
 const sqlGated = (name: string | null, code: string | null, system: string | null, flag: string | null) =>
   sqlPattern.test(name ?? '') || (loincSystem.test((system ?? '').trim()) && loincCodes.has((code ?? '').trim()))
@@ -91,7 +91,8 @@ describe('0180\'s suite fixtures: the sensitive ones are gated by lab-api and eh
     const sensitive = new Set([...PROSE.matchAll(/"([^"]+)"\s*\(?\d+\)?;?\s*\(?a sensitive name/g)].map(([, name]) => name));
     const ordinary = chains.filter((chain) => !sensitive.has(chain.name));
     expect(new Set(ordinary.map((chain) => chain.name))).toEqual(new Set(['Haemoglobin', 'Routed Test 7', 'Routed Test 8',
-      'Routed Test 13', 'Routed Test 15', 'Routed Test 58', 'Routed Test 59', 'Routed Test 60', 'Potassium', 'Full blood count']));
+      'Routed Test 13', 'Routed Test 15', 'Routed Test 58', 'Routed Test 59', 'Routed Test 60', 'Routed Test 61', 'Routed Test 62',
+      'Routed Test 63', 'Routed Test 64', 'Potassium', 'Full blood count']));
     for (const chain of ordinary.filter((candidate) => !candidate.nameOnly)) {
       const { system, code } = codes(chain);
       expect([chain.n, isGatedLabResult(chain.name, code, system, 'normal')]).toEqual([chain.n, { sensitive: false, critical: false }]);
