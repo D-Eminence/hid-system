@@ -2414,7 +2414,7 @@ select pg_temp.expect('R16i a doctor at the performing facility marks, repeats, 
 -- The other end that rules a result out: the ordering doctor enters the request in error and 0086's own trigger ends the
 -- route entered_in_error (its other triggers run too). From then the patient's gate and FA's list say not finished, and
 -- FB says so too, in a repeated mark, a withdrawal, a first mark and the list. An end that rules nothing out (8,
--- receiving_released) leaves the visit not known there.
+-- receiving_released) leaves the visit not known there, in both commands and in the list.
 set local session_replication_role = replica;
 update ehr.order_routes set state = 'completed', completed_at = accepted_at + interval '1 hour',
     ended_at = case when id = pg_temp.lrd_id(1019, 8) then accepted_at + interval '2 hours' end,
@@ -2428,12 +2428,17 @@ select pg_temp.lrd_answers('ended: FB mark 15 again', pg_temp.mark(15, 1, 'lrd-k
 select pg_temp.lrd_answers('ended: FB withdraw 15', pg_temp.withdraw(15, 1, 'other',
   'Fictional withdrawal reason fifteen', 'lrd-key-0123-withdraw', repeat('d', 64)));
 select pg_temp.lrd_answers('ended: FB first mark 15', pg_temp.mark(15, 1, 'lrd-key-0034-record', repeat('d', 64)));
+select pg_temp.lrd_answers('ended: FB withdraw 8', pg_temp.withdraw(8, 1, 'other',
+  'Fictional withdrawal reason eight', 'lrd-key-0125-withdraw', repeat('d', 64)));
+select pg_temp.lrd_answers('ended: FB mark 8', pg_temp.mark(8, 1, 'lrd-key-0037-record', repeat('d', 64)));
 select pg_temp.lrd_answers('ended: FB list', pg_temp.list_rows('l.test_name, l.finished_visit, l.discussion_state'));
 select pg_temp.lrd_seen_by_others('ended:');
 select pg_temp.expect('R16k the ordering facility enters the request in error (0086 ends the route): the performing '
-  || 'facility answers false too, never null, and null still for an open route or another end (13, 8)',
+  || 'facility answers false too, never null, and null still for an open route or another end (13, 8), in a mark and a '
+  || 'withdrawal as in the list',
   'completed/entered_in_error | ended: FB mark 15 again (1,discussed,f,t) | ended: FB withdraw 15 (4,withdrawn,f,f) | '
-  || 'ended: FB first mark 15 (5,discussed,f,f) | ended: FB list ("Routed Test 13",,)|("Routed Test 15",f,discussed)'
+  || 'ended: FB first mark 15 (5,discussed,f,f) | ended: FB withdraw 8 (2,withdrawn,,f) | '
+  || 'ended: FB mark 8 (3,discussed,,f) | ended: FB list ("Routed Test 13",,)|("Routed Test 15",f,discussed)'
   || '|("Routed Test 7",f,discussed)|("Routed Test 8",,discussed) | '
   || 'ended: FA (c1791014-0000-4000-8000-000000000007,1,"Routed Test 7",normal,f,discussed,t,f)'
   || '|(c1791014-0000-4000-8000-000000000015,1,"Routed Test 15",normal,f,discussed,t,f) | '

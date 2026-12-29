@@ -606,9 +606,10 @@ execute.
 ## 0173 to 0176: own password and name, merge requests, community health worker (role bootstrap)
 
 **After these files are applied, never run the role bootstrap of an older release.** Use this release's
-`runtime-grants.sql` (`9330de9c…`: 0172's file `ef797dfd…` followed by the blocks of 0173, 0174 and 0175), and only until
-0179 or 0180 is applied: from then on this one is an older release's too, and only release 6's file or a later one may run
-("Before 0179", Grants).
+`runtime-grants.sql` (`9330de9c…`: 0172's file `ef797dfd…` followed by the blocks of 0173, 0174 and 0175), and **only
+until 0178 is applied**: 0178 brings lines of its own, which this file would take away again while the bootstrap still
+reports success. Between 0178 and 0179 use the file that comes with 0178; once 0179 or 0180 is applied, only release 6's
+file or a later one ("Before 0179", Grants).
 
 - An older file takes EXECUTE on eleven functions away again: 0173's three, 0174's five commands, and 0175's
   `identity.approve_patient_merge` and `identity.undo_patient_merge` from Identity's runtime, and 0175's
@@ -646,7 +647,8 @@ deploy of it before both files are applied fails its health check and the runnin
 0179 is run only inside one transaction (the runner's, or psql with `--single-transaction` and `ON_ERROR_STOP`), never
 by plain `psql -f`. There it refuses before any lock (55000), but without `ON_ERROR_STOP` psql goes on after that refusal
 and commits the rest of the file: tables, columns and functions are in, there is no ledger row, psql ends with exit code
-0, and the runner's next run stops on `0179: already applied`.
+0, and the runner's next run stops on `0179: already applied`. On Amazon RDS it would also switch One-person lab on at
+Demo Laboratory and write that switch's audit row, which can't be removed.
 
 **Acceptance at QA Hospital** (the owner's rule of 2 December 2026: the QA tenant is a real facility). QA Hospital is
 not switched on by 0179. With the QA logins: the QA Facility Admin switches One-person lab on with a typed reason, the
@@ -864,7 +866,8 @@ become ready without 0180 (`LAB_SCHEMA_NOT_READY`), so patients see what they sa
 
 0180 is run only inside one transaction (the runner's, or psql with `--single-transaction` and `ON_ERROR_STOP`), never
 by plain `psql -f`, for the same reason as 0179: without `ON_ERROR_STOP` psql goes on after the refusal and commits the
-rest, with no ledger row. Its last check then says so (`0180: section 0's mark is gone, …`), but undoes nothing.
+rest, with no ledger row but with its three audit rows, which can't be removed. Its last check then says so (`0180:
+section 0's mark is gone, …`), but undoes nothing.
 
 **What patients will no longer see in the chat** (for support staff). From this release a patient's own chat no longer
 uses these laboratory results, so the patient may ask why it "forgot" one. No result is deleted, and staff see what
