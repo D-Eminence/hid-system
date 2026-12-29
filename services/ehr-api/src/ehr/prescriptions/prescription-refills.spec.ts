@@ -1,5 +1,6 @@
 import { Test } from '@nestjs/testing';
 import { plainToInstance } from 'class-transformer';
+import { PATIENT_OWN_ALLERGIES_SQL } from '../allergies/allergy-reader';
 import { requestDigest } from '../../common/idempotency';
 import type { DomainProblem } from '../../common/problem';
 import type { DataAccessContext } from '../../common/request-context';
@@ -83,6 +84,7 @@ const harness = (refills: boolean | undefined,
         : { neverCollectable: false, refillsEndOn: '2027-01-11', firstRefillOn: '2026-11-25' }] };
     }
     if (/ehr\.context_allows\(/.test(sql)) return { rows: [{ allowed: true }] };
+    if (sql === PATIENT_OWN_ALLERGIES_SQL) return { rows: [{ allergies: null, updated_at: null, old_health_id: null, readable: true }] };
     if (/pg_advisory_xact_lock|recorded_allergies|patient_reported_health_profiles|prescription_allergy_acknowledgements/
       .test(sql)) return { rows: [] };
     if (/encounters|neverReached|prescription_versions|change_reason|set_config/.test(sql)) return { rows: [{}] };

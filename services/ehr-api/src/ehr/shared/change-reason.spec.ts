@@ -1,7 +1,7 @@
 import { ValidationPipe } from '@nestjs/common';
 import type { DataAccessContext } from '../../common/request-context';
 import { matchAllergies } from '../allergies/allergy-match';
-import { warningToken } from '../allergies/allergy-reader';
+import { PATIENT_OWN_ALLERGIES_SQL, warningToken } from '../allergies/allergy-reader';
 import { ClinicalNotesService } from '../clinical-notes/clinical-notes.service';
 import { EncountersService } from '../encounters/encounters.service';
 import { LabRequestsService } from '../lab-requests/lab-requests.service';
@@ -54,6 +54,7 @@ function fakeClient(answers: [RegExp, unknown[]][]) {
   const calls: { sql: string; values: unknown[] }[] = [];
   const query = jest.fn(async (sql: string, values: unknown[] = []) => {
     calls.push({ sql, values });
+    if (sql === PATIENT_OWN_ALLERGIES_SQL) return { rows: [{ allergies: null, updated_at: null, old_health_id: null, readable: true }], rowCount: 1 };
     // ID-8b, Q1: a named correction first finds its row's patient through the chart's record ids; here,
     // always the chart patient's own row.
     const answer = [...answers, [/ehr\.context_allows\(/, [{ allowed: true }]] as [RegExp, unknown[]],

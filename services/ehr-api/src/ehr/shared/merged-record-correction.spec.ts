@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg';
+import { PATIENT_OWN_ALLERGIES_SQL } from '../allergies/allergy-reader';
 import type { DataAccessContext } from '../../common/request-context';
 import { AllergiesService } from '../allergies/allergies.service';
 import { DiagnosesService } from '../diagnoses/diagnoses.service';
@@ -42,7 +43,8 @@ function fakeClient(answers: Answer[]) {
   const query = jest.fn(async (sql: string, values: unknown[] = []) => {
     calls.push({ sql, values });
     const found = answers.find(([pattern]) => pattern.test(sql));
-    const rows = found ? found[1](values) : [];
+    const rows = found ? found[1](values) : sql === PATIENT_OWN_ALLERGIES_SQL
+      ? [{ allergies: null, updated_at: null, old_health_id: null, readable: true }] : [];
     return { rows, rowCount: rows.length };
   });
   return { client: { query } as unknown as PoolClient, calls };

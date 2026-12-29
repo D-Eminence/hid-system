@@ -172,10 +172,15 @@ async function allCovered(
     : (match.allergyIds ?? (match.allergyId ? [match.allergyId] : [])).every((id) => acknowledged.has(id)));
 }
 
+/** The most terms, and the most recorded allergies, one stored reason can name (0117's checks). */
+const ACKNOWLEDGED_LIMIT = 50;
+
 /**
  * Stores the reason with the allergies it covers (append-only), in the
  * caller's transaction. Answers the audit details: flags and counts only,
- * never the substance or the reason text.
+ * never the substance or the reason text. One row names at most 50 terms and
+ * 50 recorded allergies; a warning with more (a long text of the patient's)
+ * is stored in several rows with the same reason, so all of it is covered.
  */
 export async function recordAllergyAcknowledgement(
   client: PoolClient,
@@ -195,16 +200,21 @@ export async function recordAllergyAcknowledgement(
     match.allergyIds ?? (match.allergyId ? [match.allergyId] : [])))];
   const patientReportedTerms = [...new Set(matches.flatMap((match) =>
     match.source === 'patient_reported' ? [patientReportedTerm(match)] : []))];
-  const patientReportedMatched = patientReportedTerms.length > 0;
-  await client.query(
-    `insert into ehr.prescription_allergy_acknowledgements (
-       prescription_id, patient_id, facility_id, created_by, created_by_membership_id,
-       reason, matched_recorded_allergy_ids, patient_reported_matched, stage, patient_reported_terms
-     ) values ($1, $2, $3, $4, $5, $6, $7::uuid[], $8, $9, $10::text[])`,
-    [prescriptionId, patientId, context.facilityId, context.actor.accountId, context.membershipId,
-      reason, matchedRecordedAllergyIds, patientReportedMatched, stage, patientReportedTerms],
-  );
-  return { allergyOverride: true, matchedRecordedCount: matchedRecordedAllergyIds.length, patientReportedMatched };
+  for (let from = 0; from === 0 || from < Math.max(matchedRecordedAllergyIds.length, patientReportedTerms.length);
+    from += ACKNOWLEDGED_LIMIT) {
+    const ids = matchedRecordedAllergyIds.slice(from, from + ACKNOWLEDGED_LIMIT);
+    const terms = patientReportedTerms.slice(from, from + ACKNOWLEDGED_LIMIT);
+    await client.query(
+      `insert into ehr.prescription_allergy_acknowledgements (
+         prescription_id, patient_id, facility_id, created_by, created_by_membership_id,
+         reason, matched_recorded_allergy_ids, patient_reported_matched, stage, patient_reported_terms
+       ) values ($1, $2, $3, $4, $5, $6, $7::uuid[], $8, $9, $10::text[])`,
+      [prescriptionId, patientId, context.facilityId, context.actor.accountId, context.membershipId,
+        reason, ids, terms.length > 0, stage, terms],
+    );
+  }
+  return { allergyOverride: true, matchedRecordedCount: matchedRecordedAllergyIds.length,
+    patientReportedMatched: patientReportedTerms.length > 0 };
 }
 
 /**
