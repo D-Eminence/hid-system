@@ -7,7 +7,8 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
-const { CHART_LIMITS, ChartSummaryService } = require('../dist/ehr/chart-summary/chart-summary.service.js');
+const { CHART_LIMITS, ChartSummaryService,
+  RESULT_REQUESTS_IN_ERROR_SQL } = require('../dist/ehr/chart-summary/chart-summary.service.js');
 const { addLength } = require('../dist/ehr/chart-summary/prescribed-time.js');
 const { lagosCalendarDate } = require('../dist/ehr/encounters/lagos-day.js');
 const { OrderRouteReader } = require('../dist/ehr/order-routes/order-route-reader.js');
@@ -212,6 +213,9 @@ export async function chartSummaryRuntimeChecks({ admin, connect, password }) {
       await request(11, id('ec', 4), CHART, { ...other, status: 'entered_in_error' });
       await request(12, id('ec', 7), CHART, { ...other, status: 'completed' });
       await request(13, id('ec', 3), STRANGER, { status: 'entered_in_error' });
+      // Cancelled: one of the chart's own and one of the linked record's.
+      await request(14, id('ec', 1), CHART, { status: 'cancelled' });
+      await request(15, id('ec', 2), LINKED, { status: 'cancelled' });
       // Two in error and one that is not, all three older than the newest 200 closed ones.
       for (let n = 0; n < CLOSED; n++) await request(100 + n, id('ec', 1), CHART, { status: 'completed' });
       await request(901, id('ec', 1), CHART, { status: 'entered_in_error' });
@@ -238,16 +242,21 @@ export async function chartSummaryRuntimeChecks({ admin, connect, password }) {
     const ids = (n, v) => [id('eb', n), id('ec', v)];
     const inError = { inError: true, ids: false };
     // [the request that Lab names, the visit that Lab names, what is answered]
-    const own = [[1, 1, ids(1, 1)], [2, 1, ids(2, 1)], [3, 2, ids(3, 2)], [6, 3, 'none'], [7, 4, 'none'], [1, 2, 'none'], [903, 1, 'none']];
+    const own = [[1, 1, ids(1, 1)], [2, 1, ids(2, 1)], [3, 2, ids(3, 2)], [6, 3, 'none'], [7, 4, 'none'], [1, 2, 'none'], [903, 1, 'none'],
+      [14, 1, ids(14, 1)], [15, 2, ids(15, 2)]];
     // By its own status, by its visit's, by both, a linked record's in both ways, two older than the newest 200 closed
     // ones, and with another visit than its own; the other facility's in both ways, and another patient's, say nothing.
     const marked = [[4, 1, inError], [5, 5, inError], [8, 5, inError], [9, 2, inError], [10, 6, inError], [901, 1, inError],
       [902, 5, inError], [4, 2, inError]];
     const silent = [[11, 4, 'none'], [12, 7, 'none'], [13, 3, 'none']];
+    // With more in error than are read, the oldest ones stay without the mark.
+    const { rows: newest } = await asClinician((client) => client.query(RESULT_REQUESTS_IN_ERROR_SQL, [CHART, FACILITY, 3]));
+    assert.deepEqual(newest.map((row) => row.id), [4, 5, 8].map((n) => id('eb', n)), 'The newest in error are read first');
     for (const corrected of [false, true]) {
       for (const cases of [own, marked, silent]) {
         assert.deepEqual(await orders(cases, { corrected }), cases.map(([, , answered]) => answered),
-          'Own requests and a linked record\'s; in error said so; nothing of another patient, facility or visit');
+          'Own requests and a linked record\'s, also completed and cancelled; in error said so; nothing of another patient, '
+          + 'facility or visit');
       }
       // A reader of results who may not open requests has no ids, and the same word of those in error.
       const permissions = ['ehr.encounter.read', 'lab.result.released.read'];

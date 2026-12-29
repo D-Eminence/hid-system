@@ -220,6 +220,10 @@ export interface Demographics {
  * it, also without the permission to open requests. The key is there only
  * when it is true.
  *
+ * It comes from the status `entered_in_error` alone, so without it nothing is
+ * said of whether the request was right. For a linked record's request the
+ * status of that request or of its visit counts in the same way.
+ *
  * None of the three means not known: the request is another facility's or
  * older than those read, Lab did not name it, or this reader may not open it.
  */
@@ -402,10 +406,10 @@ export const RESULT_REQUESTS_SQL = `select l.id, l.encounter_id as "encounterId"
   order by l.created_at desc, l.id desc limit $3`;
 
 /**
- * The chart's own lab requests that are entered in error, by their own status or by their visit's, whatever they were
- * before. A list of their own, so that an old one does not fall off after 200 newer closed requests: a patient has few of
- * them or none. PostgreSQL compares the status and the visit before the row policy (both comparisons are leakproof), so
- * only the rows in error cost a consent check, however many requests the patient has.
+ * The chart's own lab requests that are entered in error, by their own status or by their visit's. A list of their own,
+ * so that an old one does not fall off after 200 newer closed requests: a patient has few of them or none. PostgreSQL
+ * compares the status and the visit before the row policy (both comparisons are leakproof), so only the rows in error
+ * cost a consent check, however many requests the patient has.
  */
 export const RESULT_REQUESTS_IN_ERROR_SQL = `select l.id
   from ehr.lab_requests l

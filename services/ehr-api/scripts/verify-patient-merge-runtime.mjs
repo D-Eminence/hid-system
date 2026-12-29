@@ -600,6 +600,11 @@ try {
     { expectedRowVersion: Number(labRequest.rowVersion), status: 'completed', changeReason: 'Synthetic: result reviewed' }),
   200, 'complete the lab request');
   assert.equal(completedRequest.status, 'completed');
+  // The result of a completed request has its request's and its visit's id, and no mark of an error.
+  const resultRequest = (item) => [item?.labRequestId, item?.encounterId, 'requestInError' in (item ?? {})];
+  const reviewed = expectStatus(await onSource(doctor, 'GET', '/chart-summary'), 200, 'the source\'s chart after the review');
+  assert.deepEqual(reviewed.sections.recentResults?.items.map(resultRequest), [[labRequest.id, visit1.id, false]],
+    `the completed request's result: ${JSON.stringify(reviewed.sections.recentResults)}`);
   const finished = expectStatus(await onSource(doctor, 'PATCH', v1, { expectedRowVersion: Number(visit1.rowVersion),
     status: 'completed', endedAt: now() }), 200, 'finish the source\'s first visit');
   assert.equal(finished.status, 'completed');
@@ -719,8 +724,8 @@ try {
     [1, '9.4', 'high'],
     `MR-RES-1 recentResults: ${JSON.stringify(section('recentResults'))} leftOut ${JSON.stringify(linked.leftOut)}`);
   // The result says which request and visit it answers: the source's own, which the lists above show.
-  assert.deepEqual([sourceResult.labRequestId, sourceResult.encounterId, 'sourceEhrOrderId' in sourceResult],
-    [labRequest.id, visit1.id, false], `the result's request: ${JSON.stringify(sourceResult)}`);
+  assert.deepEqual([...resultRequest(sourceResult), 'sourceEhrOrderId' in sourceResult],
+    [labRequest.id, visit1.id, false, false], `the result's request: ${JSON.stringify(sourceResult)}`);
   // Older history: nobody here has records of the old system, and the counts say so to a reader who may see them.
   assert.deepEqual(section('importedRecords'), { count: 0, more: false, newestAt: null, paperVisits: [] },
     `importedRecords: ${JSON.stringify(section('importedRecords'))} leftOut ${JSON.stringify(linked.leftOut)}`);
@@ -1023,6 +1028,14 @@ try {
     chiefComplaint: 'Synthetic edit', changeReason: reason }), 'Q1: a source visit\'s chief complaint');
   await notFound(onTarget(doctor, 'PATCH', v2, { expectedRowVersion: await versionOf('encounters', visit2.id),
     status: 'on_hold', changeReason: reason }), 'Q1: a source visit put on hold');
+  // Nor are a source's lab request and its visits entered in error from here, as the other edits above.
+  await notFound(onTarget(doctor, 'PATCH', `${v2}/lab-requests/${openRequest.id}`, { expectedRowVersion:
+    await versionOf('lab_requests', openRequest.id), status: 'entered_in_error', changeReason: reason }),
+  'Q1: a source lab request entered in error');
+  for (const [path, visit] of [[v1, visit1], [v2, visit2]]) {
+    await notFound(onTarget(doctor, 'PATCH', path, { expectedRowVersion: await versionOf('encounters', visit.id),
+      status: 'entered_in_error', changeReason: reason }), 'Q1: a source visit entered in error');
+  }
   // A reading's own lookup answers its own code (vitals are not among Q1's changes).
   expectProblem(await onTarget(doctor, 'PATCH', `${v1}/vitals/${sourceVital.id}`, { expectedRowVersion:
     await versionOf('vitals', sourceVital.id), status: 'entered_in_error', changeReason: reason }), 404, 'VITAL_NOT_FOUND',
@@ -1088,8 +1101,9 @@ try {
   assert.equal(expectStatus(await onTarget(doctor, 'POST', '/allergy-check', amoxicillin), 200,
     'the allergy check after the correction').matches.length, 0, 'an allergy entered in error warns no more');
   evidence.q1 = { corrected, auditDetails: ['viaMerge', 'recordPatientId'],
-    refused: { otherEdits: '404 CLINICAL_RESOURCE_NOT_FOUND (8: frequency, completed, resumed, diagnosis notes, request '
-      + 'priority, chief complaint, visit on hold, a new prescription on a source visit)',
+    refused: { otherEdits: '404 CLINICAL_RESOURCE_NOT_FOUND (11: frequency, completed, resumed, diagnosis notes, request '
+      + 'priority and entered in error, chief complaint, visit on hold, both visits entered in error, a new prescription '
+      + 'on a source visit)',
     readingEnteredInError: '404 VITAL_NOT_FOUND', writeNamingTheSource: '403 CONSENT_REQUIRED',
     holdNamingTheSource: '403 CONSENT_REQUIRED, the medicine unchanged' } };
   step('Q1: from the kept record\'s chart the doctor held, then stopped, the source\'s medicine, marked its allergy and '

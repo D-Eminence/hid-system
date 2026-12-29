@@ -543,6 +543,12 @@ describe('EHR-C4 chart summary: entered in error and bounded sizes', () => {
     expect(allergies.values).toEqual([patientId]);
   });
 
+  it('reads the newest lab requests of each kind first, so that a limit leaves the oldest out', () => {
+    for (const sql of [OPEN_LAB_REQUESTS_SQL, RESULT_REQUESTS_SQL, RESULT_REQUESTS_IN_ERROR_SQL]) {
+      expect(squash(sql)).toMatch(/ order by l\.created_at desc, l\.id desc limit \$3$/);
+    }
+  });
+
   it('asks for one row more than each limit and says when there are more', async () => {
     const many = (row: Record<string, unknown>, count: number) => Array.from({ length: count }, (_, index) => ({ ...row,
       id: `123e4567-e89b-42d3-a456-${String(426614175000 + index)}` }));
@@ -850,6 +856,17 @@ describe('Chart summary: medicines sent to another facility\'s pharmacy (orderRo
         reports: (_patient, ids) => ids.map((id) => ({ order_id: id, reports: reversed })) });
       expect(marks(items)).toEqual([undefined, undefined, undefined, undefined, true]);
       expect(reportReads(queries)).toEqual([['prescription', [at(4)]]]);
+    });
+
+    it.each(['receiving_released', 'ordering_released', 'support'])('goes on after a completed route has ended as %s', async (endedKind) => {
+      const ended = { ...completed, endedAt: '2026-01-04T08:00:00Z', endedKind };
+      const withReports = async (reports: unknown[]) => (await read(0, { rows: { medications },
+        medicineRoutes: (_patient, ids) => ids.map((id) => ({ order_id: id, summary: ended })),
+        reports: (_patient, ids) => ids.map((id) => ({ order_id: id, reports })) })).items;
+      expect(marks(await withReports(reversed))).toEqual([true, true, true, true, true]);
+      const standing = await withReports([dispensingReport('a', 'dispensed')]);
+      expect(marks(standing)).toEqual(all.map(() => undefined));
+      expect(standing.map((item) => item.countedFrom)).toEqual(['dispensed', null, null, null, null]);
     });
 
     it('leaves the key out when what came back cannot be read, and only of the medicines in that read', async () => {
@@ -1552,6 +1569,10 @@ describe('Chart summary: lab requests still waiting, and those with results back
     expect(await one(elsewhere, route())).toEqual(['finished', true]);
     for (const state of ['sent', 'accepted', 'declined', 'withdrawn', 'expired', 'cancelled']) {
       expect([state, ...await one(elsewhere, route({ effectiveState: state }))]).toEqual([state, 'waiting', true]);
+    }
+    // A route that ended after it was completed is completed all the same.
+    for (const endedKind of ['receiving_released', 'ordering_released', 'support']) {
+      expect([endedKind, ...await one(elsewhere, route({ endedKind }))]).toEqual([endedKind, 'finished', true]);
     }
     expect(await one(elsewhere, route({ endedKind: 'wrong_patient' }))).toEqual(['waiting', true]);
     // Reported after the order had ended for another reason, which it keeps.
