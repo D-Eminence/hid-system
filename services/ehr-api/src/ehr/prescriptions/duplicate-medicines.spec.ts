@@ -458,6 +458,26 @@ describe('the medicine name (ORD-10 phase 1)', () => {
     ['Benzathine penicillin 2.4 mega units', 'Benzathine penicillin 2.4MU'],
     ['I/V Ceftriaxone 1g 12hrly', 'Ceftriaxone 2g'],
     ['Paediatric Paracetamol syrup 5ml', 'Paracetamol 250mg'],
+    ['Tab Ciprofloxacin 500mg bd x 5/7 for typhoid', 'Tab Ciprofloxacin 500mg bd x 1/52'],
+    ['Tab Amlodipine 10mg od x 1/12 for hypertension', 'Amlodipine 5mg'],
+    ['IV Ceftriaxone 1g bd x 3/7 then orals', 'IV Ceftriaxone 1g bd x 5/7'],
+    ['Tab Prednisolone 30mg od x 5/7 then tail off', 'Tab Prednisolone 5mg bd x 5/7'],
+    ['Metformin 500 mg hold if BP low', 'Metformin 850 mg'],
+    ['Tab PCM 1g tds x 3/7 Tab AL 80/480 bd x 3/7', 'Tab AL 80/480mg bd x 3/7'],
+    ['Inj TT 0.5ml ATS 1500iu stat', 'Inj ATS 1500iu stat'],
+    ['Cisplatin 75mg/m2 + 5-FU 750mg/m2', 'Inj 5-FU 1g'],
+    ['Tab Vit.C 100mg tds', 'Tab VitC 100mg tds'],
+    ['Vit.B Complex 1 amp', 'Vit B Co 1 amp'],
+    ['Tab Multi-vit 1 od', 'Multivitamin 1 daily'],
+    ['Vit B 1 100mg', 'Vit B1 100mg'],
+    ['Tab M&B 2 tds', 'Tab M&B 1g bd'],
+    ['NS', 'N/S 500ml'],
+    ['DNS IV 1L 8hrly', 'DNS 1L 8hrly'],
+    ['IVF N/S 1L 8hrly 42 drops', 'IVF N/S 1L 8hrly'],
+    ['3% saline 100ml', 'Saline 3% 100ml'],
+    ['5% Dextrose in 0.9% Sodium Chloride 500ml', 'D/N/S 1L'],
+    ['Tab Nifedipine Retard 20mg bd', 'Nifedipine XL 30mg od'],
+    ['Paracetamol 500 mg q8h strictly', 'Paracetamol 1 g tds'],
   ])('%s against a current %s is the same medicine, whatever the directions', (display, current) => {
     expect(matchKind({ medicationDisplay: display }, free(current))).toBe('name');
     expect(matchKind({ medicationDisplay: current }, free(display))).toBe('name');
@@ -613,6 +633,14 @@ describe('the medicine name (ORD-10 phase 1)', () => {
     ['Syr Septrin D/S 5ml bd', 'IVF D/S 500ml 8hrly'],
     ['Vitamin B 6 50mg', 'Vitamin B 12 1mg'],
     ['M&B Paracetamol 500mg', 'M&B Flagyl 400mg'],
+    ['IV Ceftriaxone 1g in 10ml sterile water stat', 'IV Omeprazole 40mg in 10ml sterile water od'],
+    ['IV Omeprazole 40mg in 100ml isotonic saline', 'IV Ciprofloxacin 200mg in 100ml isotonic saline'],
+    ['Tab Zinc 20mg dissolved in 5ml clean water od', 'Tab Artemether/Lumefantrine 1 tab dissolved in 5ml clean water bd'],
+    ['Syr Amoxicillin DS 100mls', 'Syr Ibuprofen DS 100mls'],
+    ['Syr Augmentin DS 100ml', 'IV D/S 500ml 8hrly'],
+    ['Tab Amlodipine 10mg od for hypertension x 1/12', 'Tab Lisinopril 5mg bd for hypertension x 1/12'],
+    ['Tab Amlodipine 10mg od, for hypertension', 'Tab Lisinopril 5mg od, for hypertension'],
+    ['Saline 3% 100ml', 'N/S 1L'],
   ])('%s against a current %s is another medicine: only directions, a form or a maker are shared', (display, current) => {
     expect(matchKind({ medicationDisplay: display }, free(current))).toBeUndefined();
     expect(matchKind({ medicationDisplay: current }, free(display))).toBeUndefined();

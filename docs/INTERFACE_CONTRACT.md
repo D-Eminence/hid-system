@@ -8457,29 +8457,30 @@ A display that says 3TC names lamivudine as well, and "Vitamin B-complex" and
 no part of it ("Metformin 500 mg bd" and "Metformin 850 mg" match, "Humulin R -
 before meals" and "Humulin R" too), and those directions alone do not match
 beside a medicine ("Amoxicillin 500 mg tds x 5/7" and "Paracetamol 1 g tds x
-5/7" do not). The fluid a medicine is given in is no part of its name and no
-order of its own ("Oxytocin 20 units in 1 L N/S", "Quinine 600 mg D/W"); any
-other fluid is ("IVF N/S 1 L alternate with D/S 1 L"). So is a fluid that
-something is added to ("N/S 1 L + 40 units oxytocin" is both), but up to 100 ml
-added to a medicine only dilutes it ("Neb Salbutamol 2.5 mg + 2 ml N/S"). N/S,
-D/S, D/W and R/L are read as fluids, also without the slash beside a volume, a
-strength or "IVF", as are D5W and 0.9% NaCl, and dextrose alone is dextrose
-water. A fluid used locally ("N/S nasal drops") is not the infusion, but two
-local uses of one fluid match, as do two strengths (dextrose 5% and 50%). The
-forms, makers and directions are lists: a word missing from them can add a
-warning (two medicines that share only an unusual note, such as ", hold if BP
-low") or lose one ("Metformin 500 mg hold if BP low" and "Metformin 850 mg"),
-so no warning is never a promise that there is no repeat. Nor is a brand, a
-salt or another spelling matched ("Augmentin" and "Amoxiclav", "Losartan
-potassium" and "Losartan", "Frusemide" and "Furosemide"). A strength in mg, g,
-mcg, %, units, mmol, ampoules or vials straight after a "+", "&", "and", "with"
-or "plus" belongs to the medicine that follows it ("Paracetamol 120 mg/5 ml
-syrup + 500 mg amoxicillin"). Any other number there, and any number after a
-comma, starts a note on the medicine before it (", 1 tube", "with 3 ml
-saline"), which then counts with the note and without it. A number is set aside
-on its own and the word after it is kept, but between two numbers a word of up
-to three letters counts only when it is a known short name ("INH 75", not "abc
-x 30"), and a name such as B12 or D3 keeps its digits.
+5/7" do not), nor does the reason after "for" ("od for hypertension"). A note
+after the last number is read with the name and without it ("Ciprofloxacin 500
+mg bd x 5/7 for typhoid"). The fluid a medicine is given in is no part of its
+name and no order of its own ("Oxytocin 20 units in 1 L N/S", "Quinine 600 mg
+D/W"); any other fluid is ("IVF N/S 1 L alternate with D/S 1 L"). So is a fluid
+that something is added to ("N/S 1 L + 40 units oxytocin" is both), but up to
+100 ml added to a medicine only dilutes it ("Neb Salbutamol 2.5 mg + 2 ml
+N/S"). N/S, D/S, D/W and R/L are read as fluids, also without the slash beside
+a volume, a strength or "IVF", and NS, DNS, DW and RL when they are the whole
+name; so are D5W and 0.9% NaCl, and dextrose alone is dextrose water. A fluid
+used locally ("N/S nasal drops") is not the infusion, but two local uses of one
+fluid match, as do two strengths (dextrose 5% and 50%). The forms, makers and
+directions are lists: a word missing from them can add a warning (two medicines
+that share only an unusual note, such as ", hold if BP low") or lose one
+("Crushed Metformin 500 mg" and "Metformin 850 mg"), so no warning is never a
+promise that there is no repeat. Nor is a brand, a salt or another spelling
+matched ("Augmentin" and "Amoxiclav", "Losartan potassium" and "Losartan",
+"Frusemide" and "Furosemide"). A strength in mg, g, mcg, %, units, mmol,
+ampoules or vials straight after a "+", "&", "and", "with" or "plus" belongs to
+the medicine that follows it ("Paracetamol 120 mg/5 ml syrup + 500 mg
+amoxicillin"). Any other number there, and any number after a comma, starts a
+note on the medicine before it (", 1 tube", "with 3 ml saline"), which then
+counts with the note and without it. A number is set aside on its own: the word
+after it is kept, and a name such as B12 or D3 keeps its digits.
 Examples: "Amoxicillin 500 mg capsules" and "amoxicillin 250mg" match;
 "Codeine 30 paracetamol 500" and "Paracetamol 1 g" match (both hold
 paracetamol); "Amoxicillin-clavulanic acid" and "Amoxicillin" match;
