@@ -2,9 +2,9 @@
   "schema": "hid.schema-compatibility/v1",
   "backward_compatible": true,
   "reviewed_by": "",
-  "review_reference": "UNSIGNED DRAFT: reviewed_by stays empty until the owner signs 0216_qa_self_service_organisations.sql at f2a2ef982ee196f5c66d20731597ce59d09f30a9a5f12ab3d9bdf38bfdec78a1 and this declaration. QA class A item 5 (#258 7427965685), provisional 0216: QA Hospital, QA Laboratory and QA Pharmacy become self-service facilities in the reviewed state (rows written only where 0123 installed the QA tenant); G10q: a QA facility invites only the owner's addresses, and the account its acceptance creates is sealed before its membership is written; support's self-service list leaves QA out. No grant changes; runtime-grants.sql does not change.",
-  "evidence": "npm run check:db PASSED at 07493de7 (29 December 2026, 17m 15s, evidence sha256 0660629b200773d818b9b7ed677763dbc6efd249f0407365165e7abed854e897) with HID_REHEARSAL_LIVE_TREE at 8bdcbf4b (0001-0177 live), so 0216 was the one pending file; every live verifier passed after it. That run includes every suite in test/database; 0216's own and sealed-qa-tenant also passed under both schema owners. Only this declaration came after it.",
+  "review_reference": "UNSIGNED DRAFT: reviewed_by stays empty until the owner signs 0216_qa_self_service_organisations.sql at a614fe903071f365f1c62d4ba7950b18b88e40b890d17f06b7baba6a1bf9d4b9 and this declaration. QA class A item 5 (#258 7427965685), provisional 0216: QA Hospital, QA Laboratory and QA Pharmacy become self-service facilities in the reviewed state, verification method in_person, so the laboratory and the pharmacy go on receiving orders (rows written only where 0123 installed the QA tenant); G10q: a QA facility invites only the owner's addresses, and the account its acceptance creates is sealed before its membership is written; support's self-service list leaves QA out. No grant changes; runtime-grants.sql does not change.",
+  "evidence": "To be completed: npm run check:db on this head.",
   "files": {
-    "services/ehr-api/database/migrations/0216_qa_self_service_organisations.sql": "f2a2ef982ee196f5c66d20731597ce59d09f30a9a5f12ab3d9bdf38bfdec78a1"
+    "services/ehr-api/database/migrations/0216_qa_self_service_organisations.sql": "a614fe903071f365f1c62d4ba7950b18b88e40b890d17f06b7baba6a1bf9d4b9"
   }
 }

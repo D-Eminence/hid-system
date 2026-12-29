@@ -12205,7 +12205,9 @@ or invite a login (section 52's known limits). Provisional 0216
   does. The session's organisation type is the real one, so the ehr. site no
   longer shows QA Laboratory and QA Pharmacy as hospitals. Written only where
   0123 installed the sealed QA tenant (Amazon RDS); one audit row per
-  application (`identity.sealed-qa.self-service-add`).
+  application (`identity.sealed-qa.self-service-add`). Their verification
+  method is `in_person`, which the rule for order destinations lists, so QA
+  Laboratory and QA Pharmacy go on receiving QA Hospital's orders.
 - A QA facility invites only addresses `@healthidentitydirectory.com`
   (plus-addresses allowed). Any other address is refused and nothing is
   written or sent:
