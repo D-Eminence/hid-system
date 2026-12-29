@@ -1,7 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import type { DataAccessContext } from '../common/request-context';
-import { DatabaseService } from '../database/database.service';
+import { DatabaseService, type TransactionOptions } from '../database/database.service';
 import { billingProblem, classifyBillingError } from './commercial-errors';
 
 /** The server's switches for patient billing (BILL-1), from the environment. */
@@ -28,10 +28,23 @@ export interface BillingCall {
   /** One statement answering one row with one jsonb column named answer. */
   sql: string;
   values: readonly unknown[];
+  /**
+   * A function the call needs that an older schema lacks (a regprocedure signature), looked up first in the same
+   * transaction: missing, the call is not made and the answer is 503 BILLING_UNAVAILABLE. POST /commercial/bills with
+   * a payer names 0183's command, so an older bill_create (which ignores keys it does not know) never makes the bill
+   * with the payer silently dropped.
+   */
+  requires?: string;
+  /**
+   * The isolation of the call's transaction (READ COMMITTED when left out). Only for a read whose function takes several
+   * statements that must agree with each other, and that does nothing outside the database, so that it may be run again.
+   */
+  isolationLevel?: TransactionOptions['isolationLevel'];
 }
 
 export const SWITCHED_ON_SQL = 'select commercial.billing_switched_on($1) as switched_on';
 export const AUDIT_REFUSAL_SQL = 'select commercial.audit_refusal($1, $2, $3, $4, $5)';
+export const FUNCTION_PRESENT_SQL = 'select to_regprocedure($1) is not null as present';
 
 /**
  * BILL-1 (0157-0162): every billing route is one SECURITY DEFINER function
@@ -61,10 +74,11 @@ export class CommercialService {
       }
       return await this.database.withTransaction(context, async (client: PoolClient) => {
         await this.requireSwitchedOn(client);
+        if (call.requires !== undefined) await this.requirePresent(client, call.requires);
         const row = (await client.query<{ answer: Answer }>(call.sql, [...call.values])).rows[0];
         if (!row) throw billingProblem('BILLING_UNAVAILABLE');
         return row.answer;
-      });
+      }, call.isolationLevel === undefined ? {} : { isolationLevel: call.isolationLevel });
     } catch (error) {
       const failure = classifyBillingError(error);
       if (failure.refusal === null) {
@@ -80,6 +94,12 @@ export class CommercialService {
     const on = (await client.query<{ switched_on: boolean }>(SWITCHED_ON_SQL, [this.switches.billingEnabled]))
       .rows[0]?.switched_on;
     if (on !== true) throw billingProblem('BILLING_NOT_AVAILABLE');
+  }
+
+  /** Missing, it fails as the call itself would on that schema (42883, undefined function): 503, logged, not audited. */
+  private async requirePresent(client: PoolClient, signature: string): Promise<void> {
+    const present = (await client.query<{ present: boolean }>(FUNCTION_PRESENT_SQL, [signature])).rows[0]?.present;
+    if (present !== true) throw Object.assign(new Error('A billing function this call needs is missing'), { code: '42883' });
   }
 
   private async auditRefusal(context: DataAccessContext, call: BillingCall, code: string): Promise<void> {

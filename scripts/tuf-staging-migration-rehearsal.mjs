@@ -40,9 +40,10 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 // QA tenant), ED-1's 0164 thirteen (one per emergency board role row; 0163 writes none), ORD-7's 0165 two (its
 // code and admin's row), the Outreach sensitive tests' 0171 ten (its 2 codes and 8 role rows: clinician, nurse,
 // outreach_organiser and outreach_volunteer), the admin dashboard counts' 0172 two (platform.dashboard.read for
-// platform_super_admin and platform_admin) and CHW-1's 0176 four (the role and its three role rows). Each dry run and
-// each apply takes that many numbers from audit.events' identity sequence.
-const AUDITED_MIGRATION_ROWS = 9 + 77 + 13 + 2 + 10 + 2 + 4;
+// platform_super_admin and platform_admin), CHW-1's 0176 four (the role and its three role rows) and Billing 2b's 0182
+// one (the lab role's billing.bill.create; number provisional). Each dry run and each apply takes that many numbers
+// from audit.events' identity sequence.
+const AUDITED_MIGRATION_ROWS = 9 + 77 + 13 + 2 + 10 + 2 + 4 + 1;
 const evidence = {
   schema_version: 1, scope: 'local-synthetic-only', status: 'failed', staging_accepted: false,
   started_at: new Date().toISOString(), checks: {}, artifacts: [],
@@ -372,8 +373,9 @@ try {
   // control, seeded off), 0157 (BILL-1) 77, 0164 (ED-1) thirteen (one per
   // emergency board role row), 0165 (ORD-7 facility items) two (its code
   // and admin's row), 0171 (Outreach sensitive tests) ten (its two codes
-  // and eight role rows), 0172 (admin dashboard counts) two and 0176
-  // (CHW-1) four (the role and its three role rows), so the dry run takes
+  // and eight role rows), 0172 (admin dashboard counts) two, 0176
+  // (CHW-1) four (the role and its three role rows) and 0182 (Billing 2b)
+  // one (the lab role's row), so the dry run takes
   // AUDITED_MIGRATION_ROWS numbers from
   // audit.events' identity sequence:
   // sequences are not transactional, so the rollback leaves those numbers
@@ -499,15 +501,15 @@ try {
   // (ORD-7 facility items) exactly two; 0171 (Outreach sensitive tests) ten,
   // its two codes and eight role rows; 0172 (admin dashboard counts) one
   // auth.role-permission.add per super-admin role row for
-  // platform.dashboard.read; 0176 (CHW-1) exactly four. Every historical
-  // audit row is unchanged.
+  // platform.dashboard.read; 0176 (CHW-1) exactly four; 0182 (Billing 2b)
+  // exactly one. Every historical audit row is unchanged.
   await withClient('hid_upgrade', async client => {
     await client.query("set timezone = 'UTC'");
     const kept = (await client.query(`select to_jsonb(t)::text as value from audit.events t
       where correlation_id not in ('0150-doctors-start-readings-q141b', '0155-appointments-appt1',
         '0156-appointment-notices-appt1', '0157-billing-roles-and-codes', '0164-emergency-board-ed1',
         '0165-catalog-facility-items', '0171-outreach-sensitive-tests', '0172-admin-dashboard-counts',
-        '0176-community-health-worker-role')
+        '0176-community-health-worker-role', '0182-lab-bill-create')
       order by to_jsonb(t)::text collate "C"`)).rows;
     assert.deepEqual({ rows: kept.length, sha256: sha256(kept.map(row => row.value).join('\n')) },
       upgradeBefore['audit.events'], 'Upgrade changed a historical audit.events row');
@@ -597,9 +599,18 @@ try {
       resource_id: 'community_health_worker', provenance: 'migration', source_system: 'hid-0176',
       actor_account_id: null, facility_id: null, patient_id: null }],
     'Migration 0176 must write exactly its four audit rows');
+    // 0182 (Billing 2b, the lab role's billing.bill.create): exactly its one row, as the system actor, naming no person,
+    // facility or patient.
+    assert.deepEqual((await client.query(`select actor_type, action, outcome, resource_type, resource_id, provenance,
+        source_system, actor_account_id, facility_id, patient_id
+      from audit.events where correlation_id = '0182-lab-bill-create' order by sequence_id`)).rows,
+    [{ actor_type: 'system', action: 'auth.role-permission.add', outcome: 'success', resource_type: 'role-permission',
+      resource_id: 'lab/billing.bill.create', provenance: 'migration', source_system: 'hid-0182',
+      actor_account_id: null, facility_id: null, patient_id: null }],
+    'Migration 0182 must write exactly its one audit row');
     // The dry run's numbers and the apply's.
     assert.deepEqual(upgradeAfter[auditSequence], advanced(upgradeBefore[auditSequence], 2 * AUDITED_MIGRATION_ROWS),
-      'Only 0150, 0155, 0156, 0157, 0164, 0165, 0171, 0172 and 0176 take numbers from audit.events\' identity sequence (in the dry run and in the apply)');
+      'Only 0150, 0155, 0156, 0157, 0164, 0165, 0171, 0172, 0176 and 0182 take numbers from audit.events\' identity sequence (in the dry run and in the apply)');
   });
   const expectedChanged = new Set([
     'migration.schema_migrations', 'auth.sessions', 'auth.otp_challenges', 'identity.outbox_events',
@@ -823,7 +834,8 @@ try {
       // would replace the first): BILL-5's two for a live tree before 0157, then the community health worker
       // after the billing roles, both as release I and later write that line and as BILL-5's guard leaves it.
       // A third element is the migration that changes the shape: at a point before it the live line holds as it is
-      // (0176's role is not in the list after 0173, 0174 or 0175).
+      // (0176's role is not in the list after 0173, 0174 or 0175). A live tree that has that migration itself runs
+      // the image written with it, so its line holds as it is at every point.
       'services/identity-api/scripts/verify-provider-enrollment-runtime.mjs': [[
         "{ code: 'pharmacist', licenceBody: 'PCN' }, { code: 'receptionist', licenceBody: null }]);",
         "{ code: 'pharmacist', licenceBody: 'PCN' }, { code: 'receptionist', licenceBody: null }, { code: 'cashier', licenceBody: null }, { code: 'billing_officer', licenceBody: null }]);", '0157'], [
@@ -858,7 +870,7 @@ try {
       let changed = original;
       const applied = [];
       for (const guard of guards) {
-        if (guard[2] && last < guard[2]) continue;
+        if (guard[2] && (last < guard[2] || guard[2] <= liveLast)) continue;
         const occurrences = changed.split(guard[0]).length - 1;
         if (occurrences === 0) continue;
         assert.equal(occurrences, 1, `the live ${basename(verifier)} guard is not as expected`);
