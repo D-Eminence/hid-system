@@ -754,7 +754,7 @@ function namedFirst(term: string): string | undefined {
   if (first === term) return undefined;
   const text = readText(first);
   const kept = words(text).filter((word, index, all) => !FILLER.has(word) && !isStrength(all, index));
-  return kept.length > 0 && kept.every((word) => NAMED_FIRST.has(word)) ? text : undefined;
+  return kept.some((word) => NAMED_FIRST.has(word)) ? text : undefined;
 }
 
 function formatDay(value: Date): string {

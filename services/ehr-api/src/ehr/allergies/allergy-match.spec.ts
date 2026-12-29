@@ -525,6 +525,7 @@ describe('allergy matching (0117)', () => {
       ['Vitamin K 10 mg', 'Vit K: collapse'], ['Vit C 100 mg', 'Vitamin C'], ['Vitamin C 100 mg', 'Vit C'],
       ['Magnesium sulphate 50%', 'Magnesium sulphate: my breathing stopped'], ['Potassium chloride 600 mg', 'Potassium chloride burns my vein'],
       ['Calcium tablets', 'Calcium: vomiting'], ['Yellow fever vaccine 0.5 ml', 'Vaccine - fever'], ['Vitamin C 100 mg', 'Vitamin - rash'],
+      ['Calcium syrup', 'Calcium syrup: vomiting'], ['Magnesium oral drops', 'Magnesium drops - rash'],
     ])('%s warns against "%s": the other words are only the reaction', (display, allergy) => {
       expect(kind(display, allergy)).toBe('same_medicine');
       expect(parts(display, allergy)).toEqual([allergy]);
@@ -535,7 +536,8 @@ describe('allergy matching (0117)', () => {
       ['Vitamin C 100 mg', 'Vitamin K injection made me faint'], ['Vitamin C 100 mg', 'Vit K - collapse'],
       ['Sodium chloride 0.9%', 'Potassium chloride burns my vein'], ['Hepatitis B vaccine', 'Yellow fever vaccine - rash'],
       ['Diclofenac sodium 50 mg', 'Too much sodium makes me swell'], ['Folic acid 5 mg', 'Acid reflux, stomach burning'],
-      ['Calcium tablets', 'Atorvastatin calcium: weakness'],
+      ['Calcium tablets', 'Atorvastatin calcium: weakness'], ['Folic acid 5 mg', 'Acid: burning'],
+      ['Atorvastatin calcium 20 mg tablets', 'Calcium syrup: vomiting'],
     ])('%s does not warn against "%s"', (display, allergy) => {
       expect(kind(display, allergy)).toBeUndefined();
       expect(parts(display, allergy)).toEqual([]);
