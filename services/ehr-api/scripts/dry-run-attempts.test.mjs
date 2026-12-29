@@ -480,6 +480,9 @@ test('0180 locks, NOWAIT, every table it opens before it opens one, and lab.work
   assert.equal(marks.length, 2);
   assert.ok(locks < marks[0] && marks[0] < handler);
   assert.ok(marks[1] > code.indexOf("create policy lab_work_items_patient_result_gate"));
+  // Outside its transaction a setting reads '' in the same session: null before the cast, or 22P02 would come before the
+  // post-checks' own message.
+  assert.ok(code.includes("codes_before jsonb := nullif(current_setting('hid.m0180_codes_before', true), '')::jsonb;"));
   // The role rows as literal pairs (the role-matrix and product-gate specs read them), and a plain insert of the code.
   assert.match(code, /insert into auth\.role_permissions \(role_code, permission_code\) values\n\s+\('clinician', 'lab\.result\.discuss'\), \('doctor', 'lab\.result\.discuss'\);/);
   assert.match(code, /insert into auth\.permissions \(code, description\) values\n\s+\('lab\.result\.discuss', '[^']+'\);/);

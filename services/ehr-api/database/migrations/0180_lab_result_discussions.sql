@@ -536,9 +536,9 @@
 -- planning a query on each table under a 10 ms lock_timeout and with JIT off
 -- (the runner's settings restored after; 0148:581-593. The tables' row
 -- policies are in those plans, whose estimated cost passes jit_above_cost at
--- some hundreds of results when the tables have no statistics yet, later
--- when they have, and compiling them on every attempt took a busy refusal
--- from 5 seconds to more than 10); ROW SHARE NOWAIT on auth.roles,
+-- one or two thousand results, by the tables' statistics, and compiling them
+-- on every attempt took a busy refusal from 5 seconds to more than 10); ROW
+-- SHARE NOWAIT on auth.roles,
 -- auth.accounts and identity.organizations (the foreign key checks of the
 -- role rows and the audit rows: as 0150 says, the foreign key checks of an
 -- audit row open every table it references at ROW SHARE, even for a null
@@ -764,14 +764,21 @@
 --   version's flag or text that was wrong: a clinician decides, nothing here
 --   does.
 --
--- ONE TRANSACTION. The file works only inside one transaction: the
+-- ONE TRANSACTION. The file is run only inside one transaction: the
 -- runner's (plan, dry run and apply each run a file in one), the
 -- rehearsal's, the suites' (psql inside BEGIN), or psql --single-transaction
 -- (-1) with ON_ERROR_STOP. Section 0 sets a mark for its transaction only
--- (hid.m0180_section0); under plain psql -f it is gone by section 1, which
--- then refuses before any lock or change (55000 "0180: runs only inside one
--- transaction ...; nothing applied"). Any refusal or error inside one
--- transaction applies nothing: there is no partial state.
+-- (hid.m0180_section0). Any refusal or error inside one transaction applies
+-- nothing: there is no partial state. Where each statement is a transaction
+-- of its own (psql -f without -1) the mark is gone by section 1, which
+-- refuses before any lock or change (55000 "0180: runs only inside one
+-- transaction ...; nothing applied"). That stops psql only with
+-- ON_ERROR_STOP. Without it psql goes on after the refusal and commits what
+-- follows, statement by statement: the permission, its role rows, the table,
+-- the functions and the policy are in, unchecked, no ledger row is written,
+-- psql still ends with exit code 0, and the runner's next run stops on
+-- section 0's "already applied". Section 7 says so (55000 "0180: section 0's mark is gone,
+-- ..."), which undoes nothing. So the file is never run with plain psql -f.
 --
 -- RELEASE. After release 3 (0173-0176), release 4 (0177), then 0178,
 -- with the one-person lab check (0179) in one release, 0179 first; both
@@ -1489,7 +1496,8 @@ begin
     raise exception using errcode = '42501', message = format('0180: missing privileges: %s', mismatch);
   end if;
   -- f. The mark for sections 1 and 7: set for this transaction only, it is gone in a later statement that runs in a
-  -- transaction of its own (plain psql -f), which section 1 then refuses before any lock or change.
+  -- transaction of its own (plain psql -f), which section 1 then refuses; only ON_ERROR_STOP makes psql stop there
+  -- (see the header, "One transaction").
   perform set_config('hid.m0180_section0', 'checked', true);
   raise notice '0180: preconditions checked; lab.results owner %, applier %', pg_get_userbyid(table_owner), current_user;
 end
@@ -2608,7 +2616,8 @@ do $$
 declare
   mismatch text;
   table_owner oid := (select relation.relowner from pg_class relation where relation.oid = 'lab.results'::regclass);
-  codes_before jsonb := current_setting('hid.m0180_codes_before', true)::jsonb;
+  -- After its transaction a setting reads '' (not null), which is no jsonb: null here, so the refusal below is reached.
+  codes_before jsonb := nullif(current_setting('hid.m0180_codes_before', true), '')::jsonb;
 begin
   if coalesce(current_setting('hid.m0180_section0', true), '') = '' or codes_before is null then
     raise exception using errcode = '55000',

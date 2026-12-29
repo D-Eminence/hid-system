@@ -812,11 +812,11 @@
       },
       {
         "name": "0179_lab_one_person_check.sql",
-        "sha256": "cfcdfef05207c6148d95e9745b9e67bb3ee0ff12cf76045bc7d652863180fb7f"
+        "sha256": "1502d84b00fd9ddd111ec0a11231d492eeb735a686b51e12f9736ae1628ed16f"
       },
       {
         "name": "0180_lab_result_discussions.sql",
-        "sha256": "efff8a846c5ca12a0c24075cd77e64143656eb6d5d3134a117f8abc775c5dd58"
+        "sha256": "a95e11c413f26460d62f068507fc28da7d416cc290dc463319d70b2fc33b3de6"
       }
     ]
   },

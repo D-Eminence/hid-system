@@ -514,8 +514,9 @@ ANALYZE takes SHARE UPDATE EXCLUSIVE, which no read or write waits for. But an A
 one of the six when 0166 starts makes 0166 stop after 5 seconds with its busy refusal, nothing applied, and so does DDL
 held or queued on one of them. The dry run tries again; the apply does not, so run the release again.
 
-0166 runs only inside one transaction (the runner's, or psql with `--single-transaction` and `ON_ERROR_STOP`); run by
-plain `psql -f` it refuses before any lock. Its undo, by hand and owner-signed, is in its header as exact SQL, run as
+0166 is run only inside one transaction (the runner's, or psql with `--single-transaction` and `ON_ERROR_STOP`), never
+by plain `psql -f`: there it refuses before any lock, but without `ON_ERROR_STOP` psql goes on after that refusal and
+commits the rest of the file, with no ledger row. Its undo, by hand and owner-signed, is in its header as exact SQL, run as
 the tables' owner: only before any name-only row is saved, and only while 0166 is the newest applied file that needs it
 (with 0169 applied, 0169's undo comes first). After the undo, 0166's two lines leave `runtime-grants.sql` before the next
 role bootstrap, which otherwise fails (42883).
@@ -640,8 +641,10 @@ messages and in the demo's audit row, so it is fixed before the owner signs. The
 `GET /api/v1/health/ready` 503 `LAB_SCHEMA_NOT_READY` (still live) on a database without 0179 or without 0180, so a
 deploy of it before both files are applied fails its health check and the running tasks stay.
 
-0179 runs only inside one transaction (the runner's, or psql with `--single-transaction` and `ON_ERROR_STOP`); run by
-plain `psql -f` it refuses before any lock.
+0179 is run only inside one transaction (the runner's, or psql with `--single-transaction` and `ON_ERROR_STOP`), never
+by plain `psql -f`. There it refuses before any lock (55000), but without `ON_ERROR_STOP` psql goes on after that refusal
+and commits the rest of the file: tables, columns and functions are in, there is no ledger row, psql ends with exit code
+0, and the runner's next run stops on `0179: already applied`.
 
 **Acceptance at QA Hospital** (the owner's rule of 2 December 2026: the QA tenant is a real facility). QA Hospital is
 not switched on by 0179. With the QA logins: the QA Facility Admin switches One-person lab on with a typed reason, the
@@ -850,8 +853,9 @@ names both files, only 0180 is still pending, and the controller refuses the dif
 0179 may stand alone meanwhile: a release whose migration step fails changes no service, and the new lab-api would not
 become ready without 0180 (`LAB_SCHEMA_NOT_READY`), so patients see what they saw before.
 
-0180 runs only inside one transaction (the runner's, or psql with `--single-transaction` and `ON_ERROR_STOP`); run by
-plain `psql -f` it refuses before any lock.
+0180 is run only inside one transaction (the runner's, or psql with `--single-transaction` and `ON_ERROR_STOP`), never
+by plain `psql -f`, for the same reason as 0179: without `ON_ERROR_STOP` psql goes on after the refusal and commits the
+rest, with no ledger row. Its last check then says so (`0180: section 0's mark is gone, …`), but undoes nothing.
 
 **What patients will no longer see in the chat** (for support staff). From this release a patient's own chat no longer
 uses these laboratory results, so the patient may ask why it "forgot" one. No result is deleted, and staff see what

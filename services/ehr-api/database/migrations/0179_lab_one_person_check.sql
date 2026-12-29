@@ -250,12 +250,19 @@
 -- the new Lab API is live, a same-person check at Demo Laboratory gets
 -- today's 409. The release plan quotes the dry run's hold (Locks).
 --
--- Partial state. The file runs only inside one transaction (the runner's, or
+-- Partial state. The file is run only inside one transaction (the runner's, or
 -- psql --single-transaction with ON_ERROR_STOP), so a refusal or an error
--- anywhere applies nothing (no table, column, function, grant or row): the
+-- anywhere applies nothing (no table, column, function, grant or row). The
 -- last step of section 0 sets a mark for its transaction alone
--- (hid.m0179_section0), and under plain psql -f section 1 finds it gone and
--- refuses before any lock or change. Applied, with either service not yet released (or rolled back): the
+-- (hid.m0179_section0); where each statement is a transaction of its own
+-- (psql -f without --single-transaction) section 1 finds it gone and refuses
+-- (55000) before any lock or change. That stops psql only with
+-- ON_ERROR_STOP. Without it psql goes on after the refusal and commits what
+-- follows, statement by statement: the tables, the columns, the functions and
+-- the new governance body are in, no ledger row is written, psql still ends
+-- with exit code 0, and the runner's next run stops on section 0's "already
+-- applied". So the file is never run with plain psql -f.
+-- Applied, with either service not yet released (or rolled back): the
 -- Lab API answers as Services says; Demo Laboratory reads on (on Amazon RDS)
 -- but nobody can switch until the new Identity API is live.
 --
@@ -350,9 +357,9 @@
 -- lab.result_revisions; then each of their indexes, by planning a query on
 -- each table under a 10 ms lock_timeout and with JIT off (the runner's
 -- settings restored after: the tables' row policies are in those plans, whose
--- estimated cost passes jit_above_cost at some hundreds of results when the
--- tables have no statistics yet, later when they have, and compiling them on
--- every attempt took a busy refusal from 5 seconds to more than 10); then
+-- estimated cost passes jit_above_cost at one or two thousand results, by
+-- the tables' statistics, and compiling them on every attempt took a busy
+-- refusal from 5 seconds to more than 10); then
 -- SHARE ROW EXCLUSIVE NOWAIT on identity.facilities and
 -- identity.staff_facility_memberships (the new tables' foreign keys: no row
 -- of them is read, and their writers wait only for the commit); on Amazon
@@ -590,7 +597,8 @@ begin
       message = format('0179: the objects this migration changes or references must share one owner (found %s)', mismatch);
   end if;
   -- e. The mark for section 1: set for this transaction only, it is gone in a later statement that runs in a
-  -- transaction of its own (plain psql -f), which section 1 then refuses before any lock or change.
+  -- transaction of its own (plain psql -f), which section 1 then refuses; only ON_ERROR_STOP makes psql stop there
+  -- (see Partial state).
   perform set_config('hid.m0179_section0', 'checked', true);
   raise notice '0179: owners checked: identity=%, applier=%', pg_get_userbyid(schema_owner), current_user;
 end;
