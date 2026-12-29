@@ -834,7 +834,8 @@ try {
       // would replace the first): BILL-5's two for a live tree before 0157, then the community health worker
       // after the billing roles, both as release I and later write that line and as BILL-5's guard leaves it.
       // A third element is the migration that changes the shape: at a point before it the live line holds as it is
-      // (0176's role is not in the list after 0173, 0174 or 0175).
+      // (0176's role is not in the list after 0173, 0174 or 0175). A live tree that has that migration itself runs
+      // the image written with it, so its line holds as it is at every point.
       'services/identity-api/scripts/verify-provider-enrollment-runtime.mjs': [[
         "{ code: 'pharmacist', licenceBody: 'PCN' }, { code: 'receptionist', licenceBody: null }]);",
         "{ code: 'pharmacist', licenceBody: 'PCN' }, { code: 'receptionist', licenceBody: null }, { code: 'cashier', licenceBody: null }, { code: 'billing_officer', licenceBody: null }]);", '0157'], [
@@ -869,7 +870,7 @@ try {
       let changed = original;
       const applied = [];
       for (const guard of guards) {
-        if (guard[2] && last < guard[2]) continue;
+        if (guard[2] && (last < guard[2] || guard[2] <= liveLast)) continue;
         const occurrences = changed.split(guard[0]).length - 1;
         if (occurrences === 0) continue;
         assert.equal(occurrences, 1, `the live ${basename(verifier)} guard is not as expected`);
