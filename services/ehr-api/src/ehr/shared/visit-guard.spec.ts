@@ -1,3 +1,4 @@
+import { PATIENT_OWN_ALLERGIES_SQL } from '../allergies/allergy-reader';
 import type { DataAccessContext } from '../../common/request-context';
 import { ClinicalNotesService } from '../clinical-notes/clinical-notes.service';
 import { LabRequestsService } from '../lab-requests/lab-requests.service';
@@ -31,6 +32,7 @@ function fakeDatabase(visitStatus: string, row: Record<string, unknown>) {
     calls.push({ sql, values });
     if (VISIT_LOCK.test(sql) || VISIT_READ.test(sql)) return { rows: [{ status: visitStatus }], rowCount: 1 };
     if (/ehr\.context_allows\(/.test(sql)) return { rows: [{ allowed: true }], rowCount: 1 };
+    if (sql === PATIENT_OWN_ALLERGIES_SQL) return { rows: [{ allergies: null, updated_at: null, old_health_id: null, readable: true }], rowCount: 1 };
     if (/from ehr\.record_versions/.test(sql)) return { rows: [{ createdSeen: 1, reached: 0 }], rowCount: 1 };
     if (/for (update|no key update)\s*$/.test(sql)) return { rows: [row], rowCount: 1 };
     if (WRITE.test(sql)) return { rows: [{ ...row, rowVersion: '2' }], rowCount: 1 };

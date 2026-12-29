@@ -7,6 +7,7 @@ import type { DataAccessContext, HidRequest } from '../../common/request-context
 import { LAB_PROGRESS_UNKNOWN, PHARMACY_PROGRESS_UNKNOWN, type LabOwnProgress,
   type PharmacyOwnProgress } from '../../integrations/work-item-progress.service';
 import { AllergiesController } from '../allergies/allergies.controller';
+import { PATIENT_OWN_ALLERGIES_SQL } from '../allergies/allergy-reader';
 import { DiagnosesController } from '../diagnoses/diagnoses.controller';
 import { EncountersController } from '../encounters/encounters.controller';
 import { LabRequestsController } from '../lab-requests/lab-requests.controller';
@@ -86,7 +87,7 @@ function result(id: string, recordedAt: string) {
 
 interface Setup {
   authorization?: { allowed: boolean; breakGlass?: boolean };
-  rows?: Partial<Record<'visits' | 'problems' | 'medications' | 'labRequests' | 'allergies' | 'vitals', unknown[]>>;
+  rows?: Partial<Record<'visits' | 'problems' | 'medications' | 'labRequests' | 'allergies' | 'ownAllergies' | 'vitals', unknown[]>>;
   /** ID-8b: the records linked to the chart by a live merge (MERGED_RECORDS_SQL's answer). */
   sourcePatientIds?: string[];
   /** ID-8b: false plays a schema without 0175, as the transaction's opening statement reports it. */
@@ -117,7 +118,9 @@ function setup(options: Setup = {}) {
       return { rows: rows.vitals ?? [vitalRow] };
     }
     if (sql.includes('from ehr.recorded_allergies')) return { rows: rows.allergies ?? [allergyRow] };
-    if (sql.includes('from ehr.patient_reported_health_profiles')) return { rows: [] };
+    if (sql === PATIENT_OWN_ALLERGIES_SQL) {
+      return { rows: rows.ownAllergies ?? [{ allergies: null, updated_at: null, old_health_id: null, readable: true }] };
+    }
     if (sql.includes('ehr.order_route_summaries')) {
       return { rows: options.routes?.(values[1] as string, values[2] as string[]) ?? [] };
     }
@@ -394,6 +397,21 @@ describe('EHR-C4 chart summary: other services down', () => {
     expect((await service.read(contextFor(ROLES.doctor!), patientId)).leftOut).toEqual([
       { section: 'recentResults', reason: 'permission', message: LEFT_OUT_MESSAGES.permission }]);
   });
+});
+
+describe('EHR-C4 chart summary: the patient\'s own allergies', () => {
+  const kept = new Date('2025-03-02T10:00:00Z');
+  it.each([['direct-care', false], ['emergency', true]] as const)(
+    'has what their old Health ID kept until they first save here, in %s too, and is refused when the records are hidden',
+    async (purpose, breakGlass) => {
+      const read = (own: Record<string, unknown>) => setup({ authorization: { allowed: true, breakGlass },
+        rows: { ownAllergies: [{ updated_at: kept, ...own }] } }).service.read(contextFor(ROLES.doctor!, purpose), patientId);
+      const answer = await read({ allergies: 'Groundnuts (lips swell)', old_health_id: true, readable: true });
+      expect(answer.sections.allergies?.patientReported).toEqual({ source: 'patient_reported',
+        allergies: 'Groundnuts (lips swell)', updatedAt: kept, fromOldHealthId: true });
+      await expect(read({ allergies: null, old_health_id: null, readable: false }))
+        .rejects.toMatchObject({ status: 403, code: 'CONSENT_REQUIRED' });
+    });
 });
 
 describe('EHR-C4 chart summary: break-glass (emergency)', () => {

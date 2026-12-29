@@ -24,6 +24,8 @@ export interface AllergyForCheck {
   facilityId?: string;
   recordedHere?: boolean;
   recordedOn?: Date;
+  /** The patient's own text: kept from their old Health ID (0062), not entered here. */
+  fromOldHealthId?: boolean;
 }
 
 export interface AllergyMatch {
@@ -243,6 +245,92 @@ export function isNoKnownAllergy(text: string): boolean {
   return NOT_AN_ALLERGY.has(text.toLowerCase().replace(/[.!]+$/, '').trim());
 }
 
+/**
+ * The ways an old Health ID text says "none" (saysNoAllergy): short lists of whole phrases, none of which names a
+ * substance. A phrase that could also mean "allergic, and it isn't known to what" ("Drug allergy: unknown"), "allergic,
+ * but not to a drug" ("Non-drug allergies", "Allergy: no drug allergy") or "allergic, but well now" ("No reaction yet")
+ * is on none of them.
+ */
+const NO_ALLERGY = (() => {
+  const kind = '(?:drugs?|foods?|medications?|medicines?|medical|environmental)';
+  const kinds = `${kind}(?: (?:and|or) ${kind})*`;
+  const allergy = '(?:allerg(?:y|ies|ys|ie)|alerg(?:y|ies))';
+  const seen = '(?:known|reported|recorded|noted)';
+  const who = '(?:i|he|she|patient|the patient|pt)';
+  const to = `(?: to (?:any )?(?:known )?(?:anything|${kinds}))?`;
+  const later = `(?: (?:${seen}|yet|so far|to date|at all|at this time|at the moment|currently|for now|to my knowledge|${
+    ''}(?:that )?(?:i|we) (?:know(?: of)?|am aware of|are aware of)))*`;
+  const none = `(?:none|nill?|no|nope|nothing|na|nka|nkda|nkfa|0|null|false|not applicable)(?: ${seen})?`;
+  const whole = (phrase: string) => new RegExp(`^(?:${phrase})$`);
+  return {
+    /** "None", "NKDA", "None known", "Nil at the moment"; after "Drug allergy:" too. */
+    none: whole(`${none}${later}`),
+    /** "No known drug or food allergies", "I don't have any allergies", "Not allergic to anything". */
+    phrase: whole(`(?:${[
+      none, 'non', 'not that i know(?: of)?',
+      `(?:(?:${who} )?(?:have|has) )?(?:no|nil)(?: any)?(?: history of)?(?: ${seen})?(?: ${kinds})? ${allergy}${to}`,
+      `${who} (?:do not|dont|does not|doesnt) have(?: any)?(?: ${seen})?(?: ${kinds})? ${allergy}${to}`,
+      `(?:(?:${who} )?(?:am|is) |im )?not allergic${to}`,
+      `(?:${who} )?denies(?: any)?(?: ${seen})?(?: ${kinds})? ${allergy}`,
+    ].join('|')})${later}`),
+    /** Only where the text says nothing else: "Unknown", "No known drug reactions". */
+    alone: whole(`undefined|unknown|not known|(?:no|nil) ${seen}(?: (?:adverse|allergic))?(?: ${kinds})? reactions?`),
+    /** A bare "no" answers what stands before it: "No known allergies: no" says that there is one. */
+    bareNo: whole(`(?:no|non|nope|false|0)(?: ${seen})?${later}`),
+    /** What a "none" may follow: "Allergies", "Known drug allergy", and with a mark between also "Drugs", "Food". */
+    label: whole(`(?:known |any )?(?:${kinds} )?${allergy}`),
+    markedLabel: whole(`(?:(?:known |any )?(?:${kinds} )?${allergy}|${kinds})`),
+    /** "Allergies: no known drug allergies", "Allergies: no allergies"; not "Known allergy: no drug allergy". */
+    generalLabel: whole(allergy),
+    generalAnswer: whole(`(?:no|nil)(?: ${seen}(?: ${kinds})?)? ${allergy}${later}`),
+    joinedKinds: new RegExp(`(?<=\\b${kind})(?:/| ?& ?| and/or )(?=${kind}\\b)`, 'g'),
+  };
+})();
+/** An old text longer than this is never taken for a "none": it is shown as it is. */
+const NO_ALLERGY_LENGTH = 200;
+
+/**
+ * One statement of an old text, between full stops, commas, brackets and line breaks; `first` where no other stands
+ * before it.
+ */
+function statementSaysNone(statement: string, first: boolean): boolean {
+  const parts = statement.split(/[:=/\\\p{Pd}]+/u).map((part) => part.replace(/\s+/g, ' ').trim()).filter((part) => part !== '');
+  if (parts.every((part, place) => NO_ALLERGY.phrase.test(part) && ((first && place === 0) || !NO_ALLERGY.bareNo.test(part)))) return true;
+  // "Allergies: none", "Drug allergy - nil", "Drugs: no"; "Allergies: no known drug allergies".
+  if (parts.length === 2) {
+    const [label, answer] = parts as [string, string];
+    return (NO_ALLERGY.markedLabel.test(label) && NO_ALLERGY.none.test(answer))
+      || (NO_ALLERGY.generalLabel.test(label) && NO_ALLERGY.generalAnswer.test(answer));
+  }
+  // "Allergies none", "Drug allergy nil".
+  const words = parts.length === 1 ? parts[0]!.split(' ') : [];
+  return words.some((_, place) => place > 0 && NO_ALLERGY.label.test(words.slice(0, place).join(' '))
+    && NO_ALLERGY.none.test(words.slice(place).join(' ')));
+}
+
+/**
+ * Whether a text kept from an old Health ID only says that there is no allergy, or says nothing (blank, "-", "?"). It
+ * is asked of the old text alone. Every statement in it must be one of the listed ways to say none; one other word,
+ * number or sign ("No penicillin", "Yes", "+", a picture of a peanut), or a "no" that another line or mark keeps apart
+ * from its allergy ("No - food allergy"), and the text is the patient's own words, to be shown whole. When in doubt it
+ * is shown: a "none" shown as written harms nobody, a hidden allergy can.
+ */
+export function saysNoAllergy(text: string): boolean {
+  // Blank, or nothing but characters that can't be seen.
+  if (/^[\s\p{Cf}]*$/u.test(text)) return true;
+  if (text.length > NO_ALLERGY_LENGTH) return false;
+  const statements = text.normalize('NFKC').toLowerCase().replace(/['’‘`]/g, '')
+    // One word each: "N.K.D.A.", "n/a"; one phrase each: "non-allergic", "drug/food allergies", "food and/or drug".
+    .replace(/(?<![\p{L}\p{N}])(?:\p{L}\.)+(?:\p{L}(?![\p{L}\p{N}]))?/gu, (letters) => letters.replace(/\./g, ''))
+    .replace(/(?<![\p{L}\p{N}])n ?[/\\] ?a(?![\p{L}\p{N}])/gu, 'na')
+    .replace(/(?<![\p{L}\p{N}])non[ -]allergic(?![\p{L}\p{N}])/gu, 'not allergic')
+    .replace(NO_ALLERGY.joinedKinds, ' or ')
+    .split(/[\n\r\v\f\u0085\u2028\u2029]|(?![:=/\\])[\p{Po}\p{Ps}\p{Pe}\p{Pi}\p{Pf}\p{Pc}]/u)
+    .map((statement) => statement.replace(/\s+/g, ' ').trim()).filter((statement) => statement !== '');
+  if (statements.length === 1 && NO_ALLERGY.alone.test(statements[0]!)) return true;
+  return statements.every((statement, place) => statementSaysNone(statement, place === 0));
+}
+
 function hasWord(normalized: string, word: string): boolean {
   return normalized.includes(` ${normalizeMedicineText(word).trim()} `);
 }
@@ -336,7 +424,8 @@ function head(allergy: AllergyForCheck, term: string): string {
 /** Where the allergy came from; empty for a recorded allergy with no date (tests). */
 function origin(allergy: AllergyForCheck): string {
   if (allergy.source === 'patient_reported') {
-    return 'Entered by the patient in their Health ID portal, not checked by a clinician.';
+    return allergy.fromOldHealthId ? 'Kept from the patient\'s old Health ID, not checked by a clinician.'
+      : 'Entered by the patient in their Health ID portal, not checked by a clinician.';
   }
   if (!allergy.recordedOn) return '';
   return `Recorded by a clinician at ${allergy.recordedHere ? 'this facility' : 'another facility'} on ${formatDay(allergy.recordedOn)}.`;

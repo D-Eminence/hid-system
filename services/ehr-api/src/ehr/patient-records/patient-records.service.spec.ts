@@ -127,7 +127,7 @@ describe('The emergency read answers the allergies (0117)', () => {
           fromMergedRecord: true, patientId: 'source-id' },
         { id: 'a2', substance: 'Latex', reaction: null, severity: 'unknown', facilityId: facility, createdAt,
           fromMergedRecord: false, patientId: 'patient-id' }]],
-      [/patient_reported_health_profiles/, [{ allergies: 'sulfa drugs', updated_at: createdAt }]],
+      [/patient_reported_health_profiles/, [{ allergies: 'sulfa drugs', updated_at: createdAt, old_health_id: false, readable: true }]],
     ]);
     const value = await service.emergency('patient-id', context) as Record<string, unknown>;
     expect(clinical.run).toHaveBeenCalledWith(context, 'patient-id', 'read_records',
@@ -139,7 +139,7 @@ describe('The emergency read answers the allergies (0117)', () => {
           recordedHere: false, recordedOn: createdAt, fromMergedRecord: true },
         { source: 'recorded', id: 'a2', substance: 'Latex', reaction: null, severity: 'unknown', recordedHere: true,
           recordedOn: createdAt, fromMergedRecord: false }],
-      patientReported: { source: 'patient_reported', allergies: 'sulfa drugs', updatedAt: createdAt },
+      patientReported: { source: 'patient_reported', allergies: 'sulfa drugs', updatedAt: createdAt, fromOldHealthId: false },
     });
     // Active only, any facility (the allergies follow the patient), most serious first.
     const read = calls.find((call) => /from ehr\.recorded_allergies/.test(call.sql))!;
@@ -157,10 +157,11 @@ describe('The emergency read answers the allergies (0117)', () => {
   });
 
   it('answers empty allergies and a null patient text when there are none', async () => {
-    const { service, context, outcome } = run([]);
+    const { service, context, outcome } = run([[/patient_reported_health_profiles/,
+      [{ allergies: null, updated_at: null, old_health_id: null, readable: true }]]]);
     const value = await service.emergency('patient-id', context) as Record<string, unknown>;
     expect(value.allergies).toEqual({ recorded: [],
-      patientReported: { source: 'patient_reported', allergies: null, updatedAt: null } });
+      patientReported: { source: 'patient_reported', allergies: null, updatedAt: null, fromOldHealthId: false } });
     expect(outcome().details).toEqual({ recordedAllergyCount: 0, patientReportedAllergies: false });
   });
 });

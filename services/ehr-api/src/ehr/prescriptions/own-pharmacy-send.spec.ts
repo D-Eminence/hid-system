@@ -7,7 +7,7 @@ import { REQUIRED_PERMISSIONS } from '../../common/decorators';
 import type { DataAccessContext, HidRequest } from '../../common/request-context';
 import { DatabaseService } from '../../database/database.service';
 import { matchAllergies } from '../allergies/allergy-match';
-import { warningToken } from '../allergies/allergy-reader';
+import { PATIENT_OWN_ALLERGIES_SQL, warningToken } from '../allergies/allergy-reader';
 import { OrderStatus } from '../shared/clinical.dto';
 import { ClinicalRepository } from '../shared/clinical.repository';
 import { OWN_PHARMACY_SEND_OFF, OwnPharmacySend, type OwnPharmacyOutcome, pharmacyHandoff } from './own-pharmacy-send';
@@ -81,6 +81,7 @@ const harness = (options: Options) => {
     if (/ehr\.context_allows\(/.test(sql)) return { rows: [{ allowed: options.readAllowed ?? true }] };
     if (/from ehr\.recorded_allergies/.test(sql)) return { rows: options.recorded ?? [] };
     if (/from ehr\.prescription_allergy_acknowledgements/.test(sql)) return { rows: options.stored ?? [] };
+    if (sql === PATIENT_OWN_ALLERGIES_SQL) return { rows: [{ allergies: null, updated_at: null, old_health_id: null, readable: true }] };
     if (/^\s*update ehr\.prescriptions/.test(sql)) return { rows: options.updated ? [options.updated] : [] };
     if (/^\s*insert into ehr\.prescriptions/.test(sql)) return { rows: [options.current] };
     if (/"cursorAt" from ehr\.prescriptions/.test(sql)) return { rows: [{ ...options.current, cursorAt: '2026-11-18T10:00:00Z' }] };
@@ -672,6 +673,9 @@ describe('Send to pharmacy and a create as active run READ COMMITTED (0117\'s al
         if (SEND.test(sql)) throw Object.assign(new Error('could not serialize access'), { code });
         if (/^select 1 from ehr\.prescriptions/.test(sql.trim())) return { rows: [{}], rowCount: 1 };
         if (/ehr\.context_allows\(/.test(sql)) return { rows: [{ allowed: true }], rowCount: 1 };
+        if (sql === PATIENT_OWN_ALLERGIES_SQL) {
+          return { rows: [{ allergies: null, updated_at: null, old_health_id: null, readable: true }], rowCount: 1 };
+        }
         if (/from ehr\.encounters/.test(sql)) return { rows: [{ status: 'in_progress' }], rowCount: 1 };
         if (/from ehr\.prescriptions/.test(sql)) return { rows: [prescription(OrderStatus.Active, '2')], rowCount: 1 };
         return { rows: [], rowCount: 0 };
