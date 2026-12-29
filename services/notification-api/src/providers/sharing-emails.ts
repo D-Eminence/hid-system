@@ -45,7 +45,7 @@ export function patientShareInvitationContent(input: {
       `Someone who uses Health ID wants to share their health records with you (${SHARE_LEVEL_LABELS[input.level]}, `
         + `${SHARE_DURATION_LABELS[input.duration]}).`,
       `To accept, sign in to the Health ID provider portal at ${input.origin}/provider with this email address `
-        + 'and open Patients → Invitations.',
+        + 'and open Patients → Shared with you.',
       'If you are not on Health ID yet, ask your facility\'s administrator to invite you, or set up your facility at '
         + `${input.origin}/provider/enroll.`,
       `This invitation ends on ${alertTime(input.expiresAt)} (WAT).`,

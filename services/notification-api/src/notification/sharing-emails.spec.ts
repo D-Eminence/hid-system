@@ -47,7 +47,7 @@ describe('Sharing emails (0095)', () => {
     expect(content.text).toBe('Hello there,\n\n'
       + 'Someone who uses Health ID wants to share their health records with you (Clinical Review, 7 days).\n\n'
       + 'To accept, sign in to the Health ID provider portal at https://ehr.healthidentitydirectory.com/provider '
-      + 'with this email address and open Patients → Invitations.\n\n'
+      + 'with this email address and open Patients → Shared with you.\n\n'
       + 'If you are not on Health ID yet, ask your facility\'s administrator to invite you, or set up your facility at '
       + 'https://ehr.healthidentitydirectory.com/provider/enroll.\n\n'
       + 'This invitation ends on 27 Nov 2026, 11:15 (WAT).\n\n'

@@ -776,7 +776,7 @@ export class NinRegistrationService {
           }
           const afterReview = underReview ? { afterReview: true, candidateCount: Number(row.candidate_count) } : {};
           const existing = await client.query('select 1 from identity.patient_identifiers where identifier_type = \'nin\' and lookup_hmac = $1 and verified and revoked_at is null limit 1', [row.nin_lookup_hmac]);
-          if ((existing.rowCount ?? 0) > 0) throw new ConflictException('This NIN is already linked to a canonical patient');
+          if ((existing.rowCount ?? 0) > 0) throw ninAlreadyLinked();
           // 0177: nobody is registered as new past a match they were not shown. Opening the case lists it (getCase).
           // Then once more under 0130's lock on the date of birth, for whoever was registered or changed since: that lock is
           // shared with the desk's registrations without a NIN, and the search can be slow, so only those are read under it.

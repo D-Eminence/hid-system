@@ -1145,7 +1145,7 @@ no other verified NIN. One who has another answers 409 `PATIENT_ALREADY_HAS_NIN`
 `PATIENT_NOT_A_REVIEW_CANDIDATE`. After either, the case stays undecided, so
 another patient listed can be linked, a new one approved, or the case closed. A
 NIN that a patient already holds, the one chosen included, answers 409
-`NIN_ALREADY_LINKED`: no patient can be linked or approved for the case then, and
+`NIN_ALREADY_LINKED`, to `approve-new` as well: no patient can be linked or approved for the case then, and
 it can only be closed. Every refused link (409 or 412), with a NIN or without, is
 audited with the case, the code and the patient chosen (outcome `denied`).
 The decision is final: no route undoes it, and patient merge (ID-8) does not take

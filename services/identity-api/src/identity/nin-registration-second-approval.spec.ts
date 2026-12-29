@@ -20,6 +20,8 @@ const PEOPLE = /from identity\.patients patient where patient\.status = 'active'
 const human = (id: string, first: string, last: string, listed = false, row_version = '1') =>
   ({ id, first_name: first, last_name: last, full_name: `${first} ${last}`, dob: '1990-03-04', row_version, listed });
 type Human = ReturnType<typeof human>;
+/** The lookup value of a NIN that another patient gets while this approval writes. */
+const TAKEN = 'b'.repeat(64);
 
 describe('approving a NIN registration under review as a new patient (0177)', () => {
   const caseId = '7d3b6a52-6f1e-4a8e-9b0c-1d2e3f4a5b6d';
@@ -43,6 +45,9 @@ describe('approving a NIN registration under review as a new patient (0177)', ()
       const text = sql.replace(/\s+/g, ' ').trim();
       statements.push({ sql: text, values });
       if (/^select 1 from identity\.patient_identifiers/.test(text)) return { rows: [], rowCount: ninHeld ? 1 : 0 };
+      if (/^insert into identity\.patient_identifiers/.test(text) && values.includes(TAKEN)) {
+        throw Object.assign(new Error('duplicate key'), { code: '23505', constraint: 'patient_identifiers_lookup_uq' });
+      }
       if (PEOPLE.test(text)) {
         const later = statements.some(({ sql: sent }) => sent.includes('no-nin-registration-dob:')) ? meanwhile : [];
         // Each pair after the first two values: a version, and who was read at it.
@@ -116,8 +121,14 @@ describe('approving a NIN registration under review as a new patient (0177)', ()
 
   it('refuses a NIN another patient already holds, with nothing written', async () => {
     const { service, wrote } = setup({}, true);
-    await expect(service.approveNew(caseId, input, key, context(approver))).rejects.toMatchObject({ status: 409 });
+    await expect(service.approveNew(caseId, input, key, context(approver))).rejects.toMatchObject({ status: 409, code: 'NIN_ALREADY_LINKED' });
     expect(wrote()).toEqual([]);
+  });
+
+  it('answers the same when another patient gets the NIN as it writes', async () => {
+    const { service, wrote } = setup({ nin_lookup_hmac: TAKEN });
+    await expect(service.approveNew(caseId, input, key, context(approver))).rejects.toMatchObject({ status: 409, code: 'NIN_ALREADY_LINKED' });
+    expect(wrote().some(({ sql }) => sql.startsWith('update identity.registration_cases'))).toBe(false);
   });
 
   it.each([
