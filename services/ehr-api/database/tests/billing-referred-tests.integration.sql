@@ -106,7 +106,7 @@ select 'referral none | basis none | json 6928d6d97b4ab265adc493077226ec53 | cre
          || 'list b552b51876dad0b20a039e711aed66e7 | outstanding ef8cc7adf8f88bcecef4f4119885896f | '
          || 'receivables c9f81bf8b21dd0ac3e4ab3d5f0732ae3 | hook 903edbb2d3a10fc4a91610cec007349a | '
          || 'gate 221e77c9fa06bab796189469f4e38c99' as b189_before,
-       'referral 8f63b5f82ef8e2e056f95a9057256645 | basis 9ad722f395a61f722cb8867c18fd8a7d | '
+       'referral 8f63b5f82ef8e2e056f95a9057256645 | basis 818dd52a28c8a25ae3385fa01f549c94 | '
          || 'json a14e17164d3ff180391d7acc49d6b406 | create 88e9aff1791047436481d5e14e30f149 | '
          || 'list 4728f72f486ccf24e4816991dfdf181e | outstanding 30d904c63273717d6770ec0223216e35 | '
          || 'receivables 248fd35993391c41787cba6e6aaafb66 | hook 1ef7fc74a525b9283f670bda5496f42e | '
@@ -234,7 +234,7 @@ $repoint$;
 select pg_temp.check_case('B1 the two new functions as made: body, language, STABLE or VOLATILE, not SECURITY DEFINER, '
   || 'search_path, the commercial owner''s, signature (the basis answers the bill and whether it joined a visit''s)',
   'commercial.bill_referral(uuid) 8f63b5f82ef8e2e056f95a9057256645 sql s f {"search_path=pg_catalog, pg_temp"} t jsonb {requested_bill} all in; '
-  || 'commercial.work_item_bill_new(uuid,text,jsonb,jsonb,uuid,text,text) 9ad722f395a61f722cb8867c18fd8a7d plpgsql v f {"search_path=pg_catalog, pg_temp"} t record {requested_facility,source_value,patient_input,first_line,member_value,key_value,sha_value,bill_id,merged} {i,i,i,i,i,i,i,o,o}',
+  || 'commercial.work_item_bill_new(uuid,text,jsonb,jsonb,uuid,text,text) 818dd52a28c8a25ae3385fa01f549c94 plpgsql v f {"search_path=pg_catalog, pg_temp"} t record {requested_facility,source_value,patient_input,first_line,member_value,key_value,sha_value,bill_id,merged} {i,i,i,i,i,i,i,o,o}',
   (select string_agg(format('%s %s %s %s %s %s %s %s %s %s', replace(proc.oid::regprocedure::text, ' ', ''),
             md5(proc.prosrc), language_row.lanname, proc.provolatile, proc.prosecdef, proc.proconfig,
             proc.proowner = (select nspowner from pg_namespace where nspname = 'commercial'), proc.prorettype::regtype,
@@ -1275,6 +1275,44 @@ select pg_temp.check_case('C10 a referred test''s line cancelled: billed again b
   || ' | ' || pg_temp.basis('c10u', 12, pg_temp.work_id(15), 'lab', :'b189_one_line'::jsonb)
   || ' | ' || pg_temp.billed(15)
   || ' | ' || case when pg_temp.bill_of(15) = :'b189_w15_bill'::uuid then 'the same bill' else 'another bill' end);
+-- A stat referred test whose bill was voided (the patient's payment voided first, say, because the hospital should have
+-- paid): it is billed again, now with the referring facility as payer, on a new bill of its own, deferred again. The
+-- void bill gives its line back and stays void at nothing, with a line-cancel in its history and one audit row; a second
+-- try is refused; and every bill's sums agree.
+select pg_temp.work(27, 1, 'referrer', 'lab', 'LAB-RFA', 'Referred haemoglobin', 'stat') as b189_w27 \gset
+select pg_temp.bill_of(27) as b189_w27_bill \gset
+select pg_temp.ehr('c10x:void', 11, format('select commercial.bill_void(%L, %L, null, %L, %L)', :'b189_w27_bill',
+         'The hospital pays this test', pg_temp.k('c10x:void'), pg_temp.h('c10x:void'))) as b189_w27_void \gset
+create function pg_temp.referrer_pays(label text, work uuid, lines jsonb) returns text language sql as $f$
+  select pg_temp.ehr(label, 14, format('select commercial.bill_create(%L, %L, %L)',
+    jsonb_build_object('source', 'lab', 'patient', jsonb_build_object('labWorkItemId', work), 'lines', lines,
+      'payer', jsonb_build_object('kind', 'referring_facility')), pg_temp.k(label), pg_temp.h(label)))
+$f$;
+select pg_temp.check_case('C10 a stat referred test whose bill was voided: billed again with the referring facility as '
+  || 'payer, on a new bill, deferred again; a second try is refused',
+  'ok ok | ok | referring_facility Referring Hospital | lab own-bill 1 line lab deferred emergency by system '
+  || '(Referred test marked stat) | another bill | HB409 WORK_ITEM_ALREADY_BILLED',
+  :'b189_w27' || ' ' || :'b189_w27_void'
+  || ' | ' || pg_temp.referrer_pays('c10x', pg_temp.work_id(27), :'b189_one_line'::jsonb)
+  || ' | ' || coalesce((pg_temp.v('c10x')->'bill'->'payer'->>'kind') || ' '
+                       || (pg_temp.v('c10x')->'bill'->'payer'->'facility'->>'name'), 'no bill')
+  || ' | ' || pg_temp.billed(27)
+  || ' | ' || case when pg_temp.bill_of(27) = :'b189_w27_bill'::uuid then 'the same bill' else 'another bill' end
+  || ' | ' || pg_temp.referrer_pays('c10y', pg_temp.work_id(27), :'b189_one_line'::jsonb));
+select pg_temp.check_case('C10 that void bill: void at nothing, its line taken off by the member who billed the test '
+  || 'again, one line-cancel in its history and one audit row; and every bill''s sums agree',
+  'void 0 0 | true Bill void; the test is billed again 14 | 1 | 1 | true',
+  (select bill.status || ' ' || bill.total_kobo || ' ' || bill.due_kobo from commercial.bills bill
+    where bill.id = :'b189_w27_bill'::uuid)
+  || ' | ' || (select line.cancelled || ' ' || coalesce(line.cancel_reason, '-') || ' '
+                      || coalesce(right(line.cancelled_by_membership_id::text, 2), '-')
+                 from commercial.bill_lines line where line.bill_id = :'b189_w27_bill'::uuid)
+  || ' | ' || (select count(*) from commercial.bill_events event_row
+                where event_row.bill_id = :'b189_w27_bill'::uuid and event_row.kind = 'line-cancel')
+  || ' | ' || (select count(*) from audit.events event_row
+                where event_row.action = 'commercial.bill.line-cancel' and event_row.resource_id = :'b189_w27_bill')
+  || ' | ' || (select bool_and(commercial.bill_totals_agree(bill.id))::text from commercial.bills bill
+                where bill.facility_id = 'b1890002-0000-4000-8000-000000000001'));
 -- w7's referral closes (its read window ends), written as the owner.
 set local session_replication_role = replica;
 update ehr.order_routes set writes_end_at = now() - interval '2 hours', access_ends_at = now() - interval '1 hour'

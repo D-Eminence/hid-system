@@ -181,7 +181,11 @@
 --    identity.own_work_patients, one row per own work item, read as its
 --    owner; else HB404 PATIENT_NOT_FOUND, as for an entry that is not this
 --    facility's), with no live line yet (else HB409 WORK_ITEM_ALREADY_BILLED:
---    the hook's, or a bill made this way before). The bill is the one the
+--    the hook's, or a bill made this way before). A live line on a bill that
+--    was voided does not count: it is cancelled first ("Bill void; the test is
+--    billed again", by the member, with bill_line_cancel's history and audit
+--    row), so a test whose bill was voided can be billed again, with another
+--    payer. The bill is the one the
 --    hook would choose (0159's bill_for_work, written out here so the bill is
 --    the member's, with the request's key): the bill of the patient's
 --    waiting-list entry at this facility, open or closed today (Lagos), under
@@ -739,7 +743,7 @@ begin
   select string_agg(expected.signature, ', ' order by expected.signature) into mismatch
     from (values
       ('commercial.bill_referral(uuid)', '8f63b5f82ef8e2e056f95a9057256645', 'sql', 's', false),
-      ('commercial.work_item_bill_new(uuid,text,jsonb,jsonb,uuid,text,text)', '9ad722f395a61f722cb8867c18fd8a7d', 'plpgsql', 'v', false),
+      ('commercial.work_item_bill_new(uuid,text,jsonb,jsonb,uuid,text,text)', '818dd52a28c8a25ae3385fa01f549c94', 'plpgsql', 'v', false),
       ('commercial.bill_json(uuid)', 'a14e17164d3ff180391d7acc49d6b406', 'sql', 's', false),
       ('commercial.bill_create(jsonb,text,text)', '88e9aff1791047436481d5e14e30f149', 'plpgsql', 'v', true),
       ('commercial.bill_list(text,text,text,date,integer)', '4728f72f486ccf24e4816991dfdf181e', 'plpgsql', 'v', true),
@@ -1116,6 +1120,7 @@ declare
   patient_value uuid;
   item_kind text;
   entry_value uuid;
+  old_line record;
 begin
   -- The basis as the request names it: {"labWorkItemId": ...} on a lab bill, nothing else.
   if source_value is distinct from 'lab' then
@@ -1157,6 +1162,26 @@ begin
       raise exception using errcode = 'HB404', message = 'PATIENT_NOT_FOUND';
     end if;
   end if;
+  -- A void bill gives its test back: bill_void leaves the test's line live, and a test is on one live line at most. The
+  -- bill is locked first, then its line, as every line command does; the bill stays void, with this line off its sums.
+  for old_line in
+    select line.id, line.bill_id, line.total_kobo, old_bill.patient_id
+      from commercial.bill_lines line join commercial.bills old_bill on old_bill.id = line.bill_id
+     where line.work_item_kind = 'lab' and line.work_item_id = work_value and not line.cancelled
+       and old_bill.voided_at is not null
+       for update of old_bill
+  loop
+    update commercial.bill_lines line
+       set cancelled = true, cancel_reason = 'Bill void; the test is billed again',
+           cancelled_by_membership_id = member_value, cancelled_at = clock_timestamp()
+     where line.id = old_line.id and not line.cancelled;
+    perform commercial.bill_recompute(old_line.bill_id);
+    perform commercial.bill_event(old_line.bill_id, requested_facility, 'line-cancel', member_value,
+      jsonb_build_object('lineId', old_line.id, 'totalKobo', old_line.total_kobo));
+    perform commercial.audit('commercial.bill.line-cancel', 'success', 'bill', old_line.bill_id::text,
+      old_line.patient_id, jsonb_build_object('lineId', old_line.id, 'totalKobo', old_line.total_kobo, 'origin', 'lab'),
+      'ehr-api');
+  end loop;
   -- A test is on one live line at most (the hook's, or a bill made this way before).
   if exists (select 1 from commercial.bill_lines line
               where line.work_item_kind = 'lab' and line.work_item_id = work_value and not line.cancelled) then
