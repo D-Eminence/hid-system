@@ -10,6 +10,7 @@ import { AllergiesController } from '../allergies/allergies.controller';
 import { DiagnosesController } from '../diagnoses/diagnoses.controller';
 import { EncountersController } from '../encounters/encounters.controller';
 import { LabRequestsController } from '../lab-requests/lab-requests.controller';
+import { OrderRouteReader } from '../order-routes/order-route-reader';
 import { PatientRecordsController } from '../patient-records/patient-records.controller';
 import { PrescriptionsController } from '../prescriptions/prescriptions.controller';
 import { STAFF_SOURCE_PERMISSIONS } from '../patient-records/staff-chat-scope.service';
@@ -68,6 +69,12 @@ const medication = { id: prescriptionId, encounterId, medicationCodeSystem: null
 const labRequest = { id: labRequestId, encounterId, testCodeSystem: 'HID-LAB', testCode: 'MP-SMEAR',
   testDisplay: 'Malaria smear', priority: 'routine', status: 'active', specimenTypeCode: null,
   clinicalInformation: null, createdAt: new Date('2026-11-18T08:30:00Z'), fromMergedRecord: false };
+/** A route to another laboratory as the database answers it (ehr.order_route_summaries). */
+const labRoute = { id: '123e4567-e89b-42d3-a456-426614174111', reference: '123E4567', kind: 'lab_request', version: 1,
+  effectiveState: 'sent', receivingFacility: { id: '123e4567-e89b-42d3-a456-426614174112',
+    name: 'Fictional Laboratory', available: true }, createdAt: '2026-11-18T08:40:00Z',
+  respondBy: '2026-11-25T08:40:00Z', acceptedAt: null, completedAt: null, endedAt: null, endedKind: null,
+  declineReason: null, acceptLocked: false, resendAllowed: false };
 const allergyRow = { id: allergyId, substance: 'Fictional penicillin', reaction: 'rash', severity: 'severe',
   facilityId, createdAt: new Date('2026-11-01T08:00:00Z'), fromMergedRecord: false };
 const vitalRow = { measure: 'pulseBpm', value: 76, recordedAt: new Date('2026-11-18T08:05:00Z'), vitalId,
@@ -88,6 +95,8 @@ interface Setup {
   results?: (cursor?: string) => Promise<{ records: unknown[]; nextCursor: string | null }>;
   pharmacy?: (items: readonly { id: string }[]) => Map<string, PharmacyOwnProgress>;
   lab?: (items: readonly { id: string }[]) => Map<string, LabOwnProgress>;
+  /** The routes to other facilities, by the patient and orders asked; none by default. A throw plays a failed read. */
+  routes?: (patientId: string, orderIds: readonly string[]) => { order_id: string; summary: unknown }[];
 }
 
 function setup(options: Setup = {}) {
@@ -109,6 +118,10 @@ function setup(options: Setup = {}) {
     }
     if (sql.includes('from ehr.recorded_allergies')) return { rows: rows.allergies ?? [allergyRow] };
     if (sql.includes('from ehr.patient_reported_health_profiles')) return { rows: [] };
+    if (sql.includes('ehr.order_route_summaries')) {
+      return { rows: options.routes?.(values[1] as string, values[2] as string[]) ?? [] };
+    }
+    if (/savepoint order_route_summaries$/.test(sql)) return { rows: [] };
     throw new Error('unexpected query');
   }) } as unknown as PoolClient;
   if (options.linked !== undefined) rememberPatientRecordLink(client, options.linked);
@@ -133,7 +146,8 @@ function setup(options: Setup = {}) {
         receivedAt: '2026-11-18T09:00:00Z', collectedAt: null, lastResultAt: null }]))))(items)),
   };
   const repository = new ClinicalRepository(database as never, audit as never, identity as never);
-  const service = new ChartSummaryService(repository, identity as never, lab as never, progress as never);
+  const service = new ChartSummaryService(repository, identity as never, lab as never, progress as never,
+    new OrderRouteReader({} as never));
   return { service, queries, database, audit, identity, lab, progress };
 }
 
@@ -203,7 +217,7 @@ describe('EHR-C4 chart summary: sections by permission', () => {
     expect(answer.sections.medications).toEqual({ more: false, items: [{ ...medication, startsOn: '2026-11-18',
       endsOn: null, ownProgress: { status: 'dispensed', receivedAt: '2026-11-18T09:00:00Z',
         acceptedAt: '2026-11-18T09:02:00Z', dispensedAt: '2026-11-18T09:05:00Z', reversedAt: null } }] });
-    expect(answer.sections.openLabRequests?.items[0]).toEqual({ ...labRequest,
+    expect(answer.sections.openLabRequests?.items[0]).toEqual({ ...labRequest, orderRoute: null,
       ownProgress: expect.objectContaining({ status: 'received' }) });
     expect(answer.sections.problems).toEqual({ items: [problem], more: false });
     expect(answer.sections.recentVisits).toEqual({ items: [visit], more: false });
@@ -236,7 +250,55 @@ describe('EHR-C4 chart summary: sections by permission', () => {
     const { service } = setup({ rows: { problems: [named], labRequests: [test] } });
     const answer = await service.read(contextFor(ROLES.doctor!), patientId);
     expect(answer.sections.problems).toEqual({ items: [named], more: false });
-    expect(answer.sections.openLabRequests?.items[0]).toEqual({ ...test, ownProgress: expect.objectContaining({ status: 'received' }) });
+    expect(answer.sections.openLabRequests?.items[0]).toEqual({ ...test, orderRoute: null,
+      ownProgress: expect.objectContaining({ status: 'received' }) });
+  });
+
+  it('answers each lab request with its latest route to another facility, null for none, as the per-visit list does', async () => {
+    const elsewhere = '123e4567-e89b-42d3-a456-426614174113';
+    const { service, queries } = setup({
+      rows: { labRequests: [{ ...labRequest, requestPatientId: patientId },
+        { ...labRequest, id: elsewhere, requestPatientId: patientId }] },
+      routes: () => [{ order_id: elsewhere, summary: labRoute }],
+      lab: (items) => new Map(items.map((item) => [item.id, { status: 'not_received', receivedAt: null,
+        collectedAt: null, lastResultAt: null }])),
+    });
+    const items = (await service.read(contextFor(ROLES.doctor!), patientId)).sections.openLabRequests!.items;
+    // Nobody has the first; the second is waiting at another laboratory. Both have no work here.
+    expect(items.map((item) => [item.id, item.ownProgress.status, item.orderRoute])).toEqual([
+      [labRequestId, 'not_received', null],
+      [elsewhere, 'not_received', expect.objectContaining({ id: labRoute.id, effectiveState: 'sent',
+        receivingFacility: { id: labRoute.receivingFacility.id, name: 'Fictional Laboratory', available: true } })],
+    ]);
+    // The request's own patient is only for the route read; the answer does not carry it.
+    expect(items.every((item) => !('requestPatientId' in item))).toBe(true);
+    const reads = queries.filter((query) => query.sql.includes('ehr.order_route_summaries'));
+    expect(reads.map((query) => query.values)).toEqual([['lab_request', patientId, [labRequestId, elsewhere]]]);
+  });
+
+  it('leaves orderRoute out of every row, and still answers the chart, when the routes cannot be read', async () => {
+    const { service } = setup({ routes: () => { throw Object.assign(new Error('fictional failure'), { code: '57014' }); } });
+    const answer = await service.read(contextFor(ROLES.doctor!), patientId);
+    const [item] = answer.sections.openLabRequests!.items;
+    expect(item).toMatchObject({ id: labRequestId, ownProgress: { status: 'received' } });
+    expect(item).not.toHaveProperty('orderRoute');
+    expect(Object.keys(answer.sections).sort()).toEqual([...CHART_SECTIONS].sort());
+  });
+
+  it('reads a linked record\'s request route under that record, and no route without the lab section', async () => {
+    const source = '123e4567-e89b-42d3-a456-426614174114';
+    const sourceRequest = '123e4567-e89b-42d3-a456-426614174115';
+    const linked = setup({ sourcePatientIds: [source],
+      rows: { labRequests: [{ ...labRequest, requestPatientId: patientId },
+        { ...labRequest, id: sourceRequest, requestPatientId: source, fromMergedRecord: true }] },
+      routes: (asked, ids) => (asked === source ? [{ order_id: ids[0]!, summary: labRoute }] : []) });
+    const items = (await linked.service.read(contextFor(ROLES.doctor!), patientId)).sections.openLabRequests!.items;
+    expect(items.map((item) => item.orderRoute?.id ?? null)).toEqual([null, labRoute.id]);
+    expect(linked.queries.filter((query) => query.sql.includes('ehr.order_route_summaries')).map((query) => query.values))
+      .toEqual([['lab_request', patientId, [labRequestId]], ['lab_request', source, [sourceRequest]]]);
+    const reception = setup();
+    await reception.service.read(contextFor(ROLES.receptionist!), patientId);
+    expect(reception.queries.some((query) => query.sql.includes('order_route_summaries'))).toBe(false);
   });
 
   it('gives a nurse the same sections as a doctor', async () => {
