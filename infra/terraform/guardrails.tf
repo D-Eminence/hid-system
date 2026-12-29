@@ -51,6 +51,14 @@ resource "terraform_data" "deployment_guard" {
       error_message = "Identity emergency-contact delivery requires notification-api delivery; switch emergency_contact_notification_enabled on first and off last."
     }
     precondition {
+      condition     = !var.card_links_enabled || var.card_links_services_enabled
+      error_message = "Identity's card links require ehr-api's and notification-api's; switch card_links_services_enabled on first and off last."
+    }
+    precondition {
+      condition     = !var.patient_entry_files_enabled || var.patient_entries_enabled
+      error_message = "Files on the records patients add require those records; ehr-api reads the files only while patient_entries_enabled is on."
+    }
+    precondition {
       condition     = !var.web_push_enabled || var.web_push_vapid_public_key != ""
       error_message = "Web push requires web_push_vapid_public_key, and webPushVapidPrivateKey already stored in the notification-provider secret."
     }

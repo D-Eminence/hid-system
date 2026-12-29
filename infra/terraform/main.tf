@@ -166,6 +166,13 @@ module "application" {
   commercial_billing_enabled = var.commercial_billing_enabled
   ed_board_enabled           = var.ed_board_enabled
 
+  # Records patients add, their files, and card links. Each key is always
+  # written, "true" or "false".
+  patient_entries_enabled     = var.patient_entries_enabled
+  patient_entry_files_enabled = var.patient_entry_files_enabled
+  card_links_services_enabled = var.card_links_services_enabled
+  card_links_enabled          = var.card_links_enabled
+
   # Emergency-contact delivery. Each switch adds its keys only while on.
   emergency_contact_notification_enabled = var.emergency_contact_notification_enabled
   emergency_contact_delivery_enabled     = var.emergency_contact_delivery_enabled

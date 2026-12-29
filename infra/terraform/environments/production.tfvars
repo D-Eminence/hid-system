@@ -98,6 +98,20 @@ commercial_billing_enabled = true
 # facility at once.
 ed_board_enabled = true
 #
+# Records patients add, their files, and card links (hid-system #481, 0185 to
+# 0187). Off, and written as "false": without a key the services would have the
+# added records and card links on. Applied before that release goes out. Never
+# remove these four lines or their inputs after it; to switch something off, set
+# false. Each is switched on by its own reviewed commit, in the order of
+# DEVOPS_HANDOVER.md "Records patients add and card links".
+# ehr-api: the records patients add, and photos and files on them (these wait
+# for the written approval for patients' uploads).
+patient_entries_enabled     = false
+patient_entry_files_enabled = false
+# ehr-api and notification-api first, then identity-api, which sends the links.
+card_links_services_enabled = false
+card_links_enabled          = false
+#
 # Held, with no Terraform variable on purpose (a tfvars line cannot turn them
 # on), each until its gate is met:
 #   PRESCRIPTION_REFILLS_ENABLED (ehr-api, pharmacy-api): Q158 clinical
