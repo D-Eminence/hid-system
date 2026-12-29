@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg';
+import { PATIENT_OWN_ALLERGIES_SQL } from '../allergies/allergy-reader';
 import type { DataAccessContext, HidRequest } from '../../common/request-context';
 import { DocumentService } from '../../documents/document.service';
 import { AllergiesService } from '../allergies/allergies.service';
@@ -42,7 +43,8 @@ function linkedClient(rows: (sql: string) => unknown[], extra: (sql: string) => 
   const calls: Call[] = [];
   const query = jest.fn(async (sql: string, values: unknown[] = []) => {
     calls.push({ sql, values });
-    const answer = extra(sql) ?? (LINKED.test(sql) ? rows(sql) : []);
+    const answer = extra(sql) ?? (sql === PATIENT_OWN_ALLERGIES_SQL ? [{ allergies: null, updated_at: null, old_health_id: null, readable: true }]
+      : LINKED.test(sql) ? rows(sql) : []);
     return { rows: answer, rowCount: answer.length };
   });
   return { client: { query } as unknown as PoolClient, calls };
@@ -182,6 +184,7 @@ describe('ID-8b, F14: the allergy check and the prescribing gates name the linke
       calls.push({ sql, values });
       const rows = sql === LINKED_RECORD_IDS_SQL ? [{ sourcePatientIds: [S] }]
         : /ehr\.context_allows\(/.test(sql) ? [{ allowed: true }]
+          : sql === PATIENT_OWN_ALLERGIES_SQL ? [{ allergies: null, updated_at: null, old_health_id: null, readable: true }]
           : /from ehr\.recorded_allergies/.test(sql) ? allergies
             : /^select 1 from ehr\.encounters/.test(sql) ? [{ one: 1 }]
               : /insert into ehr\.idempotency_keys/.test(sql) ? [{ id: 'key' }]

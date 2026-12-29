@@ -56,7 +56,13 @@
 // a linked one, and the access log shows records_merge_undone; the source is active again with no grant restored
 // (its chart answers 403 until the doctor opens it again as this facility's own, and then answers its own rows,
 // not linked). Owner SQL is used only for what no route does: the platform administrator's and the patient's
-// accounts (as the other runtime verifiers seed them), QoreID switched on, and reading what the database holds.
+// accounts (as the other runtime verifiers seed them), QoreID switched on, both records' old Health ID details (0062,
+// which only the cutover writes), and reading what the database holds.
+// The patient's own allergies: until the patient's first save, the kept record's chart, its allergy list, its allergy
+// check and its emergency reads answer what its own old Health ID kept, word for word, before the merge, while linked
+// and after undo, and never the source's old details. At the end the patient saves for the first time while the doctor
+// keeps reading: every answer is the old text or the saved one, never nothing; a later save without allergies then
+// answers none, and the old text does not come back.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer, request as httpRequest } from 'node:http';
@@ -459,12 +465,27 @@ try {
   'approved');
   step('the kept record\'s patient approved the doctor in the app');
 
+  // Both records' old Health ID details, as the cutover writes them. (No source is expected to have any: it is a desk or
+  // unknown record made here. The reads must not depend on that.)
+  const oldDetails = { target: 'Groundnuts (lips swell); Septrin', source: 'Shellfish of the other record' };
+  const keepOldDetails = async (patientId, allergies) => {
+    const run = randomUUID();
+    await owner.query(`insert into migration.runs (id, source_system, source_snapshot, mode, status, started_by, completed_at)
+      values ($1, 'merge-verifier', $2, 'cutover', 'completed', 'merge-verifier', clock_timestamp())`, [run, `synthetic-${run}`]);
+    await owner.query(`insert into ehr.imported_patient_health_profiles (patient_id, source_run_id, clinical_payload,
+        source_sha256, source_updated_at) values ($1, $2, $3, repeat('a', 64), '2025-03-02T10:00:00Z')`,
+    [patientId, run, JSON.stringify({ allergies, blood_group: 'O+' })]);
+  };
+
   // ── The source: an unknown record made here, opened by the doctor as this facility's own ──
   const operations = { purpose: 'healthcare-operations' };
   const unknown = expectStatus(await call(identity, receptionist, 'POST', '/identity/unknown-patients',
     { gender: 'female', estimatedAgeYears: 40, unknownReason: 'unconscious', purpose: 'healthcare-operations' },
     { ...operations, key: freshKey('unknown') }), 201, 'the receptionist makes an unknown record');
   const source = { id: unknown.patientId };
+  // The source's first, so that a read of both records would answer the source's.
+  await keepOldDetails(source.id, oldDetails.source);
+  await keepOldDetails(target.id, oldDetails.target);
   const opened = expectStatus(await call(identity, doctor, 'POST', '/identity/own-facility-access',
     { patientId: source.id }), 200, 'the doctor opens the unknown record as this facility\'s own');
   assert.deepEqual([opened.authorization?.basis, opened.authorization?.scope], ['own-facility', 'write_records'],
@@ -612,6 +633,22 @@ try {
   const amoxicillin = { medicationDisplay: 'Synthetic amoxicillin 500 mg capsule' };
   assert.deepEqual(expectStatus(await onTarget(doctor, 'POST', '/allergy-check', amoxicillin), 200,
     'the allergy check before approve').matches, [], 'before approve amoxicillin meets no allergy on the kept record');
+  // The patient's own allergies, wherever a clinician reads them: the kept record's old Health ID text, whole, and the
+  // check's warning for the medicine in it; never the source's.
+  const ownAllergies = async (label, expected) => {
+    const list = expectStatus(await onTarget(doctor, 'GET', '/allergies'), 200, `the allergy list ${label}`);
+    const summary = await summaryOf(doctor, target.id, `the chart ${label}`);
+    const check = expectStatus(await onTarget(doctor, 'POST', '/allergy-check',
+      { medicationDisplay: 'Synthetic co-trimoxazole 480 mg tablet' }), 200, `the allergy check ${label}`);
+    assert.deepEqual([list.patientReported.allergies, summary.sections.allergies.patientReported.allergies,
+      check.matches.filter(match => match.source === 'patient_reported').map(match => match.substance)],
+    [expected, expected, expected?.includes('Septrin') ? ['Septrin'] : []], `the patient's own allergies ${label}`);
+    assert.deepEqual([list.patientReported.fromOldHealthId, summary.sections.allergies.patientReported.fromOldHealthId], [true, true],
+      `they are said to come from the old Health ID ${label}`);
+    assert(!JSON.stringify([list, summary.sections.allergies, check]).includes(oldDetails.source),
+      `the source's old details are never the kept record's ${label}`);
+  };
+  await ownAllergies('before approve', oldDetails.target);
 
   // ── Approve ──
   const activeGrantsOn = async patientId => (await one(`select count(*)::int as n from identity.consent_grants
@@ -703,6 +740,7 @@ try {
   const listedAllergy = allergyList.recorded.find(item => item.id === allergy.id);
   assert.deepEqual([listedAllergy?.patientId, listedAllergy?.recordedHere], [source.id, true],
     `MR-ALG-1 allergy list: ${JSON.stringify(allergyList)}`);
+  await ownAllergies('while linked', oldDetails.target);
   // MR-RES-5: latest vitals, the source's newer reading with its warning (VIT-1).
   const latest = expectStatus(await onTarget(doctor, 'GET', '/vitals/latest'), 200, 'latest vitals');
   assert.deepEqual([latest.measures.bloodPressure?.vitalId, latest.measures.bloodPressure?.fromMergedRecord],
@@ -776,15 +814,15 @@ try {
   [chatMark]);
   const chatAuditOf = action => chatAudit.filter(row => row.action === action);
   // Four reads, so four rows of each action. The kept record holds no chat evidence of its own yet (its visit is
-  // open), so the seven local rows are all the source's (its note, first visit, diagnosis, medicine, reading and two
-  // requests).
+  // open), so seven of the nine local rows are the source's (its note, first visit, diagnosis, medicine, reading and two
+  // requests); the other two are both records' old Health ID details.
   assert.deepEqual([chatAuditOf('ehr.staff.chat.evidence.read').length,
     chatAuditOf('lab.staff.chat.released-results.read').length], [4, 4],
   `the staff chat's audit rows: ${JSON.stringify(chatAudit)}`);
   assert(chatAudit.every(row => row.patient === target.id && row.details?.viaMerge === true
     && JSON.stringify(row.details?.sourcePatientIds) === JSON.stringify([source.id])),
   `the staff chat's reads are under the kept record and name the source: ${JSON.stringify(chatAudit)}`);
-  assert(chatAuditOf('ehr.staff.chat.evidence.read').every(row => row.details.recordCount === 7
+  assert(chatAuditOf('ehr.staff.chat.evidence.read').every(row => row.details.recordCount === 9
     && row.details.complete === true), `the staff chat's evidence rows: ${JSON.stringify(chatAudit)}`);
   evidence.staffChat = { read: 'GET /ehr/patients/:target/chat/sources/:kind/:id (no model call)',
     fromMergedRecord: ['prescription', 'note', 'lab_result'], keptRecordProfile: 'not marked',
@@ -816,6 +854,9 @@ try {
     emergencyRead.allergies.recorded.find(item => item.id === allergy.id)?.fromMergedRecord,
     JSON.stringify(emergencyRead).includes(source.id)], [true, true, true, false],
   `F10 emergency read: ${JSON.stringify(emergencyRead)}`);
+  assert.deepEqual([emergencySummary.sections.allergies.patientReported.allergies, emergencyRead.allergies.patientReported.allergies,
+    JSON.stringify([emergencySummary, emergencyRead]).includes(oldDetails.source)], [oldDetails.target, oldDetails.target, false],
+  'the emergency reads answer the kept record\'s own old allergies, word for word, and never the source\'s');
   const emergencyAudit = await one(`select patient_id::text as patient, details from audit.events
     where action = 'ehr.emergency.records.read' and outcome = 'success' order by sequence_id desc limit 1`);
   assert.deepEqual([emergencyAudit?.patient, emergencyAudit?.details?.viaMerge, emergencyAudit?.details?.sourcePatientIds],
@@ -1045,6 +1086,7 @@ try {
   const allergiesAfter = expectStatus(await onTarget(doctor, 'GET', '/allergies?includeEnteredInError=true'), 200,
     'the allergy list after undo');
   assert.equal(anyFromSource(allergiesAfter.recorded, allergy.id), false, 'the source\'s allergy is gone after undo');
+  await ownAllergies('after undo', oldDetails.target);
   assert.deepEqual(await one(`select status from identity.patients where id = $1`, [source.id]), { status: 'active' });
   assert.equal(await activeGrantsOn(source.id), 0, 'no grant on the source is restored');
   const undoRow = await one(`select max(sequence_id) as sequence from audit.events
@@ -1065,6 +1107,39 @@ try {
     sourceStatus: 'active', grantsRestored: 0, sourceChartBeforeNewBasis: 403, afterOwnFacilityOpening: 200 };
   step('undo (the approver, with a reason): the kept record\'s reads drop every source row and mergedRecords; the source '
     + 'is active again with no grant restored (403 until opened again as this facility\'s own, then its own rows)');
+
+  // ── The patient's first save, while the doctor keeps reading ──
+  const saveOwn = (allergies, expectedVersion) => http(ehr, 'PUT', '/ehr/me/health-profile', { cookie: patientSession.cookie,
+    origin: appOrigin, csrf: patientSession.csrf, body: { bloodGroup: 'O+', genotype: null, allergies, currentMedications: null,
+      chronicConditions: null, medicalNotes: null, expectedVersion } });
+  const readOwn = async () => expectStatus(await onTarget(doctor, 'GET', '/allergies'), 200,
+    'the allergy list during the first save').patientReported.allergies;
+  const saved = 'Septrin and groundnuts, checked by the patient';
+  const reads = [];
+  let saving = true;
+  const readers = Array.from({ length: 4 }, async () => {
+    while (saving) { const from = performance.now(); const text = await readOwn(); reads.push({ from, to: performance.now(), text }); }
+  });
+  while (reads.length < 8) await new Promise(done => setTimeout(done, 5));
+  const saveFrom = performance.now();
+  expectStatus(await saveOwn(saved, 0), 200, 'the patient\'s first save');
+  const saveTo = performance.now();
+  const readsBefore = reads.length;
+  while (reads.length < readsBefore + 8) await new Promise(done => setTimeout(done, 5));
+  saving = false;
+  await Promise.all(readers);
+  assert.deepEqual([...new Set(reads.map(read => read.text))].sort(), [oldDetails.target, saved].sort(),
+    `every read around the first save answers the old text or the saved one: ${JSON.stringify(reads)}`);
+  const readsDuringSave = reads.filter(read => read.from < saveTo && read.to > saveFrom).length;
+  assert(readsDuringSave > 0, 'at least one read was under way while the patient saved');
+  assert.equal(await readOwn(), saved);
+  expectStatus(await saveOwn(null, 1), 200, 'the patient\'s later save without allergies');
+  assert.equal(await readOwn(), null, 'the old text does not come back');
+  evidence.patientOwnAllergies = { untilFirstSave: 'old Health ID text', reads: ['list', 'check', 'chart summary',
+    'emergency summary', 'emergency read'], states: ['before approve', 'linked', 'undone'], readsAroundFirstSave: reads.length,
+  readsDuringFirstSave: readsDuringSave, emptyAnswers: 0, afterFirstSave: 'the saved text only' };
+  step(`the patient's own allergies: the old Health ID's until the first save (before, while linked, after undo; never the `
+    + `source's); ${reads.length} reads around the first save, ${readsDuringSave} of them while it was under way, none empty; then only what the patient saved`);
 
   evidence.elapsedSeconds = Math.round((Date.now() - startedAt) / 1000);
   evidence.status = 'passed';

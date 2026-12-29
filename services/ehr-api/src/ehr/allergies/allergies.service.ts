@@ -34,8 +34,9 @@ export const ALLERGY_LIST_SQL = `select ${RECORDED_ALLERGY_COLUMNS} from ehr.rec
 /**
  * Allergies (0117). Recorded allergies (ehr.recorded_allergies) are what a
  * clinician recorded at a facility; patient-reported allergies are the text
- * the patient entered in their own health information (0094). The list
- * answers both, apart. Every read and write goes through
+ * the patient entered in their own health information (0094) or, until their
+ * first save, what their old Health ID kept (0062). The list answers both,
+ * apart. Every read and write goes through
  * ClinicalRepository.run (the patient's access at this facility, checked by
  * Identity and again by RLS) and is audited by action, resource and counts,
  * never by the substance, reaction or reason text.
@@ -56,7 +57,7 @@ export class AllergiesService {
         return {
           value: {
             recorded: items,
-            patientReported: { allergies: reported.text, updatedAt: reported.updatedAt },
+            patientReported: { allergies: reported.text, updatedAt: reported.updatedAt, fromOldHealthId: reported.fromOldHealthId },
           },
           details: { resultCount: items.length, patientReported: reported.text !== null,
             ...mergedReadDetails(items, patientId) },
