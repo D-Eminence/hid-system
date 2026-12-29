@@ -268,7 +268,7 @@ describe('Records patients add: saving', () => {
 
   it.each([
     ['key_reused', 409, 'IDEMPOTENCY_KEY_REUSED', 'This request was already used for a different record. Please try again.'],
-    ['limited', 429, 'PATIENT_ENTRY_LIMITED', 'You\'ve added a lot of records today. Try again tomorrow.'],
+    ['limited', 429, 'PATIENT_ENTRY_LIMITED', 'You\'ve added a lot of records in the last 24 hours. Try again later.'],
   ])('answers %s as %i %s, after the transaction (its audit row is kept)', async (outcome, status, code, message) => {
     const s = setup([row(outcome as string, { entry_id: null })]);
     let committed = false;

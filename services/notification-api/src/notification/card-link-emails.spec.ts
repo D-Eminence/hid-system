@@ -100,6 +100,9 @@ describe('Card link emails (0186, E5-E8)', () => {
       + 'sent, on 4 Nov 2026, 10:42 (Lagos time).');
     expect(openedContent.text).toContain('If you didn\'t expect this, sign in to Health ID and end the link in Access '
       + 'and sharing.');
+    // The inbox counts the opens within 30 minutes into one notice; Activity has an entry for each.
+    expect(openedContent.text).toContain('We email you about the first open of each link each day. Activity in Health ID '
+      + 'shows every open.');
     const createdContent = cardCreatedContent({ reference: 'K7P2-QX9M', recipientHint: 'k•••@example.test',
       expiresAt: new Date(created.expiresAt), linkEmailed: true });
     expect(createdContent.subject).toBe('You sent your Health ID card');

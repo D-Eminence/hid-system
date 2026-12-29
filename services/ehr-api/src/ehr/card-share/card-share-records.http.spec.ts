@@ -220,16 +220,28 @@ describe('The card-link records read (0186) while on', () => {
       .toContain(importedRecordsSql(51, 'current'));
   });
 
-  it('keeps patientEntries [] while PATIENT_ENTRIES_ENABLED is off, and reads them while on', async () => {
-    await start('true');
-    let answer = await get({ cookie: COOKIE, 'x-card-view': VIEW_ID });
-    expect(answer.body).toMatchObject({ patientEntries: [], patientEntriesMore: false });
-    await app.close();
-    await start('true', 'true');
-    answer = await get({ cookie: COOKIE, 'x-card-view': VIEW_ID });
-    expect(answer.status).toBe(200);
-    expect(answer.body).toMatchObject({ patientEntries: [], patientEntriesMore: false });
-  });
+  it('answers patientEntries null, not read, while PATIENT_ENTRIES_ENABLED is off, and an empty list only when there are none',
+    async () => {
+      const read = () => statements.filter((sql) => sql.includes('ehr.patient_entries')).length;
+      await start('true', 'false');
+      let answer = await get({ cookie: COOKIE, 'x-card-view': VIEW_ID });
+      expect(answer.status).toBe(200);
+      expect(Object.keys(answer.body).sort()).toEqual(RECORD_KEYS);
+      expect([answer.body.patientEntries, answer.body.patientEntriesMore, read()]).toEqual([null, false, 0]);
+      await app.close();
+      // "Card only" never shows them, on or off: always the empty list.
+      await start('true', 'false');
+      scope = 'card';
+      answer = await get({ cookie: COOKIE, 'x-card-view': VIEW_ID });
+      expect(answer.body).toMatchObject({ scope: 'card', patientEntries: [], patientEntriesMore: false });
+      for (const on of ['true', undefined]) {
+        await app.close();
+        await start('true', on);
+        answer = await get({ cookie: COOKIE, 'x-card-view': VIEW_ID });
+        expect(answer.status).toBe(200);
+        expect([answer.body.patientEntries, answer.body.patientEntriesMore, read()]).toEqual([[], false, 1]);
+      }
+    });
 
   it('answers "Card only" with the card part of the health information and every other key empty', async () => {
     await start('true');

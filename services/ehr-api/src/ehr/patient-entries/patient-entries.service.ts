@@ -198,7 +198,7 @@ export class PatientEntriesService {
         throw new DomainProblem(409, 'IDEMPOTENCY_KEY_REUSED',
           'This request was already used for a different record. Please try again.');
       case 'limited':
-        throw new DomainProblem(429, 'PATIENT_ENTRY_LIMITED', 'You\'ve added a lot of records today. Try again tomorrow.');
+        throw new DomainProblem(429, 'PATIENT_ENTRY_LIMITED', 'You\'ve added a lot of records in the last 24 hours. Try again later.');
       default:
         throw new Error('The patient entry command answered an unknown outcome');
     }

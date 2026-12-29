@@ -182,7 +182,7 @@ describe('Identity production database transport', () => {
     expect(getEnvironment().CARD_LINKS_ENABLED).toBe(true);
     production(); process.env.CARD_LINKS_ENABLED = 'false'; resetEnvironmentForTests();
     expect(getEnvironment().CARD_LINKS_ENABLED).toBe(false);
-    for (const value of ['yes', '1', 'TRUE']) {
+    for (const value of ['yes', '1', 'TRUE', '0', 'FALSE', '']) {
       production(); process.env.CARD_LINKS_ENABLED = value; resetEnvironmentForTests();
       expect(() => getEnvironment()).toThrow(/CARD_LINKS_ENABLED/);
     }

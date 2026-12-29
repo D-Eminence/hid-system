@@ -168,7 +168,7 @@ describe('Notification API emergency-contact settings', () => {
     expect(getEnvironment().CARD_LINKS_ENABLED).toBe(false);
   });
 
-  it.each(['yes', '1', 'TRUE'])('refuses CARD_LINKS_ENABLED=%s', value => {
+  it.each(['yes', '1', 'TRUE', '0', 'FALSE', ''])('refuses CARD_LINKS_ENABLED=%p at start', value => {
     process.env.CARD_LINKS_ENABLED = value;
     expect(() => getEnvironment()).toThrow('CARD_LINKS_ENABLED');
   });

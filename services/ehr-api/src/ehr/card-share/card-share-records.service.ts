@@ -32,9 +32,10 @@ export function cardShareViewEnded(): DomainProblem {
  * (current revision), the imported
  * history (each record's current version alone) and profile, all the health
  * information the patient entered, and the records the patient added (while
- * PATIENT_ENTRIES_ENABLED is on). Every key is always present, each list says
- * when it has more than is shown, and imported files carry a name and type
- * only (no downloads in v1).
+ * PATIENT_ENTRIES_ENABLED is on: while it is off patientEntries is null, not
+ * read, so nobody is told the patient added none). Every key is always
+ * present, each list says when it has more than is shown, and imported files
+ * carry a name and type only (no downloads in v1).
  *
  * Under "Card only" the row policy admits the whole health-information row,
  * so the three fields are this service's to choose. Each statement sees the
@@ -103,7 +104,7 @@ export class CardShareRecordsService {
       current_medications: string | null; chronic_conditions: string | null; medical_notes: string | null }>(
       `select blood_group, genotype, allergies, current_medications, chronic_conditions, medical_notes
          from ehr.patient_reported_health_profiles where patient_id = $1`, [patientId])).rows[0];
-    const entries = patientEntriesEnabled() ? await readPatientEntries(client, patientId) : undefined;
+    const entries = patientEntriesEnabled() ? await readPatientEntries(client, patientId) : null;
     return {
       scope: 'card_and_records' as const,
       encounters: encounters.rows.slice(0, LIST_LIMIT),
@@ -118,7 +119,7 @@ export class CardShareRecordsService {
       healthProfile: profile ? { bloodGroup: profile.blood_group, genotype: profile.genotype, allergies: profile.allergies,
         chronicConditions: profile.chronic_conditions, medications: profile.current_medications,
         notes: profile.medical_notes } : null,
-      patientEntries: entries?.items ?? [],
+      patientEntries: entries ? entries.items : null,
       patientEntriesMore: entries?.more ?? false,
       ...EMPTY,
     };

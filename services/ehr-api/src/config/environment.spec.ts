@@ -61,7 +61,7 @@ describe('EHR production database transport', () => {
     expect(getEnvironment().PATIENT_ENTRIES_ENABLED).toBe(false);
     process.env.PATIENT_ENTRIES_ENABLED = 'true'; resetEnvironmentForTests();
     expect(getEnvironment().PATIENT_ENTRIES_ENABLED).toBe(true);
-    for (const value of ['yes', '1', 'TRUE']) {
+    for (const value of ['yes', '1', 'TRUE', '0', 'FALSE', '']) {
       process.env.PATIENT_ENTRIES_ENABLED = value; resetEnvironmentForTests();
       expect(() => getEnvironment()).toThrow();
     }
@@ -76,7 +76,7 @@ describe('EHR production database transport', () => {
     expect(getEnvironment().CARD_LINKS_ENABLED).toBe(true);
     process.env.CARD_LINKS_ENABLED = 'false'; resetEnvironmentForTests();
     expect(getEnvironment().CARD_LINKS_ENABLED).toBe(false);
-    for (const value of ['yes', '1', 'TRUE']) {
+    for (const value of ['yes', '1', 'TRUE', '0', 'FALSE', '']) {
       process.env.CARD_LINKS_ENABLED = value; resetEnvironmentForTests();
       expect(() => getEnvironment()).toThrow();
     }
@@ -94,7 +94,7 @@ describe('EHR production database transport', () => {
     expect(getEnvironment().PATIENT_ENTRY_FILES_ENABLED).toBe(true);
     process.env.PATIENT_ENTRY_FILES_ENABLED = 'false'; resetEnvironmentForTests();
     expect(getEnvironment().PATIENT_ENTRY_FILES_ENABLED).toBe(false);
-    for (const value of ['yes', '1', 'TRUE']) {
+    for (const value of ['yes', '1', 'TRUE', '0', 'FALSE', '']) {
       process.env.PATIENT_ENTRY_FILES_ENABLED = value; resetEnvironmentForTests();
       expect(() => getEnvironment()).toThrow();
     }

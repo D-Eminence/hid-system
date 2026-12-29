@@ -73,7 +73,7 @@ export function cardOpenedContent(input: { reference: string; openedAt: Date }):
     paragraphs: [
       `Someone opened your Health ID card (reference ${input.reference}) using the link you sent, on `
         + `${alertTime(input.openedAt)} (Lagos time).`,
-      'We email you about the first open of each link each day. Your notifications in Health ID show every open.',
+      'We email you about the first open of each link each day. Activity in Health ID shows every open.',
       'If you didn\'t expect this, sign in to Health ID and end the link in Access and sharing.',
     ],
   });
