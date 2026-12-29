@@ -153,7 +153,7 @@ export function medicineIngredients(display: string): string[] {
       continue;
     }
     // A strength, a percent sign or a pack count ("x30") ends the name before it.
-    if (/^[0-9]/.test(token) || token === '%' || /^x[0-9]+$/.test(token)) {
+    if (/^[0-9]/.test(token) || token === '%' || /^(?:x[0-9]+)+$/.test(token)) {
       flush();
       strengthAhead ||= joined === 'medicine' && (token === '%' || STRENGTH_UNIT.test(tokens[at + 1] ?? ''));
       lastBoundary = strengthAhead ? 'separator' : 'number';
@@ -365,7 +365,17 @@ const DIRECTIONS = new Set(['take', 'give', 'use', 'apply', 'start', 'one', 'two
   'via', 'soluset', 'burette', 'flush', 'kvo', 'run', 'fast', 'rapidly', 'push', 'infuse', 'commence', 'maintenance', 'stop', 'hold',
   'review', 'divided', 'max', 'qty', 'disp', 'dispense', 'mitte', 'sig', 're', 'le', 'ou', 'sl', 'ngt', 'om', 'cs', 'premeal', 'rx', 'taper', 'tapering', 'alt', 'alternating', 'followed',
   'stat', 'prn', 'sos', 'od', 'bd', 'bds', 'bid', 'tds', 'tid', 'qds', 'qid', 'qd', 'hs', 'qhs', 'mane', 'nocte', 'ac', 'pc',
-  'po']);
+  'po', 'till', 'from', 'since', 'temp', 'now', 'premeals', 'buttock', 'buttocks', 'areas', 'thinly', 'sparingly', 'orals', 'swallow', 'eod', 'rv', 'cont',
+  'inhale', 'insert', 'instill', 'instil', 'administer', 'transfuse', 'nebulise', 'nebulize', 'prescribe', 'kindly', 'please', 'pls', 'equivalent',
+  'rectum', 'intravenously', 'intramuscularly', 'increase', 'reduce', 'switch', 'change', 'titrate']);
+
+/** Words that say only in what form or device a medicine comes. They name none, so they never count beside one that does. */
+const FORM_ONLY = new Set(['liquid', 'powder', 'granules', 'elixir', 'emulsion', 'syringe', 'syringes', 'sugar', 'enteric', 'gastro', 'resistant',
+  'sustained', 'delayed', 'prolonged', 'controlled', 'immediate', 'releasing', 'short', 'long', 'acting', 'lasting', 'strength', 'pre', 'filled',
+  'prefilled', 'intravenous', 'intramuscular', 'subcutaneous', 'ophthalmic', 'otic', 'inhaled', 'metered', 'mdi', 'evohaler', 'diskus',
+  'turbuhaler', 'rotacaps', 'spacer', 'pen', 'pens', 'cartridge', 'cartridges', 'flexpen', 'kwikpen', 'solostar', 'penfill', 'effervescent',
+  'ovule', 'ovules', 'softgel', 'softgels', 'soft', 'hard', 'dry', 'blister', 'strip', 'handihaler', 'adult', 'adults', 'child', 'children']);
+const formOnly = (words: string) => words.split(' ').every((word) => FORM_ONLY.has(word));
 
 /** Words beside a name that say neither which medicine nor how to take it: its maker, or the book its quality is judged by. */
 const BESIDE_A_NAME = new Set([...MAKERS, 'bp', 'usp']);
@@ -384,7 +394,10 @@ const AS_DIRECTED = new Set(['needed', 'required', 'necessary', 'directed']);
  */
 function withoutDirections(name: string): string {
   // What follows "for" is the reason or the time, never the medicine: "od for hypertension".
-  const words = name.replace(/(?:^| )for(?: .*)?$/, '').split(' ').filter(Boolean);
+  // After a form it is what the form is for ("Powder for injection ceftriaxone"), and a vaccine is named by it.
+  const [form, use] = name.split(/ for (.*)/);
+  if (use && /^(?:vaccines?|vitamins|supplements?|lozenges|mist)$/.test(form!)) return name;
+  const words = (use && formOnly(form!) ? use : name.replace(/(?:^| )for(?: .*)?$/, '')).split(' ').filter(Boolean);
   if (words.length === 0) return '';
   let end = words.length;
   const direction = (at: number): boolean => {
@@ -440,7 +453,8 @@ const SMALL_VOLUME = /(?:[+&,]|\b(?:and|plus)\b)\s*(?:[1-9]?[0-9]|100)(?:\.[0-9]
 /** NS, DNS, DW and RL as the whole name of a line, with no volume beside it: "DNS IV 8hrly". */
 const FLUID_ALONE: ReadonlyMap<string, string> = new Map([['ns', 'normal saline'], ['dns', 'dextrose saline'], ['dw', 'dextrose water'],
   ['rl', 'ringers lactate']]);
-const LOCAL_USE = /\b(?:nasal|nose|eyes?|ears?|gutt|occ|ointment|neb[a-z]*|(?:mouth|eye|ear|nasal|vaginal)wash|dress[a-z]*|wound|irrigat[a-z]*|gargl[a-z]*|rins[a-z]*|spray|puffs?|(?<![0-9]{2}\s*)drops?(?!\s*(?:\/|per|a|in)?\s*(?:[0-9]+\s*)?m(?:in[a-z]*)?\b))\b/i;
+const LOCAL_USE = /\b(?:nasal|nose|eyes?|ears?|gutt|occ|ointment|neb[a-z]*|(?:mouth|eye|ear|nasal|vaginal)wash|dress[a-z]*|wound|irrigat[a-z]*|gargl[a-z]*|rins[a-z]*|spray|puffs?|(?<![0-9]{2}\s*)drops?(?!\s*rate|\s*(?:\/|per|a|in)?\s*(?:[0-9]+\s*\/?\s*)?m(?:in[a-z]*)?\b))\b/i;
+const BY_DRIP = /\b(?:iv|ivf|ivi)\b/i;
 
 /**
  * The line with its fluids set apart, and the fluids it orders. A fluid that a
@@ -467,7 +481,7 @@ function fluidsSetApart(line: string): { rest: string; fluids: string[] } {
     const name = fluidName(fluid);
     if (name === undefined) return fluid;
     const names = name === 'sodium chloride' && (/0\.9\s*%\s*$/.test(before) || /^\s*0\.9\s*%/.test(after)) ? [name, 'normal saline'] : [name];
-    const local = LOCAL_USE.test(before) || LOCAL_USE.test(after) ? 'local ' : '';
+    const local = !BY_DRIP.test(`${before} ${after}`) && (LOCAL_USE.test(before) || LOCAL_USE.test(after)) ? 'local ' : '';
     fluids.push(...names.map((one) => local + one));
     return ` / ${local}${name} / `;
   });
@@ -499,18 +513,32 @@ export function matchKind(candidate: { medicationDisplay: string; medicationCode
 const EYE_LINE = /\b(?:gutt|guttae?|occ|eyes?)\b/i;
 const BOTH_SIDES = /\b(?:r\/l|l\/r)(?=\s*(?:ears?|knees?|legs?|foot|feet|arms?|hands?|wrists?|elbows?|ankles?|shoulders?|hips?|breasts?|nostrils?)\b)/gi;
 
+/** A route or time with a slash after a dose, and all that follows it: "S/C tds premeals" of "Soluble insulin 10 units S/C tds premeals". */
+const SHORT_AFTER_A_DOSE = /(?<=[0-9][^0-9/+&,;]*)\b(?:i\/[vm]|p\/[orv]|s\/[cl]|[ob]\/d|c\/s|[rlb]\/e)\b[\s\S]*$/i;
+
+/** A unit of strength or volume. */
+const UNIT = '(?:mgs?|gm?s?|mcgs?|iu|u|units?|mls?|mmols?|meq|%)';
+
+/** What follows the last number that stands alone, which "b4" and "D6" don't. */
+const AFTER_A_NUMBER = /(?<=(?:^|[^a-zà-ɏµ0-9.,/])[0-9]+(?:[.,/][0-9]+)*)(?![0-9.,/]*[0-9])(?:[^0-9]|(?<=[a-zà-ɏµ][0-9]*)[0-9])*$/;
+
 /** A line with the usual short forms written one way, which the word lists then know. */
 function oneWayOfWriting(written: string): string {
   return written
     // Vitamins first: "Vit.C", "VitC", "Multi-vit".
     .replace(/\bmulti[\s.-]*vit(?:e|s|amins?)?\b/gi, 'multivitamin').replace(/\bvit(?=[a-ek](?:[0-9]{1,2})?\b)/gi, 'vitamin ')
     .replace(/\bvit\b(?:\.\s*|(?=-))/gi, 'vitamin ').replace(/\bvit\b/gi, 'vitamin')
-    .replace(/\b(vitamin b)[\s-]+(6|12)\b(?!\s*(?:tab|cap|h))/gi, '$1$2').replace(/\b(vitamin b)[\s-]+([1-3])(?=\s+[0-9]+\s*m)/gi, '$1$2')
+    .replace(/\b(vitamin b)[\s.-]+(6|12)\b(?!\s*(?:tab|cap|h))/gi, '$1$2').replace(/\b(vitamin b)[\s.-]+([1-3])(?=\s+[0-9]+\s*m)/gi, '$1$2')
+    // "Vit B 6 tab" may be B6, or six tablets of B: it counts as both.
+    .replace(/\b(vitamin b)[\s.-]+(1|2|3|6|12)\b/gi, '$1$2 / $1 ')
     // Routes and times: "s/c", "I/V", "o/d", "q8h". Sides: "R/E", "R/L eye". "T T" is tetanus toxoid (TT).
-    .replace(/\b(?:i\/[vm]|p\/[orv]|s\/[cl]|[ob]\/d|c\/s)\b/gi, (short) => short.replace('/', ''))
+    .replace(/\b(?:i\/[vm]|p\/[orv]|s\/[cl]|[ob]\/d|t\/d\/s|[ap]\/c|c\/s|r\/v)\b/gi, (short) => short.replace(/\//g, ''))
+    .replace(/\b(od|bd|tds|qds|hrly)(?=x[0-9])/gi, '$1 ')
     .replace(EYE_LINE.test(written) ? /\b(?:[rlb]\/e|r\/l|l\/r)\b/gi : /\b[rlb]\/e\b/gi, ' eye ').replace(BOTH_SIDES, ' ')
     .replace(/\/m²/g, '/m2').replace(/\bt\.?\s*t\b/gi, 'tt').replace(WASH, '$1wash').replace(/\bm\s*&\s*b\b/gi, 'mandb')
-    .replace(/\bq\s*([0-9]+)\s*h(?:rs?|rly|ourly)?\b/gi, '$1 hrly')
+    .replace(/\b(?:q\s*)?([0-9]+)\s*h(?:rly|ourly)?\b/gi, '$1 hrly').replace(/\bq\s*([0-9]+)\s*hrs?\b/gi, '$1 hrly')
+    // "For BP: Amlodipine".
+    .replace(/^\s*for\b[^:0-9]*:/i, '')
     // "b.d", "t.d.s." and "i.v" without their dots.
     .replace(/\b(?:[a-z]\.)+(?:[a-z]\b\.?)?/gi, (short) => `${short.replace(/\./g, '')} `)
     .replace(/\b5\s*%?\s*(?=d(?:ns|w|s)\b)/gi, '5% ').replace(AFTER_A_VOLUME, (_, before: string, fluid: string) => before + fluid.split('').join('/'))
@@ -534,18 +562,29 @@ function together(words: string): string[] {
  * medicine: two medicines taken "tds x 5/7" are not the same one.
  */
 function namesIn(written: string): string[] {
+  const beforeShort = written.replace(SHORT_AFTER_A_DOSE, '');
+  return [...namesOf(written), ...(beforeShort === written ? [] : namesOf(beforeShort))];
+}
+
+function namesOf(written: string): string[] {
   const { rest: display, fluids } = fluidsSetApart(oneWayOfWriting(written));
   const text = plainText(display);
   const oneWord = text.replace(AFTER_UNIT, '$1 ').replace(INNER_HYPHEN, '');
   // A note after the last number joins the name before it, so that medicine counts without it too, but not a group such as
-  // "insulin" of "Insulin 70/30 mixtard".
-  const withoutNote = medicineIngredients(text.replace(/(?<=[0-9])[^0-9]*$/, ''))
-    .filter((name) => name.split(' ').some((word) => !NOT_A_MEDICINE_ALONE.has(word)));
+  // "insulin" of "Insulin 70/30 mixtard". The last number may also be one in the note ("b4 food", "D2-D6"), so it is read both ways.
+  const withoutNote = [...new Set([text.replace(/(?<=[0-9])[^0-9]*$/, ''), text.replace(AFTER_A_NUMBER, '')])].flatMap(medicineIngredients)
+    .filter((name) => namesAMedicine(name) || name.split(' ').some((word) => !NOT_A_MEDICINE_ALONE.has(word)));
   const names = [...together(display), ...withoutNote, ...hyphenatedMedicines(display), ...(oneWord === text ? [] : together(oneWord)), ...fluids,
     ...(text.match(LAMIVUDINE) ? ['lamivudine'] : []), ...(B_COMPLEX.test(text) ? ['b complex'] : [])];
   if (!LOCAL_USE.test(display)) names.push(...names.flatMap((name) => FLUID_ALONE.get(withoutDirections(name)) ?? []));
-  const medicines = names.filter((name) => withoutDirections(name) !== '');
-  return medicines.length === 0 ? names : medicines.flatMap((name) => [name, withoutDirections(name)]);
+  const first = (name: string) => names[0]!.startsWith(name);
+  const medicines = names.map((name) => [name, withoutDirections(name)] as const)
+    .filter(([name, bare]) => bare !== '' && (first(name) || !formOnly(bare)));
+  // What follows "od" or "tds" is mostly a note ("od R/V 2/52", "bd till 36 weeks"): it is a medicine's name at the start of the
+  // line, or with a form before it or a strength beside it.
+  const named = (name: string, bare: string) => name.startsWith(bare) || first(name)
+    || new RegExp(`(?:^|\\n|\\b(?:tabs?|caps?|syr|susp|inj|iv|im|gutt|neb|supp)\\b|[0-9]\\s*${UNIT})\\W*${bare}\\b|\\b${bare}\\b[^0-9]{0,15}[0-9.,]+\\s*${UNIT}`).test(text);
+  return medicines.length === 0 ? names : medicines.flatMap(([name, bare]) => (named(name, bare) ? [name, bare] : [name]));
 }
 
 /** The plain words the form shows. Exported for the tests. */

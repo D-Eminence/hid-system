@@ -478,6 +478,24 @@ describe('the medicine name (ORD-10 phase 1)', () => {
     ['5% Dextrose in 0.9% Sodium Chloride 500ml', 'D/N/S 1L'],
     ['Tab Nifedipine Retard 20mg bd', 'Nifedipine XL 30mg od'],
     ['Paracetamol 500 mg q8h strictly', 'Paracetamol 1 g tds'],
+    // A route or a time with a slash, and an unusual note after it.
+    ['Soluble insulin 10 units S/C tds premeals', 'Soluble insulin 8 units'],
+    ['Insulin 10 units S/C per sliding scale', 'Insulin 6 units S/C'],
+    ['Magnesium sulphate 5g I/M each buttock', 'Magnesium sulphate 4g I/V slowly over 15 mins'],
+    ['Ferrous sulphate 200mg b/d till delivery', 'Ferrous sulphate 200mg'],
+    ['Omeprazole 20mg b/d b4 meals', 'Omeprazole 20mg'],
+    ['Prednisolone 40mg o/d D1-D5', 'Prednisolone 5mg'],
+    ['Amoxicillin 500mg 1x3x5', 'Amoxicillin 250mg'],
+    ['Vitamin B 6 Tablets 50mg', 'Vitamin B 6 50mg'],
+    ['Vitamin B.12 1000mcg', 'Vitamin B 12'],
+    ['N/S 500ml drop rate 30/min', 'N/S 1L'],
+    ['IV N/S 500ml for wound sepsis', 'N/S 1L'],
+    ['For BP: Amlodipine/HCT 5/12.5mg', 'For BP: Amlodipine 5mg'],
+    ['Powder for injection Ceftriaxone 1g', 'Ceftriaxone 1g'],
+    // A medicine after the times of another, with no sign between them.
+    ['Tab Amoxicillin 500mg tds Tab Zinc 20mg od', 'Zinc 20mg'],
+    ['Azithromycin 500mg od, 1g Paracetamol tds', 'Paracetamol 500mg'],
+    ['Rx: Pen V 500mg qds x 5/7 new', 'Pen V 250mg'],
   ])('%s against a current %s is the same medicine, whatever the directions', (display, current) => {
     expect(matchKind({ medicationDisplay: display }, free(current))).toBe('name');
     expect(matchKind({ medicationDisplay: current }, free(display))).toBe('name');
@@ -641,6 +659,19 @@ describe('the medicine name (ORD-10 phase 1)', () => {
     ['Tab Amlodipine 10mg od for hypertension x 1/12', 'Tab Lisinopril 5mg bd for hypertension x 1/12'],
     ['Tab Amlodipine 10mg od, for hypertension', 'Tab Lisinopril 5mg od, for hypertension'],
     ['Saline 3% 100ml', 'N/S 1L'],
+    // The same note, form or device after different times.
+    ['Tab Amlodipine 10mg od R/V 2/52', 'Tab Metformin 500mg bd R/V 1/12'],
+    ['Tab Folic acid 5mg daily till 12 weeks', 'Tab Aspirin 75mg nocte till 36 weeks'],
+    ['Tab Amlodipine 10mg od x 1/12 HTN', 'Tab Lisinopril 5mg nocte x 1/12 HTN'],
+    ['Insulin glargine 100IU/ml pen 10 units nocte', 'Insulin aspart 100IU/ml pen 6 units tds'],
+    ['Salbutamol 100mcg metered dose inhaler 2 puffs prn', 'Beclomethasone 50mcg metered dose inhaler 2 puffs bd'],
+    ['Amoxicillin 125mg/5ml powder for suspension 100ml', 'Azithromycin 200mg/5ml powder for suspension 15ml'],
+    ['IV Ceftriaxone 1g od x 3/7 then orals', 'IV Metronidazole 500mg tds x 3/7 then orals'],
+    ['Inhale 2 puffs salbutamol prn', 'Inhale 2 puffs beclomethasone bd'],
+    ['Powder for injection Ceftriaxone 1g', 'Powder for injection Artesunate 60mg'],
+    ['Vaccine for HPV', 'Vaccine for rabies'],
+    ['Tab PCM 1g tdsx3/7', 'Tab Vit C 100mg tdsx3/7'],
+    ['Tab Paracetamol 1g t/d/s', 'Tab Vitamin C 100mg t/d/s'],
   ])('%s against a current %s is another medicine: only directions, a form or a maker are shared', (display, current) => {
     expect(matchKind({ medicationDisplay: display }, free(current))).toBeUndefined();
     expect(matchKind({ medicationDisplay: current }, free(display))).toBeUndefined();
