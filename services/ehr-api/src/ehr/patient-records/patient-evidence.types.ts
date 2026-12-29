@@ -73,6 +73,11 @@ export interface EvidenceReference extends EvidenceBinding {
 /**
  * Coverage gaps shown under an answer, in plain words. A Lab outage is recognised by isLabUnavailable,
  * which also knows the wording used before, as a snapshot is read in the same release that changes it.
+ *
+ * The website knows these two notes by how they begin ("The lab service", "Some documents") and shows the
+ * patient its own words for them, that a list could not be checked and not that it is empty. Keep the
+ * beginnings, or change UNAVAILABLE_WORDS in the website's PatientRecordChat.tsx first: with a beginning it does
+ * not know, the patient is told only that some records could not be read, not which.
  */
 export const LAB_UNAVAILABLE = 'The lab service could not be reached, so lab results may be missing from this answer.';
 export const DOCUMENTS_UNAVAILABLE = 'Some documents could not be read right now, so what they say is not included.';
