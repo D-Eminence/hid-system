@@ -166,6 +166,18 @@ describe('The staff chat\'s results read: a :patientId that is no patient, or no
     expect(statements.filter((sql) => sql.startsWith('with chart'))).toEqual([corrections ? STAFF_LAB_MARKED_QUERY : STAFF_LAB_QUERY]);
   });
 
+  it('answers a marked read that ran out of time 500 with nothing of the statement, and its one row says failure', async () => {
+    authorize.mockResolvedValue({ allowed: true, breakGlass: false, patientId: knownPatient, facilityId,
+      membershipId: member.facilities[0]!.membershipId } as never);
+    database.withTransaction.mockImplementation(async (_context: unknown, work: (client: unknown) => unknown) => work({
+      query: async (sql: string) => { if (sql === STAFF_LAB_MARKED_QUERY) throw databaseError('57014'); return { rows: [] }; } }));
+    const response = await read(knownPatient, true, 'corrections=marked');
+    expect([response.status, response.body.code, response.body.detail])
+      .toEqual([500, 'INTERNAL_ERROR', 'The service could not complete the request.']);
+    expect(JSON.stringify(response.body)).not.toMatch(/57014|synthetic driver text/);
+    expect(rows).toEqual([expect.objectContaining({ patientId: knownPatient, action, outcome: 'failure' })]);
+  });
+
   it('refuses a cursor together with corrections=marked, which is one page, and reads nothing', async () => {
     const response = await read(knownPatient, true, `corrections=marked&cursor=${unknownPatient}`);
     expect([response.status, response.body.code]).toEqual([400, 'INVALID_CURSOR']);

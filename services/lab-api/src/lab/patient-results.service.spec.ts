@@ -1,4 +1,4 @@
-import {PatientResultsService,PATIENT_SELF_LAB_QUERY,STAFF_LAB_MARKED_QUERY,STAFF_LAB_QUERY} from './patient-results.service';
+import {MARKED_READ_TIMEOUT_MS,PatientResultsService,PATIENT_SELF_LAB_QUERY,STAFF_LAB_MARKED_QUERY,STAFF_LAB_QUERY} from './patient-results.service';
 jest.mock('@hid/api-client',()=>({IdentityApiClient:jest.fn().mockImplementation(()=>({authorizePatientSelf:authorize,authorizeStaffRecordRead:authorizeStaff})),IdentityApiProblem:class extends Error{}}));
 jest.mock('../config/environment',()=>({getEnvironment:()=>({IDENTITY_API_URL:'https://identity.example.test'})}));
 const authorize=jest.fn(),authorizeStaff=jest.fn();
@@ -147,11 +147,22 @@ describe('the newest released results, and the ones being corrected marked',()=>
   // Counts and the linked record, as before: the order and the visit are not in the audit row.
   expect(s.details()).toEqual({recordCount:2,correctionPendingCount:1,viaMerge:true,sourcePatientIds:['patient-source']});
  });
- it('turns the compiler off for this statement and transaction only, before the read',async()=>{
+ it('turns the compiler off and sets the time limit for this transaction only, before the read',async()=>{
   const s=markedSetup([released(1)]);
   await s.service.readStaff(s.request,'patient-a','','marked');
-  expect(s.query.mock.calls.map(call=>call[0])).toEqual(["select set_config('jit','off',true)",'savepoint lab_chart_record_ids',
-   STAFF_LAB_MARKED_QUERY,'release savepoint lab_chart_record_ids']);
+  expect(s.query.mock.calls.map(call=>call[0])).toEqual(["select set_config('jit','off',true)",
+   "select set_config('statement_timeout',$1,true)",'savepoint lab_chart_record_ids',STAFF_LAB_MARKED_QUERY,
+   'release savepoint lab_chart_record_ids']);
+  // As long as the chart summary waits for all its calls to this service, and below the pool's own 15 seconds.
+  expect([MARKED_READ_TIMEOUT_MS,s.query.mock.calls[1]![1]]).toEqual([5000,['5000']]);
+ });
+ it('passes on that the time ran out: no page, and no audit row that says it was read',async()=>{
+  const stopped=Object.assign(new Error('canceling statement due to statement timeout'),{code:'57014'});
+  const s=markedSetup([]);
+  s.query.mockImplementation(async(sql:string)=>{if(sql===STAFF_LAB_MARKED_QUERY)throw stopped;return {rows:[]};});
+  await expect(s.service.readStaff(s.request,'patient-a','','marked')).rejects.toBe(stopped);
+  expect(s.reads()).toHaveLength(1);
+  expect(s.audit.recordWithClient).not.toHaveBeenCalled();
  });
  it('says marked, and counts none, when no result is being corrected: none is then known',async()=>{
   const s=markedSetup([released(1)]);

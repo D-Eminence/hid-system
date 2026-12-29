@@ -45,6 +45,13 @@ export const STAFF_LAB_QUERY = `with chart as materialized (select ${chartRecord
 /** corrections=marked answers at most this many rows of each kind: as many as the chart summary shows. */
 export const MARKED_READ_LIMIT = 10;
 
+/**
+ * How long each statement of that read may run, below the pool's own 15 seconds. The chart summary gives its calls to
+ * this service 5 seconds in all (LAB_WAIT_MS in ehr-api), so nobody waits for a page that takes longer. PostgreSQL then
+ * stops the read (57014): it is rolled back, gives its connection back and leaves no success row in the audit.
+ */
+export const MARKED_READ_TIMEOUT_MS = 5_000;
+
 /*
  * The chart summary's read (corrections=marked): one page without a cursor,
  * the newest released results and, apart from them, the results being
@@ -584,6 +591,8 @@ export class PatientResultsService {
   private async markedPage(client:PoolClient,patientId:string) {
     // PostgreSQL's JIT can take longer to compile this statement than the chart summary waits for the page.
     await client.query("select set_config('jit','off',true)");
+    // For this transaction only, as the line above.
+    await client.query("select set_config('statement_timeout',$1,true)",[String(MARKED_READ_TIMEOUT_MS)]);
     const found=(await queryChartRecords<MarkedLabRow>(client,STAFF_LAB_MARKED_QUERY,[patientId])).rows;
     const released=found.filter(row=>!row.beingCorrected),corrected=found.filter(row=>row.beingCorrected);
     const rows=[...released.slice(0,MARKED_READ_LIMIT),...corrected.slice(0,MARKED_READ_LIMIT)];
