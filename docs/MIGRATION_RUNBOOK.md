@@ -690,7 +690,7 @@ there is no route to the setter; then no undo is needed, because today's lab-api
 (`LAB_RESULT_VERIFIER_NOT_INDEPENDENT`) with the switch on or off, never a 500. If an undo is needed in that window,
 it is an owner-signed call, by hand, not in the ledger.
 
-## Before 0180: "Discussed with the patient" (pre-sign count, the hold, the undo)
+## Before 0180: "Discussed with the patient" (pre-sign count and role check, the hold, what patients no longer see, the undo)
 
 0180 (a port of #177's 0107, built on 0166) adds the clinician's "Discussed with the patient" mark for released Lab
 results, the patient chat's finished-visit gate, and the permission `lab.result.discuss` for the doctor and clinician
@@ -699,6 +699,16 @@ release 4 (0177), then 0178, and in one release with 0179, which goes first; it 
 and applies with that body only (md5 `e71c7b0e27a5ec62c308043ca6ee0f0b`: a change to the body moves the pin). Then
 lab-api (its patient query needs 0180's gate; before 0180 that query fails and the patient chat treats Lab as
 unavailable), ehr-api, identity-api (0179's switch) and the health website.
+
+**The services roll out side by side.** That order is how they depend on each other, not the order in which they go
+live: the release applies 0179 and 0180, then starts every service's rollout and waits for all of them together, so
+for some minutes any of the new versions can be live beside an old one. No such mix shows a patient a result that the
+old versions did not or that nobody marked, but the new rules hold in full only once both lab-api and ehr-api are new.
+After a failed release the services go back to the previous release's images by themselves, while 0179 and 0180 stay
+applied: the old lab-api is live again, the list and the marks are gone (their routes answer 404), and the chat
+follows the old rules, without the finished-visit rule and the hold on critical results. So after any release that did
+not end as a success, check which version is live (the image each service's running task definition names, against the
+images the release declared) before telling anyone that marks work or that the new rules hold.
 
 **Before signing (the pre-sign count).** Giving the two roles a new code widens what every real doctor and clinician
 may do, so the owner signs that count. The QA tenant (0123: QA Hospital, QA Laboratory, QA Pharmacy) counts as a real
@@ -719,6 +729,61 @@ select assignment.role_code, count(distinct membership.id) as members
 
 The last row (no role code) counts each member once. Record the time and the counts in the schema declaration's
 evidence.
+
+**Before signing, a third read-only question: would 0180's check of the two roles pass?** (The first is 0179's pre-sign
+check, the second the count above.) Under its locks 0180 checks that the doctor and clinician roles are active and
+still hold every code 0001-0153 give them, that `lab.result.released.read` is active, and that `lab.result.discuss` is
+nowhere yet; else it stops (`0180: the role table is not in the reviewed state (...)` and the like, 55000, nothing
+applied), and by then 0179 is in. A code taken from one of the two roles by hand is enough. This single SELECT is
+written from that check and gives the same answer. On production, before 0180, as any role that may read
+`auth.roles`, `auth.permissions` and `auth.role_permissions`:
+
+```sql
+with wanted(role_code, codes) as (values
+  ('doctor',
+    array['ehr.diagnosis.read', 'ehr.diagnosis.write', 'ehr.document.read', 'ehr.document.write',
+      'ehr.encounter.read', 'ehr.encounter.write', 'ehr.lab-request.read', 'ehr.lab-request.write', 'ehr.note.read',
+      'ehr.note.write', 'ehr.order-route.send', 'ehr.prescription.read', 'ehr.prescription.write', 'ehr.vital.read',
+      'ehr.vital.write', 'identity.authorization.check', 'identity.break-glass.write', 'identity.consent.read',
+      'identity.consent.write', 'identity.patient-access-pin.verify', 'identity.patient.open-own-facility',
+      'identity.patient.read', 'identity.registration.write', 'lab.import.read', 'lab.import.write',
+      'lab.result.released.read', 'lab.work-item.accept', 'ocr.job.read', 'ocr.job.start', 'ocr.job.write',
+      'ocr.patient.confirm', 'ocr.publication.write', 'ocr.validation.write', 'pharmacy.dispensing.read',
+      'pharmacy.import.read', 'pharmacy.import.write']),
+  ('clinician',
+    array['ehr.diagnosis.read', 'ehr.diagnosis.write', 'ehr.document.read', 'ehr.document.write',
+      'ehr.encounter.read', 'ehr.encounter.write', 'ehr.lab-request.read', 'ehr.lab-request.write', 'ehr.note.read',
+      'ehr.note.write', 'ehr.order-route.send', 'ehr.prescription.read', 'ehr.prescription.write', 'ehr.vital.read',
+      'ehr.vital.write', 'identity.authorization.check', 'identity.break-glass.write', 'identity.consent.read',
+      'identity.consent.write', 'identity.patient-access-pin.verify', 'identity.patient.open-own-facility',
+      'identity.patient.read', 'identity.registration.write', 'lab.import.read', 'lab.import.write',
+      'lab.result.released.read', 'lab.work-item.accept', 'lab.work-item.read', 'ocr.job.read', 'ocr.job.start',
+      'ocr.job.write', 'ocr.patient.confirm', 'ocr.publication.write', 'ocr.validation.write',
+      'outreach.campaign.read', 'outreach.campaign.write', 'outreach.registration.read',
+      'outreach.registration.write', 'pharmacy.dispensing.read', 'pharmacy.import.read', 'pharmacy.import.write',
+      'pharmacy.work-item.read'])
+), problem(what) as (
+  select 'role missing or inactive: ' || wanted.role_code from wanted
+   where not exists (select 1 from auth.roles role_row where role_row.code = wanted.role_code and role_row.active)
+  union all
+  select 'permission missing or inactive: lab.result.released.read'
+   where not exists (select 1 from auth.permissions permission_row
+                      where permission_row.code = 'lab.result.released.read' and permission_row.active)
+  union all
+  select 'lab.result.discuss is already there'
+   where exists (select 1 from auth.permissions permission_row where permission_row.code = 'lab.result.discuss')
+      or exists (select 1 from auth.role_permissions grant_row where grant_row.permission_code = 'lab.result.discuss')
+  union all
+  select wanted.role_code || ' lacks ' || code from wanted cross join lateral unnest(wanted.codes) code
+   where not exists (select 1 from auth.role_permissions grant_row
+                      where grant_row.role_code = wanted.role_code and grant_row.permission_code = code)
+)
+select count(*) = 0 as would_pass, coalesce(string_agg(what, '; ' order by what), 'nothing') as in_the_way from problem;
+```
+
+`would_pass` must be true. If it is false, `in_the_way` names each role, permission or code; 0180 would then refuse, so
+do not sign: put the code back, or have 0180's list reviewed and changed, and ask again. It says nothing about 0180's
+other checks, which the dry run makes. Record the time and the answer in the schema declaration's evidence.
 
 **The patient's page, in the declaration** (the clinical owner's call S2, 4 December 2026: ship as built). 0180's header, "Stated
 limits", has the measurements. The schema declaration states them in these words:
@@ -749,11 +814,43 @@ at ROW SHARE (DDL on them waits). Measured at build (0180's header, "The hold"; 
 `lab.work_items` is held): p95 24 ms under load with a NOSUPERUSER NOBYPASSRLS applier, apply and dry run alike, and
 31 ms (apply) and 28 ms (dry run) with a superuser applier, against a bound of 500 ms at p95. The release plan quotes
 the dry run's hold. 0180 takes its locks NOWAIT at the start: a busy table makes it try again every 100 ms for 5
-seconds and then refuse with its busy refusal, nothing applied; the dry run tries again, the apply does not, so run the
-release again.
+seconds and then refuse with its busy refusal, nothing of 0180 applied; the dry run tries again, the apply does not.
+
+**When 0180 is refused after 0179 went in.** The runner applies each file in a transaction of its own, so 0179 can be
+applied and 0180 not (busy, or a check that failed). Running the same release again does not help: its signed declaration
+names both files, only 0180 is still pending, and the controller refuses the difference. Do this:
+1. Check what is applied: the runner's plan lists 0180 alone, and `migration.schema_migrations` has 0179's row.
+2. Settle what 0180's message names (for a busy database, only wait for a quieter time).
+3. Have a new declaration signed that names `0180_lab_result_discussions.sql` and `runtime-grants.sql`.
+4. Run the release again with that declaration.
+
+0179 may stand alone meanwhile: a release whose migration step fails changes no service, and the new lab-api would not
+become ready without 0180 (`LAB_SCHEMA_NOT_READY`), so patients see what they saw before.
 
 0180 runs only inside one transaction (the runner's, or psql with `--single-transaction` and `ON_ERROR_STOP`); run by
 plain `psql -f` it refuses before any lock.
+
+**What patients will no longer see in the chat** (for support staff). From this release a patient's own chat no longer
+uses these laboratory results, so the patient may ask why it "forgot" one. No result is deleted, and staff see what
+they saw before.
+- Any result of a visit that is still open, cancelled or for the wrong patient (entered in error), or of an order that
+  was cancelled, or that another laboratory ended as the wrong patient or entered in error. This goes for ordinary
+  results too. A result of an open visit comes when the visit is completed.
+- Any result of an "Imported paper records" visit.
+- A sensitive result (HIV, pregnancy and the like, by the test's name or code, by what the result itself says, or because
+  the test has no code) or a critical one, until a doctor or clinician marks it "Discussed with the patient". Sensitive
+  ones were held back before too, and are now let through once marked; critical ones are held back from now on.
+- A corrected result of one of these, until the correction itself is marked, even when the correction is ordinary, and
+  even when the version before it was already marked.
+- Earlier saved chat questions and answers that used any of these. They leave the patient's chat history, and the chat
+  no longer builds on them.
+
+The result stays in the patient's record: the doctor who treats the patient can go through it with them, and marks it on
+the patient's chart after that.
+
+**Known limits.** "Critical" means the flag the laboratory person picked for the result. Nothing compares the value with
+a limit: a critical value recorded with another flag is shown like an ordinary one, and a result flagged critical by
+mistake is held until it is marked, its correction too. 0180's header, "Stated limits", has the others.
 
 **The undo** (by hand, owner-signed, one transaction, as the tables' owner; exact SQL in 0180's header): every active
 mark is withdrawn first, each by a system row that names no member (`actor_kind` `system`, the three actor columns

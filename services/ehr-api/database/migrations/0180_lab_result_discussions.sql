@@ -755,7 +755,10 @@
 -- query fails and the patient chat treats Lab as unavailable; lab-api's
 -- routes list, mark and withdraw, and 0179's lab check), then ehr-api (it
 -- lets "_discussed" results through), then identity-api (0179's admin
--- switch), then the health website (health#366, after health#157). The two
+-- switch), then the health website (health#366, after health#157). That is
+-- how they depend on each other: the release starts all of the services'
+-- rollouts together, and after a failed release the old images come back
+-- while both files stay (docs/MIGRATION_RUNBOOK.md, "Before 0180"). The two
 -- files need nothing from each other. The release plan quotes the dry-run
 -- hold: lab.work_items stays locked from this file's lock step to the dry
 -- run's end, and this file is the last of its release, so that hold is its
@@ -772,7 +775,9 @@
 -- file or in the services skips or degrades at QA: the suite's section D
 -- shows QA Hospital's doctor, through QA Patient One's own share, listing,
 -- marking and withdrawing a sensitive result, and QA Patient One's gate
--- reading it discussed only while it is marked. ORD-8, when it ships, pins
+-- reading it discussed only while it is marked. The owner also asks
+-- production there, read only, whether section 1b's check of the two roles
+-- would pass. ORD-8, when it ships, pins
 -- both roles' codes, this file's row included.
 -- RENUMBERING (the backend review of #404, minor: one checklist, every
 -- place the number appears, so a number is given in one pass; done from

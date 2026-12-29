@@ -5102,6 +5102,7 @@ Status: planned, not live. Owner decisions Q24 (4 Nov 2026, "yes"), Q28 ("keep")
 #426 (staging `0e506f02`) holds back every sensitive Lab result, a result whose own value text, unit, reference range or specimen names a sensitive test, and a result or request of a test with no code. The rules with 0180:
 - the patient chat reads a Lab result from a finished visit only (a completed visit that is not an Imported paper records visit, a live request, a route not ended wrong-patient or entered-in-error);
 - a sensitive test or a critical result (`critical_candidate`) reaches the patient chat only while a clinician's mark is active on its last released version; the answer then ends with "Talk to your doctor about what this result means.". A result #426 holds back (by its name, its own text or no code) is such a result: a mark releases it the same way, and nothing else does (the clinical owner's call of 8 Dec 2026, #258);
+- a corrected result keeps its hold: when any released version was held, for any reason, the newest released one needs a mark of its own, even when it is itself neither sensitive nor critical (a version never released does not count; a released one entered in error since does);
 - a mark changes only whether such a result is read, never which results are held back. Sensitive test requests, test requests with no code, diagnoses and medicines stay out, mark or not. The staff chat is unchanged;
 - the patient's Lab page is slower (the clinical owner's call S2, 4 December 2026: shipped as built; 0180's header has the numbers). For a patient with about 2,000 released results, nine in ten of them unmarked sensitive ones, it takes longer than ehr-api's 10 s Lab call allows, and ehr-api treats Lab as unavailable. That fails safe, but the effect is wider than no Lab result: if any of the patient's last 10 exchanges of the past 30 days is bound to a Lab result, every chat question and the history view answer 503 `CHAT_HISTORY_SOURCE_UNAVAILABLE` until those exchanges age out or the patient clears the chat; without such history, each turn waits up to 10 s on each Lab read and answers without Lab results. The screen should say so on that 503 (try again later, or clear the chat). A precomputed visibility marker per result, and an ehr-api change that hides Lab-bound exchanges while Lab is unavailable, are lane D follow-ups.
 
@@ -5115,11 +5116,12 @@ Status: planned, not live. Owner decisions Q24 (4 Nov 2026, "yes"), Q28 ("keep")
 
 All routes take `X-Purpose-Of-Use: direct-care`; the two POSTs take an `Idempotency-Key`. No Health ID appears in any path, body or answer.
 
-- The list gives the patient's sensitive and critical results this facility can see, newest released first, each at its last released version, with `gate`, `finishedVisit`, `visibleToPatient` and the latest `discussion`.
+- The list gives the patient's sensitive and critical results this facility can see, and corrected ones an earlier released version of which was held back, newest released first, each at its last released version, with `gate`, `finishedVisit`, `visibleToPatient` and the latest `discussion`.
+- `gate` is `{ "sensitive": boolean, "critical": boolean, "earlierVersion": boolean }`. `earlierVersion`: a version released before this one was held back. Any of the three can be `true` on its own.
 - The list comes a page at a time, as `GET /api/v1/lab/imports` pages:
   - `limit` is 1-100 (50 when omitted);
   - `cursor` is the previous page's `nextCursor`, an opaque id (the release the last row showed).
-  A page reads at most 200 of the patient's results and returns the sensitive and critical ones among them. A page can therefore be short, or empty, while `nextCursor` is set. Follow `nextCursor` until it is `null`.
+  A page reads at most 200 of the patient's results and returns the ones held back among them. A page can therefore be short, or empty, while `nextCursor` is set. Follow `nextCursor` until it is `null`.
   A correction or an entered-in-error report between two pages neither repeats a row nor skips one. A correction released while the clinician pages moves its result to the top: the next first page shows it.
 - `discussion.actorKind` says who wrote the latest event. `staff`: a clinician, `byMembershipId` set. `system`: Health ID itself, which names no member; it is always a withdrawal with `reasonCode` `other`, and `bySystem` holds its words: "Withdrawn by Health ID: the two joined patient records were separated again" (the undo of a record merge) or "Withdrawn by the owner-signed undo of 0180".
 - `fromMergedRecord` is `true` for a result on a record merged into this patient's (ID-8b); mark and withdraw it by this patient's id like the others. Its `visibleToPatient` is always `false`: the patient's own chat and portal read their own record only (Q3). So after a mark on one, never say that the patient's chat can use the result.
@@ -5158,6 +5160,7 @@ The words are given exactly as sent, with no added full stop where lab-api sends
   - On each result the list returns, show a "Mark as discussed with the patient" button until it is marked; once marked, show the state "Discussed with the patient" with the date, and a "Withdraw" button.
   - On `RESULT_DISCUSSION_CHANGED`, reload the list: the mark changed after the request (withdrawn, marked again, or replaced by a released correction).
   - On 503 `CHAT_HISTORY_SOURCE_UNAVAILABLE` in the patient's chat (Lab unavailable while recent exchanges cite Lab results), say that the chat is unavailable for now and can be cleared.
+  - When `gate.earlierVersion` is true, say above the button, until this version is marked: "An earlier version of this result was held back. Mark this one only after you have discussed the correction." It stands with the sentence before every mark, not in its place. When it is the only one of the three that is true, show neither a "sensitive" nor a "critical" label: this version is ordinary.
   - Withdraw asks for the reason code and a reason of 8-500 characters. Count them as `[...text].length` does, not in UTF-16 units.
   - Both confirmation texts before a mark start with "Mark this only after you have told the patient the result and what it means." With `finishedVisit` true, "The patient's chat can then use this result." may follow.
   - When `finishedVisit` is false, the list does not say why, and some of these visits never finish: a cancelled visit, one entered in error, an Imported paper records visit, a cancelled request, a route that ended wrong patient. So the screen never promises that the result will appear. These words, agreed on health#366, are true in every case:
@@ -5165,20 +5168,21 @@ The words are given exactly as sent, with no added full stop where lab-api sends
     - under a mark: "The patient's chat doesn't use this result. It uses results only from finished consultations, never from cancelled, imported or wrong-patient ones."
   - When `fromMergedRecord` is true, say that the result is from the other record of this patient (as on the chart's other rows) and that the patient's chat does not use it, whatever `finishedVisit` says. None of the sentences above that say the chat can use a result goes with it: before a mark, only "Mark this only after you have told the patient the result and what it means." stays.
   - A `system` withdrawal says "Mark withdrawn on (date) by Health ID, not by a clinician. Mark it again only if it was discussed with the patient." and no clinician's name; `bySystem` may stand beside it. The result is held back again from that moment, and only a clinician's new mark lets it through. Branch on `actorKind`, never on the text.
-  - On `RESULT_VERSION_CHANGED`, reload the result and ask again: a new released version needs a new mark.
+  - On `RESULT_VERSION_CHANGED`, reload the result and ask again: a new released version needs a new mark, also when it no longer looks sensitive or critical.
+  - "Critical" is the flag the laboratory person picked; do not say that Health ID checked the value.
 - The website's change is health#366 (after health#157); its "#177, migration 0107" and "0179" texts become 0180, and it reads `fromMergedRecord`.
 
 ### Depends on
 
 - 0166 (#346, names only): a name-only test has no code, so its result is held back whatever its name (#426) until marked.
 - 0165 (#347): its sensitive-test list, widened by #426, is the one the mark lets through; 0180 changes no list. It is in this tree since release J, so the two services read a test's code alike and "R.V.S." and other dotted initialisms are gated by name. `LAB_REQUEST_NAME_ONLY_ENABLED` stays off until the clinical owner's conditions on #258 are met.
-- #426 (staging `0e506f02`): the result's own text and the no-code rule are parts of the gate. The list reads each of the facility's own results' text as the patient's gate does, so a result held back only by its own text is offered for a mark (the clinical owner's call 1 on the review of #404's merge with #426, 8 Dec 2026); a routed result is offered for its own text at the performing facility, whose result it is, and there only to a member with `lab.result.released.read` and an active direct-care `read_records` grant for the patient: route access alone does not open the list, so where nobody there holds such a grant it is offered to nobody, and a mark sent from the ordering facility by its id and version still releases it.
+- #426 (staging `0e506f02`): the result's own text and the no-code rule are parts of the gate. The list reads each of the facility's own results' text as the patient's gate does, so a result held back only by its own text is offered for a mark (the clinical owner's call 1 on the review of #404's merge with #426, 8 Dec 2026); a routed result is offered for its own text at the performing facility, whose result it is, and there only to a member with `lab.result.released.read` and an active direct-care `read_records` grant for the patient: route access alone does not open the list, so where nobody there holds such a grant it is offered to nobody, and a mark sent from the ordering facility by its id and version still releases it. The same goes for an earlier version's own text.
 - ID-8b: `lab.result_discussion_events` is on the "kept" list (ID-8 above).
 - Owner questions still open: should nurses mark results (3); is a write grant needed to withdraw (4).
 
 ### Target
 
-In one release with 0179, after release 3 (0173-0176), release 4 (0177), then 0178: 0179 and 0180, then lab-api, then ehr-api, then identity-api (0179's switch), then the website. Size **M**:
+In one release with 0179, after release 3 (0173-0176), release 4 (0177), then 0178: 0179 and 0180, then lab-api, ehr-api and identity-api (0179's switch), which roll out side by side, then the website. Size **M**:
 - one append-only table, a patient gate and three commands in the database;
 - lab-api's patient query and three routes;
 - ehr-api's policy and the lines across the conversation;

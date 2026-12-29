@@ -14,10 +14,12 @@ A lab result can be sent on those two paths only when all of these hold:
 
 - it is on the patient's own record, not on a record merged into it (0175);
 - it is released, and its visit is finished (`lab.result_visit_finished`);
-- if it is sensitive or critical, a clinician's "Discussed with the patient" mark is active on its last released version.
+- if it is sensitive or critical, or any version released before it was, a clinician's "Discussed with the patient" mark is
+  active on its last released version. So a corrected result keeps its hold, even when the correction is itself neither.
 
 A result is sensitive by its test's name or code, by its own text (value, unit, reference range or specimen), or because
-its test has no code. A test request with no code, or for a sensitive test, is not sent, marked or not.
+its test has no code. It is critical when the laboratory person picked the critical flag for it. A test request with no
+code, or for a sensitive test, is not sent, marked or not.
 
 lab-api applies the rule in its patient query (`patient-results.service.ts`) and ehr-api applies it again
 (`patient-evidence.policy.ts`).
@@ -32,7 +34,7 @@ Not sent: the mark, who made it, when, and the reason for a withdrawal.
 
 ## When a mark is withdrawn, or the result is corrected
 
-- The result is held back again. A corrected release needs a new mark.
+- The result is held back again. A corrected release needs a new mark, whatever the correction says.
 - Saved chat exchanges that used it are hidden.
 - Its search vectors are deleted at the patient's next search, once Lab has answered in full.
 - When a record merge is undone, Health ID withdraws every mark made through it.
