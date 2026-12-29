@@ -17117,6 +17117,20 @@ sensitive or critical result, and no correction, that an older lab-api
 sends it, and an older ehr-api is sent only what a new lab-api lets through;
 the finished-visit rule holds from when lab-api is new.
 
+### A patient's own request that outlives its permission
+
+Identity gives a patient's own request up to 30 s. ehr-api and lab-api ask
+the database once more at the end of each patient transaction, on every
+patient route, whether that time and the session still hold. If not, the
+transaction is rolled back: nothing it read is sent and nothing is saved.
+
+- 503 `PATIENT_TIME_LIMIT_REACHED` when the time has run out. Show it as
+  "can't be shown right now", never as an empty or a shorter list. Asking
+  again is safe.
+- 401 `AUTHENTICATION_REQUIRED` when the session ended, or was renewed
+  meanwhile (a renewal ends the old session): the answer of any ended
+  session.
+
 ### What the patient chat gets
 
 - A Lab result only from a finished visit: its encounter completed and not an
