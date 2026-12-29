@@ -1097,6 +1097,64 @@ identity mutation occurred. `linked_existing` requires explicit review of a
 stored candidate. `approved_new_identity` is the only transition that may issue
 a new canonical UUID and HID.
 
+For a case with a NIN, `approve-new` decides two states (0177).
+`pending_new_identity_approval` (nobody is listed for the case) is decided as
+before. `review_required` (one or more patients are listed) is decided a new
+patient only by an approver who did not start the case. An approver who started
+it gets 403 `REGISTRATION_REVIEW_SECOND_PERSON_REQUIRED` ("Another approver must
+decide this registration, because you started it."), audited with outcome
+`denied`. A screen offers it to a caller with `identity.registration.approve`
+when `createdByMe` is false, on the list item or on the case. One approver is
+enough for a case the desk started; a case an approver started needs another
+approver at the facility.
+Both are decided on the patients who match the case now (0177). When a caller
+with `identity.registration.approve` opens an undecided case with a NIN
+(`GET registration-cases/:caseId`), Identity runs the search again and lists
+every active patient it finds who is not listed yet, beside those listed before.
+The answer has all of them, the best matches first, and of equal ones those
+registered last. If it lists anyone, the case is `review_required` (also when
+nobody was listed) and its `version` is one higher, in that same answer; the
+case's event and the read's audit row say how many were listed (`newlyListed`).
+If it finds nobody new, only the read's audit row is written. `approve-new` runs
+the search too: when it finds someone who is not listed, it answers 409
+`REGISTRATION_NEW_MATCH_FOUND` ("Someone already registered may be this person.
+Open this registration again to see them, then decide."), writes nothing but an
+audit row with outcome `denied`, and answers the same until an approver opens
+the case again. A screen opens the case before it offers a decision, and again
+after this answer (the list gives its version, not who is listed), and offers
+what the case says then: link one of the patients listed, or, by an approver who
+did not start it, a new patient. So a screen that offers `approve-new` only for
+`pending_new_identity_approval` has to offer it for `review_required` too, when
+`createdByMe` is false, no later than this release. A decision with the
+`version` read before someone was listed gets 412 `VERSION_CONFLICT`. The desk's
+own reading of a case neither searches nor changes it. `link-existing` does not
+search.
+For a case with a NIN, `link-existing` takes a listed patient who is active and has
+no other verified NIN. One who has another answers 409 `PATIENT_ALREADY_HAS_NIN`
+("This patient already has a verified NIN."), and one who is no longer active 409
+`PATIENT_NOT_A_REVIEW_CANDIDATE`. Either way the case stays undecided, so another
+patient listed can be linked, or a new one approved.
+The decision is final: no route undoes it, and patient merge (ID-8) does not take
+a patient registered with a NIN into another record.
+While a case is under review, `GET registration-cases/:caseId` also answers
+`fullName`, `dateOfBirth`, `createdByMe`, `createdByMembershipId` and
+`createdByName`, as in the list (SX-10), to the member who started it and to
+callers with `identity.registration.approve`, with or without a NIN. Those
+callers also get `gender`, which the list does not have: the sex kept on the case
+(the desk's, or the NIN record's when the desk gave none; `null` when there is
+none), which `approve-new` gives the new patient. Nobody else gets these fields.
+The read's audit row says so as `personShown`, without the details.
+The `approve-new` request does not change: `expectedVersion`, `purpose` and the written
+`reason` (8 to 500 characters), which the case and its event keep. After a
+review, the audit row keeps the reason too, and the event and the audit row say
+that it was a review and how many patients were listed. The listed patients are
+not changed. A case somebody else decided first answers as before: 412
+`VERSION_CONFLICT`, or 409 when it is already complete. The database refuses the
+same decision to the person who started the case, without a reason, or with one
+of the patients listed. It lets an approver at the case's facility who did not
+start it list an active patient for it only while it is undecided, and nobody
+changes or removes a listed patient. For a case without a NIN, see ID-2.
+
 Enrollment requires `identity.registration.approve`, the current facility,
 `Idempotency-Key`, `expectedVersion`, reason, `healthcare-operations` purpose and
 a normalized email address. Only a resolved, currently verified canonical NIN
@@ -1104,7 +1162,7 @@ binding can enroll an unmapped patient. The command creates a separate
 `pending_reset` auth account and immutable enrollment evidence; it does not link
 an existing account merely because an email matches. Governed NIN assurance is
 preserved when the existing OTP flow verifies contact ownership and sets the
-password. The case response supplies only bounded authorized review candidates.
+password. The case response supplies only authorized review candidates.
 Real NIN verification still requires a configured provider; deterministic mode
 is test-only, is rejected in staging, and unavailable/deferred modes cannot issue
 verified evidence.
@@ -1894,6 +1952,9 @@ GET /api/v1/admin/identity/reviews?page=&pageSize=&status=
 GET /api/v1/admin/audit/events?limit=&beforeSequenceId=&actor=&facilityId=&action=&correlationId=&outcome=&from=&to=
 GET /api/v1/admin/operations/services
 GET /api/v1/admin/operations/events
+GET /api/v1/admin/operations/health          (platform.dashboard.read; OPS-1)
+GET /api/v1/admin/overview/activity?days=    (platform.dashboard.read; OPS-1)
+GET /api/v1/admin/operations/security-findings (platform.dashboard.read; OPS-2)
 ```
 
 Principal search requires at least two characters. `POST principals/search`
@@ -1917,7 +1978,9 @@ Every command requires `Idempotency-Key` and a reason of 8–500 characters.
 Versioned commands also require `If-Match: "<positive-version>"`. Exact
 replays return `replayed: true`; a reused key with a different digest returns
 409, stale versions return 409, missing `If-Match` returns 428, and last-admin
-protection returns 409. Cookie mutations keep the existing exact Origin and
+protection returns 409. A platform role for a QA test login (0123 G3q) returns
+409 `SEALED_QA_PLATFORM_ROLE_REFUSED` ("A QA test login can't hold a platform
+role") and changes nothing. Cookie mutations keep the existing exact Origin and
 CSRF contract. Problem Details and correlation IDs remain the only error
 surface.
 
@@ -3985,12 +4048,16 @@ what they miss.
   `[Health ID]` (with its label and separators) before the text goes to Lex.
 - The answer to the browser is the same shape whether or not anything was
   replaced.
+- **At most 200 candidates in one message.** support-api answers a message
+  that holds more with `400 TOO_MANY_POSSIBLE_HEALTH_IDS` and sends nothing to
+  identity-api or Lex. Each message is counted on its own (a request carries no
+  earlier ones), so the same chat goes on with a shorter message.
 - **Fail closed.** support-api answers `503 SUPPORT_BOT_UNAVAILABLE` (the same
   as a Lex failure) and sends nothing to Lex when any of these happen:
-  - `IDENTITY_API_URL` or the workload token is missing (for every message);
+  - `IDENTITY_API_URL` or the workload token is missing (for every message not
+    already refused with 400);
   - identity-api does not answer 200 with a valid answer within 2 s;
-  - the answer names anything not asked;
-  - a message holds more than 200 candidates.
+  - the answer names anything not asked.
 - **Settings:** `IDENTITY_API_URL` (identity-api's internal HTTPS origin),
   `IDENTITY_SERVICE_IDENTITY_MODE` (`jwt`; `local-secret` only outside
   production) and `IDENTITY_SUPPORT_WORKLOAD_TOKEN_FILE`, which the
@@ -4190,6 +4257,13 @@ POST /api/v1/outreach/registration-cases/campaigns/:campaignId/members # outreac
   returned.
 
 **members** (`{ membershipId, role: enumerator | health_worker | admin }`)
+- Who can be a member: any active staff membership at the campaign's
+  facility (the admins' `staff` list). At a hospital or clinic that includes,
+  since CHW-1 (0176), a community health worker (`community_health_worker`,
+  the volunteer's three codes). The member roles are not tied to staff roles:
+  nothing stops an admin from adding a community health worker as `admin`
+  (who then sees the facility's staff list above); the screens offer it
+  `health_worker` or `enumerator`.
 - A caller who is not one of the campaign's admins gets 403
   `OUTREACH_CAMPAIGN_ADMIN_REQUIRED`.
 - Someone who is not an active staff member at the facility gets 422
@@ -5701,9 +5775,12 @@ anyone outside the owner's domain.
 
 Kept off for QA (coordinator, 2026-11-12): QoreID (a QA account consumes no
 QoreID quota, so no paid lookup; 42501 `QOREID_QUOTA_PERMISSION_DENIED`), a QA
-patient's phone (so no SMS; 400 `PATIENT_CONTACT_CHANGE_INVALID`), platform roles,
-and the platform overview's counts. A QA patient's share invitations, emergency
-contacts and email changes go to `@healthidentitydirectory.com` addresses only
+patient's phone (so no SMS; a phone change answers 409
+`QA_PATIENT_PHONE_NOT_ALLOWED`, "Test (QA) patients can't hold a phone number.",
+with a `phone` field error), platform roles (409
+`SEALED_QA_PLATFORM_ROLE_REFUSED`, section 19), and the platform overview's
+counts. A QA patient's share invitations, emergency contacts and email changes
+go to `@healthidentitydirectory.com` addresses only
 (plus-addresses allowed); any other domain is refused as the demo refuses a
 non-demo address (400 `SHARE_INVITATION_EMAIL_INVALID`, 409
 `CONTACT_UNAVAILABLE`, `EMERGENCY_CONTACT_DESTINATION_NOT_ALLOWED`).
@@ -5751,7 +5828,7 @@ memberships whose permissions fit the product of the site:
 | `lab.` | `lab.work-item.read`, `lab.work-item.accept` (lab roles), or `organization.manage` (an administrator) |
 | `pharmacy.` | `pharmacy.work-item.read`, `pharmacy.dispensing.read` (pharmacy roles), or `organization.manage` |
 | `migrate.` | `ehr.encounter.write`, `organization.manage` only (lab staff are not admitted, although they hold `ocr.job.*`) |
-| `outreach.` | `outreach.registration.read`, `outreach.campaign.read` (outreach roles), or `organization.manage` |
+| `outreach.` | `outreach.registration.read`, `outreach.campaign.read` (outreach roles: `outreach_organiser` and `outreach_volunteer` at outreach groups, and, since CHW-1 (0176), `community_health_worker` at hospitals and clinics), or `organization.manage` |
 
 The billing roles (cashier and billing officer, 0157) hold none of these
 codes. They have their own rule, "Billing roles follow the facility's type"
@@ -5765,7 +5842,13 @@ pharmacy and outreach reading codes for their own hospital work (0018, 0023,
 0024, 0038). A hospital administrator (`admin`, `org_admin`, which hold
 `organization.manage`, and the review-pending administrator below) keeps every
 site of its own organisation. Lab staff, pharmacists, outreach organisers and
-volunteers, and the account-only outreach session are unchanged. A doctor who
+volunteers, and the account-only outreach session are unchanged. Outreach
+roles now include a hospital role: a hospital's or clinic's membership that
+holds only `community_health_worker` (CHW-1, 0176: the volunteer's three
+codes, no `ehr.encounter.write`) fits `outreach.` only; one that holds it
+beside a clinical role (doctor, clinician, nurse, receptionist) is a hospital
+clinical membership and fits `ehr.` and `migrate.` only, as before (no gate
+change; see "CHW-1" below). A doctor who
 also helps an outreach group signs in on `outreach.` with the group only. A
 membership that also holds a site's own job keeps that site: one that holds
 `lab.result.enter`, `lab.specimen.receive` or `lab.order-route.receive` (the
@@ -5892,7 +5975,9 @@ So the gate admits by a billing code only a **billing membership**. A
 membership is a billing membership when all three hold:
 - it holds `billing.bill.read` or `billing.payment.record`;
 - it holds no code that any site above admits a job by (the codes in the
-  first table, and the lab and pharmacy own-job codes);
+  first table, and the lab and pharmacy own-job codes), other than the
+  outreach roles' codes (`outreach.registration.read`,
+  `outreach.campaign.read`);
 - it is not an administrator's.
 
 | The organisation's recorded kinds | A billing membership is admitted on |
@@ -5900,7 +5985,14 @@ membership is a billing membership when all three hold:
 | none recorded (Q91 A), or any `hospital` or `clinic` | `ehr.` and `migrate.` (on `migrate.`, so that a scan can be charged) |
 | anything else | its administrator's sites: `lab.` for `laboratory`, `pharmacy.` for `pharmacy`, and the site of each product the organisation holds |
 
-A billing membership is never admitted on `outreach.`.
+A billing membership is never admitted on `outreach.` by the billing rule.
+A cashier or billing officer who is also a community health worker (CHW-1,
+0176; the role holds only outreach codes) is still a billing membership: it
+keeps `ehr.` and `migrate.`, and the community health worker's codes admit it
+on `outreach.` by the job rule, so `actor.products` is `["ehr", "migrate",
+"outreach"]`. Every other holder of an outreach code (receptionist, nurse,
+clinician) also holds `ehr.encounter.write`, which still counts as another
+job.
 
 A billing role held beside another job adds no site, because the other job
 already holds the cashier's codes:
@@ -5917,7 +6009,9 @@ In product-gate.ts this rule is `billingMembership` and `billingProducts`.
 membership's sites change. `product-gate.spec.ts` pins this:
 - every seeded role at every kind of place;
 - both billing roles at each kind of place;
-- each billing role beside another role.
+- each billing role beside another role, and beside the community health
+  worker (MATRIX rows "cashier and community health worker" and "billing
+  officer and community health worker").
 
 The session's `actor.facilities`, `actor.facilityIds` and the selected
 `actor.facility` hold only fitting memberships. The access token carries the
@@ -5965,7 +6059,8 @@ actor.products: ('ehr' | 'lab' | 'pharmacy' | 'migrate' | 'outreach')[]
 
 Examples (fictional): a doctor `["ehr", "migrate"]`; a doctor who also helps
 an outreach group `["ehr", "migrate", "outreach"]`; lab staff `["lab"]`; a
-hospital `org_admin` `["ehr", "lab", "pharmacy", "migrate", "outreach"]`.
+hospital `org_admin` `["ehr", "lab", "pharmacy", "migrate", "outreach"]`; a
+hospital's community health worker (CHW-1) `["outreach"]`.
 
 The product is bound to the session, not to the `Origin` of each refresh (the
 `Origin` is the client's to set). A staff session issued on a product site
@@ -6965,7 +7060,8 @@ The case keeps the desk's spelling of the name (it equals the record's but
 for letter case and spacing) and the desk's sex, or the record's when the desk
 gave none and the record's is known and not "unknown". The case keeps nothing
 else from the record but QoreID's reference; the desk's answers, audit rows
-and logs never name the record's details. QoreID's answer itself is kept by
+and logs never name the record's details (an approver who opens a case under
+review sees the sex kept on it, 0177). QoreID's answer itself is kept by
 0137's guard, encrypted, as on every path (docs/QOREID_VERIFICATION_CONTRACT.md,
 "One QoreID check per NIN"): the NIN-only record (name, date of birth, sex,
 and the middle name, phone, home address and photo when QoreID sends them) for
@@ -7516,8 +7612,11 @@ The item has the same fields as `GET registration-cases/:caseId` (with
 `fullName`, `dateOfBirth`, `createdAt`, `updatedAt`, `createdByMe`,
 `createdByMembershipId` (the membership at this facility that started the case,
 from `identity.registration_cases.created_by_membership_id`, 0011) and
-`createdByName`, that member's name by SX-9's rule: the login's display name,
-else the staff record's full name, trimmed, a blank name counting as unset;
+`createdByName`, that member's name as a record shows a staff member (rename
+B, the owner's decision of 7 December 2026): the staff record's full name (the
+registered name), or "<display name> (registered as <full name>)" when the
+login's display name differs from it (each trimmed and compared in NFC, a
+blank name counting as unset); the display name when the full name is unset;
 `null` once the login is deleted or when neither is set (a disabled or locked
 login is still named, as SX-9 names past staff). Only a name: no contact, account, role or
 licence of theirs is returned. The coordinator agreed it on #258 (25 Nov,
@@ -7526,7 +7625,10 @@ member who started a case, and the read needs no migration (Identity's runtime
 already reads `identity.staff_facility_memberships`, `identity.staff` and
 `auth.accounts`, none under row-level security). No NIN digits are read or
 returned (not even the last four), and candidates are not listed; open one
-case for them.
+case for them. While a case is under review, opening it also answers
+`fullName`, `dateOfBirth`, `createdByMe`, `createdByMembershipId` and
+`createdByName` to the member who started it and to approvers (0177, section
+8).
 
 Audit: one `identity.registration-case.list` row per answer, outcome
 `success`, details `{ view, status, page: "first" | "next", count, caseIds,
@@ -7584,9 +7686,10 @@ and the audit row; `403 PERMISSION_DENIED` without
 ## SX-5. My staff profile, read only (no migration)
 
 Akos P1-8, read part. The account menu's "My profile" for staff. Changing a
-password while signed in (SX-6), preferences and home shortcuts (SX-7) come
-later; until then `canChange` answers `false` for each, and the screen shows
-no edit control.
+password while signed in and the name (SX-6, below) are served behind their
+settings; preferences and home shortcuts (SX-7) come later. `canChange`
+answers `false` for each change that is not on, and the screen shows no edit
+control for it.
 
 | Route (under `/api/v1`) | Who | Answer |
 | --- | --- | --- |
@@ -7605,10 +7708,25 @@ no edit control.
     { "id": "uuid", "membershipId": "uuid", "name": "Fictional Clinic", "roles": ["doctor"], "isPrimary": true, "isCurrent": true }
   ],
   "products": ["ehr", "migrate"],
-  "canChange": { "name": false, "password": false, "preferences": false }
+  "profileVersion": 1,
+  "canChange": { "name": true, "password": false, "preferences": false }
 }
 ```
 
+The example is the answer with `STAFF_NAME_CHANGE_ENABLED` on (and
+`AUTH_MODE=local`); with it off there is no `profileVersion` and
+`canChange.name` is `false`.
+
+- `profileVersion` (SX-6) is sent only while `STAFF_NAME_CHANGE_ENABLED` is
+  on and `AUTH_MODE` is `local`: 1, plus one for each name change. It is the
+  `expectedVersion` of `POST /identity/me/staff-profile`.
+- `canChange.name` is `true` while `STAFF_NAME_CHANGE_ENABLED` is on and
+  `AUTH_MODE` is `local` (with `AUTH_MODE=oidc` it is `false` whatever the
+  setting says, and the route answers `404`); `canChange.password` is `true`
+  while `STAFF_PASSWORD_CHANGE_ENABLED` is on (Identity's own sign-in,
+  `AUTH_MODE=local`) and `signIn.hasPassword` is `true`. `preferences` stays
+  `false` (SX-7). A sealed QA or demo login is still refused the change
+  itself (`STAFF_PROFILE_CHANGE_NOT_ALLOWED`).
 - `name` is the account's display name, else the staff record's full name.
 - `signIn.method` is `password` or `single_sign_on` (how this session was
   signed in). `hasPassword` is `false` for a login that has never set one
@@ -7634,6 +7752,289 @@ no edit control.
 Screen change (Akos frontend branch): the account menu gains "My profile",
 which shows these fields; the licence is shown as "Licence number ending
 4567".
+
+## SX-6. Change your own password while signed in, and edit your own name (migration 0173, behind settings)
+
+Akos P1-8, edit part. Database: migration 0173 (release J), its
+functions `auth.change_own_password`, `auth.change_own_display_name` and
+`auth.own_profile_version` (EXECUTE for the Identity runtime only, granted by
+0173 and by `runtime-grants.sql`), and two append-only tables only those
+functions use (`auth.staff_name_changes`, `auth.password_change_requests`).
+Each route is off by default and answers a plain `404` while off:
+
+| Setting | Route | While off |
+| --- | --- | --- |
+| `STAFF_PASSWORD_CHANGE_ENABLED` (`true`/`false`, default `false`) | `POST /identity/me/password` | `404`; also `404` whenever `AUTH_MODE` is not `local` (no Identity session to renew) |
+| `STAFF_NAME_CHANGE_ENABLED` (`true`/`false`, default `false`) | `POST /identity/me/staff-profile` | `404`, and SX-5 sends no `profileVersion`; also both whenever `AUTH_MODE` is not `local` (a session then has no Identity session id for 0173 to check, so every edit would answer `401`) |
+
+Both are identity-api settings (`services/identity-api/.env.example`). In
+AWS they would be set at synth time as `HID_STAFF_PASSWORD_CHANGE_ENABLED`
+and `HID_STAFF_NAME_CHANGE_ENABLED`, as SX-8's
+`HID_STAFF_OPEN_PATIENT_ENABLED` is; that infra wiring is a separate change
+still to be made, so until it lands both stay off in AWS.
+
+Nothing waits on the owner for either setting. The owner answered the
+name-edit question on 7 December 2026 (hid-system#258: rename B and one
+alphabet), and this release carries both answers.
+`STAFF_NAME_CHANGE_ENABLED` stays off until the website shows
+`registeredName` wherever it names a member of staff: 0173 and this Identity
+come first, then that website, then the setting.
+`STAFF_PASSWORD_CHANGE_ENABLED` may go on with the same release: a password
+sign-in that straddles a change is refused (below).
+
+With either setting on, Identity refuses to start unless its runtime may
+execute the 0173 functions that setting needs (the deploy then fails its
+health checks and the running tasks keep serving). Turn a setting on only
+after 0173 and its grants are applied.
+
+Who: any staff session, including a platform administrator with no facility
+membership (as SX-5). A patient session: `403 PATIENT_SCOPE_DENIED`. An
+outreach account-only session: `403 NO_ACTIVE_FACILITY_MEMBERSHIP`. No
+permission: the caller's own account. `X-Facility-ID` is optional; when sent
+it must be one of the caller's own facilities (else
+`403 FACILITY_ACCESS_DENIED`). Cookie calls need Origin and CSRF, as every
+cookie write. Both need `Idempotency-Key` (16-128 URL-safe characters, else
+`400 IDEMPOTENCY_KEY_REQUIRED`). A sealed QA or sealed demo login (shared by
+testers) is refused both: `403 STAFF_PROFILE_CHANGE_NOT_ALLOWED` "This
+shared test login can't be changed."
+
+### POST /identity/me/password
+
+```json
+{ "currentPassword": "…", "newPassword": "…" }
+```
+
+`currentPassword` 1-256 characters, `newPassword` at most 256 (else
+`400 VALIDATION_FAILED`). Cookie sessions only: a bearer caller's token ends
+with the change and cannot be renewed into a cookie, so it is refused first,
+after the guard and the body's validation and before `X-Facility-ID`, the
+Idempotency-Key or anything else is read (`403 COOKIE_SESSION_REQUIRED`
+"Change your password on the Health ID website."). Then, in this order:
+
+1. A replay of the Idempotency-Key (the same key from the same account)
+   answers the stored change with `replayed: true` and changes nothing,
+   before any password is checked. The key alone identifies it: nothing
+   derived from a password is kept, so a reused key with other passwords is
+   also answered as the replay (there is no `IDEMPOTENCY_KEY_REUSED` on this
+   route). A replay sets no cookie: the renewed cookies went with the first
+   answer (a lost first answer means this device is signed out).
+2. No password on the account (Google only): `409 PASSWORD_NOT_SET`, before
+   any check, so it never counts towards the lockout.
+3. Sign-in locked for the account's email (five wrong passwords in 15
+   minutes lock it for 15 minutes): `429 STAFF_REAUTHENTICATION_LOCKED`; the
+   try is not counted.
+4. The current password is checked against the stored hash as a sign-in
+   checks it. A wrong one counts towards the sign-in lockout and answers
+   `403 STAFF_REAUTHENTICATION_FAILED`. An account with no email has no
+   lockout key and cannot be checked: the same `403`.
+5. A new password under 12 characters: `400 PASSWORD_TOO_SHORT`; the same as
+   the current one: `400 PASSWORD_SAME_AS_CURRENT`.
+6. One transaction: the stored hash must still be the one checked (else
+   `409 PASSWORD_CHANGED_MEANWHILE` "Your password was changed meanwhile.
+   Sign in again."); the presented session must still be this account's live
+   staff session with this access token (a refresh in another tab got there
+   first: `401 AUTHENTICATION_REQUIRED`). The new argon2id hash and
+   `password_changed_at` are stored and the account's token version goes up
+   by one; every other session of the account, staff and patient kinds and
+   every product site alike, is revoked with reason `password_changed`; the
+   presented session is renewed in its own sign-in (same family, so the
+   chosen facility, the open patient and single sign-on provenance stay; same
+   product site and authentication method; never past the sign-in's absolute
+   end); the sign-in lockout is cleared; one audit row is written.
+
+A sign-in with the old password that was in flight when the change committed
+gets no session: a password sign-in carries the account's row and token
+versions from the statement its password was checked against, and the
+session is stored only if the account still holds both (else `401`, "Retry
+login"). A `POST /auth/refresh` already in flight with the presented
+session's refresh cookie when the change commits answers `401` and leaves the
+renewed sign-in alone (no refresh-token reuse is recorded); later ones fail
+as described below.
+
+Answer `200`, with the renewed sign-in's three cookies (as `POST
+/auth/refresh` sets them) and its `x-csrf-token` header; `Cache-Control:
+no-store`:
+
+```json
+{ "changed": true, "otherSignInsEnded": 2, "passwordChangedAt": "2026-11-20T09:00:00.000Z", "replayed": false }
+```
+
+`otherSignInsEnded` counts the other sign-ins (session families) that were
+live; ones that had already expired are revoked but not counted. After `200`,
+re-read `GET /auth/session` and use the new `x-csrf-token`; run no other
+request meanwhile (a `POST /auth/refresh` with the old refresh cookie fails
+after the change and clears the cookies). Afterwards: "Your Health ID
+password was updated" goes to the account's email through notification-api's
+`password-updated` route (`NotificationOtpClient.deliverPasswordUpdated`,
+`notification-otp.client.ts` lines 251-265), keyed `password-updated:<change
+id>`, greeting the first name of the display name; best-effort, never
+failing the change. A single sign-on provider session from before the change
+opens nothing (section 54's `stale_provider_sign_in`). A "Forgot password"
+code still pending, and a dormant-staff invitation session, are refused after
+the change (they hold the old token version).
+
+### POST /identity/me/staff-profile
+
+```json
+{ "name": "Ada Fictional-Bello", "expectedVersion": 1 }
+```
+
+`name` (at most 200 characters before trimming) and `expectedVersion` (a
+whole number from 1 to 9007199254740991, SX-5's `profileVersion`) only, else
+`400 VALIDATION_FAILED`. The name is trimmed and put in Unicode NFC, then must
+be a person's name by the chosen-name rule (`acceptableChosenStaffName`,
+`staff-names.ts`; Ola's S3 on #349 and the owner's one alphabet of
+7 December 2026), else `400 STAFF_NAME_INVALID`: 2 to 6 words, each a letter
+followed by letters and combining marks, joined by single spaces,
+apostrophes or hyphens; no invisible character (Unicode's default-ignorable
+code points: joiners, variation selectors, tags and the like); 2 to 80
+characters counted as JavaScript counts them; none of the reserved words;
+and every letter and mark in one script (a Cyrillic "А" in a Latin name is
+refused; Japanese kanji with kana, and Korean hanja with hangul, count as
+one, as Unicode's confusable detection counts them). The database checks it
+again (0173's `auth.staff_person_name_acceptable`: the same rule but the
+script, so it accepts a superset as a backstop; Unicode letters and every
+combining mark, so Arabic, Devanagari, Thai and Hebrew names with their
+marks pass as in Identity). The other difference is the Unicode version of
+letters: a letter newer than the database server's ICU (Unicode 15.1 today)
+is refused there with the same `400 STAFF_NAME_INVALID`. Staff invitations
+take the invitee's name by the same chosen-name rule, also trimmed and put
+in NFC. Then, in one
+transaction: a replay of the key with the same name answers the profile as
+it is (`IDEMPOTENCY_KEY_REUSED`, `409`, for the same key with another name);
+`expectedVersion` must be the current profile version (else
+`412 VERSION_CONFLICT`, as Identity's other version checks); the current name,
+trimmed and in NFC, is refused (`400 STAFF_NAME_UNCHANGED` "That's already
+your name."; a change of capitals is a change); a fourth
+change within 24 hours is refused (`429 STAFF_NAME_CHANGE_LIMITED`). Bearer
+callers may use it. Answer `200`: the SX-5 profile with the new `name` and
+`profileVersion`. If the change has committed but the profile read after it
+fails, the answer is `503 DEPENDENCY_UNAVAILABLE` (the change stands; a
+retry with the same Idempotency-Key and name is answered as a replay, with
+the profile).
+
+The name is written to `auth.accounts.display_name` only (with the account's
+row version raised by one). It is the name the staff member uses: SX-5, the
+session's name, the staff names list's `name` (SX-9) and the facility staff
+list show it. The registered name (`identity.staff.full_name`, under which a
+licence was vouched) is never changed here. Records name staff by the
+registered name (rename B, the owner's decision of 7 December 2026): where a
+record names who accepted an order route, who reported or recorded a wrong
+patient or reviewed the report, who vouched for a licence and who sent an
+invitation (0173's B8: the lab and pharmacy correction lookups, support's
+wrong-patient reports, the facility staff list's vouched-by, support's
+facility staff list, the licences lists, the invitations list, and the
+invitation's own pages: `inviterName` on the page the invitee opens and on a
+signed-in staff member's preview), and who started a registration case
+(`createdByName`), it shows the registered name, or "<display name>
+(registered as <registered name>)" when the two differ (each trimmed,
+compared in NFC); a login with no staff record (a platform administrator) by
+its display name as before. The invitation pages send `inviterName` as null
+("the facility administrator") when either name in it does not read as a
+person's name. SX-9 answers the registered name beside the name
+(`registeredName`), so a screen naming a signer or starter by membership
+shows it the same way. Order routes copy the registered name when sent, and
+the patient's access log, share search and the outreach team read it. Email,
+licence and roles are not editable here.
+
+A licence attestation still stores the member's name as it was when the
+licence was vouched (`attested_person_name`: the display name, else the
+registered name; 0086 and 0139, unchanged by 0173). So a licence vouched
+after a self-rename stores the chosen name. Support's facility staff list
+sets `nameMismatch` by comparing that stored name with the current display
+name, not with the registered name: it is not set for a member who renamed
+before the licence was vouched, and every rename after it sets it. Storing
+and comparing the registered name instead is left to a later migration.
+
+### Errors
+
+| HTTP | Code | Message |
+| --- | --- | --- |
+| 400 | `VALIDATION_FAILED` | One or more request fields are invalid. |
+| 400 | `PASSWORD_TOO_SHORT` | Use at least 12 characters. |
+| 400 | `PASSWORD_SAME_AS_CURRENT` | Choose a new password that is different from your current one. |
+| 400 | `STAFF_NAME_INVALID` | Enter your full name in one alphabet: 2 to 6 words of letters (2 to 80 characters in all), joined by single spaces, apostrophes or hyphens, without digits or the words Health ID, HID, support, admin, administrator or ministry. |
+| 400 | `STAFF_NAME_UNCHANGED` | That's already your name. |
+| 400 | `IDEMPOTENCY_KEY_REQUIRED` | Idempotency-Key must contain 16 to 128 URL-safe characters |
+| 401 | `AUTHENTICATION_REQUIRED` | Valid authentication is required |
+| 403 | `PATIENT_SCOPE_DENIED` | This operation requires workforce authorization |
+| 403 | `COOKIE_SESSION_REQUIRED` (password) | Change your password on the Health ID website. |
+| 403 | `STAFF_REAUTHENTICATION_FAILED` (password) | That password isn't right |
+| 403 | `STAFF_PROFILE_CHANGE_NOT_ALLOWED` | This shared test login can't be changed. |
+| 403 | `FACILITY_ACCESS_DENIED` | The actor is not active at this facility |
+| 404 | (plain) | The route's setting is off, or `AUTH_MODE` is not `local`. |
+| 409 | `PASSWORD_NOT_SET` (password) | This account signs in with Google and has no password. Use "Forgot password" on the sign-in page to set one. |
+| 409 | `PASSWORD_CHANGED_MEANWHILE` (password) | Your password was changed meanwhile. Sign in again. |
+| 409 | `IDEMPOTENCY_KEY_REUSED` (name) | This request was already used for a different change. Please reload and try again. |
+| 412 | `VERSION_CONFLICT` (name) | This changed meanwhile; reload before retrying. |
+| 429 | `STAFF_REAUTHENTICATION_LOCKED` (password) | Too many wrong passwords. Try again in 15 minutes. |
+| 429 | `STAFF_NAME_CHANGE_LIMITED` (name) | You have changed your name 3 times today. Try again tomorrow. |
+| 503 | `DEPENDENCY_UNAVAILABLE` | The service could not complete the request. |
+
+`503 DEPENDENCY_UNAVAILABLE` is the answer to any failure of the database
+(or of the password check or hash) in either route, at any step: the
+account and lockout reads, counting a wrong password, the change itself and
+the read after it; never a `500`. As for every 5xx here, the detail sent is
+"The service could not complete the request."; the website matches on the
+code.
+
+Corrections to the planned contract (`docs/EHR_PLANNED_CONTRACT.md`, SX-6):
+`VERSION_CONFLICT` is `412`, not `409`; `STAFF_NAME_INVALID`'s rule is 2 to 6
+words and 2 to 80 characters (not "2 to 80 letters");
+`STAFF_REAUTHENTICATION_LOCKED` and `PASSWORD_TOO_SHORT` are new codes;
+`PASSWORD_CHANGED_MEANWHILE`, `STAFF_NAME_UNCHANGED`,
+`STAFF_PROFILE_CHANGE_NOT_ALLOWED` and `COOKIE_SESSION_REQUIRED` are added; a
+password replay answers `200` without cookies; and where the planned
+contract says records keep the name they were written with, a record shows
+the registered name, or "<display name> (registered as <registered name>)"
+when the two differ, read when it is shown (rename B, the owner's decision
+of 7 December 2026). The email route is `notification-otp.client.ts` lines
+251-265.
+
+### Audit
+
+`auth.password.change` and `auth.staff-profile.update`, actor staff, resource
+`session` (the renewed session for a password change, the presented one for
+a name), no facility, purpose `healthcare-operations`. A success's row is
+written by 0173's function in the change's own transaction: the password
+row holds only `otherSignInsEnded` and `changeId`, the name row
+`previousName`, `newName` and `profileVersion` (staff data, not patient
+data). A replay (`details.replayed: true`) and every refusal after the guard
+and the body's validation (outcome `denied` for a 4xx, `failure` otherwise;
+`details` the method, the route and the problem code) get their own row
+from Identity. The guard's own refusals (`401`, `403 CSRF_VALIDATION_FAILED`
+and the like) record its row instead (`auth.authorization.denied`, or
+`security.authorization` when a facility was resolved); a patient session's
+`403 PATIENT_SCOPE_DENIED` and a `400 VALIDATION_FAILED` from the body's
+validation get no row of these actions. A name edit that committed but whose profile read failed (`503`) gets
+no refusal row beside 0173's success row. No row, log, request
+digest or stored value holds a password. A wrong current password also
+writes the sign-in lockout's `login_failed` session event, as a failed
+sign-in does. No patient is read.
+
+Tests: `services/ehr-api/test/database/own-password-and-name.integration.sql`
+(0173's tables and functions as the Identity runtime, rollback-only; the
+record name, the licences list and support's facility staff list by rename
+B; the sign-in and refresh checks and SX-9's list as Identity sends them) and
+`own-password-and-name-migration.integration.sql` (the file itself: busy
+refusals, already applied, half states, pinned bodies and readers, its
+locks); rename B also in `order-routes-wrong-patient.integration.sql`,
+`order-routes-late-correction.integration.sql`,
+`registration-case-list.integration.sql` and
+`staff-invitation-acceptance.integration.sql` (the invitation pages and the
+invitations list); `runtime-roles.integration.sql`
+fails a role bootstrap whose grants file lacks 0173's block;
+`services/identity-api/src/staff-profile/staff-profile-changes.http.spec.ts`
+(supertest through the real module, guard, middlewares, pipe and filter),
+`staff-profile-changes.service.spec.ts`, `staff-profile-changes-startup.spec.ts`,
+`staff-profile-changes-sql.spec.ts` (the suite runs Identity's statements
+verbatim; 0173's name rule has JavaScript's marks and reserved words),
+`staff-profile.spec.ts`, `src/auth/token-renewal.spec.ts`,
+`src/auth/own-password-local-auth.spec.ts`, `src/auth/token.service.spec.ts`
+and `src/auth/local-auth.provider.spec.ts` (the sign-in and refresh races),
+`src/identity/staff-invitation.dto.spec.ts` (the chosen-name rule and the
+inviter's name), `src/identity/staff-invitations.service.spec.ts` and
+`src/staff-profile/facility-staff-names.spec.ts` (`registeredName`).
 
 ## SX-9. Saved lists: this facility's OCR jobs and staff names (no migration)
 
@@ -7700,8 +8101,9 @@ only the jobs the caller started at this facility. `limit` defaults to 25.
 {
   "facilityId": "uuid",
   "staff": [
-    { "membershipId": "uuid", "name": "Bola Fictional", "current": true },
-    { "membershipId": "uuid", "name": null, "current": false }
+    { "membershipId": "uuid", "name": "Bola Fictional", "registeredName": "Bola Fictional", "current": true },
+    { "membershipId": "uuid", "name": "Chi Fictional", "registeredName": "Chidinma Fictional", "current": true },
+    { "membershipId": "uuid", "name": null, "registeredName": null, "current": false }
   ],
   "complete": true
 }
@@ -7712,6 +8114,12 @@ only the jobs the caller started at this facility. `limit` defaults to 25.
   first, then by name. `current` is `false` once the membership, the staff
   record or the login has ended. `name` is `null` for a login that was
   deleted; the screen shows "Former staff member".
+- `name` is the name the member uses (the login's display name, else the
+  staff record's full name). `registeredName` is the staff record's full name
+  (trimmed; `null` when blank or once the login is deleted). A record names
+  the member by `registeredName`, or "<name> (registered as
+  <registeredName>)" when the two differ (rename B, the owner's decision of
+  7 December 2026; SX-6).
 - Only names are answered: no email, role, licence or account id.
 - Without `membershipIds`, at most 500 names; `complete` is `false` when
   there are more, and the screen then asks for the ids on its page with
@@ -8020,19 +8428,35 @@ current prescriptions for this medicine. Check them before you continue."
 What is compared: only this patient's prescriptions at this facility that
 the clinician may read under consent, and only current ones (draft, active
 or on hold, not ended before today in Lagos), at most 500, newest first.
-They match when the codes are the same (and the code systems are the same,
-or one is missing), or when the two name a medicine in common once
-numbers, units, dose form and anything in brackets are set aside
-(`matchedBy: name`). A strength ends the name of its medicine and a
-separator (`/`, `+`, `&`, `,`, "and", "with", "plus") starts the next, so a
-combination product names each of its medicines. A number is set aside on
-its own: the word after it is kept, and a name such as B12 or D3 keeps its
-digits. Examples: "Amoxicillin 500 mg capsules" and "amoxicillin 250mg"
-match; "Codeine 30 paracetamol 500" and "Paracetamol 1 g" match (both hold
-paracetamol); "Amoxicillin" and "Ampicillin" do not; "Vitamin B12 1000 mcg"
-and "Vitamin B6 50mg" do not; "Insulin 70/30 mixtard" and "Insulin" do not
-(words after the last strength with no separator before them belong to the
-medicine before it).
+They match when the codes are the same (and the code systems are the same, or
+one is missing), or when the two name a medicine in common once numbers,
+units, dose form and anything in brackets are set aside (`matchedBy: name`). A
+strength ends the name of its medicine and a separator (`/`, `+`, `&`, `,`,
+"and", "with", "plus") starts the next, so a combination product names each of
+its medicines. A hyphen between two words may join two medicines or belong to
+one name, so it is read both ways: the whole name as before (also with the
+hyphens inside words left out, so "Co-trimoxazole" and "Cotrimoxazole" match),
+and each part that names a medicine on its own. A part does when it has a word
+of at least 5 letters that is not a salt, a group, a form or a direction
+("sodium", "vitamin", "syringe", "daily"), is a metal with its salt ("ferrous
+sulphate"), or is a short name staff write (ORS, HCTZ, PCM and HIV
+abbreviations, for example; zinc beside ORS and INH beside another TB
+medicine). After a strength, in brackets or not, a part counts only with a
+strength of its own, so a form, a note or a maker does not ("40 mg pre-filled
+syringe", "120 mg/5 ml - after meals"), and the words between the strength and
+the hyphen are left out, as is half of a form ("Aspirin enteric-coated"); a
+strength may also come first ("Tab 500mg Paracetamol - Emzor"). Insulin ranges
+and pens name no medicine alone, so a short-acting and a long-acting insulin
+("Humulin-R", "Humulin-N") do not match. A word that is missing from these
+lists can only add a warning. A display that says 3TC names lamivudine as
+well. A number is set aside on its own: the word after it is kept, and a name
+such as B12 or D3 keeps its digits. Examples: "Amoxicillin 500 mg capsules"
+and "amoxicillin 250mg" match; "Codeine 30 paracetamol 500" and "Paracetamol 1
+g" match (both hold paracetamol); "Amoxicillin-clavulanic acid" and
+"Amoxicillin" match; "Co-trimoxazole" and "Co-amoxiclav" do not; "Amoxicillin"
+and "Ampicillin" do not; "Vitamin B12 1000 mcg" and "Vitamin B6 50mg" do not;
+"Insulin 70/30 mixtard" and "Insulin" do not (words after the last strength
+with no separator before them belong to the medicine before it).
 
 Refusals: `403 CONSENT_REQUIRED` when Identity refuses the read, or when the
 database does not allow this patient's records to be read here (so "no
@@ -8126,7 +8550,9 @@ migration and no new setting.
 
 ### `POST /api/v1/identity/patient-lookup`
 
-Body unchanged (`hid` in the body, never in a URL; `purpose`). Answers:
+Body unchanged (`hid` in the body, never in a URL; `purpose`). With ID-8b
+(0175), the `200` answer's `patient` also carries `mergedRecords` (see that
+section). Answers:
 
 | Case | Status | Body |
 | --- | --- | --- |
@@ -8610,7 +9036,7 @@ route that reads it today:
 | `allergies` | `ehr.note.read` | active recorded allergies (any facility, most serious first, `recordedHere`) and the patient's own allergy text, as the emergency read answers them | 200 |
 | `latestVitals` | `ehr.vital.read` | exactly the EHR-C3 answer (`facilityId`, `measures`) | 7 measures |
 | `recentVisits` | `ehr.encounter.read` | this facility's visits, newest first | 10 |
-| `openLabRequests` | `ehr.lab-request.read` | lab requests `active` or `on_hold`, newest first, each with `ownProgress` (ORD-3) | 50 |
+| `openLabRequests` | `ehr.lab-request.read` | lab requests `active` or `on_hold`, newest first, each with `ownProgress` (ORD-3) and `orderRoute` (below) | 50 |
 | `recentResults` | `lab.result.released.read` | the newest, by release time, of the released results the summary reads from Lab (see `complete` below) | 10 |
 
 Lists answer `{ "items": [...], "more": true | false }`; `more` says there
@@ -8633,6 +9059,15 @@ prescription, lab request and vital recorded in it; a diagnosis or allergy
 entered in error; a prescription or lab request entered in error, cancelled
 or completed.
 
+Each `openLabRequests` item carries `orderRoute`, its latest route to another
+laboratory, exactly as the visit's own list of lab requests answers it: the
+route's summary, `null` when it has none, and no field at all when the routes
+could not be read. So `ownProgress.status` `not_received` with `orderRoute`
+`null` on an `active` request means that no laboratory has it; without the
+field, a client must not say so. A route read that fails, or takes longer than
+2 seconds (for each joined record), never fails the chart, and is not listed in
+`leftOut`.
+
 Answer `200`:
 
 ```json
@@ -8648,7 +9083,7 @@ Answer `200`:
     "allergies": { "recorded": [{ "source": "recorded", "id": "<uuid>", "substance": "...", "reaction": "...", "severity": "severe", "recordedHere": true, "recordedOn": "..." }], "patientReported": { "source": "patient_reported", "allergies": null, "updatedAt": null } },
     "latestVitals": { "facilityId": "<uuid>", "measures": { "pulseBpm": { "value": 76, "recordedAt": "...", "vitalId": "<uuid>", "encounterId": "<uuid>", "corrected": false } } },
     "recentVisits": { "items": [{ "id": "<uuid>", "encounterNumber": "...", "encounterType": "ambulatory", "status": "in_progress", "startedAt": "...", "endedAt": null, "chiefComplaint": "...", "importedPaperRecords": false }], "more": false },
-    "openLabRequests": { "items": [{ "id": "<uuid>", "encounterId": "<uuid>", "testCodeSystem": "HID-LAB", "testCode": "MP-SMEAR", "testDisplay": "...", "priority": "routine", "status": "active", "specimenTypeCode": null, "clinicalInformation": null, "createdAt": "...", "ownProgress": { "status": "received", "receivedAt": "...", "collectedAt": null, "lastResultAt": null } }], "more": false },
+    "openLabRequests": { "items": [{ "id": "<uuid>", "encounterId": "<uuid>", "testCodeSystem": "HID-LAB", "testCode": "MP-SMEAR", "testDisplay": "...", "priority": "routine", "status": "active", "specimenTypeCode": null, "clinicalInformation": null, "createdAt": "...", "ownProgress": { "status": "received", "receivedAt": "...", "collectedAt": null, "lastResultAt": null }, "orderRoute": null }], "more": false },
     "recentResults": { "items": [{ "id": "<uuid>", "version": "...", "title": "...", "recordedAt": "...", "effectiveAt": "...", "fields": {} }], "more": false, "complete": true }
   },
   "leftOut": [
@@ -9029,7 +9464,10 @@ the owner ruled out. The NIN route and outreach and patient self sign-up are unc
 
 `GET identity/registration-capabilities` now answers
 `withoutNin: { enabled: true, phoneRequiredUnlessChild: true, reasons: [...] }` and
-`newPatientRegistrationRequiresNin: false`. No new setting or platform control.
+`newPatientRegistrationRequiresNin: false`. No new setting or platform control. `withoutNin.enabled` is `false` at a
+sealed demo or QA facility, whose desk the database refuses (403 `REGISTRATION_WITHOUT_NIN_NOT_AVAILABLE`, "This
+facility can't register patients without a NIN."); when that read fails it stays `true` and the database still
+decides.
 
 `POST identity/registration-cases/without-nin` (permission `identity.registration.write`, `Idempotency-Key` required)
 
@@ -10093,7 +10531,8 @@ amendment on #258, for the owner to confirm at signing.
   as 0136 left them.
 - **Not a staff role:** the codes are never offered for invitation, never
   granted at support's review and never added or removed through SX-4
-  (`STAFF_ROLES` and 0139's lists stay the five hospital roles; requests
+  (`STAFF_ROLES` and 0139's lists stay the five hospital roles, and since
+  CHW-1 (0176) the community health worker; requests
   naming them answer 400 `VALIDATION_FAILED`). A staff profile (the Staff
   page's `members[].roles`, support's staff view) lists them, and the
   website shows the labels above. Neither ever becomes the membership's own
@@ -11909,8 +12348,8 @@ exactly these fields:
 
 | Field | Rule |
 |---|---|
-| `role` | `doctor`, `nurse`, `lab`, `pharmacist` or `receptionist`, and one of the facility's invitable roles (`inviteOptions.roles` of `GET /identity/facility-staff`). |
-| `licenceBody`, `licenceNumber` | The role's own licence: MDCN (doctor), NMCN (nurse), MLSCN (lab), PCN (pharmacist), with a number of 3-100 characters. The front desk sends neither. Today's invitation rule. |
+| `role` | `doctor`, `nurse`, `lab`, `pharmacist`, `receptionist` or (CHW-1, 0176) `community_health_worker`, and one of the facility's invitable roles (`inviteOptions.roles` of `GET /identity/facility-staff`). While `COMMUNITY_HEALTH_WORKER_ENABLED` is off, `community_health_worker` is refused 400 `STAFF_INVITATION_ROLE_NOT_ALLOWED` before the password. |
+| `licenceBody`, `licenceNumber` | The role's own licence: MDCN (doctor), NMCN (nurse), MLSCN (lab), PCN (pharmacist), with a number of 3-100 characters. The front desk and the community health worker send neither. Today's invitation rule. |
 | `attested` | `true`: the administrator vouches for the licence. |
 | `reason` | 8-500 characters. |
 | `currentPassword` | 1-256 characters. |
@@ -11950,11 +12389,15 @@ platform administrator works).
 - Bodies as the administrator's, with no `currentPassword` and no
   `expectedVersion`. Add also needs `verificationMethod` for a licensed role:
   `regulator_register`, `in_person`, `officer_match`, `cac_registered_contact`
-  or `other`. The front desk sends none.
+  or `other`. The front desk and the community health worker send none.
 - Any facility. The roles allowed are those of the organisation's recorded
-  kinds (a hospital or clinic: all five; a laboratory: `lab` and
-  `receptionist`; a pharmacy: `pharmacist` and `receptionist`; none
-  recorded: a hospital). None at an outreach group's facility.
+  kinds (a hospital or clinic: all five, and since 0176 the community health
+  worker; a laboratory: `lab` and `receptionist`; a pharmacy: `pharmacist`
+  and `receptionist`; none recorded: a hospital). None at an outreach group's
+  facility (support's add answers 400 `STAFF_INVITATION_ROLE_NOT_ALLOWED`
+  there). The community health worker's add is refused (400
+  `STAFF_INVITATION_ROLE_NOT_ALLOWED`) while `COMMUNITY_HEALTH_WORKER_ENABLED`
+  is off; its remove never is.
 - Support may change a governed facility's administrator's membership (never
   the administrator roles themselves). At a self-signed-up facility the
   administrator's role is changed with
@@ -12106,6 +12549,257 @@ EXECUTE to the Identity runtime only. The idempotency keys are kept in
 accepts support's methods (with no attesting membership, review or
 invitation) and a new attestation text, `platform-staff-role-v1`.
 
+## CHW-1. The community health worker role (release J, migration 0176; not live until signed)
+
+Akos N-2 (the role table's Outreach row). Owner decision Q130 A (19 November
+2026): a new Outreach-only role for field health workers at hospitals and
+clinics, who register and screen people but never open the clinical record.
+The planned contract's "CHW-1" is the spec; this section is what is built, at
+the design note's recommended answers (hid-system #258, comment 7192282694).
+The owner answered on 7 December 2026 ("CHW defaults yes + safeguards yes";
+#258, the coordinator's comment 7484356710): items 1-5 of the note stand as
+built (see "The owner's answers" below), and outreach-api adds the
+volunteer's consent safeguards (see "Registration safeguards"). 0086's single
+"Change role" does not offer the role. Nothing changes for anyone until 0176
+is applied and `COMMUNITY_HEALTH_WORKER_ENABLED` is turned on.
+
+### The owner's answers (7 December 2026)
+
+The owner answered the design note's five questions with "CHW defaults yes".
+Each stands as built:
+
+1. No registration number is recorded.
+2. Export stays open to the role, as to volunteers (see "Export" below).
+3. At a hospital the role sees every campaign at its facility and the
+   facility's registrations with no campaign (name, phone, age, notes). The
+   owner, acting for the DPO, accepted this.
+4. A member who holds the role beside a clinical or front desk role (doctor,
+   clinician, nurse, receptionist) is refused on `outreach.` (no gate change).
+5. At a governed hospital, support adds the role to existing memberships
+   only; a new CHW-only person there first needs another role.
+
+### Registration safeguards (owner, 7 December 2026: "safeguards yes")
+
+outreach-api applies the outreach volunteer's consent checks to every
+registration (`POST /api/v1/outreach/registration-cases`) made by a
+membership that holds `community_health_worker`, alone or beside other
+roles, however it was given: invited as the role, or added through SX-4's
+add or support's add (`holdsCommunityHealthWorker`, `outreach-tenant.ts`).
+Holding the role means an active grant (`auth.account_roles`). The
+session's `roles` come from the membership's two role columns, which an
+add leaves alone, so a cashier or billing officer given the role keeps
+`roles: ["cashier"]` while holding the billing and outreach codes (which
+open `ehr.`, `migrate.` and `outreach.`; see "Sign-in and home"). Identity
+answers the grants in the facility's `grantedRoles` (see "Sign-in and
+home"), and outreach-api counts the role when either `roles` or
+`grantedRoles` names it:
+
+- A consent record (`consent`: `textVersion`, `language`, `method`) is
+  required: 422 `OUTREACH_CONSENT_REQUIRED` ("Read the notice to the person and
+  record how they agreed before registering them.").
+- For anyone under 18 (`ageYears` below 18), the parent's or guardian's name
+  (`consent.guardianName`) is required: 422
+  `OUTREACH_CONSENT_GUARDIAN_REQUIRED` ("This person is under 18. Enter the
+  name of the parent or guardian who agreed.").
+- Both are checked before anything is written. The consent row
+  (`outreach.registration_consents`) is written in the same transaction as
+  the registration, and the database checks the guardian's name again when it
+  writes the row (0115).
+- Nothing else of an outreach group's rules applies. The membership is not an
+  outreach group's (`isOutreachTenant` stays false): the campaign stays
+  optional at a hospital, notes keep the hospital's limit (2000 characters,
+  not the group's 1000), the group's refusal of a Health ID link does not
+  apply (Identity's patient authorization still decides), and
+  `GET /api/v1/outreach/registration-cases/campaigns/governance` answers
+  `organiserStatus: "not_outreach_group"`.
+- TypeScript only: the database does not require a consent row at a hospital
+  (0115's consent trigger acts only at an outreach group's facility), so
+  outreach-api is where this holds. 0176's sha256 does not move.
+- It needs this release's identity-api, which answers `grantedRoles`. Under
+  an older identity-api, outreach-api sees only `roles`, so a member given
+  the role beside another one would skip the checks. Both ship in release J
+  with `COMMUNITY_HEALTH_WORKER_ENABLED` off, and no one can be given the
+  role until the setting is on.
+- The Outreach website sends `consent` on every registration by such a
+  membership, as it does for a volunteer.
+
+### The role
+
+- Code `community_health_worker`, title "Community health worker" (the email's
+  word: "community health worker").
+- Permissions: exactly `outreach_volunteer`'s (0115): `outreach.campaign.read`,
+  `outreach.registration.read`, `outreach.registration.write`. No
+  `outreach.campaign.write`, no `identity.*`, `ehr.*`, `lab.*`, `pharmacy.*`,
+  `ocr.*`, `workforce.manage`, consent or break-glass code.
+- No licence, as the front desk: invitations, SX-4's add and support's add
+  carry no `licenceBody`, `licenceNumber` or `verificationMethod` (400
+  `VALIDATION_FAILED` when sent), and no licence attestation is written. No
+  registration number is recorded (the owner's item 1).
+- Granted only at a hospital's or clinic's facility. 0115's fence
+  (`identity.enforce_outreach_tenant_roles`, the trigger on
+  `auth.account_roles`) gains one rule: an active grant of the role at
+  platform scope, or at a facility whose organisation is recorded as neither
+  a hospital nor a clinic (`identity.organization_staff_kinds`, 0126: no kind
+  recorded counts as a hospital, Q91 A; `other` with `ehr` or `migrate` is a
+  hospital), is refused with P0001 `COMMUNITY_HEALTH_WORKER_ONLY_AT_HOSPITAL`.
+  At an outreach group's facility the fence's existing rule refuses it
+  (`OUTREACH_GROUP_ROLE_INVALID`); outreach groups keep `outreach_volunteer`.
+  A revocation always passes. Grants made earlier are not re-checked if the
+  organisation's recorded kinds change later.
+
+### How it is given
+
+- **Invitation** (`POST /api/v1/identity/staff-invitations`): `role:
+  "community_health_worker"`, no licence fields, at hospitals and clinics
+  only (`identity.staff_invitable_roles` lists it last for `hospital`,
+  `clinic` and `other` with `ehr` or `migrate`; never for `laboratory` or
+  `pharmacy`). The invitation email names "community health worker" and its
+  link opens on `outreach.` (notification-api's `staffSiteForRole`), where the
+  website serves the acceptance page (health, separate pull request).
+  Accepting creates the membership with the role in both role columns and no
+  licence attestation.
+- **SX-4's add and remove** (the administrator's and support's), with no
+  licence and no method. Support's list of a governed hospital's roles
+  (`identity.staff_role_change_roles`) includes it; a governed laboratory's or
+  pharmacy's does not. A member can be left holding it alone (remove the
+  other roles).
+- **Not** 0086's single "Change role" (`POST
+  /identity/facility-staff/:membershipId/role`): 400 `VALIDATION_FAILED`
+  (identity-api), and the database's change refuses it too (22023
+  `STAFF_INVITATION_INVALID`).
+- Support cannot create a new membership at a governed facility, so a new
+  CHW-only person there first needs another role (add CHW, then remove the
+  other role). The owner accepted this (item 5).
+
+### The setting `COMMUNITY_HEALTH_WORKER_ENABLED` (identity-api)
+
+`true` or `false` exactly (anything else refuses to start), default `false`.
+While it is off, even after 0176 applies:
+
+- `GET /identity/facility-staff` leaves `community_health_worker` out of
+  `inviteOptions.roles` (the database lists it; Identity filters it);
+- an invitation, SX-4's add or support's add naming it answers 400
+  `STAFF_INVITATION_ROLE_NOT_ALLOWED` ("This facility cannot invite that
+  role") before the password and the database; the administrator's add writes
+  its usual denied row;
+- removing the role is always allowed.
+
+Turn it on only once 0176 is applied and the website's screens for the role
+ship. In AWS it is `HID_COMMUNITY_HEALTH_WORKER_ENABLED` at synth time
+(`infra/aws`, `environmentSettingVariables`; passed to identity-api only,
+`false` unless `true` is given, anything else refuses to synthesize). With
+it on, `inviteOptions.roles` at a hospital ends with `{ "code":
+"community_health_worker", "licenceBody": null }`.
+
+### Sign-in and home
+
+- Section 53's gate, unchanged: a membership holding only the role is admitted
+  on `outreach.` and refused on `ehr.`, `lab.`, `pharmacy.` and `migrate.` with
+  403 `PRODUCT_NOT_AUTHORISED` ("This account isn't set up for this Health ID
+  product."); `actor.products` is `["outreach"]`. Held beside a clinical role
+  (doctor, clinician, nurse, receptionist), the membership is a hospital
+  clinical one and is refused on `outreach.` (the owner's item 4: no gate
+  change).
+- Held beside a billing role (cashier or billing_officer, 0157), the
+  membership is still a billing membership: the outreach codes do not count
+  as another job's for `billingMembership` (`product-gate.ts`). It keeps the
+  billing sites (`ehr.` and `migrate.` at a hospital or clinic) and the role
+  adds `outreach.`: `actor.products` is `["ehr", "migrate", "outreach"]`.
+- Session roles come from `membership_role` and `app_role`: a member invited
+  as, or left with only, the community health worker has it there; one who
+  was given it beside another role through SX-4 (or support's add) does not,
+  until a remove moves the columns (SX-4). The permissions come from every
+  active grant, so such a member holds the role's codes all the same.
+- So each facility in the session also carries `grantedRoles`: the role
+  codes of the membership's active facility grants (`auth.account_roles`),
+  sorted, once each. It is present only when a grant holds a role that
+  `roles` does not, so every other membership answers exactly as before.
+  For example, a cashier given the role answers `roles: ["cashier"]` and
+  `grantedRoles: ["cashier", "community_health_worker"]`. The staff context
+  reads it with one lateral read per membership (by the partial unique
+  index on membership and role). `POST /identity/outreach/authorize`
+  answers the same actor, and outreach-api reads `grantedRoles` for the
+  registration safeguards.
+- SX-1's `modules`: `outreach` only (shown; using it in full needs
+  `outreach.campaign.write`, which the role does not hold). Home opens on
+  Outreach. The role-matrix fixture has a "Community health worker" column.
+
+### What it can and cannot do on Outreach (as served; corrections to the planned contract)
+
+- It sees **every campaign at its facility** (`outreach_campaigns_read` needs
+  only `outreach.campaign.read`), not only the campaigns it belongs to.
+- It sees and registers into its campaigns, and it also sees the facility's
+  **registrations with no campaign** (0045 and 0121's row rule admits
+  `campaign_id` null; campaigns are optional at a hospital). The owner, acting
+  for the DPO, accepted this (item 3).
+- Every registration it makes carries a consent record, and a guardian's name
+  for anyone under 18 (see "Registration safeguards").
+- Registering into a campaign it is a member of works without
+  `outreach.campaign.write`, through 0115's `outreach_campaigns_member_lock`
+  policy, as for volunteers.
+- **Export:** `POST /outreach/registration-cases/exports` needs only
+  `outreach.registration.read`, so the role can record an export, as a
+  volunteer can (the owner's item 2; closing it would also close it to
+  volunteers).
+- It cannot create, open, close or manage a campaign; link a registration to
+  an existing patient (Identity's patient authorization); create a Health ID
+  through Outreach at a hospital (0119 refuses groups that are not outreach
+  groups); search patients, register at the desk, check in, open a chart,
+  request access or use emergency access.
+- Campaign admins may add it with any member role, `admin` included (section
+  40).
+
+### Errors it meets
+
+| HTTP | Code | Detail | When |
+|---|---|---|---|
+| 400 | `STAFF_INVITATION_ROLE_NOT_ALLOWED` | This facility cannot invite that role | At a laboratory or pharmacy; support's add at an outreach group; anywhere while the setting is off |
+| 400 | `VALIDATION_FAILED` | One or more request fields are invalid. | Licence fields or a method sent; the single "Change role" |
+| 403 | `PRODUCT_NOT_AUTHORISED` | This account isn't set up for this Health ID product. | On `ehr.`, `lab.`, `pharmacy.` or `migrate.` |
+| 403 | `PERMISSION_DENIED` | Required permission is missing (route guard) / Staff management is not permitted | Any non-Outreach route, including an invitation or SX-4 add at an outreach group (organisers and volunteers hold no `workforce.manage`) |
+| 403 | `OUTREACH_CAMPAIGN_ADMIN_REQUIRED` | (today's, section 40) | Managing a campaign |
+| 404 | `OUTREACH_REGISTRATION_NOT_FOUND` | (today's, section 48) | Another campaign's registration |
+| 422 | `OUTREACH_CONSENT_REQUIRED` | Read the notice to the person and record how they agreed before registering them. | A registration with no `consent` (the safeguards) |
+| 422 | `OUTREACH_CONSENT_GUARDIAN_REQUIRED` | This person is under 18. Enter the name of the parent or guardian who agreed. | Under 18 with no `consent.guardianName` (the safeguards; the database also refuses it when writing the consent row) |
+
+### Database (0176)
+
+- One `auth.roles` row, three `auth.role_permissions` rows, and 4 audit rows
+  as the system actor (`auth.role.add` and three `auth.role-permission.add`,
+  correlation `0176-community-health-worker-role`, source `hid-0176`).
+- The fence's one rule (above).
+- `identity.staff_invitable_roles` and six role functions
+  (`staff_invitation_fields_valid`, `attach_invited_member`,
+  `add_facility_staff_role`, `remove_facility_staff_role`,
+  `admin_add_facility_staff_role`, `admin_remove_facility_staff_role`):
+  CREATE OR REPLACE from their current definitions with the role added to the
+  invitable list and to the front desk's unlicensed group; owner, grants,
+  SECURITY DEFINER and `search_path` unchanged. Tolerant of Billing's 0162 and
+  Dental's 0194 (applies before or after them; 0162 as cut on its branch
+  refuses after 0176, as it does after 0194). The tolerance is bounded: each
+  role another lane appended must be named by the invitation role check
+  after the front desk, be an active role, and not be a role of 0001-0153 or
+  a platform, outreach or organisation administrator role; every role in a
+  no-licence list must have no licence body; grants are pinned with their
+  grant option and grantor. Anything else refuses (55000), nothing applied.
+- A table change (the planned contract said none):
+  `identity.staff_invitations`' `staff_invitations_role_code_check` and
+  `staff_invitations_licence_ck` are replaced (the role added; no licence),
+  NOT VALID then validated, under ACCESS EXCLUSIVE for milliseconds.
+- No new function or grant: `runtime-grants.sql` is unchanged.
+- No existing member is changed.
+
+### Release order
+
+Deploy identity-api with CHW-1 (setting off) and notification-api with CHW-1
+before applying 0176, so that the role is never offered by an identity-api
+that does not know it. The coordinator's answer of 7 December 2026: this
+pull request's identity-api and notification-api ship in the same release as
+0176, with the setting off. Quality's 0198 gives `quality.incident.report` to every
+active role in `staff_invitable_roles('hospital', 'ehr')` not in its
+`v_never`; if 0198 applies after 0176, `community_health_worker` must be added
+to `v_never` or it gains a fourth code (open).
+
 ## SX-8. Keep the open patient across a reload (Release B, migration 0140; not live until signed)
 
 Akos P1-2. The owner's default "Open patient remembered for 8 hours" applies.
@@ -12193,7 +12887,8 @@ Safe to repeat.
 ```
 
 The card has a 0132 search card's fields, with no full Health ID and no
-`matchRef`. It is shown only after the access check allows the patient, and it
+`matchRef` (with ID-8b, 0175, also `mergedRecords`: see that section). It is
+shown only after the access check allows the patient, and it
 is read as the member at the reported facility with the stored purpose, only
 while `identity.has_active_consent_grant` allows it for `read_records`: the
 access check's own test, so the card and the decision agree (0131's
@@ -12460,8 +13155,10 @@ works), and one sent with a different `since` is 400 `INVALID_CURSOR`.
   once per patient and kind, at most 6 at once across the page, within the
   same 4 seconds; each patient that answered by then keeps its answer, so
   one slow or stalled patient is `unknown` alone. A draft is `not_received`.
-- `orderRoute`: the order's route summary (sections 21-24), `null` when it
-  was read and there is none, and left out when it could not be read.
+- `orderRoute`: the order's route summary (sections 21-24), `null` when it was
+  read and there is none, and left out when it could not be read. One read
+  takes at most 2 seconds, and a page starts none once its reads have taken 4
+  seconds together.
 - `patient`: the waiting-list card (EHR-C7); never a full Health ID.
 - **Access ended:** a row is listed only while the member may read that
   patient's records now for direct care (a consent grant, 0131's own-facility
@@ -14406,8 +15103,18 @@ cancel), and the patient's money beyond what the live lines still need is its
 while a refund is due the work item's `bill` keeps `dispensingReversed: true`
 with `refundDueKobo` ("Refund due"). Own pharmacy
 work items (list and read) gain `bill` and `stock` when the facility uses
-billing (nothing otherwise, as before). Lab specimen collection answers 409
-`PAYMENT_REQUIRED` or `PAYMENT_PENDING_CHECK` with pay-before on for lab (from
+billing (nothing otherwise, as before). Lab work items (`GET /lab/work-items`
+and `GET /lab/work-items/:id`, own and route-backed) gain the same `bill`
+badge (`{billId, status, dueKobo, pendingCheckKobo, dispensingReversed,
+refundDueKobo, deferred, receiptNumber}`, from
+`commercial.work_item_bills('lab', ids)` in a savepoint of the read's own
+transaction; it names no patient and writes no audit row), only when the work
+item has a live bill line: absent means "Not billed", or billing is not set up
+or cannot be read, and the list or read answers as before (owner decision 3A,
+2 December 2026). This facility's own tests get a line (0162), and from 0189 so
+does a route-backed test (the 3A follow-up for referred tests: below). Lab
+specimen collection answers 409 `PAYMENT_REQUIRED` or
+`PAYMENT_PENDING_CHECK` with pay-before on for lab (from
 0189 never for a referred test marked other than routine, nor for one whose
 bill the referring facility pays, or an HMO with its cover recorded on the
 test's line: below). The
@@ -14983,6 +15690,1030 @@ board: "Do not show this board on a screen patients or visitors can see." Show "
 where a patient card shows NIN status. Before go-live keep the sample board at the demo facilities only, with its
 banner, and send nothing.
 
+## ID-8a. Merge requests and the review list (release J, migration 0174; not live until signed)
+
+Akos P0-4 and the duplicate risk of P0-1. The planned contract's "ID-8"
+(docs/EHR_PLANNED_CONTRACT.md) is the spec; this section is what ID-8a builds:
+routes 1, 2, 3, 5 and 6. Routes 4 (approve) and 7 (undo) are ID-8b's (0175, the
+next section: a merge links the two records) and answer 503
+`MERGE_UNAVAILABLE` while `PATIENT_MERGE_APPROVE_ENABLED` is off.
+Owner decision Q127 A applies: one member asks and another decides; the source
+is an unknown or NIN Not Verified record that nobody signs in to, made at this
+facility; the target is an active standard record on the same side of the
+seals. In ID-8a nothing moves and no record changes: a member asks, an approver
+refuses, the asker cancels.
+
+### Setting
+
+`PATIENT_MERGE_REQUESTS_ENABLED` (Identity; `true` or `false`, default
+`false`; any other value refuses to boot). While it is `false` every route
+below answers a plain 404 before any guard (as an Identity without the routes).
+With it `true`, Identity starts only on a definite answer that the runtime may
+execute each of 0174's five functions, so a deploy made before 0174 (or before
+its grants) rolls back. A start-up read that fails is tried 5 times, 2 seconds
+apart; with still no answer Identity refuses to start. In AWS it is synthesized
+from `HID_PATIENT_MERGE_REQUESTS_ENABLED` (`true` or `false`, default `false`;
+any other value refuses to synthesize), passed to identity-api only.
+
+### Routes
+
+All under `/api/v1/identity/patient-merges`, with `X-Facility-Id`. POST bodies
+carry `purpose: "healthcare-operations"`; GETs send
+`X-Purpose-Of-Use: healthcare-operations` (else 400 `PURPOSE_OF_USE_REQUIRED`).
+Every POST needs `Idempotency-Key` (else 400 `IDEMPOTENCY_KEY_REQUIRED`); the
+same key with the same body answers the stored request again with
+`replayed: true` (200); with another body, or the same key at another facility,
+or on another merge request, 409 `IDEMPOTENCY_KEY_REUSED`.
+
+**1. `POST /api/v1/identity/patient-merges`**: ask for a merge. Permission
+`identity.registration.write`.
+
+```json
+{ "sourcePatientId": "uuid", "targetMatchRef": "psr_...",
+  "reason": "Identified on 19 Nov; her own record found by full name and date of birth.",
+  "purpose": "healthcare-operations" }
+```
+
+- `sourcePatientId`: this facility's own record, active: an unknown record
+  (ID-7) made here whose status is open, in review or identified, or a desk
+  record (ID-2) made here (its registration case at this facility, no NIN
+  evidence, approved as a new identity, the patient registered by the desk).
+  Anything else, a missing patient included, is 404 `PATIENT_NOT_FOUND`
+  (Q100 B). It must also be NIN Not Verified (no verified, unrevoked NIN) and
+  signed in to by nobody: no login (`account_id`; both enrolment paths, staff
+  0032 and public 0051, set it in the same transaction, and nothing clears it)
+  and no open outreach Health ID claim (an unclaimed code, not invalidated,
+  not expired). Else 409 `MERGE_SOURCE_NOT_ALLOWED`. The enrolment tables are
+  not read directly: their row-level security lets the owner read staff
+  enrolments only at the session's facility and only for an approver, and
+  public enrolments only in Identity's own sign-up session, so a direct read
+  would answer a desk member and an approver differently.
+- `targetMatchRef`: a card's matchRef from this member's own standard search
+  (0132) at this facility in the last 10 minutes. The search runs under
+  `direct-care` and the request under `healthcare-operations`: 0174 reads the
+  ref with the purpose `direct-care` named, never the session's (0132's
+  resolver answers only a ref of the session's purpose). An empty ref or one
+  over 200 characters is 400 `VALIDATION_FAILED`; any other ref that does not
+  resolve (another member's, an expired one, an emergency search's, a
+  malformed one) is 403 `MERGE_SEARCH_FIRST` (one answer for all). The source
+  itself is 409
+  `MERGE_SAME_RECORD`; a target that is not active, is an unknown record, or
+  is across the seals (sealed demo or sealed QA, compared with the source and
+  with the facility) is 409 `MERGE_TARGET_NOT_ALLOWED`. The target is never
+  given as a Health ID or a patient id.
+- `reason`: 8-500 characters, trimmed.
+- One open request per source: another is 409 `MERGE_ALREADY_OPEN`, until the
+  open one is refused or cancelled.
+
+Answer `201` (`200` with `replayed: true` for a replay):
+
+```json
+{ "mergeId": "uuid", "status": "requested", "version": 1, "requestedAt": "2026-11-27T10:00:00.123Z",
+  "reason": "Identified on 19 Nov; her own record found by full name and date of birth.",
+  "requestedByMe": true, "sourceStillAllowed": true,
+  "decidedAt": null, "decisionReason": null, "cancelledAt": null,
+  "source": { "patientId": "uuid", "fullName": "Unknown patient U-0007", "sex": "male", "dateOfBirth": "1991-07-01",
+              "dateOfBirthEstimated": true, "healthIdLast4": "QX7P", "ninStatus": "not_verified", "recordKind": "unknown" },
+  "target": { "fullName": "Musa Bello", "sex": "male", "dateOfBirth": "1990-03-14",
+              "healthIdLast4": "AB12", "ninStatus": "verified", "recordKind": "standard" },
+  "moves": { "visits": 2, "notes": 3, "vitals": 5, "diagnoses": 1, "prescriptions": 2,
+             "labRequests": 1, "documents": 0, "allergies": 0 },
+  "replayed": false }
+```
+
+- The target card is the search card's fields: no `patientId` and no clinical
+  counts.
+- `moves` counts the source's rows only, read live on every answer: visits of
+  every status at any facility, notes, recorded vitals (vitals entered in
+  error are hidden from every reader by 0142 and not counted), diagnoses,
+  prescriptions, lab requests, documents and recorded allergies. All eight
+  are counted (each of the seven clinical tables has 0145's marker-gated owner
+  read; the visits 0131's owner read). Notes and vitals are counted through
+  the source's visits (every note and vital belongs to one visit of its
+  patient), so a count reads the source's own rows by index, never the whole
+  table. **They are EHR rows only:** lab results, dispensings, imported
+  records, waiting-list and OCR rows are not counted. Under ID-8b nothing
+  moves: the counts are the source's EHR rows that the link brings into the
+  kept record's chart (the name `moves` is kept).
+- **Added to the plan's shape:** `reason` (the asker's), `requestedByMe` (so
+  the approver's screen can hide Refuse and Approve on its own requests),
+  `sourceStillAllowed` (while `requested`: whether the source still meets the
+  rule; false once it has gained a verified NIN, a login or an open claim;
+  `null` once decided), `decidedAt`, `decisionReason` (a refusal's reason),
+  `cancelledAt`. `mergedAt` and `undoUntil` appear only once the request is
+  `merged` or `undone` (ID-8b). `grantsClosed` and `requestsClosed` appear
+  only on approve's and undo's answers (ID-8b).
+
+**2. `GET /api/v1/identity/patient-merges?view=mine|facility&status=requested|merged|undone|refused|cancelled&limit=1..100&cursor=`**
+
+- `view` is required. `mine` (`identity.registration.write`): this account's
+  requests at this facility. `facility` (`identity.registration.approve`):
+  every request at this facility. Without the permission: 403
+  `PERMISSION_DENIED`.
+- Newest first; `limit` defaults to 25. `nextCursor` (opaque) pages by the
+  request time and id; `null` at the end.
+- Answer: `{ "items": [ <the answer above, without replayed> ], "nextCursor": "..." | null }`.
+
+**3. `GET /api/v1/identity/patient-merges/:mergeId`**: one request, for the
+member who asked (`identity.registration.write`) or an approver at this
+facility (`identity.registration.approve`). A member with neither permission:
+403 `PERMISSION_DENIED`. A member with one of them who may not see the
+request (another desk member's request, another facility's, or a missing
+one): 404 `MERGE_NOT_FOUND`.
+
+**4. `POST /api/v1/identity/patient-merges/:mergeId/approve`** (ID-8b):
+`identity.registration.approve`, body `{ "expectedVersion": 1, "purpose":
+"healthcare-operations" }`, `Idempotency-Key`. See ID-8b below; while
+`PATIENT_MERGE_APPROVE_ENABLED` is off it answers 503 `MERGE_UNAVAILABLE`, with
+a denied audit row.
+
+**5. `POST /api/v1/identity/patient-merges/:mergeId/refuse`**: an approver
+(`identity.registration.approve`) refuses. Body `{ "expectedVersion": 1,
+"reason": "8-500 characters", "purpose": "healthcare-operations" }`. Answer 200:
+the request with `status: "refused"`, the version plus one, `decidedAt` and
+`decisionReason`, and `replayed`.
+- The member who asked: 403 `MERGE_SECOND_PERSON_REQUIRED` (Q127 A).
+- Not `requested`: 409 `MERGE_ALREADY_DECIDED`.
+- Another version: 412 `VERSION_CONFLICT`.
+
+**6. `POST /api/v1/identity/patient-merges/:mergeId/cancel`**: the member who
+asked (`identity.registration.write`) withdraws it. Body `{ "expectedVersion":
+1, "purpose": "healthcare-operations" }`. Answer 200: `status: "cancelled"`,
+the version plus one, `cancelledAt`, `replayed`. An approver who did not ask:
+403 `PERMISSION_DENIED`; another member: 404 `MERGE_NOT_FOUND`; not
+`requested`: 409 `MERGE_ALREADY_DECIDED`; another version: 412
+`VERSION_CONFLICT`.
+
+**7. `POST /api/v1/identity/patient-merges/:mergeId/undo`** (ID-8b):
+`identity.registration.approve`, body `{ "expectedVersion", "reason" (8-500),
+"purpose" }`, `Idempotency-Key`. See ID-8b below; while
+`PATIENT_MERGE_APPROVE_ENABLED` is off it answers 503 `MERGE_UNAVAILABLE`, with
+a denied audit row.
+
+### Errors
+
+| HTTP | Code | Message |
+|---|---|---|
+| 400 | `VALIDATION_FAILED`, `PURPOSE_OF_USE_REQUIRED`, `IDEMPOTENCY_KEY_REQUIRED` | as ID-6 |
+| 403 | `PERMISSION_DENIED` | "You do not have permission to do this." |
+| 403 | `MERGE_SECOND_PERSON_REQUIRED` | "Another approver must approve this. You asked for this merge." |
+| 403 | `MERGE_SEARCH_FIRST` | "Search for the right record first, then ask to merge. A search result can be used for 10 minutes." |
+| 404 | `MERGE_NOT_FOUND` | "No merge request of this facility matches." |
+| 404 | `PATIENT_NOT_FOUND` | "No such patient." |
+| 409 | `MERGE_SOURCE_NOT_ALLOWED` | "Only an unknown or NIN Not Verified record that nobody signs in to can be merged into another." |
+| 409 | `MERGE_SAME_RECORD` | "These are the same record." |
+| 409 | `MERGE_TARGET_NOT_ALLOWED` | "This record cannot receive a merge." |
+| 409 | `MERGE_ALREADY_OPEN` | "There is already a merge request for this record." |
+| 409 | `MERGE_ALREADY_DECIDED` | "This merge request has already been decided." |
+| 409 | `IDEMPOTENCY_KEY_REUSED` | "This request was already sent with different details. Please reload and try again." |
+| 412 | `VERSION_CONFLICT` | "Someone else changed this merge request. Reload it and try again." |
+| 503 | `MERGE_UNAVAILABLE` | the code only: like every 5xx, the problem's `detail` is Identity's generic "The service could not complete the request." (a database without 0174, any other database failure, and approve and undo while `PATIENT_MERGE_APPROVE_ENABLED` is off) |
+
+Approve's and undo's own codes are in ID-8b's section.
+`MERGE_SOURCE_HAS_OPEN_ROUTED_ORDER` is dropped: under the link nothing moves,
+so another facility's open work never changes patient under it.
+
+### Audit
+
+- 0174 writes, in the request's transaction: `identity.patient-merge.request`,
+  `.read`, `.refuse` and `.cancel`, one row per call, replays included
+  (`replayed: true`). `patient_id` is the source, the resource the merge, and
+  `details` hold `mergeId`, `targetPatientId`, the `moves` counts and the
+  outcome or status. The typed reason (the asker's or the refusal's) is the
+  row's `reason`.
+- Identity writes `identity.patient-merge.list` (the view, the status, the
+  count, the merge ids) and one `identity.patient-merge.list.shown` per
+  patient shown: one naming the source (the target's id in details) and one
+  naming the target (the source's id in details), in the list's transaction.
+  A read of one request names both patients the same way: 0174's `.read` row
+  names the source, and Identity writes one `identity.patient-merge.read.shown`
+  naming the target (the source's id in details), in the read's transaction.
+  A refused read writes neither.
+- Every refusal the database answers, plus approve and undo, writes one
+  denied row from Identity, with the refusal's code. A request Identity
+  refuses before the database writes no `identity.patient-merge.*` row: a
+  missing permission is the guard's `security.authorization` denied row, and
+  a missing header, key or field the interceptor's `api.*` failure row.
+  When the caller may see the request, the database names the merge and both
+  patients (the source as the row's patient, the target's id in details);
+  otherwise only the ids the caller sent (`requestedSourcePatientId` in
+  details, never as the row's patient). While `PATIENT_MERGE_APPROVE_ENABLED`
+  is off, approve and undo write a denied row with `MERGE_UNAVAILABLE`.
+- No row holds a name, date of birth, phone or Health ID.
+
+### Database (0174)
+
+- `identity.patient_merges`: one row per request (facility, source and
+  target with foreign keys `ON DELETE RESTRICT`, so both are on the "kept"
+  side of any merge; the asker and decider by the membership's
+  `(id, facility_id, account_id)`; reason; status; version; decision; cancel;
+  the key and SHA-256 of each command). `merged_at`, `undo_until`
+  (`merged_at` + 30 days), `undone_*`, `undo_reason` and the undo key are
+  reserved for ID-8b and null in 0174, and the status CHECK already admits
+  `merged` and `undone` with their shapes, so 0175 needs no ALTER TABLE here.
+  Row-level security on with no policy; no runtime role has any privilege on
+  it.
+- Five SECURITY DEFINER functions, EXECUTE to `hid_identity_runtime` only:
+  `identity.request_patient_merge`, `list_patient_merges`,
+  `read_patient_merge`, `refuse_patient_merge`, `cancel_patient_merge`
+  (runtime-grants.sql carries the same block). Six helpers no role may
+  execute, among them `identity.patient_merge_source_state` (the source rule,
+  which ID-8b re-checks under its locks) and `identity.patient_merge_target`
+  (the ref read with `direct-care`).
+- Locks: SHARE ROW EXCLUSIVE on `identity.patients` and
+  `identity.staff_facility_memberships` (readers go on) and ACCESS SHARE on
+  `identity.patient_search_refs` (whose CHECKs it reads; only an ACCESS
+  EXCLUSIVE waits), each NOWAIT; no clinical table is locked or changed, not
+  even for a moment: the pinned policies are read without opening their
+  tables, and the migrations suite applies 0174 while another session holds
+  every `ehr.`, `lab.` and `pharmacy.` table in ACCESS EXCLUSIVE. The counts
+  reuse 0145's marker-gated policies, which 0174 pins and does not change.
+
+### Corrections to the planned contract (design note on #258, part ID-8a)
+
+- **ID-7 is migration 0145**, not 0146 (0146 is the document guard).
+- **`identity.patients.merged_into_patient_id` is not added:** that would be
+  an ALTER of `identity.patients` against 0145 D1. The link lives in
+  `identity.patient_merges` (ID-8b decides finally).
+- **The source rule** is the one above: this facility's unknown record (open,
+  in review or identified) or 0130 desk record, not 0131's wider
+  "registered here", which also holds NIN and linked cases.
+- **"No enrolment in progress"** names no table or state in the schema; it is
+  built as: no login (which both enrolment paths set in the same transaction
+  as their row) and no open outreach Health ID claim. The enrolment tables
+  themselves are not read: under their row-level security the owner sees
+  staff enrolments only at the session's facility and only for an approver,
+  and public enrolments only in Identity's sign-up session.
+- **The matchRef pairing:** 0132's `resolvePatientMatchRef` cannot resolve a
+  `direct-care` ref under `healthcare-operations` (the resolver requires the
+  session's purpose), so 0174 reads the ref itself with `direct-care` named.
+- **For ID-8b (0175), superseded by the link:** `identity.unknown_patients_identified_ck`
+  (0145) refuses status `merged` for a record that was never identified, but
+  0175 does not change that CHECK or set `identity.unknown_patients.status`:
+  a merged unknown record is read from `identity.patient_merges`, and 0175
+  guards 0145's list, identify and decide instead (relaxing the CHECK would
+  take ACCESS EXCLUSIVE on `identity.unknown_patients` and make undo inexact).
+  The plan's "already a value in the CHECK" holds for `identity.patients`
+  (`0002_auth_and_canonical_identity.sql` line 180), whose status 0175 sets.
+
+## ID-8b. A merge links two records: approve and undo (release J, migration 0175; not live until signed)
+
+Owner decision of 1 December 2026: "link with Ola's condition" (Rahman's
+design note on #258, part ID-8b). **Nothing moves.** Every row stays on the
+record it was written on (the source). Approve turns 0174's
+`identity.patient_merges` row into a live link (status `merged`); undo, within
+30 days, unlinks it (status `undone`). Staff reads of the kept record (the
+target) then include the source's rows, and say so. The owner accepted the
+note's answers Q1 and Q4 to Q9, and they are what is built:
+
+- **Q1:** the kept record's chart may correct the source's existing rows by
+  five named state changes only: stop or hold a medicine, mark an allergy or
+  a diagnosis entered in error, cancel an open lab request, end the source's
+  visit (see "Corrections from the kept record").
+- **Q3:** the patient's own portal shows no linked rows; only the two
+  access-log entries below.
+- **Q4:** approve refuses a source still in care (`MERGE_SOURCE_IN_CARE`,
+  naming what is open) and closes nothing.
+- **Q5:** the source's pending access requests become `expired`.
+- **Q6:** any approver at the merge's facility may undo, with a typed reason;
+  a legal hold does not block undo.
+- **Q7:** order routes do not follow the link.
+- **Q8:** approve's answer counts the grants it ended; the source's treating
+  team gets a basis for the kept record as usual.
+- **Q9:** notices name the kept record; bills stay on the source. ORD-11's
+  order notices are not on this base, so 0175 leaves notices as they are
+  (see "Known limits").
+
+**Q10 is decided, A** (owner, #258 7328240646): "ID-8b Q10 A: after approve,
+the facility's own lab and pharmacy keep working on their existing items for
+the merged record; no new items on it." 0175 builds it (see "Own lab and
+pharmacy work" under "What the link does"), with the deny directives of both
+records applying to that work, as they apply to the chart's reads.
+
+The ID-8a section above still holds for routes 1, 2, 3, 5 and 6, the
+answer's shape, the list's audit rows and 0174's table.
+
+### Setting
+
+`PATIENT_MERGE_APPROVE_ENABLED` (Identity; `true` or `false`, default
+`false`; any other value refuses to boot). While it is `false`, approve and
+undo answer 503 `MERGE_UNAVAILABLE` with a denied audit row, as in ID-8a, and
+call nothing. With it `true` (and `PATIENT_MERGE_REQUESTS_ENABLED` `true`),
+Identity starts only on a definite answer that the runtime may execute 0174's
+five functions and `identity.approve_patient_merge(uuid,bigint,text,text)`
+and `identity.undo_patient_merge(uuid,bigint,text,text,text)`; a missing one
+names 0175 and the setting, and the deploy rolls back. It does nothing while
+`PATIENT_MERGE_REQUESTS_ENABLED` is `false` (every merge route answers 404).
+In AWS it is synthesized from `HID_PATIENT_MERGE_APPROVE_ENABLED` (`true` or
+`false`, default `false`; any other value refuses to synthesize), passed to
+identity-api only.
+
+It is turned on **last**. The release order (the note, section 4):
+
+1. 0174.
+2. The files that pin a body 0175 replaces, before 0175:
+   - Emergency's 0163 and 0164 (release I, the ED board; 0163 pins
+     `identity.decide_unknown_patient`) come before 0175 by number.
+   - ORD-11's order notices (#345, not released, to be numbered from 0165)
+     pin 0104's gate. They apply before 0175, or are re-pinned to 0175's
+     gate.
+   - Applied after 0175, either file refuses with 55000 and applies nothing.
+3. 0175, inert until a merge is approved.
+4. The EHR, Lab, Pharmacy and Identity images, inert while there are no
+   merges.
+5. Both suites green on the integrated build and on the live images, every
+   Ola case included (the Q10 A cases among them), and the gate's extra
+   lookup measured under load.
+6. This setting. It may be switched on once those cases pass; it stays
+   `false` by default.
+
+### Routes
+
+**4. `POST /api/v1/identity/patient-merges/:mergeId/approve`**: an approver
+(`identity.registration.approve`) links the source to the kept record. Never
+the member who asked (Q127 A). Body `{ "expectedVersion": 1, "purpose":
+"healthcare-operations" }`, `Idempotency-Key`. Answer 200 (a replay: the
+same, with `replayed: true`):
+
+```json
+{ "mergeId": "uuid", "status": "merged", "version": 2, "requestedAt": "2026-11-27T10:00:00.123Z",
+  "reason": "Identified on 19 Nov; her own record found by full name and date of birth.",
+  "requestedByMe": false, "sourceStillAllowed": null,
+  "decidedAt": "2026-12-01T10:00:00.000Z", "decisionReason": null, "cancelledAt": null,
+  "mergedAt": "2026-12-01T10:00:00.000Z", "undoUntil": "2026-12-31T10:00:00.000Z",
+  "source": { "patientId": "uuid", "fullName": "Unknown patient U-0007", "sex": "male", "dateOfBirth": "1991-07-01",
+              "dateOfBirthEstimated": true, "healthIdLast4": "QX7P", "ninStatus": "not_verified", "recordKind": "unknown" },
+  "target": { "fullName": "Musa Bello", "sex": "male", "dateOfBirth": "1990-03-14",
+              "healthIdLast4": "AB12", "ninStatus": "verified", "recordKind": "standard" },
+  "moves": { "visits": 2, "notes": 3, "vitals": 5, "diagnoses": 1, "prescriptions": 2,
+             "labRequests": 1, "documents": 0, "allergies": 0 },
+  "grantsClosed": 3, "requestsClosed": 1,
+  "ordersInWork": [
+    { "kind": "lab", "orderId": "uuid", "workItemId": "uuid", "facilityId": "uuid", "requestedByAccountId": "uuid" }],
+  "ordersInWorkCount": 1, "replayed": false }
+```
+
+- The target is answered as the search card only: never its patient id, in
+  an answer or a problem body.
+- `grantsClosed`: the source's grants approve ended, at any facility
+  (consent, own-facility, break-glass). `requestsClosed`: its pending access
+  requests approve expired. Both are counts only (Q8).
+- `ordersInWork` (S3 of Ola's review): the source's own orders that can
+  still send a notice to the doctor who asked for them. They are every own
+  lab item of the source (a result can still be released or corrected) and
+  every own pharmacy claim of the source that is not released (a reversal
+  can still come). Each entry is `kind` (`lab` or `pharmacy`), `orderId`
+  (the lab request or prescription), `workItemId`, `facilityId` and
+  `requestedByAccountId` (the lab item's requester, or the prescription's
+  maker: whom ORD-11 notifies; `null` when the database holds none).
+  `ordersInWorkCount` is how many there are.
+  - Approve ends those doctors' grants on the source, so a notice about such
+    an order shows "access ended" until they hold a basis on the kept
+    record. The desk arranges that basis (Q8) before results come back. The
+    notice then names the kept record (ORD-11, Q9).
+  - A replay reads the orders again, as they are then.
+- `undoUntil` is `mergedAt` + 30 days.
+- **Locks, in this order:** the source's unknown-record row (when it has
+  one); 0174's key for the source; both records' allergy keys (the keys
+  ehr-api's allergy check takes); last, both `identity.patients` rows in UUID
+  order, the source `FOR UPDATE` and the kept record `FOR NO KEY UPDATE`.
+  - A transaction that has already written a row naming the source (a
+    waiting-list entry, a grant, an access request, a clinical row) ends
+    before approve reads anything: approve waits for it, then sees its row.
+  - One that writes such a row later waits until approve commits.
+  - The kept record's own writes are not held up.
+  - **Not deadlock-free (known residual).** An ehr-api create on the source
+    (an allergy, or a prescription through its allergy check) inserts its
+    idempotency key row first, and that row's foreign key takes KEY SHARE on
+    the source's `identity.patients` row; only then does it take the allergy
+    key. Racing approve, the create can hold KEY SHARE and wait for the
+    allergy key while approve holds the key and waits for `FOR UPDATE`.
+    PostgreSQL cancels one of the two (40P01); neither is half-written. In
+    practice it cancels approve, which starts waiting first, and Identity
+    runs approve (and undo) again on 40P01, a few times after a short
+    jittered pause; a 40P01 on the last try answers 503 `MERGE_UNAVAILABLE`,
+    with nothing written. Rarely it cancels the create, which answers an
+    error; once approve has committed, a retry on the source is refused, and
+    the clinician records it on the kept record. Undo takes the same locks,
+    but a create on a merged source is refused before it writes. Reversing
+    the order would not help: the prescribing paths take the allergy key and
+    then write rows naming the patient.
+- After the locks, the source and target rules are checked again (0174's
+  source rule; the target active, standard and on the same side of the
+  seals), then the refusals below. Nothing is written on a refusal.
+- Then, at one clock reading: the merge row `merged`; the source's status
+  `merged`; every active grant on the source at any facility revoked
+  ("Record merged"); every pending access request of the source `expired`.
+- **Known residual:** a writer that read the source as active before these
+  locks and writes after them, in one function call (a check-in, a grant
+  maker, an access request), waits for approve and then writes on the
+  merged source.
+  - Its grant opens nothing (see the gate below), and undo revokes it.
+  - Its access request can never be approved (a source has no login), and
+    undo expires it.
+  - Its waiting-list entry stays open on the merged source until the desk
+    closes it (Q4: nothing is closed automatically). The visit queue lists it
+    as an ordinary card (the source's own name, for example "Unknown patient
+    U-0001", and `chartBlocked` false, which reflects deny directives only).
+    Opening its chart answers 403 `CONSENT_REQUIRED`; the desk can cancel the
+    entry (stage `cancelled`); a new check-in of the source answers 403
+    `CHECK_IN_NEEDS_SEARCH`.
+
+**7. `POST /api/v1/identity/patient-merges/:mergeId/undo`**: any approver at
+the merge's facility (`identity.registration.approve`), within 30 days.
+Body `{ "expectedVersion": 2, "reason": "8-500 characters, trimmed",
+"purpose": "healthcare-operations" }`, `Idempotency-Key`. Answer 200: the
+merge with `status: "undone"`, the version plus one, `mergedAt`,
+`undoUntil`, `grantsClosed`, `requestsClosed`, `undoReport` and `replayed`.
+
+- The same locks as approve, in the same order.
+- The source becomes `active` again. Grants ended at the merge are **not**
+  restored.
+- **Undo reverts nothing and deletes nothing clinical** (the owner, 7
+  December 2026: "merge-undo list yes"; S1 of Ola's review). A correction
+  made through the link stays on the source's row: an allergy entered in
+  error stays so, and the clinician records it again if it is real. A
+  change made then to one of the kept record's own rows (for example its
+  own allergy entered in error because the merged history said otherwise)
+  stays too, and so does a row written on the kept record while the link
+  stood. Undo reports all three, for a clinician to review: `undoReport`.
+
+```json
+"undoReport": {
+  "from": "2026-12-01T10:00:00.000Z", "until": "2026-12-03T10:00:00.000Z",
+  "reviewItems": 3, "listed": 3, "complete": true,
+  "counts": {
+    "correctionsDuringLink": { "allergiesEnteredInError": 1, "medicinesStoppedOrHeld": 0, "diagnosesEnteredInError": 0,
+                               "labRequestsCancelled": 0, "visitsEnded": 0, "otherChanges": 0 },
+    "keptRecordChanges": { "allergiesEnteredInError": 0, "medicinesStoppedOrHeld": 1, "diagnosesEnteredInError": 0,
+                           "labRequestsCancelled": 0, "visitsEnded": 0, "otherChanges": 0 },
+    "writtenOnKeptRecord": { "allergies": 0, "diagnoses": 0, "prescriptions": 1, "labRequests": 0, "visits": 0 } },
+  "correctionsDuringLink": {
+    "allergiesEnteredInError": [
+      { "id": "uuid", "kind": "allergy", "status": "entered_in_error", "previousStatus": "active", "versionNo": 2,
+        "at": "2026-12-02T09:00:00.000Z", "byAccountId": "uuid", "byMembershipId": "uuid", "facilityId": "uuid" }],
+    "medicinesStoppedOrHeld": [], "diagnosesEnteredInError": [], "labRequestsCancelled": [], "visitsEnded": [],
+    "otherChanges": [] },
+  "keptRecordChanges": {
+    "medicinesStoppedOrHeld": [
+      { "id": "uuid", "kind": "prescription", "status": "cancelled", "previousStatus": "active", "versionNo": 3,
+        "at": "2026-12-02T10:00:00.000Z", "byAccountId": "uuid", "byMembershipId": "uuid", "facilityId": "uuid" }],
+    "allergiesEnteredInError": [], "diagnosesEnteredInError": [], "labRequestsCancelled": [], "visitsEnded": [],
+    "otherChanges": [] },
+  "writtenOnKeptRecord": {
+    "allergies": [], "diagnoses": [], "labRequests": [], "visits": [],
+    "prescriptions": [
+      { "id": "uuid", "kind": "prescription", "status": "active", "versionNo": 1,
+        "at": "2026-12-02T11:00:00.000Z", "byAccountId": "uuid", "byMembershipId": "uuid", "facilityId": "uuid" }] } }
+```
+
+- `from` and `until` are the link's life (`mergedAt` to the undo). The
+  report is read from the version rows the database writes for every
+  create and update of allergies, diagnoses, prescriptions, lab requests
+  and visits.
+- `correctionsDuringLink`: each change of a source row while the link stood
+  (the kept record's chart writes a source row only by the five named
+  corrections, Q1), sorted by the change: an allergy or a diagnosis entered
+  in error, a medicine stopped or held (to `cancelled` or `on_hold`), a lab
+  request cancelled, a visit ended (to `completed` or `cancelled`); any
+  other change in `otherChanges`. Each entry has `previousStatus`.
+- `keptRecordChanges`: each change of one of the kept record's rows while
+  the link stood (its own rows, and rows written on it then), at any
+  facility, sorted the same way, with `previousStatus`. A clinician misled
+  by the merged history may have marked the kept patient's own allergy or
+  diagnosis entered in error, stopped its medicine, cancelled its lab
+  request or ended its visit; these are listed for review.
+- `writtenOnKeptRecord`: each row created on the kept record while the link
+  stood, at any facility, by kind.
+- Each entry is ids, kinds, statuses, times and who only: never a name, a
+  reason or a clinical text. The website opens each row by its id for the
+  clinician.
+- `counts` are always whole. The answer lists every entry (`listed` equals
+  `reviewItems`, `complete` is `true`). A replay reads the same window again
+  and answers the same report. An answer without a report (an older
+  database) answers `undoReport: null`.
+- **The sweep:** before the source is a record of its own again, undo
+  revokes every grant still active on the source and expires every pending
+  access request of the source, as approve does. Only the residual above
+  can leave one.
+- `grantsClosed` and `requestsClosed` count what the sweep ended: 0 when
+  nothing raced approve. Identity answers 0 when the database returns no
+  count.
+
+Replays (both): the same key and body answer the stored outcome again with
+`replayed: true`; the same key with another body, or on another merge, is 409
+`IDEMPOTENCY_KEY_REUSED`. A replay of an approve since undone is 409
+`MERGE_ALREADY_DECIDED`, never "merged" again.
+
+### Errors (approve and undo)
+
+| HTTP | Code | Route | Message |
+|---|---|---|---|
+| 400 | `VALIDATION_FAILED`, `IDEMPOTENCY_KEY_REQUIRED` | both | as ID-8a |
+| 403 | `PERMISSION_DENIED` | both | "You do not have permission to do this." |
+| 403 | `MERGE_SECOND_PERSON_REQUIRED` | approve | "Another approver must approve this. You asked for this merge." |
+| 404 | `MERGE_NOT_FOUND` | both | "No merge request of this facility matches." |
+| 409 | `MERGE_ALREADY_DECIDED` | approve | "This merge request has already been decided." |
+| 409 | `MERGE_SOURCE_NOT_ALLOWED` | approve | as ID-8a (re-checked under the locks; also the live-link index in a race) |
+| 409 | `MERGE_TARGET_NOT_ALLOWED` | approve | as ID-8a (re-checked under the locks) |
+| 409 | `MERGE_CHAIN` | approve | "Other records are merged into this record, so it cannot be merged into another. Undo those merges first." (the source is the kept record of a live link: links stay one step deep) |
+| 409 | `MERGE_SOURCE_HELD` | approve | "This record is under a legal hold and cannot be merged." |
+| 409 | `MERGE_TARGET_DELETION_PENDING` | approve | "The record to keep has an account deletion pending, so it cannot receive a merge." |
+| 409 | `MERGE_SOURCE_IN_CARE` | approve | "This record is still in care here. Finish or close what is open on it, then approve again." With `open`: a list of kinds (below). |
+| 409 | `MERGE_NOT_MERGED` | undo | "This merge request is not merged, so there is nothing to undo." |
+| 409 | `MERGE_UNDO_EXPIRED` | undo | "The 30 days to undo this merge have passed." |
+| 409 | `IDEMPOTENCY_KEY_REUSED` | both | as ID-8a |
+| 412 | `VERSION_CONFLICT` | both | as ID-8a |
+| 503 | `MERGE_UNAVAILABLE` | both | the setting off; a database without 0175 or its grant; 0175's care check unable to read a table (`MERGE_CARE_CHECK_UNAVAILABLE` in the database); any other database failure |
+
+Identity maps each database refusal to the row above. A unit case reads
+0175's approve and undo bodies, so a new code there fails until this table
+lists it.
+
+`MERGE_SOURCE_IN_CARE`'s `open` names each of these, in this order, only
+when it is open on the source:
+
+- `waiting_list`: an open waiting-list entry, at any facility.
+- `emergency_department`: an ED attendance not closed, where Emergency's
+  0163 (release I) is applied.
+- `appointments`: an appointment still `booked` whose day is today or later,
+  where Appointments (0155) is applied. The day is 0155's own: the Lagos date
+  of its start (its `appointment_day`, which check-in compares with today's
+  Lagos date). So a booking that started earlier today and was not checked
+  in counts; one left `booked` on an earlier day does not. Today's
+  appointment marked `no_show` today also counts, because check-in still
+  takes it on the same Lagos day; a no-show marked on an earlier day does not.
+- `lab_work`: an open (`active` or `on_hold`) lab request of the source that
+  a facility's own lab has taken in: an own lab work item, with no order
+  route, for that same request.
+- `pharmacy_work`: an own prescription send still pending, or an own
+  pharmacy item claimed and neither released nor dispensed, each by its own
+  item.
+- `consultation_draft`: a draft not expired.
+
+Kinds only, never an id. Approve closes none of them: Emergency's mirror
+would close an ED record. Two things are not care in progress, and carry
+over to the kept record's chart:
+
+- A lab request no lab has taken in. The kept record's chart may cancel it
+  (Q1). (A source never has an order route: `ehr.send_order_route` needs the
+  patient's active app account, 0174 refuses a source with an account, and
+  an unknown record refuses a login. The `lab_work` test's "no order route"
+  is defence only.)
+- A source visit still `planned`, `in_progress` or `on_hold`. The kept
+  record's chart may finish or cancel it (Q1).
+
+### What the link does
+
+- **The gate, `identity.has_active_consent_grant`:** it answers only
+  `read_records` and `write_records` (as 0104; every other action is
+  false). A source of a live link is judged on its kept record: for
+  `read_records` always; for `write_records` only inside a named correction,
+  while the transaction's setting `app.merged_record_correction` names the
+  source (see Writes), and otherwise `write_records` on a live source is
+  false. Where it is judged on the kept record:
+  - the kept record's grants, break-glass (`read_records` under `emergency`
+    only, as 0104) and records-processing cover decide;
+  - a grant that names the source itself opens nothing, for any action, so a
+    grant made in a race with approve is inert;
+  - the deny directives of **both** records apply, never wider than either:
+    in the grant branch as one test, and in the cover branch as the cover's
+    own test of the kept record plus the same test of the source (purposes
+    records processing or direct care, as the cover reads them).
+
+  Every staff read that ends in the gate follows the link, and every staff
+  write inside a correction: the EHR, Lab and Pharmacy policies, the
+  imported-records reader, the definer card readers and "Ordered by me". The
+  facility test stays: a source row made at another facility is hidden here,
+  as the kept record's own row there would be.
+- **Writes:** on a source of a live link, the gate answers `write_records`
+  on the kept record's basis only while the transaction's setting
+  `app.merged_record_correction` is that source's id, as PostgreSQL prints a
+  uuid. Otherwise it answers false. Reads never look at the setting.
+  - ehr-api sets it only inside the five named corrections, for the row's
+    own patient, with `set_config('app.merged_record_correction',
+    <the row's patient_id>::text, true)`, so it ends with the transaction.
+    Only this transaction-local form is used (a jest case pins ehr-api's
+    statement). A session-level setting (`SET`, or `set_config(..., false)`)
+    would outlive its transaction and stay on a pooled connection, opening
+    writes on that source for later requests on the connection, so nothing
+    may make one.
+  - Without it, a new row naming the source is refused (42501) and a change
+    to a source row changes no row. A setting that names another patient,
+    or a transaction-local one made in another transaction, opens nothing.
+    A grant on the source itself stays inert with the setting made.
+  - The setting guards against a write path that was not meant to reach a
+    source: a create, another field or status, or another service writing
+    on the kept record's basis. It is not a privilege boundary against the
+    runtime, because any session can make it. Inside it, the database does
+    not tell the five changes from another one. ehr-api is that limit: it
+    changes a source row only by the five named corrections, and writes
+    every new row on the chart patient.
+  - A source never has an order route: `ehr.send_order_route` needs the
+    patient's active app account, 0174 refuses a source with an account (and
+    no path clears one), and an unknown record refuses a login. So no routed
+    work on a source carries over. (Were there one, the link would not
+    change it: the Lab and Pharmacy policies accept the route's basis or the
+    gate, and the route's basis never calls the gate; the link suite keeps
+    this as defence, on route rows its fixture makes.)
+  - The facility's own-work basis (0133) is not the gate and does not
+    follow the link: it stays on the merged record itself, for the items the
+    facility already holds (Q10 A, below). Its deny test also reads the kept
+    record's directives while the link is live.
+- **Own lab and pharmacy work (Q10 A):** after approve, the facility's own
+  lab and pharmacy keep working on their existing own items for the merged
+  record, as they did while it was active, without a grant (0133's
+  own-work basis, item by item).
+  - The lab keeps the item in its work list, with its card. It can receive a
+    collected sample (also one whose request a clinician completed early, so
+    approve's `lab_work` check passed it), start and complete the test,
+    enter, verify and release a result, and correct a released result.
+  - The pharmacy keeps the item in its list, with its reversals and
+    remaining refills: it can reverse a dispensing and dispense a remaining
+    refill. Approve refuses while an own claim is undispensed or an own send
+    is pending, so after approve a first dispensing is reachable only on an
+    item from the race residual (see "Known limits").
+  - The rows stay on the merged record. The kept record's chart reads them
+    through the link (a corrected result shows its corrected value), and the
+    audit rows of these commands name the merged record, with
+    `basis: 'own-work'`.
+  - The deny directives of both records apply, as they do to the chart's
+    reads through the link (the rule the owner accepted for the gate): while
+    the link is live, a directive on the kept record counts as one on the
+    merged record. A deny for this facility on either record stops the own
+    work on the merged record's items, as it hides the chart's reads of
+    them; one on the kept record also stops the own work on the kept
+    record's own items, as before. After undo only the item's own patient's
+    directives count.
+  - **Nothing new is made on the merged record, as lab-api, pharmacy-api
+    and ehr-api behave.** Lab intake and pharmacy acceptance are refused,
+    even for a member holding the kept record's write grant: Identity
+    refuses a merged record, and the work items' insert policies use the
+    gate, which refuses writes on a merged record outside a correction. None
+    of the three services sets `app.merged_record_correction` around a
+    create (ehr-api sets it only inside the five named corrections). So no
+    new claim or listing is made either. ehr-api sends to its own pharmacy
+    only prescriptions of the chart patient, so never one of the merged
+    record's, and a route naming the merged record answers 403
+    `CONSENT_REQUIRED`. A runtime that made the setting itself, for the
+    merged record, with a member holding the kept record's write grant,
+    could make a new item: the setting is not a privilege boundary against
+    the runtime (see Writes).
+  - Another facility's lab or pharmacy gains nothing.
+  - After undo, the record is active again and the same work goes on, as for
+    any active patient.
+- **The source:** its `identity.patients.status` becomes `merged`. Search,
+  emergency search, Health ID lookups, matchRefs, break-glass, the PIN,
+  access requests, the waiting list, appointments, ED arrival and the bill
+  attach all require `active`, so the source cannot be found or selected, and
+  its Health ID answers "not found", never "see the kept record". Every grant
+  on it ends at approve, and its pending access requests expire. The
+  open-patient card needs `active`, so a stored source is `ended`.
+- **Identity refuses the source itself:** `authorize` refuses a merged record
+  for every scope and purpose, whatever grant rows name it. This covers
+  `POST /identity/authorization/check`, `service/authorization/check`,
+  `service/authorization/precheck` and every service that authorizes through
+  them; `consent-status` answers `readAllowed` and `writeAllowed` false.
+  - Identity reads the status in the gate's own statement and answers the
+    gate's own refusal: `allowed: false`, `breakGlass: false`, no
+    `consentGrantId` or `expiresAt`. It reads no grant.
+  - The status is read under row security. A member who cannot see the
+    source's row (a lab or pharmacy member with no basis on the kept record)
+    is refused by the gate alone, which a source grant does not open.
+  - So an EHR route that names the source answers 403 `CONSENT_REQUIRED`,
+    and the staff chat's routes that name it answer 403 `CHAT_ACCESS_DENIED`.
+- **Not opened:** the patient's own portal (Q3), order routes at a receiving
+  facility (Q7), and `identity.own_facility_basis` (a source made here never
+  makes the kept record "this facility's own").
+- **Undo:** unlinks at once; the reads drop the source's rows.
+
+### Corrections from the kept record (Q1)
+
+From the kept record's chart (`:patientId` is the kept record), five
+commands may change a linked record's existing row, by the named change
+only. `:encounterId` is the row's own visit, the source's. The routes are
+under `/api/v1/ehr/patients/:patientId`:
+
+| Change | Route | The request must be exactly | The same status again |
+|---|---|---|---|
+| Stop or hold a medicine | `PATCH …/encounters/:encounterId/prescriptions/:prescriptionId` | `status` `on_hold` or `cancelled`; no `frequency`, `instructions` or `endsOn` | 409 `INVALID_PRESCRIPTION_TRANSITION` |
+| Mark an allergy entered in error | `POST …/allergies/:allergyId/entered-in-error` | the route's own body | 409 `ALLERGY_ALREADY_ENTERED_IN_ERROR` |
+| Mark a diagnosis entered in error | `PATCH …/encounters/:encounterId/diagnoses/:diagnosisId` | `verificationStatus` `entered_in_error`; no `clinicalStatus`, `abatementAt` or `notes` | 409 `DIAGNOSIS_ALREADY_ENTERED_IN_ERROR` (new): "This diagnosis is already marked as entered in error." |
+| Cancel an open lab request | `PATCH …/encounters/:encounterId/lab-requests/:requestId` | `status` `cancelled`; no `priority` or `clinicalInformation` | 409 `INVALID_LAB_REQUEST_TRANSITION` |
+| End the visit | `PATCH …/encounters/:encounterId` | `status` `completed` (from `in_progress`) or `cancelled` (from `planned`, `in_progress` or `on_hold`), with `endedAt` if sent; no `chiefComplaint` | 409 `INVALID_ENCOUNTER_TRANSITION` |
+
+- Each command keeps its own rules: `expectedRowVersion`, the reason rules,
+  the transition table and the facility test. Only this facility's rows can
+  be changed. An allergy recorded at another facility answers 409
+  `ALLERGY_RECORDED_ELSEWHERE`, as for the chart's own.
+- The command finds the row through the chart's record ids. It then locks
+  and changes the row under the row's own patient, with the same locks,
+  visit guard and statements as for the chart's own row. The row stays the
+  source's: its `patient_id` never changes, and its version row names the
+  source.
+- Identity authorizes the chart patient (`write_records`), as for any chart
+  write. The gate answers the source's row on the kept record's basis.
+- A lab cancel reads the request's order-route summary before and after
+  under the request's own patient, as today, and its routes close as for any
+  cancel.
+- `GET …/allergies` keeps `recordedHere` (recorded at this facility) for a
+  linked record's allergy too, so the list and the command agree.
+- **Still refused:**
+  - Any other change to a linked record's row (another field or another
+    status, for example activating or completing a prescription, or a
+    diagnosis's clinical status) answers the route's own 404, with a
+    `not_found` audit row, as for a row not on this chart: 404
+    `CLINICAL_RESOURCE_NOT_FOUND`, or 404 `VITAL_NOT_FOUND` for marking a
+    linked reading entered in error (vitals are not one of Q1's
+    corrections; EHR-C8b's route maps the lookup's not-found to its own
+    code).
+  - Every create writes the chart patient. A create under a linked record's
+    visit answers the same 404.
+  - A route that names the source itself: 403 `CONSENT_REQUIRED` (Identity
+    refuses a merged record); the staff chat's routes: 403 `CHAT_ACCESS_DENIED`.
+- If undo commits while a correction runs, the correction changes nothing:
+  it answers the command's own 404 (`PRESCRIPTION_NOT_FOUND`,
+  `LAB_REQUEST_NOT_FOUND` and so on) or 412.
+- Audit: the command's own action, under the chart patient. For a linked
+  record's row only, details add `viaMerge: true` and `recordPatientId` (the
+  row's own patient).
+
+### The chart line (Ola's condition)
+
+Approve stays closed (the setting) until these reads read through
+`identity.patient_record_ids` (0175) and each is pinned by a suite case
+(MR-ALG, MR-MED, MR-DX, MR-RES, MR-ALR, MR-VIS, MR-CHART): allergies (every
+prescribing gate, the emergency read, the list), current and recent
+medicines (the chart, the duplicate check, prescriptions, pharmacy progress
+and imports, route summaries), diagnoses and problems, results (Lab's staff
+results with the flag, open lab requests and progress, lab imports, latest
+vitals and VIT-1), alerts (the allergy gate, duplicate medicines, the lab
+flag, VIT-1, critical notices; Q2) and visits.
+
+- Critical and other order notices (MR-ALR, Q9): ORD-11's list and Seen
+  (`GET /ehr/me/order-notices`, `POST .../:noticeId/seen`) judge each order
+  by its own patient through the gate, which follows the link, and 0175
+  names the kept record on the card for an order of a linked record, with
+  `fromMergedRecord: true` on the notice. A doctor whose only grants were
+  on the source sees such a notice as "access ended" until the desk
+  arranges a basis on the kept record (approve's `ordersInWork` names
+  them). The link suite's 5s4b (a result released and corrected after
+  approve, through the notice triggers), 5t (a critical notice) and 9f5
+  (after undo) pin this.
+
+- `GET /ehr/patients/:patientId/chart-summary` gains `mergedRecords`:
+  `{ "included": true, "count": 1 }` (`{ "included": false, "count": 0 }`
+  when nothing is linked in, or the session may not read the kept record's
+  links). Each row gains `fromMergedRecord` (`true` for a linked record's
+  row): `recentVisits`, `problems`, `medications`, `allergies.recorded`, each
+  `latestVitals` measure, `openLabRequests` and `recentResults` items. This
+  holds in emergency mode too.
+- `POST /api/v1/identity/patient-lookup` gains `patient.mergedRecords`
+  (`{ included, count }`), read after the decision allows, as the member with
+  the request's purpose. A failure of that read fails the lookup (with an
+  `identity.patient.lookup` failure row); it never answers a header that
+  hides linked rows. Before 0175 it answers `{ "included": false, "count": 0 }`.
+- `GET /api/v1/auth/session`'s `openPatient.card` (SX-8) gains the same
+  `mergedRecords`, read in the card's own transaction after the card; a
+  failure answers `state: "unavailable"`.
+- The chart summary, the lookup and the card answer counts and flags only,
+  never a linked record's id.
+
+These reads follow the link too:
+
+- **The per-visit reads,** when `:encounterId` is a linked record's visit,
+  under `GET /api/v1/ehr/patients/:patientId/encounters/:encounterId/`:
+  - `lab-requests` and `lab-requests/:requestId` (each request's order route
+    is read under the request's own patient);
+  - `vitals/:vitalId` and `vitals/:vitalId/corrections`;
+  - `clinical-notes`, `clinical-notes/:noteId` and
+    `clinical-notes/:noteId/revisions`;
+  - and the documents list, `GET /api/v1/ehr/documents?patientId=&encounterId=`.
+
+  As in the visit, diagnosis, prescription and vitals lists, each row answers
+  its own `patientId`: the linked record's, for a linked row.
+- **The emergency read,** `GET /api/v1/ehr/patients/:patientId/emergency-records`:
+  - its completed visits and signed notes (both at this facility) and its
+    allergies are the chart patient's and its linked records', as in the
+    chart summary's emergency mode;
+  - `encounters[]` and `notes[]` items gain `fromMergedRecord`, and no
+    patient id is answered;
+  - its imported records and imported health profile stay the chart
+    patient's own;
+  - the patient's own read (`/ehr/me/records`) is unchanged (Q3).
+- **The staff chat,** `POST /api/v1/ehr/patients/:patientId/chat` and its
+  source reads:
+  - the evidence (notes, visits, diagnoses, prescriptions, investigations,
+    vitals, imported history and released lab results) is read through the
+    link;
+  - a source from a linked record carries `fromMergedRecord: true`. Like
+    `origin`, it is outside the source's content and hash;
+  - a linked record's imported health profile, read through the link like
+    the rest of its imported history, is a second "Imported health profile"
+    source whose source id is that record's patient id (the chart patient's
+    own profile keeps the chart patient's id), as the per-visit reads already
+    answer a linked row's own `patientId`. (Imported profiles come from the
+    cutover of legacy records, and a merge source is a desk or unknown record
+    made here, so this is not expected in practice; the emergency read keeps
+    the profile the chart patient's own, see "Known limits".)
+  - the model is told such a source is from a merged record, and to say so
+    when it uses it;
+  - documents and imported files are read for the chart patient alone. With
+    a linked record, and documents allowed, `coverage.unavailable` gains
+    "Documents and files of a record merged into this one are not read here,
+    so what they say is not included." and `coverage.complete` is false;
+  - a row of any other patient still refuses the read: 403
+    `CHAT_ACCESS_DENIED`;
+  - the patient's own chat (`/ehr/me/chat`) is unchanged (Q3).
+- **Guards:**
+  - the link suite classifies every ehr, lab and pharmacy table that has
+    `patient_id` as a helper read or not a chart read (cases 10a to 10c), so
+    a new table fails until someone classifies it;
+  - each service's jest catalogue requires every exported query constant
+    that reads a patient table to call `identity.patient_record_ids(`, or to
+    be listed with its reason.
+
+**By-id reads that answer 403 for a linked row (known and tested).** These
+authorize the row's own patient, which Identity refuses once it is merged.
+The answer is 403, and nothing of the row is answered:
+
+- Lab: `GET /api/v1/lab/results/:resultId/history` and
+  `GET /api/v1/lab/ehr-orders/:sourceEhrOrderId/released-results` (403
+  `LAB_EXECUTION_ACCESS_DENIED`); `GET /api/v1/lab/imports/:importId` (403
+  `LAB_IMPORT_ACCESS_DENIED`).
+- Pharmacy: `GET /api/v1/pharmacy/imports/:importId` (403
+  `PHARMACY_ACCESS_DENIED`).
+- EHR: a linked document's download and OCR source (403).
+
+The chart's own reads show those rows: Lab's staff results, the work-item
+progress and the import lists.
+
+### Counts
+
+0174's `moves` (kept as the field's name) counts the source's **EHR rows** in
+eight categories: visits, notes, vitals, diagnoses, prescriptions, lab
+requests, documents and recorded allergies. Lab results, dispensings and
+imported records are not counted, though the linked reads show them.
+
+### Audit
+
+- 0175 writes two rows per approve or undo, in the command's transaction
+  (replays included):
+  - `identity.patient-merge.approve` (or `.undo`) for the source, with
+    details `record: "source"` and `targetPatientId`. Approve's row adds the
+    counts, `undoUntil`, `grantsClosed`, `requestsClosed`, `ordersInWork` and
+    `ordersInWorkCount`. Undo's row adds `sourceStatus` (the source's status
+    after it), `grantsClosed`, `requestsClosed` and `undoReport`.
+  - A row's details may not pass 64 kB, so a row lists at most 100 orders,
+    and at most 100 entries of the report (the corrections first, then the
+    changes of the kept record's rows, then the rows written on it, each
+    list oldest first), with `listed` and
+    `complete` saying how many; the counts are always whole.
+  - One for the kept record: `record: "target"`, `sourcePatientId`; undo's
+    adds the report's `from`, `until`, `counts` and `reviewItems`.
+  - Undo's typed reason is both rows' `reason`.
+- Approve, and undo's sweep, write one `identity.consent-grant.close` row per
+  grant ended and one `identity.access-request.close` row per request
+  expired (patient the source, cause `record-merged`, the item's id and
+  facility in details).
+- Identity writes one denied row per refusal (the code; the merge, the
+  source as the row's patient and the target's id in details when the
+  database named them; `open` for `MERGE_SOURCE_IN_CARE`; undo's typed
+  reason), and one with `MERGE_UNAVAILABLE` while the setting is off. It
+  writes none for a success (0175's rows are the record) and none for a
+  database failure.
+- Linked reads keep their actions under the chart's patient. When the answer
+  holds a linked record's row, details add `viaMerge: true` and
+  `sourcePatientIds` (the linked records read; nothing is added otherwise).
+  This holds for the chart, the per-visit reads, the emergency read and the
+  staff chat, and:
+  - `ehr.allergy.check` and the five prescribing gates (create, activate or
+    resume, pharmacy hand-off, own-pharmacy send, order-route send): the
+    check's rows do not say whose they are, so `sourcePatientIds` names
+    every live linked record;
+  - `ehr.emergency.records.read`: the linked records whose visits, notes or
+    allergies it read;
+  - `ehr.vital.latest`: the records whose readings are in the answer;
+  - `ehr.staff.chat.evidence.read`: the linked records whose evidence it
+    read.
+- Corrections (Q1): see that section (`viaMerge`, `recordPatientId`).
+- The kept record's own access log (`GET /api/v1/identity/me/access-log`)
+  gains `records_merged_in` ("Records from <facility> were added to your
+  Health ID") and `records_merge_undone`.
+- No row holds a name, date of birth, phone or Health ID.
+
+### Known limits
+
+- **Notices (Q9):** ORD-11's order notices are not on this base, so 0175
+  leaves notices as they are. Access to a notice follows the gate, and its
+  card still names the order's own patient (the source). Naming the kept
+  record is ORD-11's work.
+- **Patient notices:** a source has no login (0174 refuses one with an
+  account), so it has no patient inbox, and 0087's inbox
+  (`notification.enqueue_patient_inbox_item`) also needs status `active`.
+  A source never has an order route (see Writes), so no route notice names
+  it.
+- **Bills** stay on the source (Q9).
+- **A linked record's documents** are listed per visit, but their download
+  and OCR source answer 403, and the staff chat does not read them (its
+  coverage says so).
+- **The emergency read's** imported records and imported health profile
+  stay the chart patient's own.
+- **The database** limits a source's writes to transactions whose
+  `app.merged_record_correction` names the source. Inside one it does not
+  tell the five named corrections from another change, and any session can
+  make the setting; ehr-api is the limit there. (A runtime that made it,
+  with a member holding the kept record's write grant, could also make a
+  new own lab or pharmacy item on the source.)
+- **The race residuals** under route 4: a writer that read the source as
+  active before approve's locks, and the deadlock between approve and a
+  create on the source (Identity retries approve).
+- **0133's own-pharmacy send called directly:** the EHR runtime calling
+  `ehr.send_prescription_to_own_pharmacy` itself for a merged record's
+  prescription (no ehr-api path does) leaves a pending send row (no item or
+  claim) where the schema owner does not bypass row-level security, as in
+  production; in a build whose owner does (a superuser, as in CI and the
+  rehearsal), it makes the item and the claim.
+- **The race residual for own work:** a lab intake or pharmacy acceptance
+  whose insert passed its policy before approve's locks waits for approve;
+  if it then commits, its item is on the merged record, and the facility
+  works on it like the others.
+
+### Database (0175)
+
+- One partial unique index, `patient_merges_one_live_link_per_source_ux`
+  (`source_patient_id` where `status = 'merged'`); no ALTER TABLE (0174
+  reserved every column).
+- `identity.has_active_consent_grant` replaced in place: the inline link
+  lookup for `read_records` and `write_records`; the correction test, so
+  that `write_records` on a live source is true only while
+  `current_setting('app.merged_record_correction', true)` equals the
+  source's id; and the source's deny test in the cover branch. Owner, ACL,
+  attributes and search_path are kept.
+  - The md5 `732d11892dd4e27e1ff9093ae3b7de5a` cited for 0104 and 0108 above
+    is the body before 0175. 0175 leaves `e71c7b0e27a5ec62c308043ca6ee0f0b`,
+    and its post-check pins it.
+  - The suites that pin the gate restore it or accept either md5: 0174's,
+    the link suites, `order-routes-cannot-complete` d18 and
+    `records-processing` 1g.
+  - Two lane suites re-apply their own file in a savepoint and must first
+    put the replaced body back there: release I's `ed-board-migrations`
+    (0145's `decide_unknown_patient`, md5 `d14aa8da8806da914c451ec3351d377c`)
+    and ORD-11's `order-notices` 18b (0104's gate, rebuilt by stripping
+    0175's correction test and cover clause, md5
+    `732d11892dd4e27e1ff9093ae3b7de5a`).
+- `identity.patient_record_ids(uuid) returns uuid[]`: the patient and, while
+  the session's gate allows `read_records` on it, its live sources (oldest
+  link first); else the patient alone. SECURITY DEFINER, STABLE, STRICT;
+  EXECUTE to the EHR, Lab, Pharmacy, Identity and schema-test runtimes. The
+  services read `patient_id = any(identity.patient_record_ids($1::uuid))`,
+  once per statement; row-level security still filters every row.
+- `identity.approve_patient_merge(merge, expected version, key, sha256)` and
+  `identity.undo_patient_merge(merge, expected version, reason, key,
+  sha256)`, EXECUTE to `hid_identity_runtime` only.
+- 0145's list, identify and decide skip or refuse a live source. Identify
+  and decide read it after their row lock on `identity.unknown_patients`,
+  which approve and undo take first. The patient's access log gains the two
+  kinds above.
+- One new policy, `lab_work_items_cancel_check_read` on `lab.work_items`
+  (for SELECT). It opens the table to its owner only while 0145's
+  cancel-scan marker is held in the transaction, so approve's `lab_work`
+  check can read own work items. Every other reader sees what it saw before.
+- 0133's two own-work tests, `identity.lab_work_patient_allows` and
+  `identity.pharmacy_work_patient_allows`, replaced in place (Q10 A): a
+  patient `merged` by a live link is accepted where an active one is (any
+  other status, or `merged` with no live link, is not); and the deny test
+  reads the directives of the item's own patient and, while its link is
+  live, of the kept record (both records' denies, as the gate). Every other
+  rule is 0133's text. The link is looked up for a patient that is not
+  active and once in the deny test; the two subplans and the probe cost
+  about 4 us a call (measured as the Lab runtime: 1.96 s against 0133's
+  1.75 s for 50,000 calls, medians of nine). Owner, ACL, attributes (SQL,
+  STABLE, STRICT, SECURITY DEFINER) and search_path are kept.
+  - 0133's md5s `ef568a87ef2d6d35004638e12796f969` (lab) and
+    `cfc636db0a3457b5661adde458d4d07a` (pharmacy) are the bodies before
+    0175; 0175 leaves `470e0ea4abc292065b1fc13dd55482cd` and
+    `d30cd1a52f0020355afe0a62dd7827e9`, and its post-check pins them.
+  - 0144, 0148 and 0154 pin 0133's pharmacy body in their preconditions and
+    apply before 0175 by number. The suites that pin the bodies accept
+    either md5: `own-facility-pharmacy-lab-work` and
+    `order-routes-cannot-complete` d18.
+- Locks, taken first, each NOWAIT:
+  - SHARE on `identity.patient_merges` (the index);
+  - ACCESS EXCLUSIVE on `lab.work_items` (the policy): lab staff's reads of
+    their work lists wait for the rest of the migration's transaction;
+  - ACCESS SHARE on the tables the gate's body names, on
+    `identity.unknown_patients` (whose row type identify and decide
+    declare), and on `identity.own_work_patients` and `identity.patients`
+    (named by the own-work tests' bodies, which are parsed when replaced).
+    Replacing the two tests needs no stronger lock: their callers name them
+    by oid.
+
+  No other ehr., lab. or pharmacy. table is locked. A busy table: 50
+  attempts 100 ms apart, then 55P03 "0175: … stayed busy for 5 seconds;
+  nothing applied; run the release again at a quieter time". In the
+  runner's dry run, which already holds earlier locks, one attempt.
+
 ## EARN-1. Partner Hub rebuilt in HID (own backend release, five migrations provisionally 0210-0214; planned, not live)
 
 Planned, not live: no environment serves these routes, and nothing here is built yet. The contract is
@@ -15020,3 +16751,284 @@ they are built at the recommended options and marked PENDING in the contract.
   `identity.organizations`, `identity.facilities` and `identity.organization_applications` for their inline foreign
   keys: account creation, password resets, role and email changes wait on `auth.accounts`, ordinary sign-in, refresh
   and logout do not.
+
+## OPS-1. Admin System health and activity figures (monitoring plan of 3 December 2026; migration 0172; not live until signed)
+
+The owner approved the monitoring plan on 3 December 2026 ("approve the monitoring plan"): Sentry keeps crashes only,
+everything else is a CloudWatch alarm and/or a card on the admin System health page, which reads only AWS and our
+database (never GitHub), and public-site visits come from Cloudflare Web Analytics for healthidentitydirectory.com
+only (no PostHog). identity-api serves both routes; the gateway already sends `/api/v1/admin/*` to Identity.
+
+**Who.** Both routes need `platform.dashboard.read`, the code the website already gates the super admin's activity,
+service and error cards on (Dashboard.tsx, "Super admin only"). Migration 0172 defines it and gives it to
+`platform_super_admin` and `platform_admin` (the two roles the last-super-admin guard counts as super admins) only.
+`platform.operations.read` alone (operations admins, security auditors) is refused 403 `PERMISSION_DENIED`; the
+existing `operations/services`, `operations/events` and the security scan stay as they are. Every read is audited
+(`admin.operations.health.read.request`, `admin.overview.activity.read.request`).
+
+**Migration 0172.** Booked as 0165, then 0170, and renumbered 0172 after the Outreach health checks' 0170-0171: the
+next contiguous number on this base, so the release contract (every prefix from 0001 to the last) accepts it. It adds the code, its two role rows with two system audit rows, and three
+counting functions, SECURITY DEFINER, search_path `pg_catalog, pg_temp`, owned by
+`identity.patients`' owner, EXECUTE for `hid_identity_runtime` and `hid_schema_test_runtime` only (also in
+runtime-grants.sql); each refuses 42501 `PLATFORM_DASHBOARD_REQUIRED` unless the session account holds the code,
+then 22023 for an argument out of range or NULL. 0172 refuses (55000, nothing applied) unless
+`auth.account_has_platform_permission` and `platform.current_account_id` are as 0001-0164 leave them (md5 of their
+bodies pinned), and checks after its grants that each function's owner, SECURITY DEFINER, volatility and exact
+search_path are as above and that EXECUTE is held by nobody else (55000 otherwise). Each function reads the sealed
+demo and QA ids once per call and leaves them out with one anti-join per table, and reads `auth.sessions` once,
+bounded to the period:
+- `identity.admin_activity_counts(days 1-90)` returns one row per UTC day, zero-filled: patients created
+  (signups), facility registrations created that day that ended with a Health ID (approved_new_identity,
+  resolved_existing_identity, linked_existing), appointments booked (any status), distinct accounts with a session
+  issued that day (service sessions left out). Sealed demo and QA members are left out.
+- `identity.admin_message_failures(hours 1-168)` returns failed messages by upper-case code: notification delivery
+  attempts with a definitive failure, failed appointment emails and SMS, failed or expired emergency-contact alerts;
+  a missing or malformed code is `UNSPECIFIED`.
+- `identity.admin_activity_summary(days 1-90)` returns one row of totals for the website's People, Care activity
+  and Migrate cards: accounts (patients, not deleted, with a sign-in account) and, of those, NIN verified, profiles
+  100% complete and signed in during the period; patients sharing with a facility now (an active, unexpired, unrevoked consent grant that is neither break-glass nor
+  the facility's own-patient grant), with an active access PIN, created in the period and in the period before;
+  visits (encounters started in the period, leaving out Migrate's "Imported paper records" encounter, 0113's
+  `imported_paper_records`, and cancelled and entered-in-error encounters), break-glass grants, Health IDs created at outreach and OCR pages read in the period. Sealed
+  demo and QA members are left out. A figure whose table forces row-level security with an owner policy that does
+  not admit the function's owner is NULL, never a short count (encounters: `encounters_owner_read`; OCR pages:
+  `page_usage_owner`).
+No table, column, policy or index changes. `auth.sessions` has no index on `issued_at`, so its one read per function
+is still a sequential scan; an index (`CREATE INDEX CONCURRENTLY`, which cannot run inside a migration's
+transaction) is a separate release step, not part of 0172. Database suite: `services/ehr-api/test/database/admin-dashboard-counts.integration.sql`.
+Until 0172 is applied the activity route answers 503 `ADMIN_DATA_UNAVAILABLE` and the messages card is
+`DATABASE_NOT_MIGRATED`.
+
+### GET /api/v1/admin/operations/health
+
+One snapshot, kept 60 seconds server-side (the cost card one hour). Every card is `{"state":"ok","data":{...}}` or
+`{"state":"unavailable","reason":"<FIXED_CODE>"}`; one card failing never fails the others or the route. The cards are
+read side by side and each has its own 10-second deadline (the alarm read the alarm-based cards wait for included),
+well inside the gateway's 30 seconds for `/api/v1/admin/`: a card not answered by then is `TIMEOUT` and its AWS calls
+are aborted, so a slow AWS service never turns the route into a 504. Counts and
+states only: never rows, patient or account ids, correlation ids, ARNs or upstream messages.
+
+```json
+{
+  "generatedAt": "2026-12-03T10:00:00.000Z",
+  "alarms":   { "state": "ok", "data": { "firingCount": 1, "okCount": 41,
+                "firing": [{ "name": "hid-staging-ehr-api-server-errors", "group": "services", "since": "2026-12-03T09:55:00.000Z" }] } },
+  "services": { "state": "ok", "data": { "items": [{ "name": "identity-api", "running": 2, "desired": 2 }] } },
+  "errors":   { "state": "ok", "data": { "windowHours": 24, "byService": [{ "service": "ehr-api", "serverErrors": 3 }], "gatewayErrorRatePct": 0.12 } },
+  "messages": { "state": "ok", "data": { "failed24h": 2, "byCode": [{ "code": "PROVIDER_REJECTED", "count": 2 }] } },
+  "abnormalities": { "state": "ok", "data": { "windowHours": 24, "total": 3,
+                "byCode": [{ "code": "NOTIFICATION_WORKLOAD_TOKEN_UNAVAILABLE", "count": 3 }] } },
+  "events":   { "state": "ok", "data": { "pending": 0, "retrying": 0, "failedTerminal": 0 } },
+  "jobs":     { "state": "ok", "data": { "items": [{ "name": "consultation-draft-sweep", "lastCompletedAt": "2026-12-03T09:58:00.000Z", "state": "ok" },
+                { "name": "appointment-reminder-sweep", "lastCompletedAt": null, "state": "off" }] } },
+  "database": { "state": "ok", "data": { "cpuPct": 7.4, "freeStorageGiB": 85.2, "connections": 23 } },
+  "backups":  { "state": "ok", "data": { "lastJobAt": "2026-12-03T03:12:00.000Z", "lastState": "COMPLETED" } },
+  "documentScanning": { "state": "ok", "data": { "pending": 0, "threatsFound": 0, "needsPerson": 0 } },
+  "release":  { "state": "ok", "data": {
+                "backend": { "releaseId": "backend-123-1-0123456789abcdef", "status": "deployed", "at": "2026-12-01T14:12:00.000Z" },
+                "website": { "releaseId": "frontend-456-1-fedcba9876543210", "status": "deployed", "at": "2026-12-02T11:00:00.000Z" } } },
+  "securityScan": { "state": "ok", "data": { "status": "clean", "generatedAt": "2026-12-03T04:10:00.000Z", "scannedCount": 13,
+                "notScannedCount": 0, "grypeDbBuilt": "2026-12-03T00:00:00.000Z", "approvalsExpireAt": "2026-12-12",
+                "findingsHigh": 0, "findingsCritical": 0 } },
+  "cost":     { "state": "ok", "data": { "monthToDateUsd": 120.5, "budgetUsd": 400, "forecastUsd": 389.1 } }
+}
+```
+
+Where each card comes from (identity-api's task role; Terraform `operations-health-read` and `release-receipts-read`):
+- `alarms`: CloudWatch DescribeAlarms (metric and composite) for the name prefixes `OPS_HEALTH_ALARM_PREFIXES`
+  (default `hid-staging-,hid-production-`; production keeps the legacy names). `group` is one of services, database,
+  messages, events, jobs, ocr, documents, edge, other, by the alarm's name; at most 50 firing alarms, newest first.
+  A service's `*-server-errors`, `*-server-problems`, `*-running-tasks`, `*-unhealthy-tasks` and `*-healthy-targets`
+  alarms are `services` whatever the service (notification-api, notification-worker and ocr-api included); the gateway's are
+  `edge`, the OCR worker's `ocr` and the event dispatcher's `events`; the sweeps' and the rescan's are `jobs`.
+- `services`: ECS DescribeServices for the services the `*-running-tasks` alarms watch (their ClusterName and
+  ServiceName); `name` without the cluster prefix.
+- `errors`: GetMetricData over 24 hours: `HTTPCode_Target_5XX_Count` of each `*-server-errors` alarm's target group;
+  `gatewayErrorRatePct` = 100 x (gateway target 5xx + load balancer 5xx) / requests, from the
+  `*-gateway-server-error-rate` alarm's metrics (null without that alarm or without requests).
+- `messages`: `identity.admin_message_failures(24)` (0172). A code is `^[A-Z][A-Z0-9_]{1,79}$` (the website checks
+  the same pattern); a row with any other code is added to `UNSPECIFIED`, so `byCode` always adds up to `failed24h`.
+- `abnormalities`: the breakdown behind the one `*-abnormalities` alarm (the `hid.abnormality` log line), from
+  CloudWatch metrics only; no log is read. Terraform keeps the alarm's dimensionless metric (`Abnormalities`) and adds
+  a second metric filter on the same line, `AbnormalitiesByCode` in the same namespace with the dimension `Code` from
+  `$.code`. ListMetrics (that namespace and metric name) lists the codes seen in the last two weeks (at most 100 read);
+  one GetMetricData call sums, over the last 24 hours, the alarm's metric (`total`) and each code. A code that is not
+  `^[A-Z][A-Z0-9_]{1,79}$`, and any part of the total no code accounts for (a line without a code, or the per-code
+  filter not applied yet), is `UNSPECIFIED`; at most 50 codes, most first. Read every snapshot (no longer cache: these
+  are two cheap metric reads). Needs cloudwatch:ListMetrics (resource `*`; it cannot be scoped) besides the
+  cloudwatch:GetMetricData every card uses (Terraform); no CloudWatch Logs grant.
+- `events`: the event dispatcher's `/metrics` (pending, retry scheduled, terminal failures); no failure list.
+- `jobs`: the five sweeps consultation-draft-sweep, appointment-reminder-sweep, outreach-retention-sweep,
+  patient-lifecycle-sweep and verification-quota-prune (the names the backend writes in `hid.sweep.completed` and
+  Terraform's `sweep_heartbeats` alarms carry): `lastCompletedAt` is the newest 5-minute period in 72 hours with a
+  `SweepCompleted` heartbeat (the metric of the sweep's `*-missed` alarm); `state` is one of `ok`, `late`, `failing`,
+  `off`: `off` when Terraform made neither of the sweep's two alarms (the feature is off, e.g. appointment reminders
+  with `appointments_enabled = false`, or its service runs at desired count 0), else `failing` while its `*-failing`
+  alarm fires, `late` while its `*-missed` alarm fires (or only the `*-failing` alarm exists), else `ok`. With no
+  sweep alarm at all the card is `NO_JOB_ALARMS`.
+- `database`: the latest CPUUtilization (average), FreeStorageSpace (minimum, GiB) and DatabaseConnections (maximum)
+  in 30 minutes of the instance the AWS/RDS alarms watch.
+- `backups`: the newest AWS Backup job in 7 days of vault `OPS_HEALTH_BACKUP_VAULT` (default `hid-staging-backup`);
+  `lastJobAt` is its completion (or creation) time; FAILED covers FAILED, ABORTED, EXPIRED and PARTIAL, RUNNING the
+  states not finished, NONE no job.
+- `documentScanning`: the scan bridge's metrics (namespace HID/DocumentScanning, the Environment of its alarms):
+  `threatsFound` is ThreatsFound in 24 hours, `needsPerson` the newest 15-minute ReconcileExhausted count (documents
+  three on-demand scans left without a result). `pending` is the newest 15-minute `PendingScans` maximum in the last
+  hour: how many documents each reconcile run (every 15 minutes) found with no scan result after 15 minutes, at most
+  50 (the bridge's list limit). Until the bridge publishes `PendingScans`, `pending` is 0 when
+  `OldestPendingScanSeconds` is 0 (none waits) and otherwise null (a number is not known); the website must accept
+  `number | null`. ehr.documents forces row-level security with no owner policy, so the database cannot count them.
+- `release`: the deploy receipts under `OPS_HEALTH_RELEASE_PREFIX` (default `production/releases/`) in
+  `OPS_HEALTH_RELEASE_BUCKET` (default `hid-staging-releases-<account>-<region>`, as the deploy controller names it):
+  release ids are listed per kind with the `/` delimiter (one prefix per release, up to 20 pages of 1,000, else
+  `TRUNCATED`), the newest is the highest GitHub run id and attempt in `<kind>-<run id>-<attempt>-<hash>`, and only
+  that release's receipts are listed; `failed` with `failed.json`, `rolled_back` when its
+  `complete.json` is a rollback candidate's, `deployed` with `complete.json`, `in_progress` with `started.json` only;
+  null when there is none. No new SSM record.
+- `securityScan`: SSM parameter `OPS_HEALTH_RESCAN_PARAMETER` (default `/hid/production/ops/daily-image-rescan`),
+  written by the daily rescan; `status` is `missed` when `generatedAt` is more than 36 hours old (Terraform's
+  placeholder, generatedAt 1970, reads as missed). A value that is not the contract is `INVALID_PARAMETER`.
+  `approvalsExpireAt` is answered as a date `YYYY-MM-DD` or null: the record's value when it is a real calendar date
+  (the contract), the UTC date of an ISO instant with a zone (an older writer), and null for anything else.
+  Counts only; the findings themselves, one row each, are a separate route: OPS-2.
+- `cost`: AWS Budgets DescribeBudgets: the budget `OPS_HEALTH_BUDGET_NAME`, else the largest monthly cost budget;
+  amounts in USD, rounded to cents; `forecastUsd` null when AWS has no forecast yet.
+
+Fixed reasons: `NOT_CONFIGURED`, `ALARMS_UNAVAILABLE` (the card is built from the alarms, which could not be read),
+`NO_SERVICE_ALARMS`, `NO_ERROR_ALARMS`, `NO_JOB_ALARMS`, `NO_DATABASE_ALARMS`, `NO_DOCUMENT_SCAN_ALARMS`,
+`NO_ABNORMALITY_ALARM`, `TRUNCATED`,
+`AWS_ACCESS_DENIED`, `AWS_THROTTLED`, `AWS_CREDENTIALS_UNAVAILABLE`, `TIMEOUT`, `NOT_FOUND`, `INVALID_PARAMETER`,
+`INVALID_RECEIPT`, `NO_BUDGET`, `NOT_USD`, `DATABASE_PERMISSION_DENIED`, `DATABASE_NOT_MIGRATED`,
+`DATABASE_UNAVAILABLE`, `UPSTREAM_UNAVAILABLE`, and the dispatcher's `DISPATCHER_NOT_CONFIGURED`, `STATUS_TIMEOUT`,
+`STATUS_UNAVAILABLE`, `HTTP_<status>`.
+
+### GET /api/v1/admin/overview/activity?days=7|30|90
+
+`days` is 7, 30 (the default) or 90; anything else, or another query key, is 400. Kept 60 seconds per period. Days are
+UTC, oldest first, today included. A database failure (or 0172 not applied) is 503 `ADMIN_DATA_UNAVAILABLE`;
+`webVisits` answers unavailable on its own.
+
+```json
+{
+  "days": 30,
+  "generatedAt": "2026-12-03T10:00:00.000Z",
+  "people": { "accounts": 341, "verifiedPct": 62, "profilesCompletePct": 48, "activeInPeriod": 188, "sharedWithFacility": 214,
+              "accessPins": 146, "newInPeriod": 41, "prevNewInPeriod": 35 },
+  "care": { "healthRecords": null, "visits": 486, "labRequests": null, "prescriptions": null, "emergencyAccess": 3,
+            "outreachSignups": 58 },
+  "migrateAsk": { "pagesRead": 1140, "recordsMoved": null, "questionsAnswered": null, "answersWithSourcesPct": null },
+  "daily": [{ "date": "2026-11-04", "signups": 1, "activeAccounts": 17 }],
+  "recentSignups": [],
+  "recentUploads": [],
+  "signups": { "total": 41, "byDay": [{ "day": "2026-11-04", "count": 1 }] },
+  "registrationsCompleted": { "total": 12, "byDay": [{ "day": "2026-11-04", "count": 0 }] },
+  "appointmentsBooked": { "total": 30, "byDay": [{ "day": "2026-11-04", "count": 2 }] },
+  "activeAccounts": { "daily": [{ "day": "2026-11-04", "count": 17 }] },
+  "webVisits": { "state": "ok", "data": {
+    "visits": 1520, "pageViews": 4210,
+    "byDay": [{ "day": "2026-11-04", "visits": 40, "pageViews": 120 }],
+    "countries": [{ "country": "NG", "visits": 1300 }],
+    "topPages": [{ "path": "/card/:id", "pageViews": 300 }],
+    "referrers": [{ "host": "google.com", "visits": 400 }],
+    "directVisits": 900 } }
+}
+```
+
+`webVisits` is Cloudflare's GraphQL Analytics API (`rumPageloadEventsAdaptiveGroups`, filtered to the site tag and to
+requestHost `healthidentitydirectory.com`), read in parts of at most 30 days and added up: `visits` and `pageViews`
+for the period, per UTC day (zero-filled), the top 20 countries (ISO 3166 alpha-2 code; `XX` when unknown or one of Cloudflare's own codes such as `T1`), the top 20 paths and
+the top 20 referring hosts (plain host names only; a value that is not one is left out) and `directVisits`, the
+visits with no referrer (not a row of `referrers`). Paths lose their query and fragment, and any segment that looks
+like an id or a token becomes `:id`: a UUID, a Health ID anywhere in the segment (`HID-7KQ3M9`, `HID-7KQ3M9.pdf`,
+`hid-7kq3m9-card`, `HID 7KQ3M9`), 16 or more hex characters, 6 or more digits, an email address, or a 16+ character
+token that is not a lower-case slug of words of at most 15 letters; each segment is checked as sent, decoded once and
+decoded twice (so `a%2540b.ng` is an email address); equal paths are then added together. Configuration: `CLOUDFLARE_ACCOUNT_TAG` and `CLOUDFLARE_WEB_ANALYTICS_SITE_TAG` (not secret,
+Terraform tfvars) and `CLOUDFLARE_ANALYTICS_TOKEN` (Secrets Manager `/hid/production/cloudflare-analytics-read`, an
+API token with Account Analytics Read only, injected by the task definition). Reasons: `NOT_CONFIGURED` (any of the
+three missing), `INVALID_CONFIGURATION` (a tag that is not 32 hex characters), `UPSTREAM_REJECTED` (401/403),
+`UPSTREAM_HTTP_<status>`, `UPSTREAM_ERROR` (GraphQL errors), `UPSTREAM_INVALID`, `UPSTREAM_TIMEOUT` (5 seconds),
+`UPSTREAM_UNAVAILABLE`. identity-api reaches api.cloudflare.com over its existing NAT 443 egress.
+
+The answer is a superset of the website's `PlatformActivityBase` (people, care, migrateAsk, daily, recentSignups,
+recentUploads), so the existing People, Care, Migrate and recent-rows sections keep working. `people` and the
+counted `care` and `migrateAsk` figures come from `identity.admin_activity_summary` (0172); `verifiedPct` and
+`profilesCompletePct` are whole percentages of `accounts`, the patients with a sign-in account (null with none). `daily` repeats `signups` and
+`activeAccounts` by day (`date` instead of `day`). Not measured, so always null: `care.healthRecords`,
+`care.labRequests`, `care.prescriptions` (their tables force row-level security with no owner policy),
+`migrateAsk.recordsMoved` (ocr.publications, likewise), `migrateAsk.questionsAnswered` and
+`migrateAsk.answersWithSourcesPct`; `care.visits` and `migrateAsk.pagesRead` are null only where their owner policy
+does not admit the function's owner. The website should show a null as "Not measured yet", not as 0.
+`recentSignups` and `recentUploads` are always empty: they would be rows about people, and this route returns counts
+only.
+
+## OPS-2. Admin security scan findings (owner decision A of 7 December 2026; ships with OPS-1 and migration 0172; not live until released)
+
+The owner chose on 7 December 2026 that the daily image rescan also saves its full report to a private, encrypted
+S3 bucket in the production account, and that the admin dashboard shows the findings. This route is that list. It
+is the only admin route that answers a row per finding; OPS-1 stays counts only. No patient data: a row names a
+service image, a weakness id and a package.
+
+**Who.** `platform.dashboard.read` (0172: `platform_super_admin` and `platform_admin` only), and an admin context
+(`platform.admin.access`). `platform.operations.read` alone (operations admins, security auditors) is refused 403
+`PERMISSION_DENIED`. Every read is audited (`admin.operations.security-findings.read.request`, by the global
+interceptor; denials by the guard); no weakness id goes into the audit details. `Cache-Control: no-store`.
+
+**Source.** One object, `OPS_HEALTH_RESCAN_REPORT_KEY` (default `reports/latest.json`), in
+`OPS_HEALTH_RESCAN_REPORT_BUCKET` (default `hid-production-rescan-reports-<account>-<region>`, as Terraform names
+it), read with `ExpectedBucketOwner` set to the task's own account. The daily rescan writes it last, after that
+run's dated `findings.json`, `report.md` and evidence (which only the owner opens, in the AWS console), with its
+write-only role; identity-api's task role may read that one object and nothing else in the bucket (Terraform
+`rescan-findings-read`). Its schema is `hid.daily-image-rescan-findings/v1`. Both settings are optional and never
+block a boot. The object is read once per 5 minutes at most (an unavailable answer is not kept), within a 10-second
+deadline, and refused above 2 MB (by its length, and again by the bytes read) or when S3 sends no length.
+
+```json
+{
+  "state": "ok",
+  "data": {
+    "generatedAt": "2026-12-07T04:10:00.000Z", "status": "findings", "stale": false,
+    "grypeDbBuilt": "2026-12-07T00:00:00.000Z", "approvalsExpireAt": "2027-01-02",
+    "counts": { "scanned": 13, "notScanned": 1, "high": 1, "critical": 1 },
+    "services": [
+      { "service": "identity-api", "scanned": true, "notScannedCode": null, "revision": "0123456789ab" },
+      { "service": "workload-token-agent", "scanned": false, "notScannedCode": "ECR_PULL_REFUSED", "revision": null }
+    ],
+    "findings": [
+      { "service": "gateway", "id": "CVE-0000-0002", "severity": "Critical", "package": "example-ssl", "packageType": "deb",
+        "installed": "3.0.0-1", "fixedIn": [], "fixState": "not-fixed", "reasonCode": "CRITICAL_NOT_ADMITTED",
+        "advisoryUrl": null },
+      { "service": "identity-api", "id": "CVE-0000-0001", "severity": "High", "package": "example-lib", "packageType": "npm",
+        "installed": "1.0.0", "fixedIn": ["1.0.1"], "fixState": "fixed", "reasonCode": "NOT_ASSESSED",
+        "advisoryUrl": "https://nvd.nist.gov/vuln/detail/CVE-0000-0001" }
+    ],
+    "truncated": false, "totalFindings": 2
+  }
+}
+```
+
+The report is checked strictly, and anything out of shape makes the whole answer `INVALID_REPORT` (no row of
+security data is dropped quietly; the OPS-1 `securityScan` card still shows the counts): `status` is `clean`,
+`findings` or `incomplete`; `generatedAt` (and `grypeDbBuilt` when not null) an ISO instant; `approvalsExpireAt` null
+or a date (answered `YYYY-MM-DD`); the four counts non-negative safe integers; `service` one of the 14 images the
+rescan judges (the 12 release components, `database-migration` and `workload-token-agent`); `id` a CVE, a GitHub
+advisory id or another tracker's `PREFIX-...` id; `severity` `Critical` or `High`; `package` (at most 214
+characters), `installed` and each of at most 10 `fixedIn` versions (at most 128) plain text with no control
+characters; `revision` 12 lower-case hex characters or null. `fixState` is `fixed`, `not-fixed`, `wont-fix` or
+`unknown`, and `reasonCode` (`CRITICAL_NOT_ADMITTED`, `NOT_ASSESSED`, `ASSESSMENT_EXPIRED`, `ASSESSMENT_REFUSED`,
+`VEX_NOT_APPLIED`, `GATEWAY_VEX_MISSING`, `GATEWAY_VEX_UNUSABLE`, `VEX_NOT_APPROVED`, `VEX_REFUSED`) and
+`notScannedCode` (`ECR_PULL_REFUSED`, `IMAGE_NOT_FOUND`, `NOT_DIGEST_PINNED`, `NOT_ARM64`, `NO_REVISION_LABEL`,
+`DISTRO_UNKNOWN`, `GRYPE_INCOMPLETE`, `RUNNER_DISK_FULL`, `SCAN_FAILED`) come from their lists: any other value is
+answered as `unknown` / `UNKNOWN`, never passed through. `advisoryUrl` is kept only over https on nvd.nist.gov,
+github.com/advisories/, security-tracker.debian.org, ubuntu.com/security/, security.alpinelinux.org or osv.dev,
+else null. Never answered: digests, image or registry names, task definitions, ARNs, the bucket, run ids or raw tool
+text.
+
+Rows are sorted Critical first, then by service, then by id, and at most 500 are answered: `truncated` is true when
+rows were left out here or by the writer (which keeps at most 1,000), and `totalFindings` is the report's total.
+`stale` is true when `generatedAt` is more than 36 hours old (as OPS-1's `missed`); the list is still answered.
+
+Fixed reasons (`{"state":"unavailable","reason":...}`, HTTP 200): `NOT_CONFIGURED` (no bucket setting and no
+region), `NOT_FOUND` (no such bucket or object), `AWS_ACCESS_DENIED`, `AWS_THROTTLED`, `AWS_CREDENTIALS_UNAVAILABLE`,
+`TIMEOUT`, `INVALID_REPORT`, `UPSTREAM_UNAVAILABLE`. The task role has no `s3:ListBucket` on the bucket, so S3
+answers a missing `reports/latest.json` with 403: before the first report is saved, as before the grant is applied,
+the reason is `AWS_ACCESS_DENIED`, not `NOT_FOUND`.

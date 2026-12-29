@@ -682,6 +682,8 @@ test('busy on the first attempt and free on the second: the dry run passes, with
   const result = await withDryRunAttempts(async (number) => {
     calls += 1;
     assert.equal(number, calls);
+    // The first attempt runs for 1,840 ms, holding the earlier files' locks, before the refusal.
+    if (number === 1) time.advance(1840);
     const answer = answers.shift();
     if (answer instanceof Error) throw answer;
     return answer;
@@ -690,8 +692,8 @@ test('busy on the first attempt and free on the second: the dry run passes, with
   assert.equal(calls, 2);
   assert.equal(pauses.length, 1);
   assert.ok(pauses[0] >= DRY_RUN_PAUSE_MS.min && pauses[0] <= DRY_RUN_PAUSE_MS.max);
-  assert.deepEqual(lines, [`Dry run attempt 1 of ${DRY_RUN_ATTEMPTS}: 0131_own_facility_patient_access.sql was busy; `
-    + `rolled back, trying again in ${pauses[0]} ms\n`]);
+  assert.deepEqual(lines, [`Dry run attempt 1 of ${DRY_RUN_ATTEMPTS}: 0131_own_facility_patient_access.sql was busy after `
+    + `1840 ms; rolled back, trying again in ${pauses[0]} ms\n`]);
 });
 
 test('never free: it stops after the bound with the file\'s own refusal, unchanged', async () => {
@@ -708,7 +710,7 @@ test('never free: it stops after the bound with the file\'s own refusal, unchang
   assert.equal(failure.message, `Migration 0131_own_facility_patient_access.sql: ${last.cause.message}`);
   assert.equal(calls, DRY_RUN_ATTEMPTS);
   assert.equal(lines.length, DRY_RUN_ATTEMPTS);
-  assert.match(lines.at(-1), new RegExp(`^Dry run attempt ${DRY_RUN_ATTEMPTS} of ${DRY_RUN_ATTEMPTS}: 0131_own_facility_patient_access\\.sql was busy; no attempt left\\n$`));
+  assert.match(lines.at(-1), new RegExp(`^Dry run attempt ${DRY_RUN_ATTEMPTS} of ${DRY_RUN_ATTEMPTS}: 0131_own_facility_patient_access\\.sql was busy after 0 ms; no attempt left\\n$`));
 });
 
 test('never past the window: a slow attempt ends the retries before the attempt bound', async () => {
@@ -845,4 +847,31 @@ test('0168\'s two busy refusals, read from the file, are ones the dry run retrie
     assert.equal(isBusyRefusal(new MigrationFileError('0154_prescription_refills.sql', databaseError('55P03', message))), false);
     assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('57014', message))), false);
   }
+});
+
+test('0177\'s two busy refusals, read from the file, are ones the dry run retries', async () => {
+  const file = '0177_registration_second_approval.sql';
+  const refusals = await busyRefusalsOf(file);
+  const sql = await readFile(path.join(scripts, '../database/migrations', file), 'utf8');
+  assert.equal(refusals.length, (sql.match(/errcode = '55P03'/g) ?? []).length, 'every 55P03 the file raises is read here');
+  const tables = 'identity.patients, identity.patient_identifiers, identity.registration_cases or '
+    + 'identity.registration_case_candidates';
+  assert.deepEqual(refusals, [
+    `0177: ${tables} is busy, and this transaction already holds an earlier migration's locks, so it does not wait; `
+      + `nothing applied; ${tail}`,
+    `0177: ${tables} stayed busy for 5 seconds; nothing applied; ${tail}`,
+  ]);
+  for (const message of refusals) {
+    assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55P03', message))), true, message);
+    assert.equal(isBusyRefusal(new MigrationFileError('0168_order_notices.sql', databaseError('55P03', message))), false);
+    assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('57014', message))), false);
+  }
+  // pg_get_expr opens the policies' tables and those they read: printed before the locks, behind DDL on one of the
+  // four, they would wait for the runner's lock_timeout and fail with the server's message, which is not retried.
+  const handler = sql.indexOf('exception when lock_not_available then');
+  for (const lock of ['lock table identity.registration_cases in access share mode nowait;',
+    'lock table identity.patients, identity.patient_identifiers, identity.registration_case_candidates\n        in access exclusive mode nowait;']) {
+    assert.ok(sql.indexOf(lock) > 0 && sql.indexOf(lock) < handler, lock);
+  }
+  assert.ok(sql.indexOf('pg_get_expr(') > handler, 'no policy is printed before the locks');
 });

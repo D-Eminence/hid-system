@@ -35,6 +35,16 @@ select ('a5100000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,
  'HID-ENRAAAA'||substr('ABCDEFGHJKLM',n,1),'Synthetic','Enrollment','Synthetic Enrollment '||n,'active'
 from generate_series(1,8) n;
 
+-- identity-api answers a registration request sent twice at once by this name (REPEATED_REQUEST_CONSTRAINT).
+do $$
+begin
+ if not exists (select 1 from pg_constraint where conrelid='identity.registration_cases'::regclass and contype='u'
+   and conname='registration_cases_facility_id_created_by_account_id_idempo_key'
+   and pg_get_constraintdef(oid)='UNIQUE (facility_id, created_by_account_id, idempotency_key)') then
+  raise exception 'the unique key of a repeated registration request has another name than identity-api expects';
+ end if;
+end $$;
+
 select set_config('app.actor_subject','staff:synthetic-enrollment',true);
 select set_config('app.correlation_id','synthetic-enrollment-0001',true);
 select set_config('app.purpose_of_use','healthcare-operations',true);

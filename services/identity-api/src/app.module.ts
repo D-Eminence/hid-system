@@ -1,4 +1,5 @@
 import { AppointmentsModule } from './appointments/appointments.module';
+import { ErrorReportingShutdown } from '@hid/server-telemetry';
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { AuditInterceptor } from './audit/audit.interceptor';
@@ -22,16 +23,20 @@ import { StaffProfileModule } from './staff-profile/staff-profile.module';
 // 0132 (lane B): staff patient search and emergency search.
 import { PatientSearchModule } from './patient-search/patient-search.module';
 import { OpenPatientModule } from './open-patient/open-patient.module';
+// ID-8a (0174): merge requests and the review list.
+import { PatientMergesModule } from './patient-merges/patient-merges.module';
 
 @Module({
   imports: [DatabaseModule, AuditModule, IntegrationModule, AuthModule, ConsentModule, IdentityModule, AdminModule, CommercialModule,
     PatientSafetyModule, PatientProfileModule, WebPushModule, OutreachOrganisersModule,
     StaffProfileModule,
-    PatientSearchModule, OpenPatientModule, AppointmentsModule],
+    PatientSearchModule, OpenPatientModule, AppointmentsModule, PatientMergesModule],
   controllers: [HealthController],
   providers: [
     { provide: APP_GUARD, useExisting: SecurityGuard },
     { provide: APP_INTERCEPTOR, useClass: AuditInterceptor },
+    // Sends queued crash events to Sentry before the process ends.
+    ErrorReportingShutdown,
   ],
 })
 export class AppModule implements NestModule {
