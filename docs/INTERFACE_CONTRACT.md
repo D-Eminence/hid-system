@@ -17375,8 +17375,9 @@ call S2):
   can't be checked here. Without an active mark (never marked, or withdrawn)
   and on a merged record it is `false`, whatever `finishedVisit` says. Never
   show `null` as "the chat doesn't use this result". The ordering facility's
-  list says `true` or `false` for the same result. A result from an unfinished
-  visit may be marked, but it stays out of the patient chat. While the
+  list says `true` or `false` for the same result, except a result held by its
+  specimen alone, which that list leaves out (the limit above). A result from
+  an unfinished visit may be marked, but it stays out of the patient chat. While the
   laboratory has a correction that is not released yet, the patient's chat
   shows "The lab is correcting this result." in place of the value, and
   `visibleToPatient` can still be `true`.
