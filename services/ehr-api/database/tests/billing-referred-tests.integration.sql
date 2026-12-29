@@ -108,7 +108,7 @@ select 'referral none | basis none | json 6928d6d97b4ab265adc493077226ec53 | cre
          || 'gate 221e77c9fa06bab796189469f4e38c99' as b189_before,
        'referral 8f63b5f82ef8e2e056f95a9057256645 | basis 818dd52a28c8a25ae3385fa01f549c94 | '
          || 'json a14e17164d3ff180391d7acc49d6b406 | create 88e9aff1791047436481d5e14e30f149 | '
-         || 'list 4728f72f486ccf24e4816991dfdf181e | outstanding 0b7f4ed0b62dc6a18b9c31489a57712b | '
+         || 'list 4728f72f486ccf24e4816991dfdf181e | outstanding 94ffb610638b58665876edc738264003 | '
          || 'receivables 248fd35993391c41787cba6e6aaafb66 | hook 1ef7fc74a525b9283f670bda5496f42e | '
          || 'gate d8aeaf1c5dab40f4d55f734bb2773865' as b189_after \gset
 select pg_get_userbyid(namespace.nspowner) as b189_owner,
@@ -1149,6 +1149,32 @@ select pg_temp.check_case('C9 closed: outstanding lists the withheld bill in the
   || ' | the patient''s own group still listed: '
   || exists (select 1 from jsonb_array_elements(pg_temp.v('c9:outstanding')->'items') item
               where item->'patient'->>'displayName' = 'Dupe Reffour')::text);
+-- Each bill in outstanding names its payer (never the HMO's member reference) and says whether it withholds its patient,
+-- so a closed referral's bill is told from a counter sale. The fields it had stay as they were.
+create function pg_temp.owed(bill_id text) returns text language sql volatile as $f$
+  select string_agg(format('%s %s %s', case when item->'patient' = 'null'::jsonb then 'no patient' else 'patient' end,
+                           listed->'payer', listed->'patientWithheld'), ', ')
+    from jsonb_array_elements(pg_temp.v('c9:outstanding')->'items') item, jsonb_array_elements(item->'bills') listed
+   where listed->>'billId' = bill_id
+$f$;
+select pg_temp.check_case('C9 closed: outstanding names each bill''s payer: the referring facility and an HMO, both withheld',
+  format('no patient {"hmo": null, "kind": "referring_facility", "facility": {"id": "%s", "name": "Referring Hospital"}} true | '
+    || 'no patient {"hmo": {"id": "%s", "name": "Fictional Referral HMO"}, "kind": "hmo", "facility": null} true',
+    'b1890002-0000-4000-8000-000000000002', :'b189_hmo'),
+  pg_temp.owed(pg_temp.bill_of(1)::text) || ' | ' || pg_temp.owed(pg_temp.bill_of(2)::text));
+select pg_temp.check_case('C9 outstanding: a counter sale has no patient and withholds none; a named patient''s bill is the patient''s to pay',
+  'no patient {"hmo": null, "kind": "patient", "facility": null} false | patient {"hmo": null, "kind": "patient", "facility": null} false',
+  pg_temp.owed(pg_temp.v('c9:walk')->'bill'->>'id') || ' | ' || pg_temp.owed(pg_temp.bill_of(3)::text));
+select pg_temp.check_case('C9 outstanding: the HMO''s member reference is nowhere in the answer, and the answer''s fields are '
+  || 'the ones before 0184 with payer and patientWithheld added to each bill',
+  'false | items,nextPage,totalDueKobo | bills,dueKobo,oldestDays,patient | billId,createdAt,deferred,dueKobo,number,patientWithheld,payer',
+  (position('NHIA-REF-77' in pg_temp.v('c9:outstanding')::text) > 0)::text
+  || ' | ' || (select string_agg(field, ',' order by field) from jsonb_object_keys(pg_temp.v('c9:outstanding')) field)
+  || ' | ' || (select string_agg(distinct field, ',' order by field)
+                 from jsonb_array_elements(pg_temp.v('c9:outstanding')->'items') item, jsonb_object_keys(item) field)
+  || ' | ' || (select string_agg(distinct field, ',' order by field)
+                 from jsonb_array_elements(pg_temp.v('c9:outstanding')->'items') item, jsonb_array_elements(item->'bills') listed,
+                      jsonb_object_keys(listed) field));
 -- From the sixth call on a connection PostgreSQL may keep one plan for every call (a generic plan). It must find the
 -- withheld bills by a hash as the first calls do, not read the whole list for every bill. 4,000 more withheld bills (a
 -- cancelled line of w1's closed referral each) and 25 more patients who owe, written as the owner; one call with each
@@ -1504,7 +1530,8 @@ declare
       $was$                 else (select patient.full_name from identity.patients patient where patient.id = bill.patient_id) end, q))$was$,
       $now$                 else (select patient.full_name from identity.patients patient where patient.id = bill.patient_id) end, q)
                  and coalesce(commercial.bill_referral(bill.id)->>'patientWithheld', 'false') <> 'true')$now$, '1'],
-    -- R6 outstanding: a bill that withholds its patient is listed in the group with no patient.
+    -- R6 outstanding: a bill that withholds its patient is listed in the group with no patient; and each bill names its
+    -- payer (never the HMO reference) and says whether it withholds its patient.
     array['commercial.outstanding(integer,integer)',
       $was$bill.patient_id$was$,
       $now$(case when bill.id in (select withheld.id from unnest(withheld_ids) withheld(id)) then null else bill.patient_id end)$now$, '6'],
@@ -1532,6 +1559,15 @@ $was$,
      and bill.patient_id is not null and bill.visit_queue_entry_id is null
      and commercial.bill_referral(bill.id)->>'patientWithheld' = 'true';
 $now$, '1'],
+    array['commercial.outstanding(integer,integer)',
+      $was$'dueKobo', bill.due_kobo, 'deferred', bill.deferred_reason is not null) order by$was$,
+      $now$'dueKobo', bill.due_kobo, 'deferred', bill.deferred_reason is not null,
+                  'payer', jsonb_build_object('kind', bill.payer_kind,
+                    'facility', (select jsonb_build_object('id', payer_facility.id, 'name', payer_facility.name)
+                                   from identity.facilities payer_facility where payer_facility.id = bill.payer_facility_id),
+                    'hmo', (select jsonb_build_object('id', payer_hmo.id, 'name', payer_hmo.name)
+                              from commercial.facility_hmos payer_hmo where payer_hmo.id = bill.payer_hmo_id)),
+                  'patientWithheld', bill.id in (select withheld.id from unnest(withheld_ids) withheld(id))) order by$now$, '1'],
     -- R7 hmo_receivables: a bill that withholds its patient is named "Referred patient".
     array['commercial.hmo_receivables(uuid,integer)',
       $was$                            else (select patient.full_name from identity.patients patient where patient.id = bill.patient_id) end,$was$,

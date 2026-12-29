@@ -141,7 +141,8 @@ declare
       $was$                 else (select patient.full_name from identity.patients patient where patient.id = bill.patient_id) end, q))$was$,
       $now$                 else (select patient.full_name from identity.patients patient where patient.id = bill.patient_id) end, q)
                  and coalesce(commercial.bill_referral(bill.id)->>'patientWithheld', 'false') <> 'true')$now$, '1'],
-    -- R6 outstanding: a bill that withholds its patient is listed in the group with no patient.
+    -- R6 outstanding: a bill that withholds its patient is listed in the group with no patient; and each bill names its
+    -- payer (never the HMO reference) and says whether it withholds its patient.
     array['commercial.outstanding(integer,integer)',
       $was$bill.patient_id$was$,
       $now$(case when bill.id in (select withheld.id from unnest(withheld_ids) withheld(id)) then null else bill.patient_id end)$now$, '6'],
@@ -169,6 +170,15 @@ $was$,
      and bill.patient_id is not null and bill.visit_queue_entry_id is null
      and commercial.bill_referral(bill.id)->>'patientWithheld' = 'true';
 $now$, '1'],
+    array['commercial.outstanding(integer,integer)',
+      $was$'dueKobo', bill.due_kobo, 'deferred', bill.deferred_reason is not null) order by$was$,
+      $now$'dueKobo', bill.due_kobo, 'deferred', bill.deferred_reason is not null,
+                  'payer', jsonb_build_object('kind', bill.payer_kind,
+                    'facility', (select jsonb_build_object('id', payer_facility.id, 'name', payer_facility.name)
+                                   from identity.facilities payer_facility where payer_facility.id = bill.payer_facility_id),
+                    'hmo', (select jsonb_build_object('id', payer_hmo.id, 'name', payer_hmo.name)
+                              from commercial.facility_hmos payer_hmo where payer_hmo.id = bill.payer_hmo_id)),
+                  'patientWithheld', bill.id in (select withheld.id from unnest(withheld_ids) withheld(id))) order by$now$, '1'],
     -- R7 hmo_receivables: a bill that withholds its patient is named "Referred patient".
     array['commercial.hmo_receivables(uuid,integer)',
       $was$                            else (select patient.full_name from identity.patients patient where patient.id = bill.patient_id) end,$was$,

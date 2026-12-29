@@ -15391,11 +15391,19 @@ names the patient only while the referral is open.
   every list item, every bill and payment command, a counter sale's bill, the receipt's `bill`). The list's search (`q`) no
   longer finds such a bill by the patient's name (by its bill or receipt number as before). `GET .../outstanding` lists
   it, by bill number, in the group with no patient (`patient: null`, with the anonymous sales), never under the
-  patient's card. `GET .../hmo-receivables` names its cover's bill "Referred patient" and keeps its `approvalCode`:
+  patient's card. So from 0184 a group with no patient is no longer only counter sales, and the two new fields below
+  tell them apart. `GET .../hmo-receivables` names its cover's bill "Referred patient" and keeps its `approvalCode`:
   the HMO pays a claim against it, so without it a cover recorded before the referral closed could not be claimed, and
   that list needs `billing.report.read` (administrators and billing officers; not the front desk, cashiers or lab
   staff, who read bills). A visit's bill here keeps the
   name: the patient was checked in here. The work list's bill badge (lab-api, #403) names no patient and is unchanged.
+- **Outstanding names each bill's payer (added fields only).** Each entry of `items[].bills[]` of `GET
+  .../outstanding` gains `payer` `{ "kind": "patient" | "referring_facility" | "hmo", "facility": { "id", "name" } |
+  null, "hmo": { "id", "name" } | null }` (the bill's `payer` without the HMO reference, which this list never answers)
+  and `patientWithheld` (`true` for a bill whose referral has closed, `false` for a counter sale and for every other
+  bill). Every field it had stays as it was, and the sums still count every open bill whoever pays it, so a page that
+  reads neither new field shows what it showed. A page that says "Patients who owe" should show the payer where it is
+  not the patient, and call a bill with no patient a counter sale only when `patientWithheld` is `false`.
 - **A lab work item as a manual bill's basis.** `POST /commercial/bills` with `"source": "lab"` and `"patient": {
   "labWorkItemId": "…" }` (`billing.bill.create`: lab staff after 0182, the front desk, cashiers, billing officers):
   this facility's own lab work item, or one referred here while its referral is open. The test goes on the bill the
@@ -15413,7 +15421,9 @@ names the patient only while the referral is open.
   404 `PATIENT_NOT_FOUND` (not this facility's work item; "This was not found at this facility."); 409
   `REFERRAL_CLOSED` ("The referral for this test has closed, so it cannot be billed here now."); 409
   `WORK_ITEM_ALREADY_BILLED` ("This test is already on a bill. Open that bill instead."), when the test already has a
-  live line (the hook's, or a bill made this way). Each refusal is audited as BILL-1's are. On a schema without 0184,
+  live line (the hook's, or a bill made this way). A test on a bill that was voided can be billed again: its line is
+  taken off the void bill (reason "Bill void; the test is billed again", by the member, in that bill's history and with
+  an audit row), and the new bill may name another payer. Each refusal is audited as BILL-1's are. On a schema without 0184,
   ehr-api answers 503 `BILLING_UNAVAILABLE` before anything runs (it checks for 0184's helper in the same transaction).
 - **Services.** ehr-api: the basis check and the two refusals' words. lab-api (#403's badge reads
   `commercial.work_item_bills`, unchanged), pharmacy-api and `@hid/api-client` do not change. The website shows

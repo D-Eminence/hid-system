@@ -224,7 +224,12 @@
 --    no patient (with the anonymous sales), never under the patient's card.
 --    The withheld bills are found once per call (open lab bills with a
 --    patient and no visit, R1 for each), and every read of a bill's patient
---    there reads null for them.
+--    there reads null for them. Each bill in the answer also gets "payer"
+--    (0183's shape without the HMO reference: kind, facility {id, name} or
+--    null, hmo {id, name} or null), as a referring facility or an HMO may owe
+--    it, and "patientWithheld", which tells a closed referral's bill from a
+--    counter sale in the group with no patient. Nothing else in the answer
+--    changes.
 -- R7 commercial.hmo_receivables(uuid, integer) (0159's body): a cover's bill
 --    that withholds its patient is named "Referred patient" (its approval
 --    code stays: the claim needs it).
@@ -305,11 +310,14 @@
 -- 33.4-36.9 ms (measured again with the payer rule for medicines too, Ola's
 -- call 4; with it for lab tests only, 34.1-36.9 ms and 30.8-40.2 ms). The
 -- gate's payer rule adds no lock: its reads of the HMO covers, the bill lines
--- and the order routes run when it is called, not when it is made. What R6 adds
--- to outstanding (finding the withheld bills), on a copy with 5,000 open lab
--- bills at one facility, each with a lab line and no
--- referral, took 53.0-53.9 ms (three runs, about 10 microseconds a bill); a
--- bill read adds one such lookup. Behind another
+-- and the order routes run when it is called, not when it is made. outstanding,
+-- on copies with 5,000 open lab bills of closed referrals at one facility
+-- (statistics fresh), seven calls on one connection (from the sixth PostgreSQL
+-- may keep one plan): 243-283 ms with a superuser owner and 371-390 ms with a
+-- NOSUPERUSER NOBYPASSRLS one, and 234-240 and 323-355 ms when no bill has a
+-- referral; finding the withheld bills is 79-89 ms of it either way. With
+-- 14,000 such bills, 699-763 ms (superuser owner). A bill read adds one such
+-- lookup. Behind another
 -- session's ACCESS EXCLUSIVE on commercial.payment_settings the file stopped
 -- with the 5-second refusal after 4.96 s (both kinds), and with an earlier
 -- lock held in its own transaction and another session's ACCESS EXCLUSIVE on
@@ -351,7 +359,8 @@
 --
 -- Undo (owner-signed, one transaction, as the owner of schema commercial; no
 -- row to undo). Every lock first, NOWAIT, as step 0 takes them; the edits are
--- step 3's, applied backwards:
+-- step 3's, applied backwards. A bill list or a payment running at that moment
+-- may fail once; it can be sent again:
 --   begin;
 --   lock table commercial.bills, commercial.bill_lines, commercial.payments, commercial.hmo_covers, commercial.facility_hmos,
 --     commercial.payment_settings, identity.patients, identity.facilities, ehr.visit_queue, ehr.order_routes
@@ -406,7 +415,8 @@
 --         $was$                 else (select patient.full_name from identity.patients patient where patient.id = bill.patient_id) end, q))$was$,
 --         $now$                 else (select patient.full_name from identity.patients patient where patient.id = bill.patient_id) end, q)
 --                    and coalesce(commercial.bill_referral(bill.id)->>'patientWithheld', 'false') <> 'true')$now$, '1'],
---       -- R6 outstanding: a bill that withholds its patient is listed in the group with no patient.
+--       -- R6 outstanding: a bill that withholds its patient is listed in the group with no patient; and each bill names its
+--       -- payer (never the HMO reference) and says whether it withholds its patient.
 --       array['commercial.outstanding(integer,integer)',
 --         $was$bill.patient_id$was$,
 --         $now$(case when bill.id in (select withheld.id from unnest(withheld_ids) withheld(id)) then null else bill.patient_id end)$now$, '6'],
@@ -434,6 +444,15 @@
 --        and bill.patient_id is not null and bill.visit_queue_entry_id is null
 --        and commercial.bill_referral(bill.id)->>'patientWithheld' = 'true';
 --   $now$, '1'],
+--       array['commercial.outstanding(integer,integer)',
+--         $was$'dueKobo', bill.due_kobo, 'deferred', bill.deferred_reason is not null) order by$was$,
+--         $now$'dueKobo', bill.due_kobo, 'deferred', bill.deferred_reason is not null,
+--                     'payer', jsonb_build_object('kind', bill.payer_kind,
+--                       'facility', (select jsonb_build_object('id', payer_facility.id, 'name', payer_facility.name)
+--                                      from identity.facilities payer_facility where payer_facility.id = bill.payer_facility_id),
+--                       'hmo', (select jsonb_build_object('id', payer_hmo.id, 'name', payer_hmo.name)
+--                                 from commercial.facility_hmos payer_hmo where payer_hmo.id = bill.payer_hmo_id)),
+--                     'patientWithheld', bill.id in (select withheld.id from unnest(withheld_ids) withheld(id))) order by$now$, '1'],
 --       -- R7 hmo_receivables: a bill that withholds its patient is named "Referred patient".
 --       array['commercial.hmo_receivables(uuid,integer)',
 --         $was$                            else (select patient.full_name from identity.patients patient where patient.id = bill.patient_id) end,$was$,
@@ -747,7 +766,7 @@ begin
       ('commercial.bill_json(uuid)', 'a14e17164d3ff180391d7acc49d6b406', 'sql', 's', false),
       ('commercial.bill_create(jsonb,text,text)', '88e9aff1791047436481d5e14e30f149', 'plpgsql', 'v', true),
       ('commercial.bill_list(text,text,text,date,integer)', '4728f72f486ccf24e4816991dfdf181e', 'plpgsql', 'v', true),
-      ('commercial.outstanding(integer,integer)', '0b7f4ed0b62dc6a18b9c31489a57712b', 'plpgsql', 'v', true),
+      ('commercial.outstanding(integer,integer)', '94ffb610638b58665876edc738264003', 'plpgsql', 'v', true),
       ('commercial.hmo_receivables(uuid,integer)', '248fd35993391c41787cba6e6aaafb66', 'plpgsql', 'v', true),
       ('commercial.hook_lab_work_item()', '1ef7fc74a525b9283f670bda5496f42e', 'plpgsql', 'v', true),
       ('commercial.pay_before_refusal(uuid,text,uuid)', 'd8aeaf1c5dab40f4d55f734bb2773865', 'plpgsql', 'v', false)
@@ -907,7 +926,7 @@ begin
                   ('commercial.bill_json(uuid)', 'a14e17164d3ff180391d7acc49d6b406'),
                   ('commercial.bill_create(jsonb,text,text)', '88e9aff1791047436481d5e14e30f149'),
                   ('commercial.bill_list(text,text,text,date,integer)', '4728f72f486ccf24e4816991dfdf181e'),
-                  ('commercial.outstanding(integer,integer)', '0b7f4ed0b62dc6a18b9c31489a57712b'),
+                  ('commercial.outstanding(integer,integer)', '94ffb610638b58665876edc738264003'),
                   ('commercial.hmo_receivables(uuid,integer)', '248fd35993391c41787cba6e6aaafb66'),
                   ('commercial.hook_lab_work_item()', '1ef7fc74a525b9283f670bda5496f42e'),
                   ('commercial.pay_before_refusal(uuid,text,uuid)', 'd8aeaf1c5dab40f4d55f734bb2773865')) made(signature, body_md5)
@@ -1285,7 +1304,8 @@ declare
       $was$                 else (select patient.full_name from identity.patients patient where patient.id = bill.patient_id) end, q))$was$,
       $now$                 else (select patient.full_name from identity.patients patient where patient.id = bill.patient_id) end, q)
                  and coalesce(commercial.bill_referral(bill.id)->>'patientWithheld', 'false') <> 'true')$now$, '1'],
-    -- R6 outstanding: a bill that withholds its patient is listed in the group with no patient.
+    -- R6 outstanding: a bill that withholds its patient is listed in the group with no patient; and each bill names its
+    -- payer (never the HMO reference) and says whether it withholds its patient.
     array['commercial.outstanding(integer,integer)',
       $was$bill.patient_id$was$,
       $now$(case when bill.id in (select withheld.id from unnest(withheld_ids) withheld(id)) then null else bill.patient_id end)$now$, '6'],
@@ -1313,6 +1333,15 @@ $was$,
      and bill.patient_id is not null and bill.visit_queue_entry_id is null
      and commercial.bill_referral(bill.id)->>'patientWithheld' = 'true';
 $now$, '1'],
+    array['commercial.outstanding(integer,integer)',
+      $was$'dueKobo', bill.due_kobo, 'deferred', bill.deferred_reason is not null) order by$was$,
+      $now$'dueKobo', bill.due_kobo, 'deferred', bill.deferred_reason is not null,
+                  'payer', jsonb_build_object('kind', bill.payer_kind,
+                    'facility', (select jsonb_build_object('id', payer_facility.id, 'name', payer_facility.name)
+                                   from identity.facilities payer_facility where payer_facility.id = bill.payer_facility_id),
+                    'hmo', (select jsonb_build_object('id', payer_hmo.id, 'name', payer_hmo.name)
+                              from commercial.facility_hmos payer_hmo where payer_hmo.id = bill.payer_hmo_id)),
+                  'patientWithheld', bill.id in (select withheld.id from unnest(withheld_ids) withheld(id))) order by$now$, '1'],
     -- R7 hmo_receivables: a bill that withholds its patient is named "Referred patient".
     array['commercial.hmo_receivables(uuid,integer)',
       $was$                            else (select patient.full_name from identity.patients patient where patient.id = bill.patient_id) end,$was$,

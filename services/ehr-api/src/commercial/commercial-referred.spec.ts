@@ -74,6 +74,19 @@ const body = { source: 'lab', patient: { labWorkItemId: workItemId }, lines: [{ 
   purpose: 'healthcare-operations' };
 const BILL_CREATE_SQL = 'select commercial.bill_create($1, $2, $3) as answer';
 
+describe('0184 outstanding (GET /commercial/outstanding)', () => {
+  it('answers what the database answers, with each bill\'s payer and patientWithheld, and nothing taken off', async () => {
+    const listed = (payer: unknown, patientWithheld: boolean) => ({ billId, number: 'B-000001',
+      createdAt: '2026-12-01T08:00:00Z', dueKobo: 300000, deferred: false, payer, patientWithheld });
+    const answer = { items: [{ patient: null, dueKobo: 900000, oldestDays: 3, bills: [
+      listed({ kind: 'referring_facility', facility: { id: otherWorkItemId, name: 'Referring Hospital' }, hmo: null }, true),
+      listed({ kind: 'hmo', facility: null, hmo: { id: itemId, name: 'Fictional HMO' } }, true),
+      listed({ kind: 'patient', facility: null, hmo: null }, false)] }], totalDueKobo: 900000, nextPage: null };
+    const { controller: routes } = controller(answer);
+    await expect(routes.outstanding(request([...LAB, 'billing.report.read']), {})).resolves.toEqual(answer);
+  });
+});
+
 describe('0184 a lab work item as a bill\'s basis (POST /commercial/bills)', () => {
   it('names 0184\'s helper', () => {
     expect(WORK_ITEM_BASIS).toBe('commercial.work_item_bill_new(uuid,text,jsonb,jsonb,uuid,text,text)');
