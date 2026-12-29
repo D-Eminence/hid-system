@@ -206,7 +206,7 @@ export const HOLDS_OR_BECOMES: readonly (readonly [medicine: string, other: stri
 /**
  * Makers whose name stands before the medicine's in the register ("Emzor Paracetamol"). Each word is in the names of
  * products of three or more different contents, so it names no medicine: an allergy to one of a maker's medicines is not
- * an allergy to the others.
+ * an allergy to the others. It counts where the allergy names no medicine that the check knows ("Emzor makes me vomit").
  */
 export const MAKERS: readonly string[] = [
   'accesslife', 'afrab', 'akason', 'alben', 'amakin', 'analife', 'anyi', 'aphantee', 'archy', 'artemis', 'avro', 'axcel',
@@ -221,6 +221,12 @@ export const MAKERS: readonly string[] = [
   'unicure', 'vadis', 'valuelife', 'vamis', 'venchura', 'vest', 'vinco', 'vitborah', 'vixa', 'wings', 'young', 'zeenat',
   'zenith', 'zolon',
 ];
+
+/**
+ * The makers of the list above whose name people also write in an allergy to mean something else ("my health", "coco yam",
+ * "life threatening"). They count only when the allergy says nothing else: "Life - rash" is not every medicine of Life.
+ */
+export const MAKERS_THAT_ARE_WORDS: readonly string[] = ['coco', 'global', 'health', 'life', 'preferred', 'swiss', 'vest', 'wings', 'young'];
 
 /**
  * Brands: [brand, the medicines it holds, the registration number of a product with that name and those medicines]. Where the

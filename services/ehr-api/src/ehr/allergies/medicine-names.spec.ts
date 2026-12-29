@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { ALIASES, DRUG_CLASSES, matchAllergies, near, normalizeMedicineText, type AllergyForCheck, type AllergyMatchKind } from './allergy-match';
 import { KNOWN_BRAND_PAGES, KNOWN_BRAND_SOURCES, KNOWN_BRANDS } from './known-brands';
-import { BRANDS, HOLDS_OR_BECOMES, MAKERS, TWO_NAMES } from './medicine-names';
+import { BRANDS, HOLDS_OR_BECOMES, MAKERS, MAKERS_THAT_ARE_WORDS, TWO_NAMES } from './medicine-names';
 
 const recorded = (substance: string): AllergyForCheck =>
   ({ source: 'recorded', id: '123e4567-e89b-42d3-a456-426614174010', substance, reaction: 'Rash', severity: 'moderate' });
@@ -519,6 +519,7 @@ describe('the tables as a whole', () => {
     ['TWO_NAMES', TWO_NAMES, 144, 'f5a73a8f4b3b3f725461deb5227057146c0d14236f891e5ec962c9494f047e01'],
     ['HOLDS_OR_BECOMES', HOLDS_OR_BECOMES, 20, '2c64756f8e7c216ec53bb73109b88e437b700ca3f9b4b3711527bf0608db7f98'],
     ['MAKERS', MAKERS, 122, '5115427b6951b7c317d595f63f16fef2fb3361cdb5218ca111198a03f119bc3d'],
+    ['MAKERS_THAT_ARE_WORDS', MAKERS_THAT_ARE_WORDS, 9, 'fa63cce45a00c535caf99b8633975aa84d6052b61de1c1fbbe02a0b9ebe1d9d8'],
     ['BRANDS', BRANDS, 2621, 'deae78535814591031309c7303f5ed7a8659ca3fe121064762042756c9b17c80'],
     ['KNOWN_BRANDS', KNOWN_BRANDS, 1981, '64d0efc03b974e51aaecde65c1317320b0fa198cba834d15b7540aea61b24f13'],
     ['KNOWN_BRAND_PAGES', KNOWN_BRAND_PAGES, 31, '56f9c3d2a3c1cd7c7a77d75675fc6821ca04287975d343ae3abb5831d3ffdfd6'],

@@ -14,7 +14,7 @@
  */
 
 import { KNOWN_BRANDS } from './known-brands';
-import { BRANDS, HOLDS_OR_BECOMES, MAKERS, TWO_NAMES } from './medicine-names';
+import { BRANDS, HOLDS_OR_BECOMES, MAKERS, MAKERS_THAT_ARE_WORDS, TWO_NAMES } from './medicine-names';
 
 export type AllergySource = 'recorded' | 'patient_reported';
 export type AllergyMatchKind = 'same_medicine' | 'same_class' | 'cross_reactivity';
@@ -277,23 +277,29 @@ const FILLER = new Set(['allergy', 'allergies', 'allergic', 'to', 'drug', 'drugs
 /** The forms of a medicine, as NON_SPECIFIC has them. */
 const FORMS = new Set(['capsule', 'capsules', 'caps', 'caplet', 'caplets', 'syrup', 'suspension', 'solution', 'drops', 'drop',
   'cream', 'ointment', 'lotion', 'infusion', 'spray', 'inhaler', 'powder']);
+/** Salts, and "vitamin": two of them together, or a vitamin with its letter, are a medicine ("Potassium chloride", "Vitamin K"). */
+const SALTS = new Set(['sodium', 'potassium', 'calcium', 'magnesium', 'hydrochloride', 'sulfate', 'sulphate', 'phosphate', 'acetate',
+  'citrate', 'maleate', 'tartrate', 'chloride', 'bromide', 'acid', 'vitamin']);
+/**
+ * Words that are part of a name only: they count when the term names no medicine the check knows, whatever else is in it.
+ * "Methyl dopa" is not methyl salicylate, "benzyl penicillin" not benzyl benzoate, "benzoyl peroxide" not hydrogen peroxide,
+ * "Emzor paracetamol" not Emzor vitamin C. But "Peroxide burns my skin" and "Emzor makes me vomit" have nothing else to go
+ * by, and nobody knows which of Emzor's medicines it was.
+ */
+const PARTS_OF_NAMES = new Set(['methyl', 'benzyl', 'peroxide', ...MAKERS.filter((maker) => !MAKERS_THAT_ARE_WORDS.includes(maker))]);
 /**
  * Words that do not name a medicine on their own: salts, forms and the like.
  * They count only when an allergy has nothing more specific ("Vitamin K",
- * "Potassium chloride").
+ * "Potassium chloride"), and PARTS_OF_NAMES as said there.
  */
-const NON_SPECIFIC = new Set([...FORMS, 'oral', 'topical', 'sodium', 'potassium', 'calcium', 'magnesium', 'hydrochloride',
-  'sulfate', 'sulphate', 'phosphate', 'acetate', 'citrate', 'maleate', 'tartrate', 'chloride', 'bromide', 'acid', 'vitamin',
-  'vaccine', 'forte', 'plus', 'extra',
-  // "Methyl dopa" is not methyl salicylate, "benzyl penicillin" not benzyl benzoate, "benzoyl peroxide" not hydrogen peroxide.
-  'methyl', 'benzyl', 'peroxide',
-  // "Emzor paracetamol" is not Emzor vitamin C. "Emzor" alone still warns on what has the maker's name: nothing says which.
-  ...MAKERS]);
+const NON_SPECIFIC = new Set([...FORMS, ...SALTS, ...PARTS_OF_NAMES, ...MAKERS_THAT_ARE_WORDS, 'oral', 'topical', 'vaccine', 'forte',
+  'plus', 'extra']);
 
 /**
  * Everyday words that stand in product names and in how people describe a reaction or a food. Such a word names nothing by
  * itself, in the medicine and in the allergy alike. It counts only where the allergy itself says that it means a medicine:
- * a form or "medicine" follows it (MEDICINE_WORDS), as in "cold tablets", "cough mixture" or "water for injection".
+ * a form or "medicine" follows it (MEDICINE_WORDS), as in "cold tablets", "cough mixture" or "water for injection", or stands
+ * before it with "for", as in "drugs for cold and catarrh".
  *
  * Never a word for something that people are allergic to and a product can hold (egg, soya, peanut, latex, iodine, wool,
  * honey, alcohol, a fruit whose flavour it may be), and never a medicine. "Milk" is not here because of therapeutic milk
@@ -329,6 +335,9 @@ const MEDICINE_WORDS = new Set(['tablet', 'tablets', 'tab', 'tabs', 'caplet', 'c
   'inj', 'infusion', 'vaccine', 'drug', 'drugs', 'medicine', 'medicines', 'medication', 'medications']);
 /** Words that may stand between the two: "cold and flu tablets", "water for injection". */
 const BETWEEN = new Set(['and', 'or', 'for', 'of', 'flu', 'oral', ...EVERYDAY]);
+/** And what else may, after "medicine for": "drugs for malaria and cold", "syrup for my cough". */
+const TREATED = new Set(['malaria', 'fever', 'typhoid', 'headache', 'body', 'chest', 'stomach', 'back', 'throat', 'sore', 'running',
+  'my', 'the', 'a']);
 
 /** Units of a strength: after a number, or alone, they are no part of a name. "Penicillin G" and "Pen V" keep their letter. */
 const UNITS = new Set(['mg', 'mcg', 'ug', 'g', 'gm', 'kg', 'ml', 'l', 'iu', 'mu', 'meq', 'mmol', 'unit', 'units', 'w', 'v']);
@@ -550,11 +559,31 @@ function membersIn(normalized: string): string[] {
   });
 }
 
+/** Names by their first word, each as its words and the longest first, so that a text is read word by word. */
+function byFirstWord(names: Iterable<string>): ReadonlyMap<string, readonly (readonly string[])[]> {
+  const found = new Map<string, string[][]>();
+  for (const name of new Set(names)) {
+    const nameWords = name.trim().split(' ');
+    found.set(nameWords[0]!, [...found.get(nameWords[0]!) ?? [], nameWords]);
+  }
+  for (const entries of found.values()) entries.sort((a, b) => b.length - a.length);
+  return found;
+}
+
+/** Every name of a medicine, brand or class that the check knows. */
+const MEDICINE_NAMES = byFirstWord([...LISTED_NAMES.values(), ...[...TABLE_NAMES.values()].flatMap((entries) =>
+  entries.flatMap((entry) => [entry.words.join(' '), ...entry.readAs.map(normalizeMedicineText)]))]);
+
+/** The name that stands at this place of a text, if one does. */
+function nameAt(names: ReadonlyMap<string, readonly (readonly string[])[]>, textWords: readonly string[], at: number): readonly string[] | undefined {
+  return names.get(textWords[at]!)?.find((name) => name.every((word, index) => textWords[at + index] === word));
+}
+
 /** Where a patient's text is parted into terms. */
 const TERM_BREAK = /[,;\n/|]+|\band\b|\s\+\s/gi;
 
-/** A term of the patient's text, the line of theirs it stands in, and the other parts of that line. */
-interface PatientTerm { term: string; line: string; rest: readonly string[] }
+/** A term of the patient's text, the line of theirs it stands in, and the other parts of that line, before and after it. */
+interface PatientTerm { term: string; line: string; before: readonly string[]; after: readonly string[] }
 
 function patientTerms(text: string): PatientTerm[] {
   const breaks = [...text.matchAll(TERM_BREAK)];
@@ -564,10 +593,12 @@ function patientTerms(text: string): PatientTerm[] {
     const at = from + part.length - part.trimStart().length;
     return { term: part.trim(), start: text.lastIndexOf('\n', at - 1) + 1 };
   }).filter((part) => part.term.length > 0);
-  return parts.filter((part) => !isNoKnownAllergy(part.term)).map((part) => {
+  return parts.flatMap((part, at) => {
+    if (isNoKnownAllergy(part.term)) return [];
     const end = text.indexOf('\n', part.start);
-    return { term: part.term, line: text.slice(part.start, end < 0 ? text.length : end).trim(),
-      rest: parts.filter((other) => other !== part && other.start === part.start).map((other) => other.term) };
+    const inLine = (others: typeof parts) => others.filter((other) => other.start === part.start).map((other) => other.term);
+    return [{ term: part.term, line: text.slice(part.start, end < 0 ? text.length : end).trim(),
+      before: inLine(parts.slice(0, at)), after: inLine(parts.slice(at + 1)) }];
   });
 }
 
@@ -588,31 +619,28 @@ const LIST_WORDS = new Set(['i', 'am', 'm', 'have', 'react', 'allergic', 'to', '
   'other', 'others', 'drug', 'drugs', 'medicine', 'medicines', 'antibiotic', 'antibiotics', 'tablet', 'tablets', 'capsule',
   'capsules', 'injection', 'injections', 'syrup']);
 
-/** Every name the check knows, and the allergens above, by the first word, the longest first. */
-const LISTABLE_NAMES: ReadonlyMap<string, readonly (readonly string[])[]> = (() => {
-  const names = new Set([...LISTED_NAMES.values(), ...OTHER_ALLERGENS, ...MAKERS].map((name) => name.trim()));
-  for (const entries of TABLE_NAMES.values()) {
-    for (const name of entries.flatMap((entry) => [entry.words.join(' '), ...entry.readAs])) names.add(normalizeMedicineText(name).trim());
-  }
-  const byFirstWord = new Map<string, string[][]>();
-  for (const name of names) {
-    const nameWords = name.split(' ');
-    byFirstWord.set(nameWords[0]!, [...byFirstWord.get(nameWords[0]!) ?? [], nameWords]);
-  }
-  for (const entries of byFirstWord.values()) entries.sort((a, b) => b.length - a.length);
-  return byFirstWord;
-})();
+/** The allergens above and the makers. */
+const OTHER_NAMES = byFirstWord([...OTHER_ALLERGENS, ...MAKERS]);
 
-/** Whether a part of a patient's line is names and nothing else: "Sulfa drugs", never "Penicillin rash" or "anaphylaxis". */
+/** A letter or sign that normalizeMedicineText drops: another script, an emoji. Never an accent, a full stop or a space. */
+const NOT_READ = /[^\p{ASCII}\p{M}\p{P}\p{Z}\p{Cf}\p{Cc}]/u;
+
+/**
+ * Whether a part of a patient's line is names and nothing else: "Sulfa drugs", never "Penicillin rash" or "anaphylaxis".
+ * Nor what the check can't read (another script, an emoji), nor list words without a name: "all antibiotics" says more.
+ */
 export function isOnlyAName(part: string): boolean {
+  if (NOT_READ.test(part.normalize('NFKD'))) return false;
   const partWords = words(readText(part));
+  let named = partWords.every((_, at) => isStrength(partWords, at));
   for (let at = 0; at < partWords.length; at += 1) {
     if (LIST_WORDS.has(partWords[at]!) || isStrength(partWords, at)) continue;
-    const name = LISTABLE_NAMES.get(partWords[at]!)?.find((entry) => entry.every((word, index) => partWords[at + index] === word));
+    const name = nameAt(MEDICINE_NAMES, partWords, at) ?? nameAt(OTHER_NAMES, partWords, at);
     if (!name) return false;
+    named = true;
     at += name.length - 1;
   }
-  return true;
+  return named;
 }
 
 /** The longest line of a patient's that is shown whole. */
@@ -624,9 +652,12 @@ const WHOLE_LINE_LIMIT = 200;
  * Nothing when the rest of the line is only names ("Penicillin, sulfa drugs; peanuts"): more words on every warning
  * would be read by nobody. Anything else in it, a word the check doesn't know too, and the whole line is shown.
  */
-function restOfLine({ line, rest }: PatientTerm): string {
-  if (rest.every(isOnlyAName)) return '';
-  return line.length > WHOLE_LINE_LIMIT ? 'The patient wrote more. Read the whole list.' : `The patient's whole line: “${line}”.`;
+function restOfLine({ line, before, after }: PatientTerm): string {
+  if ([...before, ...after].every(isOnlyAName)) return '';
+  // Not "the patient wrote": a text from an old Health ID is perhaps not the patient's, and its entries were joined into one line.
+  if (line.length > WHOLE_LINE_LIMIT) return 'There is more in the list. Read all of it.';
+  // The quote ends where the check says it does: no “ or ” of the text's own in it, and no sign that turns the direction of what follows.
+  return `The whole line: “${line.replace(/[“”]/g, '\'').replace(/[\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '')}”.`;
 }
 
 /** Whether the word at this place is a strength or its unit: "500", "500mg", the "mg" of "500 mg", or a unit that starts the text. */
@@ -635,29 +666,81 @@ function isStrength(textWords: readonly string[], index: number): boolean {
   return /^\d/.test(word) || (UNITS.has(word) && (index === 0 || isStrength(textWords, index - 1)));
 }
 
-/** Whether the everyday word at this place is said to be a medicine: "cold and flu tablets", never "cold water bath". */
+/**
+ * Whether the everyday word at this place is said to be a medicine: "cold and flu tablets" and "drugs for cold", never "cold
+ * water bath" or "injection pain". A medicine word right after "and" stands for itself: "pain and injections".
+ */
 function saysMedicine(textWords: readonly string[], index: number): boolean {
-  const next = textWords.slice(index + 1).find((word) => !BETWEEN.has(word) || MEDICINE_WORDS.has(word));
-  return next !== undefined && MEDICINE_WORDS.has(next);
+  const next = textWords.findIndex((word, at) => at > index && (!BETWEEN.has(word) || MEDICINE_WORDS.has(word)));
+  if (next >= 0 && MEDICINE_WORDS.has(textWords[next]!) && !['and', 'or'].includes(textWords[next - 1]!)) return true;
+  let at = index - 1;
+  while (at >= 0 && textWords[at] !== 'for' && (BETWEEN.has(textWords[at]!) || TREATED.has(textWords[at]!))) at -= 1;
+  // "Medicine for", and "the drug I took for".
+  return textWords[at] === 'for' && textWords.slice(Math.max(0, at - 3), at).some((word) => MEDICINE_WORDS.has(word));
 }
+
+/** Whether a term names a medicine, brand or class the check knows, other than by the words that name none alone. */
+function namesAMedicine(textWords: readonly string[]): boolean {
+  return textWords.some((_, at) => nameAt(MEDICINE_NAMES, textWords, at)?.some((word) => word.length >= 3 && !NON_SPECIFIC.has(word)))
+    || classesOf(` ${textWords.join(' ')} `, true).length > 0;
+}
+
+/** Words of a term that name a medicine: every one of them must be in it, or any one is enough. */
+interface NameWords { words: readonly string[]; every: boolean }
 
 /**
  * The words of an allergy term that name a medicine (fillers, strengths and
- * everyday words dropped). Salts, forms, makers and words under 4 letters
- * count only when nothing more specific is left, and then every one of them
- * must match; but "Emzor syrup" is every medicine of Emzor, as "Emzor" is,
- * and "Potassium chloride syrup" is also potassium chloride as a tablet.
+ * everyday words dropped), in one or two ways. Salts, forms, makers and words
+ * under 4 letters count only when nothing more specific is left, and then every
+ * one of them must match; but "Emzor syrup" is every medicine of Emzor, as
+ * "Emzor" is, and "Potassium chloride syrup" is also potassium chloride as a
+ * tablet. A word that is no name the check knows may be the reaction, so then
+ * the salts and makers count as well: "Vitamin K made me faint", "Emzor - rash".
+ * `context` is what stands before and after the term in the patient's line.
  */
-function nameWords(normalizedTerm: string): { words: string[]; every: boolean } {
+function nameWords(normalizedTerm: string, context: readonly [string, string] = ['', '']): NameWords[] {
+  const before = words(context[0]);
+  const all = words(normalizedTerm);
+  const inLine = [...before, ...all, ...words(context[1])];
   // The "a" of "vitamin A" is its name: without it the term would be every vitamin.
-  const kept = words(normalizedTerm).filter((word, index, all) =>
-    (!FILLER.has(word) || (word === 'a' && all[index - 1] === 'vitamin')) && !isStrength(all, index)
-    && (!EVERYDAY.has(word) || saysMedicine(all, index)));
+  const letterOfVitamin = (index: number) => all[index - 1] === 'vitamin' && /^[a-ek]\d{0,2}$/.test(all[index]!);
+  const everyday = (index: number) => EVERYDAY.has(all[index]!) && saysMedicine(inLine, before.length + index);
+  const kept = all.filter((word, index) => (!FILLER.has(word) || letterOfVitamin(index)) && !isStrength(all, index)
+    && (!EVERYDAY.has(word) || everyday(index)));
+  const found: NameWords[] = [];
   const specific = kept.filter((word) => word.length >= 4 && !NON_SPECIFIC.has(word));
-  if (specific.length) return { words: specific, every: false };
-  const withoutForm = kept.filter((word) => !FORMS.has(word));
-  const says = withoutForm.length > 1 || withoutForm.some((word) => MAKERS.includes(word));
-  return { words: says ? withoutForm : kept, every: true };
+  if (specific.length) {
+    found.push({ words: specific, every: false });
+  } else {
+    const withoutForm = kept.filter((word) => !FORMS.has(word));
+    const says = withoutForm.length > 1 || withoutForm.some((word) => MAKERS.includes(word));
+    found.push({ words: says ? withoutForm : kept, every: true });
+  }
+  if (namesAMedicine(all)) return found;
+  const isSalt = (index: number) => index >= 0 && index < all.length && (SALTS.has(all[index]!) || letterOfVitamin(index));
+  // Two or more next to each other: "Magnesium sulfate: my breathing stopped".
+  for (let at = 0; at < all.length; at += 1) {
+    if (!isSalt(at) || isSalt(at - 1) || !isSalt(at + 1)) continue;
+    const end = all.findIndex((_, index) => index > at && !isSalt(index));
+    found.push({ words: all.slice(at, end < 0 ? all.length : end), every: true });
+  }
+  // "Emzor calcium" and "Emzor cough syrup" say which of Emzor's medicines it was.
+  const parts = kept.filter((word) => PARTS_OF_NAMES.has(word));
+  const salts = all.filter((_, index) => isSalt(index));
+  if (parts.length && !all.some((_, index) => everyday(index))) found.push({ words: [...parts, ...salts], every: salts.length > 0 });
+  return found;
+}
+
+/** What a term may start with before a colon, a dash or a bracket, and be a medicine all the same: "Calcium: vomiting". */
+const NAMED_FIRST = new Set(['sodium', 'potassium', 'calcium', 'magnesium', 'vitamin', 'vaccine']);
+
+/** The salt, vitamin or vaccine a term starts with, when a colon, a dash or a bracket parts it from the reaction. */
+function namedFirst(term: string): string | undefined {
+  const first = term.split(/[:=([\u2013\u2014]|\s-|-\s/)[0]!;
+  if (first === term) return undefined;
+  const text = readText(first);
+  const kept = words(text).filter((word, index, all) => !FILLER.has(word) && !isStrength(all, index));
+  return kept.length > 0 && kept.every((word) => NAMED_FIRST.has(word)) ? text : undefined;
 }
 
 function formatDay(value: Date): string {
@@ -708,10 +791,10 @@ export function matchAllergies(
   const grouped = new Map<string, { match: AllergyMatch; allergies: AllergyForCheck[]; why: string }>();
   for (const allergy of allergies) {
     const terms: PatientTerm[] = allergy.source === 'patient_reported' ? patientTerms(allergy.substance)
-      : [{ term: allergy.substance, line: allergy.substance, rest: [] }];
+      : [{ term: allergy.substance, line: allergy.substance, before: [], after: [] }];
     for (const part of terms) {
       const { term } = part;
-      const found = matchTerm(readText(term), drugText, drugClasses, drugMembers, named);
+      const found = matchTerm(part, drugText, drugClasses, drugMembers, named);
       if (!found) continue;
       const match: AllergyMatch = {
         source: allergy.source, ...(allergy.id ? { allergyId: allergy.id, allergyIds: [allergy.id] } : {}),
@@ -758,19 +841,20 @@ function regroup(match: AllergyMatch, allergies: AllergyForCheck[], why: string)
 }
 
 function matchTerm(
-  rawTerm: string, drugText: string, drugClasses: DrugClass[], drugMembers: string[],
+  { term, before, after }: PatientTerm, drugText: string, drugClasses: DrugClass[], drugMembers: string[],
   named: (word: string) => boolean,
 ): { matchKind: AllergyMatchKind; className?: string; why: string } | undefined {
+  const rawTerm = readText(term);
   const normalizedTerm = expand(rawTerm);
   // The term as written, or the generic names of a brand or other name in it, each on its own:
   // "Vitamin K1" names vitamin K, and its "k1" need not appear in the medicine.
-  const candidates = [rawTerm, ...genericsIn(rawTerm).map((generic) => normalizeMedicineText(generic))];
-  const sameMedicine = candidates.some((candidate) => {
-    const termWords = nameWords(candidate);
-    return termWords.every
-      ? termWords.words.length > 0 && termWords.words.every(named)
-      : termWords.words.some(named);
-  })
+  // The parts of a line were split at "and" and the like, so "cough" of "cough and cold syrup" is read with what follows it.
+  const context = [before.map((part) => `${part} and `).join(''), after.map((part) => ` and ${part}`).join('')] as const;
+  const first = namedFirst(term);
+  const candidates = [...nameWords(rawTerm, [readText(context[0]), readText(context[1])]),
+    ...[...genericsIn(rawTerm).map((generic) => normalizeMedicineText(generic)), ...(first ? [first] : [])].flatMap((name) => nameWords(name))];
+  const sameMedicine = candidates.some((candidate) =>
+    candidate.every ? candidate.words.length > 0 && candidate.words.every(named) : candidate.words.some(named))
     // A name of the tables counts only as a whole: "menotropin" is menopausal gonadotropin, not chorionic gonadotropin.
     || otherNames(rawTerm).some((name) => hasWord(drugText, name) || (!name.includes(' ') && named(name)))
     || drugMembers.some((member) => hasWord(normalizedTerm, member));
