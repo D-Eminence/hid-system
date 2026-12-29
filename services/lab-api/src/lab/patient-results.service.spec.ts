@@ -153,8 +153,8 @@ describe('the newest released results, and the ones being corrected marked',()=>
   expect(s.query.mock.calls.map(call=>call[0])).toEqual(["select set_config('jit','off',true)",
    "select set_config('statement_timeout',$1,true)",'savepoint lab_chart_record_ids',STAFF_LAB_MARKED_QUERY,
    'release savepoint lab_chart_record_ids']);
-  // As long as the chart summary waits for all its calls to this service, and below the pool's own 15 seconds.
-  expect([MARKED_READ_TIMEOUT_MS,s.query.mock.calls[1]![1]]).toEqual([5000,['5000']]);
+  // A little less than the 5 seconds that the chart summary waits for all its calls to this service.
+  expect([MARKED_READ_TIMEOUT_MS,s.query.mock.calls[1]![1]]).toEqual([4500,['4500']]);
  });
  it('passes on that the time ran out: no page, and no audit row that says it was read',async()=>{
   const stopped=Object.assign(new Error('canceling statement due to statement timeout'),{code:'57014'});

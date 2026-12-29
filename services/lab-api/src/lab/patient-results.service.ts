@@ -47,10 +47,12 @@ export const MARKED_READ_LIMIT = 10;
 
 /**
  * How long each statement of that read may run, below the pool's own 15 seconds. The chart summary gives its calls to
- * this service 5 seconds in all (LAB_WAIT_MS in ehr-api), so nobody waits for a page that takes longer. PostgreSQL then
- * stops the read (57014): it is rolled back, gives its connection back and leaves no success row in the audit.
+ * this service 5 seconds in all (LAB_WAIT_MS in ehr-api), and they begin before the statement does: the call has to
+ * arrive and Identity has to answer first. So this is a little shorter. PostgreSQL then stops the read (57014): it is
+ * rolled back, gives its connection back and leaves no success row. One that ends just inside its limit can still be too
+ * late for the summary, and then has its success row all the same.
  */
-export const MARKED_READ_TIMEOUT_MS = 5_000;
+export const MARKED_READ_TIMEOUT_MS = 4_500;
 
 /*
  * The chart summary's read (corrections=marked): one page without a cursor,
