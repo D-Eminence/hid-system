@@ -127,6 +127,8 @@ export const outsideTestInputs = [
   // ehr-api's isSensitiveTest (the policy and the types file it imports) and to lab-api's gate.
   ['services/ehr-api/database/tests/lab-result-discussions.integration.sql',['lab-api']],
   ['services/ehr-api/src/ehr/patient-records/patient-evidence.types.ts',['lab-api']],
+  // 0186: lab-api's patient-activity-marks.spec.ts holds the patient's Activity to the audit rows lab-api writes.
+  ['services/ehr-api/database/migrations/0186_card_links.sql',['lab-api']],
   ['services/ocr-worker/src/',['ocr-api']],
   ['services/identity-api/src/identity/dto/authorize-outreach.dto.ts',['outreach-api']],
   // health-id-check.test.mjs holds support-api's candidate limit equal to identity-api's.
