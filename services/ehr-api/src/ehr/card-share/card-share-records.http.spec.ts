@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { Global, type INestApplication, Module, type MiddlewareConsumer, type NestModule, ValidationPipe } from '@nestjs/common';
+import { Global, type INestApplication, Logger, Module, type MiddlewareConsumer, type NestModule, ValidationPipe } from '@nestjs/common';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import cookieParser from 'cookie-parser';
@@ -43,6 +43,8 @@ let stillOpen: boolean;
 let rowCount: number;
 /** What the patient's old Health ID kept, where they haven't saved any health information here. */
 let oldHealth: Record<string, unknown> | null;
+/** The old details as they are stored, for "Card and records". */
+let oldProfile: Record<string, unknown> | null;
 
 const profileRow = { blood_group: 'O+', genotype: 'AA', allergies: 'Synthetic allergy', current_medications: 'Synthetic medicine',
   chronic_conditions: 'Synthetic condition', medical_notes: 'Synthetic note' };
@@ -59,6 +61,7 @@ async function start(enabled: string | undefined, entries?: string): Promise<voi
   stillOpen = true;
   rowCount = 1;
   oldHealth = null;
+  oldProfile = null;
   scope = 'card_and_records';
   viewContext = () => ({ rows: [{ patient_id: PATIENT_ID, share_id: '5e100000-0000-4000-8000-000000000001',
     view_id: VIEW_ID, scope }] });
@@ -80,7 +83,9 @@ async function start(enabled: string | undefined, entries?: string): Promise<voi
       if (sql === CARD_ONLY_HEALTH_SQL) {
         return { rows: [oldHealth ?? { ...profileRow, old_health_id: false, updated_at: null }] };
       }
-      if (sql.includes('from ehr.imported_patient_health_profiles')) return { rows: [] };
+      if (sql.includes('from ehr.imported_patient_health_profiles')) {
+        return { rows: oldProfile ? [{ content: oldProfile, updatedAt: '2024-05-01T09:00:00.000Z' }] : [] };
+      }
       if (sql.includes('from ehr.patient_reported_health_profiles')) return { rows: [profileRow] };
       if (sql.includes('from ehr.patient_entries')) return { rows: [] };
       throw new Error(`unexpected query: ${sql}`);
@@ -285,6 +290,17 @@ describe('The card-link records read (0186) while on', () => {
     expect(JSON.stringify(answer.body)).not.toMatch(/Synthetic (medicine|condition|note)/);
   });
 
+  it.each([['', null], [' \n ', null], [[], null], [['', ' '], null], ['Synthetic old allergy', 'Synthetic old allergy'],
+    [['Synthetic one', ''], ['Synthetic one', '']], [undefined, undefined]])(
+    'gives old allergies that are blank as null under "Card and records" too, everything else as stored (%j)', async (kept, given) => {
+      await start('true');
+      oldProfile = { blood_group: 'A+', chronic_conditions: '', ...(kept === undefined ? {} : { allergies: kept }) };
+      const answer = await get({ cookie: COOKIE, 'x-card-view': VIEW_ID });
+      expect(answer.status).toBe(200);
+      expect(answer.body.importedHealthProfile).toEqual({ updatedAt: '2024-05-01T09:00:00.000Z',
+        content: { blood_group: 'A+', chronic_conditions: '', ...(given === undefined ? {} : { allergies: given }) } });
+    });
+
   it('never reads the medicines, long-term conditions or notes under "Card only": the row policies admit the whole rows', async () => {
     await start('true');
     scope = 'card';
@@ -347,5 +363,29 @@ describe('The card-link records read (0186) while on', () => {
       scope: 'card' }] });
     answer = await get({ cookie: COOKIE, 'x-card-view': VIEW_ID });
     expect(answer.status).toBe(410);
+  });
+
+  it.each(['the view\'s context', 'a read'])('answers a missing database right (42501, %s) as its own fault, logged as an '
+    + 'error without any patient value, never as a card no longer shared', async (where) => {
+    const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    try {
+      await start('true');
+      const denied = () => { throw Object.assign(new Error(`permission denied for Synthetic allergy ${PATIENT_ID}`), { code: '42501' }); };
+      if (where === 'a read') {
+        scope = 'card';
+        oldHealth = Object.defineProperty({}, 'blood_group', { get: denied });
+      } else viewContext = denied;
+      const answer = await get({ cookie: COOKIE, 'x-card-view': VIEW_ID });
+      expect(answer.status).toBe(500);
+      expect(answer.body).toMatchObject({ code: 'INTERNAL_ERROR', detail: 'The service could not complete the request.' });
+      const lines = logged.mock.calls.map((call) => JSON.stringify(call));
+      expect(lines.filter((line) => line.includes('event=card_share_right_missing code=42501 correlation=card-share-http-0001')))
+        .toHaveLength(1);
+      for (const value of ['Synthetic allergy', PATIENT_ID, SECRET, VIEW_ID]) {
+        expect(lines.join(' ') + JSON.stringify(answer.body)).not.toContain(value);
+      }
+    } finally {
+      logged.mockRestore();
+    }
   });
 });

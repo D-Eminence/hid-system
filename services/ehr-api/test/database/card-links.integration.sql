@@ -1780,6 +1780,18 @@ do $$
 declare
   answer text;
   state_row record;
+  blank jsonb;
+  own_health constant text := $read$select jsonb_agg(own)::text from (select blood_group, genotype, allergies, false as old_health_id, null::timestamptz as updated_at
+      from ehr.patient_reported_health_profiles where patient_id = $1
+    union all
+    select clinical_payload ->> 'blood_group', clinical_payload ->> 'genotype',
+        case when jsonb_typeof(clinical_payload -> 'allergies') = 'array' then (select string_agg(item.value, ', ' order by item.place)
+            from jsonb_array_elements_text(clinical_payload -> 'allergies') with ordinality item(value, place)
+            where item.value ~ '\S')
+          when clinical_payload ->> 'allergies' ~ '\S' then clinical_payload ->> 'allergies' end,
+        true, source_updated_at
+      from ehr.imported_patient_health_profiles where patient_id = $1
+       and not exists (select 1 from ehr.patient_reported_health_profiles where patient_id = $1)) own$read$;
 begin
   set local role hid_ehr_api_runtime;
   answer := pg_temp.reads_all('s6');
@@ -1856,17 +1868,7 @@ begin
       else 'imported_patient_health_profiles=1/0' end) then
       raise exception 'Card only, all tables in round %: %', round, answer;
     end if;
-    execute $read$select jsonb_agg(own)::text from (select blood_group, genotype, allergies, false as old_health_id, null::timestamptz as updated_at
-      from ehr.patient_reported_health_profiles where patient_id = $1
-    union all
-    select clinical_payload ->> 'blood_group', clinical_payload ->> 'genotype',
-        case jsonb_typeof(clinical_payload -> 'allergies')
-          when 'array' then (select string_agg(item.value, ', ' order by item.place)
-            from jsonb_array_elements_text(clinical_payload -> 'allergies') with ordinality item(value, place))
-          else clinical_payload ->> 'allergies' end,
-        true, source_updated_at
-      from ehr.imported_patient_health_profiles where patient_id = $1
-       and not exists (select 1 from ehr.patient_reported_health_profiles where patient_id = $1)) own$read$
+    execute own_health
       into answer using 'e8b10000-0000-4000-8000-000000000001'::uuid;
     if jsonb_array_length(answer::jsonb) is distinct from 1
        or (answer::jsonb->0->>'old_health_id')::boolean is distinct from (round < 3)
@@ -1878,6 +1880,23 @@ begin
        or (round = 3 and answer::jsonb->0->>'allergies' is distinct from (select saved.allergies from saved_before saved
          where saved.patient_id = 'e8b10000-0000-4000-8000-000000000001')) then
       raise exception 'Card only, the statement in round %: %', round, answer;
+    end if;
+    -- Old allergies that are blank are null, and a blank in a list is left out.
+    if round = 2 then
+      foreach blank in array array['""', '"  "', '" \n\t "', 'null', '[]', '["", " "]', '["", "Synthetic third"]']::jsonb[] loop
+        reset role;
+        set local session_replication_role = replica;
+        update ehr.imported_patient_health_profiles set clinical_payload = jsonb_set(clinical_payload, '{allergies}', blank)
+         where patient_id = 'e8b10000-0000-4000-8000-000000000001';
+        set local session_replication_role = origin;
+        set local role hid_ehr_api_runtime;
+        perform pg_temp.as_card(pg_temp.h('secret:s7'), 'e8-read-blank');
+        execute own_health into answer using 'e8b10000-0000-4000-8000-000000000001'::uuid;
+        if answer::jsonb->0->>'allergies' is distinct from (case when blank ? 'Synthetic third' then 'Synthetic third' end)
+           or answer::jsonb->0->>'blood_group' is distinct from 'A+' then
+          raise exception 'Old allergies of %: %', blank, answer;
+        end if;
+      end loop;
     end if;
     -- "Card and records" has both rows, before and after.
     if pg_temp.reads_all('s6') not like '%imported_patient_health_profiles=1/0%' then

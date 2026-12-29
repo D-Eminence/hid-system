@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { DomainProblem } from '../../common/problem';
 import type { HidRequest } from '../../common/request-context';
@@ -19,16 +19,16 @@ export type CardShareScope = 'card' | 'card_and_records';
 /**
  * "Card only": the blood group, genotype and allergies the patient saved here or, until their first save, the ones their
  * old Health ID kept (0062). One statement, so a first save at the same moment gives the one or the other, never
- * neither. card-links.integration.sql runs it word for word.
+ * neither. Old allergies that are blank, or a list of blanks, are null. card-links.integration.sql runs it word for word.
  */
 export const CARD_ONLY_HEALTH_SQL = `select blood_group, genotype, allergies, false as old_health_id, null::timestamptz as updated_at
       from ehr.patient_reported_health_profiles where patient_id = $1
     union all
     select clinical_payload ->> 'blood_group', clinical_payload ->> 'genotype',
-        case jsonb_typeof(clinical_payload -> 'allergies')
-          when 'array' then (select string_agg(item.value, ', ' order by item.place)
-            from jsonb_array_elements_text(clinical_payload -> 'allergies') with ordinality item(value, place))
-          else clinical_payload ->> 'allergies' end,
+        case when jsonb_typeof(clinical_payload -> 'allergies') = 'array' then (select string_agg(item.value, ', ' order by item.place)
+            from jsonb_array_elements_text(clinical_payload -> 'allergies') with ordinality item(value, place)
+            where item.value ~ '\\S')
+          when clinical_payload ->> 'allergies' ~ '\\S' then clinical_payload ->> 'allergies' end,
         true, source_updated_at
       from ehr.imported_patient_health_profiles where patient_id = $1
        and not exists (select 1 from ehr.patient_reported_health_profiles where patient_id = $1)`;
@@ -74,9 +74,16 @@ export function cardShareViewEnded(): DomainProblem {
  * view as it is then, so one that ends during the reads would leave a record
  * with parts missing: the view is checked again last, and the answer is then
  * 410, never part of a record.
+ *
+ * 410 is the answer of a view that ended alone (55000). A right the service
+ * lacks (42501: runtime-grants.sql without 0186's block, or no card-share
+ * context) is this service's fault: logged as an error, by its code only, and
+ * answered as every other fault, 500 INTERNAL_ERROR.
  */
 @Injectable()
 export class CardShareRecordsService {
+  private readonly logger = new Logger(CardShareRecordsService.name);
+
   constructor(private readonly database: DatabaseService) {}
 
   async read(request: HidRequest) {
@@ -101,7 +108,12 @@ export class CardShareRecordsService {
     } catch (error) {
       if (error instanceof DomainProblem) throw error;
       const code = typeof (error as { code?: unknown })?.code === 'string' ? (error as { code: string }).code : '';
-      if (code === '55000' || code === '42501') throw cardShareViewEnded();
+      if (code === '55000') throw cardShareViewEnded();
+      if (code === '42501') {
+        // The code and the request only: a database message can name a function or a table, never needed here.
+        this.logger.error(`Card records not readable: a database right is missing (event=card_share_right_missing code=42501 `
+          + `correlation=${request.correlationId})`);
+      }
       throw error;
     }
   }
@@ -144,7 +156,7 @@ export class CardShareRecordsService {
         files: (Array.isArray(record.files) ? record.files as Array<Record<string, unknown>> : [])
           .map((file) => ({ id: file.id, fileName: file.fileName, mediaType: file.mediaType })) })),
       importedRecordsMore: imported.length > LIST_LIMIT,
-      importedHealthProfile: await readImportedHealthProfile(client, patientId),
+      importedHealthProfile: withoutBlankAllergies(await readImportedHealthProfile(client, patientId)),
       healthProfile: profile ? { bloodGroup: profile.blood_group, genotype: profile.genotype, allergies: profile.allergies,
         chronicConditions: profile.chronic_conditions, medications: profile.current_medications,
         notes: profile.medical_notes } : null,
@@ -153,6 +165,14 @@ export class CardShareRecordsService {
       ...EMPTY,
     };
   }
+}
+
+/** The old Health ID's details as they are stored; blank allergies, or a list of blanks, as null, as under "Card only". */
+function withoutBlankAllergies<T extends { content?: unknown } | null>(old: T): T {
+  const content = old?.content as Record<string, unknown> | null | undefined;
+  const kept = content?.allergies;
+  const blank = (Array.isArray(kept) ? kept : [kept]).every((text) => typeof text === 'string' && !/\S/.test(text));
+  return blank ? { ...old, content: { ...content, allergies: null } } : old;
 }
 
 /** Kept for the answer's shape: card links never show these in v1. */
