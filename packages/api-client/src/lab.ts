@@ -139,9 +139,13 @@ export type LabResultDiscussionEvent =
     reasonCode: 'other' };
 
 /**
- * One sensitive or critical result the clinician may mark, at its last released version. `gate.sensitive` is true for a
+ * One result the clinician may mark, at its last released version: a sensitive one, a critical one, or a corrected one an
+ * earlier released version of which was held back for either reason. `gate.sensitive` is true for a
  * sensitive test by name or code, for a test with no code (0166's name-only path; #426), and for the facility's own result
  * whose value's text, unit, reference range or specimen names a sensitive test (#426; the clinical owner's call of 8 Dec 2026, (a)).
+ * `gate.earlierVersion` is true when an earlier released version was held back: the patient's chat does not have this
+ * version until it is marked too, though it may itself be neither sensitive nor critical. The screen then says "An
+ * earlier version of this result was held back. Mark this one only after you have discussed the correction."
  * The list also holds this facility's results on a record merged into the patient's (0175, `fromMergedRecord`): they are
  * marked and withdrawn by the same patient id as the others.
  */
@@ -151,7 +155,7 @@ export interface LabResultDiscussionItem {
   /** A test ordered by its name only (0166) has both codes null. */
   test: { codeSystem: string | null; code: string | null; name: string | null };
   releasedAt: string;
-  gate: { sensitive: boolean; critical: boolean };
+  gate: { sensitive: boolean; critical: boolean; earlierVersion: boolean };
   /** D-F: a result from an unfinished visit may be marked, but it stays out of the patient chat. */
   finishedVisit: boolean;
   discussion: LabResultDiscussionEvent | null;
@@ -178,9 +182,9 @@ export interface LabResultDiscussionListQuery {
 
 /**
  * One page, newest released first. A page reads at most 200 of the patient's
- * results at this facility and returns the sensitive or critical ones among
- * them, so it may hold fewer than its limit, or none, while `nextCursor` is
- * set: follow `nextCursor` until it is null. `nextCursor` is opaque (the
+ * results at this facility and returns the gated ones among them (`gate`), so
+ * it may hold fewer than its limit, or none, while `nextCursor` is set: follow
+ * `nextCursor` until it is null. `nextCursor` is opaque (the
  * release the page's last row showed); the next page goes on from where this
  * one ended even if that result is corrected or entered in error meanwhile, so
  * no row is repeated or skipped. A correction released while a clinician

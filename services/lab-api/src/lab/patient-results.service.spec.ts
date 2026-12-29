@@ -117,7 +117,7 @@ describe('the patient page in batches, each gated in its own statement (the clin
   const query=jest.fn(async(_sql:string,[,after,limit]:[string,string,number])=>{
    const candidates=Array.from({length:total},(_,n)=>n).filter(n=>id(n)>after).slice(0,limit);
    const batch={scanned:candidates.length,last_key:candidates.length?id(candidates.at(-1)!):null};
-   const rows=candidates.filter(shown).map(n=>({id:id(n),version:'1:release',title:'Haemoglobin',recordedAt:null,effectiveAt:null,fields:{_discussed:false},...batch}));
+   const rows=candidates.filter(shown).map(n=>({id:id(n),version:'1:release',title:'Haemoglobin',recordedAt:null,effectiveAt:null,fields:{_discussed:false,_earlierHeld:false},...batch}));
    return {rows:rows.length?rows:[{id:null,version:null,title:null,recordedAt:null,effectiveAt:null,fields:null,...batch}]};
   });
   return {query};

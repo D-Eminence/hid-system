@@ -41,10 +41,25 @@
 --   D-A permission lab.result.discuss, for roles doctor and clinician (not
 --       nurse: owner question 3, below); the list uses
 --       lab.result.released.read.
---   D-B a result is gated when its last released version is sensitive (the
---       services' list, D-G) or critical (abnormal_flag critical_candidate);
---       a gated result reaches the patient chat only while a mark on that
---       exact version is active.
+--   D-B a version of a result is held when it is sensitive (the services'
+--       list, D-G: the test's name or code, or the version's own text: its
+--       text value, unit, reference range and specimen) or critical
+--       (abnormal_flag critical_candidate). A result is gated when its last
+--       released version or any version released before it was held, for any
+--       of these reasons; a gated result reaches the patient chat only while
+--       a mark on its last released version is active. So a corrected result
+--       keeps its hold, even when the correction is itself neither sensitive
+--       nor critical: it changes a result that needed a talk first, so it
+--       needs one too. A version that was never
+--       released does not count; a released one entered in error since does.
+--       The two services judge it alike: lab-api's patient query reads each
+--       earlier released version in the patient's own session, by the
+--       result's key (the patient-self policies of lab.result_releases and
+--       lab.result_revisions ask for the patient only, not for the current
+--       version), and its clinicians' list offers such a correction, or
+--       nobody could mark it, and says so (gate.earlierVersion). There an
+--       earlier version's flag comes from lab.list_result_discussions
+--       (earlier_flags), its text from lab-api's own statement.
 --   D-C marking and withdrawing need an active direct-care write_records
 --       grant (identity.has_active_consent_grant, which never counts
 --       break-glass); listing needs read_records. Withdrawing needs the
@@ -108,8 +123,11 @@
 --       lab.result_discussion_events; it never goes into audit.events, a log
 --       or a response; only the code does. (A system row's reason is Health
 --       ID's own words, which the list shows for that row; CHANGES 9.)
---   D-E a mark binds one result version; a released correction needs a new
---       mark. Withdrawing needs no currency check (the safe direction).
+--   D-E a mark binds one result version, the last released one; a released
+--       correction of a gated result needs a new mark, whatever the
+--       correction itself says (D-B): the mark on the version before it does
+--       not carry over. Withdrawing needs no currency check (the safe
+--       direction).
 --   D-F a result is from a finished visit (for the patient only) when its
 --       work item's encounter is completed and is not an Imported paper
 --       records visit (0113; every one is left out, signed or not: the
@@ -121,7 +139,8 @@
 --       0165 leaves it; this file changes no list, and #177's Q28 list
 --       additions are not ported); this database stores only the marks. A
 --       mark changes only whether a gated result is read, never which
---       results are gated.
+--       results are gated. So nothing in this database says that a result
+--       was held: earlier_flags are the flags as the laboratory wrote them.
 --   D-H two trails: the append-only event table is the clinical record of
 --       every mark; lab-api also writes an ids-only audit.events row for
 --       every call that reaches the database, success or refusal (in the
@@ -432,7 +451,9 @@
 --      a system row, no membership and its words in discussion_by_system,
 --      and the withdrawal reason code; never a clinician's reason text), and
 --      release_id, the
---      release (for a routed row, the released report) the row shows;
+--      release (for a routed row, the released report) the row shows, and
+--      earlier_flags, the flag of each version released before it (for a
+--      routed row, of each earlier released report; D-B);
 --      newest first (release time, then result id), one page: at most limit
 --      rows after the cursor's key. The cursor is the release_id of the
 --      last row of the page before, as lab-api returns it in nextCursor;
@@ -455,7 +476,7 @@
 --      RESULT_DISCUSSION_PAGE_READ, asking for 201 to know whether the list
 --      goes on, and returns the gated ones among them, at most its own
 --      limit of 1-100, 50 by default. It finds each result's last release
---      first, then reads the test, flag, visit and event for the page's
+--      first, then reads the test, flags, visit and event for the page's
 --      rows only. Paged through, it gives every row in the same order as
 --      #177's whole list (the suite walks it in pages of 1, 3 and 200
 --      against a copy of that list). The sensitive and critical gate stays
@@ -703,6 +724,19 @@
 --   gating each candidate.
 -- - The clinician's list meets its target: its longest page took 4.4 s at
 --   2,015 results, against lab-api's 15 s statement timeout.
+-- - "Critical" means the flag the laboratory person picked when they recorded
+--   the result (abnormal_flag critical_candidate): nothing compares the value
+--   with a limit, so a critical value recorded with another flag is not held
+--   for being critical, and no version of it holds a later one.
+-- - The facility that ordered a result through an order route reads the test
+--   and the flags of what was reported back, never the result's own text. A
+--   result held by its text alone, at the last released version or at an
+--   earlier one, is offered at the performing facility only; the patient's
+--   chat holds it either way (the patient's session reads the text).
+-- - A corrected result whose earlier released version was held stays held
+--   until the correction is marked (D-B), even when it was the earlier
+--   version's flag or text that was wrong: a clinician decides, nothing here
+--   does.
 --
 -- ONE TRANSACTION. The file works only inside one transaction: the
 -- runner's (plan, dry run and apply each run a file in one), the
@@ -2230,7 +2264,8 @@ returns table (
   withdrawal_reason_code text,
   release_id uuid,
   record_patient_id uuid,
-  on_merged_record boolean
+  on_merged_record boolean,
+  earlier_flags text[]
 )
 language plpgsql
 stable
@@ -2336,7 +2371,7 @@ begin
            detail.abnormal_flag, page.released_at, detail.finished_visit, latest.kind, latest.event_no,
            latest.occurred_at, latest.actor_membership_id,
            case when latest.actor_kind = 'system' then latest.reason end, latest.reason_code, page.release_id,
-           page.patient_id, v_asked_merged or page.patient_id <> p_patient_id
+           page.patient_id, v_asked_merged or page.patient_id <> p_patient_id, detail.earlier_flags
       from (select listed.*
               from listed
              where p_cursor is null
@@ -2349,12 +2384,25 @@ begin
       -- whose result, test or revision this facility cannot read, or whose
       -- version was entered in error, is left out here, before the limit.
       -- Each step a lookup by its key (limit 1: a key has one row), so the plan
-      -- follows the chain whatever the statistics.
+      -- follows the chain whatever the statistics. earlier_flags: the flag of
+      -- each version released before the one shown (a routed row: reported back
+      -- before it), entered in error since or not, by the result's key. A
+      -- version never released has no release and is not among them; a release
+      -- whose revision this facility could not read gives a null.
       join lateral (
         select requested.code_system as test_code_system, requested.code as test_code,
                requested.name as test_name, revision.abnormal_flag,
                lab.result_visit_finished(work_item.source_encounter_id, work_item.source_ehr_order_id,
-                 work_item.order_route_id) as finished_visit
+                 work_item.order_route_id) as finished_visit,
+               array(select version.abnormal_flag
+                       from lab.result_releases earlier
+                       left join lateral (select revision.abnormal_flag
+                                            from lab.result_revisions revision
+                                           where revision.result_id = earlier.result_id
+                                             and revision.version = earlier.result_version
+                                           limit 1) version on true
+                      where earlier.result_id = result_row.id and earlier.result_version < page.result_version
+                      order by earlier.result_version) as earlier_flags
           from (select result_row.id, result_row.execution_id, result_row.patient_id
                   from lab.results result_row
                  where not page.routed and result_row.id = page.result_id and result_row.patient_id = page.patient_id
@@ -2382,7 +2430,12 @@ begin
                               and invalidation.result_version >= page.result_version)
         union all
         select page.test_code_system, page.test_code, page.test_name, page.abnormal_flag,
-               lab.result_visit_finished(page.encounter_id, page.lab_request_id, page.route_id)
+               lab.result_visit_finished(page.encounter_id, page.lab_request_id, page.route_id),
+               array(select earlier.abnormal_flag
+                       from lab.order_route_result_reports earlier
+                      where earlier.result_id = page.result_id and earlier.route_id = page.route_id
+                        and earlier.kind = 'released' and earlier.result_version < page.result_version
+                      order by earlier.result_version)
          where page.routed
       ) detail on true
       left join lateral (select event.kind, event.event_no, event.occurred_at, event.actor_kind,
@@ -2397,7 +2450,7 @@ begin
 end
 $$;
 comment on function lab.list_result_discussions(uuid, uuid, integer) is
-  '0180: with lab.result.released.read and a direct-care read_records grant, one page of the results of the patient this facility can see (its own, those reported back through routes it ordered, and its own on each record merged into this patient''s by a live link, 0175, that the session may read) at its last released, not invalidated version: test (a name-only test, 0166, with its two codes null), flag, release time, finished visit (D-F), the latest discussion event on that version (state, number, time, the clinician''s membership or, for a system row, the words it was written with, and the withdrawal reason code; never a clinician''s reason text), release_id, the release (for a routed row, the released report) the row shows, which is the cursor for the page after it, record_patient_id, the record the result is on, and on_merged_record, whether that record is merged into another by a live link (also when the list is asked for by the merged record''s own id): the patient''s session reads no result of one. Newest first (release time, then result id); at most p_limit rows (1-201: lab-api asks for 201, its read of 200 and the one more row that says the list goes on) after the key (release time, result id) of the release or report p_cursor names (null: the first page; one that is not on those records at this facility: no row). Releases and reports never change, so a correction or an entered-in-error report since the page before neither repeats a row nor skips one; a correction released while a clinician pages is at the top of the next first page. Each row''s test, flag, visit and event are read for the page only. lab-api applies the sensitive and critical gate (D-G).';
+  '0180: with lab.result.released.read and a direct-care read_records grant, one page of the results of the patient this facility can see (its own, those reported back through routes it ordered, and its own on each record merged into this patient''s by a live link, 0175, that the session may read) at its last released, not invalidated version: test (a name-only test, 0166, with its two codes null), flag, release time, finished visit (D-F), the latest discussion event on that version (state, number, time, the clinician''s membership or, for a system row, the words it was written with, and the withdrawal reason code; never a clinician''s reason text), release_id, the release (for a routed row, the released report) the row shows, which is the cursor for the page after it, record_patient_id, the record the result is on, and on_merged_record, whether that record is merged into another by a live link (also when the list is asked for by the merged record''s own id): the patient''s session reads no result of one; and earlier_flags, the flag of each version released before the one shown, oldest first (for a routed row, of each earlier released report), entered in error since or not: empty when there is none, a null in it for a version this facility could not read. Newest first (release time, then result id); at most p_limit rows (1-201: lab-api asks for 201, its read of 200 and the one more row that says the list goes on) after the key (release time, result id) of the release or report p_cursor names (null: the first page; one that is not on those records at this facility: no row). Releases and reports never change, so a correction or an entered-in-error report since the page before neither repeats a row nor skips one; a correction released while a clinician pages is at the top of the next first page. Each row''s test, flags, visit and event are read for the page only. lab-api applies the sensitive and critical gate (D-G), at the version shown and at the ones released before it (D-B).';
 
 -- 4. The permission and its two role rows (S4, D-A), with their audit rows.
 -- A plain insert: section 1b refused any row of the code already there.
@@ -2523,8 +2576,8 @@ begin
         || 'abnormal_flag text, released_at timestamp with time zone, finished_visit boolean, '
         || 'discussion_state text, discussion_event_no integer, discussion_at timestamp with time zone, '
         || 'discussion_by_membership_id uuid, discussion_by_system text, withdrawal_reason_code text, release_id uuid, '
-        || 'record_patient_id uuid, on_merged_record boolean)',
-        '048bd96f8d3f10657f37072671ff3581'))
+        || 'record_patient_id uuid, on_merged_record boolean, earlier_flags text[])',
+        'e733740af67bda4145be56dce384e1fc'))
          expected(signature, definer, volatility, language_name, result, body_md5)
     join pg_proc proc on proc.oid = expected.signature::regprocedure
     join pg_language language_row on language_row.oid = proc.prolang
