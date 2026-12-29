@@ -135,6 +135,34 @@ describe('allergy matching (0117)', () => {
     expect(matchAllergies({ display: 'Amoxapine 50 mg' }, [recorded('Penicillin')])).toEqual([]);
   });
 
+  it.each([
+    ['X-pen 2 MU', 'Penicillin'], ['Xpen 5MU', 'penicillin'], ['Crystapen 1 MU', 'Penicillin'], ['Pen G 5 MU', 'Amoxicillin'],
+    ['PenG 5 MU', 'Penicillin'], ['Pen V 250 mg', 'Penicillin'], ['PenV 250 mg', 'Penicillin'], ['Pen VK 250 mg', 'Penicillin'],
+    ['Procaine Pen 4 MU', 'Penicillin'], ['Amox 500 mg', 'Penicillin'], ['Ampi 500 mg', 'Penicillin'],
+    ['Cipro 500 mg', 'Ciprofloxacin'], ['Cipro 500 mg', 'Levofloxacin'], ['Diclo 50 mg', 'Diclofenac'], ['Diclo 50 mg', 'Ibuprofen'],
+    ['PCM 1 g', 'Paracetamol'], ['Metro 400 mg', 'Metronidazole'], ['Metro 400 mg', 'Flagyl'], ['ABC/3TC 600/300 mg', 'Abacavir'],
+    ['NVP 200 mg', 'Nevirapine'], ['TDF/3TC/EFV', 'Efavirenz'], ['SXT 960 mg', 'Septrin'], ['SXT 960 mg', 'sulfa drugs'],
+    ['Genta 80 mg', 'Gentamicin'], ['Doxy 100 mg', 'Doxycycline'], ['Erythro 500 mg', 'Erythromycin'],
+    ['Azithro 500 mg', 'Azithromycin'], ['Azithro 500 mg', 'Erythromycin'],
+  ])('reads the short name in %s against an allergy to %s, whoever wrote it and either way round', (short, name) => {
+    for (const allergy of [recorded, reported]) {
+      expect(matchAllergies({ display: short }, [allergy(name)])).toHaveLength(1);
+      expect(matchAllergies({ display: name }, [allergy(short.replace(/ [\d/]+ ?(?:mg|MU|g)$/, ''))]).length).toBeGreaterThan(0);
+    }
+  });
+
+  it('never takes a device, an inhaler or another medicine for a short name', () => {
+    for (const display of ['Epi pen', 'Epi-pen 0.3 mg', 'EpiPen', 'Flex pen', 'Mixtard 30 FlexPen', 'Insulin pen', 'Mixtard 30 pen',
+      'Pen needles 4 mm', 'Penfill cartridge', 'Lidocaine 2%', 'Cyproheptadine 4 mg']) {
+      expect(matchAllergies({ display }, [recorded('Penicillin'), recorded('X-pen'), reported('Pen V, PenG, procaine pen')])).toEqual([]);
+    }
+    for (const display of ['Metoprolol 50 mg', 'Meto 50 mg', 'Metoclopramide 10 mg', 'Metformin 500 mg']) {
+      expect(matchAllergies({ display }, [recorded('Metro'), recorded('Metronidazole')])).toEqual([]);
+    }
+    expect(matchAllergies({ display: 'Salbutamol INH' }, [recorded('Isoniazid')])).toEqual([]);
+    expect(matchAllergies({ display: 'Amoxicillin 500 mg' }, [reported('Bee stings (carries Epi pen)')])).toEqual([]);
+  });
+
   it('covers the carbapenems and ceftazidime with aztreonam', () => {
     for (const display of ['Meropenem 1 g', 'Imipenem-cilastatin 500 mg', 'Ertapenem 1 g']) {
       expect(matchAllergies({ display }, [{ ...recorded('Penicillin'), severity: 'severe', reaction: 'Anaphylaxis' }])[0])
