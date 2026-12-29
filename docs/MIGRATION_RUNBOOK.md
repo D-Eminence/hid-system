@@ -1339,10 +1339,28 @@ definition and changes the image only.
   changed by hand stops it with `LIVE_BASELINE_DIFFERS_FROM_INDEX`, before anything has changed. An apply through
   Terraform, as that document describes it, records its change in the index.
 - **One ordinary backend release after that apply and before this one.** It is the one to go back to ("Going back to an
-  earlier image" below).
+  earlier image" below). Between that release and this one, apply nothing else that changes any service's settings, not
+  even those of a service that has none of the five. If something was applied, make one more ordinary release first.
+  Otherwise there is none to go back to.
+- **Right before the run, see all five.** Nobody can look at them once the run has started, and the routes' own answer says
+  nothing before it (step 7). In PowerShell, read-only, the names and values of these five and of nothing else:
+
+  ```powershell
+  foreach ($service in "identity-api", "ehr-api", "notification-api") {
+    $td = aws ecs describe-services --cluster hid-production --services "hid-production-$service" --region eu-west-1 --query "services[0].taskDefinition" --output text
+    "$service $td"
+    aws ecs describe-task-definition --task-definition $td --region eu-west-1 --output text `
+      --query "taskDefinition.containerDefinitions[?name=='$service'] | [0].environment[?name=='CARD_LINKS_ENABLED' || name=='PATIENT_ENTRIES_ENABLED' || name=='PATIENT_ENTRY_FILES_ENABLED'].[name, value]"
+  }
+  ```
+
+  It has to show `CARD_LINKS_ENABLED` under each of the three, and `PATIENT_ENTRIES_ENABLED` and
+  `PATIENT_ENTRY_FILES_ENABLED` under ehr-api too, each with `false`. If one is missing or has another value, do not start
+  the release: the new version would serve that part as soon as it is up.
 
 **The steps.** One run of the backend release does steps 1 and 3 to 6: it applies the three files, rolls the services out
-together and then the gateway. Nothing else fits in between.
+together and then the gateway. Nothing else fits in between, and nobody can stop it there for a look: what has to be right
+is seen before the run ("Right before the run" above) and after it (step 7).
 1. **The database.** 0178, 0179 to 0184 are live. Then 0185, 0186 and 0187 under one declaration. No role bootstrap is
    part of the run, and none is needed for it: the files give the runtime roles the same grants. The next one uses this
    release's `runtime-grants.sql`.
@@ -1355,15 +1373,18 @@ together and then the gateway. Nothing else fits in between.
 4. **ehr-api**: the added records, their files, and what an opened card shows. It arrives with its three settings on
    `false`, so none of it is served yet.
 5. **identity-api with `CARD_LINKS_ENABLED=false`.** This is a fixed step. The setting is there before the new image
-   starts ("the settings" above). See that the running version has it before going on: the patient's own card routes
-   (`/api/v1/identity/me/card-shares`) answer 404, signed in or not. A version without the setting serves them at once,
-   they pass through the gateway of before, and the receiver's routes do not, so a patient could send a card nobody can
-   open. The Activity entries do not wait for the setting.
+   starts, and it was seen there before the run ("the settings" above). A version without the setting serves the patient's
+   own card routes (`/api/v1/identity/me/card-shares`) at once, they pass through the gateway of before, and the
+   receiver's routes do not, so a patient could send a card nobody can open. The Activity entries do not wait for the
+   setting.
 6. **The gateway**, whose new locations pass `/api/v1/card-share/*` on; the one before answers 404 for them. Its
    configuration changes, so the release rolls it out by itself, after the services, and cannot build it before the owner
    has approved tying `security/gateway-runtime.vex.json` to the new file (the hash in it is the old file's).
 7. **The switches are set to `true`,** each through its Terraform input on `dev`, applied by the owner. Nothing is taken
-   away. There are two applies:
+   away. First, once the run has succeeded, see that the new version has the setting on `false`:
+   `/api/v1/identity/me/card-shares` answers 404, signed in or not. Only now does this answer say so. Before the run it
+   says nothing, because the image from before the release has no such route and answers 404 too. Then there are two
+   applies:
    - once health#442 is live: `PATIENT_ENTRIES_ENABLED` on ehr-api, and `CARD_LINKS_ENABLED` on ehr-api and
      notification-api;
    - then, once the new gateway is live: `CARD_LINKS_ENABLED` on identity-api. From then on the card pages show.
@@ -1383,8 +1404,9 @@ the three files stay applied: the old images run on this schema, and what the ta
 **Going back to an earlier image.** Nothing has to be switched off for the older image: it runs on this schema as it is.
 But the release tool goes back to an earlier release only when every service's settings are the ones that release had.
 Otherwise it stops with `ROLLBACK_CONFIGURATION_NO_LONGER_COMPATIBLE`, before anything has changed. So:
-- **Between the release and step 7** there is nothing to set. All five settings are `false`, as they were at the ordinary
-  release before this one.
+- **Between the release and step 7** there is nothing to set, as long as no other setting of any service was applied since
+  the ordinary release before this one. All five settings are `false`, as they were then. The tool compares the
+  whole configuration of every service, not only these five.
 - **After an apply of step 7,** a release from before it needs that apply's inputs set back to `false` first, and applied:
   identity-api's `CARD_LINKS_ENABLED` first, then the others. A release from after the apply has the settings already, so
   switching off would only stop the rollback.
@@ -1617,7 +1639,9 @@ limits and Activity entries are in `docs/INTERFACE_CONTRACT.md` section 59. The 
 - **What the audit keeps of codes.** Every wrong code is a row (`identity.card-share.open.refused`, reason `wrong_code`).
   A code typed where the link has none that can be used is at most one row per link and hour (reason `no_live_code` or
   `code_expired`), so the number of rows does not say how often it was tried. `identity.card_shares.no_code_logged_at`
-  is the time of that link's last such row. None of these rows is read for a page of the patient's Activity.
+  is the time of that link's last such row. Every request for a code that a limit refuses is a row each time
+  (`identity.card-share.code.issue`, denied, with the limit as its reason), and so is every read of an opened card's
+  records (`ehr.card-share.records.read`). None of these rows is read for a page of the patient's Activity.
 - **The patient's email about a new link** waits 30 seconds (`identity.card_share_patient_emails.next_attempt_at`), so a
   row that is `pending` for a minute or two after a link was made is normal.
 - **An opened card answers 500** and ehr-api logs `event=card_share_right_missing code=42501`: a grant is missing.
@@ -1633,8 +1657,9 @@ limits and Activity entries are in `docs/INTERFACE_CONTRACT.md` section 59. The 
   (0186)", says what to check before either key is replaced.
 - **What is kept of a network.** The codes and the views of a link hold a keyed hash of the receiver's network for 30
   days. `audit.events` holds no address and no browser for `/api/v1/card-share/*`: identity-api and ehr-api leave both
-  empty. The gateway's access log has both, for as long as application logs are kept (`docs/INTERFACE_CONTRACT.md`
-  section 59).
+  empty. The gateway's access log has both, for every request. Its error log has the address and the whole request line,
+  without the browser, for a request that it refused or could not pass on. Both are kept as long as application logs are
+  (`docs/INTERFACE_CONTRACT.md` section 59).
 - **Switching off:** `CARD_LINKS_ENABLED` to `false` on identity-api, then on ehr-api and notification-api, through the
   Terraform inputs. Older images ignore the setting; what the release tool asks for before a rollback is in "Going back
   to an earlier image" above. Every route answers a plain 404 at once, no link can be opened and nothing is sent; the
@@ -1653,12 +1678,14 @@ limits and Activity entries are in `docs/INTERFACE_CONTRACT.md` section 59. The 
   ```
 
   The ticket reference has the form given in the next point. The answer counts what was done: `closed` (links),
-  `viewsEnded`, `codesEnded`, `networksErased` and `anonymised`. One call closes at most 200 links, so while `closed` is
-  200 it is run again at once. Run it every day until it closes none and `live` is 0. A link lives 7 days at most, so
-  that is about a week after the last one was sent. The same statement erases the keyed network hashes after 30 days and
-  the masked addresses 12 months after a link ended. So if card links stay off, go on daily until 30 days after they were
-  switched off, and then once a month until every link is anonymised (`select count(*) from identity.card_shares where
-  anonymised_at is null` is 0). Once identity-api runs again with the setting on `true`, it does all of this itself.
+  `viewsEnded`, `codesEnded`, `networksErased` and `anonymised`. One call closes at most 200 links and anonymises at most
+  200, so while `closed` or `anonymised` is 200 it is run again at once. Run it every day until it closes none and `live`
+  is 0. A link lives 7 days at most, so that is about a week after the last one was sent. The same statement erases the
+  keyed network hashes after 30 days and the masked addresses 12 months after a link ended. So if card links stay off, go
+  on daily until 30 days after they were switched off, and then once a month until every link is anonymised (`select
+  count(*) from identity.card_shares where anonymised_at is null` is 0). In the monthly runs `closed` is always 0, so
+  `anonymised` is the one to watch, and a masked address goes at the first run after its 12 months. Once identity-api runs
+  again with the setting on `true`, it does all of this itself.
 - **Someone asks for card emails again** after "Stop these emails". Take the request only from the stopped mailbox
   itself and answer it there, since the stop belongs to whoever reads that mailbox. Ask for the reference (XXXX-XXXX)
   of any card email they still have, and never put the address in a ticket. Then, as the role that owns the tables,

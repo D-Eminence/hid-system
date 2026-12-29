@@ -18289,7 +18289,8 @@ the whole old one; ehr-api is what selects these three.)
 `GET /api/v1/ehr/me/records` gives it; the "Imported paper records" visit is
 listed only once it holds a signed note, as for the patient), signed or
 amended notes (current revision; never a note of a visit entered in error,
-whatever the note's own status, by the read policies and by the query), the
+whatever the note's own status, by the read policies and by the query; the
+notes of a cancelled visit are shown, as in the patient's own record), the
 imported history (each record's
 `versions` holds its current version alone, the one `currentVersionId` names:
 a version that a newer one replaced is never shown to the person the card went
@@ -18377,8 +18378,10 @@ the list, so the order of the website's release and this one is free here.
 
 A page of Activity reads at most 2,000 audit rows. The refusals and failures of
 card links (wrong codes, codes asked for in vain, an email refused) are not
-among them, and never were entries, so nobody who holds a link can empty a
-page.
+among them, nor are the reads of an opened card's records
+(`ehr.card-share.records.read`, one row each). Whoever holds a link decides how
+many of these there are, and none was ever an entry, so nobody who holds a link
+can empty a page.
 
 0186 also gives the marks "discussed with the patient" (0180) their entries,
 two more actions with the usual keys and no other:
@@ -18432,6 +18435,7 @@ migration.
 | a keyed hash of the network a code was asked for or a card opened from (its /24 or /48, never the address) | the code, the view | 30 days, or at once when the patient's login is deleted |
 | half of the address's keyed hash, once they pressed "Stop these emails" | a list of its own, without the address | they ask for card emails again (`docs/MIGRATION_RUNBOOK.md`, "0186"): the stop works by it |
 | network address, path without its query, browser | the gateway's access log, as for every request | as long as application logs are kept, 90 days ("P2-6") |
+| network address, the request line with its query, the page it came from (`Referer`), no browser | the gateway's error log, for a request it refused (too many, too large, a method the route does not have) or could not pass on, as for every route | the same |
 
 No column holds a hash of the address or the label that can be made without the
 server's key. The general audit trail (`audit.events`), which is never cleaned,
@@ -18440,11 +18444,15 @@ holds no network address and no browser for a request to
 answered request and for a refused one (`audited-client.ts`, by the route that
 was matched, not by the address that was typed). A path below it that matches
 no route writes no audit row. Every other route keeps both.
+No card link route takes anything in a query, and the link's token is after the
+`#` of the page's address, which a browser sends in neither the request line nor
+the `Referer`, so neither gateway log holds one.
 
 identity-api's sweep erases what is due. It stands still while its
 `CARD_LINKS_ENABLED` is `false`, and an identity-api image from before 0186 has
-none: then the same is run by hand every day (`docs/MIGRATION_RUNBOOK.md`,
-"0186", "Closing links by hand").
+none: then the same is run by hand (`docs/MIGRATION_RUNBOOK.md`, "0186",
+"Closing links by hand": every day at first, once a month later), and what is
+due goes at the next run.
 
 ### Switched on (the owner's decision of 4 Nov 2026, after legal approval)
 

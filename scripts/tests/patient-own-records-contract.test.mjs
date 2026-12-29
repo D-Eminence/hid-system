@@ -85,3 +85,30 @@ test('the runbook quotes the three files: what each asks for, and the section th
   assert.deepEqual(steps, ['The database', 'The website, health#442', 'notification-api', 'ehr-api',
     'identity-api with `CARD_LINKS_ENABLED=false`', 'The gateway', 'The switches are set to `true`'])
 })
+
+test('the settings are seen before the run, which nobody can stop half way, and the routes only after it', () => {
+  const settings = flat(release.slice(release.indexOf('**Before the release: the settings.**'), release.indexOf('**The steps.**')))
+  assert.ok(settings.includes("[?name=='CARD_LINKS_ENABLED' || name=='PATIENT_ENTRIES_ENABLED' || name=='PATIENT_ENTRY_FILES_ENABLED'].[name, value]"))
+  assert.ok(settings.includes('foreach ($service in "identity-api", "ehr-api", "notification-api")'))
+  // The way back needs the settings of the release before, those of every service.
+  assert.ok(settings.includes("apply nothing else that changes any service's settings"))
+  const step = (number) => flat(release.match(new RegExp(`^${number}\\. \\*\\*[\\s\\S]*?(?=^(?:\\d\\. \\*\\*|\\*\\*|The ))`, 'm'))[0])
+  // The image from before the release answers 404 too, so a 404 tells something only after the run.
+  assert.doesNotMatch(step(5), /404|before going on/)
+  assert.match(step(7), /once the run has succeeded[^.]*`\/api\/v1\/identity\/me\/card-shares` answers 404[\s\S]*two applies/)
+})
+
+test('the runbook and the contract say what 0186 does with old links, a page of Activity and the gateway\'s logs', () => {
+  const file = migration('0186_card_links')
+  const sweep = file.slice(file.indexOf('create function identity.close_expired_card_shares('))
+  // One call's limit holds for the links it closes and, apart from them, for the links it anonymises.
+  assert.equal(sweep.slice(0, sweep.indexOf('\n$$;')).match(/\blimit limit_value\b/g).length, 2)
+  const card = flat(section(runbook, '## 0186: card links'))
+  assert.ok(card.includes('closes at most 200 links and anonymises at most 200, so while `closed` or `anonymised` is 200 it is run again'))
+  const contractOfCards = flat(section(contract, '## 59. '))
+  assert.ok(file.includes("and event.action <> 'ehr.card-share.records.read'"))
+  assert.match(contractOfCards, /A page of Activity reads at most 2,000 audit rows\.[^|]*`ehr\.card-share\.records\.read`/)
+  // The gateway sets no error log of its own, so nginx's stays on and names the client.
+  assert.doesNotMatch(read('gateway/nginx.conf.template'), /^\s*error_log\b/m)
+  assert.ok(contractOfCards.includes("the gateway's error log") && card.includes('Its error log has the address'))
+})
