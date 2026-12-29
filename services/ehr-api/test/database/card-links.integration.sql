@@ -34,10 +34,11 @@
 --      ends the first view (one view per link); opens of one link within 30
 --      minutes share one notice (unread again), a later one makes another.
 --   5. EHR context: a live view reads its own patient's completed visits,
---      signed notes and their current revision, the imported history and
---      profile, the reported health information and active entries only; the
---      "Imported paper records" visit (0113) only once it holds a signed
---      note, as the patient's own read shows it;
+--      signed notes and their current revision, the imported history (each
+--      record's current version alone) and profile, the reported health
+--      information and active entries only; the "Imported paper records"
+--      visit (0113) only once it holds a signed note, as the patient's own
+--      read shows it;
 --      "Card only" reads the reported health information only; nothing for
 --      another patient, an ended, expired or replaced view, an ended link or
 --      one past its end, an inactive patient, a login that is not active,
@@ -167,7 +168,7 @@ begin
       ('clinical_notes', $p$((status = ANY (ARRAY['signed'::text, 'amended'::text])) AND ehr.card_share_read_context(patient_id, 'records'::text))$p$),
       ('clinical_note_revisions', $p$(ehr.card_share_read_context(patient_id, 'records'::text) AND (EXISTS ( SELECT 1 FROM ehr.clinical_notes n WHERE ((n.id = clinical_note_revisions.clinical_note_id) AND (n.patient_id = clinical_note_revisions.patient_id) AND (n.facility_id = clinical_note_revisions.facility_id) AND (n.current_revision_no = clinical_note_revisions.revision_no) AND (n.status = ANY (ARRAY['signed'::text, 'amended'::text]))))))$p$),
       ('imported_medical_records', $p$ehr.card_share_read_context(patient_id, 'records'::text)$p$),
-      ('imported_medical_record_versions', $p$ehr.card_share_read_context(patient_id, 'records'::text)$p$),
+      ('imported_medical_record_versions', $p$(ehr.card_share_read_context(patient_id, 'records'::text) AND (EXISTS ( SELECT 1 FROM ehr.imported_medical_records r WHERE ((r.id = imported_medical_record_versions.record_id) AND (r.patient_id = imported_medical_record_versions.patient_id) AND (r.current_version_id = imported_medical_record_versions.id)))))$p$),
       ('imported_medical_record_files', $p$ehr.card_share_read_context(patient_id, 'records'::text)$p$),
       ('imported_patient_health_profiles', $p$ehr.card_share_read_context(patient_id, 'records'::text)$p$),
       ('imported_attachment_bindings', $p$ehr.card_share_read_context(patient_id, 'records'::text)$p$),
@@ -1212,7 +1213,8 @@ rollback to savepoint e8_paper;
 
 -- All eleven tables, with the same rows of A, of B (who has links of their own) and of a third patient without a link:
 -- each view reads its own patient's only, Card only the health information they entered only, and nothing in every
--- state in which the patient or the link cannot share. A's signed note is amended first: the old text is not read.
+-- state in which the patient or the link cannot share. A's signed note is amended first, and A's imported record has a
+-- newer version: neither old text is read.
 savepoint e8_all_tables;
 set local session_replication_role = replica;
 update ehr.clinical_notes set status = 'amended', current_revision_no = 2
@@ -1247,6 +1249,15 @@ insert into ehr.imported_medical_record_versions (id, record_id, patient_id, ver
 select ('e8ec0000-0000-4000-8000-00000000000' || n)::uuid, ('e8eb0000-0000-4000-8000-00000000000' || n)::uuid,
   ('e8b10000-0000-4000-8000-00000000000' || n)::uuid, 1, 'e8a10000-0000-4000-8000-000000000006', 'patient-provided',
   '{"synthetic": true}', repeat('a', 64), now() from unnest(array[1, 2, 4]) n;
+update ehr.imported_medical_record_versions set source_payload = '{"record": {"content": "Synthetic replaced text"}}'
+ where id = 'e8ec0000-0000-4000-8000-000000000001';
+insert into ehr.imported_medical_record_versions (id, record_id, patient_id, version_no, author_account_id, origin,
+  source_payload, source_sha256, source_created_at)
+values ('e8ec0000-0000-4000-8000-000000000011', 'e8eb0000-0000-4000-8000-000000000001',
+  'e8b10000-0000-4000-8000-000000000001', 2, 'e8a10000-0000-4000-8000-000000000006', 'patient-provided',
+  '{"record": {"content": "Synthetic current text"}}', repeat('b', 64), now());
+update ehr.imported_medical_records set current_version_id = 'e8ec0000-0000-4000-8000-000000000011'
+ where id = 'e8eb0000-0000-4000-8000-000000000001';
 insert into ehr.imported_medical_record_files (id, record_id, patient_id, record_version_id, uploader_account_id,
   source_payload, source_sha256, source_created_at)
 select ('e8ed0000-0000-4000-8000-00000000000' || n)::uuid, ('e8eb0000-0000-4000-8000-00000000000' || n)::uuid,
@@ -1310,6 +1321,44 @@ begin
   end if;
   if (select string_agg(content, ',') from ehr.clinical_note_revisions) is distinct from 'Synthetic amended content' then
     raise exception 'The old text of an amended note was read';
+  end if;
+  if (select string_agg(source_payload->'record'->>'content', ',') from ehr.imported_medical_record_versions)
+       is distinct from 'Synthetic current text' then
+    raise exception 'A replaced version of an imported record was read';
+  end if;
+  -- ehr-api's own read, word for word (importedRecordsSql(51, 'current')): the record with its current version alone.
+  -- Its file stays, though it came with the version replaced: a file belongs to the record, and the card says its name
+  -- and type only.
+  execute $read$select jsonb_agg(jsonb_build_object('currentVersionId', record."currentVersionId",
+      'versions', record.versions, 'files', record.files) order by record.id)::text from (select r.id,r.origin,r.current_version_id as "currentVersionId",
+    r.source_payload->>'title' as title,r.source_payload->>'category' as category,
+    r.source_payload->>'info_type' as "infoType",r.source_created_at as "createdAt",r.source_updated_at as "updatedAt",
+    coalesce((select jsonb_agg(jsonb_build_object('id',v.id,'versionNo',v.version_no,'origin',v.origin,
+      'createdAt',v.source_created_at,'record',v.source_payload->'record','notes',v.source_payload->'notes',
+      'structuredData',v.source_payload->'structured_data','transcriptionText',v.source_payload->'transcription_text')
+      order by v.version_no desc) from ehr.imported_medical_record_versions v
+      where v.record_id=r.id and v.patient_id=r.patient_id and v.id=r.current_version_id),'[]'::jsonb) as versions,
+    coalesce((select jsonb_agg(jsonb_build_object('id',f.id,'recordVersionId',f.record_version_id,
+      'fileName',f.source_payload->>'original_file_name','mediaType',f.source_payload->>'mime_type',
+      'sizeBytes',f.source_payload->'size_bytes','createdAt',f.source_created_at,
+      'accessStatus',case when s.result='clean' then 'available' when s.result='infected' then 'rejected' else 'pending-safety-verification' end) order by f.source_created_at,f.id)
+      from ehr.imported_medical_record_files f
+      left join ehr.imported_attachment_bindings b on b.file_id=f.id and b.patient_id=f.patient_id
+      left join lateral(select result from ehr.imported_attachment_scan_events
+        where file_id=b.file_id and patient_id=b.patient_id and sha256_hex=b.sha256_hex and object_version_id=b.object_version_id
+        order by sequence_id desc limit 1) s on true
+      where f.record_id=r.id and f.patient_id=r.patient_id),'[]'::jsonb) as files
+    from ehr.imported_medical_records r where r.patient_id=$1
+    order by r.source_created_at desc,r.id desc limit 51) record$read$
+    into answer using 'e8b10000-0000-4000-8000-000000000001'::uuid;
+  if jsonb_array_length(answer::jsonb) <> 1 or jsonb_array_length(answer::jsonb->0->'versions') <> 1
+     or answer::jsonb->0->>'currentVersionId' is distinct from 'e8ec0000-0000-4000-8000-000000000011'
+     or answer::jsonb->0->'versions'->0->>'id' is distinct from 'e8ec0000-0000-4000-8000-000000000011'
+     or answer::jsonb->0->'versions'->0->'record'->>'content' is distinct from 'Synthetic current text'
+     or jsonb_array_length(answer::jsonb->0->'files') <> 1
+     or answer::jsonb->0->'files'->0->>'recordVersionId' is distinct from 'e8ec0000-0000-4000-8000-000000000001'
+     or answer like '%replaced%' then
+    raise exception 'The card''s read of an imported record: %', answer;
   end if;
   answer := pg_temp.reads_all('s7');
   if answer <> 'patient_reported_health_profiles=1/0' then raise exception 'Card only, all tables: %', answer; end if;

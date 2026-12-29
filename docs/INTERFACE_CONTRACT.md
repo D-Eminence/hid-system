@@ -18222,8 +18222,13 @@ health-information row to the read; ehr-api is what selects these three.)
 "Card and records": completed visits (each with `importedPaperRecords`, as
 `GET /api/v1/ehr/me/records` gives it; the "Imported paper records" visit is
 listed only once it holds a signed note, as for the patient), signed or
-amended notes (current revision), the imported history (files carry `id`,
-`fileName` and `mediaType` only: nothing opens in v1), the imported profile,
+amended notes (current revision), the imported history (each record's
+`versions` holds its current version alone, the one `currentVersionId` names:
+a version that a newer one replaced is never shown to the person the card went
+to, by the read policy and by the query; the patient's own read and the
+clinicians' still carry every version; files carry `id`, `fileName` and
+`mediaType` only, whichever version they came with, and nothing opens in v1),
+the imported profile,
 all six health-information fields, and the records the patient added (`[]`
 while `PATIENT_ENTRIES_ENABLED` is off; on by default, §58), active ones only
 (the read policy and the query both take `status = 'active'`, so a record the

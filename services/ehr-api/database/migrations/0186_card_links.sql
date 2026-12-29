@@ -197,8 +197,11 @@
 --    "Imported paper records" one only once it holds a signed note, 0113),
 --    signed or amended notes and their current revision, the imported history
 --    (0061, 0062), and active patient entries (0185) for "Card and records"; the
---    patient-reported health information (0094) for both scopes. No existing
---    policy or function body of those tables changes.
+--    patient-reported health information (0094) for both scopes. One thing is
+--    narrower than the patient's own read: of an imported record the card shows
+--    the current version only, never one a newer version replaced (clinical
+--    decision, 28 December 2026), as it shows a note's current revision only.
+--    No existing policy or function body of those tables changes.
 --
 -- Locks, taken first (section 1), NOWAIT, in one attempt: SHARE ROW EXCLUSIVE
 -- on auth.accounts (the trigger) and identity.patients (the foreign keys),
@@ -2386,7 +2389,10 @@ create policy clinical_note_revisions_card_share_read on ehr.clinical_note_revis
 create policy imported_medical_records_card_share_read on ehr.imported_medical_records
   for select using (ehr.card_share_read_context(patient_id, 'records'));
 create policy imported_medical_record_versions_card_share_read on ehr.imported_medical_record_versions
-  for select using (ehr.card_share_read_context(patient_id, 'records'));
+  for select using (ehr.card_share_read_context(patient_id, 'records') and exists (
+    select 1 from ehr.imported_medical_records r
+     where r.id = imported_medical_record_versions.record_id and r.patient_id = imported_medical_record_versions.patient_id
+       and r.current_version_id = imported_medical_record_versions.id));
 create policy imported_medical_record_files_card_share_read on ehr.imported_medical_record_files
   for select using (ehr.card_share_read_context(patient_id, 'records'));
 create policy imported_patient_health_profiles_card_share_read on ehr.imported_patient_health_profiles

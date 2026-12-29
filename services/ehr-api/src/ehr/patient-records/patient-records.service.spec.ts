@@ -6,6 +6,7 @@ import type { IdentityApiService } from '../../integrations/identity-api.service
 import { ClinicalRepository } from '../shared/clinical.repository';
 import { PatientRecordsService } from './patient-records.service';
 import { decodePatientEntryCursor } from '../patient-entries/patient-entries.query';
+import { importedRecordsSql } from './imported-records.query';
 
 // PATIENT_ENTRIES_ENABLED (0185), off unless a test turns it on.
 let mockEntriesEnabled = false;
@@ -84,6 +85,19 @@ describe('Owning EHR patient and emergency read boundary', () => {
     expect(sql).not.toContain('storage_path');
     expect(sql).not.toContain('author_account_id');
     expect(sql).toContain('v.patient_id=r.patient_id');
+  });
+  it('reads every version of an imported record for the patient, the emergency read and the chart (a card link shows the '
+    + 'current one alone, card-share-records.http.spec.ts)', async () => {
+    const { service, query } = setup();
+    const chart = { purposeOfUse: 'direct-care', facilityId: 'facility' } as DataAccessContext;
+    for (const read of [() => service.self(request), () => service.emergency('patient-id', chart),
+      () => service.imported('patient-id', chart)]) {
+      query.mockClear();
+      await read();
+      expect(query.mock.calls.filter(([sql]) => String(sql).includes('from ehr.imported_medical_records ')))
+        .toEqual([[importedRecordsSql(50, 'all'), ['patient-id']]]);
+    }
+    expect(importedRecordsSql(50, 'all')).not.toContain('v.id=r.current_version_id');
   });
   it('answers exactly today\'s keys, and never reads the records patients add, while the setting is off', async () => {
     const { service, query } = setup();

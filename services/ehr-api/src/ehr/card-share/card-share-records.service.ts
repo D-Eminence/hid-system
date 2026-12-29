@@ -30,10 +30,11 @@ export function cardShareViewEnded(): DomainProblem {
  * also completed visits (the "Imported paper records" one, labelled, only
  * once it holds a signed note: 0113, as the patient's own read), signed notes
  * (current revision), the imported
- * history and profile, all the health information the patient entered, and
- * the records the patient added (while PATIENT_ENTRIES_ENABLED is on). Every
- * key is always present, each list says when it has more than is shown, and
- * imported files carry a name and type only (no downloads in v1).
+ * history (each record's current version alone) and profile, all the health
+ * information the patient entered, and the records the patient added (while
+ * PATIENT_ENTRIES_ENABLED is on). Every key is always present, each list says
+ * when it has more than is shown, and imported files carry a name and type
+ * only (no downloads in v1).
  *
  * Under "Card only" the row policy admits the whole health-information row,
  * so the three fields are this service's to choose. Each statement sees the
@@ -97,7 +98,7 @@ export class CardShareRecordsService {
         and r.patient_id = n.patient_id and r.facility_id = n.facility_id
       where n.patient_id = $1 and n.status in ('signed', 'amended')
       order by n.signed_at desc, n.id desc limit $2`, [patientId, LIST_LIMIT + 1]);
-    const imported = (await readImportedRecords(client, patientId, 51)) as Array<Record<string, unknown>>;
+    const imported = (await readImportedRecords(client, patientId, 51, 'current')) as Array<Record<string, unknown>>;
     const profile = (await client.query<{ blood_group: string | null; genotype: string | null; allergies: string | null;
       current_medications: string | null; chronic_conditions: string | null; medical_notes: string | null }>(
       `select blood_group, genotype, allergies, current_medications, chronic_conditions, medical_notes

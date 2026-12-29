@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { Global, type INestApplication, Module, type MiddlewareConsumer, type NestModule, ValidationPipe } from '@nestjs/common';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
@@ -13,6 +15,7 @@ import { DomainProblem, ProblemDetailsFilter } from '../../common/problem';
 import { resetEnvironmentForTests } from '../../config/environment';
 import { DatabaseService } from '../../database/database.service';
 import { IdentityApiService } from '../../integrations/identity-api.service';
+import { importedRecordsSql } from '../patient-records/imported-records.query';
 import { CardShareModule } from './card-share.module';
 
 // GET /api/v1/card-share/records, as main.ts composes it: cookie parser,
@@ -202,6 +205,20 @@ describe('The card-link records read (0186) while on', () => {
       expect(visits[0]).toContain("status = 'completed'"
         + ' and (not imported_paper_records or ehr.imported_paper_records_signed(id, patient_id, facility_id))');
     });
+
+  it('asks for the current version of each imported record alone, never one a newer version replaced (clinical decision, '
+    + '28 December 2026)', async () => {
+    await start('true');
+    await get({ cookie: COOKIE, 'x-card-view': VIEW_ID });
+    const imported = statements.filter((sql) => sql.includes('from ehr.imported_medical_records '));
+    expect(imported).toEqual([importedRecordsSql(51, 'current')]);
+    expect(imported[0]).toContain('where v.record_id=r.id and v.patient_id=r.patient_id and v.id=r.current_version_id)');
+    // The patient's own read and the staff's keep every version.
+    expect(importedRecordsSql(51, 'all')).toBe(imported[0]!.replace(' and v.id=r.current_version_id', ''));
+    // The database suite runs the same text on a record with a replaced version, under 0186's row policies.
+    expect(readFileSync(resolve(__dirname, '../../../test/database/card-links.integration.sql'), 'utf8'))
+      .toContain(importedRecordsSql(51, 'current'));
+  });
 
   it('keeps patientEntries [] while PATIENT_ENTRIES_ENABLED is off, and reads them while on', async () => {
     await start('true');
