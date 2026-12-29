@@ -209,7 +209,7 @@ const acceptedMigrations = new Map([
   ['0177_registration_second_approval.sql', '4622587938f443ebf3ed09e2536b4708da3fd7803a646bccb890fc6da79b810a'],
   // One-person lab check (owner decision 33.3), booked as 0178 and renumbered 0179 for release 6 (#258, 28 December 2026:
   // 0178 is booked for other work and comes in before this release), unsigned.
-  ['0179_lab_one_person_check.sql', '94a0c8bc5ce3528656793a37a16c0c446537db9f22ad84d442768bcc3f1587bd'],
+  ['0179_lab_one_person_check.sql', '496613bf63aad3c65f3ca059130a116e63110196d642acd47ed13d30d4ab4b82'],
   // "Discussed with the patient" (owner decisions Q24, Q28, Q31), booked as 0179 and renumbered 0180 for release 6 (#258,
   // 28 December 2026), unsigned.
   ['0180_lab_result_discussions.sql', '570936eca5f03d5795f57cb548e3d099dc2f25459fef12f08592d9f78a1d5ca7'],
