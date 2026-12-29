@@ -18240,8 +18240,15 @@ Each list holds the newest 50; its `…More` is true when there are more, which
 the page has to say, so nobody takes the list for the whole record.
 
 "Card only": `healthProfile` has the blood group, genotype and allergies and
-every other list is empty. (The database admits the patient's whole
-health-information row to the read; ehr-api is what selects these three.)
+every other list is empty. Until the patient first saves their own health
+information, `healthProfile` is null and `importedHealthProfile` holds the
+same three from their old Health ID (null when they had none), `{ content:
+{ blood_group, genotype, allergies }, updatedAt }`, each a string or null; from
+the first save on it is null. Allergies the old Health ID kept as a list are
+one text here; "Card and records" answers the list as it is stored, so the page
+has to read both. (The database admits the patient's whole health-information
+row to the read, and until the first save the whole old one; ehr-api is what
+selects these three.)
 "Card and records": completed visits (each with `importedPaperRecords`, as
 `GET /api/v1/ehr/me/records` gives it; the "Imported paper records" visit is
 listed only once it holds a signed note, as for the patient), signed or
@@ -18251,7 +18258,8 @@ a version that a newer one replaced is never shown to the person the card went
 to, by the read policy and by the query; the patient's own read and the
 clinicians' still carry every version; files carry `id`, `fileName` and
 `mediaType` only, whichever version they came with, and nothing opens in v1),
-the imported profile,
+the imported profile (also after the first save: the page shows the old blood
+group, genotype and allergies on the card only while `healthProfile` is null),
 all six health-information fields, and the records the patient added, active
 ones only (the read policy and the query both take `status = 'active'`, so a
 record the patient removed is never shown). While `PATIENT_ENTRIES_ENABLED` is

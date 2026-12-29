@@ -420,6 +420,7 @@ const READS_PATIENT_TABLE = new RegExp(`\\b(from|join)\\s+ehr\\.(${PATIENT_TABLE
  * through the helper.
  */
 const NOT_LINKED: Readonly<Record<string, string>> = {
+  CARD_ONLY_HEALTH_SQL: 'not a chart read: the opened card, the sender\'s record alone, as their own pages show it (0186, Q3)',
   PATIENT_EVIDENCE_QUERY: 'not a chart read: the patient\'s own portal chat, which shows no linked record (Q3)',
   STAFF_ATTACHMENT_TEXT_QUERY: 'a chart read kept on the chart patient: the staff chat\'s documents and imported files; '
     + 'with a linked record its coverage says they are not read (MERGED_DOCUMENTS_NOT_READ)',

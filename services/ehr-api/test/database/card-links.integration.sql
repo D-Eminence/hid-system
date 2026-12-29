@@ -41,7 +41,8 @@
 --      information and active entries only; the "Imported paper records"
 --      visit (0113) only once it holds a signed note, as the patient's own
 --      read shows it;
---      "Card only" reads the reported health information only; nothing for
+--      "Card only" reads the reported health information only or, until the
+--      patient's first save, what their old Health ID kept; nothing for
 --      another patient, an ended, expired or replaced view, an ended link or
 --      one past its end, an inactive patient, a login that is not active,
 --      disabled for a time or due for deletion, or with a patient, account,
@@ -175,7 +176,7 @@ begin
       ('imported_medical_records', $p$ehr.card_share_read_context(patient_id, 'records'::text)$p$),
       ('imported_medical_record_versions', $p$(ehr.card_share_read_context(patient_id, 'records'::text) AND (EXISTS ( SELECT 1 FROM ehr.imported_medical_records r WHERE ((r.id = imported_medical_record_versions.record_id) AND (r.patient_id = imported_medical_record_versions.patient_id) AND (r.current_version_id = imported_medical_record_versions.id)))))$p$),
       ('imported_medical_record_files', $p$ehr.card_share_read_context(patient_id, 'records'::text)$p$),
-      ('imported_patient_health_profiles', $p$ehr.card_share_read_context(patient_id, 'records'::text)$p$),
+      ('imported_patient_health_profiles', $p$(ehr.card_share_read_context(patient_id, 'records'::text) OR (ehr.card_share_read_context(patient_id, 'card'::text) AND (NOT (EXISTS ( SELECT 1 FROM ehr.patient_reported_health_profiles saved WHERE (saved.patient_id = imported_patient_health_profiles.patient_id))))))$p$),
       ('imported_attachment_bindings', $p$ehr.card_share_read_context(patient_id, 'records'::text)$p$),
       ('imported_attachment_scan_events', $p$ehr.card_share_read_context(patient_id, 'records'::text)$p$),
       ('patient_reported_health_profiles', $p$ehr.card_share_read_context(patient_id, 'card'::text)$p$),
@@ -1504,6 +1505,69 @@ begin
   end if;
   answer := pg_temp.reads_all('s7');
   if answer <> 'patient_reported_health_profiles=1/0' then raise exception 'Card only, all tables: %', answer; end if;
+  -- Before the patient's first save "Card only" reads what their old Health ID kept, their own alone (patient 2 has old
+  -- details and no saved ones either); ehr-api's own statement, word for word, answers its three details, the allergies
+  -- as one text whether kept as a list (round 1) or as text (round 2), and what they saved as soon as they have (3).
+  reset role;
+  set local session_replication_role = replica;
+  update ehr.imported_patient_health_profiles set clinical_payload = '{"blood_group": "A+", "genotype": "AS",
+    "allergies": ["Synthetic old allergy", "Synthetic second"], "current_medications": "Synthetic medicine"}'
+   where patient_id = 'e8b10000-0000-4000-8000-000000000001';
+  create temp table saved_before on commit drop as select * from ehr.patient_reported_health_profiles
+   where patient_id in ('e8b10000-0000-4000-8000-000000000001', 'e8b10000-0000-4000-8000-000000000002');
+  grant select on saved_before to hid_ehr_api_runtime;
+  delete from ehr.patient_reported_health_profiles
+   where patient_id in ('e8b10000-0000-4000-8000-000000000001', 'e8b10000-0000-4000-8000-000000000002');
+  if not exists (select 1 from ehr.imported_patient_health_profiles where patient_id = 'e8b10000-0000-4000-8000-000000000002') then
+    raise exception 'Patient 2 has no old details to keep apart';
+  end if;
+  set local session_replication_role = origin;
+  for round in 1..3 loop
+    set local role hid_ehr_api_runtime;
+    answer := pg_temp.reads_all('s7');
+    if answer is distinct from (case round when 3 then 'patient_reported_health_profiles=1/0'
+      else 'imported_patient_health_profiles=1/0' end) then
+      raise exception 'Card only, all tables in round %: %', round, answer;
+    end if;
+    execute $read$select jsonb_agg(own)::text from (select blood_group, genotype, allergies, false as old_health_id, null::timestamptz as updated_at
+      from ehr.patient_reported_health_profiles where patient_id = $1
+    union all
+    select clinical_payload ->> 'blood_group', clinical_payload ->> 'genotype',
+        case jsonb_typeof(clinical_payload -> 'allergies')
+          when 'array' then (select string_agg(item.value, ', ' order by item.place)
+            from jsonb_array_elements_text(clinical_payload -> 'allergies') with ordinality item(value, place))
+          else clinical_payload ->> 'allergies' end,
+        true, source_updated_at
+      from ehr.imported_patient_health_profiles where patient_id = $1
+       and not exists (select 1 from ehr.patient_reported_health_profiles where patient_id = $1)) own$read$
+      into answer using 'e8b10000-0000-4000-8000-000000000001'::uuid;
+    if jsonb_array_length(answer::jsonb) is distinct from 1
+       or (answer::jsonb->0->>'old_health_id')::boolean is distinct from (round < 3)
+       or answer like '%Synthetic medicine%'
+       or (round < 3 and (answer::jsonb->0->>'blood_group' is distinct from 'A+'
+         or answer::jsonb->0->>'genotype' is distinct from 'AS'
+         or answer::jsonb->0->>'allergies' is distinct from (array['Synthetic old allergy, Synthetic second', 'Synthetic text'])[round]
+         or answer::jsonb->0->>'updated_at' is null))
+       or (round = 3 and answer::jsonb->0->>'allergies' is distinct from (select saved.allergies from saved_before saved
+         where saved.patient_id = 'e8b10000-0000-4000-8000-000000000001')) then
+      raise exception 'Card only, the statement in round %: %', round, answer;
+    end if;
+    -- "Card and records" has both rows, before and after.
+    if pg_temp.reads_all('s6') not like '%imported_patient_health_profiles=1/0%' then
+      raise exception 'Card and records without the old health details in round %', round;
+    end if;
+    reset role;
+    set local session_replication_role = replica;
+    if round = 1 then
+      update ehr.imported_patient_health_profiles
+         set clinical_payload = jsonb_set(clinical_payload, '{allergies}', '"Synthetic text"')
+       where patient_id = 'e8b10000-0000-4000-8000-000000000001';
+    elsif round = 2 then
+      insert into ehr.patient_reported_health_profiles select * from saved_before;
+    end if;
+    set local session_replication_role = origin;
+  end loop;
+  set local role hid_ehr_api_runtime;
   if pg_temp.reads_all('s6', '') <> '' then raise exception 'A card read without a correlation id'; end if;
   reset role;
   -- Not swept yet, or not an active login: the same view reads nothing.

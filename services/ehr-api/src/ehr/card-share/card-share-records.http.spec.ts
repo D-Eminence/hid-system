@@ -16,6 +16,7 @@ import { resetEnvironmentForTests } from '../../config/environment';
 import { DatabaseService } from '../../database/database.service';
 import { IdentityApiService } from '../../integrations/identity-api.service';
 import { importedRecordsSql } from '../patient-records/imported-records.query';
+import { CARD_ONLY_HEALTH_SQL } from './card-share-records.service';
 import { CardShareModule } from './card-share.module';
 
 // GET /api/v1/card-share/records, as main.ts composes it: cookie parser,
@@ -40,6 +41,8 @@ let statements: string[];
 /** What the last check of the view answers, and how many rows each list holds. */
 let stillOpen: boolean;
 let rowCount: number;
+/** What the patient's old Health ID kept, where they haven't saved any health information here. */
+let oldHealth: Record<string, unknown> | null;
 
 const profileRow = { blood_group: 'O+', genotype: 'AA', allergies: 'Synthetic allergy', current_medications: 'Synthetic medicine',
   chronic_conditions: 'Synthetic condition', medical_notes: 'Synthetic note' };
@@ -55,6 +58,7 @@ async function start(enabled: string | undefined, entries?: string): Promise<voi
   statements = [];
   stillOpen = true;
   rowCount = 1;
+  oldHealth = null;
   scope = 'card_and_records';
   viewContext = () => ({ rows: [{ patient_id: PATIENT_ID, share_id: '5e100000-0000-4000-8000-000000000001',
     view_id: VIEW_ID, scope }] });
@@ -72,6 +76,9 @@ async function start(enabled: string | undefined, entries?: string): Promise<voi
       if (sql.includes('from ehr.imported_medical_records')) {
         return list((id) => ({ id: `r${id}`, files: [{ id: 'f1', fileName: 'synthetic.pdf', mediaType: 'application/pdf',
           sizeBytes: 10, accessStatus: 'available', downloadUrl: 'https://should-never-appear.example' }] }));
+      }
+      if (sql === CARD_ONLY_HEALTH_SQL) {
+        return { rows: [oldHealth ?? { ...profileRow, old_health_id: false, updated_at: null }] };
       }
       if (sql.includes('from ehr.imported_patient_health_profiles')) return { rows: [] };
       if (sql.includes('from ehr.patient_reported_health_profiles')) return { rows: [profileRow] };
@@ -255,13 +262,28 @@ describe('The card-link records read (0186) while on', () => {
       patientEntriesMore: false, diagnoses: [], prescriptions: [], labRequests: [], vitals: [], documents: [], limit: 50 });
   });
 
-  it('never reads the medicines, long-term conditions or notes under "Card only": the row policy admits the whole row', async () => {
+  it('gives the old Health ID\'s three details under "Card only" until the patient first saves their own', async () => {
+    await start('true');
+    scope = 'card';
+    oldHealth = { ...profileRow, blood_group: 'A+', genotype: 'AS', allergies: 'Synthetic old allergy', old_health_id: true,
+      updated_at: new Date('2024-02-01T08:00:00.000Z') };
+    const answer = await get({ cookie: COOKIE, 'x-card-view': VIEW_ID });
+    expect(answer.status).toBe(200);
+    expect(answer.body).toMatchObject({ scope: 'card', healthProfile: null });
+    expect(answer.body.importedHealthProfile).toEqual({ updatedAt: '2024-02-01T08:00:00.000Z',
+      content: { blood_group: 'A+', genotype: 'AS', allergies: 'Synthetic old allergy' } });
+    expect(JSON.stringify(answer.body)).not.toMatch(/Synthetic (medicine|condition|note)/);
+  });
+
+  it('never reads the medicines, long-term conditions or notes under "Card only": the row policies admit the whole rows', async () => {
     await start('true');
     scope = 'card';
     const answer = await get({ cookie: COOKIE, 'x-card-view': VIEW_ID });
-    const profile = statements.filter((sql) => sql.includes('ehr.patient_reported_health_profiles'));
-    expect(profile).toHaveLength(1);
-    expect(profile[0]).toMatch(/^\s*select blood_group, genotype, allergies from /);
+    // Both the saved details and the old ones in the one statement, so a first save meanwhile can't leave neither.
+    expect(statements.filter((sql) => /_health_profiles/.test(sql))).toEqual([CARD_ONLY_HEALTH_SQL]);
+    // The database suite runs the same text, before and after the first save, under 0186's row policies.
+    expect(readFileSync(resolve(__dirname, '../../../test/database/card-links.integration.sql'), 'utf8'))
+      .toContain(CARD_ONLY_HEALTH_SQL);
     expect(statements.join(' ')).not.toMatch(/current_medications|chronic_conditions|medical_notes|select \*/);
     expect(JSON.stringify(answer.body)).not.toMatch(/Synthetic (medicine|condition|note)/);
   });

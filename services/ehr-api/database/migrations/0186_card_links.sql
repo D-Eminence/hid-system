@@ -211,10 +211,12 @@
 --    "Imported paper records" one only once it holds a signed note, 0113),
 --    signed or amended notes and their current revision, the imported history
 --    (0061, 0062), and active patient entries (0185) for "Card and records"; the
---    patient-reported health information (0094) for both scopes. One thing is
---    narrower than the patient's own read: of an imported record the card shows
---    the current version only, never one a newer version replaced (clinical
---    decision, 28 December 2026), as it shows a note's current revision only.
+--    patient-reported health information (0094) for both scopes, and until the
+--    patient first saves it the old Health ID's (0062) for "Card only" too. One
+--    thing is narrower than the patient's own read: of an imported record the
+--    card shows the current version only, never one a newer version replaced
+--    (clinical decision, 28 December 2026), as it shows a note's current
+--    revision only.
 --    No existing policy or function body of those tables changes.
 --
 -- Locks, taken first (section 1), NOWAIT, in one attempt: SHARE ROW EXCLUSIVE
@@ -1977,8 +1979,9 @@ $$;
 -- id, app.card_view_digest the SHA-256 of a live view's cookie secret) with
 -- no patient, account, session, facility or membership set, so it never
 -- combines with a patient's or a clinician's context. 'card' (the
--- patient-reported health information) is read under both scopes; 'records'
--- only under "Card and records".
+-- patient-reported health information and, until the patient first saves it,
+-- the old Health ID's) is read under both scopes; 'records' only under "Card
+-- and records".
 create function ehr.card_share_read_context(requested_patient uuid, requested_part text)
 returns boolean
 language plpgsql stable security definer
@@ -2463,8 +2466,13 @@ create policy imported_medical_record_versions_card_share_read on ehr.imported_m
        and r.current_version_id = imported_medical_record_versions.id));
 create policy imported_medical_record_files_card_share_read on ehr.imported_medical_record_files
   for select using (ehr.card_share_read_context(patient_id, 'records'));
+-- The details an old Health ID kept: under "Card only" too, until the patient first saves their own here. From then on
+-- only what they saved counts, as on their own card.
 create policy imported_patient_health_profiles_card_share_read on ehr.imported_patient_health_profiles
-  for select using (ehr.card_share_read_context(patient_id, 'records'));
+  for select using (ehr.card_share_read_context(patient_id, 'records')
+    or (ehr.card_share_read_context(patient_id, 'card') and not exists (
+      select 1 from ehr.patient_reported_health_profiles saved
+       where saved.patient_id = imported_patient_health_profiles.patient_id)));
 create policy imported_attachment_bindings_card_share_read on ehr.imported_attachment_bindings
   for select using (ehr.card_share_read_context(patient_id, 'records'));
 create policy imported_attachment_scan_events_card_share_read on ehr.imported_attachment_scan_events

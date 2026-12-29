@@ -229,7 +229,7 @@ const acceptedMigrations = new Map([
   ['0185_patient_entries.sql', '12a5f24e57698c249b9260d67fbd019b171fd79dde92ffec5fead080134e8673'],
   // Card links (Akos handover step 8), first written as 0118 and booked as 0186 (it needs 0185; its access log is built
   // from 0175's body); re-measured for release 8, unsigned.
-  ['0186_card_links.sql', '0386d262f6a3e437297e6b564134380001ef2f09ba5ed682f641ec31e576e160'],
+  ['0186_card_links.sql', 'be21fcceb43490a144116dabcbfab51713a5237f90f01f77481b0af8f26ffe7c'],
   // Photos and files on those records, first written as 0117 and booked as 0187 (it needs 0185, not 0186); re-measured for
   // release 8, unsigned.
   ['0187_patient_entry_documents.sql', 'c1386f002843d18e2d79b8458b09e084110ca65acae366d4c1dbe83f10af049c'],

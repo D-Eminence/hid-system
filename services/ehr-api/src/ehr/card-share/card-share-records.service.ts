@@ -16,6 +16,23 @@ const LIST_LIMIT = 50;
 
 export type CardShareScope = 'card' | 'card_and_records';
 
+/**
+ * "Card only": the blood group, genotype and allergies the patient saved here or, until their first save, the ones their
+ * old Health ID kept (0062). One statement, so a first save at the same moment gives the one or the other, never
+ * neither. card-links.integration.sql runs it word for word.
+ */
+export const CARD_ONLY_HEALTH_SQL = `select blood_group, genotype, allergies, false as old_health_id, null::timestamptz as updated_at
+      from ehr.patient_reported_health_profiles where patient_id = $1
+    union all
+    select clinical_payload ->> 'blood_group', clinical_payload ->> 'genotype',
+        case jsonb_typeof(clinical_payload -> 'allergies')
+          when 'array' then (select string_agg(item.value, ', ' order by item.place)
+            from jsonb_array_elements_text(clinical_payload -> 'allergies') with ordinality item(value, place))
+          else clinical_payload ->> 'allergies' end,
+        true, source_updated_at
+      from ehr.imported_patient_health_profiles where patient_id = $1
+       and not exists (select 1 from ehr.patient_reported_health_profiles where patient_id = $1)`;
+
 /** 410 CARD_SHARE_VIEW_ENDED: the view is gone, timed out, closed, replaced or its link ended. Never 401. */
 export function cardShareViewEnded(): DomainProblem {
   return new DomainProblem(410, 'CARD_SHARE_VIEW_ENDED', 'This card is no longer shared with you.');
@@ -26,7 +43,8 @@ export function cardShareViewEnded(): DomainProblem {
  * transaction (DatabaseService.withCardShareTransaction: the view context
  * audits the read, then the transaction turns read only) where
  * only ehr.card_share_read_context's policies admit rows: "Card only" the
- * blood group, genotype and allergies the patient entered; "Card and records"
+ * blood group, genotype and allergies the patient entered (or, until they
+ * first save any, the ones their old Health ID kept); "Card and records"
  * also completed visits (the "Imported paper records" one, labelled, only
  * once it holds a signed note: 0113, as the patient's own read), signed notes
  * (current revision), the imported
@@ -37,8 +55,9 @@ export function cardShareViewEnded(): DomainProblem {
  * present, each list says when it has more than is shown, and imported files
  * carry a name and type only (no downloads in v1).
  *
- * Under "Card only" the row policy admits the whole health-information row,
- * so the three fields are this service's to choose. Each statement sees the
+ * Under "Card only" the row policies admit the whole health-information row
+ * (and until the first save the whole old one), so the three fields are this
+ * service's to choose. Each statement sees the
  * view as it is then, so one that ends during the reads would leave a record
  * with parts missing: the view is checked again last, and the answer is then
  * 410, never part of a record.
@@ -75,13 +94,16 @@ export class CardShareRecordsService {
   }
 
   private async cardOnly(client: PoolClient, patientId: string) {
-    const profile = (await client.query<{ blood_group: string | null; genotype: string | null; allergies: string | null }>(
-      `select blood_group, genotype, allergies from ehr.patient_reported_health_profiles where patient_id = $1`,
-      [patientId])).rows[0];
+    const profile = (await client.query<{ blood_group: string | null; genotype: string | null; allergies: string | null;
+      old_health_id: boolean; updated_at: Date | null }>(CARD_ONLY_HEALTH_SQL, [patientId])).rows[0];
+    // The old details keep the names "Card and records" and the patient's own records give them in. Allergies kept as a
+    // list are one text here; there the list is answered as it is stored.
     return { scope: 'card' as const, encounters: [], encountersMore: false, notes: [], notesMore: false,
-      importedRecords: [], importedRecordsMore: false, importedHealthProfile: null,
-      healthProfile: profile ? { bloodGroup: profile.blood_group, genotype: profile.genotype, allergies: profile.allergies }
-        : null,
+      importedRecords: [], importedRecordsMore: false,
+      importedHealthProfile: profile?.old_health_id ? { content: { blood_group: profile.blood_group,
+        genotype: profile.genotype, allergies: profile.allergies }, updatedAt: profile.updated_at } : null,
+      healthProfile: profile && !profile.old_health_id
+        ? { bloodGroup: profile.blood_group, genotype: profile.genotype, allergies: profile.allergies } : null,
       patientEntries: [], patientEntriesMore: false, ...EMPTY };
   }
 
