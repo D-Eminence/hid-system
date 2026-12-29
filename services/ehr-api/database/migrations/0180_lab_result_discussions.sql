@@ -443,14 +443,13 @@
 --      to a repeated one alike, once this version or a later one is entered in
 --      error (on the routed path, reported back so); a repeated withdrawal
 --      still answers its event then, which stays true: that version is
---      withdrawn, and hidden. Both answer
---      finished_visit, null where the visit is another facility's and the
---      route has not ended wrong_patient or entered_in_error (D-F). The
---      record command checks the
---      local path's version against the result's last released version (the
---      one the list and the patient gate use), not
---      lab.results.current_version, which moves to a correction before it
---      is released; the routed path against the last version reported back.
+--      withdrawn, and hidden. Both answer finished_visit, null where the
+--      visit is another facility's and the route has not ended wrong_patient
+--      or entered_in_error (D-F). The record command checks the local path's
+--      version against the result's last released version (the one the list
+--      and the patient gate use), not lab.results.current_version, which
+--      moves to a correction before it is released; the routed path against
+--      the last version reported back.
 --      On both paths an older version answers RESULT_VERSION_CHANGED and a
 --      newer one RESULT_NOT_RELEASED. The withdraw command answers a version
 --      that was never released (or reported back) RESULT_NOT_FOUND (404 from
@@ -526,15 +525,16 @@
 --    runtime-roles.integration.sql) ask the grants again once 0180 is
 --    applied: EXECUTE on the four commands for the Lab and schema test
 --    runtimes only, none on the three helpers and the trigger function, none
---    for PUBLIC, and no
---    privilege on the event table or its columns; so this release's
---    bootstrap and its --verify-only fail, naming what is missing, where a
---    grants file without 0180's block ran after 0180 (the backend review of
---    #404, S3). The older release's own bootstrap does not: it runs that
---    release's suite, which does not know 0180, and reports "provisioned and
---    verified" while the four commands' EXECUTE is gone and the patient's
---    laboratory page fails (42501). So after 0179 or 0180 the role bootstrap
---    of an older release is never run; to repair, run this release's own
+--    for PUBLIC, and no privilege on the event table or its columns. So this
+--    release's bootstrap run with a grants file that lacks 0180's block
+--    fails, and its --verify-only shows the loss where such a file ran after
+--    0180, naming the first function whose grant is missing (the backend
+--    review of #404, S3). The older release's own bootstrap does not fail: it
+--    runs that release's suite, which does not know 0180, and reports
+--    "provisioned and verified" while the four commands' EXECUTE is gone and
+--    the patient's laboratory page fails (42501). So after 0179 or 0180 the
+--    role bootstrap of an older release is never run; to repair, run this
+--    release's own, which gives the grants again
 --    (docs/MIGRATION_RUNBOOK.md, "Before 0179", Grants).
 --
 -- THE PATIENT KEY (decision 3). lab.result_discussion_events keeps its
