@@ -105,7 +105,7 @@ export const PHARMACY_PROGRESS_NOT_RECEIVED: PharmacyOwnProgress = Object.freeze
 export const LAB_PROGRESS_UNKNOWN: LabOwnProgress = Object.freeze({ status: 'unknown', receivedAt: null,
   collectedAt: null, lastResultAt: null });
 export const LAB_PROGRESS_NOT_RECEIVED: LabOwnProgress = Object.freeze({ status: 'not_received', receivedAt: null,
-  collectedAt: null, lastResultAt: null });
+  collectedAt: null, lastResultAt: null, correctionPending: false, resultPending: false });
 
 // 'accepted' (ORD-4): a pharmacist at this hospital's pharmacy accepted it (acceptedAt), and it is not dispensed yet.
 // 'withdrawn' (0133): sent by itself, then held, cancelled, entered in error, edited or resumed before dispensing.

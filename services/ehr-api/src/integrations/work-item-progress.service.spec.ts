@@ -3,7 +3,7 @@ import { resetEnvironmentForTests } from '../config/environment';
 import { LabRequestsController } from '../ehr/lab-requests/lab-requests.controller';
 import { PrescriptionsController } from '../ehr/prescriptions/prescriptions.controller';
 import type { HidRequest } from '../common/request-context';
-import { LAB_PROGRESS_NOT_RECEIVED, LAB_PROGRESS_UNKNOWN, OWN_PROGRESS_ACCEPTED_HEADER, OWN_PROGRESS_BATCH,
+import { LAB_PROGRESS_UNKNOWN, OWN_PROGRESS_ACCEPTED_HEADER, OWN_PROGRESS_BATCH,
   OWN_PROGRESS_HEADER, OWN_PROGRESS_TIMEOUT_MS, PHARMACY_PROGRESS_NOT_RECEIVED, PHARMACY_PROGRESS_UNKNOWN,
   WorkItemProgressService } from './work-item-progress.service';
 
@@ -203,7 +203,9 @@ describe('own laboratory progress on lab requests (ORD-3)', () => {
     expect(String(url)).toBe('https://lab.example.test/api/v1/lab/work-items/progress');
     expect(JSON.parse(String(options?.body))).toEqual({ patientId, sourceEhrOrderIds: [rx(2)] });
     expect(new Headers(options?.headers).get('x-hid-internal-caller')).toBe('ehr-api');
-    expect(progress.get(rx(1))).toEqual(LAB_PROGRESS_NOT_RECEIVED);
+    // A draft was never sent, so nothing of it is pending: said here as lab-api says it of a request it has no copy of.
+    expect(progress.get(rx(1))).toEqual({ status: 'not_received', receivedAt: null, collectedAt: null, lastResultAt: null,
+      correctionPending: false, resultPending: false });
     expect(progress.get(rx(2))).toEqual({ status: 'results_ready', receivedAt: '2026-11-18T09:00:00.000Z',
       collectedAt: '2026-11-18T09:30:00.000Z', lastResultAt: '2026-11-18T11:05:00.000Z' });
   });
