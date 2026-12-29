@@ -102,7 +102,7 @@ begin
      and p.oid not in ('ehr.resolve_document_scan_target(text,text,text,text)'::regprocedure,
                        'ehr.list_documents_awaiting_scan(integer,integer,text)'::regprocedure,
                        'ehr.append_document_scan_event(uuid,text,text,text,text,text,text,text,text,text)'::regprocedure,
-                       -- The same three for the files patients add (0183), dispatched to from the same routes.
+                       -- The same three for the files patients add (0187), dispatched to from the same routes.
                        'ehr.resolve_patient_entry_document_scan_target(text,text,text,text)'::regprocedure,
                        'ehr.list_patient_entry_documents_awaiting_scan(integer,integer,text)'::regprocedure,
                        'ehr.append_patient_entry_document_scan_event(uuid,text,text,text,text,text,text,text,text,text)'::regprocedure);

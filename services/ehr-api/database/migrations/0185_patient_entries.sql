@@ -1,11 +1,11 @@
--- 0181 Records patients add themselves, text only (Akos handover step 6,
+-- 0185 Records patients add themselves, text only (Akos handover step 6,
 -- the plan's item 1a and the chat half of item 1c; owner decision 25 of
 -- 2026-11-01, "all recommended except D5", with D7: a record the patient
 -- removes is hidden everywhere and kept; the declaration is signed
 -- separately). Photos and files on these records are a later migration.
 -- Written on 0103 as 0116, before staging gave 0116 to outreach retention;
 -- numbers are given in release order at integration (hid-system#258), so it
--- was renumbered to 0181. Every body, CHECK, trigger and attribute it relies
+-- was renumbered to 0185. Every body, CHECK, trigger and attribute it relies
 -- on was measured again on 29 December 2026 on the chain it follows, for
 -- release 7: 0001-0177, 0179 and 0180 installed (0178 was not in it yet; it
 -- comes before this file, so every pin is checked again when it does). It
@@ -32,7 +32,7 @@
 --    and nothing is applied): 0001-0180 applied (0180's
 --    lab.result_discussion_events and 0175's identity.patient_record_ids are
 --    the marker: that they exist, never what they hold or do, which this file
---    does not use); nothing of this file exists yet (else 55000 "0181:
+--    does not use); nothing of this file exists yet (else 55000 "0185:
 --    already applied"); the bodies the new commands, the read policy and the
 --    no-delete trigger rely on are byte for byte the ones measured on that
 --    chain (md5 of pg_proc.prosrc): ehr.patient_self_context,
@@ -125,11 +125,11 @@
 -- search, patient sign-up and profile write waits for the apply; reads of
 -- identity.patients and audit writes do not. An attempt that finds one of
 -- them busy gives back what it took and is made again after 10 ms, 500 times
--- (about 5 seconds), then 55P03 "0181: ... stayed busy for 5 seconds; nothing
+-- (about 5 seconds), then 55P03 "0185: ... stayed busy for 5 seconds; nothing
 -- applied; run the release again at a quieter time". When this transaction
 -- already holds an earlier migration's locks that stop other sessions (the
 -- runner's dry run of every pending file), one attempt and no sleep: 55P03
--- "0181: ... so it does not wait; nothing applied; ...". Both are the
+-- "0185: ... so it does not wait; nothing applied; ...". Both are the
 -- runner's busy refusal, so a dry run rolls back and tries again
 -- (dry-run-attempts.mjs). Until 28 December 2026 this file took the chunk
 -- tables last, in a second wait while it held identity.patients, and printed
@@ -195,7 +195,7 @@ begin
      or to_regclass('audit.events') is null
      or to_regclass('ehr.patient_evidence_chunks') is null
      or to_regclass('ehr.staff_evidence_chunks') is null then
-    raise exception using errcode = '55000', message = '0181: 0001-0180 must be applied first';
+    raise exception using errcode = '55000', message = '0185: 0001-0180 must be applied first';
   end if;
   -- b. Not applied yet.
   if to_regclass('ehr.patient_entries') is not null
@@ -203,7 +203,7 @@ begin
                  where namespace.nspname = 'ehr'
                    and proc.proname in ('create_my_patient_entry', 'withdraw_my_patient_entry',
                      'patient_entries_guard')) then
-    raise exception using errcode = '55000', message = '0181: already applied';
+    raise exception using errcode = '55000', message = '0185: already applied';
   end if;
   -- c. The bodies the commands, the read policy and the triggers rely on:
   -- the patient-self and clinician read contexts, the consent check and the
@@ -251,7 +251,7 @@ begin
   end if;
   if mismatch is not null then
     raise exception using errcode = '55000',
-      message = format('0181: an object this migration relies on differs from 0001-0180: %s', mismatch);
+      message = format('0185: an object this migration relies on differs from 0001-0180: %s', mismatch);
   end if;
   -- d. Privileges, never through a superuser's bypass (production's
   -- migrator has none).
@@ -289,9 +289,9 @@ begin
         join pg_roles holder on holder.oid = applier
        where not pg_temp.patient_entries_holds(applier, proc.proowner, proc.proacl, 'f', 'EXECUTE')) missing;
   if mismatch is not null then
-    raise exception using errcode = '42501', message = format('0181: missing privileges: %s', mismatch);
+    raise exception using errcode = '42501', message = format('0185: missing privileges: %s', mismatch);
   end if;
-  raise notice '0181: owners checked: %', (
+  raise notice '0185: owners checked: %', (
     select string_agg(format('%s=%s', owned.what, owned.owner), ', ' order by owned.what)
       from (select relation.oid::regclass::text as what, pg_get_userbyid(relation.relowner)::text as owner
               from pg_class relation
@@ -306,7 +306,7 @@ $$;
 -- attempt that finds a table busy gives back what it took: the two chunk
 -- tables (section 6), identity.patients (the new foreign key), audit.events
 -- (its CHECKs are printed below, which opens it).
-do $lock0181$
+do $lock0185$
 declare
   attempt integer := 0;
   holding boolean := exists (
@@ -329,20 +329,20 @@ begin
     exception when lock_not_available then
       if holding then
         raise exception using errcode = '55P03',
-          message = '0181: ehr.patient_evidence_chunks, ehr.staff_evidence_chunks, identity.patients or audit.events '
+          message = '0185: ehr.patient_evidence_chunks, ehr.staff_evidence_chunks, identity.patients or audit.events '
             || 'is busy, and this transaction already holds an earlier migration''s locks, so it does not wait; '
             || 'nothing applied; run the release again at a quieter time';
       end if;
       if attempt >= 500 then
         raise exception using errcode = '55P03',
-          message = '0181: ehr.patient_evidence_chunks, ehr.staff_evidence_chunks, identity.patients or audit.events '
+          message = '0185: ehr.patient_evidence_chunks, ehr.staff_evidence_chunks, identity.patients or audit.events '
             || 'stayed busy for 5 seconds; nothing applied; run the release again at a quieter time';
       end if;
       perform pg_sleep(0.01);
     end;
   end loop;
 end
-$lock0181$;
+$lock0185$;
 
 -- 1b. The CHECKs this file writes through (the source-kind CHECK of both
 -- chunk tables, 0069's 13 kinds) and the audit rules the new rows pass.
@@ -382,7 +382,7 @@ begin
   end if;
   if mismatch is not null then
     raise exception using errcode = '55000',
-      message = format('0181: an object this migration relies on differs from 0001-0180: %s', mismatch);
+      message = format('0185: an object this migration relies on differs from 0001-0180: %s', mismatch);
   end if;
 end
 $$;
@@ -671,7 +671,7 @@ begin
      where md5(proc.prosrc) is distinct from expected.digest;
   end if;
   if mismatch is not null then
-    raise exception using errcode = '55000', message = format('0181: post-check failed: %s', mismatch);
+    raise exception using errcode = '55000', message = format('0185: post-check failed: %s', mismatch);
   end if;
 end
 $$;
@@ -710,7 +710,7 @@ begin
           where constraint_row.conrelid in ('ehr.patient_evidence_chunks'::regclass, 'ehr.staff_evidence_chunks'::regclass)
             and constraint_row.contype = 'c') <> 13 then
     raise exception using errcode = '55000',
-      message = '0181: post-check failed: the chunk tables'' CHECKs are not as this file leaves them';
+      message = '0185: post-check failed: the chunk tables'' CHECKs are not as this file leaves them';
   end if;
 end
 $$;

@@ -6,7 +6,7 @@ import type { CorsOptions } from '@nestjs/common/interfaces/external/cors-option
  * host, whose Worker passes /api/v1 on). Every header such a page sends must
  * be listed here or the browser's preflight refuses the request: X-Card-View
  * names a card-link view on GET card-share/view and POST card-share/end-view
- * (0182).
+ * (0186).
  */
 export function corsOptions(allowedOrigins: ReadonlySet<string>): CorsOptions {
   return {

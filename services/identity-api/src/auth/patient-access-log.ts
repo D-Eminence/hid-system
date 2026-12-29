@@ -25,7 +25,7 @@ import { DomainProblem } from '../common/problem';
  * the patient's own portal (Q3).
  */
 /**
- * card_shared, card_opened, card_ended (0182): the patient's card links. The
+ * card_shared, card_opened, card_ended (0186): the patient's card links. The
  * masked address the link went to is `recipientHint`; the database answers it
  * as the event's name, whoever acted, so `actorName` keeps it only for an open
  * (by card_recipient: whoever used the link sent there) and is null for the
@@ -34,7 +34,7 @@ import { DomainProblem } from '../common/problem';
  */
 /**
  * result_discussed and result_discussion_withdrawn (0180's marks, in the log
- * since 0182): a clinician marked a test result as discussed with the patient
+ * since 0186): a clinician marked a test result as discussed with the patient
  * (the screen says "<clinician> at <facility> marked a test result as
  * discussed with you"), or took that mark back. Never which test, nor why.
  */
@@ -44,7 +44,7 @@ export const ACCESS_LOG_ACTIONS = ['viewed', 'changed', 'access_granted', 'acces
 export const ACCESS_LOG_ACTOR_KINDS = ['clinician', 'facility', 'patient', 'support', 'system', 'card_recipient'] as const;
 export const CARD_ENDED_REASONS = ['patient_ended', 'replaced', 'expired', 'account_deleted', 'patient_inactive',
   'address_blocked', 'too_many_wrong_codes'] as const;
-/** Who can do each card event (0182). */
+/** Who can do each card event (0186). */
 const CARD_EVENT_ACTORS: Partial<Record<string, readonly string[]>> = {
   card_shared: ['patient'], card_opened: ['card_recipient'], card_ended: ['patient', 'system'],
 };
@@ -109,7 +109,7 @@ function shownName(value: unknown): string | null {
   return name ? name.slice(0, 200) : null;
 }
 
-/** A card event's own part, or null when it is not one 0182 writes: left out rather than shown wrongly. */
+/** A card event's own part, or null when it is not one 0186 writes: left out rather than shown wrongly. */
 function cardEvent(row: Record<string, unknown>): Pick<AccessLogEvent, 'actorName' | 'recipientHint' | 'reason'> | null {
   if (!CARD_EVENT_ACTORS[row.action as string]?.includes(row.actorKind as string)) return null;
   // A send with a reason this service does not know may be one that never went out.

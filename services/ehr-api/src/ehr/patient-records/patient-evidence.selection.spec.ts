@@ -32,7 +32,7 @@ it('selects a record the patient added as a medicine for medicine questions, and
  expect(selectEvidence(records,'summary','history').sources).toHaveLength(4);
  expect(records.every(r=>r.origin==='patient')).toBe(true);
 });
-describe('records the patient added beside the others (0181)',()=>{
+describe('records the patient added beside the others (0185)',()=>{
  const added=(id:string,type:string,date:string,recordedAt='2026-12-20T09:00:00.000Z',notes:string|null=null)=>evidence({kind:'patient_entry',id,version:'1',
   title:'Synthetic '+id,recordedAt,effectiveAt:`${date}T00:00:00.000Z`,provenance:'Record added by the patient, not checked by a health worker',
   quality:'patient reported',fields:{type,place:null,date,notes}});
@@ -55,7 +55,7 @@ describe('records the patient added beside the others (0181)',()=>{
    expect(selectEvidence([...own,...others],intent,'').sources.filter(s=>s.kind!=='patient_entry').map(s=>s.id)).toEqual(without);
   }
  });
- // A photo or file on such a record (0183), dated as its record and uploaded later.
+ // A photo or file on such a record (0187), dated as its record and uploaded later.
  const file=(id:string,date:string,text='Page 1: Synthetic result',recordedAt='2026-12-20T09:00:00.000Z')=>evidence({kind:'patient_entry_document',id,version:'1',
   title:'File you added',recordedAt,effectiveAt:`${date}T00:00:00.000Z`,provenance:'Patient provided file; machine extracted, not clinician verified',
   quality:'machine extracted, unverified',fields:{text}});

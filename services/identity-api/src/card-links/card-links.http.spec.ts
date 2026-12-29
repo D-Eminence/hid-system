@@ -22,7 +22,7 @@ import { CardLinksModule } from './card-links.module';
 import { CardLinksProtector } from './card-links.protector';
 import { CardLinksService } from './card-links.service';
 
-// The card-link routes (0182) as the website calls them, over stand-ins for
+// The card-link routes (0186) as the website calls them, over stand-ins for
 // the database, Identity's tokens, Turnstile and notification-api. The
 // patient's routes use a cookie session with Origin and CSRF; the receiver's
 // routes are public and never read a session. Synthetic values only.
@@ -39,7 +39,7 @@ const card = { viewId: '7e300000-0000-4000-8000-000000000001', viewExpiresAt: '2
   fullName: 'Ada Cardlink', healthId: 'HID-E8ADAA', ninVerified: true, sharedByFirstName: 'Ada',
   recipientHint: 'k•••@example.com', reference: 'K7P2-QX9M', scope: 'card_and_records', expiresAt: '2026-11-05T10:00:00.000Z' };
 
-describe('Card links (0182): routes', () => {
+describe('Card links (0186): routes', () => {
   const originalEnvironment = { ...process.env };
   let app: INestApplication;
   let protector: CardLinksProtector;

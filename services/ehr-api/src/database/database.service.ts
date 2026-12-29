@@ -70,7 +70,7 @@ export function isSerializationConflict(error: unknown): boolean {
   return code === '40001' || code === '40P01';
 }
 
-/** The live card-link view of a card-share transaction (ehr.card_share_view_context, 0182). */
+/** The live card-link view of a card-share transaction (ehr.card_share_view_context, 0186). */
 export interface CardShareViewContext {
   patient_id: string;
   share_id: string;
@@ -276,7 +276,7 @@ export class DatabaseService implements OnApplicationShutdown {
   }
 
   /**
-   * The read of a card-link view (0182). Sets the view's digest (the SHA-256
+   * The read of a card-link view (0186). Sets the view's digest (the SHA-256
    * of its cookie secret), the correlation id and purpose card-share,
    * transaction-local, and blanks every subject, patient, account, session,
    * facility and membership setting, so ehr.card_share_read_context never

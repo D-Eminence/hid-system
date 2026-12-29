@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
-// Card links (0182): the receiver's public routes sit under one prefix,
+// Card links (0186): the receiver's public routes sit under one prefix,
 // /api/v1/card-share/, so the view cookie's Path covers nothing else. Each is
 // rate limited per client address (a flood guard as wide as patient sign-up's:
 // carrier NAT and a hospital's network share addresses, so the per-link limits

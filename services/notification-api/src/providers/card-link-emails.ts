@@ -2,7 +2,7 @@ import { hidEmailHtml, hidEmailText, type HidEmail } from './email-layout';
 import { alertTime, type MessageContent } from './provider.types';
 
 /**
- * The card-link emails (0182, Akos handover step 8). None names the patient
+ * The card-link emails (0186, Akos handover step 8). None names the patient
  * or carries a Health ID or any health information (D1). E5 (the link, to
  * the address the patient typed) never carries a code, and E6 (the code, to
  * the same address) never carries the card link: whoever reads one email

@@ -7,7 +7,7 @@ import { CardLinksPublicController } from './card-links-public.controller';
 import { CardLinksService } from './card-links.service';
 
 /**
- * Card links (0182, Akos handover step 8): the patient's routes, the
+ * Card links (0186, Akos handover step 8): the patient's routes, the
  * receiver's public routes, the patient emails and the sweeper.
  * DatabaseService, AuditService, NotificationOtpClient and TurnstileService
  * come from the global modules. While CARD_LINKS_ENABLED is off,

@@ -2468,7 +2468,7 @@ revoke all on function lab.patient_self_result_gates(uuid, uuid[], uuid[]),
   lab.withdraw_marks_on_merge_undo() from public;
 revoke all on lab.result_discussion_events from public;
 
--- Records patients add themselves (0181), as that migration grants it (its
+-- Records patients add themselves (0185), as that migration grants it (its
 -- section 4): SELECT on ehr.patient_entries (forced RLS: active entries in a
 -- patient-self or consented clinician read) and the patient's add and
 -- withdraw commands to the EHR runtime and the schema test runtime; no write
@@ -2480,7 +2480,7 @@ grant execute on function ehr.create_my_patient_entry(text,text,text,date,text,t
 revoke all on function ehr.create_my_patient_entry(text,text,text,date,text,text,text),
   ehr.withdraw_my_patient_entry(uuid), ehr.patient_entries_guard() from public;
 
--- Card links (0182), as that migration grants them (its section 6): the
+-- Card links (0186), as that migration grants them (its section 6): the
 -- patient's, the receiver's and the sweeper's commands to the Identity
 -- runtime and the schema test runtime; the card-share read context (the
 -- eleven read policies' test, which the reader must be able to run) and the
@@ -2520,7 +2520,7 @@ revoke all on function
   ehr.card_share_read_context(uuid,text), ehr.card_share_view_context(),
   identity.close_card_shares_for_deleted_account() from public;
 
--- Photos and files on the records patients add (0183), as that migration
+-- Photos and files on the records patients add (0187), as that migration
 -- grants it (its section 5): SELECT on the files, their scan events and the
 -- effective view (forced RLS: a readable record's confirmed files, and the
 -- patient's own) and the patient's intent and confirm commands to the EHR

@@ -1558,14 +1558,14 @@ begin
 end
 $$;
 
--- Records patients add themselves (0181), once 0181 is applied: exactly the
--- grants 0181 and its block of runtime-grants.sql give. The bootstrap revokes
+-- Records patients add themselves (0185), once 0185 is applied: exactly the
+-- grants 0185 and its block of runtime-grants.sql give. The bootstrap revokes
 -- every runtime grant in schema ehr before it applies a file, so a grants file
--- without that block run after 0181 would take away the EHR runtime's SELECT
+-- without that block run after 0185 would take away the EHR runtime's SELECT
 -- on the entries and its EXECUTE on the two commands: the records page, the
 -- staff read and both chats would then fail, while the bootstrap still
 -- reported "provisioned and verified". Here that bootstrap fails instead.
--- Before 0181 nothing is asked, and a database with only part of 0181 fails.
+-- Before 0185 nothing is asked, and a database with only part of 0185 fails.
 do $$
 declare
   runtimes constant text[] := array['hid_identity_runtime', 'hid_pharmacy_runtime', 'hid_lab_runtime',
@@ -1585,23 +1585,23 @@ begin
     return;
   end if;
   if to_regclass('ehr.patient_entries') is null then
-    raise exception 'patient entries: ehr.patient_entries is missing (only part of 0181 applied?)';
+    raise exception 'patient entries: ehr.patient_entries is missing (only part of 0185 applied?)';
   end if;
   foreach signature in array commands || guard loop
     if to_regprocedure(signature) is null then
-      raise exception 'patient entries: % is missing (only part of 0181 applied?)', signature;
+      raise exception 'patient entries: % is missing (only part of 0185 applied?)', signature;
     end if;
   end loop;
 
   -- The grants: both callers read the entries and run the two commands.
   foreach role_name in array callers loop
     if not has_table_privilege(role_name, 'ehr.patient_entries', 'SELECT') then
-      raise exception 'patient entries: % lacks SELECT on ehr.patient_entries (a runtime-grants.sql without 0181''s block, after 0181?)',
+      raise exception 'patient entries: % lacks SELECT on ehr.patient_entries (a runtime-grants.sql without 0185''s block, after 0185?)',
         role_name;
     end if;
     foreach signature in array commands loop
       if not has_function_privilege(role_name, signature, 'EXECUTE') then
-        raise exception 'patient entries: % cannot execute % (a runtime-grants.sql without 0181''s block, after 0181?)',
+        raise exception 'patient entries: % cannot execute % (a runtime-grants.sql without 0185''s block, after 0185?)',
           role_name, signature;
       end if;
     end loop;
@@ -1617,12 +1617,12 @@ begin
                and acl.grantee <> proc.proowner) names;
     expected_names := case when signature = any (commands) then callers else '{}'::text[] end;
     if grantee_names is distinct from expected_names then
-      raise exception 'patient entries: EXECUTE on % is held by %, not by % as 0181 grants it',
+      raise exception 'patient entries: EXECUTE on % is held by %, not by % as 0185 grants it',
         signature, grantee_names, expected_names;
     end if;
     foreach role_name in array runtimes loop
       if has_function_privilege(role_name, signature, 'EXECUTE') then
-        raise exception 'patient entries: % may execute %, which 0181 does not grant it', role_name, signature;
+        raise exception 'patient entries: % may execute %, which 0185 does not grant it', role_name, signature;
       end if;
     end loop;
   end loop;
@@ -1639,21 +1639,21 @@ begin
                      or (not pg_has_role(role_row.oid, 'hid_ehr_runtime', 'MEMBER')
                          and not pg_has_role(role_row.oid, 'hid_schema_test_runtime', 'MEMBER')
                          and has_table_privilege(role_row.oid, 'ehr.patient_entries', 'SELECT')))) then
-    raise exception 'patient entries: a runtime role holds a privilege on ehr.patient_entries that 0181 does not grant it';
+    raise exception 'patient entries: a runtime role holds a privilege on ehr.patient_entries that 0185 does not grant it';
   end if;
 end
 $$;
 
--- Card links (0182), once 0182 is applied: exactly the grants 0182 and its
+-- Card links (0186), once 0186 is applied: exactly the grants 0186 and its
 -- block of runtime-grants.sql give. The bootstrap revokes every runtime grant
 -- in schemas identity and ehr before it applies a file, so a grants file
--- without that block run after 0182 would take away the 13 commands' and the
+-- without that block run after 0186 would take away the 13 commands' and the
 -- two EHR functions' EXECUTE: every card-link route would answer 503, and
 -- every read of the eleven EHR tables with a card-link policy would fail for
 -- the EHR runtime (a policy's function needs EXECUTE by the reader), while
 -- the bootstrap still reported "provisioned and verified". Here that
--- bootstrap fails instead. Before 0182 nothing is asked, and a database with
--- only part of 0182 fails.
+-- bootstrap fails instead. Before 0186 nothing is asked, and a database with
+-- only part of 0186 fails.
 do $$
 declare
   runtimes constant text[] := array['hid_identity_runtime', 'hid_ehr_runtime', 'hid_pharmacy_runtime', 'hid_lab_runtime',
@@ -1685,12 +1685,12 @@ begin
   end if;
   foreach name_row in array tables loop
     if to_regclass(name_row) is null then
-      raise exception 'card links: % is missing (only part of 0182 applied?)', name_row;
+      raise exception 'card links: % is missing (only part of 0186 applied?)', name_row;
     end if;
   end loop;
   foreach signature in array identity_commands || ehr_functions loop
     if to_regprocedure(signature) is null then
-      raise exception 'card links: % is missing (only part of 0182 applied?)', signature;
+      raise exception 'card links: % is missing (only part of 0186 applied?)', signature;
     end if;
   end loop;
   -- Every other card-link function is a helper, a guard, a trigger's or the runbook's (the owner's): no role runs it.
@@ -1699,7 +1699,7 @@ begin
    where namespace.nspname in ('identity', 'ehr') and proc.proname like '%card\_share%'
      and proc.oid <> all (select name::regprocedure from unnest(identity_commands || ehr_functions) as name);
   if cardinality(helpers) is distinct from 16 then
-    raise exception 'card links: % helpers, not the 16 of 0182', cardinality(helpers);
+    raise exception 'card links: % helpers, not the 16 of 0186', cardinality(helpers);
   end if;
 
   foreach signature in array identity_commands || ehr_functions || helpers loop
@@ -1709,7 +1709,7 @@ begin
       else '{}'::text[] end;
     foreach role_name in array expected_names loop
       if not has_function_privilege(role_name, signature, 'EXECUTE') then
-        raise exception 'card links: % cannot execute % (a runtime-grants.sql without 0182''s block, after 0182?)',
+        raise exception 'card links: % cannot execute % (a runtime-grants.sql without 0186''s block, after 0186?)',
           role_name, signature;
       end if;
     end loop;
@@ -1720,12 +1720,12 @@ begin
              where proc.oid = signature::regprocedure and acl.privilege_type = 'EXECUTE'
                and acl.grantee <> proc.proowner) names;
     if grantee_names is distinct from expected_names then
-      raise exception 'card links: EXECUTE on % is held by %, not by % as 0182 grants it',
+      raise exception 'card links: EXECUTE on % is held by %, not by % as 0186 grants it',
         signature, grantee_names, expected_names;
     end if;
     foreach role_name in array runtimes loop
       if not role_name = any (expected_names) and has_function_privilege(role_name, signature, 'EXECUTE') then
-        raise exception 'card links: % may execute %, which 0182 does not grant it', role_name, signature;
+        raise exception 'card links: % may execute %, which 0186 does not grant it', role_name, signature;
       end if;
     end loop;
   end loop;
@@ -1738,18 +1738,18 @@ begin
                 and not pg_has_role(role_row.oid, relation.relowner, 'MEMBER')
                 and (has_table_privilege(role_row.oid, relation.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
                      or has_any_column_privilege(role_row.oid, relation.oid, 'SELECT,INSERT,UPDATE,REFERENCES'))) then
-    raise exception 'card links: a runtime role holds a privilege on a card-link table, which 0182 gives nobody';
+    raise exception 'card links: a runtime role holds a privilege on a card-link table, which 0186 gives nobody';
   end if;
 end
 $$;
 
--- Photos and files on those records (0183), once 0183 is applied: exactly the
--- grants 0183 and its block of runtime-grants.sql give, for the same reason as
--- 0181's above. A grants file without that block run after 0183 would take
+-- Photos and files on those records (0187), once 0187 is applied: exactly the
+-- grants 0187 and its block of runtime-grants.sql give, for the same reason as
+-- 0185's above. A grants file without that block run after 0187 would take
 -- away the EHR runtime's reads and its two commands, and the document
 -- scanner's three: the records page, uploads, the clinician's download and the
--- virus scan of these files would fail. Before 0183 nothing is asked, and a
--- database with only part of 0183 fails.
+-- virus scan of these files would fail. Before 0187 nothing is asked, and a
+-- database with only part of 0187 fails.
 do $$
 declare
   runtimes constant text[] := array['hid_identity_runtime', 'hid_pharmacy_runtime', 'hid_lab_runtime',
@@ -1781,12 +1781,12 @@ begin
   end if;
   foreach relation_name in array readable || extractions loop
     if to_regclass(relation_name) is null then
-      raise exception 'patient files: % is missing (only part of 0183 applied?)', relation_name;
+      raise exception 'patient files: % is missing (only part of 0187 applied?)', relation_name;
     end if;
   end loop;
   foreach signature in array patient_commands || scanner_commands || guard loop
     if to_regprocedure(signature) is null then
-      raise exception 'patient files: % is missing (only part of 0183 applied?)', signature;
+      raise exception 'patient files: % is missing (only part of 0187 applied?)', signature;
     end if;
   end loop;
 
@@ -1795,26 +1795,26 @@ begin
   foreach role_name in array callers loop
     foreach relation_name in array readable loop
       if not has_table_privilege(role_name, relation_name, 'SELECT') then
-        raise exception 'patient files: % lacks SELECT on % (a runtime-grants.sql without 0183''s block, after 0183?)',
+        raise exception 'patient files: % lacks SELECT on % (a runtime-grants.sql without 0187''s block, after 0187?)',
           role_name, relation_name;
       end if;
     end loop;
     foreach signature in array patient_commands loop
       if not has_function_privilege(role_name, signature, 'EXECUTE') then
-        raise exception 'patient files: % cannot execute % (a runtime-grants.sql without 0183''s block, after 0183?)',
+        raise exception 'patient files: % cannot execute % (a runtime-grants.sql without 0187''s block, after 0187?)',
           role_name, signature;
       end if;
     end loop;
   end loop;
   foreach wanted in array array['SELECT', 'INSERT', 'UPDATE'] loop
     if not has_table_privilege('hid_ehr_runtime', extractions, wanted) then
-      raise exception 'patient files: hid_ehr_runtime lacks % on % (a runtime-grants.sql without 0183''s block, after 0183?)',
+      raise exception 'patient files: hid_ehr_runtime lacks % on % (a runtime-grants.sql without 0187''s block, after 0187?)',
         wanted, extractions;
     end if;
   end loop;
   foreach signature in array scanner_commands loop
     if not has_function_privilege('hid_document_scanner', signature, 'EXECUTE') then
-      raise exception 'patient files: hid_document_scanner cannot execute % (a runtime-grants.sql without 0183''s block, after 0183?)',
+      raise exception 'patient files: hid_document_scanner cannot execute % (a runtime-grants.sql without 0187''s block, after 0187?)',
         signature;
     end if;
   end loop;
@@ -1830,12 +1830,12 @@ begin
     expected_names := case when signature = any (patient_commands) then callers
       when signature = any (scanner_commands) then array['hid_document_scanner'] else '{}'::text[] end;
     if grantee_names is distinct from expected_names then
-      raise exception 'patient files: EXECUTE on % is held by %, not by % as 0183 grants it',
+      raise exception 'patient files: EXECUTE on % is held by %, not by % as 0187 grants it',
         signature, grantee_names, expected_names;
     end if;
     foreach role_name in array runtimes loop
       if has_function_privilege(role_name, signature, 'EXECUTE') then
-        raise exception 'patient files: % may execute %, which 0183 does not grant it', role_name, signature;
+        raise exception 'patient files: % may execute %, which 0187 does not grant it', role_name, signature;
       end if;
     end loop;
   end loop;
@@ -1857,7 +1857,7 @@ begin
                            and not pg_has_role(role_row.oid, 'hid_ehr_runtime', 'MEMBER')
                            and not (relation_name <> extractions
                                     and pg_has_role(role_row.oid, 'hid_schema_test_runtime', 'MEMBER'))))) then
-      raise exception 'patient files: a runtime role holds a privilege on % that 0183 does not grant it', relation_name;
+      raise exception 'patient files: a runtime role holds a privilege on % that 0187 does not grant it', relation_name;
     end if;
   end loop;
 end

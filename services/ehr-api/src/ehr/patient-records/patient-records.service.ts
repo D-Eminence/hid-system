@@ -74,11 +74,11 @@ export class PatientRecordsService {
   async self(request: HidRequest) {
     const authorization = await this.authorizeSelf(request);
     const actor = request.actor!;
-    // The records the patient added (0181) only while PATIENT_ENTRIES_ENABLED
+    // The records the patient added (0185) only while PATIENT_ENTRIES_ENABLED
     // is on: while off, nothing reads ehr.patient_entries and the answer keeps
     // exactly today's keys (the website reads the key as "served").
     const withEntries = patientEntriesEnabled();
-    // Their photos and files (0183) only while PATIENT_ENTRY_FILES_ENABLED is on too: then each record's
+    // Their photos and files (0187) only while PATIENT_ENTRY_FILES_ENABLED is on too: then each record's
     // documents lists its confirmed files and patientEntryFiles: true says uploads are served; while off the
     // documents stay empty, the flag is absent and nothing reads the files.
     const withFiles = withEntries && patientEntryFilesEnabled();

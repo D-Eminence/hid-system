@@ -654,17 +654,17 @@ test('0180\'s undo and its removal before 0166\'s undo, in its header, are the o
   assert.doesNotMatch(step0a, /'0180'/);
 });
 
-// 0181 (records patients add themselves): one NOWAIT attempt on the two chat search tables, identity.patients and
+// 0185 (records patients add themselves): one NOWAIT attempt on the two chat search tables, identity.patients and
 // audit.events, before anything is created or printed; both refusals name the four tables and are retried. The
 // preconditions (55000) are not.
-test('0181\'s two busy refusals, read from the file, name the four tables and are retried', async () => {
-  const file = '0181_patient_entries.sql';
+test('0185\'s two busy refusals, read from the file, name the four tables and are retried', async () => {
+  const file = '0185_patient_entries.sql';
   const refusals = await busyRefusalsOf(file);
   const tables = 'ehr.patient_evidence_chunks, ehr.staff_evidence_chunks, identity.patients or audit.events';
   assert.deepEqual(refusals, [
-    `0181: ${tables} is busy, and this transaction already holds an earlier migration's locks, so it does not wait; `
+    `0185: ${tables} is busy, and this transaction already holds an earlier migration's locks, so it does not wait; `
       + `nothing applied; ${tail}`,
-    `0181: ${tables} stayed busy for 5 seconds; nothing applied; ${tail}`,
+    `0185: ${tables} stayed busy for 5 seconds; nothing applied; ${tail}`,
   ]);
   for (const message of refusals) {
     assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55P03', message))), true, message);
@@ -672,7 +672,7 @@ test('0181\'s two busy refusals, read from the file, name the four tables and ar
     assert.equal(isBusyRefusal(new MigrationFileError('0116_outreach_retention.sql',
       databaseError('55P03', message))), false);
   }
-  for (const refusal of ['0181: already applied', '0181: 0001-0180 must be applied first']) {
+  for (const refusal of ['0185: already applied', '0185: 0001-0180 must be applied first']) {
     assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55000', refusal))), false, refusal);
   }
   const sql = await readFile(path.join(scripts, '../database/migrations', file), 'utf8');
@@ -693,17 +693,17 @@ test('0181\'s two busy refusals, read from the file, name the four tables and ar
   }
 });
 
-// 0182 (card links): one NOWAIT attempt on auth.accounts and identity.patients, the eleven EHR record tables, audit.events
+// 0186 (card links): one NOWAIT attempt on auth.accounts and identity.patients, the eleven EHR record tables, audit.events
 // and notification.inbox_items, before anything is created or printed; both refusals are retried, the preconditions
 // (55000) are not. The file's own temporary table is not an earlier file's lock.
-test('0182\'s two busy refusals, read from the file, name the tables and are retried', async () => {
-  const file = '0182_card_links.sql';
+test('0186\'s two busy refusals, read from the file, name the tables and are retried', async () => {
+  const file = '0186_card_links.sql';
   const refusals = await busyRefusalsOf(file);
   const tables = 'auth.accounts, identity.patients, audit.events, notification.inbox_items or an EHR record table';
   assert.deepEqual(refusals, [
-    `0182: ${tables} is busy, and this transaction already holds an earlier migration's locks, so it does not wait; `
+    `0186: ${tables} is busy, and this transaction already holds an earlier migration's locks, so it does not wait; `
       + `nothing applied; ${tail}`,
-    `0182: ${tables} stayed busy for 5 seconds; nothing applied; ${tail}`,
+    `0186: ${tables} stayed busy for 5 seconds; nothing applied; ${tail}`,
   ]);
   for (const message of refusals) {
     assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55P03', message))), true, message);
@@ -711,7 +711,7 @@ test('0182\'s two busy refusals, read from the file, name the tables and are ret
     assert.equal(isBusyRefusal(new MigrationFileError('0118_outreach_screening.sql',
       databaseError('55P03', message))), false);
   }
-  for (const refusal of ['0182: already applied', '0182: 0001-0181 must be applied first']) {
+  for (const refusal of ['0186: already applied', '0186: 0001-0185 must be applied first']) {
     assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55000', refusal))), false, refusal);
   }
   const sql = await readFile(path.join(scripts, '../database/migrations', file), 'utf8');
@@ -737,18 +737,18 @@ test('0182\'s two busy refusals, read from the file, name the tables and are ret
   }
 });
 
-// 0183 (photos and files on those records): one NOWAIT attempt on the two chat search tables, identity.patients,
+// 0187 (photos and files on those records): one NOWAIT attempt on the two chat search tables, identity.patients,
 // ehr.patient_entries and the four tables it reads or prints, before anything is created or printed; both refusals name
 // the eight tables and are retried. The preconditions (55000) are not.
-test('0183\'s two busy refusals, read from the file, name the eight tables and are retried', async () => {
-  const file = '0183_patient_entry_documents.sql';
+test('0187\'s two busy refusals, read from the file, name the eight tables and are retried', async () => {
+  const file = '0187_patient_entry_documents.sql';
   const refusals = await busyRefusalsOf(file);
   const tables = 'ehr.patient_evidence_chunks, ehr.staff_evidence_chunks, identity.patients, ehr.patient_entries, '
     + 'audit.events, ehr.patient_attachment_extractions, auth.roles or auth.role_permissions';
   assert.deepEqual(refusals, [
-    `0183: ${tables} is busy, and this transaction already holds an earlier migration's locks, so it does not wait; `
+    `0187: ${tables} is busy, and this transaction already holds an earlier migration's locks, so it does not wait; `
       + `nothing applied; ${tail}`,
-    `0183: ${tables} stayed busy for 5 seconds; nothing applied; ${tail}`,
+    `0187: ${tables} stayed busy for 5 seconds; nothing applied; ${tail}`,
   ]);
   for (const message of refusals) {
     assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55P03', message))), true, message);
@@ -756,7 +756,7 @@ test('0183\'s two busy refusals, read from the file, name the eight tables and a
     assert.equal(isBusyRefusal(new MigrationFileError('0117_recorded_allergies.sql',
       databaseError('55P03', message))), false);
   }
-  for (const refusal of ['0183: already applied', '0183: 0001-0181 must be applied first']) {
+  for (const refusal of ['0187: already applied', '0187: 0001-0185 must be applied first']) {
     assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55000', refusal))), false, refusal);
   }
   const sql = await readFile(path.join(scripts, '../database/migrations', file), 'utf8');

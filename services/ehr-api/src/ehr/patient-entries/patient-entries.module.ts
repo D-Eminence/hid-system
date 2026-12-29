@@ -11,11 +11,11 @@ import { PatientEntryFilesEnabledGuard } from './patient-entry-files-enabled.gua
 import { PatientEntryFilesOffMiddleware } from './patient-entry-files-off.middleware';
 
 /**
- * Records patients add themselves (0181). DatabaseService, IdentityApiService
+ * Records patients add themselves (0185). DatabaseService, IdentityApiService
  * and AuditService come from the global modules. While PATIENT_ENTRIES_ENABLED
  * is off, PatientEntriesOffMiddleware answers the routes' plain 404 before any
  * guard runs; PatientEntriesEnabledGuard on the controller checks again.
- * Their photos and files (0183) have their own switch,
+ * Their photos and files (0187) have their own switch,
  * PATIENT_ENTRY_FILES_ENABLED: PatientEntryFilesOffMiddleware and
  * PatientEntryFilesEnabledGuard answer those routes' plain 404 the same way.
  */

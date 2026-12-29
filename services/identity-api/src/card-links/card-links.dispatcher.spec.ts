@@ -5,7 +5,7 @@ import type { NotificationOtpClient } from '../auth/notification-otp.client';
 import type { DatabaseService } from '../database/database.service';
 import { CardLinksEmailDispatcher, CardLinksSweeper } from './card-links.dispatcher';
 
-describe('Card links (0182): the patient emails and the sweeper', () => {
+describe('Card links (0186): the patient emails and the sweeper', () => {
   const original = { ...process.env };
   const queries: Array<{ sql: string; values: unknown[] }> = [];
   let claimed: unknown[];

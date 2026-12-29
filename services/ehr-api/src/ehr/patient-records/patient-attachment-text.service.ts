@@ -42,7 +42,7 @@ const DOCUMENT_BRANCH="where d.patient_id=$1 and d.status='available'";
 const FILES_END=") select * from files where";
 const FILES_ORDER='order by source_created_at desc,kind,id desc limit 201';
 /**
- * The photos and files the patient added to their own records (0183), as one
+ * The photos and files the patient added to their own records (0187), as one
  * more branch of the patient's query, only while PATIENT_ENTRY_FILES_ENABLED
  * is on (off, the query never names the new objects): confirmed, scanned
  * clean on their bound object (status available), on a record the patient's
@@ -58,7 +58,7 @@ const PATIENT_FILE_BRANCH=`
  and x.object_version_id=d.object_version_id and x.sha256_hex=d.sha256_hex and x.extractor_version=1
  where d.patient_id=$1 and d.status='available'`;
 /**
- * The record each such file is on (0181), read beside it, so a file follows
+ * The record each such file is on (0185), read beside it, so a file follows
  * its record (followsRecord) and takes the date the patient gave for it. They
  * are ordered after every other document: read() takes the first 8 and
  * prepare() the first 2, so, as in the answer itself, what the patient added
@@ -70,7 +70,7 @@ const PATIENT_FILES_END=`) select files.*,entry.* from files left join lateral(s
  where files.kind='patient_entry_document' and f.id=files.id) entry on true where`;
 const PATIENT_FILES_ORDER=`order by (kind='patient_entry_document'),source_created_at desc,kind,id desc limit 201`;
 /**
- * A file the patient added (0183) follows the record it is on: when that record stays out of the patient's chat, or is
+ * A file the patient added (0187) follows the record it is on: when that record stays out of the patient's chat, or is
  * not there to ask, the file is neither sent for machine reading, nor read, nor counted as still to be read. Every
  * other document is always kept here.
  */
@@ -209,7 +209,7 @@ export class PatientAttachmentTextService {
     return {authorize:request=>this.records.authorizeSelf(request),
       transaction:(auth,correlationId,operation)=>this.database.withPatientTransaction(
         auth as Awaited<ReturnType<PatientRecordsService['authorizeSelf']>>,correlationId,operation),
-      // The patient's files (0183) only while PATIENT_ENTRY_FILES_ENABLED is on.
+      // The patient's files (0187) only while PATIENT_ENTRY_FILES_ENABLED is on.
       query:attachmentTextQuery('patient',patientEntryFilesEnabled()),table:kind=>{
         if(kind==='document')return 'ehr.patient_document_extractions';
         if(kind==='patient_entry_document')return 'ehr.patient_entry_document_extractions';

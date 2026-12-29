@@ -9,7 +9,7 @@ import { CreatePatientEntryDto, PatientEntriesPageDto } from './patient-entries.
 import { PatientEntriesService } from './patient-entries.service';
 
 /**
- * Records patients add themselves, text only (0181): the patient adds,
+ * Records patients add themselves, text only (0185): the patient adds,
  * lists and withdraws their own records; a clinician with access reads them,
  * labelled by the website "Added by the patient. Not checked by a health
  * worker." The first page of the patient's list also comes with GET

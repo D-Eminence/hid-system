@@ -56,7 +56,7 @@ export function patientLines(cited: readonly Cited[]): string[] {
   const lines = new Set<string>();
   if (cited.some(isCorrectionPending)) lines.add(CORRECTING_LINE);
   if (cited.some(givesResult)) lines.add(RESULT_LINE);
-  // A diagnosis the patient added themselves (0181) owes the same line.
+  // A diagnosis the patient added themselves (0185) owes the same line.
   if (cited.some(source => source.kind === 'diagnosis' || (source.kind === 'patient_entry' && source.fields?.type === 'diagnosis'))) lines.add(DIAGNOSIS_LINE);
   return PATIENT_LINES.filter(line => lines.has(line));
 }
@@ -181,7 +181,7 @@ function items(fields: Record<string,unknown>, prefix = '', depth = 0): Array<{l
   }
   return out.slice(0, 100);
 }
-/** The type of a record the patient added (0181), where the stored word is not the one they chose it by. */
+/** The type of a record the patient added (0185), where the stored word is not the one they chose it by. */
 const ENTRY_TYPE_LABELS: Record<string,string> = { imaging: 'Scan or X-ray' };
 export function sourceView(source: Evidence): PatientSourceView {
   const pending = isCorrectionPending(source);

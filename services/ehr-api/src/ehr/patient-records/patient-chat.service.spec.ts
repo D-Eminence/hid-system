@@ -9,7 +9,7 @@ import {evidence,binding,chunks,type Evidence} from './patient-evidence.types';
 import {patientEvidence} from './patient-evidence.policy';
 import {nearestChunksWithPatientFilesSql,withdrawnPatientEntryChunksSql,withdrawnPatientEntryDocumentChunksSql} from '../patient-entries/patient-entries.query';
 jest.mock('../../config/environment',()=>({getEnvironment:()=>({AI_ENABLED:true,AI_EMBEDDING_MODEL_ID:'amazon.titan-embed-text-v2:0'})}));
-// PATIENT_ENTRIES_ENABLED (0181), off unless a test turns it on.
+// PATIENT_ENTRIES_ENABLED (0185), off unless a test turns it on.
 let mockEntriesEnabled=false;
 jest.mock('../patient-entries/patient-entries.flag',()=>({patientEntriesEnabled:()=>mockEntriesEnabled}));
 afterEach(()=>{mockEntriesEnabled=false;});
@@ -202,7 +202,7 @@ describe('Shared engine with explicit staff access',()=>{
  });
 });
 
-describe('Vectors of a record the patient removed (0181)',()=>{
+describe('Vectors of a record the patient removed (0185)',()=>{
  // Every current source already indexed: nothing new is embedded, so nothing else is refreshed.
  const indexed=(records:Evidence[])=>async(sql:string)=>({rows:sql.includes('order by embedding<=>')?[]:
   sql.includes('select source_kind,source_id,source_version,source_hash,chunk_no')?records.flatMap(r=>chunks(r).map((_,chunk_no)=>
@@ -261,7 +261,7 @@ describe('Vectors of a record the patient removed (0181)',()=>{
  });
 });
 
-describe('Vectors of a removed record\'s photos and files (0183)',()=>{
+describe('Vectors of a removed record\'s photos and files (0187)',()=>{
  const indexed=(records:Evidence[])=>async(sql:string)=>({rows:sql.includes('order by embedding<=>')?[]:
   sql.includes('select source_kind,source_id,source_version,source_hash,chunk_no')?records.flatMap(r=>chunks(r).map((_,chunk_no)=>
    ({source_kind:r.kind,source_id:r.id,source_version:r.version,source_hash:r.hash,chunk_no}))):[]});
@@ -287,7 +287,7 @@ describe('Vectors of a removed record\'s photos and files (0183)',()=>{
  });
 });
 
-describe('A search question and the patient\'s photos and files (0183)',()=>{
+describe('A search question and the patient\'s photos and files (0187)',()=>{
  // The statement every search sends while the snapshot holds no file, as it was before the files.
  const nearest=`select source_kind,source_id,chunk_no from ehr.patient_evidence_chunks
        where patient_id=$1 and model_id=$2 and normalizer_version=1
@@ -604,7 +604,7 @@ describe('The result line for results outside Lab (health profile, notes that st
   const s=summary([note],'Your haemoglobin was 9.2 g/dL [1].');
   expect((await s.service.answer(request,'What was my haemoglobin?')).answer).toBe('Your haemoglobin was 9.2 g/dL [1].\n\n'+RESULT_LINE);
  });
- // A scan or X-ray the patient added (0181, kind imaging) owes the line exactly where a test they added does.
+ // A scan or X-ray the patient added (0185, kind imaging) owes the line exactly where a test they added does.
  it.each(['test','imaging'])('adds the result line to an answer citing a record of kind %s the patient added that states a result, and none when it states none',async type=>{
   const stated=item('patient_entry',9,{type,place:'Lagoon Imaging',date:'2026-10-01',notes:'Report: nothing abnormal detected.'});
   const s=setup([stated,item('patient_entry',10,{type:'visit',place:null,date:'2026-10-02',notes:null})]);

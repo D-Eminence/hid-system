@@ -5,7 +5,7 @@ import { attachmentTextQuery } from './patient-attachment-text.service';
 import { STAFF_SOURCE_PERMISSIONS, type StaffChatScope } from './staff-chat-scope.service';
 import { LAB_UNAVAILABLE, MERGED_DOCUMENTS_NOT_READ, binding, type SourceKind } from './patient-evidence.types';
 import { DomainProblem } from '../../common/problem';
-// PATIENT_ENTRIES_ENABLED (0181), off unless a test turns it on.
+// PATIENT_ENTRIES_ENABLED (0185), off unless a test turns it on.
 let mockEntriesEnabled=false;
 jest.mock('../patient-entries/patient-entries.flag',()=>({patientEntriesEnabled:()=>mockEntriesEnabled}));
 afterEach(()=>{mockEntriesEnabled=false;});
@@ -25,7 +25,7 @@ function setup() {
   const request={correlationId:'synthetic-staff-evidence'} as never;
   return {service,scope,request,row,query,authorize,permissions,documents,lab,identity};
 }
-/** The first evidence read, without or with the records patients add (0181); the linked-records read (ID-8b) comes before it. */
+/** The first evidence read, without or with the records patients add (0185); the linked-records read (ID-8b) comes before it. */
 const evidenceCall=(query:jest.Mock)=>query.mock.calls.find(call=>[STAFF_EVIDENCE_QUERY,staffEvidenceQuery(true)].includes(call[0]))!;
 it('supplies the explicit patient and allowed kinds in SQL, without querying documents, profile or Lab when permission is missing',async()=>{
   const s=setup(),snapshot=await s.service.bind(s.scope).snapshot(s.request);
@@ -219,7 +219,7 @@ describe('ID-8b, F8 (MR-CHAT-1): the staff chat reads a record merged into the o
     expect(call[0]).toContain('patient_id = any((select identity.patient_record_ids($1::uuid))::uuid[])');
     expect(call[1][0]).toBe(patientId);
   });
-  it('reads the records the patient added on the linked record too (0181), marked fromMergedRecord, while the setting is on',async()=>{
+  it('reads the records the patient added on the linked record too (0185), marked fromMergedRecord, while the setting is on',async()=>{
     mockEntriesEnabled=true;
     const s=linked([{...fixed,id:linkedId,kind:'patient_entry',patient_id:linkedId,origin_hint:null,
       fields:{type:'medicine',place:null,date:'2026-10-01',notes:null}}]);

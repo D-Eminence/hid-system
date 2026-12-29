@@ -30,7 +30,7 @@ interface ClaimedEmail {
 export interface CardLinkEmailSummary { claimed: number; delivered: number; retried: number; failed: number }
 
 /**
- * The patient's card-link emails (0182): E8 on every new link and E7 on the
+ * The patient's card-link emails (0186): E8 on every new link and E7 on the
  * first open of each link each Lagos day, queued by the database and claimed
  * here under a lease (system:auth, SKIP LOCKED, the recipient checked again
  * by 0063's rule). No health data; logs counts only. Nothing is claimed
@@ -94,7 +94,7 @@ export class CardLinksEmailDispatcher {
 }
 
 /**
- * Card links' periodic work (0182), every PATIENT_LIFECYCLE_SWEEP_SECONDS
+ * Card links' periodic work (0186), every PATIENT_LIFECYCLE_SWEEP_SECONDS
  * while CARD_LINKS_ENABLED is on (no timer under NODE_ENV=test or at 0):
  * identity.close_expired_card_shares (links past their end close and their
  * address is erased; network data older than 30 days, and the hint and

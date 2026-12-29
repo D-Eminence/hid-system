@@ -1,5 +1,5 @@
 \set ON_ERROR_STOP on
--- Records patients add themselves, text only (0181; Akos handover step 6,
+-- Records patients add themselves, text only (0185; Akos handover step 6,
 -- owner decision 25, D7: a removed entry is hidden everywhere and kept).
 -- Rollback-only; synthetic values only; uuid prefix e6. The EHR commands run
 -- as hid_ehr_api_runtime, as ehr-api runs them.
@@ -62,7 +62,7 @@ begin
                   and relrowsecurity and relforcerowsecurity) then
     raise exception 'ehr.patient_entries is not under forced row-level security';
   end if;
-  -- 0182's card-link read policy is card-links.integration.sql's to check.
+  -- 0186's card-link read policy is card-links.integration.sql's to check.
   select string_agg(policyname || ':' || cmd, ', ' order by policyname) into mismatch
     from pg_policies where schemaname = 'ehr' and tablename = 'patient_entries'
      and policyname <> 'patient_entries_card_share_read';
@@ -458,7 +458,7 @@ begin
        withdrawn_at = clock_timestamp() where id = %L$q$,
        (select id from e6_ids where name = 'medicine'))) not like '55000%'
      or pg_temp.sqlstate_of(format($q$delete from ehr.patient_entries where id = %L$q$, first_id)) not like '55000%'
-     -- Refused by its trigger, or (since 0183's files reference the records) before it.
+     -- Refused by its trigger, or (since 0187's files reference the records) before it.
      or pg_temp.sqlstate_of($q$truncate ehr.patient_entries$q$) !~ '^(55000|0A000) '
      or pg_temp.sqlstate_of($q$truncate ehr.patient_entries cascade$q$) not like '55000%' then
     raise exception 'A withdrawn entry came back, an entry was rewritten, or one was deleted';
@@ -648,7 +648,7 @@ begin
     from pg_constraint
    where conname = 'patient_evidence_chunks_source_kind_check'
      and conrelid in ('ehr.patient_evidence_chunks'::regclass, 'ehr.staff_evidence_chunks'::regclass)
-     -- 0181's 14 kinds, or 0183's 15 (patient_entry_document) once that is applied.
+     -- 0185's 14 kinds, or 0187's 15 (patient_entry_document) once that is applied.
      and not (convalidated and md5(pg_get_constraintdef(oid)) in ('392152e0fd4834262de048c7b9027151',
        'bfbe0af8c372b45fc68a39cd3a4e4d28'));
   if mismatch is not null

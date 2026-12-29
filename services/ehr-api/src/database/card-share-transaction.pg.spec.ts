@@ -4,7 +4,7 @@ import type { HidRequest } from '../common/request-context';
 import { CardShareRecordsService } from '../ehr/card-share/card-share-records.service';
 import { DatabaseService } from './database.service';
 
-// The receiver's records read (0182) against PostgreSQL with every migration
+// The receiver's records read (0186) against PostgreSQL with every migration
 // applied and the runtime roles bootstrapped (a throwaway cluster; synthetic
 // values only). Set HID_CARD_SHARE_TEST_DATABASE_URL to a login that may
 // SET ROLE to hid_ehr_api_runtime and owns the card-link tables; skipped
@@ -16,7 +16,7 @@ const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const reference = () => Array.from({ length: 9 }, (_, index) => (index === 4 ? '-'
   : ALPHABET[Math.floor(Math.random() * ALPHABET.length)])).join('');
 
-(url ? describe : describe.skip)('Card-share read transaction on PostgreSQL (0182)', () => {
+(url ? describe : describe.skip)('Card-share read transaction on PostgreSQL (0186)', () => {
   const environment = { ...process.env };
   let admin: Pool;
   let runtime: Pool;

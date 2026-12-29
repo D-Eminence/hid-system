@@ -21,7 +21,7 @@ export const cardCodeCookie = (tokenHmac: string): string => `${CARD_CODE_COOKIE
 export const cardViewCookie = (viewId: string): string => `hid_cv_${viewId.replace(/-/g, '')}`;
 
 /**
- * The person a card link went to (0182). Public: these routes never read,
+ * The person a card link went to (0186). Public: these routes never read,
  * refresh or end a patient or staff session, and never answer 401. Every
  * POST checks Origin. The link's token travels only in a POST body; the
  * view is named in X-Card-View and proved by its own HttpOnly cookie. All

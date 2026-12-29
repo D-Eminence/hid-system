@@ -89,7 +89,7 @@ export function sha256Hex(value: string): string {
 }
 
 /**
- * Card links' secrets (0182). The address and private label are encrypted
+ * Card links' secrets (0186). The address and private label are encrypted
  * with the emergency contacts' convention (AES-256-GCM under
  * NIN_ENCRYPTION_KEY_B64 and NIN_KEY_VERSION, a version byte, a 12-byte nonce
  * and the tag) with associated data naming the link, so a ciphertext cannot

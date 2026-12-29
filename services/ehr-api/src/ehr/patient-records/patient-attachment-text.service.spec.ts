@@ -29,12 +29,12 @@ it('reads and prepares only phi documents for the patient, and keeps the staff q
  await svc.read({correlationId:'synthetic-document'} as never);
  await svc.prepare({correlationId:'synthetic-document'} as never,new AbortController().signal);
  expect(query).toHaveBeenCalledTimes(2);
- // The photos and files the patient added (0183) are read too while PATIENT_ENTRY_FILES_ENABLED is on (the default).
+ // The photos and files the patient added (0187) are read too while PATIENT_ENTRY_FILES_ENABLED is on (the default).
  for(const [sql] of query.mock.calls){expect(sql).toBe(attachmentTextQuery('patient',true));expect(sql).toContain("d.classification='phi'");}
  expect(attachmentTextQuery('staff')).not.toContain('classification');
 });
 
-describe('the photos and files patients add (0183)',()=>{
+describe('the photos and files patients add (0187)',()=>{
  const saved=process.env.PATIENT_ENTRY_FILES_ENABLED;
  afterEach(()=>{if(saved===undefined)delete process.env.PATIENT_ENTRY_FILES_ENABLED;else process.env.PATIENT_ENTRY_FILES_ENABLED=saved;});
  it('reads only live, confirmed, clean files, into the patient\'s own extraction table, never for staff',()=>{

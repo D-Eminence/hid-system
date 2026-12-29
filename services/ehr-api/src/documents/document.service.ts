@@ -351,7 +351,7 @@ export class DocumentService {
   }
 
   /**
-   * A scan result for a staff document, or (0183) for a file a patient added
+   * A scan result for a staff document, or (0187) for a file a patient added
    * to a record: ehr.documents first, then, when no staff document has that
    * id and PATIENT_ENTRY_FILES_ENABLED is on, the patient's file, each in its
    * own scanner transaction, with the same refusals.
@@ -397,7 +397,7 @@ export class DocumentService {
     if (input.storageBucket !== this.storage.bucket()) {
       throw new DomainProblem(404, 'DOCUMENT_NOT_FOUND', 'No document holds this object');
     }
-    // The key in ehr.documents first, then (0183) among the files patients added: both use clinical/objects/<uuid>.
+    // The key in ehr.documents first, then (0187) among the files patients added: both use clinical/objects/<uuid>.
     const resolve = (command: string) => async (client: PoolClient) => {
       const result = await client.query<ScanTargetRow>(
         `select document_id::text as document_id, object_version_id, sha256_hex, status, declared_media_type,
@@ -436,7 +436,7 @@ export class DocumentService {
   /**
    * The reconcile and backfill work list (0105), oldest first: staff
    * documents and, while PATIENT_ENTRY_FILES_ENABLED is on, the files patients
-   * added (0183), each list asked for the limit and the two merged, oldest
+   * added (0187), each list asked for the limit and the two merged, oldest
    * first, to the limit. Each command audits what it returned to ehr-api, so
    * the two audit rows may name up to twice the limit of ids while the bridge
    * gets the limit (INTERFACE_CONTRACT.md §60); asking the patient list for
@@ -476,7 +476,7 @@ export class DocumentService {
   /**
    * A scanner command for a staff document, then, when it answers Document
    * not found and PATIENT_ENTRY_FILES_ENABLED is on, the same command for the
-   * files patients added (0183), in a second transaction. Object keys and ids
+   * files patients added (0187), in a second transaction. Object keys and ids
    * are UUIDs, so at most one of the two holds them.
    */
   private async dispatchScanner<Result>(

@@ -1,22 +1,22 @@
--- 0183 Photos and files on the records patients add themselves (the plan's
+-- 0187 Photos and files on the records patients add themselves (the plan's
 -- item 1b; the website's contract, health main BACKEND-NEEDS.md section 1,
 -- "Patient-added records, with photos and files"; the coordinator's switch of
 -- 4 Nov 2026: files have their own setting, PATIENT_ENTRY_FILES_ENABLED, on
 -- by default; the declaration is signed separately).
 -- Written as 0117 on the records' first number, 0116, before staging gave
 -- both numbers to other files; numbers are given in release order at
--- integration (hid-system#258), so it was renumbered to 0183 when the records
--- became 0181. Every body, attribute, CHECK, trigger and shape it relies on
+-- integration (hid-system#258), so it was renumbered to 0187 when the records
+-- became 0185. Every body, attribute, CHECK, trigger and shape it relies on
 -- was measured again on 29 December 2026 on the chain it follows, for release
--- 7: 0001-0177 and 0179-0182 installed (0178 was not in it yet; it comes
+-- 7: 0001-0177 and 0179-0186 installed (0178 was not in it yet; it comes
 -- before this file, so every pin is checked again when it does). It uses
--- nothing of 0182 and does not ask for it. It uses only objects of 0001-0108
--- and 0181; of the bodies it was written on two changed:
--- ehr.create_my_patient_entry (0181, with the kind imaging) and
+-- nothing of 0186 and does not ask for it. It uses only objects of 0001-0108
+-- and 0185; of the bodies it was written on two changed:
+-- ehr.create_my_patient_entry (0185, with the kind imaging) and
 -- identity.has_active_consent_grant (0175, ID-8b);
 -- identity.records_processing_direct_care_cover (0108), behind the consent
--- check, is pinned here too, as in 0181. No joined record holds an entry
--- (0181), so none holds a file.
+-- check, is pinned here too, as in 0185. No joined record holds an entry
+-- (0185), so none holds a file.
 --
 -- A patient who has saved a record of their own adds up to 5 photos or PDFs
 -- to it, whatever its kind (a scan or X-ray's included), each in the three
@@ -30,18 +30,18 @@
 -- Lagos calendar day (every upload link opened counts, a removed record's
 -- included), at most 5 a record, JPEG, PNG or PDF, 1 byte to 10 MB. A file is
 -- read by the patient, by a clinician whose access to the patient is granted
--- (as the record it belongs to, 0181's read rule), and by the patient's chat
+-- (as the record it belongs to, 0185's read rule), and by the patient's chat
 -- once it is confirmed and scanned clean; a removed record's files by nobody,
 -- and kept. Staff uploads are untouched and have no daily limit.
 --
 -- 0. Preconditions (catalog reads only; each failure raises 55000 or 42501
---    and nothing is applied): 0181 applied (its three bodies are the marker:
+--    and nothing is applied): 0185 applied (its three bodies are the marker:
 --    ehr.create_my_patient_entry b63ff4ec..., ehr.withdraw_my_patient_entry
 --    172d17d8..., ehr.patient_entries_guard f04a4337..., and the read policy
---    patient_entries_read as 0181 makes it; 0181 asks for 0001-0180 itself)
+--    patient_entries_read as 0185 makes it; 0185 asks for 0001-0180 itself)
 --    and 0105's two scanner commands, whose exact refusals ehr-api's dispatch
 --    reads (resolve cb5d1557..., list a608c387...); nothing of this file
---    exists yet (else 55000 "0183: already applied"); the bodies the new
+--    exists yet (else 55000 "0187: already applied"); the bodies the new
 --    commands, policies and triggers rely on are byte for byte the ones
 --    measured (md5 of pg_proc.prosrc): ehr.patient_self_context,
 --    ehr.imported_record_read_context, ehr.context_allows,
@@ -61,7 +61,7 @@
 --    through a superuser's bypass.
 -- 1. The locks (see Locks), before anything is changed or printed; then,
 --    under them (55000 as above): the source-kind CHECK this file writes
---    through, on both chunk tables, as 0181 left it (14 kinds, 392152e0...);
+--    through, on both chunk tables, as 0185 left it (14 kinds, 392152e0...);
 --    the shape of 0068's ehr.patient_attachment_extractions, which the
 --    extractions table copies (md5s of its columns b5f23252..., CHECKs
 --    cd808e40... and indexes e5a41d7f...); the audit.events CHECKs the new
@@ -87,14 +87,14 @@
 --    reading of a file (0069's shape), bound to the file's object.
 --    Row-level security, forced, on all three tables: the applier's own
 --    policy (the commands) and a read policy. A file: its record is active
---    and readable (0181's rule: the patient in a fresh patient-self
+--    and readable (0185's rule: the patient in a fresh patient-self
 --    transaction, or a clinician whose access at the current facility is
 --    granted), and it is uploaded, or the reader is the patient (who
 --    confirms their own). A scan event: its file is readable. An extraction:
 --    the patient's own fresh session, of a file available on that object.
 -- 3. Patient commands, SECURITY DEFINER with search_path pg_catalog,
---    pg_temp, only in a fresh patient-self EHR transaction (0181's check;
---    else 42501), under 0181's advisory lock patient-entry:<patient>:
+--    pg_temp, only in a fresh patient-self EHR transaction (0185's check;
+--    else 42501), under 0185's advisory lock patient-entry:<patient>:
 --    a. ehr.create_my_patient_entry_document_intent: invalid input raises
 --       22023 PATIENT_DOCUMENT_INVALID. A key already used by the patient:
 --       another digest 'key_reused'; its record no longer active
@@ -142,7 +142,7 @@
 -- 7. Chat evidence, last: patient_entry_document becomes a source kind of
 --    ehr.patient_evidence_chunks and ehr.staff_evidence_chunks (their shared
 --    CHECK is dropped and added NOT VALID with the 15 kinds, then validated,
---    as 0181 did); every other CHECK of the two tables is unchanged. Only the
+--    as 0185 did); every other CHECK of the two tables is unchanged. Only the
 --    patient's chat reads the files; the staff table takes the kind so the
 --    two CHECKs stay one definition.
 --
@@ -156,17 +156,17 @@
 -- or removes waits for the apply; reads of identity.patients and
 -- ehr.patient_entries and audit writes do not. An attempt that finds one of
 -- them busy gives back what it took and is made again after 10 ms, 500 times
--- (about 5 seconds), then 55P03 "0183: ... stayed busy for 5 seconds; nothing
+-- (about 5 seconds), then 55P03 "0187: ... stayed busy for 5 seconds; nothing
 -- applied; run the release again at a quieter time". When this transaction
 -- already holds an earlier migration's locks that stop other sessions (the
 -- runner's dry run of every pending file), one attempt and no sleep: 55P03
--- "0183: ... so it does not wait; nothing applied; ...". Both are the
+-- "0187: ... so it does not wait; nothing applied; ...". Both are the
 -- runner's busy refusal, so a dry run rolls back and tries again
 -- (dry-run-attempts.mjs). Until 28 December 2026 this file waited twice (the
 -- chunk tables last, while it held the other two) and printed CHECKs before
 -- any lock; one attempt up front holds nothing while it waits and refuses
--- before anything is changed, as 0181 and the files since 0128 do.
--- Measured on copies of a database with 0001-0171 and 0181 installed, on
+-- before anything is changed, as 0185 and the files since 0128 do.
+-- Measured on copies of a database with 0001-0171 and 0185 installed, on
 -- PostgreSQL 16, once with a superuser applier and once with a NOSUPERUSER
 -- NOBYPASSRLS one, with the same answers. pg_locks before commit, on existing
 -- tables: ACCESS EXCLUSIVE and SHARE UPDATE EXCLUSIVE on the two chunk
@@ -181,7 +181,7 @@
 -- table, it stopped after about 5 s with 55P03; with an earlier lock held in
 -- its own transaction, at once; nothing applied each time.
 --
--- Old services on this schema: every change is additive. The EHR image 0181
+-- Old services on this schema: every change is additive. The EHR image 0185
 -- ships with reads no new object and writes only the 14 chunk kinds it knows,
 -- which the wider CHECK still accepts; its scanner routes find no staff
 -- document for a patient file's key and answer Document not found, so a file
@@ -191,7 +191,7 @@
 -- reads these objects only while PATIENT_ENTRY_FILES_ENABLED is on (and
 -- PATIENT_ENTRIES_ENABLED, which it needs), as both are by default: that
 -- image runs before this migration only with PATIENT_ENTRY_FILES_ENABLED=false.
--- Applied migrations 0001 through 0182 are immutable.
+-- Applied migrations 0001 through 0186 are immutable.
 --
 -- Undo: PATIENT_ENTRY_FILES_ENABLED=false on ehr-api turns the upload and
 -- download routes, the files on a record, the chat's reading of them and the
@@ -228,7 +228,7 @@ declare
   mismatch text;
   applier oid := (select oid from pg_roles where rolname = current_user);
 begin
-  -- a. Prerequisites: 0181 (its bodies and read policy are the marker; it asks
+  -- a. Prerequisites: 0185 (its bodies and read policy are the marker; it asks
   -- for 0001-0180 itself) and 0105 (its scanner commands).
   if to_regclass('ehr.patient_entries') is null
      or to_regclass('identity.patients') is null
@@ -244,7 +244,7 @@ begin
      or (select qual from pg_policies where schemaname = 'ehr' and tablename = 'patient_entries'
            and policyname = 'patient_entries_read' and cmd = 'SELECT')
         is distinct from '((status = ''active''::text) AND ehr.imported_record_read_context(patient_id))' then
-    raise exception using errcode = '55000', message = '0183: 0001-0181 must be applied first';
+    raise exception using errcode = '55000', message = '0187: 0001-0185 must be applied first';
   end if;
   -- b. Not applied yet.
   if to_regclass('ehr.patient_entry_documents') is not null
@@ -256,9 +256,9 @@ begin
                    and proc.proname in ('create_my_patient_entry_document_intent', 'complete_my_patient_entry_document',
                      'resolve_patient_entry_document_scan_target', 'list_patient_entry_documents_awaiting_scan',
                      'append_patient_entry_document_scan_event', 'patient_entry_documents_guard')) then
-    raise exception using errcode = '55000', message = '0183: already applied';
+    raise exception using errcode = '55000', message = '0187: already applied';
   end if;
-  -- c. The bodies relied on: 0181's commands and guard (the marker, and the
+  -- c. The bodies relied on: 0185's commands and guard (the marker, and the
   -- lock and rules this file shares), 0105's scanner commands (ehr-api's
   -- dispatch reads their refusals), 0009's append (whose refusals the new
   -- append repeats), the patient-self and clinician read contexts with the
@@ -296,7 +296,7 @@ begin
     left join pg_proc proc on proc.oid = to_regprocedure(expected.proc)
    where md5(proc.prosrc) is distinct from expected.digest;
   -- Their security attributes: the patient-self context, the consent, cover
-  -- and membership checks and 0181's commands run as their owner, the read
+  -- and membership checks and 0185's commands run as their owner, the read
   -- context as its caller.
   if mismatch is null then
     select string_agg(expected.proc, '; ') into mismatch
@@ -335,7 +335,7 @@ begin
   end if;
   if mismatch is not null then
     raise exception using errcode = '55000',
-      message = format('0183: an object this migration relies on differs from 0001-0181: %s', mismatch);
+      message = format('0187: an object this migration relies on differs from 0001-0185: %s', mismatch);
   end if;
   -- e. Privileges, never through a superuser's bypass (production's
   -- migrator has none).
@@ -378,9 +378,9 @@ begin
         join pg_roles holder on holder.oid = applier
        where not pg_temp.patient_entry_documents_holds(applier, proc.proowner, proc.proacl, 'f', 'EXECUTE')) missing;
   if mismatch is not null then
-    raise exception using errcode = '42501', message = format('0183: missing privileges: %s', mismatch);
+    raise exception using errcode = '42501', message = format('0187: missing privileges: %s', mismatch);
   end if;
-  raise notice '0183: owners checked: %', (
+  raise notice '0187: owners checked: %', (
     select string_agg(format('%s=%s', owned.what, owned.owner), ', ' order by owned.what)
       from (select relation.oid::regclass::text as what, pg_get_userbyid(relation.relowner)::text as owner
               from pg_class relation
@@ -395,7 +395,7 @@ $$;
 -- attempt that finds a table busy gives back what it took: the two chunk
 -- tables (section 7), identity.patients and ehr.patient_entries (the new
 -- foreign keys), and the four tables section 1b reads or prints.
-do $lock0183$
+do $lock0187$
 declare
   attempt integer := 0;
   holding boolean := exists (
@@ -419,14 +419,14 @@ begin
     exception when lock_not_available then
       if holding then
         raise exception using errcode = '55P03',
-          message = '0183: ehr.patient_evidence_chunks, ehr.staff_evidence_chunks, identity.patients, ehr.patient_entries, '
+          message = '0187: ehr.patient_evidence_chunks, ehr.staff_evidence_chunks, identity.patients, ehr.patient_entries, '
             || 'audit.events, ehr.patient_attachment_extractions, auth.roles or auth.role_permissions '
             || 'is busy, and this transaction already holds an earlier migration''s locks, so it does not wait; '
             || 'nothing applied; run the release again at a quieter time';
       end if;
       if attempt >= 500 then
         raise exception using errcode = '55P03',
-          message = '0183: ehr.patient_evidence_chunks, ehr.staff_evidence_chunks, identity.patients, ehr.patient_entries, '
+          message = '0187: ehr.patient_evidence_chunks, ehr.staff_evidence_chunks, identity.patients, ehr.patient_entries, '
             || 'audit.events, ehr.patient_attachment_extractions, auth.roles or auth.role_permissions '
             || 'stayed busy for 5 seconds; nothing applied; run the release again at a quieter time';
       end if;
@@ -434,7 +434,7 @@ begin
     end;
   end loop;
 end
-$lock0183$;
+$lock0187$;
 
 -- A table's shape as LIKE ... INCLUDING DEFAULTS INCLUDING CONSTRAINTS
 -- INCLUDING INDEXES copies it: the md5 of its columns (name, type, NOT NULL,
@@ -469,7 +469,7 @@ $$;
 -- 1b. The shape the extractions table copies (0068's
 -- ehr.patient_attachment_extractions: columns, CHECKs, and the primary key the
 -- chat's reading writes through with on conflict), the CHECK this file writes
--- through (the source-kind CHECK of both chunk tables, as 0181 left it), the
+-- through (the source-kind CHECK of both chunk tables, as 0185 left it), the
 -- audit rules the new rows pass, and the scanner role.
 do $$
 declare mismatch text;
@@ -520,7 +520,7 @@ begin
   end if;
   if mismatch is not null then
     raise exception using errcode = '55000',
-      message = format('0183: an object this migration relies on differs from 0001-0181: %s', mismatch);
+      message = format('0187: an object this migration relies on differs from 0001-0185: %s', mismatch);
   end if;
 end
 $$;
@@ -683,7 +683,7 @@ begin
     || 'for all using (current_user = %L) with check (current_user = %L)', current_user, current_user);
 end
 $$;
--- A file is read where its record is (0181's rule; the record's own read
+-- A file is read where its record is (0185's rule; the record's own read
 -- policy applies to the subquery), once confirmed, or by the patient, who
 -- confirms their own. A removed record's files are read by nobody.
 create policy patient_entry_documents_read on ehr.patient_entry_documents
@@ -757,7 +757,7 @@ begin
      or requested_storage_key !~ '^clinical/objects/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
     raise exception using errcode = '22023', message = 'PATIENT_DOCUMENT_INVALID';
   end if;
-  -- 0181's lock: one patient's adds, removals and files one at a time.
+  -- 0185's lock: one patient's adds, removals and files one at a time.
   perform pg_advisory_xact_lock(hashtextextended('patient-entry:' || patient_id_value::text, 0));
   select file_row.* into existing from ehr.patient_entry_documents file_row
    where file_row.patient_id = patient_id_value and file_row.idempotency_key = requested_idempotency_key;
@@ -1258,23 +1258,23 @@ end
 $$;
 
 comment on table ehr.patient_entry_documents is
-  'Photos and PDFs a patient added to a record of their own (0183), stored as staff documents are (clinical/objects/<uuid>). Written only by the patient''s intent and confirm commands; read where the record is read, once confirmed; a removed record''s files are read by nobody and kept.';
+  'Photos and PDFs a patient added to a record of their own (0187), stored as staff documents are (clinical/objects/<uuid>). Written only by the patient''s intent and confirm commands; read where the record is read, once confirmed; a removed record''s files are read by nobody and kept.';
 comment on table ehr.patient_entry_document_scan_events is
-  'The document scanner''s results for files patients added (0183), append-only, bound to the confirmed object version and SHA-256.';
+  'The document scanner''s results for files patients added (0187), append-only, bound to the confirmed object version and SHA-256.';
 comment on view ehr.patient_entry_documents_effective is
-  'Files patients added with the latest scan result on their bound object (0183), as ehr.documents_effective: available once uploaded and clean, rejected once rejected.';
+  'Files patients added with the latest scan result on their bound object (0187), as ehr.documents_effective: available once uploaded and clean, rejected once rejected.';
 comment on table ehr.patient_entry_document_extractions is
-  'The patient chat''s machine reading of a file the patient added (0183), as ehr.patient_document_extractions.';
+  'The patient chat''s machine reading of a file the patient added (0187), as ehr.patient_document_extractions.';
 comment on function ehr.create_my_patient_entry_document_intent(uuid,text,text,bigint,text,text,text,text,text) is
   'Opens an upload for one file on a record of the patient of a fresh patient-self transaction: created, replayed (the key before its file is confirmed), already_uploaded, key_reused, entry_not_found, daily_limit (10 a Lagos day, with the seconds to midnight) or entry_full (5 a record).';
 comment on function ehr.complete_my_patient_entry_document(uuid,uuid,text,bigint,text) is
   'Confirms one file the uploader of a fresh patient-self transaction stored: uploaded, already_uploaded, mismatch (size or SHA-256) or not_found.';
 comment on function ehr.resolve_patient_entry_document_scan_target(text,text,text,text) is
-  '0183: the file a patient added that an S3 object version belongs to, for the document scanner only (42501 otherwise), with 0105''s refusals. Audited as ehr.document.scan-target.resolve.';
+  '0187: the file a patient added that an S3 object version belongs to, for the document scanner only (42501 otherwise), with 0105''s refusals. Audited as ehr.document.scan-target.resolve.';
 comment on function ehr.list_patient_entry_documents_awaiting_scan(integer,integer,text) is
-  '0183: confirmed files patients added with no clean or rejected result on their bound object, for the document scanner only, as 0105''s list. Audited as ehr.document.scan-target.list.';
+  '0187: confirmed files patients added with no clean or rejected result on their bound object, for the document scanner only, as 0105''s list. Audited as ehr.document.scan-target.list.';
 comment on function ehr.append_patient_entry_document_scan_event(uuid,text,text,text,text,text,text,text,text,text) is
-  '0183: records the document scanner''s result for a file a patient added, as 0009''s append does for staff documents, with its refusals.';
+  '0187: records the document scanner''s result for a file a patient added, as 0009''s append does for staff documents, with its refusals.';
 comment on function ehr.patient_entry_documents_guard() is
   'A file a patient added changes only from initiated to uploaded, with its object.';
 
@@ -1319,7 +1319,7 @@ begin
       into mismatch
       from (values
         ('ehr.create_my_patient_entry_document_intent(uuid,text,text,bigint,text,text,text,text,text)', true,
-         'c2fe223abc1d100ebd6c4709ce076a8e'),
+         '344c8bc148be634b938af1c5315a61aa'),
         ('ehr.complete_my_patient_entry_document(uuid,uuid,text,bigint,text)', true,
          '0ad3ce2c7d4ed33cbc908274a45fd209'),
         ('ehr.resolve_patient_entry_document_scan_target(text,text,text,text)', true,
@@ -1356,7 +1356,7 @@ begin
      where md5(proc.prosrc) is distinct from expected.digest;
   end if;
   if mismatch is not null then
-    raise exception using errcode = '55000', message = format('0183: post-check failed: %s', mismatch);
+    raise exception using errcode = '55000', message = format('0187: post-check failed: %s', mismatch);
   end if;
 end
 $$;
@@ -1395,7 +1395,7 @@ begin
           where constraint_row.conrelid in ('ehr.patient_evidence_chunks'::regclass, 'ehr.staff_evidence_chunks'::regclass)
             and constraint_row.contype = 'c') <> 13 then
     raise exception using errcode = '55000',
-      message = '0183: post-check failed: the chunk tables'' CHECKs are not as this file leaves them';
+      message = '0187: post-check failed: the chunk tables'' CHECKs are not as this file leaves them';
   end if;
 end
 $$;

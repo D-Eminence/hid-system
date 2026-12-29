@@ -42,9 +42,9 @@ export function evidenceOrigin(kind: SourceKind, hint?: OriginHint): EvidenceOri
     case 'encounter': case 'diagnosis': case 'prescription': case 'investigation': case 'vital': case 'lab_result':
       return 'health_worker';
     case 'import': case 'import_version': return hint === 'provider-authored' ? 'health_worker' : 'patient';
-    // A record the patient added themselves (0181); no hint makes it anyone else's.
+    // A record the patient added themselves (0185); no hint makes it anyone else's.
     case 'health_profile': case 'patient_entry': return 'patient';
-    // A photo or file the patient added to such a record (0183), read by machine.
+    // A photo or file the patient added to such a record (0187), read by machine.
     case 'patient_entry_document': return 'patient';
     case 'attachment': case 'document': return 'scanned_paper';
     case 'profile': return 'health_id_profile';

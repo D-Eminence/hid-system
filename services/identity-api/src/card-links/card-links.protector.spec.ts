@@ -4,7 +4,7 @@ import { cardLinksEnabled } from './card-links.flag';
 import { CardLinksProtector, cardMailbox, cardRecipientHint, isLinkToken, networkPrefix, normalizeCardEmail }
   from './card-links.protector';
 
-describe('Card links (0182): protector and flag', () => {
+describe('Card links (0186): protector and flag', () => {
   const original = { ...process.env };
   const otpKey = Buffer.alloc(32, 5);
   beforeEach(() => {

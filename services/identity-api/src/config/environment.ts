@@ -209,7 +209,7 @@ const environmentSchema = z.object({
   // 404 as an older Identity does and the website hides the card; deletions
   // already scheduled still complete and their emails are still sent.
   ACCOUNT_DELETION_ENABLED: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
-  // Card links (0182): a code default, on since the owner's decision of 4 Nov
+  // Card links (0186): a code default, on since the owner's decision of 4 Nov
   // 2026 after legal approval (NDPA, D13); production's task definitions set
   // no key. false switches it off: every card-link route answers 404 and the
   // sweeper is idle. card-links.flag.ts reads the same variable without the

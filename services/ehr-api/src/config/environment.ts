@@ -149,16 +149,16 @@ const environmentSchema = z
     // answered (requestGroupId, the list's ?requestGroupId=). This image selects the column whatever the setting, so
     // it needs 0169 applied.
     LAB_REQUEST_GROUPS_ENABLED: booleanString,
-    // Records patients add themselves (0181): on by default (the owner's decision of 4 November 2026). 'false' answers a
-    // plain 404 on their routes and leaves them out of the records answer and both chats. This image needs 0181 applied,
+    // Records patients add themselves (0185): on by default (the owner's decision of 4 November 2026). 'false' answers a
+    // plain 404 on their routes and leaves them out of the records answer and both chats. This image needs 0185 applied,
     // or 'false', and the website that reads them live first (INTERFACE_CONTRACT.md, "Records patients add themselves").
     PATIENT_ENTRIES_ENABLED: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
-    // Card links (0182): a code default, on since the owner's decision of 4 Nov 2026 after legal approval (NDPA,
+    // Card links (0186): a code default, on since the owner's decision of 4 Nov 2026 after legal approval (NDPA,
     // D13). false switches it off: GET card-share/records answers a plain 404.
     CARD_LINKS_ENABLED: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
-    // Photos and files on those records (0183), their own switch (coordinator, 4 Nov 2026), on by default: off answers
+    // Photos and files on those records (0187), their own switch (coordinator, 4 Nov 2026), on by default: off answers
     // the upload routes' plain 404, leaves documents empty and the records answer's patientEntryFiles flag out, and no
-    // chat reads the files. Text entries are unaffected. This image needs 0183 applied, or 'false', and the website whose
+    // chat reads the files. Text entries are unaffected. This image needs 0187 applied, or 'false', and the website whose
     // chat reads the kind patient_entry_document live first (INTERFACE_CONTRACT.md section 60).
     PATIENT_ENTRY_FILES_ENABLED: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
   })

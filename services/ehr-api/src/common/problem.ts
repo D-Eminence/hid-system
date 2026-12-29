@@ -22,7 +22,7 @@ export interface ProblemDetails {
   errors?: readonly { field: string; code?: string; messages: readonly string[] }[];
 }
 
-/** An extra field of an answer: a value, or one flat object of values (0183's `document`). */
+/** An extra field of an answer: a value, or one flat object of values (0187's `document`). */
 export type ProblemExtension = string | number | boolean | Readonly<Record<string, string | number | boolean>>;
 
 export class DomainProblem extends HttpException {
@@ -33,7 +33,7 @@ export class DomainProblem extends HttpException {
     public readonly errors?: ProblemDetails['errors'],
     /** Extra fields the answer carries (EHR-C6: the existing draft's `draftId`); never a standard field. */
     public readonly extensions?: Readonly<Record<string, ProblemExtension>>,
-    /** Response headers the answer carries (0183: the Retry-After of the day's limit). */
+    /** Response headers the answer carries (0187: the Retry-After of the day's limit). */
     public readonly headers?: Readonly<Record<string, string>>,
   ) {
     super(detail, status);

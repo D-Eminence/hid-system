@@ -1853,7 +1853,7 @@ The server sets them from the record itself, never the model:
 
 | `origin` | Source kinds | `originLabel` (patient / staff) |
 |---|---|---|
-| `patient` | imported history recorded as patient provided, imported health profile, records the patient added (`patient_entry`, 0181, while `PATIENT_ENTRIES_ENABLED` is on) | "You added this" / "Added by the patient" |
+| `patient` | imported history recorded as patient provided, imported health profile, records the patient added (`patient_entry`, 0185, while `PATIENT_ENTRIES_ENABLED` is on) | "You added this" / "Added by the patient" |
 | `health_worker` | notes, encounters, diagnoses, prescriptions, investigations, vitals, released lab results, imported history recorded as provider authored | "Recorded by a health worker" |
 | `scanned_paper` | readable documents and imported files, and a clinical note imported from a scanned record | "From a scanned paper record" |
 | `health_id_profile` | the Health ID profile | "Your Health ID profile" / "The patient's Health ID profile" |
@@ -17503,10 +17503,10 @@ writes for every refusal of its guard, `auth.refusal.<action>` (for example
 `auth.refusal.lab.result.discussion.record.request`), within its rate limits. The event
 table is the clinical record of every mark and withdrawal.
 
-The patient's own Activity shows none of these until migration 0182 (a later
+The patient's own Activity shows none of these until migration 0186 (a later
 release): 0175's `identity.patient_self_access_log` picks the actions it
 shows by name, so until then a list, a mark and a withdrawal are in the audit
-trail only. From 0182 a clinician's list is a "viewed" entry, and a mark and
+trail only. From 0186 a clinician's list is a "viewed" entry, and a mark and
 its withdrawal have kinds of their own (section 59, "Inbox and Activity").
 
 Two sessions that meet (a mark or a withdrawal and the undo of a merge):
@@ -17521,11 +17521,11 @@ active mark, every gated result is hidden, and the finished-visit gate holds.
 The list then shows each such withdrawal as Health ID's, with the undo's
 words.
 
-## 58. Records patients add themselves (0181)
+## 58. Records patients add themselves (0185)
 
 Akos handover step 6 (owner decision 25 of 2026-11-01; D7: a record the
 patient removes is hidden everywhere and kept). Text only here: photos and
-files on these records are section 60 (0183). 0181 is unsigned until the owner
+files on these records are section 60 (0187). 0185 is unsigned until the owner
 signs its declaration.
 
 Switch: `PATIENT_ENTRIES_ENABLED` (ehr-api, default `true` since the owner's decision of 4 Nov 2026 after legal approval; production sets no key; `false` switches it off). While it is off:
@@ -17534,11 +17534,11 @@ Switch: `PATIENT_ENTRIES_ENABLED` (ehr-api, default `true` since the owner's dec
   `NOT_FOUND`) before authentication, CSRF, validation or audit, which the
   website reads as "not served";
 - `GET /api/v1/ehr/me/records` answers exactly its existing keys;
-- neither chat reads `ehr.patient_entries`, so the image may run before 0181
+- neither chat reads `ehr.patient_entries`, so the image may run before 0185
   is applied.
 
 Release order (required, because the switch is on by default and production
-sets no key, so it goes live the moment this ehr-api image ships): 0181 is
+sets no key, so it goes live the moment this ehr-api image ships): 0185 is
 applied first, then the health website release whose chat parser accepts the
 kind `patient_entry` (health#363) is live in production, and only then is
 this ehr-api image released. If this image has to ship before that website
@@ -17689,7 +17689,7 @@ A replay, a reused key and a removal of an entry that is not the patient's
 write nothing. The reads are audited by ehr-api as above (the patient's list
 as `ehr.patient.self.records.read`, the staff read as `ehr.record.read`).
 
-### Database (0181)
+### Database (0185)
 
 `ehr.patient_entries`, forced row-level security: the applier's own policy
 (the two commands) and a read policy of active entries in
@@ -17705,8 +17705,8 @@ table and EXECUTE on the commands, nothing else. The source-kind CHECK of
 removed record's vectors (ehr-api's `withdrawnPatientEntryChunksSql`) relies
 on row-level security showing only active entries; the suite runs it in both
 chats' transactions. The suite is
-`services/ehr-api/test/database/patient-entries.integration.sql`. 0181 has no
-down migration; `docs/MIGRATION_RUNBOOK.md`, "0181", says how to switch the
+`services/ehr-api/test/database/patient-entries.integration.sql`. 0185 has no
+down migration; `docs/MIGRATION_RUNBOOK.md`, "0185", says how to switch the
 feature off. It applies on 0001-0180. Its preconditions pin the bodies it
 relies on as measured for release 7 on 29 December 2026 (0178 was not in the
 chain yet), all as on 0103 except `identity.has_active_consent_grant`, which
@@ -17726,7 +17726,7 @@ With the switch on by default there is no separate switch-on step: releasing
 this ehr-api image is what turns it on. Each check below must hold before the
 image is released to production.
 
-1. The owner signs the 0181 declaration and it is applied.
+1. The owner signs the 0185 declaration and it is applied.
 2. Deploy order: the health website release whose two chat parsers accept the
    kind `patient_entry` (health#363) is live in production before this ehr-api
    image: the one that reads the answers and saved conversations
@@ -17745,11 +17745,11 @@ image is released to production.
    `PATIENT_ENTRIES_ENABLED=false` for ehr-api switches it off again, which
    hides the records everywhere and keeps them.
 
-## 59. Card links: a patient sends their card by email, opened with a one-time code (0182)
+## 59. Card links: a patient sends their card by email, opened with a one-time code (0186)
 
 Akos handover step 8 (the design and critique of 2026-11-04; the owner's
 answers of 2026-11-04, "all recommended"). On since the owner's decision of
-4 Nov 2026 after legal approval (NDPA, D13). 0182 is unsigned until the
+4 Nov 2026 after legal approval (NDPA, D13). 0186 is unsigned until the
 owner signs its declaration.
 
 Switch: `CARD_LINKS_ENABLED` in identity-api, ehr-api and notification-api,
@@ -17758,7 +17758,7 @@ key. `false` switches it off, and anything but exactly `false` reads as on.
 While it is `false` every route below answers a plain 404
 (`application/problem+json`, code `NOT_FOUND`) before authentication, CSRF,
 Turnstile, validation or audit; nothing is written or sent and the sweeper
-is idle, so an image may run on a database without 0182 only with
+is idle, so an image may run on a database without 0186 only with
 `CARD_LINKS_ENABLED=false`.
 
 Every answer is `Cache-Control: no-store`. Every refusal is
@@ -18018,7 +18018,7 @@ have been sent, and a `card_ended` with one is shown without it. A website
 that does not know an action or an actor leaves the event out and still shows
 the list, so the order of the website's release and this one is free here.
 
-0182 also gives the marks "discussed with the patient" (0180) their entries,
+0186 also gives the marks "discussed with the patient" (0180) their entries,
 two more actions with the usual keys and no other:
 
 ```
@@ -18034,14 +18034,14 @@ two more actions with the usual keys and no other:
 Neither says which test, which version or why a mark was taken back; those
 stay in Lab's record and the audit trail. A repeated request (a replay) makes
 no second entry. A clinician's read of the list of those results is a
-"viewed" entry, as any chart read is. Marks made before 0182 is applied show
+"viewed" entry, as any chart read is. Marks made before 0186 is applied show
 too, since the log is read from the audit trail. Two withdrawals make no
 entry: Health ID's own at the undo of a merge, which is written on the merged
 record (it has no login), and the owner-signed undo of 0180. A self-check in
 a one-person laboratory (0179) needs no action of its own: it is a "changed"
 entry, as any check is, and the facility's switch names no patient.
 
-### Database (0182)
+### Database (0186)
 
 `identity.card_shares`, `identity.card_share_codes`, `identity.card_share_views`,
 `identity.card_share_patient_emails` and `identity.card_share_address_blocks`,
@@ -18057,8 +18057,8 @@ login is deleted (the hint also from the patient's card-link notices). The
 keyed hash of an address whose owner pressed "Stop these emails" is kept
 longer, on its own and without the address, because the stop works by it; it
 stays until that person asks for card emails again
-(`docs/MIGRATION_RUNBOOK.md`, "0182"). The suite is
-`services/ehr-api/test/database/card-links.integration.sql`. 0182 has no down
+(`docs/MIGRATION_RUNBOOK.md`, "0186"). The suite is
+`services/ehr-api/test/database/card-links.integration.sql`. 0186 has no down
 migration.
 
 ### Switched on (the owner's decision of 4 Nov 2026, after legal approval)
@@ -18067,8 +18067,8 @@ migration.
    the processors (Amazon SES, Brevo, Cloudflare Turnstile, Sentry), and
    click and open tracking kept off on the SES configuration set and the
    Brevo account (the emails are plain text, so no link is rewritten).
-2. The owner signs the 0181 and 0182 declarations and both are applied, in
-   that order, before these images run; an image on a database without 0182
+2. The owner signs the 0185 and 0186 declarations and both are applied, in
+   that order, before these images run; an image on a database without 0186
    needs `CARD_LINKS_ENABLED=false` until it is.
 3. notification-api and ehr-api ship before identity-api, or with it:
    identity-api is the one that sends links. Behind an older
@@ -18083,11 +18083,11 @@ migration.
    ehr-api and identity-api. `CARD_LINKS_ENABLED=false` switches a service
    off (identity-api first, then ehr-api, then notification-api).
 
-## 60. Photos and files on the records patients add (0183)
+## 60. Photos and files on the records patients add (0187)
 
 The website's contract: health main `BACKEND-NEEDS.md` section 1,
-"Patient-added records, with photos and files". Built on 0181 (section 58): up
-to 5 files on a record of any kind, a scan or X-ray (`imaging`) included. 0183
+"Patient-added records, with photos and files". Built on 0185 (section 58): up
+to 5 files on a record of any kind, a scan or X-ray (`imaging`) included. 0187
 is unsigned until the owner signs its declaration.
 
 Switch: `PATIENT_ENTRY_FILES_ENABLED` (ehr-api, default `true`, the
@@ -18102,7 +18102,7 @@ served only while `PATIENT_ENTRIES_ENABLED` is on too. Text records (section
   record's `documents` is `[]`; the patient's list and the staff list the same;
 - no chat and no scanner route reads the new objects (a scan result for a
   patient's file is answered `Document not found`, as for an unknown key), so
-  the image may run before 0183 is applied. Switched on again, every file is
+  the image may run before 0187 is applied. Switched on again, every file is
   back, and the ones still waiting for a scan are on the scanner's work list.
 
 This switch is the files' own, in an incident too: the platform control
@@ -18188,7 +18188,7 @@ SHA-256 must be the declared ones, and the bytes the declared type's (JPEG
   403 reads as no object too: S3 answers that, not 404, for a missing key to a
   caller that may not list the bucket. ehr-api logs which it was (`Patient file
   not read in storage at the confirm`, `storageAnswer` `absent` or `refused`),
-  never the key or the name; `docs/MIGRATION_RUNBOOK.md`, "0183", says what a
+  never the key or the name; `docs/MIGRATION_RUNBOOK.md`, "0187", says what a
   run of `refused` means.
 - 409 `PATIENT_DOCUMENT_TYPE_MISMATCH`: the first bytes are not the declared
   type's ("This file isn't a JPEG, PNG or PDF.").
@@ -18291,7 +18291,7 @@ and consecutive reads by the same clinician there, each within 10 minutes of
 the next, are one entry. The patient's own uploads and the virus scan make no
 entry.
 
-### Database (0183)
+### Database (0187)
 
 `ehr.patient_entry_documents`, `ehr.patient_entry_document_scan_events`
 (append-only, bound to the confirmed version and SHA-256),
@@ -18303,7 +18303,7 @@ its reading in the patient's own session, of an available file). Files are
 never deleted and change only from initiated to uploaded. Patient commands
 `ehr.create_my_patient_entry_document_intent` and
 `ehr.complete_my_patient_entry_document` (fresh patient-self transaction,
-0181's advisory lock); scanner commands
+0185's advisory lock); scanner commands
 `ehr.resolve_patient_entry_document_scan_target`,
 `ehr.list_patient_entry_documents_awaiting_scan` and
 `ehr.append_patient_entry_document_scan_event` (EXECUTE for
@@ -18312,11 +18312,11 @@ never deleted and change only from initiated to uploaded. Patient commands
 The chunk tables' source-kind CHECK gains `patient_entry_document`. The suite
 is `services/ehr-api/test/database/patient-entry-documents.integration.sql`.
 The suite also runs the exact text of the chat's document query
-(`attachmentTextQuery('patient', true)`). 0183 has no down migration;
-`docs/MIGRATION_RUNBOOK.md`, "0183", says how to switch the files off. It
-applies on 0001-0181 (0182 comes before it and is not needed). Its
+(`attachmentTextQuery('patient', true)`). 0187 has no down migration;
+`docs/MIGRATION_RUNBOOK.md`, "0187", says how to switch the files off. It
+applies on 0001-0185 (0186 comes before it and is not needed). Its
 preconditions pin the bodies it relies on as measured for release 7 on 29
-December 2026 (0178 was not in the chain yet): 0181's two commands and guard,
+December 2026 (0178 was not in the chain yet): 0185's two commands and guard,
 the consent check as 0175 left it, with
 `identity.records_processing_direct_care_cover` (0108's) behind it, and
 otherwise the ones the file was first written on.
@@ -18327,7 +18327,7 @@ With both switches on by default, releasing this ehr-api image is what turns
 the files on. Each check below must hold before the image is released to
 production.
 
-1. 0181 is signed and applied, then the owner signs the 0183 declaration and
+1. 0185 is signed and applied, then the owner signs the 0187 declaration and
    it is applied.
 2. The health website release whose two chat parsers accept the kind
    `patient_entry_document` as well as `patient_entry` (section 58) is live in

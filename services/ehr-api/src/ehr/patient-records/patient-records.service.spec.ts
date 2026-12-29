@@ -7,7 +7,7 @@ import { ClinicalRepository } from '../shared/clinical.repository';
 import { PatientRecordsService } from './patient-records.service';
 import { decodePatientEntryCursor } from '../patient-entries/patient-entries.query';
 
-// PATIENT_ENTRIES_ENABLED (0181), off unless a test turns it on.
+// PATIENT_ENTRIES_ENABLED (0185), off unless a test turns it on.
 let mockEntriesEnabled = false;
 jest.mock('../patient-entries/patient-entries.flag', () => ({ patientEntriesEnabled: () => mockEntriesEnabled }));
 afterEach(() => { mockEntriesEnabled = false; });
@@ -115,7 +115,7 @@ describe('Owning EHR patient and emergency read boundary', () => {
     expect(recordWithClient).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
       action: 'ehr.patient.self.records.read', details: expect.objectContaining({ patientEntryCount: 50 }) }));
   });
-  describe('their photos and files (0183)', () => {
+  describe('their photos and files (0187)', () => {
     const saved = process.env.PATIENT_ENTRY_FILES_ENABLED;
     afterEach(() => {
       if (saved === undefined) delete process.env.PATIENT_ENTRY_FILES_ENABLED; else process.env.PATIENT_ENTRY_FILES_ENABLED = saved;

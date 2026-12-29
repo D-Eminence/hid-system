@@ -7,7 +7,7 @@ import { corsOptions } from './cors';
 
 // The CORS answer main.ts gives, through Nest's own CORS handling. Where the
 // page and the API are on different origins, every custom header the page sends
-// needs a preflight that names it: the card-link routes (0182) send X-Card-View
+// needs a preflight that names it: the card-link routes (0186) send X-Card-View
 // on GET view, POST end-view and GET records.
 const site = 'https://app.healthidentitydirectory.com';
 

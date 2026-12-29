@@ -30,7 +30,7 @@ export class PatientEvidenceService {
 
   async local(client:PoolClient,patientId:string):Promise<{records:Evidence[];complete:boolean}> {
     const records:Evidence[]=[];let kind='',id='';let complete=false;
-    // The records the patient added (0181) only while PATIENT_ENTRIES_ENABLED is on.
+    // The records the patient added (0185) only while PATIENT_ENTRIES_ENABLED is on.
     const query=evidenceQuery('patient',patientEntriesEnabled());
     for(let page=0;page<10;page++) {
       const rows=(await client.query(query,[patientId,kind,id])).rows;

@@ -261,7 +261,7 @@ describe('DocumentService.complete: a replayed complete', () => {
 // the isolated workload pool, and what downstream serves after a clean scan
 // under the detected type (owner decision D3).
 describe('DocumentService: the document scanner', () => {
-  // Staff documents alone, as before 0183: the patient files' dispatch is below.
+  // Staff documents alone, as before 0187: the patient files' dispatch is below.
   const savedFiles = process.env.PATIENT_ENTRY_FILES_ENABLED;
   beforeEach(() => { process.env.PATIENT_ENTRY_FILES_ENABLED = 'false'; });
   afterEach(() => {
@@ -407,7 +407,7 @@ describe('DocumentService: the document scanner', () => {
   });
 });
 
-describe('DocumentService: the scanner reaches the files patients add (0183)', () => {
+describe('DocumentService: the scanner reaches the files patients add (0187)', () => {
   const scanner = { subject: 'hid:staging:document-scanner', accountId: 'd0c5ca40-0105-4000-8000-000000000001' };
   const bucket = 'hid-staging-documents-a1b2c3';
   const storageKey = 'clinical/objects/5d1e2f3a-4b5c-4d6e-8f70-819203a4b5c6';
@@ -452,7 +452,7 @@ describe('DocumentService: the scanner reaches the files patients add (0183)', (
   const event = {
     documentId: fileId, objectVersionId, objectSha256Hex: sha256Hex, eventType: 'clean' as const,
     detectedMediaType: 'application/pdf', scannerEngine: 'aws-guardduty-malware-protection-s3', scannerVersion: '1.0',
-    idempotencyKey: 'gdmp-0183-0123456789abcdef0123456789abcdef0123456789',
+    idempotencyKey: 'gdmp-0187-0123456789abcdef0123456789abcdef0123456789',
   };
 
   it('resolves a key no staff document holds to the patient\'s file, in a second transaction, then sniffs it', async () => {
@@ -460,7 +460,7 @@ describe('DocumentService: the scanner reaches the files patients add (0183)', (
       'ehr.resolve_document_scan_target': () => { throw notFound(); },
       'ehr.resolve_patient_entry_document_scan_target': () => [fileRow],
     });
-    await expect(service.resolveScanTarget(target, scanner, 'gdmp-correlation-0183')).resolves.toStrictEqual({
+    await expect(service.resolveScanTarget(target, scanner, 'gdmp-correlation-0187')).resolves.toStrictEqual({
       documentId: fileId, objectVersionId, sha256Hex, status: 'uploaded', declaredMediaType: 'application/pdf',
       latestEventType: null, sniffResult: 'supported', sniffedMediaType: 'application/pdf',
     });
@@ -472,7 +472,7 @@ describe('DocumentService: the scanner reaches the files patients add (0183)', (
     const { service, transactions } = dispatchHarness({
       'ehr.resolve_document_scan_target': () => [{ ...fileRow, document_id: documentId }],
     });
-    await expect(service.resolveScanTarget(target, scanner, 'gdmp-correlation-0183')).resolves
+    await expect(service.resolveScanTarget(target, scanner, 'gdmp-correlation-0187')).resolves
       .toMatchObject({ documentId });
     expect(transactions).toEqual([['ehr.resolve_document_scan_target']]);
   });
@@ -482,7 +482,7 @@ describe('DocumentService: the scanner reaches the files patients add (0183)', (
       'ehr.resolve_document_scan_target': () => { throw notFound(); },
       'ehr.resolve_patient_entry_document_scan_target': () => { throw notFound(); },
     });
-    await expect(service.resolveScanTarget(target, scanner, 'gdmp-correlation-0183')).rejects
+    await expect(service.resolveScanTarget(target, scanner, 'gdmp-correlation-0187')).rejects
       .toMatchObject({ status: 404, code: 'DOCUMENT_NOT_FOUND' });
     expect(transactions).toHaveLength(2);
   });
@@ -494,16 +494,16 @@ describe('DocumentService: the scanner reaches the files patients add (0183)', (
         throw Object.assign(new Error('Document object scan has already reached a terminal result'), { code: '55000' });
       },
     });
-    await expect(service.recordScan(event, scanner, 'gdmp-correlation-0183')).rejects
+    await expect(service.recordScan(event, scanner, 'gdmp-correlation-0187')).rejects
       .toMatchObject({ status: 409, code: 'SCAN_ALREADY_TERMINAL' });
   });
 
   it('records a patient file\'s scan event with the bridge\'s values', async () => {
     const { service, transactions } = dispatchHarness({
       'ehr.append_document_scan_event': () => { throw notFound(); },
-      'ehr.append_patient_entry_document_scan_event': () => [{ event_id: 'event-0183' }],
+      'ehr.append_patient_entry_document_scan_event': () => [{ event_id: 'event-0187' }],
     });
-    await expect(service.recordScan(event, scanner, 'gdmp-correlation-0183')).resolves.toEqual({ eventId: 'event-0183' });
+    await expect(service.recordScan(event, scanner, 'gdmp-correlation-0187')).resolves.toEqual({ eventId: 'event-0187' });
     expect(transactions).toEqual([['ehr.append_document_scan_event'], ['ehr.append_patient_entry_document_scan_event']]);
   });
 
@@ -513,7 +513,7 @@ describe('DocumentService: the scanner reaches the files patients add (0183)', (
         throw Object.assign(new Error('Only an uploaded document can be scanned'), { code: '55000' });
       },
     });
-    await expect(service.recordScan(event, scanner, 'gdmp-correlation-0183')).rejects
+    await expect(service.recordScan(event, scanner, 'gdmp-correlation-0187')).rejects
       .toMatchObject({ status: 409, code: 'DOCUMENT_NOT_UPLOADED' });
     expect(transactions).toHaveLength(1);
   });
@@ -526,21 +526,21 @@ describe('DocumentService: the scanner reaches the files patients add (0183)', (
       'ehr.list_documents_awaiting_scan': () => [row('a-staff-1', '2026-11-01T09:00:00Z'), row('a-staff-2', '2026-11-03T09:00:00Z')],
       'ehr.list_patient_entry_documents_awaiting_scan': () => [row('b-file-1', '2026-11-02T09:00:00Z')],
     });
-    const answer = await service.listScanTargets({ olderThanSeconds: 900, limit: 2 }, scanner, 'gdmp-correlation-0183');
+    const answer = await service.listScanTargets({ olderThanSeconds: 900, limit: 2 }, scanner, 'gdmp-correlation-0187');
     expect(answer.items.map(item => item.documentId)).toEqual(['a-staff-1', 'b-file-1']);
     expect(transactions).toEqual([['ehr.list_documents_awaiting_scan', 'ehr.list_patient_entry_documents_awaiting_scan']]);
   });
 
   it.each([['PATIENT_ENTRY_FILES_ENABLED'], ['PATIENT_ENTRIES_ENABLED']])(
-    'with %s off, asks only the staff commands (this image then runs before 0183)', async (setting) => {
+    'with %s off, asks only the staff commands (this image then runs before 0187)', async (setting) => {
       process.env[setting] = 'false';
       const { service, transactions } = dispatchHarness({
         'ehr.resolve_document_scan_target': () => { throw notFound(); },
         'ehr.list_documents_awaiting_scan': () => [],
       });
-      await expect(service.resolveScanTarget(target, scanner, 'gdmp-correlation-0183')).rejects
+      await expect(service.resolveScanTarget(target, scanner, 'gdmp-correlation-0187')).rejects
         .toMatchObject({ status: 404, code: 'DOCUMENT_NOT_FOUND' });
-      await service.listScanTargets({ olderThanSeconds: 900, limit: 2 }, scanner, 'gdmp-correlation-0183');
+      await service.listScanTargets({ olderThanSeconds: 900, limit: 2 }, scanner, 'gdmp-correlation-0187');
       expect(transactions).toEqual([['ehr.resolve_document_scan_target'], ['ehr.list_documents_awaiting_scan']]);
     });
 });

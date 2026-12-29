@@ -7,7 +7,7 @@ const originalFetch = global.fetch;
 const plan = { primary: { provider: 'ses' }, fallback: null };
 
 // Synthetic values only.
-describe('NotificationOtpClient card-link emails (0182, E5 to E8)', () => {
+describe('NotificationOtpClient card-link emails (0186, E5 to E8)', () => {
   beforeEach(() => {
     Object.assign(process.env, {
       NODE_ENV: 'test', DATABASE_URL: 'postgresql://test:test@localhost/hid',

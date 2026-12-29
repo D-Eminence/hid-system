@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { Client } from 'pg';
 
-// The card-link commands (0182) take their locks in one order, the patient,
+// The card-link commands (0186) take their locks in one order, the patient,
 // the address, the links by id, then a link's view and codes, so two of them
 // at the same moment wait and never end in a deadlock (40P01). Two
 // connections against PostgreSQL with every migration applied and the runtime
@@ -14,7 +14,7 @@ const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const letters = (length: number) => Array.from({ length },
   () => ALPHABET[Math.floor(Math.random() * ALPHABET.length)]).join('');
 
-(url ? describe : describe.skip)('Card-link commands at the same moment on PostgreSQL (0182)', () => {
+(url ? describe : describe.skip)('Card-link commands at the same moment on PostgreSQL (0186)', () => {
   const clients: Client[] = [];
   let admin: Client;
   let holder: Client;

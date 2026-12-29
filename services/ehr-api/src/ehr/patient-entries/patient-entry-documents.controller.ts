@@ -7,7 +7,7 @@ import { CreatePatientEntryDocumentUploadDto } from './patient-entry-documents.d
 import { PatientEntryDocumentsService } from './patient-entry-documents.service';
 
 /**
- * Photos and files on the records patients add themselves (0183; health main
+ * Photos and files on the records patients add themselves (0187; health main
  * BACKEND-NEEDS.md section 1): ask for an upload link per file, PUT the bytes
  * to the link, confirm. A patient session only, with no facility. The list
  * comes with GET ehr/me/records (patientEntries[].documents). A clinician with

@@ -150,7 +150,7 @@ function get(headers: Record<string, string>): Promise<Answer> {
 const RECORD_KEYS = ['diagnoses', 'documents', 'encounters', 'encountersMore', 'healthProfile', 'importedHealthProfile',
   'importedRecords', 'importedRecordsMore', 'labRequests', 'limit', 'notes', 'notesMore', 'patientEntries', 'patientEntriesMore', 'prescriptions', 'scope', 'vitals'];
 
-describe('The card-link records read (0182) while CARD_LINKS_ENABLED is false (switched off)', () => {
+describe('The card-link records read (0186) while CARD_LINKS_ENABLED is false (switched off)', () => {
   it('answers the plain 404, before any guard or database', async () => {
     await start('false');
     const answer = await get({ cookie: COOKIE, 'x-card-view': VIEW_ID });
@@ -161,7 +161,7 @@ describe('The card-link records read (0182) while CARD_LINKS_ENABLED is false (s
   });
 });
 
-describe('The card-link records read (0182) while CARD_LINKS_ENABLED is unset (on by default since 4 Nov 2026)', () => {
+describe('The card-link records read (0186) while CARD_LINKS_ENABLED is unset (on by default since 4 Nov 2026)', () => {
   it('reads in a card-share transaction', async () => {
     await start(undefined);
     const answer = await get({ cookie: COOKIE, 'x-card-view': VIEW_ID });
@@ -171,7 +171,7 @@ describe('The card-link records read (0182) while CARD_LINKS_ENABLED is unset (o
   });
 });
 
-describe('The card-link records read (0182) while on', () => {
+describe('The card-link records read (0186) while on', () => {
   it('reads in a card-share transaction keyed by the SHA-256 of the view cookie, never a patient or staff session', async () => {
     await start('true');
     const answer = await get({ cookie: `${COOKIE}; hid_access=patient-session; hid_access_csrf=x`, 'x-card-view': VIEW_ID,

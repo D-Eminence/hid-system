@@ -32,7 +32,7 @@ import { ConsultationsModule } from './consultation/consultations.module';
 import { VisitQueueModule } from './worklist/visit-queue.module';
 // ORD-7 (0149): the medicine and lab-test lists.
 import { CatalogModule } from './catalog/catalog.module';
-// Records patients add themselves (0181), behind PATIENT_ENTRIES_ENABLED (on by default).
+// Records patients add themselves (0185), behind PATIENT_ENTRIES_ENABLED (on by default).
 import { PatientEntriesModule } from './patient-entries/patient-entries.module';
 import { CardShareModule } from './card-share/card-share.module';
 
@@ -70,7 +70,7 @@ import { OrderNoticesModule } from './order-notices/order-notices.module';
     AppointmentsModule,
     // ED-1 (0163, 0164): the emergency department board, behind ED_BOARD_ENABLED.
     EdBoardModule,
-    // Records patients add themselves (0181), behind PATIENT_ENTRIES_ENABLED.
+    // Records patients add themselves (0185), behind PATIENT_ENTRIES_ENABLED.
     PatientEntriesModule,
     CardShareModule,
   ],

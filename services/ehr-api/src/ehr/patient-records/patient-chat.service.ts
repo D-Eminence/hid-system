@@ -228,11 +228,11 @@ export class PatientChatService {
     const auth=await access.authorize(request);
     const currentKeys=records.map(r=>`${evidenceKey(r)}:${r.version}:${r.hash}`);
     const existing=await access.transaction(auth,request.correlationId,async client=>{
-      // Vectors of a record the patient removed (0181) go at this chat's next search, whatever else is
+      // Vectors of a record the patient removed (0185) go at this chat's next search, whatever else is
       // refreshed: the staff chat's, which the removal cannot reach, and any a search that overlapped
       // the removal wrote. Only while the setting is on: off, nothing names ehr.patient_entries.
       if(patientEntriesEnabled())await client.query(withdrawnPatientEntryChunksSql(access.chunksTable),[auth.patientId]);
-      // And of the files on such a record (0183), only while their own setting is on.
+      // And of the files on such a record (0187), only while their own setting is on.
       if(patientEntryFilesEnabled())await client.query(withdrawnPatientEntryDocumentChunksSql(access.chunksTable),[auth.patientId]);
       return (await client.query(
       `select source_kind,source_id,source_version,source_hash,chunk_no from ${access.chunksTable}
@@ -260,7 +260,7 @@ export class PatientChatService {
     if(patient)await this.purgePatientChunks(request,access,records,currentKeys,all,coverage);
     const vector=await this.bedrock.embed(question,signal);
     const current=await access.authorize(request);
-    // With a file the patient added (0183) in the snapshot, files take at most their share of the 12 pieces until every
+    // With a file the patient added (0187) in the snapshot, files take at most their share of the 12 pieces until every
     // other record's has its place; without one, the statement is as it was.
     const ranked=await access.transaction(current,request.correlationId,async client=>(await client.query(
       records.some(r=>r.kind==='patient_entry_document')?nearestChunksWithPatientFilesSql(access.chunksTable):

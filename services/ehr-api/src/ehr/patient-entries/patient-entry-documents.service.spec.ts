@@ -11,7 +11,7 @@ import type { ClinicalRepository } from '../shared/clinical.repository';
 import { attachPatientEntryDocuments, patientEntryItem } from './patient-entries.query';
 import { PatientEntryDocumentsService, leadingBytesMatch, normalizePatientDocument } from './patient-entry-documents.service';
 
-// Photos and files on the records patients add (0183). Synthetic values only.
+// Photos and files on the records patients add (0187). Synthetic values only.
 const actor = { kind: 'patient', patientId: 'patient-id', accountId: 'account-id', subject: 'subject', sessionId: 'session-id' };
 const request = { actor, correlationId: 'patient-documents-test', header: () => undefined } as unknown as HidRequest;
 const ENTRY_ID = '22222222-2222-4222-8222-222222222222';

@@ -55,7 +55,7 @@ export const ACTIONS_BY_DEPLOYMENT: Readonly<Record<'staging' | 'production', Re
     'app.healthidentitydirectory.com': [
       'patient-login', 'patient-reset-start', 'staff-reset', 'legacy-recovery', 'patient-enrollment',
       'provider-enrollment', 'staff-invitation',
-      // Card links (0182): "Email me a code" on the receiver's page, /card on the patient site.
+      // Card links (0186): "Email me a code" on the receiver's page, /card on the patient site.
       'card-share-code',
     ],
     'healthidentitydirectory.com': ['book-demo', 'organization-application', 'organization-completion'],

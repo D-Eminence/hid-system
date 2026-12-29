@@ -1,4 +1,4 @@
--- 0182 Card links: a patient sends their Health ID card by email, and the
+-- 0186 Card links: a patient sends their Health ID card by email, and the
 -- person it goes to opens it with a one-time code (Akos handover step 8; the
 -- design and critique of 2026-11-04, the owner's answers of 2026-11-04 "all
 -- recommended"). ON BY DEFAULT since the owner's decision of 4 Nov 2026,
@@ -7,10 +7,10 @@
 -- a service off. The declaration is signed separately. Written on 0108 as
 -- 0118, before staging gave 0118 to outreach screening; numbers are given in
 -- release order at integration (hid-system#258), so it was renumbered to
--- 0182. It needs 0181 (records patients add themselves), whose table it
+-- 0186. It needs 0185 (records patients add themselves), whose table it
 -- reads. Every body, CHECK, policy, trigger and attribute it relies on was
 -- measured again on 29 December 2026 on the chain it follows, for release 7:
--- 0001-0177, 0179, 0180 and 0181 installed (0178 was not in it yet; it comes
+-- 0001-0177, 0179, 0180 and 0185 installed (0178 was not in it yet; it comes
 -- before this file, so every pin is checked again when it does). What
 -- 0109-0180 changed under it, and what this file does:
 --   - the patient's access log is 0175's body now (0132's found_in_
@@ -52,9 +52,9 @@
 --    and nothing is applied): 0001-0180 applied (0180's
 --    lab.result_discussion_events and 0175's identity.patient_record_ids are
 --    the marker: that they exist, never what they hold or do, which this file
---    does not use) and 0181 (ehr.create_my_patient_entry's body and the
+--    does not use) and 0185 (ehr.create_my_patient_entry's body and the
 --    patient_entries_read policy); nothing of this file exists (else 55000
---    "0182: already applied"); the bodies the new ones call or rely on are
+--    "0186: already applied"); the bodies the new ones call or rely on are
 --    byte for byte the ones measured on that chain
 --    (md5 of pg_proc.prosrc): identity.patient_self_session and
 --    identity.patient_account_deletion_due (0096),
@@ -82,7 +82,7 @@
 --    under them, the inbox CHECKs the new codes pass (0037), the audit.events
 --    CHECKs the new rows pass (0064) with the authority trigger, the policy
 --    set of the eleven EHR tables that get a card-link read policy (29
---    policies: 0030, 0061, 0062, 0094, 0113, 0131, 0145, 0181) and the two
+--    policies: 0030, 0061, 0062, 0094, 0113, 0131, 0145, 0185) and the two
 --    triggers on auth.accounts (0096, 0097) (55000 as above).
 -- 2. Tables, each with row-level security forced, one policy for its owner
 --    and no grant (only the SECURITY DEFINER commands touch them), never
@@ -156,7 +156,7 @@
 --       information is ehr-api's to keep, which selects no other column;
 --    e. the applying role's only, no runtime's: remove_card_share_address_
 --       block, by a link's reference, to undo a stop at the request of the
---       address's owner (docs/MIGRATION_RUNBOOK.md, "0182").
+--       address's owner (docs/MIGRATION_RUNBOOK.md, "0186").
 --    Every command that takes more than one lock takes them in one order: the
 --    patient's advisory lock, the address's, the links by id, the view, the
 --    code; the sweeper takes only what is free (SKIP LOCKED). So a page's
@@ -195,7 +195,7 @@
 --    EHR tables, copying the patient's own read: completed visits (the
 --    "Imported paper records" one only once it holds a signed note, 0113),
 --    signed or amended notes and their current revision, the imported history
---    (0061, 0062), and active patient entries (0181) for "Card and records"; the
+--    (0061, 0062), and active patient entries (0185) for "Card and records"; the
 --    patient-reported health information (0094) for both scopes. No existing
 --    policy or function body of those tables changes.
 --
@@ -207,19 +207,19 @@
 -- chart read and write of those eleven tables wait for the apply; reads of
 -- identity.patients and auth.accounts, audit writes and the inbox do not. An
 -- attempt that finds one of them busy gives back what it took and is made
--- again after 10 ms, 500 times (about 5 seconds), then 55P03 "0182: ...
+-- again after 10 ms, 500 times (about 5 seconds), then 55P03 "0186: ...
 -- stayed busy for 5 seconds; nothing applied; run the release again at a
 -- quieter time". When this transaction already holds an earlier migration's
 -- locks that stop other sessions (the runner's dry run of every pending
 -- file; this file's own temporary table aside), one attempt and no sleep:
--- 55P03 "0182: ... so it does not wait; nothing applied; ...". Both are the
+-- 55P03 "0186: ... so it does not wait; nothing applied; ...". Both are the
 -- runner's busy refusal, so a dry run rolls back and tries again
 -- (dry-run-attempts.mjs). Until 28 December 2026 this file took the eleven
 -- EHR tables last, in a second wait while it held auth.accounts and
 -- identity.patients, and printed CHECKs before any lock; one attempt up front
 -- holds nothing while it waits and refuses before anything is changed, as
 -- the files since 0128 do.
--- Measured on copies of a database with 0001-0171 and 0181 installed, on
+-- Measured on copies of a database with 0001-0171 and 0185 installed, on
 -- PostgreSQL 16, once with a superuser applier and once with a NOSUPERUSER
 -- NOBYPASSRLS one, with the same answers. pg_locks before commit, on
 -- existing tables: SHARE ROW EXCLUSIVE on auth.accounts and
@@ -240,7 +240,7 @@
 -- website drop unknown Activity kinds. The new images touch the new objects
 -- while CARD_LINKS_ENABLED is on, which is the default, so they run before
 -- this migration only with CARD_LINKS_ENABLED=false. Applied migrations
--- 0001-0181 are immutable.
+-- 0001-0185 are immutable.
 --
 -- Undo: CARD_LINKS_ENABLED=false on identity-api, ehr-api and
 -- notification-api answers 404 on every route at once and stops the sweeper;
@@ -296,7 +296,7 @@ declare
   applier oid := (select oid from pg_roles where rolname = current_user);
 begin
   -- a. Prerequisites: 0001-0180 (that 0180's table and 0175's function exist)
-  -- and 0181 (its create command's body and read policy).
+  -- and 0185 (its create command's body and read policy).
   if to_regclass('lab.result_discussion_events') is null
      or to_regprocedure('identity.patient_record_ids(uuid)') is null
      or to_regclass('ehr.patient_entries') is null
@@ -311,7 +311,7 @@ begin
      or to_regclass('auth.accounts') is null or to_regclass('audit.events') is null
      or to_regclass('notification.inbox_items') is null
      or to_regprocedure('identity.patient_self_access_log(text,uuid,integer,timestamptz,bigint)') is null then
-    raise exception using errcode = '55000', message = '0182: 0001-0181 must be applied first';
+    raise exception using errcode = '55000', message = '0186: 0001-0185 must be applied first';
   end if;
   -- b. Not applied yet.
   if to_regclass('identity.card_shares') is not null
@@ -327,10 +327,10 @@ begin
                    and policy.polname like '%card_share%')
      or exists (select 1 from pg_proc proc join pg_namespace namespace on namespace.oid = proc.pronamespace
                  where namespace.nspname in ('identity', 'ehr') and proc.proname like '%card_share%') then
-    raise exception using errcode = '55000', message = '0182: already applied';
+    raise exception using errcode = '55000', message = '0186: already applied';
   end if;
   -- c. The bodies the new ones call or rely on, and the one section 5
-  -- replaces, as 0001-0181 left them.
+  -- replaces, as 0001-0185 left them.
   select string_agg(format('%s md5 %s', expected.proc, coalesce(md5(proc.prosrc), 'none (missing)')), '; ')
     into mismatch
     from (values
@@ -379,7 +379,7 @@ begin
   end if;
   if mismatch is not null then
     raise exception using errcode = '55000',
-      message = format('0182: an object this migration relies on differs from 0001-0181: %s', mismatch);
+      message = format('0186: an object this migration relies on differs from 0001-0185: %s', mismatch);
   end if;
   -- d. Privileges, never through a superuser's bypass (production's
   -- migrator has none).
@@ -423,12 +423,12 @@ begin
         from card_links_replaced replaced
        where replaced.proowner <> applier) missing;
   if mismatch is not null then
-    raise exception using errcode = '42501', message = format('0182: missing privileges: %s', mismatch);
+    raise exception using errcode = '42501', message = format('0186: missing privileges: %s', mismatch);
   end if;
   if (select count(*) from card_links_replaced) <> 1 then
-    raise exception using errcode = '55000', message = '0182: the replaced function was not recorded';
+    raise exception using errcode = '55000', message = '0186: the replaced function was not recorded';
   end if;
-  raise notice '0182: owners checked: %', (
+  raise notice '0186: owners checked: %', (
     select string_agg(format('%s=%s', owned.what, owned.owner), ', ' order by owned.what collate "C")
       from (select relation.oid::regclass::text as what, pg_get_userbyid(relation.relowner)::text as owner
               from pg_class relation
@@ -444,7 +444,7 @@ $$;
 -- (section 8's policies), audit.events and notification.inbox_items (their
 -- CHECKs are printed below, which opens them). The temporary table made above
 -- is this session's own, so it does not count as an earlier file's lock.
-do $lock0182$
+do $lock0186$
 declare
   attempt integer := 0;
   holding boolean := exists (
@@ -470,20 +470,20 @@ begin
     exception when lock_not_available then
       if holding then
         raise exception using errcode = '55P03',
-          message = '0182: auth.accounts, identity.patients, audit.events, notification.inbox_items or an EHR record table '
+          message = '0186: auth.accounts, identity.patients, audit.events, notification.inbox_items or an EHR record table '
             || 'is busy, and this transaction already holds an earlier migration''s locks, so it does not wait; '
             || 'nothing applied; run the release again at a quieter time';
       end if;
       if attempt >= 500 then
         raise exception using errcode = '55P03',
-          message = '0182: auth.accounts, identity.patients, audit.events, notification.inbox_items or an EHR record table '
+          message = '0186: auth.accounts, identity.patients, audit.events, notification.inbox_items or an EHR record table '
             || 'stayed busy for 5 seconds; nothing applied; run the release again at a quieter time';
       end if;
       perform pg_sleep(0.01);
     end;
   end loop;
 end
-$lock0182$;
+$lock0186$;
 
 -- 1b. Under the locks: the CHECKs the new rows pass, the policies of the
 -- eleven tables and the triggers on auth.accounts, as measured.
@@ -527,7 +527,7 @@ begin
     mismatch := 'the trigger audit_platform_authority';
   end if;
   -- b. The policy set of the eleven tables (29 policies, as 0030, 0061,
-  -- 0062, 0094, 0113, 0131, 0145 and 0181 left them). Ordered by collate "C", the order the
+  -- 0062, 0094, 0113, 0131, 0145 and 0185 left them). Ordered by collate "C", the order the
   -- pin was measured in, so the md5 does not follow the database's default
   -- collation (en_US.utf8 ignores underscores and puts
   -- imported_medical_records before imported_medical_record_versions).
@@ -558,7 +558,7 @@ begin
   end if;
   if mismatch is not null then
     raise exception using errcode = '55000',
-      message = format('0182: an object this migration relies on differs from 0001-0181: %s', mismatch);
+      message = format('0186: an object this migration relies on differs from 0001-0185: %s', mismatch);
   end if;
 end
 $$;
@@ -698,15 +698,15 @@ create unique index card_share_address_blocks_live_uq
   on identity.card_share_address_blocks (recipient_hmac) where removed_at is null;
 
 comment on table identity.card_shares is
-  '0182: a card link a patient sent by email. The address is encrypted and erased at the end; the hint and address HMAC are erased 12 months after the end, or at once when the login is deleted. Never deleted.';
+  '0186: a card link a patient sent by email. The address is encrypted and erased at the end; the hint and address HMAC are erased 12 months after the end, or at once when the login is deleted. Never deleted.';
 comment on table identity.card_share_codes is
-  '0182: one-time codes for a card link (keyed HMAC only), 10 minutes, 5 tries, single use, bound to the asking browser. Never deleted.';
+  '0186: one-time codes for a card link (keyed HMAC only), 10 minutes, 5 tries, single use, bound to the asking browser. Never deleted.';
 comment on table identity.card_share_views is
-  '0182: 30-minute read-only views of a card link (SHA-256 of the cookie secret only); at most one live view per link. Never deleted.';
+  '0186: 30-minute read-only views of a card link (SHA-256 of the cookie secret only); at most one live view per link. Never deleted.';
 comment on table identity.card_share_patient_emails is
-  '0182: the patient''s new-link and first-open-of-the-day emails and their delivery state. Never deleted.';
+  '0186: the patient''s new-link and first-open-of-the-day emails and their delivery state. Never deleted.';
 comment on table identity.card_share_address_blocks is
-  '0182: addresses (keyed HMAC only) that asked to stop card emails; kept until removed. Never deleted.';
+  '0186: addresses (keyed HMAC only) that asked to stop card emails; kept until removed. Never deleted.';
 
 -- Guards: identity fields never change; an end is final and erases the
 -- address; counters only grow; nothing is deleted or truncated.
@@ -2055,11 +2055,11 @@ begin
            case when event.action in ('identity.patient-merge.approve', 'identity.patient-merge.undo')
                  and event.details ->> 'replayed' = 'false'
              then event.details ->> 'record' end as merge_record,
-           -- Card links only (0182): why a link ended.
+           -- Card links only (0186): why a link ended.
            case when event.action = 'identity.card-share.replace' then 'replaced'
                 when event.action = 'identity.card-share.expire' then 'expired'
                 when event.action = 'identity.card-share.end' then event.details->>'reason' end as card_reason,
-           -- 0180's marks, shown since 0182: a replayed mark or withdrawal is not a second one.
+           -- 0180's marks, shown since 0186: a replayed mark or withdrawal is not a second one.
            case when event.action in ('lab.result.discussion.record', 'lab.result.discussion.withdraw')
              then event.details ->> 'replayed' end as discussion_replayed
       from audit.events event
@@ -2091,7 +2091,7 @@ begin
           and raw.merge_record = 'target' then 'records_merged_in'
         when raw.actor_type = 'staff' and raw.action = 'identity.patient-merge.undo'
           and raw.merge_record = 'target' then 'records_merge_undone'
-        -- Card links (0182): opens by the person the link went to, the
+        -- Card links (0186): opens by the person the link went to, the
         -- patient's sends, and every ending, the patient's (ended, replaced by
         -- a new link to the same address) and the system's (expired, a second
         -- lock, the address asked to stop, the patient can no longer share,
@@ -2239,7 +2239,7 @@ begin
 end
 $$;
 comment on function identity.patient_self_access_log(text,uuid,integer,timestamptz,bigint) is
-  '0093, 0132, 0138, 0175, 0182: who viewed or changed the live patient session''s record, newest first, from its successful audit events; since 0132 also each emergency search that found the patient (found_in_emergency_search, owner Q104), since 0138 each NIN a facility''s desk linked (nin_added, ID-6), since 0175 each merge of another record into this one and its undo (records_merged_in, records_merge_undone, ID-8b), and since 0182 the patient''s card links: sent, opened and ended (card_shared, card_opened, card_ended), each with the masked address while it is kept and the ending''s reason, and 0180''s marks: a test result marked as discussed with the patient and the mark taken back (result_discussed, result_discussion_withdrawn), without the test or the reason; no record contents.';
+  '0093, 0132, 0138, 0175, 0186: who viewed or changed the live patient session''s record, newest first, from its successful audit events; since 0132 also each emergency search that found the patient (found_in_emergency_search, owner Q104), since 0138 each NIN a facility''s desk linked (nin_added, ID-6), since 0175 each merge of another record into this one and its undo (records_merged_in, records_merge_undone, ID-8b), and since 0186 the patient''s card links: sent, opened and ended (card_shared, card_opened, card_ended), each with the masked address while it is kept and the ending''s reason, and 0180''s marks: a test result marked as discussed with the patient and the mark taken back (result_discussed, result_discussion_withdrawn), without the test or the reason; no record contents.';
 
 -- 6. Grants (here and in runtime-grants.sql).
 revoke all on function
@@ -2288,19 +2288,19 @@ end
 $$;
 
 comment on function identity.create_my_card_share(text,uuid,uuid,text,text,bytea,text,text,text,text,text,text,text) is
-  '0182: the patient sends a card link: created or replayed; the live link to the same address stays until the new one''s email is accepted; 2 a day emailed per address, 5 a day, 20 live; a link to a blocked or capped address is not emailed and is recorded ended (not_sent).';
+  '0186: the patient sends a card link: created or replayed; the live link to the same address stays until the new one''s email is accepted; 2 a day emailed per address, 5 a day, 20 live; a link to a blocked or capped address is not emailed and is recorded ended (not_sent).';
 comment on function identity.record_my_card_share_delivery(text,uuid,uuid,text,text,text) is
-  '0182: the new link''s email outcome: accepted ends the earlier link to the address (replaced) and returns its id; a definitive failure ends the new link (not_sent) and keeps the earlier; unknown changes nothing.';
+  '0186: the new link''s email outcome: accepted ends the earlier link to the address (replaced) and returns its id; a definitive failure ends the new link (not_sent) and keeps the earlier; unknown changes nothing.';
 comment on function identity.remove_card_share_address_block(text) is
-  '0182: undoes "Stop these emails" for the address of the link with this reference, when its owner asks (runbook, by hand, as the owner): removed, not_blocked or unknown.';
+  '0186: undoes "Stop these emails" for the address of the link with this reference, when its owner asks (runbook, by hand, as the owner): removed, not_blocked or unknown.';
 comment on function identity.issue_card_share_code(text,uuid,text,text,text,text) is
-  '0182: "Email me a code": issued, ended (unknown, ended or expired alike), locked or limited (1 a minute, 3 an hour, 6 a Lagos day).';
+  '0186: "Email me a code": issued, ended (unknown, ended or expired alike), locked or limited (1 a minute, 3 an hour, 6 a Lagos day).';
 comment on function identity.verify_card_share_code(text,text,text,uuid,text,text) is
-  '0182: "Open the card": opened (one 30-minute view), wrong, code_expired, locked (3 dead codes) or ended (unknown, ended, or a second lock).';
+  '0186: "Open the card": opened (one 30-minute view), wrong, code_expired, locked (3 dead codes) or ended (unknown, ended, or a second lock).';
 comment on function ehr.card_share_read_context(uuid,text) is
-  '0182: true only in a card-share transaction whose digest names a live view of this patient''s live link; records only under "Card and records".';
+  '0186: true only in a card-share transaction whose digest names a live view of this patient''s live link; records only under "Card and records".';
 comment on function ehr.card_share_view_context() is
-  '0182: the live card-link view of this transaction, audited as ehr.card-share.records.read; 55000 CARD_SHARE_VIEW_ENDED otherwise.';
+  '0186: the live card-link view of this transaction, audited as ehr.card-share.records.read; 55000 CARD_SHARE_VIEW_ENDED otherwise.';
 
 -- 7. Post-checks.
 do $$
@@ -2343,7 +2343,7 @@ begin
            (replaced.proowner, replaced.proacl::text, replaced.prolang, replaced.provolatile, replaced.prosecdef,
             replaced.proconfig::text, replaced.prorettype, replaced.proretset, replaced.proargnames::text,
             replaced.proallargtypes::text)
-        or md5(proc.prosrc) <> 'c96a7233fab221453a722c7f9cece707';
+        or md5(proc.prosrc) <> '1ee08bf8ae888475c05e2f2ecc89098e';
   end if;
   if mismatch is null
      and (select pg_get_triggerdef(trigger_row.oid) from pg_trigger trigger_row
@@ -2355,7 +2355,7 @@ begin
     mismatch := 'the trigger accounts_deleted_card_shares';
   end if;
   if mismatch is not null then
-    raise exception using errcode = '55000', message = format('0182: post-check failed: %s', mismatch);
+    raise exception using errcode = '55000', message = format('0186: post-check failed: %s', mismatch);
   end if;
 end
 $$;
@@ -2404,7 +2404,7 @@ begin
            from pg_policy policy
           where policy.polrelid = any (pg_temp.card_links_tables()) and policy.polname not like '%\_card\_share\_read')
         is distinct from '4c8c8145d3d18a723c8d421f183c84c5' then
-    raise exception using errcode = '55000', message = '0182: post-check failed: the read policies of the eleven EHR tables';
+    raise exception using errcode = '55000', message = '0186: post-check failed: the read policies of the eleven EHR tables';
   end if;
 end
 $$;

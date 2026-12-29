@@ -118,7 +118,7 @@ describe('GET /identity/me/access-log (0093; owner decision of 2026-10-28)', () 
       event({ action: 'patient-merge.approve' })], next: null })).toEqual({ events: [merged, undone], nextBefore: null });
   });
 
-  it('publishes a mark "discussed with the patient" and its withdrawal (0180, since 0182), never the test or the reason', () => {
+  it('publishes a mark "discussed with the patient" and its withdrawal (0180, since 0186), never the test or the reason', () => {
     const marked = event({ action: 'result_discussed' });
     const withdrawn = event({ id: '9b2c1d4e-0000-4000-8000-000000000003', action: 'result_discussion_withdrawn' });
     expect(publishAccessLog({ events: [{ ...marked, resultId: 'never', test: 'never' },
@@ -127,7 +127,7 @@ describe('GET /identity/me/access-log (0093; owner decision of 2026-10-28)', () 
   });
 });
 
-describe('Card links in the access log (0182)', () => {
+describe('Card links in the access log (0186)', () => {
   const hint = 'd•••@gmail.com';
   // As identity.patient_self_access_log answers them: the link's masked address as actorName, whoever did it.
   const stored = (action: string, actorKind: string, overrides: Record<string, unknown> = {}) =>

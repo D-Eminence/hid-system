@@ -511,7 +511,7 @@ export class NotificationOtpClient {
   }
 
   /**
-   * E5 (0182): the card link, to the address the patient typed. The link
+   * E5 (0186): the card link, to the address the patient typed. The link
    * (notification-api builds it on this deployment's patient site) and the
    * reference only; never a name, Health ID, label or code. Keyed
    * card-share:<link>. An older notification-api answers 404, a non-send. As
@@ -532,7 +532,7 @@ export class NotificationOtpClient {
   }
 
   /**
-   * E6 (0182): the one-time code, to the same address; never the card link. Keyed card-share-code:<code>. As every
+   * E6 (0186): the one-time code, to the same address; never the card link. Keyed card-share-code:<code>. As every
    * code: without a delivery plan or a workload token nothing is sent and the outcome is definitive_failure, which
    * ends the code (identity.record_card_share_code_delivery).
    */
@@ -547,7 +547,7 @@ export class NotificationOtpClient {
     }, OTP_TIMEOUT_MS);
   }
 
-  /** E7 (0182): to the patient, the first open of a link each Lagos day. Keyed card-share-email:<row>. */
+  /** E7 (0186): to the patient, the first open of a link each Lagos day. Keyed card-share-email:<row>. */
   async deliverCardShareOpened(input: {
     emailId: string; recipient: string; reference: string; openedAt: Date; correlationId: string;
   }): Promise<{ outcome: OtpDeliveryOutcome; provider?: string; safeCode?: string }> {
@@ -560,7 +560,7 @@ export class NotificationOtpClient {
   }
 
   /**
-   * E8 (0182): to the patient, every new link: the masked address, reference and end, and whether the link
+   * E8 (0186): to the patient, every new link: the masked address, reference and end, and whether the link
    * was emailed. Keyed card-share-email:<row>.
    */
   async deliverCardShareCreated(input: {

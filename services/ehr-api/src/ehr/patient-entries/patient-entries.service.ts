@@ -37,7 +37,7 @@ export interface WithdrawnPatientEntry {
   replayed: boolean;
 }
 
-/** Every control character and Unicode's line and paragraph separators; a title, a place and a file's name (0183) are one line. */
+/** Every control character and Unicode's line and paragraph separators; a title, a place and a file's name (0187) are one line. */
 export const ONE_LINE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u;
 /** Control characters other than the newline (notes). */
 const PLAIN_TEXT = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/u;
@@ -153,7 +153,7 @@ function databaseProblem(error: unknown): unknown {
 }
 
 /**
- * Records patients add themselves, text only (0181; Akos handover step 6).
+ * Records patients add themselves, text only (0185; Akos handover step 6).
  * The patient adds and withdraws their own records in a fresh patient-self
  * transaction (authorized by Identity, as GET ehr/me/records), through the
  * session-bound commands, which audit each write. A clinician reads them as
@@ -235,7 +235,7 @@ export class PatientEntriesService {
     const withFiles = patientEntryFilesEnabled();
     return this.database.withPatientTransaction(authorization, request.correlationId, async (client) => {
       const page = await readPatientEntries(client, authorization.patientId, position);
-      // Each record's confirmed files (0183), only while PATIENT_ENTRY_FILES_ENABLED is on.
+      // Each record's confirmed files (0187), only while PATIENT_ENTRY_FILES_ENABLED is on.
       if (withFiles) page.items = await attachPatientEntryDocuments(client, authorization.patientId, page.items);
       await this.audit.recordWithClient(client, {
         correlationId: request.correlationId, actorType: 'patient', actorSubject: actor.subject,
@@ -255,7 +255,7 @@ export class PatientEntriesService {
       action: 'ehr.record.read', resourceType: 'patient-entries', resourceId: patientId,
     }, async (client: PoolClient) => {
       const page = await readPatientEntries(client, patientId, position);
-      // The files' names, types and sizes (0183) under the same consent and audit row; their bytes only through
+      // The files' names, types and sizes (0187) under the same consent and audit row; their bytes only through
       // the logged download (PatientEntryDocumentsService.staffDownload).
       if (withFiles) page.items = await attachPatientEntryDocuments(client, patientId, page.items);
       return { value: page, details: { entryCount: page.items.length, more: page.more } };

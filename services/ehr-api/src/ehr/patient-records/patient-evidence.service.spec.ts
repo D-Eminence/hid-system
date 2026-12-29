@@ -4,7 +4,7 @@ import { PATIENT_EVIDENCE_QUERY } from './patient-evidence.query';
 import { NOT_CHECKED_LINE, RESULT_LINE, sourceView } from './patient-chat-safety';
 import { evidence } from './patient-evidence.types';
 
-// PATIENT_ENTRIES_ENABLED (0181), off unless a test turns it on.
+// PATIENT_ENTRIES_ENABLED (0185), off unless a test turns it on.
 let mockEntriesEnabled=false;
 jest.mock('../patient-entries/patient-entries.flag',()=>({patientEntriesEnabled:()=>mockEntriesEnabled}));
 afterEach(()=>{mockEntriesEnabled=false;});

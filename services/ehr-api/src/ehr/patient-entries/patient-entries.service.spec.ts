@@ -17,7 +17,7 @@ import { PatientEntriesEnabledGuard } from './patient-entries-enabled.guard';
 import { decodePatientEntryCursor, readPatientEntries } from './patient-entries.query';
 import { PatientEntriesService, lagosToday, normalizePatientEntry } from './patient-entries.service';
 
-// Records patients add themselves, text only (0181; Akos handover step 6).
+// Records patients add themselves, text only (0185; Akos handover step 6).
 // Synthetic values only.
 const actor = { kind: 'patient', patientId: 'patient-id', accountId: 'account-id', subject: 'subject', sessionId: 'session-id' };
 const request = { actor, correlationId: 'patient-entries-test', header: () => undefined } as unknown as HidRequest;
@@ -345,7 +345,7 @@ describe('Records patients add: removing', () => {
 });
 
 describe('Records patients add: reading', () => {
-  // The records alone, as 0181 serves them; their files (0183) are read in patient-entry-documents.service.spec.ts.
+  // The records alone, as 0185 serves them; their files (0187) are read in patient-entry-documents.service.spec.ts.
   const savedFiles = process.env.PATIENT_ENTRY_FILES_ENABLED;
   beforeEach(() => { process.env.PATIENT_ENTRY_FILES_ENABLED = 'false'; });
   afterEach(() => {

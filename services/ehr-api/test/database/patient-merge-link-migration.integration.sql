@@ -2,7 +2,7 @@
 -- 0175 (ID-8b): the migration file itself, run as written (psql \ir) the way
 -- the runner runs it inside its transaction. Rollback-only, apart from the
 -- dblink extension below. On a migrated database 0175 has run already:
---   0. a later file (0182, card links) builds the patient's access log from
+--   0. a later file (0186, card links) builds the patient's access log from
 --      0175's body and adds its own kinds: for this transaction that body is
 --      put back as 0175 left it, so every case runs on what 0175 made;
 --   1. busy refusals, first, before this transaction locks any table: each
@@ -197,9 +197,9 @@ begin
 end
 $$;
 
--- 0. A later file replaced one of the bodies 0175 leaves: 0182 (card links) builds the patient's access log from
--- 0175's and adds its own kinds. For this transaction that body is put back as 0175 left it (0182's text by the
--- exact reverse edits, checked by its md5, not compiled), so every case below runs on what 0175 made. Without 0182
+-- 0. A later file replaced one of the bodies 0175 leaves: 0186 (card links) builds the patient's access log from
+-- 0175's and adds its own kinds. For this transaction that body is put back as 0175 left it (0186's text by the
+-- exact reverse edits, checked by its md5, not compiled), so every case below runs on what 0175 made. Without 0186
 -- nothing is changed.
 create function pg_temp.access_log_of_0175() returns text language plpgsql set check_function_bodies = off as $$
 declare
@@ -219,16 +219,16 @@ begin
 $b$, $b$           event.facility_id,
 $b$),
     ($b$             then event.details ->> 'record' end as merge_record,
-           -- Card links only (0182): why a link ended.
+           -- Card links only (0186): why a link ended.
            case when event.action = 'identity.card-share.replace' then 'replaced'
                 when event.action = 'identity.card-share.expire' then 'expired'
                 when event.action = 'identity.card-share.end' then event.details->>'reason' end as card_reason,
-           -- 0180's marks, shown since 0182: a replayed mark or withdrawal is not a second one.
+           -- 0180's marks, shown since 0186: a replayed mark or withdrawal is not a second one.
            case when event.action in ('lab.result.discussion.record', 'lab.result.discussion.withdraw')
              then event.details ->> 'replayed' end as discussion_replayed
 $b$, $b$             then event.details ->> 'record' end as merge_record
 $b$),
-    ($b$        -- Card links (0182): opens by the person the link went to, the
+    ($b$        -- Card links (0186): opens by the person the link went to, the
         -- patient's sends, and every ending, the patient's (ended, replaced by
         -- a new link to the same address) and the system's (expired, a second
         -- lock, the address asked to stop, the patient can no longer share,

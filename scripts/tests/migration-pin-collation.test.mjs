@@ -13,7 +13,7 @@ import { readFile } from 'node:fs/promises';
 // pin refuses a correct database. Every ordered string_agg in these
 // migrations therefore orders by collate "C", the order the pins were
 // measured in, on every key.
-const pinned = ['0182_card_links.sql'];
+const pinned = ['0186_card_links.sql'];
 
 function orderedAggregates(sql) {
   const found = [];

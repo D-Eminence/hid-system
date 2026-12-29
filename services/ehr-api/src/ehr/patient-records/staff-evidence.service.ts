@@ -19,7 +19,7 @@ import { STAFF_SOURCE_PERMISSIONS, type StaffChatScope } from './staff-chat-scop
 // operation. The staff chat gets no patient-chat policy: it keeps refuted
 // diagnoses with their notes, request reasons, the correction reason, cancelled
 // items (labelled by their status), restricted documents, file names, and the
-// patient's name and date of birth. The records the patient added (0181) are
+// patient's name and date of birth. The records the patient added (0185) are
 // read only while PATIENT_ENTRIES_ENABLED is on (staffEvidenceQuery(true)).
 export { STAFF_EVIDENCE_QUERY };
 export const staffEvidenceQuery = (includePatientEntries: boolean) => evidenceQuery('staff', includePatientEntries);
@@ -115,7 +115,7 @@ export class StaffEvidenceService {
     // While the setting is off the records the patient added are not a kind
     // at all, so they never make the coverage incomplete.
     const withEntries = patientEntriesEnabled();
-    // The files the patient added (0183) are the patient chat's alone: never a staff kind.
+    // The files the patient added (0187) are the patient chat's alone: never a staff kind.
     const kinds = (Object.keys(STAFF_SOURCE_PERMISSIONS) as SourceKind[])
       .filter(kind => kind !== 'patient_entry_document' && (withEntries || kind !== 'patient_entry'));
     const allowed = kinds.filter(kind => scope.allows(kind));

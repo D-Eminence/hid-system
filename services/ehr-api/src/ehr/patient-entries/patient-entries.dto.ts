@@ -1,6 +1,6 @@
 import { IsArray, IsIn, IsOptional, IsString, Matches, MaxLength } from 'class-validator';
 
-/** The kinds of ehr.patient_entries (0181). imaging is a scan or X-ray, chosen on the website as "Scan or X-ray". */
+/** The kinds of ehr.patient_entries (0185). imaging is a scan or X-ray, chosen on the website as "Scan or X-ray". */
 export const PATIENT_ENTRY_KINDS = ['visit', 'test', 'imaging', 'medicine', 'diagnosis', 'vaccination', 'other'] as const;
 export type PatientEntryKind = typeof PATIENT_ENTRY_KINDS[number];
 
@@ -15,7 +15,7 @@ export const PATIENT_ENTRY_MESSAGES = {
 } as const;
 
 /**
- * POST ehr/me/patient-entries (0181). The shapes are checked here; the exact
+ * POST ehr/me/patient-entries (0185). The shapes are checked here; the exact
  * limits after trimming (PatientEntriesService, normalizePatientEntry: title
  * and place at most 160, notes at most 1000), as the health profile does. attachments and fileIds are declared so that a
  * non-empty list answers 422 PATIENT_ENTRY_FILES_NOT_READY, not the

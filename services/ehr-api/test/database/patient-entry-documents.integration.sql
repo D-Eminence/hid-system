@@ -1,5 +1,5 @@
 \set ON_ERROR_STOP on
--- Photos and files on the records patients add themselves (0183; health
+-- Photos and files on the records patients add themselves (0187; health
 -- main BACKEND-NEEDS.md section 1). Rollback-only; synthetic values only;
 -- uuid prefix e7. The patient commands run as hid_ehr_api_runtime, as ehr-api
 -- runs them; the scanner commands as hid_document_scanner (the scanner pool's
@@ -44,7 +44,7 @@
 --      table a new command locks has the owner's FOR ALL policy, and the
 --      locking commands ran above under this database's owner (which the
 --      suite names); the runtime cannot lock a file row. Both patient commands
---      take 0181's lock before they read the files.
+--      take 0185's lock before they read the files.
 --  10. Chat evidence: the chat's document query, as ehr-api sends it, answers
 --      a file with its record, after every other document;
 --      patient_entry_document is a source kind of both chunk
@@ -959,7 +959,7 @@ begin
   if (select count(*) from pg_constraint where conname = 'patient_evidence_chunks_source_kind_check'
         and conrelid in ('ehr.patient_evidence_chunks'::regclass, 'ehr.staff_evidence_chunks'::regclass)
         and convalidated and md5(pg_get_constraintdef(oid)) = 'bfbe0af8c372b45fc68a39cd3a4e4d28') <> 2 then
-    raise exception 'The chunk source-kind CHECKs are not 0183''s';
+    raise exception 'The chunk source-kind CHECKs are not 0187''s';
   end if;
 end $$;
 set local role hid_ehr_api_runtime;
@@ -1119,7 +1119,7 @@ begin
     (select rolsuper from pg_roles where rolname = owner_role), (select rolbypassrls from pg_roles where rolname = owner_role);
 end $$;
 
--- 9 (cont.) Both patient commands take 0181's lock for the patient before they
+-- 9 (cont.) Both patient commands take 0185's lock for the patient before they
 -- read the files, so two of one patient's uploads, confirms or removals never
 -- count, confirm or remove side by side (the limits hold with two at once).
 do $$

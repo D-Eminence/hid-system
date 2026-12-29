@@ -1,7 +1,7 @@
 import { IsBoolean, IsDateString, IsIn, IsObject, IsOptional, IsString, Matches, MaxLength } from 'class-validator';
 
 /**
- * The card-link emails (0182): fixed fields only, email only. Unknown fields
+ * The card-link emails (0186): fixed fields only, email only. Unknown fields
  * are refused by the global pipe, so no name, label, Health ID or free text
  * can reach an email, and E5 cannot carry a code nor E6 the link's token.
  */

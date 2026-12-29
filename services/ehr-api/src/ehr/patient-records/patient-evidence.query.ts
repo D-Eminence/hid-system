@@ -68,10 +68,10 @@ function replaceOnce(text: string, from: string, to: string): string {
 }
 const SELECT = 'select kind,id,version,title,recorded_at,effective_at,provenance,quality,fields,origin_hint from sources';
 const SELECT_WITH_PATIENT = 'select kind,id,version,title,recorded_at,effective_at,provenance,quality,fields,origin_hint,patient_id from sources';
-// The records the patient added themselves (0181), as one more branch, only
+// The records the patient added themselves (0185), as one more branch, only
 // while PATIENT_ENTRIES_ENABLED is on: while off the query is exactly what it
-// was before 0181 and never names ehr.patient_entries, so this image also runs
-// before 0181. Active entries only (0181's read policy says the same); a
+// was before 0185 and never names ehr.patient_entries, so this image also runs
+// before 0185. Active entries only (0185's read policy says the same); a
 // withdrawn one leaves the evidence, so saved answers citing it stop showing
 // and its vectors are never ranked. Both audiences read the same fields; the
 // staff permission filter ($4) and the patient-chat policy apply to it as to
@@ -151,7 +151,7 @@ export function evidenceQuery(audience: EvidenceAudience, includePatientEntries 
   q = replaceOnce(q, "(to_jsonb(v)-array['id','encounter_id','patient_id','facility_id','created_by','created_by_membership_id','created_at','updated_at','row_version','current_correction_no','status','status_changed_at'])", VITAL_FIELDS_SQL);
   return replaceOnce(q, SELECT, SELECT_WITH_PATIENT);
 }
-/** Params $1 patient id, $2/$3 keyset cursor. Without the records the patient added (0181). */
+/** Params $1 patient id, $2/$3 keyset cursor. Without the records the patient added (0185). */
 export const PATIENT_EVIDENCE_QUERY = evidenceQuery('patient');
 /**
  * Params $1 the chart patient, $2/$3 keyset cursor, $4 the source kinds the

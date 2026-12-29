@@ -1,6 +1,6 @@
 import { DatabaseService } from './database.service';
 
-// withCardShareTransaction (0182): the receiver's read sets only the view's
+// withCardShareTransaction (0186): the receiver's read sets only the view's
 // digest, the correlation id and purpose card-share, transaction-local, and
 // blanks every patient, account, session, facility and membership setting,
 // so ehr.card_share_read_context can never combine with another context. The
@@ -19,7 +19,7 @@ function setup() {
 }
 const digest = 'a'.repeat(64);
 
-describe('Card-share read transaction (0182)', () => {
+describe('Card-share read transaction (0186)', () => {
   it('sets only the three settings transaction-local, audits the view, then turns read only before the reads', async () => {
     const { service, query, release } = setup();
     const seen: unknown[] = [];

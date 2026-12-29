@@ -213,15 +213,15 @@ const acceptedMigrations = new Map([
   // "Discussed with the patient" (owner decisions Q24, Q28, Q31), booked as 0179 and renumbered 0180 for release 6 (#258,
   // 28 December 2026), unsigned.
   ['0180_lab_result_discussions.sql', 'e2b3cad8bfa753d6bd5a54d2a86e174b9d898726efdbafb795285bb7934652c9'],
-  // Records patients add themselves (Akos handover step 6), first written as 0116 and booked as 0181; re-measured for
+  // Records patients add themselves (Akos handover step 6), first written as 0116 and booked as 0185; re-measured for
   // release 7 on 0001-0180 without 0178, unsigned.
-  ['0181_patient_entries.sql', '5719f480a6d487b2e5d50d0a42fa98a3c31814eb8160edd2081bf642ad1ee0e1'],
-  // Card links (Akos handover step 8), first written as 0118 and booked as 0182 (it needs 0181; its access log is built
+  ['0185_patient_entries.sql', 'd5806a56f1db017b6fc94193f4fbdbfc8194948ebbe5e055470c85705cb1ebd5'],
+  // Card links (Akos handover step 8), first written as 0118 and booked as 0186 (it needs 0185; its access log is built
   // from 0175's body); re-measured for release 7, unsigned.
-  ['0182_card_links.sql', '56c2baa1bc1c97f5cd0c95e84f0be085e6355d1f86c2190aa9de9bf46d8dd821'],
-  // Photos and files on those records, first written as 0117 and booked as 0183 (it needs 0181, not 0182); re-measured for
+  ['0186_card_links.sql', '576b5b74b542ca0814b311e10fedee89170b2cfe75fedf166c667c947c320609'],
+  // Photos and files on those records, first written as 0117 and booked as 0187 (it needs 0185, not 0186); re-measured for
   // release 7, unsigned.
-  ['0183_patient_entry_documents.sql', '79829576c9db43111c5e655250198b707ce09021cf6fc7346f729eaab8c90e2d'],
+  ['0187_patient_entry_documents.sql', '7d4725cfbc22162d140f8c18e7c697aa6ebe7c28111cc2968d30ac2a0ac129fa'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

@@ -273,7 +273,7 @@ export class NotificationService {
     }, rawPlan);
   }
 
-  /** E5 (0182): the card link, built here on this deployment's patient site; plain text, the link only. */
+  /** E5 (0186): the card link, built here on this deployment's patient site; plain text, the link only. */
   deliverCardShareLink(input: { recipient: string; token: string; reference: string; expiresAt: Date; stopToken: string;
     idempotencyKey: string }, rawPlan?: unknown): Promise<DeliveryResult> {
     return this.deliver({
@@ -284,7 +284,7 @@ export class NotificationService {
     }, rawPlan);
   }
 
-  /** E6 (0182): the one-time code; plain text, never the card link. */
+  /** E6 (0186): the one-time code; plain text, never the card link. */
   deliverCardShareCode(input: { recipient: string; code: string; reference: string; stopToken: string;
     idempotencyKey: string }, rawPlan?: unknown): Promise<DeliveryResult> {
     return this.deliver({
@@ -295,7 +295,7 @@ export class NotificationService {
     }, rawPlan);
   }
 
-  /** E7 (0182): to the patient, the first open of a link each Lagos day. */
+  /** E7 (0186): to the patient, the first open of a link each Lagos day. */
   deliverCardShareOpened(input: { recipient: string; reference: string; openedAt: Date; idempotencyKey: string },
     rawPlan?: unknown): Promise<DeliveryResult> {
     return this.deliver({
@@ -305,7 +305,7 @@ export class NotificationService {
     }, rawPlan);
   }
 
-  /** E8 (0182): to the patient, every new link. */
+  /** E8 (0186): to the patient, every new link. */
   deliverCardShareCreated(input: { recipient: string; reference: string; recipientHint: string; expiresAt: Date;
     linkEmailed: boolean; idempotencyKey: string }, rawPlan?: unknown): Promise<DeliveryResult> {
     return this.deliver({
