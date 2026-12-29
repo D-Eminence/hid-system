@@ -14,7 +14,7 @@
  */
 
 import { KNOWN_BRANDS } from './known-brands';
-import { BRANDS, HOLDS_OR_BECOMES, MAKERS, MAKERS_THAT_ARE_WORDS, TWO_NAMES } from './medicine-names';
+import { BRANDS, HOLDS_OR_BECOMES, MAKERS, MAKERS_THAT_ARE_WORDS, MISSPELLINGS, SHORT_NAMES, TWO_NAMES } from './medicine-names';
 
 export type AllergySource = 'recorded' | 'patient_reported';
 export type AllergyMatchKind = 'same_medicine' | 'same_class' | 'cross_reactivity';
@@ -167,6 +167,9 @@ const CROSS_REACTIVE: readonly (readonly [ClassKey, ClassKey])[] = [
 /** The salicylates other than aspirin, by the word their names have: methyl, choline and bismuth (sub)salicylate. */
 const SALICYLATES = ['salicylate', 'salicylates', 'subsalicylate'];
 
+/** The bowel medicines that are salicylates in the body, under both names of the first. */
+const BOWEL_SALICYLATES = ['mesalazine', 'mesalamine', 'sulfasalazine'];
+
 /** Single medicines of which an allergy to one may be an allergy to the other: any word of the allergy, any of the medicine. */
 const RELATED_MEDICINES: readonly {
   allergy: readonly string[]; medicine: readonly string[]; allergicTo: string; name: string; what: string;
@@ -178,6 +181,12 @@ const RELATED_MEDICINES: readonly {
   { allergy: ['aspirin'], medicine: SALICYLATES, allergicTo: 'aspirin', name: 'salicylates',
     what: 'is, or contains, a salicylate' },
   { allergy: SALICYLATES, medicine: ['aspirin'], allergicTo: 'salicylates', name: 'aspirin', what: 'is, or contains, aspirin' },
+  // Their labels rule them out after an allergy to a salicylate. Not the other way round: that is for a pharmacist to say.
+  { allergy: ['aspirin', ...SALICYLATES], medicine: BOWEL_SALICYLATES, allergicTo: 'aspirin and other salicylates',
+    name: 'mesalazine and sulfasalazine', what: 'is, or contains, mesalazine or sulfasalazine' },
+  // The label of oxcarbazepine: of the patients who reacted to carbamazepine, about a quarter react to it too.
+  { allergy: ['carbamazepine'], medicine: ['oxcarbazepine'], allergicTo: 'carbamazepine', name: 'oxcarbazepine', what: 'is oxcarbazepine' },
+  { allergy: ['oxcarbazepine'], medicine: ['carbamazepine'], allergicTo: 'oxcarbazepine', name: 'carbamazepine', what: 'is carbamazepine' },
 ];
 
 /**
@@ -206,7 +215,8 @@ export const ALIASES: Readonly<Record<string, string>> = {
   'penbritin': 'ampicillin',
   'tazocin': 'piperacillin tazobactam',
   'zinnat': 'cefuroxime',
-  'rocephin': 'ceftriaxone',
+  // Some packs for the muscle have an ampoule of lidocaine (the register's own, 04-7302), as other brands in BRANDS do.
+  'rocephin': 'ceftriaxone lidocaine',
   'keflex': 'cefalexin',
   'cefalexin': 'cephalexin',
   'cephalexin': 'cefalexin',
@@ -273,7 +283,9 @@ const FILLER = new Set(['allergy', 'allergies', 'allergic', 'to', 'drug', 'drugs
   // Prefixes a hyphen splits off ("Anti-TB drugs", "Beta-lactam antibiotics", "Non-steroidal").
   'anti', 'non', 'beta', 'type',
   // Short for a form, and words that join others: "Vitamin C with zinc", "rash with swelling", "I cough", "itching at night".
-  'injections', 'tab', 'tabs', 'inj', 'with', 'after', 'for', 'in', 'on', 'at', 'i', 'my', 'me']);
+  'injections', 'tab', 'tabs', 'inj', 'with', 'after', 'for', 'in', 'on', 'at', 'i', 'my', 'me',
+  // One letter from Modecate, Reactine and Pergonal: "Penicillin - moderate reaction", "Reactive airway", "Personal history".
+  'moderate', 'reactive', 'personal']);
 /** The forms of a medicine, as NON_SPECIFIC has them. */
 const FORMS = new Set(['capsule', 'capsules', 'caps', 'caplet', 'caplets', 'syrup', 'suspension', 'solution', 'drops', 'drop',
   'cream', 'ointment', 'lotion', 'infusion', 'spray', 'inhaler', 'powder']);
@@ -362,11 +374,13 @@ export function normalizeMedicineText(value: string): string {
 
 /**
  * A text as the check reads it: normalized, and a strength written against a name parted from it, "Amoxil500" as "amoxil
- * 500". Milk of magnesia holds no milk, so it is read as magnesia; milk in any other name stays, as in "therapeutic milk".
+ * 500". "Vit K" is vitamin K. Milk of magnesia holds no milk, so it is read as magnesia; milk in any other name stays, as in
+ * "therapeutic milk".
  * Not in normalizeMedicineText: its words are stored with a prescriber's reason and compared with it later.
  */
 function readText(value: string): string {
-  return normalizeMedicineText(value).replace(/([a-z]{4,})(?=\d)/g, '$1 ').replace(/ milk of magnesia(?= )/g, ' magnesia');
+  return normalizeMedicineText(value).replace(/([a-z]{4,})(?=\d)/g, '$1 ').replace(/ milk of magnesia(?= )/g, ' magnesia')
+    .replace(/ vit(?= [a-ek]\d{0,2} )/g, ' vitamin');
 }
 
 /** "No known allergies", "NKDA", "none" and the like: never recorded as an allergy. */
@@ -456,7 +470,7 @@ interface TableName { words: readonly string[]; readAs: readonly string[] }
 const TABLE_NAMES: ReadonlyMap<string, readonly TableName[]> = (() => {
   const names = new Map<string, string[]>();
   const add = (name: string, readAs: readonly string[]) => names.set(name, [...names.get(name) ?? [], ...readAs]);
-  for (const [brand, medicines] of [...BRANDS, ...KNOWN_BRANDS]) add(brand, medicines.split(' + '));
+  for (const [name, medicines] of [...BRANDS, ...KNOWN_BRANDS, ...SHORT_NAMES, ...MISSPELLINGS]) add(name, medicines.split(' + '));
   for (const [medicine, other] of HOLDS_OR_BECOMES) add(medicine, [other]);
   for (const [first, ...others] of TWO_NAMES) {
     add(first, others.filter((other) => !other.includes(' ')));

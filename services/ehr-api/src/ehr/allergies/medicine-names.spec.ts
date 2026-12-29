@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { ALIASES, DRUG_CLASSES, matchAllergies, near, normalizeMedicineText, type AllergyForCheck, type AllergyMatchKind } from './allergy-match';
 import { KNOWN_BRAND_PAGES, KNOWN_BRAND_SOURCES, KNOWN_BRANDS } from './known-brands';
-import { BRANDS, HOLDS_OR_BECOMES, MAKERS, MAKERS_THAT_ARE_WORDS, TWO_NAMES } from './medicine-names';
+import { BRANDS, HOLDS_OR_BECOMES, MAKERS, MAKERS_THAT_ARE_WORDS, MISSPELLINGS, SHORT_NAMES, TWO_NAMES } from './medicine-names';
 
 const recorded = (substance: string): AllergyForCheck =>
   ({ source: 'recorded', id: '123e4567-e89b-42d3-a456-426614174010', substance, reaction: 'Rash', severity: 'moderate' });
@@ -86,7 +86,7 @@ describe('medicines with two official names', () => {
       ['Prednisolone 5 mg', 'Hydrocortisone'], ['Quinidine 200 mg', 'Quinine'],
       ['Noradrenaline 4 mg', 'Adrenaline'], ['Norepinephrine 4 mg', 'Epinephrine'], ['Ephedrine 30 mg', 'Epinephrine'],
       ['Cortisone 25 mg', 'Hydrocortisone'], ['Folic acid 5 mg', 'Leucovorin'], ['Vitamin D3 1000 IU', 'Vitamin K'],
-      ['Vitamin C 100 mg', 'Vitamin B1'], ['Sulfasalazine 500 mg', 'Aspirin'], ['Mebendazole 100 mg', 'Methimazole'],
+      ['Vitamin C 100 mg', 'Vitamin B1'], ['Mebendazole 100 mg', 'Methimazole'],
       ['Hyoscyamine 0.125 mg', 'Hyoscine'], ['Liothyronine 25 mcg', 'Thyroxine'], ['Esomeprazole 20 mg', 'Lansoprazole'],
     ] as const) {
       expect([medicine, allergy, kind(medicine, allergy)]).toEqual([medicine, allergy, undefined]);
@@ -124,6 +124,72 @@ describe('medicines that hold or become another', () => {
     // Two medicines that become the same one are the same to the patient; two that are only alike are not.
     expect(kind('Prednisone 5 mg', 'Methylprednisolone')).toBeUndefined();
     expect(kind('Theophylline 200 mg', 'Caffeine')).toBeUndefined();
+    // What the labels of the second medicine say, by the names people use.
+    expect(kind('Atarax 25 mg', 'Zyrtec')).toBe('same_medicine');
+    expect(kind('Mysoline 250 mg', 'Phenobarbitone')).toBe('same_medicine');
+    expect(kind('Lansoprazole 30 mg', 'Dexlansoprazole')).toBe('same_medicine');
+    expect(kind('Famvir 250 mg', 'Penciclovir')).toBe('same_medicine');
+  });
+});
+
+describe('short names and misspellings', () => {
+  const written = [...SHORT_NAMES, ...MISSPELLINGS].map(([name, medicines]): [string, string] => [name, medicines]);
+
+  it.each(written)('%s is read as %s, on both sides and in the patient\'s own text', (name, medicines) => {
+    for (const medicine of medicines.split(' + ')) {
+      expect([kind(`${name.toUpperCase()} 100 mg`, medicine), kind(`${medicine} 100 mg`, `${name}: rash`)]).toEqual(['same_medicine', 'same_medicine']);
+      expect(matchAllergies({ display: `${medicine} 100 mg` }, [reported(`dust, ${name}`)])[0]).toMatchObject({ matchKind: 'same_medicine', substance: name });
+    }
+    expect(kind(name, name)).toBe('same_medicine');
+  });
+
+  it.each([
+    ['Aspirin 75 mg', 'Asprin'], ['Ibuprofen 400 mg', 'Asprin'], ['Brufen 400 mg', 'Ibrufen'], ['Septrin 960 mg', 'Septrim'], ['Septrin 960 mg', 'Bactrin'],
+    ['Septrin 960 mg', 'Sulpher drugs'], ['Septrin 960 mg', 'Co-trim'], ['Fansidar', 'Fansida'], ['Maldox', 'Septrim'], ['Amoxil 500 mg', 'Amplicox'],
+    ['Metronidazole 400 mg', 'Flagil'], ['Panadol 500 mg', 'Panadole'], ['Lignocaine 2%', 'Xylocain'],
+    ['3TC tablet', '3TC'], ['Lamivudine 150 mg', '3TC'], ['TDF/3TC/DTG', 'Lamivudine'], ['TDF/3TC/DTG', 'Dolutegravir'], ['Tenofovir 300 mg', 'TDF'],
+    ['Retrovir', 'AZT'], ['Truvada', 'FTC'], ['Tivicay 50 mg', 'TLD'], ['5FU injection', '5-FU'], ['Fluorouracil 500 mg', '5FU'],
+    ['Amoxicillin 500 mg', 'PPF'], ['Septrin 960 mg', 'M&B 693'], ['Vitamin K 10 mg', 'Vit K'],
+  ])('%s warns against "%s"', (medicine, allergy) => {
+    expect(kind(medicine, allergy)).toBeDefined();
+    expect(matchAllergies({ display: medicine }, [reported(`${allergy} - rash`)])).toHaveLength(1);
+  });
+
+  it('has each of them once, in the check\'s own spelling and for medicines the tables have, and none that another list has', () => {
+    const names = written.map(([name]) => name);
+    expect(new Set(names).size).toBe(names.length);
+    expect(names.filter((name) => normalizeMedicineText(name).trim() !== name)).toEqual([]);
+    const medicines = new Set([...KNOWN_MEDICINES, ...KNOWN_BRANDS.flatMap(([, held]) => held.split(' + ')), 'fluorouracil', 'sulfur']);
+    expect(written.flatMap(([, held]) => held.split(' + ')).filter((medicine) => !medicines.has(medicine))).toEqual([]);
+    const others = new Set([...Object.keys(ALIASES), ...TWO_NAMES.flat(), ...HOLDS_OR_BECOMES.flat(), ...[...BRANDS, ...KNOWN_BRANDS].flatMap(([brand, held]) => [brand, ...held.split(' + ')]),
+      ...DRUG_CLASSES.flatMap((drugClass) => [...drugClass.classWords, ...drugClass.members])].map((name) => normalizeMedicineText(name).trim()));
+    expect(names.filter((name) => others.has(name) || (ORDINARY_WORDS.includes(name) || ALL_MAKERS.includes(name)))).toEqual([]);
+    expect(SHORT_NAMES.filter(([, , source]) => !(source.split(' ')[0]! in KNOWN_BRAND_SOURCES))).toEqual([]);
+  });
+
+  it('has no misspelling that is one letter from another medicine\'s name, but for "cotrimazole", which warns on both', () => {
+    const contents = new Map<string, string>([...Object.entries(ALIASES), ...[...BRANDS, ...KNOWN_BRANDS].map(([brand, held]): [string, string] => [brand, held])]);
+    for (const name of [...contents.values()].flatMap((held) => held.split(' + '))) if (!contents.has(name)) contents.set(name, name);
+    for (const name of [...TWO_NAMES.flat(), ...DRUG_CLASSES.flatMap((drugClass) => [...drugClass.classWords, ...drugClass.members])]) if (!contents.has(name)) contents.set(name, name);
+    const oneLetter = (a: string, b: string) => {
+      if (Math.abs(a.length - b.length) > 1) return false;
+      const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+      let at = 0;
+      while (at < short.length && short[at] === long[at]) at += 1;
+      return short.slice(short.length === long.length ? at + 1 : at) === long.slice(at + 1);
+    };
+    const alike = MISSPELLINGS.flatMap(([name, held]) => [...contents].filter(([other]) => oneLetter(name, other) && !kind(held, contents.get(other)!))
+      .map(([other]) => `${name} / ${other}`));
+    // Quixin is an eye drop abroad: levofloxacin.
+    expect(alike).toEqual(['cotrimazole / clotrimazole', 'quinin / quixin']);
+    expect([kind('Clotrimazole cream', 'Cotrimazole'), kind('Septrin 960 mg', 'Cotrimazole')]).toEqual(['same_medicine', 'same_medicine']);
+  });
+
+  it('leaves out short names that mean more than one thing, and a maker\'s name alone', () => {
+    for (const [medicine, allergy] of [['Isoniazid 300 mg', 'INH'], ['Ceftriaxone 1 g', 'CTX'], ['Coartem', 'AL'], ['Sulfapyridine 500 mg', 'M&B'],
+      ['Vitamin C 100 mg', 'Vit'], ['Vitamin C 100 mg', 'Vit K']] as const) {
+      expect([medicine, allergy, kind(medicine, allergy)]).toEqual([medicine, allergy, undefined]);
+    }
   });
 });
 
@@ -158,7 +224,7 @@ const KNOWN_MEDICINES = `
   rifampicin, rilpivirine, risperidone, ritonavir, roxithromycin, salbutamol, salicylate, salicylic, salmeterol,
   saxagliptin, secnidazole, serratiopeptidase, sitagliptin, sparfloxacin, streptomycin, sucralfate, sulbactam, sulfadiazine,
   sulfadoxine, sulfamerazine, sulfamethoxazole, sulfathiazole, sultamicillin, tazobactam, telmisartan, teneligliptin,
-  tenofovir, tenoxicam, terbinafine, terbutaline, tetracycline, tetryzoline, theophylline, tinidazole, tioconazole, tobramycin,
+  tenofovir, tenoxicam, terbinafine, terbutaline, tetracycline, tetryzoline, theophylline, tinidazole, tioconazole, tizanidine, tobramycin,
   tolnaftate, topiramate, tramadol, triamcinolone, trimethoprim, triprolidine, valproate, vildagliptin, voglibose,
   zidovudine, zofenopril`.replace(/\s+/g, ' ').trim().split(', ');
 
@@ -223,7 +289,8 @@ describe('brands of the national register', () => {
     for (const never of [new Set(ORDINARY_WORDS), new Set(ALL_MAKERS)]) {
       expect(brands.filter((brand) => brand.split(' ').every((word) => never.has(word) || /^\d+$/.test(word)))).toEqual([]);
     }
-    expect(brands.filter((brand) => brand.replace(/[^a-z]/g, '').length < 4)).toEqual([]);
+    // Three letters and the strength that belongs to the name: ibuprofen.
+    expect(brands.filter((brand) => brand.replace(/[^a-z]/g, '').length < 4)).toEqual(['ebu 200', 'ebu 400']);
   });
 
   it('holds only medicines the check knows, each under its first name', () => {
@@ -268,6 +335,18 @@ describe('brands of the national register', () => {
     // No registration number in the register, and other names of its list.
     ['Glamentin 625mg', 'Augmentin'], ['Avocomb', 'Zidovudine'], ['Wosan mouth wash', 'Povidone iodine'],
     ['Savlon', 'Chlorhexidine'], ['Vixa Daytime', 'Guaifenesin'], ['Veelam', 'Pseudoephedrine'],
+    // Names that are read only as they stand on the box, because the first word means something else too, or is a maker.
+    ['Panda Caplets', 'Paracetamol'], ['Panda tablets', 'Panadol'], ['Rexall Tablet', 'Paracetamol'], ['Rexall Drops', 'Paracetamol'],
+    ['Bioraj Pain Powder', 'Aspirin'], ['Zac Tablet', 'Diclofenac'], ['Zac tablets', 'Voltaren'], ['Osteo Tablets', 'Diclofenac'],
+    ['GOZA Tablets', 'Diclofenac'], ['Baban Tablets', 'Diclofenac'], ['Kamal 50 mg Tablet', 'Diclofenac'], ['Panache Injection', 'Ketorolac'],
+    ['EBU 200 Tablets', 'Ibuprofen'], ['Ebu 400mg', 'Brufen'], ['Protégé Capsules', 'Piroxicam'], ['Libre Plus Tablet', 'Aceclofenac'],
+    ['KFC-P Injection', 'Pentazocine'], ['ACD 500 Tablet', 'Paracetamol'], ['Daga 500 mg Tablet', 'Paracetamol'], ['Mantra Drops', 'Paracetamol'],
+    ['G.G. Mol Injection', 'Paracetamol'], ['Mujid Tablet', 'Artemether'], ['Mujid Tablet', 'Coartem'], ['Nickgrace 80 mg Tablets', 'Lumefantrine'],
+    ['Lever 30 Injection', 'Artesunate'], ['Dorglory 500 mg Tablet', 'Azithromycin'], ['Clor 250 Capsules', 'Chloramphenicol'],
+    ['Erythr Powder for Oral Suspension', 'Erythromycin'], ['Krishat Oxytetracycline', 'Tetracycline'], ['Krishat Oxytetracycline', 'Oxytetracycline'],
+    ['BG Cream', 'Gentamicin'], ['Maureen Cream', 'Gentamicin'], ['Dermacol Cream', 'Gentamicin'], ['3-Xon Cream', 'Neomycin'],
+    ['Defacto Cream', 'Neomycin'], ['3K Cream', 'Neomycin'], ['3-Beta Cream', 'Neomycin'], ['AGB-Cream', 'Neomycin'],
+    ['Mcforis Ketoconazole Cream', 'Neomycin'], ['Jagsol Cream', 'Diclofenac'], ['Pain Doctor Cream', 'Methyl salicylate'],
   ])('%s and %s warn on each other', (one, other) => {
     expect([kind(one, other), kind(other, one)]).toEqual(['same_medicine', 'same_medicine']);
     expect(matchAllergies({ display: other }, [reported(`eggs, ${one}`)])[0]).toMatchObject({ substance: one });
@@ -329,6 +408,8 @@ describe('brands of the national register', () => {
     // Forms of insulin are not words of the table.
     ['Aspirin soluble 300 mg', 'Mixtard'], ['Paracetamol soluble tablets', 'Actrapid'], ['Mixtard', 'Soluble aspirin'],
     ['Bro-Zedex', 'Dextromethorphan'],
+    // A first word that is no name alone.
+    ['Diclofenac 50 mg', 'Osteo arthritis'], ['Artemether injection', 'Mujid'], ['Artesunate injection', 'Lever'],
     // Words that also mean something else.
     ['Piriton 4 mg', 'Unknown allergin'], ['Isoflurane Piramal 250 ml', 'P-Alaxin'], 
     // Two brands with nothing in common.
@@ -344,8 +425,10 @@ describe('brands of the national register', () => {
       'Dexcom sensor', 'Accu-Chek strips', 'Foley catheter', 'Contact lenses', 'Hair dye', 'Perfume', 'Smoke'];
     const taken = medicines.flatMap((display) => matchAllergies({ display }, words.map(recorded))
       .map((match) => `${display} / ${match.substance}`));
-    // "Relief" stays a word that counts: only these brands have it, and "pain relief tablets" may be the allergy.
-    expect(taken).toEqual(['krishat relief 5 mg / Pain relief patches', 'avro allergy relief plus 5 mg / Pain relief patches']);
+    // "Relief" stays a word that counts: only these brands have it, and "pain relief tablets" may be the allergy. "Libre" is
+    // the very name of a painkiller of the register, and of a sensor.
+    expect(taken).toEqual(['libre plus tablet 5 mg / Freestyle Libre 2 sensor', 'libre plus tablets 5 mg / Freestyle Libre 2 sensor',
+      'krishat relief 5 mg / Pain relief patches', 'avro allergy relief plus 5 mg / Pain relief patches']);
     const common = ['Paracetamol 500 mg', 'Amoxicillin 500 mg', 'Artemether 80 mg + lumefantrine 480 mg', 'Metformin 500 mg',
       'Diclofenac 50 mg', 'Metronidazole 400 mg', 'Insulin glargine', 'Hydrocortisone cream', 'Clotrimazole pessary'];
     expect(common.flatMap((display) => matchAllergies({ display }, words.map(recorded)))).toEqual([]);
@@ -410,8 +493,15 @@ describe('well-known brands from other sources', () => {
     for (const name of contents.keys()) for (const shape of shapesOf(name)) shapes.set(shape, (shapes.get(shape) ?? new Set()).add(name));
     const alike = KNOWN_BRANDS.flatMap(([brand]) => [...new Set([...shapesOf(brand)].flatMap((shape) => [...shapes.get(shape)!]))]
       .filter((name) => name !== brand && !kind(contents.get(brand)!, contents.get(name)!)).map((name) => `${brand} / ${name}`));
-    // Parts of a medicine's name that are no medicine: benzyl benzoate.
-    expect(alike).toEqual(['bentyl / benzyl']);
+    expect(alike.sort()).toEqual([
+      // Parts of a medicine's name that are no medicine: benzyl benzoate.
+      'bentyl / benzyl',
+      // Brands of an antibiotic, a painkiller, a malaria medicine or a local anaesthetic, and Zantac. Without the row the brand
+      // itself, spelled right, gives no warning; with it only a slip of the pen gives a wrong one. No other name comes in this way.
+      'ceftin / cetin', 'ceptaz / centaz', 'exocin / exotin', 'geopen / geofen', 'hedex / zedex', 'lodine / iodine', 'minocin / micocin',
+      'ospen / espen', 'ospen / osven', 'riamet / diamet', 'surgam / sugam', 'toradol / tradol', 'ultracef / ultracet', 'ultracet / ultracef',
+      'zantac / zanac', 'zitromax / vitromax', 'zydol / zadol',
+    ].sort());
   });
 
   it('writes every medicine under its first name, in order, and none in two spellings', () => {
@@ -459,6 +549,30 @@ describe('well-known brands from other sources', () => {
     ['Furadantin 100mg', 'Nitrofurantoin'], ['Dalacine', 'Clindamycin'], ['Solu-Medrol', 'Methylprednisolone'], ['Entero-Vioform', 'Clioquinol'],
     // Other contents in another country: both.
     ['Benadryl', 'Diphenhydramine'], ['Benadryl', 'Cetirizine'], ['Theraflu', 'Phenylephrine'],
+    ['Veganin', 'Aspirin'], ['Veganin', 'Codeine'], ['Phensedyl', 'Ephedrine'], ['Mycolog', 'Neomycin'], ['Mycolog', 'Gramicidin'],
+    ['Panadol Cold & Flu Night', 'Piriton'], ['Panadol Cold', 'Dextromethorphan'], ['Alka-Seltzer Plus', 'Paracetamol'], ['Alka-Seltzer Plus', 'Aspirin'],
+    ['Terra-Cortril', 'Polymyxin B'], ['Tantum Verde', 'Benzocaine'],
+    // A version of a brand with other contents.
+    ['Klacid Hp', 'Amoxil'], ['Klacid HP 7', 'Clarithromycin'], ['Prevpac', 'Amoxicillin'], ['HP-PAC', 'Amoxicillin'], ['Buscopan Plus', 'Panadol'],
+    ['Buscopan Plus', 'Hyoscine butylbromide'], ['Darvon Compound-65', 'Aspirin'], ['Talwin Compound', 'Aspirin'], ['Prevacid NapraPAC', 'Naproxen'],
+    ['Lemsip Max All Day', 'Ibuprofen'], ['Solpadeine Migraine', 'Ibuprofen'], ['Tylenol No. 3', 'Codeine'], ['Tylenol #3', 'Codeine'],
+    ['Tylenol PM', 'Diphenhydramine'], ['Advil PM', 'Benadryl'], ['Aleve PM', 'Diphenhydramine'], ['Pred-G', 'Gentamicin'],
+    ['Neosporin Plus Pain Relief', 'Pramocaine'], ['Mucinex Cold & Flu', 'Paracetamol'], ['Mucinex DS', 'Naproxen'], ['Mucinex Fast-Max', 'Paracetamol'],
+    ['Sudafed PE Head Congestion', 'Ibuprofen'], ['Sudafed Sinus', 'Naproxen'], ['Benadryl Allergy Sinus', 'Paracetamol'], ['Actifed Plus', 'Paracetamol'],
+    ['Vicks Sinex Pressure', 'Paracetamol'], ['Tantum Verde Gola', 'Flurbiprofen'], ['Strepsils Orange Zuckerfrei', 'Flurbiprofen'],
+    ['Fluimucil Antibiotic', 'Thiamphenicol'], ['Difflam Plus Anaesthetic', 'Lidocaine'], ['Brufen Plus', 'Codeine'], ['Panadol Duo', 'Ibuprofen'],
+    ['Robaxisal-C', 'Codeine'], ['Muscoril Dolore', 'Diclofenac'], ['Tramacet tablets', 'Tramadol'], ['Benylin Cold', 'Paracetamol'],
+    // In although one letter from another medicine's name.
+    ['Ospen', 'Phenoxymethylpenicillin'], ['Emla cream', 'Lidocaine'], ['Lodine 400 mg', 'Etodolac'], ['Riamet', 'Coartem'], ['Zitromax', 'Azithromycin'],
+    ['Minocin', 'Minocycline'], ['Zydol', 'Tramadol'], ['Hedex', 'Paracetamol'], ['Zantac', 'Ranitidine'], ['Zantac', 'Famotidine'], ['Toradol', 'Ketorolac'],
+    ['Ceftin', 'Cefuroxime'], ['Geopen', 'Carbenicillin'], ['Exocin', 'Ofloxacin'],
+    // Balms.
+    ['Aboniki Balm', 'Methyl salicylate'], ['Deep Heat', 'Methyl salicylate'], ['Robb Ointment', 'Methyl salicylate'],
+    // Older brands.
+    ['Flemoxin', 'Amoxicillin'], ['Moxipen', 'Amoxicillin'], ['Staphlipen', 'Flucloxacillin'], ['Flucloxin', 'Flucloxacillin'], ['Vidopen', 'Ampicillin'],
+    ['Amfipen', 'Ampicillin'], ['Distaquaine', 'Penicillin V'], ['Kelfizina', 'Metakelfin'], ['Lidaprim', 'Trimethoprim'], ['Dagenan', 'Sulfapyridine'],
+    ['Butacote', 'Phenylbutazone'], ['Proflex', 'Ibuprofen'], ['Histergan', 'Benadryl'], ['Secnidal', 'Secnidazole'], ['Triaxone', 'Rocephin'],
+    ['Novalgine', 'Novalgin'], ['Mirena', 'Levonorgestrel'],
   ])('%s and %s warn on each other', (one, other) => {
     expect([kind(one, other), kind(other, one)]).toEqual(['same_medicine', 'same_medicine']);
     expect(matchAllergies({ display: other }, [reported(`eggs, ${one}`)])[0]).toMatchObject({ substance: one });
@@ -475,7 +589,24 @@ describe('well-known brands from other sources', () => {
     expect([kind('Skinserv methylated spirit', 'Chlorhexidine'), kind('Skinserv antiseptic liquid', 'Chlorhexidine')]).toEqual([undefined, 'same_medicine']);
   });
 
+  it('reads a plain brand without what only another version of it holds', () => {
+    for (const [medicine, allergy] of [['Klacid 500 mg', 'Penicillin'], ['Buscopan 10 mg', 'Paracetamol'], ['Tylenol 500 mg', 'Codeine'],
+      ['Talwin injection', 'Aspirin'], ['Prevacid 30 mg', 'Naproxen'], ['Sudafed 60 mg', 'Ibuprofen'], ['Mucinex 600 mg', 'Paracetamol'],
+      ['Difflam', 'Lidocaine'], ['Fluimucil 600 mg', 'Thiamphenicol'], ['Actifed', 'Paracetamol'], ['Flomax 0.4 mg', 'Ibuprofen'],
+      ['Sudafed Sinus Congestion', 'Ibuprofen'], ['Salonpas', 'Lidocaine'], ['Paracetamol 500 mg', 'Buscopan']] as const) {
+      expect([medicine, allergy, kind(medicine, allergy)]).toEqual([medicine, allergy, undefined]);
+    }
+  });
+
   it('reads the class of a brand too', () => {
+    expect(kind('Klacid Hp', 'Penicillin')).toBe('same_class');
+    expect(kind('Penicillin V 250 mg', 'Ospen')).toBe('same_medicine');
+    expect(kind('Ospen 500', 'Penicillin')).toBe('same_class');
+    expect(kind('Lodine 400 mg', 'Aspirin')).toBe('same_class');
+    expect(kind('Sudafed Sinus', 'Aspirin')).toBe('same_class');
+    expect([kind('Aboniki Balm', 'Aspirin'), kind('Deep Heat', 'Aspirin'), kind('Robb Ointment', 'Aspirin')])
+      .toEqual(['cross_reactivity', 'cross_reactivity', 'cross_reactivity']);
+    expect(kind('Septrin 960 mg', 'Nixoderm')).toBeUndefined();
     expect(kind('Magnapen 500 mg', 'Penicillin')).toBe('same_class');
     expect(kind('Amalar', 'Septrin')).toBe('same_class');
     expect(kind('Ibuprofen 400 mg', 'Disprin')).toBe('same_class');
@@ -488,9 +619,10 @@ describe('well-known brands from other sources', () => {
   });
 
   it.each([
-    // Left out: one letter from another medicine's name, or a word.
-    ['Diclofenac 50 mg', 'Zantac'], ['Pethidine 50 mg', 'Dilantin'], ['Povidone iodine', 'Lodine'],
-    ['Pioglitazone 15 mg', 'Actos'], ['Methyl salicylate ointment', 'Deep heat in my chest'],
+    // One letter from another medicine's name is not that name, and neither is a word.
+    ['Diclofenac 50 mg', 'Zantac'], ['Zanac 50 mg', 'Zantac'], ['Pethidine 50 mg', 'Dilantin'], ['Povidone iodine', 'Lodine'], ['Lodine 400 mg', 'Iodine'],
+    ['Arteether injection', 'Emla'], ['Emal injection', 'Lidocaine'], ['Diamet 500 mg', 'Riamet'], ['Tradol 50 mg', 'Aspirin'],
+    ['Pioglitazone 15 mg', 'Actos'], ['Methyl salicylate ointment', 'Heat in my chest'], ['Methyl salicylate ointment', 'Robb'],
     // One word of a medicine's name is not that medicine.
     ['Benzyl benzoate lotion', 'Benzyl penicillin'], ['Benzyl benzoate lotion', 'Crystalline penicillin'],
     ['Benzoyl peroxide gel', 'Hydrogen peroxide'],
@@ -517,12 +649,14 @@ describe('the tables as a whole', () => {
   // the register or a textbook once more, then write the new number and sum here.
   it.each([
     ['TWO_NAMES', TWO_NAMES, 144, 'f5a73a8f4b3b3f725461deb5227057146c0d14236f891e5ec962c9494f047e01'],
-    ['HOLDS_OR_BECOMES', HOLDS_OR_BECOMES, 20, '2c64756f8e7c216ec53bb73109b88e437b700ca3f9b4b3711527bf0608db7f98'],
+    ['HOLDS_OR_BECOMES', HOLDS_OR_BECOMES, 24, 'b42318ebb4a29b4cb35f218d7f562175ec67e9a770195b999dc2fa80d9558acd'],
+    ['SHORT_NAMES', SHORT_NAMES, 10, 'eb708d73f730a34f25465e283f6297b207d19b1e3e9d4850252f3c7fc8b74fd6'],
+    ['MISSPELLINGS', MISSPELLINGS, 32, '3aeaf8cbf5bcc3c1840731156172a2f74bdb853f295b6b05112f1a340385c0ef'],
     ['MAKERS', MAKERS, 122, '5115427b6951b7c317d595f63f16fef2fb3361cdb5218ca111198a03f119bc3d'],
     ['MAKERS_THAT_ARE_WORDS', MAKERS_THAT_ARE_WORDS, 9, 'fa63cce45a00c535caf99b8633975aa84d6052b61de1c1fbbe02a0b9ebe1d9d8'],
-    ['BRANDS', BRANDS, 2621, 'deae78535814591031309c7303f5ed7a8659ca3fe121064762042756c9b17c80'],
-    ['KNOWN_BRANDS', KNOWN_BRANDS, 1981, '64d0efc03b974e51aaecde65c1317320b0fa198cba834d15b7540aea61b24f13'],
-    ['KNOWN_BRAND_PAGES', KNOWN_BRAND_PAGES, 31, '56f9c3d2a3c1cd7c7a77d75675fc6821ca04287975d343ae3abb5831d3ffdfd6'],
+    ['BRANDS', BRANDS, 2669, 'afc3e22db3241360391c757e8540c25be662ad53f2ffe6fec180437f4c0966ff'],
+    ['KNOWN_BRANDS', KNOWN_BRANDS, 2154, '746559c369cd09540f3dc9aa6f2f7ad9a5c7c6cbcc83836d059b08338915375f'],
+    ['KNOWN_BRAND_PAGES', KNOWN_BRAND_PAGES, 34, '61b525759a2c7be7de3cd798cb537f95f2446853483fcc6fd7f2f303430ccde1'],
   ] as const)('%s has not changed by a slip', (_name, table, rows, sum) => {
     expect([table.length, createHash('sha256').update(JSON.stringify(table)).digest('hex')]).toEqual([rows, sum]);
   });

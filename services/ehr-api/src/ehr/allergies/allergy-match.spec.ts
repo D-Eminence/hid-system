@@ -200,6 +200,29 @@ describe('allergy matching (0117)', () => {
     expect(matchAllergies({ display: 'Salicylic acid 2% ointment' }, [recorded('Aspirin')])).toEqual([]);
   });
 
+  it('warns of mesalazine and sulfasalazine after a reaction to aspirin or a salicylate, as a risk, but not the other way round', () => {
+    for (const display of ['Mesalazine 400 mg', 'Mesalamine 400 mg', 'Asacol 400 mg', 'Sulfasalazine 500 mg', 'Salazopyrin 500 mg']) {
+      for (const allergy of ['Aspirin', 'Vasoprin', 'Salicylates', 'Methyl salicylate rub']) {
+        const [match] = matchAllergies({ display }, [recorded(allergy)]);
+        expect([display, allergy, match?.matchKind, match?.className]).toEqual([display, allergy, 'cross_reactivity', 'mesalazine and sulfasalazine']);
+        expect(match?.message).toContain('Some people allergic to aspirin and other salicylates also react to mesalazine and sulfasalazine: a risk, not a certainty.');
+      }
+      expect(matchAllergies({ display }, [recorded('Ibuprofen')])).toEqual([]);
+      expect(matchAllergies({ display: 'Aspirin 75 mg' }, [recorded(display)])).toEqual([]);
+    }
+    expect(matchAllergies({ display: 'Salazopyrin 500 mg' }, [recorded('Septrin')])[0]).toMatchObject({ matchKind: 'same_class' });
+  });
+
+  it('warns of oxcarbazepine after a reaction to carbamazepine, and of carbamazepine after one to it, as a risk', () => {
+    for (const [display, allergy, name] of [['Oxcarbazepine 300 mg', 'Tegretol', 'oxcarbazepine'], ['Trileptal 300 mg', 'Carbamazepine', 'oxcarbazepine'],
+      ['Tegretol 200 mg', 'Oxcarbazepine', 'carbamazepine'], ['Carbamazepine 200 mg', 'Trileptal', 'carbamazepine']] as const) {
+      const [match] = matchAllergies({ display }, [recorded(allergy)]);
+      expect([display, allergy, match?.matchKind, match?.className]).toEqual([display, allergy, 'cross_reactivity', name]);
+      expect(match?.message).toContain(`also react to ${name}: a risk, not a certainty.`);
+    }
+    expect(matchAllergies({ display: 'Phenytoin 100 mg' }, [recorded('Oxcarbazepine')])).toEqual([]);
+  });
+
   it('recognises sulfonamide and NSAID names', () => {
     expect(matchAllergies({ display: 'SP 3 tablets (IPTp)' }, [recorded('Sulpha')])[0]).toMatchObject({ matchKind: 'same_class' });
     for (const display of ['TMP-SMX 960 mg', 'Cotrim 960 mg', 'Sulfacetamide eye drops', 'Sulfadimidine 500 mg']) {
@@ -232,6 +255,9 @@ describe('allergy matching (0117)', () => {
     same('Ampiclox 500 mg', 'Ampicillin');
     same('Ibuprofen 400 mg', 'Brufen');
     same('Ceftriaxone 1 g', 'Rocephin');
+    // The ampoule in some of its packs.
+    same('Rocephin 1 g for I.M. injection', 'Lidocaine');
+    same('Lignocaine 2%', 'Rocephin');
     same('Amoxicillin 500 mg', 'Augmentin');
     expect(matchAllergies({ display: 'Augmentin 625 mg' }, [recorded('Penicillin')])[0])
       .toMatchObject({ matchKind: 'same_class', className: 'penicillins' });
@@ -496,6 +522,7 @@ describe('allergy matching (0117)', () => {
       ['Benzyl benzoate lotion', 'Benzyl burned my child'],
       // A salt, a vitamin or a vaccine with its reaction.
       ['Vitamin K 10 mg', 'Vitamin K - collapse'], ['Vitamin K 10 mg', 'Vitamin K injection made me faint'],
+      ['Vitamin K 10 mg', 'Vit K: collapse'], ['Vit C 100 mg', 'Vitamin C'], ['Vitamin C 100 mg', 'Vit C'],
       ['Magnesium sulphate 50%', 'Magnesium sulphate: my breathing stopped'], ['Potassium chloride 600 mg', 'Potassium chloride burns my vein'],
       ['Calcium tablets', 'Calcium: vomiting'], ['Yellow fever vaccine 0.5 ml', 'Vaccine - fever'], ['Vitamin C 100 mg', 'Vitamin - rash'],
     ])('%s warns against "%s": the other words are only the reaction', (display, allergy) => {
@@ -505,7 +532,7 @@ describe('allergy matching (0117)', () => {
 
     it.each([
       ['Hydrogen peroxide 3%', 'Benzoyl peroxide burns'], ['Benzyl benzoate lotion', 'Benzyl penicillin rash'],
-      ['Vitamin C 100 mg', 'Vitamin K injection made me faint'],
+      ['Vitamin C 100 mg', 'Vitamin K injection made me faint'], ['Vitamin C 100 mg', 'Vit K - collapse'],
       ['Sodium chloride 0.9%', 'Potassium chloride burns my vein'], ['Hepatitis B vaccine', 'Yellow fever vaccine - rash'],
       ['Diclofenac sodium 50 mg', 'Too much sodium makes me swell'], ['Folic acid 5 mg', 'Acid reflux, stomach burning'],
       ['Calcium tablets', 'Atorvastatin calcium: weakness'],
@@ -514,9 +541,17 @@ describe('allergy matching (0117)', () => {
       expect(parts(display, allergy)).toEqual([]);
     });
 
+    it('takes "moderate", "reactive" and "personal" for no misspelt brand', () => {
+      expect([kind('Modecate 25 mg/ml', 'Moderate reaction'), kind('Reactine 10 mg', 'Reactive airway'), kind('Pergonal 75 IU', 'Personal history')])
+        .toEqual([undefined, undefined, undefined]);
+      expect([kind('Modecate 25 mg/ml', 'Modicate'), kind('Fluphenazine 25 mg/ml', 'Modecate - moderate reaction')])
+        .toEqual(['same_medicine', 'same_medicine']);
+    });
+
     it.each([
       ['Avro-C 300 mg/5 ml syrup', 'Avro-C drops'], ['Alben-G tablets', 'Alben-G suspension'],
       ['Potassium chloride 600 mg tablets', 'Potassium chloride syrup'], ['Sodium chloride 0.9% infusion', 'Sodium chloride solution'],
+      ['AL-MAG tablet', 'AL-MAG suspension'],
     ])('%s warns against "%s": another form of the same medicine', (display, allergy) => {
       expect(kind(display, allergy)).toBe('same_medicine');
     });

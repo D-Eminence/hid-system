@@ -2,18 +2,19 @@
  * Other names of medicines for the allergy check (allergy-match.ts), as data only: medicines with two official names,
  * medicines that hold or become another, and brands with the medicines they hold. A row only ever adds a warning: it says
  * that one name is, or contains, another, on the prescription and in the allergy alike. No row never means "safe". A
- * pharmacist's review of the three tables is pending. MAKERS is the other way round: it only takes warnings away.
+ * pharmacist's review of the tables is pending. MAKERS is the other way round: it only takes warnings away.
  *
  * The brands come from the NAFDAC Greenbook, Nigeria's public register of medicines (greenbook.nafdac.gov.ng), categories
  * Drugs and Vaccines and Biologics, read on 29 December 2026. Nothing in a brand's row is from memory. The first two
- * tables are textbook facts about the medicines, not the register's.
+ * tables are textbook facts about the medicines, not the register's. The short names have their own sources, and the
+ * misspellings are our own knowledge of how people write.
  */
 
 /**
  * Names of the same medicine: the international name first, then the older British, American or everyday names of the
- * same active substance. Left out on purpose: a medicine that holds or becomes another (HOLDS_OR_BECOMES), short forms that
- * mean more than one thing (AZT, INH, HCT), and names one letter apart (aciclovir and acyclovir), which the check reads as
- * one already. Paracetamol, cefalexin, vitamin K and co-trimoxazole are in allergy-match.ts.
+ * same active substance. Left out on purpose: a medicine that holds or becomes another (HOLDS_OR_BECOMES), short names
+ * (SHORT_NAMES; INH and HCT mean more than one thing), and names one letter apart (aciclovir and acyclovir), which the check
+ * reads as one already. Paracetamol, cefalexin, vitamin K and co-trimoxazole are in allergy-match.ts.
  */
 export const TWO_NAMES: readonly (readonly [string, ...string[]])[] = [
   // Pain, anaesthesia and muscle relaxants
@@ -173,8 +174,11 @@ export const TWO_NAMES: readonly (readonly [string, ...string[]])[] = [
 /**
  * Medicines of which the patient gets the same active part under another name: [medicine, the medicine it holds, becomes in
  * the body, or is one half of]. The first is read as the second, so each warns against the other. Only pairs of which the
- * second is the same substance or its mirror image, never two medicines that are only alike (quinine and quinidine). Left
- * out because the check warns on the pair already: levofloxacin and ofloxacin, and the forms of penicillin.
+ * second reaches the patient, itself or its mirror image, never two medicines that are only alike (quinine and quinidine).
+ * Left out because the check warns on the pair already: levofloxacin and ofloxacin, and the forms of penicillin.
+ *
+ * Primidone, hydroxyzine, famciclovir and dexlansoprazole are here on the word of their labels in the United States (openFDA,
+ * read on 29 December 2026), which rule them out after an allergy to the other, or call it their mirror image.
  */
 export const HOLDS_OR_BECOMES: readonly (readonly [medicine: string, other: string])[] = [
   // It holds the other, as a salt or mixture of it
@@ -182,9 +186,12 @@ export const HOLDS_OR_BECOMES: readonly (readonly [medicine: string, other: stri
   ['dimenhydrinate', 'diphenhydramine'],
   // The body turns one into the other
   ['carbimazole', 'thiamazole'],
+  ['famciclovir', 'penciclovir'],
   ['fosphenytoin', 'phenytoin'],
+  ['hydroxyzine', 'cetirizine'],
   ['loratadine', 'desloratadine'],
   ['prednisone', 'prednisolone'],
+  ['primidone', 'phenobarbital'],
   ['valaciclovir', 'aciclovir'],
   ['valacyclovir', 'aciclovir'],
   ['valganciclovir', 'ganciclovir'],
@@ -192,6 +199,7 @@ export const HOLDS_OR_BECOMES: readonly (readonly [medicine: string, other: stri
   ['dexchlorpheniramine', 'chlorphenamine'],
   ['dexibuprofen', 'ibuprofen'],
   ['dexketoprofen', 'ketoprofen'],
+  ['dexlansoprazole', 'lansoprazole'],
   ['escitalopram', 'citalopram'],
   ['esketamine', 'ketamine'],
   ['esomeprazole', 'omeprazole'],
@@ -201,6 +209,71 @@ export const HOLDS_OR_BECOMES: readonly (readonly [medicine: string, other: stri
   // Both are vitamin B12
   ['hydroxocobalamin', 'cyanocobalamin'],
   ['mecobalamin', 'cyanocobalamin'],
+];
+
+/**
+ * Short names of one medicine or mixture: [short name, the medicines, as BRANDS has them, where it was read], the sources as in
+ * known-brands.ts. Others that the clinical lead gave are in allergy-match.ts. Left out on purpose, because they mean more
+ * than one thing: INH, CTX, AL and a bare "pen". "AZT" is zidovudine on the medicine's own label, though some have written it
+ * for azathioprine. "M&B" alone is a maker.
+ */
+export const SHORT_NAMES: readonly (readonly [short: string, medicines: string, source: string])[] = [
+  ['3tc', 'lamivudine', 'label 1f8f9fe1-b8fd-4f65-8832-9d3d6802d076'],
+  ['5 fu', 'fluorouracil', 'mesh D005472'],
+  ['5fu', 'fluorouracil', 'mesh D005472'],
+  ['azt', 'zidovudine', 'label 6df09f15-b102-431c-adde-d7aeef6f5d84'],
+  ['dtg', 'dolutegravir', 'pmc PMC13849526'],
+  ['ftc', 'emtricitabine', 'label 1b71df95-b1ce-4e40-908a-67fb336457f4'],
+  ['m b 693', 'sulfapyridine', 'medline 24540711'],
+  ['ppf', 'procaine benzylpenicillin', 'medline 8098295'],
+  ['tdf', 'tenofovir', 'label 1f8f9fe1-b8fd-4f65-8832-9d3d6802d076'],
+  ['tld', 'dolutegravir + lamivudine + tenofovir', 'pmc PMC13848922'],
+];
+
+/**
+ * Misspellings and spellings of other languages: [as it is written, the medicines, as BRANDS has them]. The check finds a
+ * misspelling by itself only in a name of 8 letters or more (near), because in a short name one letter makes another medicine.
+ * So the ones that matter most are a fixed list, each for one medicine or mixture. That people write them so is our own
+ * knowledge, not a source's: a pharmacist here reads the list and adds to it. "Cotrimazole" is also one letter from
+ * clotrimazole, so it warns on both.
+ */
+export const MISSPELLINGS: readonly (readonly [written: string, medicines: string])[] = [
+  // Aspirin and other painkillers
+  ['asperin', 'aspirin'],
+  ['aspirine', 'aspirin'],
+  ['asprin', 'aspirin'],
+  ['brufene', 'ibuprofen'],
+  ['ibrufen', 'ibuprofen'],
+  ['ibuprophen', 'ibuprofen'],
+  ['feldin', 'piroxicam'],
+  ['dipyron', 'metamizole'],
+  ['novagin', 'metamizole'],
+  ['panadole', 'paracetamol'],
+  ['morphin', 'morphine'],
+  // Septrin, Bactrim, co-trimoxazole, Fansidar and "sulphur drugs"
+  ['bactrin', 'sulfamethoxazole + trimethoprim'],
+  ['co trim', 'sulfamethoxazole + trimethoprim'],
+  ['co trimox', 'sulfamethoxazole + trimethoprim'],
+  ['cotrimazole', 'sulfamethoxazole + trimethoprim'],
+  ['cotrimox', 'sulfamethoxazole + trimethoprim'],
+  ['seprin', 'sulfamethoxazole + trimethoprim'],
+  ['septin', 'sulfamethoxazole + trimethoprim'],
+  ['septrim', 'sulfamethoxazole + trimethoprim'],
+  ['fansida', 'pyrimethamine + sulfadoxine'],
+  ['sulfer', 'sulfur'],
+  // Other antibiotics, quinine
+  ['ampicox', 'ampicillin + cloxacillin'],
+  ['amplicox', 'ampicillin + cloxacillin'],
+  ['chloramfenicol', 'chloramphenicol'],
+  ['flagil', 'metronidazole'],
+  ['flagyll', 'metronidazole'],
+  ['gentamycine', 'gentamicin'],
+  ['quinin', 'quinine'],
+  // Others
+  ['phenobarb', 'phenobarbital'],
+  ['phernegan', 'promethazine'],
+  ['piritin', 'chlorphenamine'],
+  ['xylocain', 'lidocaine'],
 ];
 
 /**
@@ -286,6 +359,8 @@ export const BRANDS: readonly (readonly [brand: string, medicines: string, sourc
   ['ceflonac', 'aceclofenac + paracetamol', 'B4-7877'],
   ['zerodol p', 'aceclofenac + paracetamol', 'A4-9038'],
   ['ceflonac sp', 'aceclofenac + paracetamol + serratiopeptidase', 'B4-3760'],
+  ['libre plus tablet', 'aceclofenac + tizanidine', 'A4-101369'],
+  ['libre plus tablets', 'aceclofenac + tizanidine', 'A4-101369'],
   ['norbacare', 'adapalene + clindamycin', 'A4-100668'],
   ['alphacaine', 'adrenaline + lidocaine', 'A4-4022'],
   ['andralocain ad', 'adrenaline + lidocaine', 'A4-7806'],
@@ -633,9 +708,12 @@ export const BRANDS: readonly (readonly [brand: string, medicines: string, sourc
   ['metherine', 'artemether + lumefantrine', 'A4-4737'],
   ['mikatem', 'artemether + lumefantrine', 'B4-9365'],
   ['mozatem', 'artemether + lumefantrine', 'A4-101499'],
+  ['mujid tablet', 'artemether + lumefantrine', 'C4-1647'],
+  ['mujid tablets', 'artemether + lumefantrine', 'C4-1647'],
   ['mureal', 'artemether + lumefantrine', 'C4-1647'],
   ['nectamal', 'artemether + lumefantrine', 'B4-7705'],
   ['newmartem', 'artemether + lumefantrine', 'A4-101095'],
+  ['nickgrace 80', 'artemether + lumefantrine', 'A4-101532'],
   ['novartl', 'artemether + lumefantrine', 'C4-1089'],
   ['obinert', 'artemether + lumefantrine', 'C4-0775'],
   ['ogamal', 'artemether + lumefantrine', 'A4-101361'],
@@ -706,6 +784,7 @@ export const BRANDS: readonly (readonly [brand: string, medicines: string, sourc
   ['avinate', 'artesunate', 'A4-100565'],
   ['gsunate', 'artesunate', 'B4-7298'],
   ['larinate', 'artesunate', 'A4-101320'],
+  ['lever 30', 'artesunate', 'A4-100746'],
   ['nemal', 'artesunate', 'C4-1025'],
   ['sangart', 'artesunate', 'A4-101457'],
   ['shinart', 'artesunate', 'A4-100795'],
@@ -723,6 +802,7 @@ export const BRANDS: readonly (readonly [brand: string, medicines: string, sourc
   ['kisiprim', 'aspirin', 'A11-100899'],
   ['speed gr', 'aspirin', 'A4-100467'],
   ['alabukun', 'aspirin + caffeine', '04-0489'],
+  ['bioraj pain powder', 'aspirin + caffeine', 'A11-0447'],
   ['cafekris', 'aspirin + caffeine', 'A11-100335'],
   ['cafenol', 'aspirin + caffeine', '04-0023'],
   ['toptabs', 'aspirin + caffeine', '04-1531'],
@@ -756,6 +836,7 @@ export const BRANDS: readonly (readonly [brand: string, medicines: string, sourc
   ['cetroxol', 'azithromycin', 'B4-6382'],
   ['cidalix', 'azithromycin', 'B4-0661'],
   ['daizix', 'azithromycin', 'B4-6519'],
+  ['dorglory', 'azithromycin', 'A4-101683'],
   ['fazimax', 'azithromycin', 'B4-2207'],
   ['forste', 'azithromycin', 'A11-0731'],
   ['glothrox', 'azithromycin', 'A4-4429'],
@@ -797,7 +878,9 @@ export const BRANDS: readonly (readonly [brand: string, medicines: string, sourc
   ['neobacin plus', 'bacitracin + neomycin + polymyxin', 'A11-100980'],
   ['triderlin', 'bacitracin + neomycin + polymyxin', 'A4-100750'],
   ['lushbact', 'beclometasone + clotrimazole + gentamicin', 'A4-101005'],
+  ['maureen cream', 'beclometasone + clotrimazole + gentamicin', 'A11-0100'],
   ['shaliderm', 'beclometasone + clotrimazole + gentamicin + tolnaftate', 'B4-6275'],
+  ['agb cream', 'beclometasone + clotrimazole + neomycin', 'A4-100202'],
   ['mesone', 'beclometasone + clotrimazole + neomycin', 'B4-7912'],
   ['anuheal', 'beclometasone + lidocaine + phenylephrine', 'A4-101258'],
   ['bioviderm', 'beclometasone + miconazole + neomycin', 'A4-9754'],
@@ -829,6 +912,7 @@ export const BRANDS: readonly (readonly [brand: string, medicines: string, sourc
   ['betham', 'betamethasone', 'A4-101054'],
   ['cleargee', 'betamethasone', 'A4-100761'],
   ['topivate', 'betamethasone', 'A4-5183'],
+  ['dermacol cream', 'betamethasone + clioquinol + gentamicin + tolnaftate', 'B4-4260'],
   ['epiderm', 'betamethasone + clioquinol + gentamicin + tolnaftate', 'A4-4676'],
   ['fexotop', 'betamethasone + clioquinol + gentamicin + tolnaftate', 'A4-100705'],
   ['fungiban', 'betamethasone + clioquinol + gentamicin + tolnaftate', 'B4-6093'],
@@ -854,6 +938,7 @@ export const BRANDS: readonly (readonly [brand: string, medicines: string, sourc
   ['smotbact', 'betamethasone + clotrimazole + gentamicin', 'A4-100930'],
   ['synclogen', 'betamethasone + clotrimazole + gentamicin', 'A4-101780'],
   ['clanosten plus', 'betamethasone + clotrimazole + gentamicin + neomycin', 'B4-2122'],
+  ['3k cream', 'betamethasone + clotrimazole + neomycin', 'B4-0452'],
   ['albeta', 'betamethasone + clotrimazole + neomycin', 'B4-2875'],
   ['avrosten', 'betamethasone + clotrimazole + neomycin', 'A4-7139'],
   ['axobact', 'betamethasone + clotrimazole + neomycin', 'A4-101520'],
@@ -1267,6 +1352,7 @@ export const BRANDS: readonly (readonly [brand: string, medicines: string, sourc
   ['chlomacol', 'chloramphenicol', '04-3728'],
   ['chloraf', 'chloramphenicol', '04-0543'],
   ['chlorakris', 'chloramphenicol', 'A11-100386'],
+  ['clor 250', 'chloramphenicol', 'A4-0495'],
   ['duban', 'chloramphenicol', 'B4-3671'],
   ['eliphenicol', 'chloramphenicol', 'A4-1538'],
   ['gramicol', 'chloramphenicol', 'C4-1758'],
@@ -1511,15 +1597,18 @@ export const BRANDS: readonly (readonly [brand: string, medicines: string, sourc
   ['ytabact', 'clobetasol + clotrimazole', 'A4-102553'],
   ['amazabact', 'clobetasol + clotrimazole + neomycin', 'A11-100547'],
   ['santibact', 'clobetasol + clotrimazole + neomycin', 'A4-100377'],
+  ['bg cream', 'clobetasol + gentamicin + miconazole', 'A4-3340'],
   ['gloderm', 'clobetasol + gentamicin + miconazole', 'B4-1557'],
   ['micocin', 'clobetasol + gentamicin + miconazole', 'A4-100556'],
   ['oxylinemed', 'clobetasol + gentamicin + miconazole', 'A4-101650'],
   ['synogem', 'clobetasol + gentamicin + miconazole', 'A4-101784'],
+  ['3 xon cream', 'clobetasol + ketoconazole + neomycin', 'A4-101048'],
   ['axaderm', 'clobetasol + ketoconazole + neomycin', 'A4-100379'],
   ['baseheal', 'clobetasol + ketoconazole + neomycin', 'A4-101102'],
   ['betasol plus', 'clobetasol + ketoconazole + neomycin', 'B4-9264'],
   ['cliniskin', 'clobetasol + ketoconazole + neomycin', 'A4-100362'],
   ['dederm', 'clobetasol + ketoconazole + neomycin', 'A4-100666'],
+  ['defacto cream', 'clobetasol + ketoconazole + neomycin', 'B4-6000'],
   ['famazoral plus', 'clobetasol + ketoconazole + neomycin', 'A4-101255'],
   ['fexoclear', 'clobetasol + ketoconazole + neomycin', 'A4-100704'],
   ['fotax', 'clobetasol + ketoconazole + neomycin', 'A4-101333'],
@@ -1532,6 +1621,7 @@ export const BRANDS: readonly (readonly [brand: string, medicines: string, sourc
   ['ketoderm', 'clobetasol + ketoconazole + neomycin', 'C4-1987'],
   ['kezoral', 'clobetasol + ketoconazole + neomycin', 'A4-100501'],
   ['koniderm', 'clobetasol + ketoconazole + neomycin', 'A4-101432'],
+  ['mcforis ketoconazole', 'clobetasol + ketoconazole + neomycin', 'A4-101711'],
   ['mercybact', 'clobetasol + ketoconazole + neomycin', 'A4-100341'],
   ['norbaskin', 'clobetasol + ketoconazole + neomycin', 'A4-100674'],
   ['nucrest', 'clobetasol + ketoconazole + neomycin', 'A4-100134'],
@@ -1550,6 +1640,7 @@ export const BRANDS: readonly (readonly [brand: string, medicines: string, sourc
   ['synzora', 'clobetasol + ketoconazole + neomycin', 'A4-102596'],
   ['tiatio plus', 'clobetasol + ketoconazole + neomycin', 'A4-100345'],
   ['veetex', 'clobetasol + ketoconazole + neomycin', 'A4-100498'],
+  ['3 beta cream', 'clobetasol + miconazole + neomycin', 'A4-8991'],
   ['norbamed', 'clobetasol + miconazole + neomycin', 'A4-100671'],
   ['klinsput', 'clobetasol + neomycin', 'A4-101433'],
   ['cloneocol', 'clobetasol + neomycin + nystatin', 'A4-100690'],
@@ -1654,6 +1745,8 @@ export const BRANDS: readonly (readonly [brand: string, medicines: string, sourc
   ['al douleurs', 'diclofenac', 'B4-4832'],
   ['aloteo', 'diclofenac', 'A4-8086'],
   ['ataka', 'diclofenac', 'B4-2680'],
+  ['baban tablet', 'diclofenac', 'B4-7559'],
+  ['baban tablets', 'diclofenac', 'B4-7559'],
   ['betaren', 'diclofenac', '04-3877'],
   ['biocifene', 'diclofenac', 'A11-100752'],
   ['capifen', 'diclofenac', 'B4-4213'],
@@ -1687,9 +1780,13 @@ export const BRANDS: readonly (readonly [brand: string, medicines: string, sourc
   ['flotac', 'diclofenac', 'A4-1921'],
   ['gimbafen', 'diclofenac', 'B4-3529'],
   ['gombefenac', 'diclofenac', 'B4-7142'],
+  ['goza', 'diclofenac', 'B4-8151'],
   ['hekpen', 'diclofenac', 'C4-1711'],
   ['jawadiclo', 'diclofenac', 'A4-8395'],
   ['judecsod', 'diclofenac', 'C4-1677'],
+  ['kamal 50', 'diclofenac', 'A11-100994'],
+  ['kamal tablet', 'diclofenac', 'A11-100994'],
+  ['kamal tablets', 'diclofenac', 'A11-100994'],
   ['kokoheat', 'diclofenac', 'A4-100510'],
   ['krisbumol', 'diclofenac', 'A11-100175'],
   ['krisonec', 'diclofenac', 'A11-100334'],
@@ -1704,6 +1801,8 @@ export const BRANDS: readonly (readonly [brand: string, medicines: string, sourc
   ['nemedin', 'diclofenac', 'A11-0259'],
   ['olfen', 'diclofenac', '04-3776'],
   ['osjet', 'diclofenac', 'A4-4397'],
+  ['osteo tablet', 'diclofenac', '04-9127'],
+  ['osteo tablets', 'diclofenac', '04-9127'],
   ['osteocur', 'diclofenac', 'A4-9637'],
   ['ostnac', 'diclofenac', 'B4-1132'],
   ['ostomax', 'diclofenac', 'A11-100878'],
@@ -1734,6 +1833,8 @@ export const BRANDS: readonly (readonly [brand: string, medicines: string, sourc
   ['vota hanbet', 'diclofenac', 'B4-5415'],
   ['xaflam', 'diclofenac', 'A11-101420'],
   ['xanap', 'diclofenac', 'A4-4801'],
+  ['zac tablet', 'diclofenac', 'A4-100468'],
+  ['zac tablets', 'diclofenac', 'A4-100468'],
   ['zanac', 'diclofenac', 'A4-9736'],
   ['zeality', 'diclofenac', 'B4-8248'],
   ['zesnac', 'diclofenac', 'B4-6602'],
@@ -1755,6 +1856,7 @@ export const BRANDS: readonly (readonly [brand: string, medicines: string, sourc
   ['famaderm', 'diclofenac + methyl salicylate', 'A4-101262'],
   ['fexogesic', 'diclofenac + methyl salicylate', 'A4-100652'],
   ['inflanil gel', 'diclofenac + methyl salicylate', 'A4-100606'],
+  ['jagsol cream', 'diclofenac + methyl salicylate', 'A11-100788'],
   ['jawadiclo gel', 'diclofenac + methyl salicylate', 'A11-0136'],
   ['krishat relief', 'diclofenac + methyl salicylate', 'B4-5244'],
   ['lofnac gel', 'diclofenac + methyl salicylate', '04-7092'],
@@ -1910,6 +2012,7 @@ export const BRANDS: readonly (readonly [brand: string, medicines: string, sourc
   ['erygen', 'erythromycin', 'B4-5025'],
   ['eryglob', 'erythromycin', 'B4-7737'],
   ['eryquick', 'erythromycin', 'B4-1123'],
+  ['erythr', 'erythromycin', 'A4-9945'],
   ['erythrocare', 'erythromycin', 'C4-1536'],
   ['erythrofaith', 'erythromycin', 'B4-6289'],
   ['erythrofil', 'erythromycin', 'A4-8028'],
@@ -2077,6 +2180,8 @@ export const BRANDS: readonly (readonly [brand: string, medicines: string, sourc
   ['cikaprofen', 'ibuprofen', 'A11-100028'],
   ['druprofen', 'ibuprofen', 'B4-5272'],
   ['dxtprofen', 'ibuprofen', 'B4-2003'],
+  ['ebu 200', 'ibuprofen', 'A4-1205'],
+  ['ebu 400', 'ibuprofen', 'A4-1204'],
   ['embaibulab', 'ibuprofen', '04-6017'],
   ['emprofen', 'ibuprofen', 'A11-0105'],
   ['forifen', 'ibuprofen', 'B4-8028'],
@@ -2180,6 +2285,7 @@ export const BRANDS: readonly (readonly [brand: string, medicines: string, sourc
   ['ketovail', 'ketoprofen', 'A4-0839'],
   ['dolac', 'ketorolac', 'A4-2742'],
   ['ketolac', 'ketorolac', 'A4-2832'],
+  ['panache injection', 'ketorolac', 'B4-9056'],
   ['orchazid', 'ketotifen', 'B4-0049'],
   ['tofen', 'ketotifen', 'B4-8756'],
   ['zadomax', 'ketotifen', 'A11-0746'],
@@ -2356,6 +2462,7 @@ export const BRANDS: readonly (readonly [brand: string, medicines: string, sourc
   ['fexotem', 'methyl salicylate', 'A4-100741'],
   ['frejesic', 'methyl salicylate', 'A4-100620'],
   ['neurogesic', 'methyl salicylate', '04-1828'],
+  ['pain doctor cream', 'methyl salicylate', '04-9243'],
   ['salonpas', 'methyl salicylate', 'A4-100511'],
   ['vilicin', 'methyl salicylate', '04-1707'],
   ['aldomet', 'methyldopa', 'A4-5443'],
@@ -2511,6 +2618,8 @@ export const BRANDS: readonly (readonly [brand: string, medicines: string, sourc
   ['pashyn', 'oxytetracycline', 'A4-100411'],
   ['trevicta', 'paliperidone', 'A4-100553'],
   ['ac mol', 'paracetamol', 'A11-0131'],
+  ['acd 500 tablet', 'paracetamol', 'A11-0550'],
+  ['acd 500 tablets', 'paracetamol', 'A11-0550'],
   ['acepol', 'paracetamol', 'A4-0704'],
   ['albemol', 'paracetamol', 'A4-7709'],
   ['amarol', 'paracetamol', 'A4-101997'],
@@ -2518,9 +2627,11 @@ export const BRANDS: readonly (readonly [brand: string, medicines: string, sourc
   ['avrogin', 'paracetamol', 'A11-0168'],
   ['bioramol', 'paracetamol', 'A4-6611'],
   ['bonadol', 'paracetamol', '04-5762'],
+  ['daga 500', 'paracetamol', '04-0979'],
   ['drugamol', 'paracetamol', '04-3649'],
   ['emcap', 'paracetamol', 'A4-7579'],
   ['emzor para', 'paracetamol', 'A11-0015'],
+  ['g g mol', 'paracetamol', 'A4-100685'],
   ['gimbamol', 'paracetamol', 'page 7620'],
   ['glacin', 'paracetamol', '04-8941'],
   ['henapara', 'paracetamol', 'A11-100062'],
@@ -2528,12 +2639,14 @@ export const BRANDS: readonly (readonly [brand: string, medicines: string, sourc
   ['lapar', 'paracetamol', '04-4685'],
   ['leadamol', 'paracetamol', '04-0280'],
   ['lotemp', 'paracetamol', '04-4988'],
+  ['mantra drops', 'paracetamol', 'A4-2051'],
   ['maxipol', 'paracetamol', 'A4-5668'],
   ['meyer s painkill', 'paracetamol', '04-1217'],
   ['nocogin', 'paracetamol', 'A11-100709'],
   ['nurafiva', 'paracetamol', 'A4-100903'],
   ['paingo', 'paracetamol', 'A11-0532'],
   ['panagreen', 'paracetamol', '04-8486'],
+  ['panda', 'paracetamol', '04-2019'],
   ['parabeta', 'paracetamol', '04-9673'],
   ['paraclim', 'paracetamol', 'A4-4172'],
   ['paradana', 'paracetamol', '04-0975'],
@@ -2545,6 +2658,10 @@ export const BRANDS: readonly (readonly [brand: string, medicines: string, sourc
   ['parasam', 'paracetamol', 'B4-9112'],
   ['paratex', 'paracetamol', 'B4-1593'],
   ['pentax', 'paracetamol', '04-0073'],
+  ['rexall drops', 'paracetamol', 'B4-3727'],
+  ['rexall suppositories', 'paracetamol', 'A11-100195'],
+  ['rexall tablet', 'paracetamol', 'B4-3725'],
+  ['rexall tablets', 'paracetamol', 'B4-3725'],
   ['richdol', 'paracetamol', '04-8487'],
   ['surex', 'paracetamol', 'B4-4958'],
   ['theracin', 'paracetamol', '04-0458'],
@@ -2570,6 +2687,7 @@ export const BRANDS: readonly (readonly [brand: string, medicines: string, sourc
   ['g pent', 'pentazocine', 'A4-4267'],
   ['haypent', 'pentazocine', 'A4-100720'],
   ['ibasyl', 'pentazocine', 'A4-100707'],
+  ['kfc p', 'pentazocine', '04-8948'],
   ['morpent', 'pentazocine', 'B4-7078'],
   ['nosawin', 'pentazocine', 'A4-100639'],
   ['olintazine', 'pentazocine', 'A4-101607'],
@@ -2623,6 +2741,8 @@ export const BRANDS: readonly (readonly [brand: string, medicines: string, sourc
   ['pirovard', 'piroxicam', '04-5528'],
   ['pixicam', 'piroxicam', 'A11-100033'],
   ['procam', 'piroxicam', '04-6275'],
+  ['protege capsule', 'piroxicam', 'A4-0057'],
+  ['protege capsules', 'piroxicam', 'A4-0057'],
   ['ricam', 'piroxicam', '04-5408'],
   ['roxflam', 'piroxicam', 'B4-7806'],
   ['shekdin', 'piroxicam', 'A11-0821'],
@@ -2805,6 +2925,7 @@ export const BRANDS: readonly (readonly [brand: string, medicines: string, sourc
   ['tabisafe', 'terbinafine', 'A4-102131'],
   ['tecoxel', 'terbinafine', 'A4-102200'],
   ['tydisil', 'terbinafine', 'A4-100352'],
+  ['krishat oxytetracycline', 'tetracycline', 'A11-1308'],
   ['latetra', 'tetracycline', '04-4442'],
   ['maxcyclin', 'tetracycline', '04-3784'],
   ['salmycin', 'tetracycline', '04-2991'],
