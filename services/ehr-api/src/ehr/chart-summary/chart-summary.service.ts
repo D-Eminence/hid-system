@@ -200,7 +200,10 @@ export interface ChartList<Item> { items: Item[]; more: boolean }
 export interface OpenLabRequests extends ChartList<ChartLabRequest> {
   /** The newest by the time of the result; `count` is all of them among the requests read. */
   finished: ChartList<ChartLabRequest> & { count: number };
-  /** False when it could not be told for every request: `items` may hold finished ones, and `count` is a minimum. */
+  /**
+   * False when it could not be told for every request: `items` may hold finished ones, and `count` is a minimum (with an
+   * older lab-api it has only those done at another laboratory).
+   */
   finishedKnown: boolean;
   /** False when there are more requests than were read: the older ones were not looked at, waiting or not. */
   allRead: boolean;
@@ -871,9 +874,12 @@ function timeOf(value: string | Date | null): number {
   return Number.isFinite(time) ? time : 0;
 }
 
-/** The own laboratory released every result, corrects none of them now and has no other started test to finish. */
+/**
+ * The own laboratory released every result, corrects none of them now and has no other started test to finish. Lab must
+ * say both: an older lab-api says neither, and its request stays with the waiting ones.
+ */
 const ownResultsBack = ({ ownProgress }: ChartLabRequest) => ownProgress.status === 'results_ready'
-  && ownProgress.correctionPending !== true && ownProgress.resultPending !== true;
+  && ownProgress.correctionPending === false && ownProgress.resultPending === false;
 
 /**
  * Another laboratory sent results back that still stand: not reported as another patient's, and not all marked entered

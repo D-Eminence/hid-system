@@ -1548,9 +1548,9 @@ describe('Chart summary: lab requests still waiting, and those with results back
   it('keeps a request with a result being corrected waiting, also when another specimen\'s result is released', async () => {
     expect(await one(own('sample_collected', { correctionPending: true }))).toEqual(['waiting', true]);
     expect(await one(own('results_ready', { correctionPending: true }))).toEqual(['waiting', true]);
-    // An older lab-api does not say: the results are back, and whether one is being corrected is not known.
+    // Not said: a result may be being corrected, so the request is not counted as finished.
     const { correctionPending: _none, ...older } = own('results_ready');
-    expect(await one(older)).toEqual(['finished', false]);
+    expect(await one(older)).toEqual(['waiting', false]);
     const { correctionPending: _left, ...taken } = own('sample_collected');
     expect(await one(taken)).toEqual(['waiting', false]);
   });
@@ -1559,9 +1559,27 @@ describe('Chart summary: lab requests still waiting, and those with results back
     // One test on two samples: the first result is released, the second is still to come.
     expect(await one(own('results_ready', { resultPending: true }))).toEqual(['waiting', true]);
     const { resultPending: _none, ...older } = own('results_ready');
-    expect(await one(older)).toEqual(['finished', false]);
+    expect(await one(older)).toEqual(['waiting', false]);
     const { resultPending: _left, ...taken } = own('sample_collected');
     expect(await one(taken)).toEqual(['waiting', false]);
+  });
+
+  it('counts no request of an older lab-api as finished, except one that another laboratory did', async () => {
+    const older = (status: LabOwnProgress['status']): LabOwnProgress => {
+      const { correctionPending: _correction, resultPending: _result, ...said } = own(status);
+      return said;
+    };
+    const states = ['not_received', 'received', 'sample_collected', 'some_results_ready', 'results_ready'] as const;
+    const { section, answer } = await read(requests(5), (n) => older(states[n]!));
+    expect(places(section.items)).toEqual([0, 1, 2, 3, 4]);
+    expect(section).toMatchObject({ finishedKnown: false, finished: { items: [], count: 0, more: false } });
+    // Each keeps what the laboratory said of it, and nothing is said to be missing.
+    expect(section.items.map((item) => item.ownProgress.status)).toEqual(states);
+    expect(answer.leftOut).toEqual([]);
+    const routed = await read(requests(2), () => older('results_ready'), { routes: (_patient, ids) =>
+      [{ order_id: ids[1]!, summary: route() }] });
+    expect(places(routed.section.finished.items)).toEqual([1]);
+    expect([places(routed.section.items), routed.section.finished.count, routed.section.finishedKnown]).toEqual([[0], 1, false]);
   });
 
   it('reads a route to another laboratory by its results sent back, never by a wrong patient\'s', async () => {
