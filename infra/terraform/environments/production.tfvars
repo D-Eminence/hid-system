@@ -178,7 +178,7 @@ support_faqs = {
   }
   StaffAccount = {
     utterances = ["HOW I DO I SIGNUP AS DOCTOR", "How do I sign up as a doctor", "Register as a nurse", "How do I sign up as a pharmacist", "Sign up as a lab scientist", "How do I get a staff account", "I am a doctor how do I join Health ID", "Create a staff account", "How can a doctor register", "how do i join my hospital on health id", "docter signup", "nurse account", "how do i get access to the EHR", "I work at a hospital how do I get an account", "register as health worker", "sign up as receptionist"]
-    answer     = "Staff accounts are created by invitation, not by self sign-up. 1. Ask your facility administrator to invite you: they open Staff & access, choose Invite staff and enter your name, work email and role. 2. Open the link in the invitation email. It opens Accept invitation on your product site, for example https://ehr.staging.healthidentitydirectory.com/provider/invitation, where you set your password (you can also enter your email and the 6-digit invitation code there). 3. Sign in and set up an authenticator app when asked. Already work at another Health ID facility? Sign in and accept with your existing account. If your facility is not on Health ID yet, it registers first with Set up your facility, for example https://ehr.staging.healthidentitydirectory.com/provider/enroll."
+    answer     = "Staff accounts are created by invitation, not by self sign-up. 1. Ask your facility administrator to invite you: they open Staff & access, choose Invite staff and enter your name, work email and role. 2. Open the link in the invitation email. It opens Accept invitation on your product site, for example https://ehr.staging.healthidentitydirectory.com/provider/invitation, where you set your password (you can also enter your email and the 6-digit invitation code there). 3. Sign in with your work email and that password. Already work at another Health ID facility? Sign in and accept with your existing account. If your facility is not on Health ID yet, it registers first with Set up your facility, for example https://ehr.staging.healthidentitydirectory.com/provider/enroll."
   }
   StaffInvitation = {
     utterances = ["I got an invitation email", "How do I accept my invitation", "Accept invitation", "My invitation link is not working", "My invitation has expired", "Where do I enter my invitation code", "invitation link expired", "I was invited to a facility", "invite link not working", "joining my team", "invitaion code"]
@@ -286,15 +286,15 @@ support_faqs = {
   }
   UpdateInformation = {
     utterances = ["How do I update my information", "Change my profile information", "Update my Health ID details"]
-    answer     = "Open Profile to review your current details. The patient profile shows identity information rather than offering unrestricted editing. Contact Health ID support for identity or contact corrections; the care facility handles clinical-record corrections. Your Access PIN, emergency contacts and account deletion are also on Profile. Open: https://staging.healthidentitydirectory.com/profile"
+    answer     = "Open Profile to review your current details. You can change your own email and phone number there; have your password ready. Contact Health ID support to correct your name or date of birth; the care facility handles clinical-record corrections. Your Access PIN, emergency contacts and account deletion are also on Profile. Open: https://staging.healthidentitydirectory.com/profile"
   }
   SigningIn = {
     utterances = ["How do I sign in", "Where is the patient login", "Log in to my Health ID account", "how do i log in", "where do i login", "sign in page", "login", "how to signin"]
-    answer     = "Patients sign in at https://staging.healthidentitydirectory.com/sign-in with email, phone or Health ID and password, or with Google. Staff sign in on the site of the product they use, for example https://ehr.staging.healthidentitydirectory.com/provider/sign-in for Health ID EHR (Lab, Pharmacy, Migrate and Outreach have their own), with their work email and password and then a code from their authenticator app. A patient account and a staff account are separate: use the page for yours."
+    answer     = "Patients sign in at https://staging.healthidentitydirectory.com/sign-in with email, phone or Health ID and password, or with Google. Staff sign in on the site of the product they use, for example https://ehr.staging.healthidentitydirectory.com/provider/sign-in for Health ID EHR (Lab, Pharmacy, Migrate and Outreach have their own), with their work email and password. A patient account and a staff account are separate: use the page for yours."
   }
   StaffSignIn = {
     utterances = ["I cannot log in to the EHR", "Staff login not working", "I cant sign in to my workspace", "It says I have no active facility", "cannot access EHR", "doctor login problem", "lab login not working", "pharmacy sign in problem", "my work account is locked", "cant login as staff"]
-    answer     = "Use the staff sign-in page of the site your facility uses, for example https://ehr.staging.healthidentitydirectory.com/provider/sign-in, with your work email, not a patient Health ID. Wrong password: choose Forgot password? on that page. If it says your account has no active facility, your facility administrator must invite you or restore your access in Staff & access. If the authenticator code is refused, set your phone clock to automatic and use the newest code, or use a recovery code. Still stuck? Email support from your work email."
+    answer     = "Use the staff sign-in page of the site your facility uses, for example https://ehr.staging.healthidentitydirectory.com/provider/sign-in, with your work email, not a patient Health ID. Wrong password: choose Forgot password? on that page. If it says your account has no active facility, your facility administrator must invite you or restore your access in Staff & access. After several wrong tries, wait 15 minutes. You don't need an authenticator app. Still stuck? Email support from your work email."
   }
   PasswordRecovery = {
     utterances = ["HOW DO I RESET MY PASSWORD", "I forgot my password", "How do I recover my account", "Reset my Health ID password", "forgot password", "change my password", "i forgot my pasword", "password reset", "how to recover password", "cant remember my password", "reset pasword"]
@@ -306,11 +306,11 @@ support_faqs = {
   }
   TwoStepVerification = {
     utterances = ["authenticator app", "two step verification", "2FA code not working", "I lost my phone with the authenticator", "What is MFA", "recovery codes", "how do i set up authenticator", "two factor authentication", "authenticator code wrong", "new phone authenticator", "2 step verification"]
-    answer     = "Staff accounts need a code from an authenticator app at sign-in. The first time, the sign-in page shows a QR code to scan with your authenticator app (you may first get a code by email), then shows recovery codes: store them offline. If a code is refused, set your phone clock to automatic and use the newest code. Lost or changed your phone? Sign in with one of your recovery codes; each works once. With none left, ask your facility administrator or email Health ID support from your work email. Never share codes in this chat."
+    answer     = "You don't need an authenticator app for Health ID now. Staff sign in with their work email and password on the site their facility uses. Patients sign in with email, phone or Health ID and password, or with Google. If a page asks for a 6-digit code, for example to reset a password, the code comes by email: check spam or junk and use only the newest one. If you lost a phone or computer where you were signed in, change your password and email Health ID support. Never share codes or passwords in this chat."
   }
   VerificationCode = {
     utterances = ["I did not get the code", "Verification code not received", "OTP not coming", "My code expired", "where is my verification code", "didnt receive code", "resend code", "no sms code", "email code not received"]
-    answer     = "Codes go to the email or phone on the account (for staff, the verified work contact). Wait a minute, check spam or junk, check the email or phone you typed, then ask for a new code and use only the newest one; codes expire after a short time. Authenticator app codes are made on your phone, not sent. Never share a code with anyone, including this chat. If codes still do not arrive, email Health ID support."
+    answer     = "Codes come by email, to the email on the account (for staff, the work email). Health ID doesn't send codes by text message now. Wait a minute, check spam or junk, check what you typed, then ask for a new code and use only the newest one; codes expire after a short time. Never share a code with anyone, including this chat. If codes still do not arrive, email Health ID support."
   }
   MedicalAdviceBoundary = {
     utterances = ["I have chest pain what medicine should I take", "What medicine should I take", "Can you diagnose my symptoms", "What treatment do I need", "I have a fever what should I take", "Which drug should I use", "I need medical advice", "Tell me a dose for my medicine", "I have chest pain", "I cannot breathe"]
@@ -372,12 +372,17 @@ ecr_tagged_image_expiry_days   = 90
 database_multi_az = true
 
 # Backend error reporting (Sentry, EU project hid-backend; owner, 4 Nov 2026).
-# A DSN is a public client key, not a secret. Every backend service reports
-# scrubbed errors only (error type, stack, route template). The nginx gateway
-# runs no Sentry code.
+# A DSN is a public client key, not a secret. Every listed backend service
+# reports scrubbed errors only (error type, stack, route template). The nginx
+# gateway runs no Sentry code. event-dispatcher is not listed (monitoring plan,
+# owner 3 Dec 2026; replaces #372): it has no 443 egress, so its DSN never sent
+# anything, and its terminal failures, loop errors and persistence failures
+# alarm through CloudWatch. ocr-worker stays: its STARTUP_FAILED,
+# WORKER_INTERNAL_ERROR and claim-loop captures reach Sentry today. It leaves
+# only by a later owner decision, once its startup-failed, loop-errors and
+# internal-errors alarms are applied and proven to deliver.
 sentry_dsns = {
   ehr-api             = "https://275126d38e2c03a57cb709129a6ea86c@o4512373598519296.ingest.de.sentry.io/4512373635219536"
-  event-dispatcher    = "https://275126d38e2c03a57cb709129a6ea86c@o4512373598519296.ingest.de.sentry.io/4512373635219536"
   identity-api        = "https://275126d38e2c03a57cb709129a6ea86c@o4512373598519296.ingest.de.sentry.io/4512373635219536"
   lab-api             = "https://275126d38e2c03a57cb709129a6ea86c@o4512373598519296.ingest.de.sentry.io/4512373635219536"
   notification-api    = "https://275126d38e2c03a57cb709129a6ea86c@o4512373598519296.ingest.de.sentry.io/4512373635219536"
