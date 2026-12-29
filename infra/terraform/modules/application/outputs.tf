@@ -102,6 +102,15 @@ output "go_live_feature_environment" {
   }
 }
 
+output "patient_record_feature_environment" {
+  description = "PATIENT_ENTRIES_ENABLED, PATIENT_ENTRY_FILES_ENABLED and CARD_LINKS_ENABLED in each workload's container environment (the map each production task definition is built from), for tests; not exported by the root module."
+  value = {
+    for name, environment in local.container_environment : name => {
+      for key, value in environment : key => value if contains(local.patient_record_feature_keys, key)
+    }
+  }
+}
+
 output "held_feature_names" {
   description = "Held service settings (refills, pay-before, online payment, offline escrow) found in any workload's container environment; names only, expected empty everywhere. For tests; not exported by the root module."
   value = {

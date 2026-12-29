@@ -49,6 +49,26 @@ variable "ed_board_enabled" {
   default = false
 }
 
+variable "patient_entries_enabled" {
+  type    = bool
+  default = false
+}
+
+variable "patient_entry_files_enabled" {
+  type    = bool
+  default = false
+}
+
+variable "card_links_services_enabled" {
+  type    = bool
+  default = false
+}
+
+variable "card_links_enabled" {
+  type    = bool
+  default = false
+}
+
 variable "qoreid_secret_arn" {
   type    = string
   default = ""

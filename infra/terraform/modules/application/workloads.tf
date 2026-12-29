@@ -284,6 +284,25 @@ locals {
     ED_BOARD_ENABLED = "true"
   } : {}
   go_live_feature_keys = ["APPOINTMENTS_ENABLED", "COMMERCIAL_BILLING_ENABLED", "ED_BOARD_ENABLED"]
+  # Records patients add, their files, and card links (hid-system #481,
+  # 0185-0187). Without a key ehr-api has the added records on, and all three
+  # services have card links on, so each switch is always written: "false" is
+  # the only value that turns one off.
+  #   PATIENT_ENTRIES_ENABLED      ehr-api
+  #   PATIENT_ENTRY_FILES_ENABLED  ehr-api
+  #   CARD_LINKS_ENABLED           identity-api (sends the links); ehr-api and
+  #                                notification-api, on first and off last
+  patient_entries_environment = {
+    PATIENT_ENTRIES_ENABLED     = tostring(var.patient_entries_enabled)
+    PATIENT_ENTRY_FILES_ENABLED = tostring(var.patient_entry_files_enabled)
+  }
+  card_links_identity_environment = {
+    CARD_LINKS_ENABLED = tostring(var.card_links_enabled)
+  }
+  card_links_services_environment = {
+    CARD_LINKS_ENABLED = tostring(var.card_links_services_enabled)
+  }
+  patient_record_feature_keys = ["PATIENT_ENTRIES_ENABLED", "PATIENT_ENTRY_FILES_ENABLED", "CARD_LINKS_ENABLED"]
   # Held service settings this Terraform must never write; tests check that no
   # container gets one.
   held_feature_keys = ["PRESCRIPTION_REFILLS_ENABLED", "COMMERCIAL_PAY_BEFORE_ENABLED", "COMMERCIAL_ONLINE_PAYMENT_ENABLED", "OFFLINE_ESCROW_ENABLED", "OFFLINE_ESCROW_KEYS"]
@@ -331,7 +350,7 @@ locals {
       }, local.support_workload_caller ? {
       # The one caller allowed on the support Health ID match route.
       IDENTITY_SUPPORT_CALLER_SUBJECT = lookup(local.identity_subjects, "support", "")
-    } : {}, local.emergency_contact_identity_environment, local.web_push_environment, local.staff_facility_selection_environment, local.staff_open_patient_environment, local.appointments_environment, local.cloudflare_analytics_environment)
+    } : {}, local.emergency_contact_identity_environment, local.web_push_environment, local.staff_facility_selection_environment, local.staff_open_patient_environment, local.appointments_environment, local.card_links_identity_environment, local.cloudflare_analytics_environment)
 
     ehr-api = merge(local.common_api_environment, local.workload_token_files.ehr-api, {
       PORT                                    = "3002"
@@ -360,7 +379,7 @@ locals {
       AI_GENERATION_MODEL_ID                  = var.ai_generation_provider == "anthropic" ? var.anthropic_model_id : "eu.anthropic.claude-sonnet-4-6"
       ANTHROPIC_PROCESSING_APPROVED           = tostring(var.ai_allow_anthropic_us_processing)
       AI_EMBEDDING_MODEL_ID                   = "amazon.titan-embed-text-v2:0"
-    }, local.prescription_dispensing_details_environment, local.appointments_environment, local.commercial_billing_environment, local.ed_board_environment)
+    }, local.prescription_dispensing_details_environment, local.appointments_environment, local.commercial_billing_environment, local.ed_board_environment, local.patient_entries_environment, local.card_links_services_environment)
     lab-api = merge(local.common_api_environment, local.workload_token_files.lab-api, {
       PORT                           = "3003"
       DATABASE_POOL_MAX              = "5"
@@ -418,7 +437,7 @@ locals {
       WORKLOAD_AUDIENCE                   = "hid-notification-api"
       IDENTITY_CALLER_SUBJECT             = lookup(local.identity_subjects, "identity", "")
       AWS_REGION                          = var.aws_region
-    }, { NOTIFICATION_DELIVERY_PROFILE = local.notification_profile }, local.emergency_contact_notification_environment, local.web_push_environment)
+    }, { NOTIFICATION_DELIVERY_PROFILE = local.notification_profile }, local.emergency_contact_notification_environment, local.web_push_environment, local.card_links_services_environment)
 
     notification-worker = merge({
       NODE_ENV                                          = "production"

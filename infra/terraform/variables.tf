@@ -501,6 +501,34 @@ variable "ed_board_enabled" {
   default     = false
 }
 
+# Records patients add, their files, and card links (hid-system #481,
+# migrations 0185 to 0187). Always written into the container environment,
+# "true" or "false": without a key the services have the added records and card
+# links on. See DEVOPS_HANDOVER.md "Records patients add and card links".
+variable "patient_entries_enabled" {
+  description = "ehr-api PATIENT_ENTRIES_ENABLED (0185): the records patients add themselves. Needs migration 0185 and, live before it, the website that reads them."
+  type        = bool
+  default     = false
+}
+
+variable "patient_entry_files_enabled" {
+  description = "ehr-api PATIENT_ENTRY_FILES_ENABLED (0187): photos and files on those records. Requires patient_entries_enabled, migration 0187 and the written approval for patients' uploads."
+  type        = bool
+  default     = false
+}
+
+variable "card_links_services_enabled" {
+  description = "ehr-api and notification-api CARD_LINKS_ENABLED (0186): what an opened card shows, and the card link emails. Switch on before, and off after, card_links_enabled."
+  type        = bool
+  default     = false
+}
+
+variable "card_links_enabled" {
+  description = "identity-api CARD_LINKS_ENABLED (0186): a patient sends their card by email, opened with a one-time code. Requires card_links_services_enabled, and the gateway that passes /api/v1/card-share/ on."
+  type        = bool
+  default     = false
+}
+
 variable "qoreid_secret_arn" {
   description = "Existing secret containing clientId and secret. Terraform never stores their values."
   type        = string
