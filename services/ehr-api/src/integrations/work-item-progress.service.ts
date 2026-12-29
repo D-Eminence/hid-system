@@ -84,6 +84,13 @@ export interface LabOwnProgress {
   receivedAt: string | null;
   collectedAt: string | null;
   lastResultAt: string | null;
+  /**
+   * lab-api's own mark: one of the request's results is being corrected (a newer version than the last released one is
+   * entered and not marked entered in error). The status goes back to 'sample_collected' meanwhile, unless another
+   * result of the same test is released. No key when it is not known: progress 'unknown', or a lab-api from before
+   * this field. A missing key never means that nothing is being corrected.
+   */
+  correctionPending?: boolean;
 }
 
 export const PHARMACY_PROGRESS_UNKNOWN: PharmacyOwnProgress = Object.freeze({ status: 'unknown', receivedAt: null,
@@ -652,9 +659,17 @@ function pharmacyItems(answer: unknown, ids: readonly string[]): Map<string, Pha
 /** A laboratory answer's items (one patient's, alone or in a batch entry) by id, or undefined when malformed. */
 function labItems(answer: unknown, ids: readonly string[]): Map<string, LabOwnProgress> | undefined {
   const parsed = parseItems(answer, ids, 'sourceEhrOrderId', LAB_STATUSES, LAB_TIMES);
-  return parsed && new Map([...parsed].map(([id, found]) => [id, { status: found.status as LabOwnProgressStatus,
-    receivedAt: found.receivedAt ?? null, collectedAt: found.collectedAt ?? null,
-    lastResultAt: found.lastResultAt ?? null }]));
+  if (!parsed) return undefined;
+  // Copied only when it is a boolean: a missing or odd mark leaves the key out and never makes the answer unknown.
+  const marks = new Map((answer as { items: Array<Record<string, unknown>> }).items
+    .map((item) => [item.sourceEhrOrderId, item.correctionPending]));
+  return new Map([...parsed].map(([id, found]) => {
+    const correctionPending = marks.get(id);
+    return [id, { status: found.status as LabOwnProgressStatus,
+      receivedAt: found.receivedAt ?? null, collectedAt: found.collectedAt ?? null,
+      lastResultAt: found.lastResultAt ?? null,
+      ...(typeof correctionPending === 'boolean' ? { correctionPending } : {}) }];
+  }));
 }
 
 const isTime = (value: unknown) => value === null || (typeof value === 'string' && Number.isFinite(Date.parse(value)));

@@ -902,6 +902,23 @@ try {
       abnormalFlag: 'high', reason: 'Synthetic: transcribed wrongly, read again', revisionKind: 'correction' },
     { key: freshKey('correct') }), 201, 'Q10 A: the own Lab corrects the released result on the merged record');
   assert.equal(correctedResult.currentVersion, 2, `the correction is version 2: ${JSON.stringify(correctedResult)}`);
+  // Until the correction is released the chart says that the result is being corrected, through the link and without a
+  // value of either version, and never lists it as released; the visit's list says it beside the request's progress.
+  const orderedOnVisit = async (label) => {
+    const list = expectStatus(await onTarget(doctor, 'GET', `${v1}/lab-requests`), 200, label);
+    const { status, correctionPending } = list.items.find(item => item.id === labRequest.id)?.ownProgress ?? {};
+    return [status, correctionPending];
+  };
+  const waitingChart = await summaryOf(doctor, target.id, 'the kept record\'s chart while the result is corrected');
+  const waitingResults = waitingChart.sections.recentResults;
+  assert.deepEqual([waitingResults?.items, waitingResults?.beingCorrected?.more], [[], false],
+    `a result being corrected is not among the released ones: ${JSON.stringify(waitingResults)}`);
+  assert.deepEqual(waitingResults.beingCorrected.items.map(({ title, lastReleasedAt, collectedAt, ...item }) =>
+    [item, title === sourceResult.title, lastReleasedAt === sourceResult.recordedAt, collectedAt === sourceResult.effectiveAt]),
+  [[{ id: result.id, releasedInError: false, fromMergedRecord: true }, true, true, true]],
+  `the result being corrected: ${JSON.stringify(waitingResults)} after ${JSON.stringify(sourceResult)}`);
+  assert.deepEqual(await orderedOnVisit('the visit\'s requests while the result is corrected'), ['sample_collected', true],
+    'the request\'s progress while its result is corrected');
   expectStatus(await labCall(secondScientist, 'POST', `/results/${result.id}/verify`, { expectedResultVersion: 2,
     occurredAt: now(), reason: 'Correction verified by a second laboratory member' }, { key: freshKey('verify') }), 201,
   'Q10 A: the correction verified');
@@ -922,11 +939,17 @@ try {
   const correctedFromSource = (correctedChart.sections.recentResults?.items ?? []).find(item => item.fromMergedRecord === true);
   assert.deepEqual([correctedFromSource?.fields?.numericValue, correctedFromSource?.fields?.recordedFlag], ['8.9', 'high'],
     `Q10 A: the kept record's chart reads the corrected result through the link: ${JSON.stringify(correctedChart.sections.recentResults)}`);
+  assert.deepEqual(correctedChart.sections.recentResults.beingCorrected, { items: [], more: false },
+    'once the correction is released, nothing is being corrected');
+  assert.deepEqual(await orderedOnVisit('the visit\'s requests after the correction'), ['results_ready', false],
+    'the request\'s progress after the correction');
   evidence.q10 = { decision: 'A', labList: 'the item still listed', resultCorrected: '201 (version 2, verified and released)',
-    dispensingReversed: '201', basis: 'own-work', keptRecordChart: 'the corrected result, fromMergedRecord' };
+    dispensingReversed: '201', basis: 'own-work', keptRecordChart: 'the corrected result, fromMergedRecord',
+    whileCorrected: 'recentResults.beingCorrected without a value, ownProgress.correctionPending true' };
   step('Q10 A: after approve the own Lab, without a grant, still lists the merged record\'s item, corrects the released '
     + 'result (201), and the correction is verified and released; the own pharmacy reverses the dispensing (201); both '
-    + 'on the own-work basis; the kept record\'s chart reads the corrected result through the link');
+    + 'on the own-work basis; the kept record\'s chart says meanwhile that the result is being corrected, without a value, '
+    + 'and then reads the corrected result through the link');
 
   // ── Q1: the named corrections from the kept record's chart, and nothing else ──
   const versionOf = async (table, id) => Number((await one(`select row_version from ehr.${table} where id = $1`, [id])).row_version);

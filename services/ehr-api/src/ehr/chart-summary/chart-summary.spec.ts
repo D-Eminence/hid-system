@@ -92,7 +92,7 @@ interface Setup {
   /** ID-8b: false plays a schema without 0175, as the transaction's opening statement reports it. */
   linked?: boolean;
   profile?: () => Promise<Record<string, unknown>>;
-  results?: (cursor?: string) => Promise<{ records: unknown[]; nextCursor: string | null }>;
+  results?: (cursor?: string) => Promise<{ records: unknown[]; nextCursor: string | null; corrections?: unknown }>;
   pharmacy?: (items: readonly { id: string }[]) => Map<string, PharmacyOwnProgress>;
   lab?: (items: readonly { id: string }[]) => Map<string, LabOwnProgress>;
   /** The routes to other facilities, by the patient and orders asked; none by default. A throw plays a failed read. */
@@ -232,6 +232,8 @@ describe('EHR-C4 chart summary: sections by permission', () => {
     expect(identity.authorize).toHaveBeenCalledWith(patientId, 'read_records', 'direct-care', expect.anything());
     expect(identity.staffPatientProfile).toHaveBeenCalledWith(patientId, expect.anything());
     expect(lab.staffReleasedResults).toHaveBeenCalledTimes(1);
+    expect(lab.staffReleasedResults).toHaveBeenCalledWith(expect.anything(), patientId, undefined, undefined,
+      { markCorrections: true });
     expect(progress.pharmacy).toHaveBeenCalledWith(expect.anything(), patientId, [expect.objectContaining({ id: prescriptionId })]);
     expect(progress.lab).toHaveBeenCalledWith(expect.anything(), patientId, [expect.objectContaining({ id: labRequestId })]);
     expect(audit.recordWithClient).toHaveBeenCalledTimes(1);
@@ -484,7 +486,7 @@ describe('EHR-C4 chart summary: entered in error and bounded sizes', () => {
     expect(limits[ownRecordOnly(CURRENT_MEDICATIONS_SQL)]).toEqual([patientId, facilityId, CHART_LIMITS.medications + 1]);
     expect(limits[ownRecordOnly(OPEN_LAB_REQUESTS_SQL)]).toEqual([patientId, facilityId, CHART_LIMITS.openLabRequests + 1]);
     expect(CHART_LIMITS).toEqual({ recentVisits: 10, problems: 50, medications: 50, openLabRequests: 50,
-      allergies: 200, recentResults: 10 });
+      allergies: 200, recentResults: 10, resultsBeingCorrected: 10 });
   });
 
   it('answers the 10 newest released results, reading at most a few pages from Lab', async () => {
@@ -608,5 +610,107 @@ describe('ID-8b chart summary: records linked by a merge (MR-CHART-1)', () => {
     expect(queries.filter((query) => /patient_id = \$1::uuid/.test(query.sql))).toHaveLength(6);
     expect(queries.some((query) => query.sql.includes('(select array['))).toBe(false);
     expect(Object.keys(answer.sections).sort()).toEqual([...CHART_SECTIONS].sort());
+  });
+});
+
+describe('Chart summary: released results being corrected (recentResults.beingCorrected)', () => {
+  const at = (n: number) => `123e4567-e89b-42d3-a456-${String(426614185000 + n)}`;
+  /** A marked row as lab-api answers it: no value, and the version text of the last released version. */
+  const marked = (n: number, recordedAt: string, extra: Record<string, unknown> = {}, fields: Record<string, unknown> = {}) => ({
+    id: at(n), version: `1:pending:${at(n)}`, title: 'Fictional potassium', recordedAt, effectiveAt: '2026-11-17T07:00:00Z',
+    fields: { test: 'Fictional potassium', codeSystem: null, code: null, specimen: 'serum', collectedAt: '2026-11-17T07:00:00Z',
+      releasedAt: recordedAt, correctionPending: true, releasedInError: false, ...fields }, fromMergedRecord: false, ...extra });
+  const recentResults = async (results: Setup['results']) => {
+    const s = setup({ results });
+    const answer = await s.service.read(contextFor(ROLES.doctor!), patientId);
+    return { ...s, answer, section: answer.sections.recentResults };
+  };
+  const page = (records: unknown[], extra: Record<string, unknown> = {}) =>
+    async () => ({ records, nextCursor: null, corrections: 'marked', ...extra });
+
+  it('lists them apart, with the test, its last release and no value, and never among the released results', async () => {
+    const { section } = await recentResults(page([
+      result(at(1), '2026-11-18T10:00:00Z'), marked(2, '2026-11-16T10:00:00Z'),
+      marked(3, '2026-11-17T10:00:00Z', { fromMergedRecord: true }, { releasedInError: true })]));
+    expect(section).toEqual({ items: [expect.objectContaining({ id: at(1) })], more: false, complete: true, beingCorrected: {
+      items: [
+        { id: at(3), title: 'Fictional potassium', lastReleasedAt: '2026-11-17T10:00:00Z', collectedAt: '2026-11-17T07:00:00Z',
+          releasedInError: true, fromMergedRecord: true },
+        { id: at(2), title: 'Fictional potassium', lastReleasedAt: '2026-11-16T10:00:00Z', collectedAt: '2026-11-17T07:00:00Z',
+          releasedInError: false, fromMergedRecord: false },
+      ], more: false } });
+  });
+
+  it('says none is being corrected, with an empty list, only when Lab confirmed that it marks them', async () => {
+    expect((await recentResults(page([result(at(1), '2026-11-18T10:00:00Z')]))).section?.beingCorrected)
+      .toEqual({ items: [], more: false });
+    // An older lab-api answers the page of before: the key is left out, so it reads as not known.
+    const older = (await recentResults(page([result(at(1), '2026-11-18T10:00:00Z')], { corrections: undefined }))).section;
+    expect(older).toEqual({ items: [expect.objectContaining({ id: at(1) })], more: false, complete: true });
+    expect(older).not.toHaveProperty('beingCorrected');
+  });
+
+  it.each([true, 'yes', ''])('leaves the key out for an odd confirmation (%j)', async (corrections) => {
+    expect((await recentResults(page([marked(1, '2026-11-18T10:00:00Z')], { corrections }))).section)
+      .toEqual({ items: [], more: false, complete: true });
+  });
+
+  it('leaves the key out when one of several pages did not confirm (images of both ages behind one address)', async () => {
+    const pages = [{ records: [marked(1, '2026-11-18T10:00:00Z')], nextCursor: at(1), corrections: 'marked' },
+      { records: [result(at(2), '2026-11-17T10:00:00Z')], nextCursor: null }];
+    const { section } = await recentResults(async (cursor) => pages[cursor ? 1 : 0]!);
+    expect(section).toEqual({ items: [expect.objectContaining({ id: at(2) })], more: false, complete: true });
+  });
+
+  it('keeps a row that looks marked out of the released results, whoever sent it and whatever it carries', async () => {
+    const odd = [
+      marked(1, '2026-11-18T10:00:00Z', { version: '1:release' }, { numericValue: '5.1', unit: 'mmol/L' }),
+      { ...marked(2, '2026-11-18T10:00:00Z'), fields: { numericValue: '5.2' } },
+      { ...marked(3, '2026-11-18T10:00:00Z'), version: '1:release', fields: { numericValue: '5.3' }, correctionPending: true },
+      marked(4, '2026-11-18T10:00:00Z', { version: '1:release' }, { correctionPending: 'yes', numericValue: '5.4' }),
+    ];
+    const plain = { ...result(at(5), '2026-11-18T09:00:00Z'), fields: { numericValue: '4.0', correctionPending: false } };
+    for (const corrections of ['marked', undefined]) {
+      const { section } = await recentResults(page([...odd, plain], { corrections }));
+      expect(section?.items.map((item) => item.id)).toEqual([at(5)]);
+      expect(section?.beingCorrected?.items.length).toBe(corrections ? 4 : undefined);
+      expect(JSON.stringify(section)).not.toMatch(/5\.[1-4]|mmol/);
+    }
+    // Lab did not say whether the released version was in error: the row says nothing about it.
+    const { section } = await recentResults(page([odd[1]]));
+    expect(section?.beingCorrected?.items[0]).not.toHaveProperty('releasedInError');
+  });
+
+  it('has a limit of its own, the ten last released, so an older one never falls off after newer results', async () => {
+    const day = (n: number) => new Date(Date.UTC(2026, 0, n)).toISOString();
+    const newer = Array.from({ length: 30 }, (_, n) => result(at(100 + n), day(200 + n)));
+    const one = (await recentResults(page([marked(1, day(1)), ...newer]))).section;
+    expect([one?.items.length, one?.more]).toEqual([10, true]);
+    expect(one?.beingCorrected).toMatchObject({ items: [{ id: at(1) }], more: false });
+    const many = (await recentResults(page(Array.from({ length: 11 }, (_, n) => marked(n, day(n + 1)))))).section;
+    expect(many?.beingCorrected?.items.map((item) => item.lastReleasedAt)).toEqual(
+      Array.from({ length: 10 }, (_, n) => day(11 - n)));
+    expect(many?.beingCorrected?.more).toBe(true);
+  });
+
+  it('says there may be more when not every page was read, and asks each page for the marks', async () => {
+    let calls = 0;
+    const { section, lab } = await recentResults(async () => {
+      calls += 1;
+      return { records: [marked(calls, '2026-11-18T10:00:00Z')], nextCursor: at(calls), corrections: 'marked' };
+    });
+    expect(section).toMatchObject({ complete: false, more: true, beingCorrected: { more: true } });
+    expect(section?.beingCorrected?.items).toHaveLength(RESULT_PAGE_LIMIT);
+    expect((lab.staffReleasedResults.mock.calls as unknown[][]).map((call) => [call[2], call[4]])).toEqual(
+      [undefined, at(1), at(2), at(3), at(4)].map((cursor) => [cursor, { markCorrections: true }]));
+  });
+
+  it('leaves the whole section out, never an empty list, when Lab fails on a later page', async () => {
+    const { section, answer } = await recentResults(async (cursor) => {
+      if (cursor) throw new DomainProblem(503, 'LAB_SERVICE_UNAVAILABLE', 'Lab service is unavailable');
+      return { records: [marked(1, '2026-11-18T10:00:00Z')], nextCursor: at(1), corrections: 'marked' };
+    });
+    expect(section).toBeUndefined();
+    expect(answer.leftOut).toEqual([{ section: 'recentResults', reason: 'unavailable', message: LEFT_OUT_MESSAGES.unavailable }]);
   });
 });

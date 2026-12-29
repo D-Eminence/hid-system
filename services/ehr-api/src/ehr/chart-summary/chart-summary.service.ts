@@ -77,6 +77,8 @@ export const CHART_LIMITS = Object.freeze({
   /** The allergy reader's own bound. */
   allergies: 200,
   recentResults: 10,
+  /** Released results being corrected, listed apart (`recentResults.beingCorrected`). */
+  resultsBeingCorrected: 10,
 });
 
 /** Released results are read from Lab page by page (200 a page); at most this many pages. */
@@ -141,6 +143,27 @@ export interface ReleasedResult extends FromMergedRecord {
 }
 
 /**
+ * A released result that the laboratory is correcting: which test, and when
+ * it was last released, with no value and nothing of the newer version.
+ * `releasedInError`: the last released version was marked entered in error
+ * (no key when Lab did not say).
+ */
+export interface ResultBeingCorrected extends FromMergedRecord {
+  id: string; title: string; lastReleasedAt: string; collectedAt: string | null; releasedInError?: boolean;
+}
+
+/**
+ * The newest released results. `beingCorrected` stands apart, with its own
+ * limit, so that a result being corrected neither reads as a released one nor
+ * falls off after newer ones. It is left out when Lab did not confirm on every
+ * page that it marks them (an older lab-api): that means not known, never none.
+ */
+export interface RecentResults extends ChartList<ReleasedResult> {
+  complete: boolean;
+  beingCorrected?: ChartList<ResultBeingCorrected>;
+}
+
+/**
  * ID-8b: whether the chart includes the rows of records merged into it, and
  * how many such records are linked (0 and false where there is no link, or on
  * a schema without 0175).
@@ -162,7 +185,7 @@ export interface ChartSummary {
     latestVitals?: LatestVitals;
     recentVisits?: ChartList<VisitRow>;
     openLabRequests?: ChartList<RoutedLabRequest & { ownProgress: LabOwnProgress }>;
-    recentResults?: ChartList<ReleasedResult> & { complete: boolean };
+    recentResults?: RecentResults;
   };
   leftOut: LeftOut[];
 }
@@ -394,22 +417,32 @@ export class ChartSummaryService {
     }
   }
 
-  /** The newest released results Lab gives the EHR for this patient (Lab checks the access and audits the read). */
+  /**
+   * The newest released results Lab gives the EHR for this patient (Lab checks the access and audits the read), and
+   * apart from them those being corrected. A row that looks marked never reaches `items`, whatever Lab answered.
+   */
   private async recentResults(context: DataAccessContext, patientId: string):
-    Promise<{ value: ChartList<ReleasedResult> & { complete: boolean } } | { leftOut: LeftOut }> {
+    Promise<{ value: RecentResults } | { leftOut: LeftOut }> {
     try {
       const records: ReleasedResult[] = [];
+      const corrected: ResultBeingCorrected[] = [];
       let cursor: string | undefined;
       let complete = false;
+      let marked = true;
       for (let page = 0; page < RESULT_PAGE_LIMIT; page++) {
-        const answer = await this.lab.staffReleasedResults(context, patientId, cursor);
-        records.push(...(answer.records as Record<string, unknown>[]).map((record) => releasedResult(record, patientId)));
+        const answer = await this.lab.staffReleasedResults(context, patientId, cursor, undefined, { markCorrections: true });
+        marked &&= answer.corrections === 'marked';
+        for (const record of answer.records as Record<string, unknown>[]) {
+          const result = releasedResult(record, patientId);
+          if (looksMarked(record)) corrected.push(resultBeingCorrected(result));
+          else records.push(result);
+        }
         if (!answer.nextCursor || answer.nextCursor === cursor) { complete = !answer.nextCursor; break; }
         cursor = answer.nextCursor;
       }
-      const newest = [...records].sort((a, b) => resultTime(b) - resultTime(a) || (a.id < b.id ? 1 : -1));
-      return { value: { items: newest.slice(0, CHART_LIMITS.recentResults),
-        more: newest.length > CHART_LIMITS.recentResults || !complete, complete } };
+      return { value: { ...newestFirst(records, (result) => result.recordedAt, CHART_LIMITS.recentResults, complete), complete,
+        ...(marked ? { beingCorrected: newestFirst(corrected, (result) => result.lastReleasedAt,
+          CHART_LIMITS.resultsBeingCorrected, complete) } : {}) } };
     } catch (error) {
       return { leftOut: left('recentResults', reasonFor(error)) };
     }
@@ -442,9 +475,33 @@ function releasedResult(record: Record<string, unknown>, chartPatientId: string)
   return { ...(record as unknown as ReleasedResult), fromMergedRecord };
 }
 
-/** Newest released first (recordedAt is when the laboratory released it). */
-function resultTime(result: ReleasedResult): number {
-  const time = Date.parse(result.recordedAt);
+/**
+ * Whether Lab marked the row as a result being corrected, or it only looks
+ * so: any mark but false, or the version text of a pending correction. The
+ * safe side, since a row in `items` reads as an ordinary released result.
+ */
+function looksMarked(record: Record<string, unknown>): boolean {
+  const marks = [(record.fields as Record<string, unknown> | undefined)?.correctionPending, record.correctionPending];
+  return marks.some((mark) => mark !== undefined && mark !== null && mark !== false)
+    || (typeof record.version === 'string' && record.version.includes(':pending:'));
+}
+
+/** A marked row as the summary answers it: only these fields are taken, so no value can come with it. */
+function resultBeingCorrected(result: ReleasedResult): ResultBeingCorrected {
+  const releasedInError = result.fields.releasedInError;
+  return { id: result.id, title: result.title, lastReleasedAt: result.recordedAt, collectedAt: result.effectiveAt ?? null,
+    ...(typeof releasedInError === 'boolean' ? { releasedInError } : {}), fromMergedRecord: result.fromMergedRecord };
+}
+
+/** The newest `limit` by a time (recordedAt is when the laboratory released it); `more` also when not all were read. */
+function newestFirst<Item extends { id: string }>(items: readonly Item[], at: (item: Item) => string | Date | null,
+  limit: number, complete: boolean): ChartList<Item> {
+  const sorted = [...items].sort((a, b) => timeOf(at(b)) - timeOf(at(a)) || (a.id < b.id ? 1 : -1));
+  return { items: sorted.slice(0, limit), more: sorted.length > limit || !complete };
+}
+
+function timeOf(value: string | Date | null): number {
+  const time = value instanceof Date ? value.getTime() : Date.parse(value ?? '');
   return Number.isFinite(time) ? time : 0;
 }
 

@@ -208,6 +208,20 @@ describe('own laboratory progress on lab requests (ORD-3)', () => {
       collectedAt: '2026-11-18T09:30:00.000Z', lastResultAt: '2026-11-18T11:05:00.000Z' });
   });
 
+  it('copies the laboratory\'s mark of a result being corrected only when it is a boolean', async () => {
+    const item = (n: number, extra: Record<string, unknown>) => ({ sourceEhrOrderId: rx(n), status: 'results_ready',
+      receivedAt: null, collectedAt: null, lastResultAt: '2026-11-18T12:00:00.000Z', ...extra });
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue(json({ items: [item(1, { correctionPending: true }),
+      item(2, { correctionPending: false }), item(3, {}), item(4, { correctionPending: null }),
+      item(5, { correctionPending: 'true' })] }));
+    const progress = await service().lab(context, patientId, [1, 2, 3, 4, 5].map((n) => ({ id: rx(n), status: 'active' })));
+    const ready = { status: 'results_ready', receivedAt: null, collectedAt: null, lastResultAt: '2026-11-18T12:00:00.000Z' };
+    expect(progress.get(rx(1))).toStrictEqual({ ...ready, correctionPending: true });
+    expect(progress.get(rx(2))).toStrictEqual({ ...ready, correctionPending: false });
+    // A lab-api from before the mark, or an odd one: the status as it is, and no key, so it reads as not known.
+    for (const n of [3, 4, 5]) expect(progress.get(rx(n))).toStrictEqual(ready);
+  });
+
   it('answers unknown when the laboratory cannot be reached', async () => {
     jest.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('fetch failed'));
     const progress = await service().lab(context, patientId, [{ id: rx(2), status: 'on_hold' }]);
