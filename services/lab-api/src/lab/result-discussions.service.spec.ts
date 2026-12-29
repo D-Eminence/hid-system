@@ -7,7 +7,7 @@ import { requestDigest } from '../common/idempotency';
 import { DomainProblem } from '../common/problem';
 import { ListResultDiscussionsQueryDto, RecordResultDiscussionDto, RESULT_DISCUSSION_PAGE_DEFAULT, RESULT_DISCUSSION_PAGE_MAX,
   WITHDRAWAL_REASON_CODES, WithdrawResultDiscussionDto } from './dto/result-discussion.dto';
-import { isGatedLabResult, PATIENT_SELF_LAB_QUERY, SENSITIVE_RANGE_SQL_PATTERN, SENSITIVE_TEST_SQL_PATTERN } from './patient-results.service';
+import { isGatedLabResult, PATIENT_LAB_JIT_OFF, PATIENT_SELF_LAB_QUERY, SENSITIVE_RANGE_SQL_PATTERN, SENSITIVE_TEST_SQL_PATTERN } from './patient-results.service';
 import { RESULT_DISCUSSION_OWN_TEXT_QUERY, RESULT_DISCUSSION_PAGE_READ, ResultDiscussionsService,
   resultDiscussionProblem } from './result-discussions.service';
 
@@ -226,8 +226,9 @@ describe('Listing the results a clinician may mark', () => {
     const s = setup(rows);
     const { results, nextCursor } = await s.service.list(staffRequest(), PATIENT);
     expect(nextCursor).toBeNull();
-    // The first page: no cursor, and 201, the page's read of 200 with the one more that says more follow (0180's most).
-    expect(s.query.mock.calls[0]).toEqual(['select * from lab.list_result_discussions($1,$2,$3)', [PATIENT, null, 201]]);
+    // First, for its transaction only, no compiling of the plan. Then the first page: no cursor, and 201, the page's read of 200 with the one more that says more follow (0180's most).
+    expect(s.query.mock.calls[0]).toEqual([PATIENT_LAB_JIT_OFF]);
+    expect(s.query.mock.calls[1]).toEqual(['select * from lab.list_result_discussions($1,$2,$3)', [PATIENT, null, 201]]);
     expect(results.map(r => r.resultId)).toEqual(['r-hiv', 'r-k', 'r-psa']);
     expect(results[0]).toEqual({ resultId: 'r-hiv', resultVersion: 1, test: { codeSystem: 'http://loinc.org', code: '75622-1', name: 'HIV 1+2 Ab/Ag' },
       releasedAt: '2026-11-01T08:00:00.000Z', gate: { sensitive: true, critical: false, earlierVersion: false }, finishedVisit: true,
@@ -267,7 +268,7 @@ describe('Listing the results a clinician may mark', () => {
       expect(RESULT_DISCUSSION_PAGE_READ).toBe(200);
       const s = setup([...Array.from({ length: 200 }, (_, n) => hb(n)), k(200)]);
       const page = await s.service.list(staffRequest(), PATIENT, { cursor: CURSOR, limit: 10 });
-      expect((s.query.mock.calls[0] as unknown[])[1]).toEqual([PATIENT, CURSOR, 201]);
+      expect((s.query.mock.calls[1] as unknown[])[1]).toEqual([PATIENT, CURSOR, 201]);
       // The 201st row only says that more follow; it is read again by the next page, after the cursor.
       expect(page).toEqual({ results: [], nextCursor: 'rel-r-hb-199' });
       expect(s.audit.recordWithClient).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
@@ -294,7 +295,7 @@ describe('Listing the results a clinician may mark', () => {
         test_name: 'HIV 1+2 Ab/Ag', abnormal_flag: 'normal' }];
       // The database's paging: the rows after the cursor (null: from the start), at most the limit.
       const query = jest.fn(async (sql: string, values: unknown[]) => {
-        if (sql.includes('insert into audit')) return { rows: [] };
+        if (sql === PATIENT_LAB_JIT_OFF || sql.includes('insert into audit')) return { rows: [] };
         if (sql === RESULT_DISCUSSION_OWN_TEXT_QUERY) return { rows: ownTextAnswer(values, []) };
         const [, cursor, limit] = values as [string, string | null, number];
         const from = cursor === null ? 0 : all.findIndex(row => row.release_id === cursor) + 1;
@@ -321,7 +322,7 @@ describe('Listing the results a clinician may mark', () => {
         const listed = () => [...new Map([...releases].sort((a, b) => a.at - b.at).map(r => [r.result_id, r])).values()]
           .sort((a, b) => b.at - a.at || a.result_id.localeCompare(b.result_id));
         const query = jest.fn(async (sql: string, values: unknown[]) => {
-          if (sql.includes('insert into audit')) return { rows: [] };
+          if (sql === PATIENT_LAB_JIT_OFF || sql.includes('insert into audit')) return { rows: [] };
           if (sql === RESULT_DISCUSSION_OWN_TEXT_QUERY) return { rows: ownTextAnswer(values, []) };
           const [, cursor, limit] = values as [string, string | null, number];
           const key = releases.find(r => r.release_id === cursor);
@@ -471,7 +472,7 @@ describe('Listing the results a clinician may mark', () => {
       expect(rows.map(r => isGatedLabResult(r.test_name, r.test_code, r.test_code_system, 'normal').sensitive))
         .toEqual([...Array(rows.length - 1).fill(false), true]);
       const query = jest.fn(async (sql: string, values: unknown[]) => {
-        if (sql.includes('insert into audit')) return { rows: [] };
+        if (sql === PATIENT_LAB_JIT_OFF || sql.includes('insert into audit')) return { rows: [] };
         if (sql !== RESULT_DISCUSSION_OWN_TEXT_QUERY) return { rows };
         // The database's answer: the statement's own parts, as written, over each row it can read at the version asked.
         const [records, ids, versions] = values as [string[], string[], string[]];
@@ -496,7 +497,7 @@ describe('Listing the results a clinician may mark', () => {
       expect(nextCursor).toBeNull();
       // Two statements in the list's transaction: the page, then one lookup of every row its test does not make sensitive
       // (not r-hiv), at the version the page shows.
-      const statements = query.mock.calls.filter(([sql]) => !sql.includes('insert into audit'));
+      const statements = query.mock.calls.filter(([sql]) => sql !== PATIENT_LAB_JIT_OFF && !sql.includes('insert into audit'));
       expect(statements.map(([sql]) => sql === RESULT_DISCUSSION_OWN_TEXT_QUERY)).toEqual([false, true]);
       expect(statements[1]![1]).toEqual([rows.slice(0, -1).map(() => PATIENT), rows.slice(0, -1).map(r => r.result_id), rows.slice(0, -1).map(r => r.result_version)]);
       // The list item carries the test and the gate, never the text that gated it.
@@ -557,7 +558,7 @@ describe('Listing the results a clinician may mark', () => {
           { sensitive: false, critical: false, earlierVersion: true }],
       ];
       const query = jest.fn(async (sql: string, values: unknown[]) => {
-        if (sql.includes('insert into audit')) return { rows: [] };
+        if (sql === PATIENT_LAB_JIT_OFF || sql.includes('insert into audit')) return { rows: [] };
         if (sql !== RESULT_DISCUSSION_OWN_TEXT_QUERY) return { rows: CASES.map(([listed]) => listed) };
         const [, ids] = values as [string[], string[]];
         return { rows: CASES.filter(([listed, holds]) => ids.includes(listed.result_id) && holds).map(([listed, holds]) => ({ result_id: listed.result_id,
@@ -571,8 +572,8 @@ describe('Listing the results a clinician may mark', () => {
       // A correction shown to nobody yet: unmarked, it is not visible to the patient, whatever made it be offered.
       expect(results.every(r => r.visibleToPatient === false)).toBe(true);
       expect(results.find(r => r.resultId === 'r-merged')).toMatchObject({ fromMergedRecord: true, visibleToPatient: false });
-      // Still two statements, and the audit row counts as before.
-      expect(query).toHaveBeenCalledTimes(2);
+      // Still two reads (after the one setting), and the audit row counts as before.
+      expect(query).toHaveBeenCalledTimes(3);
       expect(audit.recordWithClient).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
         details: expect.objectContaining({ recordCount: offered.length, readCount: CASES.length, nextPage: false }) }));
     });
@@ -689,7 +690,7 @@ describe('Listing the results a clinician may mark', () => {
         ['merged-marked', true, true, 'discussed', true, false],
       ]);
       // The chart's patient is asked for, once; the merged record's id is in no answer, only in the audit row.
-      expect(s.query.mock.calls[0]).toEqual(['select * from lab.list_result_discussions($1,$2,$3)', [PATIENT, null, 201]]);
+      expect(s.query.mock.calls[1]).toEqual(['select * from lab.list_result_discussions($1,$2,$3)', [PATIENT, null, 201]]);
       expect(JSON.stringify(answer)).not.toContain(MERGED);
       expect(s.audit.recordWithClient).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ patientId: PATIENT,
         details: { recordCount: 3, readCount: 4, limit: RESULT_DISCUSSION_PAGE_DEFAULT, nextPage: false, viaMerge: true,
@@ -702,7 +703,7 @@ describe('Listing the results a clinician may mark', () => {
       const s = setup([row('own', PATIENT), row('merged', MERGED)], undefined, ['merged']);
       const { results } = await s.service.list(staffRequest(), PATIENT);
       expect(results.map(r => [r.resultId, r.gate, r.fromMergedRecord])).toEqual([['merged', { sensitive: true, critical: false, earlierVersion: false }, true]]);
-      expect(s.query.mock.calls[1]).toEqual([RESULT_DISCUSSION_OWN_TEXT_QUERY, [[PATIENT, MERGED], ['own', 'merged'], ['1', '1']]]);
+      expect(s.query.mock.calls[2]).toEqual([RESULT_DISCUSSION_OWN_TEXT_QUERY, [[PATIENT, MERGED], ['own', 'merged'], ['1', '1']]]);
     });
 
     it('marks and withdraws one by the patient\'s own id; not visible to the patient, and the audit names the record', async () => {

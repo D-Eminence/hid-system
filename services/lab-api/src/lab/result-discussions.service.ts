@@ -11,7 +11,8 @@ import { DatabaseService } from '../database/database.service';
 import { RESULT_DISCUSSION_PAGE_DEFAULT, RESULT_DISCUSSION_PAGE_MAX, WITHDRAWAL_REASON_CODES, WITHDRAWAL_REASON_MAX,
   WITHDRAWAL_REASON_MIN, type ListResultDiscussionsQueryDto, type RecordResultDiscussionDto,
   type WithdrawResultDiscussionDto } from './dto/result-discussion.dto';
-import { earlierHeldSql, isGatedLabResult, isHeldByOwnText, OWN_TEXT_SQL, SENSITIVE_TEST_SQL_PATTERN } from './patient-results.service';
+import { earlierHeldSql, isGatedLabResult, isHeldByOwnText, OWN_TEXT_SQL, PATIENT_LAB_JIT_OFF,
+  SENSITIVE_TEST_SQL_PATTERN } from './patient-results.service';
 
 /**
  * "Discussed with the patient" (patient chat part 2, migration 0180, owner
@@ -216,6 +217,8 @@ export class ResultDiscussionsService {
     const cursor = query.cursor ?? null;
     const resource = { resourceType: 'released-result-collection', resourceId: patientId, patientId };
     return this.audited(context, 'lab.result.discussion.list', resource, { limit, cursor: cursor !== null }, async (client) => {
+      // As for the patient's page: compiling the function's plan takes seconds and saves nothing.
+      await client.query(PATIENT_LAB_JIT_OFF);
       const rows = (await client.query<ListRow>('select * from lab.list_result_discussions($1,$2,$3)',
         [patientId, cursor, RESULT_DISCUSSION_PAGE_READ + 1])).rows;
       const read = rows.slice(0, RESULT_DISCUSSION_PAGE_READ);

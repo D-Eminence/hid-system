@@ -23,7 +23,7 @@ export const REQUIRED_SCHEMA_QUERY = `select exists (select 1 from pg_catalog.pg
   where attribute.attrelid = pg_catalog.to_regclass('lab.result_verifications') and attribute.attname = 'self_check'
     and not attribute.attisdropped)
   and pg_catalog.to_regprocedure('lab.one_person_lab_enabled()') is not null
-  and pg_catalog.to_regprocedure('lab.patient_self_result_gates(uuid,uuid[])') is not null as present`;
+  and pg_catalog.to_regprocedure('lab.patient_self_result_gates(uuid,uuid[],uuid[])') is not null as present`;
 
 export interface TransactionOptions {
   readOnly?: boolean;

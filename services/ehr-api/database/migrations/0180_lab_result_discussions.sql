@@ -1072,7 +1072,7 @@
 --     drop trigger patient_merges_withdraw_lab_marks on identity.patient_merges;
 --     drop function lab.list_result_discussions(uuid, uuid, integer), lab.withdraw_result_discussion(uuid, uuid,
 --       bigint, text, text, text, text), lab.record_result_discussion(uuid, uuid, bigint, text, text),
---       lab.patient_self_result_gates(uuid, uuid[]), lab.result_discussion_target(uuid, uuid),
+--       lab.patient_self_result_gates(uuid, uuid[], uuid[]), lab.result_discussion_target(uuid, uuid),
 --       lab.result_visit_finished(uuid, uuid, uuid), lab.result_discussion_link_check(uuid, uuid),
 --       lab.withdraw_marks_on_merge_undo();
 --     drop table lab.result_discussion_events;
@@ -1204,7 +1204,7 @@
 --    roles' codes as 0001-0153 leave them, as a subset; the role table kept
 --    for the post-checks.
 -- 2. The table (S1).   3. The functions, and the trigger on
---    identity.patient_merges (S3).
+--    identity.patient_merges (S3).   3b. The two access checks as PL/pgSQL.
 -- 4. The permission, its role rows and audit rows (S4).
 -- 5. Owners and grants (here and in runtime-grants.sql).
 -- 6. The policy (S2), on lab.work_items, held since section 1.
@@ -1331,6 +1331,20 @@ begin
   if mismatch is not null then
     raise exception using errcode = '55000',
       message = format('0180: a function this migration relies on differs from 0001-0177: %s', mismatch);
+  end if;
+  -- The two access checks section 3b replaces: 0086's bodies, or this file's own (the header's removal
+  -- leaves them in place).
+  select string_agg(format('%s md5 %s', expected.proc, coalesce(md5(proc.prosrc), 'none (missing)')), '; ')
+    into mismatch
+    from (values
+      ('lab.context_allows(uuid,uuid,text)', '57e689661a6227e34d3bde9562468951', 'ca64d102ef04bcd23f06bea04f9e8f9c'),
+      ('lab.work_item_allows(uuid,uuid,uuid,text)', 'b710e0c6b66ce87c8c4a059ad435b774', 'b837ba2e33d3e515a44453282400a284'))
+         expected(proc, digest, own_digest)
+    left join pg_proc proc on proc.oid = to_regprocedure(expected.proc)
+   where proc.oid is null or md5(proc.prosrc) not in (expected.digest, expected.own_digest);
+  if mismatch is not null then
+    raise exception using errcode = '55000',
+      message = format('0180: an access check this migration replaces differs from 0001-0177: %s', mismatch);
   end if;
   -- d. The columns read, with their types and NOT NULLs: the two code pairs nullable (0166), and the encounter's
   -- imported_paper_records boolean NOT NULL (0113), which D-F reads.
@@ -1890,48 +1904,56 @@ $$;
 comment on function lab.result_discussion_link_check(uuid, uuid) is
   '0180 (D-C): before a mark or a withdrawal on a result of a merged record: holds the live link (identity.patient_merges, FOR SHARE) to the end of the transaction, else P0002 RESULT_NOT_FOUND, and asks the consent gate for the merged record with app.merged_record_correction naming it for that one question (the kept record''s write grant, both records'' deny directives), else 42501 PATIENT_ACCESS_DENIED. Owner only.';
 
-create function lab.patient_self_result_gates(p_patient_id uuid, p_result_ids uuid[])
+create function lab.patient_self_result_gates(p_patient_id uuid, p_result_ids uuid[], p_held_ids uuid[] default '{}')
 returns table (result_id uuid, released_version bigint, finished_visit boolean, discussed boolean)
 language sql
 stable
 security definer
 set search_path = pg_catalog, pg_temp
 as $$
-  select release.result_id, release.result_version,
+  -- The last release of each result and its mark first, two lookups by key.
+  with latest as materialized (
+    select release.result_id, release.result_version, release.execution_id, release.patient_id,
+           -- A mark made through a merge's link (merge_id) was talked over on the
+           -- kept record's chart: it never opens the result in a patient's session.
+           coalesce((select event.kind = 'discussed' and event.merge_id is null
+                       from lab.result_discussion_events event
+                      where event.result_id = release.result_id and event.result_version = release.result_version
+                        and event.patient_id = release.patient_id
+                      order by event.event_no desc
+                      limit 1), false) as discussed
+      from (select distinct wanted.result_id from unnest(p_result_ids) wanted(result_id)) wanted
+      join lateral (select released.result_id, released.result_version, released.execution_id, released.patient_id
+                      from lab.result_releases released
+                     where released.result_id = wanted.result_id and released.patient_id = p_patient_id
+                     order by released.result_version desc
+                     limit 1) release on true
+     where lab.patient_self_context(p_patient_id)
+  )
+  select latest.result_id, latest.result_version,
          lab.result_visit_finished(work_item.source_encounter_id, work_item.source_ehr_order_id,
            work_item.order_route_id),
-         -- A mark made through a merge's link (merge_id) was talked over on the
-         -- kept record's chart: it never opens the result in a patient's session.
-         coalesce((select event.kind = 'discussed' and event.merge_id is null
-                     from lab.result_discussion_events event
-                    where event.result_id = release.result_id and event.result_version = release.result_version
-                      and event.patient_id = release.patient_id
-                    order by event.event_no desc
-                    limit 1), false)
-    from (select distinct wanted.result_id from unnest(p_result_ids) wanted(result_id)) wanted
-    join lateral (select released.result_id, released.result_version, released.execution_id, released.patient_id
-                    from lab.result_releases released
-                   where released.result_id = wanted.result_id and released.patient_id = p_patient_id
-                   order by released.result_version desc
-                   limit 1) release on true
+         latest.discussed
+    from latest
     -- Then the chain to the visit, each step a lookup by its key (limit 1: a
     -- key has one row), so the plan follows the chain whatever the statistics.
     join lateral (select execution.requested_test_id
                     from lab.test_executions execution
-                   where execution.id = release.execution_id and execution.patient_id = release.patient_id
+                   where execution.id = latest.execution_id and execution.patient_id = latest.patient_id
                    limit 1) execution on true
     join lateral (select requested.work_item_id
                     from lab.work_item_requested_tests requested
-                   where requested.id = execution.requested_test_id and requested.patient_id = release.patient_id
+                   where requested.id = execution.requested_test_id and requested.patient_id = latest.patient_id
                    limit 1) requested on true
     join lateral (select work_item.source_encounter_id, work_item.source_ehr_order_id, work_item.order_route_id
                     from lab.work_items work_item
-                   where work_item.id = requested.work_item_id and work_item.patient_id = release.patient_id
+                   where work_item.id = requested.work_item_id and work_item.patient_id = latest.patient_id
                    limit 1) work_item on true
-   where lab.patient_self_context(p_patient_id)
+   -- A held result without an active mark is not shown whatever its visit, so its visit is not read.
+   where latest.discussed or latest.result_id <> all(p_held_ids)
 $$;
-comment on function lab.patient_self_result_gates(uuid, uuid[]) is
-  '0180: in a patient-self session for this patient only (else no row), one row per released Lab result of the patient among the ids given (the caller''s page; an id that is not such a result gives no row): its last released version, whether its visit is finished (D-F) and whether a clinician''s mark on that version is active (D-B, D-E; a mark made on the kept record''s chart through a merge''s link, 0175, never counts). IDs and booleans only. Its work is bounded by the ids given.';
+comment on function lab.patient_self_result_gates(uuid, uuid[], uuid[]) is
+  '0180: in a patient-self session for this patient only (else no row), one row per released Lab result of the patient among the ids given (the caller''s page; an id that is not such a result gives no row): its last released version, whether its visit is finished (D-F) and whether a clinician''s mark on that version is active (D-B, D-E; a mark made on the kept record''s chart through a merge''s link, 0175, never counts). IDs and booleans only. p_held_ids names the ids the caller holds back until they are marked: one of them without an active mark gives no row, so its visit is not read. An id left out of it only costs that read: the caller still holds the result, as discussed is false. Its work is bounded by the ids given.';
 create function lab.record_result_discussion(p_patient_id uuid, p_result_id uuid, p_result_version bigint,
   p_idempotency_key text, p_request_sha256 text)
 returns table (event_id uuid, event_no integer, state text, occurred_at timestamptz, finished_visit boolean,
@@ -2567,6 +2589,46 @@ $$;
 comment on function lab.list_result_discussions(uuid, uuid, integer) is
   '0180: with lab.result.released.read and a direct-care read_records grant, one page of the results of the patient this facility can see (its own, those reported back through routes it ordered, and its own on each record merged into this patient''s by a live link, 0175, that the session may read) at its last released, not invalidated version: test (a name-only test, 0166, with its two codes null), flag, release time, finished visit (D-F; null for this facility''s own result of an order another facility routed to it: that visit is not known here), the latest discussion event on that version (state, number, time, the clinician''s membership or, for a system row, the words it was written with, and the withdrawal reason code; never a clinician''s reason text), release_id, the release (for a routed row, the released report) the row shows, which is the cursor for the page after it, record_patient_id, the record the result is on, and on_merged_record, whether that record is merged into another by a live link (also when the list is asked for by the merged record''s own id): the patient''s session reads no result of one; and earlier_flags, the flag of each version released before the one shown, oldest first (for a routed row, of each earlier released report), entered in error since or not: empty when there is none, a null in it for a version this facility could not read. For a routed row only, also the result''s own text as reported back: reported_text, reported_unit and reported_range (value text, unit and reference range) of the version shown, and earlier_texts, earlier_units and earlier_ranges, one entry for each of earlier_flags; null and empty for a local row, whose text lab-api reads itself. The text is there for lab-api to judge the gate; lab-api answers the gate and never the text. Newest first (release time, then result id); at most p_limit rows (1-201: lab-api asks for 201, its read of 200 and the one more row that says the list goes on) after the key (release time, result id) of the release or report p_cursor names (null: the first page; one that is not on those records at this facility: no row). Releases and reports never change, so a correction or an entered-in-error report since the page before neither repeats a row nor skips one; a correction released while a clinician pages is at the top of the next first page. Each row''s test, flags, reported text, visit and event are read for the page only. lab-api applies the sensitive and critical gate (D-G), at the version shown and at the ones released before it (D-B).';
 
+-- 3b. The two access checks the Lab tables' row-level policies ask for each row
+-- (0086's lab.context_allows and lab.work_item_allows), as PL/pgSQL. Each
+-- returns the same expression as before, with the same arguments, attributes,
+-- owner and grants. An SQL function starts anew at every call, and PostgreSQL
+-- then plans the consent gate (identity.has_active_consent_grant) again for
+-- each row: most of the time of the patient's page and of the clinician's
+-- list. PL/pgSQL keeps that plan to the end of the transaction. The plan is
+-- kept, never an answer: each call reads the grants, the membership and the
+-- session settings again. ehr.context_allows has the same cost and stays as it
+-- is: 0168 and 0175 pin its text, and are run again by their suites.
+create or replace function lab.context_allows(row_patient_id uuid, row_facility_id uuid, requested_action text)
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = lab, identity, platform, pg_temp
+as $$
+begin
+  return row_facility_id = platform.current_facility_id()
+    and (identity.has_active_consent_grant(row_patient_id, platform.current_actor_subject(),
+          platform.current_membership_id(), row_facility_id, requested_action, platform.current_purpose_of_use())
+      or ehr.order_route_access_allows('lab_request', row_patient_id, row_facility_id, requested_action));
+end
+$$;
+create or replace function lab.work_item_allows(row_patient_id uuid, row_facility_id uuid, row_route_id uuid,
+  requested_action text)
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = lab, identity, platform, pg_temp
+as $$
+begin
+  return row_facility_id = platform.current_facility_id()
+    and (identity.has_active_consent_grant(row_patient_id, platform.current_actor_subject(),
+          platform.current_membership_id(), row_facility_id, requested_action, platform.current_purpose_of_use())
+      or (row_route_id is not null and ehr.order_route_allows(row_route_id, row_facility_id, requested_action)));
+end
+$$;
+
 -- 4. The permission and its two role rows (S4, D-A), with their audit rows.
 -- A plain insert: section 1b refused any row of the code already there.
 do $$
@@ -2608,7 +2670,7 @@ begin
   end if;
   foreach signature in array array['lab.result_visit_finished(uuid,uuid,uuid)',
                                    'lab.result_discussion_target(uuid,uuid)',
-                                   'lab.patient_self_result_gates(uuid,uuid[])',
+                                   'lab.patient_self_result_gates(uuid,uuid[],uuid[])',
                                    'lab.record_result_discussion(uuid,uuid,bigint,text,text)',
                                    'lab.withdraw_result_discussion(uuid,uuid,bigint,text,text,text,text)',
                                    'lab.list_result_discussions(uuid,uuid,integer)',
@@ -2622,7 +2684,7 @@ end
 $$;
 revoke all on lab.result_discussion_events from public;
 revoke all on function lab.result_visit_finished(uuid, uuid, uuid), lab.result_discussion_target(uuid, uuid),
-  lab.patient_self_result_gates(uuid, uuid[]), lab.record_result_discussion(uuid, uuid, bigint, text, text),
+  lab.patient_self_result_gates(uuid, uuid[], uuid[]), lab.record_result_discussion(uuid, uuid, bigint, text, text),
   lab.withdraw_result_discussion(uuid, uuid, bigint, text, text, text, text),
   lab.list_result_discussions(uuid, uuid, integer), lab.result_discussion_link_check(uuid, uuid),
   lab.withdraw_marks_on_merge_undo() from public;
@@ -2632,7 +2694,7 @@ declare
 begin
   foreach grantee in array array['hid_lab_runtime', 'hid_schema_test_runtime'] loop
     if exists (select 1 from pg_roles where rolname = grantee) then
-      execute format('grant execute on function lab.patient_self_result_gates(uuid, uuid[]), '
+      execute format('grant execute on function lab.patient_self_result_gates(uuid, uuid[], uuid[]), '
         || 'lab.record_result_discussion(uuid, uuid, bigint, text, text), '
         || 'lab.withdraw_result_discussion(uuid, uuid, bigint, text, text, text, text), '
         || 'lab.list_result_discussions(uuid, uuid, integer) to %I', grantee);
@@ -2679,8 +2741,8 @@ begin
         || 'lab_request_id uuid, route_id uuid, record_patient_id uuid, merge_id uuid)', 'e76dd92486ac155703110cbe84140d0b'),
       ('lab.result_discussion_link_check(uuid,uuid)', false, 'v', 'plpgsql', 'void', '5135e6427260dfe3a90cfdc1b493ca15'),
       ('lab.withdraw_marks_on_merge_undo()', true, 'v', 'plpgsql', 'trigger', 'e19ced7b760a8ab925b30e1df0f962ca'),
-      ('lab.patient_self_result_gates(uuid,uuid[])', true, 's', 'sql',
-        'TABLE(result_id uuid, released_version bigint, finished_visit boolean, discussed boolean)', 'f1a0dc3b8712a0bb8ccb7e558bcfc6ac'),
+      ('lab.patient_self_result_gates(uuid,uuid[],uuid[])', true, 's', 'sql',
+        'TABLE(result_id uuid, released_version bigint, finished_visit boolean, discussed boolean)', '67f622f5e34e5d6904dd23112a57ac8a'),
       ('lab.record_result_discussion(uuid,uuid,bigint,text,text)', true, 'v', 'plpgsql',
         'TABLE(event_id uuid, event_no integer, state text, occurred_at timestamp with time zone, '
         || 'finished_visit boolean, replayed boolean, record_patient_id uuid)', '570e30886b6c15c2fde778807631ca4b'),
@@ -2713,6 +2775,20 @@ begin
                                   'withdraw_marks_on_merge_undo')) <> 8 then
     mismatch := 'function count';
   end if;
+  if mismatch is not null then
+    raise exception using errcode = '55000', message = '0180: not as this file makes it: ' || mismatch;
+  end if;
+  -- The two access checks of section 3b: owner, language, definer, volatility, strictness, search_path, result, body.
+  select string_agg(expected.signature, '; ') into mismatch
+    from (values
+      ('lab.context_allows(uuid,uuid,text)', 'lab, identity, platform, pg_temp', 'ca64d102ef04bcd23f06bea04f9e8f9c'),
+      ('lab.work_item_allows(uuid,uuid,uuid,text)', 'lab, identity, platform, pg_temp', 'b837ba2e33d3e515a44453282400a284'))
+         expected(signature, search_path, body_md5)
+    join pg_proc proc on proc.oid = expected.signature::regprocedure
+   where proc.proowner <> table_owner or not proc.prosecdef or proc.provolatile <> 's' or proc.proisstrict
+      or proc.prolang <> (select language_row.oid from pg_language language_row where language_row.lanname = 'plpgsql')
+      or proc.proconfig is distinct from array['search_path=' || expected.search_path]
+      or proc.prorettype <> 'boolean'::regtype or md5(proc.prosrc) <> expected.body_md5;
   if mismatch is not null then
     raise exception using errcode = '55000', message = '0180: not as this file makes it: ' || mismatch;
   end if;

@@ -615,7 +615,7 @@ describe('0165: the CD4 forms stop where a digit follows (S4)', () => {
 describe('"Discussed with the patient": finished visits only, and the mark (0180)', () => {
   it('gates the batch\'s candidates only, on the last released version, and reads only results from a finished visit (the clinical owner\'s call S2)', () => {
     expect(PATIENT_SELF_LAB_QUERY).toContain('g as materialized (select g.result_id,g.released_version,g.finished_visit,g.discussed\n'
-      + ' from lab.patient_self_result_gates($1,array(select page.id from page)) g)\n');
+      + ' from lab.patient_self_result_gates($1,array(select page.id from page),\n array(select page.id from page where page.gated)) g)\n');
     expect(PATIENT_SELF_LAB_QUERY).toContain(' r.sort_key,rel.result_version released_version,\n');
     expect(PATIENT_SELF_LAB_QUERY).toContain(' from page join g on g.result_id=page.id and g.released_version=page.released_version\n'
       + ' where g.finished_visit and (g.discussed or not page.gated)) shown on true\n');

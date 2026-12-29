@@ -201,7 +201,7 @@ describe('0179 and 0180: the schema this image needs (readiness)', () => {
     expect(flat).toContain("pg_catalog.to_regclass('lab.result_verifications')");
     expect(flat).toContain("attribute.attname = 'self_check' and not attribute.attisdropped");
     expect(flat).toContain("pg_catalog.to_regprocedure('lab.one_person_lab_enabled()') is not null");
-    expect(flat).toContain("pg_catalog.to_regprocedure('lab.patient_self_result_gates(uuid,uuid[])') is not null");
+    expect(flat).toContain("pg_catalog.to_regprocedure('lab.patient_self_result_gates(uuid,uuid[],uuid[])') is not null");
     expect(flat).not.toMatch(/from lab\./);
     // It names the two functions as text and never calls one.
     expect(flat.match(/lab\.\w+\(/g)).toHaveLength(2);

@@ -171,7 +171,7 @@ describe('the patient page in batches, each gated in its own statement (the clin
  });
 
  it('fails as one statement would when the gate function is missing (before 0180): Lab is unavailable to the patient chat',async()=>{
-  const query=jest.fn().mockRejectedValue(Object.assign(new Error('function lab.patient_self_result_gates(uuid, uuid[]) does not exist'),{code:'42883'}));
+  const query=jest.fn().mockRejectedValue(Object.assign(new Error('function lab.patient_self_result_gates(uuid, uuid[], uuid[]) does not exist'),{code:'42883'}));
   await expect(readPatientLabPage({query} as never,'patient-a','')).rejects.toThrow('does not exist');
   expect(query).toHaveBeenCalledTimes(1);
  });

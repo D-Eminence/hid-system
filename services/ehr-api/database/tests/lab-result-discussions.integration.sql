@@ -449,7 +449,7 @@ select pg_temp.expect('A1l who wrote a row: actor_kind text not null default sta
 -- owner by hand: the header's undo (C2).
 select pg_temp.expect('A1m the writers: the two commands, each writing staff, and the trigger function of a merge''s undo, '
   || 'withdrawals by the system only; no runtime role may insert, or SET ROLE to the owner',
-  'lab.list_result_discussions(uuid,uuid,integer) reads | lab.patient_self_result_gates(uuid,uuid[]) reads | '
+  'lab.list_result_discussions(uuid,uuid,integer) reads | lab.patient_self_result_gates(uuid,uuid[],uuid[]) reads | '
   || 'lab.record_result_discussion(uuid,uuid,bigint,text,text) writes staff | '
   || 'lab.withdraw_marks_on_merge_undo() writes system withdrawals | '
   || 'lab.withdraw_result_discussion(uuid,uuid,bigint,text,text,text,text) writes staff | insert for none | '
@@ -516,7 +516,7 @@ begin
   drop trigger patient_merges_withdraw_lab_marks on identity.patient_merges;
   drop function lab.list_result_discussions(uuid, uuid, integer), lab.withdraw_result_discussion(uuid, uuid,
     bigint, text, text, text, text), lab.record_result_discussion(uuid, uuid, bigint, text, text),
-    lab.patient_self_result_gates(uuid, uuid[]), lab.result_discussion_target(uuid, uuid),
+    lab.patient_self_result_gates(uuid, uuid[], uuid[]), lab.result_discussion_target(uuid, uuid),
     lab.result_visit_finished(uuid, uuid, uuid), lab.result_discussion_link_check(uuid, uuid),
     lab.withdraw_marks_on_merge_undo();
   drop table lab.result_discussion_events;
@@ -761,7 +761,7 @@ begin
       name || '_q180_kept');
   end loop;
   foreach name in array array['lab.result_visit_finished(uuid,uuid,uuid)', 'lab.result_discussion_target(uuid,uuid)',
-      'lab.patient_self_result_gates(uuid,uuid[])', 'lab.record_result_discussion(uuid,uuid,bigint,text,text)',
+      'lab.patient_self_result_gates(uuid,uuid[],uuid[])', 'lab.record_result_discussion(uuid,uuid,bigint,text,text)',
       'lab.withdraw_result_discussion(uuid,uuid,bigint,text,text,text,text)',
       'lab.list_result_discussions(uuid,uuid,integer)', 'lab.result_discussion_link_check(uuid,uuid)',
       'lab.withdraw_marks_on_merge_undo()'] loop
@@ -1707,7 +1707,7 @@ set local session_replication_role = origin;
 
 do $$
 declare owner_role text := (select proowner::regrole::text from pg_proc
-                             where oid = 'lab.patient_self_result_gates(uuid,uuid[])'::regprocedure);
+                             where oid = 'lab.patient_self_result_gates(uuid,uuid[],uuid[])'::regprocedure);
 begin
   perform set_config('lrd_suite.owner_bypasses_rls',
     (select (rolsuper or rolbypassrls)::text from pg_roles where rolname = owner_role), true);
@@ -1973,7 +1973,7 @@ $$;
 create function pg_temp.copies_owned() returns void language plpgsql as $f$
 declare
   owner_role text := (select proowner::regrole::text from pg_proc
-                       where oid = 'lab.patient_self_result_gates(uuid,uuid[])'::regprocedure);
+                       where oid = 'lab.patient_self_result_gates(uuid,uuid[],uuid[])'::regprocedure);
 begin
   execute format('alter function pg_temp.gates_whole(uuid) owner to %s', owner_role);
   execute format('alter function pg_temp.list_whole(uuid) owner to %s', owner_role);
@@ -1981,10 +1981,11 @@ end
 $f$;
 select pg_temp.copies_owned();
 -- Patient p's gate against the whole gate, in the session at hand: (the whole gate's rows, all ids at once the same,
--- each id alone the same, the ids twice and a null the same). ids() holds other patients' results too.
+-- each id alone the same, the ids twice and a null the same, and with all ids or every second one named as held the
+-- same but for the named ones without an active mark). ids() holds other patients' results too.
 create function pg_temp.gate_same(p integer) returns text language sql as $f$
   select format($q$
-    with whole as (select w.result_id, w::text as row_text from pg_temp.gates_whole(%1$L) w)
+    with whole as (select w.result_id, w.discussed, w::text as row_text from pg_temp.gates_whole(%1$L) w)
     select (select count(*) from whole),
            (select string_agg(g::text, '|' order by g.result_id)
               from lab.patient_self_result_gates(%1$L, %2$L::uuid[]) g)
@@ -1996,7 +1997,13 @@ create function pg_temp.gate_same(p integer) returns text language sql as $f$
               from unnest(%2$L::uuid[]) wanted(id)),
            (select string_agg(g::text, '|' order by g.result_id)
               from lab.patient_self_result_gates(%1$L, %2$L::uuid[] || %2$L::uuid[] || array[null]::uuid[]) g)
-             is not distinct from (select string_agg(whole.row_text, '|' order by whole.result_id) from whole)
+             is not distinct from (select string_agg(whole.row_text, '|' order by whole.result_id) from whole),
+           (select bool_and((select string_agg(g::text, '|' order by g.result_id)
+                               from lab.patient_self_result_gates(%1$L, %2$L::uuid[], held.ids) g)
+                              is not distinct from (select string_agg(whole.row_text, '|' order by whole.result_id)
+                                                      from whole where whole.discussed or whole.result_id <> all(held.ids)))
+              from (values (%2$L::uuid[]), (array(select named.id from unnest(%2$L::uuid[]) with ordinality named(id, n)
+                                                   where named.n %% 2 = 0))) held(ids))
   $q$, pg_temp.lrd_id(1006, p), pg_temp.ids())
 $f$;
 -- Patient p's list walked as lab-api pages it (one row more than the page, to know whether another follows; the
@@ -2053,16 +2060,16 @@ $f$;
 -- staff session (no row, either way); PA's and PC's lists at FA and PC's at FC walked in pages of 1, 3 and 200.
 create function pg_temp.equivalent(stage text) returns void language sql as $f$
   select pg_temp.as_patient(1);
-  select pg_temp.lrd_case(stage || ' gate PA: bounded as whole', 'ok', pg_temp.lrd_q(pg_temp.gate_same(1), '(14,t,t,t)'));
+  select pg_temp.lrd_case(stage || ' gate PA: bounded as whole', 'ok', pg_temp.lrd_q(pg_temp.gate_same(1), '(14,t,t,t,t)'));
   select pg_temp.lrd_case(stage || ' gate PB asked in PA''s session: no row either way', 'ok',
-    pg_temp.lrd_q(pg_temp.gate_same(2), '(0,t,t,t)'));
+    pg_temp.lrd_q(pg_temp.gate_same(2), '(0,t,t,t,t)'));
   select pg_temp.as_patient(2);
-  select pg_temp.lrd_case(stage || ' gate PB: bounded as whole', 'ok', pg_temp.lrd_q(pg_temp.gate_same(2), '(1,t,t,t)'));
+  select pg_temp.lrd_case(stage || ' gate PB: bounded as whole', 'ok', pg_temp.lrd_q(pg_temp.gate_same(2), '(1,t,t,t,t)'));
   select pg_temp.as_patient(3);
-  select pg_temp.lrd_case(stage || ' gate PC: bounded as whole', 'ok', pg_temp.lrd_q(pg_temp.gate_same(3), '(5,t,t,t)'));
+  select pg_temp.lrd_case(stage || ' gate PC: bounded as whole', 'ok', pg_temp.lrd_q(pg_temp.gate_same(3), '(5,t,t,t,t)'));
   select pg_temp.as_staff(1);
   select pg_temp.lrd_case(stage || ' gate PA in a staff session: no row either way', 'ok',
-    pg_temp.lrd_q(pg_temp.gate_same(1), '(0,t,t,t)'));
+    pg_temp.lrd_q(pg_temp.gate_same(1), '(0,t,t,t,t)'));
   select pg_temp.lrd_case(stage || ' list PA at FA: every page as the whole list', 'ok',
     pg_temp.lrd_q(pg_temp.walks(1), pg_temp.walked(11)));
   select pg_temp.lrd_case(stage || ' list PC at FA: every page as the whole list', 'ok',
@@ -3053,7 +3060,7 @@ begin
     execute format('alter table %s owner to lrd_suite_owner', name);
   end loop;
   foreach name in array array['lab.result_visit_finished(uuid,uuid,uuid)', 'lab.result_discussion_target(uuid,uuid)',
-      'lab.patient_self_result_gates(uuid,uuid[])', 'lab.record_result_discussion(uuid,uuid,bigint,text,text)',
+      'lab.patient_self_result_gates(uuid,uuid[],uuid[])', 'lab.record_result_discussion(uuid,uuid,bigint,text,text)',
       'lab.withdraw_result_discussion(uuid,uuid,bigint,text,text,text,text)',
       'lab.list_result_discussions(uuid,uuid,integer)', 'lab.result_discussion_link_check(uuid,uuid)',
       'lab.withdraw_marks_on_merge_undo()'] loop
@@ -3061,7 +3068,7 @@ begin
   end loop;
   perform pg_temp.copies_owned();
   if (select rolsuper or rolbypassrls from pg_roles r join pg_proc p on p.proowner = r.oid
-       where p.oid = 'lab.patient_self_result_gates(uuid,uuid[])'::regprocedure) then
+       where p.oid = 'lab.patient_self_result_gates(uuid,uuid[],uuid[])'::regprocedure) then
     raise exception 'the moved owner still bypasses row-level security';
   end if;
 end $$;
@@ -3199,7 +3206,7 @@ select pg_temp.lrd_case('L4b the long history walked in pages of 3 and 200: ever
   'ok', pg_temp.lrd_q(pg_temp.walks(1, array[3, 200]), pg_temp.walked(51, array[3, 200])));
 select pg_temp.as_patient(1);
 select pg_temp.lrd_case('L4c and the gate over 54 released results: bounded as whole', 'ok',
-  pg_temp.lrd_q(pg_temp.gate_same(1), '(54,t,t,t)'));
+  pg_temp.lrd_q(pg_temp.gate_same(1), '(54,t,t,t,t)'));
 select pg_temp.lrd_outcome('section 9b');
 rollback to savepoint long_list;
 -- 9c. The 201-row edge (the backend review of #404, nit): lab-api asks for 201 rows, its 200 and one more that says

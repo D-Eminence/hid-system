@@ -479,7 +479,9 @@ export const earlierHeldSql=(result:string,patient:string,facility:string,versio
  * The page is bounded (the clinical owner's call S2): the gate runs for the page's
  * candidates only, never for every result of the patient. One statement takes
  * the next $3 candidates after $2 (r.id::text order, as before: the results
- * that pass every other condition), runs the gate once for their ids, and
+ * that pass every other condition), runs the gate once for their ids, naming the
+ * gated ones among them (the gate answers no row for one of those without an
+ * active mark, and does not read its visit), and
  * answers the ones it lets through (`shown`), with `scanned` (how many
  * candidates it took) and `last_key` (the last one's sort key) on every row; a
  * batch that lets none through answers one row of nulls with the two. Each
@@ -533,7 +535,8 @@ export const PATIENT_SELF_LAB_QUERY = `with page as materialized (select r.id,
  where i.result_id=r.id and i.result_version=rel.result_version and i.patient_id=r.patient_id)
  order by r.sort_key limit $3),
  g as materialized (select g.result_id,g.released_version,g.finished_visit,g.discussed
- from lab.patient_self_result_gates($1,array(select page.id from page)) g)
+ from lab.patient_self_result_gates($1,array(select page.id from page),
+ array(select page.id from page where page.gated)) g)
  select shown.id,shown.version,shown.title,shown."recordedAt",shown."effectiveAt",shown.fields,batch.scanned,batch.last_key
  from (select count(*)::integer scanned,max(page.sort_key) last_key from page) batch
  left join lateral(select page.id,page.version,page.title,page."recordedAt",page."effectiveAt",
@@ -543,7 +546,8 @@ export const PATIENT_SELF_LAB_QUERY = `with page as materialized (select r.id,
  order by shown.sort_key`;
 
 /**
- * Said once before the page is read, for its transaction only. The query is
+ * Said once before the page is read, and before the clinician's list of
+ * results to discuss, for its transaction only. The query is
  * some hundred short lookups, each with its table's row-level policies in the
  * plan, so from a few hundred results on its estimated cost passes the point
  * where PostgreSQL compiles the plan (jit_above_cost). That compiles thousands

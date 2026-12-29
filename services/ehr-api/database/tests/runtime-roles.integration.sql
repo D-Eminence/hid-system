@@ -1478,7 +1478,7 @@ declare
     'hid_ocr_runtime', 'hid_ocr_worker', 'hid_outreach_runtime', 'hid_notification_runtime', 'hid_event_dispatcher',
     'hid_schema_test_runtime'];
   commands constant text[] := array[
-    'lab.patient_self_result_gates(uuid,uuid[])',
+    'lab.patient_self_result_gates(uuid,uuid[],uuid[])',
     'lab.record_result_discussion(uuid,uuid,bigint,text,text)',
     'lab.withdraw_result_discussion(uuid,uuid,bigint,text,text,text,text)',
     'lab.list_result_discussions(uuid,uuid,integer)'];
