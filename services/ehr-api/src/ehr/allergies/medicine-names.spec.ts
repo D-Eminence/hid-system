@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { ALIASES, DRUG_CLASSES, matchAllergies, near, normalizeMedicineText, type AllergyForCheck, type AllergyMatchKind } from './allergy-match';
-import { BRANDS, HOLDS_OR_BECOMES, TWO_NAMES } from './medicine-names';
+import { BRANDS, HOLDS_OR_BECOMES, MAKERS, TWO_NAMES } from './medicine-names';
 
 const recorded = (substance: string): AllergyForCheck =>
   ({ source: 'recorded', id: '123e4567-e89b-42d3-a456-426614174010', substance, reaction: 'Rash', severity: 'moderate' });
@@ -172,10 +172,9 @@ const ORDINARY_WORDS = `
   retard soluble dispersible isophane sodium potassium acid vitamin vaccine antibiotic painkiller sulfa penicillin
   quinolone`.trim().split(/\s+/);
 
-/** Makers: a brand may start with one, but none is a brand. */
-const MAKERS = `
-  emzor mecure avro chemiron sandoz fidson juhel evans swiss dana shalina greenlife vitabiotics drugfield novartis pfizer gsk
-  ranbaxy glenmark unicure krishat hanbet pinnacle nemel vadis alben bioraj neimeth afrab`.trim().split(/\s+/);
+/** Makers: a brand may start with one, but none is a brand. MAKERS, and some with fewer products or none under their name. */
+const ALL_MAKERS = [...MAKERS, ...`
+  chemiron juhel evans greenlife vitabiotics pfizer gsk ranbaxy glenmark neimeth swipha`.trim().split(/\s+/)];
 
 describe('brands of the national register', () => {
   const brands = BRANDS.map(([brand]) => brand);
@@ -220,7 +219,7 @@ describe('brands of the national register', () => {
   });
 
   it('has no ordinary word, form, body part or maker as a brand, and nothing under four letters', () => {
-    for (const never of [new Set(ORDINARY_WORDS), new Set(MAKERS)]) {
+    for (const never of [new Set(ORDINARY_WORDS), new Set(ALL_MAKERS)]) {
       expect(brands.filter((brand) => brand.split(' ').every((word) => never.has(word) || /^\d+$/.test(word)))).toEqual([]);
     }
     expect(brands.filter((brand) => brand.replace(/[^a-z]/g, '').length < 4)).toEqual([]);
@@ -343,10 +342,9 @@ describe('brands of the national register', () => {
       'Energy drinks', 'House dust', 'Peanuts', 'Eggs', 'Nickel', 'Latex gloves', 'Adhesive plaster', 'Freestyle Libre 2 sensor',
       'Dexcom sensor', 'Accu-Chek strips', 'Foley catheter', 'Contact lenses', 'Hair dye', 'Perfume', 'Smoke'];
     const taken = medicines.flatMap((display) => matchAllergies({ display }, words.map(recorded))
-      .map((match) => `${display} / ${match.substance}`))
-      // "Pain relief patches" is what a patch for pain is called: its words were read one by one before this table.
-      .filter((pair) => !/ \/ Pain relief patches$|cold .* \/ Cold weather$/.test(pair));
-    expect(taken).toEqual([]);
+      .map((match) => `${display} / ${match.substance}`));
+    // "Relief" stays a word that counts: only these brands have it, and "pain relief tablets" may be the allergy.
+    expect(taken).toEqual(['krishat relief 5 mg / Pain relief patches', 'avro allergy relief plus 5 mg / Pain relief patches']);
     const common = ['Paracetamol 500 mg', 'Amoxicillin 500 mg', 'Artemether 80 mg + lumefantrine 480 mg', 'Metformin 500 mg',
       'Diclofenac 50 mg', 'Metronidazole 400 mg', 'Insulin glargine', 'Hydrocortisone cream', 'Clotrimazole pessary'];
     expect(common.flatMap((display) => matchAllergies({ display }, words.map(recorded)))).toEqual([]);
@@ -365,12 +363,24 @@ describe('brands of the national register', () => {
   });
 });
 
+describe('makers', () => {
+  it('has every maker once and in order, and none that names a medicine', () => {
+    expect([...new Set(MAKERS)].sort()).toEqual([...MAKERS]);
+    expect(MAKERS.filter((maker) => !/^[a-z]{4,}$/.test(maker))).toEqual([]);
+    const names = [...Object.keys(ALIASES), ...Object.values(ALIASES), ...TWO_NAMES.flat(), ...HOLDS_OR_BECOMES.flat(), ...KNOWN_MEDICINES,
+      ...DRUG_CLASSES.flatMap((drugClass) => [...drugClass.classWords, ...drugClass.members])];
+    expect(MAKERS.filter((maker) => names.some((name) => name.split(' ').some((word) => near(word, maker))))).toEqual([]);
+    expect(MAKERS.filter((maker) => DRUG_CLASSES.some((drugClass) => kind(`${maker} tablets`, drugClass.classWords[0]!)))).toEqual([]);
+  });
+});
+
 describe('the tables as a whole', () => {
   // A wrong row breaks no other test when it is well formed. So a row changes only on purpose: read the changed rows against
   // the register or a textbook once more, then write the new number and sum here.
   it.each([
     ['TWO_NAMES', TWO_NAMES, 127, '144529468061d1b5af7685b1783ef65c8193c4ee2d2bf2dfc6d638ecd3aa430b'],
     ['HOLDS_OR_BECOMES', HOLDS_OR_BECOMES, 20, '2c64756f8e7c216ec53bb73109b88e437b700ca3f9b4b3711527bf0608db7f98'],
+    ['MAKERS', MAKERS, 122, '5115427b6951b7c317d595f63f16fef2fb3361cdb5218ca111198a03f119bc3d'],
     ['BRANDS', BRANDS, 2621, 'deae78535814591031309c7303f5ed7a8659ca3fe121064762042756c9b17c80'],
   ] as const)('%s has not changed by a slip', (_name, table, rows, sum) => {
     expect([table.length, createHash('sha256').update(JSON.stringify(table)).digest('hex')]).toEqual([rows, sum]);

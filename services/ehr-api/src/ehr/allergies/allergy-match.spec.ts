@@ -356,6 +356,107 @@ describe('allergy matching (0117)', () => {
       .toHaveLength(2);
   });
 
+  describe('everyday words, makers and strengths', () => {
+    const kind = (display: string, allergy: string) => matchAllergies({ display }, [recorded(allergy)])[0]?.matchKind;
+    /** The parts of a patient's text that match. */
+    const parts = (display: string, text: string) => matchAllergies({ display }, [reported(text)]).map((match) => match.substance);
+
+    it.each([
+      // An everyday word of a reaction or a food, and a medicine with the same word in its name.
+      ['Water for injection 10 ml', 'Cold water bath brings raised itchy marks'], ['Dextrose 5% in water', 'Dirty water'],
+      ['Cold and flu tablets', 'Cold water bath brings raised itchy marks'], ['Cold and flu tablets', 'Dust and cold weather'],
+      ['Cold and flu tablets', 'Cold'], ['Water for injection', 'Water'],
+      ['Emulsifying ointment for the skin', 'Skin rash'], ['Skin lotion', 'It makes me dry my skin'],
+      ['Pain balm', 'Injection pain'], ['Pain balm', 'Pain killers'], ['Pain balm', 'Pain after an injection'],
+      ['Heavy bupivacaine 0.5%', 'Heavy food'], ['Cough syrup', 'Lisinopril - dry cough'], ['Cough syrup', 'I cough'],
+      ['Cold and catarrh tablets', 'Catarrh when there is dust'], ['Mouth gel', 'Sores in the mouth'],
+      ['Eye, ear and nose drops', 'Running nose'], ['Avro Night Capsule', 'Itching at night'], ['Deep Heat cream', 'Heat rash'],
+      ['Normal saline 0.9%', 'Breathing not normal'], ['White soft paraffin', 'White patches on my tongue'],
+      ['White soft paraffin', 'Soft drinks'], ['Liquid paraffin', 'Liquid soap'], ['Gentian violet paint', 'Paint smell'],
+      ['Amoxicillin powder for oral suspension', 'Washing powder'], ['Amoxicillin powder for oral suspension', 'Powder'],
+      ['Ampicillin dry powder for suspension', 'Dry skin'], ['Ceftriaxone 1 g stat dose', 'Dizzy after the first dose'],
+      ['Cough syrup for children', 'Since I was a child'], ['Diasunate Child', 'Since I was a child'],
+      ['Vitamin C with zinc', 'Rash with swelling'], ['Paracetamol 500 mg after food', 'Itching after eating'],
+      ['Timolol eye drop', 'Drop in blood sugar'], ['Panadol Extra', 'Extra pepper'],
+      ['Water for injections', 'Injections'], ['Artesunate injection', 'Skin infection'], ['Artesunate injections', 'Infections'],
+      // Two medicines with only such a word in common.
+      ['Timolol eye drop', 'Ciprofloxacin eye drop'], ['Ibuprofen caplets', 'Paracetamol caplets'],
+      ['Ceftriaxone powder for injection', 'Omeprazole powder for injection'],
+    ])('%s does not warn against "%s"', (display, allergy) => {
+      expect(kind(display, allergy)).toBeUndefined();
+      expect(parts(display, allergy)).toEqual([]);
+    });
+
+    it('milk of magnesia holds no milk, but therapeutic milk does', () => {
+      expect(kind('Milk of magnesia', 'Rice, beans and milk')).toBeUndefined();
+      expect(parts('Milk of magnesia 15 ml', 'Rice, beans and milk')).toEqual([]);
+      expect(kind('Therapeutic milk F-75', 'Milk of magnesia')).toBeUndefined();
+      expect(parts('Therapeutic milk F-75', 'Rice, beans and milk')).toEqual(['milk']);
+      for (const allergy of ['Milk of magnesia', 'Magnesia', 'milk of Magnesia: rash']) {
+        expect([allergy, kind('Milk of magnesia 15 ml', allergy)]).toEqual([allergy, 'same_medicine']);
+      }
+    });
+
+    it.each([
+      // The allergy says that it means a medicine: a form or "medicine" follows the word.
+      ['Water for injection 10 ml', 'Water for injection'], ['Sterile water 10 ml', 'Water for injection'],
+      ['Water for injections', 'Water for injection'], ['Cold and flu tablets', 'Cold and flu tablets'],
+      ['Panda Cold Drops', 'Cold tablets'], ['Cough syrup', 'Cough mixture'], ['Benylin cough syrup', 'Cough medicine'],
+      ['Pain balm', 'Pain balm'], ['Skin lotion', 'Skin lotion'], ['Skin ointment', 'Skin cream'], ['Mouth gel', 'Mouth gel'],
+      ['Pain powder', 'Pain powder'], ['White liniment', 'White liniment'], ['Baby powder', 'Baby powder'],
+      // The other words of the name.
+      ['Normal saline 0.9%', 'Normal saline'], ['Heavy bupivacaine 0.5%', 'Bupivacaine'], ['Liquid paraffin', 'Liquid paraffin'],
+      ['Gentian violet paint', 'Gentian violet'], ['Penicillin skin ointment', 'Skin rash with penicillin tablets'],
+      // Words that stay: people are allergic to them, and a product can hold them.
+      ['Yellow fever vaccine 0.5 ml', 'Yellow fever'], ['Whole blood 1 unit', 'Blood transfusion'], ['Wool alcohols ointment', 'Wool'],
+      ['Egg phospholipid emulsion', 'Egg'], ['Vitamin C 100 mg (orange flavour)', 'Orange'],
+    ])('%s still warns against "%s"', (display, allergy) => {
+      expect(matchAllergies({ display }, [recorded(allergy)])).toHaveLength(1);
+      expect(parts(display, allergy).length).toBeGreaterThan(0);
+    });
+
+    it('a maker\'s name does not join two of its medicines', () => {
+      expect(kind('Emzor Vitamin C 100 mg', 'Emzor paracetamol')).toBeUndefined();
+      expect(kind('MeCure\'s Cimetidine 200 mg', 'MeCure\'s Erythromycin')).toBeUndefined();
+      expect(kind('Emzor Paracetamol 500 mg', 'Emzor paracetamol')).toBe('same_medicine');
+      expect(kind('Panadol', 'Emzor paracetamol')).toBe('same_medicine');
+      // With nothing else in the allergy, nobody knows which of them it is.
+      expect(kind('Emzor Vitamin C 100 mg', 'Emzor')).toBe('same_medicine');
+      expect(kind('Emzor Vitamin C 100 mg', 'Emzor tablets')).toBe('same_medicine');
+      expect(kind('Emzor Vitamin C 100 mg', 'Emzor syrup')).toBe('same_medicine');
+    });
+
+    it.each([
+      ['Avro-C 300 mg/5 ml syrup', 'Avro-C drops'], ['Alben-G tablets', 'Alben-G suspension'],
+      ['Potassium chloride 600 mg tablets', 'Potassium chloride syrup'], ['Sodium chloride 0.9% infusion', 'Sodium chloride solution'],
+    ])('%s warns against "%s": another form of the same medicine', (display, allergy) => {
+      expect(kind(display, allergy)).toBe('same_medicine');
+    });
+
+    it('a form still tells apart where the rest is one general word', () => {
+      expect(kind('Folic acid 5 mg tablets', 'Acid drops')).toBeUndefined();
+      expect(kind('Atorvastatin calcium 20 mg tablets', 'Calcium syrup')).toBeUndefined();
+    });
+
+    it('a strength or a unit alone matches nothing, and is no part of a name', () => {
+      for (const text of ['500 mg', '500mg', 'mg', '5 ml', '1 g', '10 IU', '100 units', '250 mg/5 ml', '15% w/v', '500 mg tablets', '500 mg tabs',
+        '2 tabs', 'units']) {
+        for (const display of ['Paracetamol 500 mg tablets', 'Insulin 100 units/ml', 'Potassium chloride 15% w/v 10 ml', 'Ceftriaxone 1 g',
+          'Co-amoxiclav 250 mg/5 ml', 'Heparin 5000 IU tabs']) {
+          expect([display, text, kind(display, text), parts(display, text)]).toEqual([display, text, undefined, []]);
+        }
+      }
+      expect(parts('Paracetamol 500 mg', 'Paracetamol, 500 mg')).toEqual(['Paracetamol']);
+      // The unit was one of the words that had to match.
+      expect(kind('Vitamin C 100 mg tablets', 'Vitamin C 1 g')).toBe('same_medicine');
+      expect(kind('Potassium chloride 10 mmol', 'Potassium chloride 15% w/v 10 ml')).toBe('same_medicine');
+      // A letter that is part of the name stays one.
+      expect(kind('Insulin pen', 'Pen G')).toBeUndefined();
+      expect(kind('Insulin pen', 'Pen V 250 mg')).toBeUndefined();
+      expect(kind('Vitamin K 1 mg', 'Vitamin C 1 mg')).toBeUndefined();
+    });
+  });
+
   describe('the whole line of the patient, when it says more than the matched part', () => {
     /** The sentences between the matched part and why it matched. */
     const added = (display: string, text: string) => matchAllergies({ display }, [reported(text)]).map((match) => {

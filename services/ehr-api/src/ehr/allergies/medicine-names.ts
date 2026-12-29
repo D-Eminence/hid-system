@@ -2,7 +2,7 @@
  * Other names of medicines for the allergy check (allergy-match.ts), as data only: medicines with two official names,
  * medicines that hold or become another, and brands with the medicines they hold. A row only ever adds a warning: it says
  * that one name is, or contains, another, on the prescription and in the allergy alike. No row never means "safe". A
- * pharmacist's review of the three tables is pending.
+ * pharmacist's review of the three tables is pending. MAKERS is the other way round: it only takes warnings away.
  *
  * The brands come from the NAFDAC Greenbook, Nigeria's public register of medicines (greenbook.nafdac.gov.ng), categories
  * Drugs and Vaccines and Biologics, read on 29 December 2026. Nothing in a brand's row is from memory. The first two
@@ -184,6 +184,25 @@ export const HOLDS_OR_BECOMES: readonly (readonly [medicine: string, other: stri
   // Both are vitamin B12
   ['hydroxocobalamin', 'cyanocobalamin'],
   ['mecobalamin', 'cyanocobalamin'],
+];
+
+/**
+ * Makers whose name stands before the medicine's in the register ("Emzor Paracetamol"). Each word is in the names of
+ * products of three or more different contents, so it names no medicine: an allergy to one of a maker's medicines is not
+ * an allergy to the others.
+ */
+export const MAKERS: readonly string[] = [
+  'accesslife', 'afrab', 'akason', 'alben', 'amakin', 'analife', 'anyi', 'aphantee', 'archy', 'artemis', 'avro', 'axcel',
+  'bari', 'berlin', 'bfifcy', 'bioflex', 'biopharma', 'bioraj', 'bleor', 'carlos', 'carnauba', 'chevnor', 'chupet', 'cika',
+  'coco', 'dana', 'deekins', 'dele', 'denk', 'derm', 'drugfield', 'eden', 'egmp', 'eliora', 'emzor', 'esoma', 'everdestiny',
+  'fama', 'feccox', 'fest', 'fexona', 'fidson', 'foris', 'freshborn', 'galways', 'global', 'greatlight', 'hanbet', 'harvad',
+  'health', 'hochiez', 'hyenang', 'jawa', 'jehyson', 'jessy', 'johnbee', 'jomia', 'jyna', 'kenneth', 'krishat', 'life',
+  'macdech', 'magzo', 'marc', 'marley', 'marleyshree', 'mecure', 'medhealth', 'meyer', 'micpon', 'morehope', 'morelife',
+  'mujid', 'multichris', 'nabicon', 'nalis', 'naza', 'nelb', 'nemel', 'nino', 'nkoyo', 'norbarc', 'novartis', 'okolins',
+  'olithfem', 'osworth', 'pemason', 'philo', 'pinnacle', 'pocco', 'preferred', 'priya', 'ricnos', 'sagar', 'sandoz', 'shalina',
+  'shalom', 'shree', 'softhealth', 'suitelife', 'swiss', 'synermed', 'talibex', 'teka', 'timec', 'topsea', 'ucgod', 'ugolab',
+  'unicure', 'vadis', 'valuelife', 'vamis', 'venchura', 'vest', 'vinco', 'vitborah', 'vixa', 'wings', 'young', 'zeenat',
+  'zenith', 'zolon',
 ];
 
 /**
