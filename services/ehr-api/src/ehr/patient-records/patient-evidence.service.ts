@@ -6,7 +6,7 @@ import type { HidRequest } from '../../common/request-context';
 import { PatientRecordsService } from './patient-records.service';
 import { LabApiService } from '../../integrations/lab-api.service';
 import { AuditService } from '../../audit/audit.service';
-import { evidenceQuery } from './patient-evidence.query';
+import { EVIDENCE_PAGES,EVIDENCE_PAGE_ROWS,EVIDENCE_ROW_LIMIT,PATIENT_ENTRY_EVIDENCE_QUERY,PATIENT_EVIDENCE_QUERY } from './patient-evidence.query';
 import { patientEntriesEnabled } from '../patient-entries/patient-entries.flag';
 import { patientEvidence,type PatientProfileInput } from './patient-evidence.policy';
 import { PatientAttachmentTextService } from './patient-attachment-text.service';
@@ -30,17 +30,27 @@ export class PatientEvidenceService {
 
   async local(client:PoolClient,patientId:string):Promise<{records:Evidence[];complete:boolean}> {
     const records:Evidence[]=[];let kind='',id='';let complete=false;
-    // The records the patient added (0185) only while PATIENT_ENTRIES_ENABLED is on.
-    const query=evidenceQuery('patient',patientEntriesEnabled());
-    for(let page=0;page<10;page++) {
-      const rows=(await client.query(query,[patientId,kind,id])).rows;
+    const read=async(query:string,values:unknown[])=>{
+      const rows=(await client.query(query,values)).rows;
       // Patient-self RLS already limits rows to this patient; a row of anyone else is refused, never shown.
       if(rows.some(r=>r.patient_id!==patientId))throw new DomainProblem(403,'PATIENT_ACCESS_DENIED','Patient evidence authorization changed');
-      for(const r of rows.slice(0,200)) records.push(evidence({kind:r.kind as SourceKind,id:r.id,version:r.version,
-        title:r.title,recordedAt:iso(r.recorded_at),effectiveAt:iso(r.effective_at),provenance:r.provenance,quality:r.quality,fields:r.fields,
-        originHint:r.origin_hint}));
-      if(rows.length<=200){complete=true;break;}
-      const last=rows[199];kind=last.kind;id=last.id;
+      return rows;
+    };
+    const add=(rows:any[])=>{for(const r of rows) records.push(evidence({kind:r.kind as SourceKind,id:r.id,version:r.version,
+      title:r.title,recordedAt:iso(r.recorded_at),effectiveAt:iso(r.effective_at),provenance:r.provenance,quality:r.quality,fields:r.fields,
+      originHint:r.origin_hint}));};
+    for(let page=0;page<EVIDENCE_PAGES;page++) {
+      const rows=await read(PATIENT_EVIDENCE_QUERY,[patientId,kind,id]);
+      add(rows.slice(0,EVIDENCE_PAGE_ROWS));
+      if(rows.length<=EVIDENCE_PAGE_ROWS){complete=true;break;}
+      const last=rows[EVIDENCE_PAGE_ROWS-1];kind=last.kind;id=last.id;
+    }
+    // The records the patient added (0185), only while PATIENT_ENTRIES_ENABLED is on: once a read, in one statement,
+    // with the rows the other kinds left of the read's limit, as the staff chat reads them (staff-evidence.service.ts).
+    if(complete && patientEntriesEnabled()) {
+      const room=EVIDENCE_ROW_LIMIT-records.length;
+      const rows=await read(PATIENT_ENTRY_EVIDENCE_QUERY,[patientId,room+1]);
+      add(rows.slice(0,room));complete=rows.length<=room;
     }
     return {records,complete};
   }

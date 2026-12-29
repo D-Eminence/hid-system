@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { STAFF_ATTACHMENT_TEXT_QUERY, STAFF_EVIDENCE_QUERY, StaffEvidenceService, staffEvidenceQuery } from './staff-evidence.service';
-import { PATIENT_EVIDENCE_QUERY } from './patient-evidence.query';
+import { STAFF_ATTACHMENT_TEXT_QUERY, STAFF_EVIDENCE_QUERY, StaffEvidenceService } from './staff-evidence.service';
+import { PATIENT_EVIDENCE_QUERY, STAFF_ENTRY_EVIDENCE_QUERY } from './patient-evidence.query';
 import { attachmentTextQuery } from './patient-attachment-text.service';
 import { STAFF_SOURCE_PERMISSIONS, type StaffChatScope } from './staff-chat-scope.service';
 import { LAB_UNAVAILABLE, MERGED_DOCUMENTS_NOT_READ, binding, type SourceKind } from './patient-evidence.types';
@@ -25,8 +25,14 @@ function setup() {
   const request={correlationId:'synthetic-staff-evidence'} as never;
   return {service,scope,request,row,query,authorize,permissions,documents,lab,identity};
 }
-/** The first evidence read, without or with the records patients add (0185); the linked-records read (ID-8b) comes before it. */
-const evidenceCall=(query:jest.Mock)=>query.mock.calls.find(call=>[STAFF_EVIDENCE_QUERY,staffEvidenceQuery(true)].includes(call[0]))!;
+/** The first evidence read; the linked-records read (ID-8b) comes before it. */
+const evidenceCall=(query:jest.Mock)=>query.mock.calls.find(call=>call[0]===STAFF_EVIDENCE_QUERY)!;
+/** The reads of the records patients add (0185), after the pages of the other kinds. */
+const entryCalls=(query:jest.Mock)=>query.mock.calls.filter(call=>call[0]===STAFF_ENTRY_EVIDENCE_QUERY);
+/** Each statement answers its own kinds, as the database does. */
+const serve=(query:jest.Mock,rows:Record<string,unknown>[],linked:string[]=[])=>query.mockImplementation(async(sql:string)=>({rows:
+  sql.includes('as "sourcePatientIds"')?[{sourcePatientIds:linked}]:sql===STAFF_ENTRY_EVIDENCE_QUERY?rows.filter(r=>r.kind==='patient_entry')
+    :sql===STAFF_EVIDENCE_QUERY?rows.filter(r=>r.kind!=='patient_entry'):[]}));
 it('supplies the explicit patient and allowed kinds in SQL, without querying documents, profile or Lab when permission is missing',async()=>{
   const s=setup(),snapshot=await s.service.bind(s.scope).snapshot(s.request);
   expect(evidenceCall(s.query)[1]).toEqual([patientId,'','',['note','import','import_version','health_profile']]);
@@ -80,15 +86,16 @@ it('leaves the records patients add out of the kinds and the coverage while the 
   expect(STAFF_SOURCE_PERMISSIONS.patient_entry).toEqual(['ehr.note.read']);
   const off=setup();off.permissions.push(...every);
   const offSnapshot=await off.service.bind(off.scope).snapshot(off.request);
-  expect(evidenceCall(off.query)[0]).not.toContain('patient_entries');
+  expect(off.query.mock.calls.some(call=>String(call[0]).includes('patient_entries'))).toBe(false);
   expect(evidenceCall(off.query)[1][3]).not.toContain('patient_entry');
   expect(offSnapshot.coverage.unavailable).not.toContain('Some record categories are outside your current read permissions.');
   mockEntriesEnabled=true;
   const on=setup();on.permissions.push(...every);
-  on.query.mockResolvedValue({rows:[{...on.row,kind:'patient_entry',id:'22222222-2222-4222-8222-222222222297',origin_hint:null,
-    fields:{type:'medicine',place:null,date:'2026-10-01',notes:null}}]});
+  serve(on.query,[{...on.row,kind:'patient_entry',id:'22222222-2222-4222-8222-222222222297',origin_hint:null,
+    fields:{type:'medicine',place:null,date:'2026-10-01',notes:null}}]);
   const onSnapshot=await on.service.bind(on.scope).snapshot(on.request);
-  expect(evidenceCall(on.query)[0]).toContain("from ehr.patient_entries pe where pe.status='active'");
+  // Once a read, with the same kinds the staff member may read, and room for the whole read's limit and one row more.
+  expect(entryCalls(on.query)).toEqual([[STAFF_ENTRY_EVIDENCE_QUERY,[patientId,2001,evidenceCall(on.query)[1][3]]]]);
   expect(evidenceCall(on.query)[1][3]).toContain('patient_entry');
   expect(onSnapshot.coverage.unavailable).not.toContain('Some record categories are outside your current read permissions.');
   expect(onSnapshot.records.find(r=>r.kind==='patient_entry')).toMatchObject({origin:'patient'});
@@ -99,11 +106,12 @@ it('leaves the records patients add out of the kinds and the coverage while the 
   mockEntriesEnabled=true;
   const narrowSnapshot=await narrow.service.bind(narrow.scope).snapshot(narrow.request);
   expect(evidenceCall(narrow.query)[1][3]).not.toContain('patient_entry');
+  expect(entryCalls(narrow.query)).toEqual([]);
   expect(narrowSnapshot.coverage.unavailable).toContain('Some parts of this record are outside what you are allowed to read, so they are not included.');
   // One patient per chat: a record the patient added for anyone else refuses the read, as any row does.
   const foreign=setup();foreign.permissions.push(...every);mockEntriesEnabled=true;
-  foreign.query.mockResolvedValue({rows:[foreign.row,{...foreign.row,kind:'patient_entry',id:'22222222-2222-4222-8222-222222222296',origin_hint:null,
-    patient_id:'99999999-9999-4999-8999-999999999999',fields:{type:'visit',place:null,date:'2026-10-01',notes:null}}]});
+  serve(foreign.query,[foreign.row,{...foreign.row,kind:'patient_entry',id:'22222222-2222-4222-8222-222222222296',origin_hint:null,
+    patient_id:'99999999-9999-4999-8999-999999999999',fields:{type:'visit',place:null,date:'2026-10-01',notes:null}}]);
   await expect(foreign.service.bind(foreign.scope).snapshot(foreign.request)).rejects.toMatchObject({code:'CHAT_ACCESS_DENIED'});
 });
 
@@ -197,7 +205,7 @@ describe('ID-8b, F8 (MR-CHAT-1): the staff chat reads a record merged into the o
   const fixed={...setup().row,recorded_at:new Date('2026-11-18T08:00:00Z')};
   function linked(rows:Record<string,unknown>[]) {
     const s=setup();
-    s.query.mockImplementation(async(sql:string)=>({rows:sql.includes('as "sourcePatientIds"')?[{sourcePatientIds:[linkedId]}]:rows}));
+    serve(s.query,rows,[linkedId]);
     return s;
   }
   it('keeps the linked record\'s rows, marks them fromMergedRecord outside content and hash, and audits them',async()=>{
@@ -224,8 +232,8 @@ describe('ID-8b, F8 (MR-CHAT-1): the staff chat reads a record merged into the o
     const s=linked([{...fixed,id:linkedId,kind:'patient_entry',patient_id:linkedId,origin_hint:null,
       fields:{type:'medicine',place:null,date:'2026-10-01',notes:null}}]);
     const snapshot=await s.service.bind(s.scope).snapshot(s.request);
-    expect(evidenceCall(s.query)[0]).toBe(staffEvidenceQuery(true));
-    expect(evidenceCall(s.query)[0]).toContain('patient_id = any((select identity.patient_record_ids($1::uuid))::uuid[])');
+    expect(entryCalls(s.query)).toHaveLength(1);
+    expect(entryCalls(s.query)[0]![0]).toContain('patient_id = any((select identity.patient_record_ids($1::uuid))::uuid[])');
     expect(snapshot.records).toEqual([expect.objectContaining({kind:'patient_entry',id:linkedId,origin:'patient',fromMergedRecord:true})]);
   });
   it('refuses the whole read for a row of a patient outside the chart\'s records',async()=>{

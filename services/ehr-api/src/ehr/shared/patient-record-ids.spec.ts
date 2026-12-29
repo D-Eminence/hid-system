@@ -13,7 +13,7 @@ import { ACTIVE_PROBLEMS_SQL, CURRENT_MEDICATIONS_SQL, EMERGENCY_VISITS_SQL, MER
 import { NOTE_LIST_SQL, NOTE_READ_SQL, NOTE_REVISIONS_SQL } from '../clinical-notes/clinical-notes.service';
 import { DIAGNOSIS_LIST_SQL, DIAGNOSIS_READ_SQL, DiagnosesService } from '../diagnoses/diagnoses.service';
 import { LAB_REQUEST_LIST_SQL, LAB_REQUEST_READ_SQL } from '../lab-requests/lab-requests.service';
-import { STAFF_EVIDENCE_QUERY } from '../patient-records/patient-evidence.query';
+import { STAFF_ENTRY_EVIDENCE_QUERY, STAFF_EVIDENCE_QUERY } from '../patient-records/patient-evidence.query';
 import { EMERGENCY_RECORD_NOTES_SQL, EMERGENCY_RECORD_VISITS_SQL } from '../patient-records/patient-records.service';
 import { ENCOUNTER_LIST_SQL, ENCOUNTER_READ_SQL, EncountersService } from '../encounters/encounters.service';
 import { summariesByRowPatient } from '../order-routes/order-route-reader';
@@ -87,6 +87,7 @@ const LINKED_READS: [string, string, string][] = [
   ['emergency records: signed notes', EMERGENCY_RECORD_NOTES_SQL, '$1'],
   // F8: the staff chat's evidence.
   ['staff chat evidence', STAFF_EVIDENCE_QUERY, '$1'],
+  ['staff chat evidence: records patients add', STAFF_ENTRY_EVIDENCE_QUERY, '$1'],
   // Q1: the named corrections find their row (no lock) through the chart's record ids.
   ['allergy entered in error: the allergy', ALLERGY_CORRECTION_READ_SQL, '$2'],
   ['stop or hold: the prescription', correctionRecordSql('prescriptions', true), '$2'],
@@ -423,6 +424,7 @@ const NOT_LINKED: Readonly<Record<string, string>> = {
   CARD_ONLY_HEALTH_SQL: 'not a chart read: the opened card, the sender\'s record alone, as their own pages show it (0186, Q3)',
   CARD_NOTES_SQL: 'not a chart read: the opened card, the sender\'s record alone (0186, Q3)',
   PATIENT_EVIDENCE_QUERY: 'not a chart read: the patient\'s own portal chat, which shows no linked record (Q3)',
+  PATIENT_ENTRY_EVIDENCE_QUERY: 'not a chart read: the patient\'s own portal chat, which shows no linked record (Q3)',
   STAFF_ATTACHMENT_TEXT_QUERY: 'a chart read kept on the chart patient: the staff chat\'s documents and imported files; '
     + 'with a linked record its coverage says they are not read (MERGED_DOCUMENTS_NOT_READ)',
   REFILLS_COLLECTABLE_QUERY: 'not a chart read: one prescription by id, just written on the chart patient (ORD-12)',
@@ -458,7 +460,7 @@ describe('ID-8b: every exported query that reads a patient table takes the helpe
     expect(unclassified).toEqual([]);
     // The scan finds the chart's reads (a scan that found nothing would pass the check above).
     for (const name of ['ENCOUNTER_LIST_SQL', 'ALLERGIES_FOR_CHECK_SQL', 'LAB_REQUEST_LIST_SQL', 'NOTE_LIST_SQL',
-      'DOCUMENT_LIST_SQL', 'STAFF_EVIDENCE_QUERY', 'EMERGENCY_RECORD_NOTES_SQL']) {
+      'DOCUMENT_LIST_SQL', 'STAFF_EVIDENCE_QUERY', 'STAFF_ENTRY_EVIDENCE_QUERY', 'EMERGENCY_RECORD_NOTES_SQL']) {
       expect(queries.get(name)).toContain('identity.patient_record_ids(');
     }
   });

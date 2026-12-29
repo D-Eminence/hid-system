@@ -9,6 +9,7 @@ import { BedrockAiService } from './bedrock-ai.service';
 import { ClaudeAiService, ClaudeCallError, type ConversationExchange } from './claude-ai.service';
 import { PatientRecordsService } from './patient-records.service';
 import { PatientEvidenceService } from './patient-evidence.service';
+import { EVIDENCE_ROW_LIMIT } from './patient-evidence.query';
 import { binding,chunks,evidenceKey,isLabUnavailable,originLabel,type Coverage,type Evidence,type EvidenceBinding } from './patient-evidence.types';
 import { selectEvidence,answerCoverage,boundEvidence,withTemporalEvidence } from './patient-evidence.selection';
 import { removeDashesWithin } from './chat-format';
@@ -23,7 +24,6 @@ const NO_GROUNDED_ANSWER = 'I could not verify an answer from the available reco
 const unavailable = () => new DomainProblem(503, 'PATIENT_CHAT_UNAVAILABLE', 'Patient chat is temporarily unavailable');
 /** Record kinds read by the local evidence query (everything except Lab and documents). */
 const LOCAL_KINDS = ['note','encounter','diagnosis','prescription','investigation','vital','import','import_version','health_profile','patient_entry','profile'];
-const LOCAL_PAGE_LIMIT = 2000;
 /** A search question about the patient's age or sex, answered from the age-and-sex profile. */
 const AGE_OR_SEX = /\b(?:age|aged|old|older|born|birthday|sex|gender|male|female|man|woman|boy|girl)\b/i;
 /**
@@ -299,7 +299,7 @@ export class PatientChatService {
   private async purgePatientChunks(request:HidRequest,access:ChatAccess,records:Evidence[],currentKeys:string[],all:Evidence[],coverage?:Coverage) {
     const unavailable=coverage?.unavailable??[];
     const local=all.filter(r=>LOCAL_KINDS.includes(r.kind)&&r.kind!=='profile').length;
-    const complete=[...(coverage&&local<LOCAL_PAGE_LIMIT?LOCAL_KINDS:['profile']),
+    const complete=[...(coverage&&local<EVIDENCE_ROW_LIMIT?LOCAL_KINDS:['profile']),
       ...(coverage&&!unavailable.some(isLabUnavailable)?['lab_result']:[])];
     const auth=await access.authorize(request);
     await access.transaction(auth,request.correlationId,client=>client.query(`delete from ${access.chunksTable} where patient_id=$1 and

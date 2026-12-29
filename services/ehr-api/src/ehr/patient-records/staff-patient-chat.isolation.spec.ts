@@ -9,15 +9,13 @@ import { DomainProblem } from '../../common/problem';
 import { PatientChatService } from './patient-chat.service';
 import { PatientAttachmentTextService } from './patient-attachment-text.service';
 import { patientEvidence } from './patient-evidence.policy';
-import { evidenceQuery } from './patient-evidence.query';
+import { STAFF_ENTRY_EVIDENCE_QUERY, STAFF_EVIDENCE_QUERY } from './patient-evidence.query';
 import type { Evidence } from './patient-evidence.types';
 import { StaffChatHistoryService } from './staff-chat-history.service';
 import { STAFF_SOURCE_PERMISSIONS, StaffChatScopeService } from './staff-chat-scope.service';
 import { STAFF_ATTACHMENT_TEXT_QUERY, StaffEvidenceService } from './staff-evidence.service';
 import { StaffPatientChatController } from './staff-patient-chat.controller';
 
-// PATIENT_ENTRIES_ENABLED is on by default (0185): the staff chat reads with the records patients add.
-const STAFF_EVIDENCE_QUERY = evidenceQuery('staff', true);
 jest.mock('../../config/environment', () => ({ getEnvironment: () => ({ AI_ENABLED: true,
   AI_EMBEDDING_MODEL_ID: 'synthetic-embedding-model', S3_REGION: 'eu-west-1' }) }));
 
@@ -75,6 +73,8 @@ function setup() {
     const rows = (value: unknown[]) => ({ rows: value });
     if (sql.includes('set_config(')) return rows([]);
     if (sql === STAFF_EVIDENCE_QUERY) return rows(params[1] === '' ? data.evidence : []);
+    // PATIENT_ENTRIES_ENABLED is on by default (0185): the records patient A added are read too; there are none.
+    if (sql === STAFF_ENTRY_EVIDENCE_QUERY) return rows([]);
     if (sql === STAFF_ATTACHMENT_TEXT_QUERY) return rows(data.documents);
     if (sql.startsWith('insert into ehr.staff_chat_state')) return rows([]);
     if (sql.includes('select generation from ehr.staff_chat_state')) return rows([{ generation: 'generation-a' }]);

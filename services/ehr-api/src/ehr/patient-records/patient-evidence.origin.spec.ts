@@ -1,5 +1,4 @@
-import { PATIENT_EVIDENCE_QUERY, STAFF_EVIDENCE_QUERY, evidenceQuery } from './patient-evidence.query';
-import { staffEvidenceQuery } from './staff-evidence.service';
+import { PATIENT_ENTRY_EVIDENCE_QUERY, PATIENT_EVIDENCE_QUERY, STAFF_ENTRY_EVIDENCE_QUERY, STAFF_EVIDENCE_QUERY, evidenceQuery } from './patient-evidence.query';
 import { DOCUMENTS_UNAVAILABLE, LAB_UNAVAILABLE, ORIGINS, SOURCE_KINDS, evidence, evidenceOrigin, isLabUnavailable, originLabel, type EvidenceOrigin, type SourceKind } from './patient-evidence.types';
 
 // Owner decision 25: the chat says where each fact came from. The origin is
@@ -92,35 +91,31 @@ describe.each([['patient', PATIENT_EVIDENCE_QUERY], ['staff', STAFF_EVIDENCE_QUE
 
 });
 
-describe.each([['patient', PATIENT_EVIDENCE_QUERY], ['staff', STAFF_EVIDENCE_QUERY]] as const)('The %s evidence query and the records patients add (0185)', (audience, query) => {
-  it('reads the records patients add only while the setting is on, as the patient\'s, active ones only', () => {
+describe.each([['patient', PATIENT_EVIDENCE_QUERY, PATIENT_ENTRY_EVIDENCE_QUERY], ['staff', STAFF_EVIDENCE_QUERY, STAFF_ENTRY_EVIDENCE_QUERY]] as const)('The %s evidence query and the records patients add (0185)', (audience, query, entries) => {
+  it('reads the records patients add in a statement of their own, never in the paged query', () => {
     expect(evidenceQuery(audience)).toBe(query);
-    expect(evidenceQuery(audience, false)).toBe(query);
     expect(query).not.toContain('patient_entries');
-    const on = evidenceQuery(audience, true);
-    const withEntries = on.split('union all');
-    expect(withEntries).toHaveLength(10);
-    // The only difference is the one branch, before the sources block ends.
-    expect(on.replace(/\n union all select 'patient_entry'[\s\S]*?where pe\.status='active'(?=\n\)\nselect)/, '')).toBe(query);
-    const entries = withEntries[9]!;
-    expect(entries).toContain("select 'patient_entry',pe.id,pe.patient_id,pe.row_version::text,pe.title,pe.created_at");
-    expect(entries).toMatch(/,null\s+from ehr\.patient_entries pe where pe\.status='active'\n\)\nselect kind,id,version/);
-    expect(entries).toContain("'Record added by the patient, not checked by a health worker'");
+    expect(query.split('union all')).toHaveLength(9);
+    expect(entries.match(/\bfrom ehr\.\w+/g)).toEqual(['from ehr.patient_entries']);
+    // One statement answers them all: no page cursor, the paged query's order (kind, then id as text), and a limit it is given.
+    expect(entries).not.toMatch(/>\s*\(?\$/);
+    expect(entries).toMatch(/order by pe\.id::text limit \$2::int$/);
+  });
+  it('reads them as the patient\'s, active ones only, with the columns of every other source', () => {
+    expect(entries).toContain("from ehr.patient_entries pe where pe.status='active' and pe.patient_id");
+    expect(entries).toContain("'Record added by the patient, not checked by a health worker' provenance,'patient reported' quality");
+    expect(entries).toContain("jsonb_build_object('type',pe.kind,'place',pe.facility_name,'date',pe.occurred_on,'notes',pe.notes) fields,null::text origin_hint");
     // Every row names its patient, so the one-patient checks see the records patients add too.
-    expect(on).toContain('select kind,id,version,title,recorded_at,effective_at,provenance,quality,fields,origin_hint,patient_id from sources');
+    expect(entries).toMatch(/,pe\.patient_id\n from ehr\.patient_entries/);
   });
 });
 
 describe('The staff evidence query keeps its own filters', () => {
   it('gives staff chat the same origin, with its own filters still applied', () => {
-    expect(staffEvidenceQuery(false)).toBe(STAFF_EVIDENCE_QUERY);
-    for (const query of [STAFF_EVIDENCE_QUERY, staffEvidenceQuery(true)]) {
-      // ID-8b (F8): with the records patients add too, the staff query reads the chart's record ids.
-      expect(query).toContain(
-        'where patient_id = any((select identity.patient_record_ids($1::uuid))::uuid[]) and kind=any($4::text[]) and (kind');
-      expect(query).toContain('from ehr.vitals v join ehr.encounters e');
-    }
-    expect(staffEvidenceQuery(true)).toContain("from ehr.patient_entries pe where pe.status='active'");
+    // ID-8b (F8): the records patients add are read with the chart's record ids too, and only with their permission.
+    expect(STAFF_ENTRY_EVIDENCE_QUERY).toContain(
+      "pe.patient_id = any((select identity.patient_record_ids($1::uuid))::uuid[]) and 'patient_entry'=any($3::text[])");
+    expect(PATIENT_ENTRY_EVIDENCE_QUERY).toContain("where pe.status='active' and pe.patient_id=$1\n");
     expect(STAFF_EVIDENCE_QUERY).toContain('origin_hint,patient_id from sources');
     // ID-8b (F8): the staff query reads the chart's record ids.
     expect(STAFF_EVIDENCE_QUERY).toContain(

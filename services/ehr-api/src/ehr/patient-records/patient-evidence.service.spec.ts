@@ -1,6 +1,6 @@
 import type { PoolClient } from 'pg';
 import { PatientEvidenceService } from './patient-evidence.service';
-import { PATIENT_EVIDENCE_QUERY } from './patient-evidence.query';
+import { PATIENT_ENTRY_EVIDENCE_QUERY, PATIENT_EVIDENCE_QUERY } from './patient-evidence.query';
 import { NOT_CHECKED_LINE, RESULT_LINE, sourceView } from './patient-chat-safety';
 import { evidence } from './patient-evidence.types';
 
@@ -13,8 +13,11 @@ const patientId='11111111-1111-4111-8111-111111111111';
 const auth={patientId,subject:'subject-a',accountId:'account-a',sessionId:'session-a',expiresAt:new Date(Date.now()+30000).toISOString()};
 const row=(kind:string,id:string,origin_hint:string|null)=>({kind,id,version:'1',title:`Synthetic ${kind}`,recorded_at:new Date('2026-10-01T00:00:00Z'),
   effective_at:null,provenance:'Synthetic provenance',quality:'recorded',fields:{text:'Synthetic content',...(kind==='note'?{_encounterStatus:'completed'}:{})},origin_hint,patient_id:patientId});
+/** Each statement answers its own kinds, as the database does. */
+const serve=(query:jest.Mock,rows:unknown[])=>query.mockImplementation(async(sql:string)=>({rows:(rows as {kind:string}[])
+  .filter(r=>(r.kind==='patient_entry')===(sql===PATIENT_ENTRY_EVIDENCE_QUERY))}));
 function setup(rows:unknown[],profile:Record<string,unknown>={patientId,version:3}) {
-  const query=jest.fn().mockResolvedValue({rows});
+  const query=jest.fn();serve(query,rows);
   const database={withPatientTransaction:async(_a:unknown,_c:string,work:(c:PoolClient)=>Promise<unknown>)=>work({query} as unknown as PoolClient)};
   const records={authorizeSelf:jest.fn().mockResolvedValue(auth)};
   const lab={patientReleasedResults:jest.fn().mockResolvedValue({records:[{id:'33333333-3333-4333-8333-333333333333',version:'1',title:'Synthetic result',
@@ -91,12 +94,12 @@ describe('PatientEvidenceService patient policy', () => {
     const entry='22222222-2222-4222-8222-000000000005';
     const off=setup([row('note','22222222-2222-4222-8222-000000000001',null)]);
     await off.service.snapshot(request);
-    expect(off.query.mock.calls[0]![0]).toBe(PATIENT_EVIDENCE_QUERY);
+    expect(off.query.mock.calls.map(call=>call[0])).toEqual([PATIENT_EVIDENCE_QUERY]);
     mockEntriesEnabled=true;
     const on=setup([{...row('patient_entry',entry,null),fields:{type:'test',place:'Lagoon Lab',date:'2026-10-01',notes:null}}]);
     const snapshot=await on.service.snapshot(request);
-    expect(on.query.mock.calls[0]![0]).toContain("from ehr.patient_entries pe where pe.status='active'");
-    expect(on.query.mock.calls[0]![0]).toContain('origin_hint,patient_id from sources');
+    // Once a read, after the other kinds, with room for the whole read's limit and one row more.
+    expect(on.query.mock.calls).toEqual([[PATIENT_EVIDENCE_QUERY,[patientId,'','']],[PATIENT_ENTRY_EVIDENCE_QUERY,[patientId,2001]]]);
     const record=snapshot.records.find(r=>r.kind==='patient_entry'&&r.id===entry)!;
     expect(record).toMatchObject({origin:'patient',provenance:'Synthetic provenance',fields:{type:'test',place:'Lagoon Lab',date:'2026-10-01',notes:null}});
     expect(sourceView(record)).toMatchObject({kindLabel:'Record you added',originLabel:'You added this'});
@@ -158,10 +161,10 @@ describe('PatientEvidenceService patient policy', () => {
     // An answer that cites the file stops being current once its record leaves the chat.
     const cited={kind:shown.kind,id:shown.id,version:shown.version,hash:shown.hash};
     await expect(s.service.assertCurrent(request,[cited])).resolves.toBeUndefined();
-    s.query.mockResolvedValue({rows:rows.slice(1)});
+    serve(s.query,rows.slice(1));
     await expect(s.service.assertCurrent(request,[cited])).rejects.toMatchObject({code:'CHAT_SOURCES_CHANGED',status:409});
     // With the records themselves switched off, no file is shown on its own.
-    mockEntriesEnabled=false;s.query.mockResolvedValue({rows:[]});
+    mockEntriesEnabled=false;serve(s.query,[]);
     expect((await s.service.snapshot(request)).records.some(r=>r.kind==='patient_entry_document')).toBe(false);
   });
 });

@@ -68,19 +68,28 @@ function replaceOnce(text: string, from: string, to: string): string {
 }
 const SELECT = 'select kind,id,version,title,recorded_at,effective_at,provenance,quality,fields,origin_hint from sources';
 const SELECT_WITH_PATIENT = 'select kind,id,version,title,recorded_at,effective_at,provenance,quality,fields,origin_hint,patient_id from sources';
-// The records the patient added themselves (0185), as one more branch, only
-// while PATIENT_ENTRIES_ENABLED is on: while off the query is exactly what it
-// was before 0185 and never names ehr.patient_entries, so this image also runs
-// before 0185. Active entries only (0185's read policy says the same); a
-// withdrawn one leaves the evidence, so saved answers citing it stop showing
-// and its vectors are never ranked. Both audiences read the same fields; the
-// staff permission filter ($4) and the patient-chat policy apply to it as to
-// every other kind.
-const PATIENT_ENTRY_SOURCES = `
- union all select 'patient_entry',pe.id,pe.patient_id,pe.row_version::text,pe.title,pe.created_at,(pe.occurred_on::timestamp at time zone 'UTC'),
- 'Record added by the patient, not checked by a health worker','patient reported',
- jsonb_build_object('type',pe.kind,'place',pe.facility_name,'date',pe.occurred_on,'notes',pe.notes),null
- from ehr.patient_entries pe where pe.status='active'`;
+/** The most rows of the clinical database one read takes, of all kinds together: ten pages of 200. */
+export const EVIDENCE_PAGE_ROWS = 200;
+export const EVIDENCE_PAGES = 10;
+export const EVIDENCE_ROW_LIMIT = EVIDENCE_PAGE_ROWS * EVIDENCE_PAGES;
+// The records the patient added themselves (0185): one statement of their own,
+// sent only while PATIENT_ENTRIES_ENABLED is on. The paged query above is
+// exactly what it was before 0185 and never names ehr.patient_entries, so with
+// the setting off this image also runs before 0185. Active entries only
+// (0185's read policy says the same); a withdrawn one leaves the evidence, so
+// saved answers citing it stop showing and its vectors are never ranked. Both
+// audiences read the same fields; the staff permission filter ($3) and the
+// patient-chat policy apply to it as to every other kind.
+//
+// Not a branch of the paged query: row-level security asks 0185's read policy
+// (for staff ehr.imported_record_read_context, about 2 ms a row) of every
+// added record before the page's cursor, sort and limit, so each page paid for
+// all of them again. One statement asks it once a row and read.
+const patientEntryQuery = (patient: string, permission = '') => `select 'patient_entry' kind,pe.id,pe.row_version::text version,pe.title,pe.created_at recorded_at,(pe.occurred_on::timestamp at time zone 'UTC') effective_at,
+ 'Record added by the patient, not checked by a health worker' provenance,'patient reported' quality,
+ jsonb_build_object('type',pe.kind,'place',pe.facility_name,'date',pe.occurred_on,'notes',pe.notes) fields,null::text origin_hint,pe.patient_id
+ from ehr.patient_entries pe where pe.status='active' and pe.patient_id${patient}${permission}
+ order by pe.id::text limit $2::int`;
 const completedEncounter = (alias: string) =>
   `join ehr.encounters e on e.id=${alias}.encounter_id and e.patient_id=${alias}.patient_id and e.facility_id=${alias}.facility_id and e.status='completed'`;
 const VITAL_FIELDS_SQL = "jsonb_build_object('recorded_at',v.recorded_at,'height_cm',v.height_cm,'weight_kg',v.weight_kg,"
@@ -105,9 +114,8 @@ const VITAL_FIELDS_SQL = "jsonb_build_object('recorded_at',v.recorded_at,'height
  * on-hold or completed test requests without the clinical reason or priority,
  * and never a sensitive test; vitals as an explicit list of measures.
  */
-export function evidenceQuery(audience: EvidenceAudience, includePatientEntries = false): string {
+export function evidenceQuery(audience: EvidenceAudience): string {
   let q = BASE_EVIDENCE_QUERY;
-  if (includePatientEntries) q = replaceOnce(q, `\n)\n${SELECT}`, `${PATIENT_ENTRY_SOURCES}\n)\n${SELECT}`);
   if (audience === 'staff') {
     q = replaceOnce(q, 'where patient_id=$1 and (kind',
       `where patient_id = any(${chartRecordIds(1)}) and kind=any($4::text[]) and (kind`);
@@ -151,7 +159,7 @@ export function evidenceQuery(audience: EvidenceAudience, includePatientEntries 
   q = replaceOnce(q, "(to_jsonb(v)-array['id','encounter_id','patient_id','facility_id','created_by','created_by_membership_id','created_at','updated_at','row_version','current_correction_no','status','status_changed_at'])", VITAL_FIELDS_SQL);
   return replaceOnce(q, SELECT, SELECT_WITH_PATIENT);
 }
-/** Params $1 patient id, $2/$3 keyset cursor. Without the records the patient added (0185). */
+/** Params $1 patient id, $2/$3 keyset cursor. Without the records the patient added (PATIENT_ENTRY_EVIDENCE_QUERY). */
 export const PATIENT_EVIDENCE_QUERY = evidenceQuery('patient');
 /**
  * Params $1 the chart patient, $2/$3 keyset cursor, $4 the source kinds the
@@ -159,3 +167,11 @@ export const PATIENT_EVIDENCE_QUERY = evidenceQuery('patient');
  * on a schema without 0175).
  */
 export const STAFF_EVIDENCE_QUERY = evidenceQuery('staff');
+/** The records the patient added, for their own chat. Params $1 patient id, $2 the most rows to answer. */
+export const PATIENT_ENTRY_EVIDENCE_QUERY = patientEntryQuery('=$1');
+/**
+ * The same for the staff chat. Params $1 the chart patient, $2 the most rows to
+ * answer, $3 the source kinds the staff member may read (none is read without
+ * 'patient_entry' among them). Sent through chartRecordSql, as STAFF_EVIDENCE_QUERY.
+ */
+export const STAFF_ENTRY_EVIDENCE_QUERY = patientEntryQuery(` = any(${chartRecordIds(1)})`, " and 'patient_entry'=any($3::text[])");

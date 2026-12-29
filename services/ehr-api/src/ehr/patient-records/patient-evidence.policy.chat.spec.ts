@@ -1,7 +1,7 @@
 import type { PoolClient } from 'pg';
 import { PatientChatService } from './patient-chat.service';
 import { PatientEvidenceService } from './patient-evidence.service';
-import { PATIENT_EVIDENCE_QUERY, evidenceQuery } from './patient-evidence.query';
+import { PATIENT_EVIDENCE_QUERY } from './patient-evidence.query';
 import { evidence, type Evidence, type SourceKind } from './patient-evidence.types';
 import { RESULT_LINE } from './patient-chat-safety';
 import { StaffEvidenceService } from './staff-evidence.service';
@@ -85,8 +85,8 @@ const DOCUMENT = evidence({ kind: 'document', id: '44444444-4444-4444-8444-00000
 const FORBIDDEN = /Adaeze|Okafor|Chinedu|1994|0803|example\.test|referral_letter|Synthetic (refuted|differential|provisional|unconfirmed|confirmed|sensitive) note|Synthetic request reason|Synthetic instruction text|Synthetic open-visit note|Synthetic correction reason|Synthetic sensitive result|99\.9|HIV|Hepatitis|Tenofovir|Lipid profile|Urinalysis|Ciprofloxacin|Metformin|Lisinopril|Artemether|diabetes|kidney|Asthma|Gout|created_by|Lagos/i;
 
 function setup(labRecords: unknown[] = LAB) {
-  // PATIENT_ENTRIES_ENABLED is on by default (0185), so the chat reads with the records patients add; both queries get every row.
-  const query = jest.fn(async (sql: string) => ({ rows: sql === PATIENT_EVIDENCE_QUERY || sql === evidenceQuery('patient', true) ? ROWS : [] }));
+  // PATIENT_ENTRIES_ENABLED is on by default (0185), so the chat reads the records patients add too, in a statement of their own; there are none.
+  const query = jest.fn(async (sql: string) => ({ rows: sql === PATIENT_EVIDENCE_QUERY ? ROWS : [] }));
   const database = { withPatientTransaction: async (_a: unknown, _c: string, work: (c: PoolClient) => Promise<unknown>) => work({ query } as unknown as PoolClient) };
   const records = { authorizeSelf: jest.fn().mockResolvedValue(auth) };
   const lab = { patientReleasedResults: jest.fn().mockResolvedValue({ records: labRecords, nextCursor: null }) };

@@ -6,7 +6,7 @@ import { IdentityApiService } from '../../integrations/identity-api.service';
 import { LabApiService } from '../../integrations/lab-api.service';
 import { AuditService } from '../../audit/audit.service';
 import { chartRecordSql, linkedRecordIds, mergedReadDetails } from '../shared/patient-record-ids';
-import { STAFF_EVIDENCE_QUERY, evidenceQuery } from './patient-evidence.query';
+import { EVIDENCE_PAGES, EVIDENCE_PAGE_ROWS, EVIDENCE_ROW_LIMIT, STAFF_ENTRY_EVIDENCE_QUERY, STAFF_EVIDENCE_QUERY } from './patient-evidence.query';
 import { patientEntriesEnabled } from '../patient-entries/patient-entries.flag';
 import { PatientAttachmentTextService, attachmentTextQuery } from './patient-attachment-text.service';
 import { DOCUMENTS_UNAVAILABLE, LAB_UNAVAILABLE, MERGED_DOCUMENTS_NOT_READ, PERMISSIONS_LIMITED, evidence, evidenceKey,
@@ -20,9 +20,8 @@ import { STAFF_SOURCE_PERMISSIONS, type StaffChatScope } from './staff-chat-scop
 // diagnoses with their notes, request reasons, the correction reason, cancelled
 // items (labelled by their status), restricted documents, file names, and the
 // patient's name and date of birth. The records the patient added (0185) are
-// read only while PATIENT_ENTRIES_ENABLED is on (staffEvidenceQuery(true)).
+// read only while PATIENT_ENTRIES_ENABLED is on (STAFF_ENTRY_EVIDENCE_QUERY).
 export { STAFF_EVIDENCE_QUERY };
-export const staffEvidenceQuery = (includePatientEntries: boolean) => evidenceQuery('staff', includePatientEntries);
 /** The staff document query: staff extraction tables, completed visits, every classification. */
 export const STAFF_ATTACHMENT_TEXT_QUERY = attachmentTextQuery('staff');
 
@@ -119,20 +118,14 @@ export class StaffEvidenceService {
     const kinds = (Object.keys(STAFF_SOURCE_PERMISSIONS) as SourceKind[])
       .filter(kind => kind !== 'patient_entry_document' && (withEntries || kind !== 'patient_entry'));
     const allowed = kinds.filter(kind => scope.allows(kind));
-    const query = staffEvidenceQuery(withEntries);
     const local = await scope.transaction(auth, request.correlationId, async client => {
       const records: Evidence[] = []; let kind = '', id = '', complete = false;
       // ID-8b: the records linked to the chart by a merge, whose rows the evidence query reads too.
       const linked = await linkedRecordIds(client, scope.patientId);
       const recordIds = new Set([scope.patientId, ...linked].map(value => value.toLowerCase()));
       const read: { patientId: string }[] = [];
-      for (let page = 0; page < 10; page++) {
-        signal?.throwIfAborted();
-        const rows = (await client.query(chartRecordSql(client, query),
-          [scope.patientId, kind, id, allowed])).rows;
-        // Defence behind RLS and the $1 filter: a row for any patient outside the chart's records refuses the read.
-        assertChartRecords(rows, recordIds);
-        for (const r of rows.slice(0, 200)) {
+      const add = (rows: any[]) => {
+        for (const r of rows) {
           const fromMergedRecord = r.patient_id.toLowerCase() !== scope.patientId.toLowerCase();
           read.push({ patientId: r.patient_id });
           records.push(evidence({ kind: r.kind, id: r.id, version: r.version,
@@ -140,8 +133,28 @@ export class StaffEvidenceService {
             effectiveAt: r.effective_at ? new Date(r.effective_at).toISOString() : null,
             provenance: r.provenance, quality: r.quality, fields: r.fields, originHint: r.origin_hint, fromMergedRecord }));
         }
-        if (rows.length <= 200) { complete = true; break; }
-        kind = rows[199].kind; id = rows[199].id;
+      };
+      for (let page = 0; page < EVIDENCE_PAGES; page++) {
+        signal?.throwIfAborted();
+        const rows = (await client.query(chartRecordSql(client, STAFF_EVIDENCE_QUERY),
+          [scope.patientId, kind, id, allowed])).rows;
+        // Defence behind RLS and the $1 filter: a row for any patient outside the chart's records refuses the read.
+        assertChartRecords(rows, recordIds);
+        add(rows.slice(0, EVIDENCE_PAGE_ROWS));
+        if (rows.length <= EVIDENCE_PAGE_ROWS) { complete = true; break; }
+        kind = rows[EVIDENCE_PAGE_ROWS - 1].kind; id = rows[EVIDENCE_PAGE_ROWS - 1].id;
+      }
+      // The records the patient added: once a read, in one statement, with the rows the other kinds left of the
+      // read's limit. One row more is asked for, so a read that leaves some out says so. When the other kinds
+      // already did not fit, the read is incomplete and takes none.
+      if (complete && allowed.includes('patient_entry')) {
+        signal?.throwIfAborted();
+        const room = EVIDENCE_ROW_LIMIT - records.length;
+        const rows = (await client.query(chartRecordSql(client, STAFF_ENTRY_EVIDENCE_QUERY),
+          [scope.patientId, room + 1, allowed])).rows;
+        assertChartRecords(rows, recordIds);
+        add(rows.slice(0, room));
+        complete = rows.length <= room;
       }
       await this.audit.recordWithClient(client, { ...this.auditScope(scope), correlationId: request.correlationId,
         action: 'ehr.staff.chat.evidence.read', resourceType: 'patient-evidence', outcome: 'success',
