@@ -6,15 +6,17 @@
 -- Written as 0117 on the records' first number, 0116, before staging gave
 -- both numbers to other files; numbers are given in release order at
 -- integration (hid-system#258), so it was renumbered to 0183 when the records
--- became 0181. 0182 is booked by another change and not needed here. Every
--- body, attribute, CHECK, trigger and shape it relies on was measured again on
--- 28 December 2026 on staging a32fc596 (0001-0171) with 0181 applied on top
--- (0172-0180 and 0182 are booked by other files and not on staging, so they
--- are measured once more when this file's turn comes). It uses only objects
--- of 0001-0108 and 0181; of the bodies it was written on only one changed,
--- ehr.create_my_patient_entry (0181, with the kind imaging);
+-- became 0181. Every body, attribute, CHECK, trigger and shape it relies on
+-- was measured again on 29 December 2026 on the chain it follows, for release
+-- 7: 0001-0177 and 0179-0182 installed (0178 was not in it yet; it comes
+-- before this file, so every pin is checked again when it does). It uses
+-- nothing of 0182 and does not ask for it. It uses only objects of 0001-0108
+-- and 0181; of the bodies it was written on two changed:
+-- ehr.create_my_patient_entry (0181, with the kind imaging) and
+-- identity.has_active_consent_grant (0175, ID-8b);
 -- identity.records_processing_direct_care_cover (0108), behind the consent
--- check, is pinned here since then, as in 0181.
+-- check, is pinned here too, as in 0181. No joined record holds an entry
+-- (0181), so none holds a file.
 --
 -- A patient who has saved a record of their own adds up to 5 photos or PDFs
 -- to it, whatever its kind (a scan or X-ray's included), each in the three
@@ -36,7 +38,7 @@
 --    and nothing is applied): 0181 applied (its three bodies are the marker:
 --    ehr.create_my_patient_entry b63ff4ec..., ehr.withdraw_my_patient_entry
 --    172d17d8..., ehr.patient_entries_guard f04a4337..., and the read policy
---    patient_entries_read as 0181 makes it; 0181 asks for 0001-0171 itself)
+--    patient_entries_read as 0181 makes it; 0181 asks for 0001-0180 itself)
 --    and 0105's two scanner commands, whose exact refusals ehr-api's dispatch
 --    reads (resolve cb5d1557..., list a608c387...); nothing of this file
 --    exists yet (else 55000 "0183: already applied"); the bodies the new
@@ -189,7 +191,7 @@
 -- reads these objects only while PATIENT_ENTRY_FILES_ENABLED is on (and
 -- PATIENT_ENTRIES_ENABLED, which it needs), as both are by default: that
 -- image runs before this migration only with PATIENT_ENTRY_FILES_ENABLED=false.
--- Applied migrations 0001 through 0171, and 0181, are immutable.
+-- Applied migrations 0001 through 0182 are immutable.
 --
 -- Undo: PATIENT_ENTRY_FILES_ENABLED=false on ehr-api turns the upload and
 -- download routes, the files on a record, the chat's reading of them and the
@@ -227,7 +229,7 @@ declare
   applier oid := (select oid from pg_roles where rolname = current_user);
 begin
   -- a. Prerequisites: 0181 (its bodies and read policy are the marker; it asks
-  -- for 0001-0171 itself) and 0105 (its scanner commands).
+  -- for 0001-0180 itself) and 0105 (its scanner commands).
   if to_regclass('ehr.patient_entries') is null
      or to_regclass('identity.patients') is null
      or to_regclass('audit.events') is null
@@ -242,7 +244,7 @@ begin
      or (select qual from pg_policies where schemaname = 'ehr' and tablename = 'patient_entries'
            and policyname = 'patient_entries_read' and cmd = 'SELECT')
         is distinct from '((status = ''active''::text) AND ehr.imported_record_read_context(patient_id))' then
-    raise exception using errcode = '55000', message = '0183: 0001-0171 and 0181 must be applied first';
+    raise exception using errcode = '55000', message = '0183: 0001-0181 must be applied first';
   end if;
   -- b. Not applied yet.
   if to_regclass('ehr.patient_entry_documents') is not null
@@ -276,7 +278,7 @@ begin
       ('ehr.patient_self_context(uuid)', '9878cfbd3dec68263d2e4bffc7cd9975'),
       ('ehr.imported_record_read_context(uuid)', 'eabd4af535ecf91508eae6003836e427'),
       ('ehr.context_allows(uuid,uuid,text)', '75016690184a80bd246c365b4d108082'),
-      ('identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamptz)', '732d11892dd4e27e1ff9093ae3b7de5a'),
+      ('identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamptz)', 'e71c7b0e27a5ec62c308043ca6ee0f0b'),
       ('identity.records_processing_direct_care_cover(uuid,text,uuid,uuid,text,timestamptz)',
        '6928763d3b69f0e4b4acf96a6a255736'),
       ('identity.has_active_membership(text,uuid,uuid)', 'bb52953ef1cd08527db61230a671859e'),
@@ -333,7 +335,7 @@ begin
   end if;
   if mismatch is not null then
     raise exception using errcode = '55000',
-      message = format('0183: an object this migration relies on differs from 0001-0171 and 0181: %s', mismatch);
+      message = format('0183: an object this migration relies on differs from 0001-0181: %s', mismatch);
   end if;
   -- e. Privileges, never through a superuser's bypass (production's
   -- migrator has none).
@@ -518,7 +520,7 @@ begin
   end if;
   if mismatch is not null then
     raise exception using errcode = '55000',
-      message = format('0183: an object this migration relies on differs from 0001-0171 and 0181: %s', mismatch);
+      message = format('0183: an object this migration relies on differs from 0001-0181: %s', mismatch);
   end if;
 end
 $$;
@@ -1344,7 +1346,7 @@ begin
         ('ehr.patient_self_context(uuid)', '9878cfbd3dec68263d2e4bffc7cd9975'),
         ('ehr.imported_record_read_context(uuid)', 'eabd4af535ecf91508eae6003836e427'),
         ('ehr.context_allows(uuid,uuid,text)', '75016690184a80bd246c365b4d108082'),
-        ('identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamptz)', '732d11892dd4e27e1ff9093ae3b7de5a'),
+        ('identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamptz)', 'e71c7b0e27a5ec62c308043ca6ee0f0b'),
         ('identity.records_processing_direct_care_cover(uuid,text,uuid,uuid,text,timestamptz)',
          '6928763d3b69f0e4b4acf96a6a255736'),
         ('identity.has_active_membership(text,uuid,uuid)', 'bb52953ef1cd08527db61230a671859e'),

@@ -2,6 +2,9 @@
 -- 0175 (ID-8b): the migration file itself, run as written (psql \ir) the way
 -- the runner runs it inside its transaction. Rollback-only, apart from the
 -- dblink extension below. On a migrated database 0175 has run already:
+--   0. a later file (0182, card links) builds the patient's access log from
+--      0175's body and adds its own kinds: for this transaction that body is
+--      put back as 0175 left it, so every case runs on what 0175 made;
 --   1. busy refusals, first, before this transaction locks any table: each
 --      lock the header declares (SHARE on identity.patient_merges, ACCESS
 --      EXCLUSIVE on lab.work_items and ehr.record_versions, ACCESS SHARE on
@@ -193,6 +196,85 @@ begin
     E'-- changed for the suite\n$function$');
 end
 $$;
+
+-- 0. A later file replaced one of the bodies 0175 leaves: 0182 (card links) builds the patient's access log from
+-- 0175's and adds its own kinds. For this transaction that body is put back as 0175 left it (0182's text by the
+-- exact reverse edits, checked by its md5, not compiled), so every case below runs on what 0175 made. Without 0182
+-- nothing is changed.
+create function pg_temp.access_log_of_0175() returns text language plpgsql set check_function_bodies = off as $$
+declare
+  signature constant text := 'identity.patient_self_access_log(text,uuid,integer,timestamp with time zone,bigint)';
+  body_0175 constant text := 'cf46afe30c2ec9dfc72c6f138c3fc65d';
+  definition text := pg_get_functiondef(signature::regprocedure);
+  body text;
+  edit record;
+begin
+  select proc.prosrc into body from pg_proc proc where proc.oid = signature::regprocedure;
+  if md5(body) = body_0175 then
+    return 'as 0175 left it';
+  end if;
+  definition := left(definition, strpos(definition, body) - 1) || '%s' || substr(definition, strpos(definition, body) + length(body));
+  for edit in select edits.new_text, edits.old_text from (values
+    ($b$           event.facility_id, event.resource_id,
+$b$, $b$           event.facility_id,
+$b$),
+    ($b$             then event.details ->> 'record' end as merge_record,
+           -- Card links only (0182): why a link ended.
+           case when event.action = 'identity.card-share.replace' then 'replaced'
+                when event.action = 'identity.card-share.expire' then 'expired'
+                when event.action = 'identity.card-share.end' then event.details->>'reason' end as card_reason
+$b$, $b$             then event.details ->> 'record' end as merge_record
+$b$),
+    ($b$        -- Card links (0182): opens by the person the link went to, the
+        -- patient's sends, and every ending, the patient's (ended, replaced by
+        -- a new link to the same address) and the system's (expired, a second
+        -- lock, the address asked to stop, the patient can no longer share,
+        -- replaced when the new link was used before its email's outcome was known).
+        when raw.actor_type = 'system' and raw.action = 'identity.card-share.open' then 'card_opened'
+        when raw.actor_type = 'patient' and raw.action = 'identity.card-share.create' then 'card_shared'
+        when raw.actor_type = 'patient' and raw.action in ('identity.card-share.end', 'identity.card-share.replace')
+          then 'card_ended'
+        when raw.actor_type = 'system' and raw.action in ('identity.card-share.end', 'identity.card-share.expire',
+            'identity.card-share.replace') then 'card_ended'
+$b$, ''),
+    ($b$      (array_agg(numbered.facility_id order by numbered.occurred_at desc, numbered.sequence_id desc))[1] as facility_id,
+      (array_agg(numbered.resource_id order by numbered.occurred_at desc, numbered.sequence_id desc))[1] as resource_id,
+      (array_agg(numbered.card_reason order by numbered.occurred_at desc, numbered.sequence_id desc))[1] as card_reason
+$b$, $b$      (array_agg(numbered.facility_id order by numbered.occurred_at desc, numbered.sequence_id desc))[1] as facility_id
+$b$),
+    ($b$                when islands.kind = 'card_opened' then 'card_recipient'
+$b$, ''),
+    ($b$              'share', case when islands.kind in ('card_opened', 'card_shared', 'card_ended') then islands.resource_id end,
+              'reason', case when islands.kind = 'card_ended' then islands.card_reason end,
+$b$, ''),
+    ($b$         where membership.id = (element.value->>'membership')::uuid)
+        -- A card link's masked address (a•••@gmail.com), while it is kept.
+        when element.value->>'share' is not null then (
+        select share.recipient_hint from identity.card_shares share
+         where share.id::text = element.value->>'share' and share.patient_id = patient_id_value) end,
+$b$, $b$         where membership.id = (element.value->>'membership')::uuid) end,
+$b$),
+    ($b$      -- A card link's ending carries its reason, and a send that was not emailed says so (review F5, F6): the
+      -- address is blocked or capped, or its email was refused later, which only the link itself knows.
+      || case when element.value->>'reason' is not null
+           then jsonb_build_object('reason', element.value->>'reason')
+         when element.value->>'action' = 'card_shared' and exists (select 1 from identity.card_shares share
+                where share.id::text = element.value->>'share' and share.patient_id = patient_id_value
+                  and share.ended_reason = 'not_sent')
+           then jsonb_build_object('reason', 'not_sent') else '{}'::jsonb end
+$b$, '')
+  ) edits(new_text, old_text) loop
+    body := replace(body, edit.new_text, edit.old_text);
+  end loop;
+  if md5(body) <> body_0175 then
+    raise exception '0175 migrations suite failed: % could not be put back as 0175 left it (md5 %)', signature, md5(body);
+  end if;
+  execute replace(definition, '%s', body);
+  return 'as 0175 left it';
+end
+$$;
+select pg_temp.expect('0 the patient''s access log is 0175''s in this transaction', 'as 0175 left it',
+  pg_temp.access_log_of_0175());
 
 -- 1. Busy refusals.
 \if :m208_dblink_available

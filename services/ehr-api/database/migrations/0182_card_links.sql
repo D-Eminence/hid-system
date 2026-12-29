@@ -9,15 +9,17 @@
 -- release order at integration (hid-system#258), so it was renumbered to
 -- 0182. It needs 0181 (records patients add themselves), whose table it
 -- reads. Every body, CHECK, policy, trigger and attribute it relies on was
--- measured again on 28 December 2026 on staging a32fc596, whose chain head
--- is 0171 (0001-0171 installed), plus 0181; 0172-0180 are booked by other
--- files and not on staging, so they are measured once more when this file's
--- turn comes. What 0109-0171 changed under it, and what this file does:
---   - the patient's access log is 0138's body now (0132's found_in_
---     emergency_search and 0138's nin_added): section 5 keeps both. If a file
---     of 0172-0180 replaces it again before this one's turn, section 5 is
---     first written again from that file's body, never from this one, and
---     every md5 pin of sections 0, 1 and 7 is measured again;
+-- measured again on 29 December 2026 on the chain it follows, for release 7:
+-- 0001-0177, 0179, 0180 and 0181 installed (0178 was not in it yet; it comes
+-- before this file, so every pin is checked again when it does). What
+-- 0109-0180 changed under it, and what this file does:
+--   - the patient's access log is 0175's body now (0132's found_in_
+--     emergency_search, 0138's nin_added, and 0175's records_merged_in and
+--     records_merge_undone): section 5 is that body, every line of it kept,
+--     with this file's kinds added. If a file replaces it again before this
+--     one's turn, section 5 is first written again from that file's body,
+--     never from this one, and every md5 pin of sections 0, 1 and 7 is
+--     measured again;
 --   - the "Imported paper records" visit (0113) is shown to the patient only
 --     once it holds a signed note: the card shows it by the same rule;
 --   - the owner reads on ehr.encounters (0131) and ehr.clinical_notes (0145)
@@ -27,9 +29,11 @@
 -- A person recorded as unknown (0145) never has a login, so sends no link;
 -- a patient who is inactive, merged, deceased or deleted, or whose login is
 -- not active or is disabled for a time (auth.accounts.disabled_until), has no
--- live link (identity.card_share_patient_state).
--- No migration number appears in a function body, so a renumber touches
--- file names, comments, refusals and ledgers only.
+-- live link (identity.card_share_patient_state). A card shows what the
+-- patient reads of their own record, so nothing of a record joined to it
+-- (0175: the patient's own reads name their record alone, Q3).
+-- No command or check acts on a migration number; section 5's body names
+-- this file in its comments, so a renumber changes that body's md5 too.
 --
 -- What a patient can do: send a link to any email address (no Health ID
 -- account needed), for 24 hours or 7 days, choosing "Card only" (the card
@@ -45,13 +49,13 @@
 -- emailed on every new link, and can end any link at once.
 --
 -- 0. Preconditions (catalog reads only; each failure raises 55000 or 42501
---    and nothing is applied): 0001-0171 applied (0171's outreach.
---    registration_sensitive_tests and outreach.sensitive_tests_enabled are
---    the marker: that they exist, never their bodies, which this file does
---    not use) and 0181 (ehr.create_my_patient_entry's body and the
+--    and nothing is applied): 0001-0180 applied (0180's
+--    lab.result_discussion_events and 0175's identity.patient_record_ids are
+--    the marker: that they exist, never what they hold or do, which this file
+--    does not use) and 0181 (ehr.create_my_patient_entry's body and the
 --    patient_entries_read policy); nothing of this file exists (else 55000
 --    "0182: already applied"); the bodies the new ones call or rely on are
---    byte for byte the ones measured on 0001-0171 and 0181
+--    byte for byte the ones measured on that chain
 --    (md5 of pg_proc.prosrc): identity.patient_self_session and
 --    identity.patient_account_deletion_due (0096),
 --    identity.current_patient_account (0096, which identity-api calls for the
@@ -66,7 +70,7 @@
 --    patient (0123) and identity.sealed_demo_contact_allowed (0123's body,
 --    which identity-api calls for a sealed patient), and the body section 5
 --    replaces
---    (identity.patient_self_access_log, 0138's); and the applying role, which
+--    (identity.patient_self_access_log, 0175's); and the applying role, which
 --    will own every new table and function, owns identity.patients,
 --    identity.patient_identifiers, auth.accounts (the trigger), the eleven
 --    EHR tables (CREATE POLICY) and the replaced function, holds INSERT on
@@ -165,7 +169,7 @@
 --    (account_deleted) and is anonymised at once (hint, address HMAC and
 --    network data erased, the hint also from the patient's card-link
 --    notices), and pending emails are suppressed.
--- 5. identity.patient_self_access_log, replaced: 0138's body plus
+-- 5. identity.patient_self_access_log, replaced: 0175's body plus
 --    three kinds, card_opened (actorKind card_recipient), card_shared (with
 --    reason not_sent when the link was not emailed, whether that was known at
 --    once or when its email was refused) and card_ended (every ending with its
@@ -230,7 +234,7 @@
 -- website drop unknown Activity kinds. The new images touch the new objects
 -- while CARD_LINKS_ENABLED is on, which is the default, so they run before
 -- this migration only with CARD_LINKS_ENABLED=false. Applied migrations
--- 0001-0171 and 0181 are immutable.
+-- 0001-0181 are immutable.
 --
 -- Undo: CARD_LINKS_ENABLED=false on identity-api, ehr-api and
 -- notification-api answers 404 on every route at once and stops the sweeper;
@@ -285,10 +289,10 @@ declare
   mismatch text;
   applier oid := (select oid from pg_roles where rolname = current_user);
 begin
-  -- a. Prerequisites: 0171 (that its table and function exist) and 0181 (its
-  -- create command's body and read policy).
-  if to_regclass('outreach.registration_sensitive_tests') is null
-     or to_regprocedure('outreach.sensitive_tests_enabled(uuid)') is null
+  -- a. Prerequisites: 0001-0180 (that 0180's table and 0175's function exist)
+  -- and 0181 (its create command's body and read policy).
+  if to_regclass('lab.result_discussion_events') is null
+     or to_regprocedure('identity.patient_record_ids(uuid)') is null
      or to_regclass('ehr.patient_entries') is null
      or to_regprocedure('ehr.create_my_patient_entry(text,text,text,date,text,text,text)') is null
      or (select md5(proc.prosrc) from pg_proc proc
@@ -301,7 +305,7 @@ begin
      or to_regclass('auth.accounts') is null or to_regclass('audit.events') is null
      or to_regclass('notification.inbox_items') is null
      or to_regprocedure('identity.patient_self_access_log(text,uuid,integer,timestamptz,bigint)') is null then
-    raise exception using errcode = '55000', message = '0182: 0001-0171 and 0181 must be applied first';
+    raise exception using errcode = '55000', message = '0182: 0001-0181 must be applied first';
   end if;
   -- b. Not applied yet.
   if to_regclass('identity.card_shares') is not null
@@ -320,7 +324,7 @@ begin
     raise exception using errcode = '55000', message = '0182: already applied';
   end if;
   -- c. The bodies the new ones call or rely on, and the one section 5
-  -- replaces, as 0001-0171 and 0181 left them.
+  -- replaces, as 0001-0181 left them.
   select string_agg(format('%s md5 %s', expected.proc, coalesce(md5(proc.prosrc), 'none (missing)')), '; ')
     into mismatch
     from (values
@@ -342,7 +346,7 @@ begin
       ('identity.sealed_demo_patient(uuid)', '18fc6ced32fbc0803f56b4870b1de762'),
       ('identity.sealed_qa_patient(uuid)', '1728c2ed495d2255accfba6260571a97'),
       ('identity.sealed_demo_contact_allowed(text,uuid,text,text,character)', 'f7bd015c0053621e2e18689abe886139'),
-      ('identity.patient_self_access_log(text,uuid,integer,timestamptz,bigint)', '5c90ad906fc73ddf25a8eef4d1f19129'))
+      ('identity.patient_self_access_log(text,uuid,integer,timestamptz,bigint)', 'cf46afe30c2ec9dfc72c6f138c3fc65d'))
          expected(proc, digest)
     left join pg_proc proc on proc.oid = to_regprocedure(expected.proc)
    where md5(proc.prosrc) is distinct from expected.digest;
@@ -369,7 +373,7 @@ begin
   end if;
   if mismatch is not null then
     raise exception using errcode = '55000',
-      message = format('0182: an object this migration relies on differs from 0001-0171 and 0181: %s', mismatch);
+      message = format('0182: an object this migration relies on differs from 0001-0181: %s', mismatch);
   end if;
   -- d. Privileges, never through a superuser's bypass (production's
   -- migrator has none).
@@ -548,7 +552,7 @@ begin
   end if;
   if mismatch is not null then
     raise exception using errcode = '55000',
-      message = format('0182: an object this migration relies on differs from 0001-0171 and 0181: %s', mismatch);
+      message = format('0182: an object this migration relies on differs from 0001-0181: %s', mismatch);
   end if;
 end
 $$;
@@ -2009,7 +2013,7 @@ create trigger accounts_deleted_card_shares
   for each row when (new.status = 'deleted' and old.status is distinct from 'deleted')
   execute function identity.close_card_shares_for_deleted_account();
 
--- 5. The patient's access log: 0138's text plus the card links.
+-- 5. The patient's access log: 0175's text plus the card links.
 create or replace function identity.patient_self_access_log(
   requested_subject text, requested_session uuid, requested_limit integer,
   before_occurred_at timestamptz, before_sequence_id bigint
@@ -2039,6 +2043,11 @@ begin
            event.facility_id, event.resource_id,
            -- 0138: a desk link's outcome (nin_linked, or already_linked).
            case when event.action = 'identity.patient.nin-link' then event.details ->> 'outcome' end as link_outcome,
+           -- 0173 (ID-8b): which record a merge's or an undo's row is written for (source or target); a replay's
+           -- row is not a second merge.
+           case when event.action in ('identity.patient-merge.approve', 'identity.patient-merge.undo')
+                 and event.details ->> 'replayed' = 'false'
+             then event.details ->> 'record' end as merge_record,
            -- Card links only (0182): why a link ended.
            case when event.action = 'identity.card-share.replace' then 'replaced'
                 when event.action = 'identity.card-share.expire' then 'expired'
@@ -2066,6 +2075,12 @@ begin
         -- 0138 (ID-6): "NIN added at <facility>", when a desk linked the NIN.
         when raw.actor_type = 'staff' and raw.action = 'identity.patient.nin-link'
           and raw.link_outcome = 'nin_linked' then 'nin_added'
+        -- 0173 (ID-8b): "Records from another record were added to yours at <facility>", and the undo of that;
+        -- the kept record's (target's) rows only.
+        when raw.actor_type = 'staff' and raw.action = 'identity.patient-merge.approve'
+          and raw.merge_record = 'target' then 'records_merged_in'
+        when raw.actor_type = 'staff' and raw.action = 'identity.patient-merge.undo'
+          and raw.merge_record = 'target' then 'records_merge_undone'
         -- Card links (0182): opens by the person the link went to, the
         -- patient's sends, and every ending, the patient's (ended, replaced by
         -- a new link to the same address) and the system's (expired, a second
@@ -2205,7 +2220,7 @@ begin
 end
 $$;
 comment on function identity.patient_self_access_log(text,uuid,integer,timestamptz,bigint) is
-  '0093, 0132, 0138, 0182: who viewed or changed the live patient session''s record, newest first, from its successful audit events; since 0132 also each emergency search that found the patient (found_in_emergency_search, owner Q104), since 0138 each NIN a facility''s desk linked (nin_added, ID-6), and since 0182 the patient''s card links: sent, opened and ended (card_shared, card_opened, card_ended), each with the masked address while it is kept and the ending''s reason; no record contents.';
+  '0093, 0132, 0138, 0175, 0182: who viewed or changed the live patient session''s record, newest first, from its successful audit events; since 0132 also each emergency search that found the patient (found_in_emergency_search, owner Q104), since 0138 each NIN a facility''s desk linked (nin_added, ID-6), since 0175 each merge of another record into this one and its undo (records_merged_in, records_merge_undone, ID-8b), and since 0182 the patient''s card links: sent, opened and ended (card_shared, card_opened, card_ended), each with the masked address while it is kept and the ending''s reason; no record contents.';
 
 -- 6. Grants (here and in runtime-grants.sql).
 revoke all on function
@@ -2309,7 +2324,7 @@ begin
            (replaced.proowner, replaced.proacl::text, replaced.prolang, replaced.provolatile, replaced.prosecdef,
             replaced.proconfig::text, replaced.prorettype, replaced.proretset, replaced.proargnames::text,
             replaced.proallargtypes::text)
-        or md5(proc.prosrc) <> '44b0ed05243b5bccf8117f72296a5c96';
+        or md5(proc.prosrc) <> 'da07246588c51bad7d0df9a416be30a8';
   end if;
   if mismatch is null
      and (select pg_get_triggerdef(trigger_row.oid) from pg_trigger trigger_row

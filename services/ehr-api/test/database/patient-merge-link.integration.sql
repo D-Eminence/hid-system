@@ -2616,6 +2616,11 @@ insert into chart_catalogue values
   ('ehr.patient_attachment_extractions', true, 'not a chart read', 'the portal chat''s evidence'),
   ('ehr.patient_document_extractions', true, 'not a chart read', 'the portal chat''s evidence'),
   ('ehr.patient_record_embeddings', true, 'not a chart read', 'no service reads it'),
+  ('ehr.patient_entries', true, 'not a chart read',
+   'records the patient added with their own login (0181); a merge source has no login (0174), so it holds none'),
+  ('ehr.patient_entry_documents', true, 'not a chart read', 'photos and files on those records (0183), as above'),
+  ('ehr.patient_entry_document_scan_events', true, 'not a chart read', 'with their file (0183)'),
+  ('ehr.patient_entry_document_extractions', true, 'not a chart read', 'with their file (0183)'),
   ('ehr.consultation_drafts', true, 'not a chart read', 'a clinician''s unsaved draft (Q4: a live one refuses approve)'),
   ('ehr.idempotency_keys', true, 'not a chart read', 'the command replay store'),
   ('ehr.record_versions', true, 'not a chart read', 'change history'),
@@ -2684,8 +2689,10 @@ select pg_temp.expect('10b ... and every classified table is one (the lanes'' ta
   coalesce((select string_agg(listed.table_name, ', ' order by listed.table_name) from chart_catalogue listed
              where to_regclass(listed.table_name) is null
                and listed.table_name not in ('ehr.ed_attendances', 'ehr.ed_attendance_events',
-                                             'lab.result_discussion_events')), ''));
-select pg_temp.expect('10c the forced tables classified here', '36 ehr, 21 lab, 7 pharmacy forced; 29 helper reads',
+                                             'lab.result_discussion_events', 'ehr.patient_entries',
+                                             'ehr.patient_entry_documents', 'ehr.patient_entry_document_scan_events',
+                                             'ehr.patient_entry_document_extractions')), ''));
+select pg_temp.expect('10c the forced tables classified here', '40 ehr, 21 lab, 7 pharmacy forced; 29 helper reads',
   (select count(*) filter (where table_name like 'ehr.%' and forced) || ' ehr, '
           || count(*) filter (where table_name like 'lab.%' and forced) || ' lab, '
           || count(*) filter (where table_name like 'pharmacy.%' and forced) || ' pharmacy forced; '

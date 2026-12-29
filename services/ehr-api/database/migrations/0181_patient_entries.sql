@@ -6,12 +6,17 @@
 -- Written on 0103 as 0116, before staging gave 0116 to outreach retention;
 -- numbers are given in release order at integration (hid-system#258), so it
 -- was renumbered to 0181. Every body, CHECK, trigger and attribute it relies
--- on was measured again on 28 December 2026 on staging 4569fbf8, whose chain
--- head is 0171 (0001-0171 installed; 0172-0180 are booked by other files and
--- not on staging, so they are measured once more when this file's turn
--- comes). It uses only objects of 0001-0104; of the bodies below only
--- identity.records_processing_direct_care_cover was replaced after 0104, by
--- 0108, and 0108's is the one pinned.
+-- on was measured again on 29 December 2026 on the chain it follows, for
+-- release 7: 0001-0177, 0179 and 0180 installed (0178 was not in it yet; it
+-- comes before this file, so every pin is checked again when it does). It
+-- uses only objects of 0001-0104; two of the bodies below were replaced
+-- after 0104, and the later one is the one pinned:
+-- identity.records_processing_direct_care_cover, 0108's, and
+-- identity.has_active_consent_grant, 0175's (ID-8b: a record joined to
+-- another is read on the kept record's basis). No joined record holds an
+-- entry: a patient adds one with their own login, and 0174 refuses to join a
+-- record that has a login into another, so the lists here read the patient's
+-- own record only.
 --
 -- A patient adds a record of their own from anywhere: a visit, a test, a
 -- scan or X-ray (kind imaging), a medicine, a diagnosis, a vaccination or
@@ -24,13 +29,13 @@
 -- and the row is kept.
 --
 -- 0. Preconditions (catalog reads only; each failure raises 55000 or 42501
---    and nothing is applied): 0001-0171 applied (0171's
---    outreach.registration_sensitive_tests and outreach.sensitive_tests_
---    enabled are the marker: that they exist, never their bodies, which this
---    file does not use); nothing of this file exists yet (else 55000 "0181:
+--    and nothing is applied): 0001-0180 applied (0180's
+--    lab.result_discussion_events and 0175's identity.patient_record_ids are
+--    the marker: that they exist, never what they hold or do, which this file
+--    does not use); nothing of this file exists yet (else 55000 "0181:
 --    already applied"); the bodies the new commands, the read policy and the
---    no-delete trigger rely on are byte for byte the ones measured on 0171
---    (md5 of pg_proc.prosrc): ehr.patient_self_context,
+--    no-delete trigger rely on are byte for byte the ones measured on that
+--    chain (md5 of pg_proc.prosrc): ehr.patient_self_context,
 --    ehr.imported_record_read_context, ehr.context_allows,
 --    identity.has_active_consent_grant,
 --    identity.records_processing_direct_care_cover and
@@ -148,7 +153,7 @@
 -- writes patient_entry chunks only while PATIENT_ENTRIES_ENABLED is on, which
 -- defaults to on since the owner's decision of 4 Nov 2026: that image runs
 -- before this migration only with PATIENT_ENTRIES_ENABLED=false. Applied
--- migrations 0001 through 0171 are immutable.
+-- migrations 0001 through 0180 are immutable.
 --
 -- Undo: PATIENT_ENTRIES_ENABLED=false on ehr-api turns the routes, the
 -- lists and the chat kind off at once; the entries stay. An older EHR image
@@ -183,14 +188,14 @@ declare
   mismatch text;
   applier oid := (select oid from pg_roles where rolname = current_user);
 begin
-  -- a. Prerequisites: 0001-0171 (0171's table and function are the marker).
-  if to_regclass('outreach.registration_sensitive_tests') is null
-     or to_regprocedure('outreach.sensitive_tests_enabled(uuid)') is null
+  -- a. Prerequisites: 0001-0180 (0180's table and 0175's function are the marker).
+  if to_regclass('lab.result_discussion_events') is null
+     or to_regprocedure('identity.patient_record_ids(uuid)') is null
      or to_regclass('identity.patients') is null
      or to_regclass('audit.events') is null
      or to_regclass('ehr.patient_evidence_chunks') is null
      or to_regclass('ehr.staff_evidence_chunks') is null then
-    raise exception using errcode = '55000', message = '0181: 0001-0171 must be applied first';
+    raise exception using errcode = '55000', message = '0181: 0001-0180 must be applied first';
   end if;
   -- b. Not applied yet.
   if to_regclass('ehr.patient_entries') is not null
@@ -210,7 +215,7 @@ begin
       ('ehr.patient_self_context(uuid)', '9878cfbd3dec68263d2e4bffc7cd9975'),
       ('ehr.imported_record_read_context(uuid)', 'eabd4af535ecf91508eae6003836e427'),
       ('ehr.context_allows(uuid,uuid,text)', '75016690184a80bd246c365b4d108082'),
-      ('identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamptz)', '732d11892dd4e27e1ff9093ae3b7de5a'),
+      ('identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamptz)', 'e71c7b0e27a5ec62c308043ca6ee0f0b'),
       ('identity.records_processing_direct_care_cover(uuid,text,uuid,uuid,text,timestamptz)',
        '6928763d3b69f0e4b4acf96a6a255736'),
       ('identity.has_active_membership(text,uuid,uuid)', 'bb52953ef1cd08527db61230a671859e'),
@@ -246,7 +251,7 @@ begin
   end if;
   if mismatch is not null then
     raise exception using errcode = '55000',
-      message = format('0181: an object this migration relies on differs from 0001-0171: %s', mismatch);
+      message = format('0181: an object this migration relies on differs from 0001-0180: %s', mismatch);
   end if;
   -- d. Privileges, never through a superuser's bypass (production's
   -- migrator has none).
@@ -377,7 +382,7 @@ begin
   end if;
   if mismatch is not null then
     raise exception using errcode = '55000',
-      message = format('0181: an object this migration relies on differs from 0001-0171: %s', mismatch);
+      message = format('0181: an object this migration relies on differs from 0001-0180: %s', mismatch);
   end if;
 end
 $$;
@@ -656,7 +661,7 @@ begin
         ('ehr.patient_self_context(uuid)', '9878cfbd3dec68263d2e4bffc7cd9975'),
         ('ehr.imported_record_read_context(uuid)', 'eabd4af535ecf91508eae6003836e427'),
         ('ehr.context_allows(uuid,uuid,text)', '75016690184a80bd246c365b4d108082'),
-        ('identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamptz)', '732d11892dd4e27e1ff9093ae3b7de5a'),
+        ('identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamptz)', 'e71c7b0e27a5ec62c308043ca6ee0f0b'),
         ('identity.records_processing_direct_care_cover(uuid,text,uuid,uuid,text,timestamptz)',
          '6928763d3b69f0e4b4acf96a6a255736'),
         ('identity.has_active_membership(text,uuid,uuid)', 'bb52953ef1cd08527db61230a671859e'),

@@ -17523,14 +17523,18 @@ on row-level security showing only active entries; the suite runs it in both
 chats' transactions. The suite is
 `services/ehr-api/test/database/patient-entries.integration.sql`. 0181 has no
 down migration; `docs/MIGRATION_RUNBOOK.md`, "0181", says how to switch the
-feature off. It applies on 0001-0171. Its preconditions pin the bodies it
-relies on as measured there on 28 December 2026, all as on 0103 except
-`identity.has_active_consent_grant`, which is 0104's (md5
-`732d11892dd4e27e1ff9093ae3b7de5a`), and behind it
+feature off. It applies on 0001-0180. Its preconditions pin the bodies it
+relies on as measured for release 7 on 29 December 2026 (0178 was not in the
+chain yet), all as on 0103 except `identity.has_active_consent_grant`, which
+is 0175's (md5 `e71c7b0e27a5ec62c308043ca6ee0f0b`), and behind it
 `identity.records_processing_direct_care_cover`, which is 0108's (md5
-`6928763d3b69f0e4b4acf96a6a255736`); they are measured again when its turn
-comes. That cover answers only for `healthcare-operations`; the staff read and
-the staff chat take `direct-care` only, so it never opens these records.
+`6928763d3b69f0e4b4acf96a6a255736`). That cover answers only for
+`healthcare-operations`; the staff read and the staff chat take `direct-care`
+only, so it never opens these records.
+
+Records joined into one (0175): only a record that has a login holds entries,
+and 0174 refuses to join such a record into another. So the kept record's own
+entries are all there are, and the staff list reads that record alone.
 
 ### Release order checks
 
@@ -17804,7 +17808,7 @@ removed from a link's notices when the link is anonymised (12 months after it
 ends) and from all card-link notices when the login is deleted.
 
 Activity, `GET /api/v1/identity/me/access-log`, gains three actions beside
-the ones it has (0138's list is unchanged) and the actor kind
+the ones it has (0175's list is unchanged) and the actor kind
 `card_recipient`:
 
 ```
@@ -18103,12 +18107,12 @@ is `services/ehr-api/test/database/patient-entry-documents.integration.sql`.
 The suite also runs the exact text of the chat's document query
 (`attachmentTextQuery('patient', true)`). 0183 has no down migration;
 `docs/MIGRATION_RUNBOOK.md`, "0183", says how to switch the files off. It
-applies on 0001-0171 with 0181 (0182 is another change's number and is not
-needed). Its preconditions pin the bodies it relies on as measured there on
-28 December 2026: 0181's two commands and guard, and otherwise the ones the
-file was first written on, with `identity.records_processing_direct_care_cover`
-(0108's) behind the consent check pinned as well; they are measured again when
-its turn comes.
+applies on 0001-0181 (0182 comes before it and is not needed). Its
+preconditions pin the bodies it relies on as measured for release 7 on 29
+December 2026 (0178 was not in the chain yet): 0181's two commands and guard,
+the consent check as 0175 left it, with
+`identity.records_processing_direct_care_cover` (0108's) behind it, and
+otherwise the ones the file was first written on.
 
 ### Release order checks
 

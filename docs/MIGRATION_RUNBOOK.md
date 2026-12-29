@@ -815,10 +815,12 @@ condition.
 the CHECK both chat chunk tables share. Its header gives the details and the measurements; the routes are in
 `docs/INTERFACE_CONTRACT.md` section 58.
 
-- **Release set.** It needs 0001-0171 and nothing of 0172-0180, whose numbers other work holds. Every body it relies
-  on is pinned as measured on 0171, so it is measured once more on the chain it will really follow, before the owner
-  signs. A file before it that replaces `identity.has_active_consent_grant` or any other pinned body stops it at its
-  precondition ("differs from 0001-0171"), with nothing applied, until the pin is measured again.
+- **Release set.** It needs 0001-0180 (its marker is 0180's table and 0175's helper) and uses only objects of
+  0001-0104. Every body it relies on was measured again for release 7 on 0001-0177, 0179 and 0180; 0178 was not in the
+  chain yet, so it is measured once more when it is, before the owner signs. One pin changed since 0171:
+  `identity.has_active_consent_grant`, which 0175 replaced (a record joined to another is read on the kept record's
+  basis). A file before it that replaces that or any other pinned body stops it at its precondition ("differs from
+  0001-0180"), with nothing applied, until the pin is measured again.
 - **Busy.** The locks come first, in one attempt: ACCESS EXCLUSIVE on `ehr.patient_evidence_chunks` and
   `ehr.staff_evidence_chunks`, SHARE ROW EXCLUSIVE on `identity.patients`, ACCESS SHARE on `audit.events`. An open chat
   search, sign-up or profile write, or an autovacuum of one of the first three, makes it stop after 5 seconds with its
@@ -840,14 +842,15 @@ the CHECK both chat chunk tables share. Its header gives the details and the mea
 tables, a trigger on `auth.accounts` and three kinds in the patient's Activity. Its header gives the details and the
 measurements; the routes, emails and limits are in `docs/INTERFACE_CONTRACT.md` section 59.
 
-- **Release set.** It needs 0001-0171 and 0181, and nothing of 0172-0180. Every body, CHECK, policy and trigger it
-  relies on is pinned as measured on those, so it is measured once more on the chain it will really follow, before the
-  owner signs. A file before it that replaces `identity.patient_self_access_log` or another pinned body, or adds or
-  changes a policy on one of the eleven tables, stops it at its precondition ("differs from 0001-0171 and 0181"), with
-  nothing applied, until it is measured again. When the access log's body has changed (a file of 0172-0180 that
-  replaces it), section 5 is written again from the new body with this file's three kinds added, never applied as it
-  is with a new pin, so that no kind is lost; then every md5 pin of sections 0, 1 and 7 is measured again.
-- **Runtime grants.** `runtime-grants.sql` carries 0182's block last. A role bootstrap with a file that lacks it, run
+- **Release set.** It needs 0001-0181. Every body, CHECK, policy and trigger it relies on was measured again for
+  release 7 on 0001-0177 and 0179-0181; 0178 was not in the chain yet, so it is measured once more when it is, before
+  the owner signs. One changed since 0171: `identity.patient_self_access_log`, which 0175 replaced, so section 5 is
+  0175's body with this file's kinds added. A file before it that replaces that function or another pinned body, or
+  adds or changes a policy on one of the eleven tables, stops it at its precondition ("differs from 0001-0181"), with
+  nothing applied, until it is measured again. When the access log's body changes once more, section 5 is written again
+  from the new body, never applied as it is with a new pin, so that no kind is lost; then every md5 pin of sections 0, 1
+  and 7 is measured again.
+- **Runtime grants.** `runtime-grants.sql` carries 0182's block after 0181's. A role bootstrap with a file that lacks it, run
   after 0182, would take the EHR runtime's EXECUTE on the function the new read policies call away; the runtime-roles
   suite fails there.
 - **Busy.** The locks come first, in one attempt: SHARE ROW EXCLUSIVE on `auth.accounts` and `identity.patients`,
@@ -889,11 +892,12 @@ measurements; the routes, emails and limits are in `docs/INTERFACE_CONTRACT.md` 
 source kind, `patient_entry_document`, to the CHECK both chat chunk tables share. Its header gives the details and the
 measurements; the routes are in `docs/INTERFACE_CONTRACT.md` section 60.
 
-- **Release set.** It needs 0001-0171 and 0181, and nothing of 0172-0180 or 0182, whose numbers other work holds; its
-  marker is 0181's own commands ("0001-0171 and 0181 must be applied first"). Every body it relies on is pinned as
-  measured on 0171 with 0181, so it is measured once more on the chain it will really follow, before the owner signs. A
-  file before it that replaces a pinned body, or adds a source kind to the chunk tables' CHECK, stops it at its
-  preconditions, with nothing applied, until the pin is measured again.
+- **Release set.** It needs 0001-0181 and uses nothing of 0182; its marker is 0181's own commands ("0001-0181 must be
+  applied first"). Every body it relies on was measured again for release 7 on 0001-0177 and 0179-0182; 0178 was not in
+  the chain yet, so it is measured once more when it is, before the owner signs. One pin changed since 0171, the same as
+  0181's: `identity.has_active_consent_grant`, which 0175 replaced. A file before it that replaces a pinned body, or
+  adds a source kind to the chunk tables' CHECK, stops it at its preconditions, with nothing applied, until the pin is
+  measured again.
 - **Busy.** The locks come first, in one attempt: ACCESS EXCLUSIVE on `ehr.patient_evidence_chunks` and
   `ehr.staff_evidence_chunks`, SHARE ROW EXCLUSIVE on `identity.patients` and `ehr.patient_entries`, ACCESS SHARE on
   `audit.events`, `ehr.patient_attachment_extractions`, `auth.roles` and `auth.role_permissions`. An open chat search,

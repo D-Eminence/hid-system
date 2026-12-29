@@ -645,7 +645,7 @@ test('0181\'s two busy refusals, read from the file, name the four tables and ar
     assert.equal(isBusyRefusal(new MigrationFileError('0116_outreach_retention.sql',
       databaseError('55P03', message))), false);
   }
-  for (const refusal of ['0181: already applied', '0181: 0001-0171 must be applied first']) {
+  for (const refusal of ['0181: already applied', '0181: 0001-0180 must be applied first']) {
     assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55000', refusal))), false, refusal);
   }
   const sql = await readFile(path.join(scripts, '../database/migrations', file), 'utf8');
@@ -684,7 +684,7 @@ test('0182\'s two busy refusals, read from the file, name the tables and are ret
     assert.equal(isBusyRefusal(new MigrationFileError('0118_outreach_screening.sql',
       databaseError('55P03', message))), false);
   }
-  for (const refusal of ['0182: already applied', '0182: 0001-0171 and 0181 must be applied first']) {
+  for (const refusal of ['0182: already applied', '0182: 0001-0181 must be applied first']) {
     assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55000', refusal))), false, refusal);
   }
   const sql = await readFile(path.join(scripts, '../database/migrations', file), 'utf8');
@@ -729,7 +729,7 @@ test('0183\'s two busy refusals, read from the file, name the eight tables and a
     assert.equal(isBusyRefusal(new MigrationFileError('0117_recorded_allergies.sql',
       databaseError('55P03', message))), false);
   }
-  for (const refusal of ['0183: already applied', '0183: 0001-0171 and 0181 must be applied first']) {
+  for (const refusal of ['0183: already applied', '0183: 0001-0181 must be applied first']) {
     assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55000', refusal))), false, refusal);
   }
   const sql = await readFile(path.join(scripts, '../database/migrations', file), 'utf8');
