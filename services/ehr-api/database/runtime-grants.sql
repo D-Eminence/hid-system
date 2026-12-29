@@ -2424,3 +2424,20 @@ revoke all on function identity.patient_record_ids(uuid),
   identity.undo_patient_merge(uuid, bigint, text, text, text),
   identity.record_merge_source_held(uuid),
   identity.record_merge_target_deletion_pending(uuid) from public;
+
+-- Staff preferences and Home shortcuts (0206, SX-7; design note on
+-- hid-system#258, 26 November 2026), exactly as 0206 grants them: the read
+-- and the two saves to the Identity runtime alone (as 0139 and 0140 grant
+-- Identity's functions); no privilege for any runtime on the two tables
+-- (row-level security on, no policy: only those three functions, as the
+-- tables' owner, use them) or on the two CHECK helpers, which the CHECKs and
+-- the shortcuts save run as the owner.
+grant execute on function identity.read_my_staff_preferences(),
+  identity.save_my_staff_preferences(text, bigint, text, text),
+  identity.save_my_staff_shortcuts(text[], bigint, text, text) to hid_identity_runtime;
+revoke all on function identity.read_my_staff_preferences(),
+  identity.save_my_staff_preferences(text, bigint, text, text),
+  identity.save_my_staff_shortcuts(text[], bigint, text, text),
+  identity.staff_shortcut_pages_valid(text[]),
+  identity.staff_shortcut_pages_distinct(text[]) from public;
+revoke all on identity.staff_preferences, identity.staff_shortcuts from public;

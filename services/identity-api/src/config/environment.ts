@@ -394,6 +394,15 @@ const environmentSchema = z.object({
   // with HID_COMMUNITY_HEALTH_WORKER_ENABLED at synth time, only once 0176 is
   // applied and the website's screens for the role ship.
   COMMUNITY_HEALTH_WORKER_ENABLED: booleanString,
+  // SX-7 (0206): a staff member's language and up to 6 Home shortcuts per
+  // membership. Off (the default): GET and POST /identity/me/preferences and
+  // POST /identity/me/shortcuts answer 404, and SX-5's
+  // canChange.preferences stays false. Turn it on only once 0206 is applied:
+  // with it on, the routes answer 503 while one of 0206's functions or the
+  // runtime's EXECUTE on it is missing, and Identity logs that at start-up
+  // (StaffPreferencesStartupCheck).
+  // 'true' or 'false' only; any other value refuses to boot.
+  STAFF_PREFERENCES_ENABLED: booleanString,
 }).superRefine((environment, context) => {
   if (environment.AUTH_MODE === 'local') {
     if (!environment.AUTH_SIGNING_SECRET || environment.AUTH_SIGNING_SECRET.length < 32) {

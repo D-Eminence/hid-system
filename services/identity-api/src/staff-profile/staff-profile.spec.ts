@@ -35,7 +35,8 @@ const actor: ActorContext = {
   authenticationMethod: 'local', products: ['ehr', 'migrate'],
 };
 
-// The read consults SX-6's settings (STAFF_NAME_CHANGE_ENABLED, STAFF_PASSWORD_CHANGE_ENABLED): off unless a test sets them.
+// The read consults SX-6's settings (STAFF_NAME_CHANGE_ENABLED, STAFF_PASSWORD_CHANGE_ENABLED) and SX-7's (STAFF_PREFERENCES_ENABLED): off unless
+// a test sets them.
 const originalEnvironment = { ...process.env };
 function useEnvironment(settings: Record<string, string> = {}) {
   for (const key of Object.keys(process.env)) if (!(key in originalEnvironment)) delete process.env[key];
@@ -45,6 +46,7 @@ function useEnvironment(settings: Record<string, string> = {}) {
     AUTH_LOGIN_PEPPER: 'test-login-pepper-with-at-least-32-characters' }, settings);
   delete process.env.STAFF_NAME_CHANGE_ENABLED;
   delete process.env.STAFF_PASSWORD_CHANGE_ENABLED;
+  delete process.env.STAFF_PREFERENCES_ENABLED;
   Object.assign(process.env, settings);
   resetEnvironmentForTests();
 }
@@ -107,6 +109,14 @@ describe('GET identity/me/staff-profile (SX-5)', () => {
     });
     expect(JSON.stringify(profile)).not.toContain('12-345');
     expect(JSON.stringify(profile)).not.toMatch(/unverified/i);
+  });
+
+  it('canChange.preferences follows STAFF_PREFERENCES_ENABLED (SX-7, 0206); name and password stay false (SX-6)', async () => {
+    for (const [value, expected] of [[undefined, false], ['false', false], ['true', true]] as const) {
+      useEnvironment(value === undefined ? {} : { STAFF_PREFERENCES_ENABLED: value });
+      const profile = await setup(row).service.read(actor, FACILITY);
+      expect(profile.canChange).toEqual({ name: false, password: false, preferences: expected });
+    }
   });
 
   it('falls back to the staff record\'s name, and says when there is no password or licence', async () => {

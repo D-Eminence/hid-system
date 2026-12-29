@@ -4,6 +4,7 @@ import { DomainProblem } from '../common/problem';
 import type { ActorContext } from '../common/request-context';
 import { DatabaseService } from '../database/database.service';
 import { OWN_PROFILE_VERSION_SQL, ownNameChangeEnabled, ownPasswordChangeEnabled } from './staff-profile-changes';
+import { staffPreferencesEnabled } from '../staff-preferences/staff-preferences';
 
 interface StaffProfileRow extends QueryResultRow {
   account_id: string;
@@ -54,7 +55,8 @@ export function licenceNumberHint(value: string | null): string | null {
 /**
  * SX-5 (Akos P1-8, read part): "My profile" for staff. The changes are SX-6
  * (password while signed in, the name; 0173, each behind its setting) and
- * SX-7 (preferences, shortcuts). Memberships come from the session already
+ * SX-7 (preferences, shortcuts; 0206, canChange.preferences while STAFF_PREFERENCES_ENABLED
+ * is on). Memberships come from the session already
  * resolved by the guard (every active membership the product gate admits on
  * this site). canChange.name is true while STAFF_NAME_CHANGE_ENABLED is on
  * (AUTH_MODE=local), and the answer then carries profileVersion; canChange.password is true
@@ -115,7 +117,8 @@ export class StaffProfileService {
       canChange: {
         name: nameEditable && profileVersion !== undefined,
         password: ownPasswordChangeEnabled() && row.has_password === true,
-        preferences: false,
+        // SX-7 (0206): the language and Home shortcuts can be saved once STAFF_PREFERENCES_ENABLED is on.
+        preferences: staffPreferencesEnabled(),
       },
     };
   }

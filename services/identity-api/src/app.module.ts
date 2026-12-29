@@ -25,12 +25,14 @@ import { PatientSearchModule } from './patient-search/patient-search.module';
 import { OpenPatientModule } from './open-patient/open-patient.module';
 // ID-8a (0174): merge requests and the review list.
 import { PatientMergesModule } from './patient-merges/patient-merges.module';
+// SX-7 (0206): the staff member's language and Home shortcuts.
+import { StaffPreferencesModule } from './staff-preferences/staff-preferences.module';
 
 @Module({
   imports: [DatabaseModule, AuditModule, IntegrationModule, AuthModule, ConsentModule, IdentityModule, AdminModule, CommercialModule,
     PatientSafetyModule, PatientProfileModule, WebPushModule, OutreachOrganisersModule,
     StaffProfileModule,
-    PatientSearchModule, OpenPatientModule, AppointmentsModule, PatientMergesModule],
+    PatientSearchModule, OpenPatientModule, AppointmentsModule, PatientMergesModule, StaffPreferencesModule],
   controllers: [HealthController],
   providers: [
     { provide: APP_GUARD, useExisting: SecurityGuard },

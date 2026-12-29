@@ -7686,10 +7686,11 @@ and the audit row; `403 PERMISSION_DENIED` without
 ## SX-5. My staff profile, read only (no migration)
 
 Akos P1-8, read part. The account menu's "My profile" for staff. Changing a
-password while signed in and the name (SX-6, below) are served behind their
-settings; preferences and home shortcuts (SX-7) come later. `canChange`
-answers `false` for each change that is not on, and the screen shows no edit
-control for it.
+password while signed in and the name (SX-6, below), and the language and Home
+shortcuts (SX-7, below), are served behind their settings. `canChange` answers
+`false` for each change that is not on, and the screen shows no edit control for
+it. `canChange.preferences` is `true` exactly while SX-7's
+`STAFF_PREFERENCES_ENABLED` is on (0206).
 
 | Route (under `/api/v1`) | Who | Answer |
 | --- | --- | --- |
@@ -7724,9 +7725,9 @@ The example is the answer with `STAFF_NAME_CHANGE_ENABLED` on (and
   `AUTH_MODE` is `local` (with `AUTH_MODE=oidc` it is `false` whatever the
   setting says, and the route answers `404`); `canChange.password` is `true`
   while `STAFF_PASSWORD_CHANGE_ENABLED` is on (Identity's own sign-in,
-  `AUTH_MODE=local`) and `signIn.hasPassword` is `true`. `preferences` stays
-  `false` (SX-7). A sealed QA or demo login is still refused the change
-  itself (`STAFF_PROFILE_CHANGE_NOT_ALLOWED`).
+  `AUTH_MODE=local`) and `signIn.hasPassword` is `true`. `preferences` is
+  `true` while `STAFF_PREFERENCES_ENABLED` is on (SX-7). A sealed QA or demo
+  login is still refused the change itself (`STAFF_PROFILE_CHANGE_NOT_ALLOWED`).
 - `name` is the account's display name, else the staff record's full name.
 - `signIn.method` is `password` or `single_sign_on` (how this session was
   signed in). `hasPassword` is `false` for a login that has never set one
@@ -16760,3 +16761,268 @@ region), `NOT_FOUND` (no such bucket or object), `AWS_ACCESS_DENIED`, `AWS_THROT
 `TIMEOUT`, `INVALID_REPORT`, `UPSTREAM_UNAVAILABLE`. The task role has no `s3:ListBucket` on the bucket, so S3
 answers a missing `reports/latest.json` with 403: before the first report is saved, as before the grant is applied,
 the reason is `AWS_ACCESS_DENIED`, not `NOT_FOUND`.
+
+## SX-7. Staff language and Home shortcuts (migration 0206, provisional; not live until signed)
+
+Akos P1-8 (language) and the Home shortcuts raised after the review. The
+planned contract's "SX-7" is the spec; this section is what is built, with the
+corrections of the design note on hid-system#258 (comment 7192268473) and of
+the website's answer there (comment 8174131533, 29 December 2026):
+
+- the audit actions are `auth.staff-preferences.read` and
+  `auth.staff-preferences.update` (not `identity.*`): a staff audit row with no
+  facility must be an `auth.` action on `session` (the audit CHECKs
+  `audit_actor_facility_ck` and `events_check4`), and these routes answer a
+  platform administrator with no facility;
+- a shortcut is a page address of the website, for example `patients` or
+  `laboratory/new-walk-in`, not a module key: `items` holds `{ "page": … }`,
+  and Identity keeps the list of the 71 addresses;
+- at most 6 shortcuts, not 12, as Home shows;
+- Identity does not look at the person's roles for a shortcut: there is no
+  `available` and no `SHORTCUT_NOT_ALLOWED`. Home hides a page the person
+  cannot open, each time it is shown;
+- `VERSION_CONFLICT` is `412` (Identity's convention), not `409`;
+- the routes answer `404` while the setting is off;
+- the notice choices are not stored yet: `notices.served` is `false`, and a
+  save that sends `notices` is refused (they come with ORD-11).
+
+The language is English only (the owner's default "Staff language is English
+only for now"); P2-2 adds others.
+
+### Setting
+
+`STAFF_PREFERENCES_ENABLED` (Identity; `true` or `false`, default `false`; any
+other value, an empty one included, refuses to boot). While it is `false` the
+three routes below answer a plain `404` before any guard (as an Identity
+without them), and SX-5's `canChange.preferences` is `false`. While it is
+`true`, `canChange.preferences` is `true`. If Identity's runtime may not
+execute one of 0206's three functions
+(`identity.read_my_staff_preferences()`,
+`identity.save_my_staff_preferences(text,bigint,text,text)`,
+`identity.save_my_staff_shortcuts(text[],bigint,text,text)`; not applied yet,
+or an older grants file has run since), the routes answer `503`
+`PREFERENCES_UNAVAILABLE` until it may, and Identity logs the missing ones once
+at start-up (`identity.staff_preferences.functions_unavailable`). It starts all
+the same: nothing else depends on them.
+
+### Routes
+
+All under `/api/v1`, for any staff session, by bearer or cookie (a cookie POST
+needs the Origin and CSRF checks). No permission: these are the caller's own
+settings. A patient session: `403 PATIENT_SCOPE_DENIED`. An outreach
+account-only session: `403 NO_ACTIVE_FACILITY_MEMBERSHIP`. No sign-in: `401
+AUTHENTICATION_REQUIRED`.
+
+| Method and path | Who | Facility |
+|---|---|---|
+| `GET /identity/me/preferences` | Any staff session, a platform administrator with no membership included. | `X-Facility-ID` optional. When sent it must be one of the caller's facilities (`403 FACILITY_ACCESS_DENIED`), and the answer adds that membership's shortcuts. |
+| `POST /identity/me/preferences` | The same. Saves the language for the person (every facility). | The same. |
+| `POST /identity/me/shortcuts` | A staff session at the `X-Facility-ID` facility. Saves that membership's shortcuts. | Required: `400 FACILITY_REQUIRED` without it, `403 FACILITY_ACCESS_DENIED` for a facility the caller is not active at. |
+
+When a person holds two memberships at one facility, the one the session
+resolves first for that facility is the one whose shortcuts are read and saved
+(as for every other facility route).
+
+### Read answer
+
+```json
+{ "version": 2, "language": "en", "languagesAvailable": ["en"],
+  "notices": { "served": false, "labResultReady": true, "prescriptionDispensed": true,
+               "criticalResult": true, "criticalResultCanChange": false },
+  "shortcuts": { "facilityId": "uuid", "version": 5, "max": 6,
+                 "items": [ { "page": "patients" }, { "page": "laboratory/new-walk-in" } ] } }
+```
+
+- `version` is the person's preferences version: `0` until the first save.
+  `language` is `en` until saved.
+- `shortcuts` is `null` without `X-Facility-ID`. With it: that membership's
+  page addresses in the saved order, `version` `0` and no items until the
+  first save there, `max` `6`.
+- The items are answered as they were saved, whatever the person's roles are
+  now, and also when the running Identity does not know an address (one saved
+  by a newer image before a rollback): never an error. Home hides a page the
+  person cannot open; the shortcut comes back when the page does.
+- `notices` is the fixed answer above until ORD-11 is built and reads these
+  choices: nothing is stored, `served` is `false`, and a critical result always
+  notifies.
+- `languagesAvailable` stays `["en"]` until P2-2.
+
+### `POST /api/v1/identity/me/preferences`
+
+Headers: `Idempotency-Key` (16-128 URL-safe characters). Body, exactly:
+
+```json
+{ "language": "en", "expectedVersion": 0 }
+```
+
+- `expectedVersion` is the `version` read: `0` for the first save.
+- `language` must be `en` (`400 LANGUAGE_NOT_AVAILABLE` otherwise).
+- `notices`, `criticalResult` or any other field: `400 VALIDATION_FAILED`.
+
+`200` with the read answer (shortcuts too when `X-Facility-ID` was sent) plus
+`"replayed": false`. The same `Idempotency-Key` and body as the last save
+answers `200` with the read answer as it is now and `"replayed": true`. Only
+the last save's key is kept: an older key sent again is a new save, and its
+stale `expectedVersion` answers `412`.
+
+### `POST /api/v1/identity/me/shortcuts`
+
+Headers: `Idempotency-Key`. Body, exactly:
+
+```json
+{ "items": [ { "page": "patients" }, { "page": "laboratory/new-walk-in" } ], "expectedVersion": 5 }
+```
+
+- 0 to 6 items, kept in the order sent, no repeats.
+- `page` has the shape of a page address: 2 to 40 characters, small letters
+  with single hyphens between them and at most one slash
+  (`^[a-z]+(-[a-z]+)*(/[a-z]+(-[a-z]+)*)?$`), with no slash in front. Any
+  other value is `VALIDATION_FAILED` on `items` and is never sent back. Only a
+  page, never a patient: an item may carry `page` alone (any other field is
+  `VALIDATION_FAILED`), and the database stores only that shape, so no patient
+  id, Health ID, `matchRef`, number or query string can be stored.
+- `page` must be one of the website's pages (the list below). One that is not
+  is `SHORTCUT_UNKNOWN`: only that save is refused, nothing is written, and
+  the answer names each such address in `unknownPages`, in the order sent.
+- An address already saved for this membership may be sent again and is kept,
+  even when the running Identity does not know it. An address not sent is
+  dropped.
+- `expectedVersion` is the `shortcuts.version` read at this facility: `0` for
+  the first save there.
+- The checks run in this order: the body's shape, the `Idempotency-Key`, too
+  many, a repeat, an unknown address, then the key's reuse and the version. So
+  an old save that names an unknown address answers `SHORTCUT_UNKNOWN`, not
+  `412`.
+
+`200` with the read answer at this facility plus `replayed`, under the same
+replay rules as the preferences save. The request's digest includes the
+facility, so the same key at another facility is that membership's own save.
+
+`400 SHORTCUT_UNKNOWN`, for `"items": [ { "page": "patients" }, { "page":
+"new-page" } ]`:
+
+```json
+{ "type": "https://healthidentitydirectory.com/problems/shortcut-unknown", "title": "BAD_REQUEST",
+  "status": 400, "detail": "Your shortcuts were not saved: at least one is not a page Health ID knows yet.",
+  "instance": "urn:hid:request:…", "correlationId": "…", "code": "SHORTCUT_UNKNOWN",
+  "unknownPages": [ "new-page" ] }
+```
+
+`400 VALIDATION_FAILED`, for a `page` that has not the shape of an address
+(`errors` names `items`; no message and no value):
+
+```json
+{ "type": "https://healthidentitydirectory.com/problems/validation-failed", "title": "BAD_REQUEST",
+  "status": 400, "detail": "One or more request fields are invalid.",
+  "instance": "urn:hid:request:…", "correlationId": "…", "code": "VALIDATION_FAILED",
+  "errors": [ { "field": "items", "messages": [] } ] }
+```
+
+### The pages
+
+The 71 page addresses are held in identity-api
+(`src/staff-preferences/staff-shortcut-pages.ts`), taken from the website's own
+page registry: 57 with no slash, 7 under `laboratory/` and 7 under
+`pharmacy/`. The sample pages (`wards`, `icu`, `dental` and others) are in the
+list on purpose: Home offers them at the demo hospital.
+
+A page the website adds must be added there first, and Identity released,
+before the website release that offers it as a shortcut. Until then Identity
+refuses a save that names it, and only that save. The database keeps no list,
+so no migration is needed for a new page. A page the website removes may stay
+in the list; taking it out does not touch a saved shortcut, which is answered,
+and kept when it is sent again.
+
+### Errors
+
+| HTTP | Code | When |
+|---|---|---|
+| 400 | `VALIDATION_FAILED` | A field missing, of the wrong type, or not allowed (`notices`, `criticalResult`, an item field other than `page`), or a `page` that has not the shape of a page address (never sent back). |
+| 400 | `LANGUAGE_NOT_AVAILABLE` | A language other than `en`. "Only English is available for now." |
+| 400 | `SHORTCUTS_TOO_MANY` | More than 6 items. "You can keep up to 6 shortcuts." |
+| 400 | `SHORTCUT_DUPLICATE` | An address twice. "Each shortcut can appear only once." |
+| 400 | `SHORTCUT_UNKNOWN` | An address of the right shape that is not in the list and is not already saved for this membership. `unknownPages` names each one. "Your shortcuts were not saved: at least one is not a page Health ID knows yet." |
+| 400 | `FACILITY_REQUIRED` | Shortcuts without `X-Facility-ID`. |
+| 400 | `IDEMPOTENCY_KEY_REQUIRED` | A save without a valid `Idempotency-Key`. |
+| 401 | `AUTHENTICATION_REQUIRED` | No sign-in, or the account is no longer active. |
+| 403 | `PATIENT_SCOPE_DENIED` | A patient session. |
+| 403 | `NO_ACTIVE_FACILITY_MEMBERSHIP` | An outreach account-only session. |
+| 403 | `FACILITY_ACCESS_DENIED` | An `X-Facility-ID` that is not one of the caller's active, unheld memberships. |
+| 403 | (CSRF and Origin refusals) | A cookie POST without them, as every cookie POST. |
+| 404 | (none) | `STAFF_PREFERENCES_ENABLED` is off. |
+| 409 | `IDEMPOTENCY_KEY_REUSED` | The last save's key with another body. |
+| 412 | `VERSION_CONFLICT` | `expectedVersion` is not the current version (also the second of two first saves made at once). |
+| 503 | `PREFERENCES_UNAVAILABLE` (or `DEPENDENCY_UNAVAILABLE` when the audit row cannot be written either, for example with the database unreachable) | Anything else (for example 0206 missing). The detail is the generic service text; clients act on the status `503` (the website's own message is in the screen notes). |
+
+### Audit
+
+- Each read writes one row `auth.staff-preferences.read` (success, `denied`
+  for 401 and 403, or `failure`), resource `session` (the session id), at the
+  `X-Facility-ID` facility when one was resolved and with no facility
+  otherwise, as SX-5 does.
+- A preferences save writes, in its own transaction (0206), one
+  `auth.staff-preferences.update` row: staff actor, no facility, membership or
+  organization, resource `session` with the account id, details `language` and
+  `version` (and `replayed: true` on a replay). A refused or failed save writes
+  one `auth.staff-preferences.update` row with outcome `denied` or `failure`
+  and the problem code, from Identity (a body the validation pipe refuses, and
+  a refusal by the guard, are answered before the route and not recorded).
+- A shortcuts save writes, in its transaction, one
+  `identity.staff-shortcuts.update` row with the account, membership,
+  organization and facility, resource `staff-membership` with the membership
+  id, details `pages` and `version` (and `replayed`). A refused or failed
+  save writes the audit interceptor's `api.identity.staff-shortcuts.update`
+  failure row at that facility, with the problem code.
+- No row holds a patient. Identity's and 0206's rows hold no purpose of use;
+  the interceptor's failure row for shortcuts carries one only if the request
+  sent `X-Purpose-Of-Use`.
+
+### Database (0206)
+
+- `identity.staff_preferences`: one row per account (language, version, the
+  last save's key and request SHA-256). `identity.staff_shortcuts`: one row per
+  membership, referenced by `(id, facility_id, account_id)` with `ON DELETE
+  RESTRICT` (`pages`: 0 to 6 addresses, no NULL, no repeats, each of the
+  shape above; version; the last key and SHA-256). Neither holds patient data. Row-level
+  security on with no policy and no grant: only 0206's three SECURITY DEFINER
+  functions, `EXECUTE` for the Identity runtime only, read or write them. Each
+  save takes an advisory lock on its row's key first, so two saves of one row
+  run one after the other.
+- An ended or held membership's row is neither read nor written, as the
+  membership is when the read or save begins. A member
+  re-invited to the same membership (0086 reactivates the same id) reads the
+  old shortcuts again. Nothing deletes these rows yet (retention is an open
+  question for the DPO).
+
+### Screen notes (website, after this is live)
+
+- Settings: show the language read-only as English while `languagesAvailable`
+  has one entry; send `"language": "en"`. Show no notice switches while
+  `notices.served` is `false`.
+- Home: the saved order; hide a page the person cannot open here; "Edit
+  shortcuts" offers only pages the person can open and stops at 6 (`max`). To
+  keep a hidden shortcut, send it back with the others; leaving it out drops
+  it. Save on "Done".
+- On `SHORTCUT_UNKNOWN`, say which shortcut could not be kept from
+  `unknownPages` (the website holds the pages' names) and save again without
+  it, with a new `Idempotency-Key` and the same `expectedVersion`: nothing was
+  written. That save can still answer `412`: read again.
+- On `503`, keep the tab's shortcuts and show "Your shortcuts could not be
+  saved." On a `503` from a read, show "Your settings could not be loaded.
+  Please try again."
+- Before a website release that adds a page, the page is added to Identity's
+  list and that Identity is live (section "The pages").
+- While `canChange.preferences` is `false`: today's tab-only shortcuts, no
+  language or notice settings.
+
+Tests: `services/ehr-api/test/database/staff-preferences.integration.sql`
+(0206 on a migrated database: the busy refusals and their timing, the lock
+set, already applied, half states and each precondition, the concurrent first
+save of the preferences and of the shortcuts, structure, privileges, every
+refusal above at the database and each table CHECK, the audit rows against the
+audit CHECKs; reads and saves go through Identity's own three statements, word
+for word), and in identity-api `src/staff-preferences/staff-preferences.spec.ts`
+(which also pins those statements to the suite's copies),
+`staff-preferences.http.spec.ts` (supertest through the real
+`StaffPreferencesModule`, guard, audit interceptor, pipe and filter) and
+`staff-preferences-startup.spec.ts`.
