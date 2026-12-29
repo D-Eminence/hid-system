@@ -5451,7 +5451,8 @@ Two sources, always kept apart and labelled on screens:
 - **Recorded** (`ehr.recorded_allergies`, 0117): what a clinician recorded at a facility.
 - **Reported by the patient** (`ehr.patient_reported_health_profiles.allergies`, 0094): free text the patient typed.
   Until their first save here, the allergies their old Health ID kept (`ehr.imported_patient_health_profiles`, 0062),
-  with that record's date and `fromOldHealthId: true`; an old text that only says "none" answers null. From the first
+  with that record's date and `fromOldHealthId: true`; an old text that is, as a whole, a listed way
+  to say "none" answers null, any other is answered as written. From the first
   save on, only what they saved, also when they saved no allergies. An old text can be longer than 1,000 characters.
   Only the chart patient's own, never a linked record's.
 
@@ -5560,7 +5561,7 @@ refusals are the 409 above with the current warning, never a 400. A valid acknow
 the change, or the route, or lets the hand-off go on) and one `ehr.prescription_allergy_acknowledgements` row with
 its stage (`create | activate | resume | send | handoff`), the reason, the matched recorded allergy ids and the
 patient's own terms that matched. One row names at most 50 ids and 50 terms (0117): a reason that covers more is
-stored in several rows, with the same stage and reason. The audit of that create, update, send or hand-off
+stored in several rows, with the same stage and reason; their `createdAt` differ by milliseconds. The audit of that create, update, send or hand-off
 (`ehr.prescription.pharmacy-handoff.eligibility-checked`) adds `allergyOverride: true, matchedRecordedCount,
 patientReportedMatched` (counts and a flag, never the substance or the reason). The hand-off stores its row in the
 EHR transaction that ends before pharmacy-api is called, as it does its audit row, so a refusal by Pharmacy after
