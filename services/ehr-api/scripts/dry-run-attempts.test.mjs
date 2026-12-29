@@ -390,10 +390,13 @@ test('0180\'s two busy refusals, read from the file, name its tables and are ret
   const file = '0180_lab_result_discussions.sql';
   const refusals = await busyRefusalsOf(file);
   const tables = 'lab.work_items or a table 0180 locks (its Lab, EHR, identity, role and audit tables, or their indexes)';
+  // Once 0179 is in, the release's declaration (it names both files) no longer fits: each refusal says what must be signed.
+  const declaration = 'if 0179 is already applied, a new declaration naming 0180 and runtime-grants.sql must be signed '
+    + 'before the release is run again';
   assert.deepEqual(refusals, [
-    `0180: ${tables} is busy, and this transaction already holds an earlier migration's locks, so it does not wait; `
-      + `nothing applied; ${tail}`,
-    `0180: ${tables} stayed busy for 5 seconds; nothing applied; ${tail}`,
+    `0180: ${declaration}; ${tables} is busy, and this transaction already holds an earlier migration's locks, `
+      + `so it does not wait; nothing applied; ${tail}`,
+    `0180: ${declaration}; ${tables} stayed busy for 5 seconds; nothing applied; ${tail}`,
   ]);
   for (const message of refusals) {
     assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55P03', message))), true, message);

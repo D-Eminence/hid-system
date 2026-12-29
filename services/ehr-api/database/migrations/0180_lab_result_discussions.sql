@@ -535,7 +535,11 @@
 -- several files; its own ledger table aside), one attempt and no sleep:
 -- 55P03 "0180: ... so it does not wait; nothing applied; ..." at once. Both
 -- are the runner's busy refusal (dry-run-attempts.mjs), so a dry run rolls
--- back and tries again. Other waits are not NOWAIT, and the runner's
+-- back and tries again. Both first say what a release that stops here needs:
+-- the apply commits each file on its own, so 0179 can be in when this file
+-- refuses, and the one declaration, which names both files, no longer fits
+-- what is left. "if 0179 is already applied, a new declaration naming 0180
+-- and runtime-grants.sql must be signed before the release is run again". Other waits are not NOWAIT, and the runner's
 -- lock_timeout ends each after 5 seconds (not a busy refusal, so not
 -- retried; nothing applied): a row of auth.roles, auth.accounts or a
 -- referenced table that another session holds FOR UPDATE, an index or the
@@ -1474,17 +1478,21 @@ begin
       lock table lab.work_items in access exclusive mode nowait;
       exit;
     exception when lock_not_available then
-      -- Both endings are the runner's busy refusal (dry-run-attempts.mjs), so a dry run tries again.
+      -- Both endings are the runner's busy refusal (dry-run-attempts.mjs), so a dry run tries again. The release's
+      -- one declaration names 0179 and this file, so once 0179 is in, a run with it is refused: both say what to sign.
       if holding then
         raise exception using errcode = '55P03',
-          message = '0180: lab.work_items or a table 0180 locks (its Lab, EHR, identity, role and audit tables, or '
-            || 'their indexes) is busy, and this transaction already holds an earlier migration''s locks, so it does '
-            || 'not wait; nothing applied; run the release again at a quieter time';
+          message = '0180: if 0179 is already applied, a new declaration naming 0180 and runtime-grants.sql must be '
+            || 'signed before the release is run again; lab.work_items or a table 0180 locks (its Lab, EHR, identity, '
+            || 'role and audit tables, or their indexes) is busy, and this transaction already holds an earlier '
+            || 'migration''s locks, so it does not wait; nothing applied; run the release again at a quieter time';
       end if;
       if attempt >= 50 then
         raise exception using errcode = '55P03',
-          message = '0180: lab.work_items or a table 0180 locks (its Lab, EHR, identity, role and audit tables, or '
-            || 'their indexes) stayed busy for 5 seconds; nothing applied; run the release again at a quieter time';
+          message = '0180: if 0179 is already applied, a new declaration naming 0180 and runtime-grants.sql must be '
+            || 'signed before the release is run again; lab.work_items or a table 0180 locks (its Lab, EHR, identity, '
+            || 'role and audit tables, or their indexes) stayed busy for 5 seconds; nothing applied; run the release '
+            || 'again at a quieter time';
       end if;
       perform pg_sleep(0.1);
     end;
