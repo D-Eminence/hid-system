@@ -122,6 +122,8 @@ function setup(options: Setup = {}) {
       return { rows: options.routes?.(values[1] as string, values[2] as string[]) ?? [] };
     }
     if (/savepoint order_route_summaries$/.test(sql)) return { rows: [] };
+    // The route read's time limit, set and put back in its savepoint.
+    if (sql.includes('statement_timeout')) return { rows: [{ usual: '15s' }] };
     throw new Error('unexpected query');
   }) } as unknown as PoolClient;
   if (options.linked !== undefined) rememberPatientRecordLink(client, options.linked);
