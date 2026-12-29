@@ -39,8 +39,9 @@ export interface LabProgressItem {
   /**
    * A test of the request that was started here still has no released result: none is entered, or the one entered was
    * never released. Whatever the status too: with two specimens one result makes a test results_ready while the other's
-   * is still to come. False for a test that failed or was cancelled, for a result entered in error, and for one being
-   * corrected, which was released before (correctionPending says that).
+   * is still to come. False for a result entered in error, and for one being corrected, which was released before
+   * (correctionPending says that). A started test can only be completed: PostgreSQL refuses to move it to failed or
+   * cancelled (0020). So one that the laboratory gave up stays pending.
    */
   resultPending: boolean;
 }
@@ -90,10 +91,12 @@ interface ProgressRow extends QueryResultRow {
  * patient, for the audit row. correction_pending: any result of the request has
  * an earlier version released and its current one neither released nor marked
  * entered in error (a first version has no earlier one, so its releases are not
- * looked for). result_pending: any test started for it (not failed or cancelled)
- * has no result, or one of which no version was released. Both are read with the
- * released results, in one pass: every row read costs a consent check. Exported
- * for the tests.
+ * looked for). result_pending: any test started for it has no result, or one of
+ * which no version was released. The column also allows the states failed and
+ * cancelled, and a test in one of them is not waited for; but 0020 lets no started
+ * test get there and lab-api writes neither, so that condition leaves nothing out
+ * today. Both are read with the released results, in one pass: every row read
+ * costs a consent check. Exported for the tests.
  */
 export const LAB_WORK_ITEM_PROGRESS_QUERY = `select w.id::text as work_item_id, w.patient_id::text as patient_id,
   w.source_ehr_order_id::text as source_ehr_order_id, w.accepted_at,

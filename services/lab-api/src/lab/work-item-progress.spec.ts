@@ -191,7 +191,8 @@ describe('POST lab/work-items/progress (ORD-3)', () => {
     expect(LAB_WORK_ITEM_PROGRESS_QUERY).toMatch(/o\.result_version<r\.current_version/);
     expect(LAB_WORK_ITEM_PROGRESS_QUERY).toMatch(/bool_or\(rel\.id is null and r\.current_version>1/);
     expect(LAB_WORK_ITEM_PROGRESS_QUERY).toMatch(/filter \(where rel\.id is not null\)::int as released_count/);
-    // Still to come: a started test with no result yet is read too, and one that failed or was cancelled is not waited for.
+    // Still to come: a started test with no result yet is read too. The two other states that the column allows are not
+    // waited for, though no started test can get there (0020).
     expect(LAB_WORK_ITEM_PROGRESS_QUERY).toMatch(/left join lab\.results r on r\.execution_id=e\.id/);
     expect(LAB_WORK_ITEM_PROGRESS_QUERY).toMatch(/bool_or\(rel\.id is null and e\.status not in \('failed','cancelled'\)/);
     expect(LAB_WORK_ITEM_PROGRESS_QUERY).not.toMatch(/\b(insert|update|delete|for update|for share)\b/i);

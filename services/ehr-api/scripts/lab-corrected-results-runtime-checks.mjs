@@ -71,7 +71,8 @@ export async function labCorrectedResultsRuntimeChecks({ admin, connect, passwor
     // One test run on two specimens: one result released, the other being corrected.
     { n: 301, state: 'released', patient: CHART, facility: FACILITY },
     { n: 302, state: 'correction_entered', patient: CHART, facility: FACILITY, sameRequestAs: 301 },
-    // The same with the other result not released yet, with none entered yet, and with a second run that failed.
+    // The same with the other result not released yet, with none entered yet, and with a second run in the state failed,
+    // which the column allows and no laboratory can record (below).
     { n: 303, state: 'released', patient: CHART, facility: FACILITY },
     { n: 304, state: 'never_released', patient: CHART, facility: FACILITY, sameRequestAs: 303 },
     { n: 305, state: 'released', patient: CHART, facility: FACILITY },
@@ -393,6 +394,20 @@ export async function labCorrectedResultsRuntimeChecks({ admin, connect, passwor
       '305 released': ['results_ready', false, true], '307 released': ['results_ready', false, false],
     }, 'The status as before, with correctionPending and resultPending beside it');
     assert.ok(items.every((item) => item.status !== 'sample_collected' || item.lastResultAt === null));
+    // A started test can only be completed, so none of the laboratory's own gets into the column's two other states.
+    const end = async (status) => {
+      await admin.query('begin');
+      try {
+        await admin.query("select set_config('app.facility_id',$1,true)", [FACILITY]);
+        return (await admin.query(`update lab.test_executions set status=$2, row_version=row_version+1, completed_at=started_at,
+          completed_by=started_by, completed_by_membership_id=started_by_membership_id, completed_idempotency_key=$3,
+          completed_request_sha256=repeat('f',64) where id=$1`, [id('d8', 306), status, `corrected-result-end-${status}`])).rowCount;
+      } finally { await admin.query('rollback'); }
+    };
+    assert.equal(await end('completed'), 1);
+    for (const status of ['failed', 'cancelled', 'in_progress']) {
+      await assert.rejects(end(status), { code: '23514', message: 'Illegal or stale execution transition' }, status);
+    }
     const batch = await service.readBatch(context, { patients: [{ patientId: CHART, sourceEhrOrderIds: ids }] });
     assert.deepEqual(batch.patients, [{ patientId: CHART, outcome: 'answered', items }], 'The batch form answers the same');
     const hundred = plan.filter((item) => item.patient === MIXED).map((item) => id('d3', item.n));

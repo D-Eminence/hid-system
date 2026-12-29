@@ -354,8 +354,10 @@ const OVER_BY_ITS_OWN_DATES = (alias: string) => `${alias}.status = 'active' and
  * patient, which its route is read under; the answer carries neither.
  *
  * Those still running come before those that are over by their own dates, each newest first, so that old short courses
- * cannot push a long-term medicine past the limit. A course that was dispensed late can stand with the second although
- * its prescribedTimePassed is false: here only the prescription is known.
+ * with a recorded length cannot push a long-term medicine past the limit. Without an end date and a length nothing says
+ * that a course is over: it counts as still running, and newer ones of that kind can push an older medicine off. A course
+ * that was dispensed late can stand with the second although its prescribedTimePassed is false: here only the
+ * prescription is known.
  */
 export const CURRENT_MEDICATIONS_SQL = `select p.id, p.encounter_id as "encounterId",
     p.medication_code_system as "medicationCodeSystem", p.medication_code as "medicationCode",
