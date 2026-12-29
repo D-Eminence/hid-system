@@ -858,7 +858,8 @@ try {
       let changed = original;
       const applied = [];
       for (const guard of guards) {
-        if (guard[2] && last < guard[2]) continue;
+        // Nor does a file the live tree has already: its verifier states what its own images answer.
+        if (guard[2] && (last < guard[2] || guard[2] <= liveLast)) continue;
         const occurrences = changed.split(guard[0]).length - 1;
         if (occurrences === 0) continue;
         assert.equal(occurrences, 1, `the live ${basename(verifier)} guard is not as expected`);
