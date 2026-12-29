@@ -228,6 +228,10 @@ $b$),
              then event.details ->> 'replayed' end as discussion_replayed
 $b$, $b$             then event.details ->> 'record' end as merge_record
 $b$),
+    ($b$       -- 0186: never a card link's refusal or failure. None is ever an entry (classified, below), and whoever holds a
+       -- link decides how many there are, so they would use up the rows of a page.
+       and not (event.outcome <> 'success' and event.action like 'identity.card-share.%')
+$b$, ''),
     ($b$        -- Card links (0186): opens by the person the link went to, the
         -- patient's sends, and every ending, the patient's (ended, replaced by
         -- a new link to the same address) and the system's (expired, a second

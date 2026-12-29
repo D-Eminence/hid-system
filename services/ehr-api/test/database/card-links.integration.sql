@@ -31,7 +31,8 @@
 --      wrong kill the code, 15 on the link lock it an hour (patient told),
 --      also when a new code comes before each fifth try, issue and verify
 --      refuse while locked, 15 more end the link (patient told once); an
---      expired code; a right code opens one view
+--      expired code; an answer without a live code is audited once an hour per
+--      link (3,000 of them, one row) and uses no try; a right code opens one view
 --      (open count, audit, inbox, one email row per Lagos day); a second open
 --      ends the first view (one view per link); opens of one link within 30
 --      minutes share one notice (unread again), a later one makes another.
@@ -81,6 +82,8 @@
 --      the clinician and the facility and without the test or the reason; a
 --      replay, a refusal, Health ID's own withdrawal and a patient's row are
 --      no entry; the list is a view, and a self-check (0179) a change.
+--  10. 3,000 refusals of card links, newer than everything else, change
+--      nothing of a page of the Activity or of the next one.
 set plpgsql.variable_conflict = error;
 begin;
 set constraints all deferred;
@@ -992,7 +995,7 @@ begin
        where id = 'e8620000-0000-4000-8000-000000000002') is distinct from ('attempts_exhausted'::text, 5)
      or (select wrong_tries from identity.card_shares where id = 'e8510000-0000-4000-8000-000000000002') <> 5
      or (select count(*) from audit.events where action = 'identity.card-share.open.refused'
-           and resource_id = 'e8510000-0000-4000-8000-000000000002') <> 7 then
+           and resource_id = 'e8510000-0000-4000-8000-000000000002') <> 6 then
     raise exception 'Five wrong tries did not kill the code';
   end if;
 end $$;
@@ -1176,6 +1179,128 @@ begin
   end if;
 end $$;
 rollback to savepoint e8_tries;
+
+-- Answers without a live code, on a link of B's: 3,000 of them, before a code was asked for, write one row; the next
+-- one is written when an hour has passed since that row, whichever the reason (a code that ran out counts with one that
+-- was never asked for), and another link has its own hour. They use no try: the wrong tries before and after them count
+-- as if they were not there. Undone after.
+savepoint e8_no_code;
+set local session_replication_role = replica;
+update identity.card_shares set created_at = created_at - interval '3 days', expires_at = expires_at - interval '3 days'
+ where patient_id = 'e8b10000-0000-4000-8000-000000000002';
+set local session_replication_role = origin;
+create function pg_temp.no_code_rows(share uuid) returns text language sql as $$
+  select coalesce(string_agg(details->>'reason', ',' order by sequence_id), 'none') from audit.events
+   where action = 'identity.card-share.open.refused' and outcome = 'denied' and actor_type = 'system'
+     and resource_id = share::text and details->>'reason' <> 'wrong_code';
+$$;
+-- The link's last such row was written so long ago.
+create function pg_temp.logged_ago(share uuid, age interval) returns void language plpgsql as $$
+begin
+  set local session_replication_role = replica;
+  update identity.card_shares set no_code_logged_at = clock_timestamp() - age where id = share;
+  set local session_replication_role = origin;
+end $$;
+do $$
+declare
+  link constant uuid := 'e8560000-0000-4000-8000-000000000011';
+  other constant uuid := 'e8560000-0000-4000-8000-000000000012';
+  answers bigint;
+  answer text;
+begin
+  set local role hid_identity_api_runtime;
+  if pg_temp.send(2, link, 'nocode@example.com', 'nc', 'card', 'e8-idem-nocode0001', 'nc') not like 'created|%||true|false'
+     or pg_temp.send(2, other, 'nocode2@example.com', 'nc2', 'card', 'e8-idem-nocode0002', 'nc2')
+          not like 'created|%||true|false' then
+    raise exception 'The links without a code';
+  end if;
+  select count(*) into answers from generate_series(1, 3000) n
+   where pg_temp.open('nc', '000000', 'browser-n', 'e8760000-0000-4000-8000-000000000011', 'nc') = 'code_expired|||';
+  reset role;
+  if answers <> 3000 or pg_temp.no_code_rows(link) <> 'no_live_code'
+     or not exists (select 1 from audit.events event join identity.card_shares share on share.id::text = event.resource_id
+          where event.action = 'identity.card-share.open.refused' and share.id = link
+            and share.no_code_logged_at >= event.occurred_at
+            and share.no_code_logged_at < event.occurred_at + interval '10 seconds') then
+    raise exception '% answers without a code, written: %', answers, pg_temp.no_code_rows(link);
+  end if;
+  -- Another link's own hour.
+  set local role hid_identity_api_runtime;
+  answer := pg_temp.open('nc2', '000000', 'browser-n', 'e8760000-0000-4000-8000-000000000011', 'nc');
+  reset role;
+  if answer <> 'code_expired|||' or pg_temp.no_code_rows(other) <> 'no_live_code' then
+    raise exception 'Another link without a code: %', pg_temp.no_code_rows(other);
+  end if;
+  -- Two wrong tries, then the code runs out: within the hour of the last row, no row, and the code is still ended.
+  set local role hid_identity_api_runtime;
+  answer := pg_temp.ask('nc', 'e8660000-0000-4000-8000-000000000021', '464646', 'browser-n') || ' '
+    || pg_temp.open('nc', '000000', 'browser-n', 'e8760000-0000-4000-8000-000000000011', 'nc') || ' '
+    || pg_temp.open('nc', '000000', 'browser-n', 'e8760000-0000-4000-8000-000000000011', 'nc');
+  reset role;
+  if answer <> 'issued| wrong|4|| wrong|3||' then raise exception 'Two wrong tries: %', answer; end if;
+  set local session_replication_role = replica;
+  update identity.card_share_codes set created_at = created_at - interval '11 minutes',
+         expires_at = expires_at - interval '11 minutes' where share_id = link;
+  set local session_replication_role = origin;
+  set local role hid_identity_api_runtime;
+  answer := pg_temp.open('nc', '464646', 'browser-n', 'e8760000-0000-4000-8000-000000000011', 'nc') || ' '
+    || pg_temp.open('nc', '464646', 'browser-n', 'e8760000-0000-4000-8000-000000000011', 'nc');
+  reset role;
+  if answer <> 'code_expired||| code_expired|||' or pg_temp.no_code_rows(link) <> 'no_live_code'
+     or (select (invalidated_reason, failed_attempts) from identity.card_share_codes where share_id = link)
+          is distinct from ('expired'::text, 2)
+     or (select wrong_tries from identity.card_shares where id = link) <> 2 then
+    raise exception 'A code that ran out within the hour: %, %', answer, pg_temp.no_code_rows(link);
+  end if;
+  -- 59 minutes after the last row, none; an hour after it, one, and the hour starts again.
+  perform pg_temp.logged_ago(link, interval '59 minutes');
+  set local role hid_identity_api_runtime;
+  perform pg_temp.open('nc', '464646', 'browser-n', 'e8760000-0000-4000-8000-000000000011', 'nc');
+  reset role;
+  if pg_temp.no_code_rows(link) <> 'no_live_code' then raise exception 'A second row within the hour'; end if;
+  perform pg_temp.logged_ago(link, interval '60 minutes');
+  set local role hid_identity_api_runtime;
+  perform pg_temp.open('nc', '464646', 'browser-n', 'e8760000-0000-4000-8000-000000000011', 'nc') from generate_series(1, 5);
+  reset role;
+  if pg_temp.no_code_rows(link) <> 'no_live_code,no_live_code' then
+    raise exception 'After an hour: %', pg_temp.no_code_rows(link);
+  end if;
+  -- A code that runs out more than an hour after the last row is written as such.
+  set local role hid_identity_api_runtime;
+  answer := pg_temp.ask('nc', 'e8660000-0000-4000-8000-000000000022', '474747', 'browser-n');
+  reset role;
+  if answer <> 'issued|' then raise exception 'The second code: %', answer; end if;
+  set local session_replication_role = replica;
+  update identity.card_share_codes set created_at = created_at - interval '11 minutes',
+         expires_at = expires_at - interval '11 minutes' where share_id = link and invalidated_at is null;
+  set local session_replication_role = origin;
+  perform pg_temp.logged_ago(link, interval '61 minutes');
+  set local role hid_identity_api_runtime;
+  perform pg_temp.open('nc', '474747', 'browser-n', 'e8760000-0000-4000-8000-000000000011', 'nc') from generate_series(1, 5);
+  reset role;
+  if pg_temp.no_code_rows(link) <> 'no_live_code,no_live_code,code_expired' then
+    raise exception 'A code that ran out after the hour: %', pg_temp.no_code_rows(link);
+  end if;
+  -- The tries go on where they were (2): the next is the 3rd, the 3rd code allows five.
+  set local role hid_identity_api_runtime;
+  answer := pg_temp.ask('nc', 'e8660000-0000-4000-8000-000000000023', '484848', 'browser-n') || ' '
+    || pg_temp.open('nc', '000000', 'browser-n', 'e8760000-0000-4000-8000-000000000011', 'nc');
+  reset role;
+  if answer <> 'issued| wrong|4||' or (select (wrong_tries, lock_count) from identity.card_shares where id = link)
+       is distinct from (3, 0)
+     or (select string_agg(details->>'wrongTries', ',' order by sequence_id) from audit.events
+          where action = 'identity.card-share.open.refused' and resource_id = link::text) is distinct from '1,2,3' then
+    raise exception 'The tries after answers without a code: %', answer;
+  end if;
+  -- The moment only goes forward.
+  if pg_temp.sqlstate_of(format('update identity.card_shares set no_code_logged_at = null where id = %L', link))
+       is distinct from '55000 A card link''s counters only grow'
+     or pg_temp.sqlstate_of(format('update identity.card_shares set no_code_logged_at = no_code_logged_at - interval ''1 second'' where id = %L',
+          link)) is distinct from '55000 A card link''s counters only grow' then
+    raise exception 'The moment of the last row went back';
+  end if;
+end $$;
+rollback to savepoint e8_no_code;
 
 -- Links 1 and 2 were sent yesterday, so A may send three more today.
 set local session_replication_role = replica;
@@ -2432,6 +2557,64 @@ begin
                  where entry->>'action' like 'result\_%' and (entry ? 'reason' or entry ? 'share'))
      or logged::text ~ 'wrong_patient|e8980000|resultVersion' then
     raise exception 'Merges, marks and a self-check in the Activity: %', logged;
+  end if;
+end $$;
+
+-- 10. Refusals of card links never use up a page. B has 150 more entries, each view by the hospital half an hour after
+-- the one before; then come 3,000 refusals of B's links, all newer, half of them for a code asked for too soon and half
+-- for a code typed, a failed email and a send refused by a limit: the page is full, and the same as before them, and so
+-- is the next one.
+do $$
+declare
+  before_refusals jsonb;
+  after_refusals jsonb;
+begin
+  insert into audit.events (occurred_at, correlation_id, actor_type, actor_subject, actor_account_id, actor_membership_id,
+    organization_id, facility_id, patient_id, action, resource_type, resource_id, outcome, provenance, source_system, details)
+  select clock_timestamp() - n * interval '30 minutes', 'e8-page-0001', 'staff', 'staff:e8-doctor',
+         'e8a10000-0000-4000-8000-000000000006', 'e8d30000-0000-4000-8000-000000000001',
+         'e8d10000-0000-4000-8000-000000000001', 'e8d10000-0000-4000-8000-000000000002',
+         'e8b10000-0000-4000-8000-000000000002', 'ehr.encounter.read', 'encounter', null, 'success', 'application',
+         'ehr-api', '{}'::jsonb
+    from generate_series(5, 154) n;
+  perform pg_temp.as_patient('patient:e8a10000-0000-4000-8000-000000000002', 'e8-page-0002');
+  select jsonb_agg(page.answer order by page.no) into before_refusals from (
+    with recursive pages(no, answer) as (
+      select 1, identity.patient_self_access_log('patient:e8a10000-0000-4000-8000-000000000002',
+        'e8f10000-0000-4000-8000-000000000002', 100, null, null)
+      union all
+      select no + 1, identity.patient_self_access_log('patient:e8a10000-0000-4000-8000-000000000002',
+          'e8f10000-0000-4000-8000-000000000002', 100, (answer->'next'->>'occurredAt')::timestamptz,
+          (answer->'next'->>'sequenceId')::bigint)
+        from pages where no < 2)
+    select no, answer from pages) page;
+  if jsonb_array_length(before_refusals->0->'events') <> 100 or before_refusals->0->'next' = 'null'::jsonb
+     or jsonb_array_length(before_refusals->1->'events') < 50 then
+    raise exception 'The pages before the refusals: %, %', jsonb_array_length(before_refusals->0->'events'),
+      jsonb_array_length(before_refusals->1->'events');
+  end if;
+  insert into audit.events (correlation_id, actor_type, patient_id, action, resource_type, resource_id, outcome,
+    provenance, source_system, details)
+  select 'e8-page-0003', case when n > 2998 then 'patient' else 'system' end, 'e8b10000-0000-4000-8000-000000000002',
+         case when n = 2999 then 'identity.card-share.delivery' when n = 3000 then 'identity.card-share.create'
+           when n % 2 = 0 then 'identity.card-share.open.refused' else 'identity.card-share.code.issue' end,
+         'card-share', 'e8520000-0000-4000-8000-000000000002', case when n = 2999 then 'failure' else 'denied' end,
+         'application', 'identity-api', '{"reason": "resend_wait"}'::jsonb
+    from generate_series(1, 3000) n;
+  select jsonb_agg(page.answer order by page.no) into after_refusals from (
+    with recursive pages(no, answer) as (
+      select 1, identity.patient_self_access_log('patient:e8a10000-0000-4000-8000-000000000002',
+        'e8f10000-0000-4000-8000-000000000002', 100, null, null)
+      union all
+      select no + 1, identity.patient_self_access_log('patient:e8a10000-0000-4000-8000-000000000002',
+          'e8f10000-0000-4000-8000-000000000002', 100, (answer->'next'->>'occurredAt')::timestamptz,
+          (answer->'next'->>'sequenceId')::bigint)
+        from pages where no < 2)
+    select no, answer from pages) page;
+  if after_refusals is distinct from before_refusals then
+    raise exception 'The refusals changed the Activity: % and % entries, next %',
+      jsonb_array_length(after_refusals->0->'events'), jsonb_array_length(after_refusals->1->'events'),
+      after_refusals->0->'next';
   end if;
 end $$;
 

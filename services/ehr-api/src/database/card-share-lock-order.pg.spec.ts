@@ -5,8 +5,8 @@ import { Client } from 'pg';
 // patient, the address, the links by id, then a link's view and codes, so two
 // of them at the same moment, or one and the deletion of the patient's login
 // (which holds the login, then ends its links), wait and never end in a
-// deadlock (40P01). Two
-// connections against PostgreSQL with every migration applied and the runtime
+// deadlock (40P01). And what the open of a card counts and writes stays exact
+// with eight connections at once. Connections against PostgreSQL with every migration applied and the runtime
 // roles bootstrapped: set HID_CARD_SHARE_TEST_DATABASE_URL as for
 // card-share-transaction.pg.spec.ts; skipped otherwise. The fixture is
 // committed, so use a throwaway database only; synthetic values.
@@ -178,6 +178,111 @@ const letters = (length: number) => Array.from({ length },
     const rows = await admin.query(`select ended_reason, recipient_hmac is null and recipient_hint is null as erased
       from identity.card_shares where id = $1`, [shared.share]);
     expect(rows.rows).toEqual([{ ended_reason: 'account_deleted', erased: true }]);
+  });
+
+  const crowd: Client[] = [];
+  // Eight connections of the receiver's service, each with several commands one after the other, all started together.
+  async function together<T>(work: (client: Client, index: number) => Promise<T>): Promise<T[]> {
+    while (crowd.length < 8) crowd.push(await connect('hid_identity_api_runtime'));
+    return Promise.all(crowd.map(work));
+  }
+  const verify = (client: Client, shared: Shared, code = 'wrong') => command(client, 'system:auth', VERIFY,
+    [sha256(`token:${shared.share}`), sha256(code), sha256(`next:${shared.share}`), sha256(`view:${randomUUID()}`)]);
+  const refusals = async (shared: Shared) => (await admin.query(`select details->>'reason' as reason,
+      (details->>'wrongTries')::int as tries from audit.events
+    where action = 'identity.card-share.open.refused' and resource_id = $1 order by sequence_id`, [shared.share])).rows;
+
+  it('answers without a live code from eight connections at once write one row, and one more an hour later', async () => {
+    const owner = await patient();
+    const shared = await link(owner.patient, `hour-${owner.patient}`);
+    await admin.query(`update identity.card_share_codes set invalidated_at = now(), invalidated_reason = 'resend'
+      where share_id = $1 and consumed_at is null`, [shared.share]);
+    const round = async () => new Set((await together(async (client) => {
+      const answers: unknown[] = [];
+      for (let n = 0; n < 5; n += 1) answers.push(await verify(client, shared));
+      return answers;
+    })).flat());
+    expect([...await round()]).toEqual(['code_expired']);
+    expect(await refusals(shared)).toEqual([{ reason: 'no_live_code', tries: null }]);
+    // An hour since that row: the first of the next eight writes the second one.
+    await admin.query('begin');
+    await admin.query('set local session_replication_role = replica');
+    await admin.query(`update identity.card_shares set no_code_logged_at = no_code_logged_at - interval '1 hour' where id = $1`,
+      [shared.share]);
+    await admin.query('commit');
+    expect([...await round()]).toEqual(['code_expired']);
+    expect(await refusals(shared)).toHaveLength(2);
+    const row = await admin.query('select wrong_tries, lock_count from identity.card_shares where id = $1', [shared.share]);
+    expect(row.rows).toEqual([{ wrong_tries: 0, lock_count: 0 }]);
+  });
+
+  it('two answers that waited for the same link write one row, though both began before it', async () => {
+    const owner = await patient();
+    const shared = await link(owner.patient, `wait-${owner.patient}`);
+    await admin.query(`update identity.card_share_codes set invalidated_at = now(), invalidated_reason = 'resend'
+      where share_id = $1 and consumed_at is null`, [shared.share]);
+    await holding(shared.share);
+    const answers = [verify(first, shared), verify(second, shared)];
+    await waits(first);
+    await waits(second);
+    await holder.query('commit');
+    expect(await Promise.all(answers)).toEqual(['code_expired', 'code_expired']);
+    expect(await refusals(shared)).toHaveLength(1);
+  });
+
+  it('forty wrong codes at once use the code\'s five tries, no more and no fewer', async () => {
+    const owner = await patient();
+    const shared = await link(owner.patient, `tries-${owner.patient}`);
+    const answers = (await together(async (client) => {
+      const mine: unknown[] = [];
+      for (let n = 0; n < 5; n += 1) mine.push(await verify(client, shared));
+      return mine;
+    })).flat();
+    expect(answers.filter((answer) => answer === 'wrong')).toHaveLength(4);
+    expect(answers.filter((answer) => answer === 'code_expired')).toHaveLength(36);
+    const rows = await admin.query(`select share.wrong_tries, code.failed_attempts, code.invalidated_reason
+      from identity.card_shares share join identity.card_share_codes code on code.share_id = share.id and code.consumed_at is null
+      where share.id = $1`, [shared.share]);
+    expect(rows.rows).toEqual([{ wrong_tries: 5, failed_attempts: 5, invalidated_reason: 'attempts_exhausted' }]);
+    expect(await refusals(shared)).toEqual([...[1, 2, 3, 4, 5].map((tries) => ({ reason: 'wrong_code', tries })),
+      { reason: 'no_live_code', tries: null }]);
+  });
+
+  it('every command of two patients\' links to one address at once: none ends in a deadlock', async () => {
+    const [one, two] = [await patient(), await patient()];
+    const address = `all-${one.patient}`;
+    const links = [{ owner: one, shared: await link(one.patient, address) },
+      { owner: two, shared: await link(two.patient, address) }, { owner: two, shared: await link(two.patient, `${address}-2`) }];
+    const ISSUE = `select outcome from identity.issue_card_share_code($1, gen_random_uuid(), $2, 'test-v1', $2, null)`;
+    const answers = (await together(async (client, index) => {
+      const mine: unknown[] = [];
+      for (let n = 0; n < 40; n += 1) {
+        const { owner, shared } = links[(n + index) % 3]!;
+        const token = sha256(`token:${shared.share}`);
+        switch ((n + index * 3) % 8) {
+          case 0: case 1: case 2: mine.push(await verify(client, shared)); break;
+          case 3: mine.push(await command(client, 'system:auth', ISSUE, [token, sha256('new')])); break;
+          case 4: mine.push(await command(client, 'system:auth', CHECK, [shared.view, shared.secret])); break;
+          case 5: mine.push(await command(client, 'system:auth',
+            `select 'swept' as outcome from identity.close_expired_card_shares(50)`, [])); break;
+          case 6: mine.push(await command(client, owner.subject, DELIVERED, [owner.subject, owner.session, shared.share])); break;
+          default: {
+            const share = randomUUID();
+            mine.push(await command(client, owner.subject, CREATE, [owner.subject, owner.session, share, sha256(address),
+              sha256(`token:${share}`), `e8-lock-idem-${share}`]));
+          }
+        }
+        if (n === 30 && index === 0) mine.push(await command(client, 'system:auth', STOP, [links[0]!.shared.share, mailbox(address)]));
+        if (n === 35 && index === 1) mine.push(await command(client, two.subject, END, [two.subject, two.session, links[2]!.shared.share]));
+      }
+      return mine;
+    })).flat().map(String);
+    // Refusals of the limits (P0001, 55000) are answers; a deadlock, a timeout or a broken rule is not.
+    expect(answers.filter((answer) => /^(40|55P|57|23|22|XX|42)/.test(answer))).toEqual([]);
+    expect(answers).toEqual(expect.arrayContaining(['code_expired', 'swept', 'blocked']));
+    for (const { shared } of links) {
+      expect((await refusals(shared)).filter((row) => row.reason !== 'wrong_code').length).toBeLessThanOrEqual(1);
+    }
   });
 
   it('the sweep leaves a view another command holds to the next one, without waiting', async () => {

@@ -101,7 +101,8 @@
 --       hint (kept 12 months after the end, then erased), a keyed HMAC of the
 --       256-bit link token (the token itself is never stored), the end and
 --       its reason, the link that replaced it, the lock, the wrong tries
---       since the last right code, the email's outcome, opens, the
+--       since the last right code, when an answer without a live code was last
+--       written to the audit (no_code_logged_at, 3b), the email's outcome, opens, the
 --       Idempotency-Key and a keyed digest of the request (address, label,
 --       scope, duration), never a plain one, which guesses could be tried
 --       against; it goes with the hint. One live link whose email was
@@ -131,7 +132,8 @@
 -- 3. Commands, SECURITY DEFINER with search_path pg_catalog, pg_temp. Every
 --    write and every refusal that commits records its audit.events row in
 --    the same transaction, with ids, codes and counts only (never an
---    address, hint, label, code or token):
+--    address, hint, label, code or token); one refusal is not written each
+--    time (verify_card_share_code without a live code, b):
 --    a. the patient's (bound to identity.patient_self_session):
 --       create_my_card_share, list_my_card_shares, end_my_card_share,
 --       record_my_card_share_delivery (accepted: the earlier links to the
@@ -147,7 +149,18 @@
 --       verify_card_share_code, card_share_view, end_card_share_view,
 --       stop_card_share_emails. Asking for a code proves that a link whose
 --       outcome is unknown arrived: it then counts as sent and ends the
---       earlier ones. The stop link brings the mailbox's own key, checked by
+--       earlier ones. A code typed where the link has none that can still be
+--       used (none asked for, used, replaced, run out, or ended by its tries)
+--       is answered code_expired each time, and written at most once per link
+--       and hour (identity.card-share.open.refused, reason no_live_code or
+--       code_expired): the hour is the 60 minutes that follow the last such
+--       row of that link, whichever its reason, on the database's clock, and
+--       not a clock hour. That moment is read and set on the link's own row
+--       while the command holds it, as for every other answer about the link,
+--       so any number of sessions at once write one row, and no other lock is
+--       taken. Each wrong code is written (a code has five tries), and what limits
+--       wrong codes is counted on the link and the code, never from the
+--       audit. The stop link brings the mailbox's own key, checked by
 --       identity-api's tag, so it still works when the link's data is erased
 --       (the sender's login deleted, or 12 months past);
 --    c. the sweeper's (system:auth): close_expired_card_shares (ends,
@@ -203,7 +216,10 @@
 --    patient" on a test result and its withdrawal, with the member's name and
 --    facility, never the test or the reason, and a clinician's list of those
 --    results as viewed. 0179's self-check needs none: it is an ordinary
---    check (changed), and its facility switch names no patient.
+--    check (changed), and its facility switch names no patient. A page still
+--    reads 2,000 rows at most, and the refusals and failures of card links are
+--    not among them: whoever holds a link decides how many there are, and none
+--    is ever shown.
 -- 6. Grants, here and in runtime-grants.sql: the 13 identity commands to
 --    hid_identity_runtime and hid_schema_test_runtime; the three EHR functions
 --    to hid_ehr_runtime and hid_schema_test_runtime (a read policy's
@@ -643,6 +659,8 @@ create table identity.card_shares (
   lock_count integer not null default 0 check (lock_count between 0 and 2),
   -- Since the last right code or lock, on any of the link's codes.
   wrong_tries integer not null default 0 check (wrong_tries between 0 and 14),
+  -- When an answer without a live code was last written to the audit: the next one an hour later (3b).
+  no_code_logged_at timestamptz,
   delivery_outcome text not null check (delivery_outcome in ('pending', 'sent', 'not_sent', 'failed')),
   delivery_recorded_at timestamptz,
   open_count integer not null default 0 check (open_count >= 0),
@@ -802,7 +820,8 @@ begin
      or (old.anonymised_at is not null and new.anonymised_at is distinct from old.anonymised_at) then
     raise exception using errcode = '55000', message = 'A card link''s address data is only erased, after it ends';
   end if;
-  if new.open_count < old.open_count or new.lock_count < old.lock_count then
+  if new.open_count < old.open_count or new.lock_count < old.lock_count
+     or coalesce(new.no_code_logged_at < old.no_code_logged_at, old.no_code_logged_at is not null) then
     raise exception using errcode = '55000', message = 'A card link''s counters only grow';
   end if;
   if old.delivery_outcome <> 'pending' and new.delivery_outcome is distinct from old.delivery_outcome then
@@ -1531,7 +1550,9 @@ $$;
 -- Wrong: a try used, of the code and of the link; 5 kill the code; 15 on the
 -- link, on however many codes, lock it for an hour (the patient is told); 15
 -- more end it (told once). A right code starts the link's count again. Right:
--- one view of 30 minutes, any earlier view of the link ended.
+-- one view of 30 minutes, any earlier view of the link ended. Without a live
+-- code the answer is code_expired and no try is used; it is written to the
+-- audit when an hour has passed since the link's last such row.
 create function identity.verify_card_share_code(requested_token_hmac text, requested_verifier_hmac text,
   requested_requester_sha256 text, requested_view_id uuid, requested_view_secret_sha256 text,
   requested_network_hmac text)
@@ -1579,16 +1600,19 @@ begin
   select * into code from identity.card_share_codes candidate
    where candidate.share_id = share.id and candidate.consumed_at is null and candidate.invalidated_at is null
    for update;
-  if not found then
-    perform identity.card_share_audit('system', null, null, share.patient_id, 'identity.card-share.open.refused',
-      'denied', share.id, jsonb_build_object('reason', 'no_live_code'));
-    return query select 'code_expired'::text, null::integer, null::integer, null::jsonb, null::integer;
-    return;
-  end if;
-  if code.expires_at <= now_value then
-    update identity.card_share_codes set invalidated_at = now_value, invalidated_reason = 'expired' where id = code.id;
-    perform identity.card_share_audit('system', null, null, share.patient_id, 'identity.card-share.open.refused',
-      'denied', share.id, jsonb_build_object('reason', 'code_expired'));
+  if not found or code.expires_at <= now_value then
+    if code.id is not null then
+      update identity.card_share_codes set invalidated_at = now_value, invalidated_reason = 'expired' where id = code.id;
+    end if;
+    -- The link's row is held since above, so its last such row is known, and nobody writes another meanwhile. The clock
+    -- is read now and again after the row, never from before the wait for the lock: two rows are an hour apart or more.
+    if share.no_code_logged_at is null or share.no_code_logged_at <= clock_timestamp() - interval '1 hour' then
+      perform identity.card_share_audit('system', null, null, share.patient_id, 'identity.card-share.open.refused',
+        'denied', share.id, jsonb_build_object('reason', case when code.id is null then 'no_live_code' else 'code_expired' end));
+      update identity.card_shares set no_code_logged_at = clock_timestamp(), updated_at = now_value,
+             row_version = row_version + 1
+       where id = share.id;
+    end if;
     return query select 'code_expired'::text, null::integer, null::integer, null::jsonb, null::integer;
     return;
   end if;
@@ -2181,6 +2205,9 @@ begin
              then event.details ->> 'replayed' end as discussion_replayed
       from audit.events event
      where event.patient_id = patient_id_value
+       -- 0186: never a card link's refusal or failure. None is ever an entry (classified, below), and whoever holds a
+       -- link decides how many there are, so they would use up the rows of a page.
+       and not (event.outcome <> 'success' and event.action like 'identity.card-share.%')
        and (before_occurred_at is null
          or (event.occurred_at, event.sequence_id) < (before_occurred_at, before_sequence_id))
      order by event.occurred_at desc, event.sequence_id desc
@@ -2414,7 +2441,7 @@ comment on function identity.remove_card_share_address_block(text) is
 comment on function identity.issue_card_share_code(text,uuid,text,text,text,text) is
   '0186: "Email me a code": issued, ended (unknown, ended or expired alike), locked or limited (1 a minute, 3 an hour, 6 a Lagos day).';
 comment on function identity.verify_card_share_code(text,text,text,uuid,text,text) is
-  '0186: "Open the card": opened (one 30-minute view), wrong, code_expired, locked (15 wrong tries on the link) or ended (unknown, ended, or a second lock).';
+  '0186: "Open the card": opened (one 30-minute view), wrong, code_expired (without a live code: audited at most once an hour per link), locked (15 wrong tries on the link) or ended (unknown, ended, or a second lock).';
 comment on function ehr.card_share_read_context(uuid,text) is
   '0186: true only in a card-share transaction whose digest names a live view of this patient''s live link; records only under "Card and records".';
 comment on function ehr.card_share_view_context() is
@@ -2465,7 +2492,7 @@ begin
            (replaced.proowner, replaced.proacl::text, replaced.prolang, replaced.provolatile, replaced.prosecdef,
             replaced.proconfig::text, replaced.prorettype, replaced.proretset, replaced.proargnames::text,
             replaced.proallargtypes::text)
-        or md5(proc.prosrc) <> '1ee08bf8ae888475c05e2f2ecc89098e';
+        or md5(proc.prosrc) <> '2d8475932bdac2ae7b6b9feb4f300d6c';
   end if;
   if mismatch is null
      and (select pg_get_triggerdef(trigger_row.oid) from pg_trigger trigger_row
