@@ -7,6 +7,7 @@ import { LabApiService } from '../../integrations/lab-api.service';
 import { type LabOwnProgress, OWN_PROGRESS_BATCH, type PharmacyOwnProgress,
   WorkItemProgressService } from '../../integrations/work-item-progress.service';
 import { emergencyAllergies, type EmergencyAllergies } from '../allergies/allergy-reader';
+import { lagosCalendarDate } from '../encounters/lagos-day';
 import { OrderRouteReader, summariesByRowPatient } from '../order-routes/order-route-reader';
 import { type OrderRouteSummary, withOrderRoute } from '../order-routes/order-route.mapping';
 import { calendarDate } from '../shared/calendar-date';
@@ -14,6 +15,7 @@ import { ClinicalRepository } from '../shared/clinical.repository';
 import { chartRecordIds, LINKED_RECORD_IDS_SQL, linkedRecordIds, linkedSql,
   mergedReadDetails } from '../shared/patient-record-ids';
 import { type LatestVitals, readLatestVitals } from '../vitals/vitals.service';
+import { type DurationUnit, durationUnit, prescribedTime, type PrescribedTime } from './prescribed-time';
 
 /*
  * EHR-C4 (Akos P1-1, N-11): GET ehr/patients/:patientId/chart-summary. One
@@ -72,7 +74,8 @@ export const EMERGENCY_SECTIONS: readonly ChartSection[] = ['allergies', 'recent
 export const CHART_LIMITS = Object.freeze({
   recentVisits: 10,
   problems: 50,
-  medications: 50,
+  /** One pharmacy progress call asks about 100 ids. */
+  medications: 100,
   /** Those still waiting for a result, of the openLabRequestsRead newest active or on-hold ones. */
   openLabRequests: 50,
   /** As many as two progress calls (100 ids each) can ask about. */
@@ -113,16 +116,24 @@ interface ProblemRow extends QueryResultRow, FromMergedRecord {
   id: string; encounterId: string; codeSystem: string | null; code: string | null; display: string; clinicalStatus: string;
   verificationStatus: string; onsetAt: Date | null; notes: string | null; createdAt: Date;
 }
-/** A current medicine as the summary answers it (dates as YYYY-MM-DD). */
+/** A current medicine as its row says (dates as YYYY-MM-DD). */
 export interface Medication extends FromMergedRecord {
   id: string; encounterId: string; medicationCodeSystem: string | null; medicationCode: string | null;
   medicationDisplay: string; doseQuantity: string | null; doseUnit: string | null; routeCode: string | null;
   frequency: string; instructions: string; startsOn: string | null; endsOn: string | null;
   status: 'active' | 'on_hold'; createdAt: Date;
+  /** The length as it was prescribed (0125): both null when none was recorded. */
+  durationValue: number | null; durationUnit: DurationUnit | null;
+  /** How many more times it may be dispensed (0154); 0 when nothing was said. */
+  refillsAllowed: number;
 }
-interface MedicationRow extends QueryResultRow, Omit<Medication, 'startsOn' | 'endsOn'> {
+/** With the time of the row's last change, which prescribedTimePassed is counted with; the answer does not carry it. */
+type ReadMedication = Medication & { updatedAt: Date };
+interface MedicationRow extends QueryResultRow, Omit<ReadMedication, 'startsOn' | 'endsOn'> {
   startsOn: Date | string | null; endsOn: Date | string | null;
 }
+/** A current medicine as the summary answers it. */
+export type ChartMedication = Medication & { ownProgress: PharmacyOwnProgress } & PrescribedTime;
 /** testCodeSystem and testCode are both null for a test ordered by its name only (0166). */
 interface LabRequestRow extends QueryResultRow, FromMergedRecord {
   id: string; encounterId: string; testCodeSystem: string | null; testCode: string | null; testDisplay: string;
@@ -202,7 +213,7 @@ export interface ChartSummary {
   sections: {
     demographics?: Demographics;
     problems?: ChartList<ProblemRow>;
-    medications?: ChartList<Medication & { ownProgress: PharmacyOwnProgress }>;
+    medications?: ChartList<ChartMedication>;
     allergies?: EmergencyAllergies;
     latestVitals?: LatestVitals;
     recentVisits?: ChartList<VisitRow>;
@@ -249,12 +260,18 @@ export const ACTIVE_PROBLEMS_SQL = `select d.id, d.encounter_id as "encounterId"
     and ${VISIT_NOT_IN_ERROR('d')}
   order by d.created_at desc, d.id desc limit $3`;
 
-/** Current medicines: active or on hold, not ended before today (Lagos). */
+/**
+ * Current medicines: active or on hold, not ended before today (Lagos). The length and the refills are read whether or
+ * not a prescription can be given them here (PRESCRIPTION_DISPENSING_DETAILS_ENABLED, ORD-12), since a row that has
+ * them keeps them. `updatedAt` is for prescribedTimePassed only.
+ */
 export const CURRENT_MEDICATIONS_SQL = `select p.id, p.encounter_id as "encounterId",
     p.medication_code_system as "medicationCodeSystem", p.medication_code as "medicationCode",
     p.medication_display as "medicationDisplay", p.dose_quantity as "doseQuantity", p.dose_unit as "doseUnit",
     p.route_code as "routeCode", p.frequency, p.instructions, p.starts_on as "startsOn", p.ends_on as "endsOn",
-    p.status, p.created_at as "createdAt", p.patient_id <> $1::uuid as "fromMergedRecord"
+    p.status, p.duration_value as "durationValue", p.duration_unit as "durationUnit",
+    coalesce(p.refills_allowed, 0) as "refillsAllowed", p.created_at as "createdAt", p.updated_at as "updatedAt",
+    p.patient_id <> $1::uuid as "fromMergedRecord"
   from ehr.prescriptions p
   where p.patient_id = any(${chartRecordIds(1)}) and p.facility_id = $2 and p.status in ('active', 'on_hold')
     and (p.ends_on is null or p.ends_on >= (now() at time zone 'Africa/Lagos')::date)
@@ -282,7 +299,7 @@ export const OPEN_LAB_REQUESTS_SQL = `select l.id, l.encounter_id as "encounterI
 export const MERGED_RECORDS_SQL = LINKED_RECORD_IDS_SQL;
 
 type LocalSections = Pick<ChartSummary['sections'], 'problems' | 'allergies' | 'latestVitals' | 'recentVisits'> & {
-  medications?: ChartList<Medication>;
+  medications?: ChartList<ReadMedication>;
   openLabRequests?: ChartList<RoutedLabRequest>;
 };
 
@@ -351,8 +368,11 @@ export class ChartSummaryService {
     else if (demographics) leftOut.push(demographics.leftOut);
     if (local.problems) sections.problems = local.problems;
     if (local.medications && medicationProgress) {
-      sections.medications = { ...local.medications,
-        items: local.medications.items.map((item) => ({ ...item, ownProgress: medicationProgress.get(item.id)! })) };
+      const today = lagosCalendarDate(new Date());
+      sections.medications = { ...local.medications, items: local.medications.items.map(({ updatedAt, ...item }) => {
+        const ownProgress = medicationProgress.get(item.id)!;
+        return { ...item, ownProgress, ...prescribedTime({ ...item, updatedAt }, ownProgress, today) };
+      }) };
       if ([...medicationProgress.values()].some((value) => value.status === 'unknown')) {
         leftOut.push({ section: 'medications.ownProgress', reason: 'unavailable', message: LEFT_OUT_MESSAGES.pharmacyProgress });
       }
@@ -403,7 +423,8 @@ export class ChartSummaryService {
     if (wanted.has('medications')) {
       const page = await list<MedicationRow>(CURRENT_MEDICATIONS_SQL, CHART_LIMITS.medications);
       value.medications = { ...page, items: page.items.map((row) => ({ ...row,
-        startsOn: calendarDate(row.startsOn) ?? null, endsOn: calendarDate(row.endsOn) ?? null })) };
+        startsOn: calendarDate(row.startsOn) ?? null, endsOn: calendarDate(row.endsOn) ?? null,
+        durationUnit: durationUnit(row.durationUnit) })) };
     }
     if (wanted.has('latestVitals')) value.latestVitals = await readLatestVitals(client, patientId, facilityId);
     if (wanted.has('openLabRequests')) {

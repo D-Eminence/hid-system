@@ -65,7 +65,10 @@ const problem = { id: diagnosisId, encounterId, codeSystem: 'ICD-10', code: 'B50
 const medication = { id: prescriptionId, encounterId, medicationCodeSystem: null, medicationCode: null,
   medicationDisplay: 'Fictional tablet 500 mg', doseQuantity: '1', doseUnit: 'tablet', routeCode: 'oral',
   frequency: 'twice a day', instructions: 'after food', startsOn: new Date(2026, 10, 18), endsOn: null,
-  status: 'active', createdAt: new Date('2026-11-18T08:20:00Z'), fromMergedRecord: false };
+  status: 'active', durationValue: null, durationUnit: null, refillsAllowed: 0,
+  createdAt: new Date('2026-11-18T08:20:00Z'), fromMergedRecord: false };
+/** A prescription as the list reads it, with the time of its last change (never answered). */
+const medicationRow = { ...medication, updatedAt: new Date('2026-11-18T08:20:00Z') };
 const labRequest = { id: labRequestId, encounterId, testCodeSystem: 'HID-LAB', testCode: 'MP-SMEAR',
   testDisplay: 'Malaria smear', priority: 'routine', status: 'active', specimenTypeCode: null,
   clinicalInformation: null, createdAt: new Date('2026-11-18T08:30:00Z'), fromMergedRecord: false };
@@ -111,7 +114,7 @@ function setup(options: Setup = {}) {
       ? (constant: string) => constant : ownRecordOnly;
     if (sql === reading(RECENT_VISITS_SQL) || sql === reading(EMERGENCY_VISITS_SQL)) return { rows: rows.visits ?? [visit] };
     if (sql === reading(ACTIVE_PROBLEMS_SQL)) return { rows: rows.problems ?? [problem] };
-    if (sql === reading(CURRENT_MEDICATIONS_SQL)) return { rows: rows.medications ?? [medication] };
+    if (sql === reading(CURRENT_MEDICATIONS_SQL)) return { rows: rows.medications ?? [medicationRow] };
     if (sql === reading(OPEN_LAB_REQUESTS_SQL)) return { rows: rows.labRequests ?? [labRequest] };
     if (sql === (options.linked === false ? ownRecordOnly(LATEST_VITALS_SQL) : LATEST_VITALS_SQL)) {
       return { rows: rows.vitals ?? [vitalRow] };
@@ -218,7 +221,8 @@ describe('EHR-C4 chart summary: sections by permission', () => {
     // ORD-4: the medication's ownProgress carries acceptedAt as the progress read gave it.
     expect(answer.sections.medications).toEqual({ more: false, items: [{ ...medication, startsOn: '2026-11-18',
       endsOn: null, ownProgress: { status: 'dispensed', receivedAt: '2026-11-18T09:00:00Z',
-        acceptedAt: '2026-11-18T09:02:00Z', dispensedAt: '2026-11-18T09:05:00Z', reversedAt: null } }] });
+        acceptedAt: '2026-11-18T09:02:00Z', dispensedAt: '2026-11-18T09:05:00Z', reversedAt: null },
+      prescribedTimePassed: null, countedFrom: null }] });
     expect(answer.sections.openLabRequests).toEqual({ items: [{ ...labRequest, orderRoute: null,
       ownProgress: expect.objectContaining({ status: 'received' }) }], more: false,
       finished: { items: [], count: 0, more: false }, finishedKnown: true, allRead: true });
@@ -486,10 +490,11 @@ describe('EHR-C4 chart summary: entered in error and bounded sizes', () => {
     expect(limits[ownRecordOnly(ACTIVE_PROBLEMS_SQL)]).toEqual([patientId, facilityId, CHART_LIMITS.problems + 1]);
     expect(limits[ownRecordOnly(CURRENT_MEDICATIONS_SQL)]).toEqual([patientId, facilityId, CHART_LIMITS.medications + 1]);
     expect(limits[ownRecordOnly(OPEN_LAB_REQUESTS_SQL)]).toEqual([patientId, facilityId, CHART_LIMITS.openLabRequestsRead + 1]);
-    expect(CHART_LIMITS).toEqual({ recentVisits: 10, problems: 50, medications: 50, openLabRequests: 50,
+    expect(CHART_LIMITS).toEqual({ recentVisits: 10, problems: 50, medications: 100, openLabRequests: 50,
       openLabRequestsRead: 200, finishedLabRequests: 5, allergies: 200, recentResults: 10, resultsBeingCorrected: 10 });
-    // Two calls to the laboratory at most.
+    // Two calls to the laboratory at most, and one to the pharmacy.
     expect(CHART_LIMITS.openLabRequestsRead).toBe(2 * OWN_PROGRESS_BATCH);
+    expect(CHART_LIMITS.medications).toBe(OWN_PROGRESS_BATCH);
   });
 
   it('answers the 10 newest released results, reading at most a few pages from Lab', async () => {
@@ -551,7 +556,7 @@ describe('ID-8b chart summary: records linked by a merge (MR-CHART-1)', () => {
     const { service, queries, audit } = setup({ sourcePatientIds: [sourceId], rows: {
       visits: [visit, fromSource(visit, sourceVisitId)],
       problems: [problem, fromSource(problem, '123e4567-e89b-42d3-a456-426614174304')],
-      medications: [fromSource(medication, '123e4567-e89b-42d3-a456-426614174305')],
+      medications: [fromSource(medicationRow, '123e4567-e89b-42d3-a456-426614174305')],
       labRequests: [fromSource(labRequest, '123e4567-e89b-42d3-a456-426614174306')],
       allergies: [allergyRow, { ...allergyRow, id: otherAllergy, fromMergedRecord: true }],
       vitals: [{ ...vitalRow, fromMergedRecord: true }],
@@ -613,6 +618,61 @@ describe('ID-8b chart summary: records linked by a merge (MR-CHART-1)', () => {
     expect(queries.filter((query) => /patient_id = \$1::uuid/.test(query.sql))).toHaveLength(6);
     expect(queries.some((query) => query.sql.includes('(select array['))).toBe(false);
     expect(Object.keys(answer.sections).sort()).toEqual([...CHART_SECTIONS].sort());
+  });
+});
+
+describe('Chart summary: a medicine\'s recorded length (prescribedTimePassed)', () => {
+  const at = (n: number) => `123e4567-e89b-42d3-a456-${String(426614183000 + n)}`;
+  const progress = (status: PharmacyOwnProgress['status'], dispensedAt: string | null = null): PharmacyOwnProgress =>
+    ({ status, receivedAt: null, acceptedAt: null, dispensedAt, reversedAt: null });
+  // 00:30 on 25 November in Lagos, still the 24th in UTC.
+  beforeEach(() => { jest.useFakeTimers({ now: new Date('2026-11-24T23:30:00Z'), doNotFake: ['nextTick', 'setImmediate'] }); });
+  afterEach(() => { jest.useRealTimers(); });
+  /** The medicines answered for these rows, each with this progress in the own pharmacy. */
+  const read = async (rows: Record<string, unknown>[], progressOf: (n: number) => PharmacyOwnProgress) => {
+    const s = setup({ rows: { medications: rows.map((row, n) => ({ ...medicationRow, id: at(n), ...row })) },
+      pharmacy: (items) => new Map(items.map((item) => [item.id, progressOf(Number(item.id.slice(-12)) - 426614183000)])) });
+    const answer = await s.service.read(contextFor(ROLES.doctor!), patientId);
+    return { ...s, answer, section: answer.sections.medications! };
+  };
+  const week = { durationValue: 7, durationUnit: 'day' };
+
+  it('answers the length, the refills and whether the time has passed, in the Lagos day', async () => {
+    const { section } = await read([week, { ...week, refillsAllowed: 2 }, { ...week, durationValue: 8 }, week, {}],
+      (n) => (n === 3 ? progress('received') : progress('dispensed', '2026-11-18T09:05:00Z')));
+    expect(section.items.map((item) => [item.durationValue, item.durationUnit, item.refillsAllowed,
+      item.prescribedTimePassed, item.countedFrom])).toEqual([
+      [7, 'day', 0, true, 'dispensed'], [7, 'day', 2, null, null], [8, 'day', 0, false, 'dispensed'],
+      [7, 'day', 0, null, null], [null, null, 0, null, null]]);
+  });
+
+  it('counts from the prescribing day when the own pharmacy never received it, and never takes a row out', async () => {
+    const rows = Array.from({ length: 100 }, () => week);
+    const { section, progress: asked } = await read(rows, () => progress('not_received'));
+    expect(section.items).toHaveLength(100);
+    expect(section.more).toBe(false);
+    expect(section.items.every((item) => item.status === 'active' && item.prescribedTimePassed === true
+      && item.countedFrom === 'prescribed')).toBe(true);
+    // One call to the pharmacy for all of them.
+    expect(asked.pharmacy).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not answer the time of the last change that the count uses', async () => {
+    const { section } = await read([{ ...week, updatedAt: new Date('2026-11-20T08:00:00Z') }],
+      () => progress('dispensed', '2026-11-18T09:05:00Z'));
+    expect(section.items[0]).toMatchObject({ prescribedTimePassed: false, countedFrom: 'dispensed' });
+    expect(section.items[0]).not.toHaveProperty('updatedAt');
+  });
+
+  it('says not known, and keeps the medicines, when the pharmacy cannot be reached', async () => {
+    const { section, answer } = await read([week], () => PHARMACY_PROGRESS_UNKNOWN);
+    expect(section.items[0]).toMatchObject({ durationValue: 7, prescribedTimePassed: null, countedFrom: null });
+    expect(leftOutSections(answer)).toEqual(['medications.ownProgress']);
+  });
+
+  it('answers a stored unit it does not know as null', async () => {
+    const { section } = await read([{ durationValue: 1, durationUnit: 'year' }], () => progress('not_received'));
+    expect(section.items[0]).toMatchObject({ durationUnit: null, prescribedTimePassed: null });
   });
 });
 
