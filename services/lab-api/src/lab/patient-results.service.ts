@@ -49,8 +49,9 @@ export const MARKED_READ_LIMIT = 10;
  * How long each statement of that read may run, below the pool's own 15 seconds. The chart summary gives its calls to
  * this service 5 seconds in all (LAB_WAIT_MS in ehr-api), and they begin before the statement does: the call has to
  * arrive and Identity has to answer first. So this is a little shorter. PostgreSQL then stops the read (57014): it is
- * rolled back, gives its connection back and leaves no success row. One that ends just inside its limit can still be too
- * late for the summary, and then has its success row all the same.
+ * rolled back, gives its connection back and leaves no success row, and the answer is 503 RELEASED_RESULTS_TOO_SLOW, a
+ * planned stop and no crash. One that ends just inside its limit can still be too late for the summary, and then has its
+ * success row all the same.
  */
 export const MARKED_READ_TIMEOUT_MS = 4_500;
 
@@ -595,7 +596,10 @@ export class PatientResultsService {
     await client.query("select set_config('jit','off',true)");
     // For this transaction only, as the line above.
     await client.query("select set_config('statement_timeout',$1,true)",[String(MARKED_READ_TIMEOUT_MS)]);
-    const found=(await queryChartRecords<MarkedLabRow>(client,STAFF_LAB_MARKED_QUERY,[patientId])).rows;
+    const found=(await queryChartRecords<MarkedLabRow>(client,STAFF_LAB_MARKED_QUERY,[patientId]).catch((error:unknown)=>{
+      if((error as {code?:unknown}|null)?.code!=='57014')throw error;
+      throw new DomainProblem(503,'RELEASED_RESULTS_TOO_SLOW','The released results took too long to read',undefined,{cause:error});
+    })).rows;
     const released=found.filter(row=>!row.beingCorrected),corrected=found.filter(row=>row.beingCorrected);
     const rows=[...released.slice(0,MARKED_READ_LIMIT),...corrected.slice(0,MARKED_READ_LIMIT)];
     return {rows,counts:{correctionPendingCount:rows.filter(row=>row.beingCorrected).length},page:{

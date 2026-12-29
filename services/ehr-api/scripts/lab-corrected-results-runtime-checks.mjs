@@ -486,8 +486,8 @@ export async function labCorrectedResultsRuntimeChecks({ admin, connect, passwor
       assert.deepEqual(sent.items.map(said).filter(([n]) => n === 402), [[402, null, null, null]]);
     }
 
-    // A read that is held up stops just before the chart summary stops waiting for it, and this one has no audit row that
-    // says it was read.
+    // A read that is held up stops just before the chart summary stops waiting for it, with a code of its own (a planned
+    // stop, no crash), and this one has no audit row that says it was read.
     // The limit ends with its transaction: the connection keeps its own, and a read without the value is not changed.
     const rows = [];
     const results = Object.assign(Object.create(PatientResultsService.prototype), {
@@ -507,13 +507,21 @@ export async function labCorrectedResultsRuntimeChecks({ admin, connect, passwor
     await admin.query('begin');
     await admin.query('lock table lab.results in access exclusive mode');
     const held = performance.now();
-    try { await assert.rejects(ask('marked'), { code: '57014' }); } finally { await admin.query('rollback'); }
+    try {
+      await assert.rejects(ask('marked'), (error) => {
+        assert.deepEqual([error.getStatus?.(), error.code, error.cause?.code], [503, 'RELEASED_RESULTS_TOO_SLOW', '57014']);
+        return true;
+      });
+    } finally { await admin.query('rollback'); }
     const stoppedMs = Math.round(performance.now() - held);
     assert.ok(stoppedMs >= MARKED_READ_TIMEOUT_MS && stoppedMs < MARKED_READ_TIMEOUT_MS + 2_000, `Stopped after ${stoppedMs} ms`);
     assert.deepEqual(rows, [], 'No audit row says that the results were read');
-    assert.equal((await lab.query('show statement_timeout')).rows[0].statement_timeout, '15s', 'The connection\'s own limit is back');
+    const ownLimit = async (when) => assert.equal((await lab.query('show statement_timeout')).rows[0].statement_timeout, '15s',
+      `The connection's own limit is back after ${when}`);
+    await ownLimit('a read that was stopped');
     await ask();
     assert.equal((await ask('marked')).records.length, chart.released.length + chart.corrected.length, 'The same connection reads on');
+    await ownLimit('one that ended well');
     assert.deepEqual(rows, [['success', '15s'], ['success', `${MARKED_READ_TIMEOUT_MS}ms`]], 'The limit is the marked read\'s alone');
     return { results: plan.filter((item) => item.patient === BUSY).length, newestMs: busy.ms, progressOf100Ms: progressMs };
   } finally { await lab.end(); await ehr.end(); }

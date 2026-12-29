@@ -1,3 +1,4 @@
+import {DomainProblem} from '../common/problem';
 import {MARKED_READ_TIMEOUT_MS,PatientResultsService,PATIENT_SELF_LAB_QUERY,STAFF_LAB_MARKED_QUERY,STAFF_LAB_QUERY} from './patient-results.service';
 jest.mock('@hid/api-client',()=>({IdentityApiClient:jest.fn().mockImplementation(()=>({authorizePatientSelf:authorize,authorizeStaffRecordRead:authorizeStaff})),IdentityApiProblem:class extends Error{}}));
 jest.mock('../config/environment',()=>({getEnvironment:()=>({IDENTITY_API_URL:'https://identity.example.test'})}));
@@ -156,13 +157,25 @@ describe('the newest released results, and the ones being corrected marked',()=>
   // A little less than the 5 seconds that the chart summary waits for all its calls to this service.
   expect([MARKED_READ_TIMEOUT_MS,s.query.mock.calls[1]![1]]).toEqual([4500,['4500']]);
  });
- it('passes on that the time ran out: no page, and no audit row that says it was read',async()=>{
-  const stopped=Object.assign(new Error('canceling statement due to statement timeout'),{code:'57014'});
+ /** The marked read, or the one without the option, that PostgreSQL ends with this SQL state. */
+ async function ended(code:string,corrections?:string) {
+  const stopped=Object.assign(new Error('synthetic driver text'),{code});
   const s=markedSetup([]);
-  s.query.mockImplementation(async(sql:string)=>{if(sql===STAFF_LAB_MARKED_QUERY)throw stopped;return {rows:[]};});
-  await expect(s.service.readStaff(s.request,'patient-a','','marked')).rejects.toBe(stopped);
+  s.query.mockImplementation(async(sql:string)=>{if(/^with chart/.test(sql))throw stopped;return {rows:[]};});
+  const answer:unknown=await s.service.readStaff(s.request,'patient-a','',corrections).then(()=>'a page',(error:unknown)=>error);
   expect(s.reads()).toHaveLength(1);
   expect(s.audit.recordWithClient).not.toHaveBeenCalled();
+  return {answer,stopped};
+ }
+ it('says that the time ran out, with the error as its cause: no page, and no audit row that says it was read',async()=>{
+  const {answer,stopped}=await ended('57014','marked');
+  expect(answer).toBeInstanceOf(DomainProblem);
+  const problem=answer as DomainProblem;
+  expect([problem.getStatus(),problem.code,problem.cause]).toEqual([503,'RELEASED_RESULTS_TOO_SLOW',stopped]);
+ });
+ it.each([['42501','marked'],['08006','marked'],['57014',undefined]])('passes on every other failure as it is (%s, corrections=%s)',async(code,corrections)=>{
+  const {answer,stopped}=await ended(code,corrections);
+  expect(answer).toBe(stopped);
  });
  it('says marked, and counts none, when no result is being corrected: none is then known',async()=>{
   const s=markedSetup([released(1)]);

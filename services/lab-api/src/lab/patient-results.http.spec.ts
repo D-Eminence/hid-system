@@ -166,15 +166,17 @@ describe('The staff chat\'s results read: a :patientId that is no patient, or no
     expect(statements.filter((sql) => sql.startsWith('with chart'))).toEqual([corrections ? STAFF_LAB_MARKED_QUERY : STAFF_LAB_QUERY]);
   });
 
-  it('answers a marked read that ran out of time 500 with nothing of the statement, and its one row says failure', async () => {
+  it('answers a marked read that ran out of time 503 with a code of its own and nothing of the statement; its one row says failure', async () => {
     authorize.mockResolvedValue({ allowed: true, breakGlass: false, patientId: knownPatient, facilityId,
       membershipId: member.facilities[0]!.membershipId } as never);
     database.withTransaction.mockImplementation(async (_context: unknown, work: (client: unknown) => unknown) => work({
       query: async (sql: string) => { if (sql === STAFF_LAB_MARKED_QUERY) throw databaseError('57014'); return { rows: [] }; } }));
     const response = await read(knownPatient, true, 'corrections=marked');
     expect([response.status, response.body.code, response.body.detail])
-      .toEqual([500, 'INTERNAL_ERROR', 'The service could not complete the request.']);
+      .toEqual([503, 'RELEASED_RESULTS_TOO_SLOW', 'The service could not complete the request.']);
     expect(JSON.stringify(response.body)).not.toMatch(/57014|synthetic driver text/);
+    // A planned stop: the log has the SQL state, and no crash report goes out.
+    expect(Logger.prototype.warn).toHaveBeenCalledWith(expect.objectContaining({ sqlState: '57014', code: 'RELEASED_RESULTS_TOO_SLOW' }));
     expect(rows).toEqual([expect.objectContaining({ patientId: knownPatient, action, outcome: 'failure' })]);
   });
 
