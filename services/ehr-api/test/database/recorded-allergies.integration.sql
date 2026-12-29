@@ -56,18 +56,21 @@ end $$;
 -- The patient's own allergies, exactly as ehr-api reads them. A plain SQL function (not SECURITY DEFINER), so it
 -- runs as the caller: hid_ehr_api_runtime under forced row-level security.
 create function pg_temp.patient_own_allergies(uuid)
-returns table (own_allergies text, own_updated_at timestamptz, own_old_health_id boolean, own_readable boolean)
+returns table (own_allergies text, own_updated_at timestamptz, own_old_health_id boolean, own_old_entries text[], own_readable boolean)
 language sql as $$
-  select own.allergies, own.updated_at, own.old_health_id,
+  select own.allergies, own.updated_at, own.old_health_id, own.old_entries,
       ehr.imported_record_read_context($1) as readable
     from (select 1) one left join (
-      select allergies, updated_at, false as old_health_id
+      select allergies, updated_at, false as old_health_id, null::text[] as old_entries
         from ehr.patient_reported_health_profiles where patient_id = $1
       union all
       select case jsonb_typeof(clinical_payload -> 'allergies')
           when 'array' then (select string_agg(item.value, ', ' order by item.place)
             from jsonb_array_elements_text(clinical_payload -> 'allergies') with ordinality item(value, place))
-          else clinical_payload ->> 'allergies' end, source_updated_at, true
+          else clinical_payload ->> 'allergies' end, source_updated_at, true,
+        case jsonb_typeof(clinical_payload -> 'allergies')
+          when 'array' then (select array_agg(item.value order by item.place) filter (where item.value is not null)
+            from jsonb_array_elements_text(clinical_payload -> 'allergies') with ordinality item(value, place)) end
         from ehr.imported_patient_health_profiles where patient_id = $1
          and not exists (select 1 from ehr.patient_reported_health_profiles where patient_id = $1)
     ) own on true
@@ -658,8 +661,8 @@ end $$;
 reset role;
 rollback to savepoint unreadable;
 
--- 8g. The other forms an old answer may have: a list as its items in order; null, or no such field, no text; anything
--- else as it is written. The rows are changed with the table's own trigger off (an imported row never changes).
+-- 8g. The other forms an old answer may have: a list as its items in order, together and one by one; null, or no such field,
+-- no text; anything else as it is written. The rows are changed with the table's own trigger off (an imported row never changes).
 create function pg_temp.old_form(payload jsonb) returns text language plpgsql as $$
 declare answer text;
 begin
@@ -670,17 +673,18 @@ begin
   set local role hid_ehr_api_runtime;
   perform pg_temp.as_staff('staff:a124-doctor', 'a124f000-0000-4000-8000-000000000001',
     'a124d000-0000-4000-8000-000000000002', 'direct-care', 'a124-own-0005');
-  answer := pg_temp.own_words('a124b000-0000-4000-8000-000000000003');
+  answer := pg_temp.own_words('a124b000-0000-4000-8000-000000000003') || coalesce(' ' || (select to_json(own_old_entries)::text
+    from pg_temp.patient_own_allergies('a124b000-0000-4000-8000-000000000003')), '');
   reset role;
   return answer;
 end $$;
 do $$
 declare answer text;
 begin
-  answer := concat_ws(' | ', pg_temp.old_form('{"allergies": ["Septrin", null, "Groundnuts"]}'),
+  answer := concat_ws(' | ', pg_temp.old_form('{"allergies": ["Septrin", null, "Groundnuts, eggs"]}'),
     pg_temp.old_form('{"allergies": []}'), pg_temp.old_form('{"allergies": null}'), pg_temp.old_form('{}'),
     pg_temp.old_form('{"allergies": {"drug": "Septrin"}}'), pg_temp.old_form('{"allergies": "Septrin"}'));
-  if answer <> 'old: Septrin, Groundnuts | old: (none) | old: (none) | old: (none) | old: {"drug": "Septrin"} | old: Septrin' then
+  if answer <> 'old: Septrin, Groundnuts, eggs ["Septrin","Groundnuts, eggs"] | old: (none) | old: (none) | old: (none) | old: {"drug": "Septrin"} | old: Septrin' then
     raise exception '8g: %', answer;
   end if;
 end $$;

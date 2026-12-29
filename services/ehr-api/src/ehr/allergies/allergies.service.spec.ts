@@ -751,6 +751,18 @@ describe('the patient\'s own allergies until their first save: what their old He
       expect((await patientReportedAllergies(client as never, patientId)).text).toBe(text);
     });
 
+  it('quotes the entry of an old list that matched, and never shows the entries on their own', async () => {
+    const list = ['Dust makes me sneeze', 'Penicillin: rash, vomiting', 'cat hair'];
+    const { client, allergies } = services([/imported_patient_health_profiles/, [{ allergies: list.join(', '), updated_at: kept,
+      old_health_id: true, old_entries: list, readable: true }]]);
+    const check = await allergies.check(context, patientId, { medicationDisplay: 'Amoxicillin 500 mg' });
+    expect(JSON.stringify(check)).toContain('The whole line: “Penicillin: rash, vomiting”.');
+    expect(JSON.stringify(check)).not.toContain('cat hair');
+    const shown = { allergies: list.join(', '), updatedAt: kept, fromOldHealthId: true };
+    expect((await allergies.list(context, patientId, false)).patientReported).toEqual(shown);
+    expect((await emergencyAllergies(client as never, patientId, facilityId)).patientReported).toEqual({ source: 'patient_reported', ...shown });
+  });
+
   it('leaves the patient\'s own saved "None" as they wrote it', async () => {
     const { client } = services(own('None', false));
     expect(await patientReportedAllergies(client as never, patientId))

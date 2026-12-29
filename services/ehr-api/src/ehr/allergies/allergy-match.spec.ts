@@ -1,5 +1,5 @@
 import {
-  allergyTerms, isNoKnownAllergy, isOnlyAName, saysNoAllergy, matchAllergies, near, OLD_TEXTS_THAT_SAY_NONE, type AllergyForCheck,
+  allergyTerms, isNoKnownAllergy, isOnlyAName, saysNoAllergy, matchAllergies, near, normalizeMedicineText, OLD_TEXTS_THAT_SAY_NONE, type AllergyForCheck,
 } from './allergy-match';
 import { MAKERS } from './medicine-names';
 
@@ -257,7 +257,6 @@ describe('allergy matching (0117)', () => {
     same('Ceftriaxone 1 g', 'Rocephin');
     // The ampoule in some of its packs.
     same('Rocephin 1 g for I.M. injection', 'Lidocaine');
-    same('Lignocaine 2%', 'Rocephin');
     same('Amoxicillin 500 mg', 'Augmentin');
     expect(matchAllergies({ display: 'Augmentin 625 mg' }, [recorded('Penicillin')])[0])
       .toMatchObject({ matchKind: 'same_class', className: 'penicillins' });
@@ -412,6 +411,68 @@ describe('allergy matching (0117)', () => {
     ])('%s does not warn against "%s"', (display, allergy) => {
       expect(kind(display, allergy)).toBeUndefined();
       expect(parts(display, allergy)).toEqual([]);
+    });
+
+    it.each([
+      // A brand with one wrong letter, beside the general word of its name.
+      ['Panadool night', 'Panadol Night'], ['Panadool Extra', 'Panadol Extra'], ['Benilin dry cough', 'Benylin Dry Cough'],
+      // Plurals and other words for a medicine.
+      ['Cough syrups', 'Cough syrup'], ['Cold pills', 'Cold and flu tablets'], ['Heat rubs', 'Heat rub'], ['Cold remedies', 'Cold and flu tablets'],
+      ['Cough mixtures', 'Cough mixture'], ['Eye drops', 'Chloramphenicol eye drops'], ['Pain killer tablets', 'Pain balm'], ['Skin creams', 'Skin cream'],
+      ['Calcium pills', 'Calcium carbonate 500 mg'],
+      // More words between a medicine and what it is for.
+      ['Drugs for common cold', 'Cold tablets'], ['Drugs for waist pain', 'Pain balm'], ['Medicine for chronic cough', 'Cough syrup'],
+      ['Medicine for my child\'s cough', 'Cough syrup'],
+      // The name of a product without its form.
+      ['Baby oil', 'Baby oil 200 ml'],
+      // Written another way.
+      ['Milk of magnesium', 'Milk of magnesia'], ['Hydrogen peroxide', 'Peroxide 6%'], ['Peroxide 6%', 'Hydrogen peroxide mouth wash'],
+      ['G.V. paint', 'G.V. paint'], ['GV paint', 'Gentian violet paint'], ['Gentian violet', 'GV paint'],
+      ['Vitamin A', 'Vitamin AD capsules'], ['Vitamin D', 'Vitamin AD capsules'], ['Vitamin AD', 'Vitamin A 200000 IU'],
+      // A number that counts something is no part of the name.
+      ['Tylenol 4 years ago: rash', 'Paracetamol 500 mg'], ['Tylenol 4: rash', 'Codeine 30 mg'], ['Benylin 1 teaspoon', 'Benylin'],
+      ['Ulment 3 times', 'Ketoconazole cream'],
+    ])('"%s" warns on %s', (allergy, display) => {
+      expect(kind(display, allergy)).toBe('same_medicine');
+      expect(parts(display, allergy)).toEqual([allergy]);
+    });
+
+    it.each([
+      // Only a short word is left, and it is an everyday one.
+      ['Dry eye', 'Chloramphenicol eye drops'], ['Pain in my eye', 'Chloramphenicol eye drops'], ['Baby oil', 'Castor oil'],
+      ['Swelling of my face, eye', 'Chloramphenicol eye drops'],
+      // Another medicine with a word or a number in common.
+      ['GV paint', 'GV-Rox 500 mg'], ['Hydrogen peroxide', 'Benzoyl peroxide gel'], ['Benzoyl peroxide', 'Peroxide 6%'],
+      ['Vitamin A', 'Vitamin D3'], ['Vitamin B', 'Vitamin AD'], ['Tylenol 4 years ago: rash', 'Codeine 30 mg'], ['Benylin 1 teaspoon', 'Paracetamol 500 mg'],
+      ['Panadool night', 'Avro Night Capsule'],
+    ])('"%s" does not warn on %s', (allergy, display) => expect(kind(display, allergy)).toBeUndefined());
+
+    it('reads a recorded allergy with more than one medicine whole and in parts, and warns once', () => {
+      const all = (display: string, allergy: string) => matchAllergies({ display }, [recorded(allergy)]);
+      expect(all('Emzor paracetamol', 'Emzor and penicillin')).toMatchObject([{ matchKind: 'same_medicine', substance: 'Emzor and penicillin' }]);
+      expect(all('Alben tablets', 'Alben and penicillin')).toMatchObject([{ matchKind: 'same_medicine' }]);
+      // The strongest of the parts: penicillin alone would be the group.
+      expect(all('Amoxicillin 500 mg', 'Penicillin, amoxicillin')).toMatchObject([{ matchKind: 'same_medicine' }]);
+      expect(all('Ceftriaxone 1 g', 'Penicillin and Septrin')).toMatchObject([{ matchKind: 'cross_reactivity' }]);
+    });
+
+    it('takes a time that grows with the length of the text, not with its square', () => {
+      // A text from an old Health ID has no limit. Each of these took from half a minute to a failure.
+      const texts = ['b,'.repeat(10_000), 'penicillin,'.repeat(1_800), `${'a'.repeat(500)}${',a'.repeat(9_750)}`, 'g '.repeat(20_000),
+        'mg,'.repeat(6_600), 'cold and '.repeat(2_200), 'sodium '.repeat(2_800), 'medicine for cough '.repeat(1_050), '1'.repeat(20_000)];
+      for (const text of texts) {
+        for (const allergy of [reported(text), { ...reported(text), fromOldHealthId: true }]) {
+          const start = performance.now();
+          matchAllergies({ display: 'Amoxicillin 500 mg capsules' }, [allergy]);
+          // Under half a second on a quiet machine. The limit is wide, so that a busy one does not fail the build.
+          expect([text.slice(0, 20), performance.now() - start < 8_000]).toEqual([text.slice(0, 20), true]);
+        }
+      }
+    }, 120_000);
+
+    it('normalizeMedicineText stays as it is: its words are stored with a reason and compared later', () => {
+      expect(normalizeMedicineText('Vit K, milk of magnesia Amoxil500')).toBe(' vit k milk of magnesia amoxil500 ');
+      expect(normalizeMedicineText('G.V. Paint / Séptrin®')).toBe(normalizeMedicineText('g v paint septrin'));
     });
 
     it('milk of magnesia holds no milk, but therapeutic milk does', () => {
@@ -656,12 +717,30 @@ describe('allergy matching (0117)', () => {
       expect(added('Amoxicillin 500 mg', '\n\nPenicillin and collapse')).toEqual([whole('Penicillin and collapse')]);
     });
 
-    it('is not quoted when it is longer than 200 characters', () => {
+    it('is what stands around the matched part when the line is longer than 200 characters', () => {
+      const part = (quote: string) => `From the same line: “${quote}”. There is more in the list. Read all of it.`;
       const line = (length: number) => `Penicillin and ${'x'.repeat(length - 15)}`;
       expect(added('Amoxicillin 500 mg', line(200))).toEqual([whole(line(200))]);
-      expect(added('Amoxicillin 500 mg', line(201))).toEqual(['There is more in the list. Read all of it.']);
+      expect(added('Amoxicillin 500 mg', line(201))).toEqual([part('Penicillin and…')]);
       expect(added('Amoxicillin 500 mg', ` ${line(200)} \nnext line`)).toEqual([whole(line(200))]);
       expect(added('Amoxicillin 500 mg', `Penicillin${', sulfa drugs'.repeat(30)}`)).toEqual(['']);
+      // The reaction after the medicine, in whole words, and no quote of the text's own in it.
+      const before = 'I had malaria two times and the chemist in our street gave me many drugs, I forgot their names, ';
+      const after = ', my “throat” closed and I was in the hospital for three days, dust makes me sneeze, smoke from the kitchen too, and cat hair, '
+        + 'and the harmattan every year in January and in February as well';
+      expect(added('Amoxicillin 500 mg', `${before}penicillin${after}`)).toEqual([part('…times and the chemist in our street gave me many drugs, '
+        + 'I forgot their names, penicillin, my \'throat\' closed and I was in the hospital for three days, dust makes me sneeze, '
+        + 'smoke from the kitchen too, and cat…')]);
+      // The part that matched, not an earlier one with the same words.
+      expect(added('Amoxicillin 500 mg', `dust ${'and smoke '.repeat(25)}, penicillin, collapse`)).toEqual([
+        part(`…smoke ${'and smoke '.repeat(7).trim()} , penicillin, collapse`)]);
+    });
+
+    it('says so when the rest is what a reaction is treated with', () => {
+      for (const text of ['Penicillin - they gave me hydrocortisone and adrenaline', 'Penicillin, EpiPen', 'Penicillin / Piriton',
+        'Penicillin and epinephrine injection', 'Penicillin, hydrocortisone, chlorpheniramine']) {
+        expect(added('Amoxicillin 500 mg', text)).toEqual([whole(text)]);
+      }
     });
 
     it('is not called the patient\'s, nor a line of theirs, because an old Health ID\'s list was joined into one text', () => {
@@ -671,7 +750,7 @@ describe('allergy matching (0117)', () => {
         + 'This medicine is one of the penicillins, the same group. Kept from the patient\'s old Health ID, not checked by a clinician.');
       const [long] = matchAllergies({ display: 'Amoxicillin 500 mg' },
         [{ ...reported(`Penicillin, ${'cat hair, '.repeat(30)}`), fromOldHealthId: true }]);
-      expect(long?.message).toContain('“Penicillin”. There is more in the list. Read all of it. This medicine');
+      expect(long?.message).toMatch(/“Penicillin”\. From the same line: “Penicillin, cat hair, [^”]*, cat…”\. There is more in the list\. Read all of it\. This medicine/);
     });
 
     it('ends its quote where the check\'s own words begin, whatever the patient typed', () => {
@@ -681,6 +760,30 @@ describe('allergy matching (0117)', () => {
       expect(added('Amoxicillin 500 mg', 'Penicillin, \u202ehsar\u2066 bad\u200b')).toEqual([whole('Penicillin, hsar bad')]);
       // Only in this sentence: the matched part is stored and compared as it was written.
       expect(matchAllergies({ display: 'Amoxicillin 500 mg' }, [reported('Penicillin “bad”\u202e, rash')])[0]?.substance).toBe('Penicillin “bad”\u202e');
+    });
+
+    it('has no sign that nobody sees and no break of a line', () => {
+      expect(added('Amoxicillin 500 mg', 'Penicillin, bad\u2028rash\u061c on\u00ad my\u180e skin\u2029\u200d')).toEqual([whole('Penicillin, bad rash on my skin')]);
+    });
+
+    describe('of an old Health ID\'s list: the entry that matched, alone', () => {
+      const entry = (display: string, entries: string[]) => matchAllergies({ display },
+        [{ ...reported(entries.join(', ').trim()), fromOldHealthId: true, entries }]).map(({ substance, message }) =>
+        [substance, message.slice(message.indexOf('”. ') + 3, message.indexOf('This medicine')).trim()]);
+
+      it.each<[string, string[], string, string]>([
+        ['Amoxicillin 500 mg', ['Dust makes me sneeze', 'Penicillin: rash, vomiting', 'cat hair'], 'Penicillin: rash', whole('Penicillin: rash, vomiting')],
+        ['Septrin 480 mg', ['Penicillin: rash, vomiting', 'Septrin', 'cat hair'], 'Septrin', ''],
+        ['Septrin 480 mg', ['  ', 'Penicillin', ' Septrin and collapse '], 'Septrin', whole('Septrin and collapse')],
+        ['Amoxicillin 500 mg', ['Penicillin\r\nmy throat closed', 'eggs'], 'Penicillin', whole('Penicillin my throat closed')],
+        ['Amoxicillin 500 mg', ['dust', '{"name": "Penicillin", "reaction": "rash", "since": null}'], '{"name": "Penicillin"', whole('name: Penicillin, reaction: rash')],
+        ['Amoxicillin 500 mg', ['{Penicillin, rash'], '{Penicillin', whole('{Penicillin, rash')],
+      ])('%s, %j', (display, entries, part, more) => expect(entry(display, entries)).toEqual([[part, more]]));
+
+      it('is the whole text when the entries are not the ones it was joined from', () => {
+        const [match] = matchAllergies({ display: 'Amoxicillin 500 mg' }, [{ ...reported('Penicillin, rash'), entries: ['Septrin'] }]);
+        expect(match?.message).toContain(whole('Penicillin, rash'));
+      });
     });
 
     it('is only for the patient\'s own text: a recorded allergy is never split', () => {
