@@ -887,6 +887,9 @@ limits and Activity entries are in `docs/INTERFACE_CONTRACT.md` section 59. The 
   The audit row names the link and the block, not the address.
 - **Undo.** There is none to run: the read policies are false outside a card view, which no older image opens, and the
   tables hold the patients' own sharing history. Dropping them would be a new migration the owner signs.
+  If the owner ever signs 0175's undo after 0182, its step that puts 0138's access log back is not run as 0175's header
+  says it: that would take the card links' and the marks' entries away. 0175's two merge kinds are taken out of 0182's
+  body instead.
 
 ## 0183: photos and files on the records patients add (release set, busy, switch-off)
 
