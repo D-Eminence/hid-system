@@ -423,12 +423,18 @@ key) every route below answers 404, as an Identity before 0095 does.
   level: 'view_only'|'clinical_review'|'clinical_collaboration', duration:
   '24h'|'7d'|'30d'|'until_revoked' }`: 201 `{ consentGrantId, membershipId,
   scope, level, duration, startsAt, expiresAt, clinicianName, facilityName,
-  replacedConsentGrantId, replayed: false }` (200 with `replayed: true` for a
-  replay); 403 `PATIENT_RECENT_AUTH_REQUIRED` (sign-in older than 10 minutes),
+  replacedConsentGrantId, replayed: false, emailsClinician }` (200 with
+  `replayed: true` for a replay); 403 `PATIENT_RECENT_AUTH_REQUIRED` (sign-in
+  older than 10 minutes),
   `PATIENT_RECENT_RECOVERY_HOLD`; 404 `SHARE_PROVIDER_UNAVAILABLE`; 409
   `IDEMPOTENCY_KEY_REUSED`; 429 `SHARE_CREATE_LIMITED` (20 a day). The
-  clinician is emailed (`share-received`, no patient name or Health ID). A
-  share is ended with `POST /identity/me/consent-grants/:grantId/revoke`.
+  clinician is emailed (`share-received`, no patient name or Health ID) when
+  their account has a verified email. `emailsClinician` says so: true, the
+  email is being sent (not that it arrived); false, nothing is sent; null on a
+  replay, which sends nothing itself: the first answer said it. A screen that
+  finds no such field (an older identity-api) or null says nothing about an
+  email. A share is ended with
+  `POST /identity/me/consent-grants/:grantId/revoke`.
 - `GET /api/v1/identity/me/access-history`: each item gains `shareLevel`,
   `shareDuration` and `clinicianName`, null unless the grant came from a share
   or a confirmed invitation.
@@ -456,7 +462,8 @@ key) every route below answers 404, as an Identity before 0095 does.
 - `POST /api/v1/identity/me/share-invitations/:invitationId/confirm`: 201 `{
   invitationId, status: 'confirmed', consentGrantId, scope, level, duration,
   startsAt, expiresAt, clinicianName, facilityName, replacedConsentGrantId,
-  replayed }` (200 on a repeat); 403 as `shares`; 404
+  replayed, emailsClinician }` (200 on a repeat; `emailsClinician` as `shares`);
+  403 as `shares`; 404
   `SHARE_INVITATION_NOT_FOUND`; 409 `SHARE_INVITATION_NOT_ACCEPTED`,
   `SHARE_PROVIDER_UNAVAILABLE`.
 - Staff `GET /api/v1/identity/shared-with-me`: 200 `{ items: [{
