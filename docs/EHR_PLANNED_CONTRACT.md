@@ -5150,7 +5150,7 @@ The words are given exactly as sent, with no added full stop where lab-api sends
 | 404 | `RESULT_NOT_FOUND` | The result was not found | not a result this facility can see (a formerly joined record's, once the merge is undone, included), or a withdrawal of a version that was never released |
 | 409 | `RESULT_VERSION_CHANGED` | The result has a newer version; reload it | reload and ask again |
 | 409 | `RESULT_NOT_RELEASED` | This version of the result is not released | a version newer than the last released (or reported) one |
-| 409 | `RESULT_ENTERED_IN_ERROR` | This result was entered in error | the version, or a later one, was entered in error, also since a mark that is sent again: reload |
+| 409 | `RESULT_ENTERED_IN_ERROR` | This result was entered in error | the version, or a later one, was entered in error, also since a mark that is sent again; asked before the two answers on the version above: reload |
 | 409 | `RESULT_NOT_DISCUSSED` | This result is not marked as discussed | nothing to withdraw |
 | 409 | `RESULT_DISCUSSION_CHANGED` | The mark on this result was changed after this request; reload it | reload |
 | 503 | `LAB_SERVICE_UNAVAILABLE` | The service could not complete the request. | the list before 0180 is applied (marks and withdrawals then answer 403 `PERMISSION_DENIED`), a list page that takes longer than 15 s (a very long history, most of it corrected), or the Lab service failed |

@@ -2269,6 +2269,27 @@ set local session_replication_role = origin;
 select pg_temp.expect('R14f2 a later version entered in error: the replay of the v1 mark is refused so too',
   'P0001 RESULT_ENTERED_IN_ERROR',
   pg_temp.lrd_try('hid_lab_runtime', pg_temp.mark(11, 1, 'lrd-key-0016-record', repeat('c', 64)), false));
+-- A first mark (a new key) answers the same, of a version already marked (11) or never marked (14; 15 routed, at the
+-- facility that ordered it and at the one that performed it), and of the later version itself: never "a newer version".
+set local session_replication_role = replica;
+select pg_temp.lrd_release(14, 2), pg_temp.lrd_void(14, 2), pg_temp.lrd_release(15, 2), pg_temp.lrd_void(15, 2),
+       pg_temp.lrd_report(15, 'released', 2), pg_temp.lrd_report(15, 'entered_in_error', 2);
+set local session_replication_role = origin;
+create temporary table lrd_first (seq serial, answer text) on commit drop;
+insert into lrd_first (answer) select n || ' v' || v || ' ' || pg_temp.lrd_try('hid_lab_runtime',
+    pg_temp.mark(n, v, 'lrd-key-0035-record', repeat('c', 64)), false)
+  from (values (11, 1), (11, 2), (14, 1), (14, 2), (15, 1), (15, 2)) asked(n, v);
+select pg_temp.as_staff(10);
+insert into lrd_first (answer) select 'performing 15 v' || v || ' ' || pg_temp.lrd_try('hid_lab_runtime',
+    pg_temp.mark(15, v, 'lrd-key-0035-record', repeat('c', 64)), false)
+  from (values (1), (2)) asked(v);
+select pg_temp.as_staff(1);
+select pg_temp.expect('R14f3 a later version released and entered in error: a first mark is refused as the repeat is, '
+  || 'whichever version it names and at both facilities',
+  '11 v1 P0001 RESULT_ENTERED_IN_ERROR | 11 v2 P0001 RESULT_ENTERED_IN_ERROR | 14 v1 P0001 RESULT_ENTERED_IN_ERROR | '
+  || '14 v2 P0001 RESULT_ENTERED_IN_ERROR | 15 v1 P0001 RESULT_ENTERED_IN_ERROR | 15 v2 P0001 RESULT_ENTERED_IN_ERROR | '
+  || 'performing 15 v1 P0001 RESULT_ENTERED_IN_ERROR | performing 15 v2 P0001 RESULT_ENTERED_IN_ERROR',
+  (select string_agg(answer, ' | ' order by seq) from lrd_first));
 rollback to savepoint in_error;
 select pg_temp.lrd_try('hid_lab_runtime', pg_temp.lrd_q(pg_temp.withdraw(11, 1, 'marked_in_error',
   'Fictional withdrawal reason of result eleven', 'lrd-key-0121-withdraw', repeat('d', 64)), '(2,withdrawn,t,f)'),
