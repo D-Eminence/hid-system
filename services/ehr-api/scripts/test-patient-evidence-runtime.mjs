@@ -823,6 +823,24 @@ try {
   // The origin is outside the content and hash, so saved bindings and stored vectors stay current.
   const scanned=snapshot.records.find(r=>r.id===scannedNote);
   assert.ok(!scanned.content.includes('scanned_paper')&&!('originHint' in scanned));
+  // Records the patient added (0185): 2,500 of them, more than a read takes in all. They are read last, so the
+  // prescriptions and vitals stay; a withdrawn one and another patient's never come. Written as the disposable
+  // cluster's superuser with triggers off: a patient adds at most 30 a day.
+  await preparedBatch(admin,`begin;set local session_replication_role=replica;
+    insert into ehr.patient_entries(id,patient_id,kind,title,occurred_on,created_by_account_id,request_sha256)
+    select md5('synthetic-added-'||n)::uuid,$1,'other','Synthetic added record '||n,date '2015-01-01'+n,$2,repeat('a',64) from generate_series(1,2500) n;
+    insert into ehr.patient_entries(id,patient_id,kind,title,occurred_on,created_by_account_id,request_sha256,status,withdrawn_at,row_version)
+    values('00000000-0000-4000-8000-000000000001',$1,'other','Synthetic withdrawn record',date '2015-01-01',$2,repeat('a',64),'withdrawn',clock_timestamp(),2);
+    insert into ehr.patient_entries(id,patient_id,kind,title,occurred_on,created_by_account_id,request_sha256)
+    values('00000000-0000-4000-8000-000000000002',$3,'other','Synthetic record of another patient',date '2015-01-01',$4,repeat('a',64));commit;`,[a,accountA,b,accountB]);
+  const before=snapshot.records.filter(r=>r.kind!=='profile').map(r=>[r.kind,r.id,r.hash]);
+  snapshot=await evidence.snapshot(request);
+  const read=snapshot.records.filter(r=>r.kind!=='profile');
+  assert.deepEqual(read.slice(0,before.length).map(r=>[r.kind,r.id,r.hash]),before,'The other records come first, all of them, unchanged');
+  for(const kind of ['prescription','vital'])assert.ok(before.some(([k])=>k===kind),kind+' read beside 2,500 added records');
+  const addedRecords=read.slice(before.length);
+  assert.ok(addedRecords.length>1900&&addedRecords.every(r=>r.kind==='patient_entry'&&r.title.startsWith('Synthetic added record ')),'Then the active records this patient added');
+  assert.equal(snapshot.coverage.complete,false,'Some added records did not fit, and the coverage says so');
   const {staffChatRuntimeChecks}=await import('./staff-chat-runtime-checks.mjs');
   await staffChatRuntimeChecks({admin,runtime,patientA:a,patientB:b,staffAccount});
   // A busy laboratory's work list: over 1,000 work items, read as lab-api reads it, within its 15-second limit.
@@ -835,7 +853,7 @@ try {
   console.log(JSON.stringify({passed:true,restricted_login:true,legacy_checks:15,labWorkList,labResultHold,
     evidence_checks:['typed imports','patient-reported provenance','draft exclusion','cross-patient vectors','restricted Lab released results',
       'Lab results from finished visits only','discussed mark on sensitive and critical results','QA Hospital marks and QA Patient One\'s chat (A5)',
-      'staff Lab patient and facility isolation','exact result invalidation','server-set record origin','sensitive and name-only requests withheld',
+      'staff Lab patient and facility isolation','exact result invalidation','2,500 added records leave out no other record','server-set record origin','sensitive and name-only requests withheld',
       'Lab results withheld by value text, specimen, unit, reference range, name and no code until marked discussed',
       'a result #426 holds back released once marked discussed','reference ranges read without the pregnancy words',
       'a kanjamau diagnosis withheld','antenatal panel and pregnancy test ranges withheld',

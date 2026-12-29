@@ -89,3 +89,15 @@ describe.each(['patient', 'staff'] as const)('The %s chat reads the records pati
     expect(over.calls.some(c => c.sql === over.entries)).toBe(false);
   });
 });
+
+describe.each(['patient', 'staff'] as const)('The %s chat reads the records patients add last', audience => {
+  it('still reads every prescription and vital of a patient with 2,500 added records', async () => {
+    const s = audiences[audience]([...rows('patient_entry', 2500), ...rows('diagnosis', 30), ...rows('prescription', 120), ...rows('vital', 90)]);
+    const { records, coverage } = await s.snapshot();
+    expect(['diagnosis', 'prescription', 'vital', 'patient_entry'].map(kind => count(records, kind))).toEqual([30, 120, 90, 2000 - 240]);
+    expect(records.filter(r => r.kind !== 'profile').map(r => r.kind).lastIndexOf('vital')).toBe(239);
+    expect(records.findIndex(r => r.kind === 'patient_entry')).toBe(240);
+    // Some of the added records did not fit, and the answer says that not everything was read.
+    expect(coverage.complete).toBe(false);
+  });
+});

@@ -287,6 +287,37 @@ describe('Vectors of a removed record\'s photos and files (0187)',()=>{
  });
 });
 
+describe.each(['patient','staff'] as const)('The %s chat\'s search puts what the patient added last (0185, 0187)',audience=>{
+ const entry=(n:number)=>item('patient_entry',n,{type:'medicine',place:null,date:'2026-10-01',notes:'Synthetic kidney note'});
+ const search=async(records:Evidence[],indexed:Evidence[]=[])=>{
+  const s=setup(records);s.plan.mockResolvedValue({intent:'records',recordIntent:'search',query:'kidney'});
+  const table=audience==='staff'?'ehr.staff_evidence_chunks':'ehr.patient_evidence_chunks';
+  const embedded:string[]=[];
+  s.query.mockImplementation(async(sql:string,params?:unknown[])=>{
+   if(sql.startsWith('insert into '+table))embedded.push(`${params![1]}:${params![2]}`);
+   return {rows:sql.startsWith('select source_kind,source_id,source_version')?indexed.map(r=>({source_kind:r.kind,source_id:r.id,source_version:r.version,source_hash:r.hash,chunk_no:0})):[]} as never;
+  });
+  const history={start:jest.fn().mockResolvedValue('generation'),context:s.context,save:s.save};
+  await s.service.answer(request,'How are my kidneys?',audience==='patient'?undefined:{audience,admissionKey:'staff-a',chunksTable:'ehr.staff_evidence_chunks',
+   audit:{actorType:'staff'},authorize:s.authorizeSelf,transaction:s.transaction,evidence:{snapshot:s.snapshot,assertCurrent:s.assertCurrent,prepareDocuments:s.prepareDocuments},history} as never);
+  return {embedded,selected:(s.answer.mock.calls[0][1] as Evidence[]).map(r=>`${r.kind}:${r.id}`)};
+ };
+ const name=(r:Evidence)=>`${r.kind}:${r.id}`;
+ it('indexes the other records first, four pieces a search, whatever the number of records the patient added',async()=>{
+  const prescriptions=[1,2,3].map(n=>item('prescription',n)),vitals=[4,5].map(n=>item('vital',n)),result=item('lab_result',6);
+  // The read's own order: the added records come before what is read after them (results, files).
+  const records=[...prescriptions,...vitals,...Array.from({length:1500},(_,i)=>entry(100+i)),result];
+  expect((await search(records)).embedded).toEqual([...prescriptions,vitals[0]!].map(name));
+  expect((await search(records,[...prescriptions,vitals[0]!])).embedded).toEqual([vitals[1]!,result,entry(100),entry(101)].map(name));
+ });
+ it('and matches the words of the question in the other records first, five records a search',async()=>{
+  const others=[1,2,3,4].map(n=>item('prescription',n,{medication:'Synthetic kidney medicine'})),result=item('lab_result',6,{test:'Kidney function'});
+  const added=[entry(100),entry(101),item('patient_entry_document',102,{text:'Synthetic kidney scan'})];
+  expect((await search([...others,...added,result])).selected).toEqual([...others,result].map(name));
+  expect((await search([others[0]!,...added,result])).selected).toEqual([others[0]!,result,...added].map(name));
+ });
+});
+
 describe('A search question and the patient\'s photos and files (0187)',()=>{
  // The statement every search sends while the snapshot holds no file, as it was before the files.
  const nearest=`select source_kind,source_id,chunk_no from ehr.patient_evidence_chunks

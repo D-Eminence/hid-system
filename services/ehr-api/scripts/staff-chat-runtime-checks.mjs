@@ -6,6 +6,7 @@ const require=createRequire(import.meta.url);
 const {StaffChatHistoryService}=require('../dist/ehr/patient-records/staff-chat-history.service.js');
 const {evidence:normalize,binding}=require('../dist/ehr/patient-records/patient-evidence.types.js');
 const {STAFF_EVIDENCE_QUERY,StaffEvidenceService}=require('../dist/ehr/patient-records/staff-evidence.service.js');
+const {STAFF_ENTRY_EVIDENCE_QUERY}=require('../dist/ehr/patient-records/patient-evidence.query.js');
 export async function staffChatRuntimeChecks({admin,runtime,patientA,patientB,staffAccount}) {
   const facility='a4000000-0000-4000-8000-000000000002',membership='a6000000-0000-4000-8000-000000000001';
   const otherAccount=randomUUID(),otherStaff=randomUUID(),otherMember=randomUUID(),otherFacility=randomUUID();
@@ -94,6 +95,25 @@ export async function staffChatRuntimeChecks({admin,runtime,patientA,patientB,st
   assert.ok(fileRows.rows.every(row=>row.patient_id===patientA),'Staff file evidence query remains patient-bound');
   assert.ok(rows.rows.every(row=>['note','prescription'].includes(row.kind)),'Source-kind filtering occurs in SQL');
   assert.ok(!rows.rows.some(row=>row.id==='a8000000-0000-4000-8000-000000000003'),'Foreign patient clinical note excluded');
+  // The records the patient added (0185), read last and in one statement, as the restricted role: patient A added
+  // 2,500, more than a read takes in all, and every other record of theirs still comes.
+  const chart=permitted=>new StaffEvidenceService({read:async()=>({records:[],pending:0,complete:true})},{staffReleasedResults:async()=>({records:[],nextCursor:null})},
+    {recordWithClient:async()=>{}},{staffPatientProfile:async()=>({patientId:patientA,version:1})}).bind({...a,permissions:[],allows:permitted,
+    context:{actor:{accountId:staffAccount},membershipId:membership,facilityId:facility}}).snapshot(request);
+  const everyKind=await chart(()=>true),withoutAdded=await chart(kind=>kind!=='patient_entry');
+  const others=withoutAdded.records.filter(r=>r.kind!=='profile').map(r=>[r.kind,r.id,r.hash]);
+  for(const kind of ['prescription','vital'])assert.ok(others.some(([k])=>k===kind),kind+' in the staff read');
+  const readRows=everyKind.records.filter(r=>r.kind!=='profile');
+  assert.equal(readRows.length,2000,'A read takes 2,000 rows in all');
+  assert.deepEqual(readRows.slice(0,others.length).map(r=>[r.kind,r.id,r.hash]),others,'The other records come first, all of them, unchanged');
+  assert.ok(readRows.slice(others.length).every(r=>r.kind==='patient_entry'&&r.title.startsWith('Synthetic added record ')),'Then the active records this patient added');
+  assert.equal(everyKind.coverage.complete,false,'Some added records did not fit, and the coverage says so');
+  assert.ok(!withoutAdded.records.some(r=>r.kind==='patient_entry'),'None is read without its permission');
+  const addedRead=(patient,patch)=>tx(patient,client=>client.query(STAFF_ENTRY_EVIDENCE_QUERY,[patient,5,['patient_entry']]),patch);
+  const colleague={subject:'synthetic:staff-chat:b',account:otherAccount,membership:otherMember};
+  assert.equal((await addedRead(patientA)).rows.length,5);assert.equal((await addedRead(patientA,colleague)).rows.length,5);
+  assert.equal((await addedRead(patientA,{membership:otherMember})).rows.length,0,'A membership that is not the clinician\'s reads none');
+  assert.equal((await tx(patientA,client=>client.query(STAFF_ENTRY_EVIDENCE_QUERY,[patientA,5,['note']]))).rows.length,0,'The statement filters on the permission as well');
   await tx(patientA,client=>client.query(`insert into ehr.staff_evidence_chunks(patient_id,source_kind,source_id,source_version,source_hash,chunk_no,model_id,embedding)
     values($1,'note',$2,'1',$3,0,'synthetic-staff-test',$4::vector)`,[patientA,randomUUID(),'b'.repeat(64),JSON.stringify(Array(1024).fill(0))]));
   assert.equal((await tx(patientB,client=>client.query('select * from ehr.staff_evidence_chunks'))).rows.length,0,'Vectors isolated by patient');
@@ -127,5 +147,6 @@ export async function staffChatRuntimeChecks({admin,runtime,patientA,patientB,st
   await admin.query("update identity.staff_facility_memberships set active=true where id=$1",[membership]);
   await admin.query("update identity.consent_grants set status='revoked',revoked_at=clock_timestamp() where patient_id=$1 and membership_id=$2",[patientA,otherMember]);
   assert.equal((await tx(patientA,read,{subject:'synthetic:staff-chat:b',account:otherAccount,membership:otherMember})).rows.length,0,'Revoked consent hides saved chat');
-  console.log(JSON.stringify({staff_chat_runtime:true,checks:['patient isolation','colleague isolation','wrong facility/membership/account','expired context','wrong purpose','cross-patient insert denied','patient private history denied','kind-filtered clinical evidence','scoped vectors','clear generation race','exact source and inherited invalidation','permission-change history invalidation','valid second facility isolation','10 exchanges / 30 days','revoked membership','revoked consent'],customer_data:false}));
+  assert.equal((await addedRead(patientA,colleague)).rows.length,0,'Revoked consent ends the read of the records the patient added');
+  console.log(JSON.stringify({staff_chat_runtime:true,checks:['patient isolation','colleague isolation','wrong facility/membership/account','expired context','wrong purpose','cross-patient insert denied','patient private history denied','kind-filtered clinical evidence','2,500 added records leave out no other record','scoped vectors','clear generation race','exact source and inherited invalidation','permission-change history invalidation','valid second facility isolation','10 exchanges / 30 days','revoked membership','revoked consent'],customer_data:false}));
 }

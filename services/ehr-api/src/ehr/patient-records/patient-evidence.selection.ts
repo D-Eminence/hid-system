@@ -7,7 +7,8 @@ const byDate=(direction:1|-1)=>(a:Evidence,b:Evidence)=>{const ta=time(a),tb=tim
 const key=(r:Evidence)=>r.kind+':'+r.id;
 /** A record the patient added (0185), or a photo or file on one (0187): it only takes room the other records leave, so however many there are, none of the others is cut for one. */
 const added=(r:Evidence)=>r.kind==='patient_entry'||r.kind==='patient_entry_document';
-const othersFirst=(records:readonly Evidence[])=>[...records.filter(r=>!added(r)),...records.filter(added)];
+/** The other records first, then what the patient added; each in the order they came. */
+export const othersFirst=(records:readonly Evidence[])=>[...records.filter(r=>!added(r)),...records.filter(added)];
 const medication=(r:Evidence)=>r.kind==='prescription'||r.kind==='health_profile'||r.kind==='note'||r.kind==='document'||r.kind==='attachment'||r.kind==='patient_entry_document'||r.kind==='import_version'
   ||(r.kind==='import'&&/medication|prescription|drug/.test(JSON.stringify(r.fields).toLowerCase()))
   ||(r.kind==='patient_entry'&&r.fields.type==='medicine');

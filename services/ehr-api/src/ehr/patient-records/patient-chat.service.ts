@@ -11,7 +11,7 @@ import { PatientRecordsService } from './patient-records.service';
 import { PatientEvidenceService } from './patient-evidence.service';
 import { EVIDENCE_ROW_LIMIT } from './patient-evidence.query';
 import { binding,chunks,evidenceKey,isLabUnavailable,originLabel,type Coverage,type Evidence,type EvidenceBinding } from './patient-evidence.types';
-import { selectEvidence,answerCoverage,boundEvidence,withTemporalEvidence } from './patient-evidence.selection';
+import { selectEvidence,answerCoverage,boundEvidence,othersFirst,withTemporalEvidence } from './patient-evidence.selection';
 import { removeDashesWithin } from './chat-format';
 import { PatientChatHistoryService, type ChatReply, type ContextBinding } from './patient-chat-history.service';
 import { citedNumbers,combineLines,conversationLines,patientLines,withPatientLines } from './patient-chat-safety';
@@ -219,9 +219,12 @@ export class PatientChatService {
     return {reply:{status:'ready',answer,coverage,sources:sources.filter(source=>cited.has(source.number))},selected};
   }
 
-  private async semantic(request:HidRequest,all:Evidence[],question:string,
+  private async semantic(request:HidRequest,snapshot:readonly Evidence[],question:string,
     env:ReturnType<typeof getEnvironment>,signal:AbortSignal,access:ChatAccess=this.selfAccess(),coverage?:Coverage) {
     const patient=access.audience==='patient';
+    // What the patient added goes last, in the index (four pieces a search) and in the literal matches (five
+    // records): however much there is, prescriptions, vitals, results and files of others never wait behind it.
+    const all=othersFirst(snapshot);
     // The patient's Health ID profile is never sent to Bedrock; literal matching below still sees it,
     // and it is added for a question about age or sex.
     const records=patient?all.filter(r=>r.kind!=='profile'):all;
