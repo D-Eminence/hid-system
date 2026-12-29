@@ -295,6 +295,28 @@ describe('brands of the national register', () => {
   });
 
   it.each([
+    ['Penicillins', /cillin/], ['Cephalosporins', /^cef/], ['Carbapenems', /penem$/], ['Sulfonamides', /^sulfa(?!te)/],
+    ['Fluoroquinolones', /oxacin$/], ['Macrolides', /thromycin$/],
+  ])('takes the brands for %s that hold one, and no other brand', (allergy, member) => {
+    const taken = (text: string) => ['same_class', 'same_medicine'].includes(kind(text, allergy) ?? '');
+    expect(BRANDS.filter(([brand, medicines]) =>
+      taken(brand) !== medicines.split(' + ').some((medicine) => member.test(medicine)))).toEqual([]);
+  });
+
+  it('reads a brand that only sounds like a cephalosporin or a sulfonamide by what it holds', () => {
+    for (const [medicine, allergy] of [['Ceflonac SP', 'Ospamox'], ['Cefulvin 500 mg', 'Penicillin'], ['Ceftriaxone 1 g', 'Ceflonac'],
+      ['Ceflonac-SP Tablets', 'Septrin'], ['Ceflonac-SP Tablets', 'Fansidar (SP)'], ['Septrin', 'Ceflonac SP'],
+      ['Fansidar', 'Ceflonac SP']] as const) {
+      expect([medicine, allergy, kind(medicine, allergy)]).toEqual([medicine, allergy, undefined]);
+    }
+    expect(kind('Ceflonac SP', 'Aspirin')).toBe('same_class');
+    expect(kind('Cefulvin 500 mg', 'Griseofulvin')).toBe('same_medicine');
+    // What stands beside it still counts.
+    expect(kind('Ceflonac SP and SP 3 tablets', 'Septrin')).toBe('same_class');
+    expect(kind('SP 3 tablets (IPTp)', 'Sulfa')).toBe('same_class');
+  });
+
+  it.each([
     // The same brand with other contents.
     ['Lofnac 100 mg', 'Paracetamol'], ['Olfen 50', 'Lidocaine'], ['Benylin dry cough', 'Diphenhydramine'],
     ['Dapzin 10', 'Metformin'], ['Zedex Cold', 'Doxylamine'],

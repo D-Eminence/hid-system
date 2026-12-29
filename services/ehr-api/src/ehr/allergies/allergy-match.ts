@@ -68,6 +68,8 @@ interface DrugClass {
   members: readonly string[];
   /** Name prefixes that identify members (e.g. "cef"). */
   prefixes?: readonly string[];
+  /** Brands that read like a member and hold none (medicine-names.ts has what they hold). */
+  notMembers?: readonly string[];
   /** Word patterns that identify members (e.g. "-cillin"), tested on each word. */
   patterns?: readonly RegExp[];
 }
@@ -97,6 +99,8 @@ export const DRUG_CLASSES: readonly DrugClass[] = [
       'cefixime', 'cefpodoxime', 'cefdinir', 'cefotaxime', 'ceftriaxone', 'ceftazidime', 'cefepime',
       'ceftaroline', 'cefoxitin', 'zinnat', 'rocephin', 'keflex'],
     prefixes: ['cef', 'ceph'],
+    // Aceclofenac and griseofulvin.
+    notMembers: ['ceflonac', 'cefulvin'],
   },
   {
     key: 'carbapenems', label: 'carbapenems', singular: 'carbapenem',
@@ -112,6 +116,8 @@ export const DRUG_CLASSES: readonly DrugClass[] = [
       'sulfasalazine', 'sulphasalazine', 'silver sulfadiazine',
       // "SP" is the usual antenatal note for sulfadoxine-pyrimethamine (IPTp); "SMX" and "Cotrim" are common shorthand.
       'sp', 'smx', 'cotrim'],
+    // Here "SP" is serratiopeptidase.
+    notMembers: ['ceflonac sp'],
     // Sulfacetamide, sulfadimidine and the like; never sulfate or sulphate.
     patterns: [/^sul(f|ph)a(?!te)/],
   },
@@ -459,18 +465,30 @@ const CLASS_WORDS = new Set(DRUG_CLASSES.flatMap((drugClass) =>
   drugClass.classWords.map((word) => normalizeMedicineText(word).trim())));
 
 function classesOf(normalized: string, includeClassWords: boolean): DrugClass[] {
-  const textWords = words(normalized);
-  return DRUG_CLASSES.filter((drugClass) =>
-    (includeClassWords && drugClass.classWords.some((word) => hasWord(normalized, word)))
-    || drugClass.members.some((member) => hasWord(normalized, member)
+  return DRUG_CLASSES.filter((drugClass) => {
+    if (includeClassWords && drugClass.classWords.some((word) => hasWord(normalized, word))) return true;
+    const text = withoutNotMembers(drugClass, normalized);
+    const textWords = words(text);
+    return drugClass.members.some((member) => hasWord(text, member)
       || (!/[ -]/.test(member) && textWords.some((word) => near(word, member))))
-    || (drugClass.prefixes ?? []).some((prefix) => textWords.some((word) => word.startsWith(prefix) && word.length >= 6))
-    || (drugClass.patterns ?? []).some((pattern) => textWords.some((word) => pattern.test(word))));
+      || (drugClass.prefixes ?? []).some((prefix) => textWords.some((word) => word.startsWith(prefix) && word.length >= 6))
+      || (drugClass.patterns ?? []).some((pattern) => textWords.some((word) => pattern.test(word)));
+  });
+}
+
+/** The text without the brands that only read like a member of the class. */
+function withoutNotMembers(drugClass: DrugClass, normalized: string): string {
+  let text = normalized;
+  for (const brand of drugClass.notMembers ?? []) while (text.includes(` ${brand} `)) text = text.replace(` ${brand} `, ' ');
+  return text;
 }
 
 /** Known member names that appear in a text. */
 function membersIn(normalized: string): string[] {
-  return DRUG_CLASSES.flatMap((drugClass) => drugClass.members.filter((member) => hasWord(normalized, member)));
+  return DRUG_CLASSES.flatMap((drugClass) => {
+    const text = withoutNotMembers(drugClass, normalized);
+    return drugClass.members.filter((member) => hasWord(text, member));
+  });
 }
 
 /**
