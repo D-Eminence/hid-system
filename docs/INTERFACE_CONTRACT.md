@@ -8429,34 +8429,71 @@ What is compared: only this patient's prescriptions at this facility that
 the clinician may read under consent, and only current ones (draft, active
 or on hold, not ended before today in Lagos), at most 500, newest first.
 They match when the codes are the same (and the code systems are the same, or
-one is missing), or when the two name a medicine in common once numbers,
-units, dose form and anything in brackets are set aside (`matchedBy: name`). A
+one is missing), or when the two name a medicine in common once numbers, units,
+dose form and anything in brackets are set aside (`matchedBy: name`). A
 strength ends the name of its medicine and a separator (`/`, `+`, `&`, `,`,
 "and", "with", "plus") starts the next, so a combination product names each of
-its medicines. A hyphen between two words may join two medicines or belong to
-one name, so it is read both ways: the whole name as before (also with the
-hyphens inside words left out, so "Co-trimoxazole" and "Cotrimoxazole" match),
-and each part that names a medicine on its own. A part does when it has a word
-of at least 5 letters that is not a salt, a group, a form or a direction
-("sodium", "vitamin", "syringe", "daily"), is a metal with its salt ("ferrous
-sulphate"), or is a short name staff write (ORS, HCTZ, PCM and HIV
-abbreviations, for example; zinc beside ORS and INH beside another TB
-medicine). After a strength, in brackets or not, a part counts only with a
-strength of its own, so a form, a note or a maker does not ("40 mg pre-filled
-syringe", "120 mg/5 ml - after meals"), and the words between the strength and
-the hyphen are left out, as is half of a form ("Aspirin enteric-coated"); a
-strength may also come first ("Tab 500mg Paracetamol - Emzor"). Insulin ranges
-and pens name no medicine alone, so a short-acting and a long-acting insulin
-("Humulin-R", "Humulin-N") do not match. A word that is missing from these
-lists can only add a warning. A display that says 3TC names lamivudine as
-well. A number is set aside on its own: the word after it is kept, and a name
-such as B12 or D3 keeps its digits. Examples: "Amoxicillin 500 mg capsules"
-and "amoxicillin 250mg" match; "Codeine 30 paracetamol 500" and "Paracetamol 1
-g" match (both hold paracetamol); "Amoxicillin-clavulanic acid" and
-"Amoxicillin" match; "Co-trimoxazole" and "Co-amoxiclav" do not; "Amoxicillin"
-and "Ampicillin" do not; "Vitamin B12 1000 mcg" and "Vitamin B6 50mg" do not;
-"Insulin 70/30 mixtard" and "Insulin" do not (words after the last strength
-with no separator before them belong to the medicine before it).
+its medicines, and also all of them together, as the next prescriber may type
+them with only a space between ("20mg Artemether + 120mg Lumefantrine" and
+"Artemether Lumefantrine 20/120"). A hyphen between two words may join two
+medicines or belong to one name, so it is read both ways: the whole name as
+before (also with the hyphens inside words left out, so "Co-trimoxazole" and
+"Cotrimoxazole" match), and each part that names a medicine on its own. A part
+does when it has a word of at least 5 letters that is not a salt, a group, a
+form or a direction ("sodium", "vitamin", "syringe", "daily"), is a metal with
+its salt ("ferrous sulphate"), or is a short name staff write (ORS, HCTZ, PCM
+and HIV abbreviations, for example; zinc beside ORS and INH beside another TB
+medicine). After a strength a part counts only with a strength of its own, so a
+form, a note or a maker does not ("40 mg pre-filled syringe", "120 mg/5 ml -
+after meals"), and the words between the strength and the hyphen are left out,
+as is half of a form ("Aspirin enteric-coated"). A strength may also come first
+("Tab 500mg Paracetamol - Emzor"), and then each medicine of a combination
+counts, up to a hyphen with spaces ("500 mg Amoxicillin-clavulanic acid"). A
+word joined straight after a strength in brackets counts too ("Losartan (50
+mg)-hydrochlorothiazide"). Insulin ranges and pens name no medicine alone, so a
+short-acting and a long-acting insulin ("Humulin-R", "Humulin-N") do not match.
+A display that says 3TC names lamivudine as well, and "Vitamin B-complex" and
+"Vit B Co" name B complex. Common directions typed before or after a name are
+no part of it ("Metformin 500 mg bd" and "Metformin 850 mg" match, "Humulin R -
+before meals" and "Humulin R" too), and those directions alone do not match
+beside a medicine ("Amoxicillin 500 mg tds x 5/7" and "Paracetamol 1 g tds x
+5/7" do not), nor does the reason after "for" ("od for hypertension"). A note
+after the last number is read with the name and without it ("Ciprofloxacin 500
+mg bd x 5/7 for typhoid"), as is all that follows a route or a time with a
+slash after a dose ("Soluble insulin 10 units S/C tds premeals"). Words that
+start with a direction are a note, not a medicine ("od R/V 2/52"), unless a
+form or a word such as "then" or "add" stands before what is left, or a strength
+beside it ("tds Tab Zinc 20 mg", "bd then Cefuroxime"). A form or a device names
+no medicine beside one ("100 IU/ml pen"), but "Pen V", "Pen G" and "X-pen" are
+names. The fluid a medicine is given in is no part of its name and no order of
+its own ("Oxytocin 20 units in 1 L N/S", "Quinine 600 mg D/W"); any other fluid
+is ("IVF N/S 1 L alternate with D/S 1 L"). So is a fluid
+that something is added to ("N/S 1 L + 40 units oxytocin" is both), but up to
+100 ml added to a medicine only dilutes it ("Neb Salbutamol 2.5 mg + 2 ml
+N/S"). N/S, D/S, D/W and R/L are read as fluids, also without the slash beside
+a volume, a strength or "IVF", and NS, DNS, DW and RL when they are the whole
+name; so are D5W and 0.9% NaCl, and dextrose alone is dextrose water. A fluid
+used locally ("N/S nasal drops") is not the infusion, but two local uses of one
+fluid match, as do two strengths (dextrose 5% and 50%). The forms, makers and
+directions are lists: a word missing from them can add a warning (two medicines
+that share only an unusual note, such as ", hold if BP low") or lose one
+("Crushed Metformin 500 mg" and "Metformin 850 mg"), so no warning is never a
+promise that there is no repeat. Nor is a brand, a salt or another spelling
+matched ("Augmentin" and "Amoxiclav", "Losartan potassium" and "Losartan",
+"Frusemide" and "Furosemide"). A strength in mg, g, mcg, %, units, mmol,
+ampoules or vials straight after a "+", "&", "and", "with" or "plus" belongs to
+the medicine that follows it ("Paracetamol 120 mg/5 ml syrup + 500 mg
+amoxicillin"). Any other number there, and any number after a comma, starts a
+note on the medicine before it (", 1 tube", "with 3 ml saline"), which then
+counts with the note and without it. A number is set aside on its own: the word
+after it is kept, and a name such as B12 or D3 keeps its digits.
+Examples: "Amoxicillin 500 mg capsules" and "amoxicillin 250mg" match;
+"Codeine 30 paracetamol 500" and "Paracetamol 1 g" match (both hold
+paracetamol); "Amoxicillin-clavulanic acid" and "Amoxicillin" match;
+"Co-trimoxazole" and "Co-amoxiclav" do not; "Amoxicillin" and "Ampicillin" do
+not; "Vitamin B12 1000 mcg" and "Vitamin B6 50mg" do not; "Insulin 70/30
+mixtard" and "Insulin" do not (words after the last strength belong to the
+medicine before it, unless a "+" or an "and" stands before that strength).
 
 Refusals: `403 CONSENT_REQUIRED` when Identity refuses the read, or when the
 database does not allow this patient's records to be read here (so "no
