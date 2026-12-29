@@ -4,7 +4,8 @@
 // precondition 1a, step 2 (the two new functions, their grants and comments) and step 3 (the seven bodies) each check
 // it first. So with ON_ERROR_STOP psql stops at 1a; without it, steps 2 and 3 refuse in the same words and step 4 finds
 // the nine bodies not as the file makes them. Either way nothing outside the session's pg_temp is made or changed, and
-// the file then applies in one transaction (psql --single-transaction with ON_ERROR_STOP, as the runbook says).
+// the file then applies in one transaction (psql --single-transaction with ON_ERROR_STOP, as the runbook says). Last,
+// billing a test of a voided bill again beside another command of the same visit (the order of the locks).
 //
 // Runs only when HID_BUSY_CASE_ADMIN_URL names a superuser of a disposable PostgreSQL 16 with pgvector, and needs psql
 // (HID_PSQL, else psql on PATH); skipped otherwise, so a run without a database is unchanged. It makes its own database
@@ -148,11 +149,63 @@ test('0184 run by plain psql outside one transaction refuses at each step and le
     assert.deepEqual(single.errors, []);
     const applied = await state();
     assert.deepEqual([applied.made, applied.bills, applied.ledger],
-    ['referral 8f63b5f82ef8e2e056f95a9057256645 | basis 818dd52a28c8a25ae3385fa01f549c94 | '
+    ['referral 8f63b5f82ef8e2e056f95a9057256645 | basis 5db2a6d1e4633aa550fdf7a1d24e4b7a | '
       + 'json a14e17164d3ff180391d7acc49d6b406 | create 88e9aff1791047436481d5e14e30f149 | '
       + 'list 4728f72f486ccf24e4816991dfdf181e | outstanding 94ffb610638b58665876edc738264003 | '
       + 'receivables 248fd35993391c41787cba6e6aaafb66 | hook 1ef7fc74a525b9283f670bda5496f42e | '
       + 'gate d8aeaf1c5dab40f4d55f734bb2773865', untouched.bills, files.length]);
+
+    // A test of a visit whose bill was voided is billed again while another command of the same visit runs. That one
+    // locks the visit first and then the visit's bill, and it can still be waiting for the bill that was just voided
+    // (bill_for_work, when its statement began before the void was done). So billing the test again waits for the
+    // visit before it locks the void bill; the other way round the two stop each other (40P01). Made-up rows, written
+    // without triggers and keys: one own lab test of a patient with an open visit, on a void bill.
+    const { client: again } = await connect(new URL(adminUrl).username, decodeURIComponent(new URL(adminUrl).password));
+    const id = (n) => `b1840000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+    const [place, patient, visit, work, item, voided, member] = [1, 2, 3, 4, 5, 6, 7].map(id);
+    for (const client of [setup, again]) {
+      await client.query("set session_replication_role = replica; set statement_timeout = '20s'");
+      await client.query("select set_config('app.facility_id', $1, false)", [place]);
+    }
+    await setup.query(`
+      insert into identity.own_work_patients (kind, facility_id, patient_id, work_item_id)
+      values ('lab', '${place}', '${patient}', '${work}');
+      insert into ehr.visit_queue (id, facility_id, patient_id, queue_day, check_in_basis, checked_in_by_account_id,
+        checked_in_by_membership_id, updated_by_membership_id)
+      values ('${visit}', '${place}', '${patient}', commercial.lagos_day(clock_timestamp()), 'search', '${member}',
+        '${member}', '${member}');
+      insert into commercial.catalogue_items (id, facility_id, kind, name, created_by_membership_id,
+        updated_by_membership_id, idempotency_key, request_sha256)
+      values ('${item}', '${place}', 'lab_test', 'Lock order test', '${member}', '${member}', 'billing-lock-order-item',
+        repeat('a', 64));
+      insert into commercial.catalogue_item_prices (facility_id, catalogue_item_id, amount_kobo)
+      values ('${place}', '${item}', 1000);
+      insert into commercial.bills (id, facility_id, number, source, patient_id, visit_queue_entry_id, status,
+        total_kobo, due_kobo, voided_at, void_reason, voided_by_membership_id)
+      values ('${voided}', '${place}', 'B-900001', 'visit', '${patient}', '${visit}', 'void', 1000, 1000,
+        clock_timestamp(), 'Made-up reason', '${member}');
+      insert into commercial.bill_lines (facility_id, bill_id, catalogue_item_id, name, kind, quantity, unit_kobo,
+        total_kobo, origin, work_item_kind, work_item_id)
+      values ('${place}', '${voided}', '${item}', 'Lock order test', 'lab_test', 1, 1000, 1000, 'lab', 'lab', '${work}')`);
+    await setup.query('begin');
+    await setup.query("select pg_advisory_xact_lock(hashtextextended('commercial-visit-bill:' || $1, 0))", [visit]);
+    const { pid } = (await again.query('select pg_backend_pid() as pid')).rows[0];
+    const billed = again.query(`select bill_id, merged from commercial.work_item_bill_new($1, 'lab', $2, $3, $4,
+      'billing-lock-order-bill', repeat('b', 64))`, [place, { labWorkItemId: work }, { catalogueItemId: item, quantity: 1 },
+      member]).then((result) => result.rows[0], (error) => error);
+    for (let waiting = false; !waiting;) {
+      waiting = (await admin.query("select wait_event_type = 'Lock' as waiting from pg_stat_activity where pid = $1",
+        [pid])).rows[0].waiting;
+      const done = await Promise.race([billed, new Promise((resolve) => { setTimeout(resolve, 50); })]);
+      assert.equal(done, undefined, `billing the test again did not wait for the visit: ${done?.message}`);
+    }
+    // nowait: 55P03 here is the deadlock, the void bill already locked by the session that waits for the visit.
+    await setup.query('select id from commercial.bills where id = $1 for update nowait', [voided]);
+    await setup.query('commit');
+    const answer = await billed;
+    assert.ok(answer.bill_id && answer.bill_id !== voided, answer.message);
+    assert.deepEqual((await setup.query(`select bill_id, cancelled from commercial.bill_lines where work_item_id = $1
+      order by cancelled`, [work])).rows, [{ bill_id: answer.bill_id, cancelled: false }, { bill_id: voided, cancelled: true }]);
     process.stdout.write(`# ${number} under plain psql: ${plain.errors.length} refusals without ON_ERROR_STOP, `
       + `${stopped.errors.length} with it, nothing changed; applied with --single-transaction\n`);
   } finally {

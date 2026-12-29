@@ -918,6 +918,8 @@ begin
   for kept in select * from commercial.bill_payers_before_undo_0183 order by facility_id, bill_id loop
     -- The bills and payments show their owner one facility at a time.
     perform set_config('app.facility_id', kept.facility_id::text, true);
+    -- A payment under way holds the bill: wait for it, so that the next statement sees it.
+    perform 1 from commercial.bills bill where bill.id = kept.bill_id for update;
     update commercial.bills bill
        set payer_kind = kept.payer_kind, payer_facility_id = kept.payer_facility_id, payer_hmo_id = kept.payer_hmo_id,
            payer_hmo_reference = kept.payer_hmo_reference, row_version = bill.row_version + 1, updated_at = clock_timestamp()
@@ -936,7 +938,8 @@ end
 $payers$;
 ```
 
-It takes each payer that is back out of the copy and writes one audit row for it, by the system. What is left in the copy
+It takes each payer that is back out of the copy and writes one audit row for it, by the system. A payment under way on
+one of the bills makes it wait, and it holds each bill until `commit;`, so commit at once. What is left in the copy
 is a bill that took a payment since the undo (its receipt names the patient) or that has another payer by now; the
 owner decides about those. Then drop the copy: `drop table commercial.bill_payers_before_undo_0183;`. The undo does not write
 over an earlier copy: it stops while the table is there (42P07, "already exists"), nothing changed. To put back one
@@ -986,10 +989,11 @@ another medicine's does not release it); on a bill the patient or the referring 
   bill that says "Referred patient". When the test is sent again there is a second charge. Note the bill number and ask
   an administrator or a billing officer to take the first charge off (`POST .../lines/:lineId/cancel`); nobody else can,
   and nothing tells them.
-- The payer stays when the last test it referred is taken off the bill. Whoever takes the test off sets the payer back
-  to the patient when that is meant, while nothing is paid. Whether this should happen by itself is an open question
-  for the owner.
-- When a bill was voided, its test can be billed again, with another payer.
+- The payer stays when the last test it referred is taken off a bill that has other lines. A billing officer, the front
+  desk, a cashier, a pharmacist or the lab can then set it back to the patient while nothing is paid; an administrator
+  cannot. Whether this should happen by itself is an open question for the owner.
+- When a bill was voided, its test can be billed again, with another payer, while its referral is open. After the
+  referral has closed, do not void the bill to change its payer: the test cannot be billed again.
 - Do not type a patient's name in a line's note, a transfer's reference or a paper receipt number: that text stays
   readable after the referral closes.
 
@@ -1011,7 +1015,9 @@ Record the time and both counts in the schema declaration's evidence. Measured o
 0182 and 0183 applied (fictional data), the whole file took 30-41 ms with either applier kind; no table is rewritten
 or validated, so it does not grow with the data. Outstanding (R6) at a facility with 5,000 open lab bills of closed
 referrals took 243-283 ms with a superuser owner and 371-390 ms with an owner like production's, the same from the
-first call to the seventh on one connection; with 14,000, 699-763 ms.
+first call to the seventh on one connection; with 14,000, 699-763 ms. The answer is large there: the bills with no
+patient come in one group on page 1, 1.3 MB for 4,643 bills (0.7 MB before the payer was added), so a page should not
+show the whole group at once.
 
 **Which laboratories start billing referred tests in the first minute.** That needs saved payment settings and a price
 for the test's code. This block only reads. Its answer names facilities, so it goes to the owner and stays with the

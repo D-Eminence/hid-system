@@ -15252,7 +15252,8 @@ counter sale's bill and the receipt's `bill`, all `commercial.bill_json`) gains
   `{ "kind": "patient" }`, `{ "kind": "referring_facility", "facilityId"
   (optional, must match) }` or `{ "kind": "hmo", "hmoId", "reference" }`, with
   `expectedVersion`. Answers the bill (200). 400 `VALIDATION_FAILED` (`field:
-  payer`) for any other key or shape, and for an HMO reference of white space only (spaces, tabs, line breaks); 404 `HMO_NOT_FOUND` (not one of this
+  payer`) for any other key or shape, and for an HMO reference with fewer than three
+  letters or digits (white space and characters nobody sees do not count); 404 `HMO_NOT_FOUND` (not one of this
   facility's active HMOs; "This was not found at this facility."); 409
   `PAYER_NOT_REFERRED`; 409 `PAYER_LOCKED` ("Money was recorded on this bill, so
   who pays it cannot change now.") once any payment of any method and status (a
@@ -15410,7 +15411,10 @@ names the patient only while the referral is open.
   and `patientWithheld` (`true` for a bill whose referral has closed, `false` for a counter sale and for every other
   bill). Every field it had stays as it was, and the sums still count every open bill whoever pays it, so a page that
   reads neither new field shows what it showed. A page that says "Patients who owe" should show the payer where it is
-  not the patient, and call a bill with no patient a counter sale only when `patientWithheld` is `false`.
+  not the patient, and call a bill with no patient a counter sale only when `patientWithheld` is `false`. The bills with
+  no patient come in one group on page 1, however many they are (about 280 bytes a bill), so a page should not show them
+  all at once. As since 0159, `bills`, `dueKobo` and `oldestDays` can be `null` for a patient whose last open bill is
+  paid while the list is read; a page should leave that patient out.
 - **Free text stays (tell staff).** Text that staff typed on the bill (a line's note, a transfer's reference, a paper
   receipt number) is answered as typed after the referral closes too. So staff must not type a patient's name there.
 - **What staff must know (as built).** Three cases need a person:
@@ -15439,7 +15443,8 @@ names the patient only while the referral is open.
   404 `PATIENT_NOT_FOUND` (not this facility's work item; "This was not found at this facility."); 409
   `REFERRAL_CLOSED` ("The referral for this test has closed, so it cannot be billed here now."); 409
   `WORK_ITEM_ALREADY_BILLED` ("This test is already on a bill. Open that bill instead."), when the test already has a
-  live line (the hook's, or a bill made this way). A test on a bill that was voided can be billed again: its line is
+  live line (the hook's, or a bill made this way). A test on a bill that was voided can be billed again (a referred one
+  only while its referral is open, else `REFERRAL_CLOSED`): its line is
   taken off the void bill (reason "Bill void; the test is billed again", by the member, in that bill's history and with
   an audit row), and the new bill may name another payer. Each refusal is audited as BILL-1's are. On a schema without 0184,
   ehr-api answers 503 `BILLING_UNAVAILABLE` before anything runs (it checks for 0184's helper in the same transaction).
@@ -15455,7 +15460,7 @@ names the patient only while the referral is open.
   (a few tens of milliseconds; only DDL on them waits) and refuses busy after 5 seconds, nothing applied. It ships after
   0181, 0182 and 0183; 0183's and 0182's suites take it out first (with its own edits) before they run their files as
   written. The runbook's "Before 0184" has the pre-sign count and the release.
-Tests: `services/ehr-api/database/tests/billing-referred-tests.integration.sql` (108 cases),
+Tests: `services/ehr-api/database/tests/billing-referred-tests.integration.sql` (109 cases),
 `services/ehr-api/test/database/patient-billing.integration.sql` (section 10, four cases: a medicine an HMO pays,
 through 0162's dispensing hook, held until the pharmacist, who names the HMO payer, records its cover on the
 medicine's own line), `services/ehr-api/scripts/dry-run-attempts.test.mjs` (its busy refusals and header undo, and

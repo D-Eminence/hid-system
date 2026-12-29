@@ -329,7 +329,7 @@ create function pg_temp.made() returns text language sql stable as $f$
 $f$;
 select 'columns none | put none | set none | json 46b9c6cb4f4bb67c4cfdae60ac6b0786 | create 665dc20070909425d73c65a2825e46b2'
          as b188_before,
-       'columns payer_kind,payer_facility_id,payer_hmo_id,payer_hmo_reference | put c209cbda07d7db22d684dab2c994d280 | '
+       'columns payer_kind,payer_facility_id,payer_hmo_id,payer_hmo_reference | put 9c15dc6410ea9a6beea4986a4ee41df7 | '
          || 'set 4cdf441b1b5804da1faec4d9c54bb59d | json 6928d6d97b4ab265adc493077226ec53 | '
          || 'create 3182ca30ad2b806073d02d360222f3c6' as b188_after \gset
 select pg_get_userbyid(namespace.nspowner) as b188_owner,
@@ -477,7 +477,7 @@ select pg_temp.check_case('B2 the CHECK that ties the columns to the kind, and t
     where constraint_row.conrelid = 'commercial.bills'::regclass and constraint_row.conname like 'bills\_payer\_%'));
 select pg_temp.check_case('B3 the two new functions as made: body, plpgsql, VOLATILE, SECURITY DEFINER for the command '
   || 'only, search_path, the commercial owner''s, signature',
-  'commercial.bill_payer_put(uuid,jsonb,uuid,boolean) c209cbda07d7db22d684dab2c994d280 plpgsql v f {"search_path=pg_catalog, pg_temp"} t void {requested_bill,requested_payer,member_value,merging}; '
+  'commercial.bill_payer_put(uuid,jsonb,uuid,boolean) 9c15dc6410ea9a6beea4986a4ee41df7 plpgsql v f {"search_path=pg_catalog, pg_temp"} t void {requested_bill,requested_payer,member_value,merging}; '
   || 'commercial.bill_payer_set(uuid,jsonb,bigint,text,text) 4cdf441b1b5804da1faec4d9c54bb59d plpgsql v t {"search_path=pg_catalog, pg_temp"} t jsonb {requested_bill,requested,expected_version,requested_key,requested_sha256}',
   (select string_agg(format('%s %s %s %s %s %s %s %s %s', replace(proc.oid::regprocedure::text, ' ', ''),
             md5(proc.prosrc), language_row.lanname, proc.provolatile, proc.prosecdef, proc.proconfig,
@@ -766,6 +766,9 @@ select pg_temp.check_case('C5 ' || shape.label || ': VALIDATION_FAILED (payer)',
     ('an HMO reference of spaces only', format('{"kind": "hmo", "hmoId": "%s", "reference": "     "}', :'b188_hmo')),
     ('an HMO reference of tabs only', format('{"kind": "hmo", "hmoId": "%s", "reference": "\t\t\t\t"}', :'b188_hmo')),
     ('an HMO reference of line breaks only', format('{"kind": "hmo", "hmoId": "%s", "reference": "\r\n\r\n"}', :'b188_hmo')),
+    ('an HMO reference of no-break spaces only', format('{"kind": "hmo", "hmoId": "%s", "reference": "\u00a0\u00a0\u00a0\u00a0"}', :'b188_hmo')),
+    ('an HMO reference of zero-width spaces only', format('{"kind": "hmo", "hmoId": "%s", "reference": "\u200b\u200b\u200b"}', :'b188_hmo')),
+    ('an HMO reference of two tabs and one letter', format('{"kind": "hmo", "hmoId": "%s", "reference": "\t\tA"}', :'b188_hmo')),
     ('an HMO reference that is a number', format('{"kind": "hmo", "hmoId": "%s", "reference": 12345}', :'b188_hmo')),
     ('an HMO id that is not a uuid', '{"kind": "hmo", "hmoId": "hmo-1", "reference": "NHIA/PAY/0003"}'),
     ('an HMO with a facility', format('{"kind": "hmo", "hmoId": "%s", "reference": "NHIA/PAY/0003", "facilityId": "b1880002-0000-4000-8000-000000000002"}', :'b188_hmo')),
@@ -1535,6 +1538,8 @@ begin
   for kept in select * from commercial.bill_payers_before_undo_0183 order by facility_id, bill_id loop
     -- The bills and payments show their owner one facility at a time.
     perform set_config('app.facility_id', kept.facility_id::text, true);
+    -- A payment under way holds the bill: wait for it, so that the next statement sees it.
+    perform 1 from commercial.bills bill where bill.id = kept.bill_id for update;
     update commercial.bills bill
        set payer_kind = kept.payer_kind, payer_facility_id = kept.payer_facility_id, payer_hmo_id = kept.payer_hmo_id,
            payer_hmo_reference = kept.payer_hmo_reference, row_version = bill.row_version + 1, updated_at = clock_timestamp()

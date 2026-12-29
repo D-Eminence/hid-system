@@ -72,9 +72,10 @@
 --    (hook_lab_work_item returns early on order_route_id, 0162), no bill has
 --    such a line, so the referring facility is refused everywhere; it opens
 --    with 0184, which needs no change here. The HMO must be one of the bill's
---    facility's active HMOs, else HB404 HMO_NOT_FOUND. A reference of only
---    white space (tabs and line breaks too) is HB400 VALIDATION_FAILED as
---    well. A void bill (voided, or with every line taken off): HB409
+--    facility's active HMOs, else HB404 HMO_NOT_FOUND. A reference with
+--    fewer than three letters or digits (white space, tabs, line breaks and
+--    characters nobody sees do not count) is HB400 VALIDATION_FAILED as well.
+--    A void bill (voided, or with every line taken off): HB409
 --    BILL_VOID. The same payer again writes nothing. Called with merging
 --    (bill_create adding lines to a visit's open bill), any other payer is
 --    HB409 PAYER_DIFFERS: that bill keeps its payer, which only P3 changes.
@@ -494,7 +495,7 @@ begin
   -- B3. The four bodies exactly, with their owner, language, volatility, SECURITY DEFINER and search_path.
   select string_agg(expected.signature, ', ' order by expected.signature) into mismatch
     from (values
-      ('commercial.bill_payer_put(uuid,jsonb,uuid,boolean)', 'c209cbda07d7db22d684dab2c994d280', 'plpgsql', 'v', false),
+      ('commercial.bill_payer_put(uuid,jsonb,uuid,boolean)', '9c15dc6410ea9a6beea4986a4ee41df7', 'plpgsql', 'v', false),
       ('commercial.bill_payer_set(uuid,jsonb,bigint,text,text)', '4cdf441b1b5804da1faec4d9c54bb59d', 'plpgsql', 'v', true),
       ('commercial.bill_json(uuid)', '6928d6d97b4ab265adc493077226ec53', 'sql', 's', false),
       ('commercial.bill_create(jsonb,text,text)', '3182ca30ad2b806073d02d360222f3c6', 'plpgsql', 'v', true)
@@ -848,7 +849,7 @@ begin
               or requested_payer->>'hmoId' !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
               or jsonb_typeof(requested_payer->'reference') is distinct from 'string'
               or char_length(btrim(requested_payer->>'reference')) not between 3 and 60
-              or requested_payer->>'reference' !~ '\S')) then
+              or requested_payer->>'reference' !~ '([0-9A-Za-z].*){3}')) then
     raise exception using errcode = 'HB400', message = 'VALIDATION_FAILED', detail = '{"field": "payer"}';
   end if;
   -- Voided, or void because every line was taken off (then with no voided_at).

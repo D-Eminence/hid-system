@@ -185,7 +185,10 @@
 --    was voided does not count: it is cancelled first ("Bill void; the test is
 --    billed again", by the member, with bill_line_cancel's history and audit
 --    row), so a test whose bill was voided can be billed again, with another
---    payer. The bill is the one the
+--    payer, while its referral is open. The locks: the work item's, the
+--    visit's (bill_for_work's advisory lock), the void bill, the visit's bill;
+--    the visit's before any bill, as bill_for_work takes them, so the two
+--    never stop each other. The bill is the one the
 --    hook would choose (0159's bill_for_work, written out here so the bill is
 --    the member's, with the request's key): the bill of the patient's
 --    waiting-list entry at this facility, open or closed today (Lagos), under
@@ -316,8 +319,10 @@
 -- may keep one plan): 243-283 ms with a superuser owner and 371-390 ms with a
 -- NOSUPERUSER NOBYPASSRLS one, and 234-240 and 323-355 ms when no bill has a
 -- referral; finding the withheld bills is 79-89 ms of it either way. With
--- 14,000 such bills, 699-763 ms (superuser owner). A bill read adds one such
--- lookup. Behind another
+-- 14,000 such bills, 699-763 ms (superuser owner). The payer and
+-- patientWithheld add about 120 bytes a bill, and the group with no patient
+-- comes whole on page 1: 4,643 such bills answered 1.3 MB (0.7 MB without the
+-- two). A bill read adds one such lookup. Behind another
 -- session's ACCESS EXCLUSIVE on commercial.payment_settings the file stopped
 -- with the 5-second refusal after 4.96 s (both kinds), and with an earlier
 -- lock held in its own transaction and another session's ACCESS EXCLUSIVE on
@@ -764,7 +769,7 @@ begin
   select string_agg(expected.signature, ', ' order by expected.signature) into mismatch
     from (values
       ('commercial.bill_referral(uuid)', '8f63b5f82ef8e2e056f95a9057256645', 'sql', 's', false),
-      ('commercial.work_item_bill_new(uuid,text,jsonb,jsonb,uuid,text,text)', '818dd52a28c8a25ae3385fa01f549c94', 'plpgsql', 'v', false),
+      ('commercial.work_item_bill_new(uuid,text,jsonb,jsonb,uuid,text,text)', '5db2a6d1e4633aa550fdf7a1d24e4b7a', 'plpgsql', 'v', false),
       ('commercial.bill_json(uuid)', 'a14e17164d3ff180391d7acc49d6b406', 'sql', 's', false),
       ('commercial.bill_create(jsonb,text,text)', '88e9aff1791047436481d5e14e30f149', 'plpgsql', 'v', true),
       ('commercial.bill_list(text,text,text,date,integer)', '4728f72f486ccf24e4816991dfdf181e', 'plpgsql', 'v', true),
@@ -962,7 +967,7 @@ begin
       ('commercial.hook_facility(uuid)', '4efd0ae0c3c4ad8ce694a74b223cafa5'),
       ('commercial.lagos_day(timestamp with time zone)', '08620d6c3114df8123f496d76238763f'),
       ('commercial.hook_specimen_collected()', '2a1a70525c2c308fbc6017243a0c8529'),
-      ('commercial.bill_payer_put(uuid,jsonb,uuid,boolean)', 'c209cbda07d7db22d684dab2c994d280'),
+      ('commercial.bill_payer_put(uuid,jsonb,uuid,boolean)', '9c15dc6410ea9a6beea4986a4ee41df7'),
       ('commercial.patient_card(uuid)', 'b51e6a898739b4219696ccedca1877ec'),
       ('commercial.bill_get(uuid)', '1cb53c93da1ed4f63599298cccdade93'),
       ('commercial.receipt(uuid,uuid)', 'c8966d9f317b4a4771af010ae42dd76d'),
@@ -1183,6 +1188,19 @@ begin
       raise exception using errcode = 'HB404', message = 'PATIENT_NOT_FOUND';
     end if;
   end if;
+  -- The patient's visit here: the waiting-list entry open now or closed today (Lagos). Its bill's lock comes before any
+  -- bill is locked, as in bill_for_work: that one may hold it and still wait for the bill just voided.
+  select entry.id into entry_value from ehr.visit_queue entry
+   where entry.facility_id = requested_facility and entry.patient_id = patient_value and entry.closed_at is null;
+  if entry_value is null then
+    select entry.id into entry_value from ehr.visit_queue entry
+     where entry.facility_id = requested_facility and entry.patient_id = patient_value and entry.closed_at is not null
+       and commercial.lagos_day(entry.closed_at) = commercial.lagos_day(clock_timestamp())
+     order by entry.closed_at desc, entry.id desc limit 1;
+  end if;
+  if entry_value is not null then
+    perform pg_advisory_xact_lock(hashtextextended('commercial-visit-bill:' || entry_value::text, 0));
+  end if;
   -- A void bill gives its test back: bill_void leaves the test's line live, and a test is on one live line at most. The
   -- bill is locked first, then its line, as every line command does; the bill stays void, with this line off its sums.
   for old_line in
@@ -1208,21 +1226,11 @@ begin
               where line.work_item_kind = 'lab' and line.work_item_id = work_value and not line.cancelled) then
     raise exception using errcode = 'HB409', message = 'WORK_ITEM_ALREADY_BILLED';
   end if;
-  -- The bill the hook would put the test on (0159's bill_for_work): the bill of the patient's waiting-list entry here,
-  -- open or closed today (Lagos), which the test joins as an own test does, so the visit's triage deferral covers it
-  -- (merged: the visit's bill was there); the visit's bill made now if it has none (deferred by triage, as bill_new
-  -- defers it); else the test's own lab bill, one per test.
-  select entry.id into entry_value from ehr.visit_queue entry
-   where entry.facility_id = requested_facility and entry.patient_id = patient_value and entry.closed_at is null;
-  if entry_value is null then
-    select entry.id into entry_value from ehr.visit_queue entry
-     where entry.facility_id = requested_facility and entry.patient_id = patient_value and entry.closed_at is not null
-       and commercial.lagos_day(entry.closed_at) = commercial.lagos_day(clock_timestamp())
-     order by entry.closed_at desc, entry.id desc limit 1;
-  end if;
+  -- The bill the hook would put the test on (0159's bill_for_work): the visit's, which the test joins as an own test
+  -- does, so the visit's triage deferral covers it (merged: the visit's bill was there); the visit's bill made now if it
+  -- has none (deferred by triage, as bill_new defers it); else the test's own lab bill, one per test.
   merged := false;
   if entry_value is not null then
-    perform pg_advisory_xact_lock(hashtextextended('commercial-visit-bill:' || entry_value::text, 0));
     select bill.id into bill_id from commercial.bills bill
      where bill.visit_queue_entry_id = entry_value and bill.status <> 'void' for update;
     merged := bill_id is not null;

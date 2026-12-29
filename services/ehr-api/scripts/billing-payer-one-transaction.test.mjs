@@ -6,7 +6,7 @@
 // steps 2, 3 and 4 refuse in the same words and step 5 finds the columns and functions missing. Either way nothing
 // outside the session's pg_temp is made or changed (commercial.bills keeps its columns and its file), and the file
 // then applies in one transaction (psql --single-transaction with ON_ERROR_STOP, as the runbook says). Last, the
-// header's undo beside a session that has read a facility.
+// header's undo beside a session that has read a facility, and the runbook's put-back beside a payment under way.
 //
 // Runs only when HID_BUSY_CASE_ADMIN_URL names a superuser of a disposable PostgreSQL 16 with pgvector, and needs psql
 // (HID_PSQL, else psql on PATH); skipped otherwise, so a run without a database is unchanged. It makes its own database
@@ -171,6 +171,44 @@ test('0183 run by plain psql outside one transaction refuses at each step and le
       { code: '42P07', message: `relation "bill_payers_before_undo_${number}" already exists` });
     await owner.query('rollback');
     assert.deepEqual({ ...await state(), bills_file: '' }, { ...applied, bills_file: '' });
+    // The runbook's put-back beside a payment under way on one of the bills: it waits for the payment and then leaves
+    // that bill as it is and in the copy, because the receipt names the patient. Made-up rows, without triggers and keys.
+    const runbook = await readFile(path.resolve(scripts, '../../../docs/MIGRATION_RUNBOOK.md'), 'utf8');
+    const putBack = /^do \$payers\$\n.*?^\$payers\$;$/ms.exec(runbook)[0];
+    const id = (n) => `b1830000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+    const [place, hmo, paying, other, member, tillDay] = [1, 2, 3, 4, 5, 6].map(id);
+    await setup.query(`set session_replication_role = replica;
+      insert into identity.facilities (id, organization_id, name, code, timezone, active, lifecycle_status)
+      values ('${place}', '${place}', 'Made-up Clinic', 'PUT-BACK', 'Africa/Lagos', true, 'verified');
+      insert into commercial.facility_hmos (id, facility_id, name) values ('${hmo}', '${place}', 'Made-up HMO');
+      insert into commercial.bills (id, facility_id, number, source, total_kobo, due_kobo)
+      select bill.id, '${place}', bill.number, 'lab', 1000, 1000
+        from (values ('${paying}'::uuid, 'B-900001'), ('${other}', 'B-900002')) bill(id, number);
+      insert into commercial.bill_payers_before_undo_${number} (bill_id, facility_id, payer_kind, payer_hmo_id,
+        payer_hmo_reference, copied_at)
+      select bill.id, bill.facility_id, 'hmo', '${hmo}', 'NHIA/PAY/01', clock_timestamp() from commercial.bills bill`);
+    await setup.query('begin');
+    await setup.query(`insert into commercial.payments (facility_id, bill_id, method, status, amount_kobo,
+        received_by_membership_id, received_at, till_day_id, receipt_number, idempotency_key, request_sha256)
+      values ('${place}', '${paying}', 'cash', 'recorded', 400, '${member}', clock_timestamp(), '${tillDay}', 'R-2026-900001',
+        'billing-put-back-payment', repeat('a', 64));
+      update commercial.bills set paid_kobo = 400, due_kobo = 600, status = 'part_paid' where id = '${paying}'`);
+    const { pid } = (await owner.query('select pg_backend_pid() as pid')).rows[0];
+    await owner.query("set statement_timeout = '20s'");
+    const back = owner.query(`begin; ${putBack} commit;`).then(() => 'done', (error) => error);
+    for (let waiting = false; !waiting;) {
+      waiting = (await admin.query("select wait_event_type = 'Lock' as waiting from pg_stat_activity where pid = $1",
+        [pid])).rows[0].waiting;
+      const done = await Promise.race([back, new Promise((resolve) => { setTimeout(resolve, 50); })]);
+      assert.equal(done, undefined, `the put-back did not wait for the payment: ${done?.message || done}`);
+    }
+    await setup.query('commit');
+    assert.equal(await back, 'done');
+    assert.deepEqual((await setup.query(`select bill.number, bill.payer_kind, bill.payer_hmo_reference as reference,
+        exists (select 1 from commercial.bill_payers_before_undo_${number} kept where kept.bill_id = bill.id) as kept
+      from commercial.bills bill order by bill.number`)).rows,
+    [{ number: 'B-900001', payer_kind: 'patient', reference: null, kept: true },
+      { number: 'B-900002', payer_kind: 'hmo', reference: 'NHIA/PAY/01', kept: false }]);
     process.stdout.write(`# ${number} under plain psql: ${plain.errors.length} refusals without ON_ERROR_STOP, `
       + `${stopped.errors.length} with it, nothing changed; applied with --single-transaction\n`);
   } finally {

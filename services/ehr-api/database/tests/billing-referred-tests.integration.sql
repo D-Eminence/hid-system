@@ -106,7 +106,7 @@ select 'referral none | basis none | json 6928d6d97b4ab265adc493077226ec53 | cre
          || 'list b552b51876dad0b20a039e711aed66e7 | outstanding ef8cc7adf8f88bcecef4f4119885896f | '
          || 'receivables c9f81bf8b21dd0ac3e4ab3d5f0732ae3 | hook 903edbb2d3a10fc4a91610cec007349a | '
          || 'gate 221e77c9fa06bab796189469f4e38c99' as b189_before,
-       'referral 8f63b5f82ef8e2e056f95a9057256645 | basis 818dd52a28c8a25ae3385fa01f549c94 | '
+       'referral 8f63b5f82ef8e2e056f95a9057256645 | basis 5db2a6d1e4633aa550fdf7a1d24e4b7a | '
          || 'json a14e17164d3ff180391d7acc49d6b406 | create 88e9aff1791047436481d5e14e30f149 | '
          || 'list 4728f72f486ccf24e4816991dfdf181e | outstanding 94ffb610638b58665876edc738264003 | '
          || 'receivables 248fd35993391c41787cba6e6aaafb66 | hook 1ef7fc74a525b9283f670bda5496f42e | '
@@ -234,7 +234,7 @@ $repoint$;
 select pg_temp.check_case('B1 the two new functions as made: body, language, STABLE or VOLATILE, not SECURITY DEFINER, '
   || 'search_path, the commercial owner''s, signature (the basis answers the bill and whether it joined a visit''s)',
   'commercial.bill_referral(uuid) 8f63b5f82ef8e2e056f95a9057256645 sql s f {"search_path=pg_catalog, pg_temp"} t jsonb {requested_bill} all in; '
-  || 'commercial.work_item_bill_new(uuid,text,jsonb,jsonb,uuid,text,text) 818dd52a28c8a25ae3385fa01f549c94 plpgsql v f {"search_path=pg_catalog, pg_temp"} t record {requested_facility,source_value,patient_input,first_line,member_value,key_value,sha_value,bill_id,merged} {i,i,i,i,i,i,i,o,o}',
+  || 'commercial.work_item_bill_new(uuid,text,jsonb,jsonb,uuid,text,text) 5db2a6d1e4633aa550fdf7a1d24e4b7a plpgsql v f {"search_path=pg_catalog, pg_temp"} t record {requested_facility,source_value,patient_input,first_line,member_value,key_value,sha_value,bill_id,merged} {i,i,i,i,i,i,i,o,o}',
   (select string_agg(format('%s %s %s %s %s %s %s %s %s %s', replace(proc.oid::regprocedure::text, ' ', ''),
             md5(proc.prosrc), language_row.lanname, proc.provolatile, proc.prosecdef, proc.proconfig,
             proc.proowner = (select nspowner from pg_namespace where nspname = 'commercial'), proc.prorettype::regtype,
@@ -1395,6 +1395,18 @@ select pg_temp.check_case('C10 closed: the bill whose only lab line was cancelle
 select pg_temp.check_case('C10 a referred test whose referral closed: REFERRAL_CLOSED, no bill made',
   'HB409 REFERRAL_CLOSED | not billed',
   pg_temp.basis('c10f', 12, pg_temp.work_id(7), 'lab', :'b189_one_line'::jsonb) || ' | ' || pg_temp.billed(7));
+-- w27 again: its bill voided while the referral is open, which then closes. The void does not open it again.
+select pg_temp.ehr('c10z:void', 11, format('select commercial.bill_void(%L, %L, null, %L, %L)', pg_temp.bill_of(27),
+         'Voided before the referral closed', pg_temp.k('c10z:void'), pg_temp.h('c10z:void'))) as b189_w27_void \gset
+set local session_replication_role = replica;
+update ehr.order_routes set writes_end_at = now() - interval '2 hours', access_ends_at = now() - interval '1 hour'
+ where id = pg_temp.route_id(27);
+set local session_replication_role = origin;
+select pg_temp.check_case('C10 a test whose bill was voided is not billed again once its referral closed: '
+  || 'REFERRAL_CLOSED, its line stays on the void bill',
+  'ok | HB409 REFERRAL_CLOSED | void',
+  :'b189_w27_void' || ' | ' || pg_temp.basis('c10z', 12, pg_temp.work_id(27), 'lab', :'b189_one_line'::jsonb)
+  || ' | ' || coalesce((select bill.status from commercial.bills bill where bill.id = pg_temp.bill_of(27)), 'no line'));
 select pg_temp.check_case('C10 another facility''s work item, or none: PATIENT_NOT_FOUND',
   'HB404 PATIENT_NOT_FOUND | HB404 PATIENT_NOT_FOUND',
   pg_temp.basis('c10g', 12, pg_temp.work_id(13), 'lab', :'b189_one_line'::jsonb) || ' | '
