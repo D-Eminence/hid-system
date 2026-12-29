@@ -12,6 +12,7 @@ import { AUDIT_ACTION, AUDIT_FAILURES_ONLY, AUDIT_SUCCESS_BEST_EFFORT, NO_AUDIT 
 import { answeredProblem } from '../common/problem';
 import type { HidRequest } from '../common/request-context';
 import { AuditService } from './audit.service';
+import { auditedClient } from './audited-client';
 
 @Injectable()
 export class AuditInterceptor implements NestInterceptor {
@@ -58,8 +59,7 @@ export class AuditInterceptor implements NestInterceptor {
         resourceType: 'http-request',
         outcome: 'success',
         purposeOfUse: this.purpose(request),
-        sourceIp: request.ip,
-        userAgent: request.header('user-agent'),
+        ...auditedClient(request),
         details: { method: request.method, route: request.route?.path, status: response.statusCode, durationMs: Date.now() - startedAt },
       })).pipe(
         mergeMap(() => [result]),
@@ -88,8 +88,7 @@ export class AuditInterceptor implements NestInterceptor {
         resourceType: 'http-request',
         outcome: 'failure',
         purposeOfUse: this.purpose(request),
-        sourceIp: request.ip,
-        userAgent: request.header('user-agent'),
+        ...auditedClient(request),
         // The status and problem code the ProblemDetailsFilter answers (never a message), so server
         // errors (status >= 500) can be counted apart from refusals.
         details: { method: request.method, route: request.route?.path, ...answeredProblem(error),
