@@ -146,7 +146,7 @@ class Handover(unittest.TestCase):
                        "StringEqualsIfExists"]:
             self.assertIn(phrase, section)
 
-    def test_findings_report_is_a_separate_apply(self):
+    def test_apply_2_plan_and_the_findings_report(self):
         text = HANDOVER.read_text()
         section = text[text.index("### Operations health"):text.index("## 5. Build flow")]
         for name in [
@@ -159,44 +159,69 @@ class Handover(unittest.TestCase):
             "DenyReadToWriters",
         ]:
             self.assertIn(name, section)
+        # Apply 2 is one apply; the report is only switched on later, once the
+        # rescan can assume the writer role.
+        plan = section[section.index("#### Expected plan (apply 2)"):section.index("#### Order and checks")]
+        for name in ["aws_s3_bucket.rescan_reports[0]", "rescan_report_writer[0]", "identity_rescan_findings_read[0]",
+                     "SENTRY_DSN", "support_lex[0]", "(known after apply)", "aws_appautoscaling_target",
+                     "module.data.aws_s3_bucket_policy.documents[0]"]:
+            self.assertIn(name, plan)
         order = section[section.index("#### Order and checks"):]
-        # Apply 3 follows the rescan step and leaves apply 1 and 2 as they were.
-        self.assertLess(order.index("4. Apply 2"), order.index("6. Apply 3"))
-        self.assertLess(order.index("5. Rescan"), order.index("6. Apply 3"))
-        self.assertLess(order.index("6. Apply 3"), order.index("7. Visits"))
-        step = order[order.index("6. Apply 3"):order.index("7. Visits")]
-        self.assertIn("Expected plan (apply 3)", step)
+        self.assertLess(order.index("4. Apply 2"), order.index("5. Rescan"))
+        self.assertLess(order.index("5. Rescan"), order.index("6. Findings report"))
+        self.assertLess(order.index("6. Findings report"), order.index("7. Visits"))
+        second = order[order.index("4. Apply 2"):order.index("5. Rescan")]
+        for change in ["#395", "#457", "#465"]:
+            self.assertIn(change, second)
+        step = order[order.index("6. Findings report"):order.index("7. Visits")]
         self.assertIn("gh variable set RESCAN_REPORT_BUCKET", step)
-        self.assertIn("Rollback (apply 3)", step)
+        self.assertIn("Rollback (findings report)", step)
         self.assertIn("gh variable delete RESCAN_REPORT_BUCKET", step)
-        plan = section[section.index("#### Expected plan (apply 1)"):section.index("#### Order and checks")]
-        self.assertNotIn("rescan_reports", plan)
-        # #405 is already in apply 1; dev is never applied for it.
-        self.assertIn("#405", step)
-        self.assertIn("module.data.aws_s3_bucket_policy.documents[0]", step)
-        self.assertIn("Do not apply dev for it", step)
-        # Applies 1 and 2 are commits named by hash, and the older ones that
+        first_plan = section[section.index("#### Expected plan (apply 1)"):section.index("#### Expected plan (apply 2)")]
+        self.assertNotIn("rescan_reports", first_plan)
+        # What was applied is named by its hash, and the older commits that
         # would undo the sign-up capacity are ruled out.
-        first = order[order.index("1. Apply 1"):order.index("2. Prove delivery")]
-        self.assertRegex(first, r"head of `feature/ops-apply1-on-dev`,\n   `[0-9a-f]{40}`")
+        first = order[order.index("1. Apply 1"):order.index("2. Alarm delivery")]
+        self.assertIn("949db01240ed2e4309e8f7a6612a2155dc3d9fa1", first)
         older = first[first.index("Never plan these"):]
         for commit in ["36dcabd118e3c3911ccb8477dd13f09e3a0cb0b3", "8ca1e30496b2c3721937abdf7966493f68b1b35f",
                        "f5c26f2f3aec3eb3bb4608131a5cf39d9195b5ae", "4c21c9e5", "9128f084"]:
             self.assertIn(commit, older)
-        second = order[order.index("4. Apply 2"):order.index("5. Rescan")]
-        self.assertRegex(second, r"`[0-9a-f]{40}`, whose parent is apply 1")
         self.assertIn("keep the commit \"Production: keep the sign-up capacity", section)
 
-    def test_rollback_after_apply_3_is_not_a_plain_revert(self):
+    def test_expected_totals_add_up(self):
+        """Nine resources are created; a replaced task definition counts as one added and one destroyed."""
+        text = HANDOVER.read_text()
+        plan = text[text.index("#### Expected plan (apply 2)"):]
+        plan = plan[:plan.index("#### Order and checks")]
+        created = len(re.findall(r'(?m)^resource "', (ROOT / "modules" / "application" / "rescan_reports.tf").read_text()))
+        self.assertEqual(created, 9)
+        rows = {label: tuple(map(int, numbers)) for label, *numbers in
+                re.findall(r"(?m)^\| ([^|]+) \| (\d+) \| (\d+) \| (\d+) \|$", plan)}
+        # Two task definitions a service, two for the migration image; the chat
+        # stack and its role policy are updated next to the services.
+        expected = {"none": (2, 0), "#430 only": (11, 2), "all twelve": (12, 2)}
+        for label, (services, migration) in expected.items():
+            row = next(numbers for name, numbers in rows.items() if name.startswith(label))
+            replaced = 2 * services + migration
+            self.assertEqual(row, (created + replaced, services + 2, replaced), label)
+
+    def test_apply_leaves_the_running_count_alone(self):
+        text = HANDOVER.read_text()
+        capacity = text[text.index("### Capacity"):text.index("## 4. Terraform setup")]
+        self.assertIn("An apply leaves the running count alone", capacity)
+        self.assertNotIn("sets each service back", capacity)
+
+    def test_rollback_keeps_the_report_bucket(self):
         text = HANDOVER.read_text()
         section = text[text.index("### Operations health"):text.index("## 5. Build flow")]
-        rollback = section[section.index("Rollback after apply 3"):]
-        self.assertIn("a plain revert of this branch no longer works", rollback)
-        self.assertNotIn("leave its commit\nin place when reverting the others", section)
+        self.assertIn("**Never revert apply 2 as a whole.**", section)
+        rollback = section[section.index("Rollback of operations health (apply 1)"):]
+        self.assertIn("a plain revert no longer works", rollback)
         # Removing everything: stop the writes, empty the bucket, then revert all.
         stop = rollback.index("`RESCAN_REPORT_BUCKET` and `RESCAN_STATUS_ROLE_ARN`")
         empty = rollback.index("Empty `hid-production-rescan-reports-659225405023-eu-west-1`")
-        revert = rollback.index("Then revert this branch's commits on dev, apply 3 included")
+        revert = rollback.index("Then revert the operations-health commits on dev, the\n  findings report included")
         self.assertLess(stop, empty)
         self.assertLess(empty, revert)
 
@@ -212,7 +237,7 @@ class Handover(unittest.TestCase):
         self.assertIn("#372", section)
         # Apply 1 changes no setting and no scaling. Task definitions change only
         # to record a release that ran since the last apply.
-        plan = section[section.index("#### Expected plan (apply 1)"):section.index("#### Order and checks")]
+        plan = section[section.index("#### Expected plan (apply 1)"):section.index("#### Expected plan (apply 2)")]
         self.assertIn("**No `aws_appautoscaling_target` change.**", plan)
         self.assertIn("this apply changes no setting", plan)
         self.assertNotIn("SENTRY_DSN", plan)
