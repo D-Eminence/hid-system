@@ -99,7 +99,8 @@ const FORM_WORDS = new Set(['mg', 'g', 'mcg', 'ug', 'µg', 'microgram', 'microgr
   'in', 'of', 'and', 'x', 'by', 'w', 'v', 'mls', 'litre', 'litres', 't', 'syr', 'susp', 'mixture', 'caplet', 'caplets',
   'xl', 'ec', 'pessary', 'pessaries', 'nebules', 'nebulised', 'supp', 'supps', 'bottle',
   'bottles', 'tube', 'tubes', 'pack', 'packs', 'u', 'mu', 'gm', 'gms', 'mgs', 'mcgs', 'cc', 'infusion', 'neb', 'nebs', 'gutt',
-  'occ', 'linctus', 'lotion', 'topical', 'rectal', 'vaginal', 'ivf', 'mmol', 'meq']);
+  'occ', 'lotion', 'topical', 'rectal', 'vaginal', 'ivf', 'mmol', 'mmols', 'meq', 'kg', 'm2', 'bag', 'bags', 'pint', 'pints',
+  'drip', 'fluid', 'fluids']);
 
 /** Words that join the medicines of a combination product. */
 const JOIN_WORDS = new Set(['and', 'with', 'plus']);
@@ -356,12 +357,17 @@ const DIRECTIONS = new Set(['take', 'give', 'use', 'apply', 'start', 'one', 'two
   'single', 'under', 'tongue', 'sublingual', 'sublingually', 'subcut', 'pr', 'pv', 'bolus', 'slow', 'wash', 'finished',
   'plenty', 'birth', 'glass', 'min', 'supply', 'refills', 'loading', 'immediately', 'inserted', 'inhaled',
   'subcutaneously', 'thigh', 'arm', 'upper', 'deltoid', 'abdomen',
-  'dly', 'wk', 'wks', 'mth', 'mths', 'diluted', 'dissolved',
+  'dly', 'wk', 'wks', 'mth', 'mths', 'diluted', 'dilute', 'dissolved', 'dissolve', 'mix', 'mixed', 'reconstitute', 'reconstituted',
+  'via', 'soluset', 'flush', 'taper', 'tapering', 'alt', 'alternating', 'followed',
   'stat', 'prn', 'sos', 'od', 'bd', 'bds', 'bid', 'tds', 'tid', 'qds', 'qid', 'qd', 'hs', 'qhs', 'mane', 'nocte', 'ac', 'pc',
   'po']);
 
 /** Words beside a name that say neither which medicine nor how to take it: its maker, or the book its quality is judged by. */
 const BESIDE_A_NAME = new Set([...MAKERS, 'bp', 'usp']);
+
+/** "Mouth wash" and the others, read as one word. */
+const WASH = /\b(mouth|eye|ear|nasal|vaginal)[\s-]*wash\b/gi;
+const WASHES = new Set(['mouthwash', 'eyewash', 'earwash', 'nasalwash', 'vaginalwash']);
 
 /** The words "as" belongs to in a direction: "as needed". */
 const AS_DIRECTED = new Set(['needed', 'required', 'necessary', 'directed']);
@@ -382,27 +388,59 @@ function withoutDirections(name: string): string {
     if (word === 'a') return /^(?:day|week|month|wk|mth)$/.test(words[at + 1] ?? '') && (at === 0 || DIRECTIONS.has(words[at - 1]!));
     if (word === 'cough') return words[at - 1] === 'for';
     if (word === 'water') return words[at - 1] !== 'dextrose';
-    // A mouth wash by that name alone; after a medicine ("Chlorhexidine mouth wash") it says how it is used.
-    if (word === 'mouth') return at > 0 || words[1] !== 'wash';
-    if (word === 'wash') return at > 1 || (at === 1 && words[0] !== 'mouth');
-    return DIRECTIONS.has(word) || BESIDE_A_NAME.has(word) || /^q[0-9]+h$/.test(word);
+    if (word === 'linctus') return words[at - 1] !== 'simple';
+    return WASHES.has(word) || DIRECTIONS.has(word) || BESIDE_A_NAME.has(word) || /^q[0-9]+h$/.test(word);
   };
   while (end > 0 && direction(end - 1)) end -= 1;
   let start = 0;
   while (start < end && direction(start)) start += 1;
+  // A mouth wash or a linctus by that name alone; beside a medicine ("Chlorhexidine mouth wash") it says how it is used.
+  if (start === end) return words.find((word) => WASHES.has(word) || word === 'linctus') ?? '';
   return words.slice(start, end).join(' ');
 }
 
 /** Vitamin B complex, which is also written "B-complex", "Vit B complex" and "Vit B Co" (never the "Co-" of another name). */
 const B_COMPLEX = /\bb[\s\-\u2010-\u2015\u2212]*(?:complex\b|co\b(?![\-\u2010-\u2015\u2212][a-z]|\s+(?:trimox|amox|codamol|dydramol|enzyme)))/;
 
-/** Fluids written as two letters with a slash, which would else read as two medicines: "in 100 ml N/S". */
-const FLUIDS: ReadonlyMap<string, string> = new Map([['n/s', 'normal saline'], ['d/s', 'dextrose saline'],
-  ['d/w', 'dextrose water'], ['r/l', 'ringers lactate']]);
+/** Infusion fluids in the ways they are typed, among them "N/S", "N/Saline" and "D/N/S". */
+const FLUID = new RegExp('(?<![a-zà-ɏµ0-9/])(?:d\\s*/\\s*n\\s*/\\s*s|[ndr]\\s*/\\s*(?:s(?:aline)?|w(?:ater)?|l(?:actate)?)|normal saline'
+  + '|dextrose (?:saline|water)|ringer(?:[\'’]?s)?(?: lactate)?|saline|dextrose|water(?: for injection)?)(?![a-zà-ɏµ])', 'gi');
+/** The one name of a fluid, by the first letters of its words. Dextrose, saline and water alone keep their own. */
+const FLUID_NAMES: ReadonlyMap<string, string> = new Map([['ns', 'normal saline'], ['ds', 'dextrose saline'], ['dns', 'dextrose saline'],
+  ['dw', 'dextrose water'], ['rl', 'ringers lactate'], ['r', 'ringers lactate']]);
+/** What ends one order in a line and starts the next: "D/S 1 L alternate with N/S 1 L". */
+const NEXT_ORDER = /[+,;&]|\b(?:and|then|plus|alternat[a-z]*|alt|followed)\b/i;
+const MEDICINE_STRENGTH = /[0-9]\s*(?:mgs?|gm?s?|mcgs?|iu|mu|u|units?|mmols?|meq)(?![a-zà-ɏµ])/i;
+const INTO_A_FLUID = /\b(?:dissolv|dilut|mix|reconstitut)/i;
+/** "in", "in 500 ml of 5%" or a bare number, straight before a fluid. */
+const IN_A_FLUID = /(?:\b(?:in|into)\s+(?:[0-9.,]+\s*(?:mls?|l|litres?|cc|pints?)\s+)?(?:bag\s+)?(?:of\s+)?(?:[0-9.,]+\s*%\s*)?|[0-9]\s*)$/i;
+/** "D/S" straight after a tablet's name, with no volume: double strength ("Bactrim D/S 1 bd"). */
+const NO_VOLUME = /^(?!\s*(?:[0-9.,]+\s*%\s*)?[0-9.,]+\s*(?:mls?|l|litres?|cc|pints?)(?![a-zà-ɏµ]))/i;
+/** Words that say a fluid is used in the nose, the airway, the eye, the mouth or on a wound, which no drip repeats. */
+const LOCAL_USE = /\b(?:nasal|nose|neb[a-z]*|(?:mouth|eye|ear|nasal|vaginal)wash|dress[a-z]*|wound|irrigat[a-z]*|gargl[a-z]*|rins[a-z]*|spray|puffs?|drops?)\b/i;
 
-/** The fluid a medicine is given in, which is no part of its name: "Oxytocin 20 units in 1 L N/S". */
-const DILUENT = new RegExp('\\b(?:in|with)\\s+[0-9]+(?:[.,][0-9]+)?\\s*(?:mls?|l|litres?|cc)\\s+(?:of\\s+)?(?:[0-9]+(?:[.,][0-9]+)?\\s*%\\s*)?'
-  + '(?:(?:normal|dextrose) saline|dextrose water|ringers lactate|saline|water for injection|water)\\b', 'gi');
+/**
+ * The line with its fluids set apart. A fluid that a medicine is given in is
+ * no part of the medicine's name and no order of its own, so it is left out:
+ * one that follows a medicine with its strength ("Ceftriaxone 1 g in 100 ml
+ * N/S", "Quinine 600 mg D/W"), or that a medicine is put "in". Any other fluid
+ * is an order and a name of its own ("IVF N/S 1 L alternate with D/S 1 L"),
+ * and one used locally another than the infusion ("N/S nasal drops").
+ */
+function fluidsSetApart(line: string): string {
+  let from = 0;
+  return line.replace(FLUID, (fluid, at: number) => {
+    const before = line.slice(from, at).split(NEXT_ORDER).at(-1)!;
+    from = at + fluid.length;
+    const after = line.slice(from).split(NEXT_ORDER)[0]!;
+    const givenIn = MEDICINE_STRENGTH.test(before) || IN_A_FLUID.test(before) || (/^d\s*\/\s*s$/i.test(fluid) && NO_VOLUME.test(after));
+    if (INTO_A_FLUID.test(before) || (givenIn && medicineIngredients(before).some((name) => withoutDirections(name) !== ''))) return ' / ';
+    const letters = (fluid.toLowerCase().replace(/['’]s/, '').match(/[a-z]+/g) ?? []).map((word) => word[0]).join('');
+    const name = FLUID_NAMES.get(letters);
+    if (name === undefined) return fluid;
+    return ` / ${LOCAL_USE.test(before) || LOCAL_USE.test(after) ? 'local ' : ''}${name} / `;
+  });
+}
 
 /** A hyphen after a unit, which joins no word: "500mg-tds". */
 const AFTER_UNIT = /([0-9]\s*(?:mgs?|gm?s?|mcgs?|ug|µg|iu|u|mls?|units?))[-\u2010-\u2015\u2212]+(?=[a-z])/g;
@@ -436,16 +474,17 @@ export function matchKind(candidate: { medicationDisplay: string; medicationCode
  * medicine: two medicines taken "tds x 5/7" are not the same one.
  */
 function namesIn(written: string): string[] {
-  // "s/c" is a route, "T T" is tetanus toxoid (TT), and "b.d", "t.d.s." and "i.v" are the same without their dots.
-  const display = written.replace(/\bs\/c\b/gi, 'sc')
-    .replace(/\b[ndr]\/[swl]\b/gi, (fluid) => FLUIDS.get(fluid.toLowerCase()) ?? fluid)
-    .replace(DILUENT, ' ').replace(/\bt\.?\s*t\b/gi, 'tt')
-    .replace(/\b(?:[a-z]\.)+(?:[a-z]\b\.?)?/gi, (short) => `${short.replace(/\./g, '')} `);
+  // "s/c" is a route, "R/E" and "R/L eye" are sides, "T T" is tetanus toxoid (TT), and "b.d", "t.d.s." and "i.v" are the
+  // same without their dots.
+  const display = fluidsSetApart(written.replace(/\bs\/c\b/gi, 'sc').replace(/\b(?:[rlb]\/e|(?:r\/l|l\/r)(?=\s*eyes?\b))\b/gi, ' eye ')
+    .replace(/\/m²/g, '/m2').replace(/\bt\.?\s*t\b/gi, 'tt').replace(WASH, '$1wash')
+    .replace(/\b(?:[a-z]\.)+(?:[a-z]\b\.?)?/gi, (short) => `${short.replace(/\./g, '')} `));
   const text = plainText(display);
   const oneWord = text.replace(AFTER_UNIT, '$1 ').replace(INNER_HYPHEN, '');
   const read = (words: string) => {
     const each = medicineIngredients(words);
-    return each.length > 1 ? [...each, each.join(' ')] : each;
+    // Dextrose in normal saline is dextrose saline.
+    return each.length > 1 ? [...each, each.join(' ').replace(/\b(?:dextrose|d5) normal saline\b/, 'dextrose saline')] : each;
   };
   const names = [...read(display), ...hyphenatedMedicines(display), ...(oneWord === text ? [] : read(oneWord)),
     ...(text.match(LAMIVUDINE) ? ['lamivudine'] : []), ...(B_COMPLEX.test(text) ? ['b complex'] : [])];
