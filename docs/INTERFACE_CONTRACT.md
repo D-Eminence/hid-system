@@ -5450,6 +5450,10 @@ Two sources, always kept apart and labelled on screens:
 
 - **Recorded** (`ehr.recorded_allergies`, 0117): what a clinician recorded at a facility.
 - **Reported by the patient** (`ehr.patient_reported_health_profiles.allergies`, 0094): free text the patient typed.
+  Until their first save here, the allergies their old Health ID kept (`ehr.imported_patient_health_profiles`, 0062),
+  with that record's date and `fromOldHealthId: true`; an old text that only says "none" answers null. From the first
+  save on, only what they saved, also when they saved no allergies. An old text can be longer than 1,000 characters.
+  Only the chart patient's own, never a linked record's.
 
 All routes are direct care only (`X-Purpose-Of-Use: direct-care`), go through `ClinicalRepository.run` (Identity's
 authorization, then forced RLS) and are audited by action, resource and counts, never by substance, reaction or
@@ -5457,7 +5461,7 @@ reason text.
 
 | Route | Permission | Answer |
 | --- | --- | --- |
-| `GET ehr/patients/:patientId/allergies[?includeEnteredInError=true]` | `ehr.note.read` | `{ recorded: RecordedAllergy[], patientReported: { allergies: string \| null, updatedAt } }` |
+| `GET ehr/patients/:patientId/allergies[?includeEnteredInError=true]` | `ehr.note.read` | `{ recorded: RecordedAllergy[], patientReported: { allergies: string \| null, updatedAt: string \| null, fromOldHealthId: boolean } }` |
 | `POST ehr/patients/:patientId/allergies` (`Idempotency-Key`) | `ehr.note.write` | 201 `RecordedAllergy` |
 | `POST ehr/patients/:patientId/allergies/:allergyId/entered-in-error` | `ehr.note.write` | 200 `RecordedAllergy` |
 | `POST ehr/patients/:patientId/allergy-check` | `ehr.prescription.write` | `{ matches: AllergyMatch[], acknowledgementRequired, warningToken }` |
@@ -5468,6 +5472,11 @@ enteredInErrorReason, rowVersion, createdAt, updatedAt, recordedHere`. Recorded 
 clinician with read access at any facility sees those recorded at every facility; only the recording facility
 (`recordedHere: true`) may mark one entered in error (else 409 `ALLERGY_RECORDED_ELSEWHERE`, decided from a plain
 read before the row is locked, because under forced RLS a locking read at another facility sees no row).
+
+`patientReported` is `{ allergies: string | null, updatedAt: string | null, fromOldHealthId: boolean }` in the list; the
+emergency read and the chart summary add `source`. `fromOldHealthId` is false whenever `allergies` is null. Where the
+access to the patient's records ended after the request was allowed, every read of it (the list, the check, the chart
+summary and the emergency read) answers `403 CONSENT_REQUIRED`, never an empty text.
 
 Create body: `{ substance (1-200, one line), reaction? (1-500, one line), severity }`. "NKDA", "No known allergies",
 "none" and the like are refused with 400 `ALLERGY_NOT_A_SUBSTANCE` (they are not an allergy). The list answers active
@@ -5481,7 +5490,8 @@ matchKind (same_medicine | same_class | cross_reactivity), className?, recordedH
 whether it was recorded at the current facility, and when), message`. The message is plain English: the allergy with
 its severity and reaction ("Penicillin allergy: SEVERE (Anaphylaxis)." or "Patient-reported allergy: “…”."), why
 it matched, then where it came from ("Recorded by a clinician at this facility on 3 Mar 2026.", "… at another
-facility …", or "Entered by the patient in their Health ID portal, not checked by a clinician."). The same substance,
+facility …", "Entered by the patient in their Health ID portal, not checked by a clinician.", or "Kept from the
+patient's old Health ID, not checked by a clinician."). The same substance,
 severity and reaction recorded more than once is one line with every id in `allergyIds` ("recorded at 2
 facilities"). The medicine's display text and code are compared with each allergy (the patient's text is split into
 terms on commas, semicolons, slashes, new lines and "and"; "none", "nil", "NKDA" and the like are ignored; a hyphen
@@ -5549,7 +5559,8 @@ of three letters, no control character but new lines) and the token are checked 
 refusals are the 409 above with the current warning, never a 400. A valid acknowledgement writes the prescription (or
 the change, or the route, or lets the hand-off go on) and one `ehr.prescription_allergy_acknowledgements` row with
 its stage (`create | activate | resume | send | handoff`), the reason, the matched recorded allergy ids and the
-patient's own terms that matched. The audit of that create, update, send or hand-off
+patient's own terms that matched. One row names at most 50 ids and 50 terms (0117): a reason that covers more is
+stored in several rows, with the same stage and reason. The audit of that create, update, send or hand-off
 (`ehr.prescription.pharmacy-handoff.eligibility-checked`) adds `allergyOverride: true, matchedRecordedCount,
 patientReportedMatched` (counts and a flag, never the substance or the reason). The hand-off stores its row in the
 EHR transaction that ends before pharmacy-api is called, as it does its audit row, so a refusal by Pharmacy after
@@ -5581,12 +5592,12 @@ current break-glass grant, as before) also answers `allergies`, read-only and la
 allergies: {
   recorded: [{ source: "recorded", id, substance, reaction | null, severity (mild | moderate | severe | unknown),
                recordedHere, recordedOn }],          // active only, every facility, most serious first, at most 200
-  patientReported: { source: "patient_reported", allergies: string | null, updatedAt | null }
+  patientReported: { source: "patient_reported", allergies: string | null, updatedAt | null, fromOldHealthId }
 }
 ```
 
 `recordedHere` is whether it was recorded at the current facility; `recordedOn` when. No route changes an allergy
-under the emergency purpose. RLS needs no new policy: 0117's and 0094's read policies
+under the emergency purpose. RLS needs no new policy: 0117's, 0094's and 0062's read policies
 (`ehr.imported_record_read_context`) go through `ehr.context_allows` at the current facility, which admits the
 reasoned break-glass grant for `read_records` under purpose `emergency` (and only that action). The audit
 (`ehr.emergency.records.read`) adds `recordedAllergyCount` and `patientReportedAllergies` (a flag), never the
