@@ -8440,22 +8440,23 @@ and each part that names a medicine on its own. A part does when it has a word
 of at least 5 letters that is not a salt, a group, a form or a direction
 ("sodium", "vitamin", "syringe", "daily"), is a metal with its salt ("ferrous
 sulphate"), or is a short name staff write (ORS, HCTZ, PCM and HIV
-abbreviations, for example; zinc beside ORS). After a strength, a part counts
-only with a strength of its own, so a form, a note or a maker does not ("40 mg
-pre-filled syringe", "120 mg/5 ml - after meals"), and the words between the
-strength and the hyphen are left out, as is half of a form ("Aspirin
-enteric-coated"). Insulin ranges and pens name no medicine alone, so a
-short-acting and a long-acting insulin ("Humulin-R", "Humulin-N") do not
-match. A word that is missing from these lists can only add a warning. A
-display that says 3TC names lamivudine as well. A number is set aside on its
-own: the word after it is kept, and a name such as B12 or D3 keeps its digits.
-Examples: "Amoxicillin 500 mg capsules" and "amoxicillin 250mg" match;
-"Codeine 30 paracetamol 500" and "Paracetamol 1 g" match (both hold
-paracetamol); "Amoxicillin-clavulanic acid" and "Amoxicillin" match;
-"Co-trimoxazole" and "Co-amoxiclav" do not; "Amoxicillin" and "Ampicillin" do
-not; "Vitamin B12 1000 mcg" and "Vitamin B6 50mg" do not; "Insulin 70/30
-mixtard" and "Insulin" do not (words after the last strength with no separator
-before them belong to the medicine before it).
+abbreviations, for example; zinc beside ORS and INH beside another TB
+medicine). After a strength, in brackets or not, a part counts only with a
+strength of its own, so a form, a note or a maker does not ("40 mg pre-filled
+syringe", "120 mg/5 ml - after meals"), and the words between the strength and
+the hyphen are left out, as is half of a form ("Aspirin enteric-coated"); a
+strength may also come first ("Tab 500mg Paracetamol - Emzor"). Insulin ranges
+and pens name no medicine alone, so a short-acting and a long-acting insulin
+("Humulin-R", "Humulin-N") do not match. A word that is missing from these
+lists can only add a warning. A display that says 3TC names lamivudine as
+well. A number is set aside on its own: the word after it is kept, and a name
+such as B12 or D3 keeps its digits. Examples: "Amoxicillin 500 mg capsules"
+and "amoxicillin 250mg" match; "Codeine 30 paracetamol 500" and "Paracetamol 1
+g" match (both hold paracetamol); "Amoxicillin-clavulanic acid" and
+"Amoxicillin" match; "Co-trimoxazole" and "Co-amoxiclav" do not; "Amoxicillin"
+and "Ampicillin" do not; "Vitamin B12 1000 mcg" and "Vitamin B6 50mg" do not;
+"Insulin 70/30 mixtard" and "Insulin" do not (words after the last strength
+with no separator before them belong to the medicine before it).
 
 Refusals: `403 CONSENT_REQUIRED` when Identity refuses the read, or when the
 database does not allow this patient's records to be read here (so "no
@@ -9063,8 +9064,9 @@ laboratory, exactly as the visit's own list of lab requests answers it: the
 route's summary, `null` when it has none, and no field at all when the routes
 could not be read. So `ownProgress.status` `not_received` with `orderRoute`
 `null` on an `active` request means that no laboratory has it; without the
-field, a client must not say so. A route read that fails never fails the
-chart, and is not listed in `leftOut`.
+field, a client must not say so. A route read that fails, or takes longer than
+2 seconds (for each joined record), never fails the chart, and is not listed in
+`leftOut`.
 
 Answer `200`:
 
@@ -13153,8 +13155,10 @@ works), and one sent with a different `since` is 400 `INVALID_CURSOR`.
   once per patient and kind, at most 6 at once across the page, within the
   same 4 seconds; each patient that answered by then keeps its answer, so
   one slow or stalled patient is `unknown` alone. A draft is `not_received`.
-- `orderRoute`: the order's route summary (sections 21-24), `null` when it
-  was read and there is none, and left out when it could not be read.
+- `orderRoute`: the order's route summary (sections 21-24), `null` when it was
+  read and there is none, and left out when it could not be read. One read
+  takes at most 2 seconds, and a page starts none once its reads have taken 4
+  seconds together.
 - `patient`: the waiting-list card (EHR-C7); never a full Health ID.
 - **Access ended:** a row is listed only while the member may read that
   patient's records now for direct care (a consent grant, 0131's own-facility

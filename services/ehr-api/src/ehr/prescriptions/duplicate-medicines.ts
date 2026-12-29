@@ -172,6 +172,9 @@ const BETWEEN_MEDICINES = /(?<![0-9])[/+&,;]|[/+&,;](?![0-9])|\b(?:and|with|plus
 /** A number after a word: a strength ("Paracetamol 500 mg"), not the start of a name ("5-fluorouracil"). */
 const NUMBER_AFTER_WORD = /[a-zà-ɏµ][^0-9]*\s[0-9]/;
 
+/** A strength with its unit, also before the name ("500mg Paracetamol") or in brackets. */
+const STRENGTH = /(?<![a-zà-ɏµ0-9-])[0-9]+(?:[.,/][0-9]+)*\s*(?:%|(?:mg|g|mcg|ug|µg|iu|units?|micrograms?|milligrams?|grams?)(?![a-zà-ɏµ0-9]))/;
+
 /** A strength of its own: a number after a word, with a unit of strength or nothing after it (never "take 1 tablet"). */
 const OWN_STRENGTH =
   /[a-zà-ɏµ][^0-9]*\s[0-9]+(?:[.,/][0-9]+)*\s*(?:%|$|(?:mg|g|mcg|ug|µg|iu|units?|micrograms?|milligrams?|grams?)(?![a-zà-ɏµ0-9]))/;
@@ -216,8 +219,8 @@ const NOT_A_MEDICINE_ALONE = new Set([
   // Diseases a vaccine and an antiserum are both named for, given together on purpose.
   'hepatitis', 'tetanus', 'rabies', 'polio', 'virus',
   // Forms, routes and strengths FORM_WORDS leaves in the name.
-  'infusion', 'lotion', 'powder', 'granules', 'mixture', 'elixir', 'emulsion', 'pessary', 'pessaries', 'topical',
-  'rectal', 'vaginal', 'inhaled', 'metered', 'syringe', 'syringes', 'soluble', 'water', 'sugar', 'enteric', 'gastro',
+  'infusion', 'lotion', 'liquid', 'powder', 'granules', 'mixture', 'elixir', 'emulsion', 'pessary', 'pessaries', 'topical',
+  'rectal', 'rectally', 'vaginal', 'inhaled', 'metered', 'syringe', 'syringes', 'soluble', 'water', 'sugar', 'enteric', 'gastro',
   'resistant', 'retard', 'sustained', 'delayed', 'prolonged', 'controlled', 'immediate', 'releasing', 'short', 'course',
   'acting', 'lasting', 'strength', 'extra', 'ultra', 'plain', 'strong', 'double', 'single', 'triple', 'fixed', 'mixed',
   'premixed', 'ready', 'filled', 'prefilled', 'combination', 'combined', 'junior', 'infant', 'child', 'children',
@@ -228,13 +231,18 @@ const NOT_A_MEDICINE_ALONE = new Set([
   'daily', 'twice', 'thrice', 'three', 'times', 'hourly', 'weekly', 'monthly', 'morning', 'evening', 'night', 'nocte',
   'before', 'after', 'meals', 'bedtime', 'needed', 'maximum', 'apply', 'affected', 'instil', 'right', 'every', 'required',
   'directed', 'loading', 'maintenance', 'hours', 'continue', 'repeat', 'refill',
+  'tapering', 'necessary', 'thinly', 'breakfast',
   // Makers often written after a name.
   'emzor', 'fidson', 'swipha',
 ]);
 
-/** Short names staff write in a combination, which the 5-letter rule would leave out ("inh" is not one: it is also an inhaler). */
+/** Short names staff write in a combination, which the 5-letter rule would leave out ("inh" is not one alone: it is also an inhaler). */
 const SHORT_NAMES = new Set(['ors', 'azt', 'tdf', 'taf', 'ftc', 'abc', 'dtg', 'efv', 'nvp', 'lpv', 'atv', 'rtv', 'drv', 'rif',
   'pza', 'emb', 'hctz', 'hct', 'pcm', 'asa', 'iron']);
+
+/** Names that count only beside another: the child's zinc with ORS ("Zinc-oxide" is a salt), and "inh" with a TB medicine. */
+const BESIDE: Readonly<Record<string, readonly string[]>> = { zinc: ['ors'],
+  inh: ['rif', 'rifampicin', 'rifampin', 'rifapentine', 'pza', 'pyrazinamide', 'emb', 'ethambutol'] };
 
 /** Whether a part of a hyphenated name names a medicine on its own. */
 function namesAMedicine(part: string): boolean {
@@ -256,22 +264,25 @@ function namesAMedicine(part: string): boolean {
  * Empty for a display with no hyphen between words. Exported for the tests.
  */
 export function hyphenatedMedicines(display: string): string[] {
-  const text = plainText(display).replace(LAMIVUDINE, 'lamivudine');
+  // A strength in brackets is still a strength: "Paracetamol (500 mg) - Emzor".
+  const text = display.toLowerCase().replace(/\([^)]*\)|\[[^\]]*\]/g, (inside) => ` ${STRENGTH.exec(inside)?.[0] ?? ''} `)
+    .replace(LAMIVUDINE, 'lamivudine');
   if (!WORD_HYPHEN.test(text)) return [];
   const parts = text.split(BETWEEN_MEDICINES).flatMap((product, index) => {
     let afterStrength = index > 0 && PER_UNIT.test(product);
     const pieces = product.split(WORD_HYPHEN);
     return pieces.flatMap((part, position) => {
       const counts = !afterStrength || OWN_STRENGTH.test(part);
-      const strength = NUMBER_AFTER_WORD.test(part);
+      const strength = NUMBER_AFTER_WORD.test(part) || STRENGTH.test(part);
       afterStrength ||= strength;
       if (!counts) return [];
       if (position === pieces.length - 1) return medicineIngredients(part);
-      return medicineIngredients(strength ? part.replace(AFTER_LAST_NUMBER, '') : part).map((name) => name.replace(CUT_FORM, ''));
+      // With the strength before the name ("Tab 500mg Paracetamol - Emzor") the words after it are the medicine.
+      const cut = strength ? medicineIngredients(part.replace(AFTER_LAST_NUMBER, '')) : [];
+      return (cut.some(namesAMedicine) ? cut : medicineIngredients(part)).map((name) => name.replace(CUT_FORM, ''));
     });
   });
-  // Zinc alone is a metal of a salt ("Zinc-oxide"), but beside ORS it is the child's zinc.
-  return parts.filter((part) => namesAMedicine(part) || (part === 'zinc' && parts.includes('ors')));
+  return parts.filter((part) => namesAMedicine(part) || BESIDE[part]?.some((other) => parts.includes(other)));
 }
 
 const key = (value: string | null | undefined) => (value ?? '').trim().toLowerCase();

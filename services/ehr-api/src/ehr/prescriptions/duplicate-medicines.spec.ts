@@ -221,6 +221,20 @@ describe('the medicine name (ORD-10 phase 1)', () => {
     ['5-fluorouracil', 'Fluorouracil 500 mg', 'name'],
     ['Paracetamol 500 - Emzor', 'Amoxicillin 500 - Emzor', undefined],
     ['Timolol 0.5% - nocte', 'Latanoprost 0.005% - nocte', undefined],
+    // The strength before the name, or in brackets.
+    ['Tab 500mg Paracetamol - Emzor', 'Tab Paracetamol 500mg', 'name'],
+    ['Caps 500 mg Amoxicillin-clavulanic acid', 'Amoxicillin 500 mg', 'name'],
+    ['Inj 80 mg Artemether-lumefantrine', 'Artemether', 'name'],
+    ['500 mg Paracetamol - after meals', 'Paracetamol 1 g', 'name'],
+    ['500 mg Paracetamol - Acme', '500 mg Amoxicillin - Acme', undefined],
+    ['Tab 500mg Paracetamol - Acme', 'Tab 500mg Amoxicillin - Acme', undefined],
+    ['Paracetamol (500 mg) - Acme', 'Amoxicillin (500 mg) - Acme', undefined],
+    ['Paracetamol (500 mg) - Acme', 'Paracetamol 1 g', 'name'],
+    ['Paracetamol (Panadol) - Acme', 'Paracetamol 1 g', 'name'],
+    ['Gutt Timolol - right eye', 'Gutt Chloramphenicol - right eye', undefined],
+    // INH is isoniazid beside another TB medicine, and an inhaler elsewhere.
+    ['Rifampicin-INH', 'INH 300 mg', 'name'],
+    ['Salbutamol-INH', 'Beclometasone-INH', undefined],
     // A direction, a route or a maker with no strength before it, and the rarer dashes.
     ['Clotrimazole cream - apply twice daily', 'Hydrocortisone cream - apply twice daily', undefined],
     ['Salbutamol - nebules', 'Ipratropium - nebules', undefined],

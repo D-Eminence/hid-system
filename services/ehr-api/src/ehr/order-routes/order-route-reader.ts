@@ -8,9 +8,9 @@ import { isRecord, orderRouteSummary, type OrderRouteKind, type OrderRouteSummar
 export const SUMMARY_BATCH = 200;
 
 /**
- * How long one route read may hold a list or a chart. A read that hangs, on a
- * lock for example, would otherwise hold it for the pool's 15 seconds, when
- * the website has given up as well.
+ * How long one route read may hold a list or a chart (one read for each joined
+ * record). A read that hangs, on a lock for example, would otherwise hold it
+ * for the pool's 15 seconds, when the website has given up as well.
  */
 export const LIST_READ_LIMIT_MS = 2_000;
 
