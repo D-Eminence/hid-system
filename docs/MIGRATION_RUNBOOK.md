@@ -1308,18 +1308,174 @@ runs that undo word for word, and `dry-run-attempts.test.mjs` checks that it is 
 as they are (ordinary bills and lines). No `runtime-grants.sql` change and no bootstrap. Run 0184's undo before
 0183's. The ledger row stays unless 0184 is to be applied again.
 
+## Before 0185 to 0187: records patients add, card links, their files (release order, switches, the owner's questions, the hold, a stop half way, the undo)
+
+One release, one signed declaration, three files: 0185 (records patients add themselves), 0186 (card links) and 0187
+(photos and files on those records). They are applied in that order, each in a transaction of its own, after 0178, after
+release 6 (0179, 0180) and after billing (0181 to 0184), which have declarations of their own. What each one does, and
+what it refuses, is in the three sections below and in the files' headers; the routes and fields are listed in
+`docs/INTERFACE_CONTRACT.md` section 61.
+
+**What keeps the order.** Each file asks only for the files whose objects it uses, and names them when it stops:
+0185 "0001-0108 and 0175", 0186 "0001-0145 and 0185", 0187 "0001-0108 and 0185" ("... must be applied first"; 55000,
+nothing applied). None of them uses anything of 0178, release 6 or billing, and 0187 uses nothing of 0186, so none of
+them would notice that one of those is missing. What keeps the whole order is the runner, which applies what is pending
+in number order, and the controller, which applies only when the pending files are exactly the declaration's names and
+hashes.
+
+**The release order.**
+1. **The database.** 0178, 0179 to 0184 are live. Then 0185, 0186 and 0187 under one declaration, then the role
+   bootstrap with this release's `runtime-grants.sql`.
+2. **notification-api**, which sends the four card link emails.
+3. **ehr-api**: the added records, their files (off), and what an opened card shows.
+4. **The gateway**, whose new locations pass `/api/v1/card-share/*` on; today's answers 404 for them. It goes before
+   identity-api: the patient's own routes (`/api/v1/identity/me/card-shares`) pass through today's gateway already, so
+   without the new one a patient could send a card nobody can open. Beside an older identity-api it does no harm (the
+   card's routes answer 404 there). It is an image of its own: its configuration changes, and
+   `security/gateway-runtime.vex.json` is tied to that file's hash, so the owner approves tying it again first.
+5. **identity-api**, the one that sends links and answers the card's public routes, and the patient's Activity. If the
+   gateway is late, ship it with `CARD_LINKS_ENABLED=false` and remove that once the gateway is live.
+6. **The website's parts.** The one that reads the kind `patient_entry` in chat answers, saved conversations and the
+   source viewer has to be live before step 3 (or see "The switches"). The card pages, the patient's "send my card" and
+   the new Activity words can go before or after: the pages show only once identity-api serves the routes, and an older
+   website leaves out Activity entries it does not know. The part that shows files waits for its own switch.
+
+The release starts every service's rollout together and waits for all of them, so for some minutes a new version can be
+live beside an old one. No mix shows anybody a record they may not see. A new identity-api beside an old
+notification-api makes links that read `not_sent` and that nobody can open; beside an old ehr-api an opened card shows
+no records. To avoid both, ship identity-api with `CARD_LINKS_ENABLED=false` and remove it once the other two are live.
+After a failed release the services go back to the previous images by themselves while the three files stay applied: the
+old images run on this schema, the added records and the links are kept and simply not shown.
+
+**The switches.** All three are read at start, from the service's environment; production sets no key today.
+
+| Setting | Service | Without a key | What production sets |
+|---|---|---|---|
+| `PATIENT_ENTRIES_ENABLED` | ehr-api | on | `false` when the website that reads `patient_entry` is not live before ehr-api, and removed once it is. Otherwise a chat answer or saved conversation that cites an added record cannot be read, by the patient or by staff. |
+| `CARD_LINKS_ENABLED` | identity-api, ehr-api, notification-api | on | nothing for the website: its card pages may come later. `false` only on an image that runs before 0186, or on identity-api as above (the minutes of the rollout, or until the gateway is live). |
+| `PATIENT_ENTRY_FILES_ENABLED` | ehr-api | **off** | nothing in this release. `true` only once all four hold: the written approval for patients' uploads, a live website whose two chat parsers accept `patient_entry_document`, a staff chart that shows that a record has files, and a documents bucket whose CORS allows the PUT from the patient host. |
+
+`PATIENT_ENTRIES_ENABLED` and `CARD_LINKS_ENABLED` are off only when exactly `false`; the files are on only when exactly
+`true`, and while `PATIENT_ENTRIES_ENABLED` is on.
+
+**Before signing: is the database the one this was measured on?** On production, read-only, as any role that may read
+the ledger:
+
+```sql
+select version, checksum_sha256 from migration.schema_migrations where version >= '0178' order by version;
+```
+
+It lists 0178 to 0184 and nothing after, and every hash is the one in the branch's file of that name
+(`sha256sum services/ehr-api/database/migrations/01{78,79,80,81,82,83,84}_*.sql`). If a hash differs, or 0178 was not in
+the branch when the evidence was written, the checks are run again on the real files and the declaration is written
+again: the three files pin the bodies they rely on, `runtime-grants.sql` starts with release 6's and billing's text, so
+all four hashes can change.
+
+**Before signing: how large are the two chat index tables?** 0185 and 0187 each check every row of them once more while
+they are locked, the only part of the hold that grows with the data:
+
+```sql
+select relation.relname, relation.reltuples::bigint as rows_estimated,
+       pg_size_pretty(pg_relation_size(relation.oid)) as size_without_vectors
+  from pg_class relation
+ where relation.oid in ('ehr.patient_evidence_chunks'::regclass, 'ehr.staff_evidence_chunks'::regclass)
+ order by relation.relname;
+```
+
+Record both answers and the time in the declaration's evidence. (`rows_estimated` -1: never analysed; the size still
+says enough.)
+
+**Before signing: what the owner decides or confirms.**
+1. **Files.** Signing 0187 adds the tables and turns nothing on. Does it stay so until the DPO has patients' uploads
+   approved in writing?
+2. **Removing a record** hides it everywhere and keeps it (D7), its files too. Real erasure would be a migration of its
+   own.
+3. **Emergency access** opens neither the added records nor their files. Is that right?
+4. **A second card link to the same address** ends the first one only once its email is accepted. If that email is
+   refused, the first link goes on working. Is that right?
+5. **For the clinical lead:** the words of the two Activity entries for "Discussed with the patient"
+   (`docs/INTERFACE_CONTRACT.md` section 59). And whether the person a card goes to may still see the names of files that
+   came with an older version of an imported record: the replaced version itself is left out, but the files are listed
+   for the record as a whole, by name and type only.
+6. **The card's words and emails.** The consent version identity-api stores with each link (`CARD_SHARE_CONSENT_VERSION`)
+   is the one of the words the website shows; legal has read the notice at `/card/privacy` as it stands; click and open
+   tracking are off on the SES configuration set and the Brevo account.
+7. **The DPO's assessment of the chat's data flows** names the new source: text records the patient adds, in their own
+   chat and in the staff chat. The files join the patient's own chat only when their switch is on.
+8. **The gateway:** approval to tie `security/gateway-runtime.vex.json` to its new configuration, and that the
+   configuration's limit on the body of `card-share/code` takes the longest Turnstile token identity-api accepts (2,048
+   characters).
+
+**The hold.** Measured on 29 December 2026 on PostgreSQL 16 with fictional data, on 0001-0184 without 0178, with a second
+session watching the locks; ten runs each, under a superuser and under a NOSUPERUSER NOBYPASSRLS applier, whose numbers
+do not differ. The dry run holds everything from 0185's first lock to its rollback at the end of 0187, in one transaction;
+the apply gives each file's locks back before the next file asks for its own.
+
+| Held | Who waits | Dry run, empty index tables | Dry run, 100,000 rows in each | Apply |
+|---|---|---|---|---|
+| `ehr.patient_evidence_chunks`, `ehr.staff_evidence_chunks`, `identity.patients` | chat searches, sign-ups, profile writes | median 90 ms, longest 102 ms | median 131 ms, longest 185 ms | twice, for 0185 and for 0187 (`identity.patients` for 0186 too); from the first to the last median 92 ms, longest 119 ms (with 100,000 rows median 136 ms, longest 148 ms) |
+| `auth.accounts`, the eleven EHR tables of 0186 | sign-in's account updates, every chart read and write of visits, notes, the imported history, reported health information and added records | median 67 ms, longest 73 ms | median 85 ms, longest 123 ms | once, median 38 ms, longest 48 ms |
+
+Each file takes all its locks first, NOWAIT, in one attempt that is made again for about 5 seconds, and holds nothing
+while it waits. Then it refuses with its busy refusal (55P03, "... stayed busy for 5 seconds; nothing applied; run the
+release again at a quieter time"; 0186 and 0187 say before it which declaration to sign). In the dry run, where the
+transaction already holds an earlier file's locks, 0186 and 0187 do not wait at all ("... so it does not wait; nothing
+applied; ..."). The dry run tries again by itself; the apply does not. A chart read is enough to stop 0186, so run the
+release at a quiet time. Every check of the three files, pins included, is made in the dry run before anything is
+applied, so what can still stop the apply half way is a busy table.
+
+**When 0186 or 0187 is refused after 0185 went in.** Running the same release again does not help: its signed declaration
+names three files, fewer are pending, and the controller refuses the difference. The refusal says which declaration is
+needed. Do this:
+1. Check what is applied: the runner's plan lists what is left (0186 and 0187, or 0187 alone), and
+   `migration.schema_migrations` has the rows of the others.
+2. Settle what the message names (for a busy database, only wait for a quieter time).
+3. Have a new declaration signed that names what is left and `runtime-grants.sql`, each with the hash it had: the files
+   do not change.
+4. Run the release again with that declaration.
+
+What is in may stand alone meanwhile. A release whose migration step fails changes no service, and today's images use
+none of the new objects. Run no role bootstrap in between: with this release's `runtime-grants.sql` it stops at the first
+object that is not there yet and changes nothing; with the previous release's it takes the EHR runtime's rights on the
+added records away and then stops ("patient entries: hid_ehr_runtime lacks SELECT ..."). The bootstrap at the end of the
+finished release puts them right.
+
+**The undo of each.** None has a down migration, and none needs one to be stopped: the tables hold the patients' own
+records, files and sharing history and are kept.
+
+| File | Stop it | What stays | Taking the schema back |
+|---|---|---|---|
+| 0185 | `PATIENT_ENTRIES_ENABLED=false` on ehr-api (the files stop with it) | every record, removed ones too; back when it is switched on | only as a new migration the owner signs, the `patient_entry` index rows deleted first |
+| 0186 | `CARD_LINKS_ENABLED=false` on identity-api, then ehr-api, then notification-api | the links and their history; one still in date works again when it is switched on. The two Activity entries for 0180's marks do not depend on it | only as a new migration the owner signs. 0175's undo, should it ever run after 0186, takes its two merge kinds out of 0186's access log and does not put 0138's back |
+| 0187 | `PATIENT_ENTRY_FILES_ENABLED` removed, or set to `false`, on ehr-api | every file and its object in the bucket; files still waiting are on the scanner's list again when it is switched on | only as a new migration the owner signs, the `patient_entry_document` index rows deleted first |
+
+Turn the switch off before an image rollback of that service. Older images run on this schema as it is.
+
+**Checking the order against PostgreSQL** (a disposable server, never production; what the unit test
+`scripts/dry-run-attempts.test.mjs` reads from the texts, shown on databases):
+1. Apply 0001 to 0174 with the runner, then each of the three files with `psql --single-transaction -v ON_ERROR_STOP=1 -f`.
+   Each stops with its own "must be applied first" and nothing is applied.
+2. Apply 0001 to 0177, without release 6 and billing: 0186 and 0187 stop before 0185 is in. Then 0185, 0187 and 0186 apply
+   in this order, and a second run of each says "already applied".
+3. Apply 0001 to 0184: 0185, 0186 and 0187 apply in number order.
+4. Keep a transaction with an update of `identity.patients` open in a second session and apply 0186 on a database that
+   has 0185: after about 5 seconds it refuses, naming the declaration that has to be signed.
+
+They are run only inside one transaction each (the runner's, or psql as in 1), never by plain `psql -f`.
+
 ## 0185: records patients add themselves (release set, busy, switch-off)
 
 0185 adds `ehr.patient_entries` and the two commands a patient writes it with, and one source kind, `patient_entry`, to
 the CHECK both chat chunk tables share. Its header gives the details and the measurements; the routes are in
 `docs/INTERFACE_CONTRACT.md` section 58.
 
-- **Release set.** It needs 0001-0184 (its marker is one function of 0184, 0180's table and 0175's helper) and uses only
-  objects of 0001-0104. Every body it relies on was measured again for release 8 on 0001-0177 and 0179-0184; 0178 was not
-  in the chain yet, so it is measured once more when it is, before the owner signs. One pin changed since 0171:
-  `identity.has_active_consent_grant`, which 0175 replaced (a record joined to another is read on the kept record's
-  basis). A file before it that replaces that or any other pinned body stops it at its precondition ("differs from
-  0001-0184"), with nothing applied, until the pin is measured again.
+- **Release set.** It uses objects of 0001-0108 and 0175, and its marker asks for those ("0001-0108 and 0175 must be
+  applied first"); release 6 and billing go before it by number and by the declaration. Every body it relies on was
+  measured again for release 8 on 0001-0177 and 0179-0184; 0178 was not in the chain yet, so it is measured once more
+  when it is, before the owner signs. One pin changed since 0171: `identity.has_active_consent_grant`, which 0175
+  replaced (a record joined to another is read on the kept record's basis). A file before it that replaces that or any
+  other pinned body stops it at its precondition ("differs from 0001-0184"), with nothing applied, until the pin is
+  measured again.
 - **Busy.** The locks come first, in one attempt: ACCESS EXCLUSIVE on `ehr.patient_evidence_chunks` and
   `ehr.staff_evidence_chunks`, SHARE ROW EXCLUSIVE on `identity.patients`, ACCESS SHARE on `audit.events`. An open chat
   search, sign-up or profile write, or an autovacuum of one of the first three, makes it stop after 5 seconds with its
@@ -1343,14 +1499,15 @@ tables, a trigger on `auth.accounts` and five kinds in the patient's Activity: t
 limits and Activity entries are in `docs/INTERFACE_CONTRACT.md` section 59. The two marks' entries do not depend on
 `CARD_LINKS_ENABLED`; an older identity-api leaves them out.
 
-- **Release set.** It needs 0001-0185. Every body, CHECK, policy and trigger it relies on was measured again for
-  release 8 on 0001-0177 and 0179-0185; 0178 was not in the chain yet, so it is measured once more when it is, before
-  the owner signs. One changed since 0171: `identity.patient_self_access_log`, which 0175 replaced, so section 5 is
-  0175's body with this file's kinds added. A file before it that replaces that function or another pinned body, or
-  adds or changes a policy on one of the eleven tables, stops it at its precondition ("differs from 0001-0185"), with
-  nothing applied, until it is measured again. When the access log's body changes once more, section 5 is written again
-  from the new body, never applied as it is with a new pin, so that no kind is lost; then every md5 pin of sections 0, 1
-  and 7 is measured again.
+- **Release set.** It uses objects of 0001-0145 and 0185, and its marker asks for those ("0001-0145 and 0185 must be
+  applied first"). Every body, CHECK, policy and trigger it relies on was measured again for release 8 on 0001-0177
+  and 0179-0185; 0178 was not in the chain yet, so it is measured once more when it is, before the owner signs. One
+  changed since 0171: `identity.patient_self_access_log`, which 0175 replaced, so section 5 is 0175's body with this
+  file's kinds added. A file before it that replaces that function or another pinned body, or adds or changes a policy
+  on one of the eleven tables, stops it at its precondition ("differs from 0001-0185"), with nothing applied, until it
+  is measured again. When the access log's body changes once more, section 5 is written again from the new body, never
+  applied as it is with a new pin, so that no kind is lost; then every md5 pin of sections 0, 1 and 7 is measured
+  again.
 - **Runtime grants.** `runtime-grants.sql` carries 0186's block after 0185's. A role bootstrap with a file that lacks it, run
   after 0186, would take the EHR runtime's EXECUTE on the function the new read policies call away; the runtime-roles
   suite fails there.
@@ -1360,11 +1517,11 @@ limits and Activity entries are in `docs/INTERFACE_CONTRACT.md` section 59. The 
   or write, a sign-in, sign-up or profile write, or an autovacuum of one of them, makes it stop after 5 seconds with
   its busy refusal (55P03), nothing applied; at once when the same transaction already holds an earlier file's locks.
   The dry run tries again; the apply does not, so run the release at a quiet time. Once it has the locks it holds them
-  for well under a second (44 to 64 ms measured).
-- **Order.** 0185, then 0186, then notification-api and ehr-api, then identity-api (or the three together):
-  `CARD_LINKS_ENABLED` is on unless it is exactly `false`. Where an image has to run before 0186, set
-  `CARD_LINKS_ENABLED=false` on it first and remove it after. The website's pages can ship before or after: they show
-  only once identity-api serves the routes.
+  for well under a second ("Before 0185 to 0187", the hold).
+- **Order.** 0185, then 0186, then notification-api, ehr-api and the gateway, then identity-api ("Before 0185 to
+  0187", the release order): `CARD_LINKS_ENABLED` is on unless it is exactly `false`. Where an image has to run before
+  0186, set `CARD_LINKS_ENABLED=false` on it first and remove it after. The website's pages can ship before or after:
+  they show only once identity-api serves the routes.
 - **Switching off,** or before an image rollback: `CARD_LINKS_ENABLED=false` on identity-api, then ehr-api, then
   notification-api. Every route answers a plain 404 at once, no link can be opened and nothing is sent; the links and
   their history stay, and a link still in date works again when switched on.
@@ -1396,12 +1553,12 @@ limits and Activity entries are in `docs/INTERFACE_CONTRACT.md` section 59. The 
 source kind, `patient_entry_document`, to the CHECK both chat chunk tables share. Its header gives the details and the
 measurements; the routes are in `docs/INTERFACE_CONTRACT.md` section 60.
 
-- **Release set.** It needs 0001-0185 and uses nothing of 0186; its marker is 0185's own commands ("0001-0185 must be
-  applied first"). Every body it relies on was measured again for release 8 on 0001-0177 and 0179-0186; 0178 was not in
-  the chain yet, so it is measured once more when it is, before the owner signs. One pin changed since 0171, the same as
-  0185's: `identity.has_active_consent_grant`, which 0175 replaced. A file before it that replaces a pinned body, or
-  adds a source kind to the chunk tables' CHECK, stops it at its preconditions, with nothing applied, until the pin is
-  measured again.
+- **Release set.** It uses objects of 0001-0108 and 0185, nothing of 0186, and its marker asks for those ("0001-0108
+  and 0185 must be applied first"). Every body it relies on was measured again for release 8 on 0001-0177 and
+  0179-0186; 0178 was not in the chain yet, so it is measured once more when it is, before the owner signs. One pin
+  changed since 0171, the same as 0185's: `identity.has_active_consent_grant`, which 0175 replaced. A file before it
+  that replaces a pinned body, or adds a source kind to the chunk tables' CHECK, stops it at its preconditions, with
+  nothing applied, until the pin is measured again.
 - **Busy.** The locks come first, in one attempt: ACCESS EXCLUSIVE on `ehr.patient_evidence_chunks` and
   `ehr.staff_evidence_chunks`, SHARE ROW EXCLUSIVE on `identity.patients` and `ehr.patient_entries`, ACCESS SHARE on
   `audit.events`, `ehr.patient_attachment_extractions`, `auth.roles` and `auth.role_permissions`. An open chat search,

@@ -17979,7 +17979,8 @@ on row-level security showing only active entries; the suite runs it in both
 chats' transactions. The suite is
 `services/ehr-api/test/database/patient-entries.integration.sql`. 0185 has no
 down migration; `docs/MIGRATION_RUNBOOK.md`, "0185", says how to switch the
-feature off. It applies on 0001-0184. Its preconditions pin the bodies it
+feature off. It uses objects of 0001-0108 and 0175 and asks for those; release
+6 (0179, 0180) and billing (0181-0184) go before it. Its preconditions pin the bodies it
 relies on as measured for release 8 on 29 December 2026 (0178 was not in the
 chain yet), all as on 0103 except `identity.has_active_consent_grant`, which
 is 0175's (md5 `e71c7b0e27a5ec62c308043ca6ee0f0b`), and behind it
@@ -18344,13 +18345,16 @@ migration.
    the processors (Amazon SES, Brevo, Cloudflare Turnstile, Sentry), and
    click and open tracking kept off on the SES configuration set and the
    Brevo account (the emails are plain text, so no link is rewritten).
-2. The owner signs the 0185 and 0186 declarations and both are applied, in
-   that order, before these images run; an image on a database without 0186
-   needs `CARD_LINKS_ENABLED=false` until it is.
+2. The owner signs the release's one declaration (0185, 0186, 0187) and the
+   files are applied, in that order, before these images run; an image on a
+   database without 0186 needs `CARD_LINKS_ENABLED=false` until it is.
 3. notification-api and ehr-api ship before identity-api, or with it:
    identity-api is the one that sends links. Behind an older
    notification-api a link reads `not_sent` (nobody can open it), and behind
-   an older ehr-api an opened card shows no records.
+   an older ehr-api an opened card shows no records. The gateway that passes
+   `/api/v1/card-share/*` on goes before identity-api too: behind today's
+   gateway the patient's own routes work and the receiver's answer 404, so a
+   card could be sent that nobody can open.
 4. The website's receiver page and the patient's pages ship together, before
    or after these images: until identity-api serves them, the list and
    `availability` answer 404 and the pages stay hidden, and until the website
@@ -18593,8 +18597,8 @@ is `services/ehr-api/test/database/patient-entry-documents.integration.sql`.
 The suite also runs the exact text of the chat's document query
 (`attachmentTextQuery('patient', true)`). 0187 has no down migration;
 `docs/MIGRATION_RUNBOOK.md`, "0187", says how to switch the files off. It
-applies on 0001-0185 (0186 comes before it and is not needed). Its
-preconditions pin the bodies it relies on as measured for release 8 on 29
+uses objects of 0001-0108 and 0185 and asks for those; 0186 comes before it and
+is not needed. Its preconditions pin the bodies it relies on as measured for release 8 on 29
 December 2026 (0178 was not in the chain yet): 0185's two commands and guard,
 the consent check as 0175 left it, with
 `identity.records_processing_direct_care_cover` (0108's) behind it, and
@@ -18630,3 +18634,72 @@ production sets `PATIENT_ENTRY_FILES_ENABLED=true` for ehr-api.
    not before.
 5. The documents bucket's CORS allows the PUT from the patient host (app.)
    and its staging and development hosts (infrastructure, not this change).
+
+## 61. For the website: everything 0185, 0186 and 0187 add, in one list
+
+One release, behind release 6 (0179, 0180) and billing (0181 to 0184). This
+section only lists; sections 58 (records patients add), 59 (card links) and 60
+(photos and files) have the bodies, answers, codes and words, and
+`docs/MIGRATION_RUNBOOK.md`, "Before 0185 to 0187", the release order. All paths
+are under `/api/v1`. Nothing existing changes its shape: a field below is added
+beside the ones that are there, and a route or field that is switched off is
+absent (a plain 404, code `NOT_FOUND`, or no key).
+
+### Routes
+
+| Route | Service | Who | Switch | Section |
+|---|---|---|---|---|
+| `POST /ehr/me/patient-entries` | ehr-api | patient | entries | 58 |
+| `GET /ehr/me/patient-entries` | ehr-api | patient | entries | 58 |
+| `POST /ehr/me/patient-entries/:entryId/withdraw` | ehr-api | patient | entries | 58 |
+| `GET /ehr/patients/:patientId/patient-entries` | ehr-api | staff, `ehr.note.read`, direct care | entries | 58 |
+| `POST /ehr/me/patient-entries/:entryId/documents/upload-intents` | ehr-api | patient | files | 60 |
+| `POST /ehr/me/patient-entries/:entryId/documents/:documentId/complete` | ehr-api | patient | files | 60 |
+| `GET /ehr/patients/:patientId/patient-entries/:entryId/documents/:documentId/download` | ehr-api | staff, `ehr.note.read` and `ehr.document.read`, direct care | files | 60 |
+| `GET /identity/me/card-shares` | identity-api | patient; also "is it served" | card links | 59 |
+| `POST /identity/me/card-shares` | identity-api | patient | card links | 59 |
+| `POST /identity/me/card-shares/:shareId/end` | identity-api | patient | card links | 59 |
+| `GET /card-share/availability` | identity-api | public; "is it served" | card links | 59 |
+| `POST /card-share/code` | identity-api | public, link token and Turnstile | card links | 59 |
+| `POST /card-share/verify` | identity-api | public, link token, code and cookie | card links | 59 |
+| `GET /card-share/view` | identity-api | public, `X-Card-View` and cookie | card links | 59 |
+| `POST /card-share/end-view` | identity-api | public, `X-Card-View` | card links | 59 |
+| `POST /card-share/stop` | identity-api | public, stop token | card links | 59 |
+| `GET /card-share/records` | ehr-api | public, `X-Card-View` and cookie | card links | 59 |
+
+The switches: entries is `PATIENT_ENTRIES_ENABLED` (ehr-api, on), files is
+`PATIENT_ENTRY_FILES_ENABLED` (ehr-api, **off**; it needs entries too) and card
+links is `CARD_LINKS_ENABLED` (identity-api, ehr-api and notification-api, on).
+notification-api's four `notifications/card-share*` routes are for identity-api
+only.
+
+### Fields added to answers that are there already
+
+| Answer | Field | When it is there |
+|---|---|---|
+| `GET /ehr/me/records` | `patientEntries`: `{ id, source: 'patient', kind, title, facilityName, occurredOn, notes, createdAt, documents }[]`, the first 50 | entries on |
+| `GET /ehr/me/records` | `patientEntriesMore`, `patientEntriesNextBefore` | entries on |
+| `GET /ehr/me/records` | `patientEntryFiles: true` (offer photos and files) | files on; else no key |
+| each entry's `documents` | `{ id, fileName, mediaType, sizeBytes, status, scanStatus, createdAt }[]`, confirmed files | always a list; `[]` while files are off |
+| the patient's chat and the staff chat, `sources[].kind`, and the source viewer | `patient_entry` | entries on |
+| the patient's chat, `sources[].kind`, and its source viewer | `patient_entry_document` | files on |
+| `GET /identity/me/access-log`, `events[].action` | `card_shared`, `card_opened`, `card_ended` | once 0186 is applied and a card was sent |
+| `GET /identity/me/access-log`, `events[].action` | `result_discussed`, `result_discussion_withdrawn` | once 0186 is applied, whatever the switches; marks made before it too |
+| `GET /identity/me/access-log`, `events[].actorKind` | `card_recipient` | `card_opened` only |
+| `GET /identity/me/access-log`, `events[]` | `recipientHint`, `reason` | the three card actions only |
+| the patient's inbox, item code | `SHARED_CARD_OPENED`, `SHARED_CARD_LOCKED`, `SHARED_CARD_ENDED`, `SHARED_CARD_STOPPED` (resource type `card-share`) | card links on |
+
+An entry's `kind` is `visit`, `test`, `imaging`, `medicine`, `diagnosis`,
+`vaccination` or `other`. An Activity entry or an inbox item of a kind the
+website does not know is left out and the rest is shown. A chat answer is not
+like that: the website refuses a whole answer whose source kind it does not
+know, so it has to know `patient_entry` before ehr-api is released, and
+`patient_entry_document` before the files are switched on.
+
+### What an opened card holds of the record
+
+`GET /card-share/records`, "Card and records": what the patient reads of their
+own record, and of it only the current version of each older (imported) record.
+It holds the record the patient's login belongs to and nothing else: where
+another record was joined to it (0175), the joined record's visits and notes are
+not in the card, as they are not on the patient's own pages.
