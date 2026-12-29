@@ -258,7 +258,11 @@ export class ResultDiscussionsService {
     });
   }
 
-  /** POST .../results/:resultId/discussion/withdrawal: withdraws the mark, with a reason code and a reason. */
+  /**
+   * POST .../results/:resultId/discussion/withdrawal: withdraws that version's mark, with a reason code and a reason.
+   * `visibleToPatient` false is about that version only: a newer marked version stays in the patient's chat (0180, D-E),
+   * so the screen loads the list again.
+   */
   async withdraw(request: HidRequest, patientId: string, resultId: string, input: WithdrawResultDiscussionDto,
     idempotencyKey: string): Promise<LabResultDiscussionWithdrawn> {
     const context = this.context(request);

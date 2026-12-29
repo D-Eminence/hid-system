@@ -17413,9 +17413,17 @@ into an audit row, a log, an error or an answer (its code does). 200:
   "visibleToPatient": false, "replayed": false }
 ```
 
-Withdrawing needs no currency check (the safe direction). So a repeated
-withdrawal answers its event also after the version was entered in error: the
-result is withdrawn and held back, as the answer says.
+Withdrawing needs no currency check (the safe direction), so `resultVersion`
+may be older than the last released version:
+- `visibleToPatient` `false` is about that version only, never about the
+  result. A newer released version that is marked itself stays in the patient's
+  chat, whatever reason the older one was withdrawn for, until its own mark is
+  withdrawn. So the screen loads the list again after every withdrawal, first
+  sent or repeated, and shows what the list says of the result.
+- A result that was never held back needs no mark. Withdrawing one made on it
+  does not hide it. No list offers such a result.
+- A repeated withdrawal answers its event also after the version was entered in
+  error: that version is withdrawn and held back, as the answer says.
 
 ### Errors
 

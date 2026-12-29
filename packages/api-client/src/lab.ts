@@ -228,6 +228,11 @@ export interface LabResultDiscussionWithdrawn {
   eventNo: number;
   withdrawnAt: string;
   fromMergedRecord: boolean;
+  /**
+   * About resultVersion only, never about the result: a newer released version that is marked itself stays in the
+   * patient's chat until its own mark is withdrawn, and a result that was never held back stays there whatever its marks
+   * say. So a screen loads the list again after every withdrawal and shows what the list says.
+   */
   visibleToPatient: false;
   replayed: boolean;
 }

@@ -2234,6 +2234,22 @@ select pg_temp.expect('R14e a replay of a v1 mark once v2 is released (local) or
   || pg_temp.lrd_try('hid_lab_runtime', pg_temp.mark(15, 1, 'lrd-key-0027-record', repeat('d', 64)), false) || ' | '
   || pg_temp.lrd_try('hid_lab_runtime', pg_temp.mark(11, 1, 'lrd-key-0028-record', repeat('c', 64)), false));
 rollback to savepoint corrected;
+-- An older version's mark withdrawn from a screen left open, after the correction was released and marked: only that
+-- version's mark ends, and the patient's chat keeps the correction (D-E). Rolled back.
+set local session_replication_role = replica;
+select pg_temp.lrd_release(11, 2);
+set local session_replication_role = origin;
+select pg_temp.lrd_try('hid_lab_runtime', pg_temp.lrd_q(pg_temp.mark(11, 2, 'lrd-key-0036-record', repeat('d', 64)),
+    '(1,discussed,t,f)'), true) || ' | '
+  || pg_temp.lrd_try('hid_lab_runtime', pg_temp.lrd_q(pg_temp.withdraw(11, 1, 'wrong_patient',
+    'Fictional withdrawal reason of result eleven', 'lrd-key-0124-withdraw', repeat('d', 64)), '(2,withdrawn,t,f)'),
+    true) as q180_older \gset
+select pg_temp.as_patient(1);
+select pg_temp.expect('W1c an older version''s mark withdrawn while the newer one is marked: the newer stays marked for '
+  || 'the patient''s gate', 'ok | ok | ok', :'q180_older' || ' | '
+  || pg_temp.lrd_try('hid_lab_runtime', pg_temp.lrd_q(pg_temp.gate(1, 11), '(2,t,t)'), false));
+select pg_temp.as_staff(1);
+rollback to savepoint corrected;
 -- Entered in error since the mark, this version or a later one (D-E): a repeat is refused as a first mark is, never
 -- "discussed", on the local path (lab.result_invalidations) and on the routed one (the route's report). A repeated
 -- withdrawal answers its event all the same: the result is withdrawn and hidden, as the event says. Rolled back.

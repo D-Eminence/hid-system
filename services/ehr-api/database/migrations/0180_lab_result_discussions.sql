@@ -132,7 +132,8 @@
 --       correction of a gated result needs a new mark, whatever the
 --       correction itself says (D-B): the mark on the version before it does
 --       not carry over. Withdrawing needs no currency check (the safe
---       direction).
+--       direction). It ends that version's mark only: a later version's own
+--       mark stays, and the patient's chat keeps that version.
 --   D-F a result is from a finished visit (for the patient only) when its
 --       work item's encounter is completed and is not an Imported paper
 --       records visit (0113; every one is left out, signed or not: the
@@ -441,8 +442,8 @@
 --      version is compared, gives RESULT_ENTERED_IN_ERROR to a first mark and
 --      to a repeated one alike, once this version or a later one is entered in
 --      error (on the routed path, reported back so); a repeated withdrawal
---      still answers its event then, which stays true: withdrawn, and hidden.
---      Both answer
+--      still answers its event then, which stays true: that version is
+--      withdrawn, and hidden. Both answer
 --      finished_visit, null where the visit is another facility's and the
 --      route has not ended wrong_patient or entered_in_error (D-F). The
 --      record command checks the
@@ -2301,7 +2302,7 @@ begin
 end
 $$;
 comment on function lab.withdraw_result_discussion(uuid, uuid, bigint, text, text, text, text) is
-  '0180: withdraws the active "Discussed with the patient" mark of one released Lab result version, with a reason code and a reason of 8-500 characters (D-D; the reason is stored only in lab.result_discussion_events). Refusals as lab.record_result_discussion (RESULT_DISCUSSION_CHANGED: a repeated request whose result was marked again since), and P0001 RESULT_NOT_DISCUSSED; no currency check, so never RESULT_ENTERED_IN_ERROR: a repeated withdrawal of a version entered in error since still answers its event (the result is withdrawn and hidden, as it says). finished_visit and a merged record''s result as there.';
+  '0180: withdraws the active "Discussed with the patient" mark of one released Lab result version, with a reason code and a reason of 8-500 characters (D-D; the reason is stored only in lab.result_discussion_events). Refusals as lab.record_result_discussion (RESULT_DISCUSSION_CHANGED: a repeated request whose result was marked again since), and P0001 RESULT_NOT_DISCUSSED; no currency check, so never RESULT_ENTERED_IN_ERROR: a repeated withdrawal of a version entered in error since still answers its event (that version is withdrawn and hidden, as it says). Only that version''s mark ends: a later version''s own mark stays. finished_visit and a merged record''s result as there.';
 
 -- 0175's undo of a merge separates the two records again. A mark made through
 -- the link was talked over on the kept record's chart, so in the undo's own
