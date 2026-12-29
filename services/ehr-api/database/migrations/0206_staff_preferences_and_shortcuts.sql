@@ -116,7 +116,7 @@
 -- Old images on this schema: nothing calls the new functions. The
 -- identity-api of this change keeps its three routes answering 404 while
 -- STAFF_PREFERENCES_ENABLED is false (the default), and with it true
--- refuses to start until this file's functions and grants are there.
+-- answers 503 on them until this file's functions and grants are there.
 --
 -- Role bootstrap: this file grants its own EXECUTE. A role bootstrap run
 -- after it must use a runtime-grants.sql that carries this file's block.

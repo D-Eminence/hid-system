@@ -16793,13 +16793,15 @@ only for now"); P2-2 adds others.
 other value, an empty one included, refuses to boot). While it is `false` the
 three routes below answer a plain `404` before any guard (as an Identity
 without them), and SX-5's `canChange.preferences` is `false`. While it is
-`true`, `canChange.preferences` is `true`, and Identity starts only on a
-definite answer that its runtime may execute each of 0206's three functions
+`true`, `canChange.preferences` is `true`. If Identity's runtime may not
+execute one of 0206's three functions
 (`identity.read_my_staff_preferences()`,
 `identity.save_my_staff_preferences(text,bigint,text,text)`,
-`identity.save_my_staff_shortcuts(text[],bigint,text,text)`), so a deploy made
-before 0206 or its grants rolls back. A start-up read that fails is tried 5
-times, 2 seconds apart; with still no answer Identity refuses to start.
+`identity.save_my_staff_shortcuts(text[],bigint,text,text)`; not applied yet,
+or an older grants file has run since), the routes answer `503`
+`PREFERENCES_UNAVAILABLE` until it may, and Identity logs the missing ones once
+at start-up (`identity.staff_preferences.functions_unavailable`). It starts all
+the same: nothing else depends on them.
 
 ### Routes
 

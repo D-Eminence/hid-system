@@ -77,20 +77,16 @@ export const STAFF_PREFERENCES_FUNCTIONS = Object.freeze([
 export const STAFF_PREFERENCES_STARTUP_SQL = `select ${STAFF_PREFERENCES_FUNCTIONS.map((signature, index) =>
   `has_function_privilege(to_regprocedure('${signature}')::oid, 'EXECUTE') as function_${index}`).join(',\n       ')}`;
 
-/** How many times the start-up read is tried, and the pause between tries. */
-export const STAFF_PREFERENCES_STARTUP_ATTEMPTS = 5;
-export const STAFF_PREFERENCES_STARTUP_RETRY_MS = 2_000;
-
 type StartupRow = Record<`function_${number}`, boolean | null>;
 
 /**
- * With STAFF_PREFERENCES_ENABLED=true, Identity refuses to start unless it
- * has a definite answer that it may execute each of 0206's three functions:
- * the deploy then fails its health checks and rolls back, and the running
- * tasks keep serving. A failed read is tried again,
- * STAFF_PREFERENCES_STARTUP_ATTEMPTS times in all, STAFF_PREFERENCES_STARTUP_RETRY_MS
- * apart; a database still unreachable after the last one also refuses (as
- * OpenPatientStartupCheck). With the setting off it reads nothing.
+ * With STAFF_PREFERENCES_ENABLED=true, says in the log at start-up when the
+ * Identity runtime cannot execute one of 0206's three functions (not applied,
+ * or an older grants file has run since). Identity starts all the same: this
+ * is an optional feature, its three routes answer 503 PREFERENCES_UNAVAILABLE
+ * by themselves until the grants are back, and nothing else reads 0206. One
+ * read, never repeated and never waited for again; with the setting off it
+ * reads nothing.
  */
 @Injectable()
 export class StaffPreferencesStartupCheck implements OnModuleInit {
@@ -101,29 +97,18 @@ export class StaffPreferencesStartupCheck implements OnModuleInit {
   async onModuleInit(): Promise<void> {
     if (!staffPreferencesEnabled()) return;
     let row: StartupRow | undefined;
-    for (let attempt = 1; row === undefined; attempt += 1) {
-      try {
-        row = (await this.database.query<StartupRow>(STAFF_PREFERENCES_STARTUP_SQL)).rows[0];
-        if (row === undefined) throw new Error('no answer');
-      } catch {
-        // No SQL diagnostics or identifiers may enter service logs.
-        this.logger.warn({ event: 'identity.staff_preferences.startup_check_unavailable', attempt });
-        if (attempt >= STAFF_PREFERENCES_STARTUP_ATTEMPTS) {
-          throw new Error('STAFF_PREFERENCES_ENABLED is true, but whether 0206\'s functions and grants are there could '
-            + `not be read after ${STAFF_PREFERENCES_STARTUP_ATTEMPTS} attempts: Identity does not start without that answer`);
-        }
-        await this.pause(STAFF_PREFERENCES_STARTUP_RETRY_MS);
-      }
+    try {
+      row = (await this.database.query<StartupRow>(STAFF_PREFERENCES_STARTUP_SQL)).rows[0];
+    } catch {
+      // No SQL diagnostics or identifiers may enter service logs.
+    }
+    if (row === undefined) {
+      this.logger.warn({ event: 'identity.staff_preferences.startup_check_unavailable' });
+      return;
     }
     const missing = STAFF_PREFERENCES_FUNCTIONS.filter((_signature, index) => row?.[`function_${index}`] !== true);
     if (missing.length > 0) {
-      throw new Error(`STAFF_PREFERENCES_ENABLED is true, but the Identity runtime cannot execute ${missing.join(', ')}: `
-        + 'apply migration 0206 and its grants, or set STAFF_PREFERENCES_ENABLED=false');
+      this.logger.error({ event: 'identity.staff_preferences.functions_unavailable', missing });
     }
-  }
-
-  /** The pause between tries (a method, so a test can make it immediate). */
-  protected pause(milliseconds: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, milliseconds));
   }
 }

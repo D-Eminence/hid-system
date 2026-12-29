@@ -2,10 +2,10 @@
   "schema": "hid.schema-compatibility/v1",
   "backward_compatible": true,
   "reviewed_by": "",
-  "review_reference": "UNSIGNED DRAFT: reviewed_by stays empty until the owner signs 0206_staff_preferences_and_shortcuts.sql at 65dd0436aafdd9d7e2f6c9d7e509b6dc3ec1ef69ca283cb7f55c3280840fa6f0, runtime-grants.sql at 76e981c69efb694622d4e0c9c527816acbfaceefb26a4d136f1f29903f8cc1fb and this declaration. SX-7 staff language and Home shortcuts, provisional 0206 (hid-system#348; the final number is given at release, then only the number changes and the hashes are taken again).",
-  "evidence": "npm run check:db PASSED at 54fe5801 (29 December 2026, 16m 27s, evidence sha256 a2345616f78656fd99daca3e47281f931832c6c0093bc0553a2413b3e93c67a9) with HID_REHEARSAL_LIVE_TREE at 8bdcbf4b (0001-0177 live), so 0206 was the one pending file; every live verifier passed after it. That run includes every suite in test/database; 0206's own also passed under both schema owners. Only this declaration and the new 503 code's line in the server-telemetry test's list came after it.",
+  "review_reference": "UNSIGNED DRAFT: reviewed_by stays empty until the owner signs 0206_staff_preferences_and_shortcuts.sql at 4f7836e4cdbc63c8014c646ef450ba332b64ff661f3c2c3eb0cf38979dcacbe3, runtime-grants.sql at 76e981c69efb694622d4e0c9c527816acbfaceefb26a4d136f1f29903f8cc1fb and this declaration. SX-7 staff language and Home shortcuts, provisional 0206 (hid-system#348; the final number is given at release, then only the number changes and the hashes are taken again).",
+  "evidence": "To be completed: npm run check:db on the final head, once the shortcut keys are settled.",
   "files": {
-    "services/ehr-api/database/migrations/0206_staff_preferences_and_shortcuts.sql": "65dd0436aafdd9d7e2f6c9d7e509b6dc3ec1ef69ca283cb7f55c3280840fa6f0",
+    "services/ehr-api/database/migrations/0206_staff_preferences_and_shortcuts.sql": "4f7836e4cdbc63c8014c646ef450ba332b64ff661f3c2c3eb0cf38979dcacbe3",
     "services/ehr-api/database/runtime-grants.sql": "76e981c69efb694622d4e0c9c527816acbfaceefb26a4d136f1f29903f8cc1fb"
   }
 }
