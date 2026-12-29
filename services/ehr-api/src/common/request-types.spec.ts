@@ -1,5 +1,3 @@
-// jose ships ES modules only, which this jest does not load; no type depends on it (virtual: not every service has it).
-jest.mock('jose', () => ({ createRemoteJWKSet: jest.fn(), jwtVerify: jest.fn(), SignJWT: jest.fn() }), { virtual: true });
 import * as nest from '@nestjs/common';
 import { Body, Controller, Param, Post, Query, ValidationPipe, type ValidationError } from '@nestjs/common';
 import { PATH_METADATA, ROUTE_ARGS_METADATA } from '@nestjs/common/constants';
@@ -68,8 +66,19 @@ async function check(controllers: readonly Constructor[]): Promise<{ refused: st
   return { refused, checked };
 }
 
+/**
+ * jose ships ES modules only, which this jest does not load, and no type depends on it. Not every service has it, and
+ * one that has it must not get a virtual mock: jest keeps module ids between test files, so that mock goes unused
+ * once another test has loaded the real module's path.
+ */
+function mockJose(): void {
+  try { require.resolve('jose'); } catch { return; }
+  jest.doMock('jose', () => ({ createRemoteJWKSet: jest.fn(), jwtVerify: jest.fn(), SignJWT: jest.fn() }));
+}
+
 /** Every controller class of the service's own source, and how many `@Controller` the source has. */
 function serviceControllers(): { controllers: Constructor[]; declared: number } {
+  mockJose();
   const controllers = new Set<Constructor>();
   let declared = 0;
   for (const file of readdirSync(source, { recursive: true, encoding: 'utf8' })) {
