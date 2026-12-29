@@ -1093,8 +1093,8 @@ create function pg_temp.refused(kind text, detail text default null) returns tex
   select case kind
     when 'markers' then '55000 0221: 0001-0177 and 0218 must be applied first'
     when 'reviewed' then '55000 0221: the schema is not in the reviewed state (a body this file replaces holds its '
-                         || 'text or is at its after-md5, or a function or trigger this file creates exists, with '
-                         || 'other content than this file leaves); nothing applied'
+                         || 'text or is at its after-md5, or a function or trigger this file creates exists, or the '
+                         || 'controls'' CHECK lists its key, with other content than this file leaves); nothing applied'
     when 'functions' then '55000 0221: these functions are not as this file reads or replaces them: ' || detail
                           || '; nothing applied'
     when 'members' then '55000 0221: identity.sealed_qa_members is not as 0123 made it (its columns, keys, row-level '

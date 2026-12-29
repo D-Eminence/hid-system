@@ -5862,9 +5862,9 @@ What the website reads, and the words it shows first:
 
 - The page an invitation's link opens: `testGroup: boolean` in the answer of
   `POST /api/v1/identity/outreach-invitations/preview`. The page calls preview
-  before it shows the password form or "Accept" (previews and acceptances share
-  20 an hour from one network), and while `testGroup` is `true` shows above
-  everything else: "This is a test. If
+  before it shows the password form or "Accept" (one network can open 100 pages
+  an hour, beside its 20 acceptances), and while `testGroup` is `true` shows
+  above everything else: "This is a test. If
   you go on, your email address gets a test login for good, and you can't use it
   for a real Health ID later. If you didn't expect this, close the page." When
   the answer is an error, show its words and no form.
@@ -5882,7 +5882,7 @@ admin page: "Test groups' emails to outside addresses"; suggested note: "Lets
 test outreach groups send invitations and Health ID codes to people outside
 Health ID. Turn it on only when the website says first that it is a test.
 Turning it off stops invitations and codes already sent, until it is on
-again."). While it is off, or can't be read, a QA group invites, sends codes to
+again. Notices to test logins already made still go."). While it is off, or can't be read, a QA group invites, sends codes to
 and confirms codes for the owner's test addresses only
 (`identity.sealed_qa_recipient`); everything else is refused, 409
 `SEALED_QA_EXTERNAL_MAIL_OFF`:
@@ -5896,15 +5896,23 @@ and confirms codes for the owner's test addresses only
 
 What went out before it was switched off is stopped, not cancelled: an invitation
 to an outside address stays pending and a code stays open, neither can be used,
-no try is counted against them, and they work again if it is switched on before
-they expire. What was already accepted or created stays. Real groups are not
+none of the invitation's 10 or the code's 5 tries is counted (the limits per
+network, email and volunteer still count each request), and they work again if it
+is switched on before they expire. Notices to a QA login already made at an
+outside address still go to it (records opened, an appointment, a forgotten
+password). What was already accepted or created stays. Real groups are not
 affected, and a Health ID with no email (§50) sends nothing, so it is not
 affected either. There is no resend route: a second invitation (after a cancel)
 and a second code are new sends under the same rule.
 
-If the release with 0221 has to go back, roll back images only, never the grants
-file (`runtime-grants.sql`): 0221 and its grants stay, and with the switch off the
-older images send nothing to an outside address. An older notification-api
+If the release with 0221 has to go back: first switch `qa_external_mail_enabled`
+off, while this release's identity-api still runs. An older one sends a test
+group's email without saying that it is a test, and can't change this control (if
+it already runs, suspend the test groups from support's list). Then roll back
+images only, never the grants file (`runtime-grants.sql`): 0221 and its grants
+stay, and with the switch off the older images send nothing to an outside
+address. For the same reason switch it on only when no older identity-api runs
+any more. An older notification-api
 refuses `testGroup` (400), so a QA group's email is then not sent; a real group's
 is.
 

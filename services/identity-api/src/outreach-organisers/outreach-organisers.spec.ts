@@ -17,7 +17,8 @@ import { PlatformControlCommandDto } from '../admin/dto/admin-command.dto';
 import { IdentityController } from '../identity/identity.controller';
 import type { OrganizationProfileCompletionService } from '../identity/organization-profile-completion.service';
 import { ActivateOutreachOrganiserDto, StartOutreachGroupForAccountDto, StartOutreachOrganiserSignupDto } from './dto/outreach-organiser.dto';
-import { INVITATION_TEST_GROUP_SQL, INVITING_GROUP_IS_TEST_SQL, OUTREACH_INVITATION_REFUSALS, OutreachInvitationsService,
+import { INVITATION_TEST_GROUP_SQL, INVITING_GROUP_IS_TEST_SQL, OUTREACH_INVITATION_ACCEPT_WINDOW, OUTREACH_INVITATION_PREVIEW_WINDOW,
+  OUTREACH_INVITATION_REFUSALS, OutreachInvitationsService,
   SEALED_QA_MEMBERSHIP_REFUSED_MESSAGE }
   from './outreach-invitations.service';
 import { decryptOutreachPhone, domainHmac, encryptOutreachPhone, normalizeOutreachPhone, outreachKey,
@@ -711,13 +712,40 @@ describe('OutreachInvitationsService', () => {
     for (const undecided of [null, undefined, 't']) {
       await expect(page(() => undecided).answer).rejects.toMatchObject({ status: 503, code: 'OUTREACH_INVITATION_UNAVAILABLE' });
     }
-    await expect(page(() => { throw Object.assign(new Error('boom'), { code: '57014' }); }).answer)
-      .rejects.toMatchObject({ status: 503 });
+    // Not granted (42501: an older grants file since) is our fault, never the organiser's words to the person invited.
+    for (const code of ['57014', '42501']) {
+      await expect(page(() => { throw Object.assign(new Error('boom'), { code }); }).answer)
+        .rejects.toMatchObject({ status: 503, code: 'OUTREACH_INVITATION_UNAVAILABLE' });
+    }
     // Without 0221 (42883) a test group invites the owner's addresses only: false, in the same transaction.
     const before0221 = page(() => { throw Object.assign(new Error('does not exist'), { code: '42883' }); });
     await expect(before0221.answer).resolves.toMatchObject({ testGroup: false });
     expect(before0221.system.mock.calls.map(([sql]) => sql).slice(-3)).toEqual(['savepoint outreach_invitation_test_group',
       INVITATION_TEST_GROUP_SQL, 'rollback to savepoint outreach_invitation_test_group']);
+  });
+
+  it('charges opening the link\'s page to its own window, 100 an hour from one network, beside the 20 acceptances', async () => {
+    expect([OUTREACH_INVITATION_PREVIEW_WINDOW, OUTREACH_INVITATION_ACCEPT_WINDOW])
+      .toEqual([{ windowSeconds: 3600, maxRequests: 100 }, { windowSeconds: 3600, maxRequests: 20 }]);
+    // One more request after `counted` in this hour: the refusal's code, and the bucket it was counted in.
+    const after = async (counted: number, step: 'preview' | 'accept') => {
+      const system = jest.fn(async (sql: string, _values?: unknown[]) => ({ rows: sql.includes('select request_count')
+        ? [{ request_count: counted, window_started_at: new Date(), blocked_until: null }] : [] }));
+      const service = new OutreachInvitationsService(database({ system }) as unknown as DatabaseService, {} as never);
+      const code = await (step === 'preview' ? service.preview({ invitationId, token }, '203.0.113.10', correlationId)
+        : service.acceptWithPassword({ invitationId, token, password: 'a-long-fictional-password',
+          turnstileAction: 'outreach-invitation' }, '203.0.113.10', correlationId))
+        .then(() => 'answered', (error: { code?: string }) => error.code);
+      return { limited: code === 'OUTREACH_INVITATION_RATE_LIMITED',
+        bucket: system.mock.calls.find(([sql]) => sql.includes('select request_count'))?.[1]?.[1] };
+    };
+    const [page, acceptance] = [await after(20, 'preview'), await after(20, 'accept')];
+    expect([page.limited, acceptance.limited]).toEqual([false, true]);
+    expect([(await after(99, 'preview')).limited, (await after(100, 'preview')).limited, (await after(19, 'accept')).limited])
+      .toEqual([false, true, false]);
+    expect(page.bucket).toMatch(/^[0-9a-f]{64}$/);
+    expect(acceptance.bucket).toMatch(/^[0-9a-f]{64}$/);
+    expect(page.bucket).not.toBe(acceptance.bucket);
   });
 
   it('answers the seal on memberships (0123 G2q, across the sealed QA tenant) 409 in words at both accept routes', async () => {

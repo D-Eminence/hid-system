@@ -210,7 +210,7 @@ const acceptedMigrations = new Map([
   // QA items 16 and 18: a desk's own side of the seals and the QA application marker, provisional 0218 (#258), unsigned.
   ['0218_qa_health_id_answers.sql', 'de3efed28a53f25060e0db905f8dc74a2fb74dbee72de6d9b017791cccbb6a2a'],
   // QA item B3, QA outreach with external email (QA class B), provisional 0221 (#258), unsigned.
-  ['0221_qa_outreach_external_email.sql', '48e45b7b8e52bc4b12ea5d8bff59d9dac1fc6ce94be51aa12908569cac07a19a'],
+  ['0221_qa_outreach_external_email.sql', 'a585e848ebc31979a107f10c7db7dba50ac53df352326ddef8d8e61a5cea6a24'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

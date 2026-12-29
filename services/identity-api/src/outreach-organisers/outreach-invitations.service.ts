@@ -19,6 +19,8 @@ export const OUTREACH_VOLUNTEER_ROLE = 'outreach_volunteer';
 export const OUTREACH_TENANT_ROLES: ReadonlySet<string> = new Set(['outreach_organiser', 'outreach_volunteer']);
 /** Public acceptances per client network an hour. */
 export const OUTREACH_INVITATION_ACCEPT_WINDOW = { windowSeconds: 3600, maxRequests: 20 } as const;
+// Opening the link's page has its own window, so that a page which reads it first takes no acceptance away.
+export const OUTREACH_INVITATION_PREVIEW_WINDOW = { windowSeconds: 3600, maxRequests: 100 } as const;
 
 const HMAC_DOMAIN = 'outreach-invitation';
 
@@ -279,13 +281,14 @@ export class OutreachInvitationsService {
   /**
    * What the link shows before accepting: the group, who invited, the invitee,
    * and whether to set a password ('new') or sign in first ('existing'). A
-   * wrong token counts against the invitation (10 wrong: it expires).
+   * wrong token counts against the invitation (10 wrong: it expires). The
+   * network's 100 an hour are the page's own; an acceptance has its 20 besides.
    * `testGroup` true: a test (sealed QA) group's invitation, so the page says
    * first that this is a test (docs/INTERFACE_CONTRACT.md section 52).
    */
   async preview(input: { invitationId: string; token: string }, remoteIp: string | undefined, correlationId: string) {
     const key = this.requireKey();
-    await this.chargeNetwork(key, remoteIp, correlationId);
+    await this.chargeNetwork(key, remoteIp, correlationId, 'preview');
     let row: PreviewRow | undefined;
     let testGroup: unknown;
     try {
@@ -315,7 +318,7 @@ export class OutreachInvitationsService {
   async acceptWithPassword(input: AcceptOutreachInvitationDto, remoteIp: string | undefined, correlationId: string) {
     assertPasswordLength(input.password);
     const key = this.requireKey();
-    await this.chargeNetwork(key, remoteIp, correlationId);
+    await this.chargeNetwork(key, remoteIp, correlationId, 'accept');
     const passwordHash = await hashAccountPassword(input.password);
     let answer: { row?: AcceptRow; email?: string } = {};
     try {
@@ -357,8 +360,9 @@ export class OutreachInvitationsService {
 
   /**
    * Whether the opened link's group is a test group (0221's reader). While that reader does not exist (42883: this
-   * Identity deployed before 0221 is live, or after 0221 is undone) the answer is false: without 0221 a test group
-   * invites the owner's own addresses only. The reader runs in a savepoint, so the preview's own work is kept.
+   * Identity deployed before 0221 is live) the answer is false: without 0221 a test group invites the owner's own
+   * addresses only. The reader runs in a savepoint, so the preview's own work is kept. Any other failure (42501 after
+   * an older grants file, for one) is ours, not the reader's of the link: 503, and no page.
    */
   private async invitationTestGroup(client: PoolClient, link: string[]): Promise<unknown> {
     await client.query('savepoint outreach_invitation_test_group');
@@ -367,20 +371,22 @@ export class OutreachInvitationsService {
       await client.query('release savepoint outreach_invitation_test_group');
       return answer;
     } catch (error) {
-      if (databaseCode(error) !== '42883') throw error;
+      if (databaseCode(error) !== '42883') throw unavailable();
       await client.query('rollback to savepoint outreach_invitation_test_group');
       return false;
     }
   }
 
-  private async chargeNetwork(key: Buffer, remoteIp: string | undefined, correlationId: string): Promise<void> {
+  private async chargeNetwork(key: Buffer, remoteIp: string | undefined, correlationId: string,
+    step: 'preview' | 'accept'): Promise<void> {
     const network = quotaNetwork(remoteIp);
     if (!network) throw unavailable();
     let limited: boolean;
     try {
       limited = await this.database.withSystemTransaction(correlationId, (client) =>
-        consumeRateLimit(client, 'ip', domainHmac(key, HMAC_DOMAIN, 'network', network),
-          OUTREACH_INVITATION_ACCEPT_WINDOW));
+        step === 'preview'
+          ? consumeRateLimit(client, 'ip', domainHmac(key, HMAC_DOMAIN, 'preview-network', network), OUTREACH_INVITATION_PREVIEW_WINDOW)
+          : consumeRateLimit(client, 'ip', domainHmac(key, HMAC_DOMAIN, 'network', network), OUTREACH_INVITATION_ACCEPT_WINDOW));
     } catch {
       throw unavailable();
     }

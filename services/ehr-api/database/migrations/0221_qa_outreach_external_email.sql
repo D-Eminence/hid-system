@@ -197,8 +197,9 @@
 -- Old services on this schema, and deploy order: today's identity-api works
 -- with this file unchanged (a QA group's Health ID steps start to work, to
 -- the owner's test addresses; its Platform controls list the new control but
--- it refuses to switch it, so outside mail stays off until the identity-api
--- of this pull request runs). That identity-api sends a test group's mail
+-- it refuses to switch it, so on the way forward outside mail stays off until
+-- the identity-api of this pull request runs; on the way back, see below).
+-- That identity-api sends a test group's mail
 -- with a field an older notification-api refuses (400), so nothing goes out
 -- unmarked. But this file must not be applied before the identity-api of QA items 17 and 18
 -- (0218's pull request) is deployed: that identity-api asks 0218's
@@ -211,19 +212,29 @@
 -- preflight and, while that function is missing (42883: before this file is
 -- live, or after an undo), reads 0058's global preflight instead, as an older
 -- identity-api does; that only refuses more, so either deploy order works;
--- likewise, while identity.outreach_invitation_test_group is missing no QA
--- group's invitation can have gone outside, and the page is told so.
+-- likewise, while identity.outreach_invitation_test_group is missing because
+-- this file is not live yet, no QA group's invitation can have gone outside,
+-- and the page is told so.
 --
--- To stop mail outside: switch the control off (above); nothing is undone.
--- To roll back a release with this file: roll back images only, never the
--- grants file. This file stays applied, today's images work on it, and an
--- older runtime-grants.sql knows nothing of the functions it adds.
+-- To stop test groups' invitations and codes going outside: switch the control
+-- off (above); nothing is undone. Notices to a QA login already made at an
+-- outside address (its records opened, an appointment, a forgotten password)
+-- still go to it: they read neither the seal nor the control.
+-- To roll back a release with this file: FIRST switch the control off, while
+-- this pull request's identity-api still runs (an older one mails outside
+-- without saying that it is a test, and refuses to switch the control; if it
+-- already runs, suspend the QA groups from support's list); then roll back
+-- images only, never the grants file. This file stays applied, today's images
+-- work on it, and an older runtime-grants.sql knows nothing of the functions it
+-- adds: run again, it takes their grants away and invitation links stop opening.
 --
 -- Undo (not in the ledger; by hand, only if the owner signs it), in one
 -- transaction: LOCK TABLE identity.outreach_health_id_claims,
 -- platform.control_settings IN ACCESS EXCLUSIVE MODE NOWAIT; DROP TRIGGER
 -- outreach_health_id_claims_sealed_qa ON
--- identity.outreach_health_id_claims; drop its function; put O1-O3, O5, O6,
+-- identity.outreach_health_id_claims; drop its function; cancel the QA groups'
+-- pending invitations to outside addresses (without the control's check their
+-- pages would open again, and say nothing of a test); put O1-O3, O5, O6,
 -- G8q and the invitation's link read back from their definitions with the
 -- replacements reversed (the post-check's reverse replacement gives exactly
 -- the pinned before md5s) and their comments back as 0119 and 0120 wrote them
@@ -236,7 +247,8 @@
 -- O4 (reverting it would count the QA Health IDs made meanwhile). Accounts
 -- and patients sealed meanwhile stay sealed QA (membership is permanent);
 -- QA groups are refused again, and a new helper at a QA group again fails at
--- G2q.
+-- G2q. Take this file's lines out of runtime-grants.sql too: they name functions
+-- that are then gone, so the next role bootstrap would fail (applying nothing).
 --
 -- The whole file is one statement (do $qaoutreach$), so whatever raises in
 -- it, however the file is run, applies nothing:
@@ -910,8 +922,8 @@ begin
     end if;
     raise exception using errcode = '55000',
       message = '0221: the schema is not in the reviewed state (a body this file replaces holds its text or is at '
-        || 'its after-md5, or a function or trigger this file creates exists, with other content than this file '
-        || 'leaves); nothing applied';
+        || 'its after-md5, or a function or trigger this file creates exists, or the controls'' CHECK lists its key, '
+        || 'with other content than this file leaves); nothing applied';
   end if;
 
   -- b. The bodies as 0001-0177 (and 0218) leave them, each anchor once, with their settings and grants; the pinned functions.
@@ -1223,7 +1235,7 @@ begin
                             and obj_description(proc.oid, 'pg_proc') = added[n][7]))) then
     raise exception using errcode = '55000', message = '0221: post-check failed: the new functions';
   end if;
-  -- The control's key CHECK exactly as written, one CHECK on the key, and FORCE as it was.
+  -- The control's key CHECK exactly as written, and FORCE as it was.
   if (select string_agg(pg_get_constraintdef(constraint_row.oid), '; ') from pg_constraint constraint_row
        where constraint_row.conrelid = 'platform.control_settings'::regclass
          and constraint_row.conname = 'control_settings_control_key_check')
