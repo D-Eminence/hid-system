@@ -416,6 +416,7 @@ describe('the registration desk fields (0114)', () => {
           return { rows: [{ id: caseId, status: 'linked_existing', row_version: '2', resolved_patient_id: patientId,
             resolved_hid_code: 'HID-ABC234', candidate_count: '1', contact_recorded: true, nin_verified: true }] };
         }
+        if (sql.includes('has_another_nin')) return { rows: [{ active: true, has_another_nin: false }], rowCount: 1 };
         if (sql.includes("identifier_type = 'nin'")) return { rows: [], rowCount: 0 };
         return { rows: [], rowCount: 1 };
       }) };

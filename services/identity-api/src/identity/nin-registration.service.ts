@@ -765,7 +765,12 @@ export class NinRegistrationService {
           const existing = await client.query('select 1 from identity.patient_identifiers where identifier_type = \'nin\' and lookup_hmac = $1 and verified and revoked_at is null limit 1', [row.nin_lookup_hmac]);
           if ((existing.rowCount ?? 0) > 0) throw new ConflictException('This NIN is already linked to a canonical patient');
           // 0177: nobody is registered as new past a match they were not shown. Opening the case lists it (getCase).
-          if ((await this.findNewMatches(client, row)).length > 0) {
+          // Then once more under 0130's lock on the date of birth, for whoever was registered since: that lock is shared
+          // with the desk's registrations without a NIN, and the search can be slow, so only new patients are read under it.
+          const now = await this.findNewMatches(client, row);
+          await client.query("select pg_advisory_xact_lock(hashtextextended('no-nin-registration-dob:' || $1::date::text, 0))", [row.dob]);
+          const since = await this.findNewMatches(client, row, now.searched);
+          if (now.matches.length > 0 || since.matches.length > 0) {
             throw new DomainProblem(409, 'REGISTRATION_NEW_MATCH_FOUND', NEW_MATCH_MESSAGE);
           }
           const patientId = randomUUID();
@@ -899,6 +904,8 @@ export class NinRegistrationService {
         if ((candidate.rowCount ?? 0) === 0) throw new DomainProblem(409, 'PATIENT_NOT_A_REVIEW_CANDIDATE', 'The selected patient was not a reviewed candidate');
         const existing = await client.query('select 1 from identity.patient_identifiers where identifier_type = \'nin\' and lookup_hmac = $1 and verified and revoked_at is null limit 1', [row.nin_lookup_hmac]);
         if ((existing.rowCount ?? 0) > 0) throw new ConflictException('This NIN is already linked to a canonical patient');
+        // Two decisions that link to the same patient go one after the other.
+        await client.query("select pg_advisory_xact_lock(hashtextextended('registration-link:' || $1::uuid::text, 0))", [input.patientId]);
         await client.query(
           `insert into identity.patient_identifiers (
              id, patient_id, identifier_type, value_ciphertext, lookup_hmac,
@@ -907,6 +914,19 @@ export class NinRegistrationService {
            ) values ($1, $2, 'nin', $3, $4, $5, $6, true, $7, $8, $9, $10)`,
           [randomUUID(), input.patientId, row.nin_ciphertext, row.nin_lookup_hmac, row.nin_key_version, `****${row.nin_last4}`, row.verified_at, row.verification_provider, row.verification_reference, caseId],
         );
+        // The patient is still active, as a registration without a NIN asks too (0130), and holds no other verified NIN, as
+        // for a NIN added later (ID-6). Asked after the insert, which waits for a merge of this patient or a NIN being added
+        // to them at the same moment; a refusal undoes it.
+        const chosen = (await client.query<{ active: boolean; has_another_nin: boolean }>(
+          `select patient.status = 'active' as active,
+                  exists (select 1 from identity.patient_identifiers identifier
+                           where identifier.patient_id = patient.id and identifier.identifier_type = 'nin'
+                             and identifier.lookup_hmac <> $2 and identifier.verified and identifier.revoked_at is null) as has_another_nin
+             from identity.patients patient where patient.id = $1`,
+          [input.patientId, row.nin_lookup_hmac],
+        )).rows[0];
+        if (!chosen?.active) throw new DomainProblem(409, 'PATIENT_NOT_A_REVIEW_CANDIDATE', 'The selected patient was not a reviewed candidate');
+        if (chosen.has_another_nin) throw new DomainProblem(409, 'PATIENT_ALREADY_HAS_NIN', 'This patient already has a verified NIN.');
         await client.query(
           `update identity.registration_cases
               set status = 'linked_existing', resolved_patient_id = $1,
@@ -1034,20 +1054,24 @@ export class NinRegistrationService {
    * 0177: the patients the search finds for an undecided NIN case now who are
    * not listed for it. The rule is findCandidates' (nobody with another date
    * of birth reaches its score), over every active patient with the case's
-   * date of birth, and all of them, however many are listed already.
+   * date of birth, and all of them, however many are listed already. The
+   * patients an earlier search read (`searched`) are not read again.
    */
-  private async findNewMatches(client: PoolClient, row: CaseDataRow) {
+  private async findNewMatches(client: PoolClient, row: CaseDataRow, searched: readonly string[] = []) {
     const people = await client.query<CandidateRow & { listed: boolean }>(
       `select patient.id::text, patient.first_name, patient.last_name, patient.full_name, patient.dob::text,
               exists (select 1 from identity.registration_case_candidates candidate
                        where candidate.case_id = $2 and candidate.patient_id = patient.id) as listed
          from identity.patients patient
-        where patient.status = 'active' and patient.dob = $1::date
+        where patient.status = 'active' and patient.dob = $1::date and patient.id <> all($3::uuid[])
         order by patient.created_at desc, patient.id`,
-      [row.dob, row.id],
+      [row.dob, row.id, searched],
     );
-    return rankCandidates(people.rows.filter((person) => !person.listed),
-      { firstName: row.first_name, lastName: row.last_name, dateOfBirth: row.dob }, Infinity);
+    return {
+      matches: rankCandidates(people.rows.filter((person) => !person.listed),
+        { firstName: row.first_name, lastName: row.last_name, dateOfBirth: row.dob }, Infinity),
+      searched: people.rows.map((person) => person.id),
+    };
   }
 
   /**
@@ -1059,15 +1083,21 @@ export class NinRegistrationService {
     const row = await this.loadCaseForUpdate(client, caseId);
     // Decided while this waited for the case.
     if (!UNDECIDED.has(row.status)) return 0;
-    const matches = await this.findNewMatches(client, row);
+    const { matches } = await this.findNewMatches(client, row);
     if (matches.length === 0) return 0;
+    let listed = 0;
     for (const match of matches) {
-      await client.query(
+      // Not a patient who was merged or closed since the search: the policy asks for an active one too, and would refuse the
+      // whole reading of the case.
+      const written = await client.query(
         `insert into identity.registration_case_candidates (case_id, patient_id, match_score, match_reasons)
-         values ($1, $2, $3, $4::jsonb)`,
+         select $1::uuid, patient.id, $3::smallint, $4::jsonb
+           from identity.patients patient where patient.id = $2::uuid and patient.status = 'active'`,
         [caseId, match.patientId, match.score, JSON.stringify(match.reasons)],
       );
+      listed += written.rowCount ?? 0;
     }
+    if (listed === 0) return 0;
     await client.query(
       `update identity.registration_cases
           set status = 'review_required', row_version = row_version + 1, updated_at = clock_timestamp()
@@ -1079,9 +1109,9 @@ export class NinRegistrationService {
          case_id, event_type, actor_account_id, actor_membership_id, facility_id, details
        ) values ($1, 'review_required', $2, $3, $4, $5::jsonb)`,
       [caseId, context.actor.accountId, context.membershipId, context.facilityId,
-        JSON.stringify({ newlyListed: matches.length, candidateCount: Number(row.candidate_count) + matches.length })],
+        JSON.stringify({ newlyListed: listed, candidateCount: Number(row.candidate_count) + listed })],
     );
-    return matches.length;
+    return listed;
   }
 
   /**

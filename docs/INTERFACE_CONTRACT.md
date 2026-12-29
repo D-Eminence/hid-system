@@ -1129,6 +1129,11 @@ did not start it, a new patient. So a screen that offers `approve-new` only for
 `version` read before someone was listed gets 412 `VERSION_CONFLICT`. The desk's
 own reading of a case neither searches nor changes it. `link-existing` does not
 search.
+For a case with a NIN, `link-existing` takes a listed patient who is active and has
+no other verified NIN. One who has another answers 409 `PATIENT_ALREADY_HAS_NIN`
+("This patient already has a verified NIN."), and one who is no longer active 409
+`PATIENT_NOT_A_REVIEW_CANDIDATE`. Either way the case stays undecided, so another
+patient listed can be linked, or a new one approved.
 The decision is final: no route undoes it, and patient merge (ID-8) does not take
 a patient registered with a NIN into another record.
 While a case is under review, `GET registration-cases/:caseId` also answers
