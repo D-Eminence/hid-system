@@ -2241,6 +2241,22 @@ select pg_temp.expect('R14e a replay of a v1 mark once v2 is released (local) or
   || pg_temp.lrd_try('hid_lab_runtime', pg_temp.mark(15, 1, 'lrd-key-0027-record', repeat('d', 64)), false) || ' | '
   || pg_temp.lrd_try('hid_lab_runtime', pg_temp.mark(11, 1, 'lrd-key-0028-record', repeat('c', 64)), false));
 rollback to savepoint corrected;
+-- An older version's mark withdrawn from a screen left open, after the correction was released and marked: only that
+-- version's mark ends, and the patient's chat keeps the correction (D-E). Rolled back.
+set local session_replication_role = replica;
+select pg_temp.lrd_release(11, 2);
+set local session_replication_role = origin;
+select pg_temp.lrd_try('hid_lab_runtime', pg_temp.lrd_q(pg_temp.mark(11, 2, 'lrd-key-0036-record', repeat('d', 64)),
+    '(1,discussed,t,f)'), true) || ' | '
+  || pg_temp.lrd_try('hid_lab_runtime', pg_temp.lrd_q(pg_temp.withdraw(11, 1, 'wrong_patient',
+    'Fictional withdrawal reason of result eleven', 'lrd-key-0124-withdraw', repeat('d', 64)), '(2,withdrawn,t,f)'),
+    true) as q180_older \gset
+select pg_temp.as_patient(1);
+select pg_temp.expect('W1c an older version''s mark withdrawn while the newer one is marked: the newer stays marked for '
+  || 'the patient''s gate', 'ok | ok | ok', :'q180_older' || ' | '
+  || pg_temp.lrd_try('hid_lab_runtime', pg_temp.lrd_q(pg_temp.gate(1, 11), '(2,t,t)'), false));
+select pg_temp.as_staff(1);
+rollback to savepoint corrected;
 -- Entered in error since the mark, this version or a later one (D-E): a repeat is refused as a first mark is, never
 -- "discussed", on the local path (lab.result_invalidations) and on the routed one (the route's report). A repeated
 -- withdrawal answers its event all the same: the result is withdrawn and hidden, as the event says. Rolled back.
@@ -2276,6 +2292,27 @@ set local session_replication_role = origin;
 select pg_temp.expect('R14f2 a later version entered in error: the replay of the v1 mark is refused so too',
   'P0001 RESULT_ENTERED_IN_ERROR',
   pg_temp.lrd_try('hid_lab_runtime', pg_temp.mark(11, 1, 'lrd-key-0016-record', repeat('c', 64)), false));
+-- A first mark (a new key) answers the same, of a version already marked (11) or never marked (14; 15 routed, at the
+-- facility that ordered it and at the one that performed it), and of the later version itself: never "a newer version".
+set local session_replication_role = replica;
+select pg_temp.lrd_release(14, 2), pg_temp.lrd_void(14, 2), pg_temp.lrd_release(15, 2), pg_temp.lrd_void(15, 2),
+       pg_temp.lrd_report(15, 'released', 2), pg_temp.lrd_report(15, 'entered_in_error', 2);
+set local session_replication_role = origin;
+create temporary table lrd_first (seq serial, answer text) on commit drop;
+insert into lrd_first (answer) select n || ' v' || v || ' ' || pg_temp.lrd_try('hid_lab_runtime',
+    pg_temp.mark(n, v, 'lrd-key-0035-record', repeat('c', 64)), false)
+  from (values (11, 1), (11, 2), (14, 1), (14, 2), (15, 1), (15, 2)) asked(n, v);
+select pg_temp.as_staff(10);
+insert into lrd_first (answer) select 'performing 15 v' || v || ' ' || pg_temp.lrd_try('hid_lab_runtime',
+    pg_temp.mark(15, v, 'lrd-key-0035-record', repeat('c', 64)), false)
+  from (values (1), (2)) asked(v);
+select pg_temp.as_staff(1);
+select pg_temp.expect('R14f3 a later version released and entered in error: a first mark is refused as the repeat is, '
+  || 'whichever version it names and at both facilities',
+  '11 v1 P0001 RESULT_ENTERED_IN_ERROR | 11 v2 P0001 RESULT_ENTERED_IN_ERROR | 14 v1 P0001 RESULT_ENTERED_IN_ERROR | '
+  || '14 v2 P0001 RESULT_ENTERED_IN_ERROR | 15 v1 P0001 RESULT_ENTERED_IN_ERROR | 15 v2 P0001 RESULT_ENTERED_IN_ERROR | '
+  || 'performing 15 v1 P0001 RESULT_ENTERED_IN_ERROR | performing 15 v2 P0001 RESULT_ENTERED_IN_ERROR',
+  (select string_agg(answer, ' | ' order by seq) from lrd_first));
 rollback to savepoint in_error;
 select pg_temp.lrd_try('hid_lab_runtime', pg_temp.lrd_q(pg_temp.withdraw(11, 1, 'marked_in_error',
   'Fictional withdrawal reason of result eleven', 'lrd-key-0121-withdraw', repeat('d', 64)), '(2,withdrawn,t,f)'),
@@ -2318,8 +2355,9 @@ select pg_temp.lrd_case('R16e the performing lab''s scientist (no lab.result.dis
   pg_temp.mark(8, 1, 'lrd-key-0023-record', repeat('c', 64)));
 -- A doctor at the performing facility with a direct-care write grant for the patient. The visit is FA's, whose request
 -- row-level security closes to FB: finished_visit is null (not known here), never false, in the mark, its replay, the
--- withdrawal and the list, for a visit that is finished (15), and for one whose route ended wrong patient (7) all the
--- same. The patient's gate and FA's list answer the same row's visit as before.
+-- withdrawal and the list, for a visit that is finished (15). Where the route ended wrong patient (7) the patient's
+-- gate never lets the result through and FB can know it: false. The patient's gate and FA's list answer the same
+-- rows' visits as before.
 savepoint performing;
 create temporary table lrd_answered (seq serial, at text, answer text) on commit drop;
 create function pg_temp.lrd_answers(label text, query text) returns void language plpgsql as $f$
@@ -2367,12 +2405,41 @@ select pg_temp.expect('R16h the ordering facility''s list and the patient''s gat
   || 'marked by FA PA (c1791014-0000-4000-8000-000000000007,1,f,t)|(c1791014-0000-4000-8000-000000000015,1,t,t)',
   (select string_agg(at || ' ' || answer, ' | ' order by seq) from lrd_answered where at like 'marked%'));
 select pg_temp.expect('R16i a doctor at the performing facility marks, repeats, withdraws and lists its own result of a '
-  || 'routed order: the visit is not known there, null and never false',
-  'FB mark 15 (1,discussed,,f) | FB mark 15 again (1,discussed,,t) | FB mark 7, marked by FA (1,discussed,,t) | '
-  || 'FB list ("Routed Test 13",,)|("Routed Test 15",,discussed)|("Routed Test 7",,discussed)'
+  || 'routed order: the visit is not known there, null and never false, but for a route that ended wrong patient (7)',
+  'FB mark 15 (1,discussed,,f) | FB mark 15 again (1,discussed,,t) | FB mark 7, marked by FA (1,discussed,f,t) | '
+  || 'FB list ("Routed Test 13",,)|("Routed Test 15",,discussed)|("Routed Test 7",f,discussed)'
   || '|("Routed Test 8",,discussed) | FB withdraw 15 (2,withdrawn,,f) | FB withdraw 15 again (2,withdrawn,,t) | '
   || 'FA mark 15 (3,discussed,t,f)',
   (select string_agg(at || ' ' || answer, ' | ' order by seq) from lrd_answered where at not like 'marked%'));
+-- The other end that rules a result out: the ordering doctor enters the request in error and 0086's own trigger ends the
+-- route entered_in_error (its other triggers run too). From then the patient's gate and FA's list say not finished, and
+-- FB says so too, in a repeated mark, a withdrawal, a first mark and the list. An end that rules nothing out (8,
+-- receiving_released) leaves the visit not known there.
+set local session_replication_role = replica;
+update ehr.order_routes set state = 'completed', completed_at = accepted_at + interval '1 hour',
+    ended_at = case when id = pg_temp.lrd_id(1019, 8) then accepted_at + interval '2 hours' end,
+    ended_kind = case when id = pg_temp.lrd_id(1019, 8) then 'receiving_released' end
+ where id in (pg_temp.lrd_id(1019, 8), pg_temp.lrd_id(1019, 15));
+set local session_replication_role = origin;
+select pg_temp.as_staff(1), set_config('app.change_reason', 'Synthetic order entered in error', true);
+update ehr.lab_requests set status = 'entered_in_error' where id = pg_temp.lrd_id(1010, 15);
+select pg_temp.as_staff(10);
+select pg_temp.lrd_answers('ended: FB mark 15 again', pg_temp.mark(15, 1, 'lrd-key-0031-record', repeat('d', 64)));
+select pg_temp.lrd_answers('ended: FB withdraw 15', pg_temp.withdraw(15, 1, 'other',
+  'Fictional withdrawal reason fifteen', 'lrd-key-0123-withdraw', repeat('d', 64)));
+select pg_temp.lrd_answers('ended: FB first mark 15', pg_temp.mark(15, 1, 'lrd-key-0034-record', repeat('d', 64)));
+select pg_temp.lrd_answers('ended: FB list', pg_temp.list_rows('l.test_name, l.finished_visit, l.discussion_state'));
+select pg_temp.lrd_seen_by_others('ended:');
+select pg_temp.expect('R16k the ordering facility enters the request in error (0086 ends the route): the performing '
+  || 'facility answers false too, never null, and null still for an open route or another end (13, 8)',
+  'completed/entered_in_error | ended: FB mark 15 again (1,discussed,f,t) | ended: FB withdraw 15 (4,withdrawn,f,f) | '
+  || 'ended: FB first mark 15 (5,discussed,f,f) | ended: FB list ("Routed Test 13",,)|("Routed Test 15",f,discussed)'
+  || '|("Routed Test 7",f,discussed)|("Routed Test 8",,discussed) | '
+  || 'ended: FA (c1791014-0000-4000-8000-000000000007,1,"Routed Test 7",normal,f,discussed,t,f)'
+  || '|(c1791014-0000-4000-8000-000000000015,1,"Routed Test 15",normal,f,discussed,t,f) | '
+  || 'ended: PA (c1791014-0000-4000-8000-000000000007,1,f,t)|(c1791014-0000-4000-8000-000000000015,1,f,t)',
+  (select state || '/' || ended_kind from ehr.order_routes where id = pg_temp.lrd_id(1019, 15)) || ' | '
+  || (select string_agg(at || ' ' || answer, ' | ' order by seq) from lrd_answered where at like 'ended:%'));
 -- Why a null is exactly the performing facility's: an order is never routed to the facility that ordered it, so a
 -- result this facility reports for a route is one another facility ordered.
 select pg_temp.expect('R16j no route runs within one facility (0086)', 'CHECK ((receiving_facility_id <> ordering_facility_id))',

@@ -17335,6 +17335,16 @@ call S2):
   still sees the result on the order's screen and can speak with the
   patient about it from there. A mark sent from the ordering facility by
   its id and version releases it like any other, but no screen sends one.
+- Another limit: a route reports a version entered in error only if it
+  reported that version released. When a routed result's correction is entered
+  in error before it is released, the ordering facility is not told: its list
+  and its marks still answer "discussed" and `visibleToPatient` `true`, while
+  the patient's chat no longer uses the result. The performing facility
+  answers 409 `RESULT_ENTERED_IN_ERROR` and lists no such row. The patient is
+  shown nothing more. No command does this today: a wrong-patient report,
+  which voids an unreleased version too, reports every released version of the
+  route in error itself. A later command that enters an unreleased version in
+  error must report it back through the route.
 - `critical` is the flag the laboratory person picked when they recorded the
   result (`abnormalFlag` `critical_candidate`). Nothing compares the value
   with a limit, so a critical value recorded with another flag is not held
@@ -17354,7 +17364,9 @@ call S2):
   result, or one reported back through a route it ordered). `null` for this
   facility's own result of a test another facility ordered from it: that
   facility holds the visit, and it is not known here. Never show `null` as an
-  unfinished visit.
+  unfinished visit. Once that order's route has ended as wrong patient or
+  entered in error, it is `false` here too: the patient's chat never uses such
+  a result.
 - `fromMergedRecord`: the result is on a record merged into this patient's.
 - `visibleToPatient`: the visit is finished, a mark on this version is active
   and the result is on the patient's own record (not a merged one, whichever
@@ -17363,8 +17375,9 @@ call S2):
   can't be checked here. Without an active mark (never marked, or withdrawn)
   and on a merged record it is `false`, whatever `finishedVisit` says. Never
   show `null` as "the chat doesn't use this result". The ordering facility's
-  list says `true` or `false` for the same result. A result from an unfinished
-  visit may be marked, but it stays out of the patient chat. While the
+  list says `true` or `false` for the same result, except a result held by its
+  specimen alone, which that list leaves out (the limit above). A result from
+  an unfinished visit may be marked, but it stays out of the patient chat. While the
   laboratory has a correction that is not released yet, the patient's chat
   shows "The lab is correcting this result." in place of the value, and
   `visibleToPatient` can still be `true`.
@@ -17383,10 +17396,12 @@ version the clinician discussed. 201:
 
 The same key and body, or a mark of a version already marked, answers the
 existing mark with `replayed` true. `visibleToPatient` is as in the list:
-`null` at the facility that performed a test another facility ordered. Once
-that version or a later one was entered in error, both are refused as a first mark is (409
-`RESULT_ENTERED_IN_ERROR`): no answer says "discussed" for a result the
-patient's chat leaves out.
+`null` at the facility that performed a test another facility ordered, unless
+that order's route has ended as wrong patient or entered in error (`false`).
+Once that version or a later one was entered in error, both are refused as a
+first mark is (409 `RESULT_ENTERED_IN_ERROR`): no answer says that the
+patient's chat can use a result that was entered in error, but for the
+unreleased correction of a routed result (the limit above).
 
 `POST /api/v1/lab/patients/:patientId/results/:resultId/discussion/withdrawal`
 needs the same. Body `{ "resultVersion": 2, "reasonCode": "not_yet_discussed",
@@ -17410,9 +17425,17 @@ into an audit row, a log, an error or an answer (its code does). 200:
   "visibleToPatient": false, "replayed": false }
 ```
 
-Withdrawing needs no currency check (the safe direction). So a repeated
-withdrawal answers its event also after the version was entered in error: the
-result is withdrawn and held back, as the answer says.
+Withdrawing needs no currency check (the safe direction), so `resultVersion`
+may be older than the last released version:
+- `visibleToPatient` `false` is about that version only, never about the
+  result. A newer released version that is marked itself stays in the patient's
+  chat, whatever reason the older one was withdrawn for, until its own mark is
+  withdrawn. So the screen loads the list again after every withdrawal, first
+  sent or repeated, and shows what the list says of the result.
+- A result that was never held back needs no mark. Withdrawing one made on it
+  does not hide it. No list offers such a result.
+- A repeated withdrawal answers its event also after the version was entered in
+  error: that version is withdrawn and held back, as the answer says.
 
 ### Errors
 
@@ -17439,7 +17462,7 @@ then the database.
 | 404 | `RESULT_NOT_FOUND` | The result was not found | no such result for this patient that this facility can see (a formerly joined record's result, once the merge is undone, included). A withdrawal of a version that was never released (or, for a routed result, never reported back released) also answers this: no mark can be on it |
 | 409 | `RESULT_VERSION_CHANGED` | The result has a newer version; reload it | a mark of a version older than the last released one (for a routed result, the last reported one): reload |
 | 409 | `RESULT_NOT_RELEASED` | This version of the result is not released | a mark of a version newer than the last released one, including a routed result's version newer than the last one reported back |
-| 409 | `RESULT_ENTERED_IN_ERROR` | This result was entered in error | a mark, sent first or repeated with the same key, once that version or a later one was entered in error (for a routed result, reported back so). A repeated withdrawal still answers its event then |
+| 409 | `RESULT_ENTERED_IN_ERROR` | This result was entered in error | a mark, sent first or repeated with the same key, once that version or a later one was entered in error (for a routed result, reported back so). It is asked before the version, so a version older or newer than the last released one answers this too. A repeated withdrawal still answers its event then |
 | 409 | `RESULT_NOT_DISCUSSED` | This result is not marked as discussed | a withdrawal with no active mark on that version |
 | 409 | `RESULT_DISCUSSION_CHANGED` | The mark on this result was changed after this request; reload it | a repeated request whose event is no longer the version's current state, or a repeated mark whose version a later released version (for a routed result, one reported back) has replaced |
 | 409 | `IDEMPOTENCY_KEY_REUSED` | The Idempotency-Key was used for another request | the key was used for another request |

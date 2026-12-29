@@ -55,7 +55,8 @@ import { earlierHeldSql, isGatedLabResult, isHeldByOwnText, OWN_TEXT_SQL, PATIEN
  * null: not known here, never false. While such a result is marked,
  * `visibleToPatient` is null too, for the patient's chat may use it; whatever
  * makes it false on its own (no active mark, a withdrawal, a merged record)
- * still does.
+ * still does. Once the route has ended as wrong patient or entered in error,
+ * the chat never uses the result, and 0180 answers false there too.
  */
 
 type Action = 'lab.result.discussion.list' | 'lab.result.discussion.record' | 'lab.result.discussion.withdraw';
@@ -69,9 +70,10 @@ interface CommandRow { event_id: string; event_no: number | string; state: strin
  * page after it. record_patient_id is the record the result is on: the
  * patient asked for, or one merged into theirs by a live link (0175).
  * finished_visit is null for this facility's own result of an order another
- * facility routed to it: the visit is not known here. on_merged_record says
- * whether that record is itself merged into another, so also when the list is
- * asked for by a merged record's own id.
+ * facility routed to it: the visit is not known here (false once that route
+ * ended wrong patient or entered in error). on_merged_record says whether that
+ * record is itself merged into another, so also when the list is asked for by a
+ * merged record's own id.
  * earlier_flags has the abnormal flag of each earlier released version (for a
  * routed result, of each earlier released report), so an empty one says that
  * the version shown is the only one released. For a routed result only,
@@ -259,7 +261,11 @@ export class ResultDiscussionsService {
     });
   }
 
-  /** POST .../results/:resultId/discussion/withdrawal: withdraws the mark, with a reason code and a reason. */
+  /**
+   * POST .../results/:resultId/discussion/withdrawal: withdraws that version's mark, with a reason code and a reason.
+   * `visibleToPatient` false is about that version only: a newer marked version stays in the patient's chat (0180, D-E),
+   * so the screen loads the list again.
+   */
   async withdraw(request: HidRequest, patientId: string, resultId: string, input: WithdrawResultDiscussionDto,
     idempotencyKey: string): Promise<LabResultDiscussionWithdrawn> {
     const context = this.context(request);

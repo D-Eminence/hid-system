@@ -384,6 +384,17 @@ export async function labResultHoldRuntimeChecks({ admin }) {
       assert.deepEqual([marked.state, marked.visibleToPatient, audited.at(-1).details.finishedVisit], ['discussed', null, null]);
       assert.equal((await pageOf(PATIENT)).has(result.id), true, 'Marked there, it is on the patient\'s page');
     }
+    // The route is known at the laboratory: ended entered in error or wrong patient, the patient's page drops the marked
+    // result and the laboratory is told false too, no longer null.
+    const [spot] = unoffered;
+    for (const kind of ['entered_in_error', 'wrong_patient']) {
+      await admin.query('set local session_replication_role = replica');
+      await admin.query(`update ehr.order_routes set state='cancelled',ended_at=accepted_at+interval '1 day',ended_kind=$2 where id=$1`, [id('0019', spot.n), kind]);
+      await admin.query('set local session_replication_role = origin');
+      const row = (await listOf(LAB_DOCTOR, PATIENT)).get(spot.id);
+      assert.deepEqual([row?.finishedVisit, row?.discussion?.state, row?.visibleToPatient, (await pageOf(PATIENT)).has(spot.id)],
+        [false, 'discussed', false, false], `At the laboratory once the route ended ${kind}`);
+    }
     // In doubt, held: were a later policy to hide an earlier released version's text and flag from the patient's session, the
     // result would leave the page, not be shown as one never held.
     const hidden = NAMED.findIndex((result) => result.why === 'ordinary, corrected') + 1;
