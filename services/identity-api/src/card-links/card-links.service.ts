@@ -35,8 +35,8 @@ export const CARD_SHARE_DETAIL = {
   recentAuth: 'For your security, sign out, sign in again, and send it within 10 minutes.',
   keyReused: 'Something changed while sending. Check your shared links before trying again.',
   liveLimit: 'You have 20 card links open. End one to send another.',
-  createLimited: 'You\'ve sent 5 card links today. Try again tomorrow.',
-  addressLimited: 'You\'ve sent your card to this address twice today. Try again tomorrow.',
+  createLimited: 'You\'ve sent 5 card links in the last 24 hours. Try again later.',
+  addressLimited: 'You\'ve sent your card to this address twice in the last 24 hours. Try again later.',
   notFound: 'We couldn\'t find that link. It may have ended already.',
   sessionRequired: 'An active patient session is required',
   linkInvalid: 'This link isn\'t complete. Open it again from your email.',
@@ -171,7 +171,7 @@ export class CardLinksService implements BeforeApplicationShutdown {
           [actor.subject, actor.sessionId, shareId, recipientHmac, hint,
             this.protector.encrypt(shareId, { email, label }), this.protector.keyVersion, tokenHmac, input.scope,
             input.duration, CARD_SHARE_CONSENT_VERSION, idempotencyKey,
-            requestDigest('identity.card-share.create', body)])).rows[0];
+            this.protector.requestHmac(requestDigest('identity.card-share.create', body))])).rows[0];
       });
     } catch (error) {
       if (isDatabaseError(error) && (error.code === 'P0001' || databaseMessage(error) === 'CARD_SHARE_LIVE_LIMIT')) {
@@ -205,8 +205,8 @@ export class CardLinksService implements BeforeApplicationShutdown {
     let replacedId: string | null = null;
     if (row.send_email) {
       const sent = await this.notification.deliverCardShareLink({ shareId: row.share_id, recipient: email, token,
-        reference: row.reference, expiresAt: new Date(row.expires_at), stopToken: this.protector.stopToken(row.share_id),
-        correlationId: request.correlationId }).catch(() => ({ outcome: 'unknown' as const, safeCode: 'transport_error' }));
+        reference: row.reference, expiresAt: new Date(row.expires_at),
+        stopToken: this.protector.stopToken(row.share_id, email), correlationId: request.correlationId }).catch(() => ({ outcome: 'unknown' as const, safeCode: 'transport_error' }));
       delivery = sent.outcome === 'accepted' ? 'sent' : sent.outcome === 'definitive_failure' ? 'not_sent' : 'pending';
       try {
         const recorded = (await this.asPatient(request, actor, (client) => client.query<{ replaced: string | null }>(
@@ -278,7 +278,7 @@ export class CardLinksService implements BeforeApplicationShutdown {
     const reference = row.reference;
     this.emails.run(request.correlationId, async () => {
       const sent = await this.notification.deliverCardShareCode({ codeId: issuedCodeId, recipient, code, reference,
-        stopToken: this.protector.stopToken(shareId), correlationId: request.correlationId })
+        stopToken: this.protector.stopToken(shareId, recipient), correlationId: request.correlationId })
         .catch(() => ({ outcome: 'unknown' as const, safeCode: 'transport_error' }));
       this.emails.reportDelivery(sent);
       await this.database.withSystemTransaction(request.correlationId, (client) => client.query(
@@ -300,7 +300,8 @@ export class CardLinksService implements BeforeApplicationShutdown {
   async verify(request: HidRequest, input: VerifyCardCodeDto, pendingSecret: string | undefined) {
     this.assertServed();
     if (!isLinkToken(input.token)) throw linkInvalid();
-    if (!/^[0-9]{6}$/.test(input.code)) {
+    const code = input.code;
+    if (typeof code !== 'string' || !/^[0-9]{6}$/.test(code)) {
       throw new DomainProblem(400, 'CARD_SHARE_CODE_FORMAT', CARD_SHARE_DETAIL.codeFormat);
     }
     const tokenHmac = this.protector.tokenHmac(input.token);
@@ -312,7 +313,7 @@ export class CardLinksService implements BeforeApplicationShutdown {
       attempts_left: number | null; retry_after_seconds: number | null; card: CardRow | null; networks_today: number | null }>(
       `select outcome, attempts_left, retry_after_seconds, card, networks_today
        from identity.verify_card_share_code($1, $2, $3, $4, $5, $6)`,
-      [tokenHmac, this.protector.codeVerifier(tokenHmac, input.code), requester, viewId, sha256Hex(viewSecret),
+      [tokenHmac, this.protector.codeVerifier(tokenHmac, code), requester, viewId, sha256Hex(viewSecret),
         this.protector.networkHmac(request.ip)])).rows[0]);
     switch (row?.outcome) {
       case 'opened':
@@ -360,12 +361,13 @@ export class CardLinksService implements BeforeApplicationShutdown {
   }
 
   /** "Stop these emails": the same 204 for any well-formed stop token; only a genuine one blocks the address. */
-  async stop(request: HidRequest, stopToken: string): Promise<void> {
+  async stop(request: HidRequest, stopToken: unknown): Promise<void> {
     this.assertServed();
-    if (!STOP_TOKEN.test(stopToken)) throw linkInvalid();
-    const shareId = this.protector.stopShareId(stopToken);
-    if (!shareId) return;
-    await this.system(request, (client) => client.query('select identity.stop_card_share_emails($1) as stopped', [shareId]));
+    if (typeof stopToken !== 'string' || !STOP_TOKEN.test(stopToken)) throw linkInvalid();
+    const target = this.protector.stopTarget(stopToken);
+    if (!target) return;
+    await this.system(request, (client) => client.query('select identity.stop_card_share_emails($1, $2) as stopped',
+      [target.shareId, target.mailbox]));
   }
 
   private shown(item: StoredItem): CardShareView {

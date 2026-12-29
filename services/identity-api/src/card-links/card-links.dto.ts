@@ -1,4 +1,4 @@
-import { IsIn, IsOptional, IsString, Matches, MaxLength } from 'class-validator';
+import { Allow, IsIn, IsOptional, IsString, Matches, MaxLength } from 'class-validator';
 import { PERSON_NAME } from '../consent/dto/patient-share.dto';
 
 /** "Card only" (the card face, blood group, genotype, allergies) or "Card and records". */
@@ -8,28 +8,28 @@ export type CardShareScope = (typeof CARD_SHARE_SCOPES)[number];
 export const CARD_SHARE_DURATIONS = ['24h', '7d'] as const;
 export type CardShareDuration = (typeof CARD_SHARE_DURATIONS)[number];
 
-/** The patient sends their card. The address is checked by the service (CARD_SHARE_EMAIL_INVALID). */
+/** The patient sends their card. The service checks the address, whatever was sent as one (CARD_SHARE_EMAIL_INVALID). */
 export class CreateCardShareDto {
-  @IsString() @MaxLength(254) email!: string;
+  @Allow() email!: unknown;
   /** "Who is this? (only you see this)": encrypted with the address, never emailed. */
   @IsOptional() @IsString() @MaxLength(80) @Matches(PERSON_NAME) label?: string;
   @IsIn(CARD_SHARE_SCOPES) scope!: CardShareScope;
   @IsIn(CARD_SHARE_DURATIONS) duration!: CardShareDuration;
 }
 
-/** "Email me a code". The token's shape is checked by the service (CARD_SHARE_LINK_INVALID), never echoed. */
+/** "Email me a code". The service checks the token, whatever was sent as one (CARD_SHARE_LINK_INVALID), never echoed. */
 export class RequestCardCodeDto {
-  @IsString() @MaxLength(64) token!: string;
+  @Allow() token!: unknown;
   @IsString() @MaxLength(2048) turnstileToken!: string;
 }
 
-/** "Open the card". The code's shape is checked by the service (CARD_SHARE_CODE_FORMAT). */
+/** "Open the card". The service checks the token (CARD_SHARE_LINK_INVALID), then the code (CARD_SHARE_CODE_FORMAT). */
 export class VerifyCardCodeDto {
-  @IsString() @MaxLength(64) token!: string;
-  @IsString() @MaxLength(12) code!: string;
+  @Allow() token!: unknown;
+  @Allow() code!: unknown;
 }
 
-/** "Stop these emails". */
+/** "Stop these emails". The service checks the token (CARD_SHARE_LINK_INVALID). */
 export class StopCardEmailsDto {
-  @IsString() @MaxLength(100) stopToken!: string;
+  @Allow() stopToken!: unknown;
 }

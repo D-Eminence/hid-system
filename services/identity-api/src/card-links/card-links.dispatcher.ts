@@ -97,9 +97,9 @@ export class CardLinksEmailDispatcher {
  * Card links' periodic work (0186), every PATIENT_LIFECYCLE_SWEEP_SECONDS
  * while CARD_LINKS_ENABLED is on (no timer under NODE_ENV=test or at 0):
  * identity.close_expired_card_shares (links past their end close and their
- * address is erased; network data older than 30 days, and the hint and
- * address HMAC of links ended over 12 months ago, are erased), then the
- * patient emails. Each step logs its code only on failure, and as the fixed
+ * address is erased; network data older than 30 days, and the hint, address
+ * HMAC and request digest of links ended over 12 months ago, are erased),
+ * then the patient emails. Each step logs its code only on failure, and as the fixed
  * line hid.abnormality (code CARD_LINK_SWEEP_FAILED, SQLSTATE only), which the
  * one abnormalities alarm counts. It writes no hid.sweep.* line: a sweep with
  * a heartbeat needs its own alarm in Terraform (SWEEP_NAMES).

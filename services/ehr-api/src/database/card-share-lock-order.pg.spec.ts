@@ -1,9 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { Client } from 'pg';
 
-// The card-link commands (0186) take their locks in one order, the patient,
-// the address, the links by id, then a link's view and codes, so two of them
-// at the same moment wait and never end in a deadlock (40P01). Two
+// The card-link commands (0186) take their locks in one order, the login, the
+// patient, the address, the links by id, then a link's view and codes, so two
+// of them at the same moment, or one and the deletion of the patient's login
+// (which holds the login, then ends its links), wait and never end in a
+// deadlock (40P01). Two
 // connections against PostgreSQL with every migration applied and the runtime
 // roles bootstrapped: set HID_CARD_SHARE_TEST_DATABASE_URL as for
 // card-share-transaction.pg.spec.ts; skipped otherwise. The fixture is
@@ -35,6 +37,8 @@ const letters = (length: number) => Array.from({ length },
   });
   afterAll(async () => { await Promise.all(clients.map((client) => client.end())); });
 
+  type Owner = Awaited<ReturnType<typeof patient>>;
+  type Shared = Awaited<ReturnType<typeof link>>;
   async function patient() {
     const ids = { account: randomUUID(), patient: randomUUID(), session: randomUUID() };
     const subject = `patient:${ids.account}`;
@@ -51,23 +55,30 @@ const letters = (length: number) => Array.from({ length },
     return { ...ids, subject };
   }
   // A link with a live view; id prefix 0 sorts before every other link, prefix f after.
-  async function link(patientId: string, address: string, options: { prefix?: '0' | 'f'; expired?: boolean } = {}) {
+  async function link(patientId: string, address: string,
+    options: { prefix?: '0' | 'f'; expired?: boolean; wrongTries?: number } = {}) {
     const share = `${options.prefix ?? '7'}${randomUUID().slice(1)}`;
     const ids = { share, code: randomUUID(), view: randomUUID() };
     const age = options.expired ? '25 hours' : '1 minute';
     await admin.query(`insert into identity.card_shares (id, patient_id, reference, scope, duration_preset, consent_version,
         recipient_ciphertext, recipient_key_version, recipient_hmac, recipient_hint, token_hmac, created_at, expires_at,
-        delivery_outcome, idempotency_key, request_sha256)
+        delivery_outcome, idempotency_key, request_hmac, wrong_tries)
       select $1, $2, $3, 'card', '24h', 'card-share-v1', decode(repeat('ab', 40), 'hex'), 'test-v1', $4,
-        'k•••@example.com', $5, made.at, made.at + interval '24 hours', 'sent', $6, $5
+        'k•••@example.com', $5, made.at, made.at + interval '24 hours', 'sent', $6, $5, $8
         from (select now() - $7::interval as at) made`,
-    [share, patientId, `${letters(4)}-${letters(4)}`, sha256(address), sha256(`token:${share}`), `e8-lock-idem-${share}`, age]);
+    [share, patientId, `${letters(4)}-${letters(4)}`, sha256(address), sha256(`token:${share}`), `e8-lock-idem-${share}`, age,
+      options.wrongTries ?? 0]);
     await admin.query(`insert into identity.card_share_codes (id, share_id, verifier_hmac, key_version, requester_sha256,
         created_at, expires_at, delivery_outcome, consumed_at)
       values ($1, $2, $3, 'test-v1', $3, now(), now() + interval '10 minutes', 'sent', now())`,
     [ids.code, share, sha256(`code:${share}`)]);
     await admin.query(`insert into identity.card_share_views (id, share_id, code_id, secret_sha256, created_at, expires_at)
       values ($1, $2, $3, $4, now(), now() + interval '30 minutes')`, [ids.view, share, ids.code, sha256(`secret:${share}`)]);
+    // And a code asked for since, not typed yet.
+    await admin.query(`insert into identity.card_share_codes (id, share_id, verifier_hmac, key_version, requester_sha256,
+        created_at, expires_at, delivery_outcome)
+      values (gen_random_uuid(), $1, $2, 'test-v1', $2, now(), now() + interval '10 minutes', 'sent')`,
+    [share, sha256(`next:${share}`)]);
     return { ...ids, secret: sha256(`secret:${share}`) };
   }
   // One command in its own transaction: its first row, or the SQLSTATE that ended it.
@@ -98,7 +109,10 @@ const letters = (length: number) => Array.from({ length },
 
   const END = 'select outcome from identity.end_my_card_share($1, $2, $3)';
   const CHECK = 'select outcome from identity.card_share_view($1, $2)';
-  const STOP = 'select identity.stop_card_share_emails($1) as outcome';
+  const STOP = 'select identity.stop_card_share_emails($1, $2) as outcome';
+  const VERIFY = `select outcome from identity.verify_card_share_code($1, $2, $3, gen_random_uuid(), $4, null)`;
+  const DELIVERED = `select identity.record_my_card_share_delivery($1, $2, $3, 'accepted', 'ses', null) is null as outcome`;
+  const mailbox = (address: string) => sha256(address).slice(0, 32);
   const CREATE = `select outcome from identity.create_my_card_share($1, $2, $3, $4, 'k•••@example.com',
     decode(repeat('ab', 40), 'hex'), 'test-v1', $5, 'card', '24h', 'card-share-v1', $6, $5)`;
 
@@ -120,7 +134,7 @@ const letters = (length: number) => Array.from({ length },
     const held = await link(two.patient, address, { prefix: '0' });
     const expired = await link(one.patient, address, { prefix: 'f', expired: true });
     await holding(held.share);
-    const stopped = command(first, 'system:auth', STOP, [held.share]);
+    const stopped = command(first, 'system:auth', STOP, [held.share, mailbox(address)]);
     await waits(first);
     const share = randomUUID();
     const created = command(second, one.subject, CREATE, [one.subject, one.session, share, sha256(address),
@@ -132,6 +146,38 @@ const letters = (length: number) => Array.from({ length },
       [[held.share, expired.share, share]]);
     expect(Object.fromEntries(rows.rows.map((row) => [row.id, row.ended_reason]))).toEqual({
       [held.share]: 'address_blocked', [expired.share]: 'address_blocked', [share]: 'not_sent' });
+  });
+
+  // As 0096 deletes a login: its row FOR UPDATE, then the status, whose trigger ends its links.
+  it.each([
+    ['the receiver stops the emails', 'blocked', (owner: Owner, shared: Shared) => command(first, 'system:auth', STOP,
+      [shared.share, mailbox(`gone-${owner.patient}`)])],
+    ['the receiver\'s 15th wrong code locks the link and tells the patient', 'ended', (_owner: Owner, shared: Shared) =>
+      command(first, 'system:auth', VERIFY, [sha256(`token:${shared.share}`), sha256('wrong'), sha256(`next:${shared.share}`),
+        sha256(`view:${shared.share}`)])],
+    ['the receiver\'s right code opens the card and tells the patient', 'ended', (_owner: Owner, shared: Shared) =>
+      command(first, 'system:auth', VERIFY, [sha256(`token:${shared.share}`), sha256(`next:${shared.share}`),
+        sha256(`next:${shared.share}`), sha256(`view:${shared.share}`)])],
+    ['the patient ends the link', 'already_ended', (owner: Owner, shared: Shared) => command(first, owner.subject, END,
+      [owner.subject, owner.session, shared.share])],
+    ['the link\'s email is recorded as sent', true, (owner: Owner, shared: Shared) => command(first, owner.subject, DELIVERED,
+      [owner.subject, owner.session, shared.share])],
+  ] as const)('a login is deleted while %s', async (_what, outcome, act) => {
+    const owner = await patient();
+    const shared = await link(owner.patient, `gone-${owner.patient}`, { wrongTries: 14 });
+    await holder.query('begin');
+    await holder.query('select 1 from auth.accounts where id = $1 for update', [owner.account]);
+    const answered = act(owner, shared);
+    await waits(first);
+    const deleted = await holder.query(`update auth.accounts set status = 'deleted' where id = $1`, [owner.account])
+      .then(() => holder.query('commit')).then(() => 'deleted', async (error: { code?: string }) => {
+        await holder.query('rollback');
+        return error.code;
+      });
+    expect([deleted, await answered]).toEqual(['deleted', outcome]);
+    const rows = await admin.query(`select ended_reason, recipient_hmac is null and recipient_hint is null as erased
+      from identity.card_shares where id = $1`, [shared.share]);
+    expect(rows.rows).toEqual([{ ended_reason: 'account_deleted', erased: true }]);
   });
 
   it('the sweep leaves a view another command holds to the next one, without waiting', async () => {

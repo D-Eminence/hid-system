@@ -14,6 +14,7 @@ import { NotificationOtpClient } from '../auth/notification-otp.client';
 import { SecurityGuard } from '../auth/security.guard';
 import { TokenService } from '../auth/token.service';
 import { TurnstileService } from '../auth/turnstile.service';
+import { requestDigest } from '../common/idempotency';
 import { DomainProblem, ProblemDetailsFilter } from '../common/problem';
 import type { ActorContext, HidRequest } from '../common/request-context';
 import { resetEnvironmentForTests } from '../config/environment';
@@ -214,9 +215,30 @@ describe('Card links (0186): routes', () => {
       expect(sent).toMatchObject({ shareId, recipient: 'kemi.doctor@example.com', reference: 'K7P2-QX9M' });
       expect(sent.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
       expect(values![7]).toBe(protector.tokenHmac(sent.token));
-      expect(protector.stopShareId(sent.stopToken)).toBe(shareId);
+      expect(protector.stopTarget(sent.stopToken)).toEqual({ shareId,
+        mailbox: protector.recipientHmac('kemi.doctor@example.com').slice(0, 32) });
       expect(commandCalls('identity.record_my_card_share_delivery')[0]?.values.slice(2, 4)).toEqual([shareId, 'accepted']);
       expect(JSON.stringify(audit.record.mock.calls)).not.toMatch(/kemi|Dr Kemi|[A-Za-z0-9_-]{43}/);
+    });
+
+    it('writes no plain hash made from the address or the label: guesses cannot be tried against the request\'s digest', async () => {
+      await start('true');
+      answers['identity.current_patient_account'] = () => ({ rows: [{ email: 'ada@example.com' }] });
+      answers['identity.create_my_card_share'] = created;
+      const send = (key: string, body: object) => patientCall('post', '').set('Idempotency-Key', key).send(body);
+      await send('card-share-key-000021', create);
+      await send('card-share-key-000022', create);
+      await send('card-share-key-000023', { ...create, label: 'Dr Other' });
+      const written = commandCalls('identity.create_my_card_share').map((call) => call.values);
+      const plain = requestDigest('identity.card-share.create', { email: 'kemi.doctor@example.com', label: 'Dr Kemi',
+        scope: 'card_and_records', duration: '24h' });
+      const guesses = [plain, ...['kemi.doctor@example.com', 'Dr Kemi', JSON.stringify({ email: 'kemi.doctor@example.com',
+        label: 'Dr Kemi' })].map((guess) => createHash('sha256').update(guess).digest('hex'))];
+      for (const values of written) for (const guess of guesses) expect(JSON.stringify(values)).not.toContain(guess);
+      // Keyed: the same request reads the same, another one does not.
+      expect(written[0]![12]).toBe(protector.requestHmac(plain));
+      expect(written[1]![12]).toBe(written[0]![12]);
+      expect(written[2]![12]).not.toBe(written[0]![12]);
     });
 
     it('names the link this one replaced once its email is accepted, as the database answers', async () => {
@@ -311,6 +333,10 @@ describe('Card links (0186): routes', () => {
       [{ ...create, email: 'not-an-address' }, 400, 'CARD_SHARE_EMAIL_INVALID'],
       [{ ...create, email: 'x<victim@example.org>' }, 400, 'CARD_SHARE_EMAIL_INVALID'],
       [{ ...create, email: 'victim@example.org;' }, 400, 'CARD_SHARE_EMAIL_INVALID'],
+      [{ ...create, email: `${'k'.repeat(64)}@${'e'.repeat(63)}.${'e'.repeat(63)}.${'e'.repeat(63)}.example` }, 400,
+        'CARD_SHARE_EMAIL_INVALID'],
+      [{ scope: 'card', duration: '24h' }, 400, 'CARD_SHARE_EMAIL_INVALID'],
+      [{ ...create, email: ['kemi.doctor@example.com'] }, 400, 'CARD_SHARE_EMAIL_INVALID'],
       [{ ...create, email: 'ADA@example.com' }, 400, 'CARD_SHARE_OWN_EMAIL'],
       [{ ...create, duration: '30d' }, 400, 'VALIDATION_FAILED'],
       [{ ...create, scope: 'everything' }, 400, 'VALIDATION_FAILED'],
@@ -325,7 +351,8 @@ describe('Card links (0186): routes', () => {
       expect(answer.status).toBe(status);
       expect(answer.body.code).toBe(code);
       // The refusal never repeats what was typed.
-      expect(JSON.stringify(answer.body)).not.toContain(String((body as { email: string }).email).trim());
+      const typed = (body as { email?: unknown }).email;
+      if (typed !== undefined) expect(JSON.stringify(answer.body)).not.toContain(String(typed).trim());
       expect(commandCalls('identity.create_my_card_share')).toEqual([]);
     });
 
@@ -369,19 +396,23 @@ describe('Card links (0186): routes', () => {
     });
 
     it.each([
-      ['P0001', 'CARD_SHARE_CREATE_LIMITED', 429, 'CARD_SHARE_CREATE_LIMITED'],
-      ['P0001', 'CARD_SHARE_ADDRESS_LIMITED', 429, 'CARD_SHARE_ADDRESS_LIMITED'],
-      ['55000', 'CARD_SHARE_LIVE_LIMIT', 409, 'CARD_SHARE_LIVE_LIMIT'],
-      ['55000', 'IDEMPOTENCY_KEY_REUSED', 409, 'IDEMPOTENCY_KEY_REUSED'],
-      ['42501', 'Patient self session is required', 403, 'PATIENT_SESSION_REQUIRED'],
-      ['42501', 'CARD_SHARE_DESTINATION_NOT_ALLOWED', 400, 'CARD_SHARE_DESTINATION_NOT_ALLOWED'],
-    ])('maps the database refusal %s %s to %i %s', async (sqlstate, message, status, code) => {
+      ['P0001', 'CARD_SHARE_CREATE_LIMITED', 429, 'CARD_SHARE_CREATE_LIMITED',
+        'You\'ve sent 5 card links in the last 24 hours. Try again later.'],
+      ['P0001', 'CARD_SHARE_ADDRESS_LIMITED', 429, 'CARD_SHARE_ADDRESS_LIMITED',
+        'You\'ve sent your card to this address twice in the last 24 hours. Try again later.'],
+      ['55000', 'CARD_SHARE_LIVE_LIMIT', 409, 'CARD_SHARE_LIVE_LIMIT', 'You have 20 card links open. End one to send another.'],
+      ['55000', 'IDEMPOTENCY_KEY_REUSED', 409, 'IDEMPOTENCY_KEY_REUSED',
+        'Something changed while sending. Check your shared links before trying again.'],
+      ['42501', 'Patient self session is required', 403, 'PATIENT_SESSION_REQUIRED', 'An active patient session is required'],
+      ['42501', 'CARD_SHARE_DESTINATION_NOT_ALLOWED', 400, 'CARD_SHARE_DESTINATION_NOT_ALLOWED',
+        'A demo or QA test account can only send its card to the Health ID test mailboxes.'],
+    ])('maps the database refusal %s %s to %i %s', async (sqlstate, message, status, code, detail) => {
       await start('true');
       answers['identity.current_patient_account'] = () => ({ rows: [{ email: 'ada@example.com' }] });
       answers['identity.create_my_card_share'] = () => { throw Object.assign(new Error(message), { code: sqlstate }); };
       const answer = await patientCall('post', '').set('Idempotency-Key', 'card-share-key-000006').send(create);
       expect(answer.status).toBe(status);
-      expect(answer.body.code).toBe(code);
+      expect(answer.body).toMatchObject({ code, detail });
       expect(notification.deliverCardShareLink).not.toHaveBeenCalled();
     });
 
@@ -440,6 +471,8 @@ describe('Card links (0186): routes', () => {
       expect(sent).toMatchObject({ recipient: 'kemi.doctor@example.com', codeId: 'c0de0000-0000-4000-8000-000000000001',
         reference: 'K7P2-QX9M' });
       expect(sent.code).toMatch(/^[0-9]{6}$/);
+      expect(protector.stopTarget(sent.stopToken)).toEqual({ shareId: SHARE_ID,
+        mailbox: protector.recipientHmac('kemi.doctor@example.com').slice(0, 32) });
       expect(values![2]).toBe(protector.codeVerifier(protector.tokenHmac(TOKEN), sent.code));
       expect(commandCalls('identity.record_card_share_code_delivery')[0]?.values).toEqual([
         'c0de0000-0000-4000-8000-000000000001', 'accepted']);
@@ -463,12 +496,15 @@ describe('Card links (0186): routes', () => {
 
     it('a malformed link answers 400 without Turnstile or the database and never repeats it', async () => {
       await start('true');
-      for (const token of ['short', `${TOKEN}A`, `${TOKEN.slice(0, 42)}+`]) {
-        const answer = await publicCall('post', 'code').send({ token, turnstileToken: 'turnstile-proof' });
-        expect(answer.status).toBe(400);
-        expect(answer.body).toMatchObject({ code: 'CARD_SHARE_LINK_INVALID',
-          detail: 'This link isn\'t complete. Open it again from your email.' });
-        expect(JSON.stringify(answer.body)).not.toContain(token);
+      // Missing, far too long or not a text at all as well: the same plain words, whichever button was pressed.
+      for (const token of ['short', `${TOKEN}A`, `${TOKEN.slice(0, 42)}+`, TOKEN.repeat(3), undefined, null, 7, [TOKEN]]) {
+        for (const answer of [await publicCall('post', 'code').send({ token, turnstileToken: 'turnstile-proof' }),
+          await publicCall('post', 'verify').send({ token, code: '482913' })]) {
+          expect(answer.status).toBe(400);
+          expect(answer.body).toMatchObject({ code: 'CARD_SHARE_LINK_INVALID',
+            detail: 'This link isn\'t complete. Open it again from your email.' });
+          if (typeof token === 'string') expect(JSON.stringify(answer.body)).not.toContain(token);
+        }
       }
       expect(turnstile.verify).not.toHaveBeenCalled();
       expect(calls).toEqual([]);
@@ -581,9 +617,11 @@ describe('Card links (0186): routes', () => {
 
     it('a code that is not 6 digits answers 400 and uses no try', async () => {
       await start('true');
-      const answer = await publicCall('post', 'verify').send({ token: TOKEN, code: '12345' });
-      expect(answer.status).toBe(400);
-      expect(answer.body).toMatchObject({ code: 'CARD_SHARE_CODE_FORMAT', detail: 'Enter the 6-digit code from the email.' });
+      for (const code of ['12345', '482 913', '4829131234567', '', undefined, null, 482913, ['482913']]) {
+        const answer = await publicCall('post', 'verify').send({ token: TOKEN, code });
+        expect(answer.status).toBe(400);
+        expect(answer.body).toMatchObject({ code: 'CARD_SHARE_CODE_FORMAT', detail: 'Enter the 6-digit code from the email.' });
+      }
       expect(calls).toEqual([]);
     });
 
@@ -618,17 +656,22 @@ describe('Card links (0186): routes', () => {
     it('"Stop these emails" answers 204 for any well-formed stop token and blocks only a genuine one', async () => {
       await start('true');
       answers['identity.stop_card_share_emails'] = () => ({ rows: [{ stopped: 'blocked' }] });
-      let answer = await publicCall('post', 'stop').send({ stopToken: protector.stopToken(SHARE_ID) });
+      let answer = await publicCall('post', 'stop').send({ stopToken: protector.stopToken(SHARE_ID, 'v.ictim@gmail.com') });
       expect(answer.status).toBe(204);
-      expect(commandCalls('identity.stop_card_share_emails')[0]?.values).toEqual([SHARE_ID]);
+      expect(commandCalls('identity.stop_card_share_emails')[0]?.values).toEqual([SHARE_ID,
+        protector.recipientHmac('victim@gmail.com').slice(0, 32)]);
       calls.length = 0;
       const forged = `${SHARE_ID}.${'A'.repeat(43)}`;
       answer = await publicCall('post', 'stop').send({ stopToken: forged });
       expect(answer.status).toBe(204);
       expect(calls).toEqual([]);
-      answer = await publicCall('post', 'stop').send({ stopToken: 'garbage' });
-      expect(answer.status).toBe(400);
-      expect(answer.body.code).toBe('CARD_SHARE_LINK_INVALID');
+      for (const stopToken of ['garbage', 'A'.repeat(200), undefined, null, 7]) {
+        answer = await publicCall('post', 'stop').send({ stopToken });
+        expect(answer.status).toBe(400);
+        expect(answer.body).toMatchObject({ code: 'CARD_SHARE_LINK_INVALID',
+          detail: 'This link isn\'t complete. Open it again from your email.' });
+      }
+      expect(calls).toEqual([]);
     });
 
     it('no public route answers 401, and no audit row or log holds the token, the code or the address', async () => {

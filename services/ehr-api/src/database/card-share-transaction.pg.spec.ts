@@ -49,7 +49,7 @@ const reference = () => Array.from({ length: 9 }, (_, index) => (index === 4 ? '
           updated_by_account_id) values ($1, 'O+', 'AA', 'Synthetic allergy', $2)`, [ids.patient, ids.account]);
       await client.query(`insert into identity.card_shares (id, patient_id, reference, scope, duration_preset, consent_version,
           recipient_ciphertext, recipient_key_version, recipient_hmac, recipient_hint, token_hmac, created_at, expires_at,
-          delivery_outcome, idempotency_key, request_sha256)
+          delivery_outcome, idempotency_key, request_hmac)
         values ($1, $2, $3, $4, '24h', 'card-share-v1', decode(repeat('ab', 40), 'hex'), 'test-v1', $5, 'k•••@example.com', $6,
           now(), now() + interval '24 hours', 'sent', 'e8-pg-idem-' || $7::text, $5)`,
       [ids.share, ids.patient, reference(), scope, sha256(`address:${tag}`), sha256(`token:${tag}`), tag]);

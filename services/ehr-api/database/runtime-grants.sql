@@ -2507,7 +2507,7 @@ grant execute on function
   identity.record_my_card_share_delivery(text,uuid,uuid,text,text,text),
   identity.issue_card_share_code(text,uuid,text,text,text,text), identity.record_card_share_code_delivery(uuid,text),
   identity.verify_card_share_code(text,text,text,uuid,text,text), identity.card_share_view(uuid,text),
-  identity.end_card_share_view(uuid,text), identity.stop_card_share_emails(uuid),
+  identity.end_card_share_view(uuid,text), identity.stop_card_share_emails(uuid,text),
   identity.close_expired_card_shares(integer), identity.claim_card_share_emails(text,integer,integer),
   identity.record_card_share_email_outcome(uuid,text,text,text,text)
   to hid_identity_runtime, hid_schema_test_runtime;
@@ -2527,7 +2527,7 @@ revoke all on function
   identity.record_my_card_share_delivery(text,uuid,uuid,text,text,text),
   identity.issue_card_share_code(text,uuid,text,text,text,text), identity.record_card_share_code_delivery(uuid,text),
   identity.verify_card_share_code(text,text,text,uuid,text,text), identity.card_share_view(uuid,text),
-  identity.end_card_share_view(uuid,text), identity.stop_card_share_emails(uuid),
+  identity.end_card_share_view(uuid,text), identity.stop_card_share_emails(uuid,text),
   identity.close_expired_card_shares(integer), identity.claim_card_share_emails(text,integer,integer),
   identity.record_card_share_email_outcome(uuid,text,text,text,text),
   ehr.card_share_read_context(uuid,text), ehr.card_share_view_context(),

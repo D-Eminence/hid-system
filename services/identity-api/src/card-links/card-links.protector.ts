@@ -7,6 +7,8 @@ import { getEnvironment } from '../config/environment';
 const CIPHERTEXT_VERSION = 1;
 const LINK_TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** A stop token holds 16 bytes of the mailbox's key, then a 16-byte tag. */
+const STOP_HALF = 16;
 /**
  * A plain address: ASCII, one local part of the usual characters, a domain
  * name. No display name, comment, quotes, list or brackets, so nothing typed
@@ -29,7 +31,8 @@ export function isLinkToken(value: unknown): value is string {
 }
 
 /** The address as stored and sent to: trimmed and lower case, or null when it is not a plain one. */
-export function normalizeCardEmail(value: string): string | null {
+export function normalizeCardEmail(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
   const email = value.trim().toLowerCase();
   return email.length >= 6 && email.length <= 254 && email.indexOf('@') <= 64 && EMAIL.test(email) ? email : null;
 }
@@ -93,9 +96,10 @@ export function sha256Hex(value: string): string {
  * with the emergency contacts' convention (AES-256-GCM under
  * NIN_ENCRYPTION_KEY_B64 and NIN_KEY_VERSION, a version byte, a 12-byte nonce
  * and the tag) with associated data naming the link, so a ciphertext cannot
- * move to another row. The address, the link token, the code, the network
- * and the stop link are keyed with the OTP key under distinct labels; the
- * database holds only those keyed values, never a token or a code.
+ * move to another row. The address, the request, the link token, the code,
+ * the network and the stop link are keyed with the OTP key under distinct
+ * labels; the database holds only those keyed values, never a token or a
+ * code, and never a plain hash of an address or a label.
  */
 @Injectable()
 export class CardLinksProtector {
@@ -108,6 +112,14 @@ export class CardLinksProtector {
   /** The mailbox's key: one for every way of writing the address (cardMailbox). */
   recipientHmac(email: string): string {
     return this.hmac('card-share', 'address', cardMailbox(email));
+  }
+
+  /**
+   * What tells a repeated send from another one under the same Idempotency-Key. The request holds the address and the
+   * private label, so its digest is keyed: a plain one could be tried against guesses.
+   */
+  requestHmac(digest: string): string {
+    return this.hmac('card-share', 'request', digest);
   }
 
   tokenHmac(token: string): string {
@@ -123,18 +135,25 @@ export class CardLinksProtector {
     return prefix ? this.hmac('card-share', 'network', prefix) : null;
   }
 
-  /** "Stop these emails": the link id and its keyed tag (it cannot open the card). */
-  stopToken(shareId: string): string {
-    return `${shareId}.${this.stopTag(shareId).toString('base64url')}`;
+  /**
+   * "Stop these emails": the link id, then the first half of the mailbox's key and a keyed tag over both (it cannot
+   * open the card). The email itself brings the mailbox, so its stop link works for good, also once the link's own
+   * data is erased (the sender's login deleted, or 12 months past).
+   */
+  stopToken(shareId: string, email: string): string {
+    const mailbox = Buffer.from(this.recipientHmac(email), 'hex').subarray(0, STOP_HALF);
+    return `${shareId}.${Buffer.concat([mailbox, this.stopTag(shareId, mailbox)]).toString('base64url')}`;
   }
 
-  /** The link id of a genuine stop token, or null. */
-  stopShareId(stopToken: string): string | null {
-    const [shareId = '', tag = ''] = stopToken.split('.');
-    if (!UUID.test(shareId) || !LINK_TOKEN.test(tag)) return null;
-    const expected = this.stopTag(shareId);
-    const given = Buffer.from(tag, 'base64url');
-    return given.length === expected.length && timingSafeEqual(given, expected) ? shareId : null;
+  /** The link id and mailbox (32 hex digits, the first half of recipientHmac) of a genuine stop token, or null. */
+  stopTarget(stopToken: string): { shareId: string; mailbox: string } | null {
+    const [shareId = '', proof = ''] = stopToken.split('.');
+    if (!UUID.test(shareId) || !LINK_TOKEN.test(proof)) return null;
+    const given = Buffer.from(proof, 'base64url');
+    const mailbox = given.subarray(0, STOP_HALF);
+    const tag = given.subarray(STOP_HALF);
+    return tag.length === STOP_HALF && timingSafeEqual(tag, this.stopTag(shareId, mailbox))
+      ? { shareId, mailbox: mailbox.toString('hex') } : null;
   }
 
   newLinkToken(): string {
@@ -177,8 +196,8 @@ export class CardLinksProtector {
     }
   }
 
-  private stopTag(shareId: string): Buffer {
-    return createHmac('sha256', this.otpKey()).update(['card-share', 'stop', shareId].join('\0')).digest();
+  private stopTag(shareId: string, mailbox: Buffer): Buffer {
+    return Buffer.from(this.hmac('card-share', 'stop', shareId, mailbox.toString('hex')), 'hex').subarray(0, STOP_HALF);
   }
 
   private hmac(...parts: string[]): string {

@@ -19,7 +19,8 @@
 --      day, 20 live; a link to a blocked address or an address past 50
 --      emails a day across patients is not emailed, recorded ended as
 --      not_sent and replaces no live link; the new-link email to the patient
---      queued; another patient's session cannot end it; ending is idempotent.
+--      queued; another patient's session cannot end it or record its email's
+--      outcome; ending is idempotent.
 --      A sealed tenant's patient (0098's demo, 0123's QA) sends only to an
 --      address identity.sealed_demo_contact_allowed allowed in the same
 --      transaction; anything else is refused and nothing is written.
@@ -27,9 +28,10 @@
 --      code a minute, 3 an hour, 6 a Lagos day, each refusal audited; a new
 --      code ends the old one; a code more than 10 minutes old is refused.
 --   4. Verify: wrong tries, a right code from another browser is wrong, 5
---      wrong kill the code, 3 dead codes lock the link an hour (patient told),
---      issue and verify refuse while locked, a second lock ends the link
---      (patient told once); an expired code; a right code opens one view
+--      wrong kill the code, 15 on the link lock it an hour (patient told),
+--      also when a new code comes before each fifth try, issue and verify
+--      refuse while locked, 15 more end the link (patient told once); an
+--      expired code; a right code opens one view
 --      (open count, audit, inbox, one email row per Lagos day); a second open
 --      ends the first view (one view per link); opens of one link within 30
 --      minutes share one notice (unread again), a later one makes another.
@@ -51,16 +53,19 @@
 --      reads still work once the transaction turns read only after it.
 --   6. View, close and stop: the card again for a live view; Close; "Stop
 --      these emails" blocks the address and ends every live link to it, and
---      only the tables' owner can undo it.
+--      only the tables' owner can undo it; it still works from an old email
+--      whose link is anonymised.
 --   7. Lifecycle: the sweeper ends links past their end, ends views and codes,
---      erases network data after 30 days and the hint and address HMAC 12
---      months after the end, the hint also from the patient's notices;
+--      erases network data after 30 days and the hint, address HMAC and
+--      request digest 12 months after the end, the hint also from the
+--      patient's notices;
 --      patient emails claim (saying whether the link was emailed), lease,
 --      retry and record, the new-link one also with notifications off; the
 --      receiver's and sweeper's commands need the system actor and a
 --      correlation id; account deletion ends and anonymises at once (the
 --      notices too) and suppresses emails;
---      guards (identity fields, ended stays ended, counters, DELETE, TRUNCATE).
+--      guards (every protected column alone, ended stays ended, counters,
+--      DELETE, TRUNCATE).
 --   8. Audit and Activity: no address, hint, code or token in any audit row;
 --      Activity shows card_opened by card_recipient with the hint,
 --      card_shared (not_sent when not emailed) and card_ended for every
@@ -88,7 +93,7 @@ declare
     'identity.record_my_card_share_delivery(text,uuid,uuid,text,text,text)',
     'identity.issue_card_share_code(text,uuid,text,text,text,text)', 'identity.record_card_share_code_delivery(uuid,text)',
     'identity.verify_card_share_code(text,text,text,uuid,text,text)', 'identity.card_share_view(uuid,text)',
-    'identity.end_card_share_view(uuid,text)', 'identity.stop_card_share_emails(uuid)',
+    'identity.end_card_share_view(uuid,text)', 'identity.stop_card_share_emails(uuid,text)',
     'identity.close_expired_card_shares(integer)', 'identity.claim_card_share_emails(text,integer,integer)',
     'identity.record_card_share_email_outcome(uuid,text,text,text,text)'];
   ehr_functions text[] := array['ehr.card_share_read_context(uuid,text)', 'ehr.card_share_view_context()'];
@@ -220,6 +225,10 @@ $$;
 create function pg_temp.h(value text) returns text language sql immutable as $$
   select encode(sha256(convert_to(value, 'UTF8')), 'hex');
 $$;
+-- The half of a mailbox's HMAC that its stop link carries.
+create function pg_temp.mailbox(address text) returns text language sql immutable as $$
+  select left(pg_temp.h('address:' || address), 32);
+$$;
 create function pg_temp.sqlstate_of(statement text) returns text language plpgsql as $$
 begin
   execute statement;
@@ -319,7 +328,7 @@ create temporary table e8_claims (kind text, reference text, link_emailed boolea
 grant all on e8_claims to public;
 grant all on e8_ids to public;
 grant execute on function pg_temp.as_patient(text, text), pg_temp.as_system(text), pg_temp.as_card(text, text),
-  pg_temp.as_staff(text), pg_temp.h(text), pg_temp.sqlstate_of(text),
+  pg_temp.as_staff(text), pg_temp.h(text), pg_temp.mailbox(text), pg_temp.sqlstate_of(text),
   pg_temp.send(integer, uuid, text, text, text, text, text, text), pg_temp.delivered(integer, uuid, text),
   pg_temp.ask(text, uuid, text, text),
   pg_temp.open(text, text, text, uuid, text), pg_temp.checked(uuid, text), pg_temp.reads(text), pg_temp.read_only_reads(text) to public;
@@ -550,7 +559,7 @@ set local session_replication_role = replica;
 -- C already has 20 live links, sent two days ago.
 insert into identity.card_shares (id, patient_id, reference, scope, duration_preset, consent_version, recipient_ciphertext,
   recipient_key_version, recipient_hmac, recipient_hint, token_hmac, created_at, expires_at, delivery_outcome,
-  idempotency_key, request_sha256)
+  idempotency_key, request_hmac)
 select ('e8530000-0000-4000-8000-0000000000' || lpad(n::text, 2, '0'))::uuid, 'e8b10000-0000-4000-8000-000000000003',
   'CCCC-' || substr('ABCDEFGHJKLMNPQRSTUVWXYZ', n, 1) || 'AAA', 'card', '7d', 'card-share-v1', decode(repeat('ab', 40), 'hex'),
   'test-v1', pg_temp.h('address:c' || n || '@example.com'), 'c•••@example.com', pg_temp.h('token:c' || n),
@@ -560,7 +569,7 @@ select ('e8530000-0000-4000-8000-0000000000' || lpad(n::text, 2, '0'))::uuid, 'e
 -- 50 emails to clinic@example.com today from patient B (ended links).
 insert into identity.card_shares (id, patient_id, reference, scope, duration_preset, consent_version, recipient_hmac,
   recipient_hint, token_hmac, created_at, expires_at, ended_at, ended_reason, delivery_outcome, idempotency_key,
-  request_sha256)
+  request_hmac)
 select gen_random_uuid(), 'e8b10000-0000-4000-8000-000000000002',
   'DDDD-' || substr('ABCDEFGH', 1 + n / 8, 1) || substr('ABCDEFGH', 1 + n % 8, 1) || 'ZZ', 'card', '24h',
   'card-share-v1', pg_temp.h('address:clinic@example.com'), 'c•••@example.com', pg_temp.h('token:d' || n),
@@ -571,7 +580,7 @@ select gen_random_uuid(), 'e8b10000-0000-4000-8000-000000000002',
 -- 50 emails to c3@example.com today from patient B (ended links), while C's link to it is live (F6).
 insert into identity.card_shares (id, patient_id, reference, scope, duration_preset, consent_version, recipient_hmac,
   recipient_hint, token_hmac, created_at, expires_at, ended_at, ended_reason, delivery_outcome, idempotency_key,
-  request_sha256)
+  request_hmac)
 select gen_random_uuid(), 'e8b10000-0000-4000-8000-000000000002',
   'EEEE-' || substr('ABCDEFGH', 1 + n / 8, 1) || substr('ABCDEFGH', 1 + n % 8, 1) || 'ZZ', 'card', '24h',
   'card-share-v1', pg_temp.h('address:c3@example.com'), 'c•••@example.com', pg_temp.h('token:e' || n),
@@ -579,8 +588,8 @@ select gen_random_uuid(), 'e8b10000-0000-4000-8000-000000000002',
   clock_timestamp() - interval '1 hour', 'patient_ended', 'sent', 'e8-idem-e000000' || lpad(n::text, 3, '0'),
   pg_temp.h('e' || n)
   from generate_series(1, 50) n;
-insert into identity.card_share_address_blocks (id, recipient_hmac, source)
-values (gen_random_uuid(), pg_temp.h('address:blocked@example.com'), 'recipient');
+insert into identity.card_share_address_blocks (id, mailbox_hmac, source)
+values (gen_random_uuid(), pg_temp.mailbox('blocked@example.com'), 'recipient');
 set local session_replication_role = origin;
 set local role hid_identity_api_runtime;
 do $$
@@ -873,6 +882,37 @@ begin
     raise exception 'An open was emailed with notifications off';
   end if;
 end $$;
+-- Another patient's session cannot record the outcome of a link whose email is still on its way: neither a refusal, which
+-- would end it, nor an acceptance. Its own patient's can.
+do $$
+declare
+  outcome text;
+  pending uuid := 'e8550000-0000-4000-8000-000000000009';
+begin
+  set local role hid_identity_api_runtime;
+  if pg_temp.send(1, pending, 'cross@example.com', 'x9', 'card', 'e8-idem-cross00009', 'x9', null)
+       <> 'created|e8550000-0000-4000-8000-000000000009||true|false' then
+    raise exception 'A link whose email is on its way';
+  end if;
+  foreach outcome in array array['definitive_failure', 'accepted', 'unknown'] loop
+    if pg_temp.delivered(2, pending, outcome) is not null then
+      raise exception 'Another patient''s % was answered', outcome;
+    end if;
+    reset role;
+    if (select (delivery_outcome, ended_at is null, ended_reason, recipient_ciphertext is null, row_version)
+          from identity.card_shares where id = pending) is distinct from ('pending'::text, true, null::text, false, 1::bigint)
+       or exists (select 1 from audit.events where action = 'identity.card-share.delivery' and resource_id = pending::text) then
+      raise exception 'Another patient''s % changed the link', outcome;
+    end if;
+    set local role hid_identity_api_runtime;
+  end loop;
+  perform pg_temp.delivered(1, pending, 'definitive_failure');
+  reset role;
+  if (select (delivery_outcome, ended_reason) from identity.card_shares where id = pending)
+     is distinct from ('failed'::text, 'not_sent'::text) then
+    raise exception 'The patient''s own outcome was not recorded';
+  end if;
+end $$;
 -- With notifications off: the new link is emailed to its patient, the open is not; without a verified address, neither.
 update identity.patients set notifications_enabled = false where id = 'e8b10000-0000-4000-8000-000000000001';
 set local role hid_identity_api_runtime;
@@ -900,7 +940,8 @@ reset role;
 do $$
 begin
   if (select string_agg(format('%s/%s', right(share_id::text, 1), kind), ',' order by share_id, kind)
-        from identity.card_share_patient_emails where share_id::text like 'e8550000-%') is distinct from '1/created' then
+        from identity.card_share_patient_emails where share_id::text like 'e8550000-%'
+         and share_id <> 'e8550000-0000-4000-8000-000000000009') is distinct from '1/created' then
     raise exception 'The patient''s emails with notifications off, or without a verified address';
   end if;
 end $$;
@@ -945,14 +986,14 @@ do $$
 begin
   if (select (invalidated_reason, failed_attempts) from identity.card_share_codes
        where id = 'e8620000-0000-4000-8000-000000000002') is distinct from ('attempts_exhausted'::text, 5)
-     or (select dead_codes from identity.card_shares where id = 'e8510000-0000-4000-8000-000000000002') <> 1
+     or (select wrong_tries from identity.card_shares where id = 'e8510000-0000-4000-8000-000000000002') <> 5
      or (select count(*) from audit.events where action = 'identity.card-share.open.refused'
            and resource_id = 'e8510000-0000-4000-8000-000000000002') <> 7 then
     raise exception 'Five wrong tries did not kill the code';
   end if;
 end $$;
 
--- Two more dead codes lock the link; the codes are aged past the minute and hour limits each time.
+-- Ten more wrong tries, on two more codes, lock the link; the codes are aged past the minute and hour limits each time.
 create function pg_temp.age_codes(share uuid) returns void language plpgsql as $$
 begin
   set local session_replication_role = replica;
@@ -979,14 +1020,14 @@ begin
     end loop;
     reset role;
   end loop;
-  if answer <> 'locked||3600|' then raise exception 'The third dead code did not lock: %', answer; end if;
+  if answer <> 'locked||3600|' then raise exception 'The 15th wrong try did not lock: %', answer; end if;
   set local role hid_identity_api_runtime;
   if pg_temp.ask('t2', 'e8620000-0000-4000-8000-000000000020', '444444', 'browser-2') not like 'locked|%'
      or pg_temp.open('t2', '444444', 'browser-2', 'e8720000-0000-4000-8000-000000000004', 'x') not like 'locked||%' then
     raise exception 'A locked link issued or verified';
   end if;
   reset role;
-  if (select (lock_count, dead_codes, locked_until > clock_timestamp() + interval '59 minutes')
+  if (select (lock_count, wrong_tries, locked_until > clock_timestamp() + interval '59 minutes')
         from identity.card_shares where id = 'e8510000-0000-4000-8000-000000000002')
      is distinct from (1, 0, true)
      or (select count(*) from notification.inbox_items where notification_code = 'SHARED_CARD_LOCKED'
@@ -1030,6 +1071,107 @@ begin
     raise exception 'The second lock was not one end and one notice';
   end if;
 end $$;
+
+-- Wrong tries count on the link, whatever becomes of the code they were on: four on each code, then a new code (the old
+-- one replaced, or run out), still lock it at the 15th and end it at the 15th after that; a right code starts the count
+-- again. The tries left are the fewer of the code's and the link's. Undone after.
+savepoint e8_tries;
+set local session_replication_role = replica;
+update identity.card_shares set created_at = created_at - interval '3 days', expires_at = expires_at - interval '3 days'
+ where patient_id = 'e8b10000-0000-4000-8000-000000000002';
+set local session_replication_role = origin;
+create function pg_temp.next_code(n integer) returns void language plpgsql as $$
+declare
+  link uuid := 'e8560000-0000-4000-8000-000000000001';
+  answer text;
+begin
+  perform pg_temp.age_codes(link);
+  -- Every second code has also run out, and no code is of today.
+  set local session_replication_role = replica;
+  update identity.card_share_codes set created_at = created_at - interval '1 day', expires_at = expires_at - interval '1 day'
+   where share_id = link and (n % 2 = 0 or invalidated_at is not null or consumed_at is not null);
+  set local session_replication_role = origin;
+  set local role hid_identity_api_runtime;
+  answer := pg_temp.ask('tr', ('e8660000-0000-4000-8000-0000000000' || lpad(n::text, 2, '0'))::uuid, '454545', 'browser-tr');
+  reset role;
+  if answer <> 'issued|' then raise exception 'Code %: %', n, answer; end if;
+end $$;
+create function pg_temp.wrong(times integer) returns text language plpgsql as $$
+declare answers text[];
+begin
+  set local role hid_identity_api_runtime;
+  for n in 1..times loop
+    answers := answers || rtrim(pg_temp.open('tr', '999999', 'browser-tr', gen_random_uuid(), 'x'), '|');
+  end loop;
+  reset role;
+  return array_to_string(answers, ' ');
+end $$;
+do $$
+declare
+  link uuid := 'e8560000-0000-4000-8000-000000000001';
+  answer text;
+begin
+  set local role hid_identity_api_runtime;
+  answer := pg_temp.send(2, link, 'tries@example.com', 'tr', 'card', 'e8-idem-tries00001', 'tr');
+  reset role;
+  if answer not like 'created|%||true|false' then raise exception 'The link of the wrong tries: %', answer; end if;
+  for n in 1..3 loop
+    perform pg_temp.next_code(n);
+    answer := pg_temp.wrong(4);
+    if answer <> 'wrong|4 wrong|3 wrong|2 wrong|1' then raise exception 'Four wrong tries on code %: %', n, answer; end if;
+  end loop;
+  if (select string_agg(invalidated_reason, ',' order by id) from identity.card_share_codes where share_id = link)
+       is distinct from 'expired,resend'
+     or (select (wrong_tries, lock_count) from identity.card_shares where id = link) is distinct from (12, 0) then
+    raise exception 'The tries of codes that ended are not the link''s';
+  end if;
+  perform pg_temp.next_code(4);
+  answer := pg_temp.wrong(3);
+  if answer <> 'wrong|2 wrong|1 locked||3600' then raise exception 'The 13th to 15th wrong try: %', answer; end if;
+  if (select (invalidated_reason, failed_attempts) from identity.card_share_codes
+       where id = 'e8660000-0000-4000-8000-000000000004') is distinct from ('share_locked'::text, 3)
+     or (select (wrong_tries, lock_count, locked_until > clock_timestamp() + interval '59 minutes')
+           from identity.card_shares where id = link) is distinct from (0, 1, true)
+     or (select count(*) from notification.inbox_items where notification_code = 'SHARED_CARD_LOCKED'
+           and resource_id = link) <> 1
+     or (select string_agg(details->>'wrongTries', ',' order by sequence_id) from audit.events
+          where action = 'identity.card-share.open.refused' and resource_id = link::text)
+        is distinct from '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15' then
+    raise exception 'The 15th wrong try did not lock the link and tell the patient';
+  end if;
+  -- The hour is over. Fourteen wrong tries and a right one: opened, and the count starts again.
+  set local session_replication_role = replica;
+  update identity.card_shares set locked_until = clock_timestamp() - interval '1 second' where id = link;
+  set local session_replication_role = origin;
+  for n in 5..7 loop
+    perform pg_temp.next_code(n);
+    perform pg_temp.wrong(4);
+  end loop;
+  perform pg_temp.next_code(8);
+  answer := pg_temp.wrong(2);
+  if answer <> 'wrong|2 wrong|1' then raise exception 'The last tries before the end: %', answer; end if;
+  set local role hid_identity_api_runtime;
+  answer := pg_temp.open('tr', '454545', 'browser-tr', 'e8760000-0000-4000-8000-000000000001', 'tr');
+  reset role;
+  if answer not like 'opened|%' or (select (wrong_tries, lock_count) from identity.card_shares where id = link)
+       is distinct from (0, 1) then
+    raise exception 'A right code after 14 wrong ones: %', answer;
+  end if;
+  for n in 9..11 loop
+    perform pg_temp.next_code(n);
+    perform pg_temp.wrong(4);
+  end loop;
+  perform pg_temp.next_code(12);
+  answer := pg_temp.wrong(3);
+  if answer <> 'wrong|2 wrong|1 ended'
+     or (select (ended_reason, lock_count) from identity.card_shares where id = link)
+          is distinct from ('too_many_wrong_codes'::text, 2)
+     or (select count(*) from notification.inbox_items where notification_code = 'SHARED_CARD_ENDED'
+           and resource_id = link) <> 1 then
+    raise exception 'The second 15 wrong tries did not end the link: %', answer;
+  end if;
+end $$;
+rollback to savepoint e8_tries;
 
 -- Links 1 and 2 were sent yesterday, so A may send three more today.
 set local session_replication_role = replica;
@@ -1594,7 +1736,7 @@ begin
       pg_temp.h('x'), pg_temp.h('x')),
     format('select identity.card_share_view(gen_random_uuid(),%L)', pg_temp.h('x')),
     format('select identity.end_card_share_view(gen_random_uuid(),%L)', pg_temp.h('x')),
-    'select identity.stop_card_share_emails(gen_random_uuid())', 'select identity.close_expired_card_shares(1)',
+    'select identity.stop_card_share_emails(gen_random_uuid(), repeat(''a'', 32))', 'select identity.close_expired_card_shares(1)',
     'select identity.claim_card_share_emails(''e8-worker-x'',1,60)',
     'select identity.record_card_share_email_outcome(gen_random_uuid(),''e8-worker-x'',''accepted'',null,null)'] loop
     set local role hid_identity_api_runtime;
@@ -1639,9 +1781,14 @@ begin
     raise exception 'C''s link to dami';
   end if;
   perform pg_temp.as_system('e8-stop-0001');
-  if identity.stop_card_share_emails('e8510000-0000-4000-8000-000000000006') <> 'blocked'
-     or identity.stop_card_share_emails('e8510000-0000-4000-8000-000000000006') <> 'already_blocked'
-     or identity.stop_card_share_emails(gen_random_uuid()) <> 'unknown' then
+  -- A link that still has its address stops that address alone; a mailbox of another shape is refused.
+  if identity.stop_card_share_emails('e8510000-0000-4000-8000-000000000006', pg_temp.mailbox('eze@example.com')) <> 'unknown'
+     or identity.stop_card_share_emails(gen_random_uuid(), pg_temp.mailbox('dami@example.com')) <> 'unknown'
+     or pg_temp.sqlstate_of(format('select identity.stop_card_share_emails(%L, %L)',
+          'e8510000-0000-4000-8000-000000000006', pg_temp.h('address:dami@example.com'))) not like '22023%'
+     or identity.stop_card_share_emails('e8510000-0000-4000-8000-000000000006', pg_temp.mailbox('dami@example.com')) <> 'blocked'
+     or identity.stop_card_share_emails('e8510000-0000-4000-8000-000000000006', pg_temp.mailbox('dami@example.com'))
+          <> 'already_blocked' then
     raise exception 'Stop these emails';
   end if;
   answer := pg_temp.send(1, 'e8510000-0000-4000-8000-000000000008', 'dami@example.com', 't8', 'card',
@@ -1654,7 +1801,8 @@ begin
   if (select string_agg(ended_reason, ',' order by id) from identity.card_shares
        where id in ('e8510000-0000-4000-8000-000000000006', 'e8530000-0000-4000-8000-000000000031'))
      is distinct from 'address_blocked,address_blocked'
-     or (select count(*) from notification.inbox_items where notification_code = 'SHARED_CARD_STOPPED') <> 2 then
+     or (select count(*) from notification.inbox_items where notification_code = 'SHARED_CARD_STOPPED') <> 2
+     or (select count(*) from identity.card_share_address_blocks where source = 'recipient' and removed_at is null) <> 2 then
     raise exception 'A block did not end every live link to the address and tell each patient';
   end if;
 end $$;
@@ -1692,7 +1840,7 @@ begin
     raise exception 'The address is still stopped';
   end if;
   perform pg_temp.as_system('e8-stop-again1');
-  if identity.stop_card_share_emails('e8570000-0000-4000-8000-000000000001') <> 'blocked' then
+  if identity.stop_card_share_emails('e8570000-0000-4000-8000-000000000001', pg_temp.mailbox('dami@example.com')) <> 'blocked' then
     raise exception 'The address cannot be stopped again';
   end if;
   reset role;
@@ -1729,8 +1877,15 @@ update identity.card_shares set created_at = created_at - interval '25 hours', e
  where id = 'e8520000-0000-4000-8000-000000000001';
 update identity.card_shares set ended_at = clock_timestamp() - interval '13 months'
  where id = 'e8510000-0000-4000-8000-000000000001';
+-- Network data past 30 days, of a view and of a code, and of 29 days.
 update identity.card_share_views set created_at = created_at - interval '31 days', expires_at = expires_at - interval '31 days'
  where id = 'e8730000-0000-4000-8000-000000000001';
+update identity.card_share_codes set created_at = created_at - interval '31 days', expires_at = expires_at - interval '31 days'
+ where id = 'e8630000-0000-4000-8000-000000000001';
+update identity.card_share_views set created_at = created_at - interval '29 days', expires_at = expires_at - interval '29 days'
+ where id = 'e8730000-0000-4000-8000-000000000002';
+update identity.card_share_codes set created_at = created_at - interval '29 days', expires_at = expires_at - interval '29 days'
+ where id = 'e8630000-0000-4000-8000-000000000002';
 set local session_replication_role = origin;
 set local role hid_identity_api_runtime;
 do $$
@@ -1773,7 +1928,17 @@ do $$
 begin
   if (select (recipient_hmac, recipient_hint, anonymised_at is not null) from identity.card_shares
         where id = 'e8510000-0000-4000-8000-000000000001') is distinct from (null::char(64), null::text, true)
+     -- Nothing made from the address and the label is left, not even the digest of the request.
+     or (select request_hmac from identity.card_shares where id = 'e8510000-0000-4000-8000-000000000001')
+          is distinct from encode(sha256(uuid_send('e8510000-0000-4000-8000-000000000001'::uuid)), 'hex')
+     or (select request_hmac from identity.card_shares where id = 'e8510000-0000-4000-8000-000000000002')
+          is distinct from pg_temp.h('body-2')
      or (select network_hmac from identity.card_share_views where id = 'e8730000-0000-4000-8000-000000000001') is not null
+     or (select network_hmac from identity.card_share_codes where id = 'e8630000-0000-4000-8000-000000000001') is not null
+     or (select network_hmac from identity.card_share_views where id = 'e8730000-0000-4000-8000-000000000002')
+          is distinct from pg_temp.h('net:1')
+     or (select network_hmac from identity.card_share_codes where id = 'e8630000-0000-4000-8000-000000000002')
+          is distinct from pg_temp.h('net:1')
      or (select ended_reason from identity.card_shares where id = 'e8520000-0000-4000-8000-000000000001') <> 'expired'
      or exists (select 1 from identity.card_share_patient_emails where kind = 'opened' and email_status <> 'delivered')
      or not exists (select 1 from identity.card_share_patient_emails where kind = 'created' and email_status = 'pending'
@@ -1800,13 +1965,32 @@ begin
   end if;
 end $$;
 
--- Account deletion (0096's completion sets the status): C's links end and are anonymised at once.
+-- Account deletion (0096's completion sets the status): C's links end and are anonymised at once. One is open, and one
+-- has a live code.
+set local role hid_identity_api_runtime;
+do $$
+begin
+  if pg_temp.ask('c4', 'e8670000-0000-4000-8000-000000000004', '464646', 'browser-c4') <> 'issued|'
+     or pg_temp.open('c4', '464646', 'browser-c4', 'e8770000-0000-4000-8000-000000000004', 'c4') not like 'opened|%'
+     or pg_temp.ask('c5', 'e8670000-0000-4000-8000-000000000005', '474747', 'browser-c5') <> 'issued|' then
+    raise exception 'C''s open card and live code';
+  end if;
+end $$;
+reset role;
 update auth.accounts set status = 'deleted' where id = 'e8a10000-0000-4000-8000-000000000003';
 do $$
 begin
   if exists (select 1 from identity.card_shares where patient_id = 'e8b10000-0000-4000-8000-000000000003'
               and (ended_at is null or recipient_hmac is not null or recipient_hint is not null
-                or recipient_ciphertext is not null))
+                or recipient_ciphertext is not null or request_hmac <> encode(sha256(uuid_send(id)), 'hex')))
+     or exists (select 1 from identity.card_share_codes code join identity.card_shares share on share.id = code.share_id
+                 where share.patient_id = 'e8b10000-0000-4000-8000-000000000003' and code.network_hmac is not null)
+     or exists (select 1 from identity.card_share_views opened join identity.card_shares share on share.id = opened.share_id
+                 where share.patient_id = 'e8b10000-0000-4000-8000-000000000003' and opened.network_hmac is not null)
+     or (select ended_reason from identity.card_share_views where id = 'e8770000-0000-4000-8000-000000000004')
+          is distinct from 'share_ended'
+     or (select invalidated_reason from identity.card_share_codes where id = 'e8670000-0000-4000-8000-000000000005')
+          is distinct from 'share_ended'
      or (select count(*) from identity.card_shares where patient_id = 'e8b10000-0000-4000-8000-000000000003'
            and ended_reason = 'account_deleted') <> 19
      or exists (select 1 from identity.card_share_patient_emails where patient_id = 'e8b10000-0000-4000-8000-000000000003'
@@ -1828,7 +2012,97 @@ begin
   end if;
 end $$;
 
--- Guards.
+-- "Stop these emails" from an old email still works once the link's data is erased, by the login's deletion (C's link to
+-- c4@example.com) and by the 12 months (link 1, to kemi.doctor@example.com): the stop link itself brings the mailbox.
+-- Undone after.
+savepoint e8_old_stop;
+set local session_replication_role = replica;
+update identity.card_shares set created_at = created_at - interval '3 days', expires_at = expires_at - interval '3 days'
+ where patient_id = 'e8b10000-0000-4000-8000-000000000001' and anonymised_at is null;
+set local session_replication_role = origin;
+set local role hid_identity_api_runtime;
+do $$
+begin
+  if pg_temp.send(1, 'e8580000-0000-4000-8000-000000000001', 'c4@example.com', 'n1', 'card', 'e8-idem-oldstop001', 'n1')
+       not like 'created|%||true|false' then
+    raise exception 'A link before the stop';
+  end if;
+  perform pg_temp.as_system('e8-old-stop-01');
+  if identity.stop_card_share_emails('e8530000-0000-4000-8000-000000000004', pg_temp.mailbox('c4@example.com')) <> 'blocked'
+     or identity.stop_card_share_emails('e8510000-0000-4000-8000-000000000001', pg_temp.mailbox('kemi.doctor@example.com'))
+          <> 'blocked' then
+    raise exception 'A stop link whose own link is anonymised';
+  end if;
+  if pg_temp.send(1, 'e8580000-0000-4000-8000-000000000002', 'c4@example.com', 'n2', 'card', 'e8-idem-oldstop002', 'n2')
+       not like 'created|%||false|false'
+     or pg_temp.send(1, 'e8580000-0000-4000-8000-000000000003', 'kemi.doctor@example.com', 'n3', 'card',
+          'e8-idem-oldstop003', 'n3') not like 'created|%||false|false' then
+    raise exception 'A mailbox stopped by an old email was emailed again';
+  end if;
+end $$;
+reset role;
+do $$
+begin
+  if (select ended_reason from identity.card_shares where id = 'e8580000-0000-4000-8000-000000000001')
+     is distinct from 'address_blocked' then
+    raise exception 'An old email''s stop left another patient''s link to the mailbox open';
+  end if;
+end $$;
+rollback to savepoint e8_old_stop;
+
+-- Guards: each protected column alone, tried by the tables' owner, is refused by the guard itself (its own words).
+do $$
+declare
+  tried record;
+  answer text;
+begin
+  update identity.card_share_address_blocks set removed_at = clock_timestamp()
+   where mailbox_hmac = pg_temp.mailbox('blocked@example.com');
+  for tried in select * from (values
+      ('card_shares', 'e8510000-0000-4000-8000-000000000008', 'A card link''s identity fields never change', array[
+        'id = gen_random_uuid()', 'patient_id = ''e8b10000-0000-4000-8000-000000000002''', 'reference = ''ZZZZ-ZZZZ''',
+        'scope = ''card_and_records''', 'duration_preset = ''7d''', 'consent_version = ''card-share-v9''',
+        'token_hmac = repeat(''0'', 64)', 'created_at = created_at - interval ''1 minute''',
+        'expires_at = expires_at + interval ''1 day''', 'idempotency_key = ''e8-idem-changed-01''',
+        'request_hmac = repeat(''0'', 64)', 'request_hmac = encode(sha256(uuid_send(id)), ''hex'')']),
+      ('card_shares', 'e8510000-0000-4000-8000-000000000001', 'A card link''s identity fields never change', array[
+        'request_hmac = repeat(''0'', 64)']),
+      ('card_share_codes', 'e8620000-0000-4000-8000-000000000002', 'A card link code changes only forward', array[
+        'id = gen_random_uuid()', 'share_id = ''e8510000-0000-4000-8000-000000000006''', 'verifier_hmac = repeat(''0'', 64)',
+        'key_version = ''other-v1''', 'requester_sha256 = repeat(''0'', 64)', 'network_hmac = repeat(''0'', 64)',
+        'created_at = created_at - interval ''1 minute''', 'expires_at = expires_at - interval ''1 minute''',
+        'max_attempts = 6', 'failed_attempts = 0', 'invalidated_at = clock_timestamp()',
+        'invalidated_at = null, invalidated_reason = null', 'invalidated_reason = ''resend''']),
+      ('card_share_views', 'e8730000-0000-4000-8000-000000000001', 'A card link view only ends', array[
+        'id = gen_random_uuid()', 'share_id = ''e8510000-0000-4000-8000-000000000007''',
+        'code_id = ''e8630000-0000-4000-8000-000000000002''', 'secret_sha256 = repeat(''0'', 64)',
+        'network_hmac = repeat(''0'', 64)', 'created_at = created_at - interval ''1 minute''',
+        'expires_at = expires_at + interval ''1 minute''', 'ended_at = null, ended_reason = null',
+        'ended_at = clock_timestamp()', 'ended_reason = ''closed''']),
+      ('card_share_address_blocks', (select id::text from identity.card_share_address_blocks
+           where mailbox_hmac = pg_temp.mailbox('dami@example.com')), 'An address block is only removed', array[
+        'id = gen_random_uuid()', 'mailbox_hmac = repeat(''0'', 32)', 'source = ''support''',
+        'created_at = created_at - interval ''1 minute''']),
+      ('card_share_address_blocks', (select id::text from identity.card_share_address_blocks
+           where mailbox_hmac = pg_temp.mailbox('blocked@example.com')), 'An address block is only removed', array[
+        'removed_at = null', 'removed_at = removed_at + interval ''1 minute''']))
+         listed(table_name, row_id, words, changes)
+  loop
+    if tried.row_id is null then raise exception 'No row of % to try', tried.table_name; end if;
+    foreach answer in array tried.changes loop
+      if pg_temp.sqlstate_of(format('update identity.%I set %s where id = %L', tried.table_name, answer, tried.row_id))
+           is distinct from '55000 ' || tried.words then
+        raise exception 'Not refused by the guard: % of %: %', answer, tried.table_name,
+          pg_temp.sqlstate_of(format('update identity.%I set %s where id = %L', tried.table_name, answer, tried.row_id));
+      end if;
+    end loop;
+  end loop;
+  -- Anonymised without losing the request's digest: the table refuses it.
+  if pg_temp.sqlstate_of('update identity.card_shares set recipient_hmac = null, recipient_hint = null, '
+       || 'anonymised_at = clock_timestamp() where id = ''e8510000-0000-4000-8000-000000000007''') not like '23514%' then
+    raise exception 'A link anonymised with its request''s digest';
+  end if;
+end $$;
 do $$
 declare answer text;
 begin
