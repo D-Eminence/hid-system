@@ -6,6 +6,7 @@ import { AuditInterceptor } from './audit/audit.interceptor';
 import { AuditModule } from './audit/audit.module';
 import { AdminModule } from './admin/admin.module';
 import { AuthModule } from './auth/auth.module';
+import { CardLinksModule } from './card-links/card-links.module';
 import { SecurityGuard } from './auth/security.guard';
 import { CorrelationMiddleware } from './common/correlation.middleware';
 import { CommercialModule } from './commercial/commercial.module';
@@ -30,7 +31,7 @@ import { PatientMergesModule } from './patient-merges/patient-merges.module';
   imports: [DatabaseModule, AuditModule, IntegrationModule, AuthModule, ConsentModule, IdentityModule, AdminModule, CommercialModule,
     PatientSafetyModule, PatientProfileModule, WebPushModule, OutreachOrganisersModule,
     StaffProfileModule,
-    PatientSearchModule, OpenPatientModule, AppointmentsModule, PatientMergesModule],
+    PatientSearchModule, OpenPatientModule, AppointmentsModule, PatientMergesModule, CardLinksModule],
   controllers: [HealthController],
   providers: [
     { provide: APP_GUARD, useExisting: SecurityGuard },

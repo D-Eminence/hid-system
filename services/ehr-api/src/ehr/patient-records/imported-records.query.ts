@@ -1,8 +1,9 @@
 import type { PoolClient } from 'pg';
 
 /** Portable source history: consent is patient/facility scoped by RLS, not an
- * invented originating encounter. Raw preservation payloads are never exposed. */
-export async function readImportedRecords(client: PoolClient, patientId: string) {
+ * invented originating encounter. Raw preservation payloads are never exposed.
+ * The newest 50, or 51 for a caller that says whether there are more. */
+export async function readImportedRecords(client: PoolClient, patientId: string, limit: 50 | 51 = 50) {
   const result = await client.query(`select r.id,r.origin,r.current_version_id as "currentVersionId",
     r.source_payload->>'title' as title,r.source_payload->>'category' as category,
     r.source_payload->>'info_type' as "infoType",r.source_created_at as "createdAt",r.source_updated_at as "updatedAt",
@@ -22,7 +23,7 @@ export async function readImportedRecords(client: PoolClient, patientId: string)
         order by sequence_id desc limit 1) s on true
       where f.record_id=r.id and f.patient_id=r.patient_id),'[]'::jsonb) as files
     from ehr.imported_medical_records r where r.patient_id=$1
-    order by r.source_created_at desc,r.id desc limit 50`,[patientId]);
+    order by r.source_created_at desc,r.id desc limit ${limit}`,[patientId]);
   return result.rows;
 }
 

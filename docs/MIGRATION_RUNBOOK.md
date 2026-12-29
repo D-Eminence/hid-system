@@ -833,3 +833,52 @@ the CHECK both chat chunk tables share. Its header gives the details and the mea
   again, every active entry is back.
 - **Undo.** There is none to run: the entries are the patients' own records and are kept, removed ones included. The
   wider CHECK does not disturb an older image.
+
+## 0182: card links (release set, busy, switch-off)
+
+0182 adds the five `identity.card_share*` tables with their commands, a SELECT-only read policy on eleven EHR record
+tables, a trigger on `auth.accounts` and three kinds in the patient's Activity. Its header gives the details and the
+measurements; the routes, emails and limits are in `docs/INTERFACE_CONTRACT.md` section 59.
+
+- **Release set.** It needs 0001-0171 and 0181, and nothing of 0172-0180. Every body, CHECK, policy and trigger it
+  relies on is pinned as measured on those, so it is measured once more on the chain it will really follow, before the
+  owner signs. A file before it that replaces `identity.patient_self_access_log` or another pinned body, or adds or
+  changes a policy on one of the eleven tables, stops it at its precondition ("differs from 0001-0171 and 0181"), with
+  nothing applied, until it is measured again. When the access log's body has changed (a file of 0172-0180 that
+  replaces it), section 5 is written again from the new body with this file's three kinds added, never applied as it
+  is with a new pin, so that no kind is lost; then every md5 pin of sections 0, 1 and 7 is measured again.
+- **Runtime grants.** `runtime-grants.sql` carries 0182's block last. A role bootstrap with a file that lacks it, run
+  after 0182, would take the EHR runtime's EXECUTE on the function the new read policies call away; the runtime-roles
+  suite fails there.
+- **Busy.** The locks come first, in one attempt: SHARE ROW EXCLUSIVE on `auth.accounts` and `identity.patients`,
+  ACCESS EXCLUSIVE on the eleven EHR tables (visits, notes and their revisions, the imported history, the reported
+  health information, the entries), ACCESS SHARE on `audit.events` and `notification.inbox_items`. An open chart read
+  or write, a sign-in, sign-up or profile write, or an autovacuum of one of them, makes it stop after 5 seconds with
+  its busy refusal (55P03), nothing applied; at once when the same transaction already holds an earlier file's locks.
+  The dry run tries again; the apply does not, so run the release at a quiet time. Once it has the locks it holds them
+  for well under a second (44 to 64 ms measured).
+- **Order.** 0181, then 0182, then notification-api and ehr-api, then identity-api (or the three together):
+  `CARD_LINKS_ENABLED` is on unless it is exactly `false`. Where an image has to run before 0182, set
+  `CARD_LINKS_ENABLED=false` on it first and remove it after. The website's pages can ship before or after: they show
+  only once identity-api serves the routes.
+- **Switching off,** or before an image rollback: `CARD_LINKS_ENABLED=false` on identity-api, then ehr-api, then
+  notification-api. Every route answers a plain 404 at once, no link can be opened and nothing is sent; the links and
+  their history stay, and a link still in date works again when switched on.
+- **Someone asks for card emails again** after "Stop these emails". Take the request only from the stopped mailbox
+  itself and answer it there, since the stop belongs to whoever reads that mailbox. Ask for the reference (XXXX-XXXX)
+  of any card email they still have, and never put the address in a ticket. Then, as the role that owns the tables,
+  see that the reference's masked address fits the mailbox that asks, and only then remove the stop:
+
+  ```sql
+  begin;
+  select set_config('app.actor_subject', 'system:auth', true), set_config('app.correlation_id', '<ticket reference>', true);
+  select recipient_hint from identity.card_shares where reference = 'K7P2-QX9M';
+  select identity.remove_card_share_address_block('K7P2-QX9M');
+  commit; -- or rollback when the masked address does not fit
+  ```
+
+  `removed`: new links reach the address again; the ones the stop ended stay ended. `not_blocked`: nothing was stopped.
+  `unknown`: no such reference, or that link's data is already erased (12 months after it ended); ask for a newer one.
+  The audit row names the link and the block, not the address.
+- **Undo.** There is none to run: the read policies are false outside a card view, which no older image opens, and the
+  tables hold the patients' own sharing history. Dropping them would be a new migration the owner signs.

@@ -34,6 +34,7 @@ import { VisitQueueModule } from './worklist/visit-queue.module';
 import { CatalogModule } from './catalog/catalog.module';
 // Records patients add themselves (0181), behind PATIENT_ENTRIES_ENABLED (on by default).
 import { PatientEntriesModule } from './patient-entries/patient-entries.module';
+import { CardShareModule } from './card-share/card-share.module';
 
 import { ConsultationDraftsModule } from './consultation-drafts/consultation-drafts.module';
 import { MyOrdersModule } from './my-orders/my-orders.module';
@@ -71,6 +72,7 @@ import { OrderNoticesModule } from './order-notices/order-notices.module';
     EdBoardModule,
     // Records patients add themselves (0181), behind PATIENT_ENTRIES_ENABLED.
     PatientEntriesModule,
+    CardShareModule,
   ],
   controllers: [PatientRecordsController,StaffPatientChatController,HealthProfileController],
   providers: [StaffChatScopeService,StaffEvidenceService,StaffChatHistoryService,PatientRecordsService, ImportedAttachmentService, BedrockAiService, ClaudeAiService, PatientAttachmentTextService,PatientEvidenceService, PatientChatService, PatientChatHistoryService, PatientChatSourceService,

@@ -216,6 +216,8 @@ const acceptedMigrations = new Map([
   // Records patients add themselves (Akos handover step 6), first written as 0116 and booked as 0181 (0172-0180 belong to
   // others and are not here yet; renumbered or re-measured at its turn), unsigned.
   ['0181_patient_entries.sql', '9ab7af19db98e530df4a035d3407137dc784568852b9671e587b4eb3408c8959'],
+  // Card links (Akos handover step 8), first written as 0118 and booked as 0182 (it needs 0181; re-measured at its turn), unsigned.
+  ['0182_card_links.sql', 'ef7602e9811295dd537ca89d3708f079dfbf18cb948875fc00019d59c8a4dc92'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

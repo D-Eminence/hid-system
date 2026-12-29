@@ -153,6 +153,9 @@ const environmentSchema = z
     // plain 404 on their routes and leaves them out of the records answer and both chats. This image needs 0181 applied,
     // or 'false', and the website that reads them live first (INTERFACE_CONTRACT.md, "Records patients add themselves").
     PATIENT_ENTRIES_ENABLED: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
+    // Card links (0182): a code default, on since the owner's decision of 4 Nov 2026 after legal approval (NDPA,
+    // D13). false switches it off: GET card-share/records answers a plain 404.
+    CARD_LINKS_ENABLED: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
   })
   .superRefine((environment, context) => {
     if (environment.AI_ENABLED) {

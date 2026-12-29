@@ -8921,6 +8921,7 @@ Every limit on the path from the website to the services:
 | AWS firewall on the public load balancer (dev) | Every API request | 2,000 requests in 5 minutes per connecting address, then blocked (AWS's default 5-minute window; the rule sets no other) | Yes | `infra/terraform/modules/application/ingress.tf:380-401,403-407` (dev) |
 | Gateway | Patient record chat `POST /api/v1/ehr/me/chat` and support chat `POST /api/v1/support/chat` | 6 a minute per address, 2 extra at once, then `429` | No | `gateway/nginx.conf.template:1,103-120` |
 | Gateway | Staff record chat `POST /api/v1/ehr/patients/:patientId/chat` | 20 a minute per address, 5 extra at once, then `429` | No | `gateway/nginx.conf.template:12,140-148` |
+| Gateway | The page a card link opens, `/api/v1/card-share/*` (section 59) | `code` and `verify` 60 a minute per address, 20 extra at once; its other routes 120 a minute, 30 extra at once; then `429` | No: no drawer reads them | `gateway/nginx.conf.template`, zones `hid_card_code` and `hid_card_view` |
 | Identity | Health ID lookups answered `404` (no such patient, or a patient this facility may not see) | 30 in 10 minutes per staff account, then `404` for 10 minutes (never `429`). A lookup that opens a patient, or is refused with `403`, is not counted. | No | `services/identity-api/src/identity/patient-lookup-miss.service.ts:15-26,53` |
 | Identity | Order destination search `GET /api/v1/identity/order-destinations` | 60 an hour per staff membership, then `429` | No: it is a typed search, not re-read when a drawer closes | `services/identity-api/src/identity/order-destinations.controller.ts:17`; `order-destinations.service.ts:44-46,78` |
 | Identity | Emergency access activation | Database limit, then `429 EMERGENCY_RATE_LIMITED` | No | `services/identity-api/src/consent/consent.service.ts:425-430` |
@@ -17554,3 +17555,318 @@ image is released to production.
 4. On by default (the owner's decision of 4 Nov 2026, after legal approval).
    `PATIENT_ENTRIES_ENABLED=false` for ehr-api switches it off again, which
    hides the records everywhere and keeps them.
+
+## 59. Card links: a patient sends their card by email, opened with a one-time code (0182)
+
+Akos handover step 8 (the design and critique of 2026-11-04; the owner's
+answers of 2026-11-04, "all recommended"). On since the owner's decision of
+4 Nov 2026 after legal approval (NDPA, D13). 0182 is unsigned until the
+owner signs its declaration.
+
+Switch: `CARD_LINKS_ENABLED` in identity-api, ehr-api and notification-api,
+a code default, `true` (on), as `PATIENT_SHARES_ENABLED`; production sets no
+key. `false` switches it off, and anything but exactly `false` reads as on.
+While it is `false` every route below answers a plain 404
+(`application/problem+json`, code `NOT_FOUND`) before authentication, CSRF,
+Turnstile, validation or audit; nothing is written or sent and the sweeper
+is idle, so an image may run on a database without 0182 only with
+`CARD_LINKS_ENABLED=false`.
+
+Every answer is `Cache-Control: no-store`. Every refusal is
+`application/problem+json` with `code` and a plain-English `detail` (the
+website shows `detail`); a refusal never repeats an address, token or code
+that was sent. No receiver route ever answers 401.
+
+### The patient (identity-api; patient cookie session, Origin and CSRF on POST)
+
+`GET /api/v1/identity/me/card-shares` (also the website's "is it served"
+check) → 200
+
+```
+{ items: CardShare[], createdToday, dailyLimit: 5, liveCount, liveLimit: 20 }
+CardShare = { id, reference ('K7P2-QX9M'), scope: 'card' | 'card_and_records',
+  recipientEmail: string | null, label: string | null, recipientHint: string | null,
+  duration: '24h' | '7d', createdAt, expiresAt,
+  status: 'active' | 'locked' | 'ended' | 'expired', endedAt | null,
+  endedReason: null | 'patient_ended' | 'replaced' | 'expired' | 'account_deleted' | 'patient_inactive'
+    | 'address_blocked' | 'too_many_wrong_codes' | 'not_sent',
+  lockedUntil | null, delivery: 'sent' | 'not_sent' | 'pending', openCount, lastOpenedAt | null }
+```
+
+Live links and links ended in the last 30 days, newest first, at most 50.
+`recipientEmail` and `label` are null once a link ends (the address is
+erased); `recipientHint` (`k•••@gmail.com`; a domain that is not a common
+provider is masked too, `a•••@l•••.ng`) is null 12 months after the end.
+`delivery` reads `not_sent` alike for a blocked address, an address past its
+daily limit across patients and an email refused for good (the reason is in
+the audit only). Such a link is ended at once (`status: 'ended'`,
+`endedReason: 'not_sent'`, `endedAt` its `createdAt`, its address erased):
+nobody holds its token, so it never replaces a live link and never counts as
+live. `pending`: the email's outcome is not known (a timeout, or it could not
+be recorded). The link stays `active` and may have arrived; it reads `sent`
+from the first code asked for with it, and otherwise expires unused.
+
+`POST /api/v1/identity/me/card-shares`, header `Idempotency-Key` (16 to 128
+of `A-Z a-z 0-9 . _ : -`), body (unknown fields refused):
+
+| Field | Rule |
+|---|---|
+| `email` | one plain address of at most 254 characters, 64 before the `@`; trimmed and lower-cased; letters, digits and the usual signs without quotes, a domain name with a dot. A display name, comment, bracket, list or other alphabet is refused (`CARD_SHARE_EMAIL_INVALID`) |
+| `label` | optional, at most 80 characters, a person's name ("Who is this? (only you see this)"); encrypted with the address, never emailed |
+| `scope` | `card` (card face, blood group, genotype, allergies) or `card_and_records` (also visits, signed notes, older records, all the health information they entered, the records they added; anything added while the link is open is included) |
+| `duration` | `24h` (the website's default) or `7d` |
+
+Needs a sign-in within 10 minutes and no account recovery in the last 24
+hours. Answers 201 `{ share: CardShare, delivery: 'sent' | 'not_sent' |
+'pending', replacedId: string | null, replayed: false }` (the link email E5 is
+sent before answering); 200 with `replayed: true` for the same key and body.
+A live link to the same address is ended (`replaced`) and named in
+`replacedId` only once the new link's email is accepted. With `not_sent` it
+stays as it was; with `pending` it stays until the new link is first used
+(`replacedId: null` in both), so for that time both may work.
+
+The email goes to the address as typed. The limits, "Stop these emails", the
+earlier link and the check for the patient's own address go by the mailbox:
+without a `+tag`, and for Gmail without dots and with `googlemail.com` as
+`gmail.com`. The 2 a day to an address and the 50 a day across patients count
+emails that went out or may have; the 5 a day count every link.
+
+The patient is also emailed E8 ("You sent your Health ID card to k•••@…",
+or, when the link was not emailed, "Someone signed in to your Health ID tried
+to send your card to k•••@…. We couldn't email it, so nobody can open it.").
+It is a security notice, so it goes to the login's verified email whatever
+the notification settings are. A patient whose login has no verified email
+gets neither E8 nor E7; their list and Activity show every link.
+
+| Status | Code | `detail` |
+|---|---|---|
+| 400 | `CARD_SHARE_EMAIL_INVALID` | Enter an email address like name@example.com. |
+| 400 | `CARD_SHARE_OWN_EMAIL` | That's your own email address. To see your card, open it in Health ID. |
+| 400 | `CARD_SHARE_DESTINATION_NOT_ALLOWED` | A demo or QA test account can only send its card to the Health ID test mailboxes. (a patient of the sealed demo or QA tenant only, as for emergency contacts; nothing is written or sent) |
+| 400 | `VALIDATION_FAILED` | a bad `scope`, `duration` or `label`, or an unknown field (with `errors[{field, messages}]`) |
+| 400 | `IDEMPOTENCY_KEY_REQUIRED` | (missing or malformed key) |
+| 403 | `PATIENT_RECENT_AUTH_REQUIRED` | For your security, sign out, sign in again, and send it within 10 minutes. |
+| 403 | `PATIENT_RECENT_RECOVERY_HOLD`, `PATIENT_SESSION_REQUIRED` | as the other patient routes |
+| 409 | `IDEMPOTENCY_KEY_REUSED` | Something changed while sending. Check your shared links before trying again. |
+| 409 | `CARD_SHARE_LIVE_LIMIT` | You have 20 card links open. End one to send another. |
+| 429 | `CARD_SHARE_CREATE_LIMITED` | You've sent 5 card links today. Try again tomorrow. |
+| 429 | `CARD_SHARE_ADDRESS_LIMITED` | You've sent your card to this address twice today. Try again tomorrow. |
+| 503 | `CARD_SHARE_UNAVAILABLE` | Card links are not available right now. Try again later. |
+
+`POST /api/v1/identity/me/card-shares/:shareId/end` (no body) → 200
+`{ share: CardShare }`, also for a link already ended. 404
+`CARD_SHARE_NOT_FOUND` ("We couldn't find that link. It may have ended
+already.") for another patient's or an unknown id; 400 for a malformed id.
+Ending tells the receiver nothing; an open view stops at its next request.
+While a login is not active, or is disabled for a time, none of the patient's
+links opens and an open view stops.
+
+### The person the link went to (public, `/api/v1/card-share/*`)
+
+The page is `<patient site>/card#<token>` (production
+`https://app.healthidentitydirectory.com`, staging
+`https://staging.healthidentitydirectory.com`). The token (43 base64url
+characters) travels only in POST bodies. Every POST checks `Origin` (403
+`ORIGIN_DENIED`). Cookies are `HttpOnly; Secure; SameSite=Strict;
+Path=/api/v1/card-share`; the routes never read a patient or staff session.
+The page calls its own host's `/api/v1`, which the site's Worker passes on,
+so the calls are same-origin. Where a page and the API are on different
+origins (local work), identity-api and ehr-api allow the request header
+`X-Card-View` in their CORS answer, with credentials.
+
+Limits: a link has its own (the tables below), kept in the database whatever
+address asks. The gateway adds a flood guard per client address, wide enough
+for a hospital's network or a phone network that shares one address, in step
+with sign-up's network limit (1,000 in 15 minutes, `PATIENT_SIGNUP_NETWORK_MAX`):
+`code` and `verify` together 60 a minute, 20 more at once; `view`,
+`records`, `end-view`, `stop` and `availability` together 120 a minute, 30
+more at once. Past it the gateway answers its own `429`, without `code` or
+`retryAfterSeconds`. A request the gateway refuses, or one whose Turnstile
+check fails, takes nothing from a link's own limits.
+
+Behind the gateway a 502, 503 or 504 on the Identity routes here, Identity's
+own `CARD_SHARE_UNAVAILABLE` and `TURNSTILE_*` 503 included, reads
+`503 UPSTREAM_UNAVAILABLE`, as on every Identity route. On `records`
+(ehr-api) only a 502 or 504 does.
+
+`GET /api/v1/card-share/availability` → 204 while on.
+
+`POST /api/v1/card-share/code` `{ token, turnstileToken }` (Turnstile action
+`card-share-code`, on the patient site) → 202 `{ sentTo: 'k•••@gmail.com',
+expiresInSeconds: 600, resendAfterSeconds: 60 }` and the cookie
+`hid_card_code_<first 16 hex of the link's keyed token HMAC>` (Max-Age 600):
+the code works only in this browser. One cookie per link, so codes asked for
+two links in one browser never overwrite or clear each other. The code email
+E6 goes after the answer.
+
+| Status | Code | `detail` |
+|---|---|---|
+| 400 | `CARD_SHARE_LINK_INVALID` | This link isn't complete. Open it again from your email. |
+| 400/403/503 | `TURNSTILE_*` | as the other Turnstile checks |
+| 410 | `CARD_SHARE_ENDED` | This card is no longer shared. (unknown, ended and expired links alike) |
+| 429 | `CARD_SHARE_LOCKED` + `retryAfterSeconds` | Too many wrong codes. Try again in {n} minutes. |
+| 429 | `CARD_SHARE_CODE_LIMITED` + `retryAfterSeconds` | Too many codes asked for. Try again later. (1 a minute, 3 an hour, 6 a Lagos day per link) |
+| 429 | (gateway) | 60 a minute per client address, `code` and `verify` together |
+
+`POST /api/v1/card-share/verify` `{ token, code }` (with that link's
+`hid_card_code_…` cookie, cleared on success; other links' cookies are left)
+→ 200
+
+```
+{ viewId, viewExpiresAt, card: { fullName, healthId, ninVerified }, sharedByFirstName,
+  recipientHint, reference, scope: 'card' | 'card_and_records', expiresAt }
+```
+
+and the cookie `hid_cv_<viewId without dashes>` (a session cookie; the server
+ends the view after 30 minutes). One live view per link: opening again ends
+the earlier view.
+
+| Status | Code | `detail` |
+|---|---|---|
+| 400 | `CARD_SHARE_CODE_FORMAT` | Enter the 6-digit code from the email. (no try used) |
+| 400 | `CARD_SHARE_CODE_WRONG` + `attemptsLeft` | That code isn't right. Check the email and try again. {n} tries left. (also the right code from another browser) |
+| 410 | `CARD_SHARE_CODE_EXPIRED` | That code has stopped working. Ask for a new one. (expired, used, or 5 wrong tries) |
+| 429 | `CARD_SHARE_LOCKED` + `retryAfterSeconds` | Too many wrong codes. Try again in {n} minutes. (3 dead codes: 1 hour; the patient is told). The lock stops new codes and new views; a view already open goes on until its 30 minutes end. |
+| 410 | `CARD_SHARE_ENDED` | This card is no longer shared. (also when a second lock ends the link; the patient is told once) |
+
+`GET /api/v1/card-share/view`, header `X-Card-View: <viewId>` → 200 the same
+body as verify, or 410 `CARD_SHARE_VIEW_ENDED` ("This card is no longer
+shared with you.") when the view is gone, timed out, closed, replaced or its
+link ended. The page calls it every 30 seconds while the card is shown.
+
+`POST /api/v1/card-share/end-view`, header `X-Card-View` → 204 and the
+view's cookie cleared ("Close"); an unknown or ended view answers the same.
+
+`POST /api/v1/card-share/stop` `{ stopToken }` (from `/card/stop#<stopToken>`
+in E5 and E6) → 204 for any well-formed token; a genuine one blocks the
+address for every patient and ends every live link to it (each patient is
+told). 400 `CARD_SHARE_LINK_INVALID` for a malformed token.
+
+`GET /api/v1/card-share/records` (ehr-api), header `X-Card-View` and the
+view's cookie → 200, every key always present:
+
+```
+{ scope, encounters, encountersMore, notes, notesMore, importedRecords, importedRecordsMore,
+  importedHealthProfile, healthProfile: { bloodGroup, genotype, allergies[, chronicConditions, medications, notes] } | null,
+  patientEntries, patientEntriesMore, diagnoses: [], prescriptions: [], labRequests: [],
+  vitals: [], documents: [], limit: 50 }
+```
+
+Each list holds the newest 50; its `…More` is true when there are more, which
+the page has to say, so nobody takes the list for the whole record.
+
+"Card only": `healthProfile` has the blood group, genotype and allergies and
+every other list is empty. (The database admits the patient's whole
+health-information row to the read; ehr-api is what selects these three.)
+"Card and records": completed visits (each with `importedPaperRecords`, as
+`GET /api/v1/ehr/me/records` gives it; the "Imported paper records" visit is
+listed only once it holds a signed note, as for the patient), signed or
+amended notes (current revision), the imported history (files carry `id`,
+`fileName` and `mediaType` only: nothing opens in v1), the imported profile,
+all six health-information fields, and the records the patient added (`[]`
+while `PATIENT_ENTRIES_ENABLED` is off; on by default, §58), active ones only
+(the read policy and the query both take `status = 'active'`, so a record the
+patient removed is never shown). The view has no chat: nothing it reads
+reaches the AI, the search index, either chat's history or the chat source
+viewer, so #167's patient-chat rules are unaffected; it shows no diagnoses,
+prescriptions, lab results, vitals or documents. 410 `CARD_SHARE_VIEW_ENDED`
+otherwise. The read names the live view first (`ehr.card_share_view_context`,
+which writes the audit row `ehr.card-share.records.read`); only then does the
+transaction turn read only for the reads. After the last one it checks the
+view again: one that ended meanwhile is 410, never part of a record.
+
+### Emails (notification-api, from identity-api only)
+
+Plain text, never naming the patient, never a Health ID or health data:
+E5 `POST notifications/card-share` (the link `<patient site>/card#<token>`
+and the reference; never a code), E6 `POST notifications/card-share-code`
+(the code and the reference; never the link), each with the "Stop these
+emails" link `<patient site>/card/stop#<stopToken>` and the privacy notice
+`<patient site>/card/privacy`. To the patient's verified address: E7
+`POST notifications/card-share-opened` (the first open of each link each
+Lagos day: reference and time) and E8 `POST notifications/card-share-created`
+(every new link: masked address, reference, end, and `linkEmailed`, false
+when the link itself was not emailed). All four answer 404 while
+notification-api's `CARD_LINKS_ENABLED` is `false`.
+
+### Inbox and Activity
+
+Inbox codes, resource type `card-share`, metadata `{ recipientHint, reference
+}`: `SHARED_CARD_OPENED` (opens, metadata also `opens`), `SHARED_CARD_LOCKED`
+(the first lock; it is no Activity entry, and the list shows the link as
+`locked`), `SHARED_CARD_ENDED` (`reason: 'too_many_wrong_codes'`, the second
+lock), `SHARED_CARD_STOPPED` (the address asked to stop). Opens of one link
+within 30 minutes of its notice count into that notice (`opens` grows, and it
+is unread again) instead of making a new one, so a link causes at most one
+push per 30 minutes (0097 pushes for new items only). `recipientHint` is
+removed from a link's notices when the link is anonymised (12 months after it
+ends) and from all card-link notices when the login is deleted.
+
+Activity, `GET /api/v1/identity/me/access-log`, gains three actions beside
+the ones it has (0138's list is unchanged) and the actor kind
+`card_recipient`:
+
+```
+{ id, at, action: 'card_shared' | 'card_opened' | 'card_ended',
+  actorKind: 'patient' | 'card_recipient' | 'system', actorName: string | null,
+  facilityName: null, recipientHint?: 'd•••@gmail.com', reason?: string }
+```
+
+| `action` | `actorKind` | `actorName` | `reason` |
+|---|---|---|---|
+| `card_shared` | `patient` | null | absent when it was emailed; `not_sent` when it was not |
+| `card_opened` (every open) | `card_recipient` | the masked address | absent |
+| `card_ended` | `patient` | null | `patient_ended`, `replaced` |
+| `card_ended` | `system` | null | `expired`, `too_many_wrong_codes`, `address_blocked`, `patient_inactive`, `account_deleted`, `replaced` (the new link's `pending` email turned out to have arrived) |
+
+`recipientHint` is the masked address the link went to, never a full one:
+where the link went, not who acted ("Someone opened your card using the link
+sent to d•••@gmail.com"). It is absent once it is erased, and `actorName` of
+an open is then null. No other action carries `recipientHint` or `reason`.
+The service publishes only these pairs of action and actor and only these
+reasons: a `card_shared` with another reason is left out, since it may not
+have been sent, and a `card_ended` with one is shown without it. A website
+that does not know an action or an actor leaves the event out and still shows
+the list, so the order of the website's release and this one is free here.
+
+### Database (0182)
+
+`identity.card_shares`, `identity.card_share_codes`, `identity.card_share_views`,
+`identity.card_share_patient_emails` and `identity.card_share_address_blocks`,
+forced row-level security, no grants, never deleted; the commands are
+SECURITY DEFINER (`identity.*card_share*`, 13 to the Identity runtime). The
+read policies `<table>_card_share_read` on eleven EHR tables are SELECT only
+and true only in a card-share transaction (`ehr.card_share_read_context`,
+which the EHR runtime may execute) whose digest names a live view; it is
+false whenever a patient, account, session, facility or membership is set.
+Retention: the address is erased when a link ends; network data after 30
+days; the hint and address hash 12 months after the end, or at once when the
+login is deleted (the hint also from the patient's card-link notices). The
+keyed hash of an address whose owner pressed "Stop these emails" is kept
+longer, on its own and without the address, because the stop works by it; it
+stays until that person asks for card emails again
+(`docs/MIGRATION_RUNBOOK.md`, "0182"). The suite is
+`services/ehr-api/test/database/card-links.integration.sql`. 0182 has no down
+migration.
+
+### Switched on (the owner's decision of 4 Nov 2026, after legal approval)
+
+1. Legal approved it (D13): the receiver privacy notice at `/card/privacy`,
+   the processors (Amazon SES, Brevo, Cloudflare Turnstile, Sentry), and
+   click and open tracking kept off on the SES configuration set and the
+   Brevo account (the emails are plain text, so no link is rewritten).
+2. The owner signs the 0181 and 0182 declarations and both are applied, in
+   that order, before these images run; an image on a database without 0182
+   needs `CARD_LINKS_ENABLED=false` until it is.
+3. notification-api and ehr-api ship before identity-api, or with it:
+   identity-api is the one that sends links. Behind an older
+   notification-api a link reads `not_sent` (nobody can open it), and behind
+   an older ehr-api an opened card shows no records.
+4. The website's receiver page and the patient's pages ship together, before
+   or after these images: until identity-api serves them, the list and
+   `availability` answer 404 and the pages stay hidden, and until the website
+   has them nobody is offered a card to send. A website that does not know
+   the Activity actions leaves them out (above).
+5. No key is set: `CARD_LINKS_ENABLED` is on by default in notification-api,
+   ehr-api and identity-api. `CARD_LINKS_ENABLED=false` switches a service
+   off (identity-api first, then ehr-api, then notification-api).

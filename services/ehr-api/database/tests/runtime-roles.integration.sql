@@ -1607,6 +1607,105 @@ begin
 end
 $$;
 
+-- Card links (0182), once 0182 is applied: exactly the grants 0182 and its
+-- block of runtime-grants.sql give. The bootstrap revokes every runtime grant
+-- in schemas identity and ehr before it applies a file, so a grants file
+-- without that block run after 0182 would take away the 13 commands' and the
+-- two EHR functions' EXECUTE: every card-link route would answer 503, and
+-- every read of the eleven EHR tables with a card-link policy would fail for
+-- the EHR runtime (a policy's function needs EXECUTE by the reader), while
+-- the bootstrap still reported "provisioned and verified". Here that
+-- bootstrap fails instead. Before 0182 nothing is asked, and a database with
+-- only part of 0182 fails.
+do $$
+declare
+  runtimes constant text[] := array['hid_identity_runtime', 'hid_ehr_runtime', 'hid_pharmacy_runtime', 'hid_lab_runtime',
+    'hid_ocr_runtime', 'hid_ocr_worker', 'hid_outreach_runtime', 'hid_notification_runtime', 'hid_event_dispatcher',
+    'hid_schema_test_runtime'];
+  tables constant text[] := array['identity.card_shares', 'identity.card_share_codes', 'identity.card_share_views',
+    'identity.card_share_patient_emails', 'identity.card_share_address_blocks'];
+  identity_commands constant text[] := array[
+    'identity.create_my_card_share(text,uuid,uuid,text,text,bytea,text,text,text,text,text,text,text)',
+    'identity.list_my_card_shares(text,uuid)', 'identity.end_my_card_share(text,uuid,uuid)',
+    'identity.record_my_card_share_delivery(text,uuid,uuid,text,text,text)',
+    'identity.issue_card_share_code(text,uuid,text,text,text,text)', 'identity.record_card_share_code_delivery(uuid,text)',
+    'identity.verify_card_share_code(text,text,text,uuid,text,text)', 'identity.card_share_view(uuid,text)',
+    'identity.end_card_share_view(uuid,text)', 'identity.stop_card_share_emails(uuid)',
+    'identity.close_expired_card_shares(integer)', 'identity.claim_card_share_emails(text,integer,integer)',
+    'identity.record_card_share_email_outcome(uuid,text,text,text,text)'];
+  ehr_functions constant text[] := array['ehr.card_share_read_context(uuid,text)', 'ehr.card_share_view_context()'];
+  helpers text[];
+  name_row text;
+  role_name text;
+  signature text;
+  grantee_names text[];
+  expected_names text[];
+begin
+  if not exists (select 1 from unnest(tables) as name where to_regclass(name) is not null)
+     and not exists (select 1 from unnest(identity_commands || ehr_functions) as name
+                      where to_regprocedure(name) is not null) then
+    return;
+  end if;
+  foreach name_row in array tables loop
+    if to_regclass(name_row) is null then
+      raise exception 'card links: % is missing (only part of 0182 applied?)', name_row;
+    end if;
+  end loop;
+  foreach signature in array identity_commands || ehr_functions loop
+    if to_regprocedure(signature) is null then
+      raise exception 'card links: % is missing (only part of 0182 applied?)', signature;
+    end if;
+  end loop;
+  -- Every other card-link function is a helper, a guard, a trigger's or the runbook's (the owner's): no role runs it.
+  select array_agg(proc.oid::regprocedure::text) into helpers
+    from pg_proc proc join pg_namespace namespace on namespace.oid = proc.pronamespace
+   where namespace.nspname in ('identity', 'ehr') and proc.proname like '%card\_share%'
+     and proc.oid <> all (select name::regprocedure from unnest(identity_commands || ehr_functions) as name);
+  if cardinality(helpers) is distinct from 16 then
+    raise exception 'card links: % helpers, not the 16 of 0182', cardinality(helpers);
+  end if;
+
+  foreach signature in array identity_commands || ehr_functions || helpers loop
+    expected_names := case
+      when signature = any (identity_commands) then array['hid_identity_runtime', 'hid_schema_test_runtime']
+      when signature = any (ehr_functions) then array['hid_ehr_runtime', 'hid_schema_test_runtime']
+      else '{}'::text[] end;
+    foreach role_name in array expected_names loop
+      if not has_function_privilege(role_name, signature, 'EXECUTE') then
+        raise exception 'card links: % cannot execute % (a runtime-grants.sql without 0182''s block, after 0182?)',
+          role_name, signature;
+      end if;
+    end loop;
+    -- And no one else: no other direct EXECUTE grant (PUBLIC included), and no other runtime through membership.
+    select coalesce(array_agg(names.name order by names.name), '{}'::text[]) into grantee_names
+      from (select case when acl.grantee = 0 then 'PUBLIC' else acl.grantee::regrole::text end as name
+              from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
+             where proc.oid = signature::regprocedure and acl.privilege_type = 'EXECUTE'
+               and acl.grantee <> proc.proowner) names;
+    if grantee_names is distinct from expected_names then
+      raise exception 'card links: EXECUTE on % is held by %, not by % as 0182 grants it',
+        signature, grantee_names, expected_names;
+    end if;
+    foreach role_name in array runtimes loop
+      if not role_name = any (expected_names) and has_function_privilege(role_name, signature, 'EXECUTE') then
+        raise exception 'card links: % may execute %, which 0182 does not grant it', role_name, signature;
+      end if;
+    end loop;
+  end loop;
+
+  -- The tables: only the commands touch them, as their owner.
+  if exists (select 1 from pg_roles role_row
+              cross join unnest(tables) as table_name
+              join pg_class relation on relation.oid = table_name::regclass
+              where role_row.rolname like 'hid\_%' and not role_row.rolsuper
+                and not pg_has_role(role_row.oid, relation.relowner, 'MEMBER')
+                and (has_table_privilege(role_row.oid, relation.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+                     or has_any_column_privilege(role_row.oid, relation.oid, 'SELECT,INSERT,UPDATE,REFERENCES'))) then
+    raise exception 'card links: a runtime role holds a privilege on a card-link table, which 0182 gives nobody';
+  end if;
+end
+$$;
+
 select
   rolname,
   rolcanlogin,
