@@ -882,3 +882,43 @@ measurements; the routes, emails and limits are in `docs/INTERFACE_CONTRACT.md` 
   The audit row names the link and the block, not the address.
 - **Undo.** There is none to run: the read policies are false outside a card view, which no older image opens, and the
   tables hold the patients' own sharing history. Dropping them would be a new migration the owner signs.
+
+## 0183: photos and files on the records patients add (release set, busy, switch-off)
+
+0183 adds the files' three tables and their view, the two commands a patient uploads with, the scanner's three, and one
+source kind, `patient_entry_document`, to the CHECK both chat chunk tables share. Its header gives the details and the
+measurements; the routes are in `docs/INTERFACE_CONTRACT.md` section 60.
+
+- **Release set.** It needs 0001-0171 and 0181, and nothing of 0172-0180 or 0182, whose numbers other work holds; its
+  marker is 0181's own commands ("0001-0171 and 0181 must be applied first"). Every body it relies on is pinned as
+  measured on 0171 with 0181, so it is measured once more on the chain it will really follow, before the owner signs. A
+  file before it that replaces a pinned body, or adds a source kind to the chunk tables' CHECK, stops it at its
+  preconditions, with nothing applied, until the pin is measured again.
+- **Busy.** The locks come first, in one attempt: ACCESS EXCLUSIVE on `ehr.patient_evidence_chunks` and
+  `ehr.staff_evidence_chunks`, SHARE ROW EXCLUSIVE on `identity.patients` and `ehr.patient_entries`, ACCESS SHARE on
+  `audit.events`, `ehr.patient_attachment_extractions`, `auth.roles` and `auth.role_permissions`. An open chat search,
+  sign-up or profile write, a record being added, or an autovacuum of one of the first four, makes it stop after 5
+  seconds with its busy refusal (55P03), nothing applied; at once when the same transaction already holds an earlier
+  file's locks (0181's, applied in the same dry run). The dry run tries again; the apply does not, so run the release
+  again at a quieter time.
+- **Order.** 0181, 0183, then the website whose two chat parsers accept the kind `patient_entry_document` (on 28
+  December 2026 health#442 does, at 7273884d, and the website's main does not) and whose staff chart shows that a record has files,
+  then ehr-api: `PATIENT_ENTRY_FILES_ENABLED` is on unless it is exactly `false`, so that image goes live with the files
+  on. Where ehr-api has to ship before either of the others,
+  set `PATIENT_ENTRY_FILES_ENABLED=false` first and remove it after; the records themselves (0181) do not need it.
+  The documents bucket's CORS has to allow the PUT from the patient host before the first upload.
+- **Role bootstrap.** Run it with this release's `runtime-grants.sql`. A file without 0183's block takes the runtime's
+  grants on the files away, and the bootstrap's own check then fails and names 0183's block: run it again with the
+  right file.
+- **Files that do not confirm.** A patient's confirm answers 409 `PATIENT_DOCUMENT_UPLOAD_INCOMPLETE` when storage has
+  no object for it, and when storage refuses ehr-api the read, because S3 can answer 403 for a missing object. No 5xx is
+  logged then. ehr-api logs `Patient file not read in storage at the confirm` with `storageAnswer` `absent` or `refused`.
+  Where ehr-api may list the bucket, `refused` is a permission fault. Where it may not, single ones are uploads that did
+  not arrive; a run of them with no file confirmed in between means that ehr-api cannot read the bucket: check its
+  object read and key permissions, not the patients' phones.
+- **Switching off,** or before an ehr-api image rollback: `PATIENT_ENTRY_FILES_ENABLED=false`. The three routes answer
+  a plain 404, the records carry no files and no `patientEntryFiles`, the chat reads none, and scan results for these
+  files are answered as for an unknown key. Nothing is deleted; switched on again, every file is back and the scanner's
+  work list offers the ones still waiting. `PATIENT_ENTRIES_ENABLED=false` switches the files off as well.
+- **Undo.** There is none to run: the files are the patients' own and are kept, a removed record's included, and so are
+  the objects in the bucket. The wider CHECK and the new objects do not disturb an older image.

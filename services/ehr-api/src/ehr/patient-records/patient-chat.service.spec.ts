@@ -7,7 +7,7 @@ import {ClaudeCallError} from './claude-ai.service';
 import {PatientChatService} from './patient-chat.service';
 import {evidence,binding,chunks,type Evidence} from './patient-evidence.types';
 import {patientEvidence} from './patient-evidence.policy';
-import {withdrawnPatientEntryChunksSql} from '../patient-entries/patient-entries.query';
+import {nearestChunksWithPatientFilesSql,withdrawnPatientEntryChunksSql,withdrawnPatientEntryDocumentChunksSql} from '../patient-entries/patient-entries.query';
 jest.mock('../../config/environment',()=>({getEnvironment:()=>({AI_ENABLED:true,AI_EMBEDDING_MODEL_ID:'amazon.titan-embed-text-v2:0'})}));
 // PATIENT_ENTRIES_ENABLED (0181), off unless a test turns it on.
 let mockEntriesEnabled=false;
@@ -221,7 +221,8 @@ describe('Vectors of a record the patient removed (0181)',()=>{
   // The only statement that names the removed records' table; the patient chat's own purge (#167) runs too,
   // and counts patient_entry among the local kinds it may purge in full.
   expect(calls.filter(([sql])=>sql.includes('ehr.patient_entries')).length).toBe(1);
-  const purge=calls.find(([sql])=>sql.startsWith('delete from')&&!sql.includes('ehr.patient_entries'));
+  const purge=calls.find(([sql])=>sql.startsWith('delete from')&&!sql.includes('ehr.patient_entries')
+   &&!sql.includes('ehr.patient_entry_documents_effective'));
   expect(purge?.[1][2]).toContain('patient_entry');
   expect(cleanup).toBeLessThan(calls.findIndex(([sql])=>sql.includes('order by embedding<=>')));
  });
@@ -257,6 +258,58 @@ describe('Vectors of a record the patient removed (0181)',()=>{
    expect(withdrawnPatientEntryChunksSql(table)).toBe(`delete from ${table} chunk where chunk.patient_id = $1 and chunk.source_kind = 'patient_entry' and not exists (select 1 from ehr.patient_entries entry where entry.id = chunk.source_id and entry.patient_id = chunk.patient_id)`);
    expect(suite).toContain(withdrawnPatientEntryChunksSql(table));
   }
+ });
+});
+
+describe('Vectors of a removed record\'s photos and files (0183)',()=>{
+ const indexed=(records:Evidence[])=>async(sql:string)=>({rows:sql.includes('order by embedding<=>')?[]:
+  sql.includes('select source_kind,source_id,source_version,source_hash,chunk_no')?records.flatMap(r=>chunks(r).map((_,chunk_no)=>
+   ({source_kind:r.kind,source_id:r.id,source_version:r.version,source_hash:r.hash,chunk_no}))):[]});
+ const saved=process.env.PATIENT_ENTRY_FILES_ENABLED;
+ afterEach(()=>{if(saved===undefined)delete process.env.PATIENT_ENTRY_FILES_ENABLED;else process.env.PATIENT_ENTRY_FILES_ENABLED=saved;});
+ it('are deleted at the chat\'s next search while the files\' setting is on, and never named while it is off',async()=>{
+  for(const files of ['true','false']) {
+   mockEntriesEnabled=true;process.env.PATIENT_ENTRY_FILES_ENABLED=files;
+   const records=[item('patient_entry',5,{type:'test',place:null,date:'2026-10-20',notes:null})];
+   const s=setup(records);s.plan.mockResolvedValue({intent:'records',recordIntent:'search',query:'Malaria'});
+   s.query.mockImplementation(indexed(records));
+   await s.service.answer(request,'What did the test show?');
+   const calls=(s.query.mock.calls as unknown as Array<[string,unknown[]]>).map(([sql,args])=>[sql.trim(),args] as const);
+   const cleanup=calls.filter(([sql])=>sql===withdrawnPatientEntryDocumentChunksSql('ehr.patient_evidence_chunks'));
+   expect(cleanup).toEqual(files==='true'?[[withdrawnPatientEntryDocumentChunksSql('ehr.patient_evidence_chunks'),[patientId]]]:[]);
+   if(files==='false')expect(calls.some(([sql])=>sql.includes('patient_entry_document'))).toBe(false);
+  }
+ });
+ it('are deleted by the statement the database suite proves under row-level security',()=>{
+  const suite=readFileSync(resolve(__dirname,'../../../test/database/patient-entry-documents.integration.sql'),'utf8');
+  expect(withdrawnPatientEntryDocumentChunksSql('ehr.patient_evidence_chunks')).toBe(`delete from ehr.patient_evidence_chunks chunk where chunk.patient_id = $1 and chunk.source_kind = 'patient_entry_document' and not exists (select 1 from ehr.patient_entry_documents_effective file where file.id = chunk.source_id and file.patient_id = chunk.patient_id and file.status = 'available')`);
+  expect(suite).toContain(withdrawnPatientEntryDocumentChunksSql('ehr.patient_evidence_chunks'));
+ });
+});
+
+describe('A search question and the patient\'s photos and files (0183)',()=>{
+ // The statement every search sends while the snapshot holds no file, as it was before the files.
+ const nearest=`select source_kind,source_id,chunk_no from ehr.patient_evidence_chunks
+       where patient_id=$1 and model_id=$2 and normalizer_version=1
+       and source_kind||':'||source_id::text||':'||source_version||':'||source_hash=any($3::text[])
+       order by embedding<=>$4::vector limit 12`;
+ const sent=async(records:Evidence[])=>{
+  const s=setup(records);s.plan.mockResolvedValue({intent:'records',recordIntent:'search',query:'kidneys'});
+  await s.service.answer(request,'How are my kidneys?');
+  return (s.query.mock.calls as unknown as Array<[string,unknown[]]>).filter(([sql])=>sql.includes('order by embedding<=>'));
+ };
+ it('reads at most 4 of the 12 closest pieces from files before every other record has its place',async()=>{
+  const [ranked,...rest]=await sent([item('note',1),item('patient_entry_document',2)]);
+  expect(rest).toEqual([]);
+  expect(ranked![0]).toBe(nearestChunksWithPatientFilesSql('ehr.patient_evidence_chunks'));
+  expect(ranked![1].slice(0,2)).toEqual([patientId,'amazon.titan-embed-text-v2:0']);
+ });
+ it('sends the statement of before when the snapshot holds no file',async()=>{
+  expect((await sent([item('note',1),item('patient_entry',2,{type:'test',place:null,date:'2026-10-01',notes:null})])).map(([sql])=>sql)).toEqual([nearest]);
+ });
+ it('sends the statement the database suite proves on real vectors under row-level security',()=>{
+  const suite=readFileSync(resolve(__dirname,'../../../test/database/patient-entry-documents.integration.sql'),'utf8');
+  expect(suite).toContain(nearestChunksWithPatientFilesSql('ehr.patient_evidence_chunks'));
  });
 });
 

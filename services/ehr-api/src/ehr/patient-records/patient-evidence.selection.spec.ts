@@ -55,6 +55,30 @@ describe('records the patient added beside the others (0181)',()=>{
    expect(selectEvidence([...own,...others],intent,'').sources.filter(s=>s.kind!=='patient_entry').map(s=>s.id)).toEqual(without);
   }
  });
+ // A photo or file on such a record (0183), dated as its record and uploaded later.
+ const file=(id:string,date:string,text='Page 1: Synthetic result',recordedAt='2026-12-20T09:00:00.000Z')=>evidence({kind:'patient_entry_document',id,version:'1',
+  title:'File you added',recordedAt,effectiveAt:`${date}T00:00:00.000Z`,provenance:'Patient provided file; machine extracted, not clinician verified',
+  quality:'machine extracted, unverified',fields:{text}});
+ it('never cuts another record for a file the patient added either, and reads the files for results and medicines',()=>{
+  const others=[...Array.from({length:12},(_,i)=>evidence({kind:'document',id:`d${i}`,version:'1',title:'Clinical document',recordedAt:`2020-01-${String(i+1).padStart(2,'0')}`,
+   effectiveAt:null,provenance:'Synthetic',quality:'recorded',fields:{text:'x'.repeat(5000)}})),condition,active];
+  const own=Array.from({length:100},(_,i)=>file(`own${i}`,'2026-06-01','y'.repeat(4000)));
+  for(const intent of ['summary','medications','labs','search'] as const) {
+   const without=selectEvidence(others,intent,'').sources.map(s=>s.id);
+   const selection=selectEvidence([...own,...others],intent,'');
+   expect(selection.sources.filter(s=>s.kind!=='patient_entry_document').map(s=>s.id)).toEqual(without);
+   expect(selection.sources.some(s=>s.kind==='patient_entry_document')).toBe(true);
+   expect(selection.partial).toBe(true);
+  }
+ });
+ it('dates a file by its record: an old result uploaded today is not the latest one, and never takes another record\'s place in a dated question',()=>{
+  const result=record('lab_result','lab','2026-03-01',{test:'Synthetic test',numericValue:'1'});
+  const latest=withTemporalEvidence([file('old-scan','1998-05-01'),result],[],'what is my latest test',false);
+  expect(latest.sources.map(s=>s.id)).toEqual(['lab','old-scan']);
+  const own=[...Array.from({length:8},(_,i)=>file(`old${i}`,`2001-06-0${i+1}`)),...Array.from({length:8},(_,i)=>file(`new${i}`,`2026-06-0${i+1}`))];
+  expect(withTemporalEvidence([...own,result],[],'what is my latest test',false).sources.map(s=>s.id).slice(0,7))
+   .toEqual(['new7','new6','new5','new4','new3','new2','lab']);
+ });
  it('orders a medicine the patient added by the date they gave, not by the day they typed it',()=>{
   const own=Array.from({length:60},(_,i)=>added(`own${i}`,'medicine','1995-06-01'));
   const recent=added('recent','medicine','2026-05-01','2026-12-01T09:00:00.000Z');

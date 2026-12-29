@@ -95,8 +95,8 @@
   ],
   "migration": {
     "first": "0001",
-    "last": "0182",
-    "count": 182,
+    "last": "0183",
+    "count": 183,
     "files": [
       {
         "name": "0001_platform_and_migration_control.sql",
@@ -825,6 +825,10 @@
       {
         "name": "0182_card_links.sql",
         "sha256": "ef7602e9811295dd537ca89d3708f079dfbf18cb948875fc00019d59c8a4dc92"
+      },
+      {
+        "name": "0183_patient_entry_documents.sql",
+        "sha256": "c61203b771a495f7aeeab7346e541553ee1025a687ede835b8f34b84f158af86"
       }
     ]
   },

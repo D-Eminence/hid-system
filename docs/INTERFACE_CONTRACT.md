@@ -17340,9 +17340,9 @@ words.
 ## 58. Records patients add themselves (0181)
 
 Akos handover step 6 (owner decision 25 of 2026-11-01; D7: a record the
-patient removes is hidden everywhere and kept). Text only: photos and files
-come with a later migration. 0181 is unsigned until the owner signs its
-declaration.
+patient removes is hidden everywhere and kept). Text only here: photos and
+files on these records are section 60 (0183). 0181 is unsigned until the owner
+signs its declaration.
 
 Switch: `PATIENT_ENTRIES_ENABLED` (ehr-api, default `true` since the owner's decision of 4 Nov 2026 after legal approval; production sets no key; `false` switches it off). While it is off:
 
@@ -17402,7 +17402,8 @@ Answers:
   `entry` as an active record.
 - `entry` is `{ id, source: 'patient', kind, title, facilityName, occurredOn,
   notes, createdAt, documents: [] }` (`occurredOn` as entered, `createdAt`
-  ISO 8601).
+  ISO 8601; `documents` always `[]` in this answer, the record's files in the
+  reads below, section 60).
 
 | Status | Code | Message |
 |---|---|---|
@@ -17551,7 +17552,7 @@ image is released to production.
    `PATIENT_ENTRIES_ENABLED=false` for ehr-api until the website is live.
 3. The website reads `patientEntries` in the records answer as "text records
    are served", and offers photos and files only once that answer carries
-   `patientEntryFiles: true`, which this image never sends.
+   `patientEntryFiles: true` (section 60).
 4. On by default (the owner's decision of 4 Nov 2026, after legal approval).
    `PATIENT_ENTRIES_ENABLED=false` for ehr-api switches it off again, which
    hides the records everywhere and keeps them.
@@ -17870,3 +17871,275 @@ migration.
 5. No key is set: `CARD_LINKS_ENABLED` is on by default in notification-api,
    ehr-api and identity-api. `CARD_LINKS_ENABLED=false` switches a service
    off (identity-api first, then ehr-api, then notification-api).
+
+## 60. Photos and files on the records patients add (0183)
+
+The website's contract: health main `BACKEND-NEEDS.md` section 1,
+"Patient-added records, with photos and files". Built on 0181 (section 58): up
+to 5 files on a record of any kind, a scan or X-ray (`imaging`) included. 0183
+is unsigned until the owner signs its declaration.
+
+Switch: `PATIENT_ENTRY_FILES_ENABLED` (ehr-api, default `true`, the
+coordinator's decision of 4 Nov 2026; `false` switches it off). Files are
+served only while `PATIENT_ENTRIES_ENABLED` is on too. Text records (section
+58) are unaffected by it. While it is off:
+
+- the three routes below answer exactly as if not built: a plain 404
+  (`application/problem+json`, code `NOT_FOUND`) before authentication, CSRF,
+  validation or audit;
+- `GET /api/v1/ehr/me/records` carries no `patientEntryFiles` key and every
+  record's `documents` is `[]`; the patient's list and the staff list the same;
+- no chat and no scanner route reads the new objects (a scan result for a
+  patient's file is answered `Document not found`, as for an unknown key), so
+  the image may run before 0183 is applied. Switched on again, every file is
+  back, and the ones still waiting for a scan are on the scanner's work list.
+
+This switch is the files' own, in an incident too: the platform control
+`uploads_enabled` is the staff uploads' and is not asked here.
+
+While it is on, `GET /api/v1/ehr/me/records` carries `patientEntryFiles: true`
+next to `patientEntries`.
+
+### Ask for an upload link
+
+`POST /api/v1/ehr/me/patient-entries/:entryId/documents/upload-intents`
+(patient session only, no facility, CSRF for a cookie session, `no-store`).
+`Idempotency-Key` required, one per file (16 to 128 of `A-Z a-z 0-9 . _ : -`,
+starting with a letter or digit). Body, nothing else (any other member, such
+as a patient, a classification or a retention, answers 400):
+
+| Field | Rule |
+|---|---|
+| `fileName` | read as a record's title is (section 58): direction marks left out, trimmed, then 1 to 255 UTF-16 units on one line (no control character, U+2028 or U+2029), at least one of them one that shows |
+| `mediaType` | `image/jpeg`, `image/png` or `application/pdf` |
+| `sizeBytes` | integer, 1 to 10485760 |
+| `sha256Hex` | 64 hexadecimal characters (stored in lower case) |
+
+The key's request is the record, the name, the type, the size and the SHA-256.
+
+- 201 `{ document: { id, status: 'initiated', scanStatus: 'pending' },
+  upload: { method: 'PUT', url, requiredHeaders, expiresInSeconds: 300 } }`,
+  the staff shape. The link is the staff uploads' (the same S3 provider; key
+  `clinical/objects/<uuid>`; signed size, `x-amz-checksum-sha256`,
+  `x-amz-meta-declared-sha256` and server-side encryption headers).
+- The same key and request before that file is confirmed: 201 again for the
+  same document, with a fresh link.
+- The same key and request once the file is confirmed: 409
+  `PATIENT_DOCUMENT_ALREADY_UPLOADED`, with `document: { id, status,
+  scanStatus }` beside the problem's keys, and no link.
+
+| Status | Code | When |
+|---|---|---|
+| 400 | `VALIDATION_FAILED` | a field above, `errors[{field, messages}]` |
+| 400 | `IDEMPOTENCY_KEY_REQUIRED` | no key, or a malformed one |
+| 400 | `PATIENT_DOCUMENT_INVALID` | the database refused a value |
+| 403 | `PATIENT_SESSION_REQUIRED`, `PATIENT_ACCESS_DENIED` | as the other patient routes |
+| 404 | `PATIENT_ENTRY_NOT_FOUND` | the record is not the patient's, or was removed (also for a replayed key) |
+| 409 | `IDEMPOTENCY_KEY_REUSED` | the key was used for another file or another record |
+| 409 | `PATIENT_DOCUMENT_ENTRY_LIMIT` | the record already has 5 files (any state); not counted for the day |
+| 429 | `PATIENT_DOCUMENT_DAILY_LIMIT` | 10 files opened by this patient since midnight in Africa/Lagos, on any record, removed ones included; `Retry-After` is the seconds to the next Lagos midnight; no document is opened |
+
+What counts for the record: every file opened on it (each new key answered
+201), in any state: confirmed, never confirmed, or refused at the confirm
+(`PATIENT_DOCUMENT_UPLOAD_INCOMPLETE`, `PATIENT_DOCUMENT_TYPE_MISMATCH`).
+Files are never deleted, so a record with 5 opened files takes no
+replacement, even when fewer than 5 are confirmed; the patient adds the file
+to a new record. A replayed key on the record is never refused for it.
+
+What counts for the day: each new key answered 201, once, whether or not its
+file is then confirmed. A replayed key is never refused for the day. Staff
+document uploads (EHR, Lab, Pharmacy, Migrate and OCR) are untouched: no
+daily limit and never counted.
+
+### PUT the bytes
+
+`PUT upload.url` with exactly `upload.requiredHeaders` and the hashed bytes.
+S3 refuses other bytes (the size and checksum are signed). The Content-Type
+is not trusted: the confirm reads the object's first bytes. The server keeps
+and serves exactly these bytes and takes nothing out of them. A photo's
+metadata (where it was taken, the phone) is taken out by the website before it
+hashes the file (`BACKEND-NEEDS.md` section 1), from photos and not from PDFs;
+any other client does that itself.
+
+### Confirm
+
+`POST /api/v1/ehr/me/patient-entries/:entryId/documents/:documentId/complete`
+(patient session, no body, `no-store`). Only the account that asked for the
+link, on that record, while the record is active. ehr-api HEADs the stored
+object and reads the first 8 bytes of that exact version: the size and
+SHA-256 must be the declared ones, and the bytes the declared type's (JPEG
+`FF D8 FF`, PNG `89 50 4E 47 0D 0A 1A 0A`, PDF `25 50 44 46 2D`).
+
+- 200 `{ document: { id, status: 'uploaded', scanStatus: 'pending' } }`; a
+  repeat answers the document as it is now, without reading the object again.
+- 409 `PATIENT_DOCUMENT_UPLOAD_INCOMPLETE`: no object, or another size or
+  SHA-256. Nothing is written; Try again may send it again. Storage answering
+  403 reads as no object too: S3 answers that, not 404, for a missing key to a
+  caller that may not list the bucket. ehr-api logs which it was (`Patient file
+  not read in storage at the confirm`, `storageAnswer` `absent` or `refused`),
+  never the key or the name; `docs/MIGRATION_RUNBOOK.md`, "0183", says what a
+  run of `refused` means.
+- 409 `PATIENT_DOCUMENT_TYPE_MISMATCH`: the first bytes are not the declared
+  type's ("This file isn't a JPEG, PNG or PDF.").
+- 404 `PATIENT_DOCUMENT_NOT_FOUND`: not this account's file, not on that
+  record, or the record was removed.
+
+### Reads
+
+- `patientEntries[].documents` (the records answer, the patient's list and
+  the staff list): `[{ id, fileName, mediaType, sizeBytes, status, scanStatus,
+  createdAt }]`, oldest first, confirmed files only (status `uploaded`,
+  `available` once scanned clean, `rejected` once rejected), never a removed
+  record's. `scanStatus` is `pending` until the scanner's result, then `clean`
+  or `rejected`; any other scanner state reads `pending`.
+- `GET /api/v1/ehr/patients/:patientId/patient-entries/:entryId/documents/:documentId/download`
+  (staff; `ehr.note.read` and `ehr.document.read`, `X-Facility-ID`,
+  `X-Purpose-Of-Use: direct-care`, the patient's read access at that
+  facility: a share, an approved access request or the desk PIN; a deny
+  overrides it; revoking or expiry ends it): 200 `{ url, expiresInSeconds: 60
+  }`, a link to exactly the confirmed version, served inline as the scanned
+  type. 403 `CONSENT_REQUIRED`; 404 `CLINICAL_RESOURCE_NOT_FOUND` (not a
+  confirmed file of an active record the clinician may read); 409
+  `PATIENT_DOCUMENT_NOT_AVAILABLE` (not scanned clean: "This file is not
+  available yet." until the scan's result, "This file did not pass its safety
+  check and can't be opened." once it is rejected, which is final). Audited
+  `ehr.document.download` on resource type `patient-entry-document`, which
+  the patient's Activity shows as "Viewed your record" (see Audit). The
+  facility name the patient typed gives that facility nothing. Nobody but the
+  patient writes.
+- Emergency access opens neither the records nor their files: this route and
+  section 58's staff list take `direct-care` only (any other purpose answers
+  400 `PURPOSE_OF_USE_REQUIRED`), where an emergency grant does not count, and
+  the emergency read carries neither. The website's `BACKEND-NEEDS.md` section
+  1 still names emergency access for them.
+- The patient's chat reads each live (record active), confirmed, scan-clean
+  file as it reads documents: source kind `patient_entry_document`, origin
+  `patient`, title "File you added" (never the file name), provenance
+  "Patient provided file; machine extracted, not clinician verified", field
+  `text` (identifiers removed, as in a clinician's document). `effectiveAt` is
+  the date the patient gave for the record, `recordedAt` when the file was
+  added, so an old result uploaded today is not the latest one. The source
+  viewer shows it as "File you added". The staff chat does not read the files.
+- A file follows the record it is on. Where section 58 keeps a record out of
+  the patient chat (its title, place or notes name a sensitive test, condition
+  or medicine), its files are out too: not sent for machine reading, not read,
+  not counted as pending, not cited, and a saved answer that cited one is no
+  longer shown. A file whose record is not in the same snapshot is left out as
+  well. The patient still sees the file in their list, and clinicians in
+  theirs.
+- Files take only the room the others leave, as section 58's records do. An
+  answer reads at most 8 documents and starts or continues the machine reading
+  of at most 2 a turn, clinicians' and imported documents first, the patient's
+  files after them; in a selected answer (a summary, or a question about
+  medicines, results, a condition or the first or latest of something) they are
+  among the records the patient added. Any other question reads the 12 pieces of
+  text closest to its words, section 58's typed records among them: at most 4 of
+  the 12 are from the patient's files until every other record's piece has its
+  place, so one long file cannot keep the other records out; files fill what the
+  others leave. What did not fit makes `coverage.complete` `false`.
+- A removed record's file vectors are deleted at the chat's next search
+  (`withdrawnPatientEntryDocumentChunksSql`).
+
+### The virus scanner
+
+The bridge and its Terraform are unchanged. ehr-api's scanner routes
+(`POST /ehr/documents/scan-targets/resolve`, `GET /ehr/documents/scan-targets`,
+`POST /ehr/documents/scan-events`) look a key or id up in `ehr.documents`
+first and, when that answers `Document not found`, among the patient files,
+in a second transaction, with the same answers and refusal codes. The work
+list merges both lists oldest first to the limit. Each command is asked for
+the full limit and audits every id it returned (0105's `returned` and
+`document_ids`), so with limit N the two audit rows can name up to 2N ids
+while the bridge receives N: an id in the audit was read by ehr-api, not
+necessarily sent to the bridge. Asking the patient list for the remainder
+only would starve patient files behind a staff backlog. A clean result's
+detected type must be one of the three types. The list holds every confirmed
+file still without a final result, a removed record's too: the object is kept,
+so it is scanned, and nobody reads it.
+
+### Audit
+
+Written by the commands in the same transaction, actor `patient`, resource
+type `patient-entry-document`, purpose `patient-self`, numbers only (never a
+file name):
+
+| Action | Outcome | Details |
+|---|---|---|
+| `ehr.patient-entry.document.upload-intent` | `success` | `entryId`, `mediaType`, `sizeBytes` |
+| `ehr.patient-entry.document.upload-intent` | `denied` | `reason: daily_limit` or `entry_limit`, `limit` |
+| `ehr.patient-entry.document.upload-complete` | `success` | `entryId`, `mediaType`, `sizeBytes` |
+
+The scanner's commands audit as 0105 and 0009 do for staff documents
+(`ehr.document.scan-target.resolve`, `ehr.document.scan-target.list`,
+`ehr.document.scan.<event>`), resource type `patient-entry-document`.
+
+In the patient's Activity (`identity.patient_self_access_log`) a clinician's
+download is a "viewed" entry ("Viewed your record") with their name and
+facility, as any document download is; it does not say that a file was opened,
+and consecutive reads by the same clinician there, each within 10 minutes of
+the next, are one entry. The patient's own uploads and the virus scan make no
+entry.
+
+### Database (0183)
+
+`ehr.patient_entry_documents`, `ehr.patient_entry_document_scan_events`
+(append-only, bound to the confirmed version and SHA-256),
+`ehr.patient_entry_documents_effective` (security invoker) and
+`ehr.patient_entry_document_extractions`, all under forced row-level
+security: the applier's own policy and a read policy (a file where its record
+is read, once confirmed or by the patient; its scan events where it is read;
+its reading in the patient's own session, of an available file). Files are
+never deleted and change only from initiated to uploaded. Patient commands
+`ehr.create_my_patient_entry_document_intent` and
+`ehr.complete_my_patient_entry_document` (fresh patient-self transaction,
+0181's advisory lock); scanner commands
+`ehr.resolve_patient_entry_document_scan_target`,
+`ehr.list_patient_entry_documents_awaiting_scan` and
+`ehr.append_patient_entry_document_scan_event` (EXECUTE for
+`hid_document_scanner` alone). The only row lock the commands take is on
+`ehr.patient_entry_documents`, by its owner, whose FOR ALL policy admits it.
+The chunk tables' source-kind CHECK gains `patient_entry_document`. The suite
+is `services/ehr-api/test/database/patient-entry-documents.integration.sql`.
+The suite also runs the exact text of the chat's document query
+(`attachmentTextQuery('patient', true)`). 0183 has no down migration;
+`docs/MIGRATION_RUNBOOK.md`, "0183", says how to switch the files off. It
+applies on 0001-0171 with 0181 (0182 is another change's number and is not
+needed). Its preconditions pin the bodies it relies on as measured there on
+28 December 2026: 0181's two commands and guard, and otherwise the ones the
+file was first written on, with `identity.records_processing_direct_care_cover`
+(0108's) behind the consent check pinned as well; they are measured again when
+its turn comes.
+
+### Release order checks
+
+With both switches on by default, releasing this ehr-api image is what turns
+the files on. Each check below must hold before the image is released to
+production.
+
+1. 0181 is signed and applied, then the owner signs the 0183 declaration and
+   it is applied.
+2. The health website release whose two chat parsers accept the kind
+   `patient_entry_document` as well as `patient_entry` (section 58) is live in
+   production before this ehr-api image: `packages/contracts/src/stagingChat.ts`
+   (answers and saved conversations) and
+   `packages/contracts/src/novuPatientChat.ts` (the source viewer). On 28
+   December 2026 health#442 (7273884d) accepts both kinds in both parsers; the
+   website's main accepts neither yet. Without them, a chat answer or saved
+   conversation that cites a patient's file is refused as a whole. If the image must ship first, production sets
+   `PATIENT_ENTRY_FILES_ENABLED=false` for ehr-api until the website is live,
+   then removes the key.
+3. That website release's staff chart shows a record's files (the item's
+   `documents`) under the record, each with the label "Added by the patient.
+   Not checked by a health worker." and by its `scanStatus`, or at least says
+   that the record has files. The file item and the download carry no origin of
+   their own, so the label is the website's. On 28 December 2026 main has no
+   staff section for these records, and the one health#363 and health#442 add
+   reads the records' text only: a patient could add a photo of a result
+   believing that the hospital sees it, while the clinician sees no sign of a
+   file. Until this is live too, production keeps
+   `PATIENT_ENTRY_FILES_ENABLED=false`.
+4. The website's upload drawer is on its main already and waits for
+   `patientEntryFiles: true`, so the files appear with this image and not
+   before.
+5. The documents bucket's CORS allows the PUT from the patient host (app.)
+   and its staging and development hosts (infrastructure, not this change).

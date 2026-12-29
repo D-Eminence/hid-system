@@ -132,4 +132,34 @@ describe('PatientEvidenceService patient policy', () => {
     expect(JSON.stringify(entries[0])).not.toMatch(/Adaeze|Okafor|1994|0803|AB2CD3EF|Synthetic extra field/);
     expect(JSON.stringify(snapshot)).not.toMatch(/HIV|hepatitis|Tenofovir|Breast cancer/);
   });
+
+  it('shows a photo or file the patient added only with the record it is on, without its name or the patient\'s identifiers', async () => {
+    mockEntriesEnabled=true;
+    const id=(n:number)=>`22222222-2222-4222-8222-0000000000${n}`;
+    const entry=(n:number,title:string,fields:Record<string,unknown>)=>({...row('patient_entry',id(n),null),title,
+      fields:{type:'imaging',place:null,date:'2026-10-02',notes:null,...fields}});
+    const file=(n:number,entryId:unknown)=>evidence({kind:'patient_entry_document',id:id(n),version:'v'+n,title:'adaeze_okafor_scan.jpg',
+      recordedAt:'2026-11-04T09:00:00.000Z',effectiveAt:'2026-10-02T00:00:00.000Z',provenance:'Synthetic provenance',quality:'machine extracted, unverified',
+      fields:{text:'Page 1: Adaeze Okafor. No fracture seen.',_entryId:entryId}});
+    const rows=[entry(31,'Chest X-ray',{}),entry(32,'CT scan for hepatitis B',{}),entry(33,'Chest X-ray',{place:'STI clinic'}),
+      entry(34,'Chest X-ray',{notes:'Taking tenofovir'})];
+    const files=[file(41,id(31)),file(42,id(32)),file(43,id(33)),file(44,id(34)),file(45,id(39)),file(46,undefined)];
+    const s=setup(rows,profile);
+    s.lab.patientReleasedResults.mockResolvedValue({records:[],nextCursor:null});
+    s.attachments.read.mockResolvedValue({records:files,pending:0,complete:true});
+    const snapshot=await s.service.snapshot(request);
+    expect(snapshot.records.filter(r=>r.kind.startsWith('patient_entry')).map(r=>r.id)).toEqual([id(31),id(41)]);
+    const shown=snapshot.records.find(r=>r.id===id(41))!;
+    expect(shown).toMatchObject({title:'File you added',origin:'patient',effectiveAt:'2026-10-02T00:00:00.000Z',version:'v41'});
+    expect(shown.fields).toEqual({text:expect.stringContaining('No fracture seen.')});
+    expect(JSON.stringify(shown)).not.toMatch(/adaeze|okafor|_entryId/i);
+    // An answer that cites the file stops being current once its record leaves the chat.
+    const cited={kind:shown.kind,id:shown.id,version:shown.version,hash:shown.hash};
+    await expect(s.service.assertCurrent(request,[cited])).resolves.toBeUndefined();
+    s.query.mockResolvedValue({rows:rows.slice(1)});
+    await expect(s.service.assertCurrent(request,[cited])).rejects.toMatchObject({code:'CHAT_SOURCES_CHANGED',status:409});
+    // With the records themselves switched off, no file is shown on its own.
+    mockEntriesEnabled=false;s.query.mockResolvedValue({rows:[]});
+    expect((await s.service.snapshot(request)).records.some(r=>r.kind==='patient_entry_document')).toBe(false);
+  });
 });

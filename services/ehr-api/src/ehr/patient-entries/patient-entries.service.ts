@@ -8,8 +8,9 @@ import { DatabaseService } from '../../database/database.service';
 import { IdentityApiService } from '../../integrations/identity-api.service';
 import { ClinicalRepository } from '../shared/clinical.repository';
 import { PATIENT_ENTRY_KINDS, PATIENT_ENTRY_MESSAGES, type CreatePatientEntryDto, type PatientEntryKind } from './patient-entries.dto';
-import { decodePatientEntryCursor, patientEntryItem, readPatientEntries, realDate, type PatientEntryItem,
-  type PatientEntryPage } from './patient-entries.query';
+import { attachPatientEntryDocuments, decodePatientEntryCursor, patientEntryItem, readPatientEntries, realDate,
+  type PatientEntryItem, type PatientEntryPage } from './patient-entries.query';
+import { patientEntryFilesEnabled } from './patient-entry-files.flag';
 
 /** A record as it is saved: trimmed, a blank place or note none, the date as entered. */
 export interface NormalizedPatientEntry {
@@ -36,8 +37,8 @@ export interface WithdrawnPatientEntry {
   replayed: boolean;
 }
 
-/** Every control character and Unicode's line and paragraph separators; a title and a place are one line. */
-const ONE_LINE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u;
+/** Every control character and Unicode's line and paragraph separators; a title, a place and a file's name (0183) are one line. */
+export const ONE_LINE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u;
 /** Control characters other than the newline (notes). */
 const PLAIN_TEXT = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/u;
 /** What notes read as a newline. */
@@ -52,7 +53,7 @@ const BLANK = /[\s\p{Default_Ignorable_Code_Point}]/gu;
 /** How many characters of a text show (code points, as the database's CHECKs count). */
 const shown = (text: string) => Array.from(text.replace(BLANK, '')).length;
 /** A field's text as it is read: without direction marks, trimmed, and empty when nothing of it shows. */
-const readText = (value: string) => {
+export const readText = (value: string) => {
   const text = value.replace(DIRECTION_MARKS, '').trim();
   return shown(text) === 0 ? '' : text;
 };
@@ -231,8 +232,11 @@ export class PatientEntriesService {
     const authorization = await this.authorizeSelf(request);
     const position = decodePatientEntryCursor(before, authorization.patientId);
     const actor = request.actor!;
+    const withFiles = patientEntryFilesEnabled();
     return this.database.withPatientTransaction(authorization, request.correlationId, async (client) => {
       const page = await readPatientEntries(client, authorization.patientId, position);
+      // Each record's confirmed files (0183), only while PATIENT_ENTRY_FILES_ENABLED is on.
+      if (withFiles) page.items = await attachPatientEntryDocuments(client, authorization.patientId, page.items);
       await this.audit.recordWithClient(client, {
         correlationId: request.correlationId, actorType: 'patient', actorSubject: actor.subject,
         actorAccountId: actor.accountId, patientId: authorization.patientId, action: 'ehr.patient.self.records.read',
@@ -246,10 +250,14 @@ export class PatientEntriesService {
   /** A clinician's read, 50 at a time from `before`, with the patient's access currently granted (403 CONSENT_REQUIRED otherwise). */
   async staffList(patientId: string, context: DataAccessContext, before: string | undefined): Promise<PatientEntryPage> {
     const position = decodePatientEntryCursor(before, patientId);
+    const withFiles = patientEntryFilesEnabled();
     return this.clinical.run(context, patientId, 'read_records', {
       action: 'ehr.record.read', resourceType: 'patient-entries', resourceId: patientId,
     }, async (client: PoolClient) => {
       const page = await readPatientEntries(client, patientId, position);
+      // The files' names, types and sizes (0183) under the same consent and audit row; their bytes only through
+      // the logged download (PatientEntryDocumentsService.staffDownload).
+      if (withFiles) page.items = await attachPatientEntryDocuments(client, patientId, page.items);
       return { value: page, details: { entryCount: page.items.length, more: page.more } };
     });
   }

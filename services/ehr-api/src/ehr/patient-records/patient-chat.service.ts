@@ -16,7 +16,8 @@ import { PatientChatHistoryService, type ChatReply, type ContextBinding } from '
 import { citedNumbers,combineLines,conversationLines,patientLines,withPatientLines } from './patient-chat-safety';
 import { redactIdentifiers } from './patient-evidence.policy';
 import { patientEntriesEnabled } from '../patient-entries/patient-entries.flag';
-import { withdrawnPatientEntryChunksSql } from '../patient-entries/patient-entries.query';
+import { nearestChunksWithPatientFilesSql, withdrawnPatientEntryChunksSql, withdrawnPatientEntryDocumentChunksSql } from '../patient-entries/patient-entries.query';
+import { patientEntryFilesEnabled } from '../patient-entries/patient-entry-files.flag';
 
 const NO_GROUNDED_ANSWER = 'I could not verify an answer from the available records.';
 const unavailable = () => new DomainProblem(503, 'PATIENT_CHAT_UNAVAILABLE', 'Patient chat is temporarily unavailable');
@@ -231,6 +232,8 @@ export class PatientChatService {
       // refreshed: the staff chat's, which the removal cannot reach, and any a search that overlapped
       // the removal wrote. Only while the setting is on: off, nothing names ehr.patient_entries.
       if(patientEntriesEnabled())await client.query(withdrawnPatientEntryChunksSql(access.chunksTable),[auth.patientId]);
+      // And of the files on such a record (0183), only while their own setting is on.
+      if(patientEntryFilesEnabled())await client.query(withdrawnPatientEntryDocumentChunksSql(access.chunksTable),[auth.patientId]);
       return (await client.query(
       `select source_kind,source_id,source_version,source_hash,chunk_no from ${access.chunksTable}
        where patient_id=$1 and model_id=$2 and normalizer_version=1
@@ -257,7 +260,10 @@ export class PatientChatService {
     if(patient)await this.purgePatientChunks(request,access,records,currentKeys,all,coverage);
     const vector=await this.bedrock.embed(question,signal);
     const current=await access.authorize(request);
+    // With a file the patient added (0183) in the snapshot, files take at most their share of the 12 pieces until every
+    // other record's has its place; without one, the statement is as it was.
     const ranked=await access.transaction(current,request.correlationId,async client=>(await client.query(
+      records.some(r=>r.kind==='patient_entry_document')?nearestChunksWithPatientFilesSql(access.chunksTable):
       `select source_kind,source_id,chunk_no from ${access.chunksTable}
        where patient_id=$1 and model_id=$2 and normalizer_version=1
        and source_kind||':'||source_id::text||':'||source_version||':'||source_hash=any($3::text[])
