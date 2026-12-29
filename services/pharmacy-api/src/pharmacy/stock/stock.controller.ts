@@ -4,7 +4,7 @@ import type { DataAccessContext, HidRequest } from '../../common/request-context
 import { billingProblem, searchTextRefused } from './billing-errors';
 import { PharmacyStockService, type StockCall } from './stock.service';
 
-type Body = Record<string, unknown>;
+type BodyValues = Record<string, unknown>;
 type QueryValues = Record<string, unknown>;
 
 /**
@@ -12,7 +12,7 @@ type QueryValues = Record<string, unknown>;
  * direct-care or emergency only; billing runs under healthcare-operations
  * (a counter sale's body says so), and direct care is accepted too.
  */
-export function stockContext(request: HidRequest, body?: Body): DataAccessContext {
+export function stockContext(request: HidRequest, body?: BodyValues): DataAccessContext {
   if (!request.actor || !request.facilityId || !request.correlationId) {
     throw new Error('Request context was not established by the security guard');
   }
@@ -32,13 +32,13 @@ export function stockContext(request: HidRequest, body?: Body): DataAccessContex
   };
 }
 
-function command(body: Body | undefined): Body {
+function command(body: BodyValues | undefined): BodyValues {
   if (body === null || typeof body !== 'object' || Array.isArray(body)) throw billingProblem('VALIDATION_FAILED');
   const { expectedVersion: _version, purpose: _purpose, ...rest } = body;
   return rest;
 }
 
-function expectedVersion(body: Body | undefined): number | null {
+function expectedVersion(body: BodyValues | undefined): number | null {
   const value = body?.expectedVersion;
   if (value === undefined || value === null) return null;
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
@@ -89,7 +89,7 @@ export class PharmacyStockController {
 
   @Post('stock/receipts')
   @HttpCode(201)
-  receive(@Req() request: HidRequest, @Body() body: Body, @Headers('idempotency-key') key?: string) {
+  receive(@Req() request: HidRequest, @Body() body: BodyValues, @Headers('idempotency-key') key?: string) {
     return this.call(stockContext(request), { action: 'pharmacy.stock.receipt', code: 'pharmacy.stock.manage',
       resourceType: 'stock', sql: 'select pharmacy.stock_receive($1, $2, $3) as answer',
       values: [command(body), requireIdempotencyKey(key), requestDigest('pharmacy.stock.receipt', body)] });
@@ -97,7 +97,7 @@ export class PharmacyStockController {
 
   @Post('stock/adjustments')
   @HttpCode(201)
-  adjust(@Req() request: HidRequest, @Body() body: Body, @Headers('idempotency-key') key?: string) {
+  adjust(@Req() request: HidRequest, @Body() body: BodyValues, @Headers('idempotency-key') key?: string) {
     return this.call(stockContext(request), { action: 'pharmacy.stock.adjustment', code: 'pharmacy.stock.manage',
       resourceType: 'stock', sql: 'select pharmacy.stock_adjust($1, $2, $3) as answer',
       values: [command(body), requireIdempotencyKey(key), requestDigest('pharmacy.stock.adjustment', body)] });
@@ -112,7 +112,7 @@ export class PharmacyStockController {
   }
 
   @Put('stock/:catalogueItemId/settings')
-  settings(@Req() request: HidRequest, @Param('catalogueItemId', uuidPipe()) itemId: string, @Body() body: Body,
+  settings(@Req() request: HidRequest, @Param('catalogueItemId', uuidPipe()) itemId: string, @Body() body: BodyValues,
     @Headers('idempotency-key') key?: string) {
     const unit = body?.unit;
     const reorder = body?.reorderLevel;
@@ -129,7 +129,7 @@ export class PharmacyStockController {
 
   @Post('walk-in-orders')
   @HttpCode(201)
-  counterSale(@Req() request: HidRequest, @Body() body: Body, @Headers('idempotency-key') key?: string) {
+  counterSale(@Req() request: HidRequest, @Body() body: BodyValues, @Headers('idempotency-key') key?: string) {
     return this.call(stockContext(request, body), { action: 'pharmacy.sale.counter-create',
       code: 'pharmacy.walk-in.create', resourceType: 'bill',
       sql: 'select pharmacy.counter_sale_create($1, $2, $3) as answer',
@@ -138,7 +138,7 @@ export class PharmacyStockController {
 
   @Post('sales/:billId/hand-over')
   @HttpCode(200)
-  handOver(@Req() request: HidRequest, @Param('billId', uuidPipe()) billId: string, @Body() body: Body,
+  handOver(@Req() request: HidRequest, @Param('billId', uuidPipe()) billId: string, @Body() body: BodyValues,
     @Headers('idempotency-key') key?: string) {
     return this.call(stockContext(request, body), { action: 'pharmacy.sale.hand-over',
       code: 'pharmacy.dispensing.create', resourceType: 'bill', resourceId: billId,
