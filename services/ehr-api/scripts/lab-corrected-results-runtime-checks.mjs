@@ -439,6 +439,8 @@ export async function labCorrectedResultsRuntimeChecks({ admin, connect, passwor
     try {
       await admin.query('set local session_replication_role = replica');
       const writer = { created_by: actor.by, created_by_membership_id: actor.membership };
+      // The chart of the patient whose requests were sent here is read with a consent of its own.
+      await add('identity.consent_grants', { ...source.grant, id: id('d1', 11), patient_id: SENT_HERE, request_id: null });
       for (const [name, visitId] of Object.entries(visits)) {
         await insert('ehr.encounters', { id: visitId, patient_id: patientOf(name), facility_id: facilityOf(name), ...writer,
           encounter_type: 'ambulatory', status: /error/i.test(name) ? 'entered_in_error' : 'in_progress',

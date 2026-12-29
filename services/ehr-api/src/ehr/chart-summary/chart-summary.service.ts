@@ -456,6 +456,9 @@ export const IMPORTED_PAPER_VISITS_SQL = `select e.id as "encounterId", notes.si
  */
 export const MERGED_RECORDS_SQL = LINKED_RECORD_IDS_SQL;
 
+/** Whether the row policies let this reader ($1 the chart patient, $2 the facility) read the chart's rows. */
+export const CHART_READABLE_SQL = `select ehr.context_allows($1::uuid, $2::uuid, 'read_records') as allowed`;
+
 type LocalSections = Pick<ChartSummary['sections'], 'problems' | 'allergies' | 'latestVitals' | 'recentVisits'
   | 'importedRecords'> & {
   medications?: ChartList<ReadMedication>;
@@ -518,6 +521,9 @@ export class ChartSummaryService {
         return { value, details: { counts: localCounts(value.sections),
           ...mergedReadDetails(value.sourcePatientIds.map((id) => ({ patientId: id })), patientId) } };
       },
+      undefined,
+      // Every list is of one moment: access that ends, or a merge that is undone, between two of them empties none.
+      { isolationLevel: 'REPEATABLE READ' },
     );
     const mergedRecords: MergedRecords = sourcePatientIds.length > 0
       ? { included: true, count: sourcePatientIds.length } : NO_MERGED_RECORDS;
@@ -580,7 +586,11 @@ export class ChartSummaryService {
   private async readLocal(client: PoolClient, context: DataAccessContext, patientId: string,
     wanted: ReadonlySet<ChartSection>, emergency: boolean): Promise<LocalRead> {
     const facilityId = context.facilityId;
-    // Asked first: without a linked record each list reads the chart patient alone, and stops at its limit.
+    // Asked before the first list: a reader whom the row policies do not admit gets the consent error, never empty lists.
+    if ((await client.query<{ allowed: boolean | null }>(CHART_READABLE_SQL, [patientId, facilityId])).rows[0]?.allowed !== true) {
+      throw new DomainProblem(403, 'CONSENT_REQUIRED', 'Active consent and facility membership are required');
+    }
+    // Asked first of the lists: without a linked record each list reads the chart patient alone, and stops at its limit.
     const sourcePatientIds = await linkedRecordIds(client, patientId);
     const linked = sourcePatientIds.length > 0;
     const list = async <Row extends QueryResultRow & FromMergedRecord>(sql: string, limit: number):
@@ -644,8 +654,8 @@ export class ChartSummaryService {
   /**
    * What the chart's own rows say of the lab requests that a result may name, read here under this transaction's own
    * consent check for the results that Lab answers after it. Their visits are read for a reader of the requests alone
-   * (`open` are the open ones, just read). Which are in error is read for every reader of the results, and last: one that
-   * is marked meanwhile is then known as in error, whatever the reads before said.
+   * (`open` are the open ones, just read). Which are in error is read for every reader of the results. Both are of the
+   * moment of every other list, so none is open in one and in error in the other.
    */
   private async resultRequests(client: PoolClient, patientId: string, facilityId: string, linked: boolean,
     open?: readonly RoutedLabRequest[]): Promise<ResultRequests> {

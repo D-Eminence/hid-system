@@ -23,7 +23,7 @@ import { PatientVitalsController } from '../vitals/patient-vitals.controller';
 import { LATEST_VITALS_SQL } from '../vitals/vitals.service';
 import { ChartSummaryController } from './chart-summary.controller';
 import {
-  ACTIVE_PROBLEMS_SQL, CHART_LIMITS, CHART_SECTION_PERMISSIONS, CHART_SECTIONS, CURRENT_MEDICATIONS_SQL,
+  ACTIVE_PROBLEMS_SQL, CHART_LIMITS, CHART_READABLE_SQL, CHART_SECTION_PERMISSIONS, CHART_SECTIONS, CURRENT_MEDICATIONS_SQL,
   ChartSummaryService, EMERGENCY_VISITS_SQL, IMPORTED_PAPER_VISITS_SQL, IMPORTED_RECORDS_SQL, LAB_WAIT_MS, LEFT_OUT_MESSAGES,
   MERGED_RECORDS_SQL, NO_MERGED_RECORDS, OPEN_LAB_REQUESTS_SQL, RECENT_VISITS_SQL, RESULT_PAGE_LIMIT,
   RESULT_REQUESTS_IN_ERROR_SQL, RESULT_REQUESTS_SQL, ROUTE_READS_MS,
@@ -98,6 +98,8 @@ const newestPage = { nextCursor: null, corrections: 'marked', moreReleased: fals
 
 interface Setup {
   authorization?: { allowed: boolean; breakGlass?: boolean };
+  /** Whether the row policies still let this reader see the chart's rows, once Identity has said yes. */
+  readable?: boolean;
   rows?: Partial<Record<'visits' | 'problems' | 'medications' | 'labRequests' | 'allergies' | 'ownAllergies' | 'vitals', unknown[]>>;
   /** The old records' counts and the paper records' visits; three old records and no such visit by default. */
   imported?: Record<string, unknown>;
@@ -135,6 +137,7 @@ function setup(options: Setup = {}) {
   const rows = options.rows ?? {};
   const client = { query: jest.fn(async (sql: string, values: unknown[] = []) => {
     queries.push({ sql, values });
+    if (sql === CHART_READABLE_SQL) return { rows: [{ allowed: options.readable !== false }] };
     if (sql === MERGED_RECORDS_SQL) return { rows: [{ sourcePatientIds: options.sourcePatientIds ?? [] }] };
     // A list goes through the link only when a record is linked; else, and on a schema without 0175, it names the
     // chart patient alone (another statement is not answered).
@@ -409,6 +412,23 @@ describe('EHR-C4 chart summary: consent', () => {
     expect(progress.pharmacy).not.toHaveBeenCalled();
     expect(progress.lab).not.toHaveBeenCalled();
   });
+
+  it('reads every list as of one moment, and refuses the whole chart when the access has ended since Identity said yes', async () => {
+    const open = setup();
+    await open.service.read(contextFor(ROLES.doctor!), patientId);
+    expect(open.database.withTransaction).toHaveBeenCalledTimes(1);
+    expect((open.database.withTransaction.mock.calls[0] as unknown[])[2]).toEqual({ isolationLevel: 'REPEATABLE READ' });
+    for (const [permissions, purpose] of [[ROLES.doctor!, 'direct-care'], [ROLES.pharmacist!, 'direct-care'],
+      [ROLES.doctor!, 'emergency']] as const) {
+      const { service, queries, audit, identity, lab, progress } = setup({ readable: false,
+        authorization: { allowed: true, breakGlass: purpose === 'emergency' } });
+      await expect(service.read(contextFor(permissions, purpose), patientId)).rejects.toMatchObject({ status: 403,
+        code: 'CONSENT_REQUIRED', message: 'Active consent and facility membership are required' });
+      expect(queries).toEqual([{ sql: CHART_READABLE_SQL, values: [patientId, facilityId] }]);
+      for (const call of [audit.recordWithClient, identity.staffPatientProfile, lab.staffReleasedResults, progress.pharmacy,
+        progress.lab]) expect(call).not.toHaveBeenCalled();
+    }
+  });
 });
 
 describe('EHR-C4 chart summary: other services down', () => {
@@ -672,8 +692,8 @@ describe('ID-8b chart summary: records linked by a merge (MR-CHART-1)', () => {
     expect(answer.mergedRecords).toEqual({ included: false, count: 0 });
     const row = (audit.recordWithClient.mock.calls[0] as unknown[])[1] as { details: Record<string, unknown> };
     expect(row.details).not.toHaveProperty('viaMerge');
-    // Asked before the first list; the recent visits then stop at their limit.
-    expect(queries[0]!.sql).toBe(MERGED_RECORDS_SQL);
+    // Asked before the first list, once the chart may be read; the recent visits then stop at their limit.
+    expect(queries.slice(0, 2).map((query) => query.sql)).toEqual([CHART_READABLE_SQL, MERGED_RECORDS_SQL]);
     expect(queries.map((query) => query.sql)).toContain(ownRecordOnly(RECENT_VISITS_SQL));
   });
 

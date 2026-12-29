@@ -77,27 +77,35 @@ export async function chartSummaryRuntimeChecks({ admin, connect, password }) {
     grant hid_ehr_api_runtime to chart_summary_test;`);
   const ehr = await connect('chart_summary_test');
   /** One staff transaction, as ehr-api's DatabaseService opens it. */
-  const asClinician = async (work, facility = FACILITY) => {
-    await ehr.query('begin');
+  const asClinician = async (work, facility = FACILITY, { isolationLevel = 'READ COMMITTED' } = {}, purpose = 'direct-care') => {
+    await ehr.query(`begin isolation level ${isolationLevel}`);
     try {
       await ehr.query(`select set_config('app.actor_subject',$2,true),set_config('app.facility_id',$1,true),
-        set_config('app.membership_id',$3,true),set_config('app.purpose_of_use','direct-care',true),
+        set_config('app.membership_id',$3,true),set_config('app.purpose_of_use',$4,true),
         set_config('app.correlation_id','synthetic-chart-summary',true),set_config('app.patient_id','',true),
         set_config('app.self_authorized_until','',true),set_config('statement_timeout','15000',true)`,
-      [facility, CLINICIAN.subject, MEMBERSHIP[facility]]);
+      [facility, CLINICIAN.subject, MEMBERSHIP[facility], purpose]);
       return await work(ehr);
     } finally { await ehr.query('rollback'); }
   };
   const PERMISSIONS = ['ehr.encounter.read', 'ehr.diagnosis.read', 'ehr.prescription.read', 'ehr.lab-request.read',
     'ehr.vital.read', 'ehr.note.read'];
-  /** The chart summary's answer and its audit row; `pharmacy` answers each medicine's own progress, `results` is Lab's page. */
+  /**
+   * The chart summary's answer and its audit row; `pharmacy` answers each medicine's own progress, `results` is Lab's page.
+   * `meanwhile` is what others do while it is read: [the table whose first read it comes before, the work].
+   */
   const chart = async (patient, { permissions = PERMISSIONS, pharmacy = () => 'not_received', facility = FACILITY,
-    results = [] } = {}) => {
+    results = [], purpose = 'direct-care', meanwhile = [] } = {}) => {
     const audited = [];
-    const database = { withTransaction: (_context, work) => asClinician(work, facility) };
+    const waiting = [...meanwhile];
+    const client = { query: async (sql, values) => {
+      while (waiting.length > 0 && sql.includes(`from ${waiting[0][0]}`)) await waiting.shift()[1]();
+      return ehr.query(sql, values);
+    } };
+    const database = { withTransaction: (_context, work, options) => asClinician(() => work(client), facility, options, purpose) };
     const repository = new ClinicalRepository(database, { record: async () => {},
       recordWithClient: async (_client, row) => { audited.push(row); } },
-    { authorize: async () => ({ allowed: true, breakGlass: false }) });
+    { authorize: async () => ({ allowed: true, breakGlass: purpose === 'emergency' }) });
     const nothing = { receivedAt: null, acceptedAt: null, dispensedAt: null, reversedAt: null };
     const lab = { staffReleasedResults: async () => ({ records: results, nextCursor: null, corrections: 'marked',
       moreReleased: false, moreBeingCorrected: false }) };
@@ -107,9 +115,10 @@ export async function chartSummaryRuntimeChecks({ admin, connect, password }) {
       lab: async (_context, _patient, items) => new Map(items.map((item) => [item.id, { status: 'received', receivedAt: null,
         collectedAt: null, lastResultAt: null, correctionPending: false, resultPending: false }])),
     }, new OrderRouteReader(database));
-    const answer = await service.read({ facilityId: facility, membershipId: MEMBERSHIP[facility], purposeOfUse: 'direct-care',
+    const answer = await service.read({ facilityId: facility, membershipId: MEMBERSHIP[facility], purposeOfUse: purpose,
       correlationId: 'synthetic-chart-summary', actor: { subject: CLINICIAN.subject, accountId: CLINICIAN.account, permissions,
         facility: null } }, patient);
+    assert.equal(waiting.length, 0, 'All of it happened while the chart was read');
     return { answer, audited };
   };
 
@@ -264,10 +273,6 @@ export async function chartSummaryRuntimeChecks({ admin, connect, password }) {
         ['none', 'none', 'none', ...Array(7).fill(inError)], 'In error is not hidden by the permission to open requests');
       assert.deepEqual(await orders([[7, 4], [11, 4], [12, 7], [1, 1], [4, 1], [5, 5]], { corrected, facility: OTHER_FACILITY }),
         [ids(7, 4), inError, inError, 'none', 'none', 'none'], 'At the other facility its own ones only');
-      // Without the allergies, whose read refuses the whole chart of such a patient (importedRecords, below).
-      assert.deepEqual(await orders([[6, 3], [13, 3], [1, 1]], { corrected, patient: STRANGER,
-        permissions: ['ehr.lab-request.read', 'lab.result.released.read'] }), ['none', 'none', 'none'],
-      'None of a patient whose rows the policy hides');
     }
     return { closed: CLOSED, inError: marked.length };
   };
@@ -320,8 +325,11 @@ export async function chartSummaryRuntimeChecks({ admin, connect, password }) {
     assert.deepEqual([Object.keys(notesOnly.sections.importedRecords), notesOnly.leftOut.at(-1).section],
       [['count', 'more', 'newestAt'], 'importedRecords.paperVisits']);
     // Identity's answer alone does not open the rows. The policy hides this patient's four, and they are not said to be
-    // none: the allergies are read with the same permission, and without consent that read refuses the whole chart.
-    await assert.rejects(chart(STRANGER), { status: 403, code: 'CONSENT_REQUIRED' }, 'No count of rows that this reader may not see');
+    // none: the whole chart is refused, to a reader without the allergies as well.
+    for (const permissions of [PERMISSIONS, ['ehr.lab-request.read', 'lab.result.released.read']]) {
+      await assert.rejects(chart(STRANGER, { permissions }), { status: 403, code: 'CONSENT_REQUIRED' },
+        'No count of rows that this reader may not see');
+    }
     await seed(() => oldRecords(3, 47, CHART));
     const fifty = (await chart(CHART)).answer.sections.importedRecords;
     assert.deepEqual([fifty.count, fifty.more], [50, false]);
@@ -332,9 +340,76 @@ export async function chartSummaryRuntimeChecks({ admin, connect, password }) {
     return { oldRecords: 55, paperVisits: paper.length };
   };
 
+  /**
+   * Access that ends while one chart is read: every list is of the moment at which the reading began, or the whole chart is
+   * refused. A list is never empty, or without a linked record's rows, because the access ended before it was read.
+   */
+  const accessEndsMeanwhile = async () => {
+    await seed(async () => {
+      for (const [n, patient] of [CHART, LINKED].entries()) {
+        await add('ehr.diagnoses', { id: id('ee', n), encounter_id: id('ec', n + 1), patient_id: patient, ...written,
+          display: `Synthetic problem ${n}`, clinical_status: 'active', verification_status: 'confirmed' });
+        await add('ehr.recorded_allergies', { id: id('ef', n), patient_id: patient, ...written, substance: `Synthetic substance ${n}`,
+          severity: 'severe' });
+        await add('ehr.vitals', { id: id('ef', 16 + n), encounter_id: id('ec', n + 1), patient_id: patient, ...written,
+          recorded_at: daysAgo(n + 1), pulse_bpm: 70 + n });
+      }
+      await admin.query(`insert into identity.consent_grants
+        select (jsonb_populate_record(null::identity.consent_grants, to_jsonb(g) || $2::jsonb)).*
+          from identity.consent_grants g where g.id = $1`, [GRANT, JSON.stringify({ id: id('e1', 3), patient_id: CHART,
+        request_id: null, scope: 'break_glass', break_glass: true, purpose_of_use: 'emergency', authorization_method: null,
+        granted_by_patient_id: null, reason: 'Synthetic emergency' })]);
+    });
+    const change = (sql, values) => () => seed(() => admin.query(sql, values));
+    const grant = (n) => ({
+      ends: change(`update identity.consent_grants set status = 'revoked', revoked_at = now() where id = $1`, [id('e1', n)]),
+      returns: change(`update identity.consent_grants set status = 'active', revoked_at = null where id = $1`, [id('e1', n)]) });
+    const link = { ends: change(`update identity.patient_merges set status = 'undone', undone_at = now(), undo_reason = 'Synthetic undo',
+          undone_by_account_id = decided_by_account_id, undone_by_membership_id = decided_by_membership_id,
+          undo_idempotency_key = 'synthetic-chart-merge-0003', undo_request_sha256 = repeat('c', 64) where id = $1`, [id('e1', 9)]),
+      returns: change(`update identity.patient_merges set status = 'merged', undone_at = null, undo_reason = null,
+          undone_by_account_id = null, undone_by_membership_id = null, undo_idempotency_key = null, undo_request_sha256 = null
+        where id = $1`, [id('e1', 9)]) };
+    const linkedRows = ({ sections }) => Object.values(sections).flatMap((part) => part.items ?? part.recorded ?? [])
+      .filter((row) => row.fromMergedRecord).length;
+    const refused = { status: 403, code: 'CONSENT_REQUIRED' };
+    // [what ends, for which purpose, and before which list]: the emergency summary reads its visits, then the allergies.
+    const ways = [['Consent withdrawn', grant(1), 'direct-care', 'ehr.diagnoses'],
+      ['Emergency access closed', grant(3), 'emergency', 'ehr.recorded_allergies'],
+      ['A merge undone', link, 'direct-care', 'ehr.diagnoses'], ['A merge undone', link, 'emergency', 'ehr.recorded_allergies']];
+    for (const [name, way, purpose, table] of ways) {
+      const whole = (await chart(CHART, { purpose })).answer;
+      assert.ok(linkedRows(whole) > 1 && Object.values(whole.sections).every((part) => !part.items || part.items.length > 0),
+        'Something in every list, and rows of the linked record');
+      const during = await chart(CHART, { purpose, meanwhile: [[table, way.ends]] });
+      assert.deepEqual(during.answer, whole, `${name} (${purpose}) while the chart was read`);
+      assert.equal(during.audited.length, 1);
+      if (way === link) assert.equal(linkedRows((await chart(CHART, { purpose })).answer), 0, 'And the next chart is without its rows');
+      else await assert.rejects(chart(CHART, { purpose }), refused, 'And the next chart is refused');
+      await way.returns();
+      // Access that is back before the last list: a second look at the end would not have seen that it was away.
+      const back = await chart(CHART, { purpose, meanwhile: [[table, way.ends],
+        [purpose === 'emergency' ? 'ehr.recorded_allergies' : 'ehr.imported_medical_records', way.returns]] });
+      assert.deepEqual(back.answer, whole, `${name} (${purpose}) and back while the chart was read`);
+    }
+    // Emergency access whose time runs out: PostgreSQL asks at the time at which the transaction began.
+    await change(`update identity.consent_grants set expires_at = clock_timestamp() + interval '1.5 seconds' where id = $1`, [id('e1', 3)])();
+    const lasting = await chart(CHART, { purpose: 'emergency', meanwhile: [['ehr.recorded_allergies',
+      () => admin.query('select pg_sleep(1.6)')]] });
+    assert.ok(linkedRows(lasting.answer) > 1 && lasting.answer.sections.allergies.recorded.length === 2);
+    await assert.rejects(chart(CHART, { purpose: 'emergency' }), refused, 'And the next chart is refused');
+    // Ended after Identity's yes and before the first list, for a reader who may not read the allergies either.
+    await grant(1).ends();
+    for (const permissions of [PERMISSIONS, ['ehr.prescription.read', 'ehr.diagnosis.read', 'ehr.lab-request.read']]) {
+      await assert.rejects(chart(CHART, { permissions }), refused, `No empty lists: ${permissions}`);
+    }
+    await grant(1).returns();
+    return { ways: ways.length };
+  };
+
   try {
     assert.equal(CHART_LIMITS.medications, 100);
     return { prescribedTime: await prescribedTime(), longTermFirst: await longTermFirst(), resultRequests: await resultRequests(),
-      importedRecords: await importedRecords() };
+      importedRecords: await importedRecords(), accessEndsMeanwhile: await accessEndsMeanwhile() };
   } finally { await ehr.end(); }
 }
