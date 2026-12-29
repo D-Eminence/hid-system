@@ -1,5 +1,5 @@
 import {
-  allergyTerms, isNoKnownAllergy, saysNoAllergy, matchAllergies, near, OLD_TEXTS_THAT_SAY_NONE, type AllergyForCheck,
+  allergyTerms, isNoKnownAllergy, isOnlyAName, saysNoAllergy, matchAllergies, near, OLD_TEXTS_THAT_SAY_NONE, type AllergyForCheck,
 } from './allergy-match';
 
 const recorded = (substance: string, id = '123e4567-e89b-42d3-a456-426614174010'): AllergyForCheck =>
@@ -354,6 +354,100 @@ describe('allergy matching (0117)', () => {
     expect(matchAllergies({ display: 'Amoxicillin 500 mg' },
       [at('a', 'f1', true, '2026-03-03'), { ...at('b', 'f2', false, '2026-03-03'), severity: 'mild', reaction: 'Rash' }]))
       .toHaveLength(2);
+  });
+
+  describe('the whole line of the patient, when it says more than the matched part', () => {
+    /** The sentences between the matched part and why it matched. */
+    const added = (display: string, text: string) => matchAllergies({ display }, [reported(text)]).map((match) => {
+      const head = `Patient-reported allergy: “${match.substance}”. `;
+      expect(match.message.startsWith(head)).toBe(true);
+      return match.message.slice(head.length, match.message.indexOf('This medicine')).trim();
+    });
+    const whole = (line: string) => `The patient's whole line: “${line}”.`;
+
+    it('gives the reaction that the split at "and" took away', () => {
+      expect(matchAllergies({ display: 'Amoxicillin 500 mg' }, [reported('PENICILLIN: throat swelling and anaphylaxis')])[0]).toEqual({
+        source: 'patient_reported', substance: 'PENICILLIN: throat swelling', reaction: null, severity: null,
+        matchKind: 'same_class', className: 'penicillins',
+        message: 'Patient-reported allergy: “PENICILLIN: throat swelling”. '
+          + 'The patient\'s whole line: “PENICILLIN: throat swelling and anaphylaxis”. '
+          + 'This medicine is one of the penicillins, the same group. '
+          + 'Entered by the patient in their Health ID portal, not checked by a clinician.' });
+    });
+
+    it.each([
+      ['Amoxicillin 500 mg', 'PENICILLIN: throat swelling and anaphylaxis'],
+      ['Amoxicillin 500 mg', 'Penicillin - rash and anaphylaxis'],
+      ['Amoxicillin 500 mg', 'Severe anaphylaxis and collapse with penicillin'],
+      ['Amoxicillin 500 mg', 'Ampiclox (rash, vomiting) and Septrin'],
+      ['Septrin 480 mg', 'Ampiclox (rash, vomiting) and Septrin'],
+      // The reaction as a part of its own.
+      ['Amoxicillin 500 mg', 'Penicillin, anaphylaxis'],
+      ['Amoxicillin 500 mg', 'Penicillin; my throat closed'],
+      ['Amoxicillin 500 mg', 'Penicillin/collapse'],
+      ['Septrin 480 mg', 'Aspirin, sulfa and penicillin all gave me swelling'],
+      // A word the check doesn't know: when in doubt the line is shown.
+      ['Amoxicillin 500 mg', 'Penicillin, garri'],
+    ])('%s, %s: shown', (display, text) => expect(added(display, text)).toEqual([whole(text)]));
+
+    it.each([
+      ['Amoxicillin 500 mg', 'Penicillin, sulfa drugs; peanuts'],
+      ['Septrin 480 mg', 'Penicillin, sulfa drugs; peanuts'],
+      ['Septrin 480 mg', 'Penicillin and sulfa'],
+      ['Amoxicillin 500 mg', 'Penicillin and sulfa'],
+      ['Amoxicillin 500 mg', 'I am allergic to penicillin and Septrin tablets, eggs'],
+      ['Septrin 480 mg', 'I am allergic to penicillin and Septrin tablets, eggs'],
+      // The matched part is the whole line, or has all that is said of a reaction.
+      ['Amoxicillin 500 mg', 'Penicillin: throat swelling.'],
+      ['Septrin 480 mg', 'Penicillin and sulfa gave me swelling'],
+      ['Amoxicillin 500 mg', ' Penicillin , '],
+    ])('%s, %s: nothing more', (display, text) => expect(added(display, text)).toEqual(['']));
+
+    it('is the line between line breaks, each for its own part', () => {
+      const text = 'Dust makes me sneeze and cough\r\nPenicillin: rash and vomiting\r\nSeptrin';
+      expect(added('Amoxicillin 500 mg', text)).toEqual([whole('Penicillin: rash and vomiting')]);
+      expect(added('Septrin 480 mg', text)).toEqual(['']);
+      expect(added('Amoxicillin 500 mg', '\n\nPenicillin and collapse')).toEqual([whole('Penicillin and collapse')]);
+    });
+
+    it('is not quoted when it is longer than 200 characters', () => {
+      const line = (length: number) => `Penicillin and ${'x'.repeat(length - 15)}`;
+      expect(added('Amoxicillin 500 mg', line(200))).toEqual([whole(line(200))]);
+      expect(added('Amoxicillin 500 mg', line(201))).toEqual(['The patient wrote more. Read the whole list.']);
+      expect(added('Amoxicillin 500 mg', ` ${line(200)} \nnext line`)).toEqual([whole(line(200))]);
+      expect(added('Amoxicillin 500 mg', `Penicillin${', sulfa drugs'.repeat(30)}`)).toEqual(['']);
+    });
+
+    it('is only for the patient\'s own text: a recorded allergy is never split', () => {
+      expect(matchAllergies({ display: 'Amoxicillin 500 mg' }, [recorded('Penicillin and anaphylaxis')])[0]?.message)
+        .toBe('Penicillin and anaphylaxis allergy: moderate (Rash). This medicine is one of the penicillins, the same group.');
+    });
+
+    it('leaves the terms exactly as they were: they are stored with a reason and compared later', () => {
+      const before = (text: string) => text.split(/[,;\n/|]+|\band\b|\s\+\s/i).map((term) => term.trim())
+        .filter((term) => term.length > 0 && !isNoKnownAllergy(term));
+      const pieces = ['Penicillin', 'and', ' and ', 'AND', ',', ';', '\n', '\r\n', '/', '|', ' + ', '+', ' ', '\t', 'none', 'sand', 'rash',
+        '(', ')', '-', ':', '\u00a0', 'N/A', '\u2028'];
+      let seed = 7;
+      const next = (below: number) => { seed = (seed * 48271) % 2147483647; return seed % below; };
+      for (let round = 0; round < 5000; round += 1) {
+        const text = Array.from({ length: next(12) }, () => pieces[next(pieces.length)]!).join('');
+        expect(allergyTerms(text)).toEqual(before(text));
+      }
+    });
+
+    it('takes no word of a reaction for a name', () => {
+      const words = ['anaphylaxis', 'anaphylactic shock', 'angioedema', 'rash', 'rashes', 'hives', 'urticaria', 'itching', 'itch',
+        'swelling', 'swollen', 'throat', 'tongue', 'lips', 'face', 'eyes', 'breathing', 'breathless', 'wheezing', 'wheeze', 'cough',
+        'choking', 'collapse', 'collapsed', 'fainted', 'fainting', 'unconscious', 'coma', 'convulsion', 'seizure', 'shock',
+        'vomiting', 'vomit', 'nausea', 'diarrhoea', 'diarrhea', 'stooling', 'stomach pain', 'chest pain', 'pain', 'headache',
+        'dizziness', 'weakness', 'fever', 'chills', 'shivering', 'blisters', 'blistering', 'peeling', 'sores', 'mouth sores',
+        'burning', 'redness', 'jaundice', 'bleeding', 'blood', 'palpitations', 'fast heartbeat', 'low blood pressure', 'hospital',
+        'admitted', 'emergency', 'died', 'nearly died', 'death', 'severe', 'serious', 'bad', 'steven johnson', 'stevens-johnson syndrome',
+        'toxic epidermal necrolysis', 'sjs', 'ten', 'liver', 'kidney', 'skin', 'body', 'scratching', 'craw craw', 'e dey scratch me',
+        'reaction', 'bad reaction', 'cold', 'catarrh', 'sneezing', 'asthma', 'attack', 'eczema', 'numbness', 'paralysis'];
+      expect(words.filter(isOnlyAName)).toEqual([]);
+    });
   });
 
   describe('saysNoAllergy: an old Health ID text that only says "none"', () => {

@@ -491,14 +491,83 @@ function membersIn(normalized: string): string[] {
   });
 }
 
+/** Where a patient's text is parted into terms. */
+const TERM_BREAK = /[,;\n/|]+|\band\b|\s\+\s/gi;
+
+/** A term of the patient's text, the line of theirs it stands in, and the other parts of that line. */
+interface PatientTerm { term: string; line: string; rest: readonly string[] }
+
+function patientTerms(text: string): PatientTerm[] {
+  const breaks = [...text.matchAll(TERM_BREAK)];
+  const parts = [0, ...breaks.map((found) => found.index + found[0].length)].map((from, index) => {
+    const part = text.slice(from, breaks[index]?.index ?? text.length);
+    // A part never holds a line break itself, so it stands in one line.
+    const at = from + part.length - part.trimStart().length;
+    return { term: part.trim(), start: text.lastIndexOf('\n', at - 1) + 1 };
+  }).filter((part) => part.term.length > 0);
+  return parts.filter((part) => !isNoKnownAllergy(part.term)).map((part) => {
+    const end = text.indexOf('\n', part.start);
+    return { term: part.term, line: text.slice(part.start, end < 0 ? text.length : end).trim(),
+      rest: parts.filter((other) => other !== part && other.start === part.start).map((other) => other.term) };
+  });
+}
+
 /**
  * The allergy text as separate terms: a patient may write "Penicillin, sulfa
  * drugs; peanuts". Blank, "none" and similar are dropped.
  */
 export function allergyTerms(text: string): string[] {
-  return text.split(/[,;\n/|]+|\band\b|\s\+\s/i)
-    .map((term) => term.trim())
-    .filter((term) => term.length > 0 && !isNoKnownAllergy(term));
+  return patientTerms(text).map((part) => part.term);
+}
+
+/** What people list beside their medicines: with one of these, a line is still only a list. */
+const OTHER_ALLERGENS = ['peanut', 'peanuts', 'groundnut', 'groundnuts', 'nut', 'nuts', 'egg', 'eggs', 'milk', 'fish', 'seafood',
+  'shellfish', 'crayfish', 'shrimp', 'shrimps', 'prawn', 'prawns', 'crab', 'crabs', 'soy', 'soya', 'wheat', 'gluten', 'beans',
+  'dust', 'pollen', 'latex', 'iodine', 'perfume', 'perfumes'];
+/** Words that may stand beside a name in a list and say nothing about a reaction. */
+const LIST_WORDS = new Set(['i', 'am', 'm', 'have', 'react', 'allergic', 'to', 'allergy', 'allergies', 'a', 'an', 'the', 'all', 'any',
+  'other', 'others', 'drug', 'drugs', 'medicine', 'medicines', 'antibiotic', 'antibiotics', 'tablet', 'tablets', 'capsule',
+  'capsules', 'injection', 'injections', 'syrup']);
+
+/** Every name the check knows, and the allergens above, by the first word, the longest first. */
+const LISTABLE_NAMES: ReadonlyMap<string, readonly (readonly string[])[]> = (() => {
+  const names = new Set([...LISTED_NAMES.values(), ...OTHER_ALLERGENS].map((name) => name.trim()));
+  for (const entries of TABLE_NAMES.values()) {
+    for (const name of entries.flatMap((entry) => [entry.words.join(' '), ...entry.readAs])) names.add(normalizeMedicineText(name).trim());
+  }
+  const byFirstWord = new Map<string, string[][]>();
+  for (const name of names) {
+    const nameWords = name.split(' ');
+    byFirstWord.set(nameWords[0]!, [...byFirstWord.get(nameWords[0]!) ?? [], nameWords]);
+  }
+  for (const entries of byFirstWord.values()) entries.sort((a, b) => b.length - a.length);
+  return byFirstWord;
+})();
+
+/** Whether a part of a patient's line is names and nothing else: "Sulfa drugs", never "Penicillin rash" or "anaphylaxis". */
+export function isOnlyAName(part: string): boolean {
+  const partWords = words(readText(part));
+  for (let at = 0; at < partWords.length; at += 1) {
+    if (LIST_WORDS.has(partWords[at]!)) continue;
+    const name = LISTABLE_NAMES.get(partWords[at]!)?.find((entry) => entry.every((word, index) => partWords[at + index] === word));
+    if (!name) return false;
+    at += name.length - 1;
+  }
+  return true;
+}
+
+/** The longest line of a patient's that is shown whole. */
+const WHOLE_LINE_LIMIT = 200;
+
+/**
+ * What a warning adds after the matched part of the patient's text: the text is parted at "and", commas and the like to
+ * find the medicines, so the matched part may have lost the reaction ("Penicillin: throat swelling and anaphylaxis").
+ * Nothing when the rest of the line is only names ("Penicillin, sulfa drugs; peanuts"): more words on every warning
+ * would be read by nobody. Anything else in it, a word the check doesn't know too, and the whole line is shown.
+ */
+function restOfLine({ line, rest }: PatientTerm): string {
+  if (rest.every(isOnlyAName)) return '';
+  return line.length > WHOLE_LINE_LIMIT ? 'The patient wrote more. Read the whole list.' : `The patient's whole line: “${line}”.`;
 }
 
 /**
@@ -560,8 +629,10 @@ export function matchAllergies(
   const matches: AllergyMatch[] = [];
   const grouped = new Map<string, { match: AllergyMatch; allergies: AllergyForCheck[]; why: string }>();
   for (const allergy of allergies) {
-    const terms = allergy.source === 'patient_reported' ? allergyTerms(allergy.substance) : [allergy.substance];
-    for (const term of terms) {
+    const terms: PatientTerm[] = allergy.source === 'patient_reported' ? patientTerms(allergy.substance)
+      : [{ term: allergy.substance, line: allergy.substance, rest: [] }];
+    for (const part of terms) {
+      const { term } = part;
       const found = matchTerm(readText(term), drugText, drugClasses, drugMembers, named);
       if (!found) continue;
       const match: AllergyMatch = {
@@ -571,7 +642,7 @@ export function matchAllergies(
         matchKind: found.matchKind, ...(found.className ? { className: found.className } : {}),
         ...(allergy.recordedHere !== undefined ? { recordedHere: allergy.recordedHere } : {}),
         ...(allergy.recordedOn ? { recordedOn: allergy.recordedOn } : {}),
-        message: sentence(head(allergy, term), found.why, origin(allergy)),
+        message: sentence(head(allergy, term), restOfLine(part), found.why, origin(allergy)),
       };
       if (allergy.source !== 'recorded') {
         matches.push(match);
