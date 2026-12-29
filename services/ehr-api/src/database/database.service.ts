@@ -293,6 +293,7 @@ export class DatabaseService implements OnApplicationShutdown {
   ): Promise<Result> {
     if (!/^[0-9a-f]{64}$/.test(digest)) throw new Error('A card view digest is required');
     const client = await this.pool.connect();
+    let unusable: Error | undefined;
     try {
       await client.query('BEGIN');
       await client.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
@@ -310,10 +311,10 @@ export class DatabaseService implements OnApplicationShutdown {
       await client.query('COMMIT');
       return result;
     } catch (error) {
-      await client.query('ROLLBACK');
+      await client.query('ROLLBACK').catch((failure: Error) => { unusable = failure; throw failure; });
       throw error;
     } finally {
-      client.release();
+      client.release(unusable);
     }
   }
 
