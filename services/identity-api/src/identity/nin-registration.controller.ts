@@ -132,6 +132,24 @@ export class NinRegistrationController {
   }
 
   /**
+   * An approver closes an undecided registration with a NIN (one they started
+   * too), with a written reason: no patient is made, and the NIN can be
+   * registered again. A registration without a NIN answers 409.
+   */
+  @Post('registration-cases/:caseId/close')
+  @RequirePermissions('identity.registration.approve')
+  @AuditAction('identity.registration-case.close.request')
+  close(
+    @Param('caseId', new ParseUUIDPipe({ version: '4' })) caseId: string,
+    @Body() input: ApproveRegistrationCaseDto,
+    @Headers('idempotency-key') idempotencyKey: string | undefined,
+    @Req() request: HidRequest,
+  ) {
+    requireIdempotencyKey(idempotencyKey);
+    return this.registrations.close(caseId, input, idempotencyKey, requireRequestContext(request, input.purpose));
+  }
+
+  /**
    * SX-10: the desk's own cases (view=mine, the default) or, for approvers,
    * every case at this facility (view=facility). No NIN digits; audited.
    */

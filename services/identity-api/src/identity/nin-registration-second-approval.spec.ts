@@ -17,8 +17,9 @@ const suite = readFileSync(join(__dirname, '../../../ehr-api/test/database/regis
   .replace(/\s+/g, ' ');
 /** The people with the case's date of birth, as findNewMatches reads them. */
 const PEOPLE = /from identity\.patients patient where patient\.status = 'active'/;
-const human = (id: string, first: string, last: string, listed = false) =>
-  ({ id, first_name: first, last_name: last, full_name: `${first} ${last}`, dob: '1990-03-04', listed });
+const human = (id: string, first: string, last: string, listed = false, row_version = '1') =>
+  ({ id, first_name: first, last_name: last, full_name: `${first} ${last}`, dob: '1990-03-04', row_version, listed });
+type Human = ReturnType<typeof human>;
 
 describe('approving a NIN registration under review as a new patient (0177)', () => {
   const caseId = '7d3b6a52-6f1e-4a8e-9b0c-1d2e3f4a5b6d';
@@ -30,8 +31,8 @@ describe('approving a NIN registration under review as a new patient (0177)', ()
     permissions: ['identity.registration.approve'], facility: { organizationId: 'organization' } }, facilityId: 'facility',
     membershipId: 'membership', correlationId: 'correlation', purposeOfUse: 'healthcare-operations' }) as unknown as DataAccessContext;
 
-  /** `meanwhile`: who was registered by the time the lock on the date of birth is held. */
-  function setup(row: Record<string, unknown>, ninHeld = false, people: Array<{ id: string }> = [], meanwhile: Array<{ id: string }> = []) {
+  /** `meanwhile`: who was registered, or changed, by the time the lock on the date of birth is held. */
+  function setup(row: Record<string, unknown>, ninHeld = false, people: Human[] = [], meanwhile: Human[] = []) {
     const statements: Array<{ sql: string; values: unknown[] }> = [];
     let stored: Record<string, unknown> = { id: caseId, status: 'review_required', row_version: '1', resolved_patient_id: null,
       resolved_hid_code: null, candidate_count: '2', created_by_account_id: starter, first_name: 'Ngozi', last_name: 'Fictional',
@@ -43,8 +44,11 @@ describe('approving a NIN registration under review as a new patient (0177)', ()
       statements.push({ sql: text, values });
       if (/^select 1 from identity\.patient_identifiers/.test(text)) return { rows: [], rowCount: ninHeld ? 1 : 0 };
       if (PEOPLE.test(text)) {
-        const rows = [...people, ...(statements.some(({ sql: sent }) => sent.includes('no-nin-registration-dob:')) ? meanwhile : [])]
-          .filter(({ id }) => !(values[2] as string[]).includes(id));
+        const later = statements.some(({ sql: sent }) => sent.includes('no-nin-registration-dob:')) ? meanwhile : [];
+        // Each pair after the first two values: a version, and who was read at it.
+        const rows = [...people.filter(({ id }) => !later.some((other) => other.id === id)), ...later]
+          .filter(({ id, row_version }) => !values.some((value, n) => n >= 2 && n % 2 === 0 && value === row_version
+            && (values[n + 1] as string[]).includes(id)));
         return { rows, rowCount: rows.length };
       }
       if (/^update identity\.registration_cases/.test(text)) {
@@ -138,7 +142,7 @@ describe('approving a NIN registration under review as a new patient (0177)', ()
     const { service, statements } = setup({}, false, [human('listed', 'Ngozi', 'Fictional', true), human('someone', 'Tunde', 'Other')]);
     await expect(service.approveNew(caseId, input, key, context(approver))).resolves.toMatchObject({ status: 'approved_new_identity' });
     const search = statements.find(({ sql }) => PEOPLE.test(sql))!;
-    expect(search.values).toEqual(['1990-03-04', caseId, []]);
+    expect(search.values).toEqual(['1990-03-04', caseId]);
     // The database suite runs the same search, word for word, as the approver.
     expect(suite).toContain(`prepare people_now as ${search.sql};`);
     expect(search.sql).not.toMatch(/ limit /);
@@ -159,15 +163,29 @@ describe('approving a NIN registration under review as a new patient (0177)', ()
     }
   });
 
-  it('searches again under 0130\'s lock on the date of birth, only for whoever was registered since', async () => {
-    const { service, statements } = setup({}, false, [human('listed', 'Ngozi', 'Fictional', true), human('someone', 'Tunde', 'Other')]);
+  it('refuses a case when someone read before was renamed meanwhile and matches now', async () => {
+    const { service, wrote } = setup({}, false, [human('unknown', 'Unknown', 'Patient')], [human('unknown', 'Ngozi', 'Fictional', false, '2')]);
+    await expect(service.approveNew(caseId, input, key, context(approver))).rejects.toMatchObject({ code: 'REGISTRATION_NEW_MATCH_FOUND' });
+    expect(wrote()).toEqual([]);
+  });
+
+  it('searches again under 0130\'s lock on the date of birth, only for whoever was registered or changed since', async () => {
+    const { service, statements } = setup({}, false, [human('listed', 'Ngozi', 'Fictional', true), human('someone', 'Tunde', 'Other'),
+      human('renamed', 'Efe', 'Other', false, '3')]);
     await service.approveNew(caseId, input, key, context(approver));
     const locked = statements.findIndex(({ sql }) => sql.includes("pg_advisory_xact_lock(hashtextextended('no-nin-registration-dob:'"));
     expect(statements[locked]!.values).toEqual(['1990-03-04']);
     const searches = statements.flatMap(({ sql, values }, index) => (PEOPLE.test(sql) ? [{ index, sql, values }] : []));
-    expect(searches.map(({ index }) => index)).toEqual([locked - 1, locked + 1]);
-    expect(searches[1]!.sql).toBe(searches[0]!.sql);
-    expect(searches[1]!.values).toEqual(['1990-03-04', caseId, ['listed', 'someone']]);
+    // Around each search, the purpose of use is cleared and set again.
+    expect(searches.map(({ index }) => index)).toEqual([locked - 2, locked + 2]);
+    for (const { index } of searches) {
+      expect(statements[index - 1]!.sql).toBe("select set_config('app.purpose_of_use', '', true)");
+      expect(statements[index + 1]).toEqual({ sql: "select set_config('app.purpose_of_use', $1, true)", values: ['healthcare-operations'] });
+    }
+    const unchanged = (n: number) => ` and not (patient.row_version = $${n}::bigint and patient.id = any($${n + 1}::uuid[]))`;
+    expect(searches[1]!.sql).toBe(searches[0]!.sql.replace(' order by', `${unchanged(3)}${unchanged(5)} order by`));
+    expect(searches[1]!.values).toEqual(['1990-03-04', caseId, '1', ['listed', 'someone'], '3', ['renamed']]);
+    expect(suite).toContain(`prepare people_since as ${searches[0]!.sql.replace(' order by', `${unchanged(3)} order by`)};`);
     // 0130 takes it with the same key.
     expect(withoutNin).toContain("pg_advisory_xact_lock(hashtextextended('no-nin-registration-dob:' || requested_dob::text, 0))");
   });
@@ -205,16 +223,21 @@ describe('linking a NIN registration to a listed patient', () => {
     facility: { organizationId: 'organization' } }, facilityId: 'facility', membershipId: 'membership', correlationId: 'correlation',
     purposeOfUse: 'healthcare-operations' } as unknown as DataAccessContext;
 
-  function setup(chosen: { active: boolean; has_another_nin: boolean } | undefined) {
+  function setup(chosen: { active: boolean; has_another_nin: boolean } | undefined, held: { ninHeld?: boolean; ninTaken?: boolean; failure?: Error;
+    row?: Record<string, unknown> } = {}) {
     const statements: Array<{ sql: string; values: unknown[] }> = [];
     let stored: Record<string, unknown> = { id: caseId, status: 'review_required', row_version: '4', resolved_patient_id: null,
       resolved_hid_code: null, candidate_count: '2', nin_ciphertext: Buffer.alloc(32), nin_lookup_hmac: 'a'.repeat(64),
       nin_last4: '8901', nin_key_version: 'k1', verification_provider: 'deterministic-test', verification_reference: 'ref',
-      verified_at: new Date(), nin_verified: true, has_contact: false, review_idempotency_key: null, review_request_sha256: null };
+      verified_at: new Date(), nin_verified: true, has_contact: false, review_idempotency_key: null, review_request_sha256: null, ...held.row };
     const query = jest.fn(async (sql: string, values: unknown[] = []) => {
       const text = sql.replace(/\s+/g, ' ').trim();
       statements.push({ sql: text, values });
-      if (/^select 1 from identity\.patient_identifiers/.test(text)) return { rows: [], rowCount: 0 };
+      if (held.failure) throw held.failure;
+      if (/^select 1 from identity\.patient_identifiers/.test(text)) return { rows: [], rowCount: held.ninHeld ? 1 : 0 };
+      if (held.ninTaken && text.startsWith('insert into identity.patient_identifiers')) {
+        throw Object.assign(new Error('duplicate'), { code: '23505', constraint: 'patient_identifiers_lookup_uq' });
+      }
       if (text.includes('has_another_nin')) return { rows: chosen ? [chosen] : [], rowCount: chosen ? 1 : 0 };
       if (/^update identity\.registration_cases/.test(text)) {
         stored = { ...stored, status: 'linked_existing', row_version: '5', resolved_patient_id: values[0], resolved_hid_code: 'HID-QX2K2M' };
@@ -256,6 +279,116 @@ describe('linking a NIN registration to a listed patient', () => {
     expect(at(statements, 'update identity.registration_cases')).toBe(-1);
     expect(at(statements, 'insert into identity.outbox_events')).toBe(-1);
     expect(audit.recordWithClient).not.toHaveBeenCalled();
+    recorded(audit, code);
+  });
+
+  /** The refusal is on record with the case and the patient chosen. */
+  function recorded(audit: { record: jest.Mock }, code: string) {
+    expect(audit.record).toHaveBeenCalledTimes(1);
+    const event = (audit.record.mock.calls as unknown[][])[0]![0] as Record<string, unknown>;
+    expect(event).toMatchObject({ action: 'identity.registration-case.link-existing', resourceType: 'registration-case', resourceId: caseId,
+      outcome: 'denied', actorAccountId: 'account', details: { code, patientId } });
+    expect(event).not.toHaveProperty('patientId');
+  }
+
+  it.each([['before it writes', { ninHeld: true }], ['as it writes', { ninTaken: true }]])(
+    'refuses a NIN a patient already holds, found %s', async (_when, held) => {
+      const { service, statements, audit } = setup({ active: true, has_another_nin: false }, held);
+      const refusal = await service.linkExisting(caseId, input, 'link-key-000000000003', context).catch((error: unknown) => error);
+      expect(refusal).toMatchObject({ code: 'NIN_ALREADY_LINKED' });
+      expect((refusal as { getStatus(): number }).getStatus()).toBe(409);
+      expect(at(statements, 'update identity.registration_cases')).toBe(-1);
+      recorded(audit, 'NIN_ALREADY_LINKED');
+    });
+
+  it.each([
+    ['a case that changed since it was read', {}, { ...input, expectedVersion: 3 }, 412, 'VERSION_CONFLICT'],
+    ['a case with nobody listed', { row: { status: 'pending_new_identity_approval', candidate_count: '0' } }, input, 409, 'CONFLICT'],
+    ['a closed case', { row: { status: 'cancelled', review_idempotency_key: 'another-key-00000001' } }, input, 409, 'CONFLICT'],
+  ])('refuses %s, on record too', async (_which, held, body, status, code) => {
+    const { service, audit } = setup({ active: true, has_another_nin: false }, held);
+    const refusal = await service.linkExisting(caseId, body, 'link-key-000000000004', context).catch((error: unknown) => error);
+    expect((refusal as { getStatus(): number }).getStatus()).toBe(status);
+    recorded(audit, code);
+  });
+
+  it('puts a failure on record nowhere as a refusal', async () => {
+    const { service, audit } = setup({ active: true, has_another_nin: false }, { failure: new Error('connection lost') });
+    await expect(service.linkExisting(caseId, input, 'link-key-000000000005', context)).rejects.toThrow('connection lost');
+    expect(audit.record).not.toHaveBeenCalled();
+  });
+});
+
+describe('closing a NIN registration', () => {
+  const caseId = '7d3b6a52-6f1e-4a8e-9b0c-1d2e3f4a5b6d';
+  const starter = '0b0e0f10-0000-4000-8000-000000000101';
+  const key = 'close-key-0000000001';
+  const input = { expectedVersion: 4, reason: 'The patient left before a decision', purpose: 'healthcare-operations' as const };
+  const context = (accountId: string) => ({ actor: { subject: `synthetic:${accountId}`, accountId, permissions: ['identity.registration.approve'],
+    facility: { organizationId: 'organization' } }, facilityId: 'facility', membershipId: 'membership', correlationId: 'correlation',
+    purposeOfUse: 'healthcare-operations' }) as unknown as DataAccessContext;
+
+  function setup(row: Record<string, unknown> = {}) {
+    const statements: Array<{ sql: string; values: unknown[] }> = [];
+    let stored: Record<string, unknown> = { id: caseId, status: 'review_required', row_version: '4', resolved_patient_id: null,
+      resolved_hid_code: null, candidate_count: '2', created_by_account_id: starter, identity_evidence: 'nin_verified', nin_verified: true,
+      has_contact: false, review_idempotency_key: null, review_request_sha256: null, ...row };
+    const query = jest.fn(async (sql: string, values: unknown[] = []) => {
+      const text = sql.replace(/\s+/g, ' ').trim();
+      statements.push({ sql: text, values });
+      if (/^update identity\.registration_cases/.test(text)) stored = { ...stored, status: 'cancelled', row_version: '5' };
+      return { rows: [stored], rowCount: 1 };
+    });
+    const database = { withTransaction: jest.fn(async (_context: unknown, action: (client: unknown) => unknown) => action({ query })) };
+    const audit = { recordWithClient: jest.fn(async () => undefined), record: jest.fn(async () => undefined) };
+    const service = new NinRegistrationService(database as never, audit as never, {} as never, {} as never, {} as never);
+    return { service, audit, wrote: () => statements.filter(({ sql }) => /^(insert|update)/.test(sql)) };
+  }
+
+  it.each([
+    ['one under review', {}, 'someone-else', 'review_required', 2],
+    ['one under review they started', {}, starter, 'review_required', 2],
+    ['one with nobody listed', { status: 'pending_new_identity_approval', candidate_count: '0' }, starter, 'pending_new_identity_approval', 0],
+  ])('closes %s with a reason, and makes no patient', async (_which, row, account, closedFrom, candidateCount) => {
+    const { service, audit, wrote } = setup(row);
+    const answer = await service.close(caseId, input, key, context(account));
+    expect(answer).toMatchObject({ caseId, status: 'cancelled', version: 5 });
+    expect(answer).not.toHaveProperty('patient');
+    // The case and its event, and nothing else.
+    expect(wrote()).toEqual([
+      { sql: expect.stringMatching(/^update identity\.registration_cases set status = 'cancelled', /), values: [account, 'membership',
+        input.reason, key, requestDigest('identity.registration-case.close', { caseId, input }), caseId] },
+      { sql: expect.stringMatching(/^insert into identity\.registration_case_events .*'cancelled'/), values: [caseId, account, 'membership',
+        'facility', input.reason, JSON.stringify({ closedFrom, candidateCount })] },
+    ]);
+    expect(audit.recordWithClient).toHaveBeenCalledTimes(1);
+    expect(audit.recordWithClient).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      action: 'identity.registration-case.close', resourceId: caseId, outcome: 'success', actorAccountId: account, reason: input.reason,
+      details: { status: 'cancelled', closedFrom, candidateCount } }));
+  });
+
+  it('answers the same request again without a second write', async () => {
+    const closed = { status: 'cancelled', row_version: '5', review_idempotency_key: key };
+    const { service, audit, wrote } = setup({ ...closed, review_request_sha256: requestDigest('identity.registration-case.close', { caseId, input }) });
+    await expect(service.close(caseId, input, key, context(starter))).resolves.toMatchObject({ status: 'cancelled', version: 5 });
+    expect(wrote()).toEqual([]);
+    expect(audit.recordWithClient).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ action: 'identity.registration-case.close.replay' }));
+    const other = setup({ ...closed, review_request_sha256: 'f'.repeat(64) });
+    await expect(other.service.close(caseId, input, key, context(starter))).rejects.toMatchObject({ status: 409 });
+  });
+
+  it.each([
+    ['one somebody decided', { status: 'linked_existing' }, input, 409, 'REGISTRATION_CASE_ALREADY_DECIDED'],
+    ['one already closed', { status: 'cancelled', review_idempotency_key: 'another-key-00000001' }, input, 409, 'REGISTRATION_CASE_ALREADY_DECIDED'],
+    ['one that changed since it was read', {}, { ...input, expectedVersion: 3 }, 412, 'VERSION_CONFLICT'],
+    ['one without a NIN', { identity_evidence: 'none', nin_verified: false }, input, 409, 'REGISTRATION_CASE_HAS_NO_NIN'],
+  ])('refuses %s, and writes nothing', async (_which, row, body, status, code) => {
+    const { service, audit, wrote } = setup(row);
+    const refusal = await service.close(caseId, body, key, context(starter)).catch((error: unknown) => error);
+    expect(refusal).toMatchObject({ code });
+    expect((refusal as { getStatus(): number }).getStatus()).toBe(status);
+    expect(wrote()).toEqual([]);
+    expect(audit.recordWithClient).not.toHaveBeenCalled();
   });
 });
 
@@ -291,7 +424,7 @@ describe('reading a registration under review by its reference (0177)', () => {
         stored = { ...stored, status: 'review_required', row_version: String(Number(stored.row_version) + 1), candidate_count: '2' };
       }
       if (PEOPLE.test(text)) return { rows: people };
-      if (sql.includes('"fullName"')) return { rows: [{ patientId: 'listed', fullName: 'Listed First', dateOfBirth: '1990-03-04' }] };
+      if (sql.includes('"fullName"')) return { rows: [{ patientId: 'listed', fullName: 'Listed First', dateOfBirth: '1990-03-04', active: true }] };
       if (sql.includes('registration.full_name') && !sql.includes('registration.nin_ciphertext')) return { rows: [person] };
       return { rows: [stored] };
     });
@@ -305,15 +438,16 @@ describe('reading a registration under review by its reference (0177)', () => {
   it('gives an approver the person and who started it, beside the patients listed', async () => {
     const { answer, audited } = await read(reader, [write, approve]);
     expect(answer).toMatchObject({ ...shown, gender: 'female', createdByMe: false,
-      candidates: [{ patientId: 'listed', fullName: 'Listed First', dateOfBirth: '1990-03-04' }] });
+      candidatesShown: true, candidateCount: 1, candidates: [{ patientId: 'listed', fullName: 'Listed First', dateOfBirth: '1990-03-04', active: true }] });
     // The audit row says that they were shown, never the details.
     expect(audited.details).toEqual({ status: 'review_required', candidatesShown: true, personShown: true });
   });
 
   it('tells the member who started it that they did, approver or not, and for a case without a NIN', async () => {
-    await expect(read(starter, [write])).resolves.toMatchObject({ answer: { ...shown, createdByMe: true } });
+    await expect(read(starter, [write])).resolves.toMatchObject({ answer: { ...shown, createdByMe: true, candidatesShown: true,
+      candidates: [{ patientId: 'listed' }] } });
     await expect(read(starter, [write, approve], { identity_evidence: 'none', nin_verified: false })).resolves.toMatchObject({
-      answer: { ...shown, createdByMe: true, candidates: [] } });
+      answer: { ...shown, createdByMe: true, candidatesShown: false, candidateCount: 1, candidates: [] } });
   });
 
   it('never tells the desk the sex, which can be the NIN record\'s (Q108)', async () => {
@@ -326,14 +460,23 @@ describe('reading a registration under review by its reference (0177)', () => {
     expect(answer).toMatchObject({ ...shown, gender: 'female', createdByMe: false, candidates: [{ patientId: 'listed' }] });
   });
 
+  it.each([['with a NIN', {}], ['without one', { identity_evidence: 'none', nin_verified: false }]])(
+    'tells another member of the desk that a case %s waits, and who started it', async (_which, row) => {
+      const { answer, statements, audited } = await read(reader, [write], row);
+      expect(answer).toMatchObject({ status: 'review_required', createdByMe: false, createdByMembershipId: membership, createdByName: 'Ada Desk',
+        candidatesShown: false, candidates: [] });
+      for (const field of ['fullName', 'dateOfBirth', 'gender', 'candidateCount']) expect(answer).not.toHaveProperty(field);
+      expect(statements.some((sql) => sql.includes('"fullName"'))).toBe(false);
+      expect(audited.details).toEqual({ status: 'review_required', candidatesShown: false, personShown: false });
+    });
+
   it.each([
-    ['another member of the desk', reader, [write], {}],
     ['an approver, once the case is decided', reader, [write, approve], { status: 'approved_new_identity' }],
     ['the member who started it, once the case is decided', starter, [write], { status: 'approved_new_identity' }],
     ['an approver, when nobody is listed', reader, [write, approve], { status: 'pending_new_identity_approval', candidate_count: '0' }],
   ])('gives %s nothing more than before', async (_who, account, permissions, row) => {
     const { answer, statements, audited } = await read(account, permissions, row);
-    for (const field of fields) expect(answer).not.toHaveProperty(field);
+    for (const field of [...fields, 'candidatesShown']) expect(answer).not.toHaveProperty(field);
     expect(statements.some((sql) => sql.includes('registration.full_name') && !sql.includes('registration.nin_ciphertext'))).toBe(false);
     expect(audited.details).toMatchObject({ personShown: false });
   });

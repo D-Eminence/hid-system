@@ -96,7 +96,8 @@ export const WITHOUT_NIN_MESSAGES = {
   notAwaiting: 'This registration has already been decided.',
   versionConflict: 'This registration has changed. Reload it and try again.',
   notCandidate: 'Choose one of the people listed for this registration.',
-  notWithoutNin: 'This registration has a NIN. Use the approve or link action instead.',
+  notWithoutNin: 'This registration has a NIN. Approve, link or close it instead.',
+  notWithNin: 'This registration has no NIN. Approve, link or reject it instead.',
   statedUnknownRecord: 'This Health ID belongs to an unknown patient record at this facility. Identify that record instead.',
   linkUnknownRecord: 'This record is not identified yet, so it cannot be linked. Identify it first.',
 } as const;
@@ -250,7 +251,7 @@ export class RegistrationWithoutNinService {
     } catch (error) {
       const problem = this.translateReview(error);
       if (problem instanceof DomainProblem) {
-        await this.auditRefusal(context, 'identity.registration.without-nin.review', problem.code, caseId);
+        await this.auditRefusal(context, 'identity.registration.without-nin.review', problem.code, caseId, input.patientId);
       }
       throw problem;
     }
@@ -316,8 +317,8 @@ export class RegistrationWithoutNinService {
     }
   }
 
-  /** A refusal answered before or by the database (whose own audit row rolled back with it). */
-  private auditRefusal(context: DataAccessContext, action: string, code: string, caseId?: string): Promise<void> {
+  /** A refusal answered before or by the database (whose own audit row rolled back with it), with the patient chosen for a link. */
+  private auditRefusal(context: DataAccessContext, action: string, code: string, caseId?: string, patientId?: string): Promise<void> {
     return this.audit.record({
       correlationId: context.correlationId,
       actorType: 'staff',
@@ -331,7 +332,7 @@ export class RegistrationWithoutNinService {
       ...(caseId ? { resourceId: caseId } : {}),
       outcome: 'denied',
       purposeOfUse: context.purposeOfUse,
-      details: { code },
+      details: { code, ...(patientId ? { patientId } : {}) },
     });
   }
 }
