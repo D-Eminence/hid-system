@@ -541,6 +541,15 @@ export const PATIENT_SELF_LAB_QUERY = `with page as materialized (select r.id,
  where g.finished_visit and (g.discussed or not page.gated)) shown on true
  order by shown.sort_key`;
 
+/**
+ * Said once before the page is read, for its transaction only. The query is
+ * some hundred short lookups, each with its table's row-level policies in the
+ * plan, so from a few hundred results on its estimated cost passes the point
+ * where PostgreSQL compiles the plan (jit_above_cost). That compiles thousands
+ * of small functions for each batch, above a second, and saves nothing here.
+ */
+export const PATIENT_LAB_JIT_OFF='set local jit = off';
+
 const SENSITIVE_TEST=new RegExp(SENSITIVE_TEST_SQL_PATTERN,'i');
 const LOINC_SYSTEM=new RegExp(LOINC_SYSTEM_SQL_PATTERN,'i');
 const LOINC_CODES=new Set<string>(SENSITIVE_LOINC_CODES);
@@ -665,6 +674,7 @@ export class PatientResultsService {
     if(auth.patientId!==actor.patientId||auth.accountId!==actor.accountId||auth.subject!==actor.subject||auth.sessionId!==actor.sessionId)
       throw new DomainProblem(403,'PATIENT_ACCESS_DENIED','Patient authorization changed');
     return this.database.withPatientTransaction(auth,request.correlationId,async client=>{
+      await client.query(PATIENT_LAB_JIT_OFF);
       const rows=await readPatientLabPage(client,auth.patientId,cursor);
       const records=rows.slice(0,200);
       await this.audit.recordWithClient(client,{correlationId:request.correlationId,actorType:'patient',actorSubject:auth.subject,
