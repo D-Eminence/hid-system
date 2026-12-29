@@ -92,7 +92,7 @@ export const CHART_LIMITS = Object.freeze({
   recentResults: 10,
   /** Released results being corrected, listed apart (`recentResults.beingCorrected`). */
   resultsBeingCorrected: 10,
-  /** The newest lab requests of the chart, whatever their status, that a result can be matched to (`labRequestId`). */
+  /** The newest lab requests no longer open that a result can be matched to (`labRequestId`), besides the open ones read. */
   resultRequestsRead: 200,
   /** The old records are counted up to this many: their own route lists no more. */
   importedRecords: 50,
@@ -362,12 +362,14 @@ export const OPEN_LAB_REQUESTS_SQL = `select l.id, l.encounter_id as "encounterI
   order by l.created_at desc, l.id desc limit $3`;
 
 /**
- * The chart's own lab requests with their visits, which the ids that Lab gives with a result are checked against: the
- * newest ones whatever their status, those entered in error left out. An older result only has no `labRequestId`.
+ * The chart's own lab requests that are no longer open, with their visits: with the open ones, which are read above, the
+ * ones that Lab's ids of a result are checked against. Every row read costs a consent check, so none is read twice.
+ * Those entered in error are left out. The result of an older request only has no `labRequestId`.
  */
 export const RESULT_REQUESTS_SQL = `select l.id, l.encounter_id as "encounterId"
   from ehr.lab_requests l
-  where l.patient_id = any(${chartRecordIds(1)}) and l.facility_id = $2 and l.status <> 'entered_in_error'
+  where l.patient_id = any(${chartRecordIds(1)}) and l.facility_id = $2
+    and l.status not in ('active', 'on_hold', 'entered_in_error')
     and ${VISIT_NOT_IN_ERROR('l')}
   order by l.created_at desc, l.id desc limit $3`;
 
@@ -583,7 +585,7 @@ export class ChartSummaryService {
     const requests = await client.query<{ id: string; encounterId: string }>(linkedSql(RESULT_REQUESTS_SQL, linked),
       [patientId, facilityId, CHART_LIMITS.resultRequestsRead]);
     return { sections: value, sourcePatientIds, routeReturns, requestVisits: new Map(
-      requests.rows.map((row) => [row.id, row.encounterId])) };
+      [...value.openLabRequests.items, ...requests.rows].map((row) => [row.id, row.encounterId])) };
   }
 
   /** The counts of older history, or undefined where the row policy does not let this reader see the old records. */
@@ -725,12 +727,15 @@ function releasedResult(record: Record<string, unknown>, chartPatientId: string,
 
 /**
  * Whether Lab marked the row as a result being corrected, or it only looks
- * so: any mark but false, or the version text of a pending correction. The
- * safe side, since a row in `items` reads as an ordinary released result.
+ * so: any mark but false, its words, or the version text of a pending
+ * correction. An ordinary row has no `releasedInError` at all. The safe side,
+ * since a row in `items` reads as an ordinary released result.
  */
 function looksMarked(record: Record<string, unknown>): boolean {
-  const marks = [(record.fields as Record<string, unknown> | undefined)?.correctionPending, record.correctionPending];
-  return marks.some((mark) => mark !== undefined && mark !== null && mark !== false)
+  const fields = record.fields as Record<string, unknown> | undefined;
+  return [fields, record].some((row) => [row?.correctionPending, row?.releasedInError]
+    .some((mark) => mark !== undefined && mark !== null && mark !== false))
+    || (typeof fields?.status === 'string' && /\bcorrecting\b/i.test(fields.status))
     || (typeof record.version === 'string' && record.version.includes(':pending:'));
 }
 

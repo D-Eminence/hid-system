@@ -123,6 +123,7 @@ export async function chartSummaryRuntimeChecks({ admin, connect, password }) {
       [30, { ...week, updated_at: daysAgo(6) }, 'not_received', false, 'prescribed'],
       [30, { ...week, starts_on: addLength(today, 5, 'day') }, 'not_received', false, 'prescribed'],
       [30, { duration_value: 4, duration_unit: 'week' }, 'not_received', true, 'prescribed'],
+      [20, { duration_value: 4, duration_unit: 'week' }, 'not_received', false, 'prescribed'],
       [30, { duration_value: 2, duration_unit: 'month' }, 'not_received', false, 'prescribed'],
       [400, { ...week, refills_allowed: 0 }, 'not_received', true, 'prescribed'],
       [400, { ...week, refills_allowed: 2 }, 'not_received', null, null],
@@ -268,10 +269,11 @@ export async function chartSummaryRuntimeChecks({ admin, connect, password }) {
     await seed(() => oldRecords(3, 47, CHART));
     const fifty = (await chart(CHART)).answer.sections.importedRecords;
     assert.deepEqual([fifty.count, fifty.more], [50, false]);
-    await seed(() => oldRecords(50, 1, CHART));
+    // Five more than the fifty that are counted: the newest is still the newest of all.
+    await seed(() => oldRecords(50, 5, CHART));
     const more = (await chart(CHART)).answer.sections.importedRecords;
     assert.deepEqual([more.count, more.more, more.newestAt.toISOString()], [50, true, '2025-09-12T08:00:00.000Z']);
-    return { oldRecords: 51, paperVisits: paper.length };
+    return { oldRecords: 55, paperVisits: paper.length };
   };
 
   try {

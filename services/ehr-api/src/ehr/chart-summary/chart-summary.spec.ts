@@ -923,13 +923,21 @@ describe('Chart summary: the lab request and visit that a result answers', () =>
     expect(noResults.queries.some((query) => query.sql === ownRecordOnly(RESULT_REQUESTS_SQL))).toBe(false);
   });
 
-  it('reads the requests of a linked record too, whatever their status but entered in error', async () => {
+  it('takes the open requests from the list just read, and reads only the others for it', async () => {
+    const open = { ...labRequest, id: at(103), encounterId: at(203) };
+    const { orders } = await read([row(1, { sourceEhrOrderId: at(103), sourceEncounterId: at(203) }),
+      row(2, { sourceEhrOrderId: at(101), sourceEncounterId: at(201) })], { rows: { labRequests: [open] } });
+    expect(orders).toEqual([[at(2), at(101), at(201)], [at(1), at(103), at(203)]]);
+    // Every row read costs a consent check, so the open ones are not read a second time.
+    expect(RESULT_REQUESTS_SQL).toContain("l.status not in ('active', 'on_hold', 'entered_in_error')");
+  });
+
+  it('reads the requests of a linked record too, but none entered in error', async () => {
     const source = '123e4567-e89b-42d3-a456-426614174301';
     const { orders, queries } = await read([row(1, { sourceEhrOrderId: at(101), sourceEncounterId: at(201), fromMergedRecord: true })],
       { sourcePatientIds: [source] });
     expect(orders).toEqual([[at(1), at(101), at(201)]]);
     expect(queries.map((query) => query.sql)).toContain(RESULT_REQUESTS_SQL);
-    expect(RESULT_REQUESTS_SQL).toContain("l.status <> 'entered_in_error'");
     expect(RESULT_REQUESTS_SQL).toContain("e.status = 'entered_in_error'");
   });
 });
@@ -981,6 +989,10 @@ describe('Chart summary: released results being corrected (recentResults.beingCo
       { records: [result(at(2), '2026-11-17T10:00:00Z')], nextCursor: null }];
     const { section } = await recentResults(async (cursor) => pages[cursor ? 1 : 0]!);
     expect(section).toEqual({ items: [expect.objectContaining({ id: at(2) })], more: false, complete: true });
+    // The other order: the last page confirms, the first one did not.
+    const other = [{ ...pages[1]!, nextCursor: at(2) }, { ...pages[0]!, nextCursor: null }];
+    expect((await recentResults(async (cursor) => other[cursor ? 1 : 0]!)).section)
+      .toEqual({ items: [expect.objectContaining({ id: at(2) })], more: false, complete: true });
   });
 
   it('keeps a row that looks marked out of the released results, whoever sent it and whatever it carries', async () => {
@@ -989,12 +1001,16 @@ describe('Chart summary: released results being corrected (recentResults.beingCo
       { ...marked(2, '2026-11-18T10:00:00Z'), fields: { numericValue: '5.2' } },
       { ...marked(3, '2026-11-18T10:00:00Z'), version: '1:release', fields: { numericValue: '5.3' }, correctionPending: true },
       marked(4, '2026-11-18T10:00:00Z', { version: '1:release' }, { correctionPending: 'yes', numericValue: '5.4' }),
+      { ...result(at(6), '2026-11-18T10:00:00Z'), fields: { numericValue: '5.1', releasedInError: true } },
+      { ...result(at(7), '2026-11-18T10:00:00Z'), fields: { numericValue: '5.2' }, releasedInError: 'yes' },
+      { ...result(at(8), '2026-11-18T10:00:00Z'), fields: { numericValue: '5.3', status: 'The lab is correcting this result.' } },
     ];
-    const plain = { ...result(at(5), '2026-11-18T09:00:00Z'), fields: { numericValue: '4.0', correctionPending: false } };
+    const plain = { ...result(at(5), '2026-11-18T09:00:00Z'), fields: { numericValue: '4.0', correctionPending: false,
+      releasedInError: false } };
     for (const corrections of ['marked', undefined]) {
       const { section } = await recentResults(page([...odd, plain], { corrections }));
       expect(section?.items.map((item) => item.id)).toEqual([at(5)]);
-      expect(section?.beingCorrected?.items.length).toBe(corrections ? 4 : undefined);
+      expect(section?.beingCorrected?.items.length).toBe(corrections ? 7 : undefined);
       expect(JSON.stringify(section)).not.toMatch(/5\.[1-4]|mmol/);
     }
     // Lab did not say whether the released version was in error: the row says nothing about it.
@@ -1012,6 +1028,9 @@ describe('Chart summary: released results being corrected (recentResults.beingCo
     expect(many?.beingCorrected?.items.map((item) => item.lastReleasedAt)).toEqual(
       Array.from({ length: 10 }, (_, n) => day(11 - n)));
     expect(many?.beingCorrected?.more).toBe(true);
+    // Exactly ten: all of them are shown.
+    const ten = (await recentResults(page(Array.from({ length: 10 }, (_, n) => marked(n, day(n + 1)))))).section;
+    expect([ten?.beingCorrected?.items.length, ten?.beingCorrected?.more]).toEqual([10, false]);
   });
 
   it('says there may be more when not every page was read, and asks each page for the marks', async () => {
@@ -1057,10 +1076,12 @@ describe('Chart summary: one time limit for all calls to the laboratory', () => 
   /** The chart of `count` lab requests over the real clients; `results` and `progress` play lab-api, call by call. */
   const read = async (count: number, results: (cursor: string | null) => Reply, progress: (ids: string[]) => Reply) => {
     const signals: AbortSignal[] = [];
+    const pageUrls: URL[] = [];
     jest.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
       const url = new URL(String(input));
       const signal = init!.signal!;
       signals.push(signal);
+      if (!url.pathname.endsWith('/progress')) pageUrls.push(url);
       const reply = url.pathname.endsWith('/progress')
         ? progress((JSON.parse(String(init!.body)) as { sourceEhrOrderIds: string[] }).sourceEhrOrderIds)
         : results(url.searchParams.get('cursor'));
@@ -1080,7 +1101,7 @@ describe('Chart summary: one time limit for all calls to the laboratory', () => 
     const answer = await reading;
     // Nothing runs on: no timer, and every call that was not answered is cut off.
     expect(jest.getTimerCount()).toBe(0);
-    return { answer, took, signals, results: answer.sections.recentResults, requests: answer.sections.openLabRequests! };
+    return { answer, took, signals, pageUrls, results: answer.sections.recentResults, requests: answer.sections.openLabRequests! };
   };
   const answered = (after: number) => (ids: string[]): Reply => ({ after, body: progressOf(ids) });
   const statuses = (requests: { items: { ownProgress: { status: string } }[] }) =>
@@ -1118,8 +1139,12 @@ describe('Chart summary: one time limit for all calls to the laboratory', () => 
   });
 
   it('shows everything from a laboratory that answers in four seconds', async () => {
-    const { answer, took, results, requests } = await read(150, () => ({ after: 4_000, body: page(1, null) }), answered(4_000));
+    const { answer, took, pageUrls, results, requests } = await read(150, () => ({ after: 4_000, body: page(1, null) }),
+      answered(4_000));
     expect(took).toBe(4_000);
+    // The real client asks for the results being corrected.
+    expect(pageUrls.map((url) => [url.pathname, url.searchParams.get('corrections')])).toEqual([
+      [`/api/v1/lab/internal/patients/${patientId}/released-results`, 'marked']]);
     expect(results).toMatchObject({ items: [{ id: at(1) }], more: false, complete: true });
     expect(statuses(requests)).toEqual(['received']);
     expect(answer.leftOut).toEqual([]);
@@ -1175,6 +1200,16 @@ describe('Chart summary: lab requests still waiting, and those with results back
     // The same shape as the waiting ones.
     expect(Object.keys(section.finished.items[0]!).sort()).toEqual(Object.keys(section.items[0]!).sort());
     expect(progress.lab).toHaveBeenCalledTimes(1);
+  });
+
+  it('sorts those done elsewhere by when the other laboratory sent them back, and shows five as all of five', async () => {
+    const sent = ['2026-11-10T08:00:00Z', '2026-11-19T08:00:00Z'];
+    const { section } = await read(requests(2), () => none, { routes: (_patient, ids) => ids.map((id, n) =>
+      ({ order_id: id, summary: route({ completedAt: sent[n] }) })) });
+    // The older request was sent back later.
+    expect(places(section.finished.items)).toEqual([1, 0]);
+    const five = await read(requests(5), () => own('results_ready'));
+    expect([five.section.finished.items.length, five.section.finished.count, five.section.finished.more]).toEqual([5, 5, false]);
   });
 
   it('answers at most fifty waiting, newest first, and says when there are more', async () => {
