@@ -1883,9 +1883,10 @@ limits above still apply to the answer it becomes. The staff chat location is
 nested in the gateway's `^~ /api/v1/ehr/` location, because that location
 stops nginx from looking at regex locations outside it. Its history and source
 routes stay on the ordinary EHR proxy. A failed turn is still a 503: ehr-api
-answers `PATIENT_CHAT_UNAVAILABLE`, which reaches the browser as ehr-api wrote
-it (the gateway passes ehr-api's own 503s through: "What the website gets",
-under Q108). Only when ehr-api is down or past the gateway's read timeout does
+answers `PATIENT_CHAT_UNAVAILABLE` (or, for the patient,
+`PATIENT_TIME_LIMIT_REACHED`: "A patient's own request that outlives its
+permission"), which reaches the browser as ehr-api wrote it (the gateway
+passes ehr-api's own 503s through: "What the website gets", under Q108). Only when ehr-api is down or past the gateway's read timeout does
 the browser get the gateway's own `503 UPSTREAM_UNAVAILABLE`. ehr-api logs only
 the category (for example `timeout`, `model_answer_cut_off`,
 `model_request_failed` with the provider's status), the audience and the correlation ID, never the question, record text,
@@ -7312,7 +7313,8 @@ chat, `= /api/v1/ehr/me/chat` and Billing's seven `^~ /api/v1/commercial/...`
 locations) sets `error_page 502 504 = @upstream_unavailable` instead, so
 ehr-api's own `503` passes through with its own code and body
 (`APPOINTMENTS_NOT_AVAILABLE`, `ED_BOARD_NOT_AVAILABLE`,
-`PATIENT_CHAT_DISABLED`, `PATIENT_CHAT_UNAVAILABLE`, `BILLING_UNAVAILABLE`,
+`PATIENT_CHAT_DISABLED`, `PATIENT_CHAT_UNAVAILABLE`,
+`PATIENT_TIME_LIMIT_REACHED`, `BILLING_UNAVAILABLE`,
 `DEPENDENCY_UNAVAILABLE`, `PLATFORM_CONTROL_UNAVAILABLE`,
 `PLATFORM_MAINTENANCE`, ...). Any `502` or `504` there still becomes `503
 UPSTREAM_UNAVAILABLE`: nginx's own (ehr-api down, refusing connections or past
@@ -17119,17 +17121,30 @@ the finished-visit rule holds from when lab-api is new.
 
 ### A patient's own request that outlives its permission
 
-Identity gives a patient's own request up to 30 s. ehr-api and lab-api ask
-the database once more at the end of each patient transaction, on every
-patient route, whether that time and the session still hold. If not, the
-transaction is rolled back: nothing it read is sent and nothing is saved.
+Identity gives each authorization of a patient's own request up to 30 s; a
+chat turn asks for a new one before each of its steps. ehr-api and lab-api ask
+the database once more at the end of each patient transaction whether that
+time and the session still hold. If not, the transaction is rolled back:
+nothing it read is sent and nothing is saved.
 
-- 503 `PATIENT_TIME_LIMIT_REACHED` when the time has run out. Show it as
-  "can't be shown right now", never as an empty or a shorter list. Asking
-  again is safe.
+- 503 `PATIENT_TIME_LIMIT_REACHED` when the time has run out. Behind the
+  gateway only `POST /ehr/me/chat` can bring this code: on the other routes
+  the gateway's own 30 s end first, and the answer is 503
+  `UPSTREAM_UNAVAILABLE`. Show both as "can't be shown right now", never as an
+  empty or a shorter list. Asking again is safe.
 - 401 `AUTHENTICATION_REQUIRED` when the session ended, or was renewed
-  meanwhile (a renewal ends the old session): the answer of any ended
-  session.
+  meanwhile (a renewal ends the old session): the same 401 that the ehr-api
+  and lab-api guards give an ended session.
+- A statement of the route's own may notice the end first, in the moment
+  before it runs, and then the route's own refusal is the answer: 403
+  `PATIENT_SESSION_REQUIRED` (orders, appointments), 403
+  `PATIENT_ACCESS_DENIED` (saving health details, a chat question), 404
+  `ATTACHMENT_NOT_FOUND` (a document's download), 503
+  `PATIENT_CHAT_UNAVAILABLE` (a chat question) or 500 `INTERNAL_ERROR` (the
+  chat's history). Nothing is sent or saved then either. Asking again gives
+  the 401.
+- When Lab is the slow one, the chat answers as in "What the patient chat
+  gets".
 
 ### What the patient chat gets
 
