@@ -674,7 +674,7 @@ would drop them, and 0180's four commands with them.
 - **To check or repair,** use this release's own: `bootstrap-database-roles.mjs --verify-only` fails and names the first
   function whose grant is missing, and the bootstrap itself puts them all back.
 - **Apply both 0179 and 0180 before any bootstrap with this file.** Between the two it stops at 0180's first function
-  (`function lab.patient_self_result_gates(uuid, uuid[]) does not exist`) and rolls back, so the grants stay as they were.
+  (`function lab.patient_self_result_gates(uuid, uuid[], uuid[]) does not exist`) and rolls back, so the grants stay as they were.
 
 **The hold.** From its lock step to commit 0179 holds `lab.result_verifications` at ACCESS EXCLUSIVE (Lab checks and
 releases, execution reads and history, released results for an order, both chats' Lab queries and the routed
@@ -821,24 +821,23 @@ select count(*) = 0 as would_pass, coalesce(string_agg(what, '; ' order by what)
 do not sign: put the code back, or have 0180's list reviewed and changed, and ask again. It says nothing about 0180's
 other checks, which the dry run makes. Record the time and the answer in the schema declaration's evidence.
 
-**The patient's page, in the declaration** (the clinical owner's call S2, 4 December 2026: ship as built). 0180's header, "Stated
-limits", has the measurements. The schema declaration states them in these words:
+**The patient's page, in the declaration.** 0180's header, "LAB-API'S PAGES" and "Stated limits", has the measurements.
+The schema declaration states them in these words:
 
-> With 0180, lab-api gates each candidate result of the patient's Lab page in the database, and the page is slower
-> than before. Measured on databases owned by a NOSUPERUSER NOBYPASSRLS owner (median of three, tables analysed),
-> page 1 took 1.44 s at 215 released results (0.78 s before 0180), 1.85 s at 615 (2.26 s before) and 3.23 s at 2,015
-> (7.58 s before) when about 1 result in 20 is gated; and, when nine in ten are unmarked sensitive results, 4.6 s at
-> 615 (0.6 s before) and 18.3 s at 2,015 (1.9 s before). At about 2,000 released results of which about 90% are
-> unmarked sensitive ones, page 1 takes longer than ehr-api's 10 s Lab timeout, and ehr-api treats Lab as unavailable.
-> For that patient, if any of the last 10 chat exchanges of the past 30 days is bound to a Lab result, ehr-api's chat
-> history answers 503 `CHAT_HISTORY_SOURCE_UNAVAILABLE`, so every chat question and the history view fail until those
-> exchanges age out or the patient clears the chat; without such exchanges, each chat turn waits up to 10 s on each
-> evidence read that asks Lab and answers without Lab results. A lab-api image deployed ahead of 0180 has the same
-> effect. It fails safe: nothing is shown too early. At realistic sizes (615 results, 90% sensitive: page 1 about
-> 4.6 s) it works, slower than before. It ships as built because what the gate is for, that a clinician
-> discusses such a result first, outweighs the latency. A precomputed visibility marker per result, kept by the mark, withdraw, release and visit-completion paths,
-> is the lane D follow-up that lets the patient query read an index instead of gating each candidate; an ehr-api
-> change that hides Lab-bound exchanges while Lab is unavailable, instead of refusing them, is another.
+> With 0180, lab-api gates each candidate result of the patient's Lab page in the database, and the page is faster than
+> the live one in every case measured. Measured on 29 December 2026 through lab-api's own code, beside the live page on
+> the same machine with the same fictional patients, on databases owned by a NOSUPERUSER NOBYPASSRLS owner (median of
+> three rounds, tables analysed), page 1 took 1.1 s (2.4 s live) at 215 released results, 1.1 s (6.5 s live) at 615 and
+> 1.3 s (stopped at 15 s live) at 2,015 when about 1 result in 20 is an unmarked sensitive one; and, when nine in ten
+> are, 0.4 s (1.1 s live), 1.0 s (2.6 s live) and 3.1 s (8.2 s live). The clinician's list of results to mark took 1.9
+> to 2.3 s for its first page at 215 results and 3.1 to 4.8 s at 2,015. No case measured comes near ehr-api's 10 s Lab
+> timeout for a page or lab-api's 15 s for a statement. Should one, or should Lab be down, ehr-api treats Lab as
+> unavailable. For that patient, if any of the last 10 chat exchanges of the past 30 days is bound to a Lab result,
+> ehr-api's chat history answers 503 `CHAT_HISTORY_SOURCE_UNAVAILABLE`, so every chat question and the history view
+> fail until those exchanges age out, the patient clears the chat or Lab answers again; without such exchanges, each
+> chat turn waits up to 10 s on each evidence read that asks Lab and answers without Lab results. A lab-api image
+> deployed ahead of 0180 has the same effect. It fails safe: nothing is shown too early. An ehr-api change that hides
+> Lab-bound exchanges while Lab is unavailable, instead of refusing them, is a lane D follow-up.
 
 **The hold.** From its lock step to commit 0180 holds `lab.work_items` at ACCESS EXCLUSIVE (every Lab statement whose
 row-level security joins it waits: Lab work from acceptance to release, released results for an order, both chats'
@@ -892,8 +891,9 @@ speak with the patient about them.
   type, so the list on the patient's chart does not offer the result. The doctor sees it on the order's screen and can
   speak with the patient about it from there. Such a result held for any other reason (the test, the critical flag, or
   what the report itself says) is offered on the patient's chart like the others.
-- Any held result of a patient whose list of results to mark does not load: with a very long history, most of it
-  corrected, the list can take longer than 15 seconds and then answers 503 `LAB_SERVICE_UNAVAILABLE`, on every try.
+- Any held result of a patient whose list of results to mark does not load (503 `LAB_SERVICE_UNAVAILABLE`): Lab is
+  down, or the list took longer than 15 seconds, which no history measured comes near. The results are still held;
+  nothing was lost. Try again, and tell us if it stays so.
 
 **Known limits.** "Critical" means the flag the laboratory person picked for the result. Nothing compares the value with
 a limit: a critical value recorded with another flag is shown like an ordinary one, and a result flagged critical by

@@ -292,6 +292,16 @@
 --    Suite cases: the undo's rows name no member, and the gate
 --    then hides the result; a staff row with a null actor is refused; a
 --    system row that is a mark, or has another reason code, is refused.
+-- 10. Speed (29 December 2026; the backend review of #466, point 3). Section
+--    3b writes lab.context_allows and lab.work_item_allows (0086), which the
+--    Lab tables' policies ask for each row, in PL/pgSQL with the same
+--    expression: PostgreSQL then plans the consent gate once in a transaction,
+--    not again for each row. The plan is kept, never an answer: a grant or a
+--    membership ended by another session in the middle of a transaction closes
+--    the next row, as before. lab.patient_self_result_gates takes a third
+--    argument, the ids lab-api holds back, and answers no row for one of them
+--    without an active mark, so its visit is not read. lab-api reads the list
+--    without JIT, as it reads the patient's page.
 -- And, from the shared sections: a NOWAIT lock step at the start (Locks),
 -- the print of order_routes_command_read moved under it (section 1b), a
 -- one-transaction guard (as 0166), and the undo the note and the addendum
@@ -412,7 +422,7 @@
 --      no EXECUTE for any role) and its trigger
 --      patient_merges_withdraw_lab_marks on identity.patient_merges (after an
 --      update of status from 'merged' to 'undone'): D-C's withdrawals.
---    lab.patient_self_result_gates(patient, result ids) (sql, stable,
+--    lab.patient_self_result_gates(patient, result ids, held ids) (sql, stable,
 --      SECURITY DEFINER, EXECUTE for hid_lab_runtime and
 --      hid_schema_test_runtime): in a patient-self session for that patient
 --      only (else no row), one row per released result of the patient among
@@ -423,7 +433,8 @@
 --      inlined, so a gate over every result of the patient ran in full on
 --      every page). For any set of ids it answers exactly the rows the gate
 --      over every result answered for those ids (the suite compares the
---      two).
+--      two), but for the held ids without an active mark, which get no row
+--      (CHANGES 10): lab-api would not show them whatever their visit.
 --    lab.record_result_discussion(patient, result, version, idempotency
 --      key, request sha256) and lab.withdraw_result_discussion(patient,
 --      result, version, reason code, reason, idempotency key, request
@@ -517,6 +528,9 @@
 --      same order as #177's whole list (the suite walks it in pages of 1, 3
 --      and 200 against a copy of that list). The sensitive and critical gate
 --      stays lab-api's (D-G), over the pages.
+-- S3b lab.context_allows and lab.work_item_allows, in PL/pgSQL (CHANGES 10):
+--    the same arguments, answer, attributes, owner and grants. The undo and
+--    the removal below leave them so.
 -- S4 Permission lab.result.discuss (D-A), a plain insert, active, for roles
 --    doctor and clinician (CHANGES 6), with three system audit rows
 --    (correlation id 0180-lab-result-discussions, source system hid-0180).
@@ -659,121 +673,84 @@
 -- tried again (each 100 ms), which is the wait the lock step is for;
 -- nothing queued behind 0180 while it waited. The release plan quotes the
 -- dry run's hold at release.
--- LAB-API'S PAGES (call S2), beside the hold. lab-api's patient page
--- runs the gate for its own candidates only: each statement takes the next
--- batch of results after the cursor (225 first, then sized by what the last
--- batch let through, 32-1,608), gates those ids once and keeps what it lets
--- through, until the page has its 201 rows or the results run out
--- (readPatientLabPage). The clinician's list reads 200 rows a page and
--- returns the gated ones. Measured as hid_lab_runtime in the patient's
--- session (the page) or a doctor's (the list), on databases owned by a
--- NOSUPERUSER NOBYPASSRLS owner, for one patient with 215, 615 and 2,015
--- released results (3 December 2026), against the same page at ab3c698e,
--- in ms; page 1 is the median of three runs; the snapshot is the patient
--- chat's read, up to 10 pages (their count in brackets):
--- | Results | Gate,   | Page 1            | Snapshot                       |
--- |         | 201 ids | this / ab3c698e   | this / ab3c698e                |
--- Analysed:
--- | 215     | 643     | 1,442 / 784       | 1,476 (1) / 1,199 (2)          |
--- | 615     | 670     | 1,848 / 2,262     | 5,264 (3) / 5,746 (3)          |
--- | 2,015   | 627     | 3,228 / 7,584     | 30,367 (10) / 57,562 (10)      |
--- Never analysed (the fixtures loaded in the measuring transaction):
--- | 215     | 640     | 1,475 / 808       | 1,461 (1) / 1,295 (2)          |
--- | 615     | 624     | 1,747 / 103,325   | 5,094 (3) / 257,940 (3)        |
--- | 2,015   | 677     | 2,681 / 7,320     | 26,112 (10) / 52,202 (10)      |
--- Page 1 is one statement at every size. Every page gives exactly the rows
--- of a reference statement that gates every result of the patient at once,
--- compared page by page at each size analysed and at 215 never analysed,
--- and at 215 and 2,015 also with marks and withdrawals (63 events at
--- 2,015). In these fixtures about 1 result in 20 is gated. The target, the page within 1.5 times
--- ab3c698e's, holds at 615 and 2,015 results, not at 215 (1.84 times):
--- there the gate for 201 ids alone, about 0.63 s (about 3 ms an id), is
--- most of ab3c698e's whole page (shipped so: STATED LIMITS, below). The
--- clinician's list, its first page (8 gated results among the 200 read) and every
--- page, in ms:
--- | Results | Analysed: first / all (pages)  | Never analysed: first / all  |
--- | 215     | 1,973 / 2,272 (2)              | 1,928 / 2,254 (2)            |
--- | 615     | 2,325 / 7,827 (4)              | 2,407 / 8,003 (4)            |
--- | 2,015   | 4,260 / 42,880 (11)            | 3,892 / 42,311 (11)          |
--- Its longest page took 4.4 s (2,015, analysed); the target was well under
--- 15 s.
--- A patient whose results are mostly sensitive (the re-review of 4
--- December: the chronic patient this feature is for) is far slower. Each
--- gated, unmarked candidate is gated in full (its visit read) and then
--- hidden, so a page takes many candidates. Measured the same way on this
--- tree (4 December; the gate and the page as above), with every second
--- result ("50%") or nine in ten ("90%") an unmarked "HIV 1 RNA viral load",
--- in ms (page 1: median of three, its statements in brackets; snapshot:
--- its pages in brackets):
--- | Results, sensitive | Page 1: this / ab3c698e | Snapshot: this / ab3c698e |
--- Analysed:
--- | 615, 50%           | 3,739 (2) / 1,393       | 5,316 (2) / 2,430 (2)     |
--- | 615, 90%           | 4,559 (2) / 623         | 4,636 (1) / 624 (1)       |
--- | 2,015, 50%         | 6,745 (2) / 4,359       | 32,440 (5) / 21,143 (6)   |
--- | 2,015, 90%         | 18,316 (3) / 1,906      | 18,200 (1) / 3,408 (2)    |
--- Never analysed:
--- | 615, 50%           | 3,910 (2) / 54,883      | 5,352 (2) / 86,613 (2)    |
--- | 615, 90%           | 4,767 (2) / 11,458      | 4,610 (1) / 11,275 (1)    |
--- | 2,015, 50%         | 5,458 (2) / 4,530       | 25,684 (5) / 20,058 (6)   |
--- | 2,015, 90%         | 16,726 (3) / 2,055      | 16,740 (1) / 3,376 (2)    |
--- Analysed, the target is missed by 1.55 to 9.6 times. At 2,015 results, 90%
--- sensitive, page 1 is three statements of 225, 1,608 and 180 candidates
--- (3.2, 12.2 and 3.0 s; the second near lab-api's 15 s statement timeout,
--- createPool in its database.service.ts). ehr-api's Lab call times out at 10 s
--- (ehr-api's integrations/lab-api.service.ts:11), and ehr-api then marks Lab
--- unavailable and leaves out every Lab result (patient-evidence.service.ts:
--- 79-91), the marked ones too, where ab3c698e's query answers in about 2 s.
--- More than the Lab results fail (the backend review of #404, S4): see
+-- LAB-API'S PAGES (call S2), beside the hold. lab-api's patient page runs the
+-- gate for its own candidates only: each statement takes the next batch of
+-- results after the cursor (225 first, then sized by what the last batch let
+-- through, 32-1,608), gates those ids once and keeps what it lets through,
+-- until the page has its 201 rows or the results run out (readPatientLabPage).
+-- The clinician's list reads 200 rows a page and returns the gated ones.
+-- Measured on 29 December 2026 with CHANGES 10, through lab-api's own code
+-- signed in as hid_lab_api_runtime, on a database owned by a NOSUPERUSER
+-- NOBYPASSRLS owner, analysed, beside the live page (staging 8bdcbf4b on
+-- 0001-0177) on a database of its own with the same fictional patients, in
+-- alternating rounds on the same machine: one patient for each case, with 215,
+-- 615 and 2,015 released results, 1 in 10 of them corrected, or 9 in 10 (four
+-- corrections each) in the last two; "held" is the share of unmarked "HIV 1
+-- RNA viral load" results. Page 1, the patient chat's whole read (up to 10
+-- pages) and the list's first page; the median of three rounds, in ms; no
+-- HTTP, identity-api or ehr-api time:
+-- |                    | Page 1          | Chat's read           | List  |
+-- | Results, held      | this / live     | this / live           | this  |
+-- | 215, 5%            | 1,050 / 2,447   | 1,146 (2) / 3,549     | 2,262 |
+-- | 215, 50%           | 699 / 1,767     | 705 (1) / 1,777       | 2,093 |
+-- | 215, 90%           | 358 / 1,117     | 357 (1) / 1,120       | 1,902 |
+-- | 615, 5%            | 1,125 / 6,470   | 3,232 (3) / 15,644    | 2,525 |
+-- | 615, 50%           | 1,520 / 4,449   | 2,225 (2) / 7,621     | 2,292 |
+-- | 615, 90%           | 977 / 2,591     | 963 (1) / 2,601       | 2,150 |
+-- | 2,015, 5%          | 1,271 / >15,000 | 12,147 (10) / >15,000 | 3,475 |
+-- | 2,015, 50%         | 1,689 / 14,247  | 8,892 (6) / 66,355    | 3,226 |
+-- | 2,015, 90%         | 3,132 / 8,187   | 3,500 (2) / 14,866    | 3,056 |
+-- | 615, 5%, 9 in 10   | 1,220 / 7,348   | 3,476 (3) / 17,285    | 3,254 |
+-- | 2,015, 5%, 9 in 10 | 1,365 / >15,000 | 12,846 (10) / >15,000 | 4,789 |
+-- (The chat's pages of this file are in brackets.) Where live says >15,000 it
+-- reached lab-api's 15 s statement timeout and gave no page at all. In the
+-- other cases page 1 takes 2.3 to 8.4 times as long on the live page as here.
+-- The longest page 1 in any round here took 3.3 s, the longest first page of
+-- the list 4.8 s.
+-- Every page gives exactly the rows of a reference statement that gates every
+-- result of the patient at once, compared page by page at each size, analysed
+-- and never analysed, with marks and withdrawals (December 2026). And CHANGES
+-- 10 changed no row that is shown or offered: compared with this file before
+-- it on 1,651 fictional results in 1,244 mixes (29 kinds of hold, each with 7
+-- mark states, joined and separated records, routed results), under a
+-- superuser and a NOSUPERUSER NOBYPASSRLS owner.
 -- STATED LIMITS.
--- STATED LIMITS (call S2, 4 December 2026: ship as built, with the
--- measured numbers in the release declaration; RELEASE, below):
--- - The patient's page is slower than ab3c698e's except at 615 and 2,015
---   results with few gated: page 1 at 215 results 1.44 s against 0.78 s
---   (1.84 times), and for a patient whose results are mostly unmarked
---   sensitive ones 1.55 to 9.6 times (615 results, 90% sensitive: 4.6 s
---   against 0.6 s; 2,015 results, 90%: 18.3 s against 1.9 s).
--- - At about 2,000 released results of which about 90% are unmarked
---   sensitive ones, page 1 takes longer than ehr-api's 10 s Lab timeout
---   (integrations/lab-api.service.ts:11), and ehr-api treats Lab as
---   unavailable (patient-evidence.service.ts:79-91). For that patient this
---   is more than "no Lab result" (the backend review of #404, S4, checked
---   against ehr-api's code at this branch):
---   - when the Lab page fails, PatientChatHistoryService.readCurrent throws
---     503 CHAT_HISTORY_SOURCE_UNAVAILABLE if any of the last 10 exchanges of
---     the past 30 days is bound to a lab_result
+-- - The patient's page costs about 2 to 4 ms for each result it gates, so its
+--   time follows the results read, not only those shown: 0.4 to 1.1 s for page
+--   1 at 215 results, 1.0 to 1.5 s at 615 and 1.3 to 3.1 s at 2,015 (LAB-API'S
+--   PAGES, above). No case measured comes near ehr-api's 10 s for a page.
+-- - Where a page did take longer than ehr-api's 10 s Lab timeout
+--   (integrations/lab-api.service.ts:11; each page has its own 10 s), or Lab
+--   is down, ehr-api treats Lab as unavailable and leaves out every Lab
+--   result, the marked ones too (patient-evidence.service.ts:79-91). That is
+--   more than "no Lab result" (the backend review of #404, S4):
+--   - PatientChatHistoryService.readCurrent throws 503
+--     CHAT_HISTORY_SOURCE_UNAVAILABLE if any of the last 10 exchanges of the
+--     past 30 days is bound to a lab_result
 --     (patient-chat-history.service.ts:135-141). Every chat turn reads its
---     history first (patient-chat.service.ts:86-87, context(), :150-160),
---     and the history view reads it too (read(), :93-100;
+--     history first (patient-chat.service.ts:86-87, context(), :150-160), and
+--     the history view reads it too (read(), :93-100;
 --     patient-records.controller.ts:30). So every chat question and the
 --     history view fail for that patient until those exchanges age out (30
---     days, or 10 newer exchanges: prune(), :34-38) or the patient clears
---     the chat (clear(), :172-177);
---   - without Lab-bound history, each turn still answers without Lab
---     results, after waiting up to 10 s on each evidence read that asks
---     Lab: the history read (:153), the record answer's (patient-chat.service
---     .ts:176) and the save (:57);
+--     days, or 10 newer exchanges: prune(), :34-38), the patient clears the
+--     chat (clear(), :172-177) or Lab answers again;
+--   - without Lab-bound history, each turn still answers without Lab results,
+--     after waiting up to 10 s on each evidence read that asks Lab: the
+--     history read (:153), the record answer's (patient-chat.service.ts:176)
+--     and the save (:57);
 --   - a lab-api image running ahead of 0180 (its patient query calls
 --     lab.patient_self_result_gates, not yet there) has the same effect.
---   It fails safe: nothing is shown too early. At realistic sizes (615
---   results, 90% sensitive: page 1 about 4.6 s) it works, slower than
---   before. ehr-api is not changed here; that the patient path hide
---   Lab-bound exchanges while Lab is unavailable, rather than refuse, is a
---   lane D follow-up (the PR's What waits).
--- - Why (the clinical owner's call): what the gate is for, that a clinician
---   discusses such a result first, outweighs the latency. The variant measured, in which
---   the gate skips the visit walk for a gated, unmarked candidate, is about
---   a quarter faster there (page 1 13.3 s against 18.4 s at 2,015 results,
---   90% sensitive) and still misses at the extreme, so it is not worth its
---   code now.
--- - A follow-up design is booked (lane D, no number yet): a precomputed
---   visibility marker per result, kept by the mark, withdraw, release and
---   visit-completion paths, so the patient query reads an index instead of
---   gating each candidate.
--- - The clinician's list has a limit too. When one of its pages takes longer
---   than lab-api's 15 s statement timeout, the list answers 503
---   LAB_SERVICE_UNAVAILABLE, and trying again does not help. Nothing can then
---   be marked from the screen for that patient, and what is held stays held.
---   A very long history, most of it corrected, gets there.
+--   It fails safe: nothing is shown too early. ehr-api is not changed here;
+--   that the patient path hide Lab-bound exchanges while Lab is unavailable,
+--   rather than refuse, is a lane D follow-up.
+-- - The precomputed visibility marker per result that was booked as a
+--   follow-up on 4 December is not needed at these times, and is not planned:
+--   a marker that is not kept up on one path would show a result too early.
+-- - The clinician's list: 1.9 to 2.3 s for its first page at 215 results and
+--   3.1 to 4.8 s at 2,015. A page that took longer than lab-api's 15 s
+--   statement timeout would answer 503 LAB_SERVICE_UNAVAILABLE. No case
+--   measured comes near it. The screen then has to say that it can't show the
+--   results right now, never that there are none.
 -- - "Critical" means the flag the laboratory person picked when they recorded
 --   the result (abnormal_flag critical_candidate): nothing compares the value
 --   with a limit, so a critical value recorded with another flag is not held
@@ -1146,7 +1123,8 @@
 --   the lock step (f44e264a's waited at its audit rows, holding
 --   lab.work_items);
 -- - the hold (THE HOLD, above);
--- - the gate and the list, as a NOSUPERUSER owner (every joined table's
+-- - the gate and the list, before CHANGES 10,
+--   as a NOSUPERUSER owner (every joined table's
 --   policies run per row), for one patient with 215, 615 and 2,015 released
 --   results (211, 611 and 2,011 of them seen by the facility), tables
 --   analysed: the gate for a page's 201 ids 0.62-0.65 s at each size (#177's
@@ -1209,7 +1187,8 @@
 --    0166 and 0175 must be applied first";
 --    b. not applied yet (the table, a function of any signature with one of
 --    the eight names, the policy or the trigger, else "0180: already
---    applied"); c. the eleven bodies relied on, by md5; d. the columns
+--    applied"); c. the eleven bodies relied on, by md5, and the two access
+--    checks section 3b replaces (0086's, or this file's own); d. the columns
 --    read, with their types and NOT NULLs, the three unique keys the new foreign keys use, the
 --    patient-self policies of 0030, 0067 and 0113 by name, 0086's
 --    order_routes_command_read by name, command and roles, and

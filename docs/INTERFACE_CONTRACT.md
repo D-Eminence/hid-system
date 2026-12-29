@@ -17176,25 +17176,23 @@ the finished-visit rule holds from when lab-api is new.
   cannot see; it is judged and stripped in the same way. An older lab-api
   sends neither, so a gated result stays out, and so does every correction.
   Do not roll lab-api back past this release; ask the owner first.
-- lab-api's patient page is slower with 0180: it gates each candidate
-  result in the database (the clinical owner's call S2, 4 December 2026: shipped as
-  built; 0180's header, "Stated limits", has the measurements). At 615
-  results, nine in ten of them unmarked sensitive ones, page 1 takes about
-  4.6 s. At about 2,000 released results of which about 90% are unmarked
-  sensitive ones, page 1 takes longer than ehr-api's 10 s Lab call allows,
-  and ehr-api treats Lab as unavailable, which fails safe (nothing is shown
-  too early) but is more than "no Lab result": when the Lab page fails,
-  ehr-api's patient chat history (`PatientChatHistoryService.readCurrent`)
-  answers 503 `CHAT_HISTORY_SOURCE_UNAVAILABLE` if any of the last 10
-  exchanges of the past 30 days is bound to a `lab_result`. Every chat turn
-  reads that history first, and so does the history view, so every chat
-  question and the history view fail for that patient until those
-  exchanges age out or the patient clears the chat. Without Lab-bound
-  history, each turn still waits up to 10 s on each evidence read that asks
-  Lab, and answers without Lab results. A lab-api image running ahead of
-  0180 has the same effect. A precomputed visibility marker per result is
-  the lane D follow-up, and so is the optional ehr-api change that hides
-  Lab-bound exchanges while Lab is unavailable instead of refusing.
+- lab-api gates each candidate result of the patient's page in the database.
+  Measured on 29 December 2026 (0180's header, "LAB-API'S PAGES"), page 1 takes
+  0.4 to 1.1 s at 215 results, 1.0 to 1.5 s at 615 and 1.3 to 3.1 s at 2,015,
+  less than before 0180 in every case. Should a page ever take longer than
+  ehr-api's 10 s Lab call allows, or Lab be down, ehr-api treats Lab as
+  unavailable. That fails safe (nothing is shown too early) but is more than
+  "no Lab result": ehr-api's patient chat history
+  (`PatientChatHistoryService.readCurrent`) answers 503
+  `CHAT_HISTORY_SOURCE_UNAVAILABLE` if any of the last 10 exchanges of the past
+  30 days is bound to a `lab_result`. Every chat turn reads that history first,
+  and so does the history view, so both fail for that patient until those
+  exchanges age out, the patient clears the chat or Lab answers again. Without
+  Lab-bound history, each turn still waits up to 10 s on each evidence read
+  that asks Lab, and answers without Lab results. A lab-api image running ahead
+  of 0180 has the same effect. The optional ehr-api change that hides Lab-bound
+  exchanges while Lab is unavailable, instead of refusing, is a lane D
+  follow-up.
 
 ### Joined patient records (0175)
 
@@ -17265,10 +17263,11 @@ call S2):
   answer 400 `RESULT_DISCUSSION_INVALID`). It returns the gated ones among
   them, up to `limit`. A page can hold fewer than `limit` results, or none,
   while `nextCursor` is set: follow `nextCursor` until it is `null`.
-- A page that takes longer than lab-api's 15 s statement timeout answers
-  503 `LAB_SERVICE_UNAVAILABLE`, on every try. A very long history, most of
-  it corrected, gets there. Nothing can then be marked from the screen for
-  that patient, and what is held back stays held back.
+- A page that takes longer than lab-api's 15 s statement timeout answers 503
+  `LAB_SERVICE_UNAVAILABLE`. No history measured comes near it (2,015 results:
+  3.1 to 4.8 s for the first page). The screen then says that it can't show
+  these results right now, never that there are none; what is held back stays
+  held back.
 - `nextCursor` is the release of the last result returned when more gated
   results followed within the 200 read; otherwise it is the release of the
   200th result read when the list goes on; otherwise it is `null`.
