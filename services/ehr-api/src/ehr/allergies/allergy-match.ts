@@ -3,7 +3,8 @@
  * warns when the medicine's name (display text and code) names the same
  * medicine as an allergy (brand names read as their generics and a medicine's
  * second official name as its first, medicine-names.ts; one-letter
- * misspellings of long names allowed), a medicine of the same class
+ * misspellings of a long medicine name allowed, but a brand is found only as
+ * the list spells it), a medicine of the same class
  * (penicillins, cephalosporins, carbapenems, sulfonamides, NSAIDs,
  * fluoroquinolones, macrolides), or a class with known cross-reactivity (the
  * beta-lactams; ceftazidime and aztreonam).
@@ -202,6 +203,8 @@ export const ALIASES: Readonly<Record<string, string>> = {
   'peng': 'benzylpenicillin',
   'pen v': 'phenoxymethylpenicillin',
   'pen vk': 'phenoxymethylpenicillin',
+  'crystalline pen': 'benzylpenicillin',
+  'cryst pen': 'benzylpenicillin',
   'penv': 'phenoxymethylpenicillin',
   'procaine pen': 'procaine penicillin',
   'amox': 'amoxicillin',
@@ -250,7 +253,9 @@ const FILLER = new Set(['allergy', 'allergies', 'allergic', 'to', 'drug', 'drugs
 const NON_SPECIFIC = new Set(['capsule', 'capsules', 'caps', 'syrup', 'suspension', 'solution', 'drops', 'cream', 'ointment',
   'lotion', 'infusion', 'oral', 'topical', 'spray', 'inhaler', 'sodium', 'potassium', 'calcium', 'magnesium', 'hydrochloride',
   'sulfate', 'sulphate', 'phosphate', 'acetate', 'citrate', 'maleate', 'tartrate', 'chloride', 'bromide', 'acid', 'vitamin',
-  'vaccine', 'forte', 'plus']);
+  'vaccine', 'forte', 'plus',
+  // "Methyl dopa" is not methyl salicylate.
+  'methyl']);
 
 const SEVERITY_WORDS: Readonly<Record<string, string>> = {
   severe: 'SEVERE', moderate: 'moderate', mild: 'mild', unknown: 'severity not known',
@@ -268,6 +273,14 @@ export function normalizeMedicineText(value: string): string {
   return ` ${value.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '')
     .replace(/sulph/g, 'sulf')
     .replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim()} `;
+}
+
+/**
+ * A text as the check reads it: normalized, and a strength written against a name parted from it, "Amoxil500" as "amoxil
+ * 500". Not in normalizeMedicineText: its words are stored with a prescriber's reason and compared with it later.
+ */
+function readText(value: string): string {
+  return normalizeMedicineText(value).replace(/([a-z]{4,})(?=\d)/g, '$1 ');
 }
 
 /** "No known allergies", "NKDA", "none" and the like: never recorded as an allergy. */
@@ -372,7 +385,8 @@ const TABLE_NAMES: ReadonlyMap<string, readonly TableName[]> = (() => {
 
 /** What the names of medicine-names.ts in a text are read as. The longest name counts: "Lofnac Plus" is not "Lofnac". */
 function tableNamesIn(normalized: string): string[] {
-  const textWords = words(normalized);
+  // "Olfen 75mg" is "Olfen 75", as the table writes it.
+  const textWords = words(normalized.replace(/\b(\d+)(?=(?:mg|mcg|g|ml|iu)\b)/g, '$1 '));
   const found: string[] = [];
   for (let at = 0; at < textWords.length; at += 1) {
     const name = TABLE_NAMES.get(textWords[at]!)
@@ -461,7 +475,9 @@ export function allergyTerms(text: string): string[] {
  * more specific is left, and then every one of them must match.
  */
 function nameWords(normalizedTerm: string): { words: string[]; every: boolean } {
-  const kept = words(normalizedTerm).filter((word) => !FILLER.has(word) && !/^\d/.test(word));
+  // The "a" of "vitamin A" is its name: without it the term would be every vitamin.
+  const kept = words(normalizedTerm).filter((word, index, all) =>
+    (!FILLER.has(word) || (word === 'a' && all[index - 1] === 'vitamin')) && !/^\d/.test(word));
   const specific = kept.filter((word) => word.length >= 4 && !NON_SPECIFIC.has(word));
   return specific.length ? { words: specific, every: false } : { words: kept, every: true };
 }
@@ -503,7 +519,7 @@ export function matchAllergies(
   medicine: { display: string; code?: string | null },
   allergies: readonly AllergyForCheck[],
 ): AllergyMatch[] {
-  const drugText = expand(normalizeMedicineText(`${medicine.display} ${medicine.code ?? ''}`));
+  const drugText = expand(readText(`${medicine.display} ${medicine.code ?? ''}`));
   const drugWords = words(drugText);
   const drugClasses = classesOf(drugText, false);
   const drugMembers = membersIn(drugText);
@@ -514,7 +530,7 @@ export function matchAllergies(
   for (const allergy of allergies) {
     const terms = allergy.source === 'patient_reported' ? allergyTerms(allergy.substance) : [allergy.substance];
     for (const term of terms) {
-      const found = matchTerm(normalizeMedicineText(term), drugText, drugClasses, drugMembers, named);
+      const found = matchTerm(readText(term), drugText, drugClasses, drugMembers, named);
       if (!found) continue;
       const match: AllergyMatch = {
         source: allergy.source, ...(allergy.id ? { allergyId: allergy.id, allergyIds: [allergy.id] } : {}),

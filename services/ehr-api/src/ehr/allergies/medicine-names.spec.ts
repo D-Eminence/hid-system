@@ -26,6 +26,41 @@ describe('medicines with two official names', () => {
     const alike = TWO_NAMES.flatMap((row, index) => TWO_NAMES.slice(index + 1).flatMap((other) => row.flatMap((a) =>
       other.filter((b) => !a.includes(' ') && !b.includes(' ') && near(a, b)).map((b) => `${a} / ${b}`))));
     expect(alike).toEqual([]);
+    // Nor one it would take for a misspelling of another medicine in its own lists.
+    const listed = new Set([...Object.keys(ALIASES), ...DRUG_CLASSES.flatMap((drugClass) => drugClass.members)]
+      .map((name) => normalizeMedicineText(name).trim()));
+    expect(TWO_NAMES.flatMap((row) => row.flatMap((a) => [...listed]
+      .filter((b) => !a.includes(' ') && !row.includes(b) && near(a, b)).map((b) => `${a} / ${b}`)))).toEqual([]);
+  });
+
+  it('reads a strength written against the name, on both sides', () => {
+    for (const [medicine, allergy] of [
+      ['Paracetamol500mg', 'Paracetamol'], ['Paracetamol500mg', 'Panadol'], ['Augmentin625', 'Amoxicillin'],
+      ['Emzoclav625', 'Amoxicillin'], ['Tegretol200mg tabs', 'Carbamazepine'], ['Zithromax250', 'Azithromycin'],
+      ['Olfen 75mg', 'Lidocaine'], ['Frusemide40mg', 'Furosemide'],
+    ] as const) {
+      expect([medicine, kind(medicine, allergy)]).toEqual([medicine, 'same_medicine']);
+      expect([medicine, kind(`${allergy} 5 mg`, medicine)]).toEqual([medicine, 'same_medicine']);
+    }
+    // The words stored with a prescriber's reason stay as they were written.
+    expect(normalizeMedicineText('Amoxil500')).toBe(' amoxil500 ');
+    // A strength is never what two texts have in common.
+    expect(kind('Paracetamol500mg', 'Amoxil500mg')).toBeUndefined();
+  });
+
+  it('never matches on "methyl" or "vitamin" alone', () => {
+    expect(kind('Methyldopa 250 mg', 'Methyl dopa')).toBe('same_medicine');
+    expect(kind('Aldomet 250 mg', 'Methyl dopa')).toBe('same_medicine');
+    expect(kind('Methylprednisolone 4 mg', 'Methyl prednisolone')).toBe('same_medicine');
+    expect(kind('Methyl salicylate ointment', 'Methylsalicylate')).toBe('same_medicine');
+    expect(kind('Vitamin A 200,000 IU', 'Allergic to vitamin A')).toBe('same_medicine');
+    expect(kind('Retinol 200,000 IU', 'Vitamin A')).toBe('same_medicine');
+    for (const [medicine, allergy] of [
+      ['Salonpas', 'Methyl dopa'], ['Lofnac gel', 'Methyl prednisolone'], ['Methyl salicylate ointment', 'Methyl dopa'],
+      ['Phytonadione 10 mg', 'Vitamin A'], ['Vitamin C 100 mg', 'Vitamin A'], ['Vitamin A 200,000 IU', 'Vitamin C'],
+    ] as const) {
+      expect([medicine, allergy, kind(medicine, allergy)]).toEqual([medicine, allergy, undefined]);
+    }
   });
 
   it('reads the second name inside a longer text, on both sides', () => {
@@ -34,6 +69,10 @@ describe('medicines with two official names', () => {
     expect(kind('Furosemide 40 mg tablets', 'Frusemide tabs')).toBe('same_medicine');
     expect(kind('Phytonadione 10 mg injection', 'Vitamin K')).toBe('same_medicine');
     expect(kind('Crystalline penicillin 5 MU', 'Benzylpenicillin')).toBe('same_medicine');
+    expect(kind('Benzylpenicillin 1 MU', 'Crystalline pen')).toBe('same_medicine');
+    expect(kind('Ampicillin 500 mg', 'Cryst. pen')).toBe('same_class');
+    expect(kind('Hydroxocobalamin 1 mg', 'Vitamin K')).toBeUndefined();
+    expect(kind('Cyanocobalamin 1 mg', 'Vitamin B12')).toBe('same_medicine');
     // A misspelling of the second name is still found on the first.
     expect(kind('Chlorphenamine 4 mg', 'Chlorpheniramin')).toBe('same_medicine');
     expect(kind('Chlorpheniramin 4 mg', 'Chlorphenamine')).toBe('same_medicine');
@@ -52,6 +91,8 @@ describe('medicines with two official names', () => {
     // Two penicillins stay two penicillins: a second name of more than one word is read, never added.
     expect(kind('Benzylpenicillin 1 MU', 'Penicillin V')).toBe('same_class');
     expect(kind('Phenoxymethylpenicillin 250 mg', 'Penicillin G')).toBe('same_class');
+    expect(kind('Cloxacillin 500 mg', 'Flucloxacillin')).toBe('same_class');
+    expect(kind('Flucloxacillin 500 mg', 'Cloxacillin')).toBe('same_class');
   });
 });
 
