@@ -681,6 +681,9 @@ try {
   assert.deepEqual([linkedResults.length, sourceResult?.fields?.numericValue, sourceResult?.fields?.recordedFlag],
     [1, '9.4', 'high'],
     `MR-RES-1 recentResults: ${JSON.stringify(section('recentResults'))} leftOut ${JSON.stringify(linked.leftOut)}`);
+  // The result says which request and visit it answers: the source's own, which the lists above show.
+  assert.deepEqual([sourceResult.labRequestId, sourceResult.encounterId, 'sourceEhrOrderId' in sourceResult],
+    [labRequest.id, visit1.id, false], `the result's request: ${JSON.stringify(sourceResult)}`);
   // Older history: nobody here has records of the old system, and the counts say so to a reader who may see them.
   assert.deepEqual(section('importedRecords'), { count: 0, more: false, newestAt: null, paperVisits: [] },
     `importedRecords: ${JSON.stringify(section('importedRecords'))} leftOut ${JSON.stringify(linked.leftOut)}`);
@@ -922,7 +925,8 @@ try {
     `a result being corrected is not among the released ones: ${JSON.stringify(waitingResults)}`);
   assert.deepEqual(waitingResults.beingCorrected.items.map(({ title, lastReleasedAt, collectedAt, ...item }) =>
     [item, title === sourceResult.title, lastReleasedAt === sourceResult.recordedAt, collectedAt === sourceResult.effectiveAt]),
-  [[{ id: result.id, releasedInError: false, fromMergedRecord: true }, true, true, true]],
+  [[{ id: result.id, releasedInError: false, fromMergedRecord: true, labRequestId: labRequest.id, encounterId: visit1.id },
+    true, true, true]],
   `the result being corrected: ${JSON.stringify(waitingResults)} after ${JSON.stringify(sourceResult)}`);
   assert.deepEqual(await orderedOnVisit('the visit\'s requests while the result is corrected'), ['sample_collected', true],
     'the request\'s progress while its result is corrected');

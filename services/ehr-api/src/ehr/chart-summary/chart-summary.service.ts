@@ -88,6 +88,8 @@ export const CHART_LIMITS = Object.freeze({
   recentResults: 10,
   /** Released results being corrected, listed apart (`recentResults.beingCorrected`). */
   resultsBeingCorrected: 10,
+  /** The newest lab requests of the chart, whatever their status, that a result can be matched to (`labRequestId`). */
+  resultRequestsRead: 200,
   /** The old records are counted up to this many: their own route lists no more. */
   importedRecords: 50,
 });
@@ -179,7 +181,16 @@ export interface Demographics {
   patientId: string; fullName: string | null; firstName: string | null; lastName: string | null;
   dateOfBirth: string | null; gender: string | null;
 }
-export interface ReleasedResult extends FromMergedRecord {
+
+/**
+ * The EHR lab request and visit that a result answers, so that they can be
+ * opened from it: both or neither. Only what this facility's own rows confirm
+ * is answered. No keys means not known: the request is another facility's or
+ * older than those read, is marked entered in error, or may not be read by
+ * this reader.
+ */
+interface ResultOrder { labRequestId?: string; encounterId?: string }
+export interface ReleasedResult extends FromMergedRecord, ResultOrder {
   id: string; version: string; title: string; recordedAt: string; effectiveAt: string | null;
   fields: Record<string, unknown>;
 }
@@ -190,7 +201,7 @@ export interface ReleasedResult extends FromMergedRecord {
  * `releasedInError`: the last released version was marked entered in error
  * (no key when Lab did not say).
  */
-export interface ResultBeingCorrected extends FromMergedRecord {
+export interface ResultBeingCorrected extends FromMergedRecord, ResultOrder {
   id: string; title: string; lastReleasedAt: string; collectedAt: string | null; releasedInError?: boolean;
 }
 
@@ -335,6 +346,16 @@ export const OPEN_LAB_REQUESTS_SQL = `select l.id, l.encounter_id as "encounterI
   order by l.created_at desc, l.id desc limit $3`;
 
 /**
+ * The chart's own lab requests with their visits, which the ids that Lab gives with a result are checked against: the
+ * newest ones whatever their status, those entered in error left out. An older result only has no `labRequestId`.
+ */
+export const RESULT_REQUESTS_SQL = `select l.id, l.encounter_id as "encounterId"
+  from ehr.lab_requests l
+  where l.patient_id = any(${chartRecordIds(1)}) and l.facility_id = $2 and l.status <> 'entered_in_error'
+    and ${VISIT_NOT_IN_ERROR('l')}
+  order by l.created_at desc, l.id desc limit $3`;
+
+/**
  * The records from the old Health ID system of the chart patient ($1) alone,
  * as their own route lists them, counted up to $2. `readable` is the row
  * policy's own test: rows it hides would otherwise count as 0.
@@ -375,8 +396,11 @@ type LocalSections = Pick<ChartSummary['sections'], 'problems' | 'allergies' | '
   openLabRequests?: ChartList<RoutedLabRequest>;
 };
 
-/** What the authorized transaction answers: the EHR's sections and the linked records they include. */
-interface LocalRead { sections: LocalSections; sourcePatientIds: string[] }
+/** Each lab request a result may name, with its visit. */
+type RequestVisits = ReadonlyMap<string, string>;
+
+/** What the authorized transaction answers: the EHR's sections, the linked records they include, and those requests. */
+interface LocalRead { sections: LocalSections; sourcePatientIds: string[]; requestVisits?: RequestVisits }
 
 @Injectable()
 export class ChartSummaryService {
@@ -413,7 +437,7 @@ export class ChartSummaryService {
     // One consent check and one audit row (ehr.chart-summary.read), as every EHR read; a refusal
     // is 403 CONSENT_REQUIRED, audited as denied, and reads nothing. Counts only, never values.
     // ID-8b: a read that reached a linked record adds viaMerge and the linked records' ids.
-    const { sections: local, sourcePatientIds } = await this.repository.run(
+    const { sections: local, sourcePatientIds, requestVisits } = await this.repository.run(
       context, patientId, 'read_records',
       { action: 'ehr.chart-summary.read', resourceType: 'chart-summary', resourceId: patientId,
         ...(emergency ? { breakGlassOnly: true } : {}),
@@ -430,7 +454,7 @@ export class ChartSummaryService {
     // After the transaction, as the per-section routes do. None of these throws.
     const [demographics, recentResults, medicationProgress, labProgress] = await Promise.all([
       wanted.has('demographics') ? this.demographics(context, patientId) : undefined,
-      wanted.has('recentResults') ? this.recentResults(context, patientId) : undefined,
+      wanted.has('recentResults') ? this.recentResults(context, patientId, requestVisits) : undefined,
       local.medications ? this.progress.pharmacy(context, patientId, local.medications.items) : undefined,
       local.openLabRequests ? this.labProgress(context, patientId, local.openLabRequests.items) : undefined,
     ]);
@@ -515,7 +539,11 @@ export class ChartSummaryService {
     if (wanted.has('importedRecords')) {
       value.importedRecords = await this.importedRecords(client, context, patientId, linked);
     }
-    return { sections: value, sourcePatientIds };
+    if (!wanted.has('recentResults') || !wanted.has('openLabRequests')) return { sections: value, sourcePatientIds };
+    // Read here, under this transaction's own consent check, for the results that Lab answers after it.
+    const requests = await client.query<{ id: string; encounterId: string }>(linkedSql(RESULT_REQUESTS_SQL, linked),
+      [patientId, facilityId, CHART_LIMITS.resultRequestsRead]);
+    return { sections: value, sourcePatientIds, requestVisits: new Map(requests.rows.map((row) => [row.id, row.encounterId])) };
   }
 
   /** The counts of older history, or undefined where the row policy does not let this reader see the old records. */
@@ -584,7 +612,7 @@ export class ChartSummaryService {
    * The newest released results Lab gives the EHR for this patient (Lab checks the access and audits the read), and
    * apart from them those being corrected. A row that looks marked never reaches `items`, whatever Lab answered.
    */
-  private async recentResults(context: DataAccessContext, patientId: string):
+  private async recentResults(context: DataAccessContext, patientId: string, requestVisits: RequestVisits | undefined):
     Promise<{ value: RecentResults } | { leftOut: LeftOut }> {
     try {
       const records: ReleasedResult[] = [];
@@ -596,7 +624,7 @@ export class ChartSummaryService {
         const answer = await this.lab.staffReleasedResults(context, patientId, cursor, undefined, { markCorrections: true });
         marked &&= answer.corrections === 'marked';
         for (const record of answer.records as Record<string, unknown>[]) {
-          const result = releasedResult(record, patientId);
+          const result = releasedResult(record, patientId, requestVisits);
           if (looksMarked(record)) corrected.push(resultBeingCorrected(result));
           else records.push(result);
         }
@@ -631,11 +659,21 @@ function text(value: unknown): string | null {
  * Lab answers it) is not the chart's, else false (a Lab image from before
  * ID-8b reads the chart patient's results only). Lab's linked read must answer
  * one of the two for a linked record's result to be marked.
+ *
+ * Lab's ids of the request and its visit are not passed on as they come: they
+ * become `labRequestId` and `encounterId` when the chart's own requests hold
+ * that pair, else the row has neither.
  */
-function releasedResult(record: Record<string, unknown>, chartPatientId: string): ReleasedResult {
+function releasedResult(record: Record<string, unknown>, chartPatientId: string,
+  requestVisits: RequestVisits | undefined): ReleasedResult {
+  const { sourceEhrOrderId, sourceEncounterId, labRequestId: _request, encounterId: _visit, ...row } = record;
   const fromMergedRecord = typeof record.fromMergedRecord === 'boolean' ? record.fromMergedRecord
     : typeof record.patientId === 'string' && record.patientId.toLowerCase() !== chartPatientId.toLowerCase();
-  return { ...(record as unknown as ReleasedResult), fromMergedRecord };
+  const labRequestId = typeof sourceEhrOrderId === 'string' ? sourceEhrOrderId.toLowerCase() : '';
+  const encounterId = requestVisits?.get(labRequestId);
+  const confirmed = encounterId !== undefined && typeof sourceEncounterId === 'string'
+    && sourceEncounterId.toLowerCase() === encounterId;
+  return { ...(row as unknown as ReleasedResult), fromMergedRecord, ...(confirmed ? { labRequestId, encounterId } : {}) };
 }
 
 /**
@@ -653,7 +691,8 @@ function looksMarked(record: Record<string, unknown>): boolean {
 function resultBeingCorrected(result: ReleasedResult): ResultBeingCorrected {
   const releasedInError = result.fields.releasedInError;
   return { id: result.id, title: result.title, lastReleasedAt: result.recordedAt, collectedAt: result.effectiveAt ?? null,
-    ...(typeof releasedInError === 'boolean' ? { releasedInError } : {}), fromMergedRecord: result.fromMergedRecord };
+    ...(typeof releasedInError === 'boolean' ? { releasedInError } : {}), fromMergedRecord: result.fromMergedRecord,
+    ...(result.labRequestId ? { labRequestId: result.labRequestId, encounterId: result.encounterId } : {}) };
 }
 
 /** The newest `limit` by a time (recordedAt is when the laboratory released it); `more` also when not all were read. */

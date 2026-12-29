@@ -87,15 +87,17 @@ export async function chartSummaryRuntimeChecks({ admin, connect, password }) {
   };
   const PERMISSIONS = ['ehr.encounter.read', 'ehr.diagnosis.read', 'ehr.prescription.read', 'ehr.lab-request.read',
     'ehr.vital.read', 'ehr.note.read'];
-  /** The chart summary's answer and its audit row; `pharmacy` answers each medicine's own progress. */
-  const chart = async (patient, { permissions = PERMISSIONS, pharmacy = () => 'not_received', facility = FACILITY } = {}) => {
+  /** The chart summary's answer and its audit row; `pharmacy` answers each medicine's own progress, `results` is Lab's page. */
+  const chart = async (patient, { permissions = PERMISSIONS, pharmacy = () => 'not_received', facility = FACILITY,
+    results = [] } = {}) => {
     const audited = [];
     const database = { withTransaction: (_context, work) => asClinician(work, facility) };
     const repository = new ClinicalRepository(database, { record: async () => {},
       recordWithClient: async (_client, row) => { audited.push(row); } },
     { authorize: async () => ({ allowed: true, breakGlass: false }) });
     const nothing = { receivedAt: null, acceptedAt: null, dispensedAt: null, reversedAt: null };
-    const service = new ChartSummaryService(repository, {}, {}, {
+    const lab = { staffReleasedResults: async () => ({ records: results, nextCursor: null, corrections: 'marked' }) };
+    const service = new ChartSummaryService(repository, {}, lab, {
       pharmacy: async (_context, _patient, items) => new Map(items.map((item) => [item.id, { ...nothing,
         ...[pharmacy(item)].map((own) => (typeof own === 'string' ? { status: own } : own))[0] }])),
       lab: async (_context, _patient, items) => new Map(items.map((item) => [item.id, { status: 'received', receivedAt: null,
@@ -175,6 +177,43 @@ export async function chartSummaryRuntimeChecks({ admin, connect, password }) {
     return { running, over: 100 - running };
   };
 
+  /** The request and visit of a result: only those that this reader's own rows confirm, whatever Lab names. */
+  const resultRequests = async () => {
+    const request = (n, encounter, patient, extra = {}) => add('ehr.lab_requests', { id: id('eb', n), encounter_id: encounter,
+      patient_id: patient, ...written, test_display: `Synthetic test ${n}`, status: 'active', created_at: daysAgo(n),
+      updated_at: daysAgo(n), ...extra });
+    const other = { facility_id: OTHER_FACILITY, created_by_membership_id: MEMBERSHIP[OTHER_FACILITY] };
+    await seed(async () => {
+      await visit(id('ec', 1), CHART);
+      await visit(id('ec', 2), LINKED);
+      await visit(id('ec', 3), STRANGER);
+      await visit(id('ec', 4), CHART, other);
+      await visit(id('ec', 5), CHART, { status: 'entered_in_error' });
+      await request(1, id('ec', 1), CHART);
+      await request(2, id('ec', 1), CHART, { status: 'completed' });
+      await request(3, id('ec', 2), LINKED);
+      await request(4, id('ec', 1), CHART, { status: 'entered_in_error' });
+      await request(5, id('ec', 5), CHART);
+      await request(6, id('ec', 3), STRANGER);
+      await request(7, id('ec', 4), CHART, other);
+    });
+    // [the request that Lab names, the visit that Lab names, whether the ids are answered]
+    const cases = [[1, 1, true], [2, 1, true], [3, 2, true], [4, 1, false], [5, 5, false], [6, 3, false], [7, 4, false], [1, 2, false]];
+    const results = cases.map(([n, v], i) => ({ id: id('ed', i), version: '1:synthetic', title: 'Synthetic result',
+      recordedAt: daysAgo(i).toISOString(), effectiveAt: null, fields: {}, sourceEhrOrderId: id('eb', n), sourceEncounterId: id('ec', v) }));
+    const permissions = [...PERMISSIONS, 'lab.result.released.read'];
+    const { answer, audited } = await chart(CHART, { results, permissions });
+    assert.deepEqual(answer.sections.recentResults.items.map((item) => [item.labRequestId, item.encounterId]),
+      cases.map(([n, v, confirmed]) => (confirmed ? [id('eb', n), id('ec', v)] : [undefined, undefined])),
+      'Own requests and a linked record\'s, not those in error, of another patient or facility, or of another visit');
+    assert.ok(!JSON.stringify(audited).includes(id('eb', 1)), 'No request is named in the audit row');
+    const elsewhere = (await chart(CHART, { results, permissions, facility: OTHER_FACILITY })).answer.sections.recentResults.items;
+    assert.deepEqual(elsewhere.flatMap((item) => item.labRequestId ?? []), [id('eb', 7)], 'At the other facility its own one only');
+    const stranger = (await chart(STRANGER, { results, permissions })).answer.sections.recentResults.items;
+    assert.ok(stranger.every((item) => !('labRequestId' in item)), 'None of a patient whose rows the policy hides');
+    return { results: cases.length, confirmed: 3 };
+  };
+
   /** Older history: the old records' count, and the visits that hold notes read from paper records. */
   const importedRecords = async () => {
     const run = id('e5', 1);
@@ -237,7 +276,7 @@ export async function chartSummaryRuntimeChecks({ admin, connect, password }) {
 
   try {
     assert.equal(CHART_LIMITS.medications, 100);
-    return { prescribedTime: await prescribedTime(), longTermFirst: await longTermFirst(),
+    return { prescribedTime: await prescribedTime(), longTermFirst: await longTermFirst(), resultRequests: await resultRequests(),
       importedRecords: await importedRecords() };
   } finally { await ehr.end(); }
 }

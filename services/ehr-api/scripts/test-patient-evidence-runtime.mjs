@@ -421,7 +421,8 @@ try {
   // Results being corrected, in every state, as lab-api reads them for the chart summary and a lab request's progress.
   const {labCorrectedResultsRuntimeChecks}=await import('./lab-corrected-results-runtime-checks.mjs');
   const labCorrectedResults=await labCorrectedResultsRuntimeChecks({admin,connect,password});
-  // The chart summary's own sections, as ehr-api reads them: a medicine's recorded length, and older history.
+  // The chart summary's own sections, as ehr-api reads them: a medicine's recorded length, which medicines come first,
+  // the request that a result answers, and older history.
   const {chartSummaryRuntimeChecks}=await import('./chart-summary-runtime-checks.mjs');
   const chartSummary=await chartSummaryRuntimeChecks({admin,connect,password});
   console.log(JSON.stringify({passed:true,restricted_login:true,legacy_checks:15,labWorkList,labCorrectedResults,chartSummary,

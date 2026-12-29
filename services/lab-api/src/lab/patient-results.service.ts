@@ -56,8 +56,14 @@ export const STAFF_LAB_QUERY = `with chart as materialized (select ${chartRecord
  * stays as it is for the staff chat, which has no words for such a row.
  * It starts from the patient's own results (`mine`) and looks each one's
  * invalidation up by itself: every row read costs a consent check, and joined
- * in any other order they add up to more than the caller waits. $1 the chart
- * patient, $2 the cursor.
+ * in any other order they add up to more than the caller waits.
+ * `ehrOrder` is the EHR lab request and visit of the result's work item, for
+ * the caller to check against its own rows. Work items have a stricter read
+ * policy than results (lab.work_item_allows), so they are looked up row by row
+ * and never joined: where the policy hides one the ids are null and the result
+ * stays in its place. They are null too for an order that another facility
+ * sent (`order_route_id`), whose request and visit are that facility's. $1 the
+ * chart patient, $2 the cursor.
  */
 export const STAFF_LAB_MARKED_QUERY = `with chart as materialized (select ${chartRecordIds(1)} as record_ids),
  mine as materialized (select r.id,r.execution_id,r.patient_id,r.facility_id,r.current_version from lab.results r
@@ -74,7 +80,9 @@ export const STAFF_LAB_MARKED_QUERY = `with chart as materialized (select ${char
  'collectedAt',s.collected_at,'releasedAt',rel.released_at,'correctionPending',true,
  'releasedInError',exists(select 1 from lab.result_invalidations i
  where i.result_id=r.id and i.result_version=rel.result_version and i.patient_id=r.patient_id)) end fields,
- r.patient_id::text as "patientId",r.patient_id<>(select chart.record_ids[1] from chart) as "fromMergedRecord"
+ r.patient_id::text as "patientId",r.patient_id<>(select chart.record_ids[1] from chart) as "fromMergedRecord",
+ (select jsonb_build_object('id',w.source_ehr_order_id,'encounterId',w.source_encounter_id) from lab.work_items w
+ where w.id=t.work_item_id and w.patient_id=r.patient_id and w.facility_id=r.facility_id and w.order_route_id is null) as "ehrOrder"
  from mine r
  join lateral(select x.id,x.result_version,x.released_at,x.verification_id from lab.result_releases x
  where x.result_id=r.id and x.patient_id=r.patient_id and x.facility_id=r.facility_id
@@ -90,9 +98,13 @@ export const STAFF_LAB_MARKED_QUERY = `with chart as materialized (select ${char
  where i.result_id=r.id and i.result_version=r.current_version and i.patient_id=r.patient_id))
  order by r.id::text limit 201`;
 
-/** A row of STAFF_LAB_QUERY or STAFF_LAB_MARKED_QUERY; `patientId` is read for the audit row and never answered. */
+/**
+ * A row of STAFF_LAB_QUERY or STAFF_LAB_MARKED_QUERY (which alone has `ehrOrder`); `patientId` is read for the audit row
+ * and never answered.
+ */
 interface StaffLabRow { id:string; version:string; title:string; recordedAt:string; effectiveAt:string|null;
-  fields:Record<string,unknown>; patientId:string; fromMergedRecord:boolean }
+  fields:Record<string,unknown>; patientId:string; fromMergedRecord:boolean;
+  ehrOrder?:{id:string;encounterId:string}|null }
 
 /*
  * Sensitive tests (S4), left out of the patient's own chat until a clinician
@@ -504,8 +516,9 @@ export class PatientResultsService {
   /**
    * The released results of one patient's chart for ehr-api, a page at a time. With `corrections` 'marked' the page
    * also has the results being corrected, as marked rows (STAFF_LAB_MARKED_QUERY), and says so (`corrections:
-   * 'marked'`), so that the caller can tell it from an image that does not know the option. Any other value is read
-   * as none.
+   * 'marked'`), so that the caller can tell it from an image that does not know the option. Its rows also have
+   * `sourceEhrOrderId` and `sourceEncounterId`, null where this reader may not see them or they are another
+   * facility's; the audit row does not name them. Any other value is read as none.
    */
   async readStaff(request:HidRequest,patientId:string,cursor='',corrections?:string) {
     const marked=corrections==='marked';
@@ -527,7 +540,8 @@ export class PatientResultsService {
       const rows=(await queryChartRecords<StaffLabRow>(client,marked?STAFF_LAB_MARKED_QUERY:STAFF_LAB_QUERY,
         [patientId,cursor])).rows;
       const page=rows.slice(0,200);
-      const records=page.map(({patientId:_rowPatientId,...record})=>({...record,fromMergedRecord:record.fromMergedRecord===true}));
+      const records=page.map(({patientId:_rowPatientId,ehrOrder,...record})=>({...record,fromMergedRecord:record.fromMergedRecord===true,
+        ...(marked?{sourceEhrOrderId:ehrOrder?.id??null,sourceEncounterId:ehrOrder?.encounterId??null}:{})}));
       // A read that reached a linked record keeps its action under the chart patient, with viaMerge and the linked ids.
       await this.audit.recordWithClient(client,{correlationId:request.correlationId,actorType:'staff',actorSubject:context.actor.subject,
         actorAccountId:context.actor.accountId,actorMembershipId:context.membershipId,facilityId:context.facilityId,

@@ -850,6 +850,15 @@ describe('The chart summary\'s read of results being corrected (corrections=mark
     expect(marked).not.toMatch(/\bv\./);
   });
 
+  it('looks the order up beside each result and never joins it: one that cannot be read leaves the row as it is', () => {
+    const sql = STAFF_LAB_MARKED_QUERY.replace(/\s+/g, ' ');
+    expect(sql).toContain("(select jsonb_build_object('id',w.source_ehr_order_id,'encounterId',w.source_encounter_id) "
+      + 'from lab.work_items w where w.id=t.work_item_id and w.patient_id=r.patient_id and w.facility_id=r.facility_id '
+      + 'and w.order_route_id is null) as "ehrOrder" from mine r');
+    expect(sql.match(/lab\.work_items\b/g)).toHaveLength(1);
+    expect(STAFF_LAB_QUERY).not.toMatch(/lab\.work_items\b|ehrOrder/);
+  });
+
   it('reads the last released version only, in one statement, with the staff query\'s own joins, order and page', () => {
     // The newer version's row is never read: every join is on the released version.
     expect(STAFF_LAB_MARKED_QUERY).toContain('order by x.result_version desc limit 1) rel on true');

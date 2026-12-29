@@ -84,7 +84,13 @@ export interface LabWorkItem {
 }
 
 export interface PatientLabPage {
-  records: Array<{id:string;version:string;title:string;recordedAt:string;effectiveAt:string|null;fields:Record<string,unknown>}>;
+  /**
+   * `sourceEhrOrderId` and `sourceEncounterId`: with `markCorrections` only, the EHR lab request and visit that the
+   * result answers; null when the caller may not read the order or another facility sent it, missing from an older
+   * lab-api. The EHR checks them against its own rows before it passes them on.
+   */
+  records: Array<{id:string;version:string;title:string;recordedAt:string;effectiveAt:string|null;fields:Record<string,unknown>;
+    sourceEhrOrderId?:string|null;sourceEncounterId?:string|null}>;
   nextCursor: string | null;
   /**
    * The staff read with `markCorrections` only: 'marked' says that lab-api also answered the results being corrected,

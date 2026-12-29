@@ -9,7 +9,7 @@ import { ALLERGIES_FOR_CHECK_SQL, allergiesForCheck, EMERGENCY_ALLERGIES_SQL, pa
 } from '../allergies/allergy-reader';
 import { ALLERGY_ACKNOWLEDGEMENTS_SQL, checkPrescriptionAllergies } from '../allergies/prescription-allergy-gate';
 import { ACTIVE_PROBLEMS_SQL, CURRENT_MEDICATIONS_SQL, EMERGENCY_VISITS_SQL, IMPORTED_PAPER_VISITS_SQL, MERGED_RECORDS_SQL,
-  OPEN_LAB_REQUESTS_SQL, RECENT_VISITS_SQL } from '../chart-summary/chart-summary.service';
+  OPEN_LAB_REQUESTS_SQL, RECENT_VISITS_SQL, RESULT_REQUESTS_SQL } from '../chart-summary/chart-summary.service';
 import { NOTE_LIST_SQL, NOTE_READ_SQL, NOTE_REVISIONS_SQL } from '../clinical-notes/clinical-notes.service';
 import { DIAGNOSIS_LIST_SQL, DIAGNOSIS_READ_SQL, DiagnosesService } from '../diagnoses/diagnoses.service';
 import { LAB_REQUEST_LIST_SQL, LAB_REQUEST_READ_SQL } from '../lab-requests/lab-requests.service';
@@ -64,6 +64,7 @@ const LINKED_READS: [string, string, string][] = [
   ['chart: current medicines', CURRENT_MEDICATIONS_SQL, '$1'],
   ['chart: open lab requests', OPEN_LAB_REQUESTS_SQL, '$1'],
   ['chart: paper records visits', IMPORTED_PAPER_VISITS_SQL, '$1'],
+  ['chart: the requests a result may name', RESULT_REQUESTS_SQL, '$1'],
   ['duplicate medicines (ORD-10)', CURRENT_PRESCRIPTIONS_QUERY, '$1'],
   ['prescriptions list', prescriptions.listSql(), '$2'],
   ['prescriptions list, dispensing details on', prescriptionsWithDetails.listSql(), '$2'],

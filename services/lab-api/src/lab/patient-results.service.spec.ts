@@ -130,14 +130,18 @@ describe('released results with the ones being corrected marked',()=>{
    details:()=>audit.recordWithClient.mock.calls[0][1].details as Record<string,unknown>};
  }
  it('runs the marked statement, says so on the page, and counts the marked rows in the audit row',async()=>{
-  const s=markedSetup([released(1),marked(2,'patient-source')]);
+  const order={id:id(901),encounterId:id(902)};
+  const s=markedSetup([{...released(1),ehrOrder:order},{...marked(2,'patient-source'),ehrOrder:null}]);
   const page=await s.service.readStaff(s.request,'patient-a','','marked');
   expect(s.reads()).toEqual([[STAFF_LAB_MARKED_QUERY,['patient-a','']]]);
   expect(page).toEqual({corrections:'marked',nextCursor:null,records:[
-   {id:id(1),version:'1:release-1',title:'Haemoglobin',recordedAt:'2026-11-30T10:00:00Z',effectiveAt:null,fields:{numericValue:'12.1'},fromMergedRecord:false},
+   {id:id(1),version:'1:release-1',title:'Haemoglobin',recordedAt:'2026-11-30T10:00:00Z',effectiveAt:null,fields:{numericValue:'12.1'},fromMergedRecord:false,
+    sourceEhrOrderId:order.id,sourceEncounterId:order.encounterId},
    {id:id(2),version:'1:pending:release-2',title:'Potassium',recordedAt:'2026-11-29T10:00:00Z',effectiveAt:'2026-11-29T08:00:00Z',
-    fields:{test:'Potassium',correctionPending:true,releasedInError:false},fromMergedRecord:true}]});
+    fields:{test:'Potassium',correctionPending:true,releasedInError:false},fromMergedRecord:true,
+    sourceEhrOrderId:null,sourceEncounterId:null}]});
   expect(s.audit.recordWithClient.mock.calls[0][1]).toMatchObject({action:'lab.staff.chat.released-results.read',patientId:'patient-a'});
+  // Counts and the linked record, as before: the order and the visit are not in the audit row.
   expect(s.details()).toEqual({recordCount:2,correctionPendingCount:1,viaMerge:true,sourcePatientIds:['patient-source']});
  });
  it('says marked, and counts none, when no result is being corrected: none is then known',async()=>{
@@ -150,6 +154,7 @@ describe('released results with the ones being corrected marked',()=>{
   const page=await s.service.readStaff(s.request,'patient-a','',value);
   expect(s.reads()).toEqual([[STAFF_LAB_QUERY,['patient-a','']]]);
   expect(Object.keys(page)).toEqual(['records','nextCursor']);
+  expect(Object.keys(page.records[0]!)).toEqual(['id','version','title','recordedAt','effectiveAt','fields','fromMergedRecord']);
   expect(s.details()).toEqual({recordCount:1});
  });
  it('pages both kinds of row together: 200 a page, the last id as the cursor, only the rows answered counted',async()=>{
