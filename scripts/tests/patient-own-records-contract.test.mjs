@@ -79,6 +79,8 @@ test('the runbook quotes the three files: what each asks for, and the section th
   for (const file of ['0186_card_links', '0187_patient_entry_documents']) {
     assert.ok(migration(file).includes('docs/MIGRATION_RUNBOOK.md, "Before 0185 to 0187"'), file)
   }
-  const services = [...release.matchAll(/^(\d)\. \*\*([^*]+?)\.?\*\*/gm)].slice(0, 6).map(([, , name]) => name)
-  assert.deepEqual(services, ['The database', 'notification-api', 'ehr-api', 'identity-api', 'The gateway', "The website's parts"])
+  // The website reads patient_entry before ehr-api sends it; no patient can send a card before the gateway passes the receiver's routes on.
+  const steps = [...release.matchAll(/^(\d)\. \*\*([^*]+?)[.,]?\*\*/gm)].slice(0, 7).map(([, , name]) => name)
+  assert.deepEqual(steps, ['The database', 'The website, health#442', 'notification-api', 'ehr-api',
+    'identity-api with `CARD_LINKS_ENABLED=false`', 'The gateway', '`CARD_LINKS_ENABLED` is taken away from identity-api'])
 })

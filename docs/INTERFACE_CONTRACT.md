@@ -17800,7 +17800,7 @@ patient removes is hidden everywhere and kept). Text only here: photos and
 files on these records are section 60 (0187). 0185 is unsigned until the owner
 signs its declaration.
 
-Switch: `PATIENT_ENTRIES_ENABLED` (ehr-api, default `true` since the owner's decision of 4 Nov 2026 after legal approval; production sets no key; `false` switches it off). While it is off:
+Switch: `PATIENT_ENTRIES_ENABLED` (ehr-api, default `true` since the owner's decision of 4 Nov 2026 after legal approval; production sets no key; `false` switches it off). Only `true` and `false` are accepted: with any other value (`FALSE`, `0`, an empty one) ehr-api does not start. While it is off:
 
 - every route below answers a plain 404 (`application/problem+json`, code
   `NOT_FOUND`) before authentication, CSRF, validation or audit, which the
@@ -17812,7 +17812,7 @@ Switch: `PATIENT_ENTRIES_ENABLED` (ehr-api, default `true` since the owner's dec
 Release order (required, because the switch is on by default and production
 sets no key, so it goes live the moment this ehr-api image ships): 0185 is
 applied first, then the health website release whose chat parser accepts the
-kind `patient_entry` (health#363) is live in production, and only then is
+kind `patient_entry` (health#442) is live in production, and only then is
 this ehr-api image released. If this image has to ship before that website
 release, production sets `PATIENT_ENTRIES_ENABLED=false` for ehr-api until
 the website is live, then removes the key. See "Release order checks".
@@ -17871,7 +17871,7 @@ Answers:
 | 409 | `IDEMPOTENCY_KEY_REUSED` | "This request was already used for a different record. Please try again." |
 | 409 | `REQUEST_IN_PROGRESS` | "This record is already being saved. Try again in a moment." (the table's unique key; the command takes one save of a patient at a time, so it is not expected) |
 | 422 | `PATIENT_ENTRY_FILES_NOT_READY` | "Photos can't be added yet. Save the record without them." |
-| 429 | `PATIENT_ENTRY_LIMITED` | "You've added a lot of records today. Try again tomorrow." (30 added in the last 24 hours, removed ones included) |
+| 429 | `PATIENT_ENTRY_LIMITED` | "You've added a lot of records in the last 24 hours. Try again later." (30 added in the last 24 hours, removed ones included) |
 
 ### Remove a record
 
@@ -17881,8 +17881,12 @@ replayed }`; a repeat answers the first `withdrawnAt` with `replayed: true`.
 An entry that is not the patient's, or does not exist, answers 404
 `PATIENT_ENTRY_NOT_FOUND` ("This record could not be found."), never the
 plain 404; an `entryId` that is not a UUID answers 400 `BAD_REQUEST`. The row is kept and hidden from the records answer, the lists,
-the staff read, both chats and saved chat answers that cite it (D7). The
-patient's own chat vectors of it are deleted at once. Neither chat ranks it
+the staff read, both chats and saved chat answers that read it (D7). An answer
+is hidden when the record was among those read for it, cited or not, and so is
+every later answer of the same saved conversation, also one that did not use the
+record: each answer is written with the ones before it in view. So removing one
+record can leave a saved conversation empty, which the website can say before the
+patient removes it. The patient's own chat vectors of it are deleted at once. Neither chat ranks it
 again, and each chat deletes its remaining vectors of it (the staff chat's,
 and the patient's should a search that overlapped the removal write them) at
 that chat's next search.
@@ -17935,12 +17939,21 @@ that chat's next search.
   kind: only those four fields reach the chat; the patient's identifiers are removed
   from its title, place and notes before anything reaches a model, the index
   or saved history; a record of any type whose title, place or notes name a
-  sensitive test, condition or medicine (the same lists as the clinician's
-  records) stays out of the
+  sensitive test, condition or medicine stays out of the
   patient chat (the patient still reads it in their list, and clinicians and
-  the staff chat still read it); a cited `diagnosis` record, or one stating a result (an
-  `imaging` record exactly as a `test` one), gets the server's follow-up
-  line; the source viewer shows it as "Record you added" with "Not checked by
+  the staff chat still read it). The lists are the ones the clinicians' records
+  are judged by, but each of the three texts of every record is read with all
+  three, since the patient chooses the type and there is no code. One name is
+  read otherwise in a `diagnosis` record: "Sickle cell disease" (anaemia,
+  crisis) is shown, as a clinician's diagnosis of it is, while "Sickle cell
+  test" and "Genotype AS" stay out there too, and "sickle cell" stays out in a
+  record of any other type. The clinical lead confirms this, and whether the
+  lists fit the words patients use (`docs/MIGRATION_RUNBOOK.md`, "Before 0185 to
+  0187"). A cited `diagnosis` record gets the server's follow-up line; a cited
+  `test` or `imaging` record always gets "Talk to your doctor about what this
+  result means.", since few patients write a value with its unit; a record of
+  another type gets it when its text states a result, but a `medicine` one never
+  by its strength alone ("5% gel"); the source viewer shows it as "Record you added" with "Not checked by
   a clinician.", an `imaging` record's type as "Scan or X-ray"; its vectors are purged with the
   other local kinds. The staff chat reads it unchanged, and its one-patient
   rule covers it: a row for any other patient refuses the whole read.
@@ -17954,7 +17967,7 @@ a title, place or note:
 | Action | Outcome | Details |
 |---|---|---|
 | `ehr.patient-entry.create` | `success` | `kind`, `hasFacilityName`, `hasNotes` |
-| `ehr.patient-entry.create` | `denied` (30 a day) | `reason: daily_limit`, `limit`, `windowHours` |
+| `ehr.patient-entry.create` | `denied` (30 in 24 hours) | `reason: daily_limit`, `limit`, `windowHours` |
 | `ehr.patient-entry.withdraw` | `success` (first time only) | `kind` |
 
 A replay, a reused key and a removal of an entry that is not the patient's
@@ -18001,7 +18014,7 @@ image is released to production.
 
 1. The owner signs the declaration that names 0185 and it is applied.
 2. Deploy order: the health website release whose two chat parsers accept the
-   kind `patient_entry` (health#363) is live in production before this ehr-api
+   kind `patient_entry` (health#442) is live in production before this ehr-api
    image: the one that reads the answers and saved conversations
    (`packages/contracts/src/stagingChat.ts`) and the one that reads a cited
    source for the source viewer (`packages/contracts/src/novuPatientChat.ts`).
@@ -18027,7 +18040,9 @@ owner signs its declaration.
 
 Switch: `CARD_LINKS_ENABLED` in identity-api, ehr-api and notification-api,
 a code default, `true` (on), as `PATIENT_SHARES_ENABLED`; production sets no
-key. `false` switches it off, and anything but exactly `false` reads as on.
+key, but for identity-api's `false` until the gateway is live ("Switched on"
+below). `false` switches it off. Only `true` and `false` are accepted: with any
+other value (`FALSE`, `0`, an empty one) the service does not start.
 While it is `false` every route below answers a plain 404
 (`application/problem+json`, code `NOT_FOUND`) before authentication, CSRF,
 Turnstile, validation or audit; nothing is written or sent and the sweeper
@@ -18056,7 +18071,8 @@ CardShare = { id, reference ('K7P2-QX9M'), scope: 'card' | 'card_and_records',
 ```
 
 Live links and links ended in the last 30 days, newest first, at most 50.
-`recipientEmail` and `label` are null once a link ends (the address is
+`createdToday` counts the links made in the last 24 hours, whatever the name
+says: the limit of 5 (`dailyLimit`) works by it. `recipientEmail` and `label` are null once a link ends (the address is
 erased); `recipientHint` (`k•••@gmail.com`; a domain that is not a common
 provider is masked too, `a•••@l•••.ng`) is null 12 months after the end.
 `delivery` reads `not_sent` alike for a blocked address, an address past its
@@ -18090,8 +18106,9 @@ stays as it was; with `pending` it stays until the new link is first used
 The email goes to the address as typed. The limits, "Stop these emails", the
 earlier link and the check for the patient's own address go by the mailbox:
 without a `+tag`, and for Gmail without dots and with `googlemail.com` as
-`gmail.com`. The 2 a day to an address and the 50 a day across patients count
-emails that went out or may have; the 5 a day count every link.
+`gmail.com`. The limits (5 links of a patient, 2 to one address, 50 to one
+address across patients) count the last 24 hours, not the calendar day. The 2
+and the 50 count emails that went out or may have; the 5 count every link.
 
 The patient is also emailed E8 ("You sent your Health ID card to k•••@…",
 or, when the link was not emailed, "Someone signed in to your Health ID tried
@@ -18102,7 +18119,7 @@ gets neither E8 nor E7; their list and Activity show every link.
 
 | Status | Code | `detail` |
 |---|---|---|
-| 400 | `CARD_SHARE_EMAIL_INVALID` | Enter an email address like name@example.com. |
+| 400 | `CARD_SHARE_EMAIL_INVALID` | Enter an email address like name@example.com. (also none at all, or a longer one than the rule above) |
 | 400 | `CARD_SHARE_OWN_EMAIL` | That's your own email address. To see your card, open it in Health ID. |
 | 400 | `CARD_SHARE_DESTINATION_NOT_ALLOWED` | A demo or QA test account can only send its card to the Health ID test mailboxes. (a patient of the sealed demo or QA tenant only, as for emergency contacts; nothing is written or sent) |
 | 400 | `VALIDATION_FAILED` | a bad `scope`, `duration` or `label`, or an unknown field (with `errors[{field, messages}]`) |
@@ -18111,8 +18128,8 @@ gets neither E8 nor E7; their list and Activity show every link.
 | 403 | `PATIENT_RECENT_RECOVERY_HOLD`, `PATIENT_SESSION_REQUIRED` | as the other patient routes |
 | 409 | `IDEMPOTENCY_KEY_REUSED` | Something changed while sending. Check your shared links before trying again. |
 | 409 | `CARD_SHARE_LIVE_LIMIT` | You have 20 card links open. End one to send another. |
-| 429 | `CARD_SHARE_CREATE_LIMITED` | You've sent 5 card links today. Try again tomorrow. |
-| 429 | `CARD_SHARE_ADDRESS_LIMITED` | You've sent your card to this address twice today. Try again tomorrow. |
+| 429 | `CARD_SHARE_CREATE_LIMITED` | You've sent 5 card links in the last 24 hours. Try again later. |
+| 429 | `CARD_SHARE_ADDRESS_LIMITED` | You've sent your card to this address twice in the last 24 hours. Try again later. |
 | 503 | `CARD_SHARE_UNAVAILABLE` | Card links are not available right now. Try again later. |
 
 `POST /api/v1/identity/me/card-shares/:shareId/end` (no body) → 200
@@ -18163,7 +18180,8 @@ E6 goes after the answer.
 
 | Status | Code | `detail` |
 |---|---|---|
-| 400 | `CARD_SHARE_LINK_INVALID` | This link isn't complete. Open it again from your email. |
+| 400 | `CARD_SHARE_LINK_INVALID` | This link isn't complete. Open it again from your email. (a `token` that is missing, too long or of another form; on `verify` too) |
+| 400 | `VALIDATION_FAILED` | no `turnstileToken`, one over 2,048 characters, or an unknown field |
 | 400/403/503 | `TURNSTILE_*` | as the other Turnstile checks |
 | 410 | `CARD_SHARE_ENDED` | This card is no longer shared. (unknown, ended and expired links alike) |
 | 429 | `CARD_SHARE_LOCKED` + `retryAfterSeconds` | Too many wrong codes. Try again in {n} minutes. |
@@ -18185,11 +18203,12 @@ the earlier view.
 
 | Status | Code | `detail` |
 |---|---|---|
-| 400 | `CARD_SHARE_CODE_FORMAT` | Enter the 6-digit code from the email. (no try used) |
-| 400 | `CARD_SHARE_CODE_WRONG` + `attemptsLeft` | That code isn't right. Check the email and try again. {n} tries left. (also the right code from another browser) |
+| 400 | `CARD_SHARE_LINK_INVALID` | as on `code` |
+| 400 | `CARD_SHARE_CODE_FORMAT` | Enter the 6-digit code from the email. (anything but 6 digits, none at all included; no try used) |
+| 400 | `CARD_SHARE_CODE_WRONG` + `attemptsLeft` | That code isn't right. Check the email and try again. {n} tries left. (also the right code from another browser; {n} is what is left of the code's 5 or of the link's 15, whichever is fewer) |
 | 410 | `CARD_SHARE_CODE_EXPIRED` | That code has stopped working. Ask for a new one. (expired, used, or 5 wrong tries) |
-| 429 | `CARD_SHARE_LOCKED` + `retryAfterSeconds` | Too many wrong codes. Try again in {n} minutes. (3 dead codes: 1 hour; the patient is told). The lock stops new codes and new views; a view already open goes on until its 30 minutes end. |
-| 410 | `CARD_SHARE_ENDED` | This card is no longer shared. (also when a second lock ends the link; the patient is told once) |
+| 429 | `CARD_SHARE_LOCKED` + `retryAfterSeconds` | Too many wrong codes. Try again in {n} minutes. (15 wrong tries on the link since it was last opened, over all its codes, so a new code does not start the count again: 1 hour; the patient is told). The lock stops new codes and new views; a view already open goes on until its 30 minutes end. |
+| 410 | `CARD_SHARE_ENDED` | This card is no longer shared. (also when 15 more wrong tries end the link; the patient is told once) |
 
 `GET /api/v1/card-share/view`, header `X-Card-View: <viewId>` → 200 the same
 body as verify, or 410 `CARD_SHARE_VIEW_ENDED` ("This card is no longer
@@ -18202,7 +18221,10 @@ view's cookie cleared ("Close"); an unknown or ended view answers the same.
 `POST /api/v1/card-share/stop` `{ stopToken }` (from `/card/stop#<stopToken>`
 in E5 and E6) → 204 for any well-formed token; a genuine one blocks the
 address for every patient and ends every live link to it (each patient is
-told). 400 `CARD_SHARE_LINK_INVALID` for a malformed token.
+told). It works however old the email is: also once the link has ended, its
+data is erased or the sender's login is deleted, because the token itself
+carries half of the address's keyed hash, signed for that link. 400
+`CARD_SHARE_LINK_INVALID` for a token that is missing or malformed.
 
 `GET /api/v1/card-share/records` (ehr-api), header `X-Card-View` and the
 view's cookie → 200, every key always present:
@@ -18230,10 +18252,15 @@ to, by the read policy and by the query; the patient's own read and the
 clinicians' still carry every version; files carry `id`, `fileName` and
 `mediaType` only, whichever version they came with, and nothing opens in v1),
 the imported profile,
-all six health-information fields, and the records the patient added (`[]`
-while `PATIENT_ENTRIES_ENABLED` is off; on by default, §58), active ones only
-(the read policy and the query both take `status = 'active'`, so a record the
-patient removed is never shown). The view has no chat: nothing it reads
+all six health-information fields, and the records the patient added, active
+ones only (the read policy and the query both take `status = 'active'`, so a
+record the patient removed is never shown). While `PATIENT_ENTRIES_ENABLED` is
+off (on by default, §58) `patientEntries` is `null`: not read, so the page says
+that it could not show them and that this does not mean there are none; `[]` is
+an answer that the patient added none. Under "Card only" it is `[]` always, as
+every other list. Each added record's `documents` is `[]` always, also when the
+record has files (section 60): a card shows no photos or files and no sign of
+them, so the page and the patient's check step say that they are not shown. The view has no chat: nothing it reads
 reaches the AI, the search index, either chat's history or the chat source
 viewer, so #167's patient-chat rules are unaffected; it shows no diagnoses,
 prescriptions, lab results, vitals or documents. 410 `CARD_SHARE_VIEW_ENDED`
@@ -18329,9 +18356,12 @@ read policies `<table>_card_share_read` on eleven EHR tables are SELECT only
 and true only in a card-share transaction (`ehr.card_share_read_context`,
 which the EHR runtime may execute) whose digest names a live view; it is
 false whenever a patient, account, session, facility or membership is set.
-Retention: the address is erased when a link ends; network data after 30
-days; the hint and address hash 12 months after the end, or at once when the
-login is deleted (the hint also from the patient's card-link notices). The
+Retention: the address and the private label are erased when a link ends;
+network data after 30 days; the hint, the address's keyed hash and the keyed hash of
+the request (which covers the address and the label, for a repeated
+`Idempotency-Key`) 12 months after the end, or at once when the login is deleted
+(the hint also from the patient's card-link notices). No column holds a hash of
+the address or the label that can be made without the server's key. Half of the
 keyed hash of an address whose owner pressed "Stop these emails" is kept
 longer, on its own and without the address, because the stop works by it; it
 stays until that person asks for card emails again
@@ -18352,18 +18382,20 @@ migration.
    identity-api is the one that sends links. Behind an older
    notification-api a link reads `not_sent` (nobody can open it), and behind
    an older ehr-api an opened card shows no records.
-4. The website's receiver page and the patient's pages ship together, after
-   the gateway that passes `/api/v1/card-share/*` on: behind today's gateway
-   the patient's own routes work and the receiver's answer 404, so a card
-   could be sent that nobody can open. Until identity-api serves them, the
-   list and `availability` answer 404 and the pages stay hidden, so they may
-   also ship first if identity-api keeps `CARD_LINKS_ENABLED=false` until the
-   gateway is live. Until the website has them nobody is offered a card to
-   send. A website that does not know the Activity actions leaves them out
+4. identity-api ships with `CARD_LINKS_ENABLED=false`, and the setting is
+   removed once the gateway that passes `/api/v1/card-share/*` on is live. This
+   is a fixed step of the release: the website's card pages are in the same
+   website release as the part that has to be live before ehr-api (section 58),
+   so they are live before the gateway, and behind today's gateway the patient's
+   own routes work while the receiver's answer 404: a card could be sent that
+   nobody can open. While identity-api keeps the setting, the list and
+   `availability` answer 404, the pages stay hidden and nobody is offered a card
+   to send. A website that does not know the Activity actions leaves them out
    (above).
-5. No key is set: `CARD_LINKS_ENABLED` is on by default in notification-api,
-   ehr-api and identity-api. `CARD_LINKS_ENABLED=false` switches a service
-   off (identity-api first, then ehr-api, then notification-api).
+5. After that no key is set: `CARD_LINKS_ENABLED` is on by default in
+   notification-api, ehr-api and identity-api. `CARD_LINKS_ENABLED=false`
+   switches a service off (identity-api first, then ehr-api, then
+   notification-api).
 
 ## 60. Photos and files on the records patients add (0187)
 
@@ -18373,7 +18405,8 @@ to 5 files on a record of any kind, a scan or X-ray (`imaging`) included. 0187
 is unsigned until the owner signs its declaration.
 
 Switch: `PATIENT_ENTRY_FILES_ENABLED` (ehr-api, **off by default**: only
-exactly `true` switches it on). It stays off in production until patients'
+exactly `true` switches it on, `false` or no key is off, and with any other
+value ehr-api does not start). It stays off in production until patients'
 uploads have their written approval and the clinician's screen shows the files
 ("Release order checks" below). Files are served only while
 `PATIENT_ENTRIES_ENABLED` is on too. Text records (section 58) are unaffected
@@ -18431,6 +18464,7 @@ The key's request is the record, the name, the type, the size and the SHA-256.
 | 403 | `PATIENT_SESSION_REQUIRED`, `PATIENT_ACCESS_DENIED` | as the other patient routes |
 | 404 | `PATIENT_ENTRY_NOT_FOUND` | the record is not the patient's, or was removed (also for a replayed key) |
 | 409 | `IDEMPOTENCY_KEY_REUSED` | the key was used for another file or another record |
+| 409 | `REQUEST_IN_PROGRESS` | "This file is already being added. Try again in a moment." (the table's unique key; the command takes one file of a patient at a time, so it is not expected) |
 | 409 | `PATIENT_DOCUMENT_ENTRY_LIMIT` | the record already has 5 files (any state); not counted for the day |
 | 429 | `PATIENT_DOCUMENT_DAILY_LIMIT` | 10 files opened by this patient since midnight in Africa/Lagos, on any record, removed ones included; `Retry-After` is the seconds to the next Lagos midnight; no document is opened |
 
@@ -18505,8 +18539,7 @@ SHA-256 must be the declared ones, and the bytes the declared type's (JPEG
 - Emergency access opens neither the records nor their files: this route and
   section 58's staff list take `direct-care` only (any other purpose answers
   400 `PURPOSE_OF_USE_REQUIRED`), where an emergency grant does not count, and
-  the emergency read carries neither. The website's `BACKEND-NEEDS.md` section
-  1 still names emergency access for them.
+  the emergency read carries neither.
 - The patient's chat reads each live (record active), confirmed, scan-clean
   file as it reads documents: source kind `patient_entry_document`, origin
   `patient`, title "File you added" (never the file name), provenance
@@ -18520,7 +18553,14 @@ SHA-256 must be the declared ones, and the bytes the declared type's (JPEG
   or medicine), its files are out too: not sent for machine reading, not read,
   not counted as pending, not cited, and a saved answer that cited one is no
   longer shown. A file whose record is not in the same snapshot is left out as
-  well. The patient still sees the file in their list, and clinicians in
+  well. A file is also judged on its own, by the same three lists: its name
+  ("HIV result.pdf" on a record titled "Blood test") and the whole text a machine
+  read from it. A name that matches keeps it from being sent for machine reading;
+  a text that matches keeps it out, and no further page of it is read. Two limits:
+  a word on a line the machine could not read clearly is not in the text and is
+  not seen, and an ordinary report that names one of the lists' words anywhere (a
+  pregnancy row in a reference range) is left out as well, the safe side. The
+  patient still sees the file in their list, and clinicians in
   theirs.
 - Files take only the room the others leave, as section 58's records do. An
   answer reads at most 8 documents and starts or continues the machine reading
@@ -18618,16 +18658,17 @@ production sets `PATIENT_ENTRY_FILES_ENABLED=true` for ehr-api.
    production before this ehr-api image: `packages/contracts/src/stagingChat.ts`
    (answers and saved conversations) and
    `packages/contracts/src/novuPatientChat.ts` (the source viewer). On 28
-   December 2026 health#442 (7273884d) accepts both kinds in both parsers; the
+   December 2026 health#442 accepts both kinds in both parsers; the
    website's main accepts neither yet. Without them, a chat answer or saved
    conversation that cites a patient's file is refused as a whole.
 3. That website release's staff chart shows a record's files (the item's
    `documents`) under the record, each with the label "Added by the patient.
    Not checked by a health worker." and by its `scanStatus`, or at least says
    that the record has files. The file item and the download carry no origin of
-   their own, so the label is the website's. On 28 December 2026 main has no
-   staff section for these records, and the one health#363 and health#442 add
-   reads the records' text only: a patient could add a photo of a result
+   their own, so the label is the website's. On 29 December 2026 health#442
+   (55505980) lists the files under each record with that label, and offers Open
+   once a file's safety check has passed; the website's main has no staff section
+   for these records yet. Without it a patient could add a photo of a result
    believing that the hospital sees it, while the clinician sees no sign of a
    file.
 4. The website's upload drawer is on its main already and waits for
@@ -18635,6 +18676,12 @@ production sets `PATIENT_ENTRY_FILES_ENABLED=true` for ehr-api.
    not before.
 5. The documents bucket's CORS allows the PUT from the patient host (app.)
    and its staging and development hosts (infrastructure, not this change).
+6. The clinical lead has confirmed how a file's name and text keep it out of the
+   patient's chat ("Reads" above), as the change to the chat's rules that #381
+   asked for.
+7. The website says on an opened card, and on the patient's check step before a
+   card is sent, that photos and files on the added records are not shown: a
+   card's answer has no sign that a record has one (section 59).
 
 ## 61. For the website: everything 0185, 0186 and 0187 add, in one list
 
@@ -18644,7 +18691,8 @@ section only lists; sections 58 (records patients add), 59 (card links) and 60
 `docs/MIGRATION_RUNBOOK.md`, "Before 0185 to 0187", the release order. All paths
 are under `/api/v1`. Nothing existing changes its shape: a field below is added
 beside the ones that are there, and a route or field that is switched off is
-absent (a plain 404, code `NOT_FOUND`, or no key).
+absent (a plain 404, code `NOT_FOUND`, or no key), except that an opened card's
+`patientEntries` is `null` while entries are off.
 
 ### Routes
 
@@ -18681,7 +18729,7 @@ only.
 | `GET /ehr/me/records` | `patientEntries`: `{ id, source: 'patient', kind, title, facilityName, occurredOn, notes, createdAt, documents }[]`, the first 50 | entries on |
 | `GET /ehr/me/records` | `patientEntriesMore`, `patientEntriesNextBefore` | entries on |
 | `GET /ehr/me/records` | `patientEntryFiles: true` (offer photos and files) | files on; else no key |
-| each entry's `documents` | `{ id, fileName, mediaType, sizeBytes, status, scanStatus, createdAt }[]`, confirmed files | always a list; `[]` while files are off |
+| each entry's `documents` | `{ id, fileName, mediaType, sizeBytes, status, scanStatus, createdAt }[]`, confirmed files | always a list; `[]` while files are off, and in an opened card always |
 | the patient's chat and the staff chat, `sources[].kind`, and the source viewer | `patient_entry` | entries on |
 | the patient's chat, `sources[].kind`, and its source viewer | `patient_entry_document` | files on |
 | `GET /identity/me/access-log`, `events[].action` | `card_shared`, `card_opened`, `card_ended` | once 0186 is applied and a card was sent |
@@ -18691,8 +18739,9 @@ only.
 | the patient's inbox, item code | `SHARED_CARD_OPENED`, `SHARED_CARD_LOCKED`, `SHARED_CARD_ENDED`, `SHARED_CARD_STOPPED` (resource type `card-share`) | card links on |
 
 An entry's `kind` is `visit`, `test`, `imaging`, `medicine`, `diagnosis`,
-`vaccination` or `other`. An Activity entry or an inbox item of a kind the
-website does not know is left out and the rest is shown. A chat answer is not
+`vaccination` or `other`. An Activity entry of a kind the website does not know
+is left out and the rest is shown; an inbox item of one is shown as "An update
+about your Health ID account". A chat answer is not
 like that: the website refuses a whole answer whose source kind it does not
 know, so it has to know `patient_entry` before ehr-api is released, and
 `patient_entry_document` before the files are switched on.
@@ -18700,7 +18749,11 @@ know, so it has to know `patient_entry` before ehr-api is released, and
 ### What an opened card holds of the record
 
 `GET /card-share/records`, "Card and records": what the patient reads of their
-own record, and of it only the current version of each older (imported) record.
+own record, and of it only the current version of each older (imported) record,
+and no photos or files: each added record's `documents` is `[]`, also when it has
+some. `patientEntries` is the newest 50, with `patientEntriesMore` for more, and
+`null` while `PATIENT_ENTRIES_ENABLED` is off: not read, which is not "none"
+(section 59).
 It holds the record the patient's login belongs to and nothing else: where
 another record was joined to it (0175), the joined record's visits and notes are
 not in the card, as they are not on the patient's own pages.
