@@ -5,6 +5,7 @@ import { AllergiesService } from '../allergies/allergies.service';
 import { ClinicalNotesService } from '../clinical-notes/clinical-notes.service';
 import { LabRequestsService } from '../lab-requests/lab-requests.service';
 import { PatientRecordsService } from '../patient-records/patient-records.service';
+import { LIST_READ_LIMIT_MS } from '../order-routes/order-route-reader';
 import { PrescriptionsService } from '../prescriptions/prescriptions.service';
 import { VitalsService } from '../vitals/vitals.service';
 import { OrderStatus } from './clinical.dto';
@@ -72,7 +73,7 @@ describe('ID-8b, F9 (MR-VIS-2): the per-visit drill-downs under a linked record\
     const service = new LabRequestsService(repository, {} as never, routes as never);
     const page = await service.list(context, T, visitS, { limit: 20 } as never);
     expect(page.items).toEqual([expect.objectContaining({ id: rowId, patientId: S })]);
-    expect(routes.summaries).toHaveBeenLastCalledWith(client, context, 'lab_request', S, [rowId]);
+    expect(routes.summaries).toHaveBeenLastCalledWith(client, context, 'lab_request', S, [rowId], LIST_READ_LIMIT_MS);
     expect(lastDetails(audit)).toMatchObject({ patientId: T, details: { resultCount: 1, viaMerge: true, sourcePatientIds: [S] } });
     await expect(service.get(context, T, visitS, rowId)).resolves.toMatchObject({ id: rowId, patientId: S });
     expect(lastDetails(audit).details).toEqual({ viaMerge: true, sourcePatientIds: [S] });

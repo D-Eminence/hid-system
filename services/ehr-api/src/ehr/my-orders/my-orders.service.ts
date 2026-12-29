@@ -6,7 +6,7 @@ import type { DataAccessContext } from '../../common/request-context';
 import { DatabaseService } from '../../database/database.service';
 import { LAB_PROGRESS_UNKNOWN, type LabOwnProgress, type OrderItem, OwnProgressSlots, type PatientOrders,
   PHARMACY_PROGRESS_UNKNOWN, type PharmacyOwnProgress, WorkItemProgressService } from '../../integrations/work-item-progress.service';
-import { OrderRouteReader } from '../order-routes/order-route-reader';
+import { LIST_READ_LIMIT_MS, OrderRouteReader } from '../order-routes/order-route-reader';
 import type { MyOrdersQueryDto } from './my-orders.dto';
 
 /** MY-1: the list's one SQL call (0143's definer), with the exact time of where the next page resumes. */
@@ -19,6 +19,9 @@ export const MY_ORDERS_SQL = `select kind, order_id::text, encounter_id::text, p
 
 /** ORD-3's progress for one page: both kinds' calls, and any one-patient fallback calls, within this deadline. */
 export const OWN_PROGRESS_PAGE_DEADLINE_MS = 4_000;
+
+/** The page's route reads, one for each patient and kind on it, take no longer than this together. */
+export const ROUTES_PAGE_LIMIT_MS = 4_000;
 
 type OrderKind = 'lab_request' | 'prescription';
 
@@ -191,13 +194,18 @@ export class MyOrdersService {
    * Each listed order's route summary (sections 21-24), read in the list's
    * transaction. The orders of a group that could not be read are in
    * `unread`, so their orderRoute is left out rather than shown as "no route".
+   * Reads that hang don't add up: each has at most LIST_READ_LIMIT_MS, and
+   * none starts once the page's reads have taken ROUTES_PAGE_LIMIT_MS.
    */
   private async routeSummaries(client: PoolClient, context: DataAccessContext, rows: MyOrderRow[]): Promise<RouteSummaries> {
     const found = new Map<string, unknown>();
     const unread = new Set<string>();
+    const until = Date.now() + ROUTES_PAGE_LIMIT_MS;
     for (const [key, ids] of groups(rows)) {
       const [kind, patientId] = key.split('|') as [OrderKind, string];
-      const summaries = await this.routes.summaries(client, context, kind, patientId, ids);
+      const left = until - Date.now();
+      const summaries = left > 0
+        ? await this.routes.summaries(client, context, kind, patientId, ids, Math.min(LIST_READ_LIMIT_MS, left)) : undefined;
       if (summaries === undefined) {
         for (const id of ids) unread.add(id);
         continue;

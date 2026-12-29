@@ -7,6 +7,8 @@ import { LabApiService } from '../../integrations/lab-api.service';
 import { type LabOwnProgress, type PharmacyOwnProgress,
   WorkItemProgressService } from '../../integrations/work-item-progress.service';
 import { emergencyAllergies, type EmergencyAllergies } from '../allergies/allergy-reader';
+import { OrderRouteReader, summariesByRowPatient } from '../order-routes/order-route-reader';
+import { type OrderRouteSummary, withOrderRoute } from '../order-routes/order-route.mapping';
 import { calendarDate } from '../shared/calendar-date';
 import { ClinicalRepository } from '../shared/clinical.repository';
 import { chartRecordIds, LINKED_RECORD_IDS_SQL, linkedRecordIds, linkedSql,
@@ -120,6 +122,13 @@ interface LabRequestRow extends QueryResultRow, FromMergedRecord {
   priority: string;
   status: 'active' | 'on_hold'; specimenTypeCode: string | null; clinicalInformation: string | null; createdAt: Date;
 }
+/**
+ * A lab request with its latest route to another facility (`orderRoute`), as
+ * the per-visit list answers it: null when it has none, and no field at all
+ * when the routes could not be read. So a request with no work at this
+ * facility's laboratory can be told from one sent to another laboratory.
+ */
+type RoutedLabRequest = LabRequestRow & { orderRoute?: OrderRouteSummary | null };
 
 export interface ChartList<Item> { items: Item[]; more: boolean }
 export interface Demographics {
@@ -152,7 +161,7 @@ export interface ChartSummary {
     allergies?: EmergencyAllergies;
     latestVitals?: LatestVitals;
     recentVisits?: ChartList<VisitRow>;
-    openLabRequests?: ChartList<LabRequestRow & { ownProgress: LabOwnProgress }>;
+    openLabRequests?: ChartList<RoutedLabRequest & { ownProgress: LabOwnProgress }>;
     recentResults?: ChartList<ReleasedResult> & { complete: boolean };
   };
   leftOut: LeftOut[];
@@ -207,11 +216,14 @@ export const CURRENT_MEDICATIONS_SQL = `select p.id, p.encounter_id as "encounte
     and ${VISIT_NOT_IN_ERROR('p')}
   order by p.created_at desc, p.id desc limit $3`;
 
-/** Open lab requests: active or on hold. */
+/**
+ * Open lab requests: active or on hold. `requestPatientId` is the request's
+ * own patient, which its route is read under; the answer does not carry it.
+ */
 export const OPEN_LAB_REQUESTS_SQL = `select l.id, l.encounter_id as "encounterId", l.test_code_system as "testCodeSystem",
     l.test_code as "testCode", l.test_display as "testDisplay", l.priority, l.status,
     l.specimen_type_code as "specimenTypeCode", l.clinical_information as "clinicalInformation",
-    l.created_at as "createdAt", l.patient_id <> $1::uuid as "fromMergedRecord"
+    l.created_at as "createdAt", l.patient_id as "requestPatientId", l.patient_id <> $1::uuid as "fromMergedRecord"
   from ehr.lab_requests l
   where l.patient_id = any(${chartRecordIds(1)}) and l.facility_id = $2 and l.status in ('active', 'on_hold')
     and ${VISIT_NOT_IN_ERROR('l')}
@@ -226,7 +238,7 @@ export const MERGED_RECORDS_SQL = LINKED_RECORD_IDS_SQL;
 
 type LocalSections = Pick<ChartSummary['sections'], 'problems' | 'allergies' | 'latestVitals' | 'recentVisits'> & {
   medications?: ChartList<Medication>;
-  openLabRequests?: ChartList<LabRequestRow>;
+  openLabRequests?: ChartList<RoutedLabRequest>;
 };
 
 /** What the authorized transaction answers: the EHR's sections and the linked records they include. */
@@ -239,6 +251,7 @@ export class ChartSummaryService {
     private readonly identity: IdentityApiService,
     private readonly lab: LabApiService,
     private readonly progress: WorkItemProgressService,
+    private readonly orderRoutes: OrderRouteReader,
   ) {}
 
   async read(context: DataAccessContext, patientId: string): Promise<ChartSummary> {
@@ -349,9 +362,23 @@ export class ChartSummaryService {
     }
     if (wanted.has('latestVitals')) value.latestVitals = await readLatestVitals(client, patientId, facilityId);
     if (wanted.has('openLabRequests')) {
-      value.openLabRequests = await list<LabRequestRow>(OPEN_LAB_REQUESTS_SQL, CHART_LIMITS.openLabRequests);
+      value.openLabRequests = await this.routedLabRequests(client, context, patientId,
+        await list<LabRequestRow & { requestPatientId?: string }>(OPEN_LAB_REQUESTS_SQL, CHART_LIMITS.openLabRequests));
     }
     return { sections: value, sourcePatientIds };
+  }
+
+  /**
+   * The requests with their routes to other facilities, read in the same
+   * transaction and with the same reader as the per-visit list: a route read
+   * that fails leaves `orderRoute` out of every row and never fails the chart.
+   */
+  private async routedLabRequests(client: PoolClient, context: DataAccessContext, patientId: string,
+    page: ChartList<LabRequestRow & { requestPatientId?: string }>): Promise<ChartList<RoutedLabRequest>> {
+    const routes = await summariesByRowPatient(this.orderRoutes, client, context, 'lab_request', patientId,
+      page.items.map((item) => ({ id: item.id, patientId: item.requestPatientId })));
+    return { ...page, items: page.items.map(({ requestPatientId: _own, ...item }) =>
+      withOrderRoute(item as LabRequestRow, routes)) };
   }
 
   /** The patient card Identity gives the EHR (name, date of birth, gender); never the Health ID. */
