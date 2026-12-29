@@ -58,8 +58,9 @@ export const SERIALIZABLE_ATTEMPTS = 12;
 
 /**
  * The same for a REPEATABLE READ transaction. PostgreSQL cancels one when a row it locks was changed after its first
- * read. The audit row locks the patient's, the account's and the membership's rows that it refers to (KEY SHARE), so a
- * change of one of them that another session made under FOR UPDATE is enough. The next attempt starts after that change.
+ * read. The audit row locks the rows that it refers to (KEY SHARE): the patient's, the account's, the membership's, the
+ * facility's and its organization's. So a change of one of them that another session made under FOR UPDATE is enough.
+ * The next attempt starts after that change.
  */
 export const REPEATABLE_READ_ATTEMPTS = 3;
 

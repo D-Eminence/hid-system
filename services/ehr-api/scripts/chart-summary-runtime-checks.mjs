@@ -83,9 +83,12 @@ export async function chartSummaryRuntimeChecks({ admin, connect, password }) {
   /** ehr-api's own DatabaseService, with this one login as its pool: the level, the staff context and the retry are its. */
   const databaseOver = (query) => Object.assign(Object.create(DatabaseService.prototype),
     { pool: { connect: async () => ({ query, release: () => {} }) } });
+  const { rows: facilities } = await admin.query('select id, organization_id as "organizationId" from identity.facilities');
+  const organizationOf = (facility) => facilities.find((row) => row.id === facility).organizationId;
   const contextOf = ({ facility = FACILITY, purpose = 'direct-care', permissions = [], correlationId = 'synthetic-chart-summary' }) =>
     ({ facilityId: facility, membershipId: MEMBERSHIP[facility], purposeOfUse: purpose, correlationId,
-      actor: { subject: CLINICIAN.subject, accountId: CLINICIAN.account, permissions, facility: null } });
+      actor: { subject: CLINICIAN.subject, accountId: CLINICIAN.account, permissions,
+        facility: { organizationId: organizationOf(facility) } } });
   /** What the audit says of one chart that was asked for. */
   const auditOf = async (correlationId) => (await admin.query(`select outcome, action, details from audit.events
     where correlation_id = $1 order by sequence_id`, [correlationId])).rows;
@@ -421,20 +424,28 @@ export async function chartSummaryRuntimeChecks({ admin, connect, password }) {
     });
     const touched = 'updated_at = clock_timestamp()';
     const rows = [['identity.patients', CHART], ['auth.accounts', CLINICIAN.account],
-      ['identity.staff_facility_memberships', MEMBERSHIP[FACILITY]]];
+      ['identity.staff_facility_memberships', MEMBERSHIP[FACILITY]], ['identity.facilities', FACILITY],
+      ['identity.organizations', organizationOf(FACILITY)]];
     for (const [table, row] of rows) {
       const read = await chart(CHART, { meanwhile: [['ehr.diagnoses', change(table, row, touched)]] });
       assert.deepEqual(read.answer, whole, `${table}: the whole chart`);
       assert.deepEqual([read.audited.map((entry) => [entry.action, entry.outcome]), read.transactions],
         [[['ehr.chart-summary.read', 'success']], 2], `${table}: read again, and one audit row`);
     }
-    // The second time asks for the access again: an account that was suspended meanwhile, which locks its row, gets nothing.
-    const suspended = change('auth.accounts', CLINICIAN.account, "status = 'locked'");
-    await assert.rejects(chart(CHART, { correlationId: 'synthetic-chart-suspended', meanwhile: [['ehr.diagnoses', suspended]] }),
-      { status: 403, code: 'CONSENT_REQUIRED' });
-    await change('auth.accounts', CLINICIAN.account, "status = 'active'")();
-    assert.deepEqual(await auditOf('synthetic-chart-suspended'), [], 'And no row says that the chart was read');
-    return { rows: rows.length };
+    // The second time asks for the access again: an account or a facility that was suspended meanwhile, which locks its
+    // row, gets nothing.
+    const suspended = [['auth.accounts', CLINICIAN.account, "status = 'locked'", "status = 'active'"],
+      ['identity.facilities', FACILITY, "lifecycle_status = 'suspended', active = false", "lifecycle_status = 'verified', active = true"]];
+    for (const [table, row, off, on] of suspended) {
+      const correlationId = `synthetic-chart-suspended-${table}`;
+      try {
+        await assert.rejects(chart(CHART, { correlationId, meanwhile: [['ehr.diagnoses', change(table, row, off)]] }),
+          { status: 403, code: 'CONSENT_REQUIRED' }, `${table}: suspended meanwhile`);
+      } finally { await change(table, row, on)(); }
+      assert.deepEqual(await auditOf(correlationId), [], `${table}: and no row says that the chart was read`);
+    }
+    assert.deepEqual((await chart(CHART)).answer, whole, 'Back as it was');
+    return { rows: rows.length, suspended: suspended.length };
   };
 
   try {
