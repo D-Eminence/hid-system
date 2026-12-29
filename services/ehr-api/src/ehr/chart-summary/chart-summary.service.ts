@@ -1,10 +1,11 @@
 import { Injectable } from '@nestjs/common';
+import { HidRequestTimeoutError } from '@hid/api-client';
 import type { PoolClient, QueryResultRow } from 'pg';
 import { DomainProblem } from '../../common/problem';
 import type { DataAccessContext } from '../../common/request-context';
 import { IdentityApiService } from '../../integrations/identity-api.service';
 import { LabApiService } from '../../integrations/lab-api.service';
-import { type LabOwnProgress, OWN_PROGRESS_BATCH, type PharmacyOwnProgress,
+import { type LabOwnProgress, OWN_PROGRESS_BATCH, type PharmacyOwnProgress, untilStopped,
   WorkItemProgressService } from '../../integrations/work-item-progress.service';
 import { emergencyAllergies, type EmergencyAllergies } from '../allergies/allergy-reader';
 import { lagosCalendarDate } from '../encounters/lagos-day';
@@ -34,7 +35,8 @@ import { type DurationUnit, durationUnit, prescribedTime, type PrescribedTime } 
  * results from Lab, own pharmacy and laboratory progress) are read after the
  * EHR transaction, as the per-section routes read them, and never fail the
  * answer: a service that refuses leaves its section out as `permission`, one
- * that cannot be reached as `unavailable`.
+ * that cannot be reached as `unavailable`. The laboratory's parts share one
+ * time limit (LAB_WAIT_MS).
  *
  * ID-8b (merge by link): the EHR's own sections read the chart patient's rows
  * and those of every record linked to it by a live merge
@@ -96,6 +98,12 @@ export const CHART_LIMITS = Object.freeze({
 
 /** Released results are read from Lab page by page (200 a page); at most this many pages. */
 export const RESULT_PAGE_LIMIT = 5;
+
+/**
+ * All of one summary's calls to lab-api (the pages of results and the requests' progress) share this, from the moment
+ * the first is sent: a slow laboratory costs the chart its laboratory parts, and at most this much time.
+ */
+export const LAB_WAIT_MS = 5_000;
 
 export type LeftOutReason = 'permission' | 'unavailable';
 export type LeftOutPart = ChartSection | 'medications.ownProgress' | 'openLabRequests.ownProgress'
@@ -451,13 +459,15 @@ export class ChartSummaryService {
     const mergedRecords: MergedRecords = sourcePatientIds.length > 0
       ? { included: true, count: sourcePatientIds.length } : NO_MERGED_RECORDS;
 
-    // After the transaction, as the per-section routes do. None of these throws.
+    // After the transaction, as the per-section routes do. None of these throws. The calls to Lab all start now.
+    const lab = new AbortController();
+    const labWait = setTimeout(() => lab.abort(new HidRequestTimeoutError()), LAB_WAIT_MS);
     const [demographics, recentResults, medicationProgress, labProgress] = await Promise.all([
       wanted.has('demographics') ? this.demographics(context, patientId) : undefined,
-      wanted.has('recentResults') ? this.recentResults(context, patientId, requestVisits) : undefined,
+      wanted.has('recentResults') ? this.recentResults(context, patientId, requestVisits, lab.signal) : undefined,
       local.medications ? this.progress.pharmacy(context, patientId, local.medications.items) : undefined,
-      local.openLabRequests ? this.labProgress(context, patientId, local.openLabRequests.items) : undefined,
-    ]);
+      local.openLabRequests ? this.labProgress(context, patientId, local.openLabRequests.items, lab.signal) : undefined,
+    ]).finally(() => clearTimeout(labWait));
 
     const sections: ChartSummary['sections'] = {};
     if (demographics && 'value' in demographics) sections.demographics = demographics.value;
@@ -584,13 +594,15 @@ export class ChartSummaryService {
 
   /**
    * Each request's progress in the own laboratory. lab() asks its calls of 100 ids one after another; here they go at
-   * the same time, so that 200 requests wait no longer than 100. A call that fails leaves only its own ids unknown.
+   * the same time, so that 200 requests wait no longer than 100. A call that fails, or is not answered when `labWait`
+   * ends, leaves only its own ids unknown.
    */
-  private async labProgress(context: DataAccessContext, patientId: string, items: readonly RoutedLabRequest[]):
-    Promise<Map<string, LabOwnProgress>> {
+  private async labProgress(context: DataAccessContext, patientId: string, items: readonly RoutedLabRequest[],
+    labWait: AbortSignal): Promise<Map<string, LabOwnProgress>> {
     const calls: Array<Promise<Map<string, LabOwnProgress>>> = [];
     for (let start = 0; start === 0 || start < items.length; start += OWN_PROGRESS_BATCH) {
-      calls.push(this.progress.lab(context, patientId, items.slice(start, start + OWN_PROGRESS_BATCH)));
+      calls.push(this.progress.lab(context, patientId, items.slice(start, start + OWN_PROGRESS_BATCH),
+        { signal: labWait, timeoutMs: LAB_WAIT_MS }));
     }
     return new Map((await Promise.all(calls)).flatMap((found) => [...found]));
   }
@@ -610,18 +622,21 @@ export class ChartSummaryService {
 
   /**
    * The newest released results Lab gives the EHR for this patient (Lab checks the access and audits the read), and
-   * apart from them those being corrected. A row that looks marked never reaches `items`, whatever Lab answered.
+   * apart from them those being corrected. A row that looks marked never reaches `items`, whatever Lab answered. When
+   * `labWait` ends, the pages read by then are answered as an incomplete read.
    */
-  private async recentResults(context: DataAccessContext, patientId: string, requestVisits: RequestVisits | undefined):
-    Promise<{ value: RecentResults } | { leftOut: LeftOut }> {
+  private async recentResults(context: DataAccessContext, patientId: string, requestVisits: RequestVisits | undefined,
+    labWait: AbortSignal): Promise<{ value: RecentResults } | { leftOut: LeftOut }> {
+    const records: ReleasedResult[] = [];
+    const corrected: ResultBeingCorrected[] = [];
+    let cursor: string | undefined;
+    let complete = false;
+    let marked = true;
+    let pages = 0;
     try {
-      const records: ReleasedResult[] = [];
-      const corrected: ResultBeingCorrected[] = [];
-      let cursor: string | undefined;
-      let complete = false;
-      let marked = true;
-      for (let page = 0; page < RESULT_PAGE_LIMIT; page++) {
-        const answer = await this.lab.staffReleasedResults(context, patientId, cursor, undefined, { markCorrections: true });
+      for (; pages < RESULT_PAGE_LIMIT; pages++) {
+        const answer = await untilStopped(this.lab.staffReleasedResults(context, patientId, cursor, labWait,
+          { markCorrections: true }), labWait);
         marked &&= answer.corrections === 'marked';
         for (const record of answer.records as Record<string, unknown>[]) {
           const result = releasedResult(record, patientId, requestVisits);
@@ -631,12 +646,13 @@ export class ChartSummaryService {
         if (!answer.nextCursor || answer.nextCursor === cursor) { complete = !answer.nextCursor; break; }
         cursor = answer.nextCursor;
       }
-      return { value: { ...newestFirst(records, (result) => result.recordedAt, CHART_LIMITS.recentResults, complete), complete,
-        ...(marked ? { beingCorrected: newestFirst(corrected, (result) => result.lastReleasedAt,
-          CHART_LIMITS.resultsBeingCorrected, complete) } : {}) } };
     } catch (error) {
-      return { leftOut: left('recentResults', reasonFor(error)) };
+      // Only the time running out leaves the pages before it: after a refusal or a failure nothing is shown.
+      if (pages === 0 || !labWait.aborted) return { leftOut: left('recentResults', reasonFor(error)) };
     }
+    return { value: { ...newestFirst(records, (result) => result.recordedAt, CHART_LIMITS.recentResults, complete), complete,
+      ...(marked ? { beingCorrected: newestFirst(corrected, (result) => result.lastReleasedAt,
+        CHART_LIMITS.resultsBeingCorrected, complete) } : {}) } };
   }
 }
 

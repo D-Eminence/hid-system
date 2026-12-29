@@ -208,6 +208,21 @@ describe('own laboratory progress on lab requests (ORD-3)', () => {
       collectedAt: '2026-11-18T09:30:00.000Z', lastResultAt: '2026-11-18T11:05:00.000Z' });
   });
 
+  it('waits its own short time, or the limit of a caller that has one for all its calls', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+    try {
+      jest.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise((resolve) => setTimeout(() => resolve(json({ items: [
+        { sourceEhrOrderId: rx(2), status: 'received', receivedAt: null, collectedAt: null, lastResultAt: null }] })), 4_000)));
+      const status = async (options?: { timeoutMs: number }) => {
+        const read = service().lab(context, patientId, [{ id: rx(2), status: 'active' }], options);
+        await jest.advanceTimersByTimeAsync(6_000);
+        return (await read).get(rx(2))?.status;
+      };
+      expect(await status()).toBe('unknown');
+      expect(await status({ timeoutMs: 5_000 })).toBe('received');
+    } finally { jest.useRealTimers(); }
+  });
+
   it('copies the laboratory\'s mark of a result being corrected only when it is a boolean', async () => {
     const item = (n: number, extra: Record<string, unknown>) => ({ sourceEhrOrderId: rx(n), status: 'results_ready',
       receivedAt: null, collectedAt: null, lastResultAt: '2026-11-18T12:00:00.000Z', ...extra });

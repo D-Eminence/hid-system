@@ -4,8 +4,10 @@ import type { PoolClient } from 'pg';
 import { ANY_PERMISSIONS, AUDIT_FAILURES_ONLY, REQUIRED_PERMISSIONS } from '../../common/decorators';
 import { DomainProblem } from '../../common/problem';
 import type { DataAccessContext, HidRequest } from '../../common/request-context';
+import { resetEnvironmentForTests } from '../../config/environment';
+import { LabApiService } from '../../integrations/lab-api.service';
 import { LAB_PROGRESS_NOT_RECEIVED, LAB_PROGRESS_UNKNOWN, OWN_PROGRESS_BATCH, PHARMACY_PROGRESS_UNKNOWN,
-  type LabOwnProgress, type PharmacyOwnProgress } from '../../integrations/work-item-progress.service';
+  type LabOwnProgress, type PharmacyOwnProgress, WorkItemProgressService } from '../../integrations/work-item-progress.service';
 import { AllergiesController } from '../allergies/allergies.controller';
 import { DiagnosesController } from '../diagnoses/diagnoses.controller';
 import { EncountersController } from '../encounters/encounters.controller';
@@ -21,7 +23,7 @@ import { LATEST_VITALS_SQL } from '../vitals/vitals.service';
 import { ChartSummaryController } from './chart-summary.controller';
 import {
   ACTIVE_PROBLEMS_SQL, CHART_LIMITS, CHART_SECTION_PERMISSIONS, CHART_SECTIONS, CURRENT_MEDICATIONS_SQL,
-  ChartSummaryService, EMERGENCY_VISITS_SQL, IMPORTED_PAPER_VISITS_SQL, IMPORTED_RECORDS_SQL, LEFT_OUT_MESSAGES,
+  ChartSummaryService, EMERGENCY_VISITS_SQL, IMPORTED_PAPER_VISITS_SQL, IMPORTED_RECORDS_SQL, LAB_WAIT_MS, LEFT_OUT_MESSAGES,
   MERGED_RECORDS_SQL, NO_MERGED_RECORDS, OPEN_LAB_REQUESTS_SQL, RECENT_VISITS_SQL, RESULT_PAGE_LIMIT, RESULT_REQUESTS_SQL,
 } from './chart-summary.service';
 
@@ -109,6 +111,8 @@ interface Setup {
    * failed read. The medicines' routes likewise. */
   routes?: (patientId: string, orderIds: readonly string[]) => { order_id: string; summary: unknown }[];
   medicineRoutes?: (patientId: string, orderIds: readonly string[]) => { order_id: string; summary: unknown }[];
+  /** The real clients of lab-api, for a test that plays the network under them. */
+  labClients?: { lab: LabApiService; progress: WorkItemProgressService };
 }
 
 function setup(options: Setup = {}) {
@@ -151,7 +155,7 @@ function setup(options: Setup = {}) {
     staffPatientProfile: jest.fn(options.profile ?? (async () => ({ patientId, version: 3, fullName: 'Ada Fictional',
       firstName: 'Ada', lastName: 'Fictional', dateOfBirth: '1990-01-01', gender: 'female' }))),
   };
-  const lab = { staffReleasedResults: jest.fn(async (_context: unknown, _patient: string, cursor?: string) =>
+  const lab = { staffReleasedResults: jest.fn(async (_context: unknown, _patient: string, cursor?: string, _signal?: AbortSignal) =>
     (options.results ?? (async () => ({ records: [result('123e4567-e89b-42d3-a456-426614174201',
       '2026-11-18T10:00:00Z')], nextCursor: null })))(cursor)) };
   const progress = {
@@ -164,8 +168,9 @@ function setup(options: Setup = {}) {
         receivedAt: '2026-11-18T09:00:00Z', collectedAt: null, lastResultAt: null, correctionPending: false }]))))(items)),
   };
   const repository = new ClinicalRepository(database as never, audit as never, identity as never);
-  const service = new ChartSummaryService(repository, identity as never, lab as never, progress as never,
-    new OrderRouteReader({} as never));
+  const service = new ChartSummaryService(repository, identity as never, (options.labClients?.lab ?? lab) as never,
+    (options.labClients ? { pharmacy: progress.pharmacy, lab: options.labClients.progress.lab.bind(options.labClients.progress) }
+      : progress) as never, new OrderRouteReader({} as never));
   return { service, queries, database, audit, identity, lab, progress };
 }
 
@@ -252,10 +257,13 @@ describe('EHR-C4 chart summary: sections by permission', () => {
     expect(identity.authorize).toHaveBeenCalledWith(patientId, 'read_records', 'direct-care', expect.anything());
     expect(identity.staffPatientProfile).toHaveBeenCalledWith(patientId, expect.anything());
     expect(lab.staffReleasedResults).toHaveBeenCalledTimes(1);
-    expect(lab.staffReleasedResults).toHaveBeenCalledWith(expect.anything(), patientId, undefined, undefined,
+    expect(lab.staffReleasedResults).toHaveBeenCalledWith(expect.anything(), patientId, undefined, expect.any(AbortSignal),
       { markCorrections: true });
     expect(progress.pharmacy).toHaveBeenCalledWith(expect.anything(), patientId, [expect.objectContaining({ id: prescriptionId })]);
-    expect(progress.lab).toHaveBeenCalledWith(expect.anything(), patientId, [expect.objectContaining({ id: labRequestId })]);
+    // Both under the same signal, which is not the pharmacy's.
+    const labWait = lab.staffReleasedResults.mock.calls[0]![3];
+    expect(progress.lab).toHaveBeenCalledWith(expect.anything(), patientId, [expect.objectContaining({ id: labRequestId })],
+      { signal: labWait, timeoutMs: LAB_WAIT_MS });
     expect(audit.recordWithClient).toHaveBeenCalledTimes(1);
     const row = (audit.recordWithClient.mock.calls[0] as unknown[])[1] as Record<string, unknown>;
     expect(row).toMatchObject({ action: 'ehr.chart-summary.read', resourceType: 'chart-summary', resourceId: patientId,
@@ -985,6 +993,106 @@ describe('Chart summary: released results being corrected (recentResults.beingCo
     });
     expect(section).toBeUndefined();
     expect(answer.leftOut).toEqual([{ section: 'recentResults', reason: 'unavailable', message: LEFT_OUT_MESSAGES.unavailable }]);
+  });
+});
+
+describe('Chart summary: one time limit for all calls to the laboratory', () => {
+  const at = (n: number) => `123e4567-e89b-42d3-a456-${String(426614187000 + n)}`;
+  type Reply = { after: number; body: unknown } | 'hangs';
+  const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+  const page = (n: number, nextCursor: string | null) => ({ nextCursor, corrections: 'marked', records: [
+    { ...result(at(n), '2026-11-18T10:00:00Z'), version: '1:release' }] });
+  const progressOf = (ids: string[]) => ({ items: ids.map((id) => ({ sourceEhrOrderId: id, status: 'received', receivedAt: null,
+    collectedAt: null, lastResultAt: null, correctionPending: false })) });
+
+  beforeEach(() => {
+    jest.useFakeTimers({ now: new Date('2026-11-24T10:00:00Z'), doNotFake: ['nextTick', 'setImmediate'] });
+    Object.assign(process.env, { NODE_ENV: 'test', DATABASE_URL: 'postgresql://test:test@localhost:5432/hid',
+      CORS_ORIGINS: 'http://localhost:3000', STORAGE_MODE: 'disabled', LAB_API_URL: 'https://lab.example.test',
+      LAB_SERVICE_IDENTITY_MODE: 'local-secret', LAB_INTERNAL_SERVICE_TOKEN: 's'.repeat(32) });
+    resetEnvironmentForTests();
+  });
+  afterEach(() => { jest.useRealTimers(); jest.restoreAllMocks(); });
+
+  /** The chart of `count` lab requests over the real clients; `results` and `progress` play lab-api, call by call. */
+  const read = async (count: number, results: (cursor: string | null) => Reply, progress: (ids: string[]) => Reply) => {
+    const signals: AbortSignal[] = [];
+    jest.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = new URL(String(input));
+      const signal = init!.signal!;
+      signals.push(signal);
+      const reply = url.pathname.endsWith('/progress')
+        ? progress((JSON.parse(String(init!.body)) as { sourceEhrOrderIds: string[] }).sourceEhrOrderIds)
+        : results(url.searchParams.get('cursor'));
+      return new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason as Error), { once: true });
+        if (reply !== 'hangs') setTimeout(() => resolve(json(reply.body)), reply.after);
+      });
+    });
+    const workload = { authorization: jest.fn() } as never;
+    const { service } = setup({ labClients: { lab: new LabApiService(workload), progress: new WorkItemProgressService(workload) },
+      rows: { labRequests: Array.from({ length: count }, (_, n) => ({ ...labRequest, id: at(1000 + n) })) } });
+    const started = Date.now();
+    let took = -1;
+    const reading = service.read(contextFor(ROLES.doctor!), patientId).then((answer) => { took = Date.now() - started; return answer; });
+    await jest.advanceTimersByTimeAsync(20_000);
+    expect(took).toBeGreaterThanOrEqual(0);
+    const answer = await reading;
+    // Nothing runs on: no timer, and every call that was not answered is cut off.
+    expect(jest.getTimerCount()).toBe(0);
+    return { answer, took, signals, results: answer.sections.recentResults, requests: answer.sections.openLabRequests! };
+  };
+  const answered = (after: number) => (ids: string[]): Reply => ({ after, body: progressOf(ids) });
+  const statuses = (requests: { items: { ownProgress: { status: string } }[] }) =>
+    [...new Set(requests.items.map((item) => item.ownProgress.status))];
+
+  it('leaves the laboratory\'s parts out after five seconds when it hangs, and nothing else', async () => {
+    const { answer, took, signals, results, requests } = await read(150, () => 'hangs', () => 'hangs');
+    expect([LAB_WAIT_MS, took]).toEqual([5_000, 5_000]);
+    expect(results).toBeUndefined();
+    expect(statuses(requests)).toEqual(['unknown']);
+    expect(answer.leftOut.map((item) => [item.section, item.reason])).toEqual([['openLabRequests.ownProgress', 'unavailable'],
+      ['recentResults', 'unavailable']]);
+    expect(Object.keys(answer.sections).sort()).toEqual(CHART_SECTIONS.filter((section) => section !== 'recentResults').sort());
+    // One page and both progress calls, all started at once and all cut off.
+    expect(signals.map((signal) => signal.aborted)).toEqual([true, true, true]);
+  });
+
+  it('answers the pages read by then as an incomplete read when a later one hangs', async () => {
+    const { answer, took, results, requests } = await read(1,
+      (cursor) => (cursor ? 'hangs' : { after: 1_000, body: page(1, at(1)) }), answered(500));
+    expect(took).toBe(5_000);
+    expect(results).toEqual({ items: [expect.objectContaining({ id: at(1) })], more: true, complete: false,
+      beingCorrected: { items: [], more: true } });
+    expect(statuses(requests)).toEqual(['received']);
+    expect(answer.leftOut).toEqual([]);
+  });
+
+  it('shares the five seconds between the pages, however many there are', async () => {
+    const { took, results, signals } = await read(1, (cursor) => ({ after: 2_000,
+      body: page(cursor === null ? 1 : Number(cursor.slice(-3)) + 1, cursor === null ? at(1) : at(Number(cursor.slice(-3)) + 1)) }), answered(0));
+    expect(took).toBe(5_000);
+    // Two of them were answered, the third was not.
+    expect([results?.items.length, results?.complete, results?.more]).toEqual([2, false, true]);
+    expect(signals).toHaveLength(4);
+  });
+
+  it('shows everything from a laboratory that answers in four seconds', async () => {
+    const { answer, took, results, requests } = await read(150, () => ({ after: 4_000, body: page(1, null) }), answered(4_000));
+    expect(took).toBe(4_000);
+    expect(results).toMatchObject({ items: [{ id: at(1) }], more: false, complete: true });
+    expect(statuses(requests)).toEqual(['received']);
+    expect(answer.leftOut).toEqual([]);
+  });
+
+  it('keeps the answered half of the requests\' progress when the other call hangs', async () => {
+    const { answer, took, results, requests } = await read(150, () => ({ after: 100, body: page(1, null) }),
+      (ids) => (ids.includes(at(1000)) ? { after: 100, body: progressOf(ids) } : 'hangs'));
+    expect(took).toBe(5_000);
+    expect(results?.complete).toBe(true);
+    expect(statuses(requests)).toEqual(['received']);
+    expect(requests.finishedKnown).toBe(false);
+    expect(leftOutSections(answer)).toEqual(['openLabRequests.ownProgress']);
   });
 });
 
