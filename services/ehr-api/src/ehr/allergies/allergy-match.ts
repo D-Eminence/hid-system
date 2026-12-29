@@ -1,7 +1,8 @@
 /**
  * Allergy check at prescribing (0117). A small, conservative matcher: it
  * warns when the medicine's name (display text and code) names the same
- * medicine as an allergy (brand names read as their generics, one-letter
+ * medicine as an allergy (brand names read as their generics and a medicine's
+ * second official name as its first, medicine-names.ts; one-letter
  * misspellings of long names allowed), a medicine of the same class
  * (penicillins, cephalosporins, carbapenems, sulfonamides, NSAIDs,
  * fluoroquinolones, macrolides), or a class with known cross-reactivity (the
@@ -9,6 +10,8 @@
  * It is a safety prompt, not a full drug-interaction database: no match never
  * means "safe".
  */
+
+import { BRANDS, TWO_NAMES } from './medicine-names';
 
 export type AllergySource = 'recorded' | 'patient_reported';
 export type AllergyMatchKind = 'same_medicine' | 'same_class' | 'cross_reactivity';
@@ -152,7 +155,9 @@ const SIDE_CHAIN: readonly (readonly [string, string])[] = [
 
 /**
  * Brand and other names, with the generic names they are or contain. A text
- * that names one is read as naming the generics too, on both sides.
+ * that names one is read as naming the generics too, on both sides. The
+ * brands of the national register and the medicines with two official names
+ * are in medicine-names.ts and are read in the same places.
  */
 const ALIASES: Readonly<Record<string, string>> = {
   'flagyl': 'metronidazole',
@@ -322,8 +327,13 @@ export function saysNoAllergy(text: string): boolean {
   return OLD_TEXTS_THAT_SAY_NONE.has(whole.replace(/['\u2019]/g, '').replace(/ ?\.$/, '').replace(/ ?: ?| [-\u2013\u2014] /g, ': '));
 }
 
+/** The names of the lists above, normalized once: a check looks for each of them in every allergy. */
+const LISTED_NAMES: ReadonlyMap<string, string> = new Map([...Object.keys(ALIASES),
+  ...DRUG_CLASSES.flatMap((drugClass) => [...drugClass.classWords, ...drugClass.members])]
+  .map((name) => [name, normalizeMedicineText(name)]));
+
 function hasWord(normalized: string, word: string): boolean {
-  return normalized.includes(` ${normalizeMedicineText(word).trim()} `);
+  return normalized.includes(LISTED_NAMES.get(word) ?? normalizeMedicineText(word));
 }
 
 function words(normalized: string): string[] {
@@ -335,10 +345,67 @@ function genericsIn(normalized: string): string[] {
   return Object.entries(ALIASES).filter(([alias]) => hasWord(normalized, alias)).map(([, generic]) => generic);
 }
 
-/** The text with the generic names of every alias it contains appended. */
+/** A name of medicine-names.ts, as its words, and the names it is read as. */
+interface TableName { words: readonly string[]; readAs: readonly string[] }
+
+/**
+ * Every name of medicine-names.ts by its first word, the longest first, so that a text is read word by word and not once
+ * for each of the names. A second name is read as the first, and a first name as the second ones too, so that a
+ * misspelling of either is found. Only the second names of one word: "penicillin G" added to benzylpenicillin would make
+ * it the same medicine as every other penicillin.
+ */
+const TABLE_NAMES: ReadonlyMap<string, readonly TableName[]> = (() => {
+  const byFirstWord = new Map<string, TableName[]>();
+  const add = (name: string, readAs: readonly string[]) => {
+    if (!readAs.length) return;
+    const nameWords = name.split(' ');
+    byFirstWord.set(nameWords[0]!, [...byFirstWord.get(nameWords[0]!) ?? [], { words: nameWords, readAs }]);
+  };
+  for (const [brand, medicines] of BRANDS) add(brand, medicines.split(' + '));
+  for (const [first, ...others] of TWO_NAMES) {
+    add(first, others.filter((other) => !other.includes(' ')));
+    for (const other of others) add(other, [first]);
+  }
+  for (const names of byFirstWord.values()) names.sort((a, b) => b.words.length - a.words.length);
+  return byFirstWord;
+})();
+
+/** What the names of medicine-names.ts in a text are read as. The longest name counts: "Lofnac Plus" is not "Lofnac". */
+function tableNamesIn(normalized: string): string[] {
+  const textWords = words(normalized);
+  const found: string[] = [];
+  for (let at = 0; at < textWords.length; at += 1) {
+    const name = TABLE_NAMES.get(textWords[at]!)
+      ?.find((entry) => entry.words.every((word, index) => textWords[at + index] === word));
+    if (!name) continue;
+    found.push(...name.readAs);
+    at += name.words.length - 1;
+  }
+  return found;
+}
+
+/**
+ * The names of medicine-names.ts a text stands for, each a whole name, and what those stand for in turn: "Piriton" is
+ * chlorphenamine, and so chlorpheniramine.
+ */
+function otherNames(normalized: string): string[] {
+  const found = new Set<string>();
+  const read = (text: string): void => {
+    for (const name of tableNamesIn(text)) {
+      if (found.has(name)) continue;
+      found.add(name);
+      read(` ${name} `);
+      for (const generic of genericsIn(` ${name} `)) found.add(generic);
+    }
+  };
+  for (const text of [normalized, ...genericsIn(normalized)]) read(text);
+  return [...found];
+}
+
+/** The text with every other name of the medicines in it appended: its aliases' generic names, and medicine-names.ts's. */
 function expand(normalized: string): string {
-  const generics = genericsIn(normalized);
-  return generics.length ? `${normalized}${generics.join(' ')} ` : normalized;
+  const names = [...genericsIn(normalized), ...otherNames(normalized)];
+  return names.length ? `${normalized}${names.join(' ')} ` : normalized;
 }
 
 /**
@@ -507,6 +574,8 @@ function matchTerm(
       ? termWords.words.length > 0 && termWords.words.every(named)
       : termWords.words.some(named);
   })
+    // A name of medicine-names.ts counts only as a whole: "hepatitis B" is not "hepatitis A".
+    || otherNames(rawTerm).some((name) => hasWord(drugText, name) || (!name.includes(' ') && named(name)))
     || drugMembers.some((member) => hasWord(normalizedTerm, member));
   if (sameMedicine) {
     return { matchKind: 'same_medicine', why: 'This medicine may be, or may contain, the same medicine.' };

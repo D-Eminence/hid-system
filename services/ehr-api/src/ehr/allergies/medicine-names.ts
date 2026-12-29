@@ -1,0 +1,153 @@
+/**
+ * Other names of medicines for the allergy check (allergy-match.ts), as data only. A row only ever adds a warning: it
+ * says that one name is, or contains, another, on the prescription and in the allergy alike. No row never means "safe".
+ * A pharmacist's review of both tables is pending.
+ */
+
+/**
+ * Names of the same medicine: the international name first, then the older British, American or everyday names of the
+ * same active substance. Left out on purpose: a medicine the body turns into another (prednisone, carbimazole,
+ * valaciclovir), one half of a mirror-image pair (levocetirizine, esomeprazole), a mixture that holds the other
+ * (aminophylline, dimenhydrinate), short forms that mean more than one thing (AZT, INH, HCT), and names one letter apart
+ * (aciclovir and acyclovir), which the check reads as one already. Paracetamol, cefalexin, vitamin K and co-trimoxazole
+ * are in allergy-match.ts.
+ */
+export const TWO_NAMES: readonly (readonly [string, ...string[]])[] = [
+  // Pain, anaesthesia and muscle relaxants
+  ['aspirin', 'acetylsalicylic', 'acetylsalicylate'],
+  ['cinchocaine', 'dibucaine'],
+  ['dextropropoxyphene', 'propoxyphene'],
+  ['diamorphine', 'diacetylmorphine', 'heroin'],
+  ['lidocaine', 'lignocaine'],
+  ['metamizole', 'dipyrone', 'analgin'],
+  ['methohexital', 'methohexitone'],
+  ['methyl salicylate', 'oil of wintergreen', 'wintergreen oil'],
+  ['oxetacaine', 'oxethazaine'],
+  ['oxybuprocaine', 'benoxinate'],
+  ['pethidine', 'meperidine'],
+  ['phenazone', 'antipyrine'],
+  ['proxymetacaine', 'proparacaine'],
+  ['suxamethonium', 'succinylcholine'],
+  ['tetracaine', 'amethocaine'],
+  ['thiopental', 'thiopentone'],
+  // Allergy, cough, asthma and stomach
+  ['adrenaline', 'epinephrine'],
+  ['alimemazine', 'trimeprazine'],
+  ['chlorphenamine', 'chlorpheniramine'],
+  ['cromoglicate', 'cromoglycate', 'cromolyn'],
+  ['dexchlorpheniramine', 'dexchlorphenamine'],
+  ['dicycloverine', 'dicyclomine'],
+  ['glycopyrronium', 'glycopyrrolate'],
+  ['guaifenesin', 'guaiphenesin'],
+  ['hyoscine', 'scopolamine'],
+  ['isoprenaline', 'isoproterenol'],
+  ['ispaghula', 'psyllium'],
+  ['levosalbutamol', 'levalbuterol'],
+  ['mepyramine', 'pyrilamine'],
+  ['orciprenaline', 'metaproterenol'],
+  ['salbutamol', 'albuterol'],
+  ['tetryzoline', 'tetrahydrozoline'],
+  ['ursodeoxycholic', 'ursodiol'],
+  // Infections
+  ['benzathine benzylpenicillin', 'benzathine penicillin'],
+  ['benzylpenicillin', 'penicillin g', 'benzyl penicillin', 'crystalline penicillin'],
+  ['cefadroxil', 'cephadroxil'],
+  ['cefalotin', 'cephalothin'],
+  ['cefamandole', 'cephamandole'],
+  ['cefazolin', 'cephazolin'],
+  ['cefradine', 'cephradine'],
+  ['clavulanic', 'clavulanate'],
+  ['clioquinol', 'iodochlorhydroxyquin', 'iodochlorhydroxyquinoline'],
+  ['colistin', 'polymyxin e'],
+  ['dihydroartemisinin', 'artenimol'],
+  ['diiodohydroxyquinoline', 'iodoquinol'],
+  ['flucloxacillin', 'floxacillin'],
+  ['fusidic', 'fusidate'],
+  ['latamoxef', 'moxalactam'],
+  ['mepacrine', 'quinacrine'],
+  ['nitrofural', 'nitrofurazone'],
+  ['phenoxymethylpenicillin', 'penicillin v', 'phenoxymethyl penicillin'],
+  ['procaine benzylpenicillin', 'procaine penicillin'],
+  ['proguanil', 'chloroguanide'],
+  ['rifampicin', 'rifampin'],
+  ['sulfadimidine', 'sulfamethazine'],
+  ['sulfafurazole', 'sulfisoxazole'],
+  // Heart, blood pressure and blood
+  ['acenocoumarol', 'nicoumalone'],
+  ['bendroflumethiazide', 'bendrofluazide'],
+  ['desferrioxamine', 'deferoxamine'],
+  ['epoetin', 'erythropoietin'],
+  ['furosemide', 'frusemide'],
+  ['glyceryl trinitrate', 'nitroglycerin', 'nitroglycerine'],
+  ['noradrenaline', 'norepinephrine'],
+  // Nerves and mind
+  ['amfetamine', 'amphetamine'],
+  ['amobarbital', 'amylobarbitone'],
+  ['butobarbital', 'butobarbitone'],
+  ['clomethiazole', 'chlormethiazole'],
+  ['dexamfetamine', 'dexamphetamine', 'dextroamphetamine'],
+  ['dosulepin', 'dothiepin'],
+  ['levodopa', 'l dopa'],
+  ['levomepromazine', 'methotrimeprazine'],
+  ['metamfetamine', 'methamphetamine', 'methylamphetamine'],
+  ['pentobarbital', 'pentobarbitone'],
+  ['phenobarbital', 'phenobarbitone'],
+  ['phenytoin', 'diphenylhydantoin'],
+  ['pizotifen', 'pizotyline'],
+  ['secobarbital', 'quinalbarbitone'],
+  ['trihexyphenidyl', 'benzhexol'],
+  ['valproate', 'valproic', 'divalproex'],
+  // Hormones, diabetes and childbirth
+  ['calcitonin', 'salcatonin'],
+  ['chorionic gonadotropin', 'chorionic gonadotrophin'],
+  ['clomifene', 'clomiphene'],
+  ['diethylstilbestrol', 'stilbestrol', 'stilboestrol'],
+  ['dinoprostone', 'prostaglandin e2'],
+  ['ergometrine', 'ergonovine'],
+  ['estriol', 'oestriol'],
+  ['estrone', 'oestrone'],
+  ['ethinylestradiol', 'ethinyl estradiol', 'ethinyl oestradiol'],
+  ['glibenclamide', 'glyburide'],
+  ['hydrocortisone', 'cortisol'],
+  ['leuprorelin', 'leuprolide'],
+  ['levothyroxine', 'thyroxine'],
+  ['liothyronine', 'triiodothyronine', 'tri iodothyronine'],
+  ['menopausal gonadotropin', 'menopausal gonadotrophin', 'menotropin', 'menotrophin'],
+  ['methylergometrine', 'methylergonovine'],
+  ['norethisterone', 'norethindrone'],
+  ['tetracosactide', 'tetracosactrin', 'cosyntropin'],
+  ['thiamazole', 'methimazole'],
+  // Cancer and the immune system
+  ['chlormethine', 'mechlorethamine', 'mustine'],
+  ['ciclosporin', 'cyclosporine'],
+  ['cytarabine', 'cytosine arabinoside'],
+  ['dactinomycin', 'actinomycin d'],
+  ['folinic', 'leucovorin', 'folinate'],
+  ['hydroxycarbamide', 'hydroxyurea'],
+  ['mycophenolate', 'mycophenolic'],
+  ['sirolimus', 'rapamycin'],
+  // Skin, vitamins and others
+  ['alendronic', 'alendronate'],
+  ['ascorbic', 'ascorbate', 'vitamin c'],
+  ['colecalciferol', 'vitamin d3'],
+  ['dithranol', 'anthralin'],
+  ['ergocalciferol', 'vitamin d2'],
+  ['gentian violet', 'crystal violet', 'methylrosanilinium', 'methylrosaniline'],
+  ['lindane', 'gamma benzene hexachloride'],
+  ['mercaptamine', 'cysteamine'],
+  ['methylthioninium', 'methylene blue'],
+  ['moxisylyte', 'thymoxamine'],
+  ['nicotinamide', 'niacinamide'],
+  ['nicotinic', 'niacin'],
+  ['phytomenadione', 'phytonadione'],
+  ['pyridoxine', 'vitamin b6'],
+  ['riboflavin', 'vitamin b2'],
+  ['thiamine', 'thiamin', 'vitamin b1'],
+  ['zoledronic', 'zoledronate'],
+];
+
+/**
+ * Brand names: [brand, the medicines it holds, the registration number of a product with that name and those medicines].
+ */
+export const BRANDS: readonly (readonly [brand: string, medicines: string, registration: string])[] = [
+];
