@@ -1,5 +1,5 @@
 import type { DataAccessContext } from '../../common/request-context';
-import { OrderRouteReader } from './order-route-reader';
+import { LIST_READ_LIMIT_MS, OrderRouteReader, summariesByRowPatient } from './order-route-reader';
 import { routeInForce, withOrderRoute, type OrderRouteSummary } from './order-route.mapping';
 
 const patientId = '123e4567-e89b-42d3-a456-426614174001';
@@ -60,6 +60,33 @@ describe('OrderRouteReader', () => {
       patientId, [orderA]);
     expect(found).toBeUndefined();
     expect(fake.statements.at(-1)).toBe('rollback to savepoint order_route_summaries');
+  });
+
+  it('gives a list or chart read a time limit, and puts the transaction\'s own back after it', async () => {
+    const fake = client((sql) => (sql.includes('current_setting') ? { rows: [{ usual: '15s' }] } : { rows: [] }));
+    const found = await summariesByRowPatient(new OrderRouteReader({} as never), fake as never, context('direct-care'),
+      'lab_request', patientId, [{ id: orderA }]);
+    expect(found).toEqual(new Map());
+    expect(fake.query.mock.calls.map(([sql, values]) => (sql.includes('set_config') ? values : sql.split(' ')[0]))).toEqual(
+      ['savepoint', 'select', [`${LIST_READ_LIMIT_MS}ms`], 'select', ['15s'], 'release']);
+  });
+
+  it('a list read past its limit is undefined, and the rollback alone ends the limit', async () => {
+    const fake = client((sql) => {
+      if (sql.includes('ehr.order_route_summaries')) throw Object.assign(new Error('x'), { code: '57014' });
+      return sql.includes('current_setting') ? { rows: [{ usual: '15s' }] } : { rows: [] };
+    });
+    // Two records: the second is not asked once the first is past the limit.
+    await expect(summariesByRowPatient(new OrderRouteReader({} as never), fake as never, context('direct-care'),
+      'lab_request', patientId, [{ id: orderA }, { id: orderB, patientId: orderB }])).resolves.toBeUndefined();
+    expect(fake.statements.filter((sql) => sql.includes('ehr.order_route_summaries'))).toHaveLength(1);
+    expect(fake.statements.at(-1)).toBe('rollback to savepoint order_route_summaries');
+  });
+
+  it('sets no limit for the writes that read a route', async () => {
+    const fake = client(() => ({ rows: [] }));
+    await new OrderRouteReader({} as never).summary(fake as never, context('direct-care'), 'lab_request', patientId, orderA);
+    expect(fake.statements.some((sql) => sql.includes('statement_timeout'))).toBe(false);
   });
 
   it('answers an order with no route as null', async () => {

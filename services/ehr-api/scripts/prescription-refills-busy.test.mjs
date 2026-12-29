@@ -105,9 +105,11 @@ test('0154 refuses with its own words, at once per attempt and holding nothing, 
     const dry = await runner(url, undefined, ['--dry-run'],
       { HID_TEST_DRY_RUN_ATTEMPTS: '2', HID_TEST_DRY_RUN_PAUSE_MS: '100' });
     assert.equal(dry.ok, false);
-    assert.deepEqual(dry.stdout.split('\n').filter((line) => /^Dry run attempt /.test(line)), [
-      `Dry run attempt 1 of 2: ${FILE} was busy; rolled back, trying again in 100 ms`,
-      `Dry run attempt 2 of 2: ${FILE} was busy; no attempt left`]);
+    // How long the attempt was held varies, so it is read as N.
+    assert.deepEqual(dry.stdout.split('\n').filter((line) => /^Dry run attempt /.test(line))
+      .map((line) => line.replace(/ was busy after \d+ ms;/, ' was busy after N ms;')), [
+      `Dry run attempt 1 of 2: ${FILE} was busy after N ms; rolled back, trying again in 100 ms`,
+      `Dry run attempt 2 of 2: ${FILE} was busy after N ms; no attempt left`]);
     assert.match(dry.stderr, /stayed busy for 5 seconds; nothing applied; run the release again at a quieter time/);
     assert.equal(await ledger(), applied);
 

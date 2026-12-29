@@ -1,3 +1,4 @@
+import * as telemetry from '@hid/server-telemetry';
 import { Logger, RequestMethod } from '@nestjs/common';
 import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { plainToInstance } from 'class-transformer';
@@ -10,7 +11,7 @@ import type { DatabaseService } from '../../database/database.service';
 import type { ClinicalRepository } from '../shared/clinical.repository';
 import { ConsultationDraftsController, MyConsultationDraftsController } from './consultation-drafts.controller';
 import { CreateConsultationDraftDto, SaveConsultationDraftDto } from './consultation-drafts.dto';
-import { checkDraftContent, ConsultationDraftSweeper, ConsultationDraftsService, DRAFT_SAVES_PER_MINUTE } from './consultation-drafts.service';
+import { checkDraftContent, CONSULTATION_DRAFT_SWEEP, ConsultationDraftSweeper, ConsultationDraftsService, DRAFT_SAVES_PER_MINUTE } from './consultation-drafts.service';
 
 // EHR-C6 (0141, owner decision Q126 A). Author-only access, the times, the
 // size and version rules and the sweeper's deletes are the database's
@@ -301,6 +302,28 @@ describe('EHR-C6: consultation drafts', () => {
     await expect(new ConsultationDraftSweeper(failing.database as unknown as DatabaseService).sweep()).resolves.toBe(0);
     expect(warn.mock.calls).toEqual([[{ event: 'ehr.consultation_draft.sweep_unavailable' }]]);
     warn.mockRestore();
+  });
+
+  it('the sweeper writes the consultation-draft-sweep heartbeat, and a failure by step, code and SQLSTATE only', async () => {
+    const completed = jest.spyOn(telemetry, 'reportSweepCompleted').mockImplementation(() => undefined);
+    const failed = jest.spyOn(telemetry, 'reportSweepFailed').mockImplementation(() => undefined);
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    try {
+      const ok = harness({ 'sweep_consultation_drafts': [{ swept: 2 }] });
+      await new ConsultationDraftSweeper(ok.database as unknown as DatabaseService).sweep();
+      const down = Object.assign(new Error('draft text "chest pain"'), { code: '40001', severity: 'ERROR' });
+      const failing = harness({ 'sweep_consultation_drafts': down });
+      await new ConsultationDraftSweeper(failing.database as unknown as DatabaseService).sweep();
+      expect(CONSULTATION_DRAFT_SWEEP).toBe('consultation-draft-sweep');
+      expect(completed.mock.calls).toEqual([['consultation-draft-sweep']]);
+      expect(failed.mock.calls).toEqual([['consultation-draft-sweep',
+        { step: 'sweep_consultation_drafts', code: 'CONSULTATION_DRAFT_SWEEP_FAILED', sqlstate: '40001' }]]);
+      expect(JSON.stringify(failed.mock.calls)).not.toContain('chest pain');
+    } finally {
+      completed.mockRestore();
+      failed.mockRestore();
+      warn.mockRestore();
+    }
   });
 
   it('a problem\'s extensions reach the answer, never over a standard field', () => {

@@ -242,7 +242,10 @@ begin
   -- commercial.hook_pharmacy_acceptance(), which reads a prescription's
   -- price, is on the list as well. 0168 (ORD-11) adds its list and Seen,
   -- which read an order only for the session's own notices (the
-  -- order-notices suite, and that case 8). Nothing else is on the list.
+  -- order-notices suite, and that case 8). ID-8b's 0175 adds
+  -- identity.approve_patient_merge, which reads a prescription's maker
+  -- only under 0145's marker and which only the Identity runtime may run
+  -- (that case 8). Nothing else is on the list.
   perform pg_temp.expect('1d the claim function names no ehr.prescriptions; 0133''s S7 list gains the two readers alone',
     (select count(*) from pg_proc proc
       where proc.oid = 'pharmacy.claim_prescription_dispensing()'::regprocedure and proc.prosrc ~* 'ehr\.prescriptions')
@@ -257,6 +260,8 @@ begin
     || 'ehr.mark_order_notice_seen(uuid) '
     || 'ehr.patient_list_order_routes() ehr.send_order_route(uuid,text,uuid,uuid,uuid,bigint,uuid,text,text,'
     || 'character) ehr.send_prescription_to_own_pharmacy(uuid,bigint) ehr.withdraw_own_pharmacy_send(uuid) '
+    || case when to_regprocedure('identity.approve_patient_merge(uuid,bigint,text,text)') is not null
+            then 'identity.approve_patient_merge(uuid,bigint,text,text) ' else '' end
     || 'identity.decide_unknown_patient(uuid,text,bigint,text,text,text) '
     || 'identity.demo_story_install(text) pharmacy.open_refill_work_items() pharmacy.validate_dispensing() '
     || 'pharmacy.validate_work_item() pharmacy.validate_work_item_acceptance() pharmacy.work_item_refills(uuid[])');
@@ -457,6 +462,7 @@ begin
                                               order by policy_row.polname::text collate "C" desc limit 2) last_two)
     || ' | hid_ members of the owner=' || (select count(*) from pg_roles role_row
                                              where role_row.rolname like 'hid\_%' and role_row.oid <> owner_oid
+                                               and not role_row.rolsuper
                                                and pg_has_role(role_row.oid, owner_oid, 'MEMBER')),
     'table owner=t rls=f columns=backend_pid integer, transaction_started_at timestamp with time zone '
     || 'key=PRIMARY KEY (backend_pid, transaction_started_at) grants=0 | test md5=c06a06f770a690e456409803cc51b309 '
@@ -1959,7 +1965,8 @@ select pg_temp.expect('16a the runtimes can neither read nor write the marker ta
               from pg_roles role_row
              cross join unnest(array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'])
                    wanted(privilege)
-             where role_row.rolname ~ '^hid_'
+             where role_row.rolname ~ '^hid_' and not role_row.rolsuper
+               and role_row.oid <> (select relowner from pg_class where oid = 'pharmacy.refill_scans'::regclass)
                and has_table_privilege(role_row.oid, 'pharmacy.refill_scans', wanted.privilege)), 'no privilege')
   || ' | ' || pg_temp.marker_tries('hid_pharmacy_api_runtime', 2)
   || ' | ' || pg_temp.marker_tries('hid_ehr_api_runtime', 1),

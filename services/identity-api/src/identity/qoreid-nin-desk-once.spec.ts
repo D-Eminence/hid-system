@@ -177,6 +177,10 @@ function system() {
     sessionId: 'a8000000-0000-4000-8000-000000000003', roles: [], permissions: [], facilityIds: [], facilities: [] },
   header: () => undefined } as unknown as HidRequest, NIN);
   const cases: unknown[][] = [];
+  /** How many more reads miss a registration being made at that moment by the same request. */
+  const unseen = { reads: 0 };
+  const caseRow = { id: caseId, status: 'pending_new_identity_approval', row_version: '1', resolved_patient_id: null,
+    resolved_hid_code: null, candidate_count: '0', contact_recorded: false, nin_verified: true };
   /** Active patients holding a NIN verified, by NIN lookup HMAC (identity.patient_identifiers). */
   const healthIds = new Map<string, Record<string, unknown>>();
   const query = jest.fn(async (sql: string, values: unknown[] = []) => {
@@ -184,13 +188,26 @@ function system() {
       const patient = healthIds.get(String(values[0]));
       return { rows: patient ? [patient] : [] };
     }
+    // resolve's read of the registration this request already made (findByIdempotency).
+    if (sql.includes('registration.idempotency_key = $3')) {
+      if (unseen.reads > 0) { unseen.reads -= 1; return { rows: [] }; }
+      const made = cases.find((row) => row[17] === values[2]);
+      return { rows: made ? [caseRow] : [] };
+    }
+    if (sql.includes('select request_sha256 from identity.registration_cases where id = $1')) {
+      return { rows: cases.map((row) => ({ request_sha256: row[18] })) };
+    }
     if (/insert into identity\.registration_cases \(/.test(sql)) {
+      // unique (facility_id, created_by_account_id, idempotency_key), under the name PostgreSQL gave it.
+      if (cases.some((row) => row[17] === values[17])) {
+        throw Object.assign(new Error('duplicate key value violates unique constraint'),
+          { code: '23505', constraint: 'registration_cases_facility_id_created_by_account_id_idempo_key' });
+      }
       cases.push(values);
       return { rows: [{ id: caseId }] };
     }
     if (/where registration\.id = \$1/.test(sql)) {
-      return { rows: [{ id: caseId, status: 'pending_new_identity_approval', row_version: '1', resolved_patient_id: null,
-        resolved_hid_code: null, candidate_count: '0', contact_recorded: false, nin_verified: true }] };
+      return { rows: [caseRow] };
     }
     return { rows: [] };
   });
@@ -212,7 +229,7 @@ function system() {
   const deskChecks = () => deskAudit.record.mock.calls.map(([row]) => row)
     .filter((row) => row.action === 'identity.nin.verify').map((row) => row.details);
   return { qoreId, store, ninCheck, ninOnly, resolve, breaker, cases, checkAudits, deskChecks, deskAudit, lookup,
-    verifyProfile, protector, healthIds, auditDown, sealed, evidence };
+    verifyProfile, protector, healthIds, auditDown, sealed, evidence, unseen };
 }
 
 describe('Q108 desk NIN check through 0137\'s once-per-NIN guard (path \'desk\')', () => {
@@ -267,10 +284,25 @@ describe('Q108 desk NIN check through 0137\'s once-per-NIN guard (path \'desk\')
   it('asks QoreID once when the same request arrives twice at once (a double click)', async () => {
     const s = system();
     s.qoreId.state.delayMs = 40;
-    const results = await Promise.allSettled([s.resolve('desk-once-key-000017'), s.resolve('desk-once-key-000017')]);
-    expect(results.map((result) => result.status)).toEqual(['fulfilled', 'fulfilled']);
+    const results = await Promise.all([s.resolve('desk-once-key-000017'), s.resolve('desk-once-key-000017')]);
+    // Both answer the one registration, the second as a repeat of the first.
+    expect(results.map((result) => result.caseId)).toEqual([caseId, caseId]);
+    expect(s.cases).toHaveLength(1);
+    expect(s.deskAudit.recordWithClient.mock.calls.map(([, row]) => row.action))
+      .toEqual(['identity.nin.resolve', 'identity.nin.resolve.replay']);
     expect(s.qoreId.state.charged).toBe(1);
     expect(s.checkAudits().map(([path, source]) => [path, source])).toEqual([['desk', 'qoreid'], ['desk', 'stored']]);
+  });
+
+  it('answers the first one\'s registration when both reach the write (the unique key refuses the second)', async () => {
+    const s = system();
+    await s.resolve('desk-once-key-000018');
+    // Both of the second one's reads, before its check and before its write, came too early.
+    s.unseen.reads = 2;
+    await expect(s.resolve('desk-once-key-000018')).resolves.toMatchObject({ caseId, ninStatus: 'verified' });
+    expect(s.cases).toHaveLength(1);
+    expect(s.deskAudit.recordWithClient.mock.calls.map(([, row]) => row.action))
+      .toEqual(['identity.nin.resolve', 'identity.nin.resolve.replay']);
   });
 
   it('answers a resend after "could not be verified" from the stored answer, with the same key or a new one', async () => {

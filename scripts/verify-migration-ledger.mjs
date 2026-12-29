@@ -193,6 +193,20 @@ const acceptedMigrations = new Map([
   // booked as 0222 and 0223 and renumbered to follow staging's last file (0169), unsigned.
   ['0170_outreach_more_health_checks.sql', '9734bcefd1ab09dd24fe18a016502d5abde5d30fca9801c3f96d9ad27e87073f'],
   ['0171_outreach_sensitive_tests.sql', '5ba89e4f5de9555adab5ee667f7ac2ce2a311c280c3a79ddfec4cef2c58cf0a4'],
+  // Admin dashboard counts (monitoring plan, owner 3 December 2026): booked as 0165, renumbered 0170 at merge with staging
+  // d4879bb9 and 0172 at merge with staging 26161b42 (after the Outreach health checks' 0170-0171), unsigned.
+  ['0172_admin_dashboard_counts.sql', '681dad2dfb2daf4367e58241541c88e833ce2713584751b1a9bc2a25b74a0a79'],
+  // SX-6 (own password and name), numbered 0171 in release J and renumbered 0173 (#258, 17-18 December 2026) after lane D
+  // 0165-0169, the Outreach health checks' 0170-0171 and #430's 0172, unsigned.
+  ['0173_own_password_and_name.sql', '7a514f8472f6200af42eedbe77120c59cd273db8d362c740c39e2904100d19a0'],
+  // ID-8a (merge requests and the review list), numbered 0172 in release J and renumbered 0174 (#258, 17-18 December 2026), unsigned.
+  ['0174_patient_merge_requests.sql', 'f412d878123421f296850777276a45ece28199580352936741a863f722f645a7'],
+  // ID-8b (a merge links two records), numbered 0173 in release J and renumbered 0175 (#258, 17-18 December 2026), unsigned.
+  ['0175_patient_merge_link.sql', '235092b46a9f33202e80e14841482ad3c4ad90b748ad8a322096bc2e22acc4bb'],
+  // CHW-1 (the community health worker role), numbered 0174 in release J and renumbered 0176 (#258, 17 December 2026), unsigned.
+  ['0176_community_health_worker_role.sql', '10a7f128c07191db86d5237c4cde6724b8c6f40650a65ff9f844e1693773ffa9'],
+  // A second approver may register a NIN case under review as a new patient, unsigned.
+  ['0177_registration_second_approval.sql', '4622587938f443ebf3ed09e2536b4708da3fd7803a646bccb890fc6da79b810a'],
   // More QA patient logins (QA item 4), provisional 0217 (#258), unsigned.
   ['0217_qa_patient_logins.sql', 'e2937b53e3cd3085639c57f181b731ea98aa58a4d0598194f683be872ef5d5b2'],
 ])
