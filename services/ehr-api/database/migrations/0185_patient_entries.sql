@@ -7,10 +7,11 @@
 -- numbers are given in release order at integration (hid-system#258), so it
 -- was renumbered to 0185. Every body, CHECK, trigger and attribute it relies
 -- on was measured again on 29 December 2026 on the chain it follows, for
--- release 7: 0001-0177, 0179 and 0180 installed (0178 was not in it yet; it
--- comes before this file, so every pin is checked again when it does). It
--- uses only objects of 0001-0104; two of the bodies below were replaced
--- after 0104, and the later one is the one pinned:
+-- release 8: 0001-0177 and 0179-0184 installed (0178 was not in it yet; it
+-- comes before this file, so every pin is checked again when it does).
+-- Billing's 0181-0184 changed nothing it relies on. It uses only objects of
+-- 0001-0104; two of the bodies below were replaced after 0104, and the later
+-- one is the one pinned:
 -- identity.records_processing_direct_care_cover, 0108's, and
 -- identity.has_active_consent_grant, 0175's (ID-8b: a record joined to
 -- another is read on the kept record's basis). No joined record holds an
@@ -29,11 +30,11 @@
 -- and the row is kept.
 --
 -- 0. Preconditions (catalog reads only; each failure raises 55000 or 42501
---    and nothing is applied): 0001-0180 applied (0180's
---    lab.result_discussion_events and 0175's identity.patient_record_ids are
---    the marker: that they exist, never what they hold or do, which this file
---    does not use); nothing of this file exists yet (else 55000 "0185:
---    already applied"); the bodies the new commands, the read policy and the
+--    and nothing is applied): 0001-0184 applied (0184's
+--    commercial.bill_referral, 0180's lab.result_discussion_events and 0175's
+--    identity.patient_record_ids are the marker: that they exist, never what
+--    they hold or do, which this file does not use); nothing of this file
+--    exists yet (else 55000 "0185: already applied"); the bodies the new commands, the read policy and the
 --    no-delete trigger rely on are byte for byte the ones measured on that
 --    chain (md5 of pg_proc.prosrc): ehr.patient_self_context,
 --    ehr.imported_record_read_context, ehr.context_allows,
@@ -131,7 +132,8 @@
 -- runner's dry run of every pending file), one attempt and no sleep: 55P03
 -- "0185: ... so it does not wait; nothing applied; ...". Both are the
 -- runner's busy refusal, so a dry run rolls back and tries again
--- (dry-run-attempts.mjs). Until 28 December 2026 this file took the chunk
+-- (dry-run-attempts.mjs). JIT is off for the attempts, as in 0179 and 0180.
+-- Until 28 December 2026 this file took the chunk
 -- tables last, in a second wait while it held identity.patients, and printed
 -- CHECKs before any lock; one attempt up front holds nothing while it waits
 -- and refuses before anything is changed, as the files since 0128 do.
@@ -145,7 +147,9 @@
 -- in each, with either applier. With a write held open on identity.patients,
 -- or a read held open on either chunk table, it stopped after about 5 s with
 -- 55P03; with an earlier lock held in its own transaction, at once; nothing
--- applied each time.
+-- applied each time. Measured again on 29 December 2026 on 0001-0177 and
+-- 0179-0184 with JIT off in the step (and on again after it): the same locks
+-- and answers, and 22 to 23 ms with empty chunk tables.
 --
 -- Old services on this schema: every change is additive. Today's EHR image
 -- reads no new object and writes only the 13 chunk kinds it knows, which the
@@ -153,7 +157,7 @@
 -- writes patient_entry chunks only while PATIENT_ENTRIES_ENABLED is on, which
 -- defaults to on since the owner's decision of 4 Nov 2026: that image runs
 -- before this migration only with PATIENT_ENTRIES_ENABLED=false. Applied
--- migrations 0001 through 0180 are immutable.
+-- migrations 0001 through 0184 are immutable.
 --
 -- Undo: PATIENT_ENTRIES_ENABLED=false on ehr-api turns the routes, the
 -- lists and the chat kind off at once; the entries stay. An older EHR image
@@ -188,14 +192,15 @@ declare
   mismatch text;
   applier oid := (select oid from pg_roles where rolname = current_user);
 begin
-  -- a. Prerequisites: 0001-0180 (0180's table and 0175's function are the marker).
-  if to_regclass('lab.result_discussion_events') is null
+  -- a. Prerequisites: 0001-0184 (0184's and 0175's functions and 0180's table are the marker).
+  if to_regprocedure('commercial.bill_referral(uuid)') is null
+     or to_regclass('lab.result_discussion_events') is null
      or to_regprocedure('identity.patient_record_ids(uuid)') is null
      or to_regclass('identity.patients') is null
      or to_regclass('audit.events') is null
      or to_regclass('ehr.patient_evidence_chunks') is null
      or to_regclass('ehr.staff_evidence_chunks') is null then
-    raise exception using errcode = '55000', message = '0185: 0001-0180 must be applied first';
+    raise exception using errcode = '55000', message = '0185: 0001-0184 must be applied first';
   end if;
   -- b. Not applied yet.
   if to_regclass('ehr.patient_entries') is not null
@@ -251,7 +256,7 @@ begin
   end if;
   if mismatch is not null then
     raise exception using errcode = '55000',
-      message = format('0185: an object this migration relies on differs from 0001-0180: %s', mismatch);
+      message = format('0185: an object this migration relies on differs from 0001-0184: %s', mismatch);
   end if;
   -- d. Privileges, never through a superuser's bypass (production's
   -- migrator has none).
@@ -305,10 +310,13 @@ $$;
 -- 1. The locks, up front, in one attempt of its own subtransaction, so an
 -- attempt that finds a table busy gives back what it took: the two chunk
 -- tables (section 6), identity.patients (the new foreign key), audit.events
--- (its CHECKs are printed below, which opens it).
+-- (its CHECKs are printed below, which opens it). JIT is off for the
+-- attempts, as in 0179 and 0180, and the runner's setting is back after them;
+-- a refusal takes the change with it (the setting is the transaction's own).
 do $lock0185$
 declare
   attempt integer := 0;
+  runner_jit text := current_setting('jit');
   holding boolean := exists (
     select 1 from pg_locks held
       join pg_class relation on relation.oid = held.relation
@@ -319,6 +327,7 @@ declare
        and held.mode in ('ShareLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock')
        and namespace.nspname <> 'migration');
 begin
+  perform set_config('jit', 'off', true);
   loop
     attempt := attempt + 1;
     begin
@@ -341,6 +350,7 @@ begin
       perform pg_sleep(0.01);
     end;
   end loop;
+  perform set_config('jit', runner_jit, true);
 end
 $lock0185$;
 
@@ -382,7 +392,7 @@ begin
   end if;
   if mismatch is not null then
     raise exception using errcode = '55000',
-      message = format('0185: an object this migration relies on differs from 0001-0180: %s', mismatch);
+      message = format('0185: an object this migration relies on differs from 0001-0184: %s', mismatch);
   end if;
 end
 $$;

@@ -945,7 +945,7 @@ test('0185\'s two busy refusals, read from the file, name the four tables and ar
     assert.equal(isBusyRefusal(new MigrationFileError('0116_outreach_retention.sql',
       databaseError('55P03', message))), false);
   }
-  for (const refusal of ['0185: already applied', '0185: 0001-0180 must be applied first']) {
+  for (const refusal of ['0185: already applied', '0185: 0001-0184 must be applied first']) {
     assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55000', refusal))), false, refusal);
   }
   const sql = await readFile(path.join(scripts, '../database/migrations', file), 'utf8');
@@ -1397,13 +1397,17 @@ test('0179 turns JIT off for its lock step and its one ALTER TABLE on lab.result
   assert.match(alter, /add column self_check boolean not null default false,\s+add column one_person_setting_id uuid,\s+add constraint result_verifications_one_person_setting_fk foreign key/);
 });
 
-test('0179 and 0180 turn JIT off around their lock attempts, so a busy refusal takes its 5 seconds, and restore the runner\'s setting', async () => {
+test('0179, 0180 and 0185 to 0187 turn JIT off around their lock attempts, so a busy refusal takes its 5 seconds, and restore the runner\'s setting', async () => {
   // The index step plans a query on each table with the row policies in it. Once the tables hold enough results its
   // estimated cost passes jit_above_cost, and compiling it on each of the 50 attempts took one refusal of 1,500 results
   // from about 5 seconds to more than 10; with many more it outlasts the runner's statement_timeout, whose error is not
-  // the busy refusal a dry run retries.
+  // the busy refusal a dry run retries. 0185 to 0187 plan no query on a table in their attempts; they keep to the same
+  // step.
   for (const [file, block] of [['0179_lab_one_person_check.sql', /\n-- 1\. Locks \(see Locks\)[\s\S]*?\ndo \$\$\n([\s\S]*?)\n\$\$;\n/],
-    ['0180_lab_result_discussions.sql', /\ndo \$locks\$\n([\s\S]*?)\n\$locks\$;\n/]]) {
+    ['0180_lab_result_discussions.sql', /\ndo \$locks\$\n([\s\S]*?)\n\$locks\$;\n/],
+    ['0185_patient_entries.sql', /\ndo \$lock0185\$\n([\s\S]*?)\n\$lock0185\$;\n/],
+    ['0186_card_links.sql', /\ndo \$lock0186\$\n([\s\S]*?)\n\$lock0186\$;\n/],
+    ['0187_patient_entry_documents.sql', /\ndo \$lock0187\$\n([\s\S]*?)\n\$lock0187\$;\n/]]) {
     const step = (block.exec(await readFile(path.join(scripts, '../database/migrations', file), 'utf8'))?.[1] ?? '')
       .replace(/--[^\n]*/g, '');
     assert.match(step, /\n {2}runner_jit text := current_setting\('jit'\);\n/, file);

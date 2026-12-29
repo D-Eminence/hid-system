@@ -8,10 +8,11 @@
 -- integration (hid-system#258), so it was renumbered to 0187 when the records
 -- became 0185. Every body, attribute, CHECK, trigger and shape it relies on
 -- was measured again on 29 December 2026 on the chain it follows, for release
--- 7: 0001-0177 and 0179-0186 installed (0178 was not in it yet; it comes
+-- 8: 0001-0177 and 0179-0186 installed (0178 was not in it yet; it comes
 -- before this file, so every pin is checked again when it does). It uses
--- nothing of 0186 and does not ask for it. It uses only objects of 0001-0108
--- and 0185; of the bodies it was written on two changed:
+-- nothing of 0186 and does not ask for it. Billing's 0181-0184 changed
+-- nothing it relies on. It uses only objects of 0001-0108 and 0185; of the
+-- bodies it was written on two changed:
 -- ehr.create_my_patient_entry (0185, with the kind imaging) and
 -- identity.has_active_consent_grant (0175, ID-8b);
 -- identity.records_processing_direct_care_cover (0108), behind the consent
@@ -38,7 +39,7 @@
 --    and nothing is applied): 0185 applied (its three bodies are the marker:
 --    ehr.create_my_patient_entry b63ff4ec..., ehr.withdraw_my_patient_entry
 --    172d17d8..., ehr.patient_entries_guard f04a4337..., and the read policy
---    patient_entries_read as 0185 makes it; 0185 asks for 0001-0180 itself)
+--    patient_entries_read as 0185 makes it; 0185 asks for 0001-0184 itself)
 --    and 0105's two scanner commands, whose exact refusals ehr-api's dispatch
 --    reads (resolve cb5d1557..., list a608c387...); nothing of this file
 --    exists yet (else 55000 "0187: already applied"); the bodies the new
@@ -162,7 +163,8 @@
 -- runner's dry run of every pending file), one attempt and no sleep: 55P03
 -- "0187: ... so it does not wait; nothing applied; ...". Both are the
 -- runner's busy refusal, so a dry run rolls back and tries again
--- (dry-run-attempts.mjs). Until 28 December 2026 this file waited twice (the
+-- (dry-run-attempts.mjs). JIT is off for the attempts, as in 0179 and 0180.
+-- Until 28 December 2026 this file waited twice (the
 -- chunk tables last, while it held the other two) and printed CHECKs before
 -- any lock; one attempt up front holds nothing while it waits and refuses
 -- before anything is changed, as 0185 and the files since 0128 do.
@@ -179,7 +181,10 @@
 -- 100,000 rows in each, with either applier. With a write held open on
 -- identity.patients or on ehr.patient_entries, or a read held open on a chunk
 -- table, it stopped after about 5 s with 55P03; with an earlier lock held in
--- its own transaction, at once; nothing applied each time.
+-- its own transaction, at once; nothing applied each time. Measured again on
+-- 29 December 2026 on 0001-0177 and 0179-0186 with JIT off in the step (and
+-- on again after it): the same locks and answers, and 39 to 41 ms with empty
+-- chunk tables.
 --
 -- Old services on this schema: every change is additive. The EHR image 0185
 -- ships with reads no new object and writes only the 14 chunk kinds it knows,
@@ -229,7 +234,7 @@ declare
   applier oid := (select oid from pg_roles where rolname = current_user);
 begin
   -- a. Prerequisites: 0185 (its bodies and read policy are the marker; it asks
-  -- for 0001-0180 itself) and 0105 (its scanner commands).
+  -- for 0001-0184 itself) and 0105 (its scanner commands).
   if to_regclass('ehr.patient_entries') is null
      or to_regclass('identity.patients') is null
      or to_regclass('audit.events') is null
@@ -394,10 +399,14 @@ $$;
 -- 1. The locks, up front, in one attempt of its own subtransaction, so an
 -- attempt that finds a table busy gives back what it took: the two chunk
 -- tables (section 7), identity.patients and ehr.patient_entries (the new
--- foreign keys), and the four tables section 1b reads or prints.
+-- foreign keys), and the four tables section 1b reads or prints. JIT is off
+-- for the attempts, as in 0179 and 0180, and the runner's setting is back
+-- after them; a refusal takes the change with it (the setting is the
+-- transaction's own).
 do $lock0187$
 declare
   attempt integer := 0;
+  runner_jit text := current_setting('jit');
   holding boolean := exists (
     select 1 from pg_locks held
       join pg_class relation on relation.oid = held.relation
@@ -408,6 +417,7 @@ declare
        and held.mode in ('ShareLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock')
        and namespace.nspname <> 'migration');
 begin
+  perform set_config('jit', 'off', true);
   loop
     attempt := attempt + 1;
     begin
@@ -433,6 +443,7 @@ begin
       perform pg_sleep(0.01);
     end;
   end loop;
+  perform set_config('jit', runner_jit, true);
 end
 $lock0187$;
 

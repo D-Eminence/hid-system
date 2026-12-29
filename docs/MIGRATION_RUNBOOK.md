@@ -1314,12 +1314,12 @@ as they are (ordinary bills and lines). No `runtime-grants.sql` change and no bo
 the CHECK both chat chunk tables share. Its header gives the details and the measurements; the routes are in
 `docs/INTERFACE_CONTRACT.md` section 58.
 
-- **Release set.** It needs 0001-0180 (its marker is 0180's table and 0175's helper) and uses only objects of
-  0001-0104. Every body it relies on was measured again for release 7 on 0001-0177, 0179 and 0180; 0178 was not in the
-  chain yet, so it is measured once more when it is, before the owner signs. One pin changed since 0171:
+- **Release set.** It needs 0001-0184 (its marker is one function of 0184, 0180's table and 0175's helper) and uses only
+  objects of 0001-0104. Every body it relies on was measured again for release 8 on 0001-0177 and 0179-0184; 0178 was not
+  in the chain yet, so it is measured once more when it is, before the owner signs. One pin changed since 0171:
   `identity.has_active_consent_grant`, which 0175 replaced (a record joined to another is read on the kept record's
   basis). A file before it that replaces that or any other pinned body stops it at its precondition ("differs from
-  0001-0180"), with nothing applied, until the pin is measured again.
+  0001-0184"), with nothing applied, until the pin is measured again.
 - **Busy.** The locks come first, in one attempt: ACCESS EXCLUSIVE on `ehr.patient_evidence_chunks` and
   `ehr.staff_evidence_chunks`, SHARE ROW EXCLUSIVE on `identity.patients`, ACCESS SHARE on `audit.events`. An open chat
   search, sign-up or profile write, or an autovacuum of one of the first three, makes it stop after 5 seconds with its
@@ -1344,7 +1344,7 @@ limits and Activity entries are in `docs/INTERFACE_CONTRACT.md` section 59. The 
 `CARD_LINKS_ENABLED`; an older identity-api leaves them out.
 
 - **Release set.** It needs 0001-0185. Every body, CHECK, policy and trigger it relies on was measured again for
-  release 7 on 0001-0177 and 0179-0185; 0178 was not in the chain yet, so it is measured once more when it is, before
+  release 8 on 0001-0177 and 0179-0185; 0178 was not in the chain yet, so it is measured once more when it is, before
   the owner signs. One changed since 0171: `identity.patient_self_access_log`, which 0175 replaced, so section 5 is
   0175's body with this file's kinds added. A file before it that replaces that function or another pinned body, or
   adds or changes a policy on one of the eleven tables, stops it at its precondition ("differs from 0001-0185"), with
@@ -1397,7 +1397,7 @@ source kind, `patient_entry_document`, to the CHECK both chat chunk tables share
 measurements; the routes are in `docs/INTERFACE_CONTRACT.md` section 60.
 
 - **Release set.** It needs 0001-0185 and uses nothing of 0186; its marker is 0185's own commands ("0001-0185 must be
-  applied first"). Every body it relies on was measured again for release 7 on 0001-0177 and 0179-0186; 0178 was not in
+  applied first"). Every body it relies on was measured again for release 8 on 0001-0177 and 0179-0186; 0178 was not in
   the chain yet, so it is measured once more when it is, before the owner signs. One pin changed since 0171, the same as
   0185's: `identity.has_active_consent_grant`, which 0175 replaced. A file before it that replaces a pinned body, or
   adds a source kind to the chunk tables' CHECK, stops it at its preconditions, with nothing applied, until the pin is

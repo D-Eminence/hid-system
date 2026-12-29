@@ -9,10 +9,10 @@
 -- release order at integration (hid-system#258), so it was renumbered to
 -- 0186. It needs 0185 (records patients add themselves), whose table it
 -- reads. Every body, CHECK, policy, trigger and attribute it relies on was
--- measured again on 29 December 2026 on the chain it follows, for release 7:
--- 0001-0177, 0179, 0180 and 0185 installed (0178 was not in it yet; it comes
--- before this file, so every pin is checked again when it does). What
--- 0109-0180 changed under it, and what this file does:
+-- measured again on 29 December 2026 on the chain it follows, for release 8:
+-- 0001-0177 and 0179-0185 installed (0178 was not in it yet; it comes before
+-- this file, so every pin is checked again when it does). What 0109-0184
+-- changed under it (billing's 0181-0184 nothing), and what this file does:
 --   - the patient's access log is 0175's body now (0132's found_in_
 --     emergency_search, 0138's nin_added, and 0175's records_merged_in and
 --     records_merge_undone): section 5 is that body, every line of it kept,
@@ -49,11 +49,12 @@
 -- emailed on every new link, and can end any link at once.
 --
 -- 0. Preconditions (catalog reads only; each failure raises 55000 or 42501
---    and nothing is applied): 0001-0180 applied (0180's
---    lab.result_discussion_events and 0175's identity.patient_record_ids are
---    the marker: that they exist, never what they hold or do, which this file
---    does not use) and 0185 (ehr.create_my_patient_entry's body and the
---    patient_entries_read policy); nothing of this file exists (else 55000
+--    and nothing is applied): 0001-0184 applied (0184's
+--    commercial.bill_referral, 0180's lab.result_discussion_events and 0175's
+--    identity.patient_record_ids are the marker: that they exist, never what
+--    they hold or do, which this file does not use) and 0185
+--    (ehr.create_my_patient_entry's body and the patient_entries_read
+--    policy); nothing of this file exists (else 55000
 --    "0186: already applied"); the bodies the new ones call or rely on are
 --    byte for byte the ones measured on that chain
 --    (md5 of pg_proc.prosrc): identity.patient_self_session and
@@ -214,7 +215,8 @@
 -- file; this file's own temporary table aside), one attempt and no sleep:
 -- 55P03 "0186: ... so it does not wait; nothing applied; ...". Both are the
 -- runner's busy refusal, so a dry run rolls back and tries again
--- (dry-run-attempts.mjs). Until 28 December 2026 this file took the eleven
+-- (dry-run-attempts.mjs). JIT is off for the attempts, as in 0179 and 0180.
+-- Until 28 December 2026 this file took the eleven
 -- EHR tables last, in a second wait while it held auth.accounts and
 -- identity.patients, and printed CHECKs before any lock; one attempt up front
 -- holds nothing while it waits and refuses before anything is changed, as
@@ -232,7 +234,9 @@
 -- ehr.patient_entries, it stopped after 5.1 to 5.2 s with 55P03; with an
 -- earlier lock held in its own transaction, at once; nothing applied each
 -- time. A read of 3,000 visits as the owner and as the EHR runtime took no
--- longer with the new policies than without them.
+-- longer with the new policies than without them. Measured again on 29
+-- December 2026 on 0001-0177 and 0179-0185 with JIT off in the step (and on
+-- again after it): the same locks and answers, and 58 to 59 ms.
 --
 -- Old services on this schema: every change is additive. Today's images call
 -- none of the new functions; the new read policies are false outside a
@@ -295,9 +299,10 @@ declare
   mismatch text;
   applier oid := (select oid from pg_roles where rolname = current_user);
 begin
-  -- a. Prerequisites: 0001-0180 (that 0180's table and 0175's function exist)
-  -- and 0185 (its create command's body and read policy).
-  if to_regclass('lab.result_discussion_events') is null
+  -- a. Prerequisites: 0001-0184 (that 0184's and 0175's functions and 0180's
+  -- table exist) and 0185 (its create command's body and read policy).
+  if to_regprocedure('commercial.bill_referral(uuid)') is null
+     or to_regclass('lab.result_discussion_events') is null
      or to_regprocedure('identity.patient_record_ids(uuid)') is null
      or to_regclass('ehr.patient_entries') is null
      or to_regprocedure('ehr.create_my_patient_entry(text,text,text,date,text,text,text)') is null
@@ -443,10 +448,14 @@ $$;
 -- trigger) and identity.patients (the foreign keys), the eleven EHR tables
 -- (section 8's policies), audit.events and notification.inbox_items (their
 -- CHECKs are printed below, which opens them). The temporary table made above
--- is this session's own, so it does not count as an earlier file's lock.
+-- is this session's own, so it does not count as an earlier file's lock. JIT
+-- is off for the attempts, as in 0179 and 0180, and the runner's setting is
+-- back after them; a refusal takes the change with it (the setting is the
+-- transaction's own).
 do $lock0186$
 declare
   attempt integer := 0;
+  runner_jit text := current_setting('jit');
   holding boolean := exists (
     select 1 from pg_locks held
       join pg_class relation on relation.oid = held.relation
@@ -457,6 +466,7 @@ declare
        and held.mode in ('ShareLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock')
        and namespace.nspname <> 'migration' and relation.relpersistence <> 't');
 begin
+  perform set_config('jit', 'off', true);
   loop
     attempt := attempt + 1;
     begin
@@ -482,6 +492,7 @@ begin
       perform pg_sleep(0.01);
     end;
   end loop;
+  perform set_config('jit', runner_jit, true);
 end
 $lock0186$;
 

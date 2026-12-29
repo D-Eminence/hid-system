@@ -17979,8 +17979,8 @@ on row-level security showing only active entries; the suite runs it in both
 chats' transactions. The suite is
 `services/ehr-api/test/database/patient-entries.integration.sql`. 0185 has no
 down migration; `docs/MIGRATION_RUNBOOK.md`, "0185", says how to switch the
-feature off. It applies on 0001-0180. Its preconditions pin the bodies it
-relies on as measured for release 7 on 29 December 2026 (0178 was not in the
+feature off. It applies on 0001-0184. Its preconditions pin the bodies it
+relies on as measured for release 8 on 29 December 2026 (0178 was not in the
 chain yet), all as on 0103 except `identity.has_active_consent_grant`, which
 is 0175's (md5 `e71c7b0e27a5ec62c308043ca6ee0f0b`), and behind it
 `identity.records_processing_direct_care_cover`, which is 0108's (md5
@@ -18587,7 +18587,7 @@ The suite also runs the exact text of the chat's document query
 (`attachmentTextQuery('patient', true)`). 0187 has no down migration;
 `docs/MIGRATION_RUNBOOK.md`, "0187", says how to switch the files off. It
 applies on 0001-0185 (0186 comes before it and is not needed). Its
-preconditions pin the bodies it relies on as measured for release 7 on 29
+preconditions pin the bodies it relies on as measured for release 8 on 29
 December 2026 (0178 was not in the chain yet): 0185's two commands and guard,
 the consent check as 0175 left it, with
 `identity.records_processing_direct_care_cover` (0108's) behind it, and
