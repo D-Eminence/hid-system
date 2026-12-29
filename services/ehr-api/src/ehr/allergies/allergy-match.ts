@@ -3,16 +3,17 @@
  * warns when the medicine's name (display text and code) names the same
  * medicine as an allergy (brand names read as their generics, a medicine's
  * second official name as its first, and one that holds or becomes another as
- * that one too, medicine-names.ts; one-letter misspellings of a long medicine
- * name allowed, but a brand is found only as the list spells it), a medicine
- * of the same class
- * (penicillins, cephalosporins, carbapenems, sulfonamides, NSAIDs,
- * fluoroquinolones, macrolides), or a class with known cross-reactivity (the
+ * that one too, medicine-names.ts and known-brands.ts; one-letter misspellings
+ * of a long medicine name allowed, but a brand is found only as the list
+ * spells it), a medicine of the same class (penicillins, cephalosporins,
+ * carbapenems, sulfonamides, NSAIDs, fluoroquinolones, macrolides), or a
+ * class with known cross-reactivity (the
  * beta-lactams; ceftazidime and aztreonam; aspirin and the other salicylates).
  * It is a safety prompt, not a full drug-interaction database: no match never
  * means "safe".
  */
 
+import { KNOWN_BRANDS } from './known-brands';
 import { BRANDS, HOLDS_OR_BECOMES, MAKERS, TWO_NAMES } from './medicine-names';
 
 export type AllergySource = 'recorded' | 'patient_reported';
@@ -97,7 +98,9 @@ export const DRUG_CLASSES: readonly DrugClass[] = [
     classWords: ['cephalosporin', 'cephalosporins', ...BETA_LACTAM_WORDS],
     members: ['cefalexin', 'cephalexin', 'cefadroxil', 'cefazolin', 'cefaclor', 'cefuroxime', 'cefprozil',
       'cefixime', 'cefpodoxime', 'cefdinir', 'cefotaxime', 'ceftriaxone', 'ceftazidime', 'cefepime',
-      'ceftaroline', 'cefoxitin', 'zinnat', 'rocephin', 'keflex'],
+      'ceftaroline', 'cefoxitin', 'zinnat', 'rocephin', 'keflex',
+      // The international classification of medicines (ATC) has it among the cephalosporins.
+      'loracarbef'],
     prefixes: ['cef', 'ceph'],
     // Aceclofenac and griseofulvin.
     notMembers: ['ceflonac', 'cefulvin'],
@@ -115,7 +118,9 @@ export const DRUG_CLASSES: readonly DrugClass[] = [
       'septrin', 'bactrim', 'sulfadiazine', 'sulphadiazine', 'sulfadoxine', 'sulphadoxine', 'fansidar',
       'sulfasalazine', 'sulphasalazine', 'silver sulfadiazine',
       // "SP" is the usual antenatal note for sulfadoxine-pyrimethamine (IPTp); "SMX" and "Cotrim" are common shorthand.
-      'sp', 'smx', 'cotrim'],
+      'sp', 'smx', 'cotrim',
+      // Sulfonamides of the ATC whose name does not start with "sulfa".
+      'mafenide', 'phthalylsulfathiazole'],
     // Here "SP" is serratiopeptidase.
     notMembers: ['ceflonac sp'],
     // Sulfacetamide, sulfadimidine and the like; never sulfate or sulphate.
@@ -128,19 +133,22 @@ export const DRUG_CLASSES: readonly DrugClass[] = [
       'indometacin', 'ketoprofen', 'meloxicam', 'celecoxib', 'etoricoxib', 'mefenamic', 'ketorolac',
       'aceclofenac', 'flurbiprofen', 'nabumetone', 'etodolac', 'dexketoprofen', 'tenoxicam', 'lornoxicam', 'nepafenac',
       'voltaren', 'brufen', 'cataflam', 'felvin', 'ponstan', 'feldene', 'celebrex', 'indocid', 'toradol', 'mobic',
-      'arcoxia', 'nurofen', 'naprosyn', 'asa'],
+      'arcoxia', 'nurofen', 'naprosyn', 'asa',
+      // Held by brands of known-brands.ts, and of this group in the ATC (diflunisal is a salicylate there, and an NSAID).
+      'diflunisal', 'fenoprofen', 'meclofenamic', 'nimesulide', 'oxaprozin', 'oxyphenbutazone', 'parecoxib', 'phenylbutazone',
+      'rofecoxib', 'sulindac', 'tiaprofenic', 'tolmetin', 'valdecoxib'],
   },
   {
     key: 'fluoroquinolones', label: 'fluoroquinolones',
     classWords: ['quinolone', 'quinolones', 'fluoroquinolone', 'fluoroquinolones'],
-    members: ['ciprofloxacin', 'levofloxacin', 'ofloxacin', 'moxifloxacin', 'norfloxacin'],
+    members: ['ciprofloxacin', 'levofloxacin', 'ofloxacin', 'moxifloxacin', 'norfloxacin', 'enoxacin'],
     // "-floxacin". Quinine is not a quinolone (nor are chloroquine and the other quinolines): no word of it.
     patterns: [/floxacin/],
   },
   {
     key: 'macrolides', label: 'macrolides',
     classWords: ['macrolide', 'macrolides'],
-    members: ['erythromycin', 'clarithromycin', 'azithromycin', 'roxithromycin'],
+    members: ['erythromycin', 'clarithromycin', 'azithromycin', 'roxithromycin', 'josamycin', 'spiramycin'],
     // "-thromycin", never the wider "-mycin" (gentamicin, vancomycin, clindamycin are not macrolides).
     patterns: [/thromycin/],
   },
@@ -176,7 +184,8 @@ const RELATED_MEDICINES: readonly {
  * Brand and other names, with the generic names they are or contain. A text
  * that names one is read as naming the generics too, on both sides. The
  * brands of the national register and the medicines with two official names
- * are in medicine-names.ts and are read in the same places.
+ * are in medicine-names.ts, other well-known brands in known-brands.ts, and
+ * are read in the same places.
  */
 export const ALIASES: Readonly<Record<string, string>> = {
   'flagyl': 'metronidazole',
@@ -276,8 +285,8 @@ const FORMS = new Set(['capsule', 'capsules', 'caps', 'caplet', 'caplets', 'syru
 const NON_SPECIFIC = new Set([...FORMS, 'oral', 'topical', 'sodium', 'potassium', 'calcium', 'magnesium', 'hydrochloride',
   'sulfate', 'sulphate', 'phosphate', 'acetate', 'citrate', 'maleate', 'tartrate', 'chloride', 'bromide', 'acid', 'vitamin',
   'vaccine', 'forte', 'plus', 'extra',
-  // "Methyl dopa" is not methyl salicylate.
-  'methyl',
+  // "Methyl dopa" is not methyl salicylate, "benzyl penicillin" not benzyl benzoate, "benzoyl peroxide" not hydrogen peroxide.
+  'methyl', 'benzyl', 'peroxide',
   // "Emzor paracetamol" is not Emzor vitamin C. "Emzor" alone still warns on what has the maker's name: nothing says which.
   ...MAKERS]);
 
@@ -426,19 +435,19 @@ function genericsIn(normalized: string): string[] {
   return Object.entries(ALIASES).filter(([alias]) => hasWord(normalized, alias)).map(([, generic]) => generic);
 }
 
-/** A name of medicine-names.ts, as its words, and the names it is read as. */
+/** A name of medicine-names.ts or known-brands.ts, as its words, and the names it is read as. */
 interface TableName { words: readonly string[]; readAs: readonly string[] }
 
 /**
- * Every name of medicine-names.ts by its first word, the longest first, so that a text is read word by word and not once
- * for each of the names. A second name is read as the first, and a first name as the second ones too, so that a
- * misspelling of either is found. Only the second names of one word: "penicillin G" added to benzylpenicillin would make
- * it the same medicine as every other penicillin.
+ * Every name of medicine-names.ts and known-brands.ts by its first word, the longest first, so that a text is read word by
+ * word and not once for each of the names. A second name is read as the first, and a first name as the second ones too, so
+ * that a misspelling of either is found. Only the second names of one word: "penicillin G" added to benzylpenicillin would
+ * make it the same medicine as every other penicillin.
  */
 const TABLE_NAMES: ReadonlyMap<string, readonly TableName[]> = (() => {
   const names = new Map<string, string[]>();
   const add = (name: string, readAs: readonly string[]) => names.set(name, [...names.get(name) ?? [], ...readAs]);
-  for (const [brand, medicines] of BRANDS) add(brand, medicines.split(' + '));
+  for (const [brand, medicines] of [...BRANDS, ...KNOWN_BRANDS]) add(brand, medicines.split(' + '));
   for (const [medicine, other] of HOLDS_OR_BECOMES) add(medicine, [other]);
   for (const [first, ...others] of TWO_NAMES) {
     add(first, others.filter((other) => !other.includes(' ')));
@@ -453,7 +462,7 @@ const TABLE_NAMES: ReadonlyMap<string, readonly TableName[]> = (() => {
   return byFirstWord;
 })();
 
-/** What the names of medicine-names.ts in a text are read as. The longest name counts: "Lofnac Plus" is not "Lofnac". */
+/** What the names of the tables in a text are read as. The longest name counts: "Lofnac Plus" is not "Lofnac". */
 function tableNamesIn(normalized: string): string[] {
   // "Olfen 75mg" is "Olfen 75", as the table writes it.
   const textWords = words(normalized.replace(/\b(\d+)(?=(?:mg|mcg|g|ml|iu)\b)/g, '$1 '));
@@ -469,7 +478,7 @@ function tableNamesIn(normalized: string): string[] {
 }
 
 /**
- * The names of medicine-names.ts a text stands for, each a whole name, and what those stand for in turn: "Piriton" is
+ * The names of the tables a text stands for, each a whole name, and what those stand for in turn: "Piriton" is
  * chlorphenamine, and so chlorpheniramine.
  */
 function otherNames(normalized: string): string[] {
@@ -486,7 +495,7 @@ function otherNames(normalized: string): string[] {
   return [...found];
 }
 
-/** The text with every other name of the medicines in it appended: its aliases' generic names, and medicine-names.ts's. */
+/** The text with every other name of the medicines in it appended: its aliases' generic names, and the tables'. */
 function expand(normalized: string): string {
   const names = [...genericsIn(normalized), ...otherNames(normalized)];
   return names.length ? `${normalized}${names.join(' ')} ` : normalized;
@@ -762,7 +771,7 @@ function matchTerm(
       ? termWords.words.length > 0 && termWords.words.every(named)
       : termWords.words.some(named);
   })
-    // A name of medicine-names.ts counts only as a whole: "menotropin" is menopausal gonadotropin, not chorionic gonadotropin.
+    // A name of the tables counts only as a whole: "menotropin" is menopausal gonadotropin, not chorionic gonadotropin.
     || otherNames(rawTerm).some((name) => hasWord(drugText, name) || (!name.includes(' ') && named(name)))
     || drugMembers.some((member) => hasWord(normalizedTerm, member));
   if (sameMedicine) {

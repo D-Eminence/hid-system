@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { ALIASES, DRUG_CLASSES, matchAllergies, near, normalizeMedicineText, type AllergyForCheck, type AllergyMatchKind } from './allergy-match';
+import { KNOWN_BRAND_PAGES, KNOWN_BRAND_SOURCES, KNOWN_BRANDS } from './known-brands';
 import { BRANDS, HOLDS_OR_BECOMES, MAKERS, TWO_NAMES } from './medicine-names';
 
 const recorded = (substance: string): AllergyForCheck =>
@@ -329,7 +330,7 @@ describe('brands of the national register', () => {
     ['Aspirin soluble 300 mg', 'Mixtard'], ['Paracetamol soluble tablets', 'Actrapid'], ['Mixtard', 'Soluble aspirin'],
     ['Bro-Zedex', 'Dextromethorphan'],
     // Words that also mean something else.
-    ['Piriton 4 mg', 'Unknown allergin'], ['Isoflurane Piramal 250 ml', 'P-Alaxin'], ['Listerine Coolmint', 'Aspirin'],
+    ['Piriton 4 mg', 'Unknown allergin'], ['Isoflurane Piramal 250 ml', 'P-Alaxin'], 
     // Two brands with nothing in common.
     ['Ospamox', 'Loxagyl'], ['Tegretol', 'Epilim'], ['Lonart', 'Camosunate'], ['Glucophage', 'Amaryl'],
   ])('%s does not warn against %s', (medicine, allergy) => {
@@ -363,6 +364,143 @@ describe('brands of the national register', () => {
   });
 });
 
+describe('well-known brands from other sources', () => {
+  const brands = KNOWN_BRANDS.map(([brand]) => brand);
+  const held = (medicines: string) => medicines.split(' + ');
+
+  it('warns on each medicine a brand holds, whichever side the brand is on, and in the patient\'s own text', () => {
+    const silent: string[] = [];
+    for (const [brand, medicines] of KNOWN_BRANDS) {
+      for (const medicine of held(medicines)) {
+        if (kind(`${brand.toUpperCase()} 500 mg`, medicine) !== 'same_medicine') silent.push(`${brand} given, allergy to ${medicine}`);
+        if (kind(`${medicine} 5 mg`, brand) !== 'same_medicine') silent.push(`${medicine} given, allergy to ${brand}`);
+        if (matchAllergies({ display: `${medicine} 5 mg` }, [reported(`dust, ${brand}`)])[0]?.substance !== brand) silent.push(`${brand} in a list`);
+      }
+    }
+    expect(silent).toEqual([]);
+  });
+
+  it('has every brand once, in the check\'s own spelling and in order, and none that the check or the register\'s table has', () => {
+    expect(brands.filter((brand) => normalizeMedicineText(brand).trim() !== brand)).toEqual([]);
+    expect(new Set(brands).size).toBe(brands.length);
+    expect(KNOWN_BRANDS.findIndex(([brand, medicines], index) => index > 0
+      && (medicines < KNOWN_BRANDS[index - 1]![1] || (medicines === KNOWN_BRANDS[index - 1]![1] && brand < KNOWN_BRANDS[index - 1]![0])))).toBe(-1);
+    const others = new Set([...Object.keys(ALIASES), ...TWO_NAMES.flat(), ...HOLDS_OR_BECOMES.flat(), ...BRANDS.map(([brand]) => brand),
+      ...[...BRANDS, ...KNOWN_BRANDS].flatMap(([, medicines]) => held(medicines)), ...DRUG_CLASSES.flatMap((drugClass) => drugClass.classWords)]
+      .map((name) => normalizeMedicineText(name).trim()));
+    expect(brands.filter((brand) => others.has(brand))).toEqual([]);
+  });
+
+  it('has no ordinary word, form, body part or maker as a brand, and nothing under four letters', () => {
+    for (const never of [new Set(ORDINARY_WORDS), new Set(ALL_MAKERS)]) {
+      expect(brands.filter((brand) => brand.split(' ').every((word) => never.has(word) || /^\d+$/.test(word)))).toEqual([]);
+    }
+    expect(brands.filter((brand) => brand.replace(/[^a-z]/g, '').length < 4)).toEqual([]);
+  });
+
+  it('has no brand one letter from another medicine\'s name, but where both are of the same group', () => {
+    const contents = new Map<string, string>([...KNOWN_BRANDS, ...BRANDS].map(([brand, medicines]) => [brand, medicines]));
+    for (const [name, medicines] of Object.entries(ALIASES)) contents.set(name, medicines);
+    for (const name of [...TWO_NAMES.flat(), ...[...BRANDS, ...KNOWN_BRANDS].flatMap(([, medicines]) => held(medicines).flatMap((name) => name.split(' '))),
+      ...DRUG_CLASSES.flatMap((drugClass) => [...drugClass.members, ...drugClass.classWords])]) if (!contents.has(name)) contents.set(name, name);
+    // Two names one letter apart have the same shape once one letter of each is a gap.
+    const shapes = new Map<string, Set<string>>();
+    const shapesOf = (name: string) => new Set([name, ...Array.from(name, (_, at) => `${name.slice(0, at)}_${name.slice(at + 1)}`),
+      ...Array.from({ length: name.length + 1 }, (_, at) => `${name.slice(0, at)}_${name.slice(at)}`)]);
+    for (const name of contents.keys()) for (const shape of shapesOf(name)) shapes.set(shape, (shapes.get(shape) ?? new Set()).add(name));
+    const alike = KNOWN_BRANDS.flatMap(([brand]) => [...new Set([...shapesOf(brand)].flatMap((shape) => [...shapes.get(shape)!]))]
+      .filter((name) => name !== brand && !kind(contents.get(brand)!, contents.get(name)!)).map((name) => `${brand} / ${name}`));
+    // Parts of a medicine's name that are no medicine: benzyl benzoate.
+    expect(alike).toEqual(['bentyl / benzyl']);
+  });
+
+  it('writes every medicine under its first name, in order, and none in two spellings', () => {
+    const second = new Set(TWO_NAMES.flatMap(([, ...others]) => others));
+    const medicines = [...new Set(KNOWN_BRANDS.flatMap(([, names]) => held(names)))];
+    expect(medicines.filter((medicine) => second.has(medicine) || normalizeMedicineText(medicine).trim() !== medicine)).toEqual([]);
+    expect(KNOWN_BRANDS.filter(([, names]) => names !== [...new Set(held(names))].sort().join(' + '))).toEqual([]);
+    const words = [...new Set([...medicines, ...KNOWN_MEDICINES].flatMap((medicine) => medicine.split(' ')))];
+    const alike = words.flatMap((word, index) => words.slice(index + 1).filter((other) => near(word, other)).map((other) => `${word} / ${other}`));
+    // Two medicines, one letter apart.
+    expect(alike).toEqual(['artemether / arteether']);
+  });
+
+  it('names a source for every row, and has no source that no row names', () => {
+    const named = KNOWN_BRANDS.flatMap(([, , source]) => source.split(', '));
+    const key = (source: string) => source.split(' ')[0]!;
+    expect(named.filter((source) => !/^\w+ \S/.test(source) || (key(source) !== 'page' && !(key(source) in KNOWN_BRAND_SOURCES)))).toEqual([]);
+    expect(Object.keys(KNOWN_BRAND_SOURCES).filter((name) => !named.some((source) => key(source) === name))).toEqual([]);
+    expect([...new Set(named.filter((source) => key(source) === 'page').map((source) => Number(source.slice(5))))].sort((a, b) => a - b))
+      .toEqual(KNOWN_BRAND_PAGES.map((_, index) => index + 1));
+    expect([...Object.values(KNOWN_BRAND_SOURCES), ...KNOWN_BRAND_PAGES].filter((source) => !source.includes(': https://'))).toEqual([]);
+  });
+
+  it.each([
+    ['Penicillins', /cillin/], ['Cephalosporins', /^cef|^loracarbef$/], ['Carbapenems', /penem$/],
+    ['Sulfonamides', /^sulfa(?!te)|^mafenide$|^phthalylsulfathiazole$/], ['Fluoroquinolones', /floxacin$|^enoxacin$/],
+    ['Macrolides', /thromycin$|^josamycin$|^spiramycin$/],
+    ['NSAIDs', new RegExp(`^(?:${DRUG_CLASSES.find((drugClass) => drugClass.key === 'nsaids')!.members.join('|')})$`)],
+  ])('takes the brands for %s that hold one, and no other brand', (allergy, member) => {
+    const taken = (text: string) => ['same_class', 'same_medicine'].includes(kind(text, allergy) ?? '');
+    expect(KNOWN_BRANDS.filter(([brand, medicines]) => taken(brand) !== held(medicines).some((medicine) => member.test(medicine)))).toEqual([]);
+  });
+
+  it.each([
+    ['Phenergan', 'Promethazine'], ['Lasix', 'Furosemide'], ['Lasix', 'Frusemide'], ['Novalgin', 'Metamizole'], ['Novalgin', 'Dipyrone'],
+    ['Largactil', 'Chlorpromazine'], ['Xylocaine', 'Lignocaine'], ['Marcaine', 'Bupivacaine'], ['Vermox', 'Mebendazole'],
+    ['Plasil', 'Metoclopramide'], ['Buscopan', 'Hyoscine butylbromide'], ['Valium', 'Diazepam'], ['Daraprim', 'Pyrimethamine'],
+    ['Amalar', 'Sulfadoxine'], ['Metakelfin', 'Sulfalene'], ['Camoquine', 'Amodiaquine'], ['Magnapen', 'Ampicillin'],
+    ['Epanutin', 'Phenytoin'], ['Dilantin', 'Phenytoin'], ['Lamictal', 'Lamotrigine'], ['Stemetil', 'Prochlorperazine'],
+    ['Disprin', 'Acetylsalicylic acid'], ['Tylenol', 'Paracetamol'], ['Advil', 'Ibuprofen'], ['Chloromycetin', 'Chloramphenicol'],
+    ['Fosamax', 'Alendronate'], ['Actonel', 'Risedronate'], ['Urografin', 'Diatrizoate'], ['Omnipaque', 'Iohexol'],
+    ['Voluven', 'Hetastarch'], ['Movicol', 'Polyethylene glycol'], ['Dettol', 'Chloroxylenol'], ['Tetmosol', 'Monosulfiram'],
+    ['Maloxine', 'Pyrimethamine'], ['Septrine', 'Sulfamethoxazole'], ['Vasoprin', 'Aspirin'], ['Procold', 'Paracetamol'], ['Meftal', 'Mefenamic acid'],
+    // As people write them.
+    ['Furadantin 100mg', 'Nitrofurantoin'], ['Dalacine', 'Clindamycin'], ['Solu-Medrol', 'Methylprednisolone'], ['Entero-Vioform', 'Clioquinol'],
+    // Other contents in another country: both.
+    ['Benadryl', 'Diphenhydramine'], ['Benadryl', 'Cetirizine'], ['Theraflu', 'Phenylephrine'],
+  ])('%s and %s warn on each other', (one, other) => {
+    expect([kind(one, other), kind(other, one)]).toEqual(['same_medicine', 'same_medicine']);
+    expect(matchAllergies({ display: other }, [reported(`eggs, ${one}`)])[0]).toMatchObject({ substance: one });
+  });
+
+  it('reads a product of the register by its own contents, not by those of its brand abroad', () => {
+    expect(['Ibuprofen', 'Lidocaine', 'Amylmetacresol'].map((allergy) => kind('Strepsils Original lozenges', allergy))).toEqual([undefined, undefined, 'same_medicine']);
+    expect(['Ibuprofen', 'Flurbiprofen'].map((allergy) => kind('Strepsils Intensive lozenges', allergy))).toEqual(['same_class', 'same_medicine']);
+    // Which of them, nobody knows.
+    expect([kind('Ibuprofen 400 mg', 'Strepsils'), kind('Strepsils lozenges', 'Ibuprofen')]).toEqual(['same_class', 'same_class']);
+    expect(['Paracetamol', 'Xylometazoline'].map((allergy) => kind('Sinutab Children\'s Nasal Spray', allergy))).toEqual([undefined, 'same_medicine']);
+    expect([kind('Paracetamol 500 mg', 'Sinutab'), kind('Sinutab tablets', 'Paracetamol')]).toEqual(['same_medicine', 'same_medicine']);
+    expect(['Irbesartan', 'Hydrochlorothiazide'].map((allergy) => kind('Co-Aprovel 300/12.5 mg tablets', allergy))).toEqual(['same_medicine', 'same_medicine']);
+    expect([kind('Skinserv methylated spirit', 'Chlorhexidine'), kind('Skinserv antiseptic liquid', 'Chlorhexidine')]).toEqual([undefined, 'same_medicine']);
+  });
+
+  it('reads the class of a brand too', () => {
+    expect(kind('Magnapen 500 mg', 'Penicillin')).toBe('same_class');
+    expect(kind('Amalar', 'Septrin')).toBe('same_class');
+    expect(kind('Ibuprofen 400 mg', 'Disprin')).toBe('same_class');
+    expect(kind('Clinoril 200 mg', 'Aspirin')).toBe('same_class');
+    expect(kind('Aspirin 75 mg', 'Nimulid')).toBe('same_class');
+    expect(kind('Rovamycine', 'Erythromycin')).toBe('same_class');
+    expect(kind('Lorabid', 'Keflex')).toBe('same_class');
+    expect(kind('Cefuroxime 500 mg', 'Magnapen')).toBe('cross_reactivity');
+    expect(kind('Listerine Coolmint', 'Aspirin')).toBe('cross_reactivity');
+  });
+
+  it.each([
+    // Left out: one letter from another medicine's name, or a word.
+    ['Diclofenac 50 mg', 'Zantac'], ['Pethidine 50 mg', 'Dilantin'], ['Povidone iodine', 'Lodine'],
+    ['Pioglitazone 15 mg', 'Actos'], ['Methyl salicylate ointment', 'Deep heat in my chest'],
+    // One word of a medicine's name is not that medicine.
+    ['Benzyl benzoate lotion', 'Benzyl penicillin'], ['Benzyl benzoate lotion', 'Crystalline penicillin'],
+    ['Benzoyl peroxide gel', 'Hydrogen peroxide'],
+    // Two brands with nothing in common.
+    ['Lasix', 'Largactil'], ['Phenergan', 'Epanutin'], ['Xylocaine', 'Xyzal'], ['Tylenol', 'Advil'],
+  ])('%s does not warn against %s', (medicine, allergy) => {
+    expect(kind(medicine, allergy)).toBeUndefined();
+  });
+});
+
 describe('makers', () => {
   it('has every maker once and in order, and none that names a medicine', () => {
     expect([...new Set(MAKERS)].sort()).toEqual([...MAKERS]);
@@ -378,10 +516,12 @@ describe('the tables as a whole', () => {
   // A wrong row breaks no other test when it is well formed. So a row changes only on purpose: read the changed rows against
   // the register or a textbook once more, then write the new number and sum here.
   it.each([
-    ['TWO_NAMES', TWO_NAMES, 127, '144529468061d1b5af7685b1783ef65c8193c4ee2d2bf2dfc6d638ecd3aa430b'],
+    ['TWO_NAMES', TWO_NAMES, 144, 'f5a73a8f4b3b3f725461deb5227057146c0d14236f891e5ec962c9494f047e01'],
     ['HOLDS_OR_BECOMES', HOLDS_OR_BECOMES, 20, '2c64756f8e7c216ec53bb73109b88e437b700ca3f9b4b3711527bf0608db7f98'],
     ['MAKERS', MAKERS, 122, '5115427b6951b7c317d595f63f16fef2fb3361cdb5218ca111198a03f119bc3d'],
     ['BRANDS', BRANDS, 2621, 'deae78535814591031309c7303f5ed7a8659ca3fe121064762042756c9b17c80'],
+    ['KNOWN_BRANDS', KNOWN_BRANDS, 1981, '64d0efc03b974e51aaecde65c1317320b0fa198cba834d15b7540aea61b24f13'],
+    ['KNOWN_BRAND_PAGES', KNOWN_BRAND_PAGES, 31, '56f9c3d2a3c1cd7c7a77d75675fc6821ca04287975d343ae3abb5831d3ffdfd6'],
   ] as const)('%s has not changed by a slip', (_name, table, rows, sum) => {
     expect([table.length, createHash('sha256').update(JSON.stringify(table)).digest('hex')]).toEqual([rows, sum]);
   });
