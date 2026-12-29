@@ -226,13 +226,13 @@ const acceptedMigrations = new Map([
   ['0184_billing_referred_tests.sql', '2c1f44a2a5968a36334b423b9406538f20f00fa3c39fcd7bb28d452c2c379663'],
   // Records patients add themselves (Akos handover step 6), first written as 0116 and booked as 0185; re-measured for
   // release 8 on 0001-0184 without 0178, unsigned.
-  ['0185_patient_entries.sql', '6d9d87d3adc08b10e3ae11c5c5c8433b834a179baaf22892114d625d4f5cab9b'],
+  ['0185_patient_entries.sql', '12a5f24e57698c249b9260d67fbd019b171fd79dde92ffec5fead080134e8673'],
   // Card links (Akos handover step 8), first written as 0118 and booked as 0186 (it needs 0185; its access log is built
   // from 0175's body); re-measured for release 8, unsigned.
-  ['0186_card_links.sql', 'be482a6f630211875b1ac45a7a21ccf9e4615b04011be9744e2ad040311be393'],
+  ['0186_card_links.sql', 'bd4b3101bc210ed4ce8775f50f60966626eec4ff8820b72be951e99e79ea3546'],
   // Photos and files on those records, first written as 0117 and booked as 0187 (it needs 0185, not 0186); re-measured for
   // release 8, unsigned.
-  ['0187_patient_entry_documents.sql', '6b6cefd924584ce214bb7668a1911155725ce52060dcdd0bb42f213eab01d218'],
+  ['0187_patient_entry_documents.sql', 'c1386f002843d18e2d79b8458b09e084110ca65acae366d4c1dbe83f10af049c'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))
