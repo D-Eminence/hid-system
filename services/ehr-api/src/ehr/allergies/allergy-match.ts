@@ -245,90 +245,56 @@ export function isNoKnownAllergy(text: string): boolean {
   return NOT_AN_ALLERGY.has(text.toLowerCase().replace(/[.!]+$/, '').trim());
 }
 
-/**
- * The ways an old Health ID text says "none" (saysNoAllergy): short lists of whole phrases, none of which names a
- * substance. A phrase that could also mean "allergic, and it isn't known to what" ("Drug allergy: unknown"), "allergic,
- * but not to a drug" ("Non-drug allergies", "Allergy: no drug allergy") or "allergic, but well now" ("No reaction yet")
- * is on none of them.
- */
-const NO_ALLERGY = (() => {
-  const kind = '(?:drugs?|foods?|medications?|medicines?|medical|environmental)';
-  const kinds = `${kind}(?: (?:and|or) ${kind})*`;
-  const allergy = '(?:allerg(?:y|ies|ys|ie)|alerg(?:y|ies))';
-  const seen = '(?:known|reported|recorded|noted)';
-  const who = '(?:i|he|she|patient|the patient|pt)';
-  const to = `(?: to (?:any )?(?:known )?(?:anything|${kinds}))?`;
-  const later = `(?: (?:${seen}|yet|so far|to date|at all|at this time|at the moment|currently|for now|to my knowledge|${
-    ''}(?:that )?(?:i|we) (?:know(?: of)?|am aware of|are aware of)))*`;
-  const none = `(?:none|nill?|no|nope|nothing|na|nka|nkda|nkfa|0|null|false|not applicable)(?: ${seen})?`;
-  const whole = (phrase: string) => new RegExp(`^(?:${phrase})$`);
-  return {
-    /** "None", "NKDA", "None known", "Nil at the moment"; after "Drug allergy:" too. */
-    none: whole(`${none}${later}`),
-    /** "No known drug or food allergies", "I don't have any allergies", "Not allergic to anything". */
-    phrase: whole(`(?:${[
-      none, 'non', 'not that i know(?: of)?',
-      `(?:(?:${who} )?(?:have|has) )?(?:no|nil)(?: any)?(?: history of)?(?: ${seen})?(?: ${kinds})? ${allergy}${to}`,
-      `${who} (?:do not|dont|does not|doesnt) have(?: any)?(?: ${seen})?(?: ${kinds})? ${allergy}${to}`,
-      `(?:(?:${who} )?(?:am|is) |im )?not allergic${to}`,
-      `(?:${who} )?denies(?: any)?(?: ${seen})?(?: ${kinds})? ${allergy}`,
-    ].join('|')})${later}`),
-    /** Only where the text says nothing else: "Unknown", "No known drug reactions". */
-    alone: whole(`undefined|unknown|not known|(?:no|nil) ${seen}(?: (?:adverse|allergic))?(?: ${kinds})? reactions?`),
-    /** A bare "no" answers what stands before it: "No known allergies: no" says that there is one. */
-    bareNo: whole(`(?:no|non|nope|false|0)(?: ${seen})?${later}`),
-    /** What a "none" may follow: "Allergies", "Known drug allergy", and with a mark between also "Drugs", "Food". */
-    label: whole(`(?:known |any )?(?:${kinds} )?${allergy}`),
-    markedLabel: whole(`(?:(?:known |any )?(?:${kinds} )?${allergy}|${kinds})`),
-    /** "Allergies: no known drug allergies", "Allergies: no allergies"; not "Known allergy: no drug allergy". */
-    generalLabel: whole(allergy),
-    generalAnswer: whole(`(?:no|nil)(?: ${seen}(?: ${kinds})?)? ${allergy}${later}`),
-    joinedKinds: new RegExp(`(?<=\\b${kind})(?:/| ?& ?| and/or )(?=${kind}\\b)`, 'g'),
-  };
-})();
-/** An old text longer than this is never taken for a "none": it is shown as it is. */
-const NO_ALLERGY_LENGTH = 200;
+/** What an old text's "Allergies:" is written as, and the answers to it that say "none", with a colon between or a space. */
+const NONE_LABELS = ['allergies', 'allergy', 'drug allergies', 'drug allergy'];
+const NONE_ANSWERS = ['none', 'none known', 'nil', 'no', 'nka', 'nkda'];
 
 /**
- * One statement of an old text, between full stops, commas, brackets and line breaks; `first` where no other stands
- * before it.
+ * Every text of an old Health ID that is taken for "there is no allergy" (saysNoAllergy), whole and in lower case. It is
+ * a list to be read line by line, not a rule: a rule that puts "none", "food", "known" and "allergy" together also takes
+ * "Food allergies - NKDA" for a none, which says that there is a food allergy and none to drugs. A text belongs here only
+ * if nobody can read an allergy in it. Everything else, a rarer way to say none too, is shown as it was written.
  */
-function statementSaysNone(statement: string, first: boolean): boolean {
-  const parts = statement.split(/[:=/\\\p{Pd}]+/u).map((part) => part.replace(/\s+/g, ' ').trim()).filter((part) => part !== '');
-  if (parts.every((part, place) => NO_ALLERGY.phrase.test(part) && ((first && place === 0) || !NO_ALLERGY.bareNo.test(part)))) return true;
-  // "Allergies: none", "Drug allergy - nil", "Drugs: no"; "Allergies: no known drug allergies".
-  if (parts.length === 2) {
-    const [label, answer] = parts as [string, string];
-    return (NO_ALLERGY.markedLabel.test(label) && NO_ALLERGY.none.test(answer))
-      || (NO_ALLERGY.generalLabel.test(label) && NO_ALLERGY.generalAnswer.test(answer));
-  }
-  // "Allergies none", "Drug allergy nil".
-  const words = parts.length === 1 ? parts[0]!.split(' ') : [];
-  return words.some((_, place) => place > 0 && NO_ALLERGY.label.test(words.slice(0, place).join(' '))
-    && NO_ALLERGY.none.test(words.slice(place).join(' ')));
-}
+export const OLD_TEXTS_THAT_SAY_NONE: ReadonlySet<string> = new Set([
+  // Nothing was written.
+  '', '-', '--', '\u2013', '\u2014', '.', '..', '?', 'null', 'undefined',
+  // One word.
+  'none', 'nil', 'nill', 'no', 'nope', 'nothing', 'na', 'n/a', 'n / a', 'n.a', 'not applicable', 'nka', 'n.k.a', 'nkda',
+  'n.k.d.a', 'none known', 'nil known', 'none reported', 'none that i know of', 'none that i am aware of', 'not that i know of',
+  // No allergy at all.
+  'no allergy', 'no allergies', 'no any allergy', 'no known allergy', 'no known allergies', 'no allergies known',
+  'nil allergies', 'nil known allergies', 'no history of allergy', 'no history of allergies', 'no known allergies (nka)',
+  'nka (no known allergies)',
+  // None to drugs, which is what NKDA says too.
+  'no drug allergy', 'no drug allergies', 'no known drug allergy', 'no known drug allergies', 'nil known drug allergies',
+  'no known medicine allergies', 'no known medication allergies', 'no known drug allergies (nkda)',
+  'nkda (no known drug allergies)', 'no drug or food allergies', 'no food or drug allergies', 'no known drug or food allergies',
+  'no known food or drug allergies', 'no known drug and food allergies', 'no known food and drug allergies',
+  'no known drug/food allergies', 'no known food/drug allergies',
+  // In the patient's own voice.
+  'not allergic', 'not allergic to anything', 'i am not allergic', 'i am not allergic to anything',
+  'im not allergic to anything', 'i have no allergy', 'i have no allergies', 'i have no known allergies',
+  'i dont have allergies', 'i dont have any allergy', 'i dont have any allergies', 'i do not have allergies',
+  'i do not have any allergies',
+  // With the form's own words before it: "Allergies: none", "Drug allergy nil".
+  ...NONE_LABELS.flatMap((label) => NONE_ANSWERS.flatMap((answer) => [`${label}: ${answer}`, `${label} ${answer}`])),
+  'allergies: na', 'allergies: n/a', 'allergies: no known allergies', 'allergies: no known drug allergies',
+  'known allergies: none', 'known allergies: nil', 'known drug allergies: none', 'known drug allergies: nil',
+  'known drug allergies: nkda',
+]);
 
 /**
- * Whether a text kept from an old Health ID only says that there is no allergy, or says nothing (blank, "-", "?"). It
- * is asked of the old text alone. Every statement in it must be one of the listed ways to say none; one other word,
- * number or sign ("No penicillin", "Yes", "+", a picture of a peanut), or a "no" that another line or mark keeps apart
- * from its allergy ("No - food allergy"), and the text is the patient's own words, to be shown whole. When in doubt it
- * is shown: a "none" shown as written harms nobody, a hidden allergy can.
+ * Whether a text kept from an old Health ID only says that there is no allergy, or says nothing. It is asked of the old
+ * text alone, and only the texts listed above are; capitals, extra spaces, an apostrophe and one full stop at the end make no
+ * difference, and a dash between spaces is read as a colon. When in doubt the text is shown: a "none" shown as written
+ * harms nobody, a hidden allergy can.
  */
 export function saysNoAllergy(text: string): boolean {
-  // Blank, or nothing but characters that can't be seen.
-  if (/^[\s\p{Cf}]*$/u.test(text)) return true;
-  if (text.length > NO_ALLERGY_LENGTH) return false;
-  const statements = text.normalize('NFKC').toLowerCase().replace(/['’‘`]/g, '')
-    // One word each: "N.K.D.A.", "n/a"; one phrase each: "non-allergic", "drug/food allergies", "food and/or drug".
-    .replace(/(?<![\p{L}\p{N}])(?:\p{L}\.)+(?:\p{L}(?![\p{L}\p{N}]))?/gu, (letters) => letters.replace(/\./g, ''))
-    .replace(/(?<![\p{L}\p{N}])n ?[/\\] ?a(?![\p{L}\p{N}])/gu, 'na')
-    .replace(/(?<![\p{L}\p{N}])non[ -]allergic(?![\p{L}\p{N}])/gu, 'not allergic')
-    .replace(NO_ALLERGY.joinedKinds, ' or ')
-    .split(/[\n\r\v\f\u0085\u2028\u2029]|(?![:=/\\])[\p{Po}\p{Ps}\p{Pe}\p{Pi}\p{Pf}\p{Pc}]/u)
-    .map((statement) => statement.replace(/\s+/g, ' ').trim()).filter((statement) => statement !== '');
-  if (statements.length === 1 && NO_ALLERGY.alone.test(statements[0]!)) return true;
-  return statements.every((statement, place) => statementSaysNone(statement, place === 0));
+  // Far longer than any listed text: not worth reading.
+  if (text.length > 200 && /[^\s\p{Cf}]/u.test(text)) return false;
+  // A line break stays one: "Drug allergy" on one line and "No" on the next may be two answers.
+  const whole = text.toLowerCase().replace(/[\t\p{Zs}\p{Cf}]+/gu, ' ').trim();
+  return OLD_TEXTS_THAT_SAY_NONE.has(whole.replace(/['\u2019]/g, '').replace(/ ?\.$/, '').replace(/ ?: ?| [-\u2013\u2014] /g, ': '));
 }
 
 function hasWord(normalized: string, word: string): boolean {
