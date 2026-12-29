@@ -1192,6 +1192,167 @@ begin
 end
 $$;
 
+-- Own password and name (0173, SX-6, release J), once 0173 is applied:
+-- exactly the grants 0173's block of runtime-grants.sql gives, which are also
+-- the grants 0173 gives where the role exists. The bootstrap revokes every
+-- runtime grant in schema auth before it applies a file, so a grants file
+-- without that block (release K's 16160f89..., or an older one) run after
+-- 0173 would take away the Identity runtime's EXECUTE on the password change,
+-- the name edit and the own profile version, and would still report
+-- "provisioned and verified" (Ola's review of #349, 7 December 2026). With
+-- STAFF_NAME_CHANGE_ENABLED on, "My profile" would then fail for every staff
+-- member. Here that bootstrap fails instead. Before 0173 nothing is asked,
+-- and a database with only part of 0173 fails (a missing function or table).
+do $$
+declare
+  runtimes constant text[] := array['hid_identity_runtime', 'hid_ehr_runtime', 'hid_pharmacy_runtime', 'hid_lab_runtime',
+    'hid_ocr_runtime', 'hid_ocr_worker', 'hid_outreach_runtime', 'hid_notification_runtime', 'hid_event_dispatcher',
+    'hid_schema_test_runtime'];
+  entry_points constant text[] := array[
+    'auth.change_own_password(uuid,uuid,text,text,text,uuid,uuid,text,timestamptz,inet,text)',
+    'auth.change_own_display_name(text,bigint,text,uuid,inet,text)',
+    'auth.own_profile_version()'];
+  -- The name rule and the record name run only inside 0173's functions and readers, as their owner.
+  helpers constant text[] := array['auth.staff_person_name_acceptable(text)', 'identity.staff_record_name(text,text)'];
+  tables constant text[] := array['auth.staff_name_changes', 'auth.password_change_requests'];
+  role_name text;
+  signature text;
+  owner_oid oid;
+  grantee_names text[];
+  expected_names text[];
+begin
+  if not exists (select 1 from unnest(tables) as name where to_regclass(name) is not null)
+     and not exists (select 1 from unnest(entry_points || helpers) as name where to_regprocedure(name) is not null) then
+    return;
+  end if;
+  foreach signature in array entry_points || helpers loop
+    if to_regprocedure(signature) is null then
+      raise exception 'own password and name: % is missing (only part of 0173 applied?)', signature;
+    end if;
+  end loop;
+  foreach signature in array tables loop
+    if to_regclass(signature) is null then
+      raise exception 'own password and name: % is missing (only part of 0173 applied?)', signature;
+    end if;
+  end loop;
+
+  -- The grants the block gives: the Identity runtime runs the three entry points.
+  foreach signature in array entry_points loop
+    if not has_function_privilege('hid_identity_runtime', signature, 'EXECUTE') then
+      raise exception 'own password and name: hid_identity_runtime cannot execute % (a runtime-grants.sql without 0173''s block, such as release K''s 16160f89..., after 0173?)',
+        signature;
+    end if;
+  end loop;
+  -- And no one else: no other direct EXECUTE grant (the owner's own aside; PUBLIC included), none at all on the name
+  -- rule or the record name, and no other runtime through membership (the schema test runtime included).
+  foreach signature in array entry_points || helpers loop
+    select coalesce(array_agg(names.name order by names.name), '{}'::text[]) into grantee_names
+      from (select case when acl.grantee = 0 then 'PUBLIC' else acl.grantee::regrole::text end as name
+              from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
+             where proc.oid = signature::regprocedure and acl.privilege_type = 'EXECUTE'
+               and acl.grantee <> proc.proowner) names;
+    expected_names := case when signature = any(entry_points) then array['hid_identity_runtime'] else '{}'::text[] end;
+    if grantee_names is distinct from expected_names then
+      raise exception 'own password and name: EXECUTE on % is held by %, not by % as 0173''s block grants it',
+        signature, grantee_names, expected_names;
+    end if;
+    foreach role_name in array runtimes loop
+      if not role_name = any (expected_names) and has_function_privilege(role_name, signature, 'EXECUTE') then
+        raise exception 'own password and name: % may execute %, which 0173''s block does not grant it', role_name, signature;
+      end if;
+    end loop;
+  end loop;
+
+  -- The two tables: no privilege for any role but their owner (row-level security on, no policy; only the functions
+  -- read and write them, as the owner).
+  foreach signature in array tables loop
+    select relation.relowner into owner_oid from pg_class relation where relation.oid = signature::regclass;
+    select coalesce(array_agg(role_row.rolname::text order by role_row.rolname), '{}'::text[]) into grantee_names
+      from pg_roles role_row
+     where not role_row.rolsuper and role_row.rolname not like 'pg\_%'
+       and not pg_has_role(role_row.oid, owner_oid, 'MEMBER')
+       and has_table_privilege(role_row.oid, signature, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER');
+    if grantee_names <> '{}'::text[]
+       or exists (select 1 from pg_class relation, lateral aclexplode(coalesce(relation.relacl,
+                    acldefault('r', relation.relowner))) acl
+                   where relation.oid = signature::regclass and acl.grantee <> relation.relowner) then
+      raise exception 'own password and name: % has a privilege for a role other than its owner (%)', signature,
+        grantee_names;
+    end if;
+  end loop;
+end
+$$;
+
+-- Merge by link (0175, ID-8b), once 0175 is applied: exactly the grants its
+-- block of runtime-grants.sql gives. The bootstrap revokes every runtime
+-- grant before it applies a file, so an older file (Release G's, or one with
+-- only 0174's block) run after 0175 would drop the chart helper's EXECUTE
+-- from the EHR, Lab, Pharmacy, Identity and schema test runtimes (every read
+-- that takes the helper would fail with 42501) and approve's and undo's from
+-- the Identity runtime, and still report "provisioned and verified". Here
+-- that bootstrap fails instead. Before 0175 (an older database) nothing is
+-- asked; a database with only part of 0175 fails (a missing function).
+do $$
+declare
+  role_name text;
+  helper text := 'identity.patient_record_ids(uuid)';
+  commands text[] := array['identity.approve_patient_merge(uuid,bigint,text,text)',
+    'identity.undo_patient_merge(uuid,bigint,text,text,text)'];
+  readers text[] := array['identity.record_merge_source_held(uuid)',
+    'identity.record_merge_target_deletion_pending(uuid)'];
+  signature text;
+begin
+  if to_regprocedure(helper) is null and to_regprocedure(commands[1]) is null and to_regprocedure(commands[2]) is null
+     and to_regprocedure(readers[1]) is null and to_regprocedure(readers[2]) is null then
+    return;
+  end if;
+  foreach role_name in array array['hid_ehr_runtime', 'hid_lab_runtime', 'hid_pharmacy_runtime', 'hid_identity_runtime',
+      'hid_schema_test_runtime'] loop
+    if not has_function_privilege(role_name, helper, 'EXECUTE') then
+      raise exception '0175 merge link: % cannot execute % (an older runtime-grants.sql after 0175?)', role_name, helper;
+    end if;
+  end loop;
+  foreach signature in array commands loop
+    if not has_function_privilege('hid_identity_runtime', signature, 'EXECUTE') then
+      raise exception '0175 merge link: hid_identity_runtime cannot execute % (an older runtime-grants.sql after 0175?)',
+        signature;
+    end if;
+  end loop;
+  foreach role_name in array array['hid_ocr_runtime', 'hid_ocr_worker', 'hid_outreach_runtime', 'hid_notification_runtime',
+      'hid_event_dispatcher', 'hid_audit_writer', 'hid_document_scanner'] loop
+    if has_function_privilege(role_name, helper, 'EXECUTE') then
+      raise exception '0175 merge link: % may execute %, which only the EHR, Lab, Pharmacy, Identity and schema test runtimes may',
+        role_name, helper;
+    end if;
+  end loop;
+  foreach role_name in array array['hid_ehr_runtime', 'hid_lab_runtime', 'hid_pharmacy_runtime', 'hid_schema_test_runtime',
+      'hid_ocr_runtime', 'hid_ocr_worker', 'hid_outreach_runtime', 'hid_notification_runtime', 'hid_event_dispatcher',
+      'hid_ehr_api_runtime', 'hid_lab_api_runtime', 'hid_pharmacy_api_runtime'] loop
+    foreach signature in array commands loop
+      if has_function_privilege(role_name, signature, 'EXECUTE') then
+        raise exception '0175 merge link: % may execute %, which only the Identity runtime may', role_name, signature;
+      end if;
+    end loop;
+  end loop;
+  -- The two owner readers: no hid_ role (the owner apart) may run them.
+  foreach signature in array readers loop
+    if exists (select 1 from pg_roles role_row
+                where role_row.rolname like 'hid\_%' and not role_row.rolsuper
+                  and not pg_has_role(role_row.oid, (select proc.proowner from pg_proc proc
+                                                      where proc.oid = signature::regprocedure), 'MEMBER')
+                  and has_function_privilege(role_row.oid, signature, 'EXECUTE')) then
+      raise exception '0175 merge link: a runtime role may execute %', signature;
+    end if;
+  end loop;
+  foreach signature in array array[helper] || commands || readers loop
+    if exists (select 1 from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
+                where proc.oid = signature::regprocedure and acl.grantee = 0 and acl.privilege_type = 'EXECUTE') then
+      raise exception '0175 merge link: PUBLIC can execute %', signature;
+    end if;
+  end loop;
+end
+$$;
+
 select
   rolname,
   rolcanlogin,

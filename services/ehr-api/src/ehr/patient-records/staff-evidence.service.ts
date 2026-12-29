@@ -5,9 +5,11 @@ import type { HidRequest } from '../../common/request-context';
 import { IdentityApiService } from '../../integrations/identity-api.service';
 import { LabApiService } from '../../integrations/lab-api.service';
 import { AuditService } from '../../audit/audit.service';
+import { chartRecordSql, linkedRecordIds, mergedReadDetails } from '../shared/patient-record-ids';
 import { STAFF_EVIDENCE_QUERY } from './patient-evidence.query';
 import { PatientAttachmentTextService, attachmentTextQuery } from './patient-attachment-text.service';
-import { DOCUMENTS_UNAVAILABLE, LAB_UNAVAILABLE, PERMISSIONS_LIMITED, evidence, evidenceKey, originLabel, type Evidence, type EvidenceBinding, type EvidenceSnapshot, type SourceKind } from './patient-evidence.types';
+import { DOCUMENTS_UNAVAILABLE, LAB_UNAVAILABLE, MERGED_DOCUMENTS_NOT_READ, PERMISSIONS_LIMITED, evidence, evidenceKey,
+  originLabel, type Evidence, type EvidenceBinding, type EvidenceSnapshot, type SourceKind } from './patient-evidence.types';
 import type { AttachmentAccess } from './chat-access';
 import { STAFF_SOURCE_PERMISSIONS, type StaffChatScope } from './staff-chat-scope.service';
 
@@ -27,6 +29,17 @@ function denyOtherPatient(): never {
 }
 function assertOnePatient(rows: readonly { patient_id?: unknown }[], patientId: string) {
   for (const row of rows) if (row.patient_id !== patientId) denyOtherPatient();
+}
+/**
+ * ID-8b: the evidence query reads the chart's record ids, so a row may be of a
+ * record merged into the open one (`recordIds`, the chart patient's and those
+ * of the records linked to it, lower case); any other patient's row refuses
+ * the whole read, as before.
+ */
+function assertChartRecords(rows: readonly { patient_id?: unknown }[], recordIds: ReadonlySet<string>) {
+  for (const row of rows) {
+    if (typeof row.patient_id !== 'string' || !recordIds.has(row.patient_id.toLowerCase())) denyOtherPatient();
+  }
 }
 
 /** A client whose every returned row that names a patient must name the chat's one patient. */
@@ -49,7 +62,8 @@ export class StaffEvidenceService {
 
   private documents(scope: StaffChatScope): AttachmentAccess {
     return { ...scope, query: STAFF_ATTACHMENT_TEXT_QUERY,
-      // Every document row read for this chat must be for the chat's one patient.
+      // Every document row read for this chat must be for the chat's one patient. ID-8b: documents and
+      // imported files are read for the chart patient alone (MERGED_DOCUMENTS_NOT_READ says so in coverage).
       transaction: (auth, correlationId, operation) => scope.transaction(auth, correlationId, client =>
         operation(onePatientClient(client, scope.patientId))),
       table: kind => {
@@ -98,25 +112,37 @@ export class StaffEvidenceService {
     const allowed = (Object.keys(STAFF_SOURCE_PERMISSIONS) as SourceKind[]).filter(kind => scope.allows(kind));
     const local = await scope.transaction(auth, request.correlationId, async client => {
       const records: Evidence[] = []; let kind = '', id = '', complete = false;
+      // ID-8b: the records linked to the chart by a merge, whose rows the evidence query reads too.
+      const linked = await linkedRecordIds(client, scope.patientId);
+      const recordIds = new Set([scope.patientId, ...linked].map(value => value.toLowerCase()));
+      const read: { patientId: string }[] = [];
       for (let page = 0; page < 10; page++) {
         signal?.throwIfAborted();
-        const rows = (await client.query(STAFF_EVIDENCE_QUERY, [scope.patientId, kind, id, allowed])).rows;
-        // Defence behind RLS and the $1 filter: a row for any other patient refuses the read.
-        assertOnePatient(rows, scope.patientId);
-        for (const r of rows.slice(0, 200)) records.push(evidence({ kind: r.kind, id: r.id, version: r.version,
-          title: r.title, recordedAt: r.recorded_at ? new Date(r.recorded_at).toISOString() : null,
-          effectiveAt: r.effective_at ? new Date(r.effective_at).toISOString() : null,
-          provenance: r.provenance, quality: r.quality, fields: r.fields, originHint: r.origin_hint }));
+        const rows = (await client.query(chartRecordSql(client, STAFF_EVIDENCE_QUERY),
+          [scope.patientId, kind, id, allowed])).rows;
+        // Defence behind RLS and the $1 filter: a row for any patient outside the chart's records refuses the read.
+        assertChartRecords(rows, recordIds);
+        for (const r of rows.slice(0, 200)) {
+          const fromMergedRecord = r.patient_id.toLowerCase() !== scope.patientId.toLowerCase();
+          read.push({ patientId: r.patient_id });
+          records.push(evidence({ kind: r.kind, id: r.id, version: r.version,
+            title: r.title, recordedAt: r.recorded_at ? new Date(r.recorded_at).toISOString() : null,
+            effectiveAt: r.effective_at ? new Date(r.effective_at).toISOString() : null,
+            provenance: r.provenance, quality: r.quality, fields: r.fields, originHint: r.origin_hint, fromMergedRecord }));
+        }
         if (rows.length <= 200) { complete = true; break; }
         kind = rows[199].kind; id = rows[199].id;
       }
       await this.audit.recordWithClient(client, { ...this.auditScope(scope), correlationId: request.correlationId,
         action: 'ehr.staff.chat.evidence.read', resourceType: 'patient-evidence', outcome: 'success',
-        details: { recordCount: records.length, complete } });
-      return { records, complete };
+        details: { recordCount: records.length, complete, ...mergedReadDetails(read, scope.patientId) } });
+      return { records, complete, linked: linked.length > 0 };
     });
     const unavailable: string[] = [];
     if (allowed.length < Object.keys(STAFF_SOURCE_PERMISSIONS).length) unavailable.push(PERMISSIONS_LIMITED);
+    // ID-8b: documents and imported files are read for the chart patient alone, so with a record merged into this
+    // one the answer cannot cover everything (coverage stays truthful).
+    if (local.linked && scope.allows('attachment') && scope.allows('document')) unavailable.push(MERGED_DOCUMENTS_NOT_READ);
     if(scope.allows('profile')) {
       const profile=await this.identity.staffPatientProfile(scope.patientId,scope.context);
       if(profile.patientId!==scope.patientId)throw new DomainProblem(403,'CHAT_ACCESS_DENIED','Patient profile authorization changed');
@@ -132,8 +158,10 @@ export class StaffEvidenceService {
         for (let page = 0; page < 10; page++) {
           signal?.throwIfAborted();
           const result = await this.lab.staffReleasedResults(scope.context, scope.patientId, cursor, signal);
+          // ID-8b: lab-api reads the chart's record ids too and marks a merged record's result fromMergedRecord.
           local.records.push(...result.records.map(r => evidence({ kind: 'lab_result', ...r,
-            provenance: 'Released laboratory result', quality: 'verified and released' })));
+            provenance: 'Released laboratory result', quality: 'verified and released',
+            fromMergedRecord: (r as { fromMergedRecord?: unknown }).fromMergedRecord === true })));
           if (!result.nextCursor) { labComplete = true; break; }
           if (cursors.has(result.nextCursor)) throw new Error('Repeated Lab cursor');
           cursors.add(result.nextCursor); cursor = result.nextCursor;

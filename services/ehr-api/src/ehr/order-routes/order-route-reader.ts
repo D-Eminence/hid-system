@@ -78,6 +78,37 @@ export class OrderRouteReader {
   }
 }
 
+/**
+ * ID-8b: the latest route of each listed order when the orders may belong to
+ * different records. A chart reads, besides its own patient's orders, those
+ * of a record linked to it by a merge, and C4 answers ORDER_NOT_FOUND (P0002)
+ * for a whole batch when one order is another patient's. So each order is
+ * asked under its own patient (the row's `patientId`; the chart patient when
+ * the row says none), the chart patient's first. A page of the chart
+ * patient's own orders is one call, exactly as `summaries`. When any call
+ * fails the answer is undefined, so orderRoute is left out of the whole
+ * page, as when the one call fails today (never a wrong `null`).
+ */
+export async function summariesByRowPatient(reader: Pick<OrderRouteReader, 'summaries'>, client: PoolClient,
+  context: DataAccessContext, kind: OrderRouteKind, chartPatientId: string,
+  orders: readonly { id: string; patientId?: unknown }[]): Promise<Map<string, OrderRouteSummary> | undefined> {
+  const chart = chartPatientId.toLowerCase();
+  const groups = new Map<string, string[]>([[chart, []]]);
+  for (const order of orders) {
+    const patientId = typeof order.patientId === 'string' ? order.patientId.toLowerCase() : chart;
+    groups.set(patientId, [...(groups.get(patientId) ?? []), order.id]);
+  }
+  if (groups.size === 1) return reader.summaries(client, context, kind, chartPatientId, orders.map((order) => order.id));
+  const found = new Map<string, OrderRouteSummary>();
+  for (const [patientId, orderIds] of groups) {
+    if (orderIds.length === 0) continue;
+    const part = await reader.summaries(client, context, kind, patientId === chart ? chartPatientId : patientId, orderIds);
+    if (part === undefined) return undefined;
+    for (const [orderId, summary] of part) found.set(orderId, summary);
+  }
+  return found;
+}
+
 function sqlState(error: unknown): string {
   const code = typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined;
   return typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code) ? code : 'unknown';
