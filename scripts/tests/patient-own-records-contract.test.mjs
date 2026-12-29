@@ -80,5 +80,5 @@ test('the runbook quotes the three files: what each asks for, and the section th
     assert.ok(migration(file).includes('docs/MIGRATION_RUNBOOK.md, "Before 0185 to 0187"'), file)
   }
   const services = [...release.matchAll(/^(\d)\. \*\*([^*]+?)\.?\*\*/gm)].slice(0, 6).map(([, , name]) => name)
-  assert.deepEqual(services, ['The database', 'notification-api', 'ehr-api', 'The gateway', 'identity-api', "The website's parts"])
+  assert.deepEqual(services, ['The database', 'notification-api', 'ehr-api', 'identity-api', 'The gateway', "The website's parts"])
 })

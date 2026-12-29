@@ -1328,20 +1328,19 @@ hashes.
    bootstrap with this release's `runtime-grants.sql`.
 2. **notification-api**, which sends the four card link emails.
 3. **ehr-api**: the added records, their files (off), and what an opened card shows.
-4. **The gateway**, whose new locations pass `/api/v1/card-share/*` on; today's answers 404 for them. It goes before
-   identity-api: the patient's own routes (`/api/v1/identity/me/card-shares`) pass through today's gateway already, so
-   without the new one a patient could send a card nobody can open. Beside an older identity-api it does no harm (the
-   card's routes answer 404 there). It is an image of its own: its configuration changes, and
-   `security/gateway-runtime.vex.json` is tied to that file's hash, so the owner approves tying it again first.
-5. **identity-api**, the one that sends links and answers the card's public routes, and the patient's Activity. If the
-   gateway is late, ship it with `CARD_LINKS_ENABLED=false` and remove that once the gateway is live.
+4. **identity-api**, the one that sends links and answers the card's public routes, and the patient's Activity.
+5. **The gateway**, whose new locations pass `/api/v1/card-share/*` on; today's answers 404 for them. Its configuration
+   changes, so the release rolls it out by itself, after the services, and cannot build it before the owner has approved
+   tying `security/gateway-runtime.vex.json` to the new file (the hash in it is the old file's).
 6. **The website's parts.** The one that reads the kind `patient_entry` in chat answers, saved conversations and the
-   source viewer has to be live before step 3 (or see "The switches"). The card pages, the patient's "send my card" and
-   the new Activity words can go before or after: the pages show only once identity-api serves the routes, and an older
-   website leaves out Activity entries it does not know. The part that shows files waits for its own switch.
+   source viewer has to be live before step 3 (or see "The switches"). The card pages and the patient's "send my card"
+   go live after the gateway: the patient's own routes (`/api/v1/identity/me/card-shares`) pass through today's gateway
+   already, so without the new one a patient could send a card nobody can open. If those pages are live earlier, ship
+   identity-api with `CARD_LINKS_ENABLED=false` and remove it once the gateway is live. The new Activity words can go at
+   any time: an older website leaves out entries it does not know. The part that shows files waits for its own switch.
 
-The release starts every service's rollout together and waits for all of them, so for some minutes a new version can be
-live beside an old one. No mix shows anybody a record they may not see. A new identity-api beside an old
+The release starts the rollout of every service together, waits for all of them and then rolls out the gateway, so for
+some minutes a new version can be live beside an old one. No mix shows anybody a record they may not see. A new identity-api beside an old
 notification-api makes links that read `not_sent` and that nobody can open; beside an old ehr-api an opened card shows
 no records. To avoid both, ship identity-api with `CARD_LINKS_ENABLED=false` and remove it once the other two are live.
 After a failed release the services go back to the previous images by themselves while the three files stay applied: the
@@ -1352,7 +1351,7 @@ old images run on this schema, the added records and the links are kept and simp
 | Setting | Service | Without a key | What production sets |
 |---|---|---|---|
 | `PATIENT_ENTRIES_ENABLED` | ehr-api | on | `false` when the website that reads `patient_entry` is not live before ehr-api, and removed once it is. Otherwise a chat answer or saved conversation that cites an added record cannot be read, by the patient or by staff. |
-| `CARD_LINKS_ENABLED` | identity-api, ehr-api, notification-api | on | nothing for the website: its card pages may come later. `false` only on an image that runs before 0186, or on identity-api as above (the minutes of the rollout, or until the gateway is live). |
+| `CARD_LINKS_ENABLED` | identity-api, ehr-api, notification-api | on | nothing when the website's card pages come last. `false` only on an image that runs before 0186, or on identity-api until the gateway is live when those pages are live already. |
 | `PATIENT_ENTRY_FILES_ENABLED` | ehr-api | **off** | nothing in this release. `true` only once all four hold: the written approval for patients' uploads, a live website whose two chat parsers accept `patient_entry_document`, a staff chart that shows that a record has files, and a documents bucket whose CORS allows the PUT from the patient host. |
 
 `PATIENT_ENTRIES_ENABLED` and `CARD_LINKS_ENABLED` are off only when exactly `false`; the files are on only when exactly
@@ -1518,10 +1517,11 @@ limits and Activity entries are in `docs/INTERFACE_CONTRACT.md` section 59. The 
   its busy refusal (55P03), nothing applied; at once when the same transaction already holds an earlier file's locks.
   The dry run tries again; the apply does not, so run the release at a quiet time. Once it has the locks it holds them
   for well under a second ("Before 0185 to 0187", the hold).
-- **Order.** 0185, then 0186, then notification-api, ehr-api and the gateway, then identity-api ("Before 0185 to
-  0187", the release order): `CARD_LINKS_ENABLED` is on unless it is exactly `false`. Where an image has to run before
-  0186, set `CARD_LINKS_ENABLED=false` on it first and remove it after. The website's pages can ship before or after:
-  they show only once identity-api serves the routes.
+- **Order.** 0185, then 0186, then notification-api, ehr-api and identity-api, then the gateway, then the website's
+  card pages ("Before 0185 to 0187", the release order): `CARD_LINKS_ENABLED` is on unless it is exactly `false`.
+  Where an image has to run before 0186, set `CARD_LINKS_ENABLED=false` on it first and remove it after. The pages
+  show only once identity-api serves the routes; if they are live before the gateway, keep the setting `false` on
+  identity-api until it is.
 - **Switching off,** or before an image rollback: `CARD_LINKS_ENABLED=false` on identity-api, then ehr-api, then
   notification-api. Every route answers a plain 404 at once, no link can be opened and nothing is sent; the links and
   their history stay, and a link still in date works again when switched on.

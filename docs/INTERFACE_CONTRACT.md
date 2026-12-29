@@ -18351,15 +18351,16 @@ migration.
 3. notification-api and ehr-api ship before identity-api, or with it:
    identity-api is the one that sends links. Behind an older
    notification-api a link reads `not_sent` (nobody can open it), and behind
-   an older ehr-api an opened card shows no records. The gateway that passes
-   `/api/v1/card-share/*` on goes before identity-api too: behind today's
-   gateway the patient's own routes work and the receiver's answer 404, so a
-   card could be sent that nobody can open.
-4. The website's receiver page and the patient's pages ship together, before
-   or after these images: until identity-api serves them, the list and
-   `availability` answer 404 and the pages stay hidden, and until the website
-   has them nobody is offered a card to send. A website that does not know
-   the Activity actions leaves them out (above).
+   an older ehr-api an opened card shows no records.
+4. The website's receiver page and the patient's pages ship together, after
+   the gateway that passes `/api/v1/card-share/*` on: behind today's gateway
+   the patient's own routes work and the receiver's answer 404, so a card
+   could be sent that nobody can open. Until identity-api serves them, the
+   list and `availability` answer 404 and the pages stay hidden, so they may
+   also ship first if identity-api keeps `CARD_LINKS_ENABLED=false` until the
+   gateway is live. Until the website has them nobody is offered a card to
+   send. A website that does not know the Activity actions leaves them out
+   (above).
 5. No key is set: `CARD_LINKS_ENABLED` is on by default in notification-api,
    ehr-api and identity-api. `CARD_LINKS_ENABLED=false` switches a service
    off (identity-api first, then ehr-api, then notification-api).
