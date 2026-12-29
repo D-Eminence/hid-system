@@ -98,7 +98,8 @@ const FORM_WORDS = new Set(['mg', 'g', 'mcg', 'ug', 'µg', 'microgram', 'microgr
   'dispersible', 'extended', 'release', 'modified', 'sr', 'er', 'xr', 'mr', 'cr', 'dt', 'ds', 'forte', 'per',
   'in', 'of', 'and', 'x', 'by', 'w', 'v', 'mls', 'litre', 'litres', 't', 'syr', 'susp', 'mixture', 'caplet', 'caplets',
   'xl', 'ec', 'pessary', 'pessaries', 'nebules', 'nebulised', 'supp', 'supps', 'bottle',
-  'bottles', 'tube', 'tubes', 'pack', 'packs']);
+  'bottles', 'tube', 'tubes', 'pack', 'packs', 'u', 'mu', 'gm', 'gms', 'mgs', 'mcgs', 'cc', 'infusion', 'neb', 'nebs', 'gutt',
+  'occ', 'linctus', 'lotion', 'topical', 'rectal', 'vaginal', 'ivf', 'mmol', 'meq']);
 
 /** Words that join the medicines of a combination product. */
 const JOIN_WORDS = new Set(['and', 'with', 'plus']);
@@ -149,7 +150,7 @@ export function medicineIngredients(display: string): string[] {
     // A strength, a percent sign or a pack count ("x30") ends the name before it.
     if (/^[0-9]/.test(token) || token === '%' || /^x[0-9]+$/.test(token)) {
       flush();
-      strengthAhead ||= joined === 'medicine' && (token === '%' || /^(?:mg|g|mcg|ug|µg|%)$/.test(tokens[at + 1] ?? ''));
+      strengthAhead ||= joined === 'medicine' && (token === '%' || /^(?:mgs?|gm?s?|mcgs?|ug|µg|%)$/.test(tokens[at + 1] ?? ''));
       lastBoundary = strengthAhead ? 'separator' : 'number';
       note = joined !== null;
       continue;
@@ -202,11 +203,11 @@ const BETWEEN_MEDICINES = /(?<![0-9])[/+&,;]|[/+&,;](?![0-9])|\b(?:and|with|plus
 const NUMBER_AFTER_WORD = /[a-zà-ɏµ][^0-9]*\s[0-9]/;
 
 /** A strength with its unit, also before the name ("500mg Paracetamol") or in brackets. */
-const STRENGTH = /(?<![a-zà-ɏµ0-9-])[0-9]+(?:[.,/][0-9]+)*\s*(?:%|(?:mg|g|mcg|ug|µg|iu|units?|micrograms?|milligrams?|grams?)(?![a-zà-ɏµ0-9]))/;
+const STRENGTH = /(?<![a-zà-ɏµ0-9-])[0-9]+(?:[.,/][0-9]+)*\s*(?:%|(?:mgs?|gm?s?|mcgs?|ug|µg|iu|u|units?|micrograms?|milligrams?|grams?)(?![a-zà-ɏµ0-9]))/;
 
 /** A strength of its own: a number after a word, with a unit of strength or nothing after it (never "take 1 tablet"). */
 const OWN_STRENGTH =
-  /[a-zà-ɏµ][^0-9]*\s[0-9]+(?:[.,/][0-9]+)*\s*(?:%|$|(?:mg|g|mcg|ug|µg|iu|units?|micrograms?|milligrams?|grams?)(?![a-zà-ɏµ0-9]))/;
+  /[a-zà-ɏµ][^0-9]*\s[0-9]+(?:[.,/][0-9]+)*\s*(?:%|$|(?:mgs?|gm?s?|mcgs?|ug|µg|iu|u|units?|micrograms?|milligrams?|grams?)(?![a-zà-ɏµ0-9]))/;
 
 /** The words after a part's last number: its unit, and the half of a form that the hyphen cut ("40 mg pre" of "pre-filled"). */
 const AFTER_LAST_NUMBER = /(?<=(?:^|\s)[0-9]+(?:[.,/][0-9]+)*)[^0-9]*$/;
@@ -355,6 +356,7 @@ const DIRECTIONS = new Set(['take', 'give', 'use', 'apply', 'start', 'one', 'two
   'single', 'under', 'tongue', 'sublingual', 'sublingually', 'subcut', 'pr', 'pv', 'bolus', 'slow', 'wash', 'finished',
   'plenty', 'birth', 'glass', 'min', 'supply', 'refills', 'loading', 'immediately', 'inserted', 'inhaled',
   'subcutaneously', 'thigh', 'arm', 'upper', 'deltoid', 'abdomen',
+  'dly', 'wk', 'wks', 'mth', 'mths', 'diluted', 'dissolved',
   'stat', 'prn', 'sos', 'od', 'bd', 'bds', 'bid', 'tds', 'tid', 'qds', 'qid', 'qd', 'hs', 'qhs', 'mane', 'nocte', 'ac', 'pc',
   'po']);
 
@@ -377,9 +379,12 @@ function withoutDirections(name: string): string {
     // "as needed"; "twice a day", but never the A of "Vitamin A daily"; "for cough", but not "cough syrup"; and dextrose
     // water is a fluid.
     if (word === 'as') return AS_DIRECTED.has(words[at + 1] ?? '');
-    if (word === 'a') return /^(?:day|week|month)$/.test(words[at + 1] ?? '') && (at === 0 || DIRECTIONS.has(words[at - 1]!));
+    if (word === 'a') return /^(?:day|week|month|wk|mth)$/.test(words[at + 1] ?? '') && (at === 0 || DIRECTIONS.has(words[at - 1]!));
     if (word === 'cough') return words[at - 1] === 'for';
     if (word === 'water') return words[at - 1] !== 'dextrose';
+    // A mouth wash by that name alone; after a medicine ("Chlorhexidine mouth wash") it says how it is used.
+    if (word === 'mouth') return at > 0 || words[1] !== 'wash';
+    if (word === 'wash') return at > 1 || (at === 1 && words[0] !== 'mouth');
     return DIRECTIONS.has(word) || BESIDE_A_NAME.has(word) || /^q[0-9]+h$/.test(word);
   };
   while (end > 0 && direction(end - 1)) end -= 1;
@@ -391,8 +396,16 @@ function withoutDirections(name: string): string {
 /** Vitamin B complex, which is also written "B-complex", "Vit B complex" and "Vit B Co" (never the "Co-" of another name). */
 const B_COMPLEX = /\bb[\s\-\u2010-\u2015\u2212]*(?:complex\b|co\b(?![\-\u2010-\u2015\u2212][a-z]|\s+(?:trimox|amox|codamol|dydramol|enzyme)))/;
 
+/** Fluids written as two letters with a slash, which would else read as two medicines: "in 100 ml N/S". */
+const FLUIDS: ReadonlyMap<string, string> = new Map([['n/s', 'normal saline'], ['d/s', 'dextrose saline'],
+  ['d/w', 'dextrose water'], ['r/l', 'ringers lactate']]);
+
+/** The fluid a medicine is given in, which is no part of its name: "Oxytocin 20 units in 1 L N/S". */
+const DILUENT = new RegExp('\\b(?:in|with)\\s+[0-9]+(?:[.,][0-9]+)?\\s*(?:mls?|l|litres?|cc)\\s+(?:of\\s+)?(?:[0-9]+(?:[.,][0-9]+)?\\s*%\\s*)?'
+  + '(?:(?:normal|dextrose) saline|dextrose water|ringers lactate|saline|water for injection|water)\\b', 'gi');
+
 /** A hyphen after a unit, which joins no word: "500mg-tds". */
-const AFTER_UNIT = /([0-9]\s*(?:mg|g|mcg|ug|µg|iu|ml|mls|units?))[-\u2010-\u2015\u2212]+(?=[a-z])/g;
+const AFTER_UNIT = /([0-9]\s*(?:mgs?|gm?s?|mcgs?|ug|µg|iu|u|mls?|units?))[-\u2010-\u2015\u2212]+(?=[a-z])/g;
 
 const key = (value: string | null | undefined) => (value ?? '').trim().toLowerCase();
 
@@ -415,19 +428,27 @@ export function matchKind(candidate: { medicationDisplay: string; medicationCode
 /**
  * Every medicine a display may name: its names as written, those a hyphen
  * joins, the names with the hyphens inside words left out ("Co-trimoxazole"
- * is "Cotrimoxazole"), lamivudine where it says 3TC and B complex. Each also
- * counts without the directions around it, and directions alone don't count
- * beside a medicine: two medicines taken "tds x 5/7" are not the same one.
+ * is "Cotrimoxazole"), lamivudine where it says 3TC and B complex. The
+ * medicines of a combination also count together, as one name, because the
+ * next prescriber may type them with only a space between ("20mg Artemether +
+ * 120mg Lumefantrine" and "Artemether Lumefantrine 20/120"). Each also counts
+ * without the directions around it, and directions alone don't count beside a
+ * medicine: two medicines taken "tds x 5/7" are not the same one.
  */
 function namesIn(written: string): string[] {
   // "s/c" is a route, "T T" is tetanus toxoid (TT), and "b.d", "t.d.s." and "i.v" are the same without their dots.
-  const display = written.replace(/\bs\/c\b/gi, 'sc').replace(/\bt\.?\s*t\b/gi, 'tt')
+  const display = written.replace(/\bs\/c\b/gi, 'sc')
+    .replace(/\b[ndr]\/[swl]\b/gi, (fluid) => FLUIDS.get(fluid.toLowerCase()) ?? fluid)
+    .replace(DILUENT, ' ').replace(/\bt\.?\s*t\b/gi, 'tt')
     .replace(/\b(?:[a-z]\.)+(?:[a-z]\b\.?)?/gi, (short) => `${short.replace(/\./g, '')} `);
   const text = plainText(display);
   const oneWord = text.replace(AFTER_UNIT, '$1 ').replace(INNER_HYPHEN, '');
-  const names = [...medicineIngredients(display), ...hyphenatedMedicines(display),
-    ...(oneWord === text ? [] : medicineIngredients(oneWord)), ...(text.match(LAMIVUDINE) ? ['lamivudine'] : []),
-    ...(B_COMPLEX.test(text) ? ['b complex'] : [])];
+  const read = (words: string) => {
+    const each = medicineIngredients(words);
+    return each.length > 1 ? [...each, each.join(' ')] : each;
+  };
+  const names = [...read(display), ...hyphenatedMedicines(display), ...(oneWord === text ? [] : read(oneWord)),
+    ...(text.match(LAMIVUDINE) ? ['lamivudine'] : []), ...(B_COMPLEX.test(text) ? ['b complex'] : [])];
   const medicines = names.filter((name) => withoutDirections(name) !== '');
   return medicines.length === 0 ? names : medicines.flatMap((name) => [name, withoutDirections(name)]);
 }
