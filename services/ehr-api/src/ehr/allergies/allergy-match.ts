@@ -7,7 +7,7 @@
  * the list spells it), a medicine of the same class
  * (penicillins, cephalosporins, carbapenems, sulfonamides, NSAIDs,
  * fluoroquinolones, macrolides), or a class with known cross-reactivity (the
- * beta-lactams; ceftazidime and aztreonam).
+ * beta-lactams; ceftazidime and aztreonam; aspirin and the other salicylates).
  * It is a safety prompt, not a full drug-interaction database: no match never
  * means "safe".
  */
@@ -119,8 +119,9 @@ export const DRUG_CLASSES: readonly DrugClass[] = [
     classWords: ['nsaid', 'nsaids', 'non-steroidal', 'nonsteroidal', 'anti-inflammatory', 'antiinflammatory'],
     members: ['ibuprofen', 'diclofenac', 'naproxen', 'aspirin', 'acetylsalicylic', 'piroxicam', 'indomethacin',
       'indometacin', 'ketoprofen', 'meloxicam', 'celecoxib', 'etoricoxib', 'mefenamic', 'ketorolac',
-      'aceclofenac', 'flurbiprofen', 'nabumetone', 'etodolac', 'voltaren', 'brufen', 'cataflam', 'felvin',
-      'ponstan', 'feldene', 'celebrex', 'indocid', 'toradol', 'mobic', 'arcoxia', 'nurofen', 'naprosyn', 'asa'],
+      'aceclofenac', 'flurbiprofen', 'nabumetone', 'etodolac', 'dexketoprofen', 'tenoxicam', 'lornoxicam', 'nepafenac',
+      'voltaren', 'brufen', 'cataflam', 'felvin', 'ponstan', 'feldene', 'celebrex', 'indocid', 'toradol', 'mobic',
+      'arcoxia', 'nurofen', 'naprosyn', 'asa'],
   },
   {
     key: 'fluoroquinolones', label: 'fluoroquinolones',
@@ -148,10 +149,20 @@ const CROSS_REACTIVE: readonly (readonly [ClassKey, ClassKey])[] = [
   ['carbapenems', 'cephalosporins'],
 ];
 
-/** Single medicines that share a side chain: [allergy, medicine]. */
-const SIDE_CHAIN: readonly (readonly [string, string])[] = [
-  ['ceftazidime', 'aztreonam'],
-  ['aztreonam', 'ceftazidime'],
+/** The salicylates other than aspirin, by the word their names have: methyl, choline and bismuth (sub)salicylate. */
+const SALICYLATES = ['salicylate', 'salicylates', 'subsalicylate'];
+
+/** Single medicines of which an allergy to one may be an allergy to the other: any word of the allergy, any of the medicine. */
+const RELATED_MEDICINES: readonly {
+  allergy: readonly string[]; medicine: readonly string[]; allergicTo: string; name: string; what: string;
+}[] = [
+  // They share a side chain.
+  { allergy: ['ceftazidime'], medicine: ['aztreonam'], allergicTo: 'ceftazidime', name: 'aztreonam', what: 'is aztreonam' },
+  { allergy: ['aztreonam'], medicine: ['ceftazidime'], allergicTo: 'aztreonam', name: 'ceftazidime', what: 'is ceftazidime' },
+  // The labels of pain rubs, mouth gels and stomach medicines with a salicylate name an aspirin allergy.
+  { allergy: ['aspirin'], medicine: SALICYLATES, allergicTo: 'aspirin', name: 'salicylates',
+    what: 'is, or contains, a salicylate' },
+  { allergy: SALICYLATES, medicine: ['aspirin'], allergicTo: 'salicylates', name: 'aspirin', what: 'is, or contains, aspirin' },
 ];
 
 /**
@@ -612,10 +623,12 @@ function matchTerm(
       why: `This medicine is a ${drugClass.singular}. Some people allergic to ${allergyClass.label} `
         + `also react to ${drugClass.label}: a risk, not a certainty.` };
   }
-  const side = SIDE_CHAIN.find(([allergyName, drugName]) => hasWord(normalizedTerm, allergyName) && hasWord(drugText, drugName));
-  if (side) {
-    return { matchKind: 'cross_reactivity', className: side[1],
-      why: `This medicine is ${side[1]}. Some people allergic to ${side[0]} also react to ${side[1]}: a risk, not a certainty.` };
+  const related = RELATED_MEDICINES.find((pair) => pair.allergy.some((word) => hasWord(normalizedTerm, word))
+    && pair.medicine.some((word) => hasWord(drugText, word)));
+  if (related) {
+    return { matchKind: 'cross_reactivity', className: related.name,
+      why: `This medicine ${related.what}. Some people allergic to ${related.allergicTo} `
+        + `also react to ${related.name}: a risk, not a certainty.` };
   }
   return undefined;
 }

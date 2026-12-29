@@ -180,6 +180,25 @@ describe('allergy matching (0117)', () => {
     expect(matchAllergies({ display: 'Aztreonam 1 g' }, [recorded('Penicillin')])).toEqual([]);
   });
 
+  it('warns of the other salicylates after a reaction to aspirin, and of aspirin after one to them, as a risk', () => {
+    for (const display of ['Methyl salicylate ointment', 'Choline salicylate gel', 'Bismuth subsalicylate 262 mg']) {
+      for (const allergy of ['Aspirin', 'Acetylsalicylic acid 75 mg']) {
+        const [match] = matchAllergies({ display }, [recorded(allergy)]);
+        expect(match).toMatchObject({ matchKind: 'cross_reactivity', className: 'salicylates' });
+        expect(match?.message).toContain('This medicine is, or contains, a salicylate. '
+          + 'Some people allergic to aspirin also react to salicylates: a risk, not a certainty.');
+      }
+    }
+    for (const allergy of ['Salicylates', 'Methyl salicylate rub']) {
+      const [match] = matchAllergies({ display: 'Aspirin 75 mg' }, [recorded(allergy)]);
+      expect(match).toMatchObject({ matchKind: 'cross_reactivity', className: 'aspirin' });
+      expect(match?.message).toContain('Some people allergic to salicylates also react to aspirin');
+    }
+    // Only aspirin: another anti-inflammatory, and salicylic acid on the skin, are not taken for one of them.
+    expect(matchAllergies({ display: 'Methyl salicylate ointment' }, [recorded('Ibuprofen')])).toEqual([]);
+    expect(matchAllergies({ display: 'Salicylic acid 2% ointment' }, [recorded('Aspirin')])).toEqual([]);
+  });
+
   it('recognises sulfonamide and NSAID names', () => {
     expect(matchAllergies({ display: 'SP 3 tablets (IPTp)' }, [recorded('Sulpha')])[0]).toMatchObject({ matchKind: 'same_class' });
     for (const display of ['TMP-SMX 960 mg', 'Cotrim 960 mg', 'Sulfacetamide eye drops', 'Sulfadimidine 500 mg']) {
@@ -576,7 +595,7 @@ describe('allergy matching (0117)', () => {
     ['nabumetone', 'NSAIDs'], ['etodolac', 'NSAIDs'], ['voltaren', 'NSAIDs'], ['brufen', 'NSAIDs'], ['cataflam', 'NSAIDs'],
     ['felvin', 'NSAIDs'], ['ponstan', 'NSAIDs'], ['feldene', 'NSAIDs'], ['celebrex', 'NSAIDs'], ['indocid', 'NSAIDs'],
     ['toradol', 'NSAIDs'], ['mobic', 'NSAIDs'], ['arcoxia', 'NSAIDs'], ['nurofen', 'NSAIDs'], ['naprosyn', 'NSAIDs'],
-    ['asa', 'NSAIDs'],
+    ['asa', 'NSAIDs'], ['dexketoprofen', 'NSAIDs'], ['tenoxicam', 'NSAIDs'], ['lornoxicam', 'NSAIDs'], ['nepafenac', 'NSAIDs'],
     ['keflex', 'Cephalosporins'],
     ['ciprofloxacin', 'Quinolones'], ['levofloxacin', 'Quinolones'], ['ofloxacin', 'Quinolones'],
     ['moxifloxacin', 'Fluoroquinolones'], ['norfloxacin', 'Fluoroquinolones'],

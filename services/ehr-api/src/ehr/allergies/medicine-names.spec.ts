@@ -233,6 +233,20 @@ describe('brands of the national register', () => {
     expect(kind('Orelox 100 mg', 'Clavulin')).toBe('cross_reactivity');
   });
 
+  it('reads every brand that holds an anti-inflammatory painkiller as one, and every salicylate as a risk after aspirin', () => {
+    const painkillers = DRUG_CLASSES.find((drugClass) => drugClass.key === 'nsaids')!.members;
+    const holding = (test: (medicine: string) => boolean) =>
+      BRANDS.filter(([, medicines]) => medicines.split(' + ').some(test)).map(([brand]) => brand);
+    const antiInflammatory = holding((medicine) => painkillers.includes(medicine));
+    expect(antiInflammatory.length).toBeGreaterThan(300);
+    expect(antiInflammatory.filter((brand) => kind(brand, 'NSAIDs') !== 'same_class')).toEqual([]);
+    expect(antiInflammatory.filter((brand) => !kind(brand, 'Aspirin'))).toEqual([]);
+    expect(holding((medicine) => /salicylate$/.test(medicine)).filter((brand) => !kind(brand, 'Aspirin'))).toEqual([]);
+    expect([kind('Ketesse 25 mg', 'Aspirin'), kind('Tenex', 'Piroxicam'), kind('Lornomac 8 mg', 'NSAIDs')])
+      .toEqual(['same_class', 'same_class', 'same_class']);
+    expect([kind('Pepto Bismuth Ultra', 'Aspirin'), kind('Salonpas', 'Alabukun')]).toEqual(['cross_reactivity', 'cross_reactivity']);
+  });
+
   it.each([
     // The same brand with other contents.
     ['Lofnac 100 mg', 'Paracetamol'], ['Olfen 50', 'Lidocaine'], ['Benylin dry cough', 'Diphenhydramine'],
