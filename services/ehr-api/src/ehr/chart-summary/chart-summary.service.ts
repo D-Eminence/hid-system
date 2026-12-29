@@ -40,6 +40,10 @@ import { countableCourse, type DurationUnit, durationUnit, prescribedTime, type 
  * that cannot be reached as `unavailable`. The laboratory's parts share one
  * time limit (LAB_WAIT_MS).
  *
+ * What was entered in error, itself or by its visit, is left out of the EHR's
+ * own sections. A released result is not: Lab's row is answered as it is, and
+ * says so when the lab request that it answers is in error (`requestInError`).
+ *
  * ID-8b (merge by link): the EHR's own sections read the chart patient's rows
  * and those of every record linked to it by a live merge
  * (identity.patient_record_ids, shared/patient-record-ids.ts), each row
