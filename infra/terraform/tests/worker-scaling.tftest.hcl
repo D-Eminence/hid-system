@@ -149,4 +149,13 @@ run "production_workers_scale_on_published_metrics_only" {
     ])
     error_message = "No scaling policy or alarm may read HID/OCR or HID/EventDelivery: nothing publishes those metrics."
   }
+
+  # An apply must not put a scaled-out service back to its baseline count.
+  assert {
+    condition = length(module.application.autoscaling_policies) > 0 && length(regexall(
+      "resource \"aws_ecs_service\" \"production\" \\{\\s+lifecycle \\{[^}]*ignore_changes\\s*=\\s*\\[desired_count\\]",
+      file("modules/application/ecs-migration.tf")
+    )) == 1
+    error_message = "The production services must leave the running count to autoscaling."
+  }
 }
