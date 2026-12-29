@@ -423,12 +423,18 @@ key) every route below answers 404, as an Identity before 0095 does.
   level: 'view_only'|'clinical_review'|'clinical_collaboration', duration:
   '24h'|'7d'|'30d'|'until_revoked' }`: 201 `{ consentGrantId, membershipId,
   scope, level, duration, startsAt, expiresAt, clinicianName, facilityName,
-  replacedConsentGrantId, replayed: false }` (200 with `replayed: true` for a
-  replay); 403 `PATIENT_RECENT_AUTH_REQUIRED` (sign-in older than 10 minutes),
+  replacedConsentGrantId, replayed: false, emailsClinician }` (200 with
+  `replayed: true` for a replay); 403 `PATIENT_RECENT_AUTH_REQUIRED` (sign-in
+  older than 10 minutes),
   `PATIENT_RECENT_RECOVERY_HOLD`; 404 `SHARE_PROVIDER_UNAVAILABLE`; 409
   `IDEMPOTENCY_KEY_REUSED`; 429 `SHARE_CREATE_LIMITED` (20 a day). The
-  clinician is emailed (`share-received`, no patient name or Health ID). A
-  share is ended with `POST /identity/me/consent-grants/:grantId/revoke`.
+  clinician is emailed (`share-received`, no patient name or Health ID) when
+  their account has a verified email. `emailsClinician` says so: true, the
+  email is being sent (not that it arrived); false, nothing is sent; null on a
+  replay, which sends nothing itself: the first answer said it. A screen that
+  finds no such field (an older identity-api) or null says nothing about an
+  email. A share is ended with
+  `POST /identity/me/consent-grants/:grantId/revoke`.
 - `GET /api/v1/identity/me/access-history`: each item gains `shareLevel`,
   `shareDuration` and `clinicianName`, null unless the grant came from a share
   or a confirmed invitation.
@@ -456,7 +462,8 @@ key) every route below answers 404, as an Identity before 0095 does.
 - `POST /api/v1/identity/me/share-invitations/:invitationId/confirm`: 201 `{
   invitationId, status: 'confirmed', consentGrantId, scope, level, duration,
   startsAt, expiresAt, clinicianName, facilityName, replacedConsentGrantId,
-  replayed }` (200 on a repeat); 403 as `shares`; 404
+  replayed, emailsClinician }` (200 on a repeat; `emailsClinician` as `shares`);
+  403 as `shares`; 404
   `SHARE_INVITATION_NOT_FOUND`; 409 `SHARE_INVITATION_NOT_ACCEPTED`,
   `SHARE_PROVIDER_UNAVAILABLE`.
 - Staff `GET /api/v1/identity/shared-with-me`: 200 `{ items: [{
@@ -5481,6 +5488,11 @@ Two sources, always kept apart and labelled on screens:
 
 - **Recorded** (`ehr.recorded_allergies`, 0117): what a clinician recorded at a facility.
 - **Reported by the patient** (`ehr.patient_reported_health_profiles.allergies`, 0094): free text the patient typed.
+  Until their first save here, the allergies their old Health ID kept (`ehr.imported_patient_health_profiles`, 0062),
+  with that record's date and `fromOldHealthId: true`; an old text that is, as a whole, a listed way
+  to say "none" answers null, any other is answered as written. From the first
+  save on, only what they saved, also when they saved no allergies. An old text can be longer than 1,000 characters.
+  Only the chart patient's own, never a linked record's.
 
 All routes are direct care only (`X-Purpose-Of-Use: direct-care`), go through `ClinicalRepository.run` (Identity's
 authorization, then forced RLS) and are audited by action, resource and counts, never by substance, reaction or
@@ -5488,7 +5500,7 @@ reason text.
 
 | Route | Permission | Answer |
 | --- | --- | --- |
-| `GET ehr/patients/:patientId/allergies[?includeEnteredInError=true]` | `ehr.note.read` | `{ recorded: RecordedAllergy[], patientReported: { allergies: string \| null, updatedAt } }` |
+| `GET ehr/patients/:patientId/allergies[?includeEnteredInError=true]` | `ehr.note.read` | `{ recorded: RecordedAllergy[], patientReported: { allergies: string \| null, updatedAt: string \| null, fromOldHealthId: boolean } }` |
 | `POST ehr/patients/:patientId/allergies` (`Idempotency-Key`) | `ehr.note.write` | 201 `RecordedAllergy` |
 | `POST ehr/patients/:patientId/allergies/:allergyId/entered-in-error` | `ehr.note.write` | 200 `RecordedAllergy` |
 | `POST ehr/patients/:patientId/allergy-check` | `ehr.prescription.write` | `{ matches: AllergyMatch[], acknowledgementRequired, warningToken }` |
@@ -5499,6 +5511,11 @@ enteredInErrorReason, rowVersion, createdAt, updatedAt, recordedHere`. Recorded 
 clinician with read access at any facility sees those recorded at every facility; only the recording facility
 (`recordedHere: true`) may mark one entered in error (else 409 `ALLERGY_RECORDED_ELSEWHERE`, decided from a plain
 read before the row is locked, because under forced RLS a locking read at another facility sees no row).
+
+`patientReported` is `{ allergies: string | null, updatedAt: string | null, fromOldHealthId: boolean }` in the list; the
+emergency read and the chart summary add `source`. `fromOldHealthId` is false whenever `allergies` is null. Where the
+access to the patient's records ended after the request was allowed, every read of it (the list, the check, the chart
+summary and the emergency read) answers `403 CONSENT_REQUIRED`, never an empty text.
 
 Create body: `{ substance (1-200, one line), reaction? (1-500, one line), severity }`. "NKDA", "No known allergies",
 "none" and the like are refused with 400 `ALLERGY_NOT_A_SUBSTANCE` (they are not an allergy). The list answers active
@@ -5512,7 +5529,8 @@ matchKind (same_medicine | same_class | cross_reactivity), className?, recordedH
 whether it was recorded at the current facility, and when), message`. The message is plain English: the allergy with
 its severity and reaction ("Penicillin allergy: SEVERE (Anaphylaxis)." or "Patient-reported allergy: “…”."), why
 it matched, then where it came from ("Recorded by a clinician at this facility on 3 Mar 2026.", "… at another
-facility …", or "Entered by the patient in their Health ID portal, not checked by a clinician."). The same substance,
+facility …", "Entered by the patient in their Health ID portal, not checked by a clinician.", or "Kept from the
+patient's old Health ID, not checked by a clinician."). The same substance,
 severity and reaction recorded more than once is one line with every id in `allergyIds` ("recorded at 2
 facilities"). The medicine's display text and code are compared with each allergy (the patient's text is split into
 terms on commas, semicolons, slashes, new lines and "and"; "none", "nil", "NKDA" and the like are ignored; a hyphen
@@ -5580,7 +5598,8 @@ of three letters, no control character but new lines) and the token are checked 
 refusals are the 409 above with the current warning, never a 400. A valid acknowledgement writes the prescription (or
 the change, or the route, or lets the hand-off go on) and one `ehr.prescription_allergy_acknowledgements` row with
 its stage (`create | activate | resume | send | handoff`), the reason, the matched recorded allergy ids and the
-patient's own terms that matched. The audit of that create, update, send or hand-off
+patient's own terms that matched. One row names at most 50 ids and 50 terms (0117): a reason that covers more is
+stored in several rows, with the same stage and reason; their `createdAt` differ by milliseconds. The audit of that create, update, send or hand-off
 (`ehr.prescription.pharmacy-handoff.eligibility-checked`) adds `allergyOverride: true, matchedRecordedCount,
 patientReportedMatched` (counts and a flag, never the substance or the reason). The hand-off stores its row in the
 EHR transaction that ends before pharmacy-api is called, as it does its audit row, so a refusal by Pharmacy after
@@ -5612,12 +5631,12 @@ current break-glass grant, as before) also answers `allergies`, read-only and la
 allergies: {
   recorded: [{ source: "recorded", id, substance, reaction | null, severity (mild | moderate | severe | unknown),
                recordedHere, recordedOn }],          // active only, every facility, most serious first, at most 200
-  patientReported: { source: "patient_reported", allergies: string | null, updatedAt | null }
+  patientReported: { source: "patient_reported", allergies: string | null, updatedAt | null, fromOldHealthId }
 }
 ```
 
 `recordedHere` is whether it was recorded at the current facility; `recordedOn` when. No route changes an allergy
-under the emergency purpose. RLS needs no new policy: 0117's and 0094's read policies
+under the emergency purpose. RLS needs no new policy: 0117's, 0094's and 0062's read policies
 (`ehr.imported_record_read_context`) go through `ehr.context_allows` at the current facility, which admits the
 reasoned break-glass grant for `read_records` under purpose `emergency` (and only that action). The audit
 (`ehr.emergency.records.read`) adds `recordedAllergyCount` and `patientReportedAllergies` (a flag), never the
@@ -9149,7 +9168,7 @@ Answer `200`:
     "demographics": { "patientId": "<uuid>", "fullName": "...", "firstName": "...", "lastName": "...", "dateOfBirth": "1990-01-01", "gender": "female" },
     "problems": { "items": [{ "id": "<uuid>", "encounterId": "<uuid>", "codeSystem": "ICD-10", "code": "B50.9", "display": "...", "clinicalStatus": "active", "verificationStatus": "confirmed", "onsetAt": null, "notes": null, "createdAt": "..." }], "more": false },
     "medications": { "items": [{ "id": "<uuid>", "encounterId": "<uuid>", "medicationDisplay": "...", "medicationCodeSystem": null, "medicationCode": null, "doseQuantity": "1", "doseUnit": "tablet", "routeCode": "oral", "frequency": "...", "instructions": "...", "startsOn": "2026-11-18", "endsOn": null, "status": "active", "createdAt": "...", "ownProgress": { "status": "dispensed", "receivedAt": "...", "dispensedAt": "...", "reversedAt": null } }], "more": false },
-    "allergies": { "recorded": [{ "source": "recorded", "id": "<uuid>", "substance": "...", "reaction": "...", "severity": "severe", "recordedHere": true, "recordedOn": "..." }], "patientReported": { "source": "patient_reported", "allergies": null, "updatedAt": null } },
+    "allergies": { "recorded": [{ "source": "recorded", "id": "<uuid>", "substance": "...", "reaction": "...", "severity": "severe", "recordedHere": true, "recordedOn": "..." }], "patientReported": { "source": "patient_reported", "allergies": null, "updatedAt": null, "fromOldHealthId": false } },
     "latestVitals": { "facilityId": "<uuid>", "measures": { "pulseBpm": { "value": 76, "recordedAt": "...", "vitalId": "<uuid>", "encounterId": "<uuid>", "corrected": false } } },
     "recentVisits": { "items": [{ "id": "<uuid>", "encounterNumber": "...", "encounterType": "ambulatory", "status": "in_progress", "startedAt": "...", "endedAt": null, "chiefComplaint": "...", "importedPaperRecords": false }], "more": false },
     "openLabRequests": { "items": [{ "id": "<uuid>", "encounterId": "<uuid>", "testCodeSystem": "HID-LAB", "testCode": "MP-SMEAR", "testDisplay": "...", "priority": "routine", "status": "active", "specimenTypeCode": null, "clinicalInformation": null, "createdAt": "...", "ownProgress": { "status": "received", "receivedAt": "...", "collectedAt": null, "lastResultAt": null }, "orderRoute": null }], "more": false },

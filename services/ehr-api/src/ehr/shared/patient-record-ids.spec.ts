@@ -5,7 +5,7 @@ import type { DataAccessContext } from '../../common/request-context';
 import { DOCUMENT_LIST_SQL } from '../../documents/document.service';
 import { DatabaseService } from '../../database/database.service';
 import { ALLERGY_CORRECTION_READ_SQL, ALLERGY_LIST_SQL, AllergiesService } from '../allergies/allergies.service';
-import { ALLERGIES_FOR_CHECK_SQL, allergiesForCheck, EMERGENCY_ALLERGIES_SQL, patientReportedAllergies,
+import { PATIENT_OWN_ALLERGIES_SQL, ALLERGIES_FOR_CHECK_SQL, allergiesForCheck, EMERGENCY_ALLERGIES_SQL, patientReportedAllergies,
 } from '../allergies/allergy-reader';
 import { ALLERGY_ACKNOWLEDGEMENTS_SQL, checkPrescriptionAllergies } from '../allergies/prescription-allergy-gate';
 import { ACTIVE_PROBLEMS_SQL, CURRENT_MEDICATIONS_SQL, EMERGENCY_VISITS_SQL, IMPORTED_PAPER_VISITS_SQL, MERGED_RECORDS_SQL,
@@ -104,7 +104,9 @@ function fakeClient(answer: (sql: string, values: unknown[]) => unknown[] = () =
   const calls: Call[] = [];
   const client = { query: jest.fn(async (sql: string, values: unknown[] = []) => {
     calls.push({ sql, values });
-    const rows = answer(sql, values);
+    const answered = answer(sql, values);
+    const rows = answered.length === 0 && sql === PATIENT_OWN_ALLERGIES_SQL
+      ? [{ allergies: null, updated_at: null, old_health_id: null, readable: true }] : answered;
     return { rows, rowCount: rows.length };
   }) };
   return { client: client as unknown as PoolClient & { query: jest.Mock }, calls };
@@ -335,6 +337,7 @@ describe('ID-8b: Ola\'s condition in the EHR\'s own reads', () => {
       if (sql.includes('ehr.context_allows')) return [{ allowed: true }];
       if (sql === ALLERGIES_FOR_CHECK_SQL) return [{ id: allergyS, substance: 'Penicillin', reaction: 'Anaphylaxis',
         severity: 'severe', facility_id: facilityId, created_at: new Date('2026-10-01T08:00:00Z') }];
+      if (sql === PATIENT_OWN_ALLERGIES_SQL) return [{ allergies: null, updated_at: null, old_health_id: null, readable: true }];
       return [];
     });
     const medicine = { display: 'Amoxicillin 500 mg', code: null };
@@ -424,6 +427,8 @@ const NOT_LINKED: Readonly<Record<string, string>> = {
     + 'with a linked record its coverage says they are not read (MERGED_DOCUMENTS_NOT_READ)',
   IMPORTED_RECORDS_SQL: 'a chart read kept on the chart patient: how many old records it has, as their own route lists them '
     + '(GET imported-records); a merge source is a desk or unknown record made here, which has none (0174 D2)',
+  PATIENT_OWN_ALLERGIES_SQL: 'the patient\'s own words, the chart patient\'s only: a merged source never had a login, '
+    + 'here or in the old Health ID',
   REFILLS_COLLECTABLE_QUERY: 'not a chart read: one prescription by id, just written on the chart patient (ORD-12)',
 };
 

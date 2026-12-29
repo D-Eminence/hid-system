@@ -2,7 +2,7 @@ import type { DataAccessContext, HidRequest } from '../../common/request-context
 import { requestDigest } from '../../common/idempotency';
 import { OrderRoutesService } from './order-routes.service';
 import { matchAllergies } from '../allergies/allergy-match';
-import { warningToken } from '../allergies/allergy-reader';
+import { PATIENT_OWN_ALLERGIES_SQL, warningToken } from '../allergies/allergy-reader';
 
 const patientId = '123e4567-e89b-42d3-a456-426614174001';
 const facilityId = '123e4567-e89b-42d3-a456-426614174002';
@@ -218,6 +218,7 @@ describe('OrderRoutesService send of a prescription: the allergy check (0117)', 
       }
       if (/from ehr\.recorded_allergies/.test(sql)) return { rows: recorded };
       if (/from ehr\.prescription_allergy_acknowledgements/.test(sql)) return { rows: stored };
+      if (sql === PATIENT_OWN_ALLERGIES_SQL) return { rows: [{ allergies: null, updated_at: null, old_health_id: null, readable: true }] };
       return { rows: [] };
     });
     return parts;
