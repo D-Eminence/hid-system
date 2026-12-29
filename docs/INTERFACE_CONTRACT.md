@@ -6856,9 +6856,13 @@ completed is answered as before.
   leaves out notes of a visit entered in error.
 - Known gap, unchanged from before: a planned, in-progress or on-hold visit
   can still be entered in error with signed notes in it (that path has no new
-  check), and the patient's record still lists those notes. Closing it needs
-  a database helper the patient's read can call (a migration), or the same
-  `VISIT_HAS_SIGNED_NOTES` rule on that path: an owner decision.
+  check), and the patient's own record still lists those notes. Their chat
+  does not (next point), and a card opened with a link never shows them (0186,
+  section 59). Closing it for the record needs one of two things, an owner
+  decision: the patient's own session added to the one test of 0186's helper
+  `ehr.note_visit_entered_in_error`, which today answers only for an opened
+  "Card and records" link, and the record's query asking it; or the same
+  `VISIT_HAS_SIGNED_NOTES` rule on that path.
 - The patient chat reads visits, notes, prescriptions, tests, diagnoses and
   vitals only from completed visits (unchanged; the database's patient-self
   policies hide diagnoses and vitals of other visits).
@@ -8982,7 +8986,7 @@ Facts, as configured:
 | Database | PostgreSQL 16 on RDS, not reachable from the internet, storage encrypted with its own KMS key (key rotation on), a standby copy in a second zone, automated backups kept 30 days. | `infra/terraform/modules/data/main.tf:2-6,368-394` (dev); `infra/terraform/variables.tf:125-128` (dev); `production.tfvars:301` (dev) |
 | Documents | S3, encrypted with a KMS key, versioned, all public access blocked. | `modules/data/main.tf:75-108` (dev) |
 | In transit | The public and internal load balancers listen only on HTTPS, with the TLS 1.2 and 1.3 policy. Encryption ends at the load balancer: it passes requests to the containers inside the private network over plain HTTP. The database refuses connections without TLS (`rds.force_ssl`), and services connect with the RDS certificate. | `modules/application/ingress.tf:29-35,51-56,212-216,231-237` (dev); `modules/data/main.tf:326-333` (dev); `modules/application/workloads.tf:74` (dev) |
-| Audit | Clinical and identity actions are written to `audit.events`, which refuses every update and delete. ehr-api writes an audit row for each request through a global audit interceptor, except on routes marked as not audited; routes marked to audit failures only write a row only when they fail. | `0003:210,277-282`; `services/ehr-api/src/app.module.ts:28`, `services/ehr-api/src/audit/audit.interceptor.ts:21-41` |
+| Audit | Clinical and identity actions are written to `audit.events`, which refuses every update and delete. ehr-api writes an audit row for each request through a global audit interceptor, except on routes marked as not audited; routes marked to audit failures only write a row only when they fail. A row holds the caller's network address and browser, except for the public card-link routes (section 59). | `0003:210,277-282`; `services/ehr-api/src/app.module.ts:28`, `services/ehr-api/src/audit/audit.interceptor.ts:21-41`; `services/ehr-api/src/audit/audited-client.ts`, `services/identity-api/src/audit/audited-client.ts` |
 | Logs | Application logs are kept 90 days, Identity and security logs 365 days. | `infra/terraform/variables.tf:136-150` (dev); `modules/application/workloads.tf:527` (dev) |
 
 Data that leaves `eu-west-1`, as configured:
@@ -17800,7 +17804,12 @@ patient removes is hidden everywhere and kept). Text only here: photos and
 files on these records are section 60 (0187). 0185 is unsigned until the owner
 signs its declaration.
 
-Switch: `PATIENT_ENTRIES_ENABLED` (ehr-api, default `true` since the owner's decision of 4 Nov 2026 after legal approval; production sets no key; `false` switches it off). Only `true` and `false` are accepted: with any other value (`FALSE`, `0`, an empty one) ehr-api does not start. While it is off:
+Switch: `PATIENT_ENTRIES_ENABLED` (ehr-api; without it the records are on, since
+the owner's decision of 4 Nov 2026 after legal approval; `false` switches them
+off). Production always has it written, through its Terraform input on `dev`:
+`false` at the release, `true` afterwards ("Release order" below). Only `true`
+and `false` are accepted: with any other value (`FALSE`, `0`, an empty one)
+ehr-api does not start. While it is off:
 
 - every route below answers a plain 404 (`application/problem+json`, code
   `NOT_FOUND`) before authentication, CSRF, validation or audit, which the
@@ -17809,13 +17818,17 @@ Switch: `PATIENT_ENTRIES_ENABLED` (ehr-api, default `true` since the owner's dec
 - neither chat reads `ehr.patient_entries`, so the image may run before 0185
   is applied.
 
-Release order (required, because the switch is on by default and production
-sets no key, so it goes live the moment this ehr-api image ships): 0185 is
-applied first, then the health website release whose chat parser accepts the
-kind `patient_entry` (health#442) is live in production, and only then is
-this ehr-api image released. If this image has to ship before that website
-release, production sets `PATIENT_ENTRIES_ENABLED=false` for ehr-api until
-the website is live, then removes the key. See "Release order checks".
+Release order. Production has all five settings on `false` before this release
+(hid-system `dev`, `infra/DEVOPS_HANDOVER.md`, "Records patients add and card
+links"). After it, `PATIENT_ENTRIES_ENABLED` and ehr-api's and
+notification-api's `CARD_LINKS_ENABLED` go to `true` once health#442 is live,
+then identity-api's `CARD_LINKS_ENABLED` once the new gateway is live. No
+setting is ever removed or changed by hand. The steps are in
+`docs/MIGRATION_RUNBOOK.md`, "Before 0185 to 0187". For this section that
+means: 0185 is applied and this ehr-api image is released with the records
+off; the health website release whose chat parser accepts the kind
+`patient_entry` (health#442) goes live before or after that; and only then is
+the setting `true`. See "Release order checks".
 
 ### Add a record
 
@@ -17849,8 +17862,10 @@ Answers:
 
 - 201 `{ entry, replayed: false }` for a new record.
 - 200 `{ entry, replayed: true }` for the same key and the same saved values,
-  or, without a key, the same saved values as an active record added in the
-  last 60 seconds (a double tap). A replay is never limited. A replayed key
+  or, without a key, the same saved values as an active record that was also
+  added without a key in the last 60 seconds (a double tap). A record added
+  with a key never matches a request without one, so that request makes a
+  second record. A replay is never limited. A replayed key
   whose record has since been removed still answers that record, whole, and
   nothing in the answer says it was removed: a replay says the save was made
   once, not that the record is still in the list. A client loads the list
@@ -17934,11 +17949,17 @@ that chat's next search.
   and the answer's `coverage.complete` is `false` when any did not fit. Any
   other question reads the records closest to its words, these among them. A
   `medicine` record is ordered by the date the patient gave, not by the day it
-  was added. The patient chat's safety rules (#167, patient
-  chat safety PR 1, `patient-evidence.policy.ts`) apply to it as to every
-  kind: only those four fields reach the chat; the patient's identifiers are removed
-  from its title, place and notes before anything reaches a model, the index
-  or saved history; a record of any type whose title, place or notes name a
+  was added. One read of the evidence takes at most 2,000 rows of the clinical
+  database. These records are read last, in one statement, and take only the
+  room the other kinds leave, so however many there are, no prescription, vital
+  or other record is left out for one; `coverage.complete` is `false` when any
+  did not fit. A question answered from the index adds at most four pieces to
+  it, and compares its words with the records: there too the others come first,
+  and what the patient added, files included, after them. The patient chat's
+  safety rules (#167, patient chat safety PR 1, `patient-evidence.policy.ts`)
+  apply to it as to every kind: only those four fields reach the chat; the
+  patient's identifiers are removed from its title, place and notes before
+  anything reaches a model, the index or saved history; a record of any type whose title, place or notes name a
   sensitive test, condition or medicine stays out of the
   patient chat (the patient still reads it in their list, and clinicians and
   the staff chat still read it). The lists are the ones the clinicians' records
@@ -18008,41 +18029,43 @@ entries are all there are, and the staff list reads that record alone.
 
 ### Release order checks
 
-With the switch on by default there is no separate switch-on step: releasing
-this ehr-api image is what turns it on. Each check below must hold before the
-image is released to production.
+Releasing this ehr-api image turns nothing on: production has
+`PATIENT_ENTRIES_ENABLED` on `false` at the release. Switching on is a step of
+its own, the setting's Terraform input to `true`, applied by the owner. Each
+check below must hold before that.
 
 1. The owner signs the declaration that names 0185 and it is applied.
-2. Deploy order: the health website release whose two chat parsers accept the
-   kind `patient_entry` (health#442) is live in production before this ehr-api
-   image: the one that reads the answers and saved conversations
-   (`packages/contracts/src/stagingChat.ts`) and the one that reads a cited
-   source for the source viewer (`packages/contracts/src/novuPatientChat.ts`).
-   On the website's main (28 December 2026) neither knows that kind; the first
-   refuses it ("Record chat returned invalid sources."), so releasing this
-   image first makes every chat answer, and every saved conversation, that
-   cites a record a patient added unreadable, for the patient and for staff.
-   If the image must ship first, production sets
-   `PATIENT_ENTRIES_ENABLED=false` for ehr-api until the website is live.
+2. The health website release whose two chat parsers accept the kind
+   `patient_entry` (health#442) is live in production: the one that reads the
+   answers and saved conversations (`packages/contracts/src/stagingChat.ts`)
+   and the one that reads a cited source for the source viewer
+   (`packages/contracts/src/novuPatientChat.ts`). On the website's main (28
+   December 2026) neither knows that kind; the first refuses it ("Record chat
+   returned invalid sources."), so switching on first makes every chat answer,
+   and every saved conversation, that cites a record a patient added
+   unreadable, for the patient and for staff. For the same reason the website
+   may not go back to a release without health#442 while the records are on:
+   they are switched off first.
 3. The website reads `patientEntries` in the records answer as "text records
    are served", and offers photos and files only once that answer carries
    `patientEntryFiles: true` (section 60).
-4. On by default (the owner's decision of 4 Nov 2026, after legal approval).
-   `PATIENT_ENTRIES_ENABLED=false` for ehr-api switches it off again, which
-   hides the records everywhere and keeps them.
+4. `PATIENT_ENTRIES_ENABLED` on `false` for ehr-api switches the records off
+   again, which hides them everywhere and keeps them. In production the setting
+   is never taken away: without it the records are on.
 
 ## 59. Card links: a patient sends their card by email, opened with a one-time code (0186)
 
 Akos handover step 8 (the design and critique of 2026-11-04; the owner's
-answers of 2026-11-04, "all recommended"). On since the owner's decision of
-4 Nov 2026 after legal approval (NDPA, D13). 0186 is unsigned until the
-owner signs its declaration.
+answers of 2026-11-04, "all recommended"). Approved by the owner on 4 Nov 2026
+after legal approval (NDPA, D13). 0186 is unsigned until the owner signs its
+declaration.
 
-Switch: `CARD_LINKS_ENABLED` in identity-api, ehr-api and notification-api,
-a code default, `true` (on), as `PATIENT_SHARES_ENABLED`; production sets no
-key, but for identity-api's `false` until the gateway is live ("Switched on"
-below). `false` switches it off. Only `true` and `false` are accepted: with any
-other value (`FALSE`, `0`, an empty one) the service does not start.
+Switch: `CARD_LINKS_ENABLED` in identity-api, ehr-api and notification-api.
+Without it a service has card links on; `false` switches them off. Production
+always has it written on all three, through the Terraform inputs on `dev`:
+`false` at the release, `true` afterwards ("Switched on" below). Only `true`
+and `false` are accepted: with any other value (`FALSE`, `0`, an empty one) the
+service does not start.
 While it is `false` every route below answers a plain 404
 (`application/problem+json`, code `NOT_FOUND`) before authentication, CSRF,
 Turnstile, validation or audit; nothing is written or sent and the sweeper
@@ -18115,7 +18138,11 @@ or, when the link was not emailed, "Someone signed in to your Health ID tried
 to send your card to k•••@…. We couldn't email it, so nobody can open it.").
 It is a security notice, so it goes to the login's verified email whatever
 the notification settings are. A patient whose login has no verified email
-gets neither E8 nor E7; their list and Activity show every link.
+gets neither E8 nor E7; their list and Activity show every link. E8 waits at
+least 30 seconds after the link is made and goes with the next sweep after that
+(every `PATIENT_LIFECYCLE_SWEEP_SECONDS`, 60), so about 30 to 90 seconds after
+the link. By then the link's own email was accepted or refused, and E8 says
+which: that is read when E8 is sent, not when the link was made.
 
 | Status | Code | `detail` |
 |---|---|---|
@@ -18211,6 +18238,13 @@ the earlier view.
 | 429 | `CARD_SHARE_LOCKED` + `retryAfterSeconds` | Too many wrong codes. Try again in {n} minutes. (15 wrong tries on the link since it was last opened, over all its codes, so a new code does not start the count again: 1 hour; the patient is told). The lock stops new codes and new views; a view already open goes on until its 30 minutes end. |
 | 410 | `CARD_SHARE_ENDED` | This card is no longer shared. (also when 15 more wrong tries end the link; the patient is told once) |
 
+A code typed where the link has none that can be used is answered 410
+`CARD_SHARE_CODE_EXPIRED` each time and uses no try. The audit gets at most one
+row for it per link and hour (`identity.card-share.open.refused`, reason
+`no_live_code` or `code_expired`): the 60 minutes after that link's last such
+row, not a clock hour. Every wrong code is still written. The limits are
+counted on the link and the code, never from these rows.
+
 `GET /api/v1/card-share/view`, header `X-Card-View: <viewId>` → 200 the same
 body as verify, or 410 `CARD_SHARE_VIEW_ENDED` ("This card is no longer
 shared with you.") when the view is gone, timed out, closed, replaced or its
@@ -18246,14 +18280,17 @@ information, `healthProfile` is null and `importedHealthProfile` holds the
 same three from their old Health ID (null when they had none), `{ content:
 { blood_group, genotype, allergies }, updatedAt }`, each a string or null; from
 the first save on it is null. Allergies the old Health ID kept as a list are
-one text here; "Card and records" answers the list as it is stored, so the page
-has to read both. (The database admits the patient's whole health-information
-row to the read, and until the first save the whole old one; ehr-api is what
-selects these three.)
+one text here, without its blank items; "Card and records" answers the list as
+it is stored, so the page has to read both. Old allergies that are blank, or a
+list with nothing but blanks, are null in both. (The database admits the
+patient's whole health-information row to the read, and until the first save
+the whole old one; ehr-api is what selects these three.)
 "Card and records": completed visits (each with `importedPaperRecords`, as
 `GET /api/v1/ehr/me/records` gives it; the "Imported paper records" visit is
 listed only once it holds a signed note, as for the patient), signed or
-amended notes (current revision), the imported history (each record's
+amended notes (current revision; never a note of a visit entered in error,
+whatever the note's own status, by the read policies and by the query), the
+imported history (each record's
 `versions` holds its current version alone, the one `currentVersionId` names:
 a version that a newer one replaced is never shown to the person the card went
 to, by the read policy and by the query; the patient's own read and the
@@ -18264,7 +18301,7 @@ group, genotype and allergies on the card only while `healthProfile` is null),
 all six health-information fields, and the records the patient added, active
 ones only (the read policy and the query both take `status = 'active'`, so a
 record the patient removed is never shown). While `PATIENT_ENTRIES_ENABLED` is
-off (on by default, §58) `patientEntries` is `null`: not read, so the page says
+off (section 58) `patientEntries` is `null`: not read, so the page says
 that it could not show them and that this does not mean there are none; `[]` is
 an answer that the patient added none. Under "Card only" it is `[]` always, as
 every other list. Each added record's `documents` is `[]` always, also when the
@@ -18273,7 +18310,13 @@ them, so the page and the patient's check step say that they are not shown. The 
 reaches the AI, the search index, either chat's history or the chat source
 viewer, so #167's patient-chat rules are unaffected; it shows no diagnoses,
 prescriptions, lab results, vitals or documents. 410 `CARD_SHARE_VIEW_ENDED`
-otherwise. The read names the live view first (`ehr.card_share_view_context`,
+when the view is gone or its link ended. A fault of the service is never
+answered so: a database right it lacks (SQLSTATE 42501, for example after an
+older release's role bootstrap) is 500 `INTERNAL_ERROR` ("The service could not
+complete the request."), as any other fault, and is logged as an error
+(`event=card_share_right_missing code=42501` and the correlation id, no patient
+value). The page shows its own "try again" text on 500, not "no longer shared".
+The read names the live view first (`ehr.card_share_view_context`,
 which writes the audit row `ehr.card-share.records.read`); only then does the
 transaction turn read only for the reads. After the last one it checks the
 view again: one that ended meanwhile is 410, never part of a record.
@@ -18332,6 +18375,11 @@ have been sent, and a `card_ended` with one is shown without it. A website
 that does not know an action or an actor leaves the event out and still shows
 the list, so the order of the website's release and this one is free here.
 
+A page of Activity reads at most 2,000 audit rows. The refusals and failures of
+card links (wrong codes, codes asked for in vain, an email refused) are not
+among them, and never were entries, so nobody who holds a link can empty a
+page.
+
 0186 also gives the marks "discussed with the patient" (0180) their entries,
 two more actions with the usual keys and no other:
 
@@ -18365,18 +18413,38 @@ read policies `<table>_card_share_read` on eleven EHR tables are SELECT only
 and true only in a card-share transaction (`ehr.card_share_read_context`,
 which the EHR runtime may execute) whose digest names a live view; it is
 false whenever a patient, account, session, facility or membership is set.
-Retention: the address and the private label are erased when a link ends;
-network data after 30 days; the hint, the address's keyed hash and the keyed hash of
-the request (which covers the address and the label, for a repeated
-`Idempotency-Key`) 12 months after the end, or at once when the login is deleted
-(the hint also from the patient's card-link notices). No column holds a hash of
-the address or the label that can be made without the server's key. Half of the
-keyed hash of an address whose owner pressed "Stop these emails" is kept
-longer, on its own and without the address, because the stop works by it; it
-stays until that person asks for card emails again
-(`docs/MIGRATION_RUNBOOK.md`, "0186"). The suite is
+The two note policies also ask
+`ehr.note_visit_entered_in_error(encounter, patient, facility)`, which the EHR
+runtime may execute too: true or false for the patient of a live "Card and
+records" view, null for anybody else. A code's `key_version` is identity-api's
+`OTP_HMAC_KEY_VERSION`, a link's `recipient_key_version` is `NIN_KEY_VERSION`
+(`docs/SECRET_ROTATION_AND_BASELINE_READINESS.md`). The suite is
 `services/ehr-api/test/database/card-links.integration.sql`. 0186 has no down
 migration.
+
+### What is kept about the person a card went to, and for how long
+
+| What | Where | Until |
+|---|---|---|
+| their address and the patient's private label, encrypted together | the link | the link ends |
+| the masked address | the link, and the patient's card-link notices | 12 months after the link ended, or at once when the patient's login is deleted |
+| the keyed hash of the address, and of the request (address and label, for a repeated `Idempotency-Key`) | the link | the same |
+| a keyed hash of the network a code was asked for or a card opened from (its /24 or /48, never the address) | the code, the view | 30 days, or at once when the patient's login is deleted |
+| half of the address's keyed hash, once they pressed "Stop these emails" | a list of its own, without the address | they ask for card emails again (`docs/MIGRATION_RUNBOOK.md`, "0186"): the stop works by it |
+| network address, path without its query, browser | the gateway's access log, as for every request | as long as application logs are kept, 90 days ("P2-6") |
+
+No column holds a hash of the address or the label that can be made without the
+server's key. The general audit trail (`audit.events`), which is never cleaned,
+holds no network address and no browser for a request to
+`/api/v1/card-share/*`: identity-api and ehr-api leave both empty there, for an
+answered request and for a refused one (`audited-client.ts`, by the route that
+was matched, not by the address that was typed). A path below it that matches
+no route writes no audit row. Every other route keeps both.
+
+identity-api's sweep erases what is due. It stands still while its
+`CARD_LINKS_ENABLED` is `false`, and an identity-api image from before 0186 has
+none: then the same is run by hand every day (`docs/MIGRATION_RUNBOOK.md`,
+"0186", "Closing links by hand").
 
 ### Switched on (the owner's decision of 4 Nov 2026, after legal approval)
 
@@ -18387,24 +18455,22 @@ migration.
 2. The owner signs the release's one declaration (0185, 0186, 0187) and the
    files are applied, in that order, before these images run; an image on a
    database without 0186 needs `CARD_LINKS_ENABLED=false` until it is.
-3. notification-api and ehr-api ship before identity-api, or with it:
-   identity-api is the one that sends links. Behind an older
-   notification-api a link reads `not_sent` (nobody can open it), and behind
-   an older ehr-api an opened card shows no records.
-4. identity-api ships with `CARD_LINKS_ENABLED=false`, and the setting is
-   removed once the gateway that passes `/api/v1/card-share/*` on is live. This
-   is a fixed step of the release: the website's card pages are in the same
-   website release as the part that has to be live before ehr-api (section 58),
-   so they are live before the gateway, and behind today's gateway the patient's
-   own routes work while the receiver's answer 404: a card could be sent that
-   nobody can open. While identity-api keeps the setting, the list and
-   `availability` answer 404, the pages stay hidden and nobody is offered a card
-   to send. A website that does not know the Activity actions leaves them out
-   (above).
-5. After that no key is set: `CARD_LINKS_ENABLED` is on by default in
-   notification-api, ehr-api and identity-api. `CARD_LINKS_ENABLED=false`
-   switches a service off (identity-api first, then ehr-api, then
-   notification-api).
+3. All three services arrive with `CARD_LINKS_ENABLED=false`, which production
+   has before the release (section 58, "Release order"). While identity-api
+   has it on `false`, the list and `availability` answer 404, the pages stay
+   hidden and nobody is offered a card to send. A website that does not know
+   the Activity actions leaves them out (above).
+4. Once health#442 is live, the setting goes to `true` on ehr-api and
+   notification-api. They come first because identity-api is the one that sends
+   links: with notification-api off a link reads `not_sent` (nobody can open
+   it), and with ehr-api off an opened card shows no records.
+5. Once the gateway that passes `/api/v1/card-share/*` on is live, the setting
+   goes to `true` on identity-api, in an apply of its own. This is a fixed step:
+   behind the gateway of before, the patient's own routes work while the
+   receiver's answer 404, so a card could be sent that nobody can open.
+6. Switching off is the same input set to `false`: identity-api first, then
+   ehr-api and notification-api. The setting is never taken away in production,
+   since a service without it has card links on.
 
 ## 60. Photos and files on the records patients add (0187)
 
@@ -18414,11 +18480,12 @@ to 5 files on a record of any kind, a scan or X-ray (`imaging`) included. 0187
 is unsigned until the owner signs its declaration.
 
 Switch: `PATIENT_ENTRY_FILES_ENABLED` (ehr-api, **off by default**: only
-exactly `true` switches it on, `false` or no key is off, and with any other
-value ehr-api does not start). It stays off in production until patients'
-uploads have their written approval and the clinician's screen shows the files
-("Release order checks" below). Files are served only while
-`PATIENT_ENTRIES_ENABLED` is on too. Text records (section 58) are unaffected
+exactly `true` switches it on, `false` or no setting is off, and with any other
+value ehr-api does not start). Production has it written as `false`, through
+its Terraform input on `dev`, and it stays so until patients' uploads have
+their written approval and the clinician's screen shows the files ("Release
+order checks" below). Files are served only while `PATIENT_ENTRIES_ENABLED` is
+on too. Text records (section 58) are unaffected
 by it. While it is off:
 
 - the three routes below answer exactly as if not built: a plain 404
@@ -18657,14 +18724,15 @@ otherwise the ones the file was first written on.
 ### Release order checks
 
 Releasing this ehr-api image does not turn the files on: the switch is off by
-default, so the image may ship first. Each check below must hold before
-production sets `PATIENT_ENTRY_FILES_ENABLED=true` for ehr-api.
+default and `false` in production, so the image may ship first. Each check
+below must hold before the input of `PATIENT_ENTRY_FILES_ENABLED` is set to
+`true` for ehr-api.
 
 1. 0185 and 0187 are signed and applied (one declaration names both), and
    patients' uploads have their written approval.
 2. The health website release whose two chat parsers accept the kind
    `patient_entry_document` as well as `patient_entry` (section 58) is live in
-   production before this ehr-api image: `packages/contracts/src/stagingChat.ts`
+   production: `packages/contracts/src/stagingChat.ts`
    (answers and saved conversations) and
    `packages/contracts/src/novuPatientChat.ts` (the source viewer). On 28
    December 2026 health#442 accepts both kinds in both parsers; the
@@ -18728,6 +18796,9 @@ absent (a plain 404, code `NOT_FOUND`, or no key), except that an opened card's
 The switches: entries is `PATIENT_ENTRIES_ENABLED` (ehr-api, on), files is
 `PATIENT_ENTRY_FILES_ENABLED` (ehr-api, **off**; it needs entries too) and card
 links is `CARD_LINKS_ENABLED` (identity-api, ehr-api and notification-api, on).
+On and off are what a service does without the setting. In production all five
+are written, each `false` at the release; entries and card links go to `true`
+after it (section 58, "Release order").
 notification-api's four `notifications/card-share*` routes are for identity-api
 only.
 
@@ -18752,8 +18823,8 @@ An entry's `kind` is `visit`, `test`, `imaging`, `medicine`, `diagnosis`,
 is left out and the rest is shown; an inbox item of one is shown as "An update
 about your Health ID account". A chat answer is not
 like that: the website refuses a whole answer whose source kind it does not
-know, so it has to know `patient_entry` before ehr-api is released, and
-`patient_entry_document` before the files are switched on.
+know, so it has to know `patient_entry` before entries are switched on, and
+`patient_entry_document` before the files are.
 
 ### What an opened card holds of the record
 

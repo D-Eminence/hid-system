@@ -18,7 +18,7 @@ describe('patientEntriesEnabled', () => {
     resetEnvironmentForTests();
     delete process.env.PATIENT_ENTRIES_ENABLED;
     expect(() => patientEntriesEnabled()).not.toThrow();
-    // On unless switched off (the owner's decision of 4 Nov 2026, as PATIENT_SHARES_ENABLED: production sets no key).
+    // On unless switched off (the owner's decision of 4 Nov 2026), so a deployment that wants it off has to write 'false'.
     expect(patientEntriesEnabled()).toBe(true);
     process.env.PATIENT_ENTRIES_ENABLED = 'false';
     expect(patientEntriesEnabled()).toBe(false);

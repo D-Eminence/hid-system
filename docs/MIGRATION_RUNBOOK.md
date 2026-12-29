@@ -1323,50 +1323,92 @@ them would notice that one of those is missing. What keeps the whole order is th
 in number order, and the controller, which applies only when the pending files are exactly the declaration's names and
 hashes.
 
-**The release order.** The website goes before the services and the gateway after them, and one key, set before the
-release, keeps card links off until the gateway is live. The same order stands in `docs/INTERFACE_CONTRACT.md` sections 58 and 59 and belongs in
-health#442's own text.
-1. **The database.** 0178, 0179 to 0184 are live. Then 0185, 0186 and 0187 under one declaration, then the role
-   bootstrap with this release's `runtime-grants.sql`.
-2. **The website, health#442,** one release with all its parts, before step 4. It reads the kind `patient_entry` in chat
-   answers, saved conversations and the source viewer, which today's website refuses. Everything else in it stays hidden
-   until its backend answers: adding records, the card pages (`card_shares` is `true` in its production settings) and,
-   until their switch is on, the files. An older website leaves out Activity entries it does not know. If ehr-api has to
-   go first, see `PATIENT_ENTRIES_ENABLED` below.
-3. **notification-api**, which sends the four card link emails.
-4. **ehr-api**: the added records, their files (off), and what an opened card shows.
-5. **identity-api with `CARD_LINKS_ENABLED=false`.** This is a fixed step. Set the key before the release that ships the
-   image, so that the new version starts with it, and see that the running version has it before going on: a version
-   without the key serves the patient's own card routes (`/api/v1/identity/me/card-shares`) at once, they pass through
-   today's gateway, and the receiver's do not, so a patient could send a card nobody can open. The Activity entries do
-   not wait for the key.
-6. **The gateway**, whose new locations pass `/api/v1/card-share/*` on; today's answers 404 for them. Its configuration
-   changes, so the release rolls it out by itself, after the services, and cannot build it before the owner has approved
-   tying `security/gateway-runtime.vex.json` to the new file (the hash in it is the old file's).
-7. **`CARD_LINKS_ENABLED` is taken away from identity-api,** once the new gateway is live. From then on the card pages
-   show. Check it from outside: `GET /api/v1/card-share/availability` on the patient site answers 204. A 404 there while
+**The release order.** Production has all five settings on `false` before this release (hid-system `dev`,
+`infra/DEVOPS_HANDOVER.md`, "Records patients add and card links"). After it, `PATIENT_ENTRIES_ENABLED` and ehr-api's
+and notification-api's `CARD_LINKS_ENABLED` go to `true` once health#442 is live, then identity-api's
+`CARD_LINKS_ENABLED` once the new gateway is live. No setting is ever removed or changed by hand. The same order stands
+in `docs/INTERFACE_CONTRACT.md` sections 58 and 59 and belongs in health#442's own text.
+
+**Before the release: the settings.** The five are `CARD_LINKS_ENABLED` on identity-api, ehr-api and notification-api,
+and `PATIENT_ENTRIES_ENABLED` and `PATIENT_ENTRY_FILES_ENABLED` on ehr-api. Without its setting a service has the added
+records and card links on, so each one is always written, `"true"` or `"false"`, by Terraform on `dev`. This release needs
+the inputs for the three switches there, written as `false` explicitly, and the owner's apply of them, before it runs.
+Images from before this release do not know the settings and ignore them. The release keeps them: it copies the live task
+definition and changes the image only.
+- **Never by hand.** The release first compares the live settings of every service with the ones its index records. One
+  changed by hand stops it with `LIVE_BASELINE_DIFFERS_FROM_INDEX`, before anything has changed. An apply through
+  Terraform, as that document describes it, records its change in the index.
+- **One ordinary backend release after that apply and before this one.** It is the one to go back to ("Going back to an
+  earlier image" below).
+
+**The steps.** One run of the backend release does steps 1 and 3 to 6: it applies the three files, rolls the services out
+together and then the gateway. Nothing else fits in between.
+1. **The database.** 0178, 0179 to 0184 are live. Then 0185, 0186 and 0187 under one declaration. No role bootstrap is
+   part of the run, and none is needed for it: the files give the runtime roles the same grants. The next one uses this
+   release's `runtime-grants.sql`.
+2. **The website, health#442,** one release with all its parts, live before step 7. It cannot go between the database and
+   the services, because one run does both. It goes before that run or, since everything arrives switched off, after it.
+   It reads the kind `patient_entry` in chat answers, saved conversations and the source viewer, which the website before
+   it refuses. Everything else in it stays hidden until its backend answers: adding records, the card pages (`card_shares`
+   is `true` in its production settings) and the files. An older website leaves out Activity entries it does not know.
+3. **notification-api**, which sends the four card link emails. It arrives with `CARD_LINKS_ENABLED=false`.
+4. **ehr-api**: the added records, their files, and what an opened card shows. It arrives with its three settings on
+   `false`, so none of it is served yet.
+5. **identity-api with `CARD_LINKS_ENABLED=false`.** This is a fixed step. The setting is there before the new image
+   starts ("the settings" above). See that the running version has it before going on: the patient's own card routes
+   (`/api/v1/identity/me/card-shares`) answer 404, signed in or not. A version without the setting serves them at once,
+   they pass through the gateway of before, and the receiver's routes do not, so a patient could send a card nobody can
+   open. The Activity entries do not wait for the setting.
+6. **The gateway**, whose new locations pass `/api/v1/card-share/*` on; the one before answers 404 for them. Its
+   configuration changes, so the release rolls it out by itself, after the services, and cannot build it before the owner
+   has approved tying `security/gateway-runtime.vex.json` to the new file (the hash in it is the old file's).
+7. **The switches are set to `true`,** each through its Terraform input on `dev`, applied by the owner. Nothing is taken
+   away. There are two applies:
+   - once health#442 is live: `PATIENT_ENTRIES_ENABLED` on ehr-api, and `CARD_LINKS_ENABLED` on ehr-api and
+     notification-api;
+   - then, once the new gateway is live: `CARD_LINKS_ENABLED` on identity-api. From then on the card pages show.
+
+   `PATIENT_ENTRY_FILES_ENABLED` stays `false` ("The switches" below). Check the card links from outside:
+   `GET /api/v1/card-share/availability` on the patient site answers 204. A 404 there while
    `GET /api/v1/identity/me/card-shares` answers a signed-in patient means that the gateway does not pass the routes on:
-   set the key back to `false`.
+   set identity-api's input back to `false`.
 
 The release starts the rollout of every service together, waits for all of them and then rolls out the gateway, so for
-some minutes a new version can be live beside an old one. No mix shows anybody a record they may not see. Step 5's key
-also covers those minutes: without it, a new identity-api beside an old notification-api makes links that read `not_sent`
-and that nobody can open, and beside an old ehr-api an opened card shows no records.
-After a failed release the services go back to the previous images by themselves while the three files stay applied: the
-old images run on this schema, the added records and the links are kept and simply not shown.
+some minutes a new version can be live beside an old one. No mix shows anybody a record they may not see. The settings on
+`false` also cover those minutes: without them, a new identity-api beside an old notification-api makes links that read
+`not_sent` and that nobody can open, and beside an old ehr-api an opened card shows no records.
+After a failed release the services go back to their previous task definitions, image and settings, by themselves, while
+the three files stay applied: the old images run on this schema, and what the tables hold is kept and simply not shown.
 
-**The switches.** All three are read at start, from the service's environment; production sets no key today.
+**Going back to an earlier image.** Nothing has to be switched off for the older image: it runs on this schema as it is.
+But the release tool goes back to an earlier release only when every service's settings are the ones that release had.
+Otherwise it stops with `ROLLBACK_CONFIGURATION_NO_LONGER_COMPATIBLE`, before anything has changed. So:
+- **Between the release and step 7** there is nothing to set. All five settings are `false`, as they were at the ordinary
+  release before this one.
+- **After an apply of step 7,** a release from before it needs that apply's inputs set back to `false` first, and applied:
+  identity-api's `CARD_LINKS_ENABLED` first, then the others. A release from after the apply has the settings already, so
+  switching off would only stop the rollback.
+- **A release from before the settings were written** cannot be gone back to this way.
+- **The website** may not go back to a release without health#442 while the added records are on. Its chat reader refuses
+  a source it does not know, so an answer or saved conversation that cites an added record could not be opened. Switch
+  `PATIENT_ENTRIES_ENABLED` off first, then roll the website back.
+- **While identity-api is an older image,** nothing erases what card links hold: see "Closing links by hand" in "0186"
+  below.
 
-| Setting | Service | Without a key | What production sets |
+**The switches.** All three are read at start, from the service's environment. "Switched on" means that the Terraform
+input on `dev` is `true`, "switched off" that it is `false`, both applied by the owner.
+
+| Setting | Service | Without the setting | In production |
 |---|---|---|---|
-| `PATIENT_ENTRIES_ENABLED` | ehr-api | on | `false` when the website that reads `patient_entry` is not live before ehr-api, and removed once it is. Otherwise a chat answer or saved conversation that cites an added record cannot be read, by the patient or by staff. |
-| `CARD_LINKS_ENABLED` | identity-api, ehr-api, notification-api | on | `false` on identity-api from before its new image starts until the new gateway is live, then no key (steps 5 and 7). Nothing on ehr-api and notification-api. `false` on any of the three that has to run before 0186. |
-| `PATIENT_ENTRY_FILES_ENABLED` | ehr-api | **off** | nothing in this release. `true` only once all six hold: the written approval for patients' uploads; a live website whose two chat parsers accept `patient_entry_document`; a staff chart that shows that a record has files; a documents bucket whose CORS allows the PUT from the patient host; the clinical lead's yes to how a file's name and text keep it out of the patient's chat; and a website that says, on an opened card and before one is sent, that photos and files are not shown (`docs/INTERFACE_CONTRACT.md` section 60). |
+| `PATIENT_ENTRIES_ENABLED` | ehr-api | on | `false` at the release, `true` once the website that reads `patient_entry` is live (step 7). Switched on before that, a chat answer or saved conversation that cites an added record cannot be read, by the patient or by staff. |
+| `CARD_LINKS_ENABLED` | identity-api, ehr-api, notification-api | on | `false` on all three at the release. `true` on ehr-api and notification-api once health#442 is live, then on identity-api once the new gateway is live (step 7). Off in the other order, identity-api first. |
+| `PATIENT_ENTRY_FILES_ENABLED` | ehr-api | **off** | `false`, at this release and after it. `true` only once all six hold: the written approval for patients' uploads; a live website whose two chat parsers accept `patient_entry_document`; a staff chart that shows that a record has files; a documents bucket whose CORS allows the PUT from the patient host; the clinical lead's yes to how a file's name and text keep it out of the patient's chat; and a website that says, on an opened card and before one is sent, that photos and files are not shown (`docs/INTERFACE_CONTRACT.md` section 60). |
 
 Each takes `true` or `false` and nothing else. With any other value (`FALSE`, `0`, an empty one) the service does not
-start; it does not stay on, or off. To go back to the default, take the key away. The files also need
-`PATIENT_ENTRIES_ENABLED` on. While that one is off, an opened "Card and records" link says that the added records could
-not be shown, not that there are none.
+start; it does not stay on, or off. In production no setting is ever taken away: without them the added records and card
+links are on. An image that has to run before 0185 or 0186 (a test environment) needs `PATIENT_ENTRIES_ENABLED` or
+`CARD_LINKS_ENABLED` on `false`. The files also need `PATIENT_ENTRIES_ENABLED` on. While that one is off, an opened "Card
+and records" link says that the added records could not be shown, not that there are none.
 
 **Before signing: is the database the one this was measured on?** On production, read-only, as any role that may read
 the ledger:
@@ -1470,11 +1512,12 @@ records, files and sharing history and are kept.
 
 | File | Stop it | What stays | Taking the schema back |
 |---|---|---|---|
-| 0185 | `PATIENT_ENTRIES_ENABLED=false` on ehr-api (the files stop with it) | every record, removed ones too; back when it is switched on | only as a new migration the owner signs, the `patient_entry` index rows deleted first |
-| 0186 | `CARD_LINKS_ENABLED=false` on identity-api, then ehr-api, then notification-api | the links and their history; one still in date works again when it is switched on. The two Activity entries for 0180's marks do not depend on it | only as a new migration the owner signs. 0175's undo, should it ever run after 0186, takes its two merge kinds out of 0186's access log and does not put 0138's back |
-| 0187 | `PATIENT_ENTRY_FILES_ENABLED` removed, or set to `false`, on ehr-api | every file and its object in the bucket; files still waiting are on the scanner's list again when it is switched on | only as a new migration the owner signs, the `patient_entry_document` index rows deleted first |
+| 0185 | `PATIENT_ENTRIES_ENABLED` to `false` on ehr-api (the files stop with it) | every record, removed ones too; back when it is switched on | only as a new migration the owner signs, the `patient_entry` index rows deleted first |
+| 0186 | `CARD_LINKS_ENABLED` to `false` on identity-api, then on ehr-api and notification-api; then close the links by hand every day ("0186" below) | the links and their history; one still in date works again when it is switched on. The two Activity entries for 0180's marks do not depend on it | only as a new migration the owner signs. 0175's undo, should it ever run after 0186, takes its two merge kinds out of 0186's access log and does not put 0138's back |
+| 0187 | `PATIENT_ENTRY_FILES_ENABLED` to `false` on ehr-api | every file and its object in the bucket; files still waiting are on the scanner's list again when it is switched on | only as a new migration the owner signs, the `patient_entry_document` index rows deleted first |
 
-Turn the switch off before an image rollback of that service. Older images run on this schema as it is.
+Each is switched off through its Terraform input on `dev`. An older image ignores all of them, so none has to be off for
+its sake; what the release tool asks for is in "Going back to an earlier image" above.
 
 **Checking the order against PostgreSQL** (a disposable server, never production; what the unit test
 `scripts/dry-run-attempts.test.mjs` reads from the texts, shown on databases):
@@ -1506,15 +1549,18 @@ the CHECK both chat chunk tables share. Its header gives the details and the mea
   search, sign-up or profile write, or an autovacuum of one of the first three, makes it stop after 5 seconds with its
   busy refusal (55P03), nothing applied; at once when the same transaction already holds an earlier file's locks. The
   dry run tries again; the apply does not, so run the release again at a quieter time.
-- **Order.** 0185, then the website that reads the kind `patient_entry` in chat answers and in the source viewer
-  (health#442), then ehr-api: `PATIENT_ENTRIES_ENABLED` is on without a key, so that image goes live with the feature on.
-  Where
-  ehr-api has to ship before either of the others, set `PATIENT_ENTRIES_ENABLED=false` first and remove it after.
-- **Switching off,** or before an ehr-api image rollback: `PATIENT_ENTRIES_ENABLED=false`. The routes answer a plain
-  404, the records answer loses its three keys, neither chat reads the entries and an opened "Card and records" link
-  answers `patientEntries: null` (not read). The value has to be exactly `false`: with any other one but `true` ehr-api
-  does not start. Nothing is deleted; switched on
-  again, every active entry is back.
+- **Order.** 0185 and ehr-api's image, which arrives with `PATIENT_ENTRIES_ENABLED` on `false`; the website that reads the
+  kind `patient_entry` in chat answers and in the source viewer (health#442), before or after them; then the setting to
+  `true` ("Before 0185 to 0187", step 7). Without the setting ehr-api has the records on.
+- **A patient with very many added records.** The chats read them last and in one statement a read, within the read's 2,000
+  rows. Row-level security asks their read policy once a record (for a clinician a few milliseconds each). The limit of
+  30 a day keeps this small: 1,000 records take at least 34 days.
+- **Switching off:** `PATIENT_ENTRIES_ENABLED` to `false`, through its Terraform input. An older ehr-api image
+  ignores the setting; what the release tool asks for before a rollback is in "Going back to an earlier image" above. A
+  website rollback to a release without health#442 needs it off. The routes answer a plain 404, the records answer loses
+  its three keys, neither chat reads the entries and an opened "Card and records" link answers `patientEntries: null`
+  (not read). The value has to be exactly `false`: with any other one but `true` ehr-api does not start. Nothing is
+  deleted; switched on again, every active entry is back.
 - **Undo.** There is none to run: the entries are the patients' own records and are kept, removed ones included. The
   wider CHECK does not disturb an older image.
 
@@ -1537,7 +1583,8 @@ limits and Activity entries are in `docs/INTERFACE_CONTRACT.md` section 59. The 
   again.
 - **Runtime grants.** `runtime-grants.sql` carries 0186's block after 0185's. The role bootstrap revokes every runtime
   grant before it applies the file, so any earlier file alone after 0186 drops them, with the EHR runtime's EXECUTE on
-  the function that the new read policies of the eleven EHR tables call.
+  the two functions that the new read policies of the eleven EHR tables call (`ehr.card_share_read_context`, and for
+  notes `ehr.note_visit_entered_in_error`).
   - **After 0186, never run the role bootstrap of an older release,** also not after a failed release has brought the old
     images back. It runs its own runtime-roles suite, which knows none of the three files, so it reports "Runtime database
     roles provisioned and verified" while every read of visits, notes, imported history and reported health information
@@ -1561,26 +1608,63 @@ limits and Activity entries are in `docs/INTERFACE_CONTRACT.md` section 59. The 
   its busy refusal (55P03), nothing applied; at once when the same transaction already holds an earlier file's locks.
   The dry run tries again; the apply does not, so run the release at a quiet time. Once it has the locks it holds them
   for well under a second ("Before 0185 to 0187", the hold).
-- **Order.** 0185, then 0186, then notification-api, ehr-api and identity-api, the last one with
-  `CARD_LINKS_ENABLED=false`, then the gateway, then the key is taken away from identity-api ("Before 0185 to 0187", the
-  release order). The website's card pages are live before all this and show only once identity-api serves the routes.
-  Without a key the setting is on. Where an image has to run before 0186, set `CARD_LINKS_ENABLED=false` on it first and
-  remove it after.
+- **Order.** 0185, then 0186, then notification-api, ehr-api and identity-api, all three with `CARD_LINKS_ENABLED=false`,
+  then the gateway. Then the setting goes to `true`: on ehr-api and notification-api first, on identity-api last ("Before
+  0185 to 0187", step 7). The website's card pages show only once identity-api serves the routes. Without the setting a
+  service has card links on.
 - **What wrong codes do.** The tries are counted on the link, over all its codes: 15 since it was last opened lock it for
   an hour and tell the patient, 15 more end it. A new code does not start the count again.
+- **What the audit keeps of codes.** Every wrong code is a row (`identity.card-share.open.refused`, reason `wrong_code`).
+  A code typed where the link has none that can be used is at most one row per link and hour (reason `no_live_code` or
+  `code_expired`), so the number of rows does not say how often it was tried. `identity.card_shares.no_code_logged_at`
+  is the time of that link's last such row. None of these rows is read for a page of the patient's Activity.
+- **The patient's email about a new link** waits 30 seconds (`identity.card_share_patient_emails.next_attempt_at`), so a
+  row that is `pending` for a minute or two after a link was made is normal.
+- **An opened card answers 500** and ehr-api logs `event=card_share_right_missing code=42501`: a grant is missing.
+  `--verify-only` names it ("Runtime grants" above). "This card is no longer shared" (410) is never the sign of it.
 - **What is kept of an address.** The address and the private label go when the link ends. The masked address, the
   address's keyed hash and the keyed hash of the request go 12 months later, or at once when the login is deleted. "Stop
   these emails" works after that too: the link in the email carries half of the keyed hash itself, and that half is all
   that `identity.card_share_address_blocks` keeps. Every one of these hashes is made with identity-api's
   `OTP_HMAC_KEY_B64`, so nobody can find an address from the database alone. If that key is ever replaced, every
-  earlier link, code and stop is lost: a stopped address could get card emails again.
-- **Switching off,** or before an image rollback: `CARD_LINKS_ENABLED=false` on identity-api, then ehr-api, then
-  notification-api. Every route answers a plain 404 at once, no link can be opened and nothing is sent; the links and
-  their history stay, and a link still in date works again when switched on.
+  earlier link, code and stop is lost: a stopped address could get card emails again. The address and the label are
+  encrypted with the NIN encryption key (`NIN_ENCRYPTION_KEY_B64`): with a new one, no codes go out for links that are
+  still live. `docs/SECRET_ROTATION_AND_BASELINE_READINESS.md`, "The OTP HMAC key, the NIN encryption key and card links
+  (0186)", says what to check before either key is replaced.
+- **What is kept of a network.** The codes and the views of a link hold a keyed hash of the receiver's network for 30
+  days. `audit.events` holds no address and no browser for `/api/v1/card-share/*`: identity-api and ehr-api leave both
+  empty. The gateway's access log has both, for as long as application logs are kept (`docs/INTERFACE_CONTRACT.md`
+  section 59).
+- **Switching off:** `CARD_LINKS_ENABLED` to `false` on identity-api, then on ehr-api and notification-api, through the
+  Terraform inputs. Older images ignore the setting; what the release tool asks for before a rollback is in "Going back
+  to an earlier image" above. Every route answers a plain 404 at once, no link can be opened and nothing is sent; the
+  links and their history stay, and a link still in date works again when switched on. Nothing is erased by
+  itself any more: the next point.
+- **Closing links by hand.** identity-api closes the links whose time is up, about every minute, and that is what erases
+  the address and the private label. It does not do so while its `CARD_LINKS_ENABLED` is `false`, nor while it is an image
+  from before 0186. Then this is run once a day, with `psql`, as the role that owns the tables:
+
+  ```sql
+  begin;
+  select set_config('app.actor_subject', 'system:auth', true), set_config('app.correlation_id', '<ticket reference>', true);
+  select identity.close_expired_card_shares(200);
+  commit;
+  select count(*) as live from identity.card_shares where ended_at is null;
+  ```
+
+  The ticket reference has the form given in the next point. The answer counts what was done: `closed` (links),
+  `viewsEnded`, `codesEnded`, `networksErased` and `anonymised`. One call closes at most 200 links, so while `closed` is
+  200 it is run again at once. Run it every day until it closes none and `live` is 0. A link lives 7 days at most, so
+  that is about a week after the last one was sent. The same statement erases the keyed network hashes after 30 days and
+  the masked addresses 12 months after a link ended. So if card links stay off, go on daily until 30 days after they were
+  switched off, and then once a month until every link is anonymised (`select count(*) from identity.card_shares where
+  anonymised_at is null` is 0). Once identity-api runs again with the setting on `true`, it does all of this itself.
 - **Someone asks for card emails again** after "Stop these emails". Take the request only from the stopped mailbox
   itself and answer it there, since the stop belongs to whoever reads that mailbox. Ask for the reference (XXXX-XXXX)
   of any card email they still have, and never put the address in a ticket. Then, as the role that owns the tables,
-  see that the reference's masked address fits the mailbox that asks, and only then remove the stop:
+  see that the reference's masked address fits the mailbox that asks, and only then remove the stop. The ticket reference
+  has 8 to 128 characters: letters, digits, `.`, `_`, `:` and `-`, a letter or digit first (`HID-0258`; not `#258`). With
+  another one the audit row is refused (`events_correlation_id_check`) and nothing is removed:
 
   ```sql
   begin;
@@ -1623,11 +1707,13 @@ measurements; the routes are in `docs/INTERFACE_CONTRACT.md` section 60.
 - **Order.** 0185, 0187, then the website whose two chat parsers accept the kind `patient_entry_document` and whose staff
   chart shows that a record has files (on 29 December 2026 health#442 does both, at 55505980, and the website's main
   neither), then `PATIENT_ENTRY_FILES_ENABLED=true` on ehr-api, and only once all six conditions of "Before 0185 to 0187"
-  ("The switches") hold. The files are off without a key, so the ehr-api image itself may ship before all of this, and
-  before 0187.
+  ("The switches") hold. Production has the setting on `false`, and without one the files are off too, so the ehr-api
+  image itself may ship before all of this, and before 0187.
   The documents bucket's CORS has to allow the PUT from the patient host before the first upload.
 - **Role bootstrap.** Run it with this release's `runtime-grants.sql`. A file without 0187's block takes the runtime's
-  grants on the files away, and the bootstrap's own check then fails and names 0187's block: run it again with the
+  grants on the files away. Only this release's own check notices that: `bootstrap-database-roles.mjs --verify-only` fails
+  and names the block ("patient files: hid_ehr_runtime lacks SELECT on ehr.patient_entry_documents ..."). An older
+  release's bootstrap does not know 0187 and reports "provisioned and verified". Then run the bootstrap again with the
   right file.
 - **Files that do not confirm.** A patient's confirm answers 409 `PATIENT_DOCUMENT_UPLOAD_INCOMPLETE` when storage has
   no object for it, and when storage refuses ehr-api the read, because S3 can answer 403 for a missing object. No 5xx is
@@ -1635,10 +1721,12 @@ measurements; the routes are in `docs/INTERFACE_CONTRACT.md` section 60.
   Where ehr-api may list the bucket, `refused` is a permission fault. Where it may not, single ones are uploads that did
   not arrive; a run of them with no file confirmed in between means that ehr-api cannot read the bucket: check its
   object read and key permissions, not the patients' phones.
-- **Switching off,** or before an ehr-api image rollback: `PATIENT_ENTRY_FILES_ENABLED=false`. The three routes answer
+- **Switching off:** `PATIENT_ENTRY_FILES_ENABLED` to `false`, through its Terraform input. An older ehr-api
+  image ignores the setting; what the release tool asks for before a rollback is in "Going back to an earlier image"
+  above. The three routes answer
   a plain 404, the records carry no files and no `patientEntryFiles`, the chat reads none, and scan results for these
   files are answered as for an unknown key. Any value but `true` and `false` stops ehr-api from starting. Nothing is
   deleted; switched on again, every file is back and the scanner's
-  work list offers the ones still waiting. `PATIENT_ENTRIES_ENABLED=false` switches the files off as well.
+  work list offers the ones still waiting. `PATIENT_ENTRIES_ENABLED` on `false` switches the files off as well.
 - **Undo.** There is none to run: the files are the patients' own and are kept, a removed record's included, and so are
   the objects in the bucket. The wider CHECK and the new objects do not disturb an older image.

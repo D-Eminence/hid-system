@@ -56,9 +56,11 @@ associated credential value was found.
 **OTP HMAC key (`OTP_HMAC_KEY_B64`, `OTP_HMAC_KEY_VERSION`) and outreach claim codes (0120).** The OTP key
 also keys the claim codes of Health IDs created at an outreach with no contact; each claim row stores
 the OTP key version it was keyed with (`identity.outreach_health_id_claims.hmac_key_version`), and the
-claim flow verifies with that version's key. A new OTP key version may be introduced at any time, but an
-old version must stay available to identity-api (not retired) while any unclaimed, unexpired claim code
-was created under it: up to 180 days after the last such creation
+claim flow verifies with that version's key. **Before a new OTP key or a new NIN encryption key
+(`NIN_ENCRYPTION_KEY_B64`, `NIN_KEY_VERSION`), read the next paragraph too: card links need a check first.** For the
+claim codes alone a new OTP key version may be introduced at any time, but an old version must stay available to
+identity-api (not retired) while any unclaimed, unexpired claim code was created under it: up to 180 days after the
+last such creation
 (`select hmac_key_version, max(expires_at) from identity.outreach_health_id_claims where claimed_at is null
 and invalidated_at is null group by 1`). The claim row's unproven phone is encrypted under the contact
 key named by its `contact_key_version` (`signup-derived:<OTP_HMAC_KEY_VERSION>` or `NIN_KEY_VERSION`):
@@ -82,17 +84,18 @@ the database never holds them as they are. identity-api reads one OTP key, so fr
   `select key_version, max(expires_at) from identity.card_share_codes where consumed_at is null and invalidated_at is
   null group by 1`;
 - an address that asked for no more card emails is no longer recognised, and a stop link in an email already sent still
-  answers as if it had worked (204, as for every well-formed one) but stops nothing. A stop has to go on working, so while `select count(*) from identity.card_share_address_blocks where
-  removed_at is null` is not 0, the old key must stay available to identity-api for the stops, which needs a change to
-  identity-api first;
+  answers as if it had worked (204, as for every well-formed one) but stops nothing. A stop has to go on working, so
+  while `select count(*) from identity.card_share_address_blocks where removed_at is null` is not 0, the old key must
+  stay available to identity-api for the stops, which needs a change to identity-api first;
 - the daily limits per address start again.
 
-The receiver's address and the patient's private label are encrypted with the NIN encryption key; a live link names its
-version (`identity.card_shares.recipient_key_version`, `NIN_KEY_VERSION`; letters, digits and `.`, `_`, `:`, `-` only).
+The receiver's address and the patient's private label are encrypted with the NIN encryption key
+(`NIN_ENCRYPTION_KEY_B64`); a live link names its version (`identity.card_shares.recipient_key_version`, `NIN_KEY_VERSION`; letters, digits and `.`, `_`, `:`, `-` only).
 identity-api decrypts under its current version alone, so after a change no code can be sent for a link that is still
 live under the old one (503 `CARD_SHARE_UNAVAILABLE`) until it ends, and the patient's list shows its masked address
 alone (`select recipient_key_version, count(*), max(expires_at) from identity.card_shares where ended_at is null group
-by 1`). The tables' owner runs these queries; no service may read the tables.
+by 1`). The tables' owner runs these queries; no service may read the tables. How long each of these values is kept is
+in `docs/INTERFACE_CONTRACT.md` section 59 and `docs/MIGRATION_RUNBOOK.md`, "0186".
 
 Before an approved deployment, the release owner must confirm that retired
 Vercel and historical Supabase resources are no longer able to serve HID,

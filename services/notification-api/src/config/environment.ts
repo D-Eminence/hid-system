@@ -58,7 +58,8 @@ const schema = z.object({
   WEB_PUSH_VAPID_PRIVATE_KEY: optional,
   WEB_PUSH_SUBJECT: optional,
   // Card links (0186): a code default, on since the owner's decision of 4 Nov
-  // 2026 after legal approval (NDPA, D13). false switches it off: the four
+  // 2026 after legal approval (NDPA, D13), so production always has it
+  // written, true or false, by Terraform. false switches it off: the four
   // card-link email routes answer 404 and send nothing.
   CARD_LINKS_ENABLED: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
 }).superRefine((value, context) => {

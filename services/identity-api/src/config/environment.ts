@@ -210,10 +210,10 @@ const environmentSchema = z.object({
   // already scheduled still complete and their emails are still sent.
   ACCOUNT_DELETION_ENABLED: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
   // Card links (0186): a code default, on since the owner's decision of 4 Nov
-  // 2026 after legal approval (NDPA, D13); production's task definitions set
-  // no key. false switches it off: every card-link route answers 404 and the
-  // sweeper is idle. card-links.flag.ts reads the same variable without the
-  // whole schema.
+  // 2026 after legal approval (NDPA, D13), so production's task definitions
+  // always have it written, true or false, by Terraform. false switches it
+  // off: every card-link route answers 404 and the sweeper is idle.
+  // card-links.flag.ts reads the same variable without the whole schema.
   CARD_LINKS_ENABLED: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
   // Phone and computer notifications (B6, migration 0097): the VAPID public
   // key (87 base64url characters) and contact (mailto: or https:). Both plain
