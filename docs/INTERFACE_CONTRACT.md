@@ -17998,7 +17998,7 @@ With the switch on by default there is no separate switch-on step: releasing
 this ehr-api image is what turns it on. Each check below must hold before the
 image is released to production.
 
-1. The owner signs the 0185 declaration and it is applied.
+1. The owner signs the declaration that names 0185 and it is applied.
 2. Deploy order: the health website release whose two chat parsers accept the
    kind `patient_entry` (health#363) is live in production before this ehr-api
    image: the one that reads the answers and saved conversations
@@ -18362,10 +18362,12 @@ The website's contract: health main `BACKEND-NEEDS.md` section 1,
 to 5 files on a record of any kind, a scan or X-ray (`imaging`) included. 0187
 is unsigned until the owner signs its declaration.
 
-Switch: `PATIENT_ENTRY_FILES_ENABLED` (ehr-api, default `true`, the
-coordinator's decision of 4 Nov 2026; `false` switches it off). Files are
-served only while `PATIENT_ENTRIES_ENABLED` is on too. Text records (section
-58) are unaffected by it. While it is off:
+Switch: `PATIENT_ENTRY_FILES_ENABLED` (ehr-api, **off by default**: only
+exactly `true` switches it on). It stays off in production until patients'
+uploads have their written approval and the clinician's screen shows the files
+("Release order checks" below). Files are served only while
+`PATIENT_ENTRIES_ENABLED` is on too. Text records (section 58) are unaffected
+by it. While it is off:
 
 - the three routes below answer exactly as if not built: a plain 404
   (`application/problem+json`, code `NOT_FOUND`) before authentication, CSRF,
@@ -18595,12 +18597,12 @@ otherwise the ones the file was first written on.
 
 ### Release order checks
 
-With both switches on by default, releasing this ehr-api image is what turns
-the files on. Each check below must hold before the image is released to
-production.
+Releasing this ehr-api image does not turn the files on: the switch is off by
+default, so the image may ship first. Each check below must hold before
+production sets `PATIENT_ENTRY_FILES_ENABLED=true` for ehr-api.
 
-1. 0185 is signed and applied, then the owner signs the 0187 declaration and
-   it is applied.
+1. 0185 and 0187 are signed and applied (one declaration names both), and
+   patients' uploads have their written approval.
 2. The health website release whose two chat parsers accept the kind
    `patient_entry_document` as well as `patient_entry` (section 58) is live in
    production before this ehr-api image: `packages/contracts/src/stagingChat.ts`
@@ -18608,9 +18610,7 @@ production.
    `packages/contracts/src/novuPatientChat.ts` (the source viewer). On 28
    December 2026 health#442 (7273884d) accepts both kinds in both parsers; the
    website's main accepts neither yet. Without them, a chat answer or saved
-   conversation that cites a patient's file is refused as a whole. If the image must ship first, production sets
-   `PATIENT_ENTRY_FILES_ENABLED=false` for ehr-api until the website is live,
-   then removes the key.
+   conversation that cites a patient's file is refused as a whole.
 3. That website release's staff chart shows a record's files (the item's
    `documents`) under the record, each with the label "Added by the patient.
    Not checked by a health worker." and by its `scanStatus`, or at least says
@@ -18619,10 +18619,9 @@ production.
    staff section for these records, and the one health#363 and health#442 add
    reads the records' text only: a patient could add a photo of a result
    believing that the hospital sees it, while the clinician sees no sign of a
-   file. Until this is live too, production keeps
-   `PATIENT_ENTRY_FILES_ENABLED=false`.
+   file.
 4. The website's upload drawer is on its main already and waits for
-   `patientEntryFiles: true`, so the files appear with this image and not
-   before.
+   `patientEntryFiles: true`, so it appears when the switch is turned on and
+   not before.
 5. The documents bucket's CORS allows the PUT from the patient host (app.)
    and its staging and development hosts (infrastructure, not this change).

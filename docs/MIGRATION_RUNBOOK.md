@@ -1411,9 +1411,8 @@ measurements; the routes are in `docs/INTERFACE_CONTRACT.md` section 60.
   again at a quieter time.
 - **Order.** 0185, 0187, then the website whose two chat parsers accept the kind `patient_entry_document` (on 28
   December 2026 health#442 does, at 7273884d, and the website's main does not) and whose staff chart shows that a record has files,
-  then ehr-api: `PATIENT_ENTRY_FILES_ENABLED` is on unless it is exactly `false`, so that image goes live with the files
-  on. Where ehr-api has to ship before either of the others,
-  set `PATIENT_ENTRY_FILES_ENABLED=false` first and remove it after; the records themselves (0185) do not need it.
+  then `PATIENT_ENTRY_FILES_ENABLED=true` on ehr-api, and only once patients' uploads have their written approval. The
+  files are off unless it is exactly `true`, so the ehr-api image itself may ship before all of this, and before 0187.
   The documents bucket's CORS has to allow the PUT from the patient host before the first upload.
 - **Role bootstrap.** Run it with this release's `runtime-grants.sql`. A file without 0187's block takes the runtime's
   grants on the files away, and the bootstrap's own check then fails and names 0187's block: run it again with the

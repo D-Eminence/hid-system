@@ -29,8 +29,8 @@ it('reads and prepares only phi documents for the patient, and keeps the staff q
  await svc.read({correlationId:'synthetic-document'} as never);
  await svc.prepare({correlationId:'synthetic-document'} as never,new AbortController().signal);
  expect(query).toHaveBeenCalledTimes(2);
- // The photos and files the patient added (0187) are read too while PATIENT_ENTRY_FILES_ENABLED is on (the default).
- for(const [sql] of query.mock.calls){expect(sql).toBe(attachmentTextQuery('patient',true));expect(sql).toContain("d.classification='phi'");}
+ // The photos and files the patient added (0187) are not read: PATIENT_ENTRY_FILES_ENABLED is off by default.
+ for(const [sql] of query.mock.calls){expect(sql).toBe(attachmentTextQuery('patient'));expect(sql).toContain("d.classification='phi'");}
  expect(attachmentTextQuery('staff')).not.toContain('classification');
 });
 
@@ -47,12 +47,15 @@ describe('the photos and files patients add (0187)',()=>{
  it('labels a file as the patient provided it, machine read and not checked',()=>{
   expect(ATTACHMENT_PROVENANCE.patient_entry_document).toBe('Patient provided file; machine extracted, not clinician verified');
  });
- it('leaves the files out while PATIENT_ENTRY_FILES_ENABLED is off',async()=>{
-  process.env.PATIENT_ENTRY_FILES_ENABLED='false';
-  const query=jest.fn().mockResolvedValue({rows:[]});const transact=jest.fn(async(_a:unknown,_c:string,work:(client:unknown)=>Promise<unknown>)=>work({query}));
-  const svc=new PatientAttachmentTextService({withPatientTransaction:transact} as never,{authorizeSelf:jest.fn().mockResolvedValue({patientId:'patient-a'})} as never,{bucket:()=> 'owned-bucket'} as never);
-  await svc.read({correlationId:'synthetic-document'} as never);
-  expect(query.mock.calls[0]![0]).toBe(attachmentTextQuery('patient'));
+ it('reads the files only while PATIENT_ENTRY_FILES_ENABLED is exactly true',async()=>{
+  for(const [setting,expected] of [[undefined,attachmentTextQuery('patient')],['false',attachmentTextQuery('patient')],
+   ['true',attachmentTextQuery('patient',true)]] as const){
+   if(setting===undefined)delete process.env.PATIENT_ENTRY_FILES_ENABLED;else process.env.PATIENT_ENTRY_FILES_ENABLED=setting;
+   const query=jest.fn().mockResolvedValue({rows:[]});const transact=jest.fn(async(_a:unknown,_c:string,work:(client:unknown)=>Promise<unknown>)=>work({query}));
+   const svc=new PatientAttachmentTextService({withPatientTransaction:transact} as never,{authorizeSelf:jest.fn().mockResolvedValue({patientId:'patient-a'})} as never,{bucket:()=> 'owned-bucket'} as never);
+   await svc.read({correlationId:'synthetic-document'} as never);
+   expect(query.mock.calls[0]![0]).toBe(expected);
+  }
  });
  it('reads a clean file\'s text with the patient label',async()=>{
   const row={kind:'patient_entry_document',id:'file-p',source_created_at:new Date('2026-11-04T09:00:00Z'),object_version_id:'version-p',

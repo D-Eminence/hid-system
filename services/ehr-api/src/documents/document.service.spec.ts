@@ -416,6 +416,8 @@ describe('DocumentService: the scanner reaches the files patients add (0187)', (
   const notFound = () => Object.assign(new Error('Document not found'), { code: 'P0002' });
   const savedEntries = process.env.PATIENT_ENTRIES_ENABLED;
   const savedFiles = process.env.PATIENT_ENTRY_FILES_ENABLED;
+  // On in these tests; off is the default, and the last tests of this block are for it.
+  beforeEach(() => { process.env.PATIENT_ENTRY_FILES_ENABLED = 'true'; });
   afterEach(() => {
     for (const [name, value] of [['PATIENT_ENTRIES_ENABLED', savedEntries], ['PATIENT_ENTRY_FILES_ENABLED', savedFiles]] as const) {
       if (value === undefined) delete process.env[name]; else process.env[name] = value;
@@ -531,9 +533,9 @@ describe('DocumentService: the scanner reaches the files patients add (0187)', (
     expect(transactions).toEqual([['ehr.list_documents_awaiting_scan', 'ehr.list_patient_entry_documents_awaiting_scan']]);
   });
 
-  it.each([['PATIENT_ENTRY_FILES_ENABLED'], ['PATIENT_ENTRIES_ENABLED']])(
-    'with %s off, asks only the staff commands (this image then runs before 0187)', async (setting) => {
-      process.env[setting] = 'false';
+  it.each([['PATIENT_ENTRY_FILES_ENABLED', undefined], ['PATIENT_ENTRY_FILES_ENABLED', 'false'], ['PATIENT_ENTRIES_ENABLED', 'false']])(
+    'with %s %s, asks only the staff commands (this image then runs before 0187)', async (setting, value) => {
+      if (value === undefined) delete process.env[setting]; else process.env[setting] = value;
       const { service, transactions } = dispatchHarness({
         'ehr.resolve_document_scan_target': () => { throw notFound(); },
         'ehr.list_documents_awaiting_scan': () => [],

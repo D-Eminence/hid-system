@@ -144,6 +144,10 @@ const key = { 'idempotency-key': 'web-file-0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d'
 
 describe('The files\' routes while switched off', () => {
   it.each([
+    // Off is the default.
+    [{}, 'POST', intentPath, file],
+    [{}, 'POST', completePath, undefined],
+    [{}, 'GET', `patients/${PATIENT_ID}/patient-entries/${ENTRY_ID}/documents/${DOCUMENT_ID}/download`, undefined],
     [{ files: 'false' }, 'POST', intentPath, file],
     [{ files: 'false' }, 'POST', intentPath, { colour: 'blue' }],
     [{ files: 'false' }, 'POST', completePath, undefined],
@@ -166,16 +170,16 @@ describe('The files\' routes while switched off', () => {
     });
 
   it('leaves the text records\' routes served (PATIENT_ENTRY_FILES_ENABLED does not touch them)', async () => {
-    await start({ files: 'false' });
+    await start();
     transactionRows = [[{ outcome: 'withdrawn', entry_id: ENTRY_ID, entry_withdrawn_at: new Date('2026-11-02T10:00:00.000Z') }]];
     const removed = await call('POST', `me/patient-entries/${ENTRY_ID}/withdraw`);
     expect(removed.status).toBe(200);
   });
 });
 
-describe('The files\' routes while on (the default)', () => {
+describe('The files\' routes while on (PATIENT_ENTRY_FILES_ENABLED=true)', () => {
   it('answers a new upload link 201 with the staff shape, never cached', async () => {
-    await start();
+    await start({ files: 'true' });
     const answer = await call('POST', intentPath, file, key);
     expect(answer.status).toBe(201);
     expect(answer.headers['cache-control']).toBe('no-store');
@@ -185,7 +189,7 @@ describe('The files\' routes while on (the default)', () => {
   });
 
   it('answers a replay before the confirm 201 again (not 200), with a fresh link', async () => {
-    await start();
+    await start({ files: 'true' });
     transactionRows = [[intentRow('replayed')]];
     const answer = await call('POST', intentPath, file, key);
     expect(answer.status).toBe(201);
@@ -195,7 +199,7 @@ describe('The files\' routes while on (the default)', () => {
   });
 
   it('answers a replay after the confirm 409 PATIENT_DOCUMENT_ALREADY_UPLOADED with the document', async () => {
-    await start();
+    await start({ files: 'true' });
     transactionRows = [[intentRow('already_uploaded', { document_status: 'uploaded', document_scan_status: 'scan_started' })]];
     const answer = await call('POST', intentPath, file, key);
     expect(answer.status).toBe(409);
@@ -205,7 +209,7 @@ describe('The files\' routes while on (the default)', () => {
   });
 
   it('answers the 11th of the day 429 PATIENT_DOCUMENT_DAILY_LIMIT, the usual problem with Retry-After', async () => {
-    await start();
+    await start({ files: 'true' });
     transactionRows = [[intentRow('daily_limit', { document_id: null, retry_after_seconds: 7322 })]];
     const answer = await call('POST', intentPath, file, key);
     expect(answer.status).toBe(429);
@@ -216,14 +220,14 @@ describe('The files\' routes while on (the default)', () => {
   });
 
   it('answers the 6th on a record 409 PATIENT_DOCUMENT_ENTRY_LIMIT and a removed record 404 PATIENT_ENTRY_NOT_FOUND', async () => {
-    await start();
+    await start({ files: 'true' });
     transactionRows = [[intentRow('entry_full', { document_id: null })], [intentRow('entry_not_found', { document_id: null })]];
     expect((await call('POST', intentPath, file, key)).body).toMatchObject({ status: 409, code: 'PATIENT_DOCUMENT_ENTRY_LIMIT' });
     expect((await call('POST', intentPath, file, key)).body).toMatchObject({ status: 404, code: 'PATIENT_ENTRY_NOT_FOUND' });
   });
 
   it('refuses a member the server sets (the patient, classification, retention) with 400 before Identity', async () => {
-    await start();
+    await start({ files: 'true' });
     for (const extra of [{ patientId: PATIENT_ID }, { classification: 'phi' }, { retentionClass: 'clinical-record' }]) {
       const answer = await call('POST', intentPath, { ...file, ...extra }, key);
       expect([answer.status, answer.body.code]).toEqual([400, 'VALIDATION_FAILED']);
@@ -235,7 +239,7 @@ describe('The files\' routes while on (the default)', () => {
   });
 
   it('confirms with no body and answers 200 with the document; a type mismatch 409 PATIENT_DOCUMENT_TYPE_MISMATCH', async () => {
-    await start();
+    await start({ files: 'true' });
     const stored = { id: DOCUMENT_ID, status: 'initiated', scan_status: 'pending', storage_bucket: BUCKET, storage_key: KEY,
       object_version_id: null, declared_media_type: 'image/jpeg', detected_media_type: null, size_bytes: '2048',
       sha256_hex: SHA, original_file_name: 'malaria-test.jpg' };
@@ -250,7 +254,7 @@ describe('The files\' routes while on (the default)', () => {
   });
 
   it('keeps the staff download from a patient session', async () => {
-    await start();
+    await start({ files: 'true' });
     const staff = await call('GET', `patients/${PATIENT_ID}/patient-entries/${ENTRY_ID}/documents/${DOCUMENT_ID}/download`,
       undefined, { 'x-facility-id': '30000000-0000-4000-8000-000000000001', 'x-purpose-of-use': 'direct-care' });
     expect(staff.status).toBe(403);

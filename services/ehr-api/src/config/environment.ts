@@ -156,11 +156,11 @@ const environmentSchema = z
     // Card links (0186): a code default, on since the owner's decision of 4 Nov 2026 after legal approval (NDPA,
     // D13). false switches it off: GET card-share/records answers a plain 404.
     CARD_LINKS_ENABLED: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
-    // Photos and files on those records (0187), their own switch (coordinator, 4 Nov 2026), on by default: off answers
-    // the upload routes' plain 404, leaves documents empty and the records answer's patientEntryFiles flag out, and no
-    // chat reads the files. Text entries are unaffected. This image needs 0187 applied, or 'false', and the website whose
-    // chat reads the kind patient_entry_document live first (INTERFACE_CONTRACT.md section 60).
-    PATIENT_ENTRY_FILES_ENABLED: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
+    // Photos and files on those records (0187), their own switch (4 Nov 2026), OFF by default (28 Dec 2026): patients'
+    // uploads wait for the written approval. Off answers the upload routes' plain 404, leaves documents empty and the
+    // records answer's patientEntryFiles flag out, and no chat reads the files. Text entries are unaffected. 'true' needs
+    // 0187 applied, that approval, and the website that reads the files live first (INTERFACE_CONTRACT.md section 60).
+    PATIENT_ENTRY_FILES_ENABLED: booleanString,
   })
   .superRefine((environment, context) => {
     if (environment.AI_ENABLED) {

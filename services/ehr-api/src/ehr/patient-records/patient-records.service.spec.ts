@@ -130,7 +130,7 @@ describe('Owning EHR patient and emergency read boundary', () => {
 
     it('lists each record\'s confirmed files and says uploads are served (patientEntryFiles: true) while on', async () => {
       mockEntriesEnabled = true;
-      delete process.env.PATIENT_ENTRY_FILES_ENABLED;
+      process.env.PATIENT_ENTRY_FILES_ENABLED = 'true';
       const { service, query } = setup();
       query.mockImplementation(answers);
       const value = await service.self(request) as Record<string, unknown>;
@@ -141,9 +141,11 @@ describe('Owning EHR patient and emergency read boundary', () => {
         createdAt: '2026-11-04T09:01:00.000Z' }]);
     });
 
-    it('leaves the flag out, every documents list empty and the files unread while PATIENT_ENTRY_FILES_ENABLED is off', async () => {
+    it.each([[undefined], ['false']])('leaves the flag out, every documents list empty and the files unread while '
+      + 'PATIENT_ENTRY_FILES_ENABLED is off (%s; off is the default)', async (setting) => {
       mockEntriesEnabled = true;
-      process.env.PATIENT_ENTRY_FILES_ENABLED = 'false';
+      if (setting === undefined) delete process.env.PATIENT_ENTRY_FILES_ENABLED;
+      else process.env.PATIENT_ENTRY_FILES_ENABLED = setting;
       const { service, query } = setup();
       query.mockImplementation(answers);
       const value = await service.self(request) as Record<string, unknown>;
