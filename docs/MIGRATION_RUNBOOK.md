@@ -989,6 +989,8 @@ another medicine's does not release it); on a bill the patient or the referring 
   bill that says "Referred patient". When the test is sent again there is a second charge. Note the bill number and ask
   an administrator or a billing officer to take the first charge off (`POST .../lines/:lineId/cancel`); nobody else can,
   and nothing tells them.
+- A test that is sent again because the sample was lost or could not be used is the same test, and must not cost a second
+  time: have one of the two charges taken off.
 - The payer stays when the last test it referred is taken off a bill that has other lines. A billing officer, the front
   desk, a cashier, a pharmacist or the lab can then set it back to the patient while nothing is paid; an administrator
   cannot. Whether this should happen by itself is an open question for the owner.
