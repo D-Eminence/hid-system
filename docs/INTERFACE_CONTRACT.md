@@ -8462,10 +8462,12 @@ after the last number is read with the name and without it ("Ciprofloxacin 500
 mg bd x 5/7 for typhoid"), as is all that follows a route or a time with a
 slash after a dose ("Soluble insulin 10 units S/C tds premeals"). Words that
 start with a direction are a note, not a medicine ("od R/V 2/52"), unless a
-form stands before what is left or a strength beside it ("tds Tab Zinc 20 mg").
-A form or a device names no medicine beside one ("100 IU/ml pen"). The fluid a medicine is given in is no part of its
-name and no order of its own ("Oxytocin 20 units in 1 L N/S", "Quinine 600 mg
-D/W"); any other fluid is ("IVF N/S 1 L alternate with D/S 1 L"). So is a fluid
+form or a word such as "then" or "add" stands before what is left, or a strength
+beside it ("tds Tab Zinc 20 mg", "bd then Cefuroxime"). A form or a device names
+no medicine beside one ("100 IU/ml pen"), but "Pen V", "Pen G" and "X-pen" are
+names. The fluid a medicine is given in is no part of its name and no order of
+its own ("Oxytocin 20 units in 1 L N/S", "Quinine 600 mg D/W"); any other fluid
+is ("IVF N/S 1 L alternate with D/S 1 L"). So is a fluid
 that something is added to ("N/S 1 L + 40 units oxytocin" is both), but up to
 100 ml added to a medicine only dilutes it ("Neb Salbutamol 2.5 mg + 2 ml
 N/S"). N/S, D/S, D/W and R/L are read as fluids, also without the slash beside

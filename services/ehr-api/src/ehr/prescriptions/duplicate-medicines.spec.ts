@@ -496,6 +496,19 @@ describe('the medicine name (ORD-10 phase 1)', () => {
     ['Tab Amoxicillin 500mg tds Tab Zinc 20mg od', 'Zinc 20mg'],
     ['Azithromycin 500mg od, 1g Paracetamol tds', 'Paracetamol 500mg'],
     ['Rx: Pen V 500mg qds x 5/7 new', 'Pen V 250mg'],
+    // "Pen V", "Pen G" and "X-pen" wherever they stand, though a pen is also a device.
+    ['Metronidazole 400mg + Pen V 500mg', 'Pen V 500mg'],
+    ['Folic acid 5mg od, Paludrine 100mg od, Pen V 125mg bd', 'Pen V 125mg bd'],
+    ['IV Gentamicin 80mg tds + IV X pen 2MU 6hrly', 'IV X-pen 5MU'],
+    ['Pen V for SCD prophylaxis', 'Pen V 250mg'],
+    // A medicine after a direction, or after the times of another.
+    ['Give 1g PO Paracetamol 8hrly', 'Paracetamol 500mg'],
+    ['Take 1 od Amlodipine x 1/12', 'Amlodipine 10mg'],
+    ['IV Ceftriaxone 1g bd x 48hrs then Cefuroxime bd x 5/7', 'Cefuroxime 500mg'],
+    ['IV Artesunate 120mg then Coartem 80/480 bd x 3/7', 'Coartem 80/480'],
+    ['Amlodipine 10mg od, add Lisinopril', 'Lisinopril 10mg'],
+    ['Amoxicillin 500mg tds Syrup Paracetamol tds x 5/7', 'Syrup Paracetamol 5ml'],
+    ['Vitamin A/C/E', 'Vitamin A 200000iu'],
   ])('%s against a current %s is the same medicine, whatever the directions', (display, current) => {
     expect(matchKind({ medicationDisplay: display }, free(current))).toBe('name');
     expect(matchKind({ medicationDisplay: current }, free(display))).toBe('name');
@@ -672,6 +685,14 @@ describe('the medicine name (ORD-10 phase 1)', () => {
     ['Vaccine for HPV', 'Vaccine for rabies'],
     ['Tab PCM 1g tdsx3/7', 'Tab Vit C 100mg tdsx3/7'],
     ['Tab Paracetamol 1g t/d/s', 'Tab Vitamin C 100mg t/d/s'],
+    // Only the direction before a route with a slash is the same.
+    ['Give 1g I/V Ceftriaxone stat', 'Give 500mg I/V Metronidazole 8hrly'],
+    ['Stat 10mg I/M Haloperidol', 'Stat 25mg I/M Promethazine'],
+    ['Take 1 tab p/o bd Amlodipine 5mg', 'Take 1 tab p/o od Losartan 50mg'],
+    // A device for a medicine is not that medicine.
+    ['Spacer for salbutamol inhaler', 'Salbutamol inhaler 2 puffs prn'],
+    ['Syringe 5ml for Ceftriaxone', 'Ceftriaxone 1g'],
+    ['Pen V 250mg', 'X-pen 5MU'],
   ])('%s against a current %s is another medicine: only directions, a form or a maker are shared', (display, current) => {
     expect(matchKind({ medicationDisplay: display }, free(current))).toBeUndefined();
     expect(matchKind({ medicationDisplay: current }, free(display))).toBeUndefined();

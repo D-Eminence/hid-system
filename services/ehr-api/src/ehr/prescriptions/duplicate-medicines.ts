@@ -277,7 +277,7 @@ const NOT_A_MEDICINE_ALONE = new Set([
 
 /** Short names staff write in a combination, which the 5-letter rule would leave out ("inh" is not one alone: it is also an inhaler). */
 const SHORT_NAMES = new Set(['ors', 'azt', 'tdf', 'taf', 'ftc', 'abc', 'dtg', 'efv', 'nvp', 'lpv', 'atv', 'rtv', 'drv', 'rif',
-  'pza', 'emb', 'hctz', 'hct', 'pcm', 'asa', 'iron']);
+  'pza', 'emb', 'hctz', 'hct', 'pcm', 'asa', 'iron', 'penv', 'peng', 'xpen']);
 
 /** Names that count only beside another: the child's zinc with ORS ("Zinc-oxide" is a salt), and "inh" with a TB medicine. */
 const BESIDE: Readonly<Record<string, readonly string[]>> = { zinc: ['ors'],
@@ -397,7 +397,7 @@ function withoutDirections(name: string): string {
   // After a form it is what the form is for ("Powder for injection ceftriaxone"), and a vaccine is named by it.
   const [form, use] = name.split(/ for (.*)/);
   if (use && /^(?:vaccines?|vitamins|supplements?|lozenges|mist)$/.test(form!)) return name;
-  const words = (use && formOnly(form!) ? use : name.replace(/(?:^| )for(?: .*)?$/, '')).split(' ').filter(Boolean);
+  const words = (use && /^(?:dry )?(?:powder|granules|liquid)$/.test(form!) ? use : name.replace(/(?:^| )for(?: .*)?$/, '')).split(' ').filter(Boolean);
   if (words.length === 0) return '';
   let end = words.length;
   const direction = (at: number): boolean => {
@@ -517,7 +517,10 @@ const BOTH_SIDES = /\b(?:r\/l|l\/r)(?=\s*(?:ears?|knees?|legs?|foot|feet|arms?|h
 const SHORT_AFTER_A_DOSE = /(?<=[0-9][^0-9/+&,;]*)\b(?:i\/[vm]|p\/[orv]|s\/[cl]|[ob]\/d|c\/s|[rlb]\/e)\b[\s\S]*$/i;
 
 /** A unit of strength or volume. */
-const UNIT = '(?:mgs?|gm?s?|mcgs?|iu|u|units?|mls?|mmols?|meq|%)';
+const UNIT = '(?:mgs?|gm?s?|mcgs?|iu|mu|u|units?|mls?|mmols?|meq|%)';
+/** A form typed before a name, and the words that start an order in the middle of a line. */
+const A_FORM = '\\b(?:tab(?:let)?s?|cap(?:sule)?s?|syr(?:up)?|susp(?:ension)?|inj(?:ection)?|iv|im|oral|gutt|neb|supp)\\b';
+const ORDERS = '(?:\\b(?:then|start|commence|continue|cont|give|take|add|stat|po|pr|pv|sl)\\b|[a-z]\\.\\s)';
 
 /** What follows the last number that stands alone, which "b4" and "D6" don't. */
 const AFTER_A_NUMBER = /(?<=(?:^|[^a-zà-ɏµ0-9.,/])[0-9]+(?:[.,/][0-9]+)*)(?![0-9.,/]*[0-9])(?:[^0-9]|(?<=[a-zà-ɏµ][0-9]*)[0-9])*$/;
@@ -531,8 +534,10 @@ function oneWayOfWriting(written: string): string {
     .replace(/\b(vitamin b)[\s.-]+(6|12)\b(?!\s*(?:tab|cap|h))/gi, '$1$2').replace(/\b(vitamin b)[\s.-]+([1-3])(?=\s+[0-9]+\s*m)/gi, '$1$2')
     // "Vit B 6 tab" may be B6, or six tablets of B: it counts as both.
     .replace(/\b(vitamin b)[\s.-]+(1|2|3|6|12)\b/gi, '$1$2 / $1 ')
+    // "Pen V", "Pen G" and "X-pen" are one word, or V, G and X would be left out and a pen is also a device.
+    .replace(/\bpen[\s.-]*(?:vk?\b|(g)\b)/gi, (_, g?: string) => (g ? 'peng' : 'penv')).replace(/\bx[\s.-]*pen\b/gi, 'xpen')
     // Routes and times: "s/c", "I/V", "o/d", "q8h". Sides: "R/E", "R/L eye". "T T" is tetanus toxoid (TT).
-    .replace(/\b(?:i\/[vm]|p\/[orv]|s\/[cl]|[ob]\/d|t\/d\/s|[ap]\/c|c\/s|r\/v)\b/gi, (short) => short.replace(/\//g, ''))
+    .replace(/\b(?:i\/[vm]|p\/[orv]|s\/[cl]|[ob]\/d|t\/d\/s|(?<!\bvitamins? )[ap]\/c|c\/s|r\/v)\b/gi, (short) => short.replace(/\//g, ''))
     .replace(/\b(od|bd|tds|qds|hrly)(?=x[0-9])/gi, '$1 ')
     .replace(EYE_LINE.test(written) ? /\b(?:[rlb]\/e|r\/l|l\/r)\b/gi : /\b[rlb]\/e\b/gi, ' eye ').replace(BOTH_SIDES, ' ')
     .replace(/\/m²/g, '/m2').replace(/\bt\.?\s*t\b/gi, 'tt').replace(WASH, '$1wash').replace(/\bm\s*&\s*b\b/gi, 'mandb')
@@ -563,7 +568,7 @@ function together(words: string): string[] {
  */
 function namesIn(written: string): string[] {
   const beforeShort = written.replace(SHORT_AFTER_A_DOSE, '');
-  return [...namesOf(written), ...(beforeShort === written ? [] : namesOf(beforeShort))];
+  return [...namesOf(written), ...(beforeShort === written ? [] : namesOf(beforeShort).filter((name) => withoutDirections(name) !== ''))];
 }
 
 function namesOf(written: string): string[] {
@@ -577,13 +582,18 @@ function namesOf(written: string): string[] {
   const names = [...together(display), ...withoutNote, ...hyphenatedMedicines(display), ...(oneWord === text ? [] : together(oneWord)), ...fluids,
     ...(text.match(LAMIVUDINE) ? ['lamivudine'] : []), ...(B_COMPLEX.test(text) ? ['b complex'] : [])];
   if (!LOCAL_USE.test(display)) names.push(...names.flatMap((name) => FLUID_ALONE.get(withoutDirections(name)) ?? []));
-  const first = (name: string) => names[0]!.startsWith(name);
+  const start = names.find((name) => withoutDirections(name) !== '') ?? '';
+  const first = (name: string) => start.startsWith(name);
   const medicines = names.map((name) => [name, withoutDirections(name)] as const)
     .filter(([name, bare]) => bare !== '' && (first(name) || !formOnly(bare)));
   // What follows "od" or "tds" is mostly a note ("od R/V 2/52", "bd till 36 weeks"): it is a medicine's name at the start of the
-  // line, or with a form before it or a strength beside it.
-  const named = (name: string, bare: string) => name.startsWith(bare) || first(name)
-    || new RegExp(`(?:^|\\n|\\b(?:tabs?|caps?|syr|susp|inj|iv|im|gutt|neb|supp)\\b|[0-9]\\s*${UNIT})\\W*${bare}\\b|\\b${bare}\\b[^0-9]{0,15}[0-9.,]+\\s*${UNIT}`).test(text);
+  // line, or with a form before it or a strength beside it, or after "then", "give" and the like.
+  const named = (name: string, bare: string) => {
+    if (name.startsWith(bare) || first(name)) return true;
+    const typed = bare.replace(/ /g, '\\W+');
+    return new RegExp(`(?:^|\\n|${A_FORM}|[0-9]\\s*${UNIT})\\W*${typed}\\b|\\b${typed}\\b[^0-9]{0,15}(?:[0-9.,/]+\\s*${UNIT}|[0-9]+/[0-9]{3})`).test(text)
+      || (namesAMedicine(bare) && new RegExp(`${ORDERS}\\W*${typed}\\b`).test(text));
+  };
   return medicines.length === 0 ? names : medicines.flatMap(([name, bare]) => (named(name, bare) ? [name, bare] : [name]));
 }
 
