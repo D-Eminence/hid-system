@@ -945,7 +945,7 @@ test('0185\'s two busy refusals, read from the file, name the four tables and ar
     assert.equal(isBusyRefusal(new MigrationFileError('0116_outreach_retention.sql',
       databaseError('55P03', message))), false);
   }
-  for (const refusal of ['0185: already applied', '0185: 0001-0184 must be applied first']) {
+  for (const refusal of ['0185: already applied', '0185: 0001-0108 and 0175 must be applied first']) {
     assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55000', refusal))), false, refusal);
   }
   const sql = await readFile(path.join(scripts, '../database/migrations', file), 'utf8');
@@ -973,10 +973,13 @@ test('0186\'s two busy refusals, read from the file, name the tables and are ret
   const file = '0186_card_links.sql';
   const refusals = await busyRefusalsOf(file);
   const tables = 'auth.accounts, identity.patients, audit.events, notification.inbox_items or an EHR record table';
+  // Once 0185 is in, the release's declaration (it names 0185 to 0187) no longer fits: each refusal says what to sign.
+  const declaration = 'if 0185 is already applied, a new declaration naming 0186, 0187 and runtime-grants.sql must be '
+    + 'signed before the release is run again';
   assert.deepEqual(refusals, [
-    `0186: ${tables} is busy, and this transaction already holds an earlier migration's locks, so it does not wait; `
-      + `nothing applied; ${tail}`,
-    `0186: ${tables} stayed busy for 5 seconds; nothing applied; ${tail}`,
+    `0186: ${declaration}; ${tables} is busy, and this transaction already holds an earlier migration's locks, `
+      + `so it does not wait; nothing applied; ${tail}`,
+    `0186: ${declaration}; ${tables} stayed busy for 5 seconds; nothing applied; ${tail}`,
   ]);
   for (const message of refusals) {
     assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55P03', message))), true, message);
@@ -984,7 +987,7 @@ test('0186\'s two busy refusals, read from the file, name the tables and are ret
     assert.equal(isBusyRefusal(new MigrationFileError('0118_outreach_screening.sql',
       databaseError('55P03', message))), false);
   }
-  for (const refusal of ['0186: already applied', '0186: 0001-0185 must be applied first']) {
+  for (const refusal of ['0186: already applied', '0186: 0001-0145 and 0185 must be applied first']) {
     assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55000', refusal))), false, refusal);
   }
   const sql = await readFile(path.join(scripts, '../database/migrations', file), 'utf8');
@@ -1018,10 +1021,13 @@ test('0187\'s two busy refusals, read from the file, name the eight tables and a
   const refusals = await busyRefusalsOf(file);
   const tables = 'ehr.patient_evidence_chunks, ehr.staff_evidence_chunks, identity.patients, ehr.patient_entries, '
     + 'audit.events, ehr.patient_attachment_extractions, auth.roles or auth.role_permissions';
+  // Once 0186 is in, only 0187 is left of what the release's declaration names.
+  const declaration = 'if 0186 is already applied, a new declaration naming 0187 and runtime-grants.sql must be signed '
+    + 'before the release is run again';
   assert.deepEqual(refusals, [
-    `0187: ${tables} is busy, and this transaction already holds an earlier migration's locks, so it does not wait; `
-      + `nothing applied; ${tail}`,
-    `0187: ${tables} stayed busy for 5 seconds; nothing applied; ${tail}`,
+    `0187: ${declaration}; ${tables} is busy, and this transaction already holds an earlier migration's locks, `
+      + `so it does not wait; nothing applied; ${tail}`,
+    `0187: ${declaration}; ${tables} stayed busy for 5 seconds; nothing applied; ${tail}`,
   ]);
   for (const message of refusals) {
     assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55P03', message))), true, message);
@@ -1029,7 +1035,7 @@ test('0187\'s two busy refusals, read from the file, name the eight tables and a
     assert.equal(isBusyRefusal(new MigrationFileError('0117_recorded_allergies.sql',
       databaseError('55P03', message))), false);
   }
-  for (const refusal of ['0187: already applied', '0187: 0001-0185 must be applied first']) {
+  for (const refusal of ['0187: already applied', '0187: 0001-0108 and 0185 must be applied first']) {
     assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55000', refusal))), false, refusal);
   }
   const sql = await readFile(path.join(scripts, '../database/migrations', file), 'utf8');
@@ -1047,6 +1053,36 @@ test('0187\'s two busy refusals, read from the file, name the eight tables and a
   for (const change of ['create table ', 'create function ehr.', 'create view ', 'create trigger ', 'alter table ',
     'pg_get_constraintdef(', 'pg_get_triggerdef(', 'pg_get_indexdef(', 'from auth.roles ']) {
     assert.ok(handler < code.indexOf(change), `${change.trim()} after the locks`);
+  }
+});
+
+// Each of the three asks for the files whose objects it uses and for no other (coordinator, #258, 25 November 2026): 0185
+// for 0175's consent check, 0186 and 0187 for 0185, and neither of those two for the other. Release 6 and billing go
+// before them by number and by the signed declaration; the steps that repeat this against PostgreSQL are in
+// docs/MIGRATION_RUNBOOK.md, "Before 0185 to 0187".
+test('0185 to 0187 name no object of release 6, billing or one another that they do not use', async () => {
+  const files = { 185: '0185_patient_entries.sql', 186: '0186_card_links.sql', 187: '0187_patient_entry_documents.sql' };
+  const code = Object.fromEntries(await Promise.all(Object.entries(files).map(async ([number, file]) => [number,
+    (await readFile(path.join(scripts, '../database/migrations', file), 'utf8')).split('\n')
+      .filter((line) => !line.trimStart().startsWith('--')).join('\n')])));
+  for (const [number, sql] of Object.entries(code)) {
+    assert.doesNotMatch(sql, /\bcommercial\./, `0${number}: billing`);
+    assert.doesNotMatch(sql, /\blab\.[a-z_]+(?:\(|\b(?!\.))/, `0${number}: the laboratory's tables and functions`);
+  }
+  assert.doesNotMatch(code[185], /card_share|patient_entry_document/, '0185: 0186 and 0187');
+  assert.doesNotMatch(code[186], /patient_entry_document/, '0186: 0187');
+  assert.doesNotMatch(code[187], /card_share/, '0187: 0186');
+  // What each refuses without: its own words, then the marks behind them.
+  const marker = (sql, message) => {
+    const end = sql.indexOf(message);
+    assert.ok(end > 0, message);
+    return sql.slice(sql.lastIndexOf('\n  if ', end), end);
+  };
+  assert.match(marker(code[185], '0185: 0001-0108 and 0175 must be applied first'), /'identity\.patient_record_ids\(uuid\)'/);
+  for (const [number, message] of [[186, '0186: 0001-0145 and 0185 must be applied first'],
+    [187, '0187: 0001-0108 and 0185 must be applied first']]) {
+    assert.match(marker(code[number], message), /'ehr\.patient_entries'/, `0${number} asks for 0185`);
+    assert.match(marker(code[number], message), /patient_entries_read/, `0${number} asks for 0185's read rule`);
   }
 });
 

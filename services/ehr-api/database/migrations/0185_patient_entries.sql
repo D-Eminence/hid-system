@@ -30,13 +30,16 @@
 -- and the row is kept.
 --
 -- 0. Preconditions (catalog reads only; each failure raises 55000 or 42501
---    and nothing is applied): 0001-0184 applied (0184's
---    commercial.bill_referral, 0180's lab.result_discussion_events and 0175's
---    identity.patient_record_ids are the marker: that they exist, never what
---    they hold or do, which this file does not use); nothing of this file
---    exists yet (else 55000 "0185: already applied"); the bodies the new commands, the read policy and the
---    no-delete trigger rely on are byte for byte the ones measured on that
---    chain (md5 of pg_proc.prosrc): ehr.patient_self_context,
+--    and nothing is applied): the files whose objects it uses are applied,
+--    0001-0108 (its tables) and 0175 (identity.patient_record_ids is its mark;
+--    its consent check is pinned below), else 55000 "0185: 0001-0108 and 0175
+--    must be applied first". Release 6 (0179, 0180) and billing (0181-0184) go
+--    before it by number and by the signed declaration; it uses nothing of
+--    them, so it does not ask for them. Nothing of this file exists yet (else
+--    55000 "0185: already applied"); the bodies the new commands, the read
+--    policy and the no-delete trigger rely on are byte for byte the ones
+--    measured on the chain above (md5 of pg_proc.prosrc):
+--    ehr.patient_self_context,
 --    ehr.imported_record_read_context, ehr.context_allows,
 --    identity.has_active_consent_grant,
 --    identity.records_processing_direct_care_cover and
@@ -192,15 +195,14 @@ declare
   mismatch text;
   applier oid := (select oid from pg_roles where rolname = current_user);
 begin
-  -- a. Prerequisites: 0001-0184 (0184's and 0175's functions and 0180's table are the marker).
-  if to_regprocedure('commercial.bill_referral(uuid)') is null
-     or to_regclass('lab.result_discussion_events') is null
-     or to_regprocedure('identity.patient_record_ids(uuid)') is null
+  -- a. Prerequisites: the files whose objects this file uses only, 0001-0108 (the tables) and 0175 (its consent
+  -- check is pinned in c; identity.patient_record_ids is its mark).
+  if to_regprocedure('identity.patient_record_ids(uuid)') is null
      or to_regclass('identity.patients') is null
      or to_regclass('audit.events') is null
      or to_regclass('ehr.patient_evidence_chunks') is null
      or to_regclass('ehr.staff_evidence_chunks') is null then
-    raise exception using errcode = '55000', message = '0185: 0001-0184 must be applied first';
+    raise exception using errcode = '55000', message = '0185: 0001-0108 and 0175 must be applied first';
   end if;
   -- b. Not applied yet.
   if to_regclass('ehr.patient_entries') is not null

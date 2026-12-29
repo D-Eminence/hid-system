@@ -49,12 +49,15 @@
 -- emailed on every new link, and can end any link at once.
 --
 -- 0. Preconditions (catalog reads only; each failure raises 55000 or 42501
---    and nothing is applied): 0001-0184 applied (0184's
---    commercial.bill_referral, 0180's lab.result_discussion_events and 0175's
---    identity.patient_record_ids are the marker: that they exist, never what
---    they hold or do, which this file does not use) and 0185
---    (ehr.create_my_patient_entry's body and the patient_entries_read
---    policy); nothing of this file exists (else 55000
+--    and nothing is applied): the files whose objects it uses are applied,
+--    0001-0145 (its tables) and 0185 (ehr.create_my_patient_entry's body and
+--    the patient_entries_read policy; 0185 asks for 0175 itself, whose access
+--    log is pinned below), else 55000 "0186: 0001-0145 and 0185 must be
+--    applied first". Release 6 (0179, 0180) and billing (0181-0184) go before
+--    it by number and by the signed declaration; it uses no object of theirs
+--    (section 5 names two of 0180's audit actions, which are only words
+--    here), nor of 0187, so it does not ask for them. Nothing of this file
+--    exists (else 55000
 --    "0186: already applied"); the bodies the new ones call or rely on are
 --    byte for byte the ones measured on that chain
 --    (md5 of pg_proc.prosrc): identity.patient_self_session and
@@ -218,7 +221,13 @@
 -- file; this file's own temporary table aside), one attempt and no sleep:
 -- 55P03 "0186: ... so it does not wait; nothing applied; ...". Both are the
 -- runner's busy refusal, so a dry run rolls back and tries again
--- (dry-run-attempts.mjs). JIT is off for the attempts, as in 0179 and 0180.
+-- (dry-run-attempts.mjs). Both first say what a release that stops here needs:
+-- the apply commits each file on its own, so 0185 can be in when this file
+-- refuses, and the one declaration, which names 0185 to 0187, no longer fits
+-- what is left: "if 0185 is already applied, a new declaration naming 0186,
+-- 0187 and runtime-grants.sql must be signed before the release is run again"
+-- (docs/MIGRATION_RUNBOOK.md, "Before 0185 to 0187"). JIT is off for the
+-- attempts, as in 0179 and 0180.
 -- Until 28 December 2026 this file took the eleven
 -- EHR tables last, in a second wait while it held auth.accounts and
 -- identity.patients, and printed CHECKs before any lock; one attempt up front
@@ -302,12 +311,10 @@ declare
   mismatch text;
   applier oid := (select oid from pg_roles where rolname = current_user);
 begin
-  -- a. Prerequisites: 0001-0184 (that 0184's and 0175's functions and 0180's
-  -- table exist) and 0185 (its create command's body and read policy).
-  if to_regprocedure('commercial.bill_referral(uuid)') is null
-     or to_regclass('lab.result_discussion_events') is null
-     or to_regprocedure('identity.patient_record_ids(uuid)') is null
-     or to_regclass('ehr.patient_entries') is null
+  -- a. Prerequisites: the files whose objects this file uses only, 0001-0145
+  -- (the tables and the replaced function) and 0185 (its create command's
+  -- body and read policy; it asks for 0175 itself).
+  if to_regclass('ehr.patient_entries') is null
      or to_regprocedure('ehr.create_my_patient_entry(text,text,text,date,text,text,text)') is null
      or (select md5(proc.prosrc) from pg_proc proc
           where proc.oid = to_regprocedure('ehr.create_my_patient_entry(text,text,text,date,text,text,text)'))
@@ -319,7 +326,7 @@ begin
      or to_regclass('auth.accounts') is null or to_regclass('audit.events') is null
      or to_regclass('notification.inbox_items') is null
      or to_regprocedure('identity.patient_self_access_log(text,uuid,integer,timestamptz,bigint)') is null then
-    raise exception using errcode = '55000', message = '0186: 0001-0185 must be applied first';
+    raise exception using errcode = '55000', message = '0186: 0001-0145 and 0185 must be applied first';
   end if;
   -- b. Not applied yet.
   if to_regclass('identity.card_shares') is not null
@@ -481,15 +488,21 @@ begin
       lock table audit.events, notification.inbox_items in access share mode nowait;
       exit;
     exception when lock_not_available then
+      -- Both endings are the runner's busy refusal (dry-run-attempts.mjs), so a dry run tries again. The release's one
+      -- declaration names 0185 to 0187, so once 0185 is in, a run with it is refused: both say what to sign.
       if holding then
         raise exception using errcode = '55P03',
-          message = '0186: auth.accounts, identity.patients, audit.events, notification.inbox_items or an EHR record table '
+          message = '0186: if 0185 is already applied, a new declaration naming 0186, 0187 and runtime-grants.sql must be '
+            || 'signed before the release is run again; '
+            || 'auth.accounts, identity.patients, audit.events, notification.inbox_items or an EHR record table '
             || 'is busy, and this transaction already holds an earlier migration''s locks, so it does not wait; '
             || 'nothing applied; run the release again at a quieter time';
       end if;
       if attempt >= 500 then
         raise exception using errcode = '55P03',
-          message = '0186: auth.accounts, identity.patients, audit.events, notification.inbox_items or an EHR record table '
+          message = '0186: if 0185 is already applied, a new declaration naming 0186, 0187 and runtime-grants.sql must be '
+            || 'signed before the release is run again; '
+            || 'auth.accounts, identity.patients, audit.events, notification.inbox_items or an EHR record table '
             || 'stayed busy for 5 seconds; nothing applied; run the release again at a quieter time';
       end if;
       perform pg_sleep(0.01);

@@ -1,8 +1,9 @@
 -- 0187 Photos and files on the records patients add themselves (the plan's
 -- item 1b; the website's contract, health main BACKEND-NEEDS.md section 1,
 -- "Patient-added records, with photos and files"; the coordinator's switch of
--- 4 Nov 2026: files have their own setting, PATIENT_ENTRY_FILES_ENABLED, on
--- by default; the declaration is signed separately).
+-- 4 Nov 2026: files have their own setting, PATIENT_ENTRY_FILES_ENABLED, off
+-- by default since 28 December 2026, until patients' uploads have their
+-- written approval; the declaration is signed separately).
 -- Written as 0117 on the records' first number, 0116, before staging gave
 -- both numbers to other files; numbers are given in release order at
 -- integration (hid-system#258), so it was renumbered to 0187 when the records
@@ -36,12 +37,14 @@
 -- and kept. Staff uploads are untouched and have no daily limit.
 --
 -- 0. Preconditions (catalog reads only; each failure raises 55000 or 42501
---    and nothing is applied): 0185 applied (its three bodies are the marker:
---    ehr.create_my_patient_entry b63ff4ec..., ehr.withdraw_my_patient_entry
---    172d17d8..., ehr.patient_entries_guard f04a4337..., and the read policy
---    patient_entries_read as 0185 makes it; 0185 asks for 0001-0184 itself)
---    and 0105's two scanner commands, whose exact refusals ehr-api's dispatch
---    reads (resolve cb5d1557..., list a608c387...); nothing of this file
+--    and nothing is applied): the files whose objects it uses are applied,
+--    0001-0108 (0105's two scanner commands among them, whose exact refusals
+--    ehr-api's dispatch reads: resolve cb5d1557..., list a608c387...) and 0185
+--    (its three bodies are the marker: ehr.create_my_patient_entry
+--    b63ff4ec..., ehr.withdraw_my_patient_entry 172d17d8...,
+--    ehr.patient_entries_guard f04a4337..., and the read policy
+--    patient_entries_read as 0185 makes it; 0185 asks for 0175 itself), else
+--    55000 "0187: 0001-0108 and 0185 must be applied first"; nothing of this file
 --    exists yet (else 55000 "0187: already applied"); the bodies the new
 --    commands, policies and triggers rely on are byte for byte the ones
 --    measured (md5 of pg_proc.prosrc): ehr.patient_self_context,
@@ -163,7 +166,13 @@
 -- runner's dry run of every pending file), one attempt and no sleep: 55P03
 -- "0187: ... so it does not wait; nothing applied; ...". Both are the
 -- runner's busy refusal, so a dry run rolls back and tries again
--- (dry-run-attempts.mjs). JIT is off for the attempts, as in 0179 and 0180.
+-- (dry-run-attempts.mjs). Both first say what a release that stops here needs:
+-- the apply commits each file on its own, so 0185 and 0186 can be in when this
+-- file refuses, and the one declaration, which names all three, no longer fits
+-- what is left: "if 0186 is already applied, a new declaration naming 0187 and
+-- runtime-grants.sql must be signed before the release is run again"
+-- (docs/MIGRATION_RUNBOOK.md, "Before 0185 to 0187"). JIT is off for the
+-- attempts, as in 0179 and 0180.
 -- Until 28 December 2026 this file waited twice (the
 -- chunk tables last, while it held the other two) and printed CHECKs before
 -- any lock; one attempt up front holds nothing while it waits and refuses
@@ -193,9 +202,9 @@
 -- confirmed by the new image while an old one still answers the scanner stays
 -- scan-pending (neither read by the chat nor downloadable) until the work
 -- list offers it again. The new EHR image
--- reads these objects only while PATIENT_ENTRY_FILES_ENABLED is on (and
--- PATIENT_ENTRIES_ENABLED, which it needs), as both are by default: that
--- image runs before this migration only with PATIENT_ENTRY_FILES_ENABLED=false.
+-- reads these objects only while PATIENT_ENTRY_FILES_ENABLED is exactly true
+-- (and PATIENT_ENTRIES_ENABLED, which it needs, is on). It is off by default,
+-- so that image also runs before this migration.
 -- Applied migrations 0001 through 0186 are immutable.
 --
 -- Undo: PATIENT_ENTRY_FILES_ENABLED=false on ehr-api turns the upload and
@@ -233,8 +242,9 @@ declare
   mismatch text;
   applier oid := (select oid from pg_roles where rolname = current_user);
 begin
-  -- a. Prerequisites: 0185 (its bodies and read policy are the marker; it asks
-  -- for 0001-0184 itself) and 0105 (its scanner commands).
+  -- a. Prerequisites: the files whose objects this file uses only, 0001-0108
+  -- (the tables and 0105's scanner commands) and 0185 (its bodies and read
+  -- policy are the marker; it asks for 0175 itself).
   if to_regclass('ehr.patient_entries') is null
      or to_regclass('identity.patients') is null
      or to_regclass('audit.events') is null
@@ -249,7 +259,7 @@ begin
      or (select qual from pg_policies where schemaname = 'ehr' and tablename = 'patient_entries'
            and policyname = 'patient_entries_read' and cmd = 'SELECT')
         is distinct from '((status = ''active''::text) AND ehr.imported_record_read_context(patient_id))' then
-    raise exception using errcode = '55000', message = '0187: 0001-0185 must be applied first';
+    raise exception using errcode = '55000', message = '0187: 0001-0108 and 0185 must be applied first';
   end if;
   -- b. Not applied yet.
   if to_regclass('ehr.patient_entry_documents') is not null
@@ -427,16 +437,22 @@ begin
         in access share mode nowait;
       exit;
     exception when lock_not_available then
+      -- Both endings are the runner's busy refusal (dry-run-attempts.mjs), so a dry run tries again. The release's one
+      -- declaration names 0185 to 0187, so once 0186 is in, a run with it is refused: both say what to sign.
       if holding then
         raise exception using errcode = '55P03',
-          message = '0187: ehr.patient_evidence_chunks, ehr.staff_evidence_chunks, identity.patients, ehr.patient_entries, '
+          message = '0187: if 0186 is already applied, a new declaration naming 0187 and runtime-grants.sql must be '
+            || 'signed before the release is run again; '
+            || 'ehr.patient_evidence_chunks, ehr.staff_evidence_chunks, identity.patients, ehr.patient_entries, '
             || 'audit.events, ehr.patient_attachment_extractions, auth.roles or auth.role_permissions '
             || 'is busy, and this transaction already holds an earlier migration''s locks, so it does not wait; '
             || 'nothing applied; run the release again at a quieter time';
       end if;
       if attempt >= 500 then
         raise exception using errcode = '55P03',
-          message = '0187: ehr.patient_evidence_chunks, ehr.staff_evidence_chunks, identity.patients, ehr.patient_entries, '
+          message = '0187: if 0186 is already applied, a new declaration naming 0187 and runtime-grants.sql must be '
+            || 'signed before the release is run again; '
+            || 'ehr.patient_evidence_chunks, ehr.staff_evidence_chunks, identity.patients, ehr.patient_entries, '
             || 'audit.events, ehr.patient_attachment_extractions, auth.roles or auth.role_permissions '
             || 'stayed busy for 5 seconds; nothing applied; run the release again at a quieter time';
       end if;
