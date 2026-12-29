@@ -95,8 +95,8 @@
   ],
   "migration": {
     "first": "0001",
-    "last": "0177",
-    "count": 178,
+    "last": "0216",
+    "count": 179,
     "files": [
       {
         "name": "0001_platform_and_migration_control.sql",
@@ -809,6 +809,10 @@
       {
         "name": "0177_registration_second_approval.sql",
         "sha256": "4622587938f443ebf3ed09e2536b4708da3fd7803a646bccb890fc6da79b810a"
+      },
+      {
+        "name": "0216_qa_self_service_organisations.sql",
+        "sha256": "a614fe903071f365f1c62d4ba7950b18b88e40b890d17f06b7baba6a1bf9d4b9"
       }
     ]
   },

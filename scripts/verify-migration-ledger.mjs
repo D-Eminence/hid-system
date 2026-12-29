@@ -207,6 +207,8 @@ const acceptedMigrations = new Map([
   ['0176_community_health_worker_role.sql', '10a7f128c07191db86d5237c4cde6724b8c6f40650a65ff9f844e1693773ffa9'],
   // A second approver may register a NIN case under review as a new patient, unsigned.
   ['0177_registration_second_approval.sql', '4622587938f443ebf3ed09e2536b4708da3fd7803a646bccb890fc6da79b810a'],
+  // QA self-service organisations and the G10q invitation rule (QA item 5), provisional 0216 (#258), unsigned.
+  ['0216_qa_self_service_organisations.sql', 'a614fe903071f365f1c62d4ba7950b18b88e40b890d17f06b7baba6a1bf9d4b9'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))
