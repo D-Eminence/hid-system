@@ -16780,21 +16780,29 @@ Rules:
   asking for a self-check: `selfCheck: true` with a typed reason of 10 to 500
   characters after trimming. The check records `self_check` and the setting
   in force (`one_person_setting_id`, the database's, never the client's).
-  Release is unchanged: it needs the exact valid check, and in a one-person
-  lab the same person may release.
+- Release needs the exact valid check, as before. The person who entered a
+  version and checked it themselves may release it only while the switch is
+  on. While it is off they are refused, whatever it was when they checked
+  the version, and anyone else at the lab who may release does. A version is
+  checked once, so nobody has to check it again: refusing the second person
+  too would leave the result stuck. A version a second person checked is
+  released as before, by whoever may release, switch on or off.
 - Without `selfCheck` a same-person check is refused in 0077's words, byte for
   byte, whether the switch is on or off; with the switch on the refusal also
   carries the DETAIL `LAB_RESULT_SELF_CHECK_REASON_REQUIRED`. Today's Lab API
   reads no DETAIL and never sends `self_check`, so every path it can reach
   answers as it does today (409 `LAB_RESULT_VERIFIER_NOT_INDEPENDENT`), switch
   on or off, for good: there is no 500 window and no later migration.
-- The new codes come only with `selfCheck: true`, which only the new Lab API
-  sends. A different person's ordinary check is as before; a different
+- A check's new codes come only with `selfCheck: true`, which only the new
+  Lab API sends, and the release's only on a version checked that way. A
+  different person's ordinary check is as before; a different
   person's self-check is refused. A version marked entered in error keeps
   0077's refusal, whoever checks it and whatever is asked.
 - A switch-off and a self-check exclude each other: a switch-off waits for an
   open self-check to commit, and a self-check that started before a
-  committed switch-off is retried by the Lab API and then refused.
+  committed switch-off is retried by the Lab API and then refused. The same
+  holds for a release by the person who self-checked the version; a second
+  person's release waits for no switch and holds up none.
 - The sealed demo: on production (Amazon RDS) 0179 switches One-person lab ON
   at Demo Laboratory only, with the reason "Demo Laboratory works as a
   one-person lab for the demo (owner decision, 3 Nov 2026)." and an audit row
@@ -16817,6 +16825,21 @@ When the person checking entered the version:
 
 Someone else's version with `selfCheck: true`: 23514
 `LAB_RESULT_SELF_CHECK_NOT_YOURS`, 409 in the new Lab API.
+
+When a checked version is released:
+
+| Checked by | Released by | Switch | The database says | The new Lab API |
+| --- | --- | --- | --- | --- |
+| a second person | anyone who may release | on or off | accepted | 201 |
+| the person who entered it | the same person | on | accepted | 201 |
+| the person who entered it | the same person | off | 23514 `LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED` | 409 `LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED` |
+| the person who entered it | anyone else who may release | on or off | accepted | 201 |
+
+This refusal comes after 0077's (not the current version, no exact valid
+check, marked entered in error), which keep their words, and a version
+already released stays refused as already released. It comes before the
+closed order route's `ORDER_ROUTE_CLOSED`. The refused release writes
+nothing, so a patient or a clinician sees no more than before it.
 
 Identity API (`X-Facility-ID`, CSRF for a cookie session; both routes run for
 `healthcare-operations` whatever `X-Purpose-Of-Use` says):
@@ -16864,6 +16887,10 @@ Lab API:
   field with 400 `VALIDATION_FAILED`; send it only when the result read
   carries `onePersonLab: true`. An ordinary check (no `selfCheck`, or
   `false`) is digested as before, so its replays match.
+- `POST /api/v1/lab/results/:resultId/release` keeps its body and its 201.
+  New: 409 `LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED` (above). A repeat of
+  a release that succeeded, with the same `Idempotency-Key` and body, still
+  answers it, whatever the switch says since.
 - Lab staff reads (GET an execution, a specimen's executions, the full
   history with `lab.execution.read`, and the answers to start, complete,
   enter, correct, check and release) carry `onePersonLab: boolean` (the
@@ -16908,13 +16935,22 @@ Lab API:
 | 409 | `LAB_RESULT_SECOND_CHECK_REQUIRED` | A second person must check this result. |
 | 400 | `LAB_RESULT_SELF_CHECK_REASON_INVALID` | The reason must be 10 to 500 characters. |
 | 409 | `LAB_RESULT_SELF_CHECK_NOT_YOURS` | Someone else entered this result; check it normally. |
+| 409 | `LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED` | One-person lab is switched off here. Someone else must release this result, because you entered and checked it. |
 
 Screens: Admin Settings shows One-person lab on or off with who, when and why,
 and changes it with a typed reason. On the Lab screen, when
 `result.status === 'entered_unverified'` and the current revision has
 `enteredByYou`: with `onePersonLab`, a required reason box (10 to 500) and
 `selfCheck: true`; without it, "A second person must check this result." and
-no check button. Result history shows "Checked by the same person" (and the
+no check button. When `result.status === 'verified_not_released'` and the
+current revision has both `enteredByYou` and `checkedBySamePerson`: with
+`onePersonLab`, the release button as before; without it, the table's words
+for `LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED` and no release button. There
+is no separate field for it: whoever self-checked a version also entered it,
+so these three say it. The switch can change after the read, so the screen
+handles the 409 too. Where Admin Settings switches it off, say that results
+already checked by the person who entered them, and not released, then need
+someone else to release them. Result history shows "Checked by the same person" (and the
 reason for Lab staff) where `checkedBySamePerson`.
 
 Audit: `identity.facility.one-person-lab.on` / `.off` (database),
@@ -16955,7 +16991,13 @@ SERIALIZABLE, fails 40001 then and retries, and the retry sees the switch on
 Undo: switch One-person lab off with the setter (a facility administrator,
 through the new Identity API). The tables, rows and columns stay, and every
 image still reads self-checked versions; a Lab API rollback with the switch
-on answers today's 409, never a 500. The setter has no route until the new
+on answers a same-person check with today's 409, never a 500. From the
+switch-off a version that was self-checked and not released needs someone
+else to release it; released ones stay released. A place with nobody else
+releases what it means to release before it switches off, or switches on
+again. Today's Lab API does not know the release's refusal: rolled back to it
+with the switch off, it answers that one release 500 and releases nothing,
+and a second person's release works. The setter has no route until the new
 Identity API's image is live; in that window today's Lab API answers 409
 with the switch on, so no undo is needed. If one is, it is an owner-signed
 call. 0179 has no down migration.
@@ -16970,7 +17012,8 @@ and `services/ehr-api/test/database/lab-one-person-demo.integration.sql` (its
 section 6 runs the flow at QA Hospital with the QA logins, as the owner's rule
 of 2 December 2026 asks: the QA Facility Admin switches it on, the QA Lab
 Scientist self-checks with a reason, the QA Clinician sees "checked by the
-same person", the switch goes off again); the two-session checks `services/ehr-api/scripts/lab-one-person-race-checks.mjs`;
+same person", the switch goes off again, and a version self-checked before
+that is no longer the QA Lab Scientist's to release); the two-session checks `services/ehr-api/scripts/lab-one-person-race-checks.mjs`;
 the services' specs (lab-api `lab-result-checks`, `lab-executions.service`,
 `lab-released-results`, `lab-verify-body.http`, `execution.dto`, `problem`,
 `health.controller`, `database.service`; identity-api

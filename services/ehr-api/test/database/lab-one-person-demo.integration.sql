@@ -46,7 +46,10 @@
 --      Admin switches One-person lab on, the QA Lab Scientist self-checks
 --      with a reason and releases, the QA Clinician (a doctor) reads the
 --      version as checked by the same person, and the QA Facility Admin
---      switches it off again; nothing is skipped or degraded at QA.
+--      switches it off again; a version the QA Lab Scientist self-checked
+--      and had not released is LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED for
+--      them until the switch is on again; nothing is skipped or degraded at
+--      QA.
 begin;
 
 create function pg_temp.demo_assert(label text, condition boolean, detail text default null)
@@ -492,8 +495,10 @@ rollback to savepoint demo_off;
 -- and releases it; the QA Clinician (a doctor) reads it as checked by the
 -- same person (lab-api's released views carry checkedBySamePerson and never
 -- the reason: releasedView, held by lab-api's lab-released-results spec);
--- the QA Facility Admin switches it off again. Nothing here is QA-specific:
--- the same setter, trigger and reads as at any facility.
+-- the QA Facility Admin switches it off again, and a version the QA Lab
+-- Scientist checked but had not released is not theirs to release while it is
+-- off. Nothing here is QA-specific: the same setter, trigger and reads as at
+-- any facility.
 savepoint qa_hospital;
 -- 0123 creates each QA login pending_reset; its first password reset
 -- (auth.complete_recovery_otp) leaves it active, as here, undone with the
@@ -603,16 +608,28 @@ values ('b12d0000-0000-4000-8000-00000000000a', 'b12d0000-0000-4000-8000-0000000
 set local session_replication_role = origin;
 -- The Lab API's verification insert by the QA Lab Scientist: today's (no
 -- self_check column) when self_check is null, else the new one's.
-create function pg_temp.qa_check(reason text, self_check boolean, attempt text)
+create function pg_temp.qa_check(reason text, self_check boolean, attempt text, version int default 1)
 returns text language sql as $f$
   select format($q$insert into lab.result_verifications(result_id, execution_id, patient_id, facility_id,
     result_version, verified_by, verified_by_membership_id, verified_at, reason, idempotency_key, request_sha256,
     correlation_id%s) values ('b12d0000-0000-4000-8000-000000000009', 'b12d0000-0000-4000-8000-000000000008',
-    'c0a00009-0000-4000-8000-000000000001', 'c0a00002-0000-4000-8000-000000000001', 1,
+    'c0a00009-0000-4000-8000-000000000001', 'c0a00002-0000-4000-8000-000000000001', %s,
     'c0a00003-0000-4000-8000-000000000003', 'c0a00005-0000-4000-8000-000000000032', clock_timestamp(), %L, %L,
     repeat('b', 64), current_setting('app.correlation_id')%s)$q$,
-    case when self_check is null then '' else ', self_check' end, reason, 'onepl-qa-check-000' || attempt,
+    case when self_check is null then '' else ', self_check' end, version, reason, 'onepl-qa-check-000' || attempt,
     case when self_check is null then '' else ', ' || self_check::text end)
+$f$;
+-- The Lab API's release insert by the QA Lab Scientist, naming the version's
+-- check.
+create function pg_temp.qa_release(version int, verification uuid)
+returns text language sql as $f$
+  select format($q$insert into lab.result_releases(verification_id, result_id, execution_id, patient_id,
+    facility_id, result_version, released_by, released_by_membership_id, released_at, reason, idempotency_key,
+    request_sha256, correlation_id) values (%L, 'b12d0000-0000-4000-8000-000000000009',
+    'b12d0000-0000-4000-8000-000000000008', 'c0a00009-0000-4000-8000-000000000001',
+    'c0a00002-0000-4000-8000-000000000001', %s, 'c0a00003-0000-4000-8000-000000000003',
+    'c0a00005-0000-4000-8000-000000000032', clock_timestamp(), 'Released after the self-check', %L,
+    repeat('b', 64), current_setting('app.correlation_id'))$q$, verification, version, 'onepl-qa-release-000' || version)
 $f$;
 
 -- 6a. Two-person until its QA Facility Admin switches.
@@ -665,7 +682,7 @@ select pg_temp.demo_assert('QA Hospital: one setting row and one audit row, nami
           and event.details ->> 'previous' = 'false' and event.details ->> 'onePersonLab' = 'true') = 1);
 
 -- 6c. The QA Lab Scientist: without selfCheck, with a short reason, then the
--- self-check with a reason, then the release (unchanged).
+-- self-check with a reason, then the release while the switch is on.
 set local role hid_lab_api_runtime;
 select pg_temp.as_qa('32', 'direct-care', 'lab');
 select pg_temp.demo_assert('QA Hospital: the Lab API reads ON for the QA Lab Scientist', lab.one_person_lab_enabled());
@@ -697,14 +714,9 @@ select verification.id as qa_verification from lab.result_verifications verifica
  where verification.result_id = 'b12d0000-0000-4000-8000-000000000009' \gset
 set local role hid_lab_api_runtime;
 select pg_temp.as_qa('32', 'direct-care', 'lab');
-select pg_temp.demo_assert('QA Hospital: the QA Lab Scientist releases the self-checked version (release unchanged)',
-  pg_temp.demo_try(format($q$insert into lab.result_releases(verification_id, result_id, execution_id, patient_id,
-    facility_id, result_version, released_by, released_by_membership_id, released_at, reason, idempotency_key,
-    request_sha256, correlation_id) values (%L, 'b12d0000-0000-4000-8000-000000000009',
-    'b12d0000-0000-4000-8000-000000000008', 'c0a00009-0000-4000-8000-000000000001',
-    'c0a00002-0000-4000-8000-000000000001', 1, 'c0a00003-0000-4000-8000-000000000003',
-    'c0a00005-0000-4000-8000-000000000032', clock_timestamp(), 'Released after the self-check', 'onepl-qa-release-0001',
-    repeat('b', 64), current_setting('app.correlation_id'))$q$, :'qa_verification')) = 'ok');
+select pg_temp.demo_assert('QA Hospital, on: the QA Lab Scientist releases the self-checked version',
+  pg_temp.demo_try(pg_temp.qa_release(1, :'qa_verification')) = 'ok',
+  pg_temp.demo_try(pg_temp.qa_release(1, :'qa_verification')));
 
 -- 6d. The QA Clinician (a doctor) reads the released version through
 -- row-level security, in the columns lab-api's resultAggregate reads
@@ -726,8 +738,31 @@ select pg_temp.demo_assert('QA Hospital: the QA Clinician sees version 1 release
   = '[{"version" : 1, "enteredByYou" : false, "checkedBySamePerson" : true, "released" : true}]');
 reset role;
 
--- 6e. The QA Facility Admin switches it off again: QA Hospital is OFF, Demo
--- Laboratory is as section 3 left it, and no other facility changed.
+-- 6e. The QA Lab Scientist corrects the result and self-checks version 2, not
+-- released yet, and the QA Facility Admin switches it off again: QA Hospital
+-- is OFF, Demo Laboratory is as section 3 left it, and no other facility
+-- changed. Version 2 now needs someone else to release it. QA Hospital has
+-- one lab scientist, so it waits, and the QA Clinician still reads version 1
+-- only; switched on again, the QA Lab Scientist releases it (0179's Undo).
+set local session_replication_role = replica;
+update lab.results set current_version = 2 where id = 'b12d0000-0000-4000-8000-000000000009';
+insert into lab.result_revisions (id, result_id, execution_id, patient_id, facility_id, version, result_type,
+  numeric_value, unit, entered_by, entered_by_membership_id, idempotency_key, request_sha256, correlation_id,
+  revision_kind, supersedes_version, correction_reason)
+values ('b12d0000-0000-4000-8000-00000000000b', 'b12d0000-0000-4000-8000-000000000009',
+  'b12d0000-0000-4000-8000-000000000008', 'c0a00009-0000-4000-8000-000000000001',
+  'c0a00002-0000-4000-8000-000000000001', 2, 'numeric', 13.4, 'g/dL', 'c0a00003-0000-4000-8000-000000000003',
+  'c0a00005-0000-4000-8000-000000000032', 'onepl-qa-result-0002', repeat('a', 64), 'onepl-qa-fixture', 'correction',
+  1, 'Transcription error corrected');
+set local session_replication_role = origin;
+set local role hid_lab_api_runtime;
+select pg_temp.as_qa('32', 'direct-care', 'lab');
+select pg_temp.demo_assert('QA Hospital, on: the QA Lab Scientist self-checks the correction, version 2',
+  pg_temp.demo_try(pg_temp.qa_check('Rechecked the corrected QA value myself', true, '7', 2)) = 'ok',
+  pg_temp.demo_try(pg_temp.qa_check('Rechecked the corrected QA value myself', true, '7', 2)));
+reset role;
+select verification.id as qa_verification_2 from lab.result_verifications verification
+ where verification.result_id = 'b12d0000-0000-4000-8000-000000000009' and verification.result_version = 2 \gset
 set local role hid_identity_api_runtime;
 select pg_temp.as_qa('61', 'healthcare-operations', 'identity');
 select pg_temp.demo_assert('QA Hospital: the QA Facility Admin switches One-person lab off again',
@@ -744,6 +779,28 @@ select pg_temp.demo_assert('QA Hospital: its settings were on, then off; only De
   and (select string_agg(switch.facility_id::text, ',') from pg_temp.demo_switches() switch where switch.one_person)
     = '98d00002-0000-4000-8000-000000000002'
   and (select count(*) from identity.facility_lab_check_current) = 2);
+set local role hid_lab_api_runtime;
+select pg_temp.as_qa('32', 'direct-care', 'lab');
+select pg_temp.demo_assert('QA Hospital, off: the QA Lab Scientist may not release version 2, which they checked alone',
+  pg_temp.demo_try(pg_temp.qa_release(2, :'qa_verification_2')) = '23514 LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED',
+  pg_temp.demo_try(pg_temp.qa_release(2, :'qa_verification_2')));
+select pg_temp.as_qa('11', 'direct-care', 'lab');
+select pg_temp.demo_assert('QA Hospital, off: the QA Clinician reads version 1 released and version 2 not released',
+  (select string_agg(revision.version || ' ' || (release.released_at is not null), ', ' order by revision.version)
+     from lab.result_revisions revision
+     left join lab.result_releases release
+       on release.result_id = revision.result_id and release.result_version = revision.version
+    where revision.result_id = 'b12d0000-0000-4000-8000-000000000009') = '1 true, 2 false');
+set local role hid_identity_api_runtime;
+select pg_temp.as_qa('61', 'healthcare-operations', 'identity');
+select pg_temp.demo_assert('QA Hospital: the QA Facility Admin switches One-person lab on once more',
+  (select enabled from identity.set_facility_one_person_lab(true, 'The second QA lab scientist has left again')));
+set local role hid_lab_api_runtime;
+select pg_temp.as_qa('32', 'direct-care', 'lab');
+select pg_temp.demo_assert('QA Hospital, on again: the QA Lab Scientist releases version 2',
+  pg_temp.demo_try(pg_temp.qa_release(2, :'qa_verification_2')) = 'ok',
+  pg_temp.demo_try(pg_temp.qa_release(2, :'qa_verification_2')));
+reset role;
 rollback to savepoint qa_hospital;
 
 rollback;

@@ -1,7 +1,7 @@
-// Owner decision 33.3 (migration 0179, a port of #387's 0111): a switch-off of One-person lab and a self-check
-// exclude each other. The governance trigger holds identity.facility_lab_check_current FOR SHARE and the setter takes
-// it FOR UPDATE; this script proves, with two sessions, the outcomes that the single-session suite
-// (database/tests/lab-one-person-check.integration.sql) cannot:
+// Owner decision 33.3 (migration 0179, a port of #387's 0111): a switch-off of One-person lab excludes a self-check,
+// and the release of a self-checked version by the person who checked it. The governance trigger holds
+// identity.facility_lab_check_current FOR SHARE for either and the setter takes it FOR UPDATE; this script proves, with
+// two sessions, the outcomes that the single-session suite (database/tests/lab-one-person-check.integration.sql) cannot:
 //   1. an open self-check blocks a switch-off (55P03 under lock_timeout), which succeeds once the check commits;
 //   2. a SERIALIZABLE self-check whose snapshot predates a committed switch-off fails 40001, and its retry (as the
 //      Lab API retries) is refused 23514 LAB_RESULT_SECOND_CHECK_REQUIRED;
@@ -23,6 +23,15 @@
 //      alike (no wait, no 40001), and is answered as in a two-person lab (today's insert: 0077's message without the
 //      DETAIL; a self-check: 23514 LAB_RESULT_SECOND_CHECK_REQUIRED). Sent again after the switch-on commits, each
 //      sees the switch on. This is the same safe side as case 4, and the Lab API meets it too.
+// The release of a version A entered and checked alone, by A, and a switch-off that meet, in both orders:
+//   7. the release first: it blocks the switch-off (55P03 under lock_timeout), which succeeds once the release commits;
+//      the version stays released. B's release of such a version reads no setting, so it blocks no switch-off;
+//   8. the switch-off first: a SERIALIZABLE release whose snapshot predates the committed switch-off fails 40001, and
+//      its retry (as the Lab API retries) is refused 23514 LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED; one waiting on
+//      the open switch-off is refused so when it commits (READ COMMITTED), or fails 40001 (SERIALIZABLE). Nothing is
+//      released until B releases the version, with the switch off;
+//   9. a switch-on first: A's waiting release is refused as with the switch off (READ COMMITTED, the safe side, as in
+//      4), or fails 40001 and its retry is accepted (SERIALIZABLE, the Lab API's, as in 5).
 //
 // It COMMITS synthetic rows (the suite's fixture, then append-only settings and a verification), so it runs only
 // against a disposable database that has 0179 applied and the runtime roles (bootstrap-database-roles.mjs) and has
@@ -41,7 +50,8 @@ const PATIENT = 'b1150000-0000-4000-8000-000000000001';
 const SUITE = new URL('../database/tests/lab-one-person-check.integration.sql', import.meta.url);
 /** 0077's refusal, word for word (0077:648), which today's Lab API maps to 409 LAB_RESULT_VERIFIER_NOT_INDEPENDENT. */
 const REFUSAL_0077 = 'Result verifier must be independent and result must be eligible';
-const MEMBERS = { ADM: ['adm', 1], A: ['a', 2] };
+const SECOND_PERSON_RELEASE = '23514 LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED';
+const MEMBERS = { ADM: ['adm', 1], A: ['a', 2], B: ['b', 3] };
 
 /** The suite's fixture: the block between its "-- Fixture: begin" and "-- Fixture: end" lines, committed here. */
 export async function suiteFixture() {
@@ -69,10 +79,22 @@ const selfCheck = (client, chain, key) => client.query(`insert into lab.result_v
   'onepl-race-correlation-0001', true)`,
 [`b11c0000-0000-4000-8000-00000000001${chain}`, `b11c0000-0000-4000-8000-00000000000${chain}`, PATIENT, FACILITY, key]);
 
-const beginLab = async (client, isolation) => {
+/** The Lab API's release of chain n's version 1 by a member (lab-executions.service.ts govern): its check, then the insert. */
+const release = async (client, chain, member, key) => {
+  const check = await client.query(`select id::text from lab.result_verifications where result_id=$1 and result_version=$2`,
+    [`b11c0000-0000-4000-8000-00000000001${chain}`, 1]);
+  assert.equal(check.rows.length, 1, `chain ${chain} has no check to release`);
+  await client.query(`insert into lab.result_releases(verification_id,result_id,execution_id,patient_id,facility_id,result_version,released_by,released_by_membership_id,released_at,reason,idempotency_key,request_sha256,correlation_id) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+    [check.rows[0].id, `b11c0000-0000-4000-8000-00000000001${chain}`, `b11c0000-0000-4000-8000-00000000000${chain}`, PATIENT,
+      FACILITY, 1, `b1110000-0000-4000-8000-00000000000${MEMBERS[member][1]}`,
+      `b1130000-0000-4000-8000-00000000000${MEMBERS[member][1]}`, new Date(), 'Released after the check', key, 'b'.repeat(64),
+      'onepl-race-correlation-0001']);
+};
+
+const beginLab = async (client, isolation, member = 'A') => {
   await client.query(`begin isolation level ${isolation}`);
   await client.query('set local role hid_lab_api_runtime');
-  await session(client, 'A', 'direct-care');
+  await session(client, member, 'direct-care');
 };
 const beginSwitch = async (client) => {
   await client.query('begin');
@@ -98,7 +120,7 @@ async function waitForLock(monitor, pid) {
     if (rows[0]?.wait_event_type === 'Lock') return;
     await new Promise((resolve) => { setTimeout(resolve, 50); });
   }
-  assert.fail('the check never waited on the open switch');
+  assert.fail('the check or release never waited on the open switch');
 }
 
 export async function labOnePersonRaceChecks(connectionString) {
@@ -233,6 +255,87 @@ export async function labOnePersonRaceChecks(connectionString) {
     assert.equal(serialRetry, `23514 ${REFUSAL_0077} | DETAIL LAB_RESULT_SELF_CHECK_REASON_REQUIRED`,
       `5: the retry answered ${serialRetry}`);
     results.push('5 the Lab API\'s SERIALIZABLE check waiting on a switch-on fails 40001; its retry sees it on (the DETAIL)');
+
+    // The versions of 7 to 9: chain 1 was checked by A alone in 1; A checks chains 2, 3 and 5 alone now, the switch on.
+    for (const chain of [2, 3, 5]) {
+      await beginLab(lab, 'serializable'); await selfCheck(lab, chain, `onepl-race-check-7-${chain}`); await lab.query('commit');
+    }
+    const released = async () => (await owner.query(`select right(result_id::text, 1) || ' by ' || right(released_by::text, 1)
+      as line from lab.result_releases where result_id::text like 'b11c0000-%' order by result_id`)).rows.map((row) => row.line);
+    assert.deepEqual(await released(), [], '7: a version is released already');
+
+    // 7. The release first. B's release of chain 2 (checked by A alone) holds no setting: a switch-off passes it.
+    await beginLab(lab, 'serializable', 'B');
+    await release(lab, 2, 'B', 'onepl-race-release-7b');
+    await beginSwitch(admin);
+    await admin.query(`set local lock_timeout = '2s'`);
+    const passed = await outcome(setSwitch(admin, false, 'A second scientist is here today'));
+    await admin.query('rollback');
+    await lab.query('commit');
+    assert.equal(passed, 'ok', `7: a switch-off during B's open release answered ${passed}`);
+    // A's release of chain 1 holds it: the switch-off waits, and succeeds once the release commits.
+    await beginLab(lab, 'serializable');
+    await release(lab, 1, 'A', 'onepl-race-release-7a');
+    await beginSwitch(admin);
+    await admin.query(`set local lock_timeout = '300ms'`);
+    const held = await outcome(setSwitch(admin, false, 'A second scientist is here today'));
+    await admin.query('rollback');
+    assert.match(held, /^55P03 /, `7: a switch-off during A's open release answered ${held}`);
+    await lab.query('commit');
+    await switchCommitted(admin, false, 'A second scientist is here today');
+    assert.deepEqual(await released(), ['1 by 2', '2 by 3'], '7: the releases');
+    results.push('7 an open release by the person who self-checked blocks a switch-off (55P03), which succeeds after it '
+      + 'commits; a second person\'s release blocks none');
+
+    // 8. The switch-off first: committed after the release's snapshot, then open while the release waits on it.
+    await switchCommitted(admin, true, 'The second scientist is away today');
+    await beginLab(lab, 'serializable');
+    await lab.query(`select 1 from lab.results where id = 'b11c0000-0000-4000-8000-000000000013' for update`);
+    await switchCommitted(admin, false, 'The second scientist is back today');
+    const staleRelease = await outcome(release(lab, 3, 'A', 'onepl-race-release-8a'));
+    await lab.query('rollback');
+    assert.match(staleRelease, /^40001 /, `8: a stale release answered ${staleRelease}`);
+    await beginLab(lab, 'serializable');
+    const retriedRelease = await outcome(release(lab, 3, 'A', 'onepl-race-release-8a'));
+    await lab.query('rollback');
+    assert.equal(retriedRelease, SECOND_PERSON_RELEASE, `8: the retry answered ${retriedRelease}`);
+    const waitingRelease = async (enabled, reason, isolation, chain, key) => {
+      await beginSwitch(admin); await setSwitch(admin, enabled, reason);
+      await beginLab(lab, isolation);
+      const pending = outcome(release(lab, chain, 'A', key));
+      await waitForLock(monitor, lab.processID);
+      await admin.query('commit');
+      const answer = await pending;
+      await lab.query('rollback');
+      return answer;
+    };
+    await switchCommitted(admin, true, 'The second scientist is away again');
+    const waitedOff = await waitingRelease(false, 'The second scientist came back', 'read committed', 3, 'onepl-race-release-8b');
+    assert.equal(waitedOff, SECOND_PERSON_RELEASE, `8: a READ COMMITTED release waiting on a switch-off answered ${waitedOff}`);
+    await switchCommitted(admin, true, 'The second scientist is off sick');
+    const serialOff = await waitingRelease(false, 'The second scientist is well', 'serializable', 3, 'onepl-race-release-8c');
+    assert.match(serialOff, /^40001 /, `8: a SERIALIZABLE release waiting on a switch-off answered ${serialOff}`);
+    assert.deepEqual(await released(), ['1 by 2', '2 by 3'], '8: nothing more is released');
+    await beginLab(lab, 'serializable', 'B');
+    await release(lab, 3, 'B', 'onepl-race-release-8d');
+    await lab.query('commit');
+    assert.deepEqual(await released(), ['1 by 2', '2 by 3', '3 by 3'], '8: B releases it with the switch off');
+    results.push('8 a stale SERIALIZABLE release by the person who self-checked fails 40001 and its retry is '
+      + 'LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED, as is a READ COMMITTED one waiting on a switch-off (a SERIALIZABLE one: '
+      + '40001); a second person then releases');
+
+    // 9. A switch-on first, chain 5 still waiting for its release.
+    const waitedOn = await waitingRelease(true, 'The second scientist is on leave', 'read committed', 5, 'onepl-race-release-9a');
+    assert.equal(waitedOn, SECOND_PERSON_RELEASE, `9: a READ COMMITTED release waiting on a switch-on answered ${waitedOn}`);
+    await switchCommitted(admin, false, 'The second scientist is back early');
+    const serialOn = await waitingRelease(true, 'The second scientist left for good', 'serializable', 5, 'onepl-race-release-9b');
+    assert.match(serialOn, /^40001 /, `9: a SERIALIZABLE release waiting on a switch-on answered ${serialOn}`);
+    await beginLab(lab, 'serializable');
+    await release(lab, 5, 'A', 'onepl-race-release-9b');
+    await lab.query('commit');
+    assert.deepEqual(await released(), ['1 by 2', '2 by 3', '3 by 3', '5 by 2'], '9: the retry releases it');
+    results.push('9 a release by the person who self-checked waiting on a switch-on: LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED '
+      + '(READ COMMITTED), or 40001 and its retry accepted (SERIALIZABLE)');
     return results;
   } finally {
     for (const client of [lab, admin, owner, monitor]) await client.end().catch(() => undefined);

@@ -6,7 +6,7 @@ import { DomainProblem, ProblemDetailsFilter } from '../common/problem';
 import type { DataAccessContext, HidRequest } from '../common/request-context';
 import type { DatabaseService } from '../database/database.service';
 import type { IdentityService } from '../identity/identity.service';
-import { LabExecutionsService, selfCheckRefusal, verifierRefusal } from './lab-executions.service';
+import { LabExecutionsService, releaseRefusal, selfCheckRefusal, verifierRefusal } from './lab-executions.service';
 import { LabOrderRouteAccess } from './order-route-access';
 
 // Checking (verifying) a Lab result, by the person who entered it and by someone else. The database keeps the rule
@@ -20,6 +20,7 @@ const patientId = '50000000-0000-4000-8000-000000000001';
 const workItemId = '60000000-0000-4000-8000-000000000001';
 const executionId = '70000000-0000-4000-8000-000000000001';
 const resultId = 'a0000000-0000-4000-8000-000000000001';
+const verificationId = 'c0000000-0000-4000-8000-000000000001';
 const context = { correlationId: 'result-check-correlation', facilityId, membershipId, purposeOfUse: 'direct-care',
   actor: { id: 'actor', subject: 'staff:lab', accountId, roles: ['lab'], facilityIds: [facilityId], facilities: [],
     permissions: ['lab.execution.read', 'lab.result.enter', 'lab.result.verify', 'lab.result.release', 'lab.result.released.read'],
@@ -33,9 +34,10 @@ const refusal = (message = 'Result verifier must be independent and result must 
 
 /**
  * A fake database holding version 1 of one result, entered by `author`. The check insert fails with `refused` when
- * given, as the database's guard does; otherwise it succeeds.
+ * given, as the database's guard does; otherwise it succeeds. `release` holds the version's check, and the refusal of
+ * its release insert when the database gives one.
  */
-function harness(author: string, refused?: Error) {
+function harness(author: string, refused?: Error, release?: { refused?: Error }) {
   const statements: string[] = [];
   const client = { query: jest.fn(async (sql: string, params?: unknown[]) => {
     statements.push(sql);
@@ -47,6 +49,8 @@ function harness(author: string, refused?: Error) {
       return { rows: JSON.stringify(params) === JSON.stringify([resultId, check.expectedResultVersion]) ? [{ entered_by: author }] : [] };
     }
     if (sql.includes('insert into lab.result_verifications') && refused) throw refused;
+    if (release && sql.includes('select id::text from lab.result_verifications')) return { rows: [{ id: verificationId }] };
+    if (sql.includes('insert into lab.result_releases') && release?.refused) throw release.refused;
     if (sql.includes('from lab.test_executions e')) return { rows: [{ id: executionId, accession_id: workItemId,
       specimen_id: workItemId, requested_test_id: workItemId, patient_id: patientId, facility_id: facilityId,
       status: 'completed', method: null, started_at: new Date(), completed_at: new Date(), row_version: '2',
@@ -220,6 +224,68 @@ describe('0179: a check by the person who entered the version, by the refusal ta
       const theirs = harness(colleagueId, refused);
       await expect(theirs.service.verifyResult(context, resultId, body, key)).rejects.toBe(refused);
     }
+  });
+});
+
+/**
+ * Migration 0179, the release of a version its own author checked: theirs only while the facility is a One-person lab
+ * (the clinical owner's decision). The database decides and refuses 23514 LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED.
+ */
+describe('0179: a release by the person who entered and checked the version', () => {
+  beforeEach(() => {
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  const words = 'One-person lab is switched off here. Someone else must release this result, because you entered and checked it.';
+  const refusedRelease = (message = 'LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED', code = '23514') =>
+    Object.assign(new Error(message), { code, schema: 'lab', table: 'result_releases', where: `reason ${check.reason}` });
+
+  it('switch off: answers 409 LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED in plain words, releasing and recording nothing', async () => {
+    const refused = refusedRelease();
+    const { service, statements, audit } = harness(accountId, undefined, { refused });
+    const problem = await service.releaseResult(context, resultId, check, key).catch((error: unknown) => error);
+    expect(problem).toBeInstanceOf(DomainProblem);
+    expect(problem).toMatchObject({ status: 409, code: 'LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED', message: words });
+    expect((problem as DomainProblem).cause).toBe(refused);
+    expect(statements.filter((sql) => /insert into lab\.outbox_events\b/.test(sql))).toEqual([]);
+    expect(audit.recordWithClient).not.toHaveBeenCalled();
+    const answered = answer(problem);
+    expect(answered).toMatchObject({ status: 409, code: 'LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED', detail: words });
+    for (const text of ['23514', 'result_releases', accountId, check.reason]) {
+      expect(JSON.stringify(answered)).not.toContain(text);
+    }
+  });
+
+  it('switch on, or a second person: the release the database accepts is recorded and audited as before', async () => {
+    for (const author of [accountId, colleagueId]) {
+      const { service, statements, audit } = harness(author, undefined, {});
+      await expect(service.releaseResult(context, resultId, check, key)).resolves.toBeDefined();
+      expect(statements.filter((sql) => sql.includes('insert into lab.result_releases'))).toHaveLength(1);
+      expect(audit.recordWithClient).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ action: 'lab.result.release' }));
+    }
+  });
+
+  // Matched on SQLSTATE and the whole message: a serialization failure reaches DatabaseService's retry, and the
+  // retry sees the switch as it then stands.
+  it.each([
+    ['a serialization failure', refusedRelease('could not serialize access due to concurrent update', '40001')],
+    ['the code under another SQLSTATE', refusedRelease(undefined, '22023')],
+    ['a release without a valid check', refusedRelease('Release requires exact valid verification')],
+    ['an inherited property name', refusedRelease('toString')],
+    ['a second release of the version', refusedRelease('duplicate key value violates unique constraint', '23505')],
+  ])('passes %s on unchanged', async (_label, refused) => {
+    expect(releaseRefusal(refused)).toBeUndefined();
+    const { service } = harness(accountId, undefined, { refused });
+    await expect(service.releaseResult(context, resultId, check, key)).rejects.toBe(refused);
+  });
+
+  it('is a release\'s refusal only: a check\'s mappings do not know it, nor a release\'s theirs', () => {
+    expect(selfCheckRefusal(refusedRelease())).toBeUndefined();
+    expect(verifierRefusal(refusedRelease(), true)).toBeUndefined();
+    expect(releaseRefusal(refusal('LAB_RESULT_SECOND_CHECK_REQUIRED'))).toBeUndefined();
+    expect(releaseRefusal(refusal())).toBeUndefined();
   });
 });
 

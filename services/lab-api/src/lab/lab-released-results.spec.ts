@@ -404,6 +404,24 @@ describe('One-person lab marks (owner decision 33.3, 0179)',()=>{
   expect(statements().filter(sql=>sql.includes('select lab.one_person_lab_enabled()'))).toHaveLength(1);
  });
 
+ // Whom the database refuses the release of a checked version (0179, LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED): only
+ // the member who entered and checked it, while the facility is not a One-person lab. The read's own fields say so.
+ it('the marks and the switch say whose release needs a second person',async()=>{
+  const waiting=(selfCheck:boolean):StoredResult=>({executionId,currentVersion:1,revisions:[{version:1,value:12.5,verified:true,selfCheck}]});
+  const needsSecondPerson=async(result:StoredResult,reader:DataAccessContext,onePersonLab:boolean)=>{
+   const {service}=harness({results:{[resultId]:result},onePersonLab});
+   const read=await service.getResultHistory(reader,resultId) as unknown as {status:string;onePersonLab:boolean;
+    revisions:{enteredByYou:boolean;checkedBySamePerson:boolean|null}[]};
+   expect(read).toMatchObject({status:'verified_not_released',onePersonLab});
+   const [version]=read.revisions;
+   return version!.enteredByYou&&version!.checkedBySamePerson===true&&!read.onePersonLab;
+  };
+  expect(await needsSecondPerson(waiting(true),scientist(LAB_STAFF),false)).toBe(true);
+  expect(await needsSecondPerson(waiting(true),scientist(LAB_STAFF),true)).toBe(false);
+  expect(await needsSecondPerson(waiting(true),labStaff,false)).toBe(false);
+  expect(await needsSecondPerson(waiting(false),scientist(LAB_STAFF),false)).toBe(false);
+ });
+
  it('an ordinary check is not marked and carries no reason; a reader who did not enter it is told so; a two-person lab says off',async()=>{
   const {service}=harness({results:{[resultId]:correctedAfterRelease}});
   const history=await service.getResultHistory(labStaff,resultId) as unknown as {onePersonLab:boolean;
