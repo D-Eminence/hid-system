@@ -134,6 +134,11 @@ run "production_automation_bootstrap" {
     override_during = plan
     values          = { arn = "arn:aws:kms:eu-west-1:659225405023:key/44444444-4444-4444-8444-444444444444" }
   }
+  override_resource {
+    target          = module.application.aws_dynamodb_table.deployment_lease
+    override_during = plan
+    values          = { arn = "arn:aws:dynamodb:eu-west-1:659225405023:table/hid-staging-deployment-leases" }
+  }
 
   assert {
     condition     = length(output.deployment_automation_configuration.deploy_role_arns) == 2 && output.deployment_automation_configuration.environments.backend == "production-backend" && output.deployment_automation_configuration.environments.frontend == "production-frontend"
@@ -172,6 +177,40 @@ run "production_automation_bootstrap" {
       ["ecr:PutImage", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:BatchDeleteImage", "s3:PutObject"])) == 0
     )
     error_message = "The release-read role may only pull images, from the twelve workload repositories, and never push or write."
+  }
+  assert {
+    condition = (
+      module.application.repin_read_access.trust.Statement[0].Action == "sts:AssumeRoleWithWebIdentity" &&
+      module.application.repin_read_access.trust.Statement[0].Principal == { Federated = "arn:aws:iam::659225405023:oidc-provider/token.actions.githubusercontent.com" } &&
+      length(module.application.repin_read_access.trust.Statement) == 1 &&
+      module.application.repin_read_access.trust.Statement[0].Condition == { StringEquals = {
+        "token.actions.githubusercontent.com:aud"              = "sts.amazonaws.com"
+        "token.actions.githubusercontent.com:sub"              = "repo:D-Eminence@182018869/health@1428636965:ref:refs/heads/main"
+        "token.actions.githubusercontent.com:ref"              = "refs/heads/main"
+        "token.actions.githubusercontent.com:job_workflow_ref" = "D-Eminence/health/.github/workflows/production-backend-repin.yml@refs/heads/main"
+      } }
+    )
+    error_message = "Only health main's production-backend-repin.yml may assume the re-pin read role."
+  }
+  assert {
+    condition = (
+      length(module.application.repin_read_access.policy.Statement) == 3 &&
+      module.application.repin_read_access.policy.Statement[0].Action == ["s3:GetObject"] &&
+      module.application.repin_read_access.policy.Statement[0].Resource == [
+        "arn:aws:s3:::hid-staging-releases-659225405023-eu-west-1/production/current.json",
+        "arn:aws:s3:::hid-staging-releases-659225405023-eu-west-1/production/releases/*/complete.json",
+      ] &&
+      module.application.repin_read_access.policy.Statement[1].Action == ["kms:Decrypt"] &&
+      module.application.repin_read_access.policy.Statement[1].Resource == "arn:aws:kms:eu-west-1:659225405023:key/44444444-4444-4444-8444-444444444444" &&
+      module.application.repin_read_access.policy.Statement[1].Condition == { StringEquals = { "kms:ViaService" = "s3.eu-west-1.amazonaws.com" } } &&
+      module.application.repin_read_access.policy.Statement[2].Action == ["dynamodb:GetItem"] &&
+      module.application.repin_read_access.policy.Statement[2].Resource == "arn:aws:dynamodb:eu-west-1:659225405023:table/hid-staging-deployment-leases" &&
+      module.application.repin_read_access.policy.Statement[2].Condition == { "ForAllValues:StringEquals" = { "dynamodb:LeadingKeys" = ["hid-production"] } } &&
+      alltrue([for statement in module.application.repin_read_access.policy.Statement : statement.Effect == "Allow" && !can(statement.NotAction) && !can(statement.NotResource)]) &&
+      length(setintersection(flatten([for statement in module.application.repin_read_access.policy.Statement : statement.Action]),
+      ["ecr:GetAuthorizationToken", "ecr:BatchGetImage", "s3:PutObject", "s3:GetObjectVersion", "s3:ListBucket", "dynamodb:UpdateItem", "dynamodb:PutItem"])) == 0
+    )
+    error_message = "The re-pin read role reads only the production index, its receipts and the production lease row: no write, no ECR."
   }
   assert {
     condition     = output.deployment_automation_configuration.approval_mode == "automatic" && output.deployment_automation_configuration.github_subject_prefixes.frontend == "repo:D-Eminence@182018869/health@1428636965"
