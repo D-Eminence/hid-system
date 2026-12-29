@@ -16,7 +16,7 @@ import type { ActorContext } from '../common/request-context';
 import { resetEnvironmentForTests } from '../config/environment';
 import { DatabaseService } from '../database/database.service';
 import { StaffResultsController } from './patient-results.controller';
-import { PatientResultsService } from './patient-results.service';
+import { PatientResultsService, STAFF_LAB_MARKED_QUERY, STAFF_LAB_QUERY } from './patient-results.service';
 
 // #258, 7432011384 (from #404's S2): the interceptor copied the raw :patientId into audit.events.patient_id. A path id
 // that is not a UUID failed the row with 22P02 and an unknown v4 id with 23503, so the route's 400, 403 or 404 became a
@@ -96,8 +96,9 @@ describe('The staff chat\'s results read: a :patientId that is no patient, or no
   });
   afterEach(async () => { await app.close(); });
 
-  const read = (patient: string, internal = true) => {
-    const call = request(app.getHttpServer()).get(`/api/v1/lab/internal/patients/${patient}/released-results`)
+  const read = (patient: string, internal = true, query = '') => {
+    const call = request(app.getHttpServer())
+      .get(`/api/v1/lab/internal/patients/${patient}/released-results${query ? `?${query}` : ''}`)
       .set('Authorization', 'Bearer synthetic-chat').set('X-Facility-ID', facilityId).set('X-Purpose-Of-Use', 'direct-care')
       .set('X-Correlation-ID', 'lab-chat-read-0001');
     return internal ? call.set('X-HID-Internal-Caller', 'ehr-api').set('X-HID-Service-Token', 'z'.repeat(32)) : call;
@@ -146,6 +147,22 @@ describe('The staff chat\'s results read: a :patientId that is no patient, or no
     expect(refused).toEqual([]);
     expect(rows).toEqual([{ patientId: knownPatient, action, outcome: 'failure',
       details: expect.not.objectContaining({ requestedPatientId: expect.anything() }) }]);
+  });
+
+  it.each([
+    ['corrections=marked', 'marked'],
+    ['', undefined],
+    ['corrections=other', undefined],
+    ['corrections=marked&corrections=marked', undefined],
+  ])('answers a page that says marked for the one known value only (query "%s")', async (query, corrections) => {
+    authorize.mockResolvedValue({ allowed: true, breakGlass: false, patientId: knownPatient, facilityId,
+      membershipId: member.facilities[0]!.membershipId } as never);
+    const statements: string[] = [];
+    database.withTransaction.mockImplementation(async (_context: unknown, work: (client: unknown) => unknown) => work({
+      query: async (sql: string) => { statements.push(sql); return { rows: [] }; } }));
+    const response = await read(knownPatient, true, query);
+    expect([response.status, response.body]).toEqual([200, { records: [], nextCursor: null, ...(corrections ? { corrections } : {}) }]);
+    expect(statements.filter((sql) => sql.startsWith('with chart'))).toEqual([corrections ? STAFF_LAB_MARKED_QUERY : STAFF_LAB_QUERY]);
   });
 
   it('still fails closed when the row cannot be written for any other reason', async () => {

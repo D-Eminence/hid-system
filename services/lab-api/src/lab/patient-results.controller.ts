@@ -15,7 +15,8 @@ export class PatientResultsController {
 export class StaffResultsController {
   constructor(private readonly results:PatientResultsService) {}
   @Get('released-results') @InternalCaller('ehr-api') @RequirePermissions('lab.result.released.read') @Header('Cache-Control','no-store')
-  read(@Param('patientId',new ParseUUIDPipe()) patientId:string,@Req() request:HidRequest,@Query('cursor') cursor?:string) {
-    return this.results.readStaff(request,patientId,cursor);
+  read(@Param('patientId',new ParseUUIDPipe()) patientId:string,@Req() request:HidRequest,@Query('cursor') cursor?:string,
+    @Query('corrections') corrections?:string) {
+    return this.results.readStaff(request,patientId,cursor,corrections);
   }
 }

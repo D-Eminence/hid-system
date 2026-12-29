@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { LOINC_SYSTEM_SQL_PATTERN, PATIENT_SELF_LAB_QUERY, SENSITIVE_LOINC_SQL_LIST, SENSITIVE_PREGNANCY_FRAGMENTS, SENSITIVE_RANGE_SQL_PATTERN,
-  SENSITIVE_TEST_INITIALISMS, SENSITIVE_TEST_SQL_PATTERN, SENSITIVE_TEST_ONLY_INITIALISMS, STAFF_LAB_QUERY, anyAccents, dottedInitialism,
-  initialismForm, oneLetterTypos } from './patient-results.service';
+  SENSITIVE_TEST_INITIALISMS, SENSITIVE_TEST_SQL_PATTERN, SENSITIVE_TEST_ONLY_INITIALISMS, STAFF_LAB_MARKED_QUERY, STAFF_LAB_QUERY,
+  anyAccents, dottedInitialism, initialismForm, oneLetterTypos } from './patient-results.service';
 
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 // The kogboogun fragment since Ola's call 4 for round 3: any accents, spaces or hyphens between any two letters, up to
@@ -832,5 +832,41 @@ describe('ID-8b (0175): the staff query reads the chart\'s linked records; the p
   it('leaves the patient\'s own results (the portal) on the patient alone (Q3)', () => {
     expect(PATIENT_SELF_LAB_QUERY).not.toContain('patient_record_ids');
     expect(PATIENT_SELF_LAB_QUERY).toContain('where r.patient_id=$1 and r.id::text>$2');
+  });
+});
+
+describe('The chart summary\'s read of results being corrected (corrections=marked)', () => {
+  const pairs = (sql: string) => [...sql.matchAll(/jsonb_build_object\((.*?)\)(?=\) end fields| fields|\n else)/gs)]
+    .map((match) => match[1]!.replace(/\s+/g, ' '));
+
+  it('answers a released row with the same fields as the staff query, and a marked row without any value', () => {
+    const [released] = pairs(STAFF_LAB_QUERY);
+    const [same, marked] = pairs(STAFF_LAB_MARKED_QUERY);
+    expect(released).toContain("'numericValue',v.numeric_value::text");
+    expect(same).toBe(released);
+    expect([...marked!.matchAll(/'([A-Za-z]+)',/g)].map((match) => match[1])).toEqual(['test', 'codeSystem', 'code', 'specimen',
+      'collectedAt', 'releasedAt', 'correctionPending', 'releasedInError']);
+    // Nothing of any version's row: no value, unit, range, flag or reason.
+    expect(marked).not.toMatch(/\bv\./);
+  });
+
+  it('reads the last released version only, in one statement, with the staff query\'s own joins, order and page', () => {
+    // The newer version's row is never read: every join is on the released version.
+    expect(STAFF_LAB_MARKED_QUERY).toContain('order by x.result_version desc limit 1) rel on true');
+    expect(STAFF_LAB_MARKED_QUERY).toContain('v.version=rel.result_version');
+    expect(STAFF_LAB_MARKED_QUERY).not.toContain('v.version=r.current_version');
+    // Its number is not answered either: `version` is the released one's.
+    expect(STAFF_LAB_MARKED_QUERY).toContain("rel.result_version::text||case when rel.result_version=r.current_version then ':' else ':pending:' end");
+    // A current version entered in error stays left out, with nothing newer to wait for.
+    expect(STAFF_LAB_MARKED_QUERY.replace(/\s+/g, ' ')).toContain('where not (select exists(select 1 from '
+      + 'lab.result_invalidations i where i.result_id=r.id and i.result_version=r.current_version and i.patient_id=r.patient_id)) '
+      + 'order by r.id::text limit 201');
+    // The same patient, cursor and joins as the staff query.
+    expect(STAFF_LAB_MARKED_QUERY).toContain(' from lab.results r\n where r.patient_id=any((select chart.record_ids from chart)::uuid[])'
+      + ' and r.id::text>$2)\n');
+    const joins = (sql: string) => sql.slice(sql.indexOf(' join lab.test_executions e'), sql.search(/ where (r\.patient_id=any.* and not exists|not \()/));
+    expect(joins(STAFF_LAB_MARKED_QUERY)).toBe(joins(STAFF_LAB_QUERY));
+    expect(joins(STAFF_LAB_QUERY)).toContain(' join lab.specimens s');
+    expect(STAFF_LAB_MARKED_QUERY.match(/\$\d+\b/g)).toEqual(['$1', '$2']);
   });
 });

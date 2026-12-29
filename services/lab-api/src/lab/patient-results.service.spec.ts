@@ -1,4 +1,4 @@
-import {PatientResultsService,PATIENT_SELF_LAB_QUERY,STAFF_LAB_QUERY} from './patient-results.service';
+import {PatientResultsService,PATIENT_SELF_LAB_QUERY,STAFF_LAB_MARKED_QUERY,STAFF_LAB_QUERY} from './patient-results.service';
 jest.mock('@hid/api-client',()=>({IdentityApiClient:jest.fn().mockImplementation(()=>({authorizePatientSelf:authorize,authorizeStaffRecordRead:authorizeStaff})),IdentityApiProblem:class extends Error{}}));
 jest.mock('../config/environment',()=>({getEnvironment:()=>({IDENTITY_API_URL:'https://identity.example.test'})}));
 const authorize=jest.fn(),authorizeStaff=jest.fn();
@@ -107,5 +107,65 @@ describe('ID-8b: released results of a record linked to the chart',()=>{
   await expect(s.service.readStaff(s.request,'patient-a')).rejects.toBe(denied);
   expect(s.query.mock.calls.map(call=>call[0])).toEqual(['savepoint lab_chart_record_ids',STAFF_LAB_QUERY]);
   expect(s.audit.recordWithClient).not.toHaveBeenCalled();
+ });
+});
+
+/*
+ * corrections=marked: the chart summary's read, which also lists the results
+ * being corrected. Without it, or with any other value, the answer is the one
+ * of before, so an ehr-api that does not know the option and the staff chat
+ * never get a marked row.
+ */
+describe('released results with the ones being corrected marked',()=>{
+ const id=(n:number)=>`8c2d1e3f-0000-4000-8000-${String(n).padStart(12,'0')}`;
+ const released=(n:number,patientId='patient-a')=>({id:id(n),version:`1:release-${n}`,title:'Haemoglobin',recordedAt:'2026-11-30T10:00:00Z',effectiveAt:null,
+   fields:{numericValue:'12.1'},patientId,fromMergedRecord:patientId!=='patient-a'});
+ const marked=(n:number,patientId='patient-a')=>({id:id(n),version:`1:pending:release-${n}`,title:'Potassium',recordedAt:'2026-11-29T10:00:00Z',
+   effectiveAt:'2026-11-29T08:00:00Z',fields:{test:'Potassium',correctionPending:true,releasedInError:false},patientId,fromMergedRecord:patientId!=='patient-a'});
+ function markedSetup(rows:unknown[]) {
+  const s=staffSetup();s.query.mockImplementation(async(sql:string)=>({rows:/^with chart/.test(sql)?rows:[]}));
+  const audit={recordWithClient:jest.fn()};
+  const service=new PatientResultsService({withTransaction:s.transaction} as never,{identityHeaders:jest.fn()} as never,audit as never);
+  return {...s,service,audit,reads:()=>s.query.mock.calls.filter(call=>/^with chart/.test(call[0] as string)),
+   details:()=>audit.recordWithClient.mock.calls[0][1].details as Record<string,unknown>};
+ }
+ it('runs the marked statement, says so on the page, and counts the marked rows in the audit row',async()=>{
+  const s=markedSetup([released(1),marked(2,'patient-source')]);
+  const page=await s.service.readStaff(s.request,'patient-a','','marked');
+  expect(s.reads()).toEqual([[STAFF_LAB_MARKED_QUERY,['patient-a','']]]);
+  expect(page).toEqual({corrections:'marked',nextCursor:null,records:[
+   {id:id(1),version:'1:release-1',title:'Haemoglobin',recordedAt:'2026-11-30T10:00:00Z',effectiveAt:null,fields:{numericValue:'12.1'},fromMergedRecord:false},
+   {id:id(2),version:'1:pending:release-2',title:'Potassium',recordedAt:'2026-11-29T10:00:00Z',effectiveAt:'2026-11-29T08:00:00Z',
+    fields:{test:'Potassium',correctionPending:true,releasedInError:false},fromMergedRecord:true}]});
+  expect(s.audit.recordWithClient.mock.calls[0][1]).toMatchObject({action:'lab.staff.chat.released-results.read',patientId:'patient-a'});
+  expect(s.details()).toEqual({recordCount:2,correctionPendingCount:1,viaMerge:true,sourcePatientIds:['patient-source']});
+ });
+ it('says marked, and counts none, when no result is being corrected: none is then known',async()=>{
+  const s=markedSetup([released(1)]);
+  expect((await s.service.readStaff(s.request,'patient-a','','marked')).corrections).toBe('marked');
+  expect(s.details()).toEqual({recordCount:1,correctionPendingCount:0});
+ });
+ it.each([undefined,'','true','MARKED','marked,marked'])('reads the option %j as none: the statement, page and audit row of before',async value=>{
+  const s=markedSetup([released(1)]);
+  const page=await s.service.readStaff(s.request,'patient-a','',value);
+  expect(s.reads()).toEqual([[STAFF_LAB_QUERY,['patient-a','']]]);
+  expect(Object.keys(page)).toEqual(['records','nextCursor']);
+  expect(s.details()).toEqual({recordCount:1});
+ });
+ it('pages both kinds of row together: 200 a page, the last id as the cursor, only the rows answered counted',async()=>{
+  const rows=Array.from({length:201},(_,n)=>n%2?marked(n):released(n));
+  const s=markedSetup(rows);
+  const page=await s.service.readStaff(s.request,'patient-a','','marked');
+  expect([page.records.length,page.nextCursor]).toEqual([200,id(199)]);
+  expect(s.details()).toEqual({recordCount:200,correctionPendingCount:100});
+  await s.service.readStaff(s.request,'patient-a',page.nextCursor!,'marked');
+  expect(s.reads()[1]).toEqual([STAFF_LAB_MARKED_QUERY,['patient-a',id(199)]]);
+ });
+ it('asks Identity and the permission as before, before any read',async()=>{
+  const s=markedSetup([marked(1)]);authorizeStaff.mockResolvedValue({allowed:false});
+  await expect(s.service.readStaff(s.request,'patient-a','','marked')).rejects.toThrow('not authorized');
+  await expect(s.service.readStaff({...s.request as object,actor:{kind:'staff',sessionId:'a',permissions:[]}} as never,'patient-a','','marked'))
+   .rejects.toThrow('permission');
+  expect(s.query).not.toHaveBeenCalled();
  });
 });

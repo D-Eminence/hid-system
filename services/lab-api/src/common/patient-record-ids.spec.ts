@@ -2,7 +2,7 @@ import { readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { PoolClient } from 'pg';
 import { LAB_IMPORT_OBSERVATIONS_QUERY, LAB_PATIENT_IMPORTS_QUERY } from '../lab/lab-imports.service';
-import { PATIENT_SELF_LAB_QUERY, STAFF_LAB_QUERY } from '../lab/patient-results.service';
+import { PATIENT_SELF_LAB_QUERY, STAFF_LAB_MARKED_QUERY, STAFF_LAB_QUERY } from '../lab/patient-results.service';
 import { LAB_WORK_ITEM_PROGRESS_QUERY } from '../lab/work-item-progress.service';
 import { CHART_RECORDS_SAVEPOINT, chartRecordIds, mergedReadDetails, ownRecordOnly,
   queryChartRecords } from './patient-record-ids';
@@ -12,7 +12,7 @@ import { CHART_RECORDS_SAVEPOINT, chartRecordIds, mergedReadDetails, ownRecordOn
  * (identity.patient_record_ids) once per statement, with the chart patient
  * bound once; on a schema without 0175 each runs with the chart patient alone.
  */
-const CHART_READS = { STAFF_LAB_QUERY, LAB_WORK_ITEM_PROGRESS_QUERY, LAB_PATIENT_IMPORTS_QUERY };
+const CHART_READS = { STAFF_LAB_QUERY, STAFF_LAB_MARKED_QUERY, LAB_WORK_ITEM_PROGRESS_QUERY, LAB_PATIENT_IMPORTS_QUERY };
 
 describe('ID-8b: the chart reads that take the chart\'s record ids', () => {
   it.each(Object.entries(CHART_READS))('%s calls identity.patient_record_ids once, as one scalar subquery on $1',

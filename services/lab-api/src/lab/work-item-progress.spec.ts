@@ -76,15 +76,16 @@ describe('POST lab/work-items/progress (ORD-3)', () => {
     const answer = await service.read(context, { patientId: ids.patient,
       sourceEhrOrderIds: [ids.reqE, ids.reqD, ids.reqC, ids.reqB, ids.reqA] });
     expect(answer.items).toEqual([
-      { sourceEhrOrderId: ids.reqE, status: 'not_received', receivedAt: null, collectedAt: null, lastResultAt: null },
+      { sourceEhrOrderId: ids.reqE, status: 'not_received', receivedAt: null, collectedAt: null, lastResultAt: null,
+        correctionPending: false },
       { sourceEhrOrderId: ids.reqD, status: 'results_ready', receivedAt: '2026-11-18T09:03:00.000Z',
-        collectedAt: '2026-11-18T09:32:00.000Z', lastResultAt: '2026-11-18T11:05:00.000Z' },
+        collectedAt: '2026-11-18T09:32:00.000Z', lastResultAt: '2026-11-18T11:05:00.000Z', correctionPending: false },
       { sourceEhrOrderId: ids.reqC, status: 'some_results_ready', receivedAt: '2026-11-18T09:02:00.000Z',
-        collectedAt: '2026-11-18T09:31:00.000Z', lastResultAt: '2026-11-18T10:15:00.000Z' },
+        collectedAt: '2026-11-18T09:31:00.000Z', lastResultAt: '2026-11-18T10:15:00.000Z', correctionPending: false },
       { sourceEhrOrderId: ids.reqB, status: 'sample_collected', receivedAt: '2026-11-18T09:01:00.000Z',
-        collectedAt: '2026-11-18T09:30:00.000Z', lastResultAt: null },
+        collectedAt: '2026-11-18T09:30:00.000Z', lastResultAt: null, correctionPending: false },
       { sourceEhrOrderId: ids.reqA, status: 'received', receivedAt: '2026-11-18T09:00:00.000Z', collectedAt: null,
-        lastResultAt: null },
+        lastResultAt: null, correctionPending: false },
     ]);
     expect(query).toHaveBeenCalledWith(LAB_WORK_ITEM_PROGRESS_QUERY,
       [ids.patient, ids.facility, [ids.reqE, ids.reqD, ids.reqC, ids.reqB, ids.reqA]]);
@@ -95,6 +96,27 @@ describe('POST lab/work-items/progress (ORD-3)', () => {
       details: { requestedCount: 5, foundCount: 4, workItemIds: [ids.workA, ids.workB, ids.workC, ids.workD],
         breakGlass: false } }));
     expect(JSON.stringify(answer)).not.toMatch(/unverified/i);
+  });
+
+  it('says beside the unchanged status when a result is being corrected', async () => {
+    const { service } = harness([
+      // The one result is being corrected, so it is not counted: the status goes back, and the mark says why.
+      { work_item_id: ids.workA, source_ehr_order_id: ids.reqA, accepted_at: at('09:00'), collected_at: at('09:30'),
+        test_count: 1, released_count: 0, released_at: null, correction_pending: true },
+      // One test on two specimens: one result is released, the other is being corrected.
+      { work_item_id: ids.workB, source_ehr_order_id: ids.reqB, accepted_at: at('09:01'), collected_at: at('09:31'),
+        test_count: 1, released_count: 1, released_at: at('10:15'), correction_pending: true },
+      { work_item_id: ids.workC, source_ehr_order_id: ids.reqC, accepted_at: at('09:02'), collected_at: at('09:32'),
+        test_count: 1, released_count: 1, released_at: at('10:20'), correction_pending: false },
+    ]);
+    const { items } = await service.read(context, { patientId: ids.patient,
+      sourceEhrOrderIds: [ids.reqA, ids.reqB, ids.reqC, ids.reqE] });
+    expect(items.map((item) => [item.status, item.lastResultAt, item.correctionPending])).toEqual([
+      ['sample_collected', null, true],
+      ['results_ready', '2026-11-18T10:15:00.000Z', true],
+      ['results_ready', '2026-11-18T10:20:00.000Z', false],
+      ['not_received', null, false],
+    ]);
   });
 
   it('a work item without a requested test stays received or sample collected', async () => {
@@ -150,6 +172,10 @@ describe('POST lab/work-items/progress (ORD-3)', () => {
     expect(LAB_WORK_ITEM_PROGRESS_QUERY).toMatch(/rel\.result_version=r\.current_version/);
     expect(LAB_WORK_ITEM_PROGRESS_QUERY).toMatch(/not exists\(select 1 from lab\.result_invalidations/);
     expect(LAB_WORK_ITEM_PROGRESS_QUERY).toMatch(/s\.status in \('collected','received'\)/);
+    // Being corrected: released before, and a newer version neither released nor entered in error.
+    expect(LAB_WORK_ITEM_PROGRESS_QUERY).toMatch(/o\.result_version<r\.current_version/);
+    expect(LAB_WORK_ITEM_PROGRESS_QUERY).toMatch(/bool_or\(rel\.id is null and r\.current_version>1/);
+    expect(LAB_WORK_ITEM_PROGRESS_QUERY).toMatch(/filter \(where rel\.id is not null\)::int as released_count/);
     expect(LAB_WORK_ITEM_PROGRESS_QUERY).not.toMatch(/\b(insert|update|delete|for update|for share)\b/i);
   });
 });
@@ -182,9 +208,10 @@ describe('ID-8b: progress of a lab request of a record linked to the chart', () 
     const answer = await service.read(context, { patientId: ids.patient, sourceEhrOrderIds: [ids.reqC, ids.reqA] });
     expect(answer.items).toEqual([
       { sourceEhrOrderId: ids.reqC, status: 'some_results_ready', receivedAt: '2026-11-18T08:00:00.000Z',
-        collectedAt: '2026-11-18T08:10:00.000Z', lastResultAt: '2026-11-18T10:15:00.000Z' },
+        collectedAt: '2026-11-18T08:10:00.000Z', lastResultAt: '2026-11-18T10:15:00.000Z',
+        correctionPending: false },
       { sourceEhrOrderId: ids.reqA, status: 'received', receivedAt: '2026-11-18T09:00:00.000Z', collectedAt: null,
-        lastResultAt: null }]);
+        lastResultAt: null, correctionPending: false }]);
     expect(JSON.stringify(answer)).not.toContain(source);
     expect(query.mock.calls.map(([sql]) => sql)).toEqual(['savepoint lab_chart_record_ids', LAB_WORK_ITEM_PROGRESS_QUERY,
       'release savepoint lab_chart_record_ids']);

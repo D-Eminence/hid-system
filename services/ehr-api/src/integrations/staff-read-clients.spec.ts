@@ -22,3 +22,17 @@ it('delegates named-patient Lab collection with the selected facility and EHR wo
   const headers=new Headers(options?.headers);expect(headers.get('x-hid-internal-caller')).toBe('ehr-api');
   expect(headers.get('x-facility-id')).toBe(facilityId);expect(headers.get('cookie')).toBe('hid_access=synthetic');
 });
+it('asks for the results being corrected only when told to, with or without a cursor',async()=>{
+  const fetch=jest.spyOn(globalThis,'fetch').mockImplementation(async()=>
+    new Response(JSON.stringify({records:[],nextCursor:null}),{headers:{'content-type':'application/json'}}));
+  const client=new LabApiClient({baseUrl:'https://lab.example.test',serviceAuthorizationProvider:async()=> 'Bearer synthetic-workload'});
+  const context={correlationId:'synthetic',facilityId,purposeOfUse:'direct-care',cookie:'hid_access=synthetic'} as const;
+  const cursor='44444444-4444-4444-8444-444444444444';
+  await client.staffReleasedResults(patientId,context);
+  await client.staffReleasedResults(patientId,context,cursor);
+  await client.staffReleasedResults(patientId,context,cursor,undefined,{markCorrections:false});
+  await client.staffReleasedResults(patientId,context,undefined,undefined,{markCorrections:true});
+  await client.staffReleasedResults(patientId,context,cursor,undefined,{markCorrections:true});
+  expect(fetch.mock.calls.map(([url])=>new URL(String(url)).search)).toEqual(
+    ['',`?cursor=${cursor}`,`?cursor=${cursor}`,'?corrections=marked',`?cursor=${cursor}&corrections=marked`]);
+});

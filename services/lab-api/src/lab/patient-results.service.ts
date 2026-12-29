@@ -41,7 +41,56 @@ export const STAFF_LAB_QUERY = `with chart as materialized (select ${chartRecord
  where i.result_id=r.id and i.result_version=r.current_version and i.patient_id=r.patient_id)
  order by r.id::text limit 201`;
 
-/** A row of STAFF_LAB_QUERY; `patientId` is read for the audit row and never answered. */
+/*
+ * The chart summary's read (corrections=marked): the rows of STAFF_LAB_QUERY
+ * and, in the same statement, the results being corrected, which that query
+ * leaves out from the moment a newer version is entered. One statement, so
+ * that a release or a correction between two reads cannot drop a result from
+ * both. A result is marked by the rule of releasedView (lab-executions): its
+ * current version is newer than its last released one and is not marked
+ * entered in error. A marked row says which test it is, when its sample was
+ * taken and when it was last released, with `correctionPending` true and
+ * `releasedInError` (the last released version was marked entered in error).
+ * It has no value, unit, range, flag or reason of any version, and nothing of
+ * the newer one: its `version` is the last released one's. STAFF_LAB_QUERY
+ * stays as it is for the staff chat, which has no words for such a row.
+ * It starts from the patient's own results (`mine`) and looks each one's
+ * invalidation up by itself: every row read costs a consent check, and joined
+ * in any other order they add up to more than the caller waits. $1 the chart
+ * patient, $2 the cursor.
+ */
+export const STAFF_LAB_MARKED_QUERY = `with chart as materialized (select ${chartRecordIds(1)} as record_ids),
+ mine as materialized (select r.id,r.execution_id,r.patient_id,r.facility_id,r.current_version from lab.results r
+ where r.patient_id=any((select chart.record_ids from chart)::uuid[]) and r.id::text>$2)
+ select r.id,
+ rel.result_version::text||case when rel.result_version=r.current_version then ':' else ':pending:' end||rel.id::text version,
+ t.name title,rel.released_at as "recordedAt",s.collected_at as "effectiveAt",
+ case when rel.result_version=r.current_version then jsonb_build_object('test',t.name,'codeSystem',t.code_system,'code',t.code,
+ 'specimen',s.specimen_type,'resultType',v.result_type,'numericValue',v.numeric_value::text,
+ 'textValue',v.text_value,'unit',v.unit,'referenceRange',v.reference_range,'recordedFlag',v.abnormal_flag,
+ 'revisionKind',v.revision_kind,'correctionReason',v.correction_reason,
+ 'collectedAt',s.collected_at,'releasedAt',rel.released_at,'verification','exact-version manually verified and released')
+ else jsonb_build_object('test',t.name,'codeSystem',t.code_system,'code',t.code,'specimen',s.specimen_type,
+ 'collectedAt',s.collected_at,'releasedAt',rel.released_at,'correctionPending',true,
+ 'releasedInError',exists(select 1 from lab.result_invalidations i
+ where i.result_id=r.id and i.result_version=rel.result_version and i.patient_id=r.patient_id)) end fields,
+ r.patient_id::text as "patientId",r.patient_id<>(select chart.record_ids[1] from chart) as "fromMergedRecord"
+ from mine r
+ join lateral(select x.id,x.result_version,x.released_at,x.verification_id from lab.result_releases x
+ where x.result_id=r.id and x.patient_id=r.patient_id and x.facility_id=r.facility_id
+ order by x.result_version desc limit 1) rel on true
+ join lab.result_revisions v on v.result_id=r.id and v.version=rel.result_version
+ and v.patient_id=r.patient_id and v.facility_id=r.facility_id
+ join lab.result_verifications ver on ver.id=rel.verification_id and ver.result_id=r.id and ver.result_version=rel.result_version
+ and ver.patient_id=r.patient_id and ver.facility_id=r.facility_id
+ join lab.test_executions e on e.id=r.execution_id and e.patient_id=r.patient_id and e.facility_id=r.facility_id
+ join lab.work_item_requested_tests t on t.id=e.requested_test_id and t.patient_id=r.patient_id and t.facility_id=r.facility_id
+ join lab.specimens s on s.id=e.specimen_id and s.patient_id=r.patient_id and s.facility_id=r.facility_id
+ where not (select exists(select 1 from lab.result_invalidations i
+ where i.result_id=r.id and i.result_version=r.current_version and i.patient_id=r.patient_id))
+ order by r.id::text limit 201`;
+
+/** A row of STAFF_LAB_QUERY or STAFF_LAB_MARKED_QUERY; `patientId` is read for the audit row and never answered. */
 interface StaffLabRow { id:string; version:string; title:string; recordedAt:string; effectiveAt:string|null;
   fields:Record<string,unknown>; patientId:string; fromMergedRecord:boolean }
 
@@ -452,7 +501,14 @@ export class PatientResultsService {
   constructor(private readonly database:DatabaseService,workload:LabWorkloadIdentityService,private readonly audit:AuditService) {
     this.identity=new IdentityApiClient({baseUrl:getEnvironment().IDENTITY_API_URL,caller:'lab-api',timeoutMs:5000,workloadHeaders:()=>workload.identityHeaders()});
   }
-  async readStaff(request:HidRequest,patientId:string,cursor='') {
+  /**
+   * The released results of one patient's chart for ehr-api, a page at a time. With `corrections` 'marked' the page
+   * also has the results being corrected, as marked rows (STAFF_LAB_MARKED_QUERY), and says so (`corrections:
+   * 'marked'`), so that the caller can tell it from an image that does not know the option. Any other value is read
+   * as none.
+   */
+  async readStaff(request:HidRequest,patientId:string,cursor='',corrections?:string) {
+    const marked=corrections==='marked';
     if(cursor&&!/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(cursor))
       throw new DomainProblem(400,'INVALID_CURSOR','Invalid record cursor');
     if(request.actor?.kind==='patient'||!request.actor?.sessionId||!request.actor.permissions.includes('lab.result.released.read'))
@@ -468,7 +524,8 @@ export class PatientResultsService {
       ||decision.membershipId!==context.membershipId) throw new DomainProblem(403,'PATIENT_ACCESS_DENIED','Patient access is not authorized');
     return this.database.withTransaction(context,async client=>{
       // ID-8b: through the chart's linked records where the database has 0175, else the chart patient alone.
-      const rows=(await queryChartRecords<StaffLabRow>(client,STAFF_LAB_QUERY,[patientId,cursor])).rows;
+      const rows=(await queryChartRecords<StaffLabRow>(client,marked?STAFF_LAB_MARKED_QUERY:STAFF_LAB_QUERY,
+        [patientId,cursor])).rows;
       const page=rows.slice(0,200);
       const records=page.map(({patientId:_rowPatientId,...record})=>({...record,fromMergedRecord:record.fromMergedRecord===true}));
       // A read that reached a linked record keeps its action under the chart patient, with viaMerge and the linked ids.
@@ -476,8 +533,10 @@ export class PatientResultsService {
         actorAccountId:context.actor.accountId,actorMembershipId:context.membershipId,facilityId:context.facilityId,
         organizationId:context.actor.facility?.organizationId,patientId,action:'lab.staff.chat.released-results.read',
         resourceType:'released-result-collection',outcome:'success',purposeOfUse:'direct-care',
-        details:{recordCount:records.length,...mergedReadDetails(page.map(row=>row.patientId),patientId)}});
-      return {records,nextCursor:rows.length>200?records.at(-1)!.id:null};
+        details:{recordCount:records.length,
+          ...(marked?{correctionPendingCount:page.filter(row=>row.fields.correctionPending===true).length}:{}),
+          ...mergedReadDetails(page.map(row=>row.patientId),patientId)}});
+      return {records,nextCursor:rows.length>200?records.at(-1)!.id:null,...(marked?{corrections:'marked' as const}:{})};
     });
   }
   async read(request:HidRequest,cursor='') {

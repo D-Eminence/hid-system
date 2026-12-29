@@ -86,6 +86,12 @@ export interface LabWorkItem {
 export interface PatientLabPage {
   records: Array<{id:string;version:string;title:string;recordedAt:string;effectiveAt:string|null;fields:Record<string,unknown>}>;
   nextCursor: string | null;
+  /**
+   * The staff read with `markCorrections` only: 'marked' says that lab-api also answered the results being corrected,
+   * as marked rows (`fields.correctionPending` true, no value). Missing from a lab-api that does not know the option:
+   * such a result is then missing from the page, and nothing says so.
+   */
+  corrections?: 'marked';
 }
 
 /** One imported (OCR or external) Lab report with its transcribed observations, as GET /api/v1/lab/imports returns it. */
@@ -124,12 +130,21 @@ export class LabApiClient {
     return this.releasedPage('/api/v1/lab/internal/me/released-results',context,cursor,signal);
   }
 
-  async staffReleasedResults(patientId:string,context:LabRequestContext,cursor?:string,signal?:AbortSignal):Promise<PatientLabPage> {
-    return this.releasedPage('/api/v1/lab/internal/patients/'+encodeURIComponent(patientId)+'/released-results',context,cursor,signal);
+  /**
+   * `markCorrections` also asks for the results being corrected, as marked rows without a value (`corrections:
+   * 'marked'` on the page says that lab-api answered them). Only for a caller that keeps them apart from the released
+   * ones; without it the request is the one an older lab-api knows.
+   */
+  async staffReleasedResults(patientId:string,context:LabRequestContext,cursor?:string,signal?:AbortSignal,
+    options:{markCorrections?:boolean}={}):Promise<PatientLabPage> {
+    return this.releasedPage('/api/v1/lab/internal/patients/'+encodeURIComponent(patientId)+'/released-results',context,cursor,
+      signal,options.markCorrections===true?['corrections=marked']:[]);
   }
 
-  private async releasedPage(path:string,context:LabRequestContext,cursor?:string,signal?:AbortSignal):Promise<PatientLabPage> {
-    const value=await this.request(path+(cursor?'?cursor='+encodeURIComponent(cursor):''),'GET',undefined,context,undefined,'ehr-api',signal);
+  private async releasedPage(path:string,context:LabRequestContext,cursor?:string,signal?:AbortSignal,
+    options:readonly string[]=[]):Promise<PatientLabPage> {
+    const query=[...(cursor?['cursor='+encodeURIComponent(cursor)]:[]),...options].join('&');
+    const value=await this.request(path+(query?'?'+query:''),'GET',undefined,context,undefined,'ehr-api',signal);
     const page=value as PatientLabPage;
     if (!page || !Array.isArray(page.records) || page.records.length>200
       || (page.nextCursor!==null && (typeof page.nextCursor!=='string' || !/^[a-f0-9-]{36}$/i.test(page.nextCursor)))
