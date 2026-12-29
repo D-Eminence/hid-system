@@ -74,7 +74,7 @@ const harness=({results={[resultId]:correctedAfterRelease} as Record<string,Stor
   return {rows:[]};
  })};
  const database={withTransaction:async<T>(_c:DataAccessContext,fn:(c:PoolClient)=>Promise<T>)=>fn(client as unknown as PoolClient)} as unknown as DatabaseService;
- const audit={record:jest.fn().mockResolvedValue(undefined),recordWithClient:jest.fn().mockResolvedValue(undefined)};
+ const record=jest.fn().mockResolvedValue(undefined);const audit={record,recordRequestedPatient:record,recordWithClient:jest.fn().mockResolvedValue(undefined)};
  const provider={authorize:jest.fn(authorize),lookupExactHid:jest.fn(),consentStatus:jest.fn()} satisfies IdentityProvider;
  const service=new LabExecutionsService(database,audit as unknown as AuditService,new LabOrderRouteAccess(new IdentityService(provider,audit as unknown as AuditService)));
  const statements=()=>client.query.mock.calls.map(call=>String(call[0]));
@@ -165,6 +165,26 @@ describe('LabExecutionsService.getResultHistory for released-only readers',()=>{
   const {service,statements}=harness({},async()=>decision({allowed:false,consentGrantId:undefined}));
   await expect(service.getResultHistory(doctor,resultId)).rejects.toMatchObject({status:403,code:'LAB_EXECUTION_ACCESS_DENIED'});
   expect(statements().filter(sql=>/\blab\.result_revisions\b/.test(sql))).toEqual([]);
+ });
+});
+
+describe('ID-8b (F12): a by-id read of a record merged into a chart answers 403, as its own patient',()=>{
+ // The rows are the merged record's own (patient_id): a chart shows them through the link, but these reads ask Identity
+ // for that exact patient, whose grants ended at the merge. Identity refuses, so both answer 403: a known, tested answer.
+ const mergedRecordRefused=async(request:AuthorizationRequest)=>decision({allowed:false,patientId:request.patientId,
+  consentGrantId:undefined});
+ it('result history authorizes the result\'s own patient and answers 403, reading no revision',async()=>{
+  const {service,provider,statements}=harness({},mergedRecordRefused);
+  await expect(service.getResultHistory(doctor,resultId)).rejects.toMatchObject({status:403,code:'LAB_EXECUTION_ACCESS_DENIED'});
+  expect(provider.authorize.mock.calls.map(([request])=>[request.patientId,request.scope])).toEqual([[patientId,'read_records']]);
+  expect(statements().filter(sql=>/\blab\.result_revisions\b/.test(sql))).toEqual([]);
+ });
+ it('released results by EHR order authorize the work item\'s own patient and answer 403, reading no result',async()=>{
+  const {service,provider,resultReads}=harness({},mergedRecordRefused);
+  await expect(byOrder(service).listReleasedForEhrOrder(doctor,sourceEhrOrderId))
+   .rejects.toMatchObject({status:403,code:'LAB_EXECUTION_ACCESS_DENIED'});
+  expect(provider.authorize.mock.calls.map(([request])=>request.patientId)).toEqual([workItem.patient_id]);
+  expect(resultReads()).toEqual([]);
  });
 });
 

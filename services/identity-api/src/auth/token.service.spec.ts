@@ -21,7 +21,10 @@ import { resetEnvironmentForTests } from '../config/environment';
 import type { DatabaseService } from '../database/database.service';
 import type { CurrentPatientContextService } from './current-patient-context.service';
 import type { CurrentStaffContextService } from './current-staff-context.service';
-import { isOutreachOrigin, TokenService } from './token.service';
+import {
+  CredentialsChangedDuringSignIn, isOutreachOrigin, REFRESH_CREDENTIALS_CHANGED_SQL, SIGN_IN_ACCOUNT_UNCHANGED_SQL,
+  TokenService,
+} from './token.service';
 
 const actor: ActorContext = {
   id: '30000000-0000-4000-8000-000000000001',
@@ -156,6 +159,113 @@ describe('TokenService legacy password continuity', () => {
     expect(sql).toContain('account.disabled_until');
     expect(sql).toContain('account.token_version = session.account_token_version');
     expect(currentStaff.resolve).not.toHaveBeenCalled();
+  });
+});
+
+// Ola's S4 and N4 on #349 (SX-6): a password sign-in that straddles a password change, and a refresh that loses its
+// rotation race to one.
+describe('TokenService and a change of credentials meanwhile (SX-6)', () => {
+  beforeEach(() => {
+    Object.assign(process.env, {
+      NODE_ENV: 'test', DATABASE_URL: 'postgresql://test:test@localhost:5432/hid', CORS_ORIGINS: 'http://localhost:5173',
+      AUTH_MODE: 'local', AUTH_SIGNING_SECRET: 'test-signing-secret-with-at-least-32-characters',
+      AUTH_LOGIN_PEPPER: 'test-login-pepper-with-at-least-32-characters', STORAGE_MODE: 'disabled',
+    });
+    resetEnvironmentForTests();
+  });
+  afterEach(() => resetEnvironmentForTests());
+
+  const signIn = (verifiedAccount?: { rowVersion: number; tokenVersion: number }) => ({
+    subject: actor.subject, accountId: actor.accountId, email: actor.email ?? '', displayName: actor.displayName ?? '',
+    facilities: [...actor.facilities], authenticationMethod: 'local' as const,
+    ...(verifiedAccount ? { verifiedAccount } : {}),
+  });
+  const inserted = (clientQuery: jest.Mock) =>
+    clientQuery.mock.calls.some(([sql]) => String(sql).includes('insert into auth.sessions'));
+
+  it('stores the session at the verified token version, after reading the account unchanged in the same transaction', async () => {
+    const { service, clientQuery } = serviceWithUpgradeResult(true);
+    await service.issue(signIn({ rowVersion: 5, tokenVersion: 1 }), { correlationId: 's4-unchanged' });
+    const statements = clientQuery.mock.calls.map(([sql]) => String(sql));
+    const check = statements.indexOf(SIGN_IN_ACCOUNT_UNCHANGED_SQL);
+    expect(check).toBeGreaterThanOrEqual(0);
+    expect(clientQuery.mock.calls[check]![1]).toEqual([actor.accountId, 5, 1]);
+    expect(statements.findIndex((sql) => sql.includes('insert into auth.sessions'))).toBeGreaterThan(check);
+    const session = clientQuery.mock.calls.find(([sql]) => String(sql).includes('insert into auth.sessions'));
+    expect(session?.[1]).toContain(1);
+    expect(SIGN_IN_ACCOUNT_UNCHANGED_SQL).toMatch(/account\.row_version = \$2::bigint and account\.token_version = \$3::bigint/);
+    expect(SIGN_IN_ACCOUNT_UNCHANGED_SQL).not.toMatch(/for (share|update)/i);
+  });
+
+  it('refuses when the token version moved between the password check and the issue: no session (401)', async () => {
+    const { service, clientQuery, accountQuery } = serviceWithUpgradeResult(true);
+    accountQuery.mockResolvedValueOnce({ rows: [{ token_version: '2' }], rowCount: 1 });
+    const refusal = await service.issue(signIn({ rowVersion: 5, tokenVersion: 1 }), { correlationId: 's4-moved' })
+      .catch((error: unknown) => error);
+    expect(refusal).toBeInstanceOf(CredentialsChangedDuringSignIn);
+    expect((refusal as CredentialsChangedDuringSignIn).getStatus()).toBe(401);
+    expect(clientQuery).not.toHaveBeenCalled();
+  });
+
+  it('refuses when the account changed after the token read, inside the transaction: no session (401)', async () => {
+    const { service, clientQuery } = serviceWithUpgradeResult(true);
+    clientQuery.mockImplementation(async (sql: string) => sql === SIGN_IN_ACCOUNT_UNCHANGED_SQL
+      ? { rows: [], rowCount: 0 } : { rows: [], rowCount: 1 });
+    await expect(service.issue(signIn({ rowVersion: 5, tokenVersion: 1 }), { correlationId: 's4-changed' }))
+      .rejects.toBeInstanceOf(CredentialsChangedDuringSignIn);
+    expect(inserted(clientQuery)).toBe(false);
+  });
+
+  it('asks nothing more of a sign-in that carries no verified versions (single sign-on, OIDC)', async () => {
+    const { service, clientQuery } = serviceWithUpgradeResult(true);
+    await service.issue(signIn(), { correlationId: 's4-none' });
+    expect(clientQuery.mock.calls.some(([sql]) => sql === SIGN_IN_ACCOUNT_UNCHANGED_SQL)).toBe(false);
+    expect(inserted(clientQuery)).toBe(true);
+  });
+
+  function refreshRace(credentialsChanged: boolean | undefined) {
+    const clientQuery = jest.fn(async (sql: string, _values?: readonly unknown[]) =>
+      sql.includes("revocation_reason = 'rotated'") ? { rows: [], rowCount: 0 } : { rows: [], rowCount: 1 });
+    const query = jest.fn(async (sql: string, _values?: readonly unknown[]) => {
+      if (sql === REFRESH_CREDENTIALS_CHANGED_SQL) {
+        return { rows: credentialsChanged === undefined ? [] : [{ changed: credentialsChanged }], rowCount: 1 };
+      }
+      return { rows: [{ id: '00000000-0000-4000-8000-0000000000a1', account_id: actor.accountId,
+        actor_subject: actor.subject, family_id: 'family-1', token_version: '3', authentication_method: 'password',
+        session_kind: 'staff', revoked_at: null, revocation_reason: null, expires_at: new Date(Date.now() + 60_000),
+        absolute_expires_at: new Date(Date.now() + 600_000) }], rowCount: 1 };
+    });
+    const database = { query, withSystemTransaction: jest.fn(async (_correlationId: string,
+      operation: (client: PoolClient) => Promise<unknown>) => operation({ query: clientQuery } as unknown as PoolClient)),
+    } as unknown as DatabaseService;
+    const service = new TokenService(database, { resolve: jest.fn(async () => actor) } as unknown as CurrentStaffContextService);
+    return { service, clientQuery, query };
+  }
+  const refreshToken = '00000000-0000-4000-8000-0000000000a1.refresh-secret.local';
+  const familyRevoked = (clientQuery: jest.Mock) => clientQuery.mock.calls.some(([sql]) =>
+    String(sql).includes('where family_id = $1 and revoked_at is null'));
+  const events = (clientQuery: jest.Mock) => clientQuery.mock.calls
+    .filter(([sql]) => String(sql).includes('insert into auth.session_events'))
+    .map(([, values]) => (values as unknown[]).find((value) => typeof value === 'string'
+      && ['rotated', 'refresh', 'reuse_detected'].includes(value)));
+
+  it('a refresh that lost its rotation to a password change: 401, the family and its renewed sign-in left alone, no reuse (N4)', async () => {
+    const race = refreshRace(true);
+    await expect(race.service.refresh(refreshToken, { correlationId: 'n4-changed' }))
+      .rejects.toMatchObject({ status: 401, message: 'Refresh session ended' });
+    expect(race.query).toHaveBeenCalledWith(REFRESH_CREDENTIALS_CHANGED_SQL, ['00000000-0000-4000-8000-0000000000a1']);
+    expect(familyRevoked(race.clientQuery)).toBe(false);
+    expect(events(race.clientQuery)).toEqual(['refresh']);
+    const denied = race.clientQuery.mock.calls.filter(([sql]) => String(sql).includes('insert into auth.session_events')).at(-1);
+    expect(JSON.stringify(denied?.[1])).toContain('credentials_changed');
+  });
+
+  it.each([[false], [undefined]])('a refresh that lost its rotation to another refresh (credentials changed: %p) is still reuse', async (changed) => {
+    const race = refreshRace(changed);
+    await expect(race.service.refresh(refreshToken, { correlationId: 'n4-reuse' }))
+      .rejects.toMatchObject({ status: 401, message: 'Concurrent refresh token reuse detected' });
+    expect(familyRevoked(race.clientQuery)).toBe(true);
+    expect(events(race.clientQuery)).toContain('reuse_detected');
   });
 });
 

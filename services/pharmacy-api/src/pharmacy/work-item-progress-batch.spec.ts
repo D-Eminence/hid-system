@@ -456,7 +456,8 @@ describe('readBatch: each patient as by a call of its own', () => {
       expect(answer.patients.map((patientEntry) => 'items' in patientEntry
         ? patientEntry.items.map((item) => [item.status, item.acceptedAt]) : [])).toEqual([
         [['withdrawn', null], ['received', null]], [['withdrawn', null], ['not_received', null]]]);
-      expect(query.mock.calls.map(([sql]) => sql).filter((sql) => STEPS.test(sql) || STATES.test(sql) || /savepoint/.test(sql)))
+      expect(query.mock.calls.map(([sql]) => sql).filter((sql) => STEPS.test(sql) || STATES.test(sql)
+        || /savepoint pharmacy_own_work_states/.test(sql)))
         .toEqual(['savepoint pharmacy_own_work_states', expect.stringMatching(STEPS),
           'rollback to savepoint pharmacy_own_work_states', expect.stringMatching(STATES),
           'release savepoint pharmacy_own_work_states']);

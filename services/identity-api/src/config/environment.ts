@@ -305,6 +305,35 @@ const environmentSchema = z.object({
   ADMIN_OUTREACH_STATUS_URL: optionalUrl,
   ADMIN_EVENT_DISPATCHER_STATUS_URL: optionalUrl,
   ADMIN_OPERATIONS_TIMEOUT_MS: z.coerce.number().int().min(250).max(5000).default(1500),
+  // The admin System health page (monitoring plan, owner 3 Dec 2026). Every
+  // value is optional and never refuses a boot: a missing or unusable one
+  // makes only its card say it cannot be read. The alarm name prefixes read
+  // (comma-separated; production keeps the legacy hid-staging- names), the
+  // backup vault, the rescan status parameter, the release receipts' bucket
+  // (default hid-staging-releases-<account>-<region>, as the deploy controller
+  // names it) and prefix, and the AWS Budgets budget (default: the largest
+  // monthly cost budget).
+  OPS_HEALTH_ALARM_PREFIXES: z.preprocess(emptyToUndefined, z.string().default('hid-staging-,hid-production-')),
+  OPS_HEALTH_BACKUP_VAULT: z.preprocess(emptyToUndefined, z.string().trim().default('hid-staging-backup')),
+  OPS_HEALTH_RESCAN_PARAMETER: z.preprocess(emptyToUndefined, z.string().trim().default('/hid/production/ops/daily-image-rescan')),
+  OPS_HEALTH_RELEASE_BUCKET: optionalString,
+  OPS_HEALTH_RELEASE_PREFIX: z.preprocess(emptyToUndefined, z.string().trim().default('production/releases/')),
+  OPS_HEALTH_BUDGET_NAME: optionalString,
+  // The admin's security scan findings (GET /admin/operations/security-findings):
+  // the private report bucket the daily image rescan writes (default
+  // hid-production-rescan-reports-<account>-<region>, as Terraform names it)
+  // and the one object identity-api may read in it. Optional: unset or
+  // unusable, the findings list says it cannot be read.
+  OPS_HEALTH_RESCAN_REPORT_BUCKET: optionalString,
+  OPS_HEALTH_RESCAN_REPORT_KEY: z.preprocess(emptyToUndefined, z.string().trim().default('reports/latest.json')),
+  // Public-site visits (Cloudflare Web Analytics for healthidentitydirectory.com
+  // only): the account and site tags (not secret, from Terraform) and an API
+  // token with Account Analytics Read only (Secrets Manager
+  // /hid/production/cloudflare-analytics-read). Any one missing: the visits
+  // card says not configured.
+  CLOUDFLARE_ACCOUNT_TAG: optionalString,
+  CLOUDFLARE_WEB_ANALYTICS_SITE_TAG: optionalString,
+  CLOUDFLARE_ANALYTICS_TOKEN: optionalString,
   // A staff member's chosen facility, kept per sign-in (0129): 'off' (the
   // default) is today's behaviour, and reads and stores nothing, so an image
   // can ship before 0129. 'keep' stores the choice made with POST
@@ -323,6 +352,48 @@ const environmentSchema = z.object({
   // time, only once 0140 is applied: with it on, Identity refuses to start
   // while the table or one of its grants is missing (OpenPatientStartupCheck).
   STAFF_OPEN_PATIENT_ENABLED: booleanString,
+  // SX-6 (0173): change your own password while signed in (POST
+  // /identity/me/password). Off (the default): the route answers 404 and SX-5's
+  // canChange.password stays false. Only with AUTH_MODE=local (Identity's own
+  // sessions); with AUTH_MODE=oidc the route answers 404 whatever this says.
+  // Turn it on only once 0173 is applied: with it on, Identity refuses to
+  // start while 0173's function or its EXECUTE is missing
+  // (StaffProfileChangeStartupCheck). The AWS synth setting
+  // (HID_STAFF_PASSWORD_CHANGE_ENABLED) is a separate infra change, as SX-8's was.
+  STAFF_PASSWORD_CHANGE_ENABLED: booleanString,
+  // SX-6 (0173): edit your own name (POST /identity/me/staff-profile). Off
+  // (the default): the route answers 404, SX-5's canChange.name stays false
+  // and its answer carries no profileVersion. Also only with AUTH_MODE=local:
+  // with AUTH_MODE=oidc a session has no Identity session id for 0173 to
+  // check, so the route answers 404 whatever this says. The same start-up
+  // check as the password change; the AWS synth setting
+  // (HID_STAFF_NAME_CHANGE_ENABLED) is the same separate infra change.
+  STAFF_NAME_CHANGE_ENABLED: booleanString,
+  // ID-8a (0174): merge requests and the review list (no merge until ID-8b,
+  // 0175). Off (the default): every /identity/patient-merges route answers
+  // 404. Turn it on only once 0174 is applied: with it on, Identity refuses to
+  // start while one of 0174's five functions or the runtime's EXECUTE on it
+  // is missing (PatientMergeStartupCheck). 'true' or 'false' only; any other
+  // value refuses to boot.
+  PATIENT_MERGE_REQUESTS_ENABLED: booleanString,
+  // ID-8b (0175): approve and undo carry out the merge (a link) and unlink it.
+  // Off (the default): both routes answer 503 MERGE_UNAVAILABLE with a denied
+  // audit row, as in ID-8a. Turn it on last, only once 0175, the service
+  // reads and both suites are green on the integrated build: with it on,
+  // Identity refuses to start while identity.approve_patient_merge,
+  // identity.undo_patient_merge or the runtime's EXECUTE on either is missing
+  // (PatientMergeStartupCheck). It does nothing while
+  // PATIENT_MERGE_REQUESTS_ENABLED is false (every merge route answers 404).
+  // 'true' or 'false' only; any other value refuses to boot.
+  PATIENT_MERGE_APPROVE_ENABLED: booleanString,
+  // CHW-1 (0176, owner decision Q130 A): the community health worker role.
+  // Off (the default): Identity leaves community_health_worker out of the
+  // Staff page's inviteOptions.roles and refuses an invitation or an SX-4
+  // add naming it (400 STAFF_INVITATION_ROLE_NOT_ALLOWED), so the role stays
+  // hidden even after 0176 applies. Exactly 'true' or 'false'. Set it in AWS
+  // with HID_COMMUNITY_HEALTH_WORKER_ENABLED at synth time, only once 0176 is
+  // applied and the website's screens for the role ship.
+  COMMUNITY_HEALTH_WORKER_ENABLED: booleanString,
 }).superRefine((environment, context) => {
   if (environment.AUTH_MODE === 'local') {
     if (!environment.AUTH_SIGNING_SECRET || environment.AUTH_SIGNING_SECRET.length < 32) {
