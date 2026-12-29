@@ -213,6 +213,17 @@ const acceptedMigrations = new Map([
   // "Discussed with the patient" (owner decisions Q24, Q28, Q31), booked as 0179 and renumbered 0180 for release 6 (#258,
   // 28 December 2026), unsigned.
   ['0180_lab_result_discussions.sql', 'e2b3cad8bfa753d6bd5a54d2a86e174b9d898726efdbafb795285bb7934652c9'],
+  // Billing gap 2A (lane D, #375; owner answer 3 of 4 December 2026), booked as 0186 and renumbered 0181 for the
+  // one billing release, unsigned.
+  ['0181_billing_counter_default.sql', 'f617bb63f7843d055f2b35aab69a0b3b570b1033ae9b03e7e8b81ab6fad42a85'],
+  // Billing 2b, the lab role's billing.bill.create (lane D), booked as 0187 and renumbered 0182, unsigned.
+  ['0182_lab_bill_create.sql', '858e0187429f237d62408f100039da592b106823031bf7f5d05d94dd7a2f8af6'],
+  // Billing 2c, the payer (lane D, #375; owner answer 1 of 4 December 2026), booked as 0188 and renumbered
+  // 0183, unsigned.
+  ['0183_billing_payer.sql', '8dbc72bb4d0f9f93ab1bd67f8b037e4b250299d594e701a1c6ae7c6419c062e5'],
+  // Billing 2c, the referred-test functions (lane D, #375; owner answers 1, 2 and 6 of 4 December 2026), booked as
+  // 0189 and renumbered 0184, unsigned.
+  ['0184_billing_referred_tests.sql', '2c1f44a2a5968a36334b423b9406538f20f00fa3c39fcd7bb28d452c2c379663'],
   // Records patients add themselves (Akos handover step 6), first written as 0116 and booked as 0185; re-measured for
   // release 7 on 0001-0180 without 0178, unsigned.
   ['0185_patient_entries.sql', 'd5806a56f1db017b6fc94193f4fbdbfc8194948ebbe5e055470c85705cb1ebd5'],

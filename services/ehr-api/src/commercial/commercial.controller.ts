@@ -92,6 +92,26 @@ function searchText(query: QueryValues): string | null {
 
 const uuidPipe = () => new ParseUUIDPipe();
 
+/** 0183's payer command: a schema without it cannot take a payer (see createBill). */
+export const PAYER_COMMAND = 'commercial.bill_payer_set(uuid,jsonb,bigint,text,text)';
+
+/**
+ * 0184's helper for a lab work item as a bill's basis ({"patient": {"labWorkItemId"}}): a schema without it cannot
+ * take one (see createBill). 0184 is applied after 0183, so it also stands for the payer command.
+ */
+export const WORK_ITEM_BASIS = 'commercial.work_item_bill_new(uuid,text,jsonb,jsonb,uuid,text,text)';
+
+/** Whether a request names something only a newer schema takes: a lab work item as its basis (0184), or a payer (0183). */
+function billCreateRequires(body: Body): string | undefined {
+  if (body === null || typeof body !== 'object') return undefined;
+  const patient = body.patient;
+  if (patient !== null && typeof patient === 'object' && !Array.isArray(patient)
+      && (patient as Body).labWorkItemId !== undefined) {
+    return WORK_ITEM_BASIS;
+  }
+  return body.payer !== undefined && body.payer !== null ? PAYER_COMMAND : undefined;
+}
+
 /**
  * BILL-1 (0157-0162): patient billing release 1 at /api/v1/commercial
  * (docs/EHR_PLANNED_CONTRACT.md, BILL-1; docs/INTERFACE_CONTRACT.md section
@@ -187,10 +207,15 @@ export class CommercialController {
 
   @Post('bills')
   async createBill(@Req() request: HidRequest, @Body() body: Body, @Headers('idempotency-key') key?: string) {
+    // A payer (0183) needs a schema with 0183: an older bill_create would make the bill and drop the payer. A lab work
+    // item as the basis (0184) needs 0184: an older bill_create would refuse the patient as malformed (400), so the
+    // answer is 503 instead, before anything runs.
+    const requires = billCreateRequires(body);
     const answer = await this.call<{ bill: Body; merged: boolean; replayed?: boolean }>(
       billingContext(request, true, body), { action: 'commercial.bill.create', code: 'billing.bill.create',
         resourceType: 'bill', sql: 'select commercial.bill_create($1, $2, $3) as answer',
-        values: [command(body), requireIdempotencyKey(key), requestDigest('commercial.bill.create', body)] });
+        values: [command(body), requireIdempotencyKey(key), requestDigest('commercial.bill.create', body)],
+        ...(requires ? { requires } : {}) });
     return { ...answer.bill, merged: answer.merged, ...(answer.replayed ? { replayed: true } : {}) };
   }
 
@@ -289,6 +314,23 @@ export class CommercialController {
       sql: 'select commercial.bill_attach_patient($1, $2, $3, $4) as answer',
       values: [billId, text(body, 'healthId'), requireIdempotencyKey(key),
         requestDigest('commercial.bill.attach-patient', { billId, ...body })] });
+  }
+
+  /**
+   * 0183 (billing 2c): who pays the bill. The body is the payer, {"kind": "patient"}, {"kind": "referring_facility"}
+   * (the route of the bill's referred test names the facility; facilityId, if sent, must match) or {"kind": "hmo",
+   * "hmoId", "reference"} (one of this facility's active HMOs), with expectedVersion. Only while nothing is paid
+   * (409 PAYER_LOCKED). Answers the bill, which names the payer.
+   */
+  @Post('bills/:billId/payer')
+  @HttpCode(200)
+  setPayer(@Req() request: HidRequest, @Param('billId', uuidPipe()) billId: string, @Body() body: Body,
+    @Headers('idempotency-key') key?: string) {
+    return this.call(billingContext(request, true, body), { action: 'commercial.bill.payer-set',
+      code: 'billing.bill.create', resourceType: 'bill', resourceId: billId,
+      sql: 'select commercial.bill_payer_set($1, $2, $3, $4, $5) as answer',
+      values: [billId, command(body), expectedVersion(body), requireIdempotencyKey(key),
+        requestDigest('commercial.bill.payer-set', { billId, ...body })] });
   }
 
   @Post('bills/:billId/void')

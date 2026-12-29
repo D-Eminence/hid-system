@@ -96,7 +96,7 @@
   "migration": {
     "first": "0001",
     "last": "0187",
-    "count": 183,
+    "count": 187,
     "files": [
       {
         "name": "0001_platform_and_migration_control.sql",
@@ -817,6 +817,22 @@
       {
         "name": "0180_lab_result_discussions.sql",
         "sha256": "e2b3cad8bfa753d6bd5a54d2a86e174b9d898726efdbafb795285bb7934652c9"
+      },
+      {
+        "name": "0181_billing_counter_default.sql",
+        "sha256": "f617bb63f7843d055f2b35aab69a0b3b570b1033ae9b03e7e8b81ab6fad42a85"
+      },
+      {
+        "name": "0182_lab_bill_create.sql",
+        "sha256": "858e0187429f237d62408f100039da592b106823031bf7f5d05d94dd7a2f8af6"
+      },
+      {
+        "name": "0183_billing_payer.sql",
+        "sha256": "8dbc72bb4d0f9f93ab1bd67f8b037e4b250299d594e701a1c6ae7c6419c062e5"
+      },
+      {
+        "name": "0184_billing_referred_tests.sql",
+        "sha256": "2c1f44a2a5968a36334b423b9406538f20f00fa3c39fcd7bb28d452c2c379663"
       },
       {
         "name": "0185_patient_entries.sql",

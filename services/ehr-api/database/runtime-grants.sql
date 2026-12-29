@@ -2468,6 +2468,19 @@ revoke all on function lab.patient_self_result_gates(uuid, uuid[], uuid[]),
   lab.withdraw_marks_on_merge_undo() from public;
 revoke all on lab.result_discussion_events from public;
 
+-- The payer of a bill (0183, billing 2c: owner answer 1 of 4 December 2026,
+-- hid-system#258), exactly as 0183 grants and revokes them: setting a bill's
+-- payer (POST /commercial/bills/:billId/payer) to the EHR runtime and the
+-- schema test runtime, as every other bill command; no runtime executes the
+-- helper commercial.bill_payer_put, which the payer command and bill_create
+-- run as their owner. The replaced bill_json and bill_create keep their
+-- grants above; no table privilege changes (the new columns of
+-- commercial.bills are its owner's alone, as the table is).
+grant execute on function commercial.bill_payer_set(uuid, jsonb, bigint, text, text)
+  to hid_ehr_runtime, hid_schema_test_runtime;
+revoke all on function commercial.bill_payer_set(uuid, jsonb, bigint, text, text),
+  commercial.bill_payer_put(uuid, jsonb, uuid, boolean) from public;
+
 -- Records patients add themselves (0185), as that migration grants it (its
 -- section 4): SELECT on ehr.patient_entries (forced RLS: active entries in a
 -- patient-self or consented clinician read) and the patient's add and
