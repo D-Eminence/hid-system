@@ -1432,8 +1432,10 @@ select pg_temp.onepl_expect('4b off: A releases R2 v2 as another member', pg_tem
 select pg_temp.onepl_expect('4b off: A releases R2 v2 naming another check', pg_temp.onepl_try(replace(
   pg_temp.onepl_release(2, 2, 'A'), current_setting('onepl.verification_2_2'),
   current_setting('onepl.verification_8_1'))), '23514 Release requires exact valid verification');
-select pg_temp.onepl_expect('4b off: A releases R8 again, already released', split_part(pg_temp.onepl_try(
-  pg_temp.onepl_release(8, 1, 'A')), ' | DETAIL', 1),
+-- (With a key of its own: the first release's key would break a second unique index, and which one PostgreSQL names
+-- depends on the order the indexes were made in.)
+select pg_temp.onepl_expect('4b off: A releases R8 again, already released', split_part(pg_temp.onepl_try(replace(
+  pg_temp.onepl_release(8, 1, 'A'), 'onepl-release-8-1', 'onepl-release-8-1-again')), ' | DETAIL', 1),
   '23505 duplicate key value violates unique constraint "result_releases_result_id_result_version_key"');
 reset role;
 savepoint entered_in_error;
