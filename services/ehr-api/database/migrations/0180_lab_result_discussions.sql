@@ -533,8 +533,12 @@
 -- check also expands 0133's policies, which open lab.accessions, the note's
 -- item 2) and on lab.order_route_result_reports (section 1b prints its pair
 -- CHECK, and printing opens the table); then each of their indexes, by
--- planning a query on each table under a 10 ms lock_timeout (the runner's
--- restored after; 0148:581-593); ROW SHARE NOWAIT on auth.roles,
+-- planning a query on each table under a 10 ms lock_timeout and with JIT off
+-- (the runner's settings restored after; 0148:581-593. The tables' row
+-- policies are in those plans, whose estimated cost passes jit_above_cost at
+-- some hundreds of results when the tables have no statistics yet, later
+-- when they have, and compiling them on every attempt took a busy refusal
+-- from 5 seconds to more than 10); ROW SHARE NOWAIT on auth.roles,
 -- auth.accounts and identity.organizations (the foreign key checks of the
 -- role rows and the audit rows: as 0150 says, the foreign key checks of an
 -- audit row open every table it references at ROW SHARE, even for a null
@@ -1499,11 +1503,14 @@ $$;
 -- that stops other sessions' reads or writes of a table (an earlier
 -- migration in the same transaction, as in the runner's dry run of every
 -- pending file; the runner's own ledger table aside), one attempt only and
--- no sleep.
+-- no sleep. JIT is off for the attempts and the runner's setting is back
+-- after them; a refusal takes the change with it (the setting is the
+-- transaction's own).
 do $locks$
 declare
   attempt integer := 0;
   runner_lock_timeout text := current_setting('lock_timeout');
+  runner_jit text := current_setting('jit');
   holding boolean := exists (
     select 1 from pg_locks held
       join pg_class relation on relation.oid = held.relation
@@ -1520,6 +1527,8 @@ begin
       message = '0180: runs only inside one transaction (the runner, or psql --single-transaction with ON_ERROR_STOP); '
         || 'nothing applied';
   end if;
+  -- Compiling the index step's plans would cost more than the 5 seconds the attempts may take (see Locks).
+  perform set_config('jit', 'off', true);
   loop
     attempt := attempt + 1;
     begin
@@ -1562,6 +1571,7 @@ begin
       perform pg_sleep(0.1);
     end;
   end loop;
+  perform set_config('jit', runner_jit, true);
 end
 $locks$;
 

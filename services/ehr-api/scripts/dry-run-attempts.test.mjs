@@ -968,19 +968,21 @@ test('0179\'s section 0 reads catalogs only: the permission tables are read in s
   assert.match(section1, /lock table auth\.permissions, auth\.role_permissions, [^;]+ in access share mode nowait;/);
 });
 
-test('0179 turns JIT off for its one ALTER TABLE on lab.result_verifications only, and restores the runner\'s setting', async () => {
+test('0179 turns JIT off for its lock step and its one ALTER TABLE on lab.result_verifications only, and restores the runner\'s setting', async () => {
   // The clinical owner's call C2 (1 December 2026): under a NOSUPERUSER NOBYPASSRLS owner the foreign key's check is
   // planned with lab.result_verifications' FORCE row-level security policies, and with JIT on its compile took the hold
   // to 0.8-0.9 s at 20,000 rows (35-48 ms with JIT off). The dry run runs every pending file in one transaction, so a
   // jit = off left behind would carry into every later file: the setting is saved, turned off for that statement
-  // alone, and put back right after it (transaction-local both times). lab-one-person-check A2c runs the file with
-  // jit on and with jit off and reads the same value after it.
+  // alone, and put back right after it (transaction-local both times). The lock step does the same around its attempts,
+  // in its own block (the next test). lab-one-person-check A2c runs the file with jit on and with jit off and reads the
+  // same value after it.
   const sql = await readFile(path.join(scripts, '../database/migrations/0179_lab_one_person_check.sql'), 'utf8');
   const code = sql.replace(/--[^\n]*/g, '');
   assert.deepEqual([...code.matchAll(/set_config\('jit', ([^;]+?), true\)/g)].map((found) => found[1]),
-    ['\'off\'', 'current_setting(\'lab_one_person_0179.jit\')']);
-  // jit and its saved copy: the save (2), the off (1) and the restore (2), nowhere else.
-  assert.equal((code.match(/\bjit\b/g) ?? []).length, 5, 'jit is named only by the save, the off and the restore');
+    ['\'off\'', 'runner_jit', '\'off\'', 'current_setting(\'lab_one_person_0179.jit\')']);
+  // jit and its saved copy: the lock step's save, off and restore (1 each), then the ALTER TABLE's save (2), off (1) and
+  // restore (2), nowhere else.
+  assert.equal((code.match(/\bjit\b/g) ?? []).length, 8, 'jit is named only by the two saves, offs and restores');
   assert.equal((code.match(/alter table lab\.result_verifications\b/g) ?? []).length, 1);
   const save = "do $$\nbegin\n  perform set_config('lab_one_person_0179.jit', current_setting('jit'), true);\n"
     + "  perform set_config('jit', 'off', true);\nend\n$$;\nalter table lab.result_verifications\n";
@@ -994,4 +996,21 @@ test('0179 turns JIT off for its one ALTER TABLE on lab.result_verifications onl
   const alter = sql.slice(start + save.length - 'alter table lab.result_verifications\n'.length, alterEnd + 1);
   assert.equal((alter.match(/;/g) ?? []).length, 1);
   assert.match(alter, /add column self_check boolean not null default false,\s+add column one_person_setting_id uuid,\s+add constraint result_verifications_one_person_setting_fk foreign key/);
+});
+
+test('0179 and 0180 turn JIT off around their lock attempts, so a busy refusal takes its 5 seconds, and restore the runner\'s setting', async () => {
+  // The index step plans a query on each table with the row policies in it. Once the tables hold enough results its
+  // estimated cost passes jit_above_cost, and compiling it on each of the 50 attempts took one refusal of 1,500 results
+  // from about 5 seconds to more than 10; with many more it outlasts the runner's statement_timeout, whose error is not
+  // the busy refusal a dry run retries.
+  for (const [file, block] of [['0179_lab_one_person_check.sql', /\n-- 1\. Locks \(see Locks\)[\s\S]*?\ndo \$\$\n([\s\S]*?)\n\$\$;\n/],
+    ['0180_lab_result_discussions.sql', /\ndo \$locks\$\n([\s\S]*?)\n\$locks\$;\n/]]) {
+    const step = (block.exec(await readFile(path.join(scripts, '../database/migrations', file), 'utf8'))?.[1] ?? '')
+      .replace(/--[^\n]*/g, '');
+    assert.match(step, /\n {2}runner_jit text := current_setting\('jit'\);\n/, file);
+    // Off right before the attempts, back right after them; a refusal ends the transaction, and the setting with it.
+    assert.match(step, /\n {2}perform set_config\('jit', 'off', true\);\n {2}loop\n {4}attempt := attempt \+ 1;\n/, file);
+    assert.match(step, /\n {2}end loop;\n {2}perform set_config\('jit', runner_jit, true\);\nend$/, file);
+    assert.equal((step.match(/\bjit\b/g) ?? []).length, 3, `${file}: jit is named by the save, the off and the restore`);
+  }
 });

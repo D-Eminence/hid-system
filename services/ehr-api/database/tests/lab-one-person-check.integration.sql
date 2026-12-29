@@ -464,10 +464,10 @@ select pg_temp.expect('A2 from the state before 0179 it applies again, as writte
   || case when pg_temp.catalog_print() = :'q179_applied' then 'as made' else 'not as made' end);
 rollback to savepoint again;
 
--- A2c. JIT (the clinical owner's call C2): 0179 turns it off for its one ALTER TABLE on lab.result_verifications
--- only (dry-run-attempts.test.mjs pins where) and puts the runner's own setting back right after it, so the rest of
--- the file and every later file in the runner's transaction run with the runner's value: on stays on, off stays off.
--- Its saved copy is the value the runner had.
+-- A2c. JIT (the clinical owner's call C2): 0179 turns it off for its lock step's attempts and for its one ALTER TABLE
+-- on lab.result_verifications only (dry-run-attempts.test.mjs pins where) and puts the runner's own setting back right
+-- after each, so the rest of the file and every later file in the runner's transaction run with the runner's value: on
+-- stays on, off stays off. The ALTER TABLE's saved copy is the value the runner had, so the lock step had put it back.
 savepoint jit;
 select pg_temp.before_0179();
 set local jit = on;

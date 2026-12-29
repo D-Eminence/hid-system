@@ -348,7 +348,11 @@
 -- auth.role_permissions (section 1b reads them), on lab.test_executions,
 -- lab.accessions and lab.work_items, and on lab.results and
 -- lab.result_revisions; then each of their indexes, by planning a query on
--- each table under a 10 ms lock_timeout (the runner's restored after); then
+-- each table under a 10 ms lock_timeout and with JIT off (the runner's
+-- settings restored after: the tables' row policies are in those plans, whose
+-- estimated cost passes jit_above_cost at some hundreds of results when the
+-- tables have no statistics yet, later when they have, and compiling them on
+-- every attempt took a busy refusal from 5 seconds to more than 10); then
 -- SHARE ROW EXCLUSIVE NOWAIT on identity.facilities and
 -- identity.staff_facility_memberships (the new tables' foreign keys: no row
 -- of them is read, and their writers wait only for the commit); on Amazon
@@ -601,11 +605,14 @@ $$;
 -- reads or writes of a table (an earlier migration in the same transaction,
 -- as in the runner's dry run of every pending file; the runner's own ledger
 -- table aside), one attempt only and no sleep, so no request queues behind
--- those locks while this file waits.
+-- those locks while this file waits. JIT is off for the attempts and the
+-- runner's setting is back after them; a refusal takes the change with it
+-- (the setting is the transaction's own).
 do $$
 declare
   attempt integer := 0;
   runner_lock_timeout text := current_setting('lock_timeout');
+  runner_jit text := current_setting('jit');
   on_rds boolean := exists (select 1 from pg_catalog.pg_roles where rolname = 'rds_superuser');
   holding boolean := exists (
     select 1 from pg_locks held
@@ -623,6 +630,8 @@ begin
       message = '0179: runs only inside one transaction (the runner, or psql --single-transaction with ON_ERROR_STOP); '
         || 'nothing applied';
   end if;
+  -- Compiling the index step's plans would cost more than the 5 seconds the attempts may take (see Locks).
+  perform set_config('jit', 'off', true);
   loop
     attempt := attempt + 1;
     begin
@@ -669,6 +678,7 @@ begin
       perform pg_sleep(0.1);
     end;
   end loop;
+  perform set_config('jit', runner_jit, true);
 end
 $$;
 

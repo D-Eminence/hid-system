@@ -38,7 +38,9 @@
 --       runner's 5-second lock_timeout, so a block that waits fails its
 --       case instead of holding the suite;
 --    3. pg_locks before commit against the header's Locks paragraph: every
---       table 0180 locks, at the strongest mode held, and nothing else;
+--       table 0180 locks, at the strongest mode held, and nothing else; run
+--       with jit on and with jit off, the runner's setting is the same after
+--       it (A3b);
 --    4. the preconditions refuse, nothing applied: 0166's pair CHECK gone or
 --       printed otherwise, a code column NOT NULL again, the encounter's
 --       imported_paper_records nullable, a pinned body replaced, a row of
@@ -639,12 +641,14 @@ select pg_temp.outcome('select pg_temp.undo_0166_step_0a()') as q180_step0a_afte
 select (select count(*) from migration.schema_migrations where version = '0180_lab_result_discussions.sql')
        || ' ledger row, ' || (select count(*) from audit.events where correlation_id = 'remove-0180-lab-result-discussions')
        || ' audit rows' as q180_removal_rows \gset
+set local jit = on;
 set local role :"q180_owner";
 \set ON_ERROR_STOP off
 :run0180
 \set ON_ERROR_STOP on
 \set QUIET off
 reset role;
+select current_setting('jit') as q180_jit_on \gset
 select pg_temp.expect('A2 the removal: 0166''s step 0a stopped on 0180, then 0180 is out whole (its ledger row too) '
   || 'and step 0a passes; 0180 applies again exactly as the runner made it',
   '55000 undo 0166: ' || :'q180_groups_file' || '0180_lab_result_discussions.sql needs 0166; undo it first, or do not '
@@ -782,12 +786,14 @@ select pg_temp.before_0180();
 create temporary table locks_before on commit drop as
   select lock_row.relation, lock_row.mode from pg_locks lock_row
    where lock_row.pid = pg_backend_pid() and lock_row.granted and lock_row.locktype = 'relation';
+set local jit = off;
 set local role :"q180_owner";
 \set ON_ERROR_STOP off
 :run0180
 \set ON_ERROR_STOP on
 \set QUIET off
 reset role;
+select current_setting('jit') as q180_jit_off \gset
 create temporary table locks_after on commit drop as
   select lock_row.relation, lock_row.mode from pg_locks lock_row
    where lock_row.pid = pg_backend_pid() and lock_row.granted and lock_row.locktype = 'relation';
@@ -826,6 +832,11 @@ select pg_temp.expect('A3 the locks: the tables and modes 0180''s Locks paragrap
                                                   'auth.role_permissions'::regclass))
                group by namespace.nspname, class.relname) held));
 rollback to savepoint locks;
+-- A3b. JIT: the lock step turns it off for its attempts only and puts the runner's own setting back, so the rest of
+-- the file and every later file in the runner's transaction run with the runner's value (A2 ran the file with jit on,
+-- A3 with jit off).
+select pg_temp.expect('A3b JIT: the runner''s setting is the same after 0180 as before it (on stays on, off stays off)',
+  'on // off', :'q180_jit_on' || ' // ' || :'q180_jit_off');
 
 -- A4. The preconditions refuse, nothing applied; the tolerant role check; "already applied". Each in a savepoint of
 -- its own, on the state before 0180, as the tables' owner.
@@ -1097,6 +1108,7 @@ create function pg_temp.lock_step_0180() returns void language plpgsql as $locks
 declare
   attempt integer := 0;
   runner_lock_timeout text := current_setting('lock_timeout');
+  runner_jit text := current_setting('jit');
   holding boolean := exists (
     select 1 from pg_locks held
       join pg_class relation on relation.oid = held.relation
@@ -1113,6 +1125,8 @@ begin
       message = '0180: runs only inside one transaction (the runner, or psql --single-transaction with ON_ERROR_STOP); '
         || 'nothing applied';
   end if;
+  -- Compiling the index step's plans would cost more than the 5 seconds the attempts may take (see Locks).
+  perform set_config('jit', 'off', true);
   loop
     attempt := attempt + 1;
     begin
@@ -1155,6 +1169,7 @@ begin
       perform pg_sleep(0.1);
     end;
   end loop;
+  perform set_config('jit', runner_jit, true);
 end
 $locks$;
 select public.dblink_connect('q180_reader',
