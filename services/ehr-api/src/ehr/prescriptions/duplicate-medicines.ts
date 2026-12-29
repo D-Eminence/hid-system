@@ -108,10 +108,6 @@ const JOIN_WORDS = new Set(['and', 'with', 'plus']);
  */
 const TOKEN = /[0-9]+(?:[.,][0-9]+)?(?:\/[0-9]+(?:[.,][0-9]+)?)*|[a-zà-ɏµ][a-zà-ɏµ0-9]*|[/+&,;]|%/g;
 
-/** A display in lower case without anything in brackets. "3TC" is lamivudine: read as a number, it would name nothing. */
-const plainText = (display: string) => display.toLowerCase().replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
-  .replace(/\b3tc\b/g, 'lamivudine');
-
 /**
  * The medicines named in a free-text display, each lower case and without
  * anything in brackets, numbers, units and dose forms. A strength ends the
@@ -125,7 +121,8 @@ const plainText = (display: string) => display.toLowerCase().replace(/\([^)]*\)|
  * the tests.
  */
 export function medicineIngredients(display: string): string[] {
-  const text = plainText(display)
+  const text = display.toLowerCase()
+    .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
     // "500mg" -> "500 mg"; a digit after a letter ("b12") is left alone.
     .replace(/(^|[^a-zà-ɏµ0-9.,])([0-9]+(?:[.,][0-9]+)?)(?=[a-zà-ɏµ%])/g, '$1$2 ');
   const ingredients: string[] = [];
@@ -157,6 +154,12 @@ export function medicineName(display: string): string {
   return medicineIngredients(display).join(' ');
 }
 
+/** A display in lower case without anything in brackets. */
+const plainText = (display: string) => display.toLowerCase().replace(/\([^)]*\)|\[[^\]]*\]/g, ' ');
+
+/** Lamivudine as staff write it, which medicineIngredients reads as a number. */
+const LAMIVUDINE = /\b3tc\b/g;
+
 /** A hyphen or dash between two words, as "Amoxicillin-clavulanic acid" and "Paracetamol 500 mg - caffeine" have. */
 const WORD_HYPHEN = /(?<=[a-zà-ɏµ])\s*[-‐-—]\s*(?=[a-zà-ɏµ])/;
 
@@ -169,6 +172,15 @@ const NUMBER_AFTER_WORD = /[a-zà-ɏµ][^0-9]*\s[0-9]/;
 /** A strength of its own: a number after a word, with a unit of strength or nothing after it (never "take 1 tablet"). */
 const OWN_STRENGTH =
   /[a-zà-ɏµ][^0-9]*\s[0-9]+(?:[.,/][0-9]+)*\s*(?:%|$|(?:mg|g|mcg|ug|µg|iu|units?|micrograms?|milligrams?|grams?)(?![a-zà-ɏµ0-9]))/;
+
+/** The words after a part's last number: its unit, and the half of a form that the hyphen cut ("40 mg pre" of "pre-filled"). */
+const AFTER_LAST_NUMBER = /(?<=\s[0-9]+(?:[.,/][0-9]+)*)[^0-9]*$/;
+
+/** The first half of a form or a direction that the hyphen cut: "aspirin enteric" of "Aspirin enteric-coated". */
+const CUT_FORM = /(?: (?:sustained|delayed|prolonged|controlled|immediate|slow|quick|fast|long|short|enteric|gastro|metered|pre|multi|single|once|twice|thrice))+$/;
+
+/** The rest of a strength such as "120 mg/5 ml" or "25 mcg/hour", at the start of the piece after its "/". */
+const PER_UNIT = /^\s*[0-9]*(?:[.,][0-9]+)?\s*(?:ml|l|mg|g|mcg|kg|dose|actuation|puff|spray|hour|hr|h|day|tablet|tab|capsule|cap|vial|sachet|drop)s?(?![a-zà-ɏµ0-9])/;
 
 /** Metals and salts: neither names a medicine alone, the two together do ("ferrous sulphate"). */
 const METALS = ['sodium', 'disodium', 'potassium', 'calcium', 'magnesium', 'aluminium', 'aluminum', 'ammonium', 'ferrous',
@@ -209,8 +221,8 @@ const NOT_A_MEDICINE_ALONE = new Set([
   'before', 'after', 'meals', 'bedtime', 'needed', 'maximum',
 ]);
 
-/** Short names staff write in a combination, which the 5-letter rule would leave out: ORS and the HIV and TB medicines. */
-const SHORT_NAMES = new Set(['ors', 'azt', 'tdf', 'taf', 'ftc', 'abc', 'dtg', 'efv', 'nvp', 'lpv', 'atv', 'inh']);
+/** Short names staff write in a combination, which the 5-letter rule would leave out: ORS and HIV medicines ("inh" is also an inhaler). */
+const SHORT_NAMES = new Set(['ors', 'azt', 'tdf', 'taf', 'ftc', 'abc', 'dtg', 'efv', 'nvp', 'lpv', 'atv']);
 
 /** Whether a part of a hyphenated name names a medicine on its own. */
 function namesAMedicine(part: string): boolean {
@@ -225,20 +237,25 @@ function namesAMedicine(part: string): boolean {
  * name ("Co-trimoxazole", "Vitamin-C"), so these are only added to
  * medicineIngredients' names, never put in their place, and a part that names
  * no medicine on its own is left out. After a strength a hyphen mostly starts
- * a form, a note or a maker ("40 mg pre-filled syringe", "500 mg - after
- * meals"), so a part there counts only with a strength of its own
- * ("Paracetamol 500 mg - caffeine 65 mg"). Empty for a display with no hyphen
- * between words. Exported for the tests.
+ * a form, a note or a maker ("40 mg pre-filled syringe", "120 mg/5 ml -
+ * after meals"), so a part there counts only with a strength of its own
+ * ("Paracetamol 500 mg - caffeine 65 mg"), and the words between the strength
+ * and the hyphen are left out, as is half of a form ("Aspirin enteric-coated").
+ * Empty for a display with no hyphen between words. Exported for the tests.
  */
 export function hyphenatedMedicines(display: string): string[] {
-  const text = plainText(display);
+  const text = plainText(display).replace(LAMIVUDINE, 'lamivudine');
   if (!WORD_HYPHEN.test(text)) return [];
-  return text.split(BETWEEN_MEDICINES).flatMap((product) => {
-    let afterStrength = false;
-    return product.split(WORD_HYPHEN).flatMap((part) => {
+  return text.split(BETWEEN_MEDICINES).flatMap((product, index) => {
+    let afterStrength = index > 0 && PER_UNIT.test(product);
+    const parts = product.split(WORD_HYPHEN);
+    return parts.flatMap((part, position) => {
       const counts = !afterStrength || OWN_STRENGTH.test(part);
-      afterStrength ||= NUMBER_AFTER_WORD.test(part);
-      return counts ? medicineIngredients(part) : [];
+      const strength = NUMBER_AFTER_WORD.test(part);
+      afterStrength ||= strength;
+      if (!counts) return [];
+      if (position === parts.length - 1) return medicineIngredients(part);
+      return medicineIngredients(strength ? part.replace(AFTER_LAST_NUMBER, '') : part).map((name) => name.replace(CUT_FORM, ''));
     });
   }).filter(namesAMedicine);
 }
@@ -261,9 +278,10 @@ export function matchKind(candidate: { medicationDisplay: string; medicationCode
   return namesIn(candidate.medicationDisplay).some((name) => current.has(name)) ? 'name' : undefined;
 }
 
-/** Every medicine a display may name: its names as written, and those a hyphen joins. */
+/** Every medicine a display may name: its names as written, those a hyphen joins, and lamivudine where it says 3TC. */
 function namesIn(display: string): string[] {
-  return [...medicineIngredients(display), ...hyphenatedMedicines(display)];
+  return [...medicineIngredients(display), ...hyphenatedMedicines(display),
+    ...(plainText(display).match(LAMIVUDINE) ? ['lamivudine'] : [])];
 }
 
 /** The plain words the form shows. Exported for the tests. */

@@ -104,8 +104,13 @@ describe('the medicine name (ORD-10 phase 1)', () => {
     ['Coartem 20-120 mg', []],
     ['Amoxicillin/clavulanic acid', []],
     // After a strength: a form, a note or a maker, unless the part has a strength of its own.
-    ['Enoxaparin 40 mg pre-filled syringe', ['enoxaparin pre']],
-    ['Enoxaparin 40 mg pre-filled syringe 0.4 ml', ['enoxaparin pre']],
+    ['Enoxaparin 40 mg pre-filled syringe', ['enoxaparin']],
+    ['Enoxaparin 40 mg pre-filled syringe 0.4 ml', ['enoxaparin']],
+    ['Aspirin 75 mg enteric-coated', ['aspirin']],
+    ['Paracetamol 120 mg/5 ml - Emzor', ['paracetamol']],
+    ['Morphine 10 mg/ml - after meals', ['morphine']],
+    ['Fentanyl 25 mcg/hour - extended-release patch', ['fentanyl']],
+    ['Paracetamol 120 mg/5 ml - caffeine 10 mg/5 ml', ['paracetamol', 'caffeine']],
     ['Paracetamol 500 mg - Emzor', ['paracetamol']],
     ['Metformin 500 mg - take 1 tablet after meals', ['metformin']],
     ['Amoxicillin 500 mg-clavulanic acid 125', ['amoxicillin', 'clavulanic acid']],
@@ -162,6 +167,14 @@ describe('the medicine name (ORD-10 phase 1)', () => {
     ['Metformin 500 mg - after meals', 'Ibuprofen 400 mg - after meals', undefined],
     ['Metformin - after meals', 'Ibuprofen - after meals', undefined],
     ['Paracetamol 500 mg - Emzor', 'Amoxicillin 500 mg - Emzor', undefined],
+    ['Paracetamol 120 mg/5 ml - Emzor', 'Amoxicillin 125 mg/5 ml - Emzor', undefined],
+    ['Salbutamol-inh', 'Beclometasone-inh', undefined],
+    // The same medicine with a form after its strength.
+    ['Aspirin 75 mg enteric-coated', 'Aspirin 75 mg', 'name'],
+    ['Aspirin enteric-coated 75 mg', 'Aspirin 75 mg', 'name'],
+    ['Diclofenac sustained-release 100 mg', 'Diclofenac 50 mg', 'name'],
+    ['Enoxaparin 40 mg pre-filled syringe', 'Enoxaparin 60 mg', 'name'],
+    ['Paracetamol 120 mg/5 ml - Emzor', 'Paracetamol 500 mg', 'name'],
     ['Diclofenac 100 mg sustained-release', 'Tramadol 100 mg sustained-release', undefined],
     ...['sustained', 'delayed', 'prolonged', 'controlled', 'immediate', 'slow'].map((word): [string, string, undefined] =>
       [`Diclofenac - ${word}-release`, `Tramadol - ${word}-release`, undefined]),
@@ -186,10 +199,18 @@ describe('the medicine name (ORD-10 phase 1)', () => {
     expect(matchKind({ medicationDisplay: current }, free(display))).toBe(kind);
   });
 
-  it('reads 3TC as lamivudine, written with a slash or alone', () => {
-    expect(medicineIngredients('AZT/3TC 300/150 mg')).toEqual(['azt', 'lamivudine']);
-    expect(matchKind({ medicationDisplay: '3TC 150 mg' }, free('Lamivudine 150 mg tablets'))).toBe('name');
-    expect(matchKind({ medicationDisplay: '3TC 150 mg' }, free('3TC'))).toBe('name');
+  it.each([
+    // The names a space or a slash separates are read as before, and lamivudine is added to them.
+    ['AZT 3TC 300/150 mg', 'AZT 300 mg'],
+    ['TDF 3TC DTG 300/300/50 mg', 'TDF 300 mg'],
+    ['Zidovudine 3TC 300/150 mg', 'Zidovudine 300 mg'],
+    ['AZT/3TC 300/150 mg', 'AZT 300 mg'],
+    ['AZT 3TC 300/150 mg', 'Lamivudine 150 mg'],
+    ['3TC 150 mg', 'Lamivudine 150 mg tablets'],
+    ['3TC 150 mg', '3TC'],
+  ])('%s against a current %s, with lamivudine written 3TC, matches by name', (display, current) => {
+    expect(matchKind({ medicationDisplay: display }, free(current))).toBe('name');
+    expect(matchKind({ medicationDisplay: current }, free(display))).toBe('name');
   });
 
   it('matches by code within the same code system, or by name', () => {
