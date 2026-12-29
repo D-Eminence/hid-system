@@ -119,7 +119,8 @@ describe('the medicine name (ORD-10 phase 1)', () => {
     ['5-fluorouracil-leucovorin', ['fluorouracil', 'leucovorin']],
     // A metal with its salt is a name; short names staff write.
     ['Ferrous sulphate-folic acid', ['ferrous sulphate', 'folic acid']],
-    ['ORS-zinc', ['ors']],
+    ['ORS-zinc', ['ors', 'zinc']],
+    ['Zinc-oxide', []],
     ['TDF-3TC-DTG', ['tdf', 'lamivudine', 'dtg']],
   ])('a hyphen in %s joins %j', (display, parts) => expect(hyphenatedMedicines(display)).toEqual(parts));
 
@@ -194,6 +195,41 @@ describe('the medicine name (ORD-10 phase 1)', () => {
     ['Factor-VIII', 'Factor-IX', undefined],
     ['Normal-saline', 'Dextrose-saline', undefined],
     ['Acetyl-salicylic acid', 'Acetyl-cysteine', undefined],
+    ['ORS-zinc', 'Zinc 20 mg', 'name'],
+    ['Zinc-oxide', 'Zinc 20 mg', undefined],
+    ['Losartan-HCTZ 50/12.5 mg', 'HCTZ 25 mg', 'name'],
+    ['Tramadol-PCM 37.5/325 mg', 'PCM 1 g', 'name'],
+    // A short-acting and a long-acting insulin are given together on purpose; the same one twice still warns.
+    ['Humulin-R 100 IU/ml', 'Humulin-N 100 IU/ml', undefined],
+    ['Wosulin-R', 'Wosulin-N', undefined],
+    ['Insuman-Rapid', 'Insuman-Basal', undefined],
+    ['Lantus-SoloStar', 'Apidra-SoloStar', undefined],
+    ['NovoRapid-FlexPen', 'Levemir-FlexPen', undefined],
+    ['Humalog-KwikPen', 'Basaglar-KwikPen', undefined],
+    ['Humulin-R', 'Humulin R 100 IU/ml', 'name'],
+    ['Lantus-SoloStar', 'Lantus 100 IU/ml', 'name'],
+    // One name written with its hyphen and as one word.
+    ['Co-trimoxazole 480 mg', 'Cotrimoxazole 960 mg', 'name'],
+    ['Ampi-clox 500 mg', 'Ampiclox', 'name'],
+    ['Nor-adrenaline', 'Noradrenaline 4 mg', 'name'],
+    ['Co-trimoxazole', 'Co-amoxiclav', undefined],
+    // A strength without a unit, a ratio or a percent sign before the hyphen.
+    ['Metformin 500 - after meals', 'Metformin 850 mg', 'name'],
+    ['Paracetamol 500 - Emzor', 'Paracetamol 1 g', 'name'],
+    ['Coartem 20/120 - after meals', 'Coartem 80/480', 'name'],
+    ['Timolol 0.5% - nocte', 'Timolol 0.5% eye drops', 'name'],
+    ['5-fluorouracil', 'Fluorouracil 500 mg', 'name'],
+    ['Paracetamol 500 - Emzor', 'Amoxicillin 500 - Emzor', undefined],
+    ['Timolol 0.5% - nocte', 'Latanoprost 0.005% - nocte', undefined],
+    // A direction, a route or a maker with no strength before it, and the rarer dashes.
+    ['Clotrimazole cream - apply twice daily', 'Hydrocortisone cream - apply twice daily', undefined],
+    ['Salbutamol - nebules', 'Ipratropium - nebules', undefined],
+    ['Paracetamol - every 6 hours', 'Ibuprofen - every 8 hours', undefined],
+    ['Paracetamol - Emzor', 'Amoxicillin - Emzor', undefined],
+    ['500 mg Paracetamol - Fidson', '500 mg Amoxicillin - Fidson', undefined],
+    ['Amoxicillin\u2212clavulanic acid', 'Amoxicillin 500 mg', 'name'],
+    ['Amoxicillin -- clavulanic acid', 'Amoxicillin 500 mg', 'name'],
+    ['Paracetamol sugar-free 120 mg/5 ml', 'Paracetamol 500 mg', 'name'],
   ])('%s against a current %s, one with a hyphen, matches by %s', (display, current, kind) => {
     expect(matchKind({ medicationDisplay: display }, free(current))).toBe(kind);
     expect(matchKind({ medicationDisplay: current }, free(display))).toBe(kind);

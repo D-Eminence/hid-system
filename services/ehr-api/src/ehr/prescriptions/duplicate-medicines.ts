@@ -160,8 +160,11 @@ const plainText = (display: string) => display.toLowerCase().replace(/\([^)]*\)|
 /** Lamivudine as staff write it, which medicineIngredients reads as a number. */
 const LAMIVUDINE = /\b3tc\b/g;
 
-/** A hyphen or dash between two words, as "Amoxicillin-clavulanic acid" and "Paracetamol 500 mg - caffeine" have. */
-const WORD_HYPHEN = /(?<=[a-zà-ɏµ])\s*[-‐-—]\s*(?=[a-zà-ɏµ])/;
+/** A hyphen or dash before a word, as "Amoxicillin-clavulanic acid", "Paracetamol 500 mg - caffeine" and "Metformin 500 - after meals" have. */
+const WORD_HYPHEN = /(?<=[a-zà-ɏµ0-9%.])\s*[-\u2010-\u2015\u2212]+\s*(?=[a-zà-ɏµ])/;
+
+/** A hyphen inside a word: "Co-trimoxazole" is also written "Cotrimoxazole". */
+const INNER_HYPHEN = /(?<=[a-zà-ɏµ])[-\u2010-\u2015\u2212](?=[a-zà-ɏµ])/g;
 
 /** The separators and joining words of medicineIngredients, but never the "/" or "," inside "20/120" or "1,000". */
 const BETWEEN_MEDICINES = /(?<![0-9])[/+&,;]|[/+&,;](?![0-9])|\b(?:and|with|plus)\b/;
@@ -177,7 +180,7 @@ const OWN_STRENGTH =
 const AFTER_LAST_NUMBER = /(?<=\s[0-9]+(?:[.,/][0-9]+)*)[^0-9]*$/;
 
 /** The first half of a form or a direction that the hyphen cut: "aspirin enteric" of "Aspirin enteric-coated". */
-const CUT_FORM = /(?: (?:sustained|delayed|prolonged|controlled|immediate|slow|quick|fast|long|short|enteric|gastro|metered|pre|multi|single|once|twice|thrice))+$/;
+const CUT_FORM = /(?: (?:sustained|delayed|prolonged|controlled|immediate|slow|quick|fast|long|short|enteric|gastro|metered|sugar|dry|orally|pre|multi|single|once|twice|thrice))+$/;
 
 /** The rest of a strength such as "120 mg/5 ml" or "25 mcg/hour", at the start of the piece after its "/". */
 const PER_UNIT = /^\s*[0-9]*(?:[.,][0-9]+)?\s*(?:ml|l|mg|g|mcg|kg|dose|actuation|puff|spray|hour|hr|h|day|tablet|tab|capsule|cap|vial|sachet|drop)s?(?![a-zà-ɏµ0-9])/;
@@ -201,28 +204,37 @@ const SALTS = ['chloride', 'bromide', 'butylbromide', 'hydrobromide', 'hydrochlo
  */
 const NOT_A_MEDICINE_ALONE = new Set([
   ...METALS, ...SALTS, 'anhydrous', 'monohydrate', 'dihydrate', 'trihydrate', 'disoproxil', 'alafenamide', 'axetil',
-  'proxetil', 'medoxomil',
+  'proxetil', 'medoxomil', 'acetonide', 'butyrate', 'trisilicate', 'trometamol',
   // Groups and prefixes.
   'vitamin', 'insulin', 'interferon', 'vaccine', 'toxoid', 'serum', 'immunoglobulin', 'immune', 'globulin', 'factor',
   'alpha', 'gamma', 'normal', 'saline',
   'hydro', 'hydroxy', 'dextro', 'pseudo', 'methyl', 'ethyl', 'ethinyl', 'butyl', 'benzyl', 'phenyl', 'phenoxy', 'amino',
-  'acetyl', 'human', 'recombinant', 'conjugate', 'liposomal', 'pegylated', 'biphasic',
+  'acetyl', 'human', 'recombinant', 'conjugate', 'liposomal', 'pegylated', 'biphasic', 'multi',
+  // Insulin ranges and pens: a short-acting and a long-acting one are given together on purpose.
+  'humulin', 'novolin', 'insugen', 'wosulin', 'insuman', 'huminsulin', 'rapid', 'basal', 'flexpen', 'kwikpen', 'solostar',
+  'penfill',
   // Diseases a vaccine and an antiserum are both named for, given together on purpose.
-  'hepatitis', 'tetanus', 'rabies',
+  'hepatitis', 'tetanus', 'rabies', 'polio', 'virus',
   // Forms, routes and strengths FORM_WORDS leaves in the name.
   'infusion', 'lotion', 'powder', 'granules', 'mixture', 'elixir', 'emulsion', 'pessary', 'pessaries', 'topical',
   'rectal', 'vaginal', 'inhaled', 'metered', 'syringe', 'syringes', 'soluble', 'water', 'sugar', 'enteric', 'gastro',
   'resistant', 'retard', 'sustained', 'delayed', 'prolonged', 'controlled', 'immediate', 'releasing', 'short', 'course',
   'acting', 'lasting', 'strength', 'extra', 'ultra', 'plain', 'strong', 'double', 'single', 'triple', 'fixed', 'mixed',
   'premixed', 'ready', 'filled', 'prefilled', 'combination', 'combined', 'junior', 'infant', 'child', 'children',
-  'paediatric', 'pediatric', 'adult',
+  'paediatric', 'pediatric', 'adult', 'intravenous', 'intramuscular', 'subcutaneous', 'sublingual', 'ophthalmic', 'nebules',
+  'nebuliser', 'nebulizer', 'nebulised', 'nebulized', 'evohaler', 'diskus', 'rotacaps', 'puffs', 'effervescent',
+  'external', 'parenteral', 'linctus', 'supplement', 'complex',
   // Directions.
   'daily', 'twice', 'thrice', 'three', 'times', 'hourly', 'weekly', 'monthly', 'morning', 'evening', 'night', 'nocte',
-  'before', 'after', 'meals', 'bedtime', 'needed', 'maximum',
+  'before', 'after', 'meals', 'bedtime', 'needed', 'maximum', 'apply', 'affected', 'instil', 'right', 'every', 'required',
+  'directed', 'loading', 'maintenance', 'hours', 'continue', 'repeat', 'refill',
+  // Makers often written after a name.
+  'emzor', 'fidson', 'swipha',
 ]);
 
-/** Short names staff write in a combination, which the 5-letter rule would leave out: ORS and HIV medicines ("inh" is also an inhaler). */
-const SHORT_NAMES = new Set(['ors', 'azt', 'tdf', 'taf', 'ftc', 'abc', 'dtg', 'efv', 'nvp', 'lpv', 'atv']);
+/** Short names staff write in a combination, which the 5-letter rule would leave out ("inh" is not one: it is also an inhaler). */
+const SHORT_NAMES = new Set(['ors', 'azt', 'tdf', 'taf', 'ftc', 'abc', 'dtg', 'efv', 'nvp', 'lpv', 'atv', 'rtv', 'drv', 'rif',
+  'pza', 'emb', 'hctz', 'hct', 'pcm', 'asa', 'iron']);
 
 /** Whether a part of a hyphenated name names a medicine on its own. */
 function namesAMedicine(part: string): boolean {
@@ -246,18 +258,20 @@ function namesAMedicine(part: string): boolean {
 export function hyphenatedMedicines(display: string): string[] {
   const text = plainText(display).replace(LAMIVUDINE, 'lamivudine');
   if (!WORD_HYPHEN.test(text)) return [];
-  return text.split(BETWEEN_MEDICINES).flatMap((product, index) => {
+  const parts = text.split(BETWEEN_MEDICINES).flatMap((product, index) => {
     let afterStrength = index > 0 && PER_UNIT.test(product);
-    const parts = product.split(WORD_HYPHEN);
-    return parts.flatMap((part, position) => {
+    const pieces = product.split(WORD_HYPHEN);
+    return pieces.flatMap((part, position) => {
       const counts = !afterStrength || OWN_STRENGTH.test(part);
       const strength = NUMBER_AFTER_WORD.test(part);
       afterStrength ||= strength;
       if (!counts) return [];
-      if (position === parts.length - 1) return medicineIngredients(part);
+      if (position === pieces.length - 1) return medicineIngredients(part);
       return medicineIngredients(strength ? part.replace(AFTER_LAST_NUMBER, '') : part).map((name) => name.replace(CUT_FORM, ''));
     });
-  }).filter(namesAMedicine);
+  });
+  // Zinc alone is a metal of a salt ("Zinc-oxide"), but beside ORS it is the child's zinc.
+  return parts.filter((part) => namesAMedicine(part) || (part === 'zinc' && parts.includes('ors')));
 }
 
 const key = (value: string | null | undefined) => (value ?? '').trim().toLowerCase();
@@ -278,10 +292,16 @@ export function matchKind(candidate: { medicationDisplay: string; medicationCode
   return namesIn(candidate.medicationDisplay).some((name) => current.has(name)) ? 'name' : undefined;
 }
 
-/** Every medicine a display may name: its names as written, those a hyphen joins, and lamivudine where it says 3TC. */
+/**
+ * Every medicine a display may name: its names as written, those a hyphen
+ * joins, the names with the hyphens inside words left out ("Co-trimoxazole"
+ * is "Cotrimoxazole"), and lamivudine where it says 3TC.
+ */
 function namesIn(display: string): string[] {
+  const text = plainText(display);
+  const oneWord = text.replace(INNER_HYPHEN, '');
   return [...medicineIngredients(display), ...hyphenatedMedicines(display),
-    ...(plainText(display).match(LAMIVUDINE) ? ['lamivudine'] : [])];
+    ...(oneWord === text ? [] : medicineIngredients(oneWord)), ...(text.match(LAMIVUDINE) ? ['lamivudine'] : [])];
 }
 
 /** The plain words the form shows. Exported for the tests. */
