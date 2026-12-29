@@ -161,8 +161,14 @@ interface MedicationRow extends QueryResultRow, Omit<Medication, 'startsOn' | 'e
 type RoutedMedication = Medication & { orderRoute?: OrderRouteSummary | null };
 /** With the time of the row's last change, which prescribedTimePassed is counted with; the answer does not carry it. */
 type ReadMedication = RoutedMedication & { updatedAt: Date };
-/** A current medicine as the summary answers it. */
-export type ChartMedication = RoutedMedication & { ownProgress: PharmacyOwnProgress } & PrescribedTime;
+/**
+ * A current medicine as the summary answers it. `routeDispensingReversed` is there, and true, when the other pharmacy
+ * took back every dispensing of it that it reported: `orderRoute` stays completed after that, and the patient does not
+ * have the medicine from there. No key means that a dispensing still stands, or that it is not known (what came back
+ * could not be read, or not in time).
+ */
+export type ChartMedication = RoutedMedication & { ownProgress: PharmacyOwnProgress; routeDispensingReversed?: true }
+  & PrescribedTime;
 /** testCodeSystem and testCode are both null for a test ordered by its name only (0166). */
 interface LabRequestRow extends QueryResultRow, FromMergedRecord {
   id: string; encounterId: string; testCodeSystem: string | null; testCode: string | null; testDisplay: string;
@@ -521,8 +527,9 @@ export class ChartSummaryService {
       const today = lagosCalendarDate(new Date());
       sections.medications = { ...local.medications, items: local.medications.items.map(({ updatedAt, ...item }) => {
         const ownProgress = medicationProgress.get(item.id)!;
-        return { ...item, ownProgress, ...prescribedTime({ ...item, updatedAt }, ownProgress, item.orderRoute, today,
-          routeReturns.get(item.id)) };
+        const returned = routeReturns.get(item.id);
+        return { ...item, ownProgress, ...prescribedTime({ ...item, updatedAt }, ownProgress, item.orderRoute, today, returned),
+          ...(returned?.stands === false ? { routeDispensingReversed: true as const } : {}) };
       }) };
       if ([...medicationProgress.values()].some((value) => value.status === 'unknown')) {
         leftOut.push({ section: 'medications.ownProgress', reason: 'unavailable', message: LEFT_OUT_MESSAGES.pharmacyProgress });
@@ -581,6 +588,7 @@ export class ChartSummaryService {
       const found = await returnedByRowPatient(this.orderRoutes, client, context, kind, patientId, asked, routeTime);
       for (const [id, said] of found ?? []) routeReturns.set(id, said);
     };
+    const medicineOwners: { id: string; patientId?: unknown }[] = [];
     if (wanted.has('recentVisits')) {
       value.recentVisits = await list<VisitRow>(emergency ? EMERGENCY_VISITS_SQL : RECENT_VISITS_SQL,
         CHART_LIMITS.recentVisits);
@@ -591,12 +599,14 @@ export class ChartSummaryService {
     if (wanted.has('medications')) {
       const page = await list<MedicationRow>(CURRENT_MEDICATIONS_SQL, CHART_LIMITS.medications);
       // As the prescriptions list reads them: a read that fails or takes too long leaves only `orderRoute` out.
-      const owners = page.items.map((row) => ({ id: row.id, patientId: row.prescriptionPatientId }));
-      const routes = await summariesByRowPatient(this.orderRoutes, client, context, 'prescription', patientId, owners, routeTime);
+      medicineOwners.push(...page.items.map((row) => ({ id: row.id, patientId: row.prescriptionPatientId })));
+      const routes = await summariesByRowPatient(this.orderRoutes, client, context, 'prescription', patientId, medicineOwners,
+        routeTime);
       value.medications = { ...page, items: page.items.map(({ prescriptionPatientId: _own, ...row }) => withOrderRoute({ ...row,
         startsOn: calendarDate(row.startsOn) ?? null, endsOn: calendarDate(row.endsOn) ?? null,
         durationUnit: durationUnit(row.durationUnit) } as ReadMedication, routes)) };
-      await readReturns('prescription', value.medications.items.filter(countableCourse), owners);
+      // Those whose length can be counted: prescribedTimePassed needs what came back. The others are read below.
+      await readReturns('prescription', value.medications.items.filter(countableCourse), medicineOwners);
     }
     if (wanted.has('latestVitals')) value.latestVitals = await readLatestVitals(client, patientId, facilityId);
     if (wanted.has('openLabRequests')) {
@@ -605,6 +615,10 @@ export class ChartSummaryService {
       value.openLabRequests = await this.routedLabRequests(client, context, patientId, page, routeTime);
       await readReturns('lab_request', value.openLabRequests.items.filter((item) => item.status === 'active'),
         page.items.map((row) => ({ id: row.id, patientId: row.requestPatientId })));
+    }
+    // The last of the route reads, in what is left of their time, so that it takes none from an answer above.
+    if (value.medications) {
+      await readReturns('prescription', value.medications.items.filter((item) => !countableCourse(item)), medicineOwners);
     }
     if (wanted.has('importedRecords')) {
       value.importedRecords = await this.importedRecords(client, context, patientId, linked);

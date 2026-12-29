@@ -796,9 +796,117 @@ describe('Chart summary: medicines sent to another facility\'s pharmacy (orderRo
     expect(failed.items[0]).toMatchObject({ prescribedTimePassed: null, countedFrom: null,
       orderRoute: { effectiveState: 'completed' } });
     expect(failed.answer.leftOut).toEqual([]);
-    // Without a length there is nothing to count, so nothing is asked.
-    const plain = await read(0, { ...options, rows: { medications: [medicationRow] } });
-    expect(plain.queries.some((query) => query.sql === ROUTE_REPORTS_SQL)).toBe(false);
+  });
+
+  describe('a dispensing that the other pharmacy took back (routeDispensingReversed)', () => {
+    const completed = pharmacyRoute({ effectiveState: 'completed', completedAt: '2026-01-02T08:00:00Z' });
+    const allCompleted: Setup = { medicineRoutes: (_patient, ids) => ids.map((id) => ({ order_id: id, summary: completed })) };
+    const reversed = [dispensingReport('a', 'dispensed'), dispensingReport('a', 'reversed')];
+    /** One medicine for each kind of prescription, in this order. */
+    const kinds: [string, Record<string, unknown>][] = [
+      ['a length that is counted', passed], ['an end date', { ...passed, endsOn: '2026-01-08' }],
+      ['refills', { ...passed, refillsAllowed: 2 }], ['on hold', { ...passed, status: 'on_hold' }], ['no length', {}]];
+    const medications = kinds.map(([, row], n) => ({ ...medicationRow, ...row, id: at(n) }));
+    const all = medications.map((row) => row.id);
+    const marks = (items: readonly object[]) =>
+      items.map((item) => ('routeDispensingReversed' in item ? item.routeDispensingReversed : undefined));
+    const reportReads = (queries: { sql: string; values: unknown[] }[]) => queries
+      .filter((query) => query.sql === ROUTE_REPORTS_SQL).map((query) => [query.values[0], query.values[2]]);
+
+    it('says so for every medicine whose route is completed, whatever its length', async () => {
+      const { items, queries, answer } = await read(0, { ...allCompleted, rows: { medications },
+        reports: (_patient, ids) => ids.map((id) => ({ order_id: id, reports: reversed })) });
+      expect(items.map((item) => item.id)).toEqual(all);
+      expect(marks(items)).toEqual([true, true, true, true, true]);
+      // The route is answered as it is, and nothing is counted from what was taken back.
+      expect(items.map((item) => [item.orderRoute?.effectiveState, item.prescribedTimePassed, item.countedFrom]))
+        .toEqual(all.map(() => ['completed', null, null]));
+      expect(reportReads(queries)).toEqual([['prescription', [at(0)]], ['prescription', [at(1), at(2), at(3), at(4)]]]);
+      expect(answer.leftOut).toEqual([]);
+    });
+
+    it.each<[string, unknown[] | null, true | undefined]>([
+      ['one dispensing, reversed', reversed, true],
+      ['two, both reversed', [...reversed, dispensingReport('b', 'dispensed'), dispensingReport('b', 'reversed')], true],
+      ['two, one of them reversed', [dispensingReport('b', 'dispensed'), ...reversed], undefined],
+      ['dispensed again after the reversal', [...reversed, dispensingReport('b', 'dispensed', '2026-01-05T08:00:00Z')], undefined],
+      ['one that stands', [dispensingReport('a', 'dispensed')], undefined],
+      ['reports that name no dispensing', [{ ...dispensingReport('a', 'dispensed'), dispensingId: null },
+        { ...dispensingReport('a', 'reversed'), dispensingId: null }], undefined],
+      ['reports without a dispensing', [], undefined],
+      ['no reports', null, undefined],
+    ])('answers the key only when none stands any more: %s', async (_what, reports, mark) => {
+      const { items } = await read(0, { ...allCompleted, rows: { medications },
+        reports: (_patient, ids) => ids.map((id) => ({ order_id: id, reports: reports as unknown[] })) });
+      expect(marks(items)).toEqual(all.map(() => mark));
+      if (mark === undefined) for (const item of items) expect(item).not.toHaveProperty('routeDispensingReversed');
+    });
+
+    it('asks only for completed routes that were not for the wrong person', async () => {
+      const summaries = [pharmacyRoute(), { ...completed, wrongPatient: { reportedAt: '2026-01-03T08:00:00Z', late: false } }, { ...completed, endedKind: 'wrong_patient' },
+        pharmacyRoute({ effectiveState: 'cancelled' }), completed];
+      const { items, queries } = await read(0, { rows: { medications },
+        medicineRoutes: (_patient, ids) => ids.map((id, n) => ({ order_id: id, summary: summaries[n] })),
+        reports: (_patient, ids) => ids.map((id) => ({ order_id: id, reports: reversed })) });
+      expect(marks(items)).toEqual([undefined, undefined, undefined, undefined, true]);
+      expect(reportReads(queries)).toEqual([['prescription', [at(4)]]]);
+    });
+
+    it('leaves the key out when what came back cannot be read, and only of the medicines in that read', async () => {
+      const failing = (reads: number[]) => {
+        let read = 0;
+        return (_patient: string, ids: readonly string[]) => {
+          read += 1;
+          if (reads.includes(read)) throw Object.assign(new Error('fictional timeout'), { code: '57014' });
+          return ids.map((id) => ({ order_id: id, reports: reversed }));
+        };
+      };
+      for (const [reads, expected] of [[[1, 2], [undefined, undefined, undefined, undefined, undefined]],
+        [[1], [undefined, true, true, true, true]], [[2], [true, undefined, undefined, undefined, undefined]]] as const) {
+        const { items, answer } = await read(0, { ...allCompleted, rows: { medications }, reports: failing([...reads]) });
+        expect(marks(items)).toEqual(expected);
+        expect(items.map((item) => item.orderRoute?.effectiveState)).toEqual(all.map(() => 'completed'));
+        expect(answer.leftOut).toEqual([]);
+      }
+      const noRoutes = await read(0, { rows: { medications }, medicineRoutes: () => {
+        throw Object.assign(new Error('fictional timeout'), { code: '57014' }); } });
+      expect(marks(noRoutes.items)).toEqual(all.map(() => undefined));
+      expect(reportReads(noRoutes.queries)).toEqual([]);
+    });
+
+    it('asks for these last, so that no other answer loses time to it, and not at all when none is left', async () => {
+      jest.useFakeTimers({ now: new Date('2026-11-24T10:00:00Z'), doNotFake: ['nextTick', 'setImmediate'] });
+      try {
+        const sentTest = { ...labRequest, id: at(50) };
+        const run = (ms: number) => read(0, { ...allCompleted, rows: { medications, labRequests: [sentTest] },
+          routes: (_patient, ids) => ids.map((id) => ({ order_id: id, summary: { ...labRoute, effectiveState: 'completed',
+            completedAt: '2026-01-02T08:00:00Z' } })),
+          reports: (_patient, ids, kind) => {
+            jest.setSystemTime(Date.now() + ms);
+            jest.advanceTimersByTime(ms);
+            return ids.map((id) => ({ order_id: id, reports: kind === 'prescription' ? reversed : [resultReport('a', 1, 'released')] }));
+          } });
+        const quick = await run(0);
+        expect(reportReads(quick.queries)).toEqual([['prescription', [at(0)]], ['lab_request', [at(50)]],
+          ['prescription', [at(1), at(2), at(3), at(4)]]]);
+        // Three seconds are used up: the two reads before have their answers, this one is not started.
+        const slow = await run(1_500);
+        expect(reportReads(slow.queries)).toEqual([['prescription', [at(0)]], ['lab_request', [at(50)]]]);
+        expect(marks(slow.items)).toEqual([true, undefined, undefined, undefined, undefined]);
+        expect(slow.answer.sections.openLabRequests!.finished.count).toBe(1);
+        expect(slow.answer.leftOut).toEqual([]);
+      } finally { jest.useRealTimers(); }
+    });
+
+    it('asks for a linked record\'s medicines under that record', async () => {
+      const source = '123e4567-e89b-42d3-a456-426614174114';
+      const { items, queries } = await read(0, { ...allCompleted, sourcePatientIds: [source],
+        rows: { medications: medications.map((row, n) => ({ ...row, prescriptionPatientId: n === 4 ? source : patientId })) },
+        reports: (_patient, ids) => ids.map((id) => ({ order_id: id, reports: reversed })) });
+      expect(marks(items)).toEqual([true, true, true, true, true]);
+      expect(queries.filter((query) => query.sql === ROUTE_REPORTS_SQL).map((query) => query.values.slice(1, 3)))
+        .toEqual([[patientId, [at(0)]], [patientId, [at(1), at(2), at(3)]], [source, [at(4)]]]);
+    });
   });
 
   it('leaves orderRoute out, says nothing in leftOut and changes no other section when the routes cannot be read', async () => {

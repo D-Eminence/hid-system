@@ -1125,16 +1125,21 @@ try {
   // afterwards.)
   await owner.query(`begin; set local session_replication_role = replica;
     update ehr.prescriptions set duration_value = 7, duration_unit = 'day' where id in ('${rx1.id}', '${rx2.id}'); commit;`);
-  const chartMedicines = async expected => {
-    const items = expectStatus(await call(ehr, doctor, 'GET', `/ehr/patients/${patient.id}/chart-summary`), 200,
-      'the chart summary after the outside pharmacy').sections.medications.items;
-    for (const [rx, state, passed, countedFrom] of expected) {
+  // The last word of each: true when no dispensing there stands any more (routeDispensingReversed), else no key.
+  const chartMedicines = async (expected, own = 'not_received') => {
+    const { sections, leftOut } = expectStatus(await call(ehr, doctor, 'GET', `/ehr/patients/${patient.id}/chart-summary`), 200,
+      'the chart summary after the outside pharmacy');
+    const { items } = sections.medications;
+    assert(!leftOut.some(part => part.section.startsWith('medications')), `left out: ${JSON.stringify(leftOut)}`);
+    for (const [rx, state, passed, countedFrom, reversedThere] of expected) {
       const listed = expectStatus(await ehrCall(doctor, 'GET', `${enc}/prescriptions/${rx.id}`), 200, `the ${state} prescription`);
       const medicineItem = items.find(item => item.id === rx.id);
       assert.equal(medicineItem?.orderRoute?.effectiveState, state, `the ${state} medicine: ${JSON.stringify(medicineItem)}`);
       assert.deepEqual(medicineItem.orderRoute, listed.orderRoute, 'the route of the prescriptions list');
       assert.deepEqual([medicineItem.ownProgress.status, medicineItem.prescribedTimePassed, medicineItem.countedFrom],
-        ['not_received', passed, countedFrom], `the ${state} medicine: ${JSON.stringify(medicineItem)}`);
+        [own, passed, countedFrom], `the ${state} medicine: ${JSON.stringify(medicineItem)}`);
+      assert.deepEqual(['routeDispensingReversed' in medicineItem, medicineItem.routeDispensingReversed],
+        [reversedThere === true, reversedThere], `the ${state} medicine: ${JSON.stringify(medicineItem)}`);
     }
   };
   await chartMedicines([[rx1, 'cancelled', null, null], [rx2, 'completed', false, 'dispensed']]);
@@ -1147,8 +1152,59 @@ try {
   assert.deepEqual(rx2View.dispensings.map(item => [item.kind, Number(item.quantityDispensed), item.quantityUnit,
     item.medication.display]), [['dispensed', 60, 'tablet', medicine.medicationDisplay],
     ['reversed', 60, 'tablet', medicine.medicationDisplay]]);
-  // The route stays completed, and the patient no longer has the medicine: nothing is counted from it.
+  // The route stays completed, and the patient no longer has the medicine: nothing is counted from it, and the summary
+  // says so, whether or not the length can be counted. (Written into the row, and put back.)
+  await chartMedicines([[rx1, 'cancelled', null, null], [rx2, 'completed', null, null, true]]);
+  const rowOfRx2 = columns => owner.query(`begin; set local session_replication_role = replica;
+    update ehr.prescriptions set ${columns} where id = '${rx2.id}'; commit;`);
+  for (const columns of [`ends_on = '2099-01-01'`, 'ends_on = null, refills_allowed = 2', `refills_allowed = 0, status = 'on_hold'`,
+    `status = 'active', duration_value = null, duration_unit = null`]) {
+    await rowOfRx2(columns);
+    await chartMedicines([[rx2, 'completed', null, null, true]]);
+  }
+  await rowOfRx2(`duration_value = 7, duration_unit = 'day'`);
+  // More dispensings by the same route (reports as 0086 writes them: pharmacy-api records only one for a route today).
+  // One that stands is enough, before or after the reversed one, and the length is counted from it.
+  const report = (n, kind, minutesLater) => owner.query(`begin; set local session_replication_role = replica;
+    insert into pharmacy.order_route_dispensing_reports (route_id, work_item_id, dispensing_id, reversal_id, kind,
+        medication_display, quantity_dispensed, quantity_unit, occurred_at, performing_facility_id)
+      select route_id, work_item_id, md5('synthetic dispensing ${n}')::uuid, ${kind === 'reversed' ? 'gen_random_uuid()' : 'null'},
+        '${kind}', medication_display, quantity_dispensed, quantity_unit, occurred_at + interval '${minutesLater} minutes',
+        performing_facility_id
+        from pharmacy.order_route_dispensing_reports where dispensing_id = '${dispensed.id}' and kind = 'dispensed'; commit;`);
+  await report(2, 'dispensed', 1);
+  await chartMedicines([[rx2, 'completed', false, 'dispensed']]);
+  await report(2, 'reversed', 2);
+  await chartMedicines([[rx2, 'completed', null, null, true]]);
+  await report(3, 'dispensed', -5);
+  await chartMedicines([[rx2, 'completed', false, 'dispensed']]);
+  await rowOfRx2('duration_value = null, duration_unit = null');
   await chartMedicines([[rx2, 'completed', null, null]]);
+  await owner.query(`begin; set local session_replication_role = replica; delete from pharmacy.order_route_dispensing_reports
+    where dispensing_id in (md5('synthetic dispensing 2')::uuid, md5('synthetic dispensing 3')::uuid); commit;`);
+  await chartMedicines([[rx2, 'completed', null, null, true]]);
+  // What came back cannot be read (the table is held): no key, no other part of the chart is lost, and it ends in time.
+  const holder = await owner.connect();
+  let heldChartMs;
+  try {
+    await holder.query('begin; lock table pharmacy.order_route_dispensing_reports in access exclusive mode');
+    const started = performance.now();
+    const held = expectStatus(await call(ehr, doctor, 'GET', `/ehr/patients/${patient.id}/chart-summary`), 200,
+      'the chart summary while the reports are held');
+    heldChartMs = Math.round(performance.now() - started);
+    const heldItem = held.sections.medications.items.find(item => item.id === rx2.id);
+    assert.deepEqual([heldItem.orderRoute.effectiveState, heldItem.prescribedTimePassed, 'routeDispensingReversed' in heldItem],
+      ['completed', null, false], `rx2 while the reports are held: ${JSON.stringify(heldItem)}`);
+    assert.deepEqual(held.leftOut, [], 'nothing is left out for it');
+    assert(heldChartMs >= 2_000 && heldChartMs < 6_000, `the chart took ${heldChartMs} ms`);
+  } finally {
+    await holder.query('rollback');
+    holder.release();
+  }
+  await rowOfRx2(`duration_value = 7, duration_unit = 'day'`);
+  await chartMedicines([[rx2, 'completed', null, null, true]]);
+  evidence.chartSummaryReversed = { kinds: ['counted length', 'end date', 'refills', 'on hold', 'no length'],
+    dispensedAgain: 'no key, counted from the new one', oneOfTwoReversed: 'no key', reportsHeld: `no key after ${heldChartMs} ms` };
   // Same-facility pull of a routed prescription is refused (the pharmacist role holds the permission).
   evidence.prescriptions = { preview: 'medicine, no patient or instructions', healthIdInGetUrl: pharmacyUrlRefusal,
     acceptNeedsReason: 400,
