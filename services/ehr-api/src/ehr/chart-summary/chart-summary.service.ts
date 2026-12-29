@@ -81,10 +81,10 @@ export const CHART_LIMITS = Object.freeze({
   problems: 50,
   /** One pharmacy progress call asks about 100 ids. */
   medications: 100,
-  /** Those still waiting for a result, of the openLabRequestsRead newest active or on-hold ones. */
+  /** Those still waiting for a result, of the labRequestsRead newest active or on-hold ones. */
   openLabRequests: 50,
   /** As many as two progress calls (100 ids each) can ask about. */
-  openLabRequestsRead: 200,
+  labRequestsRead: 200,
   /** Those with their results back, listed apart (`finished`). */
   finishedLabRequests: 5,
   /** The allergy reader's own bound. */
@@ -213,12 +213,13 @@ export interface ReleasedResult extends FromMergedRecord, ResultOrder {
 
 /**
  * A released result that the laboratory is correcting: which test, and when
- * it was last released, with no value and nothing of the newer version.
+ * it was last released (`recordedAt`, as on a released one), with no value
+ * and nothing of the newer version.
  * `releasedInError`: the last released version was marked entered in error
  * (no key when Lab did not say).
  */
 export interface ResultBeingCorrected extends FromMergedRecord, ResultOrder {
-  id: string; title: string; lastReleasedAt: string; collectedAt: string | null; releasedInError?: boolean;
+  id: string; title: string; recordedAt: string; collectedAt: string | null; releasedInError?: boolean;
 }
 
 /**
@@ -577,7 +578,7 @@ export class ChartSummaryService {
     if (wanted.has('latestVitals')) value.latestVitals = await readLatestVitals(client, patientId, facilityId);
     if (wanted.has('openLabRequests')) {
       const page = await list<LabRequestRow & { requestPatientId?: string }>(OPEN_LAB_REQUESTS_SQL,
-        CHART_LIMITS.openLabRequestsRead);
+        CHART_LIMITS.labRequestsRead);
       value.openLabRequests = await this.routedLabRequests(client, context, patientId, page, routeTime);
       await readReturns('lab_request', value.openLabRequests.items.filter((item) => item.status === 'active'),
         page.items.map((row) => ({ id: row.id, patientId: row.requestPatientId })));
@@ -706,7 +707,7 @@ export class ChartSummaryService {
     // Too few rows although there are more: these are not the newest ones either.
     const complete = asSaid && (newest ? !newest.moreReleased || items.length >= limit : allRead);
     return { value: { ...newestFirst(items, (result) => result.recordedAt, limit, complete && !newest?.moreReleased), complete,
-      ...(newest ? { beingCorrected: newestFirst(corrected, (result) => result.lastReleasedAt,
+      ...(newest ? { beingCorrected: newestFirst(corrected, (result) => result.recordedAt,
         CHART_LIMITS.resultsBeingCorrected, !newest.moreBeingCorrected) } : {}) } };
   }
 }
@@ -777,7 +778,7 @@ function looksMarked(record: Record<string, unknown>): boolean {
 /** A marked row as the summary answers it: only these fields are taken, so no value can come with it. */
 function resultBeingCorrected(result: ReleasedResult): ResultBeingCorrected {
   const releasedInError = result.fields.releasedInError;
-  return { id: result.id, title: result.title, lastReleasedAt: result.recordedAt, collectedAt: result.effectiveAt ?? null,
+  return { id: result.id, title: result.title, recordedAt: result.recordedAt, collectedAt: result.effectiveAt ?? null,
     ...(typeof releasedInError === 'boolean' ? { releasedInError } : {}), fromMergedRecord: result.fromMergedRecord,
     ...(result.labRequestId ? { labRequestId: result.labRequestId, encounterId: result.encounterId } : {}) };
 }

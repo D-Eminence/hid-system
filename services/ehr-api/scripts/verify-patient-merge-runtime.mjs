@@ -964,8 +964,8 @@ try {
   const waitingResults = waitingChart.sections.recentResults;
   assert.deepEqual([waitingResults?.items, waitingResults?.beingCorrected?.more], [[], false],
     `a result being corrected is not among the released ones: ${JSON.stringify(waitingResults)}`);
-  assert.deepEqual(waitingResults.beingCorrected.items.map(({ title, lastReleasedAt, collectedAt, ...item }) =>
-    [item, title === sourceResult.title, lastReleasedAt === sourceResult.recordedAt, collectedAt === sourceResult.effectiveAt]),
+  assert.deepEqual(waitingResults.beingCorrected.items.map(({ title, recordedAt, collectedAt, ...item }) =>
+    [item, title === sourceResult.title, recordedAt === sourceResult.recordedAt, collectedAt === sourceResult.effectiveAt]),
   [[{ id: result.id, releasedInError: false, fromMergedRecord: true, labRequestId: labRequest.id, encounterId: visit1.id },
     true, true, true]],
   `the result being corrected: ${JSON.stringify(waitingResults)} after ${JSON.stringify(sourceResult)}`);

@@ -555,13 +555,13 @@ describe('EHR-C4 chart summary: entered in error and bounded sizes', () => {
     expect(limits[ownRecordOnly(RECENT_VISITS_SQL)]).toEqual([patientId, facilityId, CHART_LIMITS.recentVisits + 1]);
     expect(limits[ownRecordOnly(ACTIVE_PROBLEMS_SQL)]).toEqual([patientId, facilityId, CHART_LIMITS.problems + 1]);
     expect(limits[ownRecordOnly(CURRENT_MEDICATIONS_SQL)]).toEqual([patientId, facilityId, CHART_LIMITS.medications + 1]);
-    expect(limits[ownRecordOnly(OPEN_LAB_REQUESTS_SQL)]).toEqual([patientId, facilityId, CHART_LIMITS.openLabRequestsRead + 1]);
+    expect(limits[ownRecordOnly(OPEN_LAB_REQUESTS_SQL)]).toEqual([patientId, facilityId, CHART_LIMITS.labRequestsRead + 1]);
     expect(limits[ownRecordOnly(RESULT_REQUESTS_SQL)]).toEqual([patientId, facilityId, CHART_LIMITS.resultRequestsRead]);
     expect(CHART_LIMITS).toEqual({ recentVisits: 10, problems: 50, medications: 100, openLabRequests: 50,
-      openLabRequestsRead: 200, finishedLabRequests: 5, allergies: 200, recentResults: 10, resultsBeingCorrected: 10,
+      labRequestsRead: 200, finishedLabRequests: 5, allergies: 200, recentResults: 10, resultsBeingCorrected: 10,
       resultRequestsRead: 200, importedRecords: 50 });
     // Two calls to the laboratory at most, and one to the pharmacy.
-    expect(CHART_LIMITS.openLabRequestsRead).toBe(2 * OWN_PROGRESS_BATCH);
+    expect(CHART_LIMITS.labRequestsRead).toBe(2 * OWN_PROGRESS_BATCH);
     expect(CHART_LIMITS.medications).toBe(OWN_PROGRESS_BATCH);
   });
 
@@ -902,7 +902,7 @@ describe('Chart summary: the lab request and visit that a result answers', () =>
       row(1, { sourceEhrOrderId: at(101), sourceEncounterId: at(201) }),
       row(2, { sourceEhrOrderId: at(102).toUpperCase(), sourceEncounterId: at(202), ...correcting })]);
     expect(orders).toEqual([[at(1), at(101), at(201)], [at(2), at(102), at(202)]]);
-    expect(beingCorrected).toEqual([{ id: at(2), title: 'Malaria smear', lastReleasedAt: '2026-11-18T10:02:00Z',
+    expect(beingCorrected).toEqual([{ id: at(2), title: 'Malaria smear', recordedAt: '2026-11-18T10:02:00Z',
       collectedAt: null, releasedInError: false, fromMergedRecord: false, labRequestId: at(102), encounterId: at(202) }]);
     expect(items[0]).toMatchObject({ title: 'Malaria smear', fromMergedRecord: false });
     // Under these names only.
@@ -986,9 +986,9 @@ describe('Chart summary: released results being corrected (recentResults.beingCo
       marked(3, '2026-11-17T10:00:00Z', { fromMergedRecord: true }, { releasedInError: true })]));
     expect(section).toEqual({ items: [expect.objectContaining({ id: at(1) })], more: false, complete: true, beingCorrected: {
       items: [
-        { id: at(3), title: 'Fictional potassium', lastReleasedAt: '2026-11-17T10:00:00Z', collectedAt: '2026-11-17T07:00:00Z',
+        { id: at(3), title: 'Fictional potassium', recordedAt: '2026-11-17T10:00:00Z', collectedAt: '2026-11-17T07:00:00Z',
           releasedInError: true, fromMergedRecord: true },
-        { id: at(2), title: 'Fictional potassium', lastReleasedAt: '2026-11-16T10:00:00Z', collectedAt: '2026-11-17T07:00:00Z',
+        { id: at(2), title: 'Fictional potassium', recordedAt: '2026-11-16T10:00:00Z', collectedAt: '2026-11-17T07:00:00Z',
           releasedInError: false, fromMergedRecord: false },
       ], more: false } });
   });
@@ -1092,7 +1092,7 @@ describe('Chart summary: released results being corrected (recentResults.beingCo
     expect([one?.items.length, one?.more]).toEqual([10, true]);
     expect(one?.beingCorrected).toMatchObject({ items: [{ id: at(1) }], more: false });
     const many = (await recentResults(page(Array.from({ length: 11 }, (_, n) => marked(n, day(n + 1)))))).section;
-    expect(many?.beingCorrected?.items.map((item) => item.lastReleasedAt)).toEqual(
+    expect(many?.beingCorrected?.items.map((item) => item.recordedAt)).toEqual(
       Array.from({ length: 10 }, (_, n) => day(11 - n)));
     expect(many?.beingCorrected?.more).toBe(true);
     // Exactly ten: all of them are shown.
