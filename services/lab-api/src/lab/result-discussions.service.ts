@@ -47,20 +47,30 @@ import { earlierHeldSql, isGatedLabResult, isHeldByOwnText, OWN_TEXT_SQL, SENSIT
  * `fromMergedRecord` and the audit row as `viaMerge` and the record's id. The
  * patient's own chat reads no merged record, so such a result is never
  * `visibleToPatient`.
+ *
+ * A routed order (0180's D-F): the facility that performed the test does not
+ * know the visit, which the ordering facility holds, so 0180 answers its own
+ * result of one with finished_visit null and the answer has `finishedVisit`
+ * null: not known here, never false. While such a result is marked,
+ * `visibleToPatient` is null too, for the patient's chat may use it; whatever
+ * makes it false on its own (no active mark, a withdrawal, a merged record)
+ * still does.
  */
 
 type Action = 'lab.result.discussion.list' | 'lab.result.discussion.record' | 'lab.result.discussion.withdraw';
 interface Resource { resourceType: string; resourceId: string; patientId: string }
 
 interface CommandRow { event_id: string; event_no: number | string; state: string; occurred_at: Date | string;
-  finished_visit: boolean; replayed: boolean; record_patient_id: string }
+  finished_visit: boolean | null; replayed: boolean; record_patient_id: string }
 /**
  * A row of lab.list_result_discussions (0180). release_id is the release (for
  * a routed result, the released report) the row shows: the cursor for the
  * page after it. record_patient_id is the record the result is on: the
  * patient asked for, or one merged into theirs by a live link (0175).
- * on_merged_record says whether that record is itself merged into another,
- * so also when the list is asked for by a merged record's own id.
+ * finished_visit is null for this facility's own result of an order another
+ * facility routed to it: the visit is not known here. on_merged_record says
+ * whether that record is itself merged into another, so also when the list is
+ * asked for by a merged record's own id.
  * earlier_flags has the abnormal flag of each earlier released version (for a
  * routed result, of each earlier released report), so an empty one says that
  * the version shown is the only one released. For a routed result only,
@@ -71,7 +81,7 @@ interface CommandRow { event_id: string; event_no: number | string; state: strin
  * go nowhere else: not into an answer, a log, an error or an audit row.
  */
 interface ListRow { result_id: string; result_version: number | string; test_code_system: string | null; test_code: string | null;
-  test_name: string | null; abnormal_flag: string | null; released_at: Date | string; finished_visit: boolean;
+  test_name: string | null; abnormal_flag: string | null; released_at: Date | string; finished_visit: boolean | null;
   discussion_state: string | null; discussion_event_no: number | string | null; discussion_at: Date | string | null;
   discussion_by_membership_id: string | null; discussion_by_system: string | null; withdrawal_reason_code: string | null;
   release_id: string; record_patient_id: string; on_merged_record: boolean; earlier_flags: (string | null)[] | null;
@@ -238,10 +248,10 @@ export class ResultDiscussionsService {
       const row = (await client.query<CommandRow>('select * from lab.record_result_discussion($1,$2,$3,$4,$5)',
         [patientId, resultId, resultVersion, idempotencyKey, digest])).rows[0];
       if (!row || row.state !== 'discussed') throw unavailable();
-      const eventNo = Number(row.event_no), replayed = row.replayed === true, finishedVisit = row.finished_visit === true;
+      const eventNo = Number(row.event_no), replayed = row.replayed === true, finishedVisit = finishedVisitOf(row);
       const fromMergedRecord = onMergedRecord(row, patientId);
       return { value: { resultId, resultVersion, state: 'discussed' as const, eventNo, discussedAt: iso(row.occurred_at),
-        fromMergedRecord, visibleToPatient: finishedVisit && !fromMergedRecord, replayed },
+        fromMergedRecord, visibleToPatient: fromMergedRecord ? false : finishedVisit, replayed },
         details: { resultVersion, eventNo, replayed, finishedVisit, ...mergedCommandDetails(row, patientId) } };
     });
   }
@@ -391,6 +401,9 @@ function gateOf(row: ListRow, named: { sensitive: boolean; critical: boolean }, 
       || earlier.some(flag => flag === null || flag === 'critical_candidate') };
 }
 
+/** Whether the visit is finished; null when 0180 answers that it is not known here. A row that does not say counts as not finished. */
+const finishedVisitOf = (row: { finished_visit: boolean | null }) => (row.finished_visit === null ? null : row.finished_visit === true);
+
 /** The result is not on the record of the patient asked for: a record merged into it (0175). A row naming none counts so. */
 const onMergedRecord = (row: { record_patient_id: string }, patientId: string) =>
   row.record_patient_id?.toLowerCase() !== patientId.toLowerCase();
@@ -401,14 +414,15 @@ const mergedCommandDetails = (row: { record_patient_id: string }, patientId: str
 
 /**
  * visibleToPatient is false for every result on a merged record, whichever id the list was asked for by: the patient's
- * session reads none of them. A row that does not say counts as one.
+ * session reads none of them. A row that does not say counts as one. Marked, on the patient's own record, it is what the
+ * visit says: true, false or not known here (null).
  */
 function listItem(row: ListRow, gate: LabResultDiscussionItem['gate'], patientId: string): LabResultDiscussionItem {
-  const finishedVisit = row.finished_visit === true;
+  const finishedVisit = finishedVisitOf(row);
   const fromMergedRecord = onMergedRecord(row, patientId);
   const discussion = discussionOf(row);
   return { resultId: row.result_id, resultVersion: Number(row.result_version),
     test: { codeSystem: row.test_code_system, code: row.test_code, name: row.test_name },
     releasedAt: iso(row.released_at), gate, finishedVisit, discussion, fromMergedRecord,
-    visibleToPatient: finishedVisit && discussion?.state === 'discussed' && !fromMergedRecord && row.on_merged_record === false };
+    visibleToPatient: discussion?.state === 'discussed' && !fromMergedRecord && row.on_merged_record === false ? finishedVisit : false };
 }

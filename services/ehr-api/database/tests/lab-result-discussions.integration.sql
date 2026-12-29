@@ -1456,7 +1456,8 @@ select pg_temp.expect('A6 a duplicate sent while the first is in flight waits fo
 -- to), 3 FC (another clinic). Staff n: 1 doctor at FA (write grant for PA and
 -- PB), 2 nurse at FA (write grant), 3 doctor at FA (no grant), 4 doctor at FA
 -- (break-glass grant only), 5 doctor at FA (read grant only), 6 lab at FB, 7
--- doctor at FC (write grant at FC), 8 lab at FA. Patients 1 PA, 2 PB and 3 PC,
+-- doctor at FC (write grant at FC), 8 lab at FA, 10 doctor at FB (write grant for PA at FB, the performing facility of
+-- the routed results). Patients 1 PA, 2 PB and 3 PC,
 -- each with a live patient session; staff 1 (at FA) and 7 (at FC) hold write
 -- grants for PC.
 -- The blocks between "-- Race fixture: begin" and "-- Race fixture: end", here
@@ -1478,23 +1479,23 @@ select pg_temp.lrd_id(1002, n), pg_temp.lrd_id(1001, 1), 'Discussion Suite Facil
 insert into auth.accounts (id, subject, email, display_name, status)
 select pg_temp.lrd_id(1003, n), 'synthetic:lrd-' || n, 'lrd-' || n || '@example.invalid', 'Discussion Suite ' || n,
        'active'
-  from (select generate_series(1, 8) union all select 11 union all select 12 union all select 13) s(n);
+  from (select generate_series(1, 8) union all select 10 union all select 11 union all select 12 union all select 13) s(n);
 insert into identity.staff (id, account_id, full_name, email, verification_status, default_role)
 select pg_temp.lrd_id(1004, m.n), pg_temp.lrd_id(1003, m.n), 'Discussion Suite ' || m.n,
        'lrd-' || m.n || '@example.invalid', 'verified', m.role_code
   from (values (1, 'doctor', 1), (2, 'nurse', 1), (3, 'doctor', 1), (4, 'doctor', 1), (5, 'doctor', 1),
-               (6, 'lab', 2), (7, 'doctor', 3), (8, 'lab', 1)) m(n, role_code, facility);
+               (6, 'lab', 2), (7, 'doctor', 3), (8, 'lab', 1), (10, 'doctor', 2)) m(n, role_code, facility);
 insert into identity.staff_facility_memberships (id, staff_id, account_id, organization_id, facility_id,
   membership_role, app_role, active)
 select pg_temp.lrd_id(1005, m.n), pg_temp.lrd_id(1004, m.n), pg_temp.lrd_id(1003, m.n), pg_temp.lrd_id(1001, 1),
        pg_temp.lrd_id(1002, m.facility), m.role_code, m.role_code, true
   from (values (1, 'doctor', 1), (2, 'nurse', 1), (3, 'doctor', 1), (4, 'doctor', 1), (5, 'doctor', 1),
-               (6, 'lab', 2), (7, 'doctor', 3), (8, 'lab', 1)) m(n, role_code, facility);
+               (6, 'lab', 2), (7, 'doctor', 3), (8, 'lab', 1), (10, 'doctor', 2)) m(n, role_code, facility);
 insert into auth.account_roles (id, account_id, role_code, scope_type, membership_id, facility_id, grant_reason)
 select pg_temp.lrd_id(1021, m.n), pg_temp.lrd_id(1003, m.n), m.role_code, 'facility', pg_temp.lrd_id(1005, m.n),
        pg_temp.lrd_id(1002, m.facility), 'Synthetic discussion suite role'
   from (values (1, 'doctor', 1), (2, 'nurse', 1), (3, 'doctor', 1), (4, 'doctor', 1), (5, 'doctor', 1),
-               (6, 'lab', 2), (7, 'doctor', 3), (8, 'lab', 1)) m(n, role_code, facility);
+               (6, 'lab', 2), (7, 'doctor', 3), (8, 'lab', 1), (10, 'doctor', 2)) m(n, role_code, facility);
 insert into identity.patients (id, account_id, hid_code, first_name, last_name, full_name, gender, dob, status) values
   (pg_temp.lrd_id(1006, 1), pg_temp.lrd_id(1003, 11), 'HID-LRDPATA', 'Adaeze', 'Fictional', 'Adaeze Fictional',
    'female', '1990-01-01', 'active'),
@@ -1518,7 +1519,8 @@ select pg_temp.lrd_id(1008, g.n), pg_temp.lrd_id(1006, g.patient), pg_temp.lrd_i
   from (values (1, 1, 1, 1, 'write_records', 'direct-care'), (2, 1, 2, 1, 'write_records', 'direct-care'),
                (3, 1, 4, 1, 'break_glass', 'emergency'), (4, 1, 5, 1, 'read_records', 'direct-care'),
                (5, 1, 7, 3, 'write_records', 'direct-care'), (6, 2, 1, 1, 'write_records', 'direct-care'),
-               (7, 3, 1, 1, 'write_records', 'direct-care'), (8, 3, 7, 3, 'write_records', 'direct-care'))
+               (7, 3, 1, 1, 'write_records', 'direct-care'), (8, 3, 7, 3, 'write_records', 'direct-care'),
+               (9, 1, 10, 2, 'write_records', 'direct-care'))
          g(n, patient, staff, facility, scope, purpose);
 
 -- One Lab chain per result n: encounter and lab request at the ordering
@@ -2307,6 +2309,69 @@ rollback to savepoint routed_v2;
 select pg_temp.as_staff(6);
 select pg_temp.lrd_case('R16e the performing lab''s scientist (no lab.result.discuss)', '42501 PERMISSION_DENIED',
   pg_temp.mark(8, 1, 'lrd-key-0023-record', repeat('c', 64)));
+-- A doctor at the performing facility with a direct-care write grant for the patient. The visit is FA's, whose request
+-- row-level security closes to FB: finished_visit is null (not known here), never false, in the mark, its replay, the
+-- withdrawal and the list, for a visit that is finished (15), and for one whose route ended wrong patient (7) all the
+-- same. The patient's gate and FA's list answer the same row's visit as before.
+savepoint performing;
+create temporary table lrd_answered (seq serial, at text, answer text) on commit drop;
+create function pg_temp.lrd_answers(label text, query text) returns void language plpgsql as $f$
+declare answer text;
+begin
+  set local role hid_lab_runtime;
+  execute 'select string_agg(x::text, ''|'' order by x::text) from (' || query || ') x' into answer;
+  reset role;
+  insert into lrd_answered (at, answer) values (label, answer);
+end $f$;
+-- Rows 7 and 15 as FA's list and as PA's gate answer them, whole but for the event (its time and member).
+create function pg_temp.lrd_seen_by_others(label text) returns void language plpgsql as $f$
+begin
+  perform pg_temp.as_staff(1);
+  perform pg_temp.lrd_answers(label || ' FA', format('select l.result_id, l.result_version, l.test_name, '
+    || 'l.abnormal_flag, l.finished_visit, l.discussion_state, l.release_id is not null, l.on_merged_record '
+    || 'from lab.list_result_discussions(%L, null, 201) l where l.result_id in (%L, %L)', pg_temp.lrd_id(1006, 1),
+    pg_temp.r(7), pg_temp.r(15)));
+  perform pg_temp.as_patient(1);
+  perform pg_temp.lrd_answers(label || ' PA', format('select g.* from %s g where g.result_id in (%L, %L)',
+    pg_temp.gates(1), pg_temp.r(7), pg_temp.r(15)));
+end $f$;
+select pg_temp.as_staff(10);
+select pg_temp.lrd_answers('FB mark 15', pg_temp.mark(15, 1, 'lrd-key-0031-record', repeat('d', 64)));
+select pg_temp.lrd_answers('FB mark 15 again', pg_temp.mark(15, 1, 'lrd-key-0031-record', repeat('d', 64)));
+select pg_temp.lrd_answers('FB mark 7, marked by FA', pg_temp.mark(7, 1, 'lrd-key-0032-record', repeat('d', 64)));
+select pg_temp.lrd_answers('FB list', pg_temp.list_rows('l.test_name, l.finished_visit, l.discussion_state'));
+select pg_temp.lrd_seen_by_others('marked');
+select pg_temp.as_staff(10);
+select pg_temp.lrd_answers('FB withdraw 15', pg_temp.withdraw(15, 1, 'other', 'Fictional withdrawal reason fifteen',
+  'lrd-key-0122-withdraw', repeat('d', 64)));
+select pg_temp.lrd_answers('FB withdraw 15 again', pg_temp.withdraw(15, 1, 'other',
+  'Fictional withdrawal reason fifteen', 'lrd-key-0122-withdraw', repeat('d', 64)));
+-- The same mark sent by FA instead: FA's list and PA's gate then answer the same rows.
+select pg_temp.as_staff(1);
+select pg_temp.lrd_answers('FA mark 15', pg_temp.mark(15, 1, 'lrd-key-0033-record', repeat('d', 64)));
+select pg_temp.lrd_seen_by_others('marked by FA');
+select pg_temp.expect('R16h the ordering facility''s list and the patient''s gate answer the same rows whoever marked '
+  || 'them: the visit finished (15), or its route ended wrong patient (7)',
+  'marked FA (c1791014-0000-4000-8000-000000000007,1,"Routed Test 7",normal,f,discussed,t,f)'
+  || '|(c1791014-0000-4000-8000-000000000015,1,"Routed Test 15",normal,t,discussed,t,f) | '
+  || 'marked PA (c1791014-0000-4000-8000-000000000007,1,f,t)|(c1791014-0000-4000-8000-000000000015,1,t,t) | '
+  || 'marked by FA FA (c1791014-0000-4000-8000-000000000007,1,"Routed Test 7",normal,f,discussed,t,f)'
+  || '|(c1791014-0000-4000-8000-000000000015,1,"Routed Test 15",normal,t,discussed,t,f) | '
+  || 'marked by FA PA (c1791014-0000-4000-8000-000000000007,1,f,t)|(c1791014-0000-4000-8000-000000000015,1,t,t)',
+  (select string_agg(at || ' ' || answer, ' | ' order by seq) from lrd_answered where at like 'marked%'));
+select pg_temp.expect('R16i a doctor at the performing facility marks, repeats, withdraws and lists its own result of a '
+  || 'routed order: the visit is not known there, null and never false',
+  'FB mark 15 (1,discussed,,f) | FB mark 15 again (1,discussed,,t) | FB mark 7, marked by FA (1,discussed,,t) | '
+  || 'FB list ("Routed Test 13",,)|("Routed Test 15",,discussed)|("Routed Test 7",,discussed)'
+  || '|("Routed Test 8",,discussed) | FB withdraw 15 (2,withdrawn,,f) | FB withdraw 15 again (2,withdrawn,,t) | '
+  || 'FA mark 15 (3,discussed,t,f)',
+  (select string_agg(at || ' ' || answer, ' | ' order by seq) from lrd_answered where at not like 'marked%'));
+-- Why a null is exactly the performing facility's: an order is never routed to the facility that ordered it, so a
+-- result this facility reports for a route is one another facility ordered.
+select pg_temp.expect('R16j no route runs within one facility (0086)', 'CHECK ((receiving_facility_id <> ordering_facility_id))',
+  (select pg_get_constraintdef(oid) from pg_constraint where conrelid = 'ehr.order_routes'::regclass
+      and conname = 'order_routes_distinct_facilities_ck'));
+rollback to savepoint performing;
 select pg_temp.as_staff(7);
 select pg_temp.lrd_case('R16f a doctor at FC marks FC''s own result', 'ok',
   pg_temp.lrd_q(pg_temp.mark(10, 1, 'lrd-key-0024-record', repeat('c', 64)), '(1,discussed,t,f)'));

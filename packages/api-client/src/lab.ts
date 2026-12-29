@@ -158,8 +158,12 @@ export interface LabResultDiscussionItem {
   test: { codeSystem: string | null; code: string | null; name: string | null };
   releasedAt: string;
   gate: { sensitive: boolean; critical: boolean; earlierVersion: boolean };
-  /** D-F: a result from an unfinished visit may be marked, but it stays out of the patient chat. */
-  finishedVisit: boolean;
+  /**
+   * D-F: a result from an unfinished visit may be marked, but it stays out of the patient chat. null: not known here,
+   * this facility's own result of a test another facility ordered from it (that facility holds the visit). Never shown
+   * as an unfinished visit.
+   */
+  finishedVisit: boolean | null;
   discussion: LabResultDiscussionEvent | null;
   /** The result is on a record merged into this patient's (0175), not on the patient's own; that record's id is not given. */
   fromMergedRecord: boolean;
@@ -167,9 +171,11 @@ export interface LabResultDiscussionItem {
    * Its visit is finished, a mark on this version is active, and it is on the patient's own record: the patient's chat
    * and portal read no result of a merged record, marked or not, so it is false for one also when the list was asked
    * for by the merged record's own id. While the laboratory has a correction waiting for release, the patient's chat
-   * shows "The lab is correcting this result." in place of the value, and this can still be true.
+   * shows "The lab is correcting this result." in place of the value, and this can still be true. null, only while a
+   * mark on this version is active and finishedVisit is null: the patient's chat may use the result, which cannot be
+   * checked here. Never shown as "the patient's chat doesn't use this result".
    */
-  visibleToPatient: boolean;
+  visibleToPatient: boolean | null;
 }
 
 /**
@@ -205,8 +211,11 @@ export interface LabResultDiscussionRecorded {
   eventNo: number;
   discussedAt: string;
   fromMergedRecord: boolean;
-  /** As LabResultDiscussionItem's: false for a merged record's result, and for one from an unfinished visit. */
-  visibleToPatient: boolean;
+  /**
+   * As LabResultDiscussionItem's: false for a merged record's result, and for one from an unfinished visit; null where
+   * the visit is not known here (another facility ordered the test), when the patient's chat may use the result.
+   */
+  visibleToPatient: boolean | null;
   replayed: boolean;
 }
 

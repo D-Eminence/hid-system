@@ -369,14 +369,19 @@ export async function labResultHoldRuntimeChecks({ admin }) {
 
     // 4. Where the ordering clinic cannot see the reason (the stated limit: a routed result held by its specimen alone),
     // the patient's page holds it all the same, and the list at the laboratory that did the test offers it to a doctor
-    // there with a grant for the patient, whose mark shows it to the patient.
+    // there with a grant for the patient, whose mark shows it to the patient. The laboratory does not know the visit, which
+    // the clinic holds (0180, D-F): it is told null, never that the visit is unfinished or the result hidden.
     await admin.query('savepoint specimen_only');
     const atLaboratory = await listOf(LAB_DOCTOR, PATIENT);
+    const marksThere = [...atLaboratory.values()].map((row) => [row.finishedVisit, row.discussion?.state ?? null, row.visibleToPatient]);
+    assert.deepEqual([...new Set(marksThere.map((row) => JSON.stringify(row)))].sort(), ['[null,"discussed",null]', '[null,null,false]'],
+      'At the laboratory: the visit not known, the chat not known once marked (by the clinic), false until then');
     for (const result of unoffered) {
       assert.equal((await pageOf(PATIENT)).has(result.id), false, 'Held by its specimen: not on the patient\'s page');
       const row = atLaboratory.get(result.id), want = expected(result);
       assert.deepEqual([row?.resultVersion, row?.gate], [want.version, want.gate], 'The laboratory\'s own list offers it');
-      await discussions.record(request(LAB_DOCTOR), id('0006', PATIENT), result.id, { resultVersion: want.version }, `hold-check-lab-mark-${result.n}`);
+      const marked = await discussions.record(request(LAB_DOCTOR), id('0006', PATIENT), result.id, { resultVersion: want.version }, `hold-check-lab-mark-${result.n}`);
+      assert.deepEqual([marked.state, marked.visibleToPatient, audited.at(-1).details.finishedVisit], ['discussed', null, null]);
       assert.equal((await pageOf(PATIENT)).has(result.id), true, 'Marked there, it is on the patient\'s page');
     }
     // In doubt, held: were a later policy to hide an earlier released version's text and flag from the patient's session, the

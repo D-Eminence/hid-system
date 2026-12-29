@@ -82,6 +82,25 @@ describe('Marking a result as discussed with the patient', () => {
       .toMatchObject({ replayed: true, visibleToPatient: false, state: 'discussed' });
   });
 
+  // The performing facility's own result of an order another facility routed to it (0180, D-F): that facility holds the visit.
+  it('answers visibleToPatient null, never false, when 0180 does not know the visit, and audits finishedVisit null', async () => {
+    for (const replayed of [false, true]) {
+      const s = setup([{ ...recorded, finished_visit: null, replayed }]);
+      await expect(s.service.record(staffRequest(), PATIENT, RESULT, { resultVersion: 1 }, KEY)).resolves
+        .toEqual({ resultId: RESULT, resultVersion: 1, state: 'discussed', eventNo: 1, discussedAt: '2026-11-04T09:00:00.000Z',
+          fromMergedRecord: false, visibleToPatient: null, replayed });
+      expect(s.audit.recordWithClient).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+        details: { resultVersion: 1, eventNo: 1, replayed, finishedVisit: null } }));
+    }
+    // A merged record's result stays false whatever the visit, and a row that does not say is not finished, not unknown.
+    const merged = setup([{ ...recorded, finished_visit: null, record_patient_id: '5a000000-0000-4000-8000-0000000000aa' }]);
+    await expect(merged.service.record(staffRequest(), PATIENT, RESULT, { resultVersion: 1 }, KEY)).resolves
+      .toMatchObject({ fromMergedRecord: true, visibleToPatient: false });
+    const { finished_visit: _none, ...silent } = recorded;
+    await expect(setup([silent]).service.record(staffRequest(), PATIENT, RESULT, { resultVersion: 1 }, KEY)).resolves
+      .toMatchObject({ visibleToPatient: false });
+  });
+
   it('refuses a patient actor and a missing or other purpose before the database', async () => {
     const s = setup([recorded]);
     await expect(s.service.record(staffRequest({}, { kind: 'patient' }), PATIENT, RESULT, { resultVersion: 1 }, KEY))
@@ -158,6 +177,14 @@ describe('Withdrawing the mark', () => {
     } finally { log.mockRestore(); warn.mockRestore(); err.mockRestore(); }
   });
 
+  it('answers visibleToPatient false also when 0180 does not know the visit, first sent or repeated', async () => {
+    for (const replayed of [false, true]) {
+      const s = setup([{ ...withdrawn, finished_visit: null, replayed }]);
+      await expect(s.service.withdraw(staffRequest(), PATIENT, RESULT, input, KEY)).resolves
+        .toMatchObject({ state: 'withdrawn', visibleToPatient: false, replayed });
+    }
+  });
+
   it('keeps the reason out of the refusal audit and the problem', async () => {
     const s = setup([], Object.assign(new Error('RESULT_NOT_DISCUSSED'), { code: 'P0001' }));
     const refusal = await s.service.withdraw(staffRequest(), PATIENT, RESULT, input, KEY).catch(e => e);
@@ -213,6 +240,19 @@ describe('Listing the results a clinician may mark', () => {
     expect(s.audit.recordWithClient).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
       action: 'lab.result.discussion.list', outcome: 'success', patientId: PATIENT,
       details: { recordCount: 3, readCount: 4, limit: RESULT_DISCUSSION_PAGE_DEFAULT, nextPage: false } }));
+  });
+
+  it('at the performing facility of a routed order: finishedVisit null, and visibleToPatient null only while a mark is active', async () => {
+    const [marked, critical, withdrawnRow] = rows as [typeof rows[0], typeof rows[0], typeof rows[0]];
+    const s = setup([{ ...marked, finished_visit: null }, { ...critical, result_id: 'r-held', finished_visit: null, discussion_state: null },
+      { ...withdrawnRow, finished_visit: null }, { ...marked, result_id: 'r-merged', finished_visit: null, record_patient_id: 'p-other', on_merged_record: true },
+      { ...marked, result_id: 'r-asked-merged', finished_visit: null, on_merged_record: true }]);
+    const { results } = await s.service.list(staffRequest(), PATIENT);
+    expect(results.map(r => [r.resultId, r.finishedVisit, r.discussion?.state ?? null, r.visibleToPatient])).toEqual([
+      ['r-hiv', null, 'discussed', null], ['r-held', null, null, false], ['r-psa', null, 'withdrawn', false],
+      ['r-merged', null, 'discussed', false], ['r-asked-merged', null, 'discussed', false]]);
+    // Read off the page as JSON: null is there, not left out.
+    expect(JSON.parse(JSON.stringify(results[0]))).toMatchObject({ finishedVisit: null, visibleToPatient: null });
   });
 
   describe('pages, as GET lab/imports pages (the clinical owner\'s call S2)', () => {

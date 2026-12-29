@@ -17350,14 +17350,24 @@ call S2):
   on (date) by Health ID, not by a clinician. Mark it again only if it was
   discussed with the patient."; it may show `bySystem` beside it, as given.
   A clinician's withdrawal reason text is never returned.
+- `finishedVisit`: `true` or `false` for a test this facility ordered (its own
+  result, or one reported back through a route it ordered). `null` for this
+  facility's own result of a test another facility ordered from it: that
+  facility holds the visit, and it is not known here. Never show `null` as an
+  unfinished visit.
 - `fromMergedRecord`: the result is on a record merged into this patient's.
 - `visibleToPatient`: the visit is finished, a mark on this version is active
   and the result is on the patient's own record (not a merged one, whichever
-  id the list was asked for by). A result from an unfinished visit may be
-  marked, but it stays out of the patient chat. While the laboratory has a
-  correction that is not released yet, the patient's chat shows "The lab is
-  correcting this result." in place of the value, and `visibleToPatient` can
-  still be `true`.
+  id the list was asked for by). `null` when such a mark is active and
+  `finishedVisit` is `null`: the patient's chat may use the result, which
+  can't be checked here. Without an active mark (never marked, or withdrawn)
+  and on a merged record it is `false`, whatever `finishedVisit` says. Never
+  show `null` as "the chat doesn't use this result". The ordering facility's
+  list says `true` or `false` for the same result. A result from an unfinished
+  visit may be marked, but it stays out of the patient chat. While the
+  laboratory has a correction that is not released yet, the patient's chat
+  shows "The lab is correcting this result." in place of the value, and
+  `visibleToPatient` can still be `true`.
 
 `POST /api/v1/lab/patients/:patientId/results/:resultId/discussion` needs
 `lab.result.discuss` (roles doctor and clinician; 0180, D-A), a direct-care
@@ -17372,8 +17382,9 @@ version the clinician discussed. 201:
 ```
 
 The same key and body, or a mark of a version already marked, answers the
-existing mark with `replayed` true. Once that version or a later one was
-entered in error, both are refused as a first mark is (409
+existing mark with `replayed` true. `visibleToPatient` is as in the list:
+`null` at the facility that performed a test another facility ordered. Once
+that version or a later one was entered in error, both are refused as a first mark is (409
 `RESULT_ENTERED_IN_ERROR`): no answer says "discussed" for a result the
 patient's chat leaves out.
 
@@ -17440,7 +17451,8 @@ then the database.
 Every call that reaches the database writes one ids-only row from lab-api
 (`lab.result.discussion.list`, `.record` or `.withdraw`; `sourceSystem`
 `lab-api`): in its transaction on success (the version, event number,
-replay, finished visit or reason code; for a list page, the results
+replay, finished visit (`null` where it is not known) or reason code; for a
+list page, the results
 returned and read, the limit and whether a next page follows; for a merged
 record's results also `viaMerge` `true` with the record's id,
 `recordPatientId`, or for a list `sourcePatientIds`: the row's patient is the
