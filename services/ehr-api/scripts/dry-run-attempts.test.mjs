@@ -561,6 +561,16 @@ test('0183\'s header undo is the one its suite runs, and takes out exactly what 
   const body = header.slice(to + 1).join('\n');
   assert.deepEqual(fragments(undo.join('\n')), fragments(body));
   assert.match(undo.join('\n'), /alter table commercial\.bills drop column payer_kind, drop column payer_facility_id/);
+  // Dropping the two keys needs ACCESS EXCLUSIVE on the tables they reference, so it is taken first, NOWAIT.
+  assert.equal(undo[1],
+    'lock table identity.facilities, commercial.facility_hmos in access exclusive mode nowait;');
+  // The way to put the payers back from the undo's copy is in the runbook, and the suite runs it word for word.
+  const runbook = await readFile(path.join(scripts, '..', '..', '..', 'docs', 'MIGRATION_RUNBOOK.md'), 'utf8');
+  const step = runbook.slice(runbook.indexOf('**The payers after an undo.**')).match(/```sql\n([\s\S]*?)\n```/);
+  const runFrom = suite.indexOf('-- The runbook\'s put-back, word for word (dry-run-attempts.test.mjs compares them):');
+  const runTo = suite.indexOf('-- The end of the runbook\'s put-back.', runFrom);
+  assert.ok(step && runFrom > 0 && runTo > runFrom, 'the runbook has the put-back and the suite marks it');
+  assert.deepEqual(suite.slice(runFrom + 1, runTo), step[1].split('\n'));
   // 0182's suite runs 0182 as written on the state before it, which on a build with 0183 has 0183's two bodies put
   // back as 0159 made them (0182 pins bill_create there) and 0183's two functions dropped: with 0183's own fragments,
   // so a change to them here must be made there too (its md5 check would stop that suite otherwise).

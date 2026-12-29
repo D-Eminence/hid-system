@@ -346,7 +346,9 @@
 -- website shows as it shows "Walk-in". pharmacy-api passes its counter sale's
 -- bill through (a counter sale has no referred test). lab-api reads only
 -- commercial.work_item_bills (#403's badge, unchanged). An old ehr-api image
--- sends no labWorkItemId; the new image's POST /commercial/bills with one on a
+-- passes a labWorkItemId on as well, but answers 503 to the two new refusals
+-- (REFERRAL_CLOSED, WORK_ITEM_ALREADY_BILLED), so the website's "Take payment"
+-- on a referred test goes back before that image does; the new image's POST /commercial/bills with one on a
 -- schema without 0184 answers 503 BILLING_UNAVAILABLE before anything runs (it
 -- checks for commercial.work_item_bill_new in the same transaction), where the
 -- old bill_create would answer 400 (the patient). The gate's refusals are
@@ -960,7 +962,7 @@ begin
       ('commercial.hook_facility(uuid)', '4efd0ae0c3c4ad8ce694a74b223cafa5'),
       ('commercial.lagos_day(timestamp with time zone)', '08620d6c3114df8123f496d76238763f'),
       ('commercial.hook_specimen_collected()', '2a1a70525c2c308fbc6017243a0c8529'),
-      ('commercial.bill_payer_put(uuid,jsonb,uuid,boolean)', 'e994add972caf5283a5fb0d206b2307b'),
+      ('commercial.bill_payer_put(uuid,jsonb,uuid,boolean)', 'c209cbda07d7db22d684dab2c994d280'),
       ('commercial.patient_card(uuid)', 'b51e6a898739b4219696ccedca1877ec'),
       ('commercial.bill_get(uuid)', '1cb53c93da1ed4f63599298cccdade93'),
       ('commercial.receipt(uuid,uuid)', 'c8966d9f317b4a4771af010ae42dd76d'),

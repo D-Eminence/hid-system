@@ -329,7 +329,7 @@ create function pg_temp.made() returns text language sql stable as $f$
 $f$;
 select 'columns none | put none | set none | json 46b9c6cb4f4bb67c4cfdae60ac6b0786 | create 665dc20070909425d73c65a2825e46b2'
          as b188_before,
-       'columns payer_kind,payer_facility_id,payer_hmo_id,payer_hmo_reference | put e994add972caf5283a5fb0d206b2307b | '
+       'columns payer_kind,payer_facility_id,payer_hmo_id,payer_hmo_reference | put c209cbda07d7db22d684dab2c994d280 | '
          || 'set 4cdf441b1b5804da1faec4d9c54bb59d | json 6928d6d97b4ab265adc493077226ec53 | '
          || 'create 3182ca30ad2b806073d02d360222f3c6' as b188_after \gset
 select pg_get_userbyid(namespace.nspowner) as b188_owner,
@@ -477,7 +477,7 @@ select pg_temp.check_case('B2 the CHECK that ties the columns to the kind, and t
     where constraint_row.conrelid = 'commercial.bills'::regclass and constraint_row.conname like 'bills\_payer\_%'));
 select pg_temp.check_case('B3 the two new functions as made: body, plpgsql, VOLATILE, SECURITY DEFINER for the command '
   || 'only, search_path, the commercial owner''s, signature',
-  'commercial.bill_payer_put(uuid,jsonb,uuid,boolean) e994add972caf5283a5fb0d206b2307b plpgsql v f {"search_path=pg_catalog, pg_temp"} t void {requested_bill,requested_payer,member_value,merging}; '
+  'commercial.bill_payer_put(uuid,jsonb,uuid,boolean) c209cbda07d7db22d684dab2c994d280 plpgsql v f {"search_path=pg_catalog, pg_temp"} t void {requested_bill,requested_payer,member_value,merging}; '
   || 'commercial.bill_payer_set(uuid,jsonb,bigint,text,text) 4cdf441b1b5804da1faec4d9c54bb59d plpgsql v t {"search_path=pg_catalog, pg_temp"} t jsonb {requested_bill,requested,expected_version,requested_key,requested_sha256}',
   (select string_agg(format('%s %s %s %s %s %s %s %s %s', replace(proc.oid::regprocedure::text, ' ', ''),
             md5(proc.prosrc), language_row.lanname, proc.provolatile, proc.prosecdef, proc.proconfig,
@@ -763,6 +763,9 @@ select pg_temp.check_case('C5 ' || shape.label || ': VALIDATION_FAILED (payer)',
     ('an HMO with no reference', format('{"kind": "hmo", "hmoId": "%s"}', :'b188_hmo')),
     ('an HMO reference of two characters', format('{"kind": "hmo", "hmoId": "%s", "reference": " AB "}', :'b188_hmo')),
     ('an HMO reference of 61 characters', format('{"kind": "hmo", "hmoId": "%s", "reference": "%s"}', :'b188_hmo', repeat('R', 61))),
+    ('an HMO reference of spaces only', format('{"kind": "hmo", "hmoId": "%s", "reference": "     "}', :'b188_hmo')),
+    ('an HMO reference of tabs only', format('{"kind": "hmo", "hmoId": "%s", "reference": "\t\t\t\t"}', :'b188_hmo')),
+    ('an HMO reference of line breaks only', format('{"kind": "hmo", "hmoId": "%s", "reference": "\r\n\r\n"}', :'b188_hmo')),
     ('an HMO reference that is a number', format('{"kind": "hmo", "hmoId": "%s", "reference": 12345}', :'b188_hmo')),
     ('an HMO id that is not a uuid', '{"kind": "hmo", "hmoId": "hmo-1", "reference": "NHIA/PAY/0003"}'),
     ('an HMO with a facility', format('{"kind": "hmo", "hmoId": "%s", "reference": "NHIA/PAY/0003", "facilityId": "b1880002-0000-4000-8000-000000000002"}', :'b188_hmo')),
@@ -969,6 +972,18 @@ select pg_temp.check_case('C10 a void bill: BILL_VOID', 'ok HB409 BILL_VOID',
                  pg_temp.v('c10f')->'bill'->>'id', pg_temp.v('c10f')->'bill'->>'version', pg_temp.k('c10f:void'),
                  pg_temp.h('c10f:void'))) = 'ok'
           then pg_temp.set_payer('c10g', 12, 'c10f:void', '{"kind": "patient"}') else 'void refused' end);
+-- A bill is void too when all its lines were taken off (0159's bill_recompute; it has no voided_at).
+select pg_temp.walk_in('c10h', 12, :'b188_item') as b188_c10h \gset
+select pg_temp.ehr('c10h:off', 11, format($s$select commercial.bill_line_cancel(%L, %L, 'Fictional: taken off', %s, %L, %L)$s$,
+       pg_temp.v('c10h')->'bill'->>'id', pg_temp.v('c10h')->'bill'->'lines'->0->>'id',
+       pg_temp.v('c10h')->'bill'->>'version', pg_temp.k('c10h:off'), pg_temp.h('c10h:off'))) as b188_c10h_off \gset
+select pg_temp.set_payer('c10i', 12, 'c10h:off', format('{"kind": "hmo", "hmoId": "%s", "reference": "NHIA/PAY/0011"}',
+         :'b188_hmo')) as b188_c10i \gset
+select pg_temp.check_case('C10 a bill that is void because its only line was taken off: BILL_VOID',
+  'ok ok void - | HB409 BILL_VOID | patient - - -',
+  :'b188_c10h' || ' ' || :'b188_c10h_off' || ' ' || (select bill.status || ' ' || coalesce(bill.voided_at::text, '-') from commercial.bills bill
+              where bill.id = (pg_temp.v('c10h')->'bill'->>'id')::uuid)
+  || ' | ' || :'b188_c10i' || ' | ' || pg_temp.payer_columns(pg_temp.v('c10h')->'bill'->>'id'));
 -- C11. POST /commercial/bills with a payer.
 select count(*) as b188_bills_before from commercial.bills where facility_id = 'b1880002-0000-4000-8000-000000000001' \gset
 select pg_temp.check_case('C11 a bill made with an HMO payer names it; with payer null, the patient',
@@ -1103,13 +1118,22 @@ create function pg_temp.commercial_rest() returns text language sql stable as $f
 $f$;
 \set b188_d '[]'
 savepoint file_runs;
+-- Another facility's bill that its own HMO pays: the undo's copy holds every facility's payers. And the payers named so
+-- far, as the undo must keep them.
+select pg_temp.walk_in('d:other', 32, :'b188_item_other', format('{"kind": "hmo", "hmoId": "%s", "reference": "OTHER/PAY/01"}',
+         :'b188_hmo_other')) as b188_other_made \gset
+create function pg_temp.named_payers() returns text language sql volatile as $f$
+  select string_agg(concat_ws(' ', id, facility_id, payer_kind, payer_facility_id, payer_hmo_id, payer_hmo_reference), ', '
+                    order by id) from commercial.bills where payer_kind <> 'patient'
+$f$;
+select pg_temp.named_payers() as b188_named \gset
 savepoint undo;
 set local role :"b188_owner";
 -- Where the undo fails (a database without 0183), the cases below say so; the suite goes on.
 \set ON_ERROR_STOP off
 -- The header's undo, word for word (dry-run-attempts.test.mjs compares them):
 lock table commercial.bills in access exclusive mode nowait;
-lock table identity.facilities, commercial.facility_hmos in share row exclusive mode nowait;
+lock table identity.facilities, commercial.facility_hmos in access exclusive mode nowait;
 lock table commercial.bill_lines, commercial.payments, commercial.hmo_covers, identity.patients, ehr.visit_queue
   in access share mode nowait;
 do $undo0183$
@@ -1127,6 +1151,14 @@ declare
   end if;
 $fragment$;
 begin
+  -- The payers that are not the patient, kept so that the runbook ("Before 0183") can put them back: no other table holds
+  -- the HMO's reference. The bills' forced row security would hide them from their owner here.
+  alter table commercial.bills no force row level security;
+  create table commercial.bill_payers_before_undo_0183 as
+    select bill.id as bill_id, bill.facility_id, bill.payer_kind, bill.payer_facility_id, bill.payer_hmo_id,
+           bill.payer_hmo_reference, clock_timestamp() as copied_at
+      from commercial.bills bill where bill.payer_kind <> 'patient';
+  alter table commercial.bills force row level security;
   execute replace(pg_get_functiondef('commercial.bill_json(uuid)'::regprocedure), json_fragment, '');
   execute replace(pg_get_functiondef('commercial.bill_create(jsonb,text,text)'::regprocedure), create_fragment, '');
   if (select md5(prosrc) from pg_proc where oid = 'commercial.bill_json(uuid)'::regprocedure)
@@ -1159,6 +1191,29 @@ select pg_temp.note(:'b188_d', 'D1 the undo gives back 0159''s two bodies, drops
   :'b188_made_undone' || ' | ' || :'b188_undone_constraints' || ' | ' || :'b188_undone_bills_kept') as b188_d \gset
 select pg_temp.note(:'b188_d', 'D1 after the undo a bill answers without a payer, as before 0183', 'ok false',
   :'b188_undone_read') as b188_d \gset
+-- The undo's copy of the payers, as the suite's role (a superuser) reads it: none when the undo made none.
+create function pg_temp.kept_payers() returns text language plpgsql volatile as $f$
+declare
+  answer text;
+begin
+  if to_regclass('commercial.bill_payers_before_undo_0183') is null then return 'no copy'; end if;
+  execute $q$select coalesce(string_agg(concat_ws(' ', bill_id, facility_id, payer_kind, payer_facility_id, payer_hmo_id,
+    payer_hmo_reference), ', ' order by bill_id), 'empty') from commercial.bill_payers_before_undo_0183$q$ into answer;
+  return answer;
+end
+$f$;
+select pg_temp.note(:'b188_d', 'D1 the undo keeps every payer that is not the patient, of every facility, with the HMO''s '
+  || 'reference', 'ok true true true | ' || :'b188_named',
+  :'b188_other_made' || ' ' || (:'b188_named' like '%NHIA/PAY/0009%') || ' ' || (:'b188_named' like '%OTHER/PAY/01%') || ' '
+  || (:'b188_named' like '%referring_facility%') || ' | ' || pg_temp.kept_payers()) as b188_d \gset
+select pg_temp.note(:'b188_d', 'D1 the copy is the schema owner''s with no grant to anyone, and the bills'' row security is '
+  || 'forced again', 'true no grant true true',
+  coalesce((select (relation.relowner = namespace.nspowner)::text || ' ' || coalesce(relation.relacl::text, 'no grant')
+              from pg_class relation join pg_namespace namespace on namespace.oid = relation.relnamespace
+             where relation.oid = to_regclass('commercial.bill_payers_before_undo_0183')), 'no copy')
+  || (select format(' %s %s', case when relrowsecurity then 'true' else 'false' end,
+                    case when relforcerowsecurity then 'true' else 'false' end)
+        from pg_class where oid = 'commercial.bills'::regclass)) as b188_d \gset
 -- The state before 0183, kept for D3's comparison, and a bill made before it (an anonymous lab bill, paid).
 select pg_temp.walk_in('d:before', 12, :'b188_item') || ' '
        || pg_temp.ehr('d:before:paid', 13, format($s$select commercial.payment_record(%L, '{"method":"cash","amountKobo":500000}', %s, %L, %L)$s$,
@@ -1463,6 +1518,60 @@ select pg_temp.note(:'b188_d', 'D3 the bill made and paid before 0183 reads the 
   pg_temp.reread('d:after', 'd:before') || ' ' || (pg_temp.v('d:after')->'payer'->>'kind') || ' | '
   || pg_temp.set_payer('d:after:set', 12, 'd:after', format('{"kind": "hmo", "hmoId": "%s", "reference": "NHIA/PAY/0012"}', :'b188_hmo')))
   as b188_d \gset
+-- The runbook's way to put the payers back from the undo's copy: one bill took a payment since the undo (its receipt
+-- names the patient), so it stays in the copy; every other payer is back as it was, with an audit row by the system.
+select pg_temp.ehr('d:late', 13, format($s$select commercial.payment_record(%L, '{"method":"cash","amountKobo":100000}', null, %L, %L)$s$,
+         pg_temp.v('c11a')->'bill'->>'id', pg_temp.k('d:late'), pg_temp.h('d:late'))) as b188_late \gset
+select set_config('app.facility_id', '', true) as nowhere \gset
+savepoint put_back;
+set local role :"b188_owner";
+\set ON_ERROR_STOP off
+-- The runbook's put-back, word for word (dry-run-attempts.test.mjs compares them):
+do $payers$
+declare
+  kept record;
+  patient_value uuid;
+begin
+  for kept in select * from commercial.bill_payers_before_undo_0183 order by facility_id, bill_id loop
+    -- The bills and payments show their owner one facility at a time.
+    perform set_config('app.facility_id', kept.facility_id::text, true);
+    update commercial.bills bill
+       set payer_kind = kept.payer_kind, payer_facility_id = kept.payer_facility_id, payer_hmo_id = kept.payer_hmo_id,
+           payer_hmo_reference = kept.payer_hmo_reference, row_version = bill.row_version + 1, updated_at = clock_timestamp()
+     where bill.id = kept.bill_id and bill.payer_kind = 'patient'
+       and not exists (select 1 from commercial.payments payment
+                        where payment.bill_id = bill.id and payment.received_at > kept.copied_at)
+    returning bill.patient_id into patient_value;
+    if found then
+      perform commercial.audit('commercial.bill.payer-set', 'success', 'bill', kept.bill_id::text, patient_value,
+        jsonb_build_object('from', 'patient', 'to', kept.payer_kind, 'payerFacilityId', kept.payer_facility_id,
+          'hmoId', kept.payer_hmo_id, 'by', 'system'), 'hid-billing');
+      delete from commercial.bill_payers_before_undo_0183 copy where copy.bill_id = kept.bill_id;
+    end if;
+  end loop;
+end
+$payers$;
+-- The end of the runbook's put-back.
+\set ON_ERROR_STOP on
+\if :ERROR
+rollback to savepoint put_back;
+\endif
+reset role;
+select pg_temp.note(:'b188_d', 'D3 the runbook puts every payer back from the copy, but for the bill paid since the undo, '
+  || 'which stays in the copy',
+  'ok true | true',
+  :'b188_late' || ' ' || (pg_temp.named_payers() = (select string_agg(named, ', ' order by named)
+     from unnest(string_to_array(:'b188_named', ', ')) named where named not like (pg_temp.v('c11a')->'bill'->>'id') || ' %'))
+  || ' | ' || (pg_temp.kept_payers() = (select named from unnest(string_to_array(:'b188_named', ', ')) named
+                                          where named like (pg_temp.v('c11a')->'bill'->>'id') || ' %'))) as b188_d \gset
+select pg_temp.note(:'b188_d', 'D3 the other facility''s bill reads its HMO and reference again, with one audit row by the '
+  || 'system', 'ok hmo OTHER/PAY/01 | system',
+  pg_temp.ehr('d:other:after', 32, format('select commercial.bill_get(%L)', pg_temp.v('d:other')->'bill'->>'id')) || ' '
+  || (pg_temp.v('d:other:after')->'payer'->>'kind') || ' ' || coalesce(pg_temp.v('d:other:after')->'payer'->'hmo'->>'reference', '-')
+  || ' | ' || coalesce((select event_row.actor_type from audit.events event_row
+                         where event_row.action = 'commercial.bill.payer-set'
+                           and event_row.resource_id = pg_temp.v('d:other')->'bill'->>'id'
+                         order by event_row.sequence_id desc limit 1), 'none')) as b188_d \gset
 -- D4. A second run, and a run after a change to what it made.
 savepoint second;
 set local role :"b188_owner";

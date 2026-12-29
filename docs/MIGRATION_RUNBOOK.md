@@ -671,7 +671,9 @@ $count0181$;
 rollback;
 ```
 
-Record the time and the three numbers in the schema declaration's evidence. A facility that wants the cashier saves
+Record the time and the three numbers in the schema declaration's evidence. The members it counts include some who cannot
+sign in there now (a disabled login, a staff record not verified), so the number is the most it can be. A facility that
+wants the cashier saves
 "Cashier" in Payment setup (before or after 0181); 0181 never writes a row, because a settings row switches 0162's
 automatic lines and gates on for its facility.
 
@@ -798,7 +800,9 @@ or voiding it. QA Laboratory needs a price list first (`admin@`, Payment setup).
 **The undo** (owner-signed, one transaction, not in the ledger; 0182's header gives it): under the same locks, take the
 one row (lab, `billing.bill.create`) out of `auth.role_permissions` again, with one audit row as the system actor
 (`auth.role-permission.remove`, correlation `undo-0182-lab-bill-create`). Lab members lose the code from their next
-request; bills and lines they made stay. The ledger row and 0182's audit row stay.
+request; bills and lines they made stay. The ledger row and 0182's audit row stay. The header describes this undo in
+words only, and 0182 refuses to run again after it, because its audit row is there; to give the code back, write the
+role row by hand, owner-signed, with its own audit row. 0182 does not have to be undone when 0184, 0183 or 0181 is.
 
 ## Before 0183: who pays a bill (pre-sign count, release, undo)
 
@@ -822,7 +826,8 @@ made them and drops 0183's two functions (0183's own fragments, which `dry-run-a
 file's); the columns stay. This branch's build is 0181, 0182 and 0183 together, so CI runs that suite there.
 
 **What changes for staff.** Nothing at once: every bill reads `"payer": { "kind": "patient", ... }`, and nobody can
-name another payer until ehr-api's image with the payer route runs and the website offers the choice. Payments,
+name another payer until the website offers the choice (the payer route needs ehr-api's new image; an older image
+already passes the `payer` of a new bill on to the database). Payments,
 receipts (numbers and shape, but for the bill's payer), totals, deferral and the hooks are unchanged. Pay-before
 (off until BILL-3 is signed) does not look at the payer in 0183. Ola has ruled on it (#258 7494827894, item 2; for
 medicines, her call 4 on hid-system#425, 7 December 2026), and 0184 builds it: a test whose bill the facility that
@@ -831,8 +836,9 @@ on its own line; a medicine on a bill the referring facility pays is held as bef
 
 **Before signing (the pre-sign count).** 0183 changes no row, so there is nothing to count but the size of the table
 it holds and validates: the hold grows with the number of bills (the CHECK and the two keys are validated by one read
-of the table under ACCESS EXCLUSIVE). Run on production, as any login that can read the statistics (the bills' forced
-row security hides their rows from a plain count):
+of the table under ACCESS EXCLUSIVE). Run on production, as a login that may use schema `commercial` (the bills' forced
+row security hides their rows from a plain count). The estimate can read 0 after the statistics were reset; the size is
+always right, so go by the size:
 
 ```sql
 select stats.n_live_tup as bills_estimate, pg_size_pretty(pg_table_size('commercial.bills')) as bills_size
@@ -873,6 +879,11 @@ either applier kind; a table many times larger takes longer to validate, and eve
   `BILLING_UNAVAILABLE` to the payer route and to a new bill with a payer, and makes no such bill), then the
   website's payer choice. An older ehr-api image works on 0183's schema unchanged (it passes the bill through, with
   `payer`).
+- **Going back in ehr-api** (0183 and 0184 alike). An older image answers 404 to the payer route and 503
+  `BILLING_UNAVAILABLE` to the five refusals it does not know (`PAYER_NOT_REFERRED`, `PAYER_LOCKED`, `PAYER_DIFFERS`,
+  `REFERRAL_CLOSED`, `WORK_ITEM_ALREADY_BILLED`), which staff would read as "billing is down". So first take back the
+  website's payer choice and its "Take payment" on a referred test, then the image, and go back to an image that has
+  hid-system#478. The database can stay as it is; an undo, if one is needed, comes last (0184's, then 0183's).
 - **With other files:** ADT-1's admission charges (the inpatient sprint's `0172_inpatient_admission_charges.sql`,
   numbered at integration) also changes `commercial.bills` and restates the whole of `commercial.bill_json`. Whichever
   ships second re-reads the other and re-pins: if ADT-1 ships first, 0183 stops at its precondition d (nothing
@@ -880,14 +891,56 @@ either applier kind; a table many times larger takes longer to validate, and eve
   0184 replaces `commercial.bill_create` again, pinned at 0183's body.
 
 **Undo**, owner-signed and by hand, one transaction, as the owner of schema `commercial`: the exact SQL is in the
-file's header (the lock step, then one block: each body put back by removing its insertion, md5-checked against
-0159's, the two functions dropped, the four columns dropped with their CHECK and keys, no row rewritten).
+file's header (the lock step, then one block: the payers copied, each body put back by removing its insertion,
+md5-checked against 0159's, the two functions dropped, the four columns dropped with their CHECK and keys, no row
+rewritten). It takes ACCESS EXCLUSIVE, NOWAIT, on `commercial.bills`, `identity.facilities` and
+`commercial.facility_hmos` (dropping the keys needs it), so it refuses at once (55P03) while any open transaction has
+read a bill or a facility, and nobody waits behind it: run it again at a quiet moment.
 `services/ehr-api/database/tests/billing-payer.integration.sql` runs that undo word for word, and
-`dry-run-attempts.test.mjs` checks that it is the header's. The payers named since are lost with the columns; their
-audit rows (`commercial.bill.payer-set`) stay and name each change. 0184's undo, if 0184 is applied, runs first.
+`dry-run-attempts.test.mjs` checks that it is the header's. 0184's undo, if 0184 is applied, runs first.
 Take 0183's block out of `runtime-grants.sql` in the same change, before the next role bootstrap: with the two
 functions dropped its grant stops the bootstrap with 42883 (as for 0169's line). The ledger row stays unless 0183 is
 to be applied again.
+
+**The payers after an undo.** The columns go, so the undo first copies every payer that is not the patient to
+`commercial.bill_payers_before_undo_0183` (bill, facility, kind, payer facility, HMO, the HMO reference, and when). The
+audit rows (`commercial.bill.payer-set`) stay too, but never name the reference. The copy belongs to the owner of schema
+`commercial` and nobody else may read it. It holds patients' HMO numbers, so do not leave it longer than needed. After
+0183 is applied again, put the payers back as the owner of schema `commercial`, in one transaction (`begin;`, this block,
+`commit;`):
+
+```sql
+do $payers$
+declare
+  kept record;
+  patient_value uuid;
+begin
+  for kept in select * from commercial.bill_payers_before_undo_0183 order by facility_id, bill_id loop
+    -- The bills and payments show their owner one facility at a time.
+    perform set_config('app.facility_id', kept.facility_id::text, true);
+    update commercial.bills bill
+       set payer_kind = kept.payer_kind, payer_facility_id = kept.payer_facility_id, payer_hmo_id = kept.payer_hmo_id,
+           payer_hmo_reference = kept.payer_hmo_reference, row_version = bill.row_version + 1, updated_at = clock_timestamp()
+     where bill.id = kept.bill_id and bill.payer_kind = 'patient'
+       and not exists (select 1 from commercial.payments payment
+                        where payment.bill_id = bill.id and payment.received_at > kept.copied_at)
+    returning bill.patient_id into patient_value;
+    if found then
+      perform commercial.audit('commercial.bill.payer-set', 'success', 'bill', kept.bill_id::text, patient_value,
+        jsonb_build_object('from', 'patient', 'to', kept.payer_kind, 'payerFacilityId', kept.payer_facility_id,
+          'hmoId', kept.payer_hmo_id, 'by', 'system'), 'hid-billing');
+      delete from commercial.bill_payers_before_undo_0183 copy where copy.bill_id = kept.bill_id;
+    end if;
+  end loop;
+end
+$payers$;
+```
+
+It takes each payer that is back out of the copy and writes one audit row for it, by the system. What is left in the copy
+is a bill that took a payment since the undo (its receipt names the patient) or that has another payer by now; the
+owner decides about those. Then drop the copy: `drop table commercial.bill_payers_before_undo_0183;`. The undo does not write
+over an earlier copy: it stops while the table is there (42P07, "already exists"), nothing changed. To put back one
+payer alone, use the payer route while nothing is paid on the bill, with the reference from the copy.
 
 ## Before 0184: referred tests (pre-sign count, release, undo)
 
@@ -925,6 +978,21 @@ alone does not release it, nor does a cover of another line. With pay-before on 
 an HMO pays is dispensed once that HMO's cover is recorded on the medicine's own line (a cover of a test's line or of
 another medicine's does not release it); on a bill the patient or the referring facility pays it is held as before.
 
+**What to tell the laboratories.**
+- Name who pays before the first payment. A referred test of a patient who also has a visit at the laboratory that day
+  joins the visit's bill. Once anything is paid on that bill (the check-in charge, say), the referring facility cannot
+  be named as its payer, the patient is shown as owing the test, and only an HMO's cover can still be recorded.
+- When the laboratory cannot do a referred test, or reported it for the wrong patient, the charge stays due, later on a
+  bill that says "Referred patient". When the test is sent again there is a second charge. Note the bill number and ask
+  an administrator or a billing officer to take the first charge off (`POST .../lines/:lineId/cancel`); nobody else can,
+  and nothing tells them.
+- The payer stays when the last test it referred is taken off the bill. Whoever takes the test off sets the payer back
+  to the patient when that is meant, while nothing is paid. Whether this should happen by itself is an open question
+  for the owner.
+- When a bill was voided, its test can be billed again, with another payer.
+- Do not type a patient's name in a line's note, a transfer's reference or a paper receipt number: that text stays
+  readable after the referral closes.
+
 **Before signing (the pre-sign count).** 0184 changes no row; the count is of what its first days touch: the
 referred lab tests accepted in the last 30 days (they stayed "Not billed"; only those at laboratories with payment
 settings would have been billed) and the referrals open now (a lab may bill their tests by hand until they close).
@@ -941,8 +1009,52 @@ select count(*) filter (where route.accepted_at > now() - interval '30 days') as
 
 Record the time and both counts in the schema declaration's evidence. Measured on throwaway PostgreSQL 16 with 0181,
 0182 and 0183 applied (fictional data), the whole file took 30-41 ms with either applier kind; no table is rewritten
-or validated, so it does not grow with the data. Outstanding (R6) reads each open lab bill's referral once per call:
-about 53 ms more at a facility with 5,000 open lab bills.
+or validated, so it does not grow with the data. Outstanding (R6) at a facility with 5,000 open lab bills of closed
+referrals took 243-283 ms with a superuser owner and 371-390 ms with an owner like production's, the same from the
+first call to the seventh on one connection; with 14,000, 699-763 ms.
+
+**Which laboratories start billing referred tests in the first minute.** That needs saved payment settings and a price
+for the test's code. This block only reads. Its answer names facilities, so it goes to the owner and stays with the
+owner: never on GitHub, and not in the schema declaration. Run it on production as the owner of schema `commercial`:
+
+```sql
+begin transaction read only;
+do $labs$
+declare
+  place record; tests integer; priced integer; open_now integer; saved text; gate boolean;
+begin
+  for place in
+    select facility.id, facility.code from identity.facilities facility
+     where facility.active and not coalesce(identity.sealed_demo_facility(facility.id), false)
+       and exists (select 1 from ehr.order_routes route
+                    where route.receiving_facility_id = facility.id and route.kind = 'lab_request'
+                      and route.lab_work_item_id is not null)
+     order by facility.code
+  loop
+    -- The settings and price tables show their owner one facility at a time.
+    perform set_config('app.facility_id', place.id::text, true);
+    saved := null; gate := null;
+    select settings.where_paid, settings.pay_before_lab or settings.pay_before_pharmacy into saved, gate
+      from commercial.payment_settings settings where settings.facility_id = place.id;
+    select count(*) filter (where route.accepted_at > now() - interval '30 days'),
+           count(*) filter (where route.accepted_at > now() - interval '30 days' and exists (
+             select 1 from commercial.catalogue_items item
+               join commercial.catalogue_item_prices price on price.catalogue_item_id = item.id and price.hmo_id is null
+              where item.facility_id = place.id and item.active and item.kind = 'lab_test'
+                and item.national_code_system = btrim(route.test_code_system)
+                and item.national_code = btrim(route.test_code))),
+           count(*) filter (where route.state in ('accepted', 'completed', 'cancelled') and now() < route.access_ends_at)
+      into tests, priced, open_now
+      from ehr.order_routes route
+     where route.receiving_facility_id = place.id and route.kind = 'lab_request' and route.lab_work_item_id is not null;
+    raise notice '%: %; referred tests in 30 days %, of them with a price here %; referrals open now %; pay-before saved on: %',
+      place.code, case when saved is null then 'no payment settings: nothing is billed by itself' else 'payment settings saved: a priced test is billed from the first minute' end,
+      tests, priced, open_now, coalesce(gate, false);
+  end loop;
+end
+$labs$;
+rollback;
+```
 
 **The release.**
 - The locks, taken first, NOWAIT: ACCESS SHARE on `commercial.bills`, `commercial.bill_lines`, `commercial.payments`,
@@ -970,5 +1082,6 @@ about 53 ms more at a facility with 5,000 open lab bills.
 file's header (the lock step, then one block: step 3's edits applied backwards, each body md5-checked against 0159's,
 0162's and 0183's, the two helpers dropped; no row). `services/ehr-api/database/tests/billing-referred-tests.integration.sql`
 runs that undo word for word, and `dry-run-attempts.test.mjs` checks that it is the header's. Bills made since stay
-as they are (ordinary bills and lines). No `runtime-grants.sql` change and no bootstrap. Run 0184's undo before
+as they are (ordinary bills and lines). A bill list or a payment running at that moment may fail once; it can be sent
+again. No `runtime-grants.sql` change and no bootstrap. Run 0184's undo before
 0183's. The ledger row stays unless 0184 is to be applied again.

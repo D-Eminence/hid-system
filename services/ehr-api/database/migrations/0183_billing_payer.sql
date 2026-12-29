@@ -72,7 +72,9 @@
 --    (hook_lab_work_item returns early on order_route_id, 0162), no bill has
 --    such a line, so the referring facility is refused everywhere; it opens
 --    with 0184, which needs no change here. The HMO must be one of the bill's
---    facility's active HMOs, else HB404 HMO_NOT_FOUND. A void bill: HB409
+--    facility's active HMOs, else HB404 HMO_NOT_FOUND. A reference of only
+--    white space (tabs and line breaks too) is HB400 VALIDATION_FAILED as
+--    well. A void bill (voided, or with every line taken off): HB409
 --    BILL_VOID. The same payer again writes nothing. Called with merging
 --    (bill_create adding lines to a visit's open bill), any other payer is
 --    HB409 PAYER_DIFFERS: that bill keeps its payer, which only P3 changes.
@@ -210,8 +212,11 @@
 -- another payer); ehr-api passes bill_json through, pharmacy-api passes the
 -- counter sale's bill through (and its work list's badges are
 -- commercial.work_item_bills, unchanged), and lab-api does not call
--- billing. An old ehr-api image has no payer route, so nobody can name a
--- payer until the new image runs; the new image's POST .../payer on a schema
+-- billing. An old ehr-api image has no payer route (404), but its POST
+-- /commercial/bills passes a "payer" on, so a new bill can name one through it
+-- too; it answers 503 to the refusals it does not know (PAYER_NOT_REFERRED,
+-- PAYER_LOCKED, PAYER_DIFFERS, and 0184's REFERRAL_CLOSED and
+-- WORK_ITEM_ALREADY_BILLED). The new image's POST .../payer on a schema
 -- without 0183 answers 503 BILLING_UNAVAILABLE (the function is missing), and
 -- its POST /commercial/bills with a payer is refused 503 before the bill is
 -- made (the image checks for commercial.bill_payer_set in the same
@@ -219,10 +224,14 @@
 -- website shows the payer when it reads one; Lekan's screens choose it.
 --
 -- Undo (owner-signed, one transaction, as the owner of schema commercial).
--- Every lock first, NOWAIT, as step 0 takes them:
+-- Every lock first, NOWAIT, as step 0 takes them, but ACCESS EXCLUSIVE on
+-- identity.facilities and commercial.facility_hmos too: dropping the two keys
+-- needs it. So the undo refuses at once (55P03) while any open transaction has
+-- read one of them, and nobody waits behind it; run it again at a quieter time.
+-- While it runs, every read of a facility waits for its few milliseconds:
 --   begin;
 --   lock table commercial.bills in access exclusive mode nowait;
---   lock table identity.facilities, commercial.facility_hmos in share row exclusive mode nowait;
+--   lock table identity.facilities, commercial.facility_hmos in access exclusive mode nowait;
 --   lock table commercial.bill_lines, commercial.payments, commercial.hmo_covers, identity.patients, ehr.visit_queue
 --     in access share mode nowait;
 --   do $undo0183$
@@ -240,6 +249,14 @@
 --     end if;
 --   $fragment$;
 --   begin
+--     -- The payers that are not the patient, kept so that the runbook ("Before 0183") can put them back: no other table holds
+--     -- the HMO's reference. The bills' forced row security would hide them from their owner here.
+--     alter table commercial.bills no force row level security;
+--     create table commercial.bill_payers_before_undo_0183 as
+--       select bill.id as bill_id, bill.facility_id, bill.payer_kind, bill.payer_facility_id, bill.payer_hmo_id,
+--              bill.payer_hmo_reference, clock_timestamp() as copied_at
+--         from commercial.bills bill where bill.payer_kind <> 'patient';
+--     alter table commercial.bills force row level security;
 --     execute replace(pg_get_functiondef('commercial.bill_json(uuid)'::regprocedure), json_fragment, '');
 --     execute replace(pg_get_functiondef('commercial.bill_create(jsonb,text,text)'::regprocedure), create_fragment, '');
 --     if (select md5(prosrc) from pg_proc where oid = 'commercial.bill_json(uuid)'::regprocedure)
@@ -257,9 +274,15 @@
 --   commit;
 -- Dropping a column drops its constraints and keys with it and rewrites no
 -- row. Both bodies are then 0159's byte for byte (owner and grants kept),
--- and every bill answers as before 0183. The payers named since are lost
--- with the columns; their audit rows (commercial.bill.payer-set) stay and
--- name each change, so a payer can be put back by hand after a re-apply. A
+-- and every bill answers as before 0183. The payers named since go with the
+-- columns, so the undo first keeps them in
+-- commercial.bill_payers_before_undo_0183 (the schema owner's, no grant to
+-- anyone; it holds HMO references). The audit rows (commercial.bill.payer-set)
+-- stay too, but never name the reference, so a payer that is an HMO could not
+-- be put back from them. After a re-apply the runbook's "Before 0183" puts the
+-- payers back from the copy and then drops it. The undo does not write over an
+-- earlier copy: while one is there it stops (42P07, the table already exists),
+-- nothing changed. A
 -- new ehr-api image's payer route then answers 503 BILLING_UNAVAILABLE. Take
 -- 0183's block out of runtime-grants.sql in the same change, before the next
 -- role bootstrap: with the two functions dropped, its grant stops the
@@ -267,9 +290,10 @@
 -- transaction (delete from migration.schema_migrations where version =
 -- '0183_billing_payer.sql'), and the runner lists it pending. If a later
 -- file replaced either body after 0183 (0184 replaces bill_create), its undo
--- runs first: this undo then refuses, nothing changed. Roll ehr-api back to
--- an image without the payer route only after the undo is not needed, or
--- before it (the old image never sends a payer).
+-- runs first: this undo then refuses, nothing changed. Going back in ehr-api:
+-- the website stops offering another payer and "Take payment" on a referred
+-- test first, then the image goes back (to one with hid-system#478), then the
+-- undo, if it is needed at all: an older image works on this schema.
 --
 -- Release: 0183 after 0181 and 0182 (Ola's order), on its own or with 0184
 -- (the referred-test functions, which make the referring facility usable).
@@ -296,7 +320,8 @@
 -- sha256 changes): the file name; in this file "0183: " at the start of
 -- every message (both busy refusals included), the transaction marks
 -- (hid.m0183_*), the two helpers' names, the comments on the new functions
--- and the undo's names; release/config/components.json,
+-- and the undo's names (its copy of the payers too, commercial.
+-- bill_payers_before_undo_0183, here, in the suite and in the runbook); release/config/components.json,
 -- scripts/verify-migration-ledger.mjs and
 -- release/test/staging-migration-ledger.test.mjs;
 -- services/ehr-api/scripts/dry-run-attempts.test.mjs and
@@ -469,7 +494,7 @@ begin
   -- B3. The four bodies exactly, with their owner, language, volatility, SECURITY DEFINER and search_path.
   select string_agg(expected.signature, ', ' order by expected.signature) into mismatch
     from (values
-      ('commercial.bill_payer_put(uuid,jsonb,uuid,boolean)', 'e994add972caf5283a5fb0d206b2307b', 'plpgsql', 'v', false),
+      ('commercial.bill_payer_put(uuid,jsonb,uuid,boolean)', 'c209cbda07d7db22d684dab2c994d280', 'plpgsql', 'v', false),
       ('commercial.bill_payer_set(uuid,jsonb,bigint,text,text)', '4cdf441b1b5804da1faec4d9c54bb59d', 'plpgsql', 'v', true),
       ('commercial.bill_json(uuid)', '6928d6d97b4ab265adc493077226ec53', 'sql', 's', false),
       ('commercial.bill_create(jsonb,text,text)', '3182ca30ad2b806073d02d360222f3c6', 'plpgsql', 'v', true)
@@ -794,8 +819,8 @@ declare
   referrers uuid[];
 begin
   -- The bill as its caller holds it (locked FOR UPDATE, or made in this transaction).
-  select bill_row.id, bill_row.facility_id, bill_row.patient_id, bill_row.voided_at, bill_row.payer_kind,
-         bill_row.payer_facility_id, bill_row.payer_hmo_id, bill_row.payer_hmo_reference
+  select bill_row.id, bill_row.facility_id, bill_row.patient_id, bill_row.voided_at, bill_row.status,
+         bill_row.payer_kind, bill_row.payer_facility_id, bill_row.payer_hmo_id, bill_row.payer_hmo_reference
     into bill from commercial.bills bill_row where bill_row.id = requested_bill;
   if not found then
     raise exception using errcode = 'HB404', message = 'BILL_NOT_FOUND';
@@ -822,10 +847,12 @@ begin
               or jsonb_typeof(requested_payer->'hmoId') is distinct from 'string'
               or requested_payer->>'hmoId' !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
               or jsonb_typeof(requested_payer->'reference') is distinct from 'string'
-              or char_length(btrim(requested_payer->>'reference')) not between 3 and 60)) then
+              or char_length(btrim(requested_payer->>'reference')) not between 3 and 60
+              or requested_payer->>'reference' !~ '\S')) then
     raise exception using errcode = 'HB400', message = 'VALIDATION_FAILED', detail = '{"field": "payer"}';
   end if;
-  if bill.voided_at is not null then
+  -- Voided, or void because every line was taken off (then with no voided_at).
+  if bill.voided_at is not null or bill.status = 'void' then
     raise exception using errcode = 'HB409', message = 'BILL_VOID';
   end if;
   if kind_value = 'referring_facility' then

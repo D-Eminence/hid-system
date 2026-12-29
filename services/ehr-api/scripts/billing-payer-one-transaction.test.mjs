@@ -5,7 +5,8 @@
 // and comments) and step 4 (the two bodies) each check it first. So with ON_ERROR_STOP psql stops at 1a; without it,
 // steps 2, 3 and 4 refuse in the same words and step 5 finds the columns and functions missing. Either way nothing
 // outside the session's pg_temp is made or changed (commercial.bills keeps its columns and its file), and the file
-// then applies in one transaction (psql --single-transaction with ON_ERROR_STOP, as the runbook says).
+// then applies in one transaction (psql --single-transaction with ON_ERROR_STOP, as the runbook says). Last, the
+// header's undo beside a session that has read a facility.
 //
 // Runs only when HID_BUSY_CASE_ADMIN_URL names a superuser of a disposable PostgreSQL 16 with pgvector, and needs psql
 // (HID_PSQL, else psql on PATH); skipped otherwise, so a run without a database is unchanged. It makes its own database
@@ -15,7 +16,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { copyFile, mkdtemp, readdir, rm } from 'node:fs/promises';
+import { copyFile, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -149,6 +150,27 @@ test('0183 run by plain psql outside one transaction refuses at each step and le
     ['payer_kind,payer_facility_id,payer_hmo_id,payer_hmo_reference',
       'commercial.bill_payer_set(uuid,jsonb,bigint,text,text)', 'commercial.bill_payer_put(uuid,jsonb,uuid,boolean)',
       '6928d6d97b4ab265adc493077226ec53', '3182ca30ad2b806073d02d360222f3c6', untouched.bills_file, files.length]);
+    // The header's undo, while another session has read a facility and not ended its transaction: dropping the keys
+    // needs ACCESS EXCLUSIVE there, so the undo refuses at once and nobody waits behind it. Once that session is done
+    // it runs, and a second undo does not write over the copy of the payers that the first one made.
+    const header = (await readFile(filePath, 'utf8')).split('\n');
+    const undo = header.slice(header.indexOf('--   begin;'), header.indexOf('--   commit;') + 1)
+      .map((line) => line.replace(/^--   /, '')).join('\n');
+    await setup.query('begin; select count(*) from identity.facilities');
+    await owner.query("set statement_timeout = '5s'");
+    await assert.rejects(owner.query(undo), { code: '55P03', message: 'could not obtain lock on relation "identity.facilities"' });
+    await owner.query('rollback');
+    await setup.query('commit');
+    assert.deepEqual(await state(), applied);
+    await owner.query(undo);
+    assert.deepEqual(await state(), untouched);
+    await owner.query('set statement_timeout = 0');
+    const again = await psql(psqlUrl.href, password, filePath, ['-v', 'ON_ERROR_STOP=1', '--single-transaction']);
+    assert.equal(again.status, 0, again.stderr);
+    await assert.rejects(owner.query(undo),
+      { code: '42P07', message: `relation "bill_payers_before_undo_${number}" already exists` });
+    await owner.query('rollback');
+    assert.deepEqual({ ...await state(), bills_file: '' }, { ...applied, bills_file: '' });
     process.stdout.write(`# ${number} under plain psql: ${plain.errors.length} refusals without ON_ERROR_STOP, `
       + `${stopped.errors.length} with it, nothing changed; applied with --single-transaction\n`);
   } finally {
