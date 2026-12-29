@@ -108,7 +108,7 @@ select 'referral none | basis none | json 6928d6d97b4ab265adc493077226ec53 | cre
          || 'gate 221e77c9fa06bab796189469f4e38c99' as b189_before,
        'referral 8f63b5f82ef8e2e056f95a9057256645 | basis 818dd52a28c8a25ae3385fa01f549c94 | '
          || 'json a14e17164d3ff180391d7acc49d6b406 | create 88e9aff1791047436481d5e14e30f149 | '
-         || 'list 4728f72f486ccf24e4816991dfdf181e | outstanding 30d904c63273717d6770ec0223216e35 | '
+         || 'list 4728f72f486ccf24e4816991dfdf181e | outstanding 0b7f4ed0b62dc6a18b9c31489a57712b | '
          || 'receivables 248fd35993391c41787cba6e6aaafb66 | hook 1ef7fc74a525b9283f670bda5496f42e | '
          || 'gate d8aeaf1c5dab40f4d55f734bb2773865' as b189_after \gset
 select pg_get_userbyid(namespace.nspowner) as b189_owner,
@@ -1149,6 +1149,50 @@ select pg_temp.check_case('C9 closed: outstanding lists the withheld bill in the
   || ' | the patient''s own group still listed: '
   || exists (select 1 from jsonb_array_elements(pg_temp.v('c9:outstanding')->'items') item
               where item->'patient'->>'displayName' = 'Dupe Reffour')::text);
+-- From the sixth call on a connection PostgreSQL may keep one plan for every call (a generic plan). It must find the
+-- withheld bills by a hash as the first calls do, not read the whole list for every bill. 4,000 more withheld bills (a
+-- cancelled line of w1's closed referral each) and 25 more patients who owe, written as the owner; one call with each
+-- kind of plan: the kept plan takes at most half as long again, and 0.3 s more on a busy machine. In a savepoint
+-- rolled back at once.
+savepoint many_withheld;
+set local session_replication_role = replica;
+insert into identity.patients (id, hid_code, first_name, last_name, full_name, gender, dob, status, source_system)
+select ('b18900fe-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid,
+       'HID-RFKP' || translate(lpad(n::text, 3, '0'), '01', 'YZ'), 'Owing', 'Many', 'Owing Many', 'female',
+       date '1990-01-02', 'active', 'hid'
+  from generate_series(1, 25) n;
+insert into commercial.bills (id, facility_id, number, source, patient_id, total_kobo, due_kobo, created_at)
+select ('b18900ff-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid, 'b1890002-0000-4000-8000-000000000001'::uuid,
+       'B-' || (900000000 + n), 'lab', 'b1890006-0000-4000-8000-000000000001'::uuid, 1000, 1000, now() - interval '2 days'
+  from generate_series(1, 4000) n
+union all
+select ('b18900fe-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid, 'b1890002-0000-4000-8000-000000000001'::uuid,
+       'B-' || (910000000 + n), 'lab', ('b18900fe-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid, 1000, 1000,
+       now() - interval '1 day'
+  from generate_series(1, 25) n;
+insert into commercial.bill_lines (facility_id, bill_id, catalogue_item_id, name, kind, quantity, unit_kobo, total_kobo,
+  origin, work_item_kind, work_item_id, cancelled, cancel_reason, cancelled_at, cancelled_by_membership_id)
+select 'b1890002-0000-4000-8000-000000000001', ('b18900ff-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid,
+       :'b189_manual', 'Manual blood test', 'lab_test', 1, 1000, 1000, 'lab', 'lab', pg_temp.work_id(1), true,
+       'Fictional: cancelled for the suite', now(), 'b1890005-0000-4000-8000-000000000011'
+  from generate_series(1, 4000) n;
+set local session_replication_role = origin;
+set local plan_cache_mode = force_custom_plan;
+select clock_timestamp() as b189_t0 \gset
+select pg_temp.ehr('c9:first', 11, 'select commercial.outstanding(0, 1)') as b189_first \gset
+select clock_timestamp() as b189_t1 \gset
+set local plan_cache_mode = force_generic_plan;
+select pg_temp.ehr('c9:kept', 11, 'select commercial.outstanding(0, 1)') as b189_kept \gset
+select round(extract(epoch from :'b189_t1'::timestamptz - :'b189_t0'::timestamptz) * 1000) as b189_first_ms,
+       round(extract(epoch from clock_timestamp() - :'b189_t1'::timestamptz) * 1000) as b189_kept_ms,
+       (pg_temp.v('c9:first') = pg_temp.v('c9:kept'))::text || ' '
+         || (select sum(jsonb_array_length(item->'bills')) >= 4000 from jsonb_array_elements(pg_temp.v('c9:kept')->'items') item
+              where item->'patient' = 'null'::jsonb) as b189_same \gset
+rollback to savepoint many_withheld;
+\echo '0184 suite: outstanding with 4,000 withheld bills took' :b189_first_ms 'ms as the first call and' :b189_kept_ms 'ms with the kept plan'
+select pg_temp.check_case('C9 outstanding with 4,000 withheld bills: the kept plan answers the same, as fast as the first '
+  || 'calls', 'ok ok | true true | true', :'b189_first' || ' ' || :'b189_kept' || ' | ' || :'b189_same' || ' | '
+  || (:b189_kept_ms <= 1.5 * :b189_first_ms + 300)::text);
 select pg_temp.check_case('C9 closed: HMO receivables name the cover''s bill "Referred patient"',
   'ok | Referred patient | APPROVE-RF-1',
   pg_temp.ehr('c9:receivables', 11, format('select commercial.hmo_receivables(%L, 1)', :'b189_hmo'))
@@ -1463,10 +1507,10 @@ declare
     -- R6 outstanding: a bill that withholds its patient is listed in the group with no patient.
     array['commercial.outstanding(integer,integer)',
       $was$bill.patient_id$was$,
-      $now$(case when bill.id = any (withheld_ids) then null else bill.patient_id end)$now$, '6'],
+      $now$(case when bill.id in (select withheld.id from unnest(withheld_ids) withheld(id)) then null else bill.patient_id end)$now$, '6'],
     array['commercial.outstanding(integer,integer)',
-      $was$select (case when bill.id = any (withheld_ids) then null else bill.patient_id end), min(bill.created_at) as oldest$was$,
-      $now$select (case when bill.id = any (withheld_ids) then null else bill.patient_id end) as patient_id,
+      $was$select (case when bill.id in (select withheld.id from unnest(withheld_ids) withheld(id)) then null else bill.patient_id end), min(bill.created_at) as oldest$was$,
+      $now$select (case when bill.id in (select withheld.id from unnest(withheld_ids) withheld(id)) then null else bill.patient_id end) as patient_id,
                    min(bill.created_at) as oldest$now$, '1'],
     array['commercial.outstanding(integer,integer)',
       $was$  more boolean;

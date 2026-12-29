@@ -144,10 +144,10 @@ declare
     -- R6 outstanding: a bill that withholds its patient is listed in the group with no patient.
     array['commercial.outstanding(integer,integer)',
       $was$bill.patient_id$was$,
-      $now$(case when bill.id = any (withheld_ids) then null else bill.patient_id end)$now$, '6'],
+      $now$(case when bill.id in (select withheld.id from unnest(withheld_ids) withheld(id)) then null else bill.patient_id end)$now$, '6'],
     array['commercial.outstanding(integer,integer)',
-      $was$select (case when bill.id = any (withheld_ids) then null else bill.patient_id end), min(bill.created_at) as oldest$was$,
-      $now$select (case when bill.id = any (withheld_ids) then null else bill.patient_id end) as patient_id,
+      $was$select (case when bill.id in (select withheld.id from unnest(withheld_ids) withheld(id)) then null else bill.patient_id end), min(bill.created_at) as oldest$was$,
+      $now$select (case when bill.id in (select withheld.id from unnest(withheld_ids) withheld(id)) then null else bill.patient_id end) as patient_id,
                    min(bill.created_at) as oldest$now$, '1'],
     array['commercial.outstanding(integer,integer)',
       $was$  more boolean;

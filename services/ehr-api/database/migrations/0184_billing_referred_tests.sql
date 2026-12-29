@@ -409,10 +409,10 @@
 --       -- R6 outstanding: a bill that withholds its patient is listed in the group with no patient.
 --       array['commercial.outstanding(integer,integer)',
 --         $was$bill.patient_id$was$,
---         $now$(case when bill.id = any (withheld_ids) then null else bill.patient_id end)$now$, '6'],
+--         $now$(case when bill.id in (select withheld.id from unnest(withheld_ids) withheld(id)) then null else bill.patient_id end)$now$, '6'],
 --       array['commercial.outstanding(integer,integer)',
---         $was$select (case when bill.id = any (withheld_ids) then null else bill.patient_id end), min(bill.created_at) as oldest$was$,
---         $now$select (case when bill.id = any (withheld_ids) then null else bill.patient_id end) as patient_id,
+--         $was$select (case when bill.id in (select withheld.id from unnest(withheld_ids) withheld(id)) then null else bill.patient_id end), min(bill.created_at) as oldest$was$,
+--         $now$select (case when bill.id in (select withheld.id from unnest(withheld_ids) withheld(id)) then null else bill.patient_id end) as patient_id,
 --                      min(bill.created_at) as oldest$now$, '1'],
 --       array['commercial.outstanding(integer,integer)',
 --         $was$  more boolean;
@@ -747,7 +747,7 @@ begin
       ('commercial.bill_json(uuid)', 'a14e17164d3ff180391d7acc49d6b406', 'sql', 's', false),
       ('commercial.bill_create(jsonb,text,text)', '88e9aff1791047436481d5e14e30f149', 'plpgsql', 'v', true),
       ('commercial.bill_list(text,text,text,date,integer)', '4728f72f486ccf24e4816991dfdf181e', 'plpgsql', 'v', true),
-      ('commercial.outstanding(integer,integer)', '30d904c63273717d6770ec0223216e35', 'plpgsql', 'v', true),
+      ('commercial.outstanding(integer,integer)', '0b7f4ed0b62dc6a18b9c31489a57712b', 'plpgsql', 'v', true),
       ('commercial.hmo_receivables(uuid,integer)', '248fd35993391c41787cba6e6aaafb66', 'plpgsql', 'v', true),
       ('commercial.hook_lab_work_item()', '1ef7fc74a525b9283f670bda5496f42e', 'plpgsql', 'v', true),
       ('commercial.pay_before_refusal(uuid,text,uuid)', 'd8aeaf1c5dab40f4d55f734bb2773865', 'plpgsql', 'v', false)
@@ -907,7 +907,7 @@ begin
                   ('commercial.bill_json(uuid)', 'a14e17164d3ff180391d7acc49d6b406'),
                   ('commercial.bill_create(jsonb,text,text)', '88e9aff1791047436481d5e14e30f149'),
                   ('commercial.bill_list(text,text,text,date,integer)', '4728f72f486ccf24e4816991dfdf181e'),
-                  ('commercial.outstanding(integer,integer)', '30d904c63273717d6770ec0223216e35'),
+                  ('commercial.outstanding(integer,integer)', '0b7f4ed0b62dc6a18b9c31489a57712b'),
                   ('commercial.hmo_receivables(uuid,integer)', '248fd35993391c41787cba6e6aaafb66'),
                   ('commercial.hook_lab_work_item()', '1ef7fc74a525b9283f670bda5496f42e'),
                   ('commercial.pay_before_refusal(uuid,text,uuid)', 'd8aeaf1c5dab40f4d55f734bb2773865')) made(signature, body_md5)
@@ -1288,10 +1288,10 @@ declare
     -- R6 outstanding: a bill that withholds its patient is listed in the group with no patient.
     array['commercial.outstanding(integer,integer)',
       $was$bill.patient_id$was$,
-      $now$(case when bill.id = any (withheld_ids) then null else bill.patient_id end)$now$, '6'],
+      $now$(case when bill.id in (select withheld.id from unnest(withheld_ids) withheld(id)) then null else bill.patient_id end)$now$, '6'],
     array['commercial.outstanding(integer,integer)',
-      $was$select (case when bill.id = any (withheld_ids) then null else bill.patient_id end), min(bill.created_at) as oldest$was$,
-      $now$select (case when bill.id = any (withheld_ids) then null else bill.patient_id end) as patient_id,
+      $was$select (case when bill.id in (select withheld.id from unnest(withheld_ids) withheld(id)) then null else bill.patient_id end), min(bill.created_at) as oldest$was$,
+      $now$select (case when bill.id in (select withheld.id from unnest(withheld_ids) withheld(id)) then null else bill.patient_id end) as patient_id,
                    min(bill.created_at) as oldest$now$, '1'],
     array['commercial.outstanding(integer,integer)',
       $was$  more boolean;
