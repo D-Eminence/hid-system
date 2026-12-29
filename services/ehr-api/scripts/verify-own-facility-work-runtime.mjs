@@ -177,8 +177,11 @@
 // the switch. The lab scientist corrects it and self-checks the correction, and
 // the administrator switches One-person lab off again: the lab scientist's
 // release of the correction is then 409
-// LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED, nothing is recorded, and the
-// doctor still sees the first version only.
+// LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED and nothing is recorded. While the
+// correction waits, the doctor's released view and the order's released
+// results still answer the first version's value, with correctionPending, and
+// the chart's recent results leave the result out. A second lab scientist
+// releases it, and all three answer the corrected value.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
@@ -1259,7 +1262,8 @@ try {
   // DETAIL), a self-check reason of 9 characters 400; the self-check is recorded with the setting in force and audited,
   // and released the doctor's view says checkedBySamePerson without the reason. A correction self-checked before the
   // administrator switches it off is then not the lab scientist's to release (409
-  // LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED): no release row, and the doctor still sees version 1 only.
+  // LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED): no release row, and until a second lab scientist releases it the
+  // doctor reads version 1's value, marked correctionPending, and the chart's recent results leave the result out.
   const completed = expectStatus(await labCall(ownScientist, 'POST', `/executions/${execution.id}/complete`,
     { expectedVersion: execution.version, completedAt: now() }, { key: freshKey('complete') }), 201, 'complete the test');
   assert.equal(completed.onePersonLab, false, `two-person by default: ${JSON.stringify(completed.onePersonLab)}`);
@@ -1339,20 +1343,36 @@ try {
   'LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED', 'switched off: a release by the person who self-checked');
   assert.equal((await one(`select count(*)::int as n from lab.result_releases where result_id = $1 and result_version = 2`,
     [ownResultId])).n, 0);
-  const stillReleased = expectStatus(await labCall(doctor, 'GET', `/results/${ownResultId}/history`), 200,
-    'the doctor\'s released view after the refusal');
-  assert.deepEqual([stillReleased.correctionPending, stillReleased.revisions.map(revision => revision.version)], [true, [1]],
-    JSON.stringify(stillReleased));
+  // What a clinician reads of this result: its released view, the order's released results and the chart's recent results.
+  const clinicianReads = async label => {
+    const view = expectStatus(await labCall(doctor, 'GET', `/results/${ownResultId}/history`), 200, `${label}: the released view`);
+    const ofOrder = expectStatus(await labCall(doctor, 'GET', `/ehr-orders/${labRequest.id}/released-results`), 200,
+      `${label}: the order's released results`).results.find(result => result.id === ownResultId);
+    const chart = expectStatus(await call(ehr, doctor, 'GET', `/ehr/patients/${patient.id}/chart-summary`), 200, `${label}: the chart`);
+    const values = result => [result?.correctionPending, result?.revisions.map(revision => [revision.version, revision.numericValue])];
+    return { view: values(view), order: values(ofOrder), chart: chart.sections.recentResults?.items
+      .filter(item => item.id === ownResultId).map(item => Number(item.fields.numericValue)) };
+  };
+  assert.deepEqual(await clinicianReads('the correction waits'),
+    { view: [true, [[1, 6.1]]], order: [true, [[1, 6.1]]], chart: [] });
+  const secondScientist = await invited(HOSTS.lab, { name: 'Tunde Ownwork', email: synthetic('second-lab'), role: 'lab',
+    licenceBody: 'MLSCN', licenceNumber: 'MLSCN/83033' });
+  expectStatus(await labCall(secondScientist, 'POST', `/results/${ownResultId}/release`, { expectedResultVersion: 2,
+    occurredAt: now(), reason: 'Released by a second person' }, { key: freshKey('release') }), 201, 'a second person releases it');
+  assert.deepEqual(await clinicianReads('the correction released'),
+    { view: [false, [[1, 6.1], [2, 6.4]]], order: [false, [[1, 6.1], [2, 6.4]]], chart: [6.4] });
   evidence.onePersonLab = { twoPerson: ['LAB_RESULT_VERIFIER_NOT_INDEPENDENT', 'LAB_RESULT_SECOND_CHECK_REQUIRED'],
     switch: { on: 200, repeat: 'FACILITY_SETTING_UNCHANGED', labScientist: 'PERMISSION_DENIED', auditOn: 1, off: 200 },
     onePerson: { withoutSelfCheck: 'LAB_RESULT_SELF_CHECK_REASON_REQUIRED', nineCharacters: 'LAB_RESULT_SELF_CHECK_REASON_INVALID',
       selfCheck: 'recorded with the setting in force; audited selfCheck and onePersonSettingId' },
-    switchedOff: { releaseBySelfChecker: 'LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED' },
+    switchedOff: { releaseBySelfChecker: 'LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED', releaseBySecondPerson: 201,
+      whileTheCorrectionWaits: 'the released views answer the earlier value with correctionPending; the chart leaves the result out' },
     releasedView: 'checkedBySamePerson, no reason, no switch' };
   step('0179: two-person by default (0077\'s refusal; a self-check refused); the administrator switches One-person lab on '
     + '(a repeat 409, the lab scientist 403); a check without selfCheck 409 REASON_REQUIRED, a short reason 400; the '
     + 'self-check is recorded and audited with the setting; the doctor\'s released view says checkedBySamePerson only; '
-    + 'switched off, the lab scientist may not release the correction they self-checked (409, nothing recorded)');
+    + 'switched off, the lab scientist may not release the correction they self-checked (409, nothing recorded): the doctor '
+    + 'reads the earlier value with correctionPending, and the corrected one once a second lab scientist releases it');
 
   // ── Never the chart ──
   // Each probe is a chart read. Where the member's role permits it (0006: both held ehr.encounter.read; the
