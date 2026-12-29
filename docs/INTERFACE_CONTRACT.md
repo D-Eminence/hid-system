@@ -8458,17 +8458,20 @@ beside a medicine ("Amoxicillin 500 mg tds x 5/7" and "Paracetamol 1 g tds x
 5/7" do not). The forms, makers and directions are lists: a word missing from
 them can add a warning (two medicines that share only an unusual note, such as
 ", hold if BP low") or lose one ("Metformin 500 mg hold if BP low" and
-"Metformin 850 mg"), so no warning is never a promise that there is no repeat. A strength after a
-"+", a comma or an "and" belongs to the medicine that follows it ("Paracetamol
-120 mg/5 ml syrup + 500 mg amoxicillin"). A number is set aside on its own: the
+"Metformin 850 mg"), so no warning is never a promise that there is no repeat.
+A strength in mg, g, mcg or % straight after a "+", "&", "and", "with" or
+"plus" belongs to the medicine that follows it ("Paracetamol 120 mg/5 ml syrup
++ 500 mg amoxicillin"). Any other number there, and any number after a comma,
+starts a note on the medicine before it (", 1 tube", "with 3 ml saline"), which
+then counts with the note and without it. A number is set aside on its own: the
 word after it is kept, and a name such as B12 or D3 keeps its digits.
 Examples: "Amoxicillin 500 mg capsules" and "amoxicillin 250mg" match;
 "Codeine 30 paracetamol 500" and "Paracetamol 1 g" match (both hold
 paracetamol); "Amoxicillin-clavulanic acid" and "Amoxicillin" match;
 "Co-trimoxazole" and "Co-amoxiclav" do not; "Amoxicillin" and "Ampicillin" do
 not; "Vitamin B12 1000 mcg" and "Vitamin B6 50mg" do not; "Insulin 70/30
-mixtard" and "Insulin" do not (words after the last strength with no separator
-before them belong to the medicine before it).
+mixtard" and "Insulin" do not (words after the last strength belong to the
+medicine before it, unless a "+" or an "and" stands before that strength).
 
 Refusals: `403 CONSENT_REQUIRED` when Identity refuses the read, or when the
 database does not allow this patient's records to be read here (so "no
