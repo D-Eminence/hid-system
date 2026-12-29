@@ -109,6 +109,10 @@ describe('allergy matching (0117)', () => {
 
   it('allergyTerms drops blank and none-like terms', () => {
     expect(allergyTerms('Penicillin / Sulfa\nnone; ')).toEqual(['Penicillin', 'Sulfa']);
+    // A term is stored with a prescriber's reason, so it stays whole at "&". Both names in it are read all the same.
+    expect(allergyTerms('Septrin & Emzor, latex')).toEqual(['Septrin & Emzor', 'latex']);
+    expect(matchAllergies({ display: 'Emzor Vitamin C' }, [{ source: 'patient_reported', substance: 'Septrin & Emzor, latex' }]))
+      .toMatchObject([{ substance: 'Septrin & Emzor', matchKind: 'same_medicine' }]);
   });
 
   it('does not read hyphen prefixes (anti-, non-, beta-, type) as the medicine\'s name', () => {
@@ -485,10 +489,29 @@ describe('allergy matching (0117)', () => {
         'I am allergic to penicillin. Medicine for cough also makes me itch.', 'Penicillin: rash. Medicine for cough: vomiting', 'Penicillin & syrup for cough',
         'Penicillin or syrup for cough', 'Septrin (rash). Drugs for cough: vomiting', 'cough med', 'medicine used in treating cough', 'Tab. for cough', 'Syrup for night cough',
         'Medicine for cold, night cough',
+        // A second "medicine for", and other ways to write "and".
+        'Medicine for malaria. Medicine for cough', '1. Drugs for malaria 2. Drugs for pain 3. Drugs for cough', 'Drugs for malaria & syrup for cough',
+        'Drugs for malaria or syrup for cough', 'Drugs for fever. Syrup for cough', 'Drugs for malaria.Syrup for cough', 'Medicine for cold n cough',
+        'Drugs for malaria nd cough', 'Drugs for fever plus cough', 'Medicine for malaria also cough', 'Medicine for cold as well as cough',
+        // After a short name or a short form, and with any sign between.
+        'TT. Medicine for cough', 'PCM. Medicine for cough', 'Septrin.Medicine for cough', 'Septrin tab. Medicine for cough', 'Septrin? Medicine for cough',
+        'Septrin... medicine for cough', 'Septrin n medicine for cough', 'Septrin also medicine for cough', 'Penicillin- medicine for cough', 'Penicillin -medicine for cough',
+        // What the list of complaints ends with, and other spellings.
+        'medicine for malaria and cough made me vomit', 'medicine for malaria, cough. Rash.', 'drugs for malaria and cough. Not sure of the name', 'drugs for malaria and cough 2019',
+        'cough medecine', 'medecine for cough', 'Cough syr. Purging', 'cough sirup', 'Cough mixure', 'Cough susp.', 'treatment for cough', 'medicine 4 cough',
+        'cough and fever syrup', 'cough and chest pain medicine', 'medicine for fever that comes with cough', 'cough and phlegm medicne',
       ].map((text) => [text, 'Cough syrup']),
       ['Penicillin plus drugs for cold', 'Cold tablets'], ['Septrin. Ointment for pain', 'Pain balm'],
       ['Penicillin and peroxide', 'Hydrogen peroxide 6%'], ['Penicillin, vaccine', 'BCG vaccine'], ['Penicillin and INH', 'INH 300 mg'],
       ['Septrin and KCl', 'KCl 20 mmol'], ['Penicillin: dry mouth, eye drops', 'Timolol eye drops'], ['Diclofenac for pain and eye drops', 'Timolol eye drops'],
+      ['cold and malaria drugs', 'Cold tablets'], ['cold and catarh tablets', 'Cold tablets'], ['drug 4 cold', 'Cold tablets'], ['medicine for headache and cold gave me rash', 'Cold tablets'],
+      ['skin oint', 'Skin ointment'],
+      // "&" parts two medicines as "and" does.
+      ['Penicillin & peroxide', 'Hydrogen peroxide 6%'], ['Avro-Z & septrin', 'Avro-Z 50 mg Tablet'], ['Septrin & vitamin K', 'Vitamin K 1 mg injection'],
+      ['Septrin & calcium', 'Calcium 500 mg'], ['Flagyl & Emzor', 'Emzor Vitamin C'],
+      ['Penicillin & B complex', 'Vitamin B complex'], ['Tuxil Day & Night Capsule', 'Paracetamol 500 mg'], ['Mucinex Cold & Flu', 'Paracetamol 500 mg'],
+      ['Skin cream and fever tablets', 'Skin cream'],
+      ...['Calcium makes me vomit', 'calcium gives me constipation', 'Calcium tablets made me vomit'].map((text) => [text, 'Calcium 500 mg']), ['potassium makes me vomit', 'Potassium chloride 600 mg'],
       // Eye drops, with a reaction and with a maker.
       ...['Eye drops: rash', 'I am allergic to eye drops', 'Eye drops burned my eyes', 'Eye drops caused swelling of face, eye', 'Drops for eye'].map((text) => [text, 'Timolol eye drops']),
       ['Eye ointment: rash', 'Tetracycline eye ointment'], ['Drugfield ear drops: rash', 'Drugfield Chloramphenicol Ear Drop'],
@@ -530,6 +553,14 @@ describe('allergy matching (0117)', () => {
       // One letter from a brand, a vaccine and "freeze-dried".
       ['Lisinopril: cough and chest tightness', 'Avro Chesty Cough Syrup'], ['Vaccine for babies', 'Verorab Rabies Vaccine'],
       ['I tried the vaccine, my arm swelled', 'Measles Vaccine (Freeze-dried)'],
+      ['Dry skin cream', 'Amoxicillin dry powder for suspension'], ['Dry cough syrup', 'Azithromycin dry syrup 200 mg'],
+      ['I have no allergy', 'Tylenol No. 4'], ['No other allergies', 'Tylenol No. 4'], ['I react to oral drugs', 'Cefixime powder for oral suspension'],
+      ['Septrin inj. for her cough', 'Benylin cough syrup'], ['Vit. C tablets for cold', 'Cold tablets'], ['G.V. paint for mouth sores', 'Mouth wash'],
+      ['Swollen eye, malaria drugs', 'Timolol eye drops'], ['Dry mouth, malaria drugs', 'Mouth paint'], ['Itchy skin and fever tablets', 'Skin ointment'],
+      ['Drugs 4 days ago, dry mouth', 'Mouth paint'],
+      // Not the "&" of a name.
+      ['M & B Paracetamol', 'Elica-M Cream'], ['M & Baker Paracetamol', 'Elica-M Cream'], ['Ciprocet Eye & Ear Drops', 'Otomed Ear Drops'],
+      ['Medicine for malaria- skin rash', 'Skin ointment'], ['Septrin 1.5 ml syrup for cough', 'Benylin cough syrup'],
       ['Dry eye for years', 'Aqua-Tears Eye Drops'], ['Eye color changed', 'MB-Chlor Eye Drops'],
       // A form with what it is for is not every medicine of that form.
       ['Syrup for cough', 'Paracetamol syrup'], ['Syrup: cough', 'Paracetamol syrup'], ['Capsule: dry mouth', 'Amoxicillin 500 mg capsule'], ['Injection: pain', 'Artesunate injection'], ['Syrup for my child', 'Paracetamol syrup'], ['Capsules for cold', 'Amoxicillin 500 mg capsule'],
