@@ -1,4 +1,5 @@
-import { IsEnum, IsIn, IsInt, IsObject, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
+import { IsBoolean, IsEnum, IsIn, IsInt, IsObject, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateIf }
+  from 'class-validator';
 
 export enum OtpPurpose {
   SIGNUP_VERIFY='SIGNUP_VERIFY', EMAIL_VERIFY='EMAIL_VERIFY', PHONE_VERIFY='PHONE_VERIFY',
@@ -19,6 +20,11 @@ export class DeliverOtpDto {
   @IsOptional() @IsString() @MaxLength(200) groupName?: string;
   /** OUTREACH_HEALTH_ID_VERIFY only (required there): how long the code works. */
   @IsOptional() @IsInt() @Min(1) @Max(60) expiresInMinutes?: number;
+  /**
+   * OUTREACH_HEALTH_ID_VERIFY only: the group is a test (sealed QA) group, so the email begins by saying that this is a
+   * test. true or false when given: null and anything else are refused.
+   */
+  @ValidateIf((_input, value) => value !== undefined) @IsBoolean() testGroup?: boolean;
 }
 
 export function validateRecipient(channel: DeliverOtpDto['channel'], recipient: string): boolean {

@@ -82,21 +82,28 @@ export class NotificationOtpClient {
    * says "An outreach team" otherwise) and the code's lifetime in minutes.
    * Keyed by the challenge, so a retry is never delivered twice. Like any
    * code: without a delivery plan or a workload token nothing is sent and the
-   * outcome is definitive_failure.
+   * outcome is definitive_failure. `testGroup` (QA item B3) is Identity's own
+   * answer, from the database, to whether the group is a test (sealed QA)
+   * group: true makes the email begin by saying that this is a test. It is
+   * sent only when true, so a real group's request is as before; without a
+   * true or false nothing is sent.
    */
   async deliverOutreachHealthIdCode(input: {
     challengeId: string;
     recipient: string;
     code: string;
     groupName?: string;
+    testGroup: boolean;
     expiresInMinutes: number;
     correlationId: string;
   }): Promise<{ outcome: OtpDeliveryOutcome; provider?: string; safeCode?: string }> {
+    if (typeof input.testGroup !== 'boolean') return { outcome: 'definitive_failure', safeCode: 'test_group_undecided' };
     const plan = await this.integrations.deliveryPlan('email').catch(() => null);
     if (!plan) return { outcome: 'definitive_failure', safeCode: 'delivery_policy_unavailable' };
     return this.post('otp', `otp:${input.challengeId}`, input.correlationId, {
       channel: 'email', recipient: input.recipient, code: input.code, purpose: 'OUTREACH_HEALTH_ID_VERIFY',
-      ...(input.groupName ? { groupName: input.groupName } : {}), expiresInMinutes: input.expiresInMinutes, plan,
+      ...(input.groupName ? { groupName: input.groupName } : {}), ...(input.testGroup ? { testGroup: true } : {}),
+      expiresInMinutes: input.expiresInMinutes, plan,
     }, OTP_TIMEOUT_MS);
   }
 
@@ -139,7 +146,10 @@ export class NotificationOtpClient {
    * so the invitation stays pending and can be resent. `site` is sent only
    * when given, for a cashier or billing officer (staffInvitationSite): the
    * staff site of the facility's billing, which notification-api's role alone
-   * cannot tell. Every other invitation's body is as before.
+   * cannot tell. Every other invitation's body is as before. `testGroup`
+   * belongs to an outreach helper's invitation (QA item B3), as
+   * deliverOutreachHealthIdCode has it: sent only when true, and an outreach
+   * invitation without a true or false is not sent.
    */
   async deliverStaffInvitation(input: {
     sendId: string;
@@ -148,17 +158,22 @@ export class NotificationOtpClient {
     facilityName?: string;
     roleCode: string;
     site?: StaffInvitationSite;
+    testGroup?: boolean;
     token: string;
     code: string;
     expiresAt: Date;
     correlationId: string;
   }): Promise<{ outcome: OtpDeliveryOutcome; provider?: string; safeCode?: string }> {
+    if (input.roleCode === 'outreach_volunteer' && typeof input.testGroup !== 'boolean') {
+      return { outcome: 'definitive_failure', safeCode: 'test_group_undecided' };
+    }
     const plan = await this.integrations.deliveryPlan('email').catch(() => null);
     if (!plan) return { outcome: 'definitive_failure', safeCode: 'delivery_policy_unavailable' };
     return this.post('staff-invitation', `staff-invitation:${input.sendId}`, input.correlationId, {
       channel: 'email', recipient: input.recipient,
       ...(input.facilityName ? { facilityName: input.facilityName } : {}),
-      roleCode: input.roleCode, ...(input.site ? { site: input.site } : {}), invitationId: input.invitationId,
+      roleCode: input.roleCode, ...(input.site ? { site: input.site } : {}),
+      ...(input.testGroup === true ? { testGroup: true } : {}), invitationId: input.invitationId,
       token: input.token, code: input.code, expiresAt: input.expiresAt.toISOString(), plan,
     }, OTP_TIMEOUT_MS);
   }

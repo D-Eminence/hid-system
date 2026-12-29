@@ -17,12 +17,16 @@ import { PlatformControlCommandDto } from '../admin/dto/admin-command.dto';
 import { IdentityController } from '../identity/identity.controller';
 import type { OrganizationProfileCompletionService } from '../identity/organization-profile-completion.service';
 import { ActivateOutreachOrganiserDto, StartOutreachGroupForAccountDto, StartOutreachOrganiserSignupDto } from './dto/outreach-organiser.dto';
-import { OUTREACH_INVITATION_REFUSALS, OutreachInvitationsService } from './outreach-invitations.service';
+import { INVITATION_TEST_GROUP_SQL, INVITING_GROUP_IS_TEST_SQL, OUTREACH_INVITATION_ACCEPT_WINDOW, OUTREACH_INVITATION_PREVIEW_WINDOW,
+  OUTREACH_INVITATION_REFUSALS, OutreachInvitationsService,
+  SEALED_QA_MEMBERSHIP_REFUSED_MESSAGE }
+  from './outreach-invitations.service';
 import { decryptOutreachPhone, domainHmac, encryptOutreachPhone, normalizeOutreachPhone, outreachKey,
   reservedOrganiserName, OUTREACH_ORGANISER_TERMS_VERSIONS } from './outreach-organiser-crypto';
 import { assertOutreachSignupOpen } from './outreach-organiser-gate';
 import { OUTREACH_SIGNUP_COOKIE, OutreachOrganiserController } from './outreach-organiser.controller';
-import { OUTREACH_SIGNUP_REFUSALS, OutreachOrganiserService } from './outreach-organiser.service';
+import { OUTREACH_SIGNUP_REFUSALS, OutreachOrganiserService, SEALED_QA_ORGANISER_REFUSED_MESSAGE }
+  from './outreach-organiser.service';
 import { FindOutreachRegistrationsDto, ListOutreachOrganisersDto, OUTREACH_ADMIN_REFUSALS, OutreachOrganisersAdminController,
   OutreachOrganisersAdminService, OutreachRegistrationsAdminController, RedactOutreachRegistrationDto,
   outreachAdminVersion } from './outreach-organisers-admin';
@@ -348,6 +352,19 @@ describe('OutreachOrganiserService', () => {
     expect(service.mapError(new Error('boom'))).toMatchObject({ status: 503 });
   });
 
+  it('answers 0221\'s G8q rule (an outside QA helper starts no QA group) 409 in words; a plain 42501 stays not eligible', async () => {
+    const service = make(database());
+    expect(service.mapError({ code: '42501', message: 'SEALED_QA_ORGANISER_REFUSED' }))
+      .toMatchObject({ status: 409, code: 'SEALED_QA_ORGANISER_REFUSED', message: SEALED_QA_ORGANISER_REFUSED_MESSAGE });
+    expect(SEALED_QA_ORGANISER_REFUSED_MESSAGE).toBe("Test groups can be started only from Health ID's own test addresses.");
+    expect(service.mapError({ code: '42501', message: 'permission denied for function' }))
+      .toMatchObject({ status: 403, code: 'OUTREACH_ORGANISER_NOT_ELIGIBLE' });
+    const actor = jest.fn(async () => { throw Object.assign(new Error('SEALED_QA_ORGANISER_REFUSED'), { code: '42501' }); });
+    await expect(make(database({ actor })).startForAccount(staffContext(['outreach_volunteer'], 'helper@gmail.example'),
+      { groupName: 'QA Helper Group', kind: 'individual', phone: '08012345678', termsVersion: '2026-11-01', acceptTerms: true }))
+      .rejects.toMatchObject({ status: 409, code: 'SEALED_QA_ORGANISER_REFUSED', message: SEALED_QA_ORGANISER_REFUSED_MESSAGE });
+  });
+
   it('starts an outreach group for a signed-in staff account as that account (owner decision 5)', async () => {
     const actor = jest.fn(async () => ({ rows: [{ result: 'started', organization_id: 'org-2', facility_id: 'fac-2', membership_id: 'mem-2' }] }));
     const db = database({ actor });
@@ -398,11 +415,20 @@ describe('The refusal codes match migrations 0115 and 0116', () => {
     'OUTREACH_ORGANISER_STATE_INVALID', 'OUTREACH_ORGANISER_SUSPENDED', 'OUTREACH_ORGANISER_SUSPEND_INVALID',
     'OUTREACH_ORGANISER_TERMS_REQUIRED', 'OUTREACH_ORGANISER_VERSION_CONFLICT', 'OUTREACH_ROLE_ONLY_AT_OUTREACH_GROUP',
     'OUTREACH_TENANT_NO_HEALTH_ID_LINK', 'OUTREACH_REGISTRATION_LOOKUP_INVALID', 'OUTREACH_REDACTION_INVALID']);
+  // 0123's seal on memberships (G2q), which both invitation accept routes meet across the sealed QA tenant (QA item
+  // B3); and 0221's G8q rule (QA item B3, Q2 option (b)), which "Start an outreach group" meets, and its off switch,
+  // which an invitation to an outside address meets.
+  const RAISED_BY_0123 = new Set(['SEALED_QA_MEMBERSHIP_REFUSED']);
+  const RAISED_BY_0221 = new Set(['SEALED_QA_ORGANISER_REFUSED', 'SEALED_QA_EXTERNAL_MAIL_OFF']);
   const matched = [...OUTREACH_SIGNUP_REFUSALS.map(([code]) => code), ...OUTREACH_INVITATION_REFUSALS.map(([code]) => code),
     ...Object.keys(OUTREACH_ADMIN_REFUSALS)];
 
-  it('matches only codes 0115 and 0116 raise', () => {
-    expect(matched.filter((code) => !RAISED.has(code))).toEqual([]);
+  it('matches only codes 0115 and 0116 raise, 0123\'s seal on memberships and 0221\'s G8q rule', () => {
+    expect(matched.filter((code) => !RAISED.has(code) && !RAISED_BY_0123.has(code) && !RAISED_BY_0221.has(code)))
+      .toEqual([]);
+    expect(OUTREACH_INVITATION_REFUSALS.map(([code]) => code)).toContain('SEALED_QA_MEMBERSHIP_REFUSED');
+    expect(OUTREACH_SIGNUP_REFUSALS.map(([code]) => code)).toContain('SEALED_QA_ORGANISER_REFUSED');
+    expect(OUTREACH_INVITATION_REFUSALS.map(([code]) => code)).toContain('SEALED_QA_EXTERNAL_MAIL_OFF');
   });
 
   it('answers every sign-up, invitation and support refusal of 0115 and 0116', () => {
@@ -421,11 +447,12 @@ describe('The refusal codes match migrations 0115 and 0116', () => {
     }
   });
 
-  const migrations = ['0115_outreach_organisers.sql', '0116_outreach_retention.sql']
-    .map((name) => join(__dirname, '../../../ehr-api/database/migrations', name));
+  // 0221 writes G8q's raise inside a quoted replacement text, so its quotes are doubled there.
+  const migrations = ['0115_outreach_organisers.sql', '0116_outreach_retention.sql', '0123_sealed_qa_tenant.sql',
+    '0221_qa_outreach_external_email.sql'].map((name) => join(__dirname, '../../../ehr-api/database/migrations', name));
   (migrations.every((file) => existsSync(file)) ? it : it.skip)('every code matched is raised by the migrations in this tree', () => {
     const raised = new Set(migrations.flatMap((file) =>
-      [...readFileSync(file, 'utf8').matchAll(/message\s*=\s*'([A-Z_]+)'/g)].map((m) => m[1])));
+      [...readFileSync(file, 'utf8').matchAll(/message\s*=\s*'{1,2}([A-Z_]+)'/g)].map((m) => m[1])));
     expect(matched.filter((code) => !raised.has(code))).toEqual([]);
   });
 
@@ -487,9 +514,12 @@ describe('OutreachInvitationsService', () => {
   beforeEach(() => setEnvironment());
   const invitationId = '6d2d0a0a-5e78-4a3c-9f8d-3b4c5d6e7f80';
   const linkHmac = () => domainHmac(outreachKey() as Buffer, 'outreach-invitation', 'link', invitationId, token);
+  /** The database's answer to whether the inviting group is a test group; every other statement as `answer` has it. */
+  const inviting = (answer: (sql: string) => Promise<{ rows: unknown[] }>, testGroup: unknown = false) =>
+    jest.fn(async (sql: string) => sql === INVITING_GROUP_IS_TEST_SQL ? { rows: [{ test_group: testGroup }] } : answer(sql));
 
   it('lets only the organiser invite, with 0115\'s 4 arguments, and emails the link', async () => {
-    const actor = jest.fn(async (sql: string) => sql.includes('create_outreach_invitation')
+    const actor = inviting(async (sql: string) => sql.includes('create_outreach_invitation')
       ? { rows: [{ result: 'created', invitation_id: 'inv-1', expires_at: '2026-11-18T10:00:00.000Z', dispatch: true }] } : { rows: [] });
     const db = database({ actor });
     const notification = { deliverStaffInvitation: jest.fn(async () => ({ outcome: 'accepted' })) };
@@ -498,23 +528,78 @@ describe('OutreachInvitationsService', () => {
       .rejects.toMatchObject({ status: 403, code: 'OUTREACH_ORGANISER_REQUIRED' });
     await expect(service.create(staffContext(['outreach_organiser']), { name: 'Bola Fictional', email: 'Helper@Example.test' }))
       .resolves.toEqual({ invitationId: 'inv-1', expiresAt: '2026-11-18T10:00:00.000Z', deliveryOutcome: 'accepted', replayed: false });
-    const [sql, values] = actor.mock.calls[0] as unknown as [string, unknown[]];
+    expect(actor.mock.calls[0]).toEqual([INVITING_GROUP_IS_TEST_SQL]);
+    const [sql, values] = actor.mock.calls[1] as unknown as [string, unknown[]];
     expect(sql).toBe('select * from identity.create_outreach_invitation($1,$2,$3,$4)');
     expect(values).toHaveLength(4);
     expect(values[1]).toBe('Bola Fictional');
     expect(values[2]).toBe('helper@example.test');
     expect(String(values[3])).toMatch(/^[0-9a-f]{64}$/);
     // The email service's answer is recorded (10 undeliverable emails a day pause the group's invitations).
-    expect(actor).toHaveBeenCalledTimes(2);
-    expect(actor.mock.calls[1]).toEqual(['select identity.record_outreach_invitation_delivery($1,$2)', ['inv-1', 'accepted']]);
+    expect(actor).toHaveBeenCalledTimes(3);
+    expect(actor.mock.calls[2]).toEqual(['select identity.record_outreach_invitation_delivery($1,$2)', ['inv-1', 'accepted']]);
     const sent = (notification.deliverStaffInvitation.mock.calls[0] as unknown as [{ token: string; invitationId: string }])[0];
     expect(notification.deliverStaffInvitation).toHaveBeenCalledWith(expect.objectContaining({ roleCode: 'outreach_volunteer',
-      recipient: 'helper@example.test', facilityName: 'Synthetic Community Volunteers', invitationId: 'inv-1' }));
+      recipient: 'helper@example.test', facilityName: 'Synthetic Community Volunteers', invitationId: 'inv-1',
+      testGroup: false }));
     expect(values[3]).toBe(domainHmac(outreachKey() as Buffer, 'outreach-invitation', 'link', String(values[0]), sent.token));
   });
 
+  it('says that a test group invites (QA item B3), from the database and in the transaction that makes the invitation',
+    async () => {
+      expect(INVITING_GROUP_IS_TEST_SQL)
+        .toBe('select identity.sealed_qa_facility(platform.current_facility_id()) as test_group');
+      const created = async (sql: string) => sql.includes('create_outreach_invitation')
+        ? { rows: [{ result: 'created', invitation_id: 'inv-1', expires_at: '2026-11-18T10:00:00.000Z', dispatch: true }] }
+        : { rows: [] };
+      // The group's name says nothing of a test here, and the answer is still passed on.
+      const notification = { deliverStaffInvitation: jest.fn(async () => ({ outcome: 'accepted' })) };
+      await expect(new OutreachInvitationsService(database({ actor: inviting(created, true) }) as unknown as DatabaseService,
+        notification as unknown as NotificationOtpClient).create(staffContext(['outreach_organiser']),
+        { name: 'Bola Fictional', email: 'helper@example.test' })).resolves.toMatchObject({ deliveryOutcome: 'accepted' });
+      expect(notification.deliverStaffInvitation).toHaveBeenCalledWith(expect.objectContaining({ testGroup: true }));
+      // Not a true or false: nothing is made and nothing is sent.
+      notification.deliverStaffInvitation.mockClear();
+      for (const undecided of [null, 't', 1]) {
+        const actor = inviting(created, undecided);
+        await expect(new OutreachInvitationsService(database({ actor }) as unknown as DatabaseService,
+          notification as unknown as NotificationOtpClient).create(staffContext(['outreach_organiser']),
+          { name: 'Bola Fictional', email: 'helper@example.test' }))
+          .rejects.toMatchObject({ status: 503, code: 'OUTREACH_INVITATION_UNAVAILABLE' });
+        expect(actor.mock.calls.some(([sql]) => sql.includes('create_outreach_invitation'))).toBe(false);
+      }
+      const failing = jest.fn(async () => { throw Object.assign(new Error('boom'), { code: '57014' }); });
+      await expect(new OutreachInvitationsService(database({ actor: failing }) as unknown as DatabaseService,
+        notification as unknown as NotificationOtpClient).create(staffContext(['outreach_organiser']),
+        { name: 'Bola Fictional', email: 'helper@example.test' })).rejects.toMatchObject({ status: 503 });
+      expect(notification.deliverStaffInvitation).not.toHaveBeenCalled();
+    });
+
+  it('answers the off switch 409 in words, when inviting and when the link is opened or accepted, and sends nothing', async () => {
+    const notification = { deliverStaffInvitation: jest.fn() };
+    const actor = inviting(async () => {
+      throw Object.assign(new Error('SEALED_QA_EXTERNAL_MAIL_OFF'), { code: '55000' });
+    }, true);
+    await expect(new OutreachInvitationsService(database({ actor }) as unknown as DatabaseService,
+      notification as unknown as NotificationOtpClient).create(staffContext(['outreach_organiser']),
+      { name: 'Bola Fictional', email: 'helper@gmail.example' })).rejects.toMatchObject({ status: 409,
+      code: 'SEALED_QA_EXTERNAL_MAIL_OFF',
+      message: "Test invitations can go only to Health ID's own test addresses right now." });
+    expect(notification.deliverStaffInvitation).not.toHaveBeenCalled();
+    const off = { status: 409, code: 'SEALED_QA_EXTERNAL_MAIL_OFF',
+      message: "This test invitation can't be used right now. Ask the person who invited you." };
+    const link = jest.fn(async (sql: string) => sql.includes('_outreach_invitation')
+      ? { rows: [{ result: 'qa_external_mail_off' }] } : { rows: [] });
+    const service = new OutreachInvitationsService(database({ system: link, actor: link }) as unknown as DatabaseService,
+      {} as never);
+    await expect(service.preview({ invitationId, token }, '203.0.113.10', correlationId)).rejects.toMatchObject(off);
+    await expect(service.acceptWithPassword({ invitationId, token, password: 'a-long-fictional-password',
+      turnstileAction: 'outreach-invitation' }, '203.0.113.10', correlationId)).rejects.toMatchObject(off);
+    await expect(service.acceptForAccount(staffContext(['doctor']), { invitationId, token })).rejects.toMatchObject(off);
+  });
+
   it('makes the invitation but sends no email when the address already had 3 today (dispatch false)', async () => {
-    const actor = jest.fn(async () => ({ rows: [{ result: 'created', invitation_id: 'inv-2',
+    const actor = inviting(async () => ({ rows: [{ result: 'created', invitation_id: 'inv-2',
       expires_at: '2026-11-18T10:00:00.000Z', dispatch: false }] }));
     const notification = { deliverStaffInvitation: jest.fn() };
     const service = new OutreachInvitationsService(database({ actor }) as unknown as DatabaseService,
@@ -522,11 +607,11 @@ describe('OutreachInvitationsService', () => {
     await expect(service.create(staffContext(['outreach_organiser']), { name: 'Bola Fictional', email: 'helper@example.test' }))
       .resolves.toMatchObject({ invitationId: 'inv-2', deliveryOutcome: 'unknown' });
     expect(notification.deliverStaffInvitation).not.toHaveBeenCalled();
-    expect(actor).toHaveBeenCalledTimes(1);
+    expect(actor).toHaveBeenCalledTimes(2);
   });
 
   it('still answers when the delivery cannot be recorded', async () => {
-    const actor = jest.fn(async (sql: string) => {
+    const actor = inviting(async (sql: string) => {
       if (sql.includes('record_outreach_invitation_delivery')) throw Object.assign(new Error('boom'), { code: '57014' });
       return { rows: [{ result: 'created', invitation_id: 'inv-3', expires_at: '2026-11-18T10:00:00.000Z', dispatch: true }] };
     });
@@ -542,7 +627,7 @@ describe('OutreachInvitationsService', () => {
     ['already_invited', 409, 'OUTREACH_INVITATION_ALREADY_SENT']] as const)(
     'answers the result %s plainly and sends no email', async (result, status, code) => {
     const notification = { deliverStaffInvitation: jest.fn() };
-    const service = new OutreachInvitationsService(database({ actor: jest.fn(async () => ({ rows: [{ result,
+    const service = new OutreachInvitationsService(database({ actor: inviting(async () => ({ rows: [{ result,
       invitation_id: null, expires_at: null }] })) }) as unknown as DatabaseService, notification as unknown as NotificationOtpClient);
     await expect(service.create(staffContext(['outreach_organiser']), { name: 'Bola Fictional', email: 'helper@example.test' }))
       .rejects.toMatchObject({ status, code });
@@ -552,7 +637,7 @@ describe('OutreachInvitationsService', () => {
   it('maps a paused group and a missing organiser role to plain problems', async () => {
     for (const [message, code, status] of [['OUTREACH_ORGANISER_SUSPENDED', 'OUTREACH_ORGANISER_SUSPENDED', 423],
       ['OUTREACH_ORGANISER_PERMISSION_DENIED', 'OUTREACH_ORGANISER_REQUIRED', 403]] as const) {
-      const actor = jest.fn(async () => { throw Object.assign(new Error(message), { code: 'P0001' }); });
+      const actor = inviting(async () => { throw Object.assign(new Error(message), { code: 'P0001' }); });
       const service = new OutreachInvitationsService(database({ actor }) as unknown as DatabaseService, {} as never);
       await expect(service.create(staffContext(['outreach_organiser']), { name: 'Bola Fictional', email: 'helper@example.test' }))
         .rejects.toMatchObject({ status, code });
@@ -580,6 +665,7 @@ describe('OutreachInvitationsService', () => {
       if (sql.includes('preview_outreach_invitation')) return { rows: [{ result: 'ready', group_name: 'Synthetic Community Volunteers',
         inviter_name: 'Ada Fictional', invitee_name: 'Bola Fictional', invitee_email: 'helper@example.test', account_case: 'new',
         expires_at: '2026-11-18T09:00:00.000Z' }] };
+      if (sql === INVITATION_TEST_GROUP_SQL) return { rows: [{ test_group: false }] };
       if (sql.includes('accept_outreach_invitation_with_password')) return { rows: [{ result: 'ready', account_id: 'acc-9',
         membership_id: 'mem-9', facility_id: 'fac-1', hid_subject: 'outreach-volunteer:acc-9' }] };
       if (sql.includes('auth.accounts')) return { rows: [{ email: 'helper@example.test' }] };
@@ -587,7 +673,7 @@ describe('OutreachInvitationsService', () => {
     });
     const service = new OutreachInvitationsService(database({ system }) as unknown as DatabaseService, {} as never);
     await expect(service.preview({ invitationId, token }, '203.0.113.10', correlationId)).resolves.toMatchObject({
-      groupName: 'Synthetic Community Volunteers', inviterName: 'Ada Fictional', accountCase: 'new' });
+      testGroup: false, groupName: 'Synthetic Community Volunteers', inviterName: 'Ada Fictional', accountCase: 'new' });
     expect(system).toHaveBeenCalledWith('select * from identity.preview_outreach_invitation($1,$2)', [invitationId, linkHmac()]);
     await expect(service.acceptWithPassword({ invitationId, token, password: 'a-long-fictional-password',
       turnstileAction: 'outreach-invitation' }, '203.0.113.10', correlationId))
@@ -604,6 +690,98 @@ describe('OutreachInvitationsService', () => {
         .acceptWithPassword({ invitationId, token, password: 'a-long-fictional-password', turnstileAction: 'outreach-invitation' },
           '203.0.113.10', correlationId)).rejects.toMatchObject({ code });
     }
+  });
+
+  it('tells the link\'s page that a test group invites (QA item B3), and shows no page when that is not decided', async () => {
+    expect(INVITATION_TEST_GROUP_SQL)
+      .toBe('select identity.outreach_invitation_test_group($1::uuid, $2::char(64)) as test_group');
+    const ready = { result: 'ready', group_name: 'Synthetic Community Volunteers', inviter_name: 'Ada Fictional',
+      invitee_name: 'Bola Fictional', invitee_email: 'helper@example.test', account_case: 'new',
+      expires_at: '2026-11-18T09:00:00.000Z' };
+    const page = (testGroup: () => unknown) => {
+      const system = jest.fn(async (sql: string) => {
+        if (sql.includes('preview_outreach_invitation')) return { rows: [ready] };
+        return sql === INVITATION_TEST_GROUP_SQL ? { rows: [{ test_group: testGroup() }] } : { rows: [] };
+      });
+      return { system, answer: new OutreachInvitationsService(database({ system }) as unknown as DatabaseService, {} as never)
+        .preview({ invitationId, token }, '203.0.113.10', correlationId) };
+    };
+    const test = page(() => true);
+    await expect(test.answer).resolves.toMatchObject({ testGroup: true, groupName: 'Synthetic Community Volunteers' });
+    expect(test.system).toHaveBeenCalledWith(INVITATION_TEST_GROUP_SQL, [invitationId, linkHmac()]);
+    for (const undecided of [null, undefined, 't']) {
+      await expect(page(() => undecided).answer).rejects.toMatchObject({ status: 503, code: 'OUTREACH_INVITATION_UNAVAILABLE' });
+    }
+    // Not granted (42501: an older grants file since) is our fault, never the organiser's words to the person invited.
+    for (const code of ['57014', '42501']) {
+      await expect(page(() => { throw Object.assign(new Error('boom'), { code }); }).answer)
+        .rejects.toMatchObject({ status: 503, code: 'OUTREACH_INVITATION_UNAVAILABLE' });
+    }
+    // Without 0221 (42883) a test group invites the owner's addresses only: false, in the same transaction.
+    const before0221 = page(() => { throw Object.assign(new Error('does not exist'), { code: '42883' }); });
+    await expect(before0221.answer).resolves.toMatchObject({ testGroup: false });
+    expect(before0221.system.mock.calls.map(([sql]) => sql).slice(-3)).toEqual(['savepoint outreach_invitation_test_group',
+      INVITATION_TEST_GROUP_SQL, 'rollback to savepoint outreach_invitation_test_group']);
+  });
+
+  it('charges opening the link\'s page to its own window, 100 an hour from one network, beside the 20 acceptances', async () => {
+    expect([OUTREACH_INVITATION_PREVIEW_WINDOW, OUTREACH_INVITATION_ACCEPT_WINDOW])
+      .toEqual([{ windowSeconds: 3600, maxRequests: 100 }, { windowSeconds: 3600, maxRequests: 20 }]);
+    // One more request after `counted` in this hour: the refusal's code, and the bucket it was counted in.
+    const after = async (counted: number, step: 'preview' | 'accept') => {
+      const system = jest.fn(async (sql: string, _values?: unknown[]) => ({ rows: sql.includes('select request_count')
+        ? [{ request_count: counted, window_started_at: new Date(), blocked_until: null }] : [] }));
+      const service = new OutreachInvitationsService(database({ system }) as unknown as DatabaseService, {} as never);
+      const code = await (step === 'preview' ? service.preview({ invitationId, token }, '203.0.113.10', correlationId)
+        : service.acceptWithPassword({ invitationId, token, password: 'a-long-fictional-password',
+          turnstileAction: 'outreach-invitation' }, '203.0.113.10', correlationId))
+        .then(() => 'answered', (error: { code?: string }) => error.code);
+      return { limited: code === 'OUTREACH_INVITATION_RATE_LIMITED',
+        bucket: system.mock.calls.find(([sql]) => sql.includes('select request_count'))?.[1]?.[1] };
+    };
+    const [page, acceptance] = [await after(20, 'preview'), await after(20, 'accept')];
+    expect([page.limited, acceptance.limited]).toEqual([false, true]);
+    expect([(await after(99, 'preview')).limited, (await after(100, 'preview')).limited, (await after(19, 'accept')).limited])
+      .toEqual([false, true, false]);
+    expect(page.bucket).toMatch(/^[0-9a-f]{64}$/);
+    expect(acceptance.bucket).toMatch(/^[0-9a-f]{64}$/);
+    expect(page.bucket).not.toBe(acceptance.bucket);
+  });
+
+  it('answers the seal on memberships (0123 G2q, across the sealed QA tenant) 409 in words at both accept routes', async () => {
+    const refused = () => { throw Object.assign(new Error('SEALED_QA_MEMBERSHIP_REFUSED'), { code: '42501' }); };
+    const system = jest.fn(async (sql: string) => {
+      if (sql.includes('accept_outreach_invitation_with_password')) refused();
+      return { rows: [] };
+    });
+    await expect(new OutreachInvitationsService(database({ system }) as unknown as DatabaseService, {} as never)
+      .acceptWithPassword({ invitationId, token, password: 'a-long-fictional-password', turnstileAction: 'outreach-invitation' },
+        '203.0.113.10', correlationId)).rejects.toMatchObject({ status: 409, code: 'SEALED_QA_MEMBERSHIP_REFUSED',
+      message: SEALED_QA_MEMBERSHIP_REFUSED_MESSAGE });
+    const actor = jest.fn(async () => refused());
+    await expect(new OutreachInvitationsService(database({ actor }) as unknown as DatabaseService, {} as never)
+      .acceptForAccount(staffContext(['doctor']), { invitationId, token }))
+      .rejects.toMatchObject({ status: 409, code: 'SEALED_QA_MEMBERSHIP_REFUSED', message: SEALED_QA_MEMBERSHIP_REFUSED_MESSAGE });
+    expect(SEALED_QA_MEMBERSHIP_REFUSED_MESSAGE).toBe("This login can't join this outreach group. Test logins work only "
+      + "in test groups, and other logins can't join a test group.");
+  });
+
+  it('keeps a plain 42501 at the accept routes the organiser\'s 403', async () => {
+    const actor = jest.fn(async () => { throw Object.assign(new Error('permission denied for function'), { code: '42501' }); });
+    await expect(new OutreachInvitationsService(database({ actor }) as unknown as DatabaseService, {} as never)
+      .acceptForAccount(staffContext(['doctor']), { invitationId, token }))
+      .rejects.toMatchObject({ status: 403, code: 'OUTREACH_ORGANISER_REQUIRED' });
+  });
+
+  it('passes an outside address to the invitation command as typed: the address rule is the database\'s (G9q)', async () => {
+    const actor = inviting(async (sql: string) => sql.includes('create_outreach_invitation')
+      ? { rows: [{ result: 'created', invitation_id: 'inv-4', expires_at: '2026-11-18T10:00:00.000Z', dispatch: false }] }
+      : { rows: [] });
+    const service = new OutreachInvitationsService(database({ actor }) as unknown as DatabaseService,
+      { deliverStaffInvitation: jest.fn() } as unknown as NotificationOtpClient);
+    await expect(service.create(staffContext(['outreach_organiser']), { name: 'Bola Fictional', email: 'Helper@Gmail.example' }))
+      .resolves.toMatchObject({ invitationId: 'inv-4' });
+    expect((actor.mock.calls[1] as unknown as [string, unknown[]])[1][2]).toBe('helper@gmail.example');
   });
 
   it('accepts by link for a signed-in account that also works at a hospital (owner decision 5)', async () => {

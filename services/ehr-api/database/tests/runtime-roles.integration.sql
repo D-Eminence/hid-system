@@ -1353,6 +1353,65 @@ begin
 end
 $$;
 
+-- A QA outreach group's Health IDs (0221, QA item B3), once 0221 is applied: G11q's trigger function,
+-- identity.outreach_health_id_claims_sealed_qa(), and the off switch's rule, identity.sealed_qa_mail_off(uuid, text),
+-- are held by their owner alone (no PUBLIC EXECUTE, no runtime role, directly or through membership): the first runs
+-- only as the claims' trigger, the second only inside 0221's bodies. Before 0221 nothing is asked.
+do $$
+declare
+  guard text;
+  grantee_names text[];
+begin
+  if to_regprocedure('identity.outreach_health_id_claims_sealed_qa()') is null then
+    return;
+  end if;
+  foreach guard in array array['identity.outreach_health_id_claims_sealed_qa()', 'identity.sealed_qa_mail_off(uuid,text)'] loop
+  select coalesce(array_agg(names.name order by names.name), '{}'::text[]) into grantee_names
+    from (select case when acl.grantee = 0 then 'PUBLIC' else acl.grantee::regrole::text end as name
+            from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
+           where proc.oid = guard::regprocedure and acl.privilege_type = 'EXECUTE'
+             and acl.grantee <> proc.proowner) names;
+  if grantee_names <> '{}'::text[] then
+    raise exception 'qa outreach: EXECUTE on % is held by %, not by its owner alone (a runtime-grants.sql without 0221''s line?)',
+      guard, grantee_names;
+  end if;
+  if exists (select 1 from pg_roles role_row
+              where role_row.rolname like 'hid\_%' and not role_row.rolsuper
+                and not pg_has_role(role_row.oid, (select proc.proowner from pg_proc proc
+                                                    where proc.oid = guard::regprocedure), 'MEMBER')
+                and has_function_privilege(role_row.oid, guard, 'EXECUTE')) then
+    raise exception 'qa outreach: a runtime role may execute %', guard;
+  end if;
+  end loop;
+end
+$$;
+
+-- 0221 (QA item B3): identity.outreach_phone_taken(uuid, char(64)[]), Identity's outreach phone preflight, and
+-- identity.outreach_invitation_test_group(uuid, char(64)), whether an invitation's link is a test group's, are held by
+-- their owner and the Identity runtime alone (no PUBLIC EXECUTE, no other grantee). Before 0221 nothing is asked.
+do $$
+declare
+  reader text;
+  grantee_names text[];
+begin
+  if to_regprocedure('identity.outreach_phone_taken(uuid,character[])') is null then
+    return;
+  end if;
+  foreach reader in array array['identity.outreach_phone_taken(uuid,character[])',
+                                'identity.outreach_invitation_test_group(uuid,character)'] loop
+  select coalesce(array_agg(names.name order by names.name), '{}'::text[]) into grantee_names
+    from (select case when acl.grantee = 0 then 'PUBLIC' else acl.grantee::regrole::text end as name
+            from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
+           where proc.oid = reader::regprocedure and acl.privilege_type = 'EXECUTE'
+             and acl.grantee <> proc.proowner) names;
+  if grantee_names <> array['hid_identity_runtime'] then
+    raise exception 'qa outreach: EXECUTE on % is held by %, not by its owner and hid_identity_runtime alone (a runtime-grants.sql without 0221''s lines?)',
+      reader, grantee_names;
+  end if;
+  end loop;
+end
+$$;
+
 select
   rolname,
   rolcanlogin,

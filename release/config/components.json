@@ -95,8 +95,8 @@
   ],
   "migration": {
     "first": "0001",
-    "last": "0218",
-    "count": 179,
+    "last": "0221",
+    "count": 180,
     "files": [
       {
         "name": "0001_platform_and_migration_control.sql",
@@ -813,6 +813,10 @@
       {
         "name": "0218_qa_health_id_answers.sql",
         "sha256": "de3efed28a53f25060e0db905f8dc74a2fb74dbee72de6d9b017791cccbb6a2a"
+      },
+      {
+        "name": "0221_qa_outreach_external_email.sql",
+        "sha256": "a585e848ebc31979a107f10c7db7dba50ac53df352326ddef8d8e61a5cea6a24"
       }
     ]
   },

@@ -44,7 +44,7 @@ select set_config('hid.test.control_owner_bypasses_rls',
     where proc.oid = 'platform.control_enabled(text)'::regprocedure), true);
 
 -- 1. The table: eleven keys (0115 added outreach_organiser_signup_enabled; 0156, APPT-1, adds
--- appointment_sms_reminders_enabled, seeded off), the seeds, forced row-level security.
+-- appointment_sms_reminders_enabled, and 0221, QA item B3, qa_external_mail_enabled, both seeded off), the seeds, forced row-level security.
 do $$
 declare violated text; seed record;
 begin
@@ -58,8 +58,10 @@ begin
        'outreach_portal_enabled', 'patient_portal_enabled', 'provider_portal_enabled', 'provider_self_service_enabled',
        'staff_invitations_enabled', 'uploads_enabled']
        || case when exists (select 1 from pg_proc where proname = 'appointment_send_reminders')
-               then array['appointment_sms_reminders_enabled'] else array[]::text[] end) wanted(k)) then
-    raise exception 'control_settings_control_key_check does not list exactly the eleven keys (0115 added outreach_organiser_signup_enabled), and 0156''s twelfth where it is applied';
+               then array['appointment_sms_reminders_enabled'] else array[]::text[] end
+       || case when to_regprocedure('identity.sealed_qa_mail_off(uuid,text)') is not null
+               then array['qa_external_mail_enabled'] else array[]::text[] end) wanted(k)) then
+    raise exception 'control_settings_control_key_check does not list exactly the eleven keys (0115 added outreach_organiser_signup_enabled), 0156''s twelfth and 0221''s thirteenth where they are applied';
   end if;
   if (select count(*) from pg_constraint constraint_row
        where constraint_row.conrelid = 'platform.control_settings'::regclass and constraint_row.contype = 'c'
@@ -91,8 +93,9 @@ begin
     raise exception 'cross_facility_route_access_enabled was not seeded on with its reason: %', row_to_json(seed);
   end if;
   if (select count(*) from platform.control_settings)
-     <> 11 + (case when exists (select 1 from pg_proc where proname = 'appointment_send_reminders') then 1 else 0 end) then
-    raise exception 'platform.control_settings does not hold exactly eleven controls (twelve with 0156)';
+     <> 11 + (case when exists (select 1 from pg_proc where proname = 'appointment_send_reminders') then 1 else 0 end)
+           + (case when to_regprocedure('identity.sealed_qa_mail_off(uuid,text)') is not null then 1 else 0 end) then
+    raise exception 'platform.control_settings does not hold exactly eleven controls (twelve with 0156, thirteen with 0221)';
   end if;
   begin
     insert into platform.control_settings (control_key, enabled, reason)
@@ -139,8 +142,10 @@ begin
       'outreach_portal_enabled', 'patient_portal_enabled', 'provider_portal_enabled', 'provider_self_service_enabled',
       'staff_invitations_enabled', 'uploads_enabled']
       || case when exists (select 1 from pg_proc where proname = 'appointment_send_reminders')
-              then array['appointment_sms_reminders_enabled'] else array[]::text[] end) wanted(k)) then
-    raise exception 'admin_list_controls did not list the eleven controls (twelve with 0156): %', listed;
+              then array['appointment_sms_reminders_enabled'] else array[]::text[] end
+      || case when to_regprocedure('identity.sealed_qa_mail_off(uuid,text)') is not null
+              then array['qa_external_mail_enabled'] else array[]::text[] end) wanted(k)) then
+    raise exception 'admin_list_controls did not list the eleven controls (twelve with 0156, thirteen with 0221): %', listed;
   end if;
   if (select control.enabled from platform.admin_list_controls() control
        where control.control_key = 'provider_self_service_enabled')

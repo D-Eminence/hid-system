@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
-import type { QueryResultRow } from 'pg';
+import type { PoolClient, QueryResultRow } from 'pg';
 import { NotificationOtpClient, type OtpDeliveryOutcome } from '../auth/notification-otp.client';
 import { assertPasswordLength, hashAccountPassword } from '../auth/password-hash';
 import { consumeRateLimit } from '../auth/rate-limit';
@@ -19,8 +19,21 @@ export const OUTREACH_VOLUNTEER_ROLE = 'outreach_volunteer';
 export const OUTREACH_TENANT_ROLES: ReadonlySet<string> = new Set(['outreach_organiser', 'outreach_volunteer']);
 /** Public acceptances per client network an hour. */
 export const OUTREACH_INVITATION_ACCEPT_WINDOW = { windowSeconds: 3600, maxRequests: 20 } as const;
+// Opening the link's page has its own window, so that a page which reads it first takes no acceptance away.
+export const OUTREACH_INVITATION_PREVIEW_WINDOW = { windowSeconds: 3600, maxRequests: 100 } as const;
 
 const HMAC_DOMAIN = 'outreach-invitation';
+
+/**
+ * QA item B3: whether the group the invitation is made at is a test (sealed QA) group, read in the transaction that
+ * makes the invitation, at the facility the command makes it at. The invitation's email then begins by saying that
+ * this is a test. Never decided from the group's name.
+ */
+export const INVITING_GROUP_IS_TEST_SQL =
+  'select identity.sealed_qa_facility(platform.current_facility_id()) as test_group';
+/** QA item B3 (0221): the same for the group whose link is opened; null when the link is not the invitation's. */
+export const INVITATION_TEST_GROUP_SQL =
+  'select identity.outreach_invitation_test_group($1::uuid, $2::char(64)) as test_group';
 
 /** identity.create_outreach_invitation (0115). */
 interface CreateRow extends QueryResultRow {
@@ -88,6 +101,9 @@ export function invitationResultProblem(result: string | undefined): DomainProbl
       'This invitation has already been accepted. Sign in to continue.');
     case 'group_unavailable': return new DomainProblem(423, 'OUTREACH_ORGANISER_SUSPENDED',
       'This outreach group has been paused by Health ID, so its invitations cannot be accepted just now.');
+    // 0221: a test group's invitation to an outside address, while such mail is switched off.
+    case 'qa_external_mail_off': return new DomainProblem(409, 'SEALED_QA_EXTERNAL_MAIL_OFF',
+      'This test invitation can\'t be used right now. Ask the person who invited you.');
     case 'sign_in_required': return new DomainProblem(409, 'OUTREACH_INVITATION_SIGN_IN_REQUIRED',
       'This email already has a Health ID account. Sign in first, then open the invitation again.');
     case 'email_mismatch': return new DomainProblem(403, 'OUTREACH_INVITATION_WRONG_ACCOUNT',
@@ -103,7 +119,22 @@ export function invitationResultProblem(result: string | undefined): DomainProbl
   }
 }
 
-/** The refusal codes 0115's invitation commands raise, in plain English. */
+/**
+ * QA item B3: 0123's seal on memberships (G2q) refuses a login on the other side of the sealed QA tenant: a QA
+ * login joining a real outreach group, or another login joining a QA one. Both accept routes meet it (409, as
+ * staff invitations answer it), never the organiser's 403.
+ */
+export const SEALED_QA_MEMBERSHIP_REFUSED_MESSAGE = "This login can't join this outreach group. Test logins work only "
+  + "in test groups, and other logins can't join a test group.";
+
+/** QA item B3 (0221): the platform control qa_external_mail_enabled is off, and the address is not one of the owner's. */
+export const SEALED_QA_EXTERNAL_INVITATION_OFF_MESSAGE =
+  "Test invitations can go only to Health ID's own test addresses right now.";
+
+/**
+ * The refusal codes 0115's invitation commands raise (and 0123's seal on memberships, and 0221's off switch), in plain
+ * English.
+ */
 export const OUTREACH_INVITATION_REFUSALS: ReadonlyArray<readonly [string, () => DomainProblem]> = [
   ['OUTREACH_ORGANISER_PERMISSION_DENIED', organiserRequired],
   ['OUTREACH_ORGANISER_ACCOUNT_REQUIRED', () => new DomainProblem(401, 'OUTREACH_ORGANISER_ACCOUNT_REQUIRED',
@@ -119,6 +150,10 @@ export const OUTREACH_INVITATION_REFUSALS: ReadonlyArray<readonly [string, () =>
   ['OUTREACH_GROUP_ROLE_INVALID', () => new DomainProblem(409, 'OUTREACH_GROUP_ROLE_INVALID',
     'An outreach group can only have organisers and helpers, never clinical roles.')],
   ['OUTREACH_ORGANISER_SIGNUP_DENIED', unavailable],
+  ['SEALED_QA_MEMBERSHIP_REFUSED', () => new DomainProblem(409, 'SEALED_QA_MEMBERSHIP_REFUSED',
+    SEALED_QA_MEMBERSHIP_REFUSED_MESSAGE)],
+  ['SEALED_QA_EXTERNAL_MAIL_OFF', () => new DomainProblem(409, 'SEALED_QA_EXTERNAL_MAIL_OFF',
+    SEALED_QA_EXTERNAL_INVITATION_OFF_MESSAGE)],
 ];
 
 /** The database's command refusals in plain English. */
@@ -150,6 +185,12 @@ function organiserRequired(): DomainProblem {
  * sending pauses for the day after 10 undeliverable emails; and one address
  * gets at most 3 outreach invitation emails a day from all groups (past that
  * the invitation is made but not emailed).
+ *
+ * QA item B3 (0221): a test (sealed QA) group invites outside addresses only
+ * while the platform control qa_external_mail_enabled is on. Its email begins
+ * by saying that this is a test (`testGroup`), and so does the link's page
+ * (preview's `testGroup`); when that can't be decided, no invitation is made
+ * and no page is shown.
  */
 @Injectable()
 export class OutreachInvitationsService {
@@ -165,10 +206,16 @@ export class OutreachInvitationsService {
     const token = randomBytes(32).toString('base64url');
     const email = input.email.trim().toLowerCase();
     let row: CreateRow | undefined;
+    let testGroup = false;
     try {
-      row = await this.database.withTransaction(context, async (client) => (await client.query<CreateRow>(
-        'select * from identity.create_outreach_invitation($1,$2,$3,$4)',
-        [invitationId, input.name, email, linkHmac(key, invitationId, token)])).rows[0]);
+      row = await this.database.withTransaction(context, async (client) => {
+        // Decided first: without a true or false nothing is made and nothing is sent.
+        const answer = (await client.query<{ test_group: unknown }>(INVITING_GROUP_IS_TEST_SQL)).rows[0]?.test_group;
+        if (typeof answer !== 'boolean') throw unavailable();
+        testGroup = answer;
+        return (await client.query<CreateRow>('select * from identity.create_outreach_invitation($1,$2,$3,$4)',
+          [invitationId, input.name, email, linkHmac(key, invitationId, token)])).rows[0];
+      });
     } catch (error) {
       throw outreachInvitationProblem(error);
     }
@@ -190,7 +237,7 @@ export class OutreachInvitationsService {
     const expiresAt = new Date(iso(row.expires_at) as string);
     // Not emailed when the address already had 3 outreach invitation emails today (0115 answers dispatch false).
     const deliveryOutcome = row.dispatch === true
-      ? await this.send(context, row.invitation_id, email, token, expiresAt)
+      ? await this.send(context, row.invitation_id, email, token, expiresAt, testGroup)
       : 'unknown' as const;
     return { invitationId: row.invitation_id, expiresAt: expiresAt.toISOString(), deliveryOutcome, replayed: false };
   }
@@ -234,21 +281,31 @@ export class OutreachInvitationsService {
   /**
    * What the link shows before accepting: the group, who invited, the invitee,
    * and whether to set a password ('new') or sign in first ('existing'). A
-   * wrong token counts against the invitation (10 wrong: it expires).
+   * wrong token counts against the invitation (10 wrong: it expires). The
+   * network's 100 an hour are the page's own; an acceptance has its 20 besides.
+   * `testGroup` true: a test (sealed QA) group's invitation, so the page says
+   * first that this is a test (docs/INTERFACE_CONTRACT.md section 52).
    */
   async preview(input: { invitationId: string; token: string }, remoteIp: string | undefined, correlationId: string) {
     const key = this.requireKey();
-    await this.chargeNetwork(key, remoteIp, correlationId);
+    await this.chargeNetwork(key, remoteIp, correlationId, 'preview');
     let row: PreviewRow | undefined;
+    let testGroup: unknown;
     try {
-      row = await this.database.withSystemTransaction(correlationId, async (client) => (await client.query<PreviewRow>(
-        'select * from identity.preview_outreach_invitation($1,$2)',
-        [input.invitationId, linkHmac(key, input.invitationId, input.token)])).rows[0]);
+      row = await this.database.withSystemTransaction(correlationId, async (client) => {
+        const link = [input.invitationId, linkHmac(key, input.invitationId, input.token)];
+        const preview = (await client.query<PreviewRow>('select * from identity.preview_outreach_invitation($1,$2)', link))
+          .rows[0];
+        if (preview?.result === 'ready') testGroup = await this.invitationTestGroup(client, link);
+        return preview;
+      });
     } catch (error) {
       throw outreachInvitationProblem(error);
     }
     if (!row || row.result !== 'ready') throw invitationResultProblem(row?.result);
-    return { groupName: row.group_name, inviterName: shownInviterName(row.inviter_name), inviteeName: row.invitee_name,
+    // Not decided: no page, rather than one that leaves out that this is a test.
+    if (typeof testGroup !== 'boolean') throw unavailable();
+    return { testGroup, groupName: row.group_name, inviterName: shownInviterName(row.inviter_name), inviteeName: row.invitee_name,
       inviteeEmail: row.invitee_email, accountCase: row.account_case, expiresAt: iso(row.expires_at) };
   }
 
@@ -261,7 +318,7 @@ export class OutreachInvitationsService {
   async acceptWithPassword(input: AcceptOutreachInvitationDto, remoteIp: string | undefined, correlationId: string) {
     assertPasswordLength(input.password);
     const key = this.requireKey();
-    await this.chargeNetwork(key, remoteIp, correlationId);
+    await this.chargeNetwork(key, remoteIp, correlationId, 'accept');
     const passwordHash = await hashAccountPassword(input.password);
     let answer: { row?: AcceptRow; email?: string } = {};
     try {
@@ -301,14 +358,35 @@ export class OutreachInvitationsService {
       roleCode: OUTREACH_VOLUNTEER_ROLE };
   }
 
-  private async chargeNetwork(key: Buffer, remoteIp: string | undefined, correlationId: string): Promise<void> {
+  /**
+   * Whether the opened link's group is a test group (0221's reader). While that reader does not exist (42883: this
+   * Identity deployed before 0221 is live) the answer is false: without 0221 a test group invites the owner's own
+   * addresses only. The reader runs in a savepoint, so the preview's own work is kept. Any other failure (42501 after
+   * an older grants file, for one) is ours, not the reader's of the link: 503, and no page.
+   */
+  private async invitationTestGroup(client: PoolClient, link: string[]): Promise<unknown> {
+    await client.query('savepoint outreach_invitation_test_group');
+    try {
+      const answer = (await client.query<{ test_group: unknown }>(INVITATION_TEST_GROUP_SQL, link)).rows[0]?.test_group;
+      await client.query('release savepoint outreach_invitation_test_group');
+      return answer;
+    } catch (error) {
+      if (databaseCode(error) !== '42883') throw unavailable();
+      await client.query('rollback to savepoint outreach_invitation_test_group');
+      return false;
+    }
+  }
+
+  private async chargeNetwork(key: Buffer, remoteIp: string | undefined, correlationId: string,
+    step: 'preview' | 'accept'): Promise<void> {
     const network = quotaNetwork(remoteIp);
     if (!network) throw unavailable();
     let limited: boolean;
     try {
       limited = await this.database.withSystemTransaction(correlationId, (client) =>
-        consumeRateLimit(client, 'ip', domainHmac(key, HMAC_DOMAIN, 'network', network),
-          OUTREACH_INVITATION_ACCEPT_WINDOW));
+        step === 'preview'
+          ? consumeRateLimit(client, 'ip', domainHmac(key, HMAC_DOMAIN, 'preview-network', network), OUTREACH_INVITATION_PREVIEW_WINDOW)
+          : consumeRateLimit(client, 'ip', domainHmac(key, HMAC_DOMAIN, 'network', network), OUTREACH_INVITATION_ACCEPT_WINDOW));
     } catch {
       throw unavailable();
     }
@@ -333,11 +411,11 @@ export class OutreachInvitationsService {
    * filled with an unused random value that the outreach email never shows.
    */
   private async send(context: DataAccessContext, invitationId: string, email: string, token: string,
-    expiresAt: Date): Promise<OtpDeliveryOutcome> {
+    expiresAt: Date, testGroup: boolean): Promise<OtpDeliveryOutcome> {
     const facilityName = emailFacilityName(context.actor.facility?.name);
     const delivered = await this.notification.deliverStaffInvitation({
       sendId: invitationId, invitationId, recipient: email,
-      ...(facilityName ? { facilityName } : {}), roleCode: OUTREACH_VOLUNTEER_ROLE, token,
+      ...(facilityName ? { facilityName } : {}), roleCode: OUTREACH_VOLUNTEER_ROLE, testGroup, token,
       code: randomInt(0, 1_000_000).toString().padStart(6, '0'), expiresAt, correlationId: context.correlationId,
     }).catch(() => ({ outcome: 'unknown' as const }));
     if (delivered.outcome !== 'accepted') {

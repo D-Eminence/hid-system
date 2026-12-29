@@ -4,6 +4,7 @@ import type { Request } from 'express';
 import { randomUUID } from 'node:crypto';
 import { WorkloadAuthService } from '../auth/workload-auth.service';
 import { getEnvironment } from '../config/environment';
+import { OUTREACH_VOLUNTEER_ROLE } from '../providers/provider.types';
 import { WebPushProvider, webPushServiceOf } from '../providers/web-push';
 import { DeliverAccountDeletionDto } from './dto/deliver-account-deletion.dto';
 import { DeliverEmergencyContactAlertDto } from './dto/deliver-emergency-contact-alert.dto';
@@ -38,18 +39,20 @@ export class NotificationController {
     }
     // The outreach assisted Health ID code (0119): email only, with its own words.
     const outreachHealthId = input.purpose === OtpPurpose.OUTREACH_HEALTH_ID_VERIFY;
-    if (!outreachHealthId && (input.groupName !== undefined || input.expiresInMinutes !== undefined)) {
-      throw new BadRequestException('groupName and expiresInMinutes belong to OUTREACH_HEALTH_ID_VERIFY only');
+    if (!outreachHealthId && (input.groupName !== undefined || input.expiresInMinutes !== undefined
+        || input.testGroup !== undefined)) {
+      throw new BadRequestException('groupName, expiresInMinutes and testGroup belong to OUTREACH_HEALTH_ID_VERIFY only');
     }
     if (outreachHealthId) {
       if (input.channel !== 'email') throw new BadRequestException('Outreach Health ID codes are delivered by email only');
       if (input.expiresInMinutes === undefined) throw new BadRequestException('An outreach Health ID code needs its expiry');
       const result = await this.notifications.deliverOutreachHealthIdCode({ recipient: input.recipient,
         code: input.code, ...(input.groupName !== undefined ? { groupName: input.groupName } : {}),
-        expiresInMinutes: input.expiresInMinutes, idempotencyKey }, input.plan);
+        expiresInMinutes: input.expiresInMinutes,
+        ...(input.testGroup !== undefined ? { testGroup: input.testGroup } : {}), idempotencyKey }, input.plan);
       return this.response(result);
     }
-    const { groupName: _groupName, expiresInMinutes: _expiresInMinutes, ...otp } = input;
+    const { groupName: _groupName, expiresInMinutes: _expiresInMinutes, testGroup: _testGroup, ...otp } = input;
     const result = await this.notifications.deliverOtp({ ...otp, idempotencyKey }, input.plan);
     return this.response(result);
   }
@@ -98,9 +101,14 @@ export class NotificationController {
     if (input.channel !== 'email' || !validateRecipient('email', input.recipient)) {
       throw new BadRequestException('Recipient does not match the selected channel');
     }
+    // A test outreach group's invitation says first that it is a test; no other role's invitation has that field.
+    if (input.testGroup !== undefined && input.roleCode !== OUTREACH_VOLUNTEER_ROLE) {
+      throw new BadRequestException('testGroup belongs to an outreach volunteer\'s invitation only');
+    }
     const result = await this.notifications.deliverStaffInvitation({
       recipient: input.recipient, facilityName: input.facilityName ?? null, roleCode: input.roleCode,
       ...(input.site ? { site: input.site } : {}),
+      ...(input.testGroup !== undefined ? { testGroup: input.testGroup } : {}),
       invitationId: input.invitationId, token: input.token, code: input.code,
       expiresAt: new Date(input.expiresAt), idempotencyKey,
     }, input.plan);

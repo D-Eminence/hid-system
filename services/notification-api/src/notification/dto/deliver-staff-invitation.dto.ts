@@ -1,4 +1,5 @@
-import { IsDateString, IsIn, IsObject, IsOptional, IsString, IsUUID, Matches, MaxLength } from 'class-validator';
+import { IsBoolean, IsDateString, IsIn, IsObject, IsOptional, IsString, IsUUID, Matches, MaxLength, ValidateIf }
+  from 'class-validator';
 import { STAFF_INVITATION_ROLES, STAFF_INVITATION_SITES, type StaffInvitationRole, type StaffInvitationSite }
   from '../../providers/provider.types';
 
@@ -31,5 +32,10 @@ export class DeliverStaffInvitationDto {
   @IsString() @Matches(/^[A-Za-z0-9_-]{43}$/) token!: string;
   @IsString() @Matches(/^\d{6}$/) code!: string;
   @IsDateString({ strict: true }) expiresAt!: string;
+  /**
+   * outreach_volunteer only: the group is a test (sealed QA) group, so the email begins by saying that this is a test.
+   * true or false when given: null and anything else are refused.
+   */
+  @ValidateIf((_input, value) => value !== undefined) @IsBoolean() testGroup?: boolean;
   @IsOptional() @IsObject() plan?: Record<string, unknown>;
 }

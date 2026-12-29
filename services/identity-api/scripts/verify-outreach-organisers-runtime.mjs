@@ -12,7 +12,8 @@
 //   email that already has a login refused, "Start an outreach group" for a
 //   signed-in hospital doctor (owner decision 5) and its repeat, outreach
 //   invitations (create, already invited, team list, preview, accept with a
-//   password, accept signed in by the hospital doctor), support's list with
+//   password, accept signed in by the hospital doctor; the same for a test
+//   group, with its off switch, 0221), support's list with
 //   versions, a stale version refused, a new group's campaign going Active at
 //   once (owner decision Q38: no Health ID check first), a registration with
 //   consent, the governance read ("unverified"), support's close and
@@ -201,6 +202,7 @@ try {
     helperInvitation = await invitations.create(organiserContext(), { name: 'Chika Helper', email: 'chika.helper@example.test' });
     assert.equal(helperInvitation.deliveryOutcome, 'accepted');
     assert.equal(sent.invitations.at(-1).invitationId, helperInvitation.invitationId);
+    assert.equal(sent.invitations.at(-1).testGroup, false);
     const recorded = await db.query('select dispatched, delivery_outcome from identity.outreach_invitations where id = $1',
       [helperInvitation.invitationId]);
     assert.deepEqual(recorded.rows[0], { dispatched: true, delivery_outcome: 'accepted' });
@@ -219,6 +221,7 @@ try {
       '203.0.113.20', correlationId());
     assert.equal(preview.groupName, 'Verifier Community Volunteers');
     assert.equal(preview.accountCase, 'new');
+    assert.equal(preview.testGroup, false);
   });
   await step('accept with a password: 3 arguments, the new login\'s email', async () => {
     const accepted = await invitations.acceptWithPassword({ invitationId: helperInvitation.invitationId,
@@ -233,6 +236,50 @@ try {
     const accepted = await invitations.acceptForAccount(doctorAccount, { invitationId: invited.invitationId, token: link.token });
     assert.equal(accepted.facilityId, organiser.facilityId);
   });
+
+  // 3b. The same group as a test (sealed QA) group (QA item B3, 0221), sealed for these steps only: whether it is a test
+  // group comes from the database, as Identity's runtime role reads it, and the off switch decides on outside addresses.
+  const replica = async (work) => {
+    const client = await db.connect();
+    try {
+      await client.query('begin');
+      await client.query('set local session_replication_role = replica');
+      await work(client);
+      await client.query('commit');
+    } finally { client.release(); }
+  };
+  await replica((client) => client.query(`insert into identity.sealed_qa_members (member_kind, member_id)
+    values ('facility', $1)`, [organiser.facilityId]));
+  const outside = { name: 'Dayo Tester', email: 'dayo.tester@example.test' };
+  await step('test group, switch off as seeded: an outside address is refused (409) and nothing is emailed', async () => {
+    const before = sent.invitations.length;
+    await refuses(invitations.create(organiserContext(), outside), { status: 409, code: 'SEALED_QA_EXTERNAL_MAIL_OFF' });
+    assert.equal(sent.invitations.length, before);
+  });
+  await step('test group, switch off: the owner\'s own address is invited, and the email and the page say that it is a test', async () => {
+    const invited = await invitations.create(organiserContext(), { name: 'Efe Tester',
+      email: 'operations+verifier@healthidentitydirectory.com' });
+    const link = sent.invitations.at(-1);
+    assert.equal(link.testGroup, true);
+    const preview = await invitations.preview({ invitationId: invited.invitationId, token: link.token }, '203.0.113.21', correlationId());
+    assert.equal(preview.testGroup, true);
+    await invitations.revoke(organiserContext(), invited.invitationId);
+  });
+  await step('test group, switch on: an outside address is invited, the email and the page say that it is a test, '
+    + 'and switching off stops the link', async () => {
+    const turn = (on) => replica((client) => client.query(`update platform.control_settings set enabled = $1
+      where control_key = 'qa_external_mail_enabled'`, [on]));
+    await turn(true);
+    const invited = await invitations.create(organiserContext(), outside);
+    const link = sent.invitations.at(-1);
+    assert.equal(link.testGroup, true);
+    const proof = { invitationId: invited.invitationId, token: link.token };
+    assert.equal((await invitations.preview(proof, '203.0.113.21', correlationId())).testGroup, true);
+    await turn(false);
+    await refuses(invitations.preview(proof, '203.0.113.21', correlationId()), { status: 409, code: 'SEALED_QA_EXTERNAL_MAIL_OFF' });
+    await invitations.revoke(organiserContext(), invited.invitationId);
+  });
+  await replica((client) => client.query(`delete from identity.sealed_qa_members where member_id = $1`, [organiser.facilityId]));
 
   // 4. Support: the list with versions, a stale version, suspension (no check before going live, owner decision Q38).
   let queue;

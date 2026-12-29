@@ -2434,3 +2434,17 @@ revoke all on function identity.patient_record_ids(uuid),
 grant execute on function identity.desk_health_id_issued(uuid, text) to hid_identity_runtime;
 grant execute on function identity.sealed_qa_application(uuid) to hid_identity_runtime, hid_schema_test_runtime;
 revoke all on function identity.desk_health_id_issued(uuid, text), identity.sealed_qa_application(uuid) from public;
+
+-- A QA outreach group's Health IDs (0221, QA item B3; hid-system #258, owner 7 December 2026), exactly as 0221
+-- grants them: G11q's trigger function, identity.outreach_health_id_claims_sealed_qa(), runs only as the claims'
+-- trigger, as its owner, so no role holds EXECUTE on it. The bodies 0221 replaces keep their grants above (0115's,
+-- 0119's, 0120's and 0123's); no table privilege changes.
+revoke all on function identity.outreach_health_id_claims_sealed_qa() from public;
+-- For the Identity runtime only: identity.outreach_phone_taken(uuid, char(64)[]), Identity's outreach phone preflight;
+-- identity.outreach_invitation_test_group(uuid, char(64)), whether an invitation's link is a test group's, so that
+-- its page says so. For no role: identity.sealed_qa_mail_off(uuid, text), the off switch's rule, which only the
+-- bodies above read, as their owner.
+revoke all on function identity.outreach_phone_taken(uuid, char(64)[]),
+  identity.outreach_invitation_test_group(uuid, char(64)), identity.sealed_qa_mail_off(uuid, text) from public;
+grant execute on function identity.outreach_phone_taken(uuid, char(64)[]),
+  identity.outreach_invitation_test_group(uuid, char(64)) to hid_identity_runtime;
