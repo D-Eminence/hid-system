@@ -79,7 +79,7 @@ describe('Card links (0186): routes', () => {
       AUTH_MODE: 'local', AUTH_SIGNING_SECRET: '01234567890123456789012345678901',
       AUTH_LOGIN_PEPPER: 'abcdefghijklmnopqrstuvwxyz123456', AUTH_COOKIE_SECURE: 'true',
       NIN_ENCRYPTION_KEY_B64: Buffer.alloc(32, 3).toString('base64'), NIN_KEY_VERSION: 'test-v1',
-      OTP_HMAC_KEY_B64: Buffer.alloc(32, 5).toString('base64'),
+      OTP_HMAC_KEY_B64: Buffer.alloc(32, 5).toString('base64'), OTP_HMAC_KEY_VERSION: 'otp-v3',
     });
     if (enabled === undefined) delete process.env.CARD_LINKS_ENABLED; else process.env.CARD_LINKS_ENABLED = enabled;
     resetEnvironmentForTests();
@@ -474,6 +474,8 @@ describe('Card links (0186): routes', () => {
       expect(protector.stopTarget(sent.stopToken)).toEqual({ shareId: SHARE_ID,
         mailbox: protector.recipientHmac('kemi.doctor@example.com').slice(0, 32) });
       expect(values![2]).toBe(protector.codeVerifier(protector.tokenHmac(TOKEN), sent.code));
+      // The code is stored with the version of the OTP key that made it, not the address's encryption key's (test-v1).
+      expect(values![3]).toBe('otp-v3');
       expect(commandCalls('identity.record_card_share_code_delivery')[0]?.values).toEqual([
         'c0de0000-0000-4000-8000-000000000001', 'accepted']);
       expect(tokens.verify).not.toHaveBeenCalled();

@@ -12,7 +12,7 @@ describe('Card links (0186): protector and flag', () => {
       CORS_ORIGINS: 'https://app.healthidentitydirectory.com', AUTH_MODE: 'local',
       AUTH_SIGNING_SECRET: '01234567890123456789012345678901', AUTH_LOGIN_PEPPER: 'abcdefghijklmnopqrstuvwxyz123456',
       NIN_ENCRYPTION_KEY_B64: Buffer.alloc(32, 3).toString('base64'), NIN_KEY_VERSION: 'test-v1',
-      OTP_HMAC_KEY_B64: otpKey.toString('base64') });
+      OTP_HMAC_KEY_B64: otpKey.toString('base64'), OTP_HMAC_KEY_VERSION: 'otp-v3' });
     resetEnvironmentForTests();
   });
   afterEach(() => {
@@ -55,6 +55,8 @@ describe('Card links (0186): protector and flag', () => {
     expect(protector.networkHmac(undefined)).toBeNull();
     expect(protector.requestHmac('ab'.repeat(32))).toBe(hmac('card-share', 'request', 'ab'.repeat(32)));
     expect(new Set([protector.recipientHmac('x'), protector.tokenHmac('x')]).size).toBe(2);
+    // Each key's own version: the link's address and label, and the code.
+    expect([protector.keyVersion, protector.verifierKeyVersion]).toEqual(['test-v1', 'otp-v3']);
     expect(protector.newCode()).toMatch(/^[0-9]{6}$/);
     expect(new Set(Array.from({ length: 20 }, () => protector.newLinkToken())).size).toBe(20);
   });

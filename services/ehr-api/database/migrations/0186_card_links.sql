@@ -115,10 +115,16 @@
 --       or Gmail's dots are the same address here. A guard trigger keeps the
 --       identity fields, lets an ended link only lose its address data, and
 --       never brings it back.
---    b. identity.card_share_codes: one 6-digit code (only its keyed HMAC),
+--    b. identity.card_share_codes: one 6-digit code (only its keyed HMAC, and
+--       the version of the key that made it: identity-api's OTP key,
+--       OTP_HMAC_KEY_VERSION, not the key the link's address is encrypted
+--       with, whose version is card_shares.recipient_key_version),
 --       10 minutes, 5 tries, single use, bound to the browser that asked for
 --       it (the SHA-256 of a cookie secret), one live code per link; the
---       requesting network's keyed HMAC (erased after 30 days).
+--       requesting network's keyed HMAC (erased after 30 days). The link
+--       token, the address and the other keyed values of a link are made with
+--       the same OTP key and hold no version (docs/SECRET_ROTATION_AND_
+--       BASELINE_READINESS.md says what a new OTP key means for them).
 --    c. identity.card_share_views: one 30-minute view per right code, by the
 --       SHA-256 of a cookie secret; at most one live view per link.
 --    d. identity.card_share_patient_emails: the security notice to the
@@ -702,7 +708,8 @@ create table identity.card_share_codes (
   id uuid primary key,
   share_id uuid not null references identity.card_shares(id) on delete restrict,
   verifier_hmac char(64) not null check (verifier_hmac ~ '^[0-9a-f]{64}$'),
-  key_version text not null check (key_version ~ '^[A-Za-z0-9._:-]{1,64}$'),
+  -- Of the key that made verifier_hmac: identity-api's OTP_HMAC_KEY_VERSION, any 1 to 64 characters (as 0028, 0051).
+  key_version text not null check (length(key_version) between 1 and 64),
   requester_sha256 char(64) not null check (requester_sha256 ~ '^[0-9a-f]{64}$'),
   network_hmac char(64) check (network_hmac is null or network_hmac ~ '^[0-9a-f]{64}$'),
   created_at timestamptz not null,
@@ -1476,7 +1483,7 @@ declare
 begin
   perform identity.require_card_share_system();
   if coalesce(requested_token_hmac !~ hex, true) or requested_code_id is null
-     or coalesce(requested_verifier_hmac !~ hex, true) or coalesce(requested_key_version !~ '^[A-Za-z0-9._:-]{1,64}$', true)
+     or coalesce(requested_verifier_hmac !~ hex, true) or coalesce(length(requested_key_version) not between 1 and 64, true)
      or coalesce(requested_requester_sha256 !~ hex, true)
      or (requested_network_hmac is not null and requested_network_hmac !~ hex) then
     raise exception using errcode = '22023', message = 'CARD_SHARE_REQUEST_INVALID';

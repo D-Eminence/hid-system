@@ -280,7 +280,7 @@ declare answer record;
 begin
   perform pg_temp.as_system('e8-ask-' || code_id);
   select * into answer from identity.issue_card_share_code(pg_temp.h('token:' || token), code_id,
-    pg_temp.h('code:' || token || ':' || code), 'test-v1', pg_temp.h('browser:' || browser), pg_temp.h('net:1'));
+    pg_temp.h('code:' || token || ':' || code), 'otp-v1', pg_temp.h('browser:' || browser), pg_temp.h('net:1'));
   return format('%s|%s', answer.outcome, coalesce(answer.retry_after_seconds::text, ''));
 exception when others then
   return sqlstate || ' ' || sqlerrm;
@@ -2062,6 +2062,21 @@ begin
          and resource_id = limited::text) is distinct from 'system/1/1' then
     raise exception 'An issued code is not audited';
   end if;
+  -- The code keeps the version of the key that made it, the link that of the key its address is encrypted with; the
+  -- first is whatever identity-api names its OTP key, 1 to 64 characters.
+  if (select format('%s/%s', code.key_version, share.recipient_key_version) from identity.card_share_codes code
+        join identity.card_shares share on share.id = code.share_id where share.id = limited) is distinct from 'otp-v1/test-v1' then
+    raise exception 'The key versions of a code and its link';
+  end if;
+  set local role hid_identity_api_runtime;
+  perform pg_temp.as_system('e8-key-version');
+  if (select string_agg(left(pg_temp.sqlstate_of(format('select * from identity.issue_card_share_code(%L, gen_random_uuid(), %L, %L, %L, null)',
+            pg_temp.h('token:none'), pg_temp.h('x'), version, pg_temp.h('x'))), 5), ',' order by place)
+        from unnest(array['otp v2/2026', repeat('v', 64), repeat('v', 65), '', null]) with ordinality tried(version, place))
+     is distinct from 'ok,ok,22023,22023,22023' then
+    raise exception 'The version of a code''s key';
+  end if;
+  reset role;
   perform pg_temp.shift_codes(limited, interval '11 minutes');
   set local role hid_identity_api_runtime;
   answer := pg_temp.open('lim', '121212', 'browser-l', 'e8750000-0000-4000-8000-000000000001', 'sl1');
@@ -2094,7 +2109,7 @@ begin
      where share_id = limited;
     insert into identity.card_share_codes (id, share_id, verifier_hmac, key_version, requester_sha256, created_at,
       expires_at, invalidated_at, invalidated_reason)
-    select gen_random_uuid(), limited, pg_temp.h('v' || other), 'test-v1', pg_temp.h('r'),
+    select gen_random_uuid(), limited, pg_temp.h('v' || other), 'otp-v1', pg_temp.h('r'),
       now() - interval '65 minutes', now() - interval '55 minutes', clock_timestamp(), 'expired'
       from generate_series(1, 2) other;
     set local session_replication_role = origin;

@@ -105,8 +105,14 @@ export function sha256Hex(value: string): string {
 export class CardLinksProtector {
   private readonly environment = getEnvironment();
 
+  /** The version of the key that encrypts the address and label (stored with a link). */
   get keyVersion(): string {
     return this.environment.NIN_KEY_VERSION;
+  }
+
+  /** The version of the OTP key, which makes codeVerifier (stored with a code). */
+  get verifierKeyVersion(): string {
+    return this.environment.OTP_HMAC_KEY_VERSION;
   }
 
   /** The mailbox's key: one for every way of writing the address (cardMailbox). */

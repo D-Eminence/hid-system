@@ -55,7 +55,7 @@ const reference = () => Array.from({ length: 9 }, (_, index) => (index === 4 ? '
       [ids.share, ids.patient, reference(), scope, sha256(`address:${tag}`), sha256(`token:${tag}`), tag]);
       await client.query(`insert into identity.card_share_codes (id, share_id, verifier_hmac, key_version, requester_sha256,
           created_at, expires_at, delivery_outcome, consumed_at)
-        values ($1, $2, $3, 'test-v1', $3, now(), now() + interval '10 minutes', 'sent', now())`,
+        values ($1, $2, $3, 'otp-v1', $3, now(), now() + interval '10 minutes', 'sent', now())`,
       [ids.code, ids.share, sha256(`code:${tag}`)]);
       await client.query(`insert into identity.card_share_views (id, share_id, code_id, secret_sha256, created_at, expires_at)
         values ($1, $2, $3, $4, now(), now() + interval '30 minutes')`, [ids.view, ids.share, ids.code, sha256(secret)]);

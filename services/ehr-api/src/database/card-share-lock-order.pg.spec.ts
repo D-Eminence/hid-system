@@ -70,14 +70,14 @@ const letters = (length: number) => Array.from({ length },
       options.wrongTries ?? 0]);
     await admin.query(`insert into identity.card_share_codes (id, share_id, verifier_hmac, key_version, requester_sha256,
         created_at, expires_at, delivery_outcome, consumed_at)
-      values ($1, $2, $3, 'test-v1', $3, now(), now() + interval '10 minutes', 'sent', now())`,
+      values ($1, $2, $3, 'otp-v1', $3, now(), now() + interval '10 minutes', 'sent', now())`,
     [ids.code, share, sha256(`code:${share}`)]);
     await admin.query(`insert into identity.card_share_views (id, share_id, code_id, secret_sha256, created_at, expires_at)
       values ($1, $2, $3, $4, now(), now() + interval '30 minutes')`, [ids.view, share, ids.code, sha256(`secret:${share}`)]);
     // And a code asked for since, not typed yet.
     await admin.query(`insert into identity.card_share_codes (id, share_id, verifier_hmac, key_version, requester_sha256,
         created_at, expires_at, delivery_outcome)
-      values (gen_random_uuid(), $1, $2, 'test-v1', $2, now(), now() + interval '10 minutes', 'sent')`,
+      values (gen_random_uuid(), $1, $2, 'otp-v1', $2, now(), now() + interval '10 minutes', 'sent')`,
     [share, sha256(`next:${share}`)]);
     return { ...ids, secret: sha256(`secret:${share}`) };
   }
@@ -253,7 +253,7 @@ const letters = (length: number) => Array.from({ length },
     const address = `all-${one.patient}`;
     const links = [{ owner: one, shared: await link(one.patient, address) },
       { owner: two, shared: await link(two.patient, address) }, { owner: two, shared: await link(two.patient, `${address}-2`) }];
-    const ISSUE = `select outcome from identity.issue_card_share_code($1, gen_random_uuid(), $2, 'test-v1', $2, null)`;
+    const ISSUE = `select outcome from identity.issue_card_share_code($1, gen_random_uuid(), $2, 'otp-v1', $2, null)`;
     const answers = (await together(async (client, index) => {
       const mine: unknown[] = [];
       for (let n = 0; n < 40; n += 1) {

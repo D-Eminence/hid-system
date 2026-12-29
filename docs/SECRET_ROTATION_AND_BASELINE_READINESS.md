@@ -69,6 +69,31 @@ longer be used or the registration is redacted, by each creation and 0116's dail
 spent claim may hold its key version for up to a day; check the query rather than the expiry date. In non-production without `OTP_HMAC_KEY_B64`, identity-api uses a
 process-local key that changes on restart, which invalidates claim codes made there.
 
+**The OTP HMAC key, the NIN encryption key and card links (0186).** The OTP key also makes every keyed value of a
+card link: the link's token, the receiver's address, the request, the network, the codes, the stop links in the emails
+and the stopped addresses. Only a code says which version made it (`identity.card_share_codes.key_version` is
+`OTP_HMAC_KEY_VERSION`); the others hold no version. A link's token and a stopped address can't be keyed again, since
+the database never holds them as they are. identity-api reads one OTP key, so from the moment it has a new one:
+
+- a link sent before answers as ended to the person it went to, though the patient's list shows it as active until its
+  end, 7 days after it was sent at the latest: change the key when no link is live
+  (`select count(*), max(expires_at) from identity.card_shares where ended_at is null`), or expect patients to send
+  again. A code not used yet goes with its link; which key made it, and until when it works (10 minutes at most), is
+  `select key_version, max(expires_at) from identity.card_share_codes where consumed_at is null and invalidated_at is
+  null group by 1`;
+- an address that asked for no more card emails is no longer recognised, and a stop link in an email already sent still
+  answers as if it had worked (204, as for every well-formed one) but stops nothing. A stop has to go on working, so while `select count(*) from identity.card_share_address_blocks where
+  removed_at is null` is not 0, the old key must stay available to identity-api for the stops, which needs a change to
+  identity-api first;
+- the daily limits per address start again.
+
+The receiver's address and the patient's private label are encrypted with the NIN encryption key; a live link names its
+version (`identity.card_shares.recipient_key_version`, `NIN_KEY_VERSION`; letters, digits and `.`, `_`, `:`, `-` only).
+identity-api decrypts under its current version alone, so after a change no code can be sent for a link that is still
+live under the old one (503 `CARD_SHARE_UNAVAILABLE`) until it ends, and the patient's list shows its masked address
+alone (`select recipient_key_version, count(*), max(expires_at) from identity.card_shares where ended_at is null group
+by 1`). The tables' owner runs these queries; no service may read the tables.
+
 Before an approved deployment, the release owner must confirm that retired
 Vercel and historical Supabase resources are no longer able to serve HID,
 revoke any still-live retired-provider tokens, and record the new target

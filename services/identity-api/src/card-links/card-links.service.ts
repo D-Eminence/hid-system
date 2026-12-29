@@ -261,7 +261,7 @@ export class CardLinksService implements BeforeApplicationShutdown {
       `select outcome, retry_after_seconds, share_id::text, code_id::text, recipient_ciphertext, recipient_key_version,
          recipient_hint, reference
        from identity.issue_card_share_code($1, $2, $3, $4, $5, $6)`,
-      [tokenHmac, codeId, this.protector.codeVerifier(tokenHmac, code), this.protector.keyVersion,
+      [tokenHmac, codeId, this.protector.codeVerifier(tokenHmac, code), this.protector.verifierKeyVersion,
         sha256Hex(pendingSecret), this.protector.networkHmac(request.ip)])).rows[0]);
     if (!row || row.outcome === 'ended') throw ended();
     if (row.outcome === 'locked') throw locked(row.retry_after_seconds);
