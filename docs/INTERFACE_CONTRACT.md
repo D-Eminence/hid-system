@@ -4236,6 +4236,8 @@ POST /api/v1/outreach/registration-cases/campaigns/:campaignId/members # outreac
 
 **Creating** (`{ name, services, startsAt, endsAt? }`)
 - Makes a `planned` campaign, and its creator its first `admin`.
+- At an outreach group, since 0191, every active volunteer of the group is in
+  the new campaign as an `enumerator` when the call answers (below).
 - An `endsAt` not after `startsAt` answers 400
   `OUTREACH_CAMPAIGN_DATES_INVALID`.
 
@@ -4269,8 +4271,37 @@ POST /api/v1/outreach/registration-cases/campaigns/:campaignId/members # outreac
 - Someone who is not an active staff member at the facility gets 422
   `OUTREACH_STAFF_NOT_AVAILABLE`.
 - Someone already in the campaign gets 409
-  `OUTREACH_CAMPAIGN_MEMBER_EXISTS`.
-- No route removes a member.
+  `OUTREACH_CAMPAIGN_MEMBER_EXISTS`. At an outreach group that is now the
+  answer for every volunteer who joined by themselves (0191), whatever role is
+  asked for.
+- No route removes a member or changes a member's role.
+
+**Volunteers join by themselves (0191, number provisional).** Owner's
+decision: at an outreach group the organiser no longer adds a volunteer to
+each campaign. A hospital's own outreach team is unchanged: its campaigns'
+admins still add people.
+- Accepting an invitation adds the person as an `enumerator` to every campaign
+  of that group that is not closed and has not ended, so they can register
+  people straight away. A `planned` campaign counts; registering in it still
+  waits until it is `active`.
+- Creating a campaign adds every active volunteer of the group in the same
+  way. The creator is its admin.
+- When 0191 was applied, volunteers who had already accepted joined those
+  campaigns once.
+- Someone already in a campaign keeps their role. Nobody joins at a suspended
+  group, or on an ended or held membership, a revoked role, or an account or
+  staff record that is not active.
+- Each place writes the event and the audit row of a manual add, both with
+  `{ "automatic": true, "reason": "invitation_accepted" | "campaign_created" |
+  "already_accepted" }`. `added_by` is the volunteer themself on accepting and
+  for the one-time step, and the creator for a new campaign.
+- If joining fails, the acceptance or the campaign stands, nobody is added, and
+  one audit row with outcome `failure` gives the SQLSTATE. The organiser can
+  then add the person with the route above.
+- What a volunteer sees grows with it: everyone registered in each of those
+  campaigns, by whomever and also before they joined, with contact details,
+  consent, health checks and sensitive results (0171), and the names and roles
+  of the campaign's members.
 
 **The database (0111)**
 - `outreach.validate_campaign_write()` refuses any campaign update by a

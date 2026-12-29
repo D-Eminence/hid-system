@@ -583,11 +583,12 @@ select pg_temp.staff_case('7h a helper cannot invite', '42501: OUTREACH_ORGANISE
   pg_temp.id('fac1'), pg_temp.id('mem3'));
 -- A helper registers into a campaign they are a member of (0115's member-lock
 -- policy lets their FOR SHARE through) but cannot create or change campaigns.
-select pg_temp.outreach_case('7p the organiser adds the helper to the campaign', 'ok',
+-- Accepting put them in the group's open campaign (0191); the organiser adds
+-- nobody by hand.
+select pg_temp.outreach_case('7p the helper is in the campaign from the moment they accepted', 'enumerator',
   pg_temp.subject_of('acct1'), pg_temp.id('fac1'), pg_temp.id('mem1'),
-  format($s$insert into outreach.campaign_members (campaign_id, facility_id, membership_id, role, added_by_account_id,
-      added_by_membership_id) values (%L, %L, %L, 'enumerator', %L, %L)$s$,
-    pg_temp.id('camp1'), pg_temp.id('fac1'), pg_temp.id('mem3'), pg_temp.id('acct1'), pg_temp.id('mem1')), true);
+  format('select role from outreach.campaign_members where campaign_id = %L and membership_id = %L',
+    pg_temp.id('camp1'), pg_temp.id('mem3')), false, 'query');
 insert into os_ids values ('case3', gen_random_uuid());
 select pg_temp.outreach_case('7q the helper registers a person with consent', 'ok',
   pg_temp.subject_of('acct3'), pg_temp.id('fac1'), pg_temp.id('mem3'),
@@ -636,6 +637,10 @@ select pg_temp.staff_case('7l the doctor accepts with the same login', 'ready', 
     pg_temp.hex('link-inv2')));
 insert into os_ids select 'memdoc', membership.id from identity.staff_facility_memberships membership
  where membership.account_id = '0e010000-0000-4000-8000-000000000001' and membership.facility_id = pg_temp.id('fac1')::uuid;
+select pg_temp.outreach_case('7s2 the organiser takes the doctor, who joined on accepting (0191), out of the campaign', 'rows 1',
+  pg_temp.subject_of('acct1'), pg_temp.id('fac1'), pg_temp.id('mem1'),
+  format('delete from outreach.campaign_members where campaign_id = %L and membership_id = %L', pg_temp.id('camp1'),
+    pg_temp.id('memdoc')), true, 'count');
 select pg_temp.outreach_case('7t a group member outside the campaign sees no registration', 'none',
   'synthetic:os-doctor', pg_temp.id('fac1'), pg_temp.id('memdoc'),
   'select full_name from outreach.registration_cases', false, 'query');

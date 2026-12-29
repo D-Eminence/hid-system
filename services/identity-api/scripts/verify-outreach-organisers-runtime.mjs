@@ -15,8 +15,9 @@
 //   password, accept signed in by the hospital doctor), support's list with
 //   versions, a stale version refused, a new group's campaign going Active at
 //   once (owner decision Q38: no Health ID check first), a registration with
-//   consent, the governance read ("unverified"), support's close and
-//   appoint, the retention sweep (owner decision 3) redacting a registration
+//   consent, volunteers in the group's campaigns with nobody adding them, also
+//   when an acceptance and a new campaign meet (0191), the governance read
+//   ("unverified"), support's close and appoint, the retention sweep (owner decision 3) redacting a registration
 //   kept past its year, suspension, and the suspended organiser refused when
 //   starting again.
 //
@@ -314,6 +315,63 @@ try {
       from outreach.registration_consents where registration_case_id = $1`, [registrationId]);
     assert.deepEqual(consent.rows[0], { facility_id: organiser.facilityId, captured_by_account_id: organiser.accountId,
       captured_by_membership_id: organiser.membershipId, guardian_name: 'Efe Fictional' });
+  });
+  const memberOf = async (campaignId, membershipId) => (await db.query(`select member.role from outreach.campaign_members member
+    where member.campaign_id = $1 and member.membership_id = $2`, [campaignId, membershipId])).rows.map((row) => row.role);
+  await step('volunteers: a new campaign has everyone who accepted, and adding one by hand answers 409 (0191)', async () => {
+    const team = (await db.query(`select member.role, count(*)::int as count from outreach.campaign_members member
+      where member.campaign_id = $1 group by member.role order by member.role`, [organiserCampaign.id])).rows;
+    assert.deepEqual(team, [{ role: 'admin', count: 1 }, { role: 'enumerator', count: 2 }]);
+    const helper = (await db.query(`select member.membership_id from outreach.campaign_members member
+      where member.campaign_id = $1 and member.role = 'enumerator' limit 1`, [organiserCampaign.id])).rows[0].membership_id;
+    await refuses(outreach.addCampaignMember(organiserCampaign.id, { membershipId: helper, role: 'health_worker' }, atOrganiserGroup()),
+      { status: 409, code: 'OUTREACH_CAMPAIGN_MEMBER_EXISTS' });
+  });
+  const invitedLink = async (n) => {
+    const invited = await invitations.create(organiserContext(), { name: `Race Helper ${n}`, email: `race.helper.${n}@example.test` });
+    return { invitationId: invited.invitationId, token: sent.invitations.at(-1).token,
+      password: 'another-long-fictional-password', turnstileAction: 'outreach-invitation' };
+  };
+  const newCampaign = (name) => outreach.createCampaign({ name, services: ['registration'],
+    startsAt: new Date(Date.now() - 60_000).toISOString() }, atOrganiserGroup());
+  await step('volunteers: a campaign created while an acceptance is not committed waits for it and has the volunteer (0191)', async () => {
+    const link = await invitedLink('held');
+    const hash = `$argon2id$v=19$m=65536,t=3,p=1$c3ludGhldGljc2FsdA$${'A'.repeat(43)}`;
+    const accepting = await db.connect();
+    let creating;
+    let membershipId;
+    try {
+      await accepting.query('begin');
+      // As the link's own command does it, with the token's stored digest read by the superuser.
+      await accepting.query(`select set_config('app.actor_subject', 'system:auth', true), set_config('app.correlation_id', $1, true)`,
+        [correlationId()]);
+      membershipId = (await accepting.query(`select membership_id from identity.accept_outreach_invitation_with_password($1,
+        (select link_token_hmac from identity.outreach_invitations where id = $1), $2)`, [link.invitationId, hash])).rows[0].membership_id;
+      let settled = false;
+      creating = newCampaign('Held Health Day').finally(() => { settled = true; });
+      creating.catch(() => undefined);
+      await new Promise((settle) => { setTimeout(settle, 400); });
+      assert.equal(settled, false, 'the campaign did not wait for the acceptance');
+      await accepting.query('commit');
+    } finally {
+      await accepting.query('rollback').catch(() => undefined);
+      accepting.release();
+    }
+    assert.deepEqual(await memberOf((await creating).id, membershipId), ['enumerator']);
+  });
+  await step('volunteers: 8 acceptances and 8 new campaigns at the same moment, and nobody is left out of any (0191)', async () => {
+    const links = [];
+    for (let n = 0; n < 8; n += 1) links.push(await invitedLink(n));
+    const results = await Promise.all(links.flatMap((link, n) => [
+      invitations.acceptWithPassword(link, `203.0.113.${30 + n}`, correlationId()), newCampaign(`Race Health Day ${n}`)]));
+    const joined = results.filter((_, index) => index % 2 === 0);
+    const campaigns = results.filter((_, index) => index % 2 === 1);
+    for (const campaign of campaigns) {
+      for (const volunteer of joined) assert.deepEqual(await memberOf(campaign.id, volunteer.membershipId), ['enumerator']);
+    }
+    const failures = await db.query(`select count(*)::int as count from audit.events
+      where action = 'outreach.campaign.member-added' and outcome = 'failure'`);
+    assert.equal(failures.rows[0].count, 0);
   });
   await step('support: appoint and close a campaign (identity.admin_* answering text)', async () => {
     const helper = await db.query(`select membership.id from identity.staff_facility_memberships membership

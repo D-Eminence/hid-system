@@ -207,6 +207,8 @@ const acceptedMigrations = new Map([
   ['0176_community_health_worker_role.sql', '10a7f128c07191db86d5237c4cde6724b8c6f40650a65ff9f844e1693773ffa9'],
   // A second approver may register a NIN case under review as a new patient, unsigned.
   ['0177_registration_second_approval.sql', '4622587938f443ebf3ed09e2536b4708da3fd7803a646bccb890fc6da79b810a'],
+  // An outreach group's volunteers join its campaigns by themselves, number provisional (0178 to 0190 are other work's), unsigned.
+  ['0191_outreach_volunteers_join_campaigns.sql', 'e861e862cd089c43ec1157a5ce34d617d3bd5b9f2e8d0f691f94ecb1f223409d'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

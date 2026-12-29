@@ -26,9 +26,10 @@
 //   2. an organiser signs up, verifies the email with the code and activates;
 //   3. a refused group name ("General Hospital", in any case);
 //   4. the organiser creates a campaign, opens it and invites a volunteer;
-//   5. the volunteer accepts by the link, is added to the campaign and
-//      registers two fictional people with consent (an adult, and a child with
-//      a guardian);
+//   5. the volunteer accepts by the link, is in the campaign at once with
+//      nobody adding them (0191) and registers two fictional people with
+//      consent (an adult, and a child with a guardian); a campaign created
+//      later has them too;
 //   6. support finds a registration by temporary ID and by phone, deletes one
 //      person's details at their request, and a second delete is refused;
 //   7. operations turns the switch OFF again: a new sign-up, "Start an outreach
@@ -468,10 +469,22 @@ try {
     ? (await db.query('select id, subject from auth.accounts where email = $1', [volunteer.email])).rows[0] : null;
   const volunteerFacility = volunteer ? { ...group, membershipId: volunteer.membershipId } : null;
   const asVolunteer = () => outreachContext(volunteerAccount.subject, volunteerAccount.id, volunteerFacility, ['outreach_volunteer']);
-  await step('team: Bisi adds Chika to the campaign as an enumerator', async () => {
-    const member = await outreach.addCampaignMember(campaign.id, outreachDto('add-campaign-member.dto.ts', 'AddCampaignMemberDto',
-      { membershipId: volunteer.membershipId, role: 'enumerator' }), atGroup());
-    assert.equal(member.role, 'enumerator');
+  await step('team: Chika is in the campaign already, as an enumerator, and nobody had to add her (0191)', async () => {
+    const members = (await db.query(`select role, added_by_membership_id from outreach.campaign_members
+      where campaign_id = $1 and membership_id = $2`, [campaign.id, volunteer.membershipId])).rows;
+    assert.deepEqual(members, [{ role: 'enumerator', added_by_membership_id: volunteer.membershipId }]);
+  });
+  await step('team: adding her by hand says she is a member already (409 OUTREACH_CAMPAIGN_MEMBER_EXISTS)', () =>
+    refused(outreach.addCampaignMember(campaign.id, outreachDto('add-campaign-member.dto.ts', 'AddCampaignMemberDto',
+      { membershipId: volunteer.membershipId, role: 'enumerator' }), atGroup()),
+      { status: 409, code: 'OUTREACH_CAMPAIGN_MEMBER_EXISTS' }));
+  await step('team: a campaign Bisi creates later has Chika in it, and Bisi as its admin (0191)', async () => {
+    const later = await outreach.createCampaign(outreachDto('create-campaign.dto.ts', 'CreateCampaignDto',
+      { name: 'Second Health Day', services: ['registration'], startsAt: new Date(Date.now() + 86_400_000).toISOString() }), atGroup());
+    const members = (await db.query(`select membership_id, role from outreach.campaign_members where campaign_id = $1 order by role`,
+      [later.id])).rows;
+    assert.deepEqual(members, [{ membership_id: organiser.membershipId, role: 'admin' },
+      { membership_id: volunteer.membershipId, role: 'enumerator' }]);
   });
   const people = [
     { label: 'an adult, consent ticked by herself', fullName: 'Ngozi Fictional', sex: 'female', ageYears: 34, phone: '0803 555 0101',

@@ -95,8 +95,8 @@
   ],
   "migration": {
     "first": "0001",
-    "last": "0177",
-    "count": 178,
+    "last": "0191",
+    "count": 179,
     "files": [
       {
         "name": "0001_platform_and_migration_control.sql",
@@ -809,6 +809,10 @@
       {
         "name": "0177_registration_second_approval.sql",
         "sha256": "4622587938f443ebf3ed09e2536b4708da3fd7803a646bccb890fc6da79b810a"
+      },
+      {
+        "name": "0191_outreach_volunteers_join_campaigns.sql",
+        "sha256": "e861e862cd089c43ec1157a5ce34d617d3bd5b9f2e8d0f691f94ecb1f223409d"
       }
     ]
   },

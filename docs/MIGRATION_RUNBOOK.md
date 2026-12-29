@@ -617,3 +617,43 @@ execute.
 - To put them back, run the bootstrap again with this release's `runtime-grants.sql`.
 - **Finish 0173 to 0175 before any role bootstrap with this file.** Its blocks name their functions, so it fails while
   one of the files is pending, and the grants stay as they were.
+
+## Before 0191: how many campaign places step C will add
+
+0191 (number provisional) lets an outreach group's volunteers join its campaigns by themselves. Its step C changes live
+data once: volunteers who accepted before it join their groups' campaigns that are not closed and have not ended.
+
+- **The count comes from the release's own dry run,** which prints it and rolls back: `0191: step C added N campaign
+  places, for ...`. The apply prints it again. Its rows stay findable: `audit.events` with correlation
+  `0191-outreach-volunteers-join-campaigns`.
+- **To know it earlier,** run this, which reads only, as a login that is a superuser or has BYPASSRLS. The outreach
+  tables force row-level security, so for any other login, the tables' owner too, it stops with an error instead of
+  answering a wrong 0:
+
+```sql
+set default_transaction_read_only = on;
+set row_security = off;
+select count(*) as places_step_c_would_add, count(distinct membership.id) as volunteers,
+       count(distinct campaign.id) as campaigns, count(distinct campaign.facility_id) as groups
+  from identity.outreach_organisations organisation
+  join outreach.campaigns campaign on campaign.facility_id = organisation.facility_id
+  join identity.staff_facility_memberships membership on membership.facility_id = campaign.facility_id
+  join identity.staff staff on staff.id = membership.staff_id and staff.account_id = membership.account_id
+  join auth.accounts account on account.id = membership.account_id
+ where organisation.status = 'active'
+   and campaign.status <> 'closed'
+   and (campaign.ends_at is null or campaign.ends_at > clock_timestamp())
+   and membership.active and membership.migration_hold_reason is null
+   and staff.active and account.status = 'active'
+   and exists (select 1 from auth.account_roles assignment
+                where assignment.membership_id = membership.id and assignment.scope_type = 'facility'
+                  and assignment.role_code = 'outreach_volunteer' and assignment.revoked_at is null)
+   and not exists (select 1 from outreach.campaign_members existing
+                    where existing.campaign_id = campaign.id and existing.membership_id = membership.id);
+```
+
+- **Busy.** 0191 needs a moment with no invitation being accepted and no campaign member or event being written. After
+  5 seconds it stops with its busy refusal (55P03), nothing applied; run the release again.
+- **`runtime-grants.sql` does not change:** 0191's functions are the owner's alone. No service changes, and today's
+  images work before and after it.
+- **Undo** (a migration, only if the owner signs it): 0191's header. The places already added stay.
