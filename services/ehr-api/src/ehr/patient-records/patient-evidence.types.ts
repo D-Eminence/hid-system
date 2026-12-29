@@ -54,6 +54,12 @@ export interface Evidence {
   quality: string; fields: Record<string, unknown>; content: string;
   origin: EvidenceOrigin;
   encounterId?:string;
+  /**
+   * ID-8b (staff chat only): the row is of a record merged into the open one,
+   * read through the merge link. Set by the server from the row itself and,
+   * like origin, kept out of the source's content and hash.
+   */
+  fromMergedRecord?: true;
 }
 export interface EvidenceBinding { kind: SourceKind; id: string; version: string; hash: string }
 export interface EvidenceReference extends EvidenceBinding {
@@ -61,6 +67,8 @@ export interface EvidenceReference extends EvidenceBinding {
   provenance: string; quality: string;
   /** Sent by this backend on every new answer's sources; absent on answers saved before. */
   origin?: EvidenceOrigin; originLabel?: string;
+  /** ID-8b (staff chat only): the source is of a record merged into the open one. */
+  fromMergedRecord?: true;
 }
 /**
  * Coverage gaps shown under an answer, in plain words. A Lab outage is recognised by isLabUnavailable,
@@ -69,6 +77,14 @@ export interface EvidenceReference extends EvidenceBinding {
 export const LAB_UNAVAILABLE = 'The lab service could not be reached, so lab results may be missing from this answer.';
 export const DOCUMENTS_UNAVAILABLE = 'Some documents could not be read right now, so what they say is not included.';
 export const PERMISSIONS_LIMITED = 'Some parts of this record are outside what you are allowed to read, so they are not included.';
+/**
+ * ID-8b (staff chat): the chat reads a merged record's notes, visits, orders,
+ * vitals, imports and lab results through the link, but not its documents or
+ * imported files.
+ */
+export const MERGED_DOCUMENTS_NOT_READ = 'Documents and files of a record merged into this one are not read here, so what they say is not included.';
+/** ID-8b: how a source of a record merged into the open one is described to the model. */
+export const MERGED_RECORD_LABEL = 'Recorded in another record of this patient that was merged into this one';
 export function isLabUnavailable(note: string): boolean {
   return note === LAB_UNAVAILABLE || note.startsWith('Laboratory service unavailable');
 }
@@ -79,8 +95,9 @@ function canonical(value: unknown): string {
   if (value && typeof value === 'object') return '{' + Object.keys(value).sort().map(k=>JSON.stringify(k)+':'+canonical((value as Record<string,unknown>)[k])).join(',') + '}';
   return JSON.stringify(value) ?? 'null';
 }
-export function evidence(source: Omit<Evidence,'hash'|'content'|'origin'> & { originHint?: OriginHint }): Evidence {
-  const {originHint,...rest}=source;
+export function evidence(source: Omit<Evidence,'hash'|'content'|'origin'|'fromMergedRecord'>
+  & { originHint?: OriginHint; fromMergedRecord?: boolean }): Evidence {
+  const {originHint,fromMergedRecord,...rest}=source;
   let input={...rest,title:rest.title.slice(0,500)};
   const {_encounterId,...fields}=input.fields;
   const encounterId=typeof _encounterId==='string'?_encounterId:input.encounterId;
@@ -88,7 +105,8 @@ export function evidence(source: Omit<Evidence,'hash'|'content'|'origin'> & { or
   const content=canonical({title:input.title,recordedAt:input.recordedAt,effectiveAt:input.effectiveAt,
     provenance:input.provenance,quality:input.quality,fields:input.fields});
   return {...input,content,origin:evidenceOrigin(input.kind,originHint),
-    hash:createHash('sha256').update(canonical({content,encounterId:encounterId??null})).digest('hex')};
+    hash:createHash('sha256').update(canonical({content,encounterId:encounterId??null})).digest('hex'),
+    ...(fromMergedRecord===true?{fromMergedRecord:true as const}:{})};
 }
 export function evidenceKey(s: Pick<EvidenceBinding,'kind'|'id'>) { return `${s.kind}:${s.id}`; }
 export function binding(s: Evidence): EvidenceBinding { return {kind:s.kind,id:s.id,version:s.version,hash:s.hash}; }

@@ -3,7 +3,7 @@ import { STAFF_ATTACHMENT_TEXT_QUERY, STAFF_EVIDENCE_QUERY, StaffEvidenceService
 import { PATIENT_EVIDENCE_QUERY } from './patient-evidence.query';
 import { attachmentTextQuery } from './patient-attachment-text.service';
 import { STAFF_SOURCE_PERMISSIONS, type StaffChatScope } from './staff-chat-scope.service';
-import { LAB_UNAVAILABLE, binding, type SourceKind } from './patient-evidence.types';
+import { LAB_UNAVAILABLE, MERGED_DOCUMENTS_NOT_READ, binding, type SourceKind } from './patient-evidence.types';
 import { DomainProblem } from '../../common/problem';
 const patientId='11111111-1111-4111-8111-111111111111',sourceId='22222222-2222-4222-8222-222222222222';
 function setup() {
@@ -21,9 +21,10 @@ function setup() {
   const request={correlationId:'synthetic-staff-evidence'} as never;
   return {service,scope,request,row,query,authorize,permissions,documents,lab,identity};
 }
+const evidenceCall=(query:jest.Mock)=>query.mock.calls.find(call=>call[0]===STAFF_EVIDENCE_QUERY)!;
 it('supplies the explicit patient and allowed kinds in SQL, without querying documents, profile or Lab when permission is missing',async()=>{
   const s=setup(),snapshot=await s.service.bind(s.scope).snapshot(s.request);
-  expect(s.query.mock.calls[0]![1]).toEqual([patientId,'','',['note','import','import_version','health_profile']]);
+  expect(evidenceCall(s.query)[1]).toEqual([patientId,'','',['note','import','import_version','health_profile']]);
   expect(snapshot.records[0]).toMatchObject({id:sourceId,kind:'note'});expect(snapshot.coverage.complete).toBe(false);
   expect(s.documents.read).not.toHaveBeenCalled();expect(s.lab.staffReleasedResults).not.toHaveBeenCalled();expect(s.identity.staffPatientProfile).not.toHaveBeenCalled();
 });
@@ -79,12 +80,18 @@ describe('staff queries are pinned (golden)',()=>{
   // error are left out and the status columns stay out of the fields (was
   // fd73cd5d42d12fb4f1faa20cc4f22851aed5eda132c87d614cfb1a02c48b250f and
   // 0621ed428f74b62604eb2566a1654a19cf41bdee0d33330a8ad5eb52e1d53bd5).
-  it('keeps the staff evidence query exactly as it was, plus patient_id in the final select',()=>{
-    expect(sha(STAFF_EVIDENCE_QUERY.replace(',origin_hint,patient_id from sources',',origin_hint from sources')))
+  // ID-8b (F8) changed its patient filter on purpose, to the chart's record ids; with that one filter
+  // put back, the query is the one pinned here.
+  const linkedFilter='where patient_id = any((select identity.patient_record_ids($1::uuid))::uuid[]) and kind=any($4::text[]) and (kind';
+  const unlinked=(query:string)=>query.replace(linkedFilter,'where patient_id=$1 and kind=any($4::text[]) and (kind');
+  it('keeps the staff evidence query exactly as it was, plus patient_id in the final select and the link filter',()=>{
+    expect(STAFF_EVIDENCE_QUERY).toContain(linkedFilter);
+    expect(STAFF_EVIDENCE_QUERY.split('identity.patient_record_ids(')).toHaveLength(2);
+    expect(sha(unlinked(STAFF_EVIDENCE_QUERY).replace(',origin_hint,patient_id from sources',',origin_hint from sources')))
       .toBe('b15ada065bb22c1564484a2ca6bc993da04bd24eec626c75d6ccf81be681bffc');
-    expect(sha(STAFF_EVIDENCE_QUERY)).toBe('3ad9ad00df95e2bb36267cafecfc20cefde2d46f364b1519a935d9012c0a7a6c');
-    expect(STAFF_EVIDENCE_QUERY).toContain('where patient_id=$1 and kind=any($4::text[]) and (kind');
+    expect(sha(unlinked(STAFF_EVIDENCE_QUERY))).toBe('3ad9ad00df95e2bb36267cafecfc20cefde2d46f364b1519a935d9012c0a7a6c');
     expect(STAFF_EVIDENCE_QUERY).not.toBe(PATIENT_EVIDENCE_QUERY);
+    expect(PATIENT_EVIDENCE_QUERY).not.toContain('patient_record_ids');
   });
   it('keeps the staff document query byte-identical, with every classification and file names',()=>{
     expect(STAFF_ATTACHMENT_TEXT_QUERY).toBe(attachmentTextQuery('staff'));
@@ -95,7 +102,7 @@ describe('staff queries are pinned (golden)',()=>{
 it('sends the staff document query and the staff evidence query to the database',async()=>{
   const s=setup();s.permissions.push('ehr.document.read');
   await s.service.bind(s.scope).snapshot(s.request);
-  expect(s.query.mock.calls[0]![0]).toBe(STAFF_EVIDENCE_QUERY);
+  expect(evidenceCall(s.query)[0]).toBe(STAFF_EVIDENCE_QUERY);
   expect((s.documents.read.mock.calls[0]![3] as {query:string}).query).toBe(STAFF_ATTACHMENT_TEXT_QUERY);
 });
 describe('one patient per chat',()=>{
@@ -147,4 +154,60 @@ it('applies no patient-chat policy: staff keeps refuted diagnoses with notes, ca
   expect(by('prescription')).toMatchObject({quality:'cancelled',fields:{status:'cancelled',instructions:'Synthetic instructions'}});
   expect(by('investigation').fields).toMatchObject({information:'Synthetic request reason',priority:'urgent'});
   expect(by('profile')).toMatchObject({title:'Patient profile',fields:{firstName:'Ngozi',lastName:'Eze',fullName:'Ngozi Eze',dateOfBirth:'1990-04-12',gender:'female'}});
+});
+
+describe('ID-8b, F8 (MR-CHAT-1): the staff chat reads a record merged into the open one, and says so', () => {
+  const linkedId='33333333-3333-4333-8333-333333333333',strangerId='44444444-4444-4444-8444-444444444444';
+  const fixed={...setup().row,recorded_at:new Date('2026-11-18T08:00:00Z')};
+  function linked(rows:Record<string,unknown>[]) {
+    const s=setup();
+    s.query.mockImplementation(async(sql:string)=>({rows:sql.includes('as "sourcePatientIds"')?[{sourcePatientIds:[linkedId]}]:rows}));
+    return s;
+  }
+  it('keeps the linked record\'s rows, marks them fromMergedRecord outside content and hash, and audits them',async()=>{
+    const s=linked([{...fixed,id:sourceId},{...fixed,id:linkedId,kind:'note',patient_id:linkedId}]);
+    const audit={recordWithClient:jest.fn()};
+    const service=new StaffEvidenceService(s.documents as never,s.lab as never,audit as never,s.identity as never);
+    const snapshot=await service.bind(s.scope).snapshot(s.request);
+    expect(snapshot.records.map(r=>[r.id,r.fromMergedRecord??false])).toEqual([[sourceId,false],[linkedId,true]]);
+    // The same row of the chart patient's own record would have the same content and hash.
+    const own=snapshot.records[1]!,plain=(await new StaffEvidenceService(s.documents as never,s.lab as never,audit as never,
+      s.identity as never).bind(setupScopeWith([{...fixed,id:linkedId}])).snapshot(s.request)).records[0]!;
+    expect([own.content,own.hash]).toEqual([plain.content,plain.hash]);
+    expect(audit.recordWithClient).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({
+      action:'ehr.staff.chat.evidence.read',patientId,details:{recordCount:2,complete:true,viaMerge:true,sourcePatientIds:[linkedId]}}));
+  });
+  it('sends the evidence query through the chart\'s record ids, binding the open patient once',async()=>{
+    const s=linked([]);await s.service.bind(s.scope).snapshot(s.request);
+    const call=s.query.mock.calls.find(c=>c[0]===STAFF_EVIDENCE_QUERY)!;
+    expect(call[0]).toContain('patient_id = any((select identity.patient_record_ids($1::uuid))::uuid[])');
+    expect(call[1][0]).toBe(patientId);
+  });
+  it('refuses the whole read for a row of a patient outside the chart\'s records',async()=>{
+    const s=linked([{...fixed,patient_id:strangerId}]);
+    await expect(s.service.bind(s.scope).snapshot(s.request)).rejects.toMatchObject({status:403,code:'CHAT_ACCESS_DENIED'});
+  });
+  it('keeps coverage truthful: with a linked record, its documents are not read and the answer says so',async()=>{
+    const s=linked([]);s.permissions.push('ehr.document.read');
+    s.documents.read.mockResolvedValue({records:[],pending:0,complete:true});
+    const snapshot=await s.service.bind(s.scope).snapshot(s.request);
+    expect(snapshot.coverage.unavailable).toContain(MERGED_DOCUMENTS_NOT_READ);
+    expect(snapshot.coverage.complete).toBe(false);
+    // Without a linked record, nothing is added.
+    const own=setup();own.permissions.push('ehr.document.read');own.query.mockResolvedValue({rows:[]});
+    own.documents.read.mockResolvedValue({records:[],pending:0,complete:true});
+    expect((await own.service.bind(own.scope).snapshot(own.request)).coverage.unavailable).not.toContain(MERGED_DOCUMENTS_NOT_READ);
+  });
+  it('marks a lab result lab-api read through the link',async()=>{
+    const s=linked([]);s.permissions.push('lab.result.released.read');
+    s.lab.staffReleasedResults.mockResolvedValue({records:[{id:linkedId,version:'1',title:'Fictional haemoglobin',
+      recordedAt:new Date().toISOString(),effectiveAt:null,fields:{numericValue:'12.5'},fromMergedRecord:true}],nextCursor:null} as never);
+    const snapshot=await s.service.bind(s.scope).snapshot(s.request);
+    expect(snapshot.records.find(r=>r.kind==='lab_result')).toMatchObject({id:linkedId,fromMergedRecord:true});
+  });
+  /** A scope over a client answering the evidence query with these rows and no linked record. */
+  function setupScopeWith(rows:Record<string,unknown>[]) {
+    const s=setup();s.query.mockImplementation(async(sql:string)=>({rows:sql.includes('as "sourcePatientIds"')?[]:rows}));
+    return s.scope;
+  }
 });
