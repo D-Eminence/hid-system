@@ -15417,8 +15417,14 @@ names the patient only while the referral is open.
   not the patient, and call a bill with no patient a counter sale only when `patientWithheld` is `false`. The bills with
   no patient come in one group, which is never split over pages: it comes whole on the page where the oldest of them puts
   it (the groups are listed by their oldest open bill, 25 a page). That is not always page 1, so do not look for it there
-  only. However many they are (about 280 bytes a bill), they come together, so a page should not show them all at once. As since 0159, `bills`, `dueKobo` and `oldestDays` can be `null` for a patient whose last open bill is
-  paid while the list is read; a page should leave that patient out.
+  only. However many they are (about 280 bytes a bill), they come together, so a page should not show them all at once.
+  ehr-api now reads the whole list in one snapshot (`REPEATABLE READ`, this route only), so this image never answers `null`
+  there. An older image still can, as since 0159: `bills`, `dueKobo` and `oldestDays` are then `null` for a patient whose
+  last open bill is paid while the list is read, so a page should still leave such a patient out.
+  **Release order: this image needs the repeat of hid-system#486 in ehr-api's `database.service.ts` (up to three attempts
+  for `REPEATABLE READ`) and may not be released before it.** Without it, a read during which the facility's, the
+  member's or a listed patient's record is locked and changed is cancelled by the database (40001) and answers 503
+  `BILLING_UNAVAILABLE`; the read can be sent again, and does nothing outside the database.
 - **Free text stays (tell staff).** Text that staff typed on the bill (a line's note, a transfer's reference, a paper
   receipt number) is answered as typed after the referral closes too. So staff must not type a patient's name there.
 - **What staff must know (as built).** Three cases need a person:
@@ -15470,7 +15476,8 @@ through 0162's dispensing hook, held until the pharmacist, who names the HMO pay
 medicine's own line), `services/ehr-api/scripts/dry-run-attempts.test.mjs` (its busy refusals and header undo, and
 that the 0182 and 0183 suites take it out with its own edits),
 `services/ehr-api/scripts/billing-referred-tests-one-transaction.test.mjs`
-(plain `psql -f` leaves nothing; against a disposable server) and ehr-api `src/commercial/commercial-referred.spec.ts`.
+(plain `psql -f` leaves nothing; against a disposable server) and ehr-api `src/commercial/commercial-referred.spec.ts` and
+`commercial-isolation.spec.ts` (outstanding alone asks for one snapshot).
 
 ## ED-1. Emergency department board and triage (Release D, migrations 0163 and 0164, renumbered from 0168 and 0169; not live until signed)
 

@@ -372,11 +372,17 @@ export class CommercialController {
   }
 
   // 5. Outstanding and HMO receivables.
+  /**
+   * Read in one snapshot: commercial.outstanding takes several statements (which bills withhold their patient, the
+   * groups, then their bills), and a payment taken or cancelled in between must not make them disagree. The audit rows it
+   * writes can make PostgreSQL cancel such a read (40001: a row their keys name was locked and changed meanwhile), so
+   * withTransaction has to run REPEATABLE READ again. It may: the read does nothing outside the database.
+   */
   @Get('outstanding')
   outstanding(@Req() request: HidRequest, @Query() query: QueryValues) {
     return this.call(billingContext(request, true), { action: 'commercial.outstanding.read',
       code: 'billing.report.read', resourceType: 'bill', sql: 'select commercial.outstanding($1, $2) as answer',
-      values: [whole(query, 'olderThanDays', 0, 365) ?? 0, page(query)] });
+      values: [whole(query, 'olderThanDays', 0, 365) ?? 0, page(query)], isolationLevel: 'REPEATABLE READ' });
   }
 
   @Get('hmo-receivables')
