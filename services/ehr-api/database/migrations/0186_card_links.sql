@@ -167,7 +167,11 @@
 --       erases, and applies retention, the hint also in the patient's
 --       notices), claim_card_share_emails (with whether the link itself was
 --       emailed, for E8's wording), record_card_share_email_outcome. The
---       notice of a new link (E8) is a security notice: it goes to the
+--       notice of a new link (E8) is claimed 30 seconds after the link is made
+--       at the earliest: by then the link's own email, sent at once with a
+--       timeout of 5 seconds, was accepted or refused. The claim reads that
+--       outcome from the link itself, so a refusal recorded meanwhile makes it
+--       the notice that the card was not sent. It is a security notice: it goes to the
 --       login's verified email whatever the notification settings say; the
 --       first-open one (E7) follows them, as 0063 reads them;
 --    d. EHR: ehr.card_share_read_context (the read policies' test) and
@@ -1094,7 +1098,9 @@ as $$
     end
 $$;
 
--- An email to the patient, when they have an address for it.
+-- An email to the patient, when they have an address for it. The notice of an open is due at once; that of a new link
+-- 30 seconds later, when the outcome of the link's own email is known: claim_card_share_emails reads it then, so
+-- nobody is told that a link works whose email was refused in the meantime.
 create function identity.queue_card_share_patient_email(requested_share identity.card_shares, requested_kind text)
 returns void
 language plpgsql security definer
@@ -1105,7 +1111,8 @@ begin
   insert into identity.card_share_patient_emails (id, share_id, patient_id, kind, notice_day, occurred_at, email_status,
     next_attempt_at)
   values (gen_random_uuid(), requested_share.id, requested_share.patient_id, requested_kind,
-    (clock_timestamp() at time zone 'Africa/Lagos')::date, clock_timestamp(), 'pending', clock_timestamp())
+    (clock_timestamp() at time zone 'Africa/Lagos')::date, clock_timestamp(), 'pending',
+    clock_timestamp() + case requested_kind when 'created' then interval '30 seconds' else interval '0' end)
   on conflict (share_id, kind, notice_day) do nothing;
 end
 $$;
@@ -1955,7 +1962,8 @@ begin
            lease_expires_at = clock_timestamp() + make_interval(secs => requested_lease_seconds),
            attempt_count = attempt_count + 1, updated_at = clock_timestamp(), row_version = row_version + 1
      where id = email.id;
-    -- link_emailed: whether the link itself went out (sent, or not yet known); E8 is worded by it (review F6).
+    -- link_emailed: whether the link itself went out (sent, or not yet known), as the link says now; E8 is worded by
+    -- it (review F6).
     return query select email.id, email.kind, recipient_value, share.reference::text, share.recipient_hint,
       email.occurred_at, share.expires_at, email.attempt_count + 1, share.delivery_outcome in ('pending', 'sent');
     leased := leased + 1;

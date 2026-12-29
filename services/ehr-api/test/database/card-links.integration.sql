@@ -64,7 +64,9 @@
 --      request digest 12 months after the end, the hint also from the
 --      patient's notices;
 --      patient emails claim (saying whether the link was emailed), lease,
---      retry and record, the new-link one also with notifications off; the
+--      retry and record, the new-link one also with notifications off and
+--      not before 30 seconds have passed, when it says if the link's own
+--      email was refused meanwhile; the
 --      receiver's and sweeper's commands need the system actor and a
 --      correlation id; account deletion ends and anonymises at once (the
 --      notices too) and suppresses emails;
@@ -870,8 +872,10 @@ begin
                        and entry->>'actorKind' = 'system') then
     raise exception 'Activity of a refused email: %', logged;
   end if;
-  -- The new-link email says whether each link went out.
+  -- The new-link email says whether each link went out, 30 seconds after the link was made.
   update identity.patients set notifications_enabled = false where id = 'e8b10000-0000-4000-8000-000000000002';
+  update identity.card_share_patient_emails set next_attempt_at = next_attempt_at - interval '30 seconds'
+   where kind = 'created' and email_status = 'pending';
   set local role hid_identity_api_runtime;
   perform pg_temp.as_system('e8-wait-claim-1');
   select string_agg(format('%s:%s:%s', claim.recipient_hint, claim.link_emailed, claim.recipient), ','
@@ -953,6 +957,73 @@ begin
   end if;
 end $$;
 rollback to savepoint e8_waiting;
+
+-- The notice of a new link waits 30 seconds, that of an open doesn't. Three links whose own email is on its way: until
+-- then no notice of them is claimed; meanwhile one email is accepted, one refused for good and one still unknown, and
+-- the notices, due now, say so: the refused one that its link was not emailed. Undone after.
+savepoint e8_notice;
+set local session_replication_role = replica;
+update identity.card_shares set created_at = created_at - interval '3 days', expires_at = expires_at - interval '3 days'
+ where patient_id = 'e8b10000-0000-4000-8000-000000000002';
+update identity.card_share_patient_emails set email_status = 'delivered' where email_status = 'pending';
+set local session_replication_role = origin;
+-- The notices a worker claims, as 'the link's last digit/kind/link emailed'.
+create function pg_temp.notices(worker text) returns text language plpgsql as $$
+declare answer text;
+begin
+  set local role hid_identity_api_runtime;
+  perform pg_temp.as_system('e8-notice-0001');
+  select string_agg(format('%s/%s/%s', claim.reference, claim.kind, claim.link_emailed), ',') into answer
+    from identity.claim_card_share_emails(worker, 50, 60) claim;
+  reset role;
+  return (select string_agg(right(share.id::text, 1) || '/' || split_part(item, '/', 2) || '/' || split_part(item, '/', 3), ','
+              order by share.id, item)
+            from regexp_split_to_table(answer, ',') item
+            join identity.card_shares share on share.reference = split_part(item, '/', 1));
+end $$;
+do $$
+declare
+  answer text;
+  n integer;
+begin
+  set local role hid_identity_api_runtime;
+  for n in 1..3 loop
+    answer := pg_temp.send(2, ('e8590000-0000-4000-8000-00000000000' || n)::uuid, 'notice' || n || '@example.com', 'no' || n,
+      'card', 'e8-idem-notice0000' || n, 'no' || n, null);
+    if answer not like 'created|%||true|false' then raise exception 'Link % whose email is on its way: %', n, answer; end if;
+  end loop;
+  -- The receiver of the first opens it at once.
+  if pg_temp.ask('no1', 'e8690000-0000-4000-8000-000000000001', '121212', 'browser-no') <> 'issued|'
+     or pg_temp.open('no1', '121212', 'browser-no', 'e8790000-0000-4000-8000-000000000001', 'no1') not like 'opened|%' then
+    raise exception 'The first link is opened at once';
+  end if;
+  reset role;
+  if exists (select 1 from identity.card_share_patient_emails email where email.share_id::text like 'e8590000-%'
+              and (email.next_attempt_at - email.occurred_at < case email.kind when 'created' then interval '30 seconds'
+                     else interval '0' end
+                or email.next_attempt_at - email.occurred_at > case email.kind when 'created' then interval '31 seconds'
+                     else interval '1 second' end))
+     or (select count(*) from identity.card_share_patient_emails where share_id::text like 'e8590000-%') <> 4 then
+    raise exception 'When the notices are due';
+  end if;
+  answer := pg_temp.notices('e8-worker-n1');
+  if answer is distinct from '1/opened/t' then raise exception 'Claimed at once: %', answer; end if;
+  set local role hid_identity_api_runtime;
+  perform pg_temp.delivered(2, 'e8590000-0000-4000-8000-000000000001', 'accepted'),
+    pg_temp.delivered(2, 'e8590000-0000-4000-8000-000000000002', 'definitive_failure'),
+    pg_temp.delivered(2, 'e8590000-0000-4000-8000-000000000003', 'unknown');
+  reset role;
+  update identity.card_share_patient_emails set next_attempt_at = next_attempt_at - interval '25 seconds'
+   where kind = 'created' and share_id::text like 'e8590000-%';
+  if pg_temp.notices('e8-worker-n2') is not null then raise exception 'Claimed after 25 seconds'; end if;
+  update identity.card_share_patient_emails set next_attempt_at = next_attempt_at - interval '5 seconds'
+   where kind = 'created' and share_id::text like 'e8590000-%';
+  answer := pg_temp.notices('e8-worker-n3');
+  if answer is distinct from '1/created/t,2/created/f,3/created/t' then
+    raise exception 'The notices after 30 seconds: %', answer;
+  end if;
+end $$;
+rollback to savepoint e8_notice;
 
 -- 3 and 4. Codes and verify on link 2 (t2).
 set local role hid_identity_api_runtime;
@@ -2206,6 +2277,9 @@ update identity.card_share_views set created_at = created_at - interval '29 days
  where id = 'e8730000-0000-4000-8000-000000000002';
 update identity.card_share_codes set created_at = created_at - interval '29 days', expires_at = expires_at - interval '29 days'
  where id = 'e8630000-0000-4000-8000-000000000002';
+-- Every new link's notice is due: the 30 seconds are over.
+update identity.card_share_patient_emails set next_attempt_at = next_attempt_at - interval '30 seconds'
+ where kind = 'created' and email_status = 'pending';
 set local session_replication_role = origin;
 set local role hid_identity_api_runtime;
 do $$

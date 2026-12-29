@@ -30,7 +30,8 @@ interface ClaimedEmail {
 export interface CardLinkEmailSummary { claimed: number; delivered: number; retried: number; failed: number }
 
 /**
- * The patient's card-link emails (0186): E8 on every new link and E7 on the
+ * The patient's card-link emails (0186): E8 on every new link (due 30 seconds
+ * after it, once the link's own email was accepted or refused) and E7 on the
  * first open of each link each Lagos day, queued by the database and claimed
  * here under a lease (system:auth, SKIP LOCKED, the recipient checked again
  * by 0063's rule). No health data; logs counts only. Nothing is claimed
