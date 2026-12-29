@@ -15252,13 +15252,14 @@ counter sale's bill and the receipt's `bill`, all `commercial.bill_json`) gains
   `{ "kind": "patient" }`, `{ "kind": "referring_facility", "facilityId"
   (optional, must match) }` or `{ "kind": "hmo", "hmoId", "reference" }`, with
   `expectedVersion`. Answers the bill (200). 400 `VALIDATION_FAILED` (`field:
-  payer`) for any other key or shape; 404 `HMO_NOT_FOUND` (not one of this
+  payer`) for any other key or shape, and for an HMO reference of white space only (spaces, tabs, line breaks); 404 `HMO_NOT_FOUND` (not one of this
   facility's active HMOs; "This was not found at this facility."); 409
   `PAYER_NOT_REFERRED`; 409 `PAYER_LOCKED` ("Money was recorded on this bill, so
   who pays it cannot change now.") once any payment of any method and status (a
   waiver, a voided one) is on the bill (an HMO cover, live or cancelled, is not
   money paid and prints no receipt, so it locks nothing: the HMO's approval can
-  be recorded first and that HMO named after); 409 `BILL_VOID`; 404
+  be recorded first and that HMO named after); 409 `BILL_VOID` (a voided bill,
+  and one that is void because every line was taken off); 404
   `BILL_NOT_FOUND`; 412 `VERSION_CONFLICT`. The same payer again writes
   nothing. Each change writes one audit row, `commercial.bill.payer-set` (the
   kinds from and to, the facility's or HMO's id, never the reference); that row
@@ -15285,7 +15286,12 @@ counter sale's bill and the receipt's `bill`, all `commercial.bill_json`) gains
 - ehr-api: on a schema without 0183 the payer route, and `POST
   /commercial/bills` with a payer, answer 503 `BILLING_UNAVAILABLE`; the latter
   checks for the payer command in the same transaction before making the bill,
-  so a payer is never dropped by 0159's `bill_create`. pharmacy-api, lab-api and
+  so a payer is never dropped by 0159's `bill_create`. An older ehr-api image on
+  this schema answers 404 to the payer route and 503 to the refusals it does not
+  know (`PAYER_NOT_REFERRED`, `PAYER_LOCKED`, `PAYER_DIFFERS`, and 0184's two), but
+  passes the `payer` of a new bill on. So the website's payer choice, and its
+  "Take payment" on a referred test, go back before that image does (runbook,
+  "Before 0183"). pharmacy-api, lab-api and
   `@hid/api-client` do not change (they pass the bill through or do not call
   billing); the website shows the payer when it reads one, and Lekan's screens
   choose it.
@@ -15306,11 +15312,12 @@ counter sale's bill and the receipt's `bill`, all `commercial.bill_json`) gains
   `billing.bill.create`, so it refuses after 0183; its suite puts 0183's bodies
   back before it runs 0182 as written. The runbook's "Before 0183" has the
   pre-sign count and the release.
-Tests: `services/ehr-api/database/tests/billing-payer.integration.sql` (107
+Tests: `services/ehr-api/database/tests/billing-payer.integration.sql` (115
 cases), `runtime-roles.integration.sql` (the payer command's grants),
 `services/ehr-api/scripts/dry-run-attempts.test.mjs` (its busy refusals and
 header undo), `services/ehr-api/scripts/billing-payer-one-transaction.test.mjs`
-(plain `psql -f` leaves nothing; against a disposable server) and ehr-api
+(plain `psql -f` leaves nothing, and the undo refuses at once while a facility is
+being read; against a disposable server) and ehr-api
 `src/commercial/commercial-payer.spec.ts`.
 
 **0184: referred tests (Billing 2c, the referred-test functions; owner answers 1, 2 and 6 of 4 December 2026, #258
@@ -15404,6 +15411,17 @@ names the patient only while the referral is open.
   bill). Every field it had stays as it was, and the sums still count every open bill whoever pays it, so a page that
   reads neither new field shows what it showed. A page that says "Patients who owe" should show the payer where it is
   not the patient, and call a bill with no patient a counter sale only when `patientWithheld` is `false`.
+- **Free text stays (tell staff).** Text that staff typed on the bill (a line's note, a transfer's reference, a paper
+  receipt number) is answered as typed after the referral closes too. So staff must not type a patient's name there.
+- **What staff must know (as built).** Three cases need a person:
+  - A referred test the laboratory cannot do, or reported for the wrong patient: its charge stays due (on a "Referred
+    patient" bill once the referral closes), and sending the test again makes a second charge. Only an administrator or a
+    billing officer can take the first one off. The lab's screen should say so, with the bill number.
+  - A referred test on a visit's bill: the payer must be named before the first payment on that bill, the check-in
+    charge included. After it the payer is locked (409 `PAYER_LOCKED`), the patient is shown as owing the test, and only
+    an HMO's cover can still be recorded.
+  - The referring facility stays the payer after its last test is taken off the bill. Whether the payer should then go
+    back to the patient, or the screen should warn, is an open question for the owner.
 - **A lab work item as a manual bill's basis.** `POST /commercial/bills` with `"source": "lab"` and `"patient": {
   "labWorkItemId": "…" }` (`billing.bill.create`: lab staff after 0182, the front desk, cashiers, billing officers):
   this facility's own lab work item, or one referred here while its referral is open. The test goes on the bill the
@@ -15437,7 +15455,7 @@ names the patient only while the referral is open.
   (a few tens of milliseconds; only DDL on them waits) and refuses busy after 5 seconds, nothing applied. It ships after
   0181, 0182 and 0183; 0183's and 0182's suites take it out first (with its own edits) before they run their files as
   written. The runbook's "Before 0184" has the pre-sign count and the release.
-Tests: `services/ehr-api/database/tests/billing-referred-tests.integration.sql` (102 cases),
+Tests: `services/ehr-api/database/tests/billing-referred-tests.integration.sql` (108 cases),
 `services/ehr-api/test/database/patient-billing.integration.sql` (section 10, four cases: a medicine an HMO pays,
 through 0162's dispensing hook, held until the pharmacist, who names the HMO payer, records its cover on the
 medicine's own line), `services/ehr-api/scripts/dry-run-attempts.test.mjs` (its busy refusals and header undo, and
