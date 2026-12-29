@@ -429,6 +429,50 @@ describe('EHR-C4 chart summary: consent', () => {
         progress.lab]) expect(call).not.toHaveBeenCalled();
     }
   });
+
+  it('answers only what the last attempt read when PostgreSQL has the transaction run again', async () => {
+    jest.useFakeTimers({ now: new Date('2026-11-24T10:00:00Z'), doNotFake: ['nextTick', 'setImmediate'] });
+    try {
+      const summary = { ...labRoute, kind: 'prescription', effectiveState: 'completed', completedAt: '2026-11-18T12:00:00Z' };
+      const slowRoute = (_patient: string, ids: readonly string[]) => {
+        jest.setSystemTime(Date.now() + 1_600);
+        jest.advanceTimersByTime(1_600);
+        return ids.map((id) => ({ order_id: id, summary }));
+      };
+      const named = { ...result(prescriptionId, '2026-11-18T10:00:00Z'), sourceEhrOrderId: labRequestId, sourceEncounterId: encounterId };
+      const results = async () => ({ ...newestPage, records: [named] });
+      // The attempt that is cancelled reads a linked record, a dispensing taken back, the open request as one in error and
+      // older counts, and its route reads use up their three seconds. Then all of that is changed.
+      const first = (): Setup => ({ results, sourcePatientIds: [diagnosisId], requestsInError: [{ id: labRequestId }],
+        rows: { labRequests: [], problems: [problem, problem] }, medicineRoutes: slowRoute, routes: slowRoute,
+        imported: { readable: false, found: 9, newestAt: oldRecordAt },
+        reports: (patient, ids) => { slowRoute(patient, ids); return ids.map((id) => ({ order_id: id,
+          reports: [dispensingReport('a', 'dispensed'), dispensingReport('a', 'reversed')] })); } });
+      const last = (): Setup => ({ results, sourcePatientIds: [], requestsInError: [], imported: undefined, reports: undefined,
+        rows: { labRequests: [labRequest], problems: [problem] }, routes: () => [{ order_id: labRequestId, summary: labRoute }],
+        medicineRoutes: () => [{ order_id: prescriptionId, summary: { ...summary, effectiveState: 'sent', completedAt: null } }] });
+      const alone = setup(last());
+      const expected = await alone.service.read(contextFor(ROLES.doctor!), patientId);
+      expect(expected.sections.recentResults!.items[0]).toMatchObject({ labRequestId, encounterId });
+      const options = first();
+      const { service, database, audit, identity } = setup(options);
+      const attempt = database.withTransaction.getMockImplementation()!;
+      database.withTransaction.mockImplementation(async (context, operation) => {
+        await attempt(context, operation);
+        const { rows, ...others } = last();
+        Object.assign(options, others);
+        Object.assign(options.rows!, rows);
+        return attempt(context, operation);
+      });
+      expect(await service.read(contextFor(ROLES.doctor!), patientId)).toEqual(expected);
+      const rows = audit.recordWithClient.mock.calls.map((call) => (call as unknown[])[1] as { details: unknown });
+      expect(rows).toHaveLength(2);
+      expect(rows[0]!.details).toMatchObject({ viaMerge: true, sourcePatientIds: [diagnosisId] });
+      expect(rows[1]).toEqual((alone.audit.recordWithClient.mock.calls[0] as unknown[])[1]);
+      // Identity is asked once, and the row policies in each attempt.
+      expect(identity.authorize).toHaveBeenCalledTimes(1);
+    } finally { jest.useRealTimers(); }
+  });
 });
 
 describe('EHR-C4 chart summary: other services down', () => {
@@ -1163,12 +1207,12 @@ describe('Chart summary: the lab request and visit that a result answers', () =>
       expect(JSON.stringify((audit.recordWithClient.mock.calls[0] as unknown[])[1])).not.toContain(at(103));
     });
 
-    it('goes before the ids when the request was marked while the chart was read', async () => {
+    it('goes before the ids, should the chart hold the same request as an open one too', async () => {
       const open = { ...labRequest, id: at(103), encounterId: at(203) };
       const { items, queries } = await read([named(1)], { ...inError, rows: { labRequests: [open] } });
       expect(items[0]).toMatchObject({ requestInError: true });
       expect(items[0]).not.toHaveProperty('labRequestId');
-      // So they are asked last of what the chart reads itself.
+      // The last of the chart's own reads.
       expect(queries.at(-1)!.sql).toBe(ownRecordOnly(RESULT_REQUESTS_IN_ERROR_SQL));
     });
 

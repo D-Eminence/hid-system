@@ -508,8 +508,9 @@ export class ChartSummaryService {
       }
     }
 
-    // One consent check and one audit row (ehr.chart-summary.read), as every EHR read; a refusal
-    // is 403 CONSENT_REQUIRED, audited as denied, and reads nothing. Counts only, never values.
+    // One consent check and one audit row (ehr.chart-summary.read), as every EHR read. A refusal by Identity is 403
+    // CONSENT_REQUIRED, audited as denied; one by the row policies, asked again inside the transaction, is the same 403,
+    // in the request's own failure row. Neither reads any of the chart. Counts only, never values.
     // ID-8b: a read that reached a linked record adds viaMerge and the linked records' ids.
     const { sections: local, sourcePatientIds, routeReturns, resultRequests } = await this.repository.run(
       context, patientId, 'read_records',
@@ -522,7 +523,9 @@ export class ChartSummaryService {
           ...mergedReadDetails(value.sourcePatientIds.map((id) => ({ patientId: id })), patientId) } };
       },
       undefined,
-      // Every list is of one moment: access that ends, or a merge that is undone, between two of them empties none.
+      // Every list is of one moment: access that ends, or a merge that is undone, between two of them empties none. When
+      // PostgreSQL cancels it, because a row that the audit row refers to was changed meanwhile, all of it is run again:
+      // each attempt asks for the access and reads every list anew, with the whole time for the route reads.
       { isolationLevel: 'REPEATABLE READ' },
     );
     const mergedRecords: MergedRecords = sourcePatientIds.length > 0
