@@ -16836,10 +16836,35 @@ When a checked version is released:
 | the person who entered it | anyone else who may release | on or off | accepted | 201 |
 
 This refusal comes after 0077's (not the current version, no exact valid
-check, marked entered in error), which keep their words, and a version
-already released stays refused as already released. It comes before the
-closed order route's `ORDER_ROUTE_CLOSED`. The refused release writes
-nothing, so a patient or a clinician sees no more than before it.
+check, marked entered in error), which keep their words. The refused release
+writes nothing, so a patient or a clinician sees no more than before it. Two
+other refusals of a release are as before 0179:
+
+- An order from another facility whose route is closed. The Lab API refuses
+  it before it writes the release: 409 `ORDER_ROUTE_CLOSED` to a member who
+  holds the patient's own consent, else 404 `LAB_RESULT_NOT_FOUND`. In the
+  database this rule is asked before the return trigger's
+  `ORDER_ROUTE_CLOSED`. So a caller meets
+  `LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED` only on an open route, or when
+  the route closes while the release is running.
+- A version already released, sent again with a new `Idempotency-Key`,
+  whoever sends it. The database's unique key refuses it (23505), and the Lab
+  API has no code for that: it answers 500 `INTERNAL_ERROR`, and the first
+  release stands.
+
+While a self-checked version waits for someone else, every read answers as it
+does for any checked version that waits:
+
+- A first version is in no released view (a clinician's history read answers
+  404 `LAB_RESULT_NOT_FOUND`), and the patient does not see it.
+- A correction of a released result leaves the earlier value, known to be
+  wrong, as what clinicians read until the correction is released. The
+  released views (`GET .../results/:resultId/history` and
+  `GET .../ehr-orders/:id/released-results`) answer it with
+  `correctionPending: true`. The chart's recent results and the staff chat
+  leave the result out. A facility that sent the order still reads the value
+  returned to it, with no mark that a correction waits. A patient who could
+  read the result is told "The lab is correcting this result.", with no value.
 
 Identity API (`X-Facility-ID`, CSRF for a cookie session; both routes run for
 `healthcare-operations` whatever `X-Purpose-Of-Use` says):
@@ -16947,11 +16972,15 @@ current revision has both `enteredByYou` and `checkedBySamePerson`: with
 `onePersonLab`, the release button as before; without it, the table's words
 for `LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED` and no release button. There
 is no separate field for it: whoever self-checked a version also entered it,
-so these three say it. The switch can change after the read, so the screen
-handles the 409 too. Where Admin Settings switches it off, say that results
-already checked by the person who entered them, and not released, then need
-someone else to release them. Result history shows "Checked by the same person" (and the
-reason for Lab staff) where `checkedBySamePerson`.
+so these three say it. The switch can change after the read, and someone else
+may have released the version since, so the screen handles the 409 too and,
+after any release that was refused or failed, reads the result again before it
+offers the release button. Where Admin Settings switches it off, say that
+results already checked by the person who entered them, and not released, then
+need someone else to release them, and that clinicians keep reading the
+earlier value of a result until its correction is released, so waiting
+corrections are released first. Result history shows "Checked by the same
+person" (and the reason for Lab staff) where `checkedBySamePerson`.
 
 Audit: `identity.facility.one-person-lab.on` / `.off` (database),
 `api.identity.facility-settings.read` and
@@ -16993,14 +17022,17 @@ through the new Identity API). The tables, rows and columns stay, and every
 image still reads self-checked versions; a Lab API rollback with the switch
 on answers a same-person check with today's 409, never a 500. From the
 switch-off a version that was self-checked and not released needs someone
-else to release it; released ones stay released. A place with nobody else
-releases what it means to release before it switches off, or switches on
-again. Today's Lab API does not know the release's refusal: rolled back to it
-with the switch off, it answers that one release 500 and releases nothing,
-and a second person's release works. The setter has no route until the new
-Identity API's image is live; in that window today's Lab API answers 409
-with the switch on, so no undo is needed. If one is, it is an owner-signed
-call. 0179 has no down migration.
+else to release it; released ones stay released. That includes a value whose
+correction waits: clinicians go on reading it, though it is known to be
+wrong, until someone else releases the correction. So waiting corrections are
+released first of all, before the switch-off. A place with nobody else
+releases everything it means to release before it switches off, or switches
+on again. Today's Lab API does not know the release's refusal: rolled back
+to it with the switch off, it answers that one release 500 and releases
+nothing, and a second person's release works. The setter has no route until
+the new Identity API's image is live; in that window today's Lab API answers
+409 with the switch on, so no undo is needed. If one is, it is an
+owner-signed call. 0179 has no down migration.
 
 Joined patient records (0175): a self-check is about who entered the version
 and what the facility's switch says, never about which patient record the
@@ -17023,7 +17055,9 @@ the flow above through identity-api and lab-api booted from their own code as
 their runtime roles (two-person refusals, the switch on with its audit row, a
 repeat 409, the lab scientist 403, the DETAIL's 409, a short reason's 400,
 the self-check recorded and audited with the setting, the doctor's released
-view, the switch off) and checks lab-api's readiness.
+view, the switch off, the self-checked correction refused to its author, what
+the doctor reads while it waits, and a second lab scientist's release) and
+checks lab-api's readiness.
 
 ## 0180. "Discussed with the patient" (owner decisions Q24, Q28 and Q31; migration 0180; not live until signed)
 
