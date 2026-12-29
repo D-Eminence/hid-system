@@ -56,7 +56,10 @@ export const STAFF_LAB_QUERY = `with chart as materialized (select ${chartRecord
  * stays as it is for the staff chat, which has no words for such a row.
  * It starts from the patient's own results (`mine`) and looks each one's
  * invalidation up by itself: every row read costs a consent check, and joined
- * in any other order they add up to more than the caller waits.
+ * in any other order they add up to more than the caller waits. They are
+ * sorted before the joins, so the read stops after one page of rows in place
+ * of checking every result of the patient for each page (`offset 0` keeps the
+ * sorted rows a step of their own).
  * `ehrOrder` is the EHR lab request and visit of the result's work item, for
  * the caller to check against its own rows. Work items have a stricter read
  * policy than results (lab.work_item_allows), so they are looked up row by row
@@ -83,7 +86,7 @@ export const STAFF_LAB_MARKED_QUERY = `with chart as materialized (select ${char
  r.patient_id::text as "patientId",r.patient_id<>(select chart.record_ids[1] from chart) as "fromMergedRecord",
  (select jsonb_build_object('id',w.source_ehr_order_id,'encounterId',w.source_encounter_id) from lab.work_items w
  where w.id=t.work_item_id and w.patient_id=r.patient_id and w.facility_id=r.facility_id and w.order_route_id is null) as "ehrOrder"
- from mine r
+ from (select mine.*,mine.id::text as at from mine order by mine.id::text offset 0) r
  join lateral(select x.id,x.result_version,x.released_at,x.verification_id from lab.result_releases x
  where x.result_id=r.id and x.patient_id=r.patient_id and x.facility_id=r.facility_id
  order by x.result_version desc limit 1) rel on true
@@ -96,7 +99,7 @@ export const STAFF_LAB_MARKED_QUERY = `with chart as materialized (select ${char
  join lab.specimens s on s.id=e.specimen_id and s.patient_id=r.patient_id and s.facility_id=r.facility_id
  where not (select exists(select 1 from lab.result_invalidations i
  where i.result_id=r.id and i.result_version=r.current_version and i.patient_id=r.patient_id))
- order by r.id::text limit 201`;
+ order by r.at limit 201`;
 
 /**
  * A row of STAFF_LAB_QUERY or STAFF_LAB_MARKED_QUERY (which alone has `ehrOrder`); `patientId` is read for the audit row
@@ -536,6 +539,8 @@ export class PatientResultsService {
     if(!decision.allowed||decision.breakGlass||decision.patientId!==patientId||decision.facilityId!==context.facilityId
       ||decision.membershipId!==context.membershipId) throw new DomainProblem(403,'PATIENT_ACCESS_DENIED','Patient access is not authorized');
     return this.database.withTransaction(context,async client=>{
+      // PostgreSQL's JIT can take longer to compile this statement than the chart summary waits for the page.
+      if(marked) await client.query("select set_config('jit','off',true)");
       // ID-8b: through the chart's linked records where the database has 0175, else the chart patient alone.
       const rows=(await queryChartRecords<StaffLabRow>(client,marked?STAFF_LAB_MARKED_QUERY:STAFF_LAB_QUERY,
         [patientId,cursor])).rows;

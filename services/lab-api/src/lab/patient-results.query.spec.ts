@@ -854,7 +854,7 @@ describe('The chart summary\'s read of results being corrected (corrections=mark
     const sql = STAFF_LAB_MARKED_QUERY.replace(/\s+/g, ' ');
     expect(sql).toContain("(select jsonb_build_object('id',w.source_ehr_order_id,'encounterId',w.source_encounter_id) "
       + 'from lab.work_items w where w.id=t.work_item_id and w.patient_id=r.patient_id and w.facility_id=r.facility_id '
-      + 'and w.order_route_id is null) as "ehrOrder" from mine r');
+      + 'and w.order_route_id is null) as "ehrOrder" from (select mine.*');
     expect(sql.match(/lab\.work_items\b/g)).toHaveLength(1);
     expect(STAFF_LAB_QUERY).not.toMatch(/lab\.work_items\b|ehrOrder/);
   });
@@ -869,7 +869,9 @@ describe('The chart summary\'s read of results being corrected (corrections=mark
     // A current version entered in error stays left out, with nothing newer to wait for.
     expect(STAFF_LAB_MARKED_QUERY.replace(/\s+/g, ' ')).toContain('where not (select exists(select 1 from '
       + 'lab.result_invalidations i where i.result_id=r.id and i.result_version=r.current_version and i.patient_id=r.patient_id)) '
-      + 'order by r.id::text limit 201');
+      + 'order by r.at limit 201');
+    // Sorted before the joins and as a step of its own, so the read stops after a page in place of checking every result.
+    expect(STAFF_LAB_MARKED_QUERY).toContain('\n from (select mine.*,mine.id::text as at from mine order by mine.id::text offset 0) r\n');
     // The same patient, cursor and joins as the staff query.
     expect(STAFF_LAB_MARKED_QUERY).toContain(' from lab.results r\n where r.patient_id=any((select chart.record_ids from chart)::uuid[])'
       + ' and r.id::text>$2)\n');

@@ -144,6 +144,12 @@ describe('released results with the ones being corrected marked',()=>{
   // Counts and the linked record, as before: the order and the visit are not in the audit row.
   expect(s.details()).toEqual({recordCount:2,correctionPendingCount:1,viaMerge:true,sourcePatientIds:['patient-source']});
  });
+ it('turns the compiler off for this statement and transaction only, before the read',async()=>{
+  const s=markedSetup([released(1)]);
+  await s.service.readStaff(s.request,'patient-a','','marked');
+  expect(s.query.mock.calls.map(call=>call[0])).toEqual(["select set_config('jit','off',true)",'savepoint lab_chart_record_ids',
+   STAFF_LAB_MARKED_QUERY,'release savepoint lab_chart_record_ids']);
+ });
  it('says marked, and counts none, when no result is being corrected: none is then known',async()=>{
   const s=markedSetup([released(1)]);
   expect((await s.service.readStaff(s.request,'patient-a','','marked')).corrections).toBe('marked');
@@ -153,6 +159,7 @@ describe('released results with the ones being corrected marked',()=>{
   const s=markedSetup([released(1)]);
   const page=await s.service.readStaff(s.request,'patient-a','',value);
   expect(s.reads()).toEqual([[STAFF_LAB_QUERY,['patient-a','']]]);
+  expect(s.query.mock.calls[0]![0]).toBe('savepoint lab_chart_record_ids');
   expect(Object.keys(page)).toEqual(['records','nextCursor']);
   expect(Object.keys(page.records[0]!)).toEqual(['id','version','title','recordedAt','effectiveAt','fields','fromMergedRecord']);
   expect(s.details()).toEqual({recordCount:1});
