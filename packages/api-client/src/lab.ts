@@ -139,9 +139,15 @@ export type LabResultDiscussionEvent =
     reasonCode: 'other' };
 
 /**
- * One sensitive or critical result the clinician may mark, at its last released version. `gate.sensitive` is true for a
- * sensitive test by name or code, for a test with no code (0166's name-only path; #426), and for the facility's own result
- * whose value's text, unit, reference range or specimen names a sensitive test (#426; the clinical owner's call of 8 Dec 2026, (a)).
+ * One result the clinician may mark, at its last released version: a sensitive one, a critical one, or a corrected one an
+ * earlier released version of which was held back for either reason. `gate.sensitive` is true for a
+ * sensitive test by name or code, for a test with no code (0166's name-only path; #426), and for a result whose value's
+ * text, unit, reference range or specimen names a sensitive test (#426; the clinical owner's call of 8 Dec 2026, (a)). For a
+ * result another facility reported back through an order route the specimen is not told, so one held by its specimen alone
+ * is not in the list. The text itself is never answered.
+ * `gate.earlierVersion` is true when an earlier released version was held back: the patient's chat does not have this
+ * version until it is marked too, though it may itself be neither sensitive nor critical. The screen then says "An
+ * earlier version of this result was held back. Mark this one only after you have discussed the correction."
  * The list also holds this facility's results on a record merged into the patient's (0175, `fromMergedRecord`): they are
  * marked and withdrawn by the same patient id as the others.
  */
@@ -151,9 +157,14 @@ export interface LabResultDiscussionItem {
   /** A test ordered by its name only (0166) has both codes null. */
   test: { codeSystem: string | null; code: string | null; name: string | null };
   releasedAt: string;
-  gate: { sensitive: boolean; critical: boolean };
-  /** D-F: a result from an unfinished visit may be marked, but it stays out of the patient chat. */
-  finishedVisit: boolean;
+  gate: { sensitive: boolean; critical: boolean; earlierVersion: boolean };
+  /**
+   * D-F: a result from an unfinished visit may be marked, but it stays out of the patient chat. null: not known here,
+   * this facility's own result of a test another facility ordered from it (that facility holds the visit). Never shown
+   * as an unfinished visit. false there too once that order's route has ended as wrong patient or entered in error: the
+   * patient's chat never uses such a result.
+   */
+  finishedVisit: boolean | null;
   discussion: LabResultDiscussionEvent | null;
   /** The result is on a record merged into this patient's (0175), not on the patient's own; that record's id is not given. */
   fromMergedRecord: boolean;
@@ -161,9 +172,11 @@ export interface LabResultDiscussionItem {
    * Its visit is finished, a mark on this version is active, and it is on the patient's own record: the patient's chat
    * and portal read no result of a merged record, marked or not, so it is false for one also when the list was asked
    * for by the merged record's own id. While the laboratory has a correction waiting for release, the patient's chat
-   * shows "The lab is correcting this result." in place of the value, and this can still be true.
+   * shows "The lab is correcting this result." in place of the value, and this can still be true. null, only while a
+   * mark on this version is active and finishedVisit is null: the patient's chat may use the result, which cannot be
+   * checked here. Never shown as "the patient's chat doesn't use this result".
    */
-  visibleToPatient: boolean;
+  visibleToPatient: boolean | null;
 }
 
 /**
@@ -178,9 +191,9 @@ export interface LabResultDiscussionListQuery {
 
 /**
  * One page, newest released first. A page reads at most 200 of the patient's
- * results at this facility and returns the sensitive or critical ones among
- * them, so it may hold fewer than its limit, or none, while `nextCursor` is
- * set: follow `nextCursor` until it is null. `nextCursor` is opaque (the
+ * results at this facility and returns the gated ones among them (`gate`), so
+ * it may hold fewer than its limit, or none, while `nextCursor` is set: follow
+ * `nextCursor` until it is null. `nextCursor` is opaque (the
  * release the page's last row showed); the next page goes on from where this
  * one ended even if that result is corrected or entered in error meanwhile, so
  * no row is repeated or skipped. A correction released while a clinician
@@ -199,8 +212,12 @@ export interface LabResultDiscussionRecorded {
   eventNo: number;
   discussedAt: string;
   fromMergedRecord: boolean;
-  /** As LabResultDiscussionItem's: false for a merged record's result, and for one from an unfinished visit. */
-  visibleToPatient: boolean;
+  /**
+   * As LabResultDiscussionItem's: false for a merged record's result, and for one from an unfinished visit or a route
+   * that ended as wrong patient or entered in error; null where the visit is not known here (another facility ordered
+   * the test), when the patient's chat may use the result.
+   */
+  visibleToPatient: boolean | null;
   replayed: boolean;
 }
 
@@ -211,6 +228,11 @@ export interface LabResultDiscussionWithdrawn {
   eventNo: number;
   withdrawnAt: string;
   fromMergedRecord: boolean;
+  /**
+   * About resultVersion only, never about the result: a newer released version that is marked itself stays in the
+   * patient's chat until its own mark is withdrawn, and a result that was never held back stays there whatever its marks
+   * say. So a screen loads the list again after every withdrawal and shows what the list says.
+   */
   visibleToPatient: false;
   replayed: boolean;
 }

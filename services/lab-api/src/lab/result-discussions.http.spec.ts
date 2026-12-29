@@ -51,9 +51,12 @@ describe('"Discussed with the patient" over HTTP: a patient id that is no patien
       details: JSON.parse(String(values[15])) as Record<string, unknown> });
     return { rows: [] };
   };
-  // The 0180 commands: no direct-care grant for either patient (an unknown id has none), so each refuses as 0180 does.
+  // The 0180 commands: no direct-care grant for either patient (an unknown id has none), so each refuses as 0180 does,
+  // unless a test sets what they answer.
+  let commandRow: Record<string, unknown> | null = null;
   const client = { query: jest.fn(async (sql: string, values: readonly unknown[] = []) => {
     if (sql.includes('insert into audit.events')) return insertAudit(values);
+    if (commandRow) return { rows: [commandRow] };
     throw databaseError('42501', 'PATIENT_ACCESS_DENIED');
   }) };
   const database = {
@@ -93,6 +96,7 @@ describe('"Discussed with the patient" over HTTP: a patient id that is no patien
     jest.clearAllMocks();
     rows.length = 0;
     refusedRows.length = 0;
+    commandRow = null;
     const moduleRef = await Test.createTestingModule({ imports: [DiscussionsHttpModule] }).compile();
     app = moduleRef.createNestApplication({ logger: false });
     app.setGlobalPrefix('api/v1');
@@ -161,4 +165,37 @@ describe('"Discussed with the patient" over HTTP: a patient id that is no patien
       expect(JSON.stringify(rows)).not.toContain('not-a-patient-id');
       expect(database.withTransaction).not.toHaveBeenCalled();
     });
+
+  // A doctor with a write grant at the facility that performed a routed test: 0180 answers finished_visit null, since the
+  // ordering facility holds the visit (D-F). The bodies carry null, never false and never a missing field.
+  const event = { event_no: 1, occurred_at: '2026-11-04T09:00:00Z', finished_visit: null, replayed: false, record_patient_id: knownPatient };
+  const listed = { result_id: resultId, result_version: 1, test_code_system: 'http://loinc.org', test_code: '75622-1',
+    test_name: 'HIV 1+2 Ab/Ag', abnormal_flag: 'normal', released_at: '2026-11-01T08:00:00Z', finished_visit: null,
+    discussion_state: 'discussed', discussion_event_no: 1, discussion_at: '2026-11-04T09:00:00Z',
+    discussion_by_membership_id: '40000000-0000-4000-8000-000000000180', discussion_by_system: null, withdrawal_reason_code: null,
+    release_id: '5c000000-0000-4000-8000-000000000180', record_patient_id: knownPatient, on_merged_record: false, earlier_flags: [],
+    reported_text: null, reported_unit: null, reported_range: null, earlier_texts: [], earlier_units: [], earlier_ranges: [] };
+
+  it('answers a mark at the performing facility of a routed order with visibleToPatient null, its row with finishedVisit null', async () => {
+    commandRow = { ...event, state: 'discussed' };
+    const response = await mark(knownPatient);
+    expect([response.status, response.body]).toEqual([201, { resultId, resultVersion: 1, state: 'discussed', eventNo: 1,
+      discussedAt: '2026-11-04T09:00:00.000Z', fromMergedRecord: false, visibleToPatient: null, replayed: false }]);
+    expect(rows[0]).toMatchObject({ patientId: knownPatient, action: 'lab.result.discussion.record', outcome: 'success',
+      details: { finishedVisit: null } });
+  });
+
+  it('lists the marked result there with finishedVisit and visibleToPatient null, and one withdrawn or never marked with false', async () => {
+    const answers: unknown[] = [];
+    for (const state of ['discussed', 'withdrawn', null]) {
+      commandRow = { ...listed, discussion_state: state, withdrawal_reason_code: state === 'withdrawn' ? 'marked_in_error' : null };
+      const response = await list(knownPatient);
+      expect(response.status).toBe(200);
+      answers.push([response.body.results[0].finishedVisit, response.body.results[0].visibleToPatient]);
+    }
+    expect(answers).toEqual([[null, null], [null, false], [null, false]]);
+    commandRow = { ...event, state: 'withdrawn' };
+    const withdrawal = await withdraw(knownPatient);
+    expect([withdrawal.status, withdrawal.body.visibleToPatient]).toEqual([200, false]);
+  });
 });

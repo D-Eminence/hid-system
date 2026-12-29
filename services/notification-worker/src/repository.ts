@@ -16,6 +16,18 @@ export class NotificationRepository {
     this.pool = new Pool({ connectionString: config.NOTIFICATION_WORKER_DATABASE_URL,
       application_name: 'hid-notification-worker', max: config.NOTIFICATION_WORKER_DATABASE_POOL_MAX, ssl,
       connectionTimeoutMillis: 5_000, statement_timeout: 15_000, query_timeout: 20_000 });
+    // The pool listens to a client only while it is idle, so each client has its own listener for as long as it is
+    // open. One lost connection can raise more than one error; it is logged once.
+    this.pool.on('connect', (client) => {
+      let logged = false;
+      client.on('error', (error) => {
+        if (logged) return;
+        logged = true;
+        this.logDbFailure(error);
+      });
+    });
+    // The pool raises an idle client's error again, after the client's own listener has it.
+    this.pool.on('error', () => undefined);
   }
 
   async claim(event: HidEventEnvelope): Promise<ClaimedInbox> {
@@ -46,6 +58,7 @@ export class NotificationRepository {
 
   async complete(event: HidEventEnvelope, claimToken: string, result: OrchestrationResult): Promise<void> {
     const client = await this.pool.connect();
+    let unusable: Error | undefined;
     try {
       await client.query('begin');
       await client.query(
@@ -64,10 +77,10 @@ export class NotificationRepository {
       );
       await client.query('commit');
     } catch (error) {
-      await client.query('rollback');
+      await client.query('rollback').catch((failure: Error) => { unusable = failure; throw failure; });
       throw error;
     } finally {
-      client.release();
+      client.release(unusable);
     }
   }
 
@@ -94,5 +107,13 @@ export class NotificationRepository {
 
   private idempotencyKey(event: HidEventEnvelope): string {
     return createHash('sha256').update(event.id + '\u001f' + WORKFLOW_BY_EVENT[event.type], 'utf8').digest('hex');
+  }
+
+  /** Its code only: a driver's message may hold SQL, identifiers or hosts. */
+  private logDbFailure(error: Error): void {
+    const code = typeof (error as Error & { code?: unknown }).code === 'string'
+      ? (error as Error & { code: string }).code : 'unknown';
+    process.stderr.write(JSON.stringify({ timestamp: new Date().toISOString(), level: 'error',
+      event: 'notification_worker.db_pool_error', code }) + '\n');
   }
 }

@@ -1360,8 +1360,11 @@ $$;
 -- setter's and the state's EXECUTE from hid_identity_runtime and
 -- lab.one_person_lab_enabled()'s from hid_lab_runtime, and still report
 -- "provisioned and verified": the Identity API's facility settings and the
--- Lab API's onePersonLab would then fail (42501). Here that bootstrap fails
--- instead. Before 0179 (an older database) nothing is asked; a database with
+-- Lab API's onePersonLab would then fail (42501). This suite fails instead,
+-- so it stops this release's bootstrap run with such a file, and its
+-- --verify-only shows the loss after an older release's bootstrap, which
+-- runs that release's own suite and does report "verified": never run one
+-- after 0179 (docs/MIGRATION_RUNBOOK.md, "Before 0179"). Before 0179 (an older database) nothing is asked; a database with
 -- only part of 0179 fails (a missing function).
 do $$
 declare
@@ -1369,10 +1372,15 @@ declare
   identity_functions text[] := array['identity.set_facility_one_person_lab(boolean,text)',
     'identity.facility_one_person_lab_state()'];
   lab_read text := 'lab.one_person_lab_enabled()';
+  demo_install text := 'identity.demo_one_person_lab_install()';
   signature text;
+  table_name text;
+  owner_oid oid;
+  grantee_names text[];
+  expected_names text[];
 begin
   if to_regprocedure(identity_functions[1]) is null and to_regprocedure(identity_functions[2]) is null
-     and to_regprocedure(lab_read) is null and to_regprocedure('identity.demo_one_person_lab_install()') is null then
+     and to_regprocedure(lab_read) is null and to_regprocedure(demo_install) is null then
     return;
   end if;
   foreach signature in array identity_functions loop
@@ -1401,16 +1409,43 @@ begin
       raise exception '0179 one-person lab: % may execute %, which only the Lab runtime may', role_name, lab_read;
     end if;
   end loop;
-  -- The demo seed's install is the owner's alone; PUBLIC executes none of the four.
-  foreach signature in array identity_functions || lab_read || 'identity.demo_one_person_lab_install()'::text loop
-    if exists (select 1 from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
-                where proc.oid = signature::regprocedure and acl.grantee = 0 and acl.privilege_type = 'EXECUTE') then
-      raise exception '0179 one-person lab: PUBLIC can execute %', signature;
+  -- And no one else, whatever its name: no other direct EXECUTE grant on the four (the owner's own aside; PUBLIC
+  -- included). The demo seed's install is the owner's alone.
+  foreach signature in array identity_functions || lab_read || demo_install loop
+    select coalesce(array_agg(names.name order by names.name), '{}'::text[]) into grantee_names
+      from (select case when acl.grantee = 0 then 'PUBLIC' else acl.grantee::regrole::text end as name
+              from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
+             where proc.oid = signature::regprocedure and acl.privilege_type = 'EXECUTE'
+               and acl.grantee <> proc.proowner) names;
+    expected_names := case when signature = any(identity_functions) then array['hid_identity_runtime']
+                           when signature = lab_read then array['hid_lab_runtime'] else '{}'::text[] end;
+    if grantee_names is distinct from expected_names then
+      raise exception '0179 one-person lab: EXECUTE on % is held by %, not by % as 0179''s block grants it',
+        signature, grantee_names, expected_names;
+    end if;
+  end loop;
+  -- The two tables: no privilege for any role but the owner, on the table or on a column (the owner's functions and the
+  -- governance trigger read and write them).
+  foreach table_name in array array['identity.facility_lab_check_settings', 'identity.facility_lab_check_current'] loop
+    select relation.relowner into owner_oid from pg_class relation where relation.oid = table_name::regclass;
+    select coalesce(array_agg(distinct names.name order by names.name), '{}'::text[]) into grantee_names
+      from (select case when acl.grantee = 0 then 'PUBLIC' else acl.grantee::regrole::text end as name
+              from pg_class relation,
+                   lateral aclexplode(coalesce(relation.relacl, acldefault('r', relation.relowner))) acl
+             where relation.oid = table_name::regclass and acl.grantee <> owner_oid
+            union all
+            select case when acl.grantee = 0 then 'PUBLIC' else acl.grantee::regrole::text end
+              from pg_attribute attribute_row, lateral aclexplode(attribute_row.attacl) acl
+             where attribute_row.attrelid = table_name::regclass and attribute_row.attnum > 0
+               and not attribute_row.attisdropped and acl.grantee <> owner_oid) names;
+    if grantee_names <> '{}'::text[] then
+      raise exception '0179 one-person lab: % or one of its columns is granted to %, and 0179''s block grants it to no role',
+        table_name, grantee_names;
     end if;
   end loop;
   if exists (select 1 from pg_roles role_row
               where role_row.rolname like 'hid\_%' and not role_row.rolsuper
-                and (has_function_privilege(role_row.oid, 'identity.demo_one_person_lab_install()', 'EXECUTE')
+                and (has_function_privilege(role_row.oid, demo_install, 'EXECUTE')
                      or has_table_privilege(role_row.oid, 'identity.facility_lab_check_settings',
                           'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
                      or has_table_privilege(role_row.oid, 'identity.facility_lab_check_current',
@@ -1432,8 +1467,10 @@ $$;
 -- 0180's four commands (the patient gate, the mark, the withdrawal and the
 -- list) and would still report "provisioned and verified": the patient chat
 -- would then carry no Lab result, and the clinician's three routes would fail
--- (the backend review of #404, S3, 7427580230). Here that bootstrap fails
--- instead. Before 0180 nothing is asked, and a database with only part of
+-- (the backend review of #404, S3, 7427580230). This suite fails instead:
+-- this release's bootstrap run with such a file, and its --verify-only after
+-- an older release's bootstrap, which runs that release's own suite and does
+-- report "verified" (never run one after 0180). Before 0180 nothing is asked, and a database with only part of
 -- 0180 fails (a missing function or table).
 do $$
 declare
@@ -1441,7 +1478,7 @@ declare
     'hid_ocr_runtime', 'hid_ocr_worker', 'hid_outreach_runtime', 'hid_notification_runtime', 'hid_event_dispatcher',
     'hid_schema_test_runtime'];
   commands constant text[] := array[
-    'lab.patient_self_result_gates(uuid,uuid[])',
+    'lab.patient_self_result_gates(uuid,uuid[],uuid[])',
     'lab.record_result_discussion(uuid,uuid,bigint,text,text)',
     'lab.withdraw_result_discussion(uuid,uuid,bigint,text,text,text,text)',
     'lab.list_result_discussions(uuid,uuid,integer)'];

@@ -2,7 +2,7 @@ import { Logger } from '@nestjs/common';
 import type { ArgumentsHost } from '@nestjs/common';
 import type { Response } from 'express';
 import type { HidRequest } from './request-context';
-import { selfCheckRefusal } from '../lab/lab-executions.service';
+import { releaseRefusal, selfCheckRefusal } from '../lab/lab-executions.service';
 import { DomainProblem, ProblemDetailsFilter } from './problem';
 
 describe('ProblemDetailsFilter PHI safety', () => {
@@ -135,20 +135,22 @@ describe('ProblemDetailsFilter database errors', () => {
     expect(logged).not.toContain(secret);
   });
 
-  it('answers a One-person lab refusal of a check (0179) as its code and logs only the SQLSTATE', () => {
+  it('answers a One-person lab refusal of a check or a release (0179) as its code and logs only the SQLSTATE', () => {
     const typedReason = 'Only scientist on duty, patient Ada Obi';
     for (const error of [
       Object.assign(new Error('Result verifier must be independent and result must be eligible'), { code: '23514',
         detail: 'LAB_RESULT_SELF_CHECK_REASON_REQUIRED', where: `PL/pgSQL function lab.validate_result_governance() ${secret}` }),
       Object.assign(new Error('LAB_RESULT_SELF_CHECK_NOT_YOURS'), { code: '23514',
         where: `PL/pgSQL function lab.validate_result_governance() reason ${typedReason}` }),
+      Object.assign(new Error('LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED'), { code: '23514',
+        where: `PL/pgSQL function lab.validate_result_governance() reason ${typedReason}` }),
     ]) {
       const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-      const refusal = selfCheckRefusal(error);
+      const refusal = selfCheckRefusal(error) ?? releaseRefusal(error);
       expect(refusal).toBeDefined();
       const problem = respond(refusal ?? error, '/lab/results/:resultId/verify');
       expect(problem).toMatchObject({ status: 409 });
-      expect(['LAB_RESULT_SELF_CHECK_REASON_REQUIRED', 'LAB_RESULT_SELF_CHECK_NOT_YOURS']).toContain(problem.code);
+      expect(problem.code).toBe('detail' in error ? error.detail : error.message);
       const logged = JSON.stringify(warn.mock.calls);
       expect(logged).toContain('"sqlState":"23514"');
       expect(logged).toContain(problem.code);

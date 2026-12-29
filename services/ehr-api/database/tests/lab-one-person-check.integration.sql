@@ -14,8 +14,9 @@
 --       functions (owner, attributes, EXECUTE), lab.result_verifications'
 --       two columns and two constraints, the governance body (md5, the three
 --       triggers in full, 0077's refusal in the same-person path with the
---       DETAIL only as DETAIL, the setting held FOR SHARE, the whole
---       whitespace set trimmed);
+--       DETAIL only as DETAIL, the setting held FOR SHARE for a self-check
+--       and for a release by the person who made it, that release's refusal
+--       after 0077's own, the whole whitespace set trimmed);
 --    2. back to the state before 0179 for this transaction (renames and
 --       drops of what 0179 made only, 0077's governance body back), and
 --       0179 applies again, as written, to the same catalog; run with jit
@@ -56,7 +57,14 @@
 --                          LAB_RESULT_SELF_CHECK_REASON_INVALID.
 --    Someone else asking a self-check: 23514 LAB_RESULT_SELF_CHECK_NOT_YOURS.
 --    A version marked entered in error keeps 0077's message, no DETAIL,
---    whoever checks it, whatever is asked, on or off. Release is unchanged.
+--    whoever checks it, whatever is asked, on or off.
+--    The release of a version its own author checked: by that person only
+--    while the switch is on (as the facility is at the release, not as it was
+--    at the self-check), off 23514 LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED,
+--    after every refusal 0077 gives (each keeps its code, and a version
+--    already released its key's 23505); by anyone else as before, on or off.
+--    A version a second person checked is released as before, by its author
+--    too, on or off.
 --    The table's CHECK and keys past the trigger, and the member key in
 --    place of a foreign key to auth.accounts.
 --
@@ -319,11 +327,13 @@ select pg_temp.expect('A1f lab.result_verifications: self_check boolean not null
                                                  'result_verifications_self_check_ck')));
 -- The governance body: 0179's md5 (its post-check pins it too), its three triggers exactly, and in the text: 0077's
 -- message raised three times (an invalidated version, and a same-person check without self_check, with and without
--- the DETAIL), LAB_RESULT_SELF_CHECK_REASON_REQUIRED only as a DETAIL, the setting held FOR SHARE (the exclusion of
--- a switch-off and a self-check rests on that row lock: lab-one-person-race-checks.mjs), and every reason rule
--- trimming the whole whitespace set.
+-- the DETAIL), LAB_RESULT_SELF_CHECK_REASON_REQUIRED only as a DETAIL, the setting held FOR SHARE twice (the exclusion
+-- of a switch-off and a self-check, or a release by the person who made it, rests on that row lock:
+-- lab-one-person-race-checks.mjs), LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED raised once and after 0077's refusal of a
+-- release without a valid check, and every reason rule trimming the whole whitespace set.
 select pg_temp.expect('A1g the governance body and its three triggers',
-  'md5 62cd50bf300bff1f8ba333be5fe5f13e | 0077''s message 3 | as DETAIL 1 | as message 0 | for share 1 | '
+  'md5 8fb4f23d623d06677f25b1904d90696c | 0077''s message 3 | as DETAIL 1 | as message 0 | for share 2 | '
+  || 'second-person release 1, after 0077''s release refusal 1 | '
   || 'lab_invalidation_validate, lab_release_validate, lab_verification_validate | trims 2',
   (select 'md5 ' || md5(proc.prosrc)
           || ' | 0077''s message ' || (select count(*) from regexp_matches(proc.prosrc,
@@ -334,6 +344,10 @@ select pg_temp.expect('A1g the governance body and its three triggers',
                'message=''LAB_RESULT_SELF_CHECK_REASON_REQUIRED''', 'g'))
           || ' | for share ' || (select count(*) from regexp_matches(proc.prosrc,
                'from identity\.facility_lab_check_current current_state[^;]*for share of current_state;', 'g'))
+          || ' | second-person release ' || (select count(*) from regexp_matches(proc.prosrc,
+               'errcode=''23514'',message=''LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED''', 'g'))
+          || ', after 0077''s release refusal ' || (select count(*) from regexp_matches(proc.prosrc,
+               'message=''Release requires exact valid verification''.*LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED', 'g'))
      from pg_proc proc where proc.oid = 'lab.validate_result_governance()'::regprocedure)
   || ' | ' || (select string_agg(trigger_row.tgname, ', ' order by trigger_row.tgname) from pg_trigger trigger_row
                 where trigger_row.tgfoid = 'lab.validate_result_governance()'::regprocedure
@@ -450,10 +464,10 @@ select pg_temp.expect('A2 from the state before 0179 it applies again, as writte
   || case when pg_temp.catalog_print() = :'q179_applied' then 'as made' else 'not as made' end);
 rollback to savepoint again;
 
--- A2c. JIT (the clinical owner's call C2): 0179 turns it off for its one ALTER TABLE on lab.result_verifications
--- only (dry-run-attempts.test.mjs pins where) and puts the runner's own setting back right after it, so the rest of
--- the file and every later file in the runner's transaction run with the runner's value: on stays on, off stays off.
--- Its saved copy is the value the runner had.
+-- A2c. JIT (the clinical owner's call C2): 0179 turns it off for its lock step's attempts and for its one ALTER TABLE
+-- on lab.result_verifications only (dry-run-attempts.test.mjs pins where) and puts the runner's own setting back right
+-- after each, so the rest of the file and every later file in the runner's transaction run with the runner's value: on
+-- stays on, off stays off. The ALTER TABLE's saved copy is the value the runner had, so the lock step had put it back.
 savepoint jit;
 select pg_temp.before_0179();
 set local jit = on;
@@ -811,7 +825,8 @@ select pg_temp.expect('A after part A the catalog is as the runner left it', 'as
 -- or by G (6, F2): R1 default-off checks, R2 the self-check, release and
 -- correction, R3 off again, R4 invalidated, R5 the release guard and the
 -- direct constraint inserts, R6 the other facility, R7 today's insert with
--- the switch on, R8 the new insert without self_check with the switch on.
+-- the switch on, R8 the new insert without self_check with the switch on, then
+-- a self-check released before the switch goes off.
 -- Fixture: begin
 set local session_replication_role = replica;
 insert into identity.purpose_of_use_codes (code, display, source_system)
@@ -1276,7 +1291,7 @@ select pg_temp.onepl_expect('3 B''s row', (select self_check::text || ' ' || coa
   from lab.result_verifications where result_id = 'b11c0000-0000-4000-8000-000000000013'), 'false null');
 select set_config('onepl.verification_2_1', (select id::text from lab.result_verifications
   where result_id = 'b11c0000-0000-4000-8000-000000000012' and result_version = 1), true);
--- A releases the self-checked version.
+-- A releases the self-checked version while the switch is on.
 set local role hid_lab_api_runtime;
 select pg_temp.onepl_session('A', 'direct-care');
 select pg_temp.onepl_expect('3 A releases', pg_temp.onepl_try(pg_temp.onepl_release(2, 1, 'A')), 'ok');
@@ -1338,7 +1353,23 @@ select pg_temp.onepl_expect('3 merged record: the self-check row', (select row(s
   from lab.result_verifications where result_id = 'b11c0000-0000-4000-8000-000000000018' and result_version = 1),
   '(t,t,b1150000-0000-4000-8000-000000000001)');
 rollback to savepoint merged_record;
+-- The checked versions parts 4 and 5 release: R8 v1, checked by A alone and released by A now; R2 v2, checked by A alone
+-- and not released yet; R1 v1 and R3 v1, entered by A, checked by B and not released yet.
 set local role hid_lab_api_runtime;
+select pg_temp.onepl_session('A', 'direct-care');
+select pg_temp.onepl_expect('3 R8 self-check', pg_temp.onepl_try(pg_temp.onepl_verify(8, 1, 'A', true,
+  'I am the only scientist at this lab')), 'ok');
+reset role;
+select set_config('onepl.verification_1_1', (select id::text from lab.result_verifications
+  where result_id = 'b11c0000-0000-4000-8000-000000000011' and result_version = 1 and not self_check), true);
+select set_config('onepl.verification_2_2', (select id::text from lab.result_verifications
+  where result_id = 'b11c0000-0000-4000-8000-000000000012' and result_version = 2 and self_check), true);
+select set_config('onepl.verification_3_1', (select id::text from lab.result_verifications
+  where result_id = 'b11c0000-0000-4000-8000-000000000013' and result_version = 1 and not self_check), true);
+select set_config('onepl.verification_8_1', (select id::text from lab.result_verifications
+  where result_id = 'b11c0000-0000-4000-8000-000000000018' and result_version = 1 and self_check), true);
+set local role hid_lab_api_runtime;
+select pg_temp.onepl_expect('3 A releases R8', pg_temp.onepl_try(pg_temp.onepl_release(8, 1, 'A')), 'ok');
 -- The other facility is off: G may not check G's own result.
 select pg_temp.onepl_session('G', 'direct-care');
 select pg_temp.onepl_expect('3 lab read at F2', lab.one_person_lab_enabled()::text, 'false');
@@ -1387,6 +1418,73 @@ select pg_temp.onepl_expect('4 audit F1', (select string_agg(event.action || ':'
    and event.facility_id = 'b1100000-0000-4000-8000-000000000011'),
   'identity.facility.one-person-lab.on:false,identity.facility.one-person-lab.off:true');
 
+-- 4b. Off: a version its own author checked needs someone else to release it. R2 v2 was entered and checked by A.
+set local role hid_lab_api_runtime;
+select pg_temp.onepl_session('A', 'direct-care');
+select pg_temp.onepl_expect('4b off: A releases R2 v2, which A checked alone', pg_temp.onepl_try(
+  pg_temp.onepl_release(2, 2, 'A')), '23514 LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED');
+-- Every refusal before 0179 keeps its code: the version, the actor, the exact check, and the released version's key.
+select pg_temp.onepl_expect('4b off: A releases R2 v1, no longer the current version', pg_temp.onepl_try(
+  pg_temp.onepl_release(2, 1, 'A')), '23514 Governance command must bind the exact current result version');
+select pg_temp.onepl_expect('4b off: A releases R2 v2 as another member', pg_temp.onepl_try(replace(
+  pg_temp.onepl_release(2, 2, 'A'), 'b1130000-0000-4000-8000-000000000002', 'b1130000-0000-4000-8000-000000000003')),
+  '42501 Release actor must match authenticated database context');
+select pg_temp.onepl_expect('4b off: A releases R2 v2 naming another check', pg_temp.onepl_try(replace(
+  pg_temp.onepl_release(2, 2, 'A'), current_setting('onepl.verification_2_2'),
+  current_setting('onepl.verification_8_1'))), '23514 Release requires exact valid verification');
+-- (With a key of its own: the first release's key would break a second unique index, and which one PostgreSQL names
+-- depends on the order the indexes were made in.)
+select pg_temp.onepl_expect('4b off: A releases R8 again, already released', split_part(pg_temp.onepl_try(replace(
+  pg_temp.onepl_release(8, 1, 'A'), 'onepl-release-8-1', 'onepl-release-8-1-again')), ' | DETAIL', 1),
+  '23505 duplicate key value violates unique constraint "result_releases_result_id_result_version_key"');
+reset role;
+savepoint entered_in_error;
+set local session_replication_role = replica;
+insert into lab.result_invalidations (id, result_id, execution_id, patient_id, facility_id, result_version,
+  disposition, actor_id, actor_membership_id, reason, idempotency_key, request_sha256, correlation_id) values
+  ('b11d0000-0000-4000-8000-000000000002', 'b11c0000-0000-4000-8000-000000000012',
+   'b11c0000-0000-4000-8000-000000000002', 'b1150000-0000-4000-8000-000000000001',
+   'b1100000-0000-4000-8000-000000000011', 2, 'entered_in_error', 'b1110000-0000-4000-8000-000000000003',
+   'b1130000-0000-4000-8000-000000000003', 'Synthetic entered in error', 'onepl-suite-invalidation-2',
+   repeat('a', 64), 'onepl-fixture');
+set local session_replication_role = origin;
+set local role hid_lab_api_runtime;
+select pg_temp.onepl_session('A', 'direct-care');
+select pg_temp.onepl_expect('4b off: A releases R2 v2 once it is marked entered in error', pg_temp.onepl_try(
+  pg_temp.onepl_release(2, 2, 'A')), '23514 Release requires exact valid verification');
+select pg_temp.onepl_session('B', 'direct-care');
+select pg_temp.onepl_expect('4b off: B releases R2 v2 once it is marked entered in error', pg_temp.onepl_try(
+  pg_temp.onepl_release(2, 2, 'B')), '23514 Release requires exact valid verification');
+reset role;
+rollback to savepoint entered_in_error;
+-- A version B checked is released as before, by A who entered it (R3) and by B who checked it (R1).
+set local role hid_lab_api_runtime;
+select pg_temp.onepl_session('A', 'direct-care');
+select pg_temp.onepl_expect('4b off: A releases R3, which A entered and B checked', pg_temp.onepl_try(
+  pg_temp.onepl_release(3, 1, 'A')), 'ok');
+select pg_temp.onepl_session('B', 'direct-care');
+select pg_temp.onepl_expect('4b off: B releases R1, which A entered and B checked', pg_temp.onepl_try(
+  pg_temp.onepl_release(1, 1, 'B')), 'ok');
+-- R2 v2: B cannot check it (it is checked once), and releases it. Undone, so part 5 releases it with the switch on again.
+reset role;
+savepoint second_person;
+set local role hid_lab_api_runtime;
+select pg_temp.onepl_expect('4b off: B cannot check R2 v2 a second time', split_part(pg_temp.onepl_try(
+  pg_temp.onepl_verify(2, 2, 'B', false, 'Manual result verified')), ' | DETAIL', 1),
+  '23505 duplicate key value violates unique constraint "result_verifications_result_id_result_version_key"');
+select pg_temp.onepl_expect('4b off: B releases R2 v2, which A checked alone', pg_temp.onepl_try(
+  pg_temp.onepl_release(2, 2, 'B')), 'ok');
+reset role;
+select pg_temp.onepl_expect('4b R2 v2: checked by A, released by B', (select verification.self_check || ' '
+    || verification.verified_by || ' ' || release.released_by
+  from lab.result_verifications verification join lab.result_releases release on release.verification_id = verification.id
+ where verification.result_id = 'b11c0000-0000-4000-8000-000000000012' and verification.result_version = 2),
+  'true b1110000-0000-4000-8000-000000000002 b1110000-0000-4000-8000-000000000003');
+rollback to savepoint second_person;
+select pg_temp.onepl_expect('4b the versions released', (select string_agg(right(release.result_id::text, 1) || ' v'
+    || release.result_version, ', ' order by release.result_id, release.result_version) from lab.result_releases release
+ where release.result_id::text like 'b11c0000-%'), '1 v1, 2 v1, 3 v1, 8 v1');
+
 -- 5. An invalidated version keeps 0077's message, no DETAIL, off and on, whoever checks it and whatever is asked;
 -- the rest of governance is unchanged.
 set local role hid_lab_api_runtime;
@@ -1399,6 +1497,10 @@ set local role hid_identity_api_runtime;
 select pg_temp.onepl_session('ADM', 'healthcare-operations');
 select pg_temp.onepl_expect('5 on', pg_temp.onepl_try(pg_temp.onepl_set(true, 'Second scientist left again')), 'ok');
 set local role hid_lab_api_runtime;
+-- On again: the switch as it is now decides, so A releases R2 v2, checked under an earlier setting.
+select pg_temp.onepl_session('A', 'direct-care');
+select pg_temp.onepl_expect('5 on again: A releases R2 v2, which A checked alone', pg_temp.onepl_try(
+  pg_temp.onepl_release(2, 2, 'A')), 'ok');
 select pg_temp.onepl_session('B', 'direct-care');
 select pg_temp.onepl_expect('5 invalidated, on: another person', pg_temp.onepl_try(pg_temp.onepl_verify(4, 1, 'B', false,
   'Manual result verified')), pg_temp.refusal_0077());

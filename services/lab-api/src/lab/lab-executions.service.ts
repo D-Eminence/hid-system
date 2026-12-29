@@ -31,14 +31,22 @@ const REV=`rr.id::text,rr.result_id::text,rr.execution_id::text,rr.patient_id::t
 const executionDenied=()=>new DomainProblem(403,'LAB_EXECUTION_ACCESS_DENIED','Lab execution/result access is not authorized');
 
 /**
- * The Lab return trigger refuses a release on an order route from another facility that is cancelled, or accepted and
- * past its work window (P4c, SPEC-FINAL §6, P3): 23514 with the message ORDER_ROUTE_CLOSED, answered 409. Any other
- * error of the insert is passed on unchanged (a serialization failure reaches DatabaseService's retry).
+ * The release insert's refusals Lab answers 409, each a 23514 with its bare code as the message:
+ * - ORDER_ROUTE_CLOSED: the Lab return trigger refuses a release on an order route from another facility that is
+ *   cancelled, or accepted and past its work window (P4c, SPEC-FINAL §6, P3).
+ * - LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED (0179, lab.validate_result_governance): the member entered this version
+ *   and checked it themselves, and their facility is no longer a One-person lab. Anyone else who may release does.
  */
-function releaseRefusal(error:unknown):DomainProblem|undefined{
+const RELEASE_REFUSALS:Readonly<Record<string,string>>=Object.freeze({
+ ORDER_ROUTE_CLOSED:'This order from another facility is closed: its result cannot be released',
+ LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED:'One-person lab is switched off here. Someone else must release this result, because you entered and checked it.',
+});
+/** RELEASE_REFUSALS' problem. Any other error of the insert is passed on unchanged (a serialization failure reaches DatabaseService's retry). */
+export function releaseRefusal(error:unknown):DomainProblem|undefined{
  const {code,message}=(typeof error==='object'&&error!==null?error:{}) as {code?:unknown;message?:unknown};
- if(code!=='23514'||message!=='ORDER_ROUTE_CLOSED')return undefined;
- return new DomainProblem(409,'ORDER_ROUTE_CLOSED','This order from another facility is closed: its result cannot be released',undefined,{cause:error});
+ if(code!=='23514'||typeof message!=='string'||!Object.hasOwn(RELEASE_REFUSALS,message))return undefined;
+ const words=RELEASE_REFUSALS[message];
+ return words?new DomainProblem(409,message,words,undefined,{cause:error}):undefined;
 }
 
 /** lab.validate_result_governance's refusal of a check (0021, 0077); the database words both of its cases alike. */
@@ -196,6 +204,10 @@ export class LabExecutionsService {
   const selfCheck=input.selfCheck===true;
   if(selfCheck){const length=[...input.reason.trim()].length;if(length<SELF_CHECK_REASON_MIN||length>500)throw selfCheckReasonInvalid();}
   return this.govern(context,resultId,{expectedResultVersion:input.expectedResultVersion,occurredAt:input.occurredAt,reason:input.reason},key,'verify',selfCheck);}
+ /**
+  * Release an exact checked version. The database decides who may (releaseRefusal): a version the member entered and
+  * checked themselves is theirs to release only while the facility is a One-person lab (0179).
+  */
  async releaseResult(context:DataAccessContext,resultId:string,input:GovernResultDto,key:string){this.permission(context,'lab.result.release');return this.govern(context,resultId,input,key,'release',false);}
  private async govern(context:DataAccessContext,resultId:string,input:GovernResultDto,key:string,operation:'verify'|'release',selfCheck:boolean){
   // A self-check is part of the request it replays; an ordinary check digests exactly as before 0179, so its replays match.
@@ -296,6 +308,11 @@ export class LabExecutionsService {
   * `onePerson` (once a request, see onePersonReader); each revision also says whether it was checked by the person who
   * entered it (`checkedBySamePerson`, null until checked) and that self-check's typed reason (`selfCheckReason`, else
   * null). The released-only reads pass no reader and never read the switch, and releasedView drops the reason.
+  *
+  * Together they say whom Lab refuses, by the same switch the database reads: a check of an unchecked version with
+  * `enteredByYou` needs a second person, or a self-check while onePersonLab; the release of a checked version with both
+  * `enteredByYou` and `checkedBySamePerson` (the member asking is the one who checked it) needs a second person unless
+  * onePersonLab (409 LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED).
   */
  private async resultAggregate(client:PoolClient,id:string,accountId:string,onePerson:OnePersonRead|null) {const head=await client.query<{id:string;execution_id:string;status:string;current_version:string}>(`select id::text,execution_id::text,status,current_version::text from lab.results where id=$1`,[id]);const revisions=await client.query<RevisionRow & {entered_by:string|null;verified_at:Date|null;self_check:boolean|null;verification_reason:string|null;released_at:Date|null;invalidated_at:Date|null}>(`select ${REV},rr.entered_by::text as entered_by,v.verified_at,v.self_check,v.reason as verification_reason,l.released_at,i.occurred_at as invalidated_at from lab.result_revisions rr left join lab.result_verifications v on v.result_id=rr.result_id and v.result_version=rr.version left join lab.result_releases l on l.result_id=rr.result_id and l.result_version=rr.version left join lab.result_invalidations i on i.result_id=rr.result_id and i.result_version=rr.version where rr.result_id=$1 order by rr.version`,[id]);
   const onePersonLab=onePerson?await onePerson():false;

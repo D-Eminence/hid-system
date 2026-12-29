@@ -16,14 +16,26 @@ const KOGBOOGUN = `${anyAccents('kogb', '[ -]*')}(?:[ -]*${anyAccents('o')}){1,3
 const STAFF_LAB_QUERY_SHA256 = 'e5f688e7216e036a9e7b8c13cac27a8e97a9a272522ec9b115a495a23a247dc8';
 // The patient query's gate (0180), judged on the last released version: the name, a LOINC code, #426's rules (the
 // value's text, unit and range, the specimen, no code) and a critical flag. The clinical owner's call of 8 Dec 2026 (#258) made #426's
-// rules parts of it, so a mark releases each of them as it releases a sensitive name, and nothing else does.
+// rules parts of it, so a mark releases each of them as it releases a sensitive name, and nothing else does. Last, a
+// version released before it that was held (EARLIER), by the clinical lead's decision that a corrected result keeps its hold.
 const GATED = `,\n (coalesce(t.name,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}'\n`
   + ` or (btrim(coalesce(t.code_system,'')) ~* '${LOINC_SYSTEM_SQL_PATTERN}' and btrim(coalesce(t.code,'')) in (${SENSITIVE_LOINC_SQL_LIST}))\n`
   + ` or coalesce(v.text_value,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}' or coalesce(v.unit,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}'\n`
   + ` or coalesce(v.reference_range,'') ~* '${SENSITIVE_RANGE_SQL_PATTERN}'\n`
   + ` or coalesce(s.specimen_type,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}'\n`
   + ' or t.code is null\n'
-  + ` or v.abnormal_flag='critical_candidate') gated\n from (select r.id,`;
+  + ` or v.abnormal_flag='critical_candidate'\n or earlier.held is not null) gated,\n earlier.held is not null earlier_held\n from (select r.id,`;
+// The versions released before the last released one, read by the result's key: a release is what counts (never a revision
+// that was not released, and whatever was entered in error since), an unreadable revision counts as held, and the text is
+// judged as v's is.
+const EARLIER = `\n left join lateral(select true held from lab.result_releases x\n`
+  + ' left join lateral(select h.text_value,h.unit,h.reference_range,h.abnormal_flag from lab.result_revisions h\n'
+  + ' where h.result_id=x.result_id and h.version=x.result_version\n'
+  + ' and h.patient_id=x.patient_id and h.facility_id=x.facility_id limit 1) h on true\n'
+  + ' where x.result_id=r.id and x.patient_id=r.patient_id and x.facility_id=r.facility_id and x.result_version<rel.result_version\n'
+  + " and (h.abnormal_flag is null or h.abnormal_flag='critical_candidate'\n"
+  + ` or coalesce(h.text_value,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}' or coalesce(h.unit,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}'\n`
+  + ` or coalesce(h.reference_range,'') ~* '${SENSITIVE_RANGE_SQL_PATTERN}') limit 1) earlier on true\n where not exists(`;
 const LOINC_SHA256 = 'a775ca2c7186606ab7a30fded571d975c4ac9d3c060a92a1953c9d3aa53c677d';
 
 describe('Lab result queries for the patient and the staff chat (A6)', () => {
@@ -603,7 +615,7 @@ describe('0165: the CD4 forms stop where a digit follows (S4)', () => {
 describe('"Discussed with the patient": finished visits only, and the mark (0180)', () => {
   it('gates the batch\'s candidates only, on the last released version, and reads only results from a finished visit (the clinical owner\'s call S2)', () => {
     expect(PATIENT_SELF_LAB_QUERY).toContain('g as materialized (select g.result_id,g.released_version,g.finished_visit,g.discussed\n'
-      + ' from lab.patient_self_result_gates($1,array(select page.id from page)) g)\n');
+      + ' from lab.patient_self_result_gates($1,array(select page.id from page),\n array(select page.id from page where page.gated)) g)\n');
     expect(PATIENT_SELF_LAB_QUERY).toContain(' r.sort_key,rel.result_version released_version,\n');
     expect(PATIENT_SELF_LAB_QUERY).toContain(' from page join g on g.result_id=page.id and g.released_version=page.released_version\n'
       + ' where g.finished_visit and (g.discussed or not page.gated)) shown on true\n');
@@ -622,14 +634,22 @@ describe('"Discussed with the patient": finished visits only, and the mark (0180
     // of 8 Dec 2026, #258), and the lists are unchanged (the hashes above).
     expect(PATIENT_SELF_LAB_QUERY).not.toContain('!~*');
     expect(PATIENT_SELF_LAB_QUERY).not.toContain('and not (btrim(coalesce(t.code_system');
-    expect(PATIENT_SELF_LAB_QUERY).not.toContain('is not null');
     expect(PATIENT_SELF_LAB_QUERY).not.toMatch(/not exists\(select 1 from lab\.result_revisions/);
   });
 
-  it('tells ehr-api whether the result is discussed, on the value row and on the correction placeholder', () => {
+  it('holds back a corrected result an earlier released version of which was held, in the same statement', () => {
+    expect(PATIENT_SELF_LAB_QUERY).toContain(EARLIER);
+    // The only "is not null" are the two readings of that lookup: the gate, and what ehr-api is told.
+    expect(PATIENT_SELF_LAB_QUERY.match(/is not null/g)).toHaveLength(2);
+    // An entered-in-error version is left out of the page's own versions only, never of the earlier ones.
+    expect(EARLIER).not.toContain('invalidation');
+  });
+
+  it('tells ehr-api whether the result is discussed and whether an earlier version was held, on the value row and on the correction placeholder', () => {
     expect(PATIENT_SELF_LAB_QUERY).toContain("'The lab is correcting this result.') end fields,\n r.sort_key");
-    expect(PATIENT_SELF_LAB_QUERY).toContain(" page.fields||jsonb_build_object('_discussed',g.discussed) fields,page.sort_key\n");
-    expect(PATIENT_SELF_LAB_QUERY.match(/_discussed/g)).toHaveLength(1);
+    expect(PATIENT_SELF_LAB_QUERY).toContain(
+      " page.fields||jsonb_build_object('_discussed',g.discussed,'_earlierHeld',page.earlier_held) fields,page.sort_key\n");
+    expect(PATIENT_SELF_LAB_QUERY.match(/_discussed|_earlierHeld/g)).toHaveLength(2);
   });
 
   it('takes the candidates after the cursor in r.id::text order, $3 at a time, and answers them in that order', () => {
@@ -642,11 +662,12 @@ describe('"Discussed with the patient": finished visits only, and the mark (0180
     expect(PATIENT_SELF_LAB_QUERY).not.toContain('limit 201');
     // Each step from the result is a lookup by its key, one row.
     expect(PATIENT_SELF_LAB_QUERY.match(/ limit 1\) (?:rel|v|ver|e|t|s) on true/g)).toHaveLength(6);
+    expect(PATIENT_SELF_LAB_QUERY.match(/ limit 1\) (?:h|earlier) on true/g)).toHaveLength(2);
   });
 
   it('keeps the staff query byte-identical, with no gate or mark', () => {
     expect(sha(STAFF_LAB_QUERY)).toBe(STAFF_LAB_QUERY_SHA256);
-    expect(STAFF_LAB_QUERY).not.toMatch(/patient_self_result_gates|_discussed|finished_visit|critical_candidate/);
+    expect(STAFF_LAB_QUERY).not.toMatch(/patient_self_result_gates|_discussed|_earlierHeld|finished_visit|critical_candidate/);
   });
 
   it('gates a name-only test (0166, both codes null) whatever its name: #426\'s no-code rule, released by a mark (the clinical owner\'s call of 8 Dec 2026)', () => {

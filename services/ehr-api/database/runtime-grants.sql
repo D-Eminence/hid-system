@@ -2456,11 +2456,11 @@ revoke all on function identity.demo_one_person_lab_install() from public;
 -- the event table is granted to no role (the commands and that function
 -- write it as its owner). 0180's removal before 0166's undo (its header)
 -- takes these lines out before the next role bootstrap.
-grant execute on function lab.patient_self_result_gates(uuid, uuid[]),
+grant execute on function lab.patient_self_result_gates(uuid, uuid[], uuid[]),
   lab.record_result_discussion(uuid, uuid, bigint, text, text),
   lab.withdraw_result_discussion(uuid, uuid, bigint, text, text, text, text),
   lab.list_result_discussions(uuid, uuid, integer) to hid_lab_runtime, hid_schema_test_runtime;
-revoke all on function lab.patient_self_result_gates(uuid, uuid[]),
+revoke all on function lab.patient_self_result_gates(uuid, uuid[], uuid[]),
   lab.record_result_discussion(uuid, uuid, bigint, text, text),
   lab.withdraw_result_discussion(uuid, uuid, bigint, text, text, text, text),
   lab.list_result_discussions(uuid, uuid, integer), lab.result_visit_finished(uuid, uuid, uuid),

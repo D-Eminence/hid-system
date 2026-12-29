@@ -665,8 +665,13 @@ try {
   assert.deepEqual([bloodPressure?.vitalId, bloodPressure?.fromMergedRecord, bloodPressure?.value],
     [sourceVital.id, true, { systolicMmhg: 190, diastolicMmhg: 112 }],
     `MR-RES-5 latestVitals: ${JSON.stringify(section('latestVitals'))}`);
-  assert.equal(fromSource(section('openLabRequests').items, openRequest.id)?.fromMergedRecord, true,
-    `MR-RES-3 openLabRequests: ${JSON.stringify(section('openLabRequests'))}`);
+  // The request no Lab took in says so in the summary: no work here and no route elsewhere. The route is read under the
+  // source, the request's own patient, whose id the row does not carry.
+  const summaryRow = fromSource(section('openLabRequests').items, openRequest.id);
+  assert.deepEqual([summaryRow?.fromMergedRecord, summaryRow?.status, summaryRow?.ownProgress?.status,
+    summaryRow?.orderRoute, Object.hasOwn(summaryRow ?? {}, 'requestPatientId')],
+  [true, 'active', 'not_received', null, false],
+  `MR-RES-3 openLabRequests: ${JSON.stringify(section('openLabRequests'))}`);
   const linkedResults = section('recentResults')?.items ?? [];
   const sourceResult = linkedResults.find(item => item.fromMergedRecord === true);
   assert.deepEqual([linkedResults.length, sourceResult?.fields?.numericValue, sourceResult?.fields?.recordedFlag],

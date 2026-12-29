@@ -514,8 +514,9 @@ ANALYZE takes SHARE UPDATE EXCLUSIVE, which no read or write waits for. But an A
 one of the six when 0166 starts makes 0166 stop after 5 seconds with its busy refusal, nothing applied, and so does DDL
 held or queued on one of them. The dry run tries again; the apply does not, so run the release again.
 
-0166 runs only inside one transaction (the runner's, or psql with `--single-transaction` and `ON_ERROR_STOP`); run by
-plain `psql -f` it refuses before any lock. Its undo, by hand and owner-signed, is in its header as exact SQL, run as
+0166 is run only inside one transaction (the runner's, or psql with `--single-transaction` and `ON_ERROR_STOP`), never
+by plain `psql -f`: there it refuses before any lock, but without `ON_ERROR_STOP` psql goes on after that refusal and
+commits the rest of the file, with no ledger row. Its undo, by hand and owner-signed, is in its header as exact SQL, run as
 the tables' owner: only before any name-only row is saved, and only while 0166 is the newest applied file that needs it
 (with 0169 applied, 0169's undo comes first). After the undo, 0166's two lines leave `runtime-grants.sql` before the next
 role bootstrap, which otherwise fails (42883).
@@ -605,7 +606,9 @@ execute.
 ## 0173 to 0176: own password and name, merge requests, community health worker (role bootstrap)
 
 **After these files are applied, never run the role bootstrap of an older release.** Use this release's
-`runtime-grants.sql` (`9330de9c…`: 0172's file `ef797dfd…` followed by the blocks of 0173, 0174 and 0175) or a later one.
+`runtime-grants.sql` (`9330de9c…`: 0172's file `ef797dfd…` followed by the blocks of 0173, 0174 and 0175), and only until
+0179 or 0180 is applied: from then on this one is an older release's too, and only release 6's file or a later one may run
+("Before 0179", Grants).
 
 - An older file takes EXECUTE on eleven functions away again: 0173's three, 0174's five commands, and 0175's
   `identity.approve_patient_merge` and `identity.undo_patient_merge` from Identity's runtime, and 0175's
@@ -623,8 +626,9 @@ execute.
 0179 (a port of #387's 0111, which replaced #154 on 3 December 2026; the clinical owner's design note on
 hid-system#258, 7214807340) lets a facility administrator switch "One-person lab" on for their facility with a typed
 reason; while it is on, the person who entered a Lab result version may check it themselves, with `selfCheck` and a
-reason. Two-person checking stays the default. On Amazon RDS it also switches it on at the sealed demo's Demo
-Laboratory, and nowhere else (owner decision of 3 November 2026); QA Hospital stays off until its QA Facility Admin
+reason, and release it. Two-person checking stays the default. Once the switch is off again, the person who entered and
+checked a version themselves can no longer release it; someone else who may release does (below). On Amazon RDS it also
+switches it on at the sealed demo's Demo Laboratory, and nowhere else (owner decision of 3 November 2026); QA Hospital stays off until its QA Facility Admin
 switches it. Not every staff view says yet that one person entered and checked a result; the contract's section "0179."
 names those that do not. It ships in release 6, after release 3 (0173-0176), release 4 (0177), then 0178, and in one
 release with 0180; then lab-api, ehr-api and identity-api. 0155-0177 change nothing 0179 pins or locks (measured on
@@ -639,15 +643,20 @@ messages and in the demo's audit row, so it is fixed before the owner signs. The
 `GET /api/v1/health/ready` 503 `LAB_SCHEMA_NOT_READY` (still live) on a database without 0179 or without 0180, so a
 deploy of it before both files are applied fails its health check and the running tasks stay.
 
-0179 runs only inside one transaction (the runner's, or psql with `--single-transaction` and `ON_ERROR_STOP`); run by
-plain `psql -f` it refuses before any lock.
+0179 is run only inside one transaction (the runner's, or psql with `--single-transaction` and `ON_ERROR_STOP`), never
+by plain `psql -f`. There it refuses before any lock (55000), but without `ON_ERROR_STOP` psql goes on after that refusal
+and commits the rest of the file: tables, columns and functions are in, there is no ledger row, psql ends with exit code
+0, and the runner's next run stops on `0179: already applied`.
 
 **Acceptance at QA Hospital** (the owner's rule of 2 December 2026: the QA tenant is a real facility). QA Hospital is
 not switched on by 0179. With the QA logins: the QA Facility Admin switches One-person lab on with a typed reason, the
-QA Lab Scientist self-checks a version they entered with a reason, a doctor (the QA Clinician) sees "checked by the
-same person" and no reason, and the QA Facility Admin switches it off again. The QA logins are created
-`pending_reset` (0123) and can do this only after their first password reset. `lab-one-person-demo` (section 6)
-proves the same flow at the database, through the services' runtime roles.
+QA Lab Scientist self-checks a version they entered with a reason and releases it, a doctor (the QA Clinician) sees
+"checked by the same person" and no reason, and the QA Facility Admin switches it off again. Release every self-checked
+version first: QA Hospital has one QA Lab Scientist, so one left unreleased waits until the switch is on again. To see
+the refusal itself, leave one: after the switch-off its release answers 409 `LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED`;
+switch on, release it, switch off. The QA logins are created `pending_reset` (0123) and can do this only after their
+first password reset. `lab-one-person-demo` (section 6) proves the same flow at the database, through the services'
+runtime roles.
 
 **Before signing (the owner's pre-sign check).** On production, as the owner of schema `identity`, run the install's
 own refusal test, which 0179's header (section 7) gives word for word (`demo_laboratory_ready`). It must answer true.
@@ -657,7 +666,15 @@ back. Record the time and the answer in the schema declaration's evidence.
 **Grants.** `runtime-grants.sql` ships with 0179's block (the setter and the state to `hid_identity_runtime`,
 `lab.one_person_lab_enabled()` to `hid_lab_runtime`). The role bootstrap revokes every runtime grant before it applies
 the file, so the file of releases 3 and 4 (`9330de9c…`, the first 163,897 bytes of this one) or any earlier one alone after 0179
-would drop them; the runtime-roles suite then fails that bootstrap.
+would drop them, and 0180's four commands with them.
+- **After 0179 or 0180, never run the role bootstrap of an older release,** also not after a failed release has brought the
+  old images back. It runs its own runtime-roles suite, which knows neither file, so it reports "provisioned and verified"
+  while the seven functions of 0179 and 0180 have lost their grants. lab-api stays ready, but entering, checking and
+  releasing a result, the patient's laboratory page and the administrator's facility settings fail with 42501.
+- **To check or repair,** use this release's own: `bootstrap-database-roles.mjs --verify-only` fails and names the first
+  function whose grant is missing, and the bootstrap itself puts them all back.
+- **Apply both 0179 and 0180 before any bootstrap with this file.** Between the two it stops at 0180's first function
+  (`function lab.patient_self_result_gates(uuid, uuid[], uuid[]) does not exist`) and rolls back, so the grants stay as they were.
 
 **The hold.** From its lock step to commit 0179 holds `lab.result_verifications` at ACCESS EXCLUSIVE (Lab checks and
 releases, execution reads and history, released results for an order, both chats' Lab queries and the routed
@@ -684,13 +701,32 @@ facility was switched before:
   the new one) checks under SERIALIZABLE: its waiting check fails 40001 when the switch-on commits, and its retry sees
   the switch on (case 5).
 
-**The undo.** Switch One-person lab off with the setter (a facility administrator, through the new identity-api). The
-tables, rows and columns stay, and every image still reads self-checked versions. Until the new identity-api is live
-there is no route to the setter; then no undo is needed, because today's lab-api answers its 409
-(`LAB_RESULT_VERIFIER_NOT_INDEPENDENT`) with the switch on or off, never a 500. If an undo is needed in that window,
-it is an owner-signed call, by hand, not in the ledger.
+**What switching off does to results already self-checked.** Nothing is unchecked or taken back: a released result stays
+released, and a self-checked version keeps its check, its reason and its mark. A version that was self-checked and not
+released can no longer be released by the person who entered and checked it: lab-api answers them 409
+`LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED`. Anyone else at the facility who may release does it, without a new check (a
+version is checked once). What is read until then depends on what waits:
+- A first version is in no released view, and the patient does not see it.
+- A correction of a released result leaves the earlier value, known to be wrong, as what clinicians read until someone
+  else releases the correction. The result's history and the order's released results mark it `correctionPending`; the
+  chart's recent results and the staff chat leave the result out; a facility that sent the order reads the value returned
+  to it, with no mark. A patient who could read the result is told that the lab is correcting it, with no value.
 
-## Before 0180: "Discussed with the patient" (pre-sign count, the hold, the undo)
+So before a facility switches off, its lab releases waiting corrections first of all, then everything else it means to
+release. A correction entered but not checked yet waits the same way, for a second person's check. A place with nobody
+else who may release has to switch on again to release what was left. A switch-off waits for such a release in flight,
+and a release that meets a committed switch-off is refused (`lab-one-person-race-checks.mjs` cases 7 and 8). Versions
+checked by a second person are not affected.
+
+**The undo.** Switch One-person lab off with the setter (a facility administrator, through the new identity-api). The
+tables, rows and columns stay, and every image still reads self-checked versions; those not released then need someone
+else to release them (above). Today's lab-api does not know that refusal: after a rollback to it with the switch off,
+the self-checker's own release answers 500 and releases nothing, and a second person's works. Until the new identity-api
+is live there is no route to the setter; then no undo is needed, because today's lab-api answers its 409
+(`LAB_RESULT_VERIFIER_NOT_INDEPENDENT`) with the switch on or off, never a 500. If an undo is needed in that window, it
+is an owner-signed call, by hand, not in the ledger.
+
+## Before 0180: "Discussed with the patient" (pre-sign count and role check, the hold, what patients no longer see, the undo)
 
 0180 (a port of #177's 0107, built on 0166) adds the clinician's "Discussed with the patient" mark for released Lab
 results, the patient chat's finished-visit gate, and the permission `lab.result.discuss` for the doctor and clinician
@@ -699,6 +735,16 @@ release 4 (0177), then 0178, and in one release with 0179, which goes first; it 
 and applies with that body only (md5 `e71c7b0e27a5ec62c308043ca6ee0f0b`: a change to the body moves the pin). Then
 lab-api (its patient query needs 0180's gate; before 0180 that query fails and the patient chat treats Lab as
 unavailable), ehr-api, identity-api (0179's switch) and the health website.
+
+**The services roll out side by side.** That order is how they depend on each other, not the order in which they go
+live: the release applies 0179 and 0180, then starts every service's rollout and waits for all of them together, so
+for some minutes any of the new versions can be live beside an old one. No such mix shows a patient a result that the
+old versions did not or that nobody marked, but the new rules hold in full only once both lab-api and ehr-api are new.
+After a failed release the services go back to the previous release's images by themselves, while 0179 and 0180 stay
+applied: the old lab-api is live again, the list and the marks are gone (their routes answer 404), and the chat
+follows the old rules, without the finished-visit rule and the hold on critical results. So after any release that did
+not end as a success, check which version is live (the image each service's running task definition names, against the
+images the release declared) before telling anyone that marks work or that the new rules hold.
 
 **Before signing (the pre-sign count).** Giving the two roles a new code widens what every real doctor and clinician
 may do, so the owner signs that count. The QA tenant (0123: QA Hospital, QA Laboratory, QA Pharmacy) counts as a real
@@ -720,24 +766,78 @@ select assignment.role_code, count(distinct membership.id) as members
 The last row (no role code) counts each member once. Record the time and the counts in the schema declaration's
 evidence.
 
-**The patient's page, in the declaration** (the clinical owner's call S2, 4 December 2026: ship as built). 0180's header, "Stated
-limits", has the measurements. The schema declaration states them in these words:
+**Before signing, a third read-only question: would 0180's check of the two roles pass?** (The first is 0179's pre-sign
+check, the second the count above.) Under its locks 0180 checks that the doctor and clinician roles are active and
+still hold every code 0001-0153 give them, that `lab.result.released.read` is active, and that `lab.result.discuss` is
+nowhere yet; else it stops (`0180: the role table is not in the reviewed state (...)` and the like, 55000, nothing
+applied), and by then 0179 is in. A code taken from one of the two roles by hand is enough. This single SELECT is
+written from that check and gives the same answer. On production, before 0180, as any role that may read
+`auth.roles`, `auth.permissions` and `auth.role_permissions`:
 
-> With 0180, lab-api gates each candidate result of the patient's Lab page in the database, and the page is slower
-> than before. Measured on databases owned by a NOSUPERUSER NOBYPASSRLS owner (median of three, tables analysed),
-> page 1 took 1.44 s at 215 released results (0.78 s before 0180), 1.85 s at 615 (2.26 s before) and 3.23 s at 2,015
-> (7.58 s before) when about 1 result in 20 is gated; and, when nine in ten are unmarked sensitive results, 4.6 s at
-> 615 (0.6 s before) and 18.3 s at 2,015 (1.9 s before). At about 2,000 released results of which about 90% are
-> unmarked sensitive ones, page 1 takes longer than ehr-api's 10 s Lab timeout, and ehr-api treats Lab as unavailable.
-> For that patient, if any of the last 10 chat exchanges of the past 30 days is bound to a Lab result, ehr-api's chat
-> history answers 503 `CHAT_HISTORY_SOURCE_UNAVAILABLE`, so every chat question and the history view fail until those
-> exchanges age out or the patient clears the chat; without such exchanges, each chat turn waits up to 10 s on each
-> evidence read that asks Lab and answers without Lab results. A lab-api image deployed ahead of 0180 has the same
-> effect. It fails safe: nothing is shown too early. At realistic sizes (615 results, 90% sensitive: page 1 about
-> 4.6 s) it works, slower than before. It ships as built because what the gate is for, that a clinician
-> discusses such a result first, outweighs the latency. A precomputed visibility marker per result, kept by the mark, withdraw, release and visit-completion paths,
-> is the lane D follow-up that lets the patient query read an index instead of gating each candidate; an ehr-api
-> change that hides Lab-bound exchanges while Lab is unavailable, instead of refusing them, is another.
+```sql
+with wanted(role_code, codes) as (values
+  ('doctor',
+    array['ehr.diagnosis.read', 'ehr.diagnosis.write', 'ehr.document.read', 'ehr.document.write',
+      'ehr.encounter.read', 'ehr.encounter.write', 'ehr.lab-request.read', 'ehr.lab-request.write', 'ehr.note.read',
+      'ehr.note.write', 'ehr.order-route.send', 'ehr.prescription.read', 'ehr.prescription.write', 'ehr.vital.read',
+      'ehr.vital.write', 'identity.authorization.check', 'identity.break-glass.write', 'identity.consent.read',
+      'identity.consent.write', 'identity.patient-access-pin.verify', 'identity.patient.open-own-facility',
+      'identity.patient.read', 'identity.registration.write', 'lab.import.read', 'lab.import.write',
+      'lab.result.released.read', 'lab.work-item.accept', 'ocr.job.read', 'ocr.job.start', 'ocr.job.write',
+      'ocr.patient.confirm', 'ocr.publication.write', 'ocr.validation.write', 'pharmacy.dispensing.read',
+      'pharmacy.import.read', 'pharmacy.import.write']),
+  ('clinician',
+    array['ehr.diagnosis.read', 'ehr.diagnosis.write', 'ehr.document.read', 'ehr.document.write',
+      'ehr.encounter.read', 'ehr.encounter.write', 'ehr.lab-request.read', 'ehr.lab-request.write', 'ehr.note.read',
+      'ehr.note.write', 'ehr.order-route.send', 'ehr.prescription.read', 'ehr.prescription.write', 'ehr.vital.read',
+      'ehr.vital.write', 'identity.authorization.check', 'identity.break-glass.write', 'identity.consent.read',
+      'identity.consent.write', 'identity.patient-access-pin.verify', 'identity.patient.open-own-facility',
+      'identity.patient.read', 'identity.registration.write', 'lab.import.read', 'lab.import.write',
+      'lab.result.released.read', 'lab.work-item.accept', 'lab.work-item.read', 'ocr.job.read', 'ocr.job.start',
+      'ocr.job.write', 'ocr.patient.confirm', 'ocr.publication.write', 'ocr.validation.write',
+      'outreach.campaign.read', 'outreach.campaign.write', 'outreach.registration.read',
+      'outreach.registration.write', 'pharmacy.dispensing.read', 'pharmacy.import.read', 'pharmacy.import.write',
+      'pharmacy.work-item.read'])
+), problem(what) as (
+  select 'role missing or inactive: ' || wanted.role_code from wanted
+   where not exists (select 1 from auth.roles role_row where role_row.code = wanted.role_code and role_row.active)
+  union all
+  select 'permission missing or inactive: lab.result.released.read'
+   where not exists (select 1 from auth.permissions permission_row
+                      where permission_row.code = 'lab.result.released.read' and permission_row.active)
+  union all
+  select 'lab.result.discuss is already there'
+   where exists (select 1 from auth.permissions permission_row where permission_row.code = 'lab.result.discuss')
+      or exists (select 1 from auth.role_permissions grant_row where grant_row.permission_code = 'lab.result.discuss')
+  union all
+  select wanted.role_code || ' lacks ' || code from wanted cross join lateral unnest(wanted.codes) code
+   where not exists (select 1 from auth.role_permissions grant_row
+                      where grant_row.role_code = wanted.role_code and grant_row.permission_code = code)
+)
+select count(*) = 0 as would_pass, coalesce(string_agg(what, '; ' order by what), 'nothing') as in_the_way from problem;
+```
+
+`would_pass` must be true. If it is false, `in_the_way` names each role, permission or code; 0180 would then refuse, so
+do not sign: put the code back, or have 0180's list reviewed and changed, and ask again. It says nothing about 0180's
+other checks, which the dry run makes. Record the time and the answer in the schema declaration's evidence.
+
+**The patient's page, in the declaration.** 0180's header, "LAB-API'S PAGES" and "Stated limits", has the measurements.
+The schema declaration states them in these words:
+
+> With 0180, lab-api gates each candidate result of the patient's Lab page in the database, and the page is faster than
+> the live one in every case measured. Measured on 29 December 2026 through lab-api's own code, beside the live page on
+> the same machine with the same fictional patients, on databases owned by a NOSUPERUSER NOBYPASSRLS owner (median of
+> three rounds, tables analysed), page 1 took 1.1 s (2.4 s live) at 215 released results, 1.1 s (6.5 s live) at 615 and
+> 1.3 s (stopped at 15 s live) at 2,015 when about 1 result in 20 is an unmarked sensitive one; and, when nine in ten
+> are, 0.4 s (1.1 s live), 1.0 s (2.6 s live) and 3.1 s (8.2 s live). The clinician's list of results to mark took 1.9
+> to 2.3 s for its first page at 215 results and 3.1 to 4.8 s at 2,015. No case measured comes near ehr-api's 10 s Lab
+> timeout for a page or lab-api's 15 s for a statement. Should one, or should Lab be down, ehr-api treats Lab as
+> unavailable. For that patient, if any of the last 10 chat exchanges of the past 30 days is bound to a Lab result,
+> ehr-api's chat history answers 503 `CHAT_HISTORY_SOURCE_UNAVAILABLE`, so every chat question and the history view
+> fail until those exchanges age out, the patient clears the chat or Lab answers again; without such exchanges, each
+> chat turn waits up to 10 s on each evidence read that asks Lab and answers without Lab results. A lab-api image
+> deployed ahead of 0180 has the same effect. It fails safe: nothing is shown too early. An ehr-api change that hides
+> Lab-bound exchanges while Lab is unavailable, instead of refusing them, is a lane D follow-up.
 
 **The hold.** From its lock step to commit 0180 holds `lab.work_items` at ACCESS EXCLUSIVE (every Lab statement whose
 row-level security joins it waits: Lab work from acceptance to release, released results for an order, both chats'
@@ -749,11 +849,55 @@ at ROW SHARE (DDL on them waits). Measured at build (0180's header, "The hold"; 
 `lab.work_items` is held): p95 24 ms under load with a NOSUPERUSER NOBYPASSRLS applier, apply and dry run alike, and
 31 ms (apply) and 28 ms (dry run) with a superuser applier, against a bound of 500 ms at p95. The release plan quotes
 the dry run's hold. 0180 takes its locks NOWAIT at the start: a busy table makes it try again every 100 ms for 5
-seconds and then refuse with its busy refusal, nothing applied; the dry run tries again, the apply does not, so run the
-release again.
+seconds and then refuse with its busy refusal, nothing of 0180 applied; the dry run tries again, the apply does not.
 
-0180 runs only inside one transaction (the runner's, or psql with `--single-transaction` and `ON_ERROR_STOP`); run by
-plain `psql -f` it refuses before any lock.
+**When 0180 is refused after 0179 went in.** The runner applies each file in a transaction of its own, so 0179 can be
+applied and 0180 not (busy, or a check that failed). Running the same release again does not help: its signed declaration
+names both files, only 0180 is still pending, and the controller refuses the difference. Do this:
+1. Check what is applied: the runner's plan lists 0180 alone, and `migration.schema_migrations` has 0179's row.
+2. Settle what 0180's message names (for a busy database, only wait for a quieter time).
+3. Have a new declaration signed that names `0180_lab_result_discussions.sql` and `runtime-grants.sql`.
+4. Run the release again with that declaration.
+
+0179 may stand alone meanwhile: a release whose migration step fails changes no service, and the new lab-api would not
+become ready without 0180 (`LAB_SCHEMA_NOT_READY`), so patients see what they saw before.
+
+0180 is run only inside one transaction (the runner's, or psql with `--single-transaction` and `ON_ERROR_STOP`), never
+by plain `psql -f`, for the same reason as 0179: without `ON_ERROR_STOP` psql goes on after the refusal and commits the
+rest, with no ledger row. Its last check then says so (`0180: section 0's mark is gone, …`), but undoes nothing.
+
+**What patients will no longer see in the chat** (for support staff). From this release a patient's own chat no longer
+uses these laboratory results, so the patient may ask why it "forgot" one. No result is deleted, and staff see what
+they saw before.
+- Any result of a visit that is still open, cancelled or for the wrong patient (entered in error), or of an order that
+  was cancelled, or that another laboratory ended as the wrong patient or entered in error. This goes for ordinary
+  results too. A result of an open visit comes when the visit is completed.
+- Any result of an "Imported paper records" visit.
+- A sensitive result (HIV, pregnancy and the like, by the test's name or code, by what the result itself says, or because
+  the test has no code) or a critical one, until a doctor or clinician marks it "Discussed with the patient". Sensitive
+  ones were held back before too, and are now let through once marked; critical ones are held back from now on.
+- A corrected result of one of these, until the correction itself is marked, even when the correction is ordinary, and
+  even when the version before it was already marked.
+- Earlier saved chat questions and answers that used any of these. They leave the patient's chat history, and the chat
+  no longer builds on them.
+
+The result stays in the patient's record: the doctor who treats the patient can go through it with them, and marks it on
+the patient's chart after that.
+
+Two kinds of held results cannot be marked from the screen, so they stay out of the patient's chat. The doctor can still
+speak with the patient about them.
+- A result that another laboratory did for an order sent to it, when the only reason to hold it is the sample's type (a
+  dried blood spot), and any correction of it, an ordinary one too. That laboratory's report does not say the sample's
+  type, so the list on the patient's chart does not offer the result. The doctor sees it on the order's screen and can
+  speak with the patient about it from there. Such a result held for any other reason (the test, the critical flag, or
+  what the report itself says) is offered on the patient's chart like the others.
+- Any held result of a patient whose list of results to mark does not load (503 `LAB_SERVICE_UNAVAILABLE`): Lab is
+  down, or the list took longer than 15 seconds, which no history measured comes near. The results are still held;
+  nothing was lost. Try again, and tell us if it stays so.
+
+**Known limits.** "Critical" means the flag the laboratory person picked for the result. Nothing compares the value with
+a limit: a critical value recorded with another flag is shown like an ordinary one, and a result flagged critical by
+mistake is held until it is marked, its correction too. 0180's header, "Stated limits", has the others.
 
 **The undo** (by hand, owner-signed, one transaction, as the tables' owner; exact SQL in 0180's header): every active
 mark is withdrawn first, each by a system row that names no member (`actor_kind` `system`, the three actor columns

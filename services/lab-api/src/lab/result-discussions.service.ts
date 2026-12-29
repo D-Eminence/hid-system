@@ -11,7 +11,8 @@ import { DatabaseService } from '../database/database.service';
 import { RESULT_DISCUSSION_PAGE_DEFAULT, RESULT_DISCUSSION_PAGE_MAX, WITHDRAWAL_REASON_CODES, WITHDRAWAL_REASON_MAX,
   WITHDRAWAL_REASON_MIN, type ListResultDiscussionsQueryDto, type RecordResultDiscussionDto,
   type WithdrawResultDiscussionDto } from './dto/result-discussion.dto';
-import { isGatedLabResult, SENSITIVE_RANGE_SQL_PATTERN, SENSITIVE_TEST_SQL_PATTERN } from './patient-results.service';
+import { earlierHeldSql, isGatedLabResult, isHeldByOwnText, OWN_TEXT_SQL, PATIENT_LAB_JIT_OFF,
+  SENSITIVE_TEST_SQL_PATTERN } from './patient-results.service';
 
 /**
  * "Discussed with the patient" (patient chat part 2, migration 0180, owner
@@ -19,7 +20,9 @@ import { isGatedLabResult, SENSITIVE_RANGE_SQL_PATTERN, SENSITIVE_TEST_SQL_PATTE
  * patient marks a released sensitive or critical result as discussed; while
  * the mark on the result's last released version is active (and its visit is
  * finished), the result may reach the patient's own chat, where ehr-api adds
- * the talk-to-your-doctor line. A mark can be withdrawn with a reason code and
+ * the talk-to-your-doctor line. A corrected result keeps its hold: when an
+ * earlier released version was held, the last one is listed and marked too,
+ * though it is itself neither (gate.earlierVersion). A mark can be withdrawn with a reason code and
  * a reason. The reason is stored only in lab.result_discussion_events: never
  * in audit.events, a log, an error or a response.
  *
@@ -45,26 +48,48 @@ import { isGatedLabResult, SENSITIVE_RANGE_SQL_PATTERN, SENSITIVE_TEST_SQL_PATTE
  * `fromMergedRecord` and the audit row as `viaMerge` and the record's id. The
  * patient's own chat reads no merged record, so such a result is never
  * `visibleToPatient`.
+ *
+ * A routed order (0180's D-F): the facility that performed the test does not
+ * know the visit, which the ordering facility holds, so 0180 answers its own
+ * result of one with finished_visit null and the answer has `finishedVisit`
+ * null: not known here, never false. While such a result is marked,
+ * `visibleToPatient` is null too, for the patient's chat may use it; whatever
+ * makes it false on its own (no active mark, a withdrawal, a merged record)
+ * still does. Once the route has ended as wrong patient or entered in error,
+ * the chat never uses the result, and 0180 answers false there too.
  */
 
 type Action = 'lab.result.discussion.list' | 'lab.result.discussion.record' | 'lab.result.discussion.withdraw';
 interface Resource { resourceType: string; resourceId: string; patientId: string }
 
 interface CommandRow { event_id: string; event_no: number | string; state: string; occurred_at: Date | string;
-  finished_visit: boolean; replayed: boolean; record_patient_id: string }
+  finished_visit: boolean | null; replayed: boolean; record_patient_id: string }
 /**
  * A row of lab.list_result_discussions (0180). release_id is the release (for
  * a routed result, the released report) the row shows: the cursor for the
  * page after it. record_patient_id is the record the result is on: the
  * patient asked for, or one merged into theirs by a live link (0175).
- * on_merged_record says whether that record is itself merged into another,
- * so also when the list is asked for by a merged record's own id.
+ * finished_visit is null for this facility's own result of an order another
+ * facility routed to it: the visit is not known here (false once that route
+ * ended wrong patient or entered in error). on_merged_record says whether that
+ * record is itself merged into another, so also when the list is asked for by a
+ * merged record's own id.
+ * earlier_flags has the abnormal flag of each earlier released version (for a
+ * routed result, of each earlier released report), so an empty one says that
+ * the version shown is the only one released. For a routed result only,
+ * reported_text, reported_unit and reported_range are the version's own text as
+ * it was reported back, and earlier_texts, earlier_units and earlier_ranges the
+ * earlier reports', in the order of earlier_flags; a local result has null and
+ * empty arrays. They are read here to judge the gate (reportedTextHolds) and
+ * go nowhere else: not into an answer, a log, an error or an audit row.
  */
 interface ListRow { result_id: string; result_version: number | string; test_code_system: string | null; test_code: string | null;
-  test_name: string | null; abnormal_flag: string | null; released_at: Date | string; finished_visit: boolean;
+  test_name: string | null; abnormal_flag: string | null; released_at: Date | string; finished_visit: boolean | null;
   discussion_state: string | null; discussion_event_no: number | string | null; discussion_at: Date | string | null;
   discussion_by_membership_id: string | null; discussion_by_system: string | null; withdrawal_reason_code: string | null;
-  release_id: string; record_patient_id: string; on_merged_record: boolean }
+  release_id: string; record_patient_id: string; on_merged_record: boolean; earlier_flags: (string | null)[] | null;
+  reported_text: string | null; reported_unit: string | null; reported_range: string | null;
+  earlier_texts: (string | null)[] | null; earlier_units: (string | null)[] | null; earlier_ranges: (string | null)[] | null }
 
 export type ResultDiscussionItem = LabResultDiscussionItem;
 
@@ -98,22 +123,30 @@ export const RESULT_DISCUSSION_PAGE_READ = 200;
  * leaves the database. Each step is a lookup by its key (limit 1). A local row
  * is always found. A routed row's
  * result is the performing facility's (0086's order_routes_distinct_facilities_ck),
- * which this session cannot read: it is looked up, not found, and keeps the
- * test-and-flag gate (the clinical owner's call: what stays). At the performing facility it is
- * a local row, offered for its text only to a member holding this list's grant
- * (direct-care read_records; route access alone does not open the list).
+ * whose rows this session cannot read: it is looked up and not found. Its text
+ * comes with the list's row instead, as it was reported back to this facility
+ * (reportedTextHolds). Only the specimen type is not reported, so a routed
+ * result held by its specimen alone is not offered here (0180's stated
+ * limits). At the performing facility it is a local row, offered to a member
+ * holding this list's grant (direct-care read_records; route access alone does
+ * not open the list).
+ *
+ * earlier_held says the same of the versions released before the one shown: one
+ * of them was held by its own text or its flag, by the patient query's own
+ * statement (earlierHeldSql). The specimen is the result's, so it holds every
+ * version alike and is answered on its own.
  */
 export const RESULT_DISCUSSION_OWN_TEXT_QUERY = `select page.result_id,page.result_version,
- (coalesce(v.text_value,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}' or coalesce(v.unit,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}'
- or coalesce(v.reference_range,'') ~* '${SENSITIVE_RANGE_SQL_PATTERN}'
- or coalesce(s.specimen_type,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}') own_text
+ (${OWN_TEXT_SQL}) own_text,
+ coalesce(s.specimen_type,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}' specimen_text,earlier.held is not null earlier_held
  from unnest($1::uuid[],$2::uuid[],$3::bigint[]) page(patient_id,result_id,result_version)
  join lateral(select v.execution_id,v.patient_id,v.facility_id,v.text_value,v.unit,v.reference_range from lab.result_revisions v
  where v.result_id=page.result_id and v.version=page.result_version and v.patient_id=page.patient_id limit 1) v on true
  join lateral(select e.specimen_id from lab.test_executions e where e.id=v.execution_id
  and e.patient_id=v.patient_id and e.facility_id=v.facility_id limit 1) e on true
  join lateral(select s.specimen_type from lab.specimens s where s.id=e.specimen_id
- and s.patient_id=v.patient_id and s.facility_id=v.facility_id limit 1) s on true`;
+ and s.patient_id=v.patient_id and s.facility_id=v.facility_id limit 1) s on true
+ ${earlierHeldSql('page.result_id','v.patient_id','v.facility_id','page.result_version')}`;
 
 const iso = (value: Date | string) => (value instanceof Date ? value : new Date(value)).toISOString();
 const unavailable = (cause?: unknown) => new DomainProblem(503, 'LAB_SERVICE_UNAVAILABLE',
@@ -172,10 +205,13 @@ export class ResultDiscussionsService {
    * after the cursor and keeps the gated ones; nextCursor is the last gated
    * row's release when more gated ones followed within what it read, else the
    * last row read's release when the list goes on, else null. A row is gated
-   * by its test or flag (isGatedLabResult), or, for a local row, by its own
-   * text (RESULT_DISCUSSION_OWN_TEXT_QUERY: one more statement for the page's
-   * rows its test does not already make sensitive), and then its gate says
-   * sensitive.
+   * by its test or flag (isGatedLabResult), or by its own text, and then its
+   * gate says sensitive: a local row's is read by one more statement for the
+   * page's rows its test does not already make sensitive
+   * (RESULT_DISCUSSION_OWN_TEXT_QUERY), a routed row's comes with the row
+   * (reportedTextHolds); or by a version released before the one shown that was
+   * held for any of these reasons (earlierVersion), so the correction is
+   * offered for a mark of its own, as the patient's page holds it back.
    */
   async list(request: HidRequest, patientId: string, query: ListResultDiscussionsQueryDto = {}): Promise<LabResultDiscussionList> {
     const context = this.context(request);
@@ -183,16 +219,18 @@ export class ResultDiscussionsService {
     const cursor = query.cursor ?? null;
     const resource = { resourceType: 'released-result-collection', resourceId: patientId, patientId };
     return this.audited(context, 'lab.result.discussion.list', resource, { limit, cursor: cursor !== null }, async (client) => {
+      // As for the patient's page: compiling the function's plan takes seconds and saves nothing.
+      await client.query(PATIENT_LAB_JIT_OFF);
       const rows = (await client.query<ListRow>('select * from lab.list_result_discussions($1,$2,$3)',
         [patientId, cursor, RESULT_DISCUSSION_PAGE_READ + 1])).rows;
       const read = rows.slice(0, RESULT_DISCUSSION_PAGE_READ);
       const named = read.map(row => isGatedLabResult(row.test_name, row.test_code, row.test_code_system, row.abnormal_flag));
-      const ownText = await ownTextGated(client, read.filter((_row, i) => !named[i]!.sensitive));
+      const ownText = await ownTextHolds(client, read.filter((_row, i) => !named[i]!.sensitive));
       const results: LabResultDiscussionItem[] = [];
       let nextCursor: string | null = null, lastReturned: string | null = null;
       for (const [i, row] of read.entries()) {
-        const gate = ownText.has(versionKey(row)) ? { ...named[i]!, sensitive: true } : named[i]!;
-        if (!gate.sensitive && !gate.critical) continue;
+        const gate = gateOf(row, named[i]!, ownText.get(versionKey(row)) ?? reportedTextHolds(row));
+        if (!gate.sensitive && !gate.critical && !gate.earlierVersion) continue;
         if (results.length === limit) { nextCursor = lastReturned; break; }
         results.push(listItem(row, gate, patientId));
         lastReturned = row.release_id;
@@ -215,15 +253,19 @@ export class ResultDiscussionsService {
       const row = (await client.query<CommandRow>('select * from lab.record_result_discussion($1,$2,$3,$4,$5)',
         [patientId, resultId, resultVersion, idempotencyKey, digest])).rows[0];
       if (!row || row.state !== 'discussed') throw unavailable();
-      const eventNo = Number(row.event_no), replayed = row.replayed === true, finishedVisit = row.finished_visit === true;
+      const eventNo = Number(row.event_no), replayed = row.replayed === true, finishedVisit = finishedVisitOf(row);
       const fromMergedRecord = onMergedRecord(row, patientId);
       return { value: { resultId, resultVersion, state: 'discussed' as const, eventNo, discussedAt: iso(row.occurred_at),
-        fromMergedRecord, visibleToPatient: finishedVisit && !fromMergedRecord, replayed },
+        fromMergedRecord, visibleToPatient: fromMergedRecord ? false : finishedVisit, replayed },
         details: { resultVersion, eventNo, replayed, finishedVisit, ...mergedCommandDetails(row, patientId) } };
     });
   }
 
-  /** POST .../results/:resultId/discussion/withdrawal: withdraws the mark, with a reason code and a reason. */
+  /**
+   * POST .../results/:resultId/discussion/withdrawal: withdraws that version's mark, with a reason code and a reason.
+   * `visibleToPatient` false is about that version only: a newer marked version stays in the patient's chat (0180, D-E),
+   * so the screen loads the list again.
+   */
   async withdraw(request: HidRequest, patientId: string, resultId: string, input: WithdrawResultDiscussionDto,
     idempotencyKey: string): Promise<LabResultDiscussionWithdrawn> {
     const context = this.context(request);
@@ -322,18 +364,54 @@ function discussionOf(row: ListRow): LabResultDiscussionEvent | null {
 /** A row's result and version, the key RESULT_DISCUSSION_OWN_TEXT_QUERY answers on. */
 const versionKey = (row: { result_id: string; result_version: number | string }) => `${row.result_id}:${Number(row.result_version)}`;
 
+/** What RESULT_DISCUSSION_OWN_TEXT_QUERY answers for a row: never the text, only whether it holds the result back. */
+interface OwnTextHolds { own_text: boolean; specimen_text: boolean; earlier_held: boolean }
+
 /**
- * The rows #426's rules gate by their own text (RESULT_DISCUSSION_OWN_TEXT_QUERY),
- * by versionKey, in one statement for the page's rows; none when there is no row
- * to read.
+ * What the rows' own text holds back, at the version shown and at the ones
+ * released before it (RESULT_DISCUSSION_OWN_TEXT_QUERY), by versionKey, in one
+ * statement for the page's rows; none when there is no row to read.
  */
-async function ownTextGated(client: PoolClient, rows: readonly ListRow[]): Promise<Set<string>> {
-  if (rows.length === 0) return new Set();
-  const found = (await client.query<{ result_id: string; result_version: number | string; own_text: boolean }>(
+async function ownTextHolds(client: PoolClient, rows: readonly ListRow[]): Promise<Map<string, OwnTextHolds>> {
+  if (rows.length === 0) return new Map();
+  const found = (await client.query<{ result_id: string; result_version: number | string } & OwnTextHolds>(
     RESULT_DISCUSSION_OWN_TEXT_QUERY, [rows.map(row => row.record_patient_id), rows.map(row => row.result_id),
       rows.map(row => String(row.result_version))])).rows;
-  return new Set(found.filter(row => row.own_text === true).map(versionKey));
+  return new Map(found.map(row => [versionKey(row), row]));
 }
+
+/**
+ * The same for a row RESULT_DISCUSSION_OWN_TEXT_QUERY did not find, a routed
+ * one: judged here on the text its route reported back, at the version shown
+ * and at each earlier released report, by the patterns of the patient's page
+ * (isHeldByOwnText). The specimen type is not reported, so it never holds here.
+ * A local row has none of these columns, and nothing here holds it.
+ */
+function reportedTextHolds(row: ListRow): OwnTextHolds {
+  const texts = row.earlier_texts ?? [], units = row.earlier_units ?? [], ranges = row.earlier_ranges ?? [];
+  return { own_text: isHeldByOwnText(row.reported_text, row.reported_unit, row.reported_range), specimen_text: false,
+    earlier_held: texts.some((text, i) => isHeldByOwnText(text, units[i], ranges[i])) };
+}
+
+/**
+ * A row's gate (0180, D-B). `named` is its test and flag at the version shown;
+ * `text` what its own text holds back, read in the database for a local row its
+ * test does not already make sensitive, else judged on what the row carries.
+ * earlierVersion: a version released before the one shown was held.
+ * The test and the specimen are every version's, so when either holds the
+ * version shown it held the earlier ones; a flag and the value's text are each
+ * version's own. A null flag is an earlier release whose version could not be
+ * read: it counts as held, as in the patient query.
+ */
+function gateOf(row: ListRow, named: { sensitive: boolean; critical: boolean }, text: OwnTextHolds): LabResultDiscussionItem['gate'] {
+  const earlier = row.earlier_flags ?? [];
+  return { sensitive: named.sensitive || text.own_text, critical: named.critical,
+    earlierVersion: text.earlier_held || (earlier.length > 0 && (named.sensitive || text.specimen_text))
+      || earlier.some(flag => flag === null || flag === 'critical_candidate') };
+}
+
+/** Whether the visit is finished; null when 0180 answers that it is not known here. A row that does not say counts as not finished. */
+const finishedVisitOf = (row: { finished_visit: boolean | null }) => (row.finished_visit === null ? null : row.finished_visit === true);
 
 /** The result is not on the record of the patient asked for: a record merged into it (0175). A row naming none counts so. */
 const onMergedRecord = (row: { record_patient_id: string }, patientId: string) =>
@@ -345,14 +423,15 @@ const mergedCommandDetails = (row: { record_patient_id: string }, patientId: str
 
 /**
  * visibleToPatient is false for every result on a merged record, whichever id the list was asked for by: the patient's
- * session reads none of them. A row that does not say counts as one.
+ * session reads none of them. A row that does not say counts as one. Marked, on the patient's own record, it is what the
+ * visit says: true, false or not known here (null).
  */
-function listItem(row: ListRow, gate: { sensitive: boolean; critical: boolean }, patientId: string): LabResultDiscussionItem {
-  const finishedVisit = row.finished_visit === true;
+function listItem(row: ListRow, gate: LabResultDiscussionItem['gate'], patientId: string): LabResultDiscussionItem {
+  const finishedVisit = finishedVisitOf(row);
   const fromMergedRecord = onMergedRecord(row, patientId);
   const discussion = discussionOf(row);
   return { resultId: row.result_id, resultVersion: Number(row.result_version),
     test: { codeSystem: row.test_code_system, code: row.test_code, name: row.test_name },
     releasedAt: iso(row.released_at), gate, finishedVisit, discussion, fromMergedRecord,
-    visibleToPatient: finishedVisit && discussion?.state === 'discussed' && !fromMergedRecord && row.on_merged_record === false };
+    visibleToPatient: discussion?.state === 'discussed' && !fromMergedRecord && row.on_merged_record === false ? finishedVisit : false };
 }

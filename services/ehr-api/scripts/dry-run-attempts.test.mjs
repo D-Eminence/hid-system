@@ -390,10 +390,13 @@ test('0180\'s two busy refusals, read from the file, name its tables and are ret
   const file = '0180_lab_result_discussions.sql';
   const refusals = await busyRefusalsOf(file);
   const tables = 'lab.work_items or a table 0180 locks (its Lab, EHR, identity, role and audit tables, or their indexes)';
+  // Once 0179 is in, the release's declaration (it names both files) no longer fits: each refusal says what must be signed.
+  const declaration = 'if 0179 is already applied, a new declaration naming 0180 and runtime-grants.sql must be signed '
+    + 'before the release is run again';
   assert.deepEqual(refusals, [
-    `0180: ${tables} is busy, and this transaction already holds an earlier migration's locks, so it does not wait; `
-      + `nothing applied; ${tail}`,
-    `0180: ${tables} stayed busy for 5 seconds; nothing applied; ${tail}`,
+    `0180: ${declaration}; ${tables} is busy, and this transaction already holds an earlier migration's locks, `
+      + `so it does not wait; nothing applied; ${tail}`,
+    `0180: ${declaration}; ${tables} stayed busy for 5 seconds; nothing applied; ${tail}`,
   ]);
   for (const message of refusals) {
     assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55P03', message))), true, message);
@@ -407,6 +410,27 @@ test('0180\'s two busy refusals, read from the file, name its tables and are ret
   const pending = '0180: the permission lab.result.discuss is already there (a row of auth.permissions or '
     + 'auth.role_permissions); nothing applied';
   assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55000', pending))), false);
+});
+
+// The owner asks production the runbook's question before signing, so it must be the check 0180 makes under its locks
+// (section 1b): the same roles, the same two permissions, and code for code the same lists.
+test('the runbook\'s question about the doctor and clinician roles asks what 0180 checks', async () => {
+  const sql = await readFile(path.join(scripts, '../database/migrations/0180_lab_result_discussions.sql'), 'utf8');
+  const runbook = await readFile(path.join(scripts, '../../../docs/MIGRATION_RUNBOOK.md'), 'utf8');
+  const question = /```sql\n(with wanted\(role_code, codes\) as [\s\S]*?) as in_the_way from problem;\n```/.exec(runbook)?.[1];
+  assert.ok(question, 'the runbook has the question');
+  const check = sql.slice(sql.indexOf('-- 1b. Under section 1\'s locks'), sql.indexOf('perform set_config(\'hid.m0180_roles_before\''));
+  const lists = (text) => Object.fromEntries([...text.matchAll(/\('(doctor|clinician)',(?: '[0-9a-f]{32}',)?\s*array\[([^\]]*)\]\)/g)]
+    .map(([, role, codes]) => [role, [...codes.matchAll(/'([^']+)'/g)].map(([, code]) => code)]));
+  assert.deepEqual(Object.keys(lists(check)).sort(), ['clinician', 'doctor']);
+  assert.deepEqual(lists(question), lists(check));
+  const words = (text) => text.replace(/\s+/g, ' ');
+  for (const part of ['role_row.active', "permission_row.code = 'lab.result.released.read' and permission_row.active",
+    "exists (select 1 from auth.permissions permission_row where permission_row.code = 'lab.result.discuss') "
+      + "or exists (select 1 from auth.role_permissions grant_row where grant_row.permission_code = 'lab.result.discuss')"])
+    for (const [where, text] of [['0180', check], ['the runbook', question]]) assert.ok(words(text).includes(part), `${where}: ${part}`);
+  // It reads only: one statement, a SELECT.
+  assert.doesNotMatch(question.replace(/'[^']*'/g, "''"), /;|\b(insert|update|delete|lock|create|drop|alter|grant|revoke)\b/i);
 });
 
 test('0180 locks, NOWAIT, every table it opens before it opens one, and lab.work_items last', async () => {
@@ -456,6 +480,9 @@ test('0180 locks, NOWAIT, every table it opens before it opens one, and lab.work
   assert.equal(marks.length, 2);
   assert.ok(locks < marks[0] && marks[0] < handler);
   assert.ok(marks[1] > code.indexOf("create policy lab_work_items_patient_result_gate"));
+  // Outside its transaction a setting reads '' in the same session: null before the cast, or 22P02 would come before the
+  // post-checks' own message.
+  assert.ok(code.includes("codes_before jsonb := nullif(current_setting('hid.m0180_codes_before', true), '')::jsonb;"));
   // The role rows as literal pairs (the role-matrix and product-gate specs read them), and a plain insert of the code.
   assert.match(code, /insert into auth\.role_permissions \(role_code, permission_code\) values\n\s+\('clinician', 'lab\.result\.discuss'\), \('doctor', 'lab\.result\.discuss'\);/);
   assert.match(code, /insert into auth\.permissions \(code, description\) values\n\s+\('lab\.result\.discuss', '[^']+'\);/);
@@ -1067,19 +1094,21 @@ test('0179\'s section 0 reads catalogs only: the permission tables are read in s
   assert.match(section1, /lock table auth\.permissions, auth\.role_permissions, [^;]+ in access share mode nowait;/);
 });
 
-test('0179 turns JIT off for its one ALTER TABLE on lab.result_verifications only, and restores the runner\'s setting', async () => {
+test('0179 turns JIT off for its lock step and its one ALTER TABLE on lab.result_verifications only, and restores the runner\'s setting', async () => {
   // The clinical owner's call C2 (1 December 2026): under a NOSUPERUSER NOBYPASSRLS owner the foreign key's check is
   // planned with lab.result_verifications' FORCE row-level security policies, and with JIT on its compile took the hold
   // to 0.8-0.9 s at 20,000 rows (35-48 ms with JIT off). The dry run runs every pending file in one transaction, so a
   // jit = off left behind would carry into every later file: the setting is saved, turned off for that statement
-  // alone, and put back right after it (transaction-local both times). lab-one-person-check A2c runs the file with
-  // jit on and with jit off and reads the same value after it.
+  // alone, and put back right after it (transaction-local both times). The lock step does the same around its attempts,
+  // in its own block (the next test). lab-one-person-check A2c runs the file with jit on and with jit off and reads the
+  // same value after it.
   const sql = await readFile(path.join(scripts, '../database/migrations/0179_lab_one_person_check.sql'), 'utf8');
   const code = sql.replace(/--[^\n]*/g, '');
   assert.deepEqual([...code.matchAll(/set_config\('jit', ([^;]+?), true\)/g)].map((found) => found[1]),
-    ['\'off\'', 'current_setting(\'lab_one_person_0179.jit\')']);
-  // jit and its saved copy: the save (2), the off (1) and the restore (2), nowhere else.
-  assert.equal((code.match(/\bjit\b/g) ?? []).length, 5, 'jit is named only by the save, the off and the restore');
+    ['\'off\'', 'runner_jit', '\'off\'', 'current_setting(\'lab_one_person_0179.jit\')']);
+  // jit and its saved copy: the lock step's save, off and restore (1 each), then the ALTER TABLE's save (2), off (1) and
+  // restore (2), nowhere else.
+  assert.equal((code.match(/\bjit\b/g) ?? []).length, 8, 'jit is named only by the two saves, offs and restores');
   assert.equal((code.match(/alter table lab\.result_verifications\b/g) ?? []).length, 1);
   const save = "do $$\nbegin\n  perform set_config('lab_one_person_0179.jit', current_setting('jit'), true);\n"
     + "  perform set_config('jit', 'off', true);\nend\n$$;\nalter table lab.result_verifications\n";
@@ -1093,4 +1122,21 @@ test('0179 turns JIT off for its one ALTER TABLE on lab.result_verifications onl
   const alter = sql.slice(start + save.length - 'alter table lab.result_verifications\n'.length, alterEnd + 1);
   assert.equal((alter.match(/;/g) ?? []).length, 1);
   assert.match(alter, /add column self_check boolean not null default false,\s+add column one_person_setting_id uuid,\s+add constraint result_verifications_one_person_setting_fk foreign key/);
+});
+
+test('0179 and 0180 turn JIT off around their lock attempts, so a busy refusal takes its 5 seconds, and restore the runner\'s setting', async () => {
+  // The index step plans a query on each table with the row policies in it. Once the tables hold enough results its
+  // estimated cost passes jit_above_cost, and compiling it on each of the 50 attempts took one refusal of 1,500 results
+  // from about 5 seconds to more than 10; with many more it outlasts the runner's statement_timeout, whose error is not
+  // the busy refusal a dry run retries.
+  for (const [file, block] of [['0179_lab_one_person_check.sql', /\n-- 1\. Locks \(see Locks\)[\s\S]*?\ndo \$\$\n([\s\S]*?)\n\$\$;\n/],
+    ['0180_lab_result_discussions.sql', /\ndo \$locks\$\n([\s\S]*?)\n\$locks\$;\n/]]) {
+    const step = (block.exec(await readFile(path.join(scripts, '../database/migrations', file), 'utf8'))?.[1] ?? '')
+      .replace(/--[^\n]*/g, '');
+    assert.match(step, /\n {2}runner_jit text := current_setting\('jit'\);\n/, file);
+    // Off right before the attempts, back right after them; a refusal ends the transaction, and the setting with it.
+    assert.match(step, /\n {2}perform set_config\('jit', 'off', true\);\n {2}loop\n {4}attempt := attempt \+ 1;\n/, file);
+    assert.match(step, /\n {2}end loop;\n {2}perform set_config\('jit', runner_jit, true\);\nend$/, file);
+    assert.equal((step.match(/\bjit\b/g) ?? []).length, 3, `${file}: jit is named by the save, the off and the restore`);
+  }
 });

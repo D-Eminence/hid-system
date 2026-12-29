@@ -56,7 +56,8 @@ const FREE_TEXT_TITLES = new Set<SourceKind>(['note', 'import', 'import_version'
 
 /*
  * Sensitive tests, conditions and medicines (S4). A sensitive Lab result (by
- * its test, its own text or no code, #426; and a critical one) reaches the
+ * its test, its own text or no code, #426; and a critical one; and a corrected
+ * one an earlier released version of which was held) reaches the
  * patient chat only while a clinician's "Discussed with the patient" mark is
  * active on its last released version (0180; lab-api says so in
  * `_discussed`; gatedLabResult); sensitive test requests, requests with no
@@ -1048,7 +1049,8 @@ function excluded(record: Evidence): boolean {
       if (!ALLOWED_ORDER_STATUSES.has(text(f.status)) || f._encounterStatus !== 'completed') return true; break;
     case 'note': if (f._encounterStatus !== 'completed') return true; break;
     case 'encounter': if (f.status !== 'completed') return true; break;
-    // A sensitive test (by its name or code, its own text, or no code: #426) or a critical result is shown only
+    // A sensitive test (by its name or code, its own text, or no code: #426), a critical result, or a corrected one an
+    // earlier released version of which was held, is shown only
     // while a clinician's "Discussed with the patient" mark is active on its last released version (0180; the clinical owner's
     // call of 8 Dec 2026, #258): lab-api says so in `_discussed` (true, and nothing else, is a mark), which
     // internal() then strips. lab-api reads only results from a finished visit, and gates them the same way; an
@@ -1072,10 +1074,16 @@ function excluded(record: Evidence): boolean {
  * row ("Women (non-pregnant): 12-16 g/dL") does not hold the result back; a range with HIV, hepatitis or any other
  * word of the list still does. The clinical owner's call when #426 met 0180 (#258, 8 Dec 2026): each of these is released by a mark,
  * as a sensitive name is, and none is released without one; the critical-result gate is unchanged.
+ *
+ * A corrected result keeps its hold (0180, D-B): lab-api, which alone reads the earlier released versions, says in
+ * `_earlierHeld` whether one of them was held by its own text or flag, and then this version needs a mark too, though it
+ * is itself neither. A correction that does not say (an older lab-api image) is held; an original has no earlier
+ * version. Its mark given, it carries the talk-to-your-doctor line every result does (RESULT_LINE).
  */
 function gatedLabResult(record: Evidence): boolean {
   const f = record.fields;
-  return withoutCode(f) || isSensitiveTest(f.test, f.code, f.codeSystem) || isSensitiveTest(record.title)
+  const earlierHeld = f._earlierHeld === true || (f._earlierHeld !== false && f.revisionKind !== 'original');
+  return earlierHeld || withoutCode(f) || isSensitiveTest(f.test, f.code, f.codeSystem) || isSensitiveTest(record.title)
     || isSensitiveTest(f.textValue) || isSensitiveTest(f.specimen) || isSensitiveTest(f.unit) || SENSITIVE_RANGE.test(text(f.referenceRange))
     || f.recordedFlag === 'critical_candidate';
 }

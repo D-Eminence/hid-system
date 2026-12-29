@@ -71,9 +71,10 @@ const PROFILE = { patientId, version: 5, firstName: 'Adaeze', lastName: 'Okafor'
 const LAB = [
   { id: '33333333-3333-4333-8333-000000000001', version: '1:release-a', title: 'Haemoglobin', recordedAt: '2026-09-03T12:00:00.000Z', effectiveAt: '2026-09-03T09:00:00.000Z',
     fields: { test: 'Haemoglobin', codeSystem: 'LOCAL', code: 'HB', specimen: 'blood', resultType: 'numeric', numericValue: '12.5', unit: 'g/dL',
-      referenceRange: '12-16', recordedFlag: 'normal', collectedAt: '2026-09-03T09:00:00Z', correctionReason: 'Synthetic correction reason' } },
+      referenceRange: '12-16', recordedFlag: 'normal', revisionKind: 'original', collectedAt: '2026-09-03T09:00:00Z', correctionReason: 'Synthetic correction reason' } },
   { id: '33333333-3333-4333-8333-000000000002', version: '2:pending:release-b', title: 'Fasting blood sugar', recordedAt: '2026-09-04T12:00:00.000Z', effectiveAt: null,
-    fields: { test: 'Fasting blood sugar', codeSystem: 'LOCAL', code: 'FBS', specimen: 'blood', correctionPending: true, status: 'The lab is correcting this result.', numericValue: '99.9' } },
+    fields: { test: 'Fasting blood sugar', codeSystem: 'LOCAL', code: 'FBS', specimen: 'blood', correctionPending: true, status: 'The lab is correcting this result.', numericValue: '99.9',
+      _discussed: false, _earlierHeld: false } },
   { id: '33333333-3333-4333-8333-000000000003', version: '1:release-c', title: 'HIV 1/2 antibody', recordedAt: '2026-09-04T12:00:00.000Z', effectiveAt: null,
     fields: { test: 'HIV 1/2 antibody', textValue: 'Synthetic sensitive result' } },
 ];
@@ -161,7 +162,7 @@ describe('"Discussed with the patient": Lab results the clinician marked (0180)'
   type LabRow = { id: string; version: string; title: string; recordedAt: string; effectiveAt: string; fields: Record<string, unknown> };
   const result = (n: number, test: string, fields: Record<string, unknown>): LabRow => ({ id: `33333333-3333-4333-8333-0000000001${String(n).padStart(2, '0')}`,
     version: `1:release-${n}`, title: test, recordedAt: '2026-09-06T12:00:00.000Z', effectiveAt: '2026-09-06T09:00:00.000Z',
-    fields: { test, codeSystem: 'LOCAL', code: `T${n}`, specimen: 'blood', resultType: 'text', recordedFlag: 'normal', ...fields } });
+    fields: { test, codeSystem: 'LOCAL', code: `T${n}`, specimen: 'blood', resultType: 'text', recordedFlag: 'normal', _earlierHeld: false, ...fields } });
   const discussedHiv = result(1, 'HIV 1/2 antibody', { textValue: 'Synthetic discussed result', _discussed: true });
   const undiscussedHiv = result(2, 'HIV 1/2 antibody', { textValue: 'Synthetic undiscussed result', _discussed: false });
   const criticalPotassium = result(3, 'Potassium', { resultType: 'numeric', numericValue: '6.9', unit: 'mmol/L', recordedFlag: 'critical_candidate', _discussed: false });
@@ -177,12 +178,26 @@ describe('"Discussed with the patient": Lab results the clinician marked (0180)'
       `Your HIV 1/2 antibody result is recorded [${sources.findIndex(source => source.kind === 'lab_result') + 1}].\n\n${RESULT_LINE}`);
     const reply = await s.chat.answer(request, 'What were my lab results?');
     expect(labSources(s).map(source => source.title)).toEqual(['HIV 1/2 antibody']);
-    expect(JSON.stringify(s.answer.mock.calls[0])).not.toMatch(/_discussed/);
+    expect(JSON.stringify(s.answer.mock.calls[0])).not.toMatch(/_discussed|_earlierHeld/);
     expect(reply.answer.endsWith(RESULT_LINE)).toBe(true);
     expect(reply.answer.split(RESULT_LINE)).toHaveLength(2);
     expect(reply.sources.map(source => source.title)).toContain('HIV 1/2 antibody');
-    expect(JSON.stringify(reply)).not.toMatch(/_discussed/);
-    expect(JSON.stringify(s.history.save.mock.calls)).not.toMatch(/_discussed/);
+    expect(JSON.stringify(reply)).not.toMatch(/_discussed|_earlierHeld/);
+    expect(JSON.stringify(s.history.save.mock.calls)).not.toMatch(/_discussed|_earlierHeld/);
+  });
+
+  it('gives the model a corrected result whose earlier version was held only once this version is marked, with the talk-to-your-doctor line', async () => {
+    const corrected = (n: number, numericValue: string, _discussed: boolean) => result(n, 'Potassium', { resultType: 'numeric', numericValue,
+      unit: 'mmol/L', revisionKind: 'correction', _earlierHeld: true, _discussed });
+    const s = setup([corrected(6, '4.1', true), corrected(7, '4.7', false)]);
+    s.plan.mockResolvedValue({ intent: 'records', recordIntent: 'labs', query: 'lab results' });
+    // The model leaves the line out: the server adds it.
+    s.answer.mockImplementation(async (_q: string, sources: Evidence[]) =>
+      `Your potassium was 4.1 mmol/L [${sources.findIndex(source => source.kind === 'lab_result') + 1}].`);
+    const reply = await s.chat.answer(request, 'What were my lab results?');
+    expect(labSources(s).map(source => source.fields.numericValue)).toEqual(['4.1']);
+    for (const sent of [s.answer.mock.calls[0], s.embed.mock.calls, reply, s.history.save.mock.calls]) expect(JSON.stringify(sent)).not.toMatch(/4\.7|_earlierHeld/);
+    expect(reply.answer.replace(/\[\d+\]/, '[n]')).toBe(`Your potassium was 4.1 mmol/L [n].\n\n${RESULT_LINE}`);
   });
 
   it('drops an undiscussed sensitive result and an undiscussed critical one, and still answers from the rest', async () => {

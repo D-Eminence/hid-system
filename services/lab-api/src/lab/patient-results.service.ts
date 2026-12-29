@@ -371,6 +371,37 @@ export const LOINC_SYSTEM_SQL_PATTERN='(loinc|(^|[^0-9.])2[.]16[.]840[.]1[.]1138
 /** Codes hold only digits and a hyphen, so the quoted list cannot break out of the SQL. */
 export const SENSITIVE_LOINC_SQL_LIST=SENSITIVE_LOINC_CODES.map(code=>`'${code}'`).join(',');
 
+/**
+ * Whether one version of a result is held by its own text: the text of its
+ * value or its unit matches the test list, or its reference range matches the
+ * list without the pregnancy words. `revision` is the alias of the version's
+ * lab.result_revisions row.
+ */
+const revisionTextSql=(revision:string)=>`coalesce(${revision}.text_value,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}' or coalesce(${revision}.unit,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}'
+ or coalesce(${revision}.reference_range,'') ~* '${SENSITIVE_RANGE_SQL_PATTERN}'`;
+/** The released version shown, `v`: its own text, or its specimen's type, `s`, matches. */
+export const OWN_TEXT_SQL=`${revisionTextSql('v')}
+ or coalesce(s.specimen_type,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}'`;
+/**
+ * `earlier.held` is true when a version of the result released before `version`
+ * was held by what can differ between versions: its own text (as for the
+ * version shown) or its critical flag. Read by the result's key, stopping at
+ * the first held one. A version never released has no release row, so it does
+ * not count; one entered in error keeps its row, so it does. An earlier
+ * release whose revision the session could not read counts as held.
+ * This and OWN_TEXT_SQL are written once, for the patient's query and for the
+ * clinician's list (RESULT_DISCUSSION_OWN_TEXT_QUERY), so the two read every
+ * version alike. For a result reported back through an order route the list
+ * judges the reported text by the same patterns (isHeldByOwnText).
+ */
+export const earlierHeldSql=(result:string,patient:string,facility:string,version:string)=>`left join lateral(select true held from lab.result_releases x
+ left join lateral(select h.text_value,h.unit,h.reference_range,h.abnormal_flag from lab.result_revisions h
+ where h.result_id=x.result_id and h.version=x.result_version
+ and h.patient_id=x.patient_id and h.facility_id=x.facility_id limit 1) h on true
+ where x.result_id=${result} and x.patient_id=${patient} and x.facility_id=${facility} and x.result_version<${version}
+ and (h.abnormal_flag is null or h.abnormal_flag='critical_candidate'
+ or ${revisionTextSql('h')}) limit 1) earlier on true`;
+
 /*
  * The patient's own released results. The latest release of each result is
  * found first. When it is the current version, the row is as staff see it,
@@ -392,7 +423,8 @@ export const SENSITIVE_LOINC_SQL_LIST=SENSITIVE_LOINC_CODES.map(code=>`'${code}'
  * this query fails, so the patient chat treats Lab as unavailable (0180's
  * release order). The staff query is unchanged and keeps full access.
  *
- * A result is gated, judged on its last released version `v`, when it is a
+ * A result is gated when its last released version `v` or an earlier released
+ * one is held. A version is held, shown here for `v`, when it is a
  * critical result (critical_candidate) or a sensitive test. A test is
  * sensitive by its name, by a listed LOINC code, or (the clinical owner's decision of 7 Dec
  * 2026, #258, 7496653943; #426) by the result's own text: the text of its
@@ -433,16 +465,31 @@ export const SENSITIVE_LOINC_SQL_LIST=SENSITIVE_LOINC_CODES.map(code=>`'${code}'
  * out for every one of them, exactly as #426 leaves it out, and a marked one
  * is read with its fields whole. The critical-result gate is unchanged.
  *
+ * A corrected result keeps its hold (0180, D-B, D-E): when any earlier released
+ * version of it was held, the last released one is gated too, though it is
+ * itself neither sensitive nor critical, until a clinician marks that last
+ * one. The test's name and code and the specimen never change between a
+ * result's versions, so they gate every version alike; `earlier`
+ * (earlierHeldSql) reads what can differ, each earlier released version's own
+ * text and flag. The patient's own session reads those releases and revisions
+ * (lab_patient_self_read asks for the patient only, never for a version).
+ * `_earlierHeld` tells ehr-api's policy so, which cannot see the earlier
+ * versions and strips it.
+ *
  * The page is bounded (the clinical owner's call S2): the gate runs for the page's
  * candidates only, never for every result of the patient. One statement takes
  * the next $3 candidates after $2 (r.id::text order, as before: the results
- * that pass every other condition), runs the gate once for their ids, and
+ * that pass every other condition), runs the gate once for their ids, naming the
+ * gated ones among them (the gate answers no row for one of those without an
+ * active mark, and does not read its visit), and
  * answers the ones it lets through (`shown`), with `scanned` (how many
  * candidates it took) and `last_key` (the last one's sort key) on every row; a
  * batch that lets none through answers one row of nulls with the two. Each
  * step from a result to its release, revision, verification, execution, test
- * and specimen is a lookup by its key (limit 1: each is a unique key), so the
- * work follows the batch, not the patient's history. readPatientLabPage takes
+ * and specimen is a lookup by its key (limit 1: each is a unique key), and
+ * `earlier` reads the result's own earlier releases by that same key and stops
+ * at the first that was held, so the work follows the batch, not the patient's
+ * history. readPatientLabPage takes
  * batches until the page has its 201 rows or the candidates run out; the page,
  * its order and its rows are exactly those of the one statement before it.
  */
@@ -460,11 +507,11 @@ export const PATIENT_SELF_LAB_QUERY = `with page as materialized (select r.id,
  r.sort_key,rel.result_version released_version,
  (coalesce(t.name,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}'
  or (btrim(coalesce(t.code_system,'')) ~* '${LOINC_SYSTEM_SQL_PATTERN}' and btrim(coalesce(t.code,'')) in (${SENSITIVE_LOINC_SQL_LIST}))
- or coalesce(v.text_value,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}' or coalesce(v.unit,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}'
- or coalesce(v.reference_range,'') ~* '${SENSITIVE_RANGE_SQL_PATTERN}'
- or coalesce(s.specimen_type,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}'
+ or ${OWN_TEXT_SQL}
  or t.code is null
- or v.abnormal_flag='critical_candidate') gated
+ or v.abnormal_flag='critical_candidate'
+ or earlier.held is not null) gated,
+ earlier.held is not null earlier_held
  from (select r.id,r.current_version,r.execution_id,r.patient_id,r.facility_id,r.id::text sort_key from lab.results r
  where r.patient_id=$1 and r.id::text>$2 order by r.id::text) r
  join lateral(select x.id,x.result_version,x.released_at,x.verification_id from lab.result_releases x
@@ -481,22 +528,35 @@ export const PATIENT_SELF_LAB_QUERY = `with page as materialized (select r.id,
  where t.id=e.requested_test_id and t.patient_id=r.patient_id and t.facility_id=r.facility_id limit 1) t on true
  join lateral(select s.specimen_type,s.collected_at from lab.specimens s
  where s.id=e.specimen_id and s.patient_id=r.patient_id and s.facility_id=r.facility_id limit 1) s on true
+ ${earlierHeldSql('r.id','r.patient_id','r.facility_id','rel.result_version')}
  where not exists(select 1 from lab.result_invalidations i
  where i.result_id=r.id and i.result_version=r.current_version and i.patient_id=r.patient_id)
  and not exists(select 1 from lab.result_invalidations i
  where i.result_id=r.id and i.result_version=rel.result_version and i.patient_id=r.patient_id)
  order by r.sort_key limit $3),
  g as materialized (select g.result_id,g.released_version,g.finished_visit,g.discussed
- from lab.patient_self_result_gates($1,array(select page.id from page)) g)
+ from lab.patient_self_result_gates($1,array(select page.id from page),
+ array(select page.id from page where page.gated)) g)
  select shown.id,shown.version,shown.title,shown."recordedAt",shown."effectiveAt",shown.fields,batch.scanned,batch.last_key
  from (select count(*)::integer scanned,max(page.sort_key) last_key from page) batch
  left join lateral(select page.id,page.version,page.title,page."recordedAt",page."effectiveAt",
- page.fields||jsonb_build_object('_discussed',g.discussed) fields,page.sort_key
+ page.fields||jsonb_build_object('_discussed',g.discussed,'_earlierHeld',page.earlier_held) fields,page.sort_key
  from page join g on g.result_id=page.id and g.released_version=page.released_version
  where g.finished_visit and (g.discussed or not page.gated)) shown on true
  order by shown.sort_key`;
 
+/**
+ * Said once before the page is read, and before the clinician's list of
+ * results to discuss, for its transaction only. The query is
+ * some hundred short lookups, each with its table's row-level policies in the
+ * plan, so from a few hundred results on its estimated cost passes the point
+ * where PostgreSQL compiles the plan (jit_above_cost). That compiles thousands
+ * of small functions for each batch, above a second, and saves nothing here.
+ */
+export const PATIENT_LAB_JIT_OFF='set local jit = off';
+
 const SENSITIVE_TEST=new RegExp(SENSITIVE_TEST_SQL_PATTERN,'i');
+const SENSITIVE_RANGE=new RegExp(SENSITIVE_RANGE_SQL_PATTERN,'i');
 const LOINC_SYSTEM=new RegExp(LOINC_SYSTEM_SQL_PATTERN,'i');
 const LOINC_CODES=new Set<string>(SENSITIVE_LOINC_CODES);
 const text=(value:unknown)=>typeof value==='string'?value:'';
@@ -506,7 +566,8 @@ const FACILITY_ITEM_CODE=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a
  * Whether a released result is held back from the patient chat until a
  * clinician marks it "Discussed with the patient" (0180, D-B): a sensitive
  * test or a critical result (abnormal flag critical_candidate), judged on the
- * last released version. The test is read as ehr-api's isSensitiveTest reads
+ * last released version (an earlier version's hold is judged beside it, in
+ * the list and in the patient query). The test is read as ehr-api's isSensitiveTest reads
  * it under 0165's rule (#347, in this tree since release J), so the two
  * services agree on names and codes: the name, then the code against the same
  * names, except a facility test's UUID code under HID-FACILITY, which is never
@@ -521,6 +582,14 @@ export function isGatedLabResult(name:unknown,code:unknown,codeSystem:unknown,ab
   const sensitive=text(code).trim()===''||SENSITIVE_TEST.test(text(name))||(!facilityItemCode&&SENSITIVE_TEST.test(text(code)))
     ||(LOINC_SYSTEM.test(text(codeSystem).trim())&&LOINC_CODES.has(text(code).trim()));
   return {sensitive,critical:abnormalFlag==='critical_candidate'};
+}
+/**
+ * Whether one version of a result is held by its own text: revisionTextSql's rule, by the same two patterns, for a
+ * version whose text lab-api holds rather than reads in the statement. The clinician's list asks it of what an order
+ * route reported back (0180's reported_text and the columns beside it).
+ */
+export function isHeldByOwnText(value:unknown,unit:unknown,referenceRange:unknown):boolean {
+  return SENSITIVE_TEST.test(text(value))||SENSITIVE_TEST.test(text(unit))||SENSITIVE_RANGE.test(text(referenceRange));
 }
 
 /** The patient's page: 200 records and the one more that says another page follows (as before 0180). */
@@ -619,6 +688,7 @@ export class PatientResultsService {
     if(auth.patientId!==actor.patientId||auth.accountId!==actor.accountId||auth.subject!==actor.subject||auth.sessionId!==actor.sessionId)
       throw new DomainProblem(403,'PATIENT_ACCESS_DENIED','Patient authorization changed');
     return this.database.withPatientTransaction(auth,request.correlationId,async client=>{
+      await client.query(PATIENT_LAB_JIT_OFF);
       const rows=await readPatientLabPage(client,auth.patientId,cursor);
       const records=rows.slice(0,200);
       await this.audit.recordWithClient(client,{correlationId:request.correlationId,actorType:'patient',actorSubject:auth.subject,

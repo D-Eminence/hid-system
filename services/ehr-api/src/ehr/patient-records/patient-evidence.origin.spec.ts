@@ -1,6 +1,6 @@
 import { PATIENT_EVIDENCE_QUERY, STAFF_EVIDENCE_QUERY, evidenceQuery } from './patient-evidence.query';
 import { staffEvidenceQuery } from './staff-evidence.service';
-import { ORIGINS, SOURCE_KINDS, evidence, evidenceOrigin, originLabel, type EvidenceOrigin, type SourceKind } from './patient-evidence.types';
+import { DOCUMENTS_UNAVAILABLE, LAB_UNAVAILABLE, ORIGINS, SOURCE_KINDS, evidence, evidenceOrigin, isLabUnavailable, originLabel, type EvidenceOrigin, type SourceKind } from './patient-evidence.types';
 
 // Owner decision 25: the chat says where each fact came from. The origin is
 // worked out here, from the record itself, never by the model.
@@ -127,5 +127,19 @@ describe('The staff evidence query keeps its own filters', () => {
       'where patient_id = any((select identity.patient_record_ids($1::uuid))::uuid[]) and kind=any($4::text[]) and (kind');
     expect(STAFF_EVIDENCE_QUERY).toContain("e.id=d.encounter_id and e.patient_id=d.patient_id and e.facility_id=d.facility_id and e.status='completed'");
     expect(STAFF_EVIDENCE_QUERY).toContain('from ehr.vitals v join ehr.encounters e');
+  });
+});
+
+// The website's patient chat knows these notes by how they begin (UNAVAILABLE_WORDS in its PatientRecordChat.tsx).
+// A changed beginning would leave the patient without the line "This does not mean that you have none".
+describe('The notes on what could not be read', () => {
+  it('keeps the words the website looks for', () => {
+    expect(LAB_UNAVAILABLE).toBe('The lab service could not be reached, so lab results may be missing from this answer.');
+    expect(DOCUMENTS_UNAVAILABLE).toBe('Some documents could not be read right now, so what they say is not included.');
+  });
+  it('knows a Lab that could not be read by its words of today and of before', () => {
+    expect(isLabUnavailable(LAB_UNAVAILABLE)).toBe(true);
+    expect(isLabUnavailable('Laboratory service unavailable: results are not included')).toBe(true);
+    expect(isLabUnavailable(DOCUMENTS_UNAVAILABLE)).toBe(false);
   });
 });

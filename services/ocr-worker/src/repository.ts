@@ -38,7 +38,18 @@ export class PostgresWorkerRepository implements WorkerRepository, SourceDeletio
     this.pool = new Pool({ connectionString: config.OCR_WORKER_DATABASE_URL,
       max: config.OCR_WORKER_POOL_MAX, application_name: 'hid-ocr-worker', ssl,
       connectionTimeoutMillis: 5_000, statement_timeout: 30_000, query_timeout: 35_000 });
-    this.pool.on('error', (error) => this.logDbFailure(error));
+    // The pool listens to a client only while it is idle, so each client has its own listener for as long as it is
+    // open. One lost connection can raise more than one error; it is logged once.
+    this.pool.on('connect', (client) => {
+      let logged = false;
+      client.on('error', (error) => {
+        if (logged) return;
+        logged = true;
+        this.logDbFailure(error);
+      });
+    });
+    // The pool raises an idle client's error again, after the client's own listener has it.
+    this.pool.on('error', () => undefined);
   }
 
   async checkReadiness(): Promise<void> { await this.pool.query('select 1'); }
@@ -190,6 +201,7 @@ export class PostgresWorkerRepository implements WorkerRepository, SourceDeletio
 
   private async transaction<Result>(correlationId: string, operation: (client: PoolClient) => Promise<Result>): Promise<Result> {
     const client = await this.pool.connect();
+    let unusable: Error | undefined;
     try {
       await client.query('begin');
       await client.query(`select set_config('app.actor_subject',$1,true), set_config('app.correlation_id',$2,true)`,
@@ -198,9 +210,9 @@ export class PostgresWorkerRepository implements WorkerRepository, SourceDeletio
       await client.query('commit');
       return result;
     } catch (error) {
-      await client.query('rollback');
+      await client.query('rollback').catch((failure: Error) => { unusable = failure; throw failure; });
       throw error;
-    } finally { client.release(); }
+    } finally { client.release(unusable); }
   }
 
   private mapClaim(row: ClaimRow): ClaimedOcrJob {
