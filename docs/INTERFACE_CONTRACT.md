@@ -18187,6 +18187,7 @@ E6 goes after the answer.
 | 429 | `CARD_SHARE_LOCKED` + `retryAfterSeconds` | Too many wrong codes. Try again in {n} minutes. |
 | 429 | `CARD_SHARE_CODE_LIMITED` + `retryAfterSeconds` | Too many codes asked for. Try again later. (1 a minute, 3 an hour, 6 a Lagos day per link) |
 | 429 | (gateway) | 60 a minute per client address, `code` and `verify` together |
+| 413 | (gateway) | a body over 4 KB here, over 1 KB on the other receiver routes |
 
 `POST /api/v1/card-share/verify` `{ token, code }` (with that link's
 `hid_card_code_…` cookie, cleared on success; other links' cookies are left)

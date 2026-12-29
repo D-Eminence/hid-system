@@ -6,9 +6,10 @@ import { readFile } from 'node:fs/promises';
 // /api/v1/card-share/, so the view cookie's Path covers nothing else. Each is
 // rate limited per client address (a flood guard as wide as patient sign-up's:
 // carrier NAT and a hospital's network share addresses, so the per-link limits
-// in the database are the real control), takes
-// at most 1 KB of body, and the link's token travels only in a POST body,
-// never in a path. Mixed case and trailing slashes cannot skip a limit.
+// in the database are the real control), takes at most 1 KB of body (4 KB
+// where a Turnstile token travels too), and the link's token travels only in
+// a POST body, never in a path. Mixed case and trailing slashes cannot skip a
+// limit.
 const config = await readFile(new URL('../../gateway/nginx.conf.template', import.meta.url), 'utf8');
 
 function location(selector) {
@@ -22,15 +23,22 @@ test('declares the two card-share zones keyed by the client address', () => {
   assert.match(config, /^limit_req_zone \$binary_remote_addr zone=hid_card_view:1m rate=120r\/m;$/m);
 });
 
-test('code and verify: POST only, 60 a minute (20 at once), 1 KB, to Identity', () => {
-  for (const path of ['code', 'verify']) {
+test('code and verify: POST only, 60 a minute (20 at once), 4 KB and 1 KB, to Identity', () => {
+  for (const [path, limit] of [['code', '4k'], ['verify', '1k']]) {
     const block = location(`= /api/v1/card-share/${path}`);
     assert.match(block, /limit_except POST \{ deny all; \}/);
     assert.match(block, /limit_req zone=hid_card_code burst=20 nodelay;/);
     assert.match(block, /limit_req_status 429;/);
-    assert.match(block, /client_max_body_size 1k;/);
+    assert.ok(block.includes(`client_max_body_size ${limit};`));
     assert.match(block, /proxy_pass \$hid_identity_upstream;/);
   }
+});
+
+test('the longest card code request Identity accepts fits the limit', async () => {
+  const dto = await readFile(new URL('../../services/identity-api/src/card-links/card-links.dto.ts', import.meta.url), 'utf8');
+  const longest = Number(/@MaxLength\((\d+)\) turnstileToken/.exec(dto)?.[1]);
+  const body = JSON.stringify({ token: 'a'.repeat(43), turnstileToken: 'b'.repeat(longest) });
+  assert.ok(longest >= 2048 && body.length <= 4096);
 });
 
 test('the code limit stays under the 1,000 in 15 minutes a sign-up network has (PATIENT_SIGNUP_NETWORK_MAX)', () => {

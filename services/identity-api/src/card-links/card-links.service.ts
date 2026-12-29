@@ -18,8 +18,9 @@ import { cardLinksEnabled } from './card-links.flag';
 import { CardLinksProtector, cardLinksUnavailable, cardMailbox, cardRecipientHint, isLinkToken, normalizeCardEmail,
   sha256Hex } from './card-links.protector';
 
-/** What the patient was shown on the check step (the consent record, critique 19). */
-export const CARD_SHARE_CONSENT_VERSION = 'card-share-v1';
+/** The words the patient was shown on the check step (the consent record, critique 19). The website never sends it, so it
+ * goes up together with the website's constant of the same name (health#442: version 2). */
+export const CARD_SHARE_CONSENT_VERSION = 'card-share-v2';
 export const CARD_SHARE_DAILY_LIMIT = 5;
 export const CARD_SHARE_LIVE_LIMIT = 20;
 const VIEW_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;

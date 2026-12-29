@@ -208,7 +208,7 @@ describe('Card links (0186): routes', () => {
       expect(values![4]).toBe('k•••@e•••.com');
       expect(protector.decrypt(shareId, 'test-v1', values![5] as Buffer)).toEqual({ email: 'kemi.doctor@example.com',
         label: 'Dr Kemi' });
-      expect(values!.slice(8, 11)).toEqual(['card_and_records', '24h', 'card-share-v1']);
+      expect(values!.slice(8, 11)).toEqual(['card_and_records', '24h', 'card-share-v2']);
       expect(JSON.stringify(values)).not.toContain('kemi.doctor');
       const sent = notification.deliverCardShareLink.mock.calls[0]![0] as { shareId: string; recipient: string;
         token: string; reference: string; stopToken: string };

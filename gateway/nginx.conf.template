@@ -157,7 +157,8 @@ server {
     limit_except POST { deny all; }
     limit_req zone=hid_card_code burst=20 nodelay;
     limit_req_status 429;
-    client_max_body_size 1k;
+    # The Turnstile token alone may be 2,048 characters (card-links.dto.ts).
+    client_max_body_size 4k;
     include /etc/nginx/hid-proxy-headers.conf;
     proxy_pass $hid_identity_upstream;
   }

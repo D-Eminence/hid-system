@@ -1422,13 +1422,11 @@ says enough.)
      report with a pregnancy row in a reference range is left out too. Is this the change that #381 asked for? It matters
      only once the files are switched on.
 6. **The card's words and emails.** The consent version identity-api stores with each link (`CARD_SHARE_CONSENT_VERSION`)
-   is the one of the words the website shows; legal has read the notice at `/card/privacy` as it stands; click and open
-   tracking are off on the SES configuration set and the Brevo account.
+   is the one of the words the website shows (`card-share-v2`, health#442); legal has read the notice at `/card/privacy`
+   as it stands; click and open tracking are off on the SES configuration set and the Brevo account.
 7. **The DPO's assessment of the chat's data flows** names the new source: text records the patient adds, in their own
    chat and in the staff chat. The files join the patient's own chat only when their switch is on.
-8. **The gateway:** approval to tie `security/gateway-runtime.vex.json` to its new configuration, and that the
-   configuration's limit on the body of `card-share/code` takes the longest Turnstile token identity-api accepts (2,048
-   characters; the limit there is 1 KB on this branch, so it has to be raised in the same change).
+8. **The gateway:** approval to tie `security/gateway-runtime.vex.json` to its new configuration.
 
 **The hold.** Measured on 29 December 2026 on PostgreSQL 16 with fictional data, on 0001-0184 without 0178, with a second
 session watching the locks; ten runs each, under a superuser and under a NOSUPERUSER NOBYPASSRLS applier, whose numbers
