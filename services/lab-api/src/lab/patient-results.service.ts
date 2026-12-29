@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import type { PoolClient } from 'pg';
 import { IdentityApiClient,IdentityApiProblem } from '@hid/api-client';
 import { AuditService } from '../audit/audit.service';
 import { LabWorkloadIdentityService } from '../auth/lab-workload-identity.service';
@@ -41,73 +42,90 @@ export const STAFF_LAB_QUERY = `with chart as materialized (select ${chartRecord
  where i.result_id=r.id and i.result_version=r.current_version and i.patient_id=r.patient_id)
  order by r.id::text limit 201`;
 
+/** corrections=marked answers at most this many rows of each kind: as many as the chart summary shows. */
+export const MARKED_READ_LIMIT = 10;
+
 /*
- * The chart summary's read (corrections=marked): the rows of STAFF_LAB_QUERY
- * and, in the same statement, the results being corrected, which that query
- * leaves out from the moment a newer version is entered. One statement, so
- * that a release or a correction between two reads cannot drop a result from
- * both. A result is marked by the rule of releasedView (lab-executions): its
- * current version is newer than its last released one and is not marked
- * entered in error. A marked row says which test it is, when its sample was
- * taken and when it was last released, with `correctionPending` true and
+ * The chart summary's read (corrections=marked): one page without a cursor,
+ * the newest released results and, apart from them, the results being
+ * corrected, which STAFF_LAB_QUERY leaves out from the moment a newer version
+ * is entered. Each kind is ordered by its last release, newest first (the
+ * higher id first at the same time), and one row more than MARKED_READ_LIMIT
+ * is read of each, to say whether there are more. One statement, so that a
+ * release or a correction between two reads cannot drop a result from both.
+ * STAFF_LAB_QUERY stays as it is for the staff chat, which has no words for a
+ * marked row.
+ *
+ * A result is being corrected by the rule of releasedView (lab-executions):
+ * its current version is newer than its last released one and is not marked
+ * entered in error. Its row says which test it is, when its sample was taken
+ * and when it was last released, with `correctionPending` true and
  * `releasedInError` (the last released version was marked entered in error).
  * It has no value, unit, range, flag or reason of any version, and nothing of
- * the newer one: its `version` is the last released one's. STAFF_LAB_QUERY
- * stays as it is for the staff chat, which has no words for such a row.
- * It starts from the patient's own results (`mine`) and looks each one's
- * invalidation up by itself: every row read costs a consent check, and joined
- * in any other order they add up to more than the caller waits. They are
- * sorted before the joins, so the read stops after one page of rows in place
- * of checking every result of the patient for each page (`offset 0` keeps the
- * sorted rows a step of their own).
+ * the newer one: its `version` is the last released one's. A released row has
+ * the fields of STAFF_LAB_QUERY.
+ *
+ * Every row read costs a consent check, so the steps are kept apart: `mine`
+ * (the patient's results), `last` (each one's last release, looked up one by
+ * one), then for each kind the sorted rows (`offset 0`) and beside each what
+ * it is joined to (the lateral part, looked up by the row's own ids, so the
+ * order stands and nothing is sorted after it), until enough rows are found.
+ * That is two checks for each result of the patient, and some six for each row
+ * answered.
+ *
  * `ehrOrder` is the EHR lab request and visit of the result's work item, for
  * the caller to check against its own rows. Work items have a stricter read
  * policy than results (lab.work_item_allows), so they are looked up row by row
  * and never joined: where the policy hides one the ids are null and the result
  * stays in its place. They are null too for an order that another facility
  * sent (`order_route_id`), whose request and visit are that facility's. $1 the
- * chart patient, $2 the cursor.
+ * chart patient.
  */
-export const STAFF_LAB_MARKED_QUERY = `with chart as materialized (select ${chartRecordIds(1)} as record_ids),
- mine as materialized (select r.id,r.execution_id,r.patient_id,r.facility_id,r.current_version from lab.results r
- where r.patient_id=any((select chart.record_ids from chart)::uuid[]) and r.id::text>$2)
- select r.id,
- rel.result_version::text||case when rel.result_version=r.current_version then ':' else ':pending:' end||rel.id::text version,
- t.name title,rel.released_at as "recordedAt",s.collected_at as "effectiveAt",
- case when rel.result_version=r.current_version then jsonb_build_object('test',t.name,'codeSystem',t.code_system,'code',t.code,
+const markedRows = (beingCorrected: boolean) => `(select r.id,
+ r.result_version::text||'${beingCorrected ? ':pending:' : ':'}'||r.release_id::text version,
+ o.title,r.released_at as "recordedAt",o.collected_at as "effectiveAt",o.fields,
+ r.patient_id::text as "patientId",r.patient_id<>(select chart.record_ids[1] from chart) as "fromMergedRecord",
+ o."ehrOrder",${beingCorrected} as "beingCorrected"
+ from (select * from last where last.result_version${beingCorrected ? '<>' : '='}last.current_version
+ order by last.released_at desc,last.id desc offset 0) r
+ cross join lateral(select t.name title,s.collected_at,
+ ${beingCorrected ? `jsonb_build_object('test',t.name,'codeSystem',t.code_system,'code',t.code,'specimen',s.specimen_type,
+ 'collectedAt',s.collected_at,'releasedAt',r.released_at,'correctionPending',true,
+ 'releasedInError',exists(select 1 from lab.result_invalidations i
+ where i.result_id=r.id and i.result_version=r.result_version and i.patient_id=r.patient_id))`
+    : `jsonb_build_object('test',t.name,'codeSystem',t.code_system,'code',t.code,
  'specimen',s.specimen_type,'resultType',v.result_type,'numericValue',v.numeric_value::text,
  'textValue',v.text_value,'unit',v.unit,'referenceRange',v.reference_range,'recordedFlag',v.abnormal_flag,
  'revisionKind',v.revision_kind,'correctionReason',v.correction_reason,
- 'collectedAt',s.collected_at,'releasedAt',rel.released_at,'verification','exact-version manually verified and released')
- else jsonb_build_object('test',t.name,'codeSystem',t.code_system,'code',t.code,'specimen',s.specimen_type,
- 'collectedAt',s.collected_at,'releasedAt',rel.released_at,'correctionPending',true,
- 'releasedInError',exists(select 1 from lab.result_invalidations i
- where i.result_id=r.id and i.result_version=rel.result_version and i.patient_id=r.patient_id)) end fields,
- r.patient_id::text as "patientId",r.patient_id<>(select chart.record_ids[1] from chart) as "fromMergedRecord",
+ 'collectedAt',s.collected_at,'releasedAt',r.released_at,'verification','exact-version manually verified and released')`} fields,
  (select jsonb_build_object('id',w.source_ehr_order_id,'encounterId',w.source_encounter_id) from lab.work_items w
  where w.id=t.work_item_id and w.patient_id=r.patient_id and w.facility_id=r.facility_id and w.order_route_id is null) as "ehrOrder"
- from (select mine.*,mine.id::text as at from mine order by mine.id::text offset 0) r
- join lateral(select x.id,x.result_version,x.released_at,x.verification_id from lab.result_releases x
- where x.result_id=r.id and x.patient_id=r.patient_id and x.facility_id=r.facility_id
- order by x.result_version desc limit 1) rel on true
- join lab.result_revisions v on v.result_id=r.id and v.version=rel.result_version
- and v.patient_id=r.patient_id and v.facility_id=r.facility_id
- join lab.result_verifications ver on ver.id=rel.verification_id and ver.result_id=r.id and ver.result_version=rel.result_version
+ from lab.result_revisions v
+ join lab.result_verifications ver on ver.id=r.verification_id and ver.result_id=r.id and ver.result_version=r.result_version
  and ver.patient_id=r.patient_id and ver.facility_id=r.facility_id
  join lab.test_executions e on e.id=r.execution_id and e.patient_id=r.patient_id and e.facility_id=r.facility_id
  join lab.work_item_requested_tests t on t.id=e.requested_test_id and t.patient_id=r.patient_id and t.facility_id=r.facility_id
  join lab.specimens s on s.id=e.specimen_id and s.patient_id=r.patient_id and s.facility_id=r.facility_id
+ where v.result_id=r.id and v.version=r.result_version and v.patient_id=r.patient_id and v.facility_id=r.facility_id offset 0) o
  where not (select exists(select 1 from lab.result_invalidations i
  where i.result_id=r.id and i.result_version=r.current_version and i.patient_id=r.patient_id))
- order by r.at limit 201`;
+ order by r.released_at desc,r.id desc limit ${MARKED_READ_LIMIT + 1})`;
+export const STAFF_LAB_MARKED_QUERY = `with chart as materialized (select ${chartRecordIds(1)} as record_ids),
+ mine as materialized (select r.id,r.execution_id,r.patient_id,r.facility_id,r.current_version from lab.results r
+ where r.patient_id=any((select chart.record_ids from chart)::uuid[])),
+ last as materialized (select mine.*,rel.id as release_id,rel.result_version,rel.released_at,rel.verification_id from mine
+ join lateral(select x.id,x.result_version,x.released_at,x.verification_id from lab.result_releases x
+ where x.result_id=mine.id and x.patient_id=mine.patient_id and x.facility_id=mine.facility_id
+ order by x.result_version desc limit 1) rel on true)
+ ${markedRows(false)}
+ union all
+ ${markedRows(true)}`;
 
-/**
- * A row of STAFF_LAB_QUERY or STAFF_LAB_MARKED_QUERY (which alone has `ehrOrder`); `patientId` is read for the audit row
- * and never answered.
- */
+/** A row of STAFF_LAB_QUERY; `patientId` is read for the audit row and never answered. */
 interface StaffLabRow { id:string; version:string; title:string; recordedAt:string; effectiveAt:string|null;
-  fields:Record<string,unknown>; patientId:string; fromMergedRecord:boolean;
-  ehrOrder?:{id:string;encounterId:string}|null }
+  fields:Record<string,unknown>; patientId:string; fromMergedRecord:boolean }
+/** A row of STAFF_LAB_MARKED_QUERY, which also has the order and which of the two kinds it is. */
+interface MarkedLabRow extends StaffLabRow { ehrOrder:{id:string;encounterId:string}|null; beingCorrected:boolean }
 
 /*
  * Sensitive tests (S4), left out of the patient's own chat until a clinician
@@ -510,6 +528,9 @@ export const PATIENT_SELF_LAB_QUERY = `select r.id,
  and t.code is not null
  order by r.id::text limit 201`;
 
+/** A row as it is answered: without its own patient, which names a linked record. */
+const answered=({patientId:_rowPatientId,...row}:StaffLabRow)=>({...row,fromMergedRecord:row.fromMergedRecord===true});
+
 @Injectable()
 export class PatientResultsService {
   private readonly identity:IdentityApiClient;
@@ -517,15 +538,18 @@ export class PatientResultsService {
     this.identity=new IdentityApiClient({baseUrl:getEnvironment().IDENTITY_API_URL,caller:'lab-api',timeoutMs:5000,workloadHeaders:()=>workload.identityHeaders()});
   }
   /**
-   * The released results of one patient's chart for ehr-api, a page at a time. With `corrections` 'marked' the page
-   * also has the results being corrected, as marked rows (STAFF_LAB_MARKED_QUERY), and says so (`corrections:
-   * 'marked'`), so that the caller can tell it from an image that does not know the option. Its rows also have
+   * The released results of one patient's chart for ehr-api, a page at a time, in the order of their ids.
+   *
+   * With `corrections` 'marked' it is one page and no cursor (a cursor is refused): the newest released results by the
+   * time of their last release and, apart from them, the results being corrected, as marked rows, at most
+   * MARKED_READ_LIMIT of each. The answer says so (`corrections: 'marked'`), so that the caller can tell it from an
+   * image that does not know the option, and says for each kind whether there are more. Its rows also have
    * `sourceEhrOrderId` and `sourceEncounterId`, null where this reader may not see them or they are another
    * facility's; the audit row does not name them. Any other value is read as none.
    */
   async readStaff(request:HidRequest,patientId:string,cursor='',corrections?:string) {
     const marked=corrections==='marked';
-    if(cursor&&!/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(cursor))
+    if(cursor&&(marked||!/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(cursor)))
       throw new DomainProblem(400,'INVALID_CURSOR','Invalid record cursor');
     if(request.actor?.kind==='patient'||!request.actor?.sessionId||!request.actor.permissions.includes('lab.result.released.read'))
       throw new DomainProblem(403,'PERMISSION_DENIED','Required Lab permission is missing');
@@ -539,24 +563,35 @@ export class PatientResultsService {
     if(!decision.allowed||decision.breakGlass||decision.patientId!==patientId||decision.facilityId!==context.facilityId
       ||decision.membershipId!==context.membershipId) throw new DomainProblem(403,'PATIENT_ACCESS_DENIED','Patient access is not authorized');
     return this.database.withTransaction(context,async client=>{
-      // PostgreSQL's JIT can take longer to compile this statement than the chart summary waits for the page.
-      if(marked) await client.query("select set_config('jit','off',true)");
       // ID-8b: through the chart's linked records where the database has 0175, else the chart patient alone.
-      const rows=(await queryChartRecords<StaffLabRow>(client,marked?STAFF_LAB_MARKED_QUERY:STAFF_LAB_QUERY,
-        [patientId,cursor])).rows;
-      const page=rows.slice(0,200);
-      const records=page.map(({patientId:_rowPatientId,ehrOrder,...record})=>({...record,fromMergedRecord:record.fromMergedRecord===true,
-        ...(marked?{sourceEhrOrderId:ehrOrder?.id??null,sourceEncounterId:ehrOrder?.encounterId??null}:{})}));
+      const answer=marked?await this.markedPage(client,patientId):await this.page(client,patientId,cursor);
       // A read that reached a linked record keeps its action under the chart patient, with viaMerge and the linked ids.
       await this.audit.recordWithClient(client,{correlationId:request.correlationId,actorType:'staff',actorSubject:context.actor.subject,
         actorAccountId:context.actor.accountId,actorMembershipId:context.membershipId,facilityId:context.facilityId,
         organizationId:context.actor.facility?.organizationId,patientId,action:'lab.staff.chat.released-results.read',
         resourceType:'released-result-collection',outcome:'success',purposeOfUse:'direct-care',
-        details:{recordCount:records.length,
-          ...(marked?{correctionPendingCount:page.filter(row=>row.fields.correctionPending===true).length}:{}),
-          ...mergedReadDetails(page.map(row=>row.patientId),patientId)}});
-      return {records,nextCursor:rows.length>200?records.at(-1)!.id:null,...(marked?{corrections:'marked' as const}:{})};
+        details:{recordCount:answer.rows.length,...answer.counts,...mergedReadDetails(answer.rows.map(row=>row.patientId),patientId)}});
+      return answer.page;
     });
+  }
+  /** STAFF_LAB_QUERY's page of 200, with the last id as the cursor when there are more. */
+  private async page(client:PoolClient,patientId:string,cursor:string) {
+    const found=(await queryChartRecords<StaffLabRow>(client,STAFF_LAB_QUERY,[patientId,cursor])).rows;
+    const rows=found.slice(0,200);
+    return {rows,counts:{},page:{records:rows.map(answered),nextCursor:found.length>200?rows.at(-1)!.id:null}};
+  }
+  /** STAFF_LAB_MARKED_QUERY's one page: both kinds of row, and whether there are more of each. */
+  private async markedPage(client:PoolClient,patientId:string) {
+    // PostgreSQL's JIT can take longer to compile this statement than the chart summary waits for the page.
+    await client.query("select set_config('jit','off',true)");
+    const found=(await queryChartRecords<MarkedLabRow>(client,STAFF_LAB_MARKED_QUERY,[patientId])).rows;
+    const released=found.filter(row=>!row.beingCorrected),corrected=found.filter(row=>row.beingCorrected);
+    const rows=[...released.slice(0,MARKED_READ_LIMIT),...corrected.slice(0,MARKED_READ_LIMIT)];
+    return {rows,counts:{correctionPendingCount:rows.filter(row=>row.beingCorrected).length},page:{
+      records:rows.map(({ehrOrder,beingCorrected:_kind,...row})=>({...answered(row),
+        sourceEhrOrderId:ehrOrder?.id??null,sourceEncounterId:ehrOrder?.encounterId??null})),
+      nextCursor:null,corrections:'marked' as const,
+      moreReleased:released.length>MARKED_READ_LIMIT,moreBeingCorrected:corrected.length>MARKED_READ_LIMIT}};
   }
   async read(request:HidRequest,cursor='') {
     if (cursor && !/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(cursor)) throw new DomainProblem(400,'INVALID_CURSOR','Invalid record cursor');

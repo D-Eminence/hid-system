@@ -161,8 +161,16 @@ describe('The staff chat\'s results read: a :patientId that is no patient, or no
     database.withTransaction.mockImplementation(async (_context: unknown, work: (client: unknown) => unknown) => work({
       query: async (sql: string) => { statements.push(sql); return { rows: [] }; } }));
     const response = await read(knownPatient, true, query);
-    expect([response.status, response.body]).toEqual([200, { records: [], nextCursor: null, ...(corrections ? { corrections } : {}) }]);
+    expect([response.status, response.body]).toEqual([200, { records: [], nextCursor: null,
+      ...(corrections ? { corrections, moreReleased: false, moreBeingCorrected: false } : {}) }]);
     expect(statements.filter((sql) => sql.startsWith('with chart'))).toEqual([corrections ? STAFF_LAB_MARKED_QUERY : STAFF_LAB_QUERY]);
+  });
+
+  it('refuses a cursor together with corrections=marked, which is one page, and reads nothing', async () => {
+    const response = await read(knownPatient, true, `corrections=marked&cursor=${unknownPatient}`);
+    expect([response.status, response.body.code]).toEqual([400, 'INVALID_CURSOR']);
+    expect(authorize).not.toHaveBeenCalled();
+    expect(database.withTransaction).not.toHaveBeenCalled();
   });
 
   it('still fails closed when the row cannot be written for any other reason', async () => {

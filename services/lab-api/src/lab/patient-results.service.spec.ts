@@ -111,17 +111,20 @@ describe('ID-8b: released results of a record linked to the chart',()=>{
 });
 
 /*
- * corrections=marked: the chart summary's read, which also lists the results
- * being corrected. Without it, or with any other value, the answer is the one
- * of before, so an ehr-api that does not know the option and the staff chat
- * never get a marked row.
+ * corrections=marked: the chart summary's read, one page with the newest
+ * released results and, apart from them, the results being corrected. Without
+ * it, or with any other value, the answer is the one of before, so an ehr-api
+ * that does not know the option and the staff chat never get a marked row.
  */
-describe('released results with the ones being corrected marked',()=>{
+describe('the newest released results, and the ones being corrected marked',()=>{
  const id=(n:number)=>`8c2d1e3f-0000-4000-8000-${String(n).padStart(12,'0')}`;
  const released=(n:number,patientId='patient-a')=>({id:id(n),version:`1:release-${n}`,title:'Haemoglobin',recordedAt:'2026-11-30T10:00:00Z',effectiveAt:null,
-   fields:{numericValue:'12.1'},patientId,fromMergedRecord:patientId!=='patient-a'});
+   fields:{numericValue:'12.1'},patientId,fromMergedRecord:patientId!=='patient-a',ehrOrder:null,beingCorrected:false});
  const marked=(n:number,patientId='patient-a')=>({id:id(n),version:`1:pending:release-${n}`,title:'Potassium',recordedAt:'2026-11-29T10:00:00Z',
-   effectiveAt:'2026-11-29T08:00:00Z',fields:{test:'Potassium',correctionPending:true,releasedInError:false},patientId,fromMergedRecord:patientId!=='patient-a'});
+   effectiveAt:'2026-11-29T08:00:00Z',fields:{test:'Potassium',correctionPending:true,releasedInError:false},patientId,fromMergedRecord:patientId!=='patient-a',
+   ehrOrder:null,beingCorrected:true});
+ /** A row of the staff query, which has neither the order nor the kind. */
+ const plain=(n:number)=>{const {ehrOrder:_order,beingCorrected:_kind,...row}=released(n);return row;};
  function markedSetup(rows:unknown[]) {
   const s=staffSetup();s.query.mockImplementation(async(sql:string)=>({rows:/^with chart/.test(sql)?rows:[]}));
   const audit={recordWithClient:jest.fn()};
@@ -133,8 +136,8 @@ describe('released results with the ones being corrected marked',()=>{
   const order={id:id(901),encounterId:id(902)};
   const s=markedSetup([{...released(1),ehrOrder:order},{...marked(2,'patient-source'),ehrOrder:null}]);
   const page=await s.service.readStaff(s.request,'patient-a','','marked');
-  expect(s.reads()).toEqual([[STAFF_LAB_MARKED_QUERY,['patient-a','']]]);
-  expect(page).toEqual({corrections:'marked',nextCursor:null,records:[
+  expect(s.reads()).toEqual([[STAFF_LAB_MARKED_QUERY,['patient-a']]]);
+  expect(page).toEqual({corrections:'marked',nextCursor:null,moreReleased:false,moreBeingCorrected:false,records:[
    {id:id(1),version:'1:release-1',title:'Haemoglobin',recordedAt:'2026-11-30T10:00:00Z',effectiveAt:null,fields:{numericValue:'12.1'},fromMergedRecord:false,
     sourceEhrOrderId:order.id,sourceEncounterId:order.encounterId},
    {id:id(2),version:'1:pending:release-2',title:'Potassium',recordedAt:'2026-11-29T10:00:00Z',effectiveAt:'2026-11-29T08:00:00Z',
@@ -152,11 +155,11 @@ describe('released results with the ones being corrected marked',()=>{
  });
  it('says marked, and counts none, when no result is being corrected: none is then known',async()=>{
   const s=markedSetup([released(1)]);
-  expect((await s.service.readStaff(s.request,'patient-a','','marked')).corrections).toBe('marked');
+  expect(await s.service.readStaff(s.request,'patient-a','','marked')).toMatchObject({corrections:'marked',moreBeingCorrected:false});
   expect(s.details()).toEqual({recordCount:1,correctionPendingCount:0});
  });
  it.each([undefined,'','true','MARKED','marked,marked'])('reads the option %j as none: the statement, page and audit row of before',async value=>{
-  const s=markedSetup([released(1)]);
+  const s=markedSetup([plain(1)]);
   const page=await s.service.readStaff(s.request,'patient-a','',value);
   expect(s.reads()).toEqual([[STAFF_LAB_QUERY,['patient-a','']]]);
   expect(s.query.mock.calls[0]![0]).toBe('savepoint lab_chart_record_ids');
@@ -164,14 +167,26 @@ describe('released results with the ones being corrected marked',()=>{
   expect(Object.keys(page.records[0]!)).toEqual(['id','version','title','recordedAt','effectiveAt','fields','fromMergedRecord']);
   expect(s.details()).toEqual({recordCount:1});
  });
- it('pages both kinds of row together: 200 a page, the last id as the cursor, only the rows answered counted',async()=>{
-  const rows=Array.from({length:201},(_,n)=>n%2?marked(n):released(n));
-  const s=markedSetup(rows);
-  const page=await s.service.readStaff(s.request,'patient-a','','marked');
-  expect([page.records.length,page.nextCursor]).toEqual([200,id(199)]);
-  expect(s.details()).toEqual({recordCount:200,correctionPendingCount:100});
-  await s.service.readStaff(s.request,'patient-a',page.nextCursor!,'marked');
-  expect(s.reads()[1]).toEqual([STAFF_LAB_MARKED_QUERY,['patient-a',id(199)]]);
+ it('answers ten of each kind, says for each whether there are more, and counts the rows it answers',async()=>{
+  const some=(count:number,row:(n:number)=>unknown,from:number)=>Array.from({length:count},(_,n)=>row(from+n));
+  const read=async(newest:number,corrected:number)=>{
+   const s=markedSetup([...some(newest,released,1),...some(corrected,marked,101)]);
+   const {records,...said}=await s.service.readStaff(s.request,'patient-a','','marked');
+   return {ids:records.map(record=>record.id),said,details:s.details()};
+  };
+  const ids=(count:number,from:number)=>some(count,id,from);
+  const said=(moreReleased:boolean,moreBeingCorrected:boolean)=>({nextCursor:null,corrections:'marked',moreReleased,moreBeingCorrected});
+  expect(await read(11,3)).toEqual({ids:[...ids(10,1),...ids(3,101)],said:said(true,false),details:{recordCount:13,correctionPendingCount:3}});
+  expect(await read(4,11)).toEqual({ids:[...ids(4,1),...ids(10,101)],said:said(false,true),details:{recordCount:14,correctionPendingCount:10}});
+  expect(await read(10,10)).toEqual({ids:[...ids(10,1),...ids(10,101)],said:said(false,false),details:{recordCount:20,correctionPendingCount:10}});
+ });
+ it('refuses a cursor with it: there is one page, and an id has no place in the order of the releases',async()=>{
+  const s=markedSetup([released(1)]);
+  await expect(s.service.readStaff(s.request,'patient-a',id(1),'marked')).rejects.toMatchObject({code:'INVALID_CURSOR'});
+  expect(s.query).not.toHaveBeenCalled();
+  // The default read still takes it.
+  await s.service.readStaff(s.request,'patient-a',id(1));
+  expect(s.reads()).toEqual([[STAFF_LAB_QUERY,['patient-a',id(1)]]]);
  });
  it('asks Identity and the permission as before, before any read',async()=>{
   const s=markedSetup([marked(1)]);authorizeStaff.mockResolvedValue({allowed:false});
