@@ -33,6 +33,13 @@ export interface ActorContext {
 export interface HidRequest extends Request {
   correlationId: string;
   actor?: ActorContext;
+  /**
+   * The actor Identity authenticated, set by the guard before its facility
+   * and permission checks. Only the guard's refusal audit reads it (a 403
+   * FACILITY_ACCESS_DENIED names the actor though no facility was bound);
+   * every other reader uses `actor`, which the guard sets once it admits.
+   */
+  authenticatedActor?: ActorContext;
   facilityId?: string;
   authTransport?: 'bearer' | 'cookie';
   purposeOfUse?: PurposeOfUse;

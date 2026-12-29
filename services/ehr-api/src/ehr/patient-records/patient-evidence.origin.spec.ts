@@ -87,7 +87,9 @@ describe.each([['patient', PATIENT_EVIDENCE_QUERY], ['staff', STAFF_EVIDENCE_QUE
 describe('The staff evidence query keeps its own filters', () => {
   it('gives staff chat the same origin, with its own filters still applied', () => {
     expect(STAFF_EVIDENCE_QUERY).toContain('origin_hint,patient_id from sources');
-    expect(STAFF_EVIDENCE_QUERY).toContain('where patient_id=$1 and kind=any($4::text[]) and (kind');
+    // ID-8b (F8): the staff query reads the chart's record ids.
+    expect(STAFF_EVIDENCE_QUERY).toContain(
+      'where patient_id = any((select identity.patient_record_ids($1::uuid))::uuid[]) and kind=any($4::text[]) and (kind');
     expect(STAFF_EVIDENCE_QUERY).toContain("e.id=d.encounter_id and e.patient_id=d.patient_id and e.facility_id=d.facility_id and e.status='completed'");
     expect(STAFF_EVIDENCE_QUERY).toContain('from ehr.vitals v join ehr.encounters e');
   });

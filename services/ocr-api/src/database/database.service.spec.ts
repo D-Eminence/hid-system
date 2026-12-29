@@ -1,4 +1,5 @@
-import type { PoolClient } from 'pg';
+import { EventEmitter } from 'node:events';
+import type { Pool, PoolClient, PoolConfig } from 'pg';
 import { DomainProblem } from '../common/problem';
 import type { DataAccessContext } from '../common/request-context';
 import { DatabaseService, isRetryableConflict, retryDelayMs, SERIALIZABLE_ATTEMPTS } from './database.service';
@@ -113,5 +114,109 @@ describe('OCR DatabaseService transaction retry', () => {
     expect(['40001', '40P01', '23505'].map((code) => isRetryableConflict({ code }))).toEqual([true, true, true]);
     expect([{ code: '42501' }, { code: '0A000' }, { code: 'OCR_VERSION_CONFLICT' }, null, 'error']
       .map(isRetryableConflict)).toEqual([false, false, false, false, false]);
+  });
+});
+
+type Answer = (error: Error | null, result?: { rows: unknown[]; rowCount: number }) => void;
+
+/** A client without a server. The pool treats it as usable until it is released with an error. */
+class SyntheticClient extends EventEmitter {
+  static opened: SyntheticClient[] = [];
+  readonly _queryable = true;
+  readonly statements: string[] = [];
+  failing: string | undefined;
+  lost = false;
+  closed = false;
+  constructor() { super(); SyntheticClient.opened.push(this); }
+  connect(done: (error?: Error) => void) { process.nextTick(done); }
+  query(sql: string, _values?: unknown[], done?: Answer) {
+    this.statements.push(sql.trim().split(/\s+/)[0]!);
+    const error = this.lost || sql === this.failing ? new Error('synthetic driver message') : null;
+    const result = { rows: [], rowCount: 0 };
+    if (done) { process.nextTick(done, error, result); return undefined; }
+    return error ? Promise.reject(error) : Promise.resolve(result);
+  }
+  /** The server's last message, then the closed socket: the driver raises an error for each. */
+  lose() {
+    this.lost = true;
+    this.emit('error', sqlError('57P01'));
+    this.emit('error', new Error('synthetic driver message'));
+  }
+  end(done: () => void) { this.closed = true; process.nextTick(done); }
+}
+
+describe('OCR DatabaseService lost connections', () => {
+  const logged = 'PostgreSQL pool failure (hid-ocr-api, code=57P01)\n';
+  let stderr: jest.SpyInstance;
+  let pool: Pool;
+  let database: DatabaseService;
+
+  /** A DatabaseService over its own pool, whose clients have no server. */
+  beforeEach(() => {
+    SyntheticClient.opened = [];
+    stderr = jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    database = Object.create(DatabaseService.prototype) as DatabaseService;
+    pool = (database as unknown as { createPool(config: PoolConfig): Pool }).createPool(
+      { application_name: 'hid-ocr-api', max: 2, Client: SyntheticClient as unknown as PoolConfig['Client'] });
+    Object.assign(database, { pool });
+  });
+  afterEach(async () => {
+    stderr.mockRestore();
+    await pool.end();
+  });
+
+  const transactions: [string, (operation: (client: PoolClient) => Promise<unknown>) => Promise<unknown>][] = [
+    ['withTransaction', (operation) => database.withTransaction(context, operation, { isolationLevel: 'SERIALIZABLE' })],
+    ['withSystemTransaction', (operation) => database.withSystemTransaction('correlation', operation)],
+  ];
+
+  it.each(transactions)('%s fails once, logs only the code and leaves the next request a new client', async (_name, run) => {
+    let calls = 0;
+    let unheard: unknown;
+    await expect(run(async (client) => {
+      calls += 1;
+      // An error event nobody listens to is thrown here; from the driver it would end the process.
+      try { (client as unknown as SyntheticClient).lose(); } catch (error) { unheard = error; }
+      return 'not committed';
+    })).rejects.toThrow('synthetic driver message');
+    expect(calls).toBe(1);
+    expect(unheard).toBeUndefined();
+    expect(stderr.mock.calls.map(([line]) => line)).toEqual([logged]);
+    await expect(run(async () => 'committed')).resolves.toBe('committed');
+    expect(SyntheticClient.opened.map((client) => client.closed)).toEqual([true, false]);
+    expect(pool.totalCount).toBe(1);
+  });
+
+  it.each(transactions)('%s closes a client whose ROLLBACK failed', async (_name, run) => {
+    await expect(run(async (client) => {
+      (client as unknown as SyntheticClient).failing = 'ROLLBACK';
+      throw sqlError('42501');
+    })).rejects.toThrow('synthetic driver message');
+    await expect(run(async () => 'committed')).resolves.toBe('committed');
+    expect(SyntheticClient.opened.map((client) => client.closed)).toEqual([true, false]);
+  });
+
+  it.each(transactions)('%s keeps the client after a ROLLBACK that worked', async (_name, run) => {
+    await expect(run(async () => { throw sqlError('42501'); })).rejects.toMatchObject({ code: '42501' });
+    await expect(run(async () => 'committed')).resolves.toBe('committed');
+    expect(SyntheticClient.opened.map((client) => client.closed)).toEqual([false]);
+  });
+
+  it('logs the loss of an idle client once and replaces it', async () => {
+    await database.query('select 1');
+    SyntheticClient.opened[0]!.lose();
+    expect(stderr.mock.calls.map(([line]) => line)).toEqual([logged]);
+    await database.query('select 1');
+    expect(SyntheticClient.opened.map((client) => client.closed)).toEqual([true, false]);
+  });
+
+  it('listens to a checked-out client with the same single listener however often it is used', async () => {
+    const listeners: number[] = [];
+    for (let use = 0; use < 25; use += 1) {
+      for (const [, run] of transactions) await run(async (client) => { listeners.push(client.listenerCount('error')); });
+      await database.query('select 1');
+    }
+    expect(SyntheticClient.opened).toHaveLength(1);
+    expect(listeners).toEqual(Array.from({ length: 50 }, () => 1));
   });
 });

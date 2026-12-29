@@ -36,6 +36,8 @@ function setup(current: EncounterRow, openOrders = 0, signedNotes = 0) {
   const calls: { sql: string; values: unknown[] }[] = [];
   const client = { query: jest.fn(async (sql: string, values: unknown[] = []) => {
     calls.push({ sql, values });
+    // ID-8b, Q1: ending a visit first finds its patient through the chart's record ids (here the chart's own).
+    if (/^select patient_id::text as "patientId" from ehr\.encounters/.test(sql)) return { rows: [{ patientId }] };
     if (/for update/.test(sql)) return { rows: [current] };
     if (/as "openOrders"/.test(sql)) return { rows: [{ openOrders, signedNotes }] };
     if (/^\s*update ehr\.encounters/.test(sql)) {

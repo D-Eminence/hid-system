@@ -10,17 +10,19 @@ import { AllergiesController } from '../allergies/allergies.controller';
 import { DiagnosesController } from '../diagnoses/diagnoses.controller';
 import { EncountersController } from '../encounters/encounters.controller';
 import { LabRequestsController } from '../lab-requests/lab-requests.controller';
+import { OrderRouteReader } from '../order-routes/order-route-reader';
 import { PatientRecordsController } from '../patient-records/patient-records.controller';
 import { PrescriptionsController } from '../prescriptions/prescriptions.controller';
 import { STAFF_SOURCE_PERMISSIONS } from '../patient-records/staff-chat-scope.service';
 import { ClinicalRepository } from '../shared/clinical.repository';
+import { ownRecordOnly, rememberPatientRecordLink } from '../shared/patient-record-ids';
 import { PatientVitalsController } from '../vitals/patient-vitals.controller';
 import { LATEST_VITALS_SQL } from '../vitals/vitals.service';
 import { ChartSummaryController } from './chart-summary.controller';
 import {
   ACTIVE_PROBLEMS_SQL, CHART_LIMITS, CHART_SECTION_PERMISSIONS, CHART_SECTIONS, CURRENT_MEDICATIONS_SQL,
-  ChartSummaryService, EMERGENCY_VISITS_SQL, LEFT_OUT_MESSAGES, OPEN_LAB_REQUESTS_SQL, RECENT_VISITS_SQL,
-  RESULT_PAGE_LIMIT,
+  ChartSummaryService, EMERGENCY_VISITS_SQL, LEFT_OUT_MESSAGES, MERGED_RECORDS_SQL, NO_MERGED_RECORDS,
+  OPEN_LAB_REQUESTS_SQL, RECENT_VISITS_SQL, RESULT_PAGE_LIMIT,
 } from './chart-summary.service';
 
 // Fictional identifiers and fictional clinical content only.
@@ -56,21 +58,27 @@ function contextFor(permissions: readonly string[], purposeOfUse: 'direct-care' 
 
 const visit = { id: encounterId, encounterNumber: 'V-1', encounterType: 'ambulatory', status: 'in_progress',
   startedAt: new Date('2026-11-18T08:00:00Z'), endedAt: null, chiefComplaint: 'Fictional cough',
-  importedPaperRecords: false };
+  importedPaperRecords: false, fromMergedRecord: false };
 const problem = { id: diagnosisId, encounterId, codeSystem: 'ICD-10', code: 'B50.9', display: 'Fictional malaria',
   clinicalStatus: 'active', verificationStatus: 'confirmed', onsetAt: null, notes: null,
-  createdAt: new Date('2026-11-18T08:10:00Z') };
+  createdAt: new Date('2026-11-18T08:10:00Z'), fromMergedRecord: false };
 const medication = { id: prescriptionId, encounterId, medicationCodeSystem: null, medicationCode: null,
   medicationDisplay: 'Fictional tablet 500 mg', doseQuantity: '1', doseUnit: 'tablet', routeCode: 'oral',
   frequency: 'twice a day', instructions: 'after food', startsOn: new Date(2026, 10, 18), endsOn: null,
-  status: 'active', createdAt: new Date('2026-11-18T08:20:00Z') };
+  status: 'active', createdAt: new Date('2026-11-18T08:20:00Z'), fromMergedRecord: false };
 const labRequest = { id: labRequestId, encounterId, testCodeSystem: 'HID-LAB', testCode: 'MP-SMEAR',
   testDisplay: 'Malaria smear', priority: 'routine', status: 'active', specimenTypeCode: null,
-  clinicalInformation: null, createdAt: new Date('2026-11-18T08:30:00Z') };
+  clinicalInformation: null, createdAt: new Date('2026-11-18T08:30:00Z'), fromMergedRecord: false };
+/** A route to another laboratory as the database answers it (ehr.order_route_summaries). */
+const labRoute = { id: '123e4567-e89b-42d3-a456-426614174111', reference: '123E4567', kind: 'lab_request', version: 1,
+  effectiveState: 'sent', receivingFacility: { id: '123e4567-e89b-42d3-a456-426614174112',
+    name: 'Fictional Laboratory', available: true }, createdAt: '2026-11-18T08:40:00Z',
+  respondBy: '2026-11-25T08:40:00Z', acceptedAt: null, completedAt: null, endedAt: null, endedKind: null,
+  declineReason: null, acceptLocked: false, resendAllowed: false };
 const allergyRow = { id: allergyId, substance: 'Fictional penicillin', reaction: 'rash', severity: 'severe',
-  facilityId, createdAt: new Date('2026-11-01T08:00:00Z') };
+  facilityId, createdAt: new Date('2026-11-01T08:00:00Z'), fromMergedRecord: false };
 const vitalRow = { measure: 'pulseBpm', value: 76, recordedAt: new Date('2026-11-18T08:05:00Z'), vitalId,
-  encounterId, corrected: false };
+  encounterId, corrected: false, fromMergedRecord: false };
 
 function result(id: string, recordedAt: string) {
   return { id, version: '1:' + id, title: 'Malaria smear', recordedAt, effectiveAt: null, fields: { test: 'Malaria smear' } };
@@ -78,11 +86,17 @@ function result(id: string, recordedAt: string) {
 
 interface Setup {
   authorization?: { allowed: boolean; breakGlass?: boolean };
-  rows?: Partial<Record<'visits' | 'problems' | 'medications' | 'labRequests', unknown[]>>;
+  rows?: Partial<Record<'visits' | 'problems' | 'medications' | 'labRequests' | 'allergies' | 'vitals', unknown[]>>;
+  /** ID-8b: the records linked to the chart by a live merge (MERGED_RECORDS_SQL's answer). */
+  sourcePatientIds?: string[];
+  /** ID-8b: false plays a schema without 0175, as the transaction's opening statement reports it. */
+  linked?: boolean;
   profile?: () => Promise<Record<string, unknown>>;
   results?: (cursor?: string) => Promise<{ records: unknown[]; nextCursor: string | null }>;
   pharmacy?: (items: readonly { id: string }[]) => Map<string, PharmacyOwnProgress>;
   lab?: (items: readonly { id: string }[]) => Map<string, LabOwnProgress>;
+  /** The routes to other facilities, by the patient and orders asked; none by default. A throw plays a failed read. */
+  routes?: (patientId: string, orderIds: readonly string[]) => { order_id: string; summary: unknown }[];
 }
 
 function setup(options: Setup = {}) {
@@ -90,15 +104,29 @@ function setup(options: Setup = {}) {
   const rows = options.rows ?? {};
   const client = { query: jest.fn(async (sql: string, values: unknown[] = []) => {
     queries.push({ sql, values });
-    if (sql === RECENT_VISITS_SQL || sql === EMERGENCY_VISITS_SQL) return { rows: rows.visits ?? [visit] };
-    if (sql === ACTIVE_PROBLEMS_SQL) return { rows: rows.problems ?? [problem] };
-    if (sql === CURRENT_MEDICATIONS_SQL) return { rows: rows.medications ?? [medication] };
-    if (sql === OPEN_LAB_REQUESTS_SQL) return { rows: rows.labRequests ?? [labRequest] };
-    if (sql === LATEST_VITALS_SQL) return { rows: [vitalRow] };
-    if (sql.includes('from ehr.recorded_allergies')) return { rows: [allergyRow] };
+    if (sql === MERGED_RECORDS_SQL) return { rows: [{ sourcePatientIds: options.sourcePatientIds ?? [] }] };
+    // A list goes through the link only when a record is linked; else, and on a schema without 0175, it names the
+    // chart patient alone (another statement is not answered).
+    const reading = options.linked !== false && (options.sourcePatientIds ?? []).length > 0
+      ? (constant: string) => constant : ownRecordOnly;
+    if (sql === reading(RECENT_VISITS_SQL) || sql === reading(EMERGENCY_VISITS_SQL)) return { rows: rows.visits ?? [visit] };
+    if (sql === reading(ACTIVE_PROBLEMS_SQL)) return { rows: rows.problems ?? [problem] };
+    if (sql === reading(CURRENT_MEDICATIONS_SQL)) return { rows: rows.medications ?? [medication] };
+    if (sql === reading(OPEN_LAB_REQUESTS_SQL)) return { rows: rows.labRequests ?? [labRequest] };
+    if (sql === (options.linked === false ? ownRecordOnly(LATEST_VITALS_SQL) : LATEST_VITALS_SQL)) {
+      return { rows: rows.vitals ?? [vitalRow] };
+    }
+    if (sql.includes('from ehr.recorded_allergies')) return { rows: rows.allergies ?? [allergyRow] };
     if (sql.includes('from ehr.patient_reported_health_profiles')) return { rows: [] };
+    if (sql.includes('ehr.order_route_summaries')) {
+      return { rows: options.routes?.(values[1] as string, values[2] as string[]) ?? [] };
+    }
+    if (/savepoint order_route_summaries$/.test(sql)) return { rows: [] };
+    // The route read's time limit, set and put back in its savepoint.
+    if (sql.includes('statement_timeout')) return { rows: [{ usual: '15s' }] };
     throw new Error('unexpected query');
   }) } as unknown as PoolClient;
+  if (options.linked !== undefined) rememberPatientRecordLink(client, options.linked);
   const database = { withTransaction: jest.fn(async (_context: unknown, operation: (c: PoolClient) => unknown) =>
     operation(client)) };
   const audit = { record: jest.fn(async () => undefined), recordWithClient: jest.fn(async () => undefined) };
@@ -120,7 +148,8 @@ function setup(options: Setup = {}) {
         receivedAt: '2026-11-18T09:00:00Z', collectedAt: null, lastResultAt: null }]))))(items)),
   };
   const repository = new ClinicalRepository(database as never, audit as never, identity as never);
-  const service = new ChartSummaryService(repository, identity as never, lab as never, progress as never);
+  const service = new ChartSummaryService(repository, identity as never, lab as never, progress as never,
+    new OrderRouteReader({} as never));
   return { service, queries, database, audit, identity, lab, progress };
 }
 
@@ -182,22 +211,23 @@ describe('EHR-C4 chart summary: sections by permission', () => {
     const answer = await service.read(contextFor(ROLES.doctor!), patientId);
     expect(Object.keys(answer.sections).sort()).toEqual([...CHART_SECTIONS].sort());
     expect(answer.leftOut).toEqual([]);
-    expect(answer).toMatchObject({ patientId, facilityId, purposeOfUse: 'direct-care', limits: CHART_LIMITS });
+    expect(answer).toMatchObject({ patientId, facilityId, purposeOfUse: 'direct-care', limits: CHART_LIMITS,
+      mergedRecords: NO_MERGED_RECORDS });
     expect(answer.sections.demographics).toEqual({ patientId, fullName: 'Ada Fictional', firstName: 'Ada',
       lastName: 'Fictional', dateOfBirth: '1990-01-01', gender: 'female' });
     // ORD-4: the medication's ownProgress carries acceptedAt as the progress read gave it.
     expect(answer.sections.medications).toEqual({ more: false, items: [{ ...medication, startsOn: '2026-11-18',
       endsOn: null, ownProgress: { status: 'dispensed', receivedAt: '2026-11-18T09:00:00Z',
         acceptedAt: '2026-11-18T09:02:00Z', dispensedAt: '2026-11-18T09:05:00Z', reversedAt: null } }] });
-    expect(answer.sections.openLabRequests?.items[0]).toEqual({ ...labRequest,
+    expect(answer.sections.openLabRequests?.items[0]).toEqual({ ...labRequest, orderRoute: null,
       ownProgress: expect.objectContaining({ status: 'received' }) });
     expect(answer.sections.problems).toEqual({ items: [problem], more: false });
     expect(answer.sections.recentVisits).toEqual({ items: [visit], more: false });
     expect(answer.sections.latestVitals).toEqual({ facilityId, measures: { pulseBpm: { value: 76,
-      recordedAt: vitalRow.recordedAt, vitalId, encounterId, corrected: false } } });
+      recordedAt: vitalRow.recordedAt, vitalId, encounterId, corrected: false, fromMergedRecord: false } } });
     expect(answer.sections.allergies?.recorded).toEqual([expect.objectContaining({ id: allergyId, recordedHere: true })]);
-    expect(answer.sections.recentResults).toEqual({ items: [expect.objectContaining({ title: 'Malaria smear' })],
-      more: false, complete: true });
+    expect(answer.sections.recentResults).toEqual({ items: [expect.objectContaining({ title: 'Malaria smear',
+      fromMergedRecord: false })], more: false, complete: true });
     expect(identity.authorize).toHaveBeenCalledTimes(1);
     expect(identity.authorize).toHaveBeenCalledWith(patientId, 'read_records', 'direct-care', expect.anything());
     expect(identity.staffPatientProfile).toHaveBeenCalledWith(patientId, expect.anything());
@@ -222,7 +252,55 @@ describe('EHR-C4 chart summary: sections by permission', () => {
     const { service } = setup({ rows: { problems: [named], labRequests: [test] } });
     const answer = await service.read(contextFor(ROLES.doctor!), patientId);
     expect(answer.sections.problems).toEqual({ items: [named], more: false });
-    expect(answer.sections.openLabRequests?.items[0]).toEqual({ ...test, ownProgress: expect.objectContaining({ status: 'received' }) });
+    expect(answer.sections.openLabRequests?.items[0]).toEqual({ ...test, orderRoute: null,
+      ownProgress: expect.objectContaining({ status: 'received' }) });
+  });
+
+  it('answers each lab request with its latest route to another facility, null for none, as the per-visit list does', async () => {
+    const elsewhere = '123e4567-e89b-42d3-a456-426614174113';
+    const { service, queries } = setup({
+      rows: { labRequests: [{ ...labRequest, requestPatientId: patientId },
+        { ...labRequest, id: elsewhere, requestPatientId: patientId }] },
+      routes: () => [{ order_id: elsewhere, summary: labRoute }],
+      lab: (items) => new Map(items.map((item) => [item.id, { status: 'not_received', receivedAt: null,
+        collectedAt: null, lastResultAt: null }])),
+    });
+    const items = (await service.read(contextFor(ROLES.doctor!), patientId)).sections.openLabRequests!.items;
+    // Nobody has the first; the second is waiting at another laboratory. Both have no work here.
+    expect(items.map((item) => [item.id, item.ownProgress.status, item.orderRoute])).toEqual([
+      [labRequestId, 'not_received', null],
+      [elsewhere, 'not_received', expect.objectContaining({ id: labRoute.id, effectiveState: 'sent',
+        receivingFacility: { id: labRoute.receivingFacility.id, name: 'Fictional Laboratory', available: true } })],
+    ]);
+    // The request's own patient is only for the route read; the answer does not carry it.
+    expect(items.every((item) => !('requestPatientId' in item))).toBe(true);
+    const reads = queries.filter((query) => query.sql.includes('ehr.order_route_summaries'));
+    expect(reads.map((query) => query.values)).toEqual([['lab_request', patientId, [labRequestId, elsewhere]]]);
+  });
+
+  it('leaves orderRoute out of every row, and still answers the chart, when the routes cannot be read', async () => {
+    const { service } = setup({ routes: () => { throw Object.assign(new Error('fictional failure'), { code: '57014' }); } });
+    const answer = await service.read(contextFor(ROLES.doctor!), patientId);
+    const [item] = answer.sections.openLabRequests!.items;
+    expect(item).toMatchObject({ id: labRequestId, ownProgress: { status: 'received' } });
+    expect(item).not.toHaveProperty('orderRoute');
+    expect(Object.keys(answer.sections).sort()).toEqual([...CHART_SECTIONS].sort());
+  });
+
+  it('reads a linked record\'s request route under that record, and no route without the lab section', async () => {
+    const source = '123e4567-e89b-42d3-a456-426614174114';
+    const sourceRequest = '123e4567-e89b-42d3-a456-426614174115';
+    const linked = setup({ sourcePatientIds: [source],
+      rows: { labRequests: [{ ...labRequest, requestPatientId: patientId },
+        { ...labRequest, id: sourceRequest, requestPatientId: source, fromMergedRecord: true }] },
+      routes: (asked, ids) => (asked === source ? [{ order_id: ids[0]!, summary: labRoute }] : []) });
+    const items = (await linked.service.read(contextFor(ROLES.doctor!), patientId)).sections.openLabRequests!.items;
+    expect(items.map((item) => item.orderRoute?.id ?? null)).toEqual([null, labRoute.id]);
+    expect(linked.queries.filter((query) => query.sql.includes('ehr.order_route_summaries')).map((query) => query.values))
+      .toEqual([['lab_request', patientId, [labRequestId]], ['lab_request', source, [sourceRequest]]]);
+    const reception = setup();
+    await reception.service.read(contextFor(ROLES.receptionist!), patientId);
+    expect(reception.queries.some((query) => query.sql.includes('order_route_summaries'))).toBe(false);
   });
 
   it('gives a nurse the same sections as a doctor', async () => {
@@ -245,9 +323,9 @@ describe('EHR-C4 chart summary: sections by permission', () => {
       message: LEFT_OUT_MESSAGES.permission })));
     // A section left out is never read: not in the database, not from another service.
     const read = queries.map((query) => query.sql);
-    expect(read.includes(ACTIVE_PROBLEMS_SQL)).toBe(shown.includes('problems'));
-    expect(read.includes(CURRENT_MEDICATIONS_SQL)).toBe(shown.includes('medications'));
-    expect(read.includes(OPEN_LAB_REQUESTS_SQL)).toBe(shown.includes('openLabRequests'));
+    expect(read.includes(ownRecordOnly(ACTIVE_PROBLEMS_SQL))).toBe(shown.includes('problems'));
+    expect(read.includes(ownRecordOnly(CURRENT_MEDICATIONS_SQL))).toBe(shown.includes('medications'));
+    expect(read.includes(ownRecordOnly(OPEN_LAB_REQUESTS_SQL))).toBe(shown.includes('openLabRequests'));
     expect(read.includes(LATEST_VITALS_SQL)).toBe(false);
     expect(read.some((sql) => sql.includes('recorded_allergies'))).toBe(false);
     expect(identity.staffPatientProfile).toHaveBeenCalledTimes(shown.includes('demographics') ? 1 : 0);
@@ -327,8 +405,8 @@ describe('EHR-C4 chart summary: break-glass (emergency)', () => {
     expect(answer.leftOut).toEqual(['demographics', 'problems', 'medications', 'latestVitals', 'openLabRequests',
       'recentResults'].map((section) => ({ section, reason: 'permission', message: LEFT_OUT_MESSAGES.emergency })));
     expect(identity.authorize).toHaveBeenCalledWith(patientId, 'read_records', 'emergency', expect.anything());
-    expect(queries.map((query) => query.sql)).toContain(EMERGENCY_VISITS_SQL);
-    expect(queries.map((query) => query.sql)).not.toContain(RECENT_VISITS_SQL);
+    expect(queries.map((query) => query.sql)).toContain(ownRecordOnly(EMERGENCY_VISITS_SQL));
+    expect(queries.map((query) => query.sql)).not.toContain(ownRecordOnly(RECENT_VISITS_SQL));
     expect(identity.staffPatientProfile).not.toHaveBeenCalled();
     expect(lab.staffReleasedResults).not.toHaveBeenCalled();
     expect(progress.pharmacy).not.toHaveBeenCalled();
@@ -375,8 +453,10 @@ describe('EHR-C4 chart summary: entered in error and bounded sizes', () => {
     expect(squash(OPEN_LAB_REQUESTS_SQL)).toContain("l.status in ('active', 'on_hold')");
     expect(squash(OPEN_LAB_REQUESTS_SQL)).toContain(notInErrorVisit('l'));
     expect(squash(LATEST_VITALS_SQL)).toContain("e.status <> 'entered_in_error'");
+    // ID-8b: the chart patient's rows and a linked record's, at this facility.
     for (const sql of [RECENT_VISITS_SQL, ACTIVE_PROBLEMS_SQL, CURRENT_MEDICATIONS_SQL, OPEN_LAB_REQUESTS_SQL]) {
-      expect(squash(sql)).toMatch(/patient_id = \$1 and (\w\.)?facility_id = \$2/);
+      expect(squash(sql)).toMatch(
+        /patient_id = any\(\(select identity\.patient_record_ids\(\$1::uuid\)\)::uuid\[\]\) and (\w\.)?facility_id = \$2/);
     }
   });
 
@@ -399,10 +479,10 @@ describe('EHR-C4 chart summary: entered in error and bounded sizes', () => {
     expect(answer.sections.problems).toMatchObject({ more: false });
     const limits = Object.fromEntries(queries.filter((query) => query.values.length === 3)
       .map((query) => [query.sql, query.values]));
-    expect(limits[RECENT_VISITS_SQL]).toEqual([patientId, facilityId, CHART_LIMITS.recentVisits + 1]);
-    expect(limits[ACTIVE_PROBLEMS_SQL]).toEqual([patientId, facilityId, CHART_LIMITS.problems + 1]);
-    expect(limits[CURRENT_MEDICATIONS_SQL]).toEqual([patientId, facilityId, CHART_LIMITS.medications + 1]);
-    expect(limits[OPEN_LAB_REQUESTS_SQL]).toEqual([patientId, facilityId, CHART_LIMITS.openLabRequests + 1]);
+    expect(limits[ownRecordOnly(RECENT_VISITS_SQL)]).toEqual([patientId, facilityId, CHART_LIMITS.recentVisits + 1]);
+    expect(limits[ownRecordOnly(ACTIVE_PROBLEMS_SQL)]).toEqual([patientId, facilityId, CHART_LIMITS.problems + 1]);
+    expect(limits[ownRecordOnly(CURRENT_MEDICATIONS_SQL)]).toEqual([patientId, facilityId, CHART_LIMITS.medications + 1]);
+    expect(limits[ownRecordOnly(OPEN_LAB_REQUESTS_SQL)]).toEqual([patientId, facilityId, CHART_LIMITS.openLabRequests + 1]);
     expect(CHART_LIMITS).toEqual({ recentVisits: 10, problems: 50, medications: 50, openLabRequests: 50,
       allergies: 200, recentResults: 10 });
   });
@@ -440,5 +520,93 @@ describe('EHR-C4 chart summary: entered in error and bounded sizes', () => {
       expect(message).toMatch(/^[A-Z][^_{}]+\.$/);
       expect(message.toLowerCase()).not.toContain('unverified');
     }
+  });
+});
+
+describe('ID-8b chart summary: records linked by a merge (MR-CHART-1)', () => {
+  const sourceId = '123e4567-e89b-42d3-a456-426614174301';
+  const sourceVisitId = '123e4567-e89b-42d3-a456-426614174302';
+  const fromSource = <Row extends Record<string, unknown>>(row: Row, id: string) =>
+    ({ ...row, id, encounterId: sourceVisitId, fromMergedRecord: true });
+  const LINKED = [RECENT_VISITS_SQL, EMERGENCY_VISITS_SQL, ACTIVE_PROBLEMS_SQL, CURRENT_MEDICATIONS_SQL,
+    OPEN_LAB_REQUESTS_SQL, LATEST_VITALS_SQL];
+
+  it('reads every list through identity.patient_record_ids once, binding the chart patient once ($1)', () => {
+    for (const sql of [...LINKED, MERGED_RECORDS_SQL]) {
+      expect(sql.match(/identity\.patient_record_ids\(/g)).toHaveLength(1);
+      expect(sql).toContain('(select identity.patient_record_ids($1::uuid))::uuid[]');
+      expect(sql).not.toMatch(/patient_id = \$1\b/);
+    }
+    // fromMergedRecord is the row's own patient against the chart's.
+    for (const sql of LINKED) expect(sql).toMatch(/patient_id <> \$1::uuid as "fromMergedRecord"/);
+  });
+
+  it('answers the linked record\'s rows with fromMergedRecord and the chart line, and audits viaMerge', async () => {
+    const otherAllergy = '123e4567-e89b-42d3-a456-426614174303';
+    const { service, queries, audit } = setup({ sourcePatientIds: [sourceId], rows: {
+      visits: [visit, fromSource(visit, sourceVisitId)],
+      problems: [problem, fromSource(problem, '123e4567-e89b-42d3-a456-426614174304')],
+      medications: [fromSource(medication, '123e4567-e89b-42d3-a456-426614174305')],
+      labRequests: [fromSource(labRequest, '123e4567-e89b-42d3-a456-426614174306')],
+      allergies: [allergyRow, { ...allergyRow, id: otherAllergy, fromMergedRecord: true }],
+      vitals: [{ ...vitalRow, fromMergedRecord: true }],
+    } });
+    const answer = await service.read(contextFor(ROLES.doctor!), patientId);
+    expect(answer.mergedRecords).toEqual({ included: true, count: 1 });
+    expect(answer.sections.recentVisits?.items.map((item) => item.fromMergedRecord)).toEqual([false, true]);
+    expect(answer.sections.problems?.items.map((item) => item.fromMergedRecord)).toEqual([false, true]);
+    expect(answer.sections.medications?.items[0]).toMatchObject({ fromMergedRecord: true, encounterId: sourceVisitId });
+    expect(answer.sections.openLabRequests?.items[0]).toMatchObject({ fromMergedRecord: true });
+    expect(answer.sections.allergies?.recorded.map((item) => [item.id, item.fromMergedRecord]))
+      .toEqual([[allergyId, false], [otherAllergy, true]]);
+    expect(answer.sections.latestVitals?.measures.pulseBpm?.fromMergedRecord).toBe(true);
+    // Every list binds the chart patient alone; the helper widens it in the database.
+    for (const query of queries.filter((entry) => entry.sql.includes('identity.patient_record_ids'))) {
+      expect(query.values[0]).toBe(patientId);
+      expect(query.values.filter((value) => value === sourceId)).toEqual([]);
+    }
+    const row = (audit.recordWithClient.mock.calls[0] as unknown[])[1] as { details: Record<string, unknown> };
+    expect(row.details).toMatchObject({ viaMerge: true, sourcePatientIds: [sourceId] });
+  });
+
+  it('includes the linked record in emergency mode too (break-glass on the kept record)', async () => {
+    const { service } = setup({ authorization: { allowed: true, breakGlass: true }, sourcePatientIds: [sourceId],
+      rows: { visits: [fromSource(visit, sourceVisitId)], allergies: [{ ...allergyRow, fromMergedRecord: true }] } });
+    const answer = await service.read(contextFor(ROLES.doctor!, 'emergency'), patientId);
+    expect(answer.mergedRecords).toEqual({ included: true, count: 1 });
+    expect(answer.sections.recentVisits?.items[0]?.fromMergedRecord).toBe(true);
+    expect(answer.sections.allergies?.recorded[0]?.fromMergedRecord).toBe(true);
+  });
+
+  it('answers no linked record when there is none (and after undo): included false, count 0, no viaMerge', async () => {
+    const { service, audit, queries } = setup({ sourcePatientIds: [] });
+    const answer = await service.read(contextFor(ROLES.doctor!), patientId);
+    expect(answer.mergedRecords).toEqual({ included: false, count: 0 });
+    const row = (audit.recordWithClient.mock.calls[0] as unknown[])[1] as { details: Record<string, unknown> };
+    expect(row.details).not.toHaveProperty('viaMerge');
+    // Asked before the first list; the recent visits then stop at their limit.
+    expect(queries[0]!.sql).toBe(MERGED_RECORDS_SQL);
+    expect(queries.map((query) => query.sql)).toContain(ownRecordOnly(RECENT_VISITS_SQL));
+  });
+
+  it('marks a released result of a linked record by Lab\'s flag, or by the patient Lab answers', async () => {
+    const flagged = { ...result('123e4567-e89b-42d3-a456-426614174401', '2026-11-18T10:00:00Z'), fromMergedRecord: true };
+    const byPatient = { ...result('123e4567-e89b-42d3-a456-426614174402', '2026-11-18T09:00:00Z'), patientId: sourceId };
+    const own = { ...result('123e4567-e89b-42d3-a456-426614174403', '2026-11-18T08:00:00Z'),
+      patientId: patientId.toUpperCase() };
+    const { service } = setup({ results: async () => ({ records: [flagged, byPatient, own], nextCursor: null }) });
+    const answer = await service.read(contextFor(ROLES.doctor!), patientId);
+    expect(answer.sections.recentResults?.items.map((item) => item.fromMergedRecord)).toEqual([true, true, false]);
+  });
+
+  it('on a schema without 0175 sends each list with the chart patient alone and answers no linked record', async () => {
+    const { service, queries } = setup({ linked: false, sourcePatientIds: [sourceId] });
+    const answer = await service.read(contextFor(ROLES.doctor!), patientId);
+    expect(answer.mergedRecords).toEqual(NO_MERGED_RECORDS);
+    expect(queries.some((query) => query.sql.includes('identity.patient_record_ids'))).toBe(false);
+    // Visits, allergies, problems, medicines, latest vitals and open lab requests.
+    expect(queries.filter((query) => /patient_id = \$1::uuid/.test(query.sql))).toHaveLength(6);
+    expect(queries.some((query) => query.sql.includes('(select array['))).toBe(false);
+    expect(Object.keys(answer.sections).sort()).toEqual([...CHART_SECTIONS].sort());
   });
 });

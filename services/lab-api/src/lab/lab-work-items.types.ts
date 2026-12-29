@@ -46,4 +46,10 @@ export interface LabWorkItemResult {
    * not in the acceptance answer.
    */
   clinicalIndication?: string | null;
+  /**
+   * Its bill badge (BILL-1, commercial.work_item_bills), only when it has a
+   * live bill line; absent means "Not billed", or that billing is not set up
+   * here. It names no patient.
+   */
+  bill?: import('./lab-work-item-bills').LabWorkItemBill;
 }

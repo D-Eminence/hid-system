@@ -8,10 +8,10 @@ import type { DataAccessContext } from '../../common/request-context';
 import { resetEnvironmentForTests } from '../../config/environment';
 import type { DatabaseService } from '../../database/database.service';
 import { OwnProgressSlots, type PatientOrders, WorkItemProgressService } from '../../integrations/work-item-progress.service';
-import type { OrderRouteReader } from '../order-routes/order-route-reader';
+import { LIST_READ_LIMIT_MS, type OrderRouteReader } from '../order-routes/order-route-reader';
 import { MyOrdersController } from './my-orders.controller';
 import { MyOrdersQueryDto } from './my-orders.dto';
-import { addYears, lagosDay, MY_ORDERS_SQL, MyOrdersService } from './my-orders.service';
+import { addYears, lagosDay, MY_ORDERS_SQL, MyOrdersService, ROUTES_PAGE_LIMIT_MS } from './my-orders.service';
 
 // MY-1 (0143): "Ordered by me". What the member may see, and the audit rows,
 // are the database's (services/ehr-api/test/database/my-orders.integration.sql);
@@ -144,7 +144,7 @@ describe('MY-1: GET /ehr/my-orders', () => {
     expect(progress.pharmacyForPatients).toHaveBeenCalledTimes(1);
     expect(progress.labForPatients).toHaveBeenCalledTimes(1);
     expect(routes.summaries).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'prescription', patientA,
-      ['123e4567-e89b-42d3-a456-426614174101']);
+      ['123e4567-e89b-42d3-a456-426614174101'], LIST_READ_LIMIT_MS);
   });
 
   it('asks progress once per kind for the page, with the page\'s patients in order', async () => {
@@ -274,6 +274,30 @@ describe('MY-1: GET /ehr/my-orders', () => {
     expect(page.items[0]).not.toHaveProperty('orderRoute');
     expect(page.items[1]).toHaveProperty('orderRoute', null);
     expect(page.items[2]).toHaveProperty('orderRoute', null);
+  });
+
+  it('route reads that hang do not add up: none starts once the page\'s reads have taken their limit', async () => {
+    const patients = Array.from({ length: 6 }, (_, index) => `123e4567-e89b-42d3-a456-4266141740${50 + index}`);
+    const { service, routes } = harness(patients.map((patient, index) =>
+      row({ order_id: `123e4567-e89b-42d3-a456-4266141741${10 + index}`, patient_id: patient })));
+    let clock = 0;
+    const clockSpy = jest.spyOn(Date, 'now').mockImplementation(() => clock);
+    // The first patient's read takes 1.5 seconds and answers; the others are cut off at the limit they were given.
+    routes.summaries.mockImplementation((async (_client: unknown, _context: unknown, _kind: string, patient: string,
+      _ids: string[], limitMs: number) => {
+      clock += patient === patients[0] ? 1_500 : limitMs;
+      return patient === patients[0] ? new Map() : undefined;
+    }) as never);
+    try {
+      const page = await service.list(context(BOTH), query(), now);
+      expect(routes.summaries.mock.calls.map((call) => (call as unknown[])[5])).toEqual([LIST_READ_LIMIT_MS, LIST_READ_LIMIT_MS, 500]);
+      expect(clock).toBe(ROUTES_PAGE_LIMIT_MS);
+      expect(page.items).toHaveLength(6);
+      expect(page.items[0]).toHaveProperty('orderRoute', null);
+      for (const item of page.items.slice(1)) expect(item).not.toHaveProperty('orderRoute');
+    } finally {
+      clockSpy.mockRestore();
+    }
   });
 
   it('both kinds are asked at once, with one OwnProgressSlots for the page passed to both; the deadline aborts the '

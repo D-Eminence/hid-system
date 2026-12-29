@@ -63,10 +63,14 @@ function harness(rowsByPatient: Record<string, Row[]>, decide: Decide = (patient
   const identity = { authorize: jest.fn(async (patientId: string, _scope: string, _purpose: string,
     _context: DataAccessContext, options?: { signal?: AbortSignal }) =>
     decide(patientId, options?.signal as AbortSignal)) };
-  const audit = { recordWithClient: jest.fn() };
+  const auditRowWithClient = jest.fn();
+  const audit = { recordWithClient: auditRowWithClient, recordRequestedPatientWithClient: auditRowWithClient };
   const service = new LabWorkItemProgressService(database as never, identity as never, audit as never);
   return { service, query, database, identity, audit };
 }
+
+/** The progress statements sent (ID-8b: each runs in a savepoint, whose statements are left out here). */
+const progressCalls = (query: jest.Mock) => query.mock.calls.filter(([sql]) => sql === LAB_WORK_ITEM_PROGRESS_QUERY);
 
 type AuditCall = [{ transaction: number }, { patientId: string; outcome: string; details: Record<string, unknown> }];
 const auditCalls = (audit: { recordWithClient: jest.Mock }) => audit.recordWithClient.mock.calls as AuditCall[];
@@ -275,7 +279,7 @@ describe('POST lab/work-items/progress/batch: answers', () => {
       action: 'lab.work-item.progress.read', resourceType: 'lab-work-item-collection', resourceId: facility }));
 
     // Only the allowed patient's statement runs, and no other patient's ids reach any statement.
-    expect(query).toHaveBeenCalledTimes(1);
+    expect(progressCalls(query)).toHaveLength(1);
     expect(query).toHaveBeenCalledWith(LAB_WORK_ITEM_PROGRESS_QUERY, [a, facility, [order(1), order(11)]]);
     const parameters = JSON.stringify(query.mock.calls.map((call) => call[1]));
     for (const other of patients.slice(1)) {
@@ -358,7 +362,7 @@ describe('POST lab/work-items/progress/batch: answers', () => {
           receivedAt: null, collectedAt: null, lastResultAt: null }] },
         { patientId: b, outcome: 'answered', items: [{ sourceEhrOrderId: order(3), status: 'sample_collected',
           receivedAt: '2026-11-18T09:00:00.000Z', collectedAt: '2026-11-18T09:30:00.000Z', lastResultAt: null }] }]);
-      expect(query.mock.calls.map((call) => call[1])).toEqual([[a, facility, [order(2)]], [b, facility, [order(3)]]]);
+      expect(progressCalls(query).map((call) => call[1])).toEqual([[a, facility, [order(2)]], [b, facility, [order(3)]]]);
       expect(auditCalls(audit).map(([, event]) => [event.patientId, event.details.workItemIds])).toEqual([
         [a, []], [b, [work(3)]]]);
     });
@@ -426,7 +430,7 @@ describe('POST lab/work-items/progress/batch: answers', () => {
       expect(Date.now() - started).toBeLessThan(1_000);
       expect(answer.patients.map((entry) => ('code' in entry ? entry.code : entry.outcome))).toEqual(['answered',
         'PROGRESS_CHECK_TIME_LIMIT', 'PROGRESS_CHECK_TIME_LIMIT']);
-      expect(query).toHaveBeenCalledTimes(1);
+      expect(progressCalls(query)).toHaveLength(1);
       expect(query).toHaveBeenCalledWith(LAB_WORK_ITEM_PROGRESS_QUERY, [patient(1), facility, [order(1)]]);
     });
 
@@ -500,7 +504,10 @@ describe('POST lab/work-items/progress/batch: lab-api\'s own Identity audit', ()
         () => reject(new DomainProblem(503, 'IDENTITY_SERVICE_UNAVAILABLE',
           'Identity authorization service is unavailable')), { once: true }));
     }), lookupExactHid: jest.fn(), consentStatus: jest.fn() };
-    const audit = { record: jest.fn(), recordWithClient: jest.fn() };
+    const auditRow = jest.fn();
+    const auditRowWithClient = jest.fn();
+    const audit = { record: auditRow, recordRequestedPatient: auditRow, recordWithClient: auditRowWithClient,
+      recordRequestedPatientWithClient: auditRowWithClient };
     const query = jest.fn(async () => ({ rows: [] }));
     const database = { withTransaction: jest.fn(async (_context: unknown, operation: (client: unknown) => unknown) =>
       operation({ query })) };
