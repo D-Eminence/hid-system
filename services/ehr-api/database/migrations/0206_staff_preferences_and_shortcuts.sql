@@ -8,7 +8,7 @@
 -- Written on staging at 0cfddcc9 (0001-0153 applied:
 -- Release E, live). The number is provisional, given in merge order; no
 -- migration number appears inside a function body. This file uses objects
--- of 0001, 0002 and 0074 only, so it does not need 0154-0205 and can be
+-- of 0001, 0002 and 0008 only, so it does not need 0154-0205 and can be
 -- released on its own. The declaration in
 -- config/production-schema-compatibility.json is signed separately.
 --
@@ -36,9 +36,10 @@
 --    key and SHA-256. The addresses are the website's pages, which grow
 --    with its releases, so they are NOT listed here: identity-api holds the
 --    list (STAFF_SHORTCUT_PAGES) and refuses an address that is not on it
---    (SHORTCUT_UNKNOWN) before it calls the save. Whether the member may
---    open a page is not checked here or there: Home hides a page the member
---    cannot open. The membership is referenced by
+--    (SHORTCUT_UNKNOWN) before it calls the save, unless this membership
+--    has it saved already. Whether the member may open a page is not
+--    checked here or there: Home hides a page the member cannot open. The
+--    membership is referenced by
 --    (id, facility_id, account_id), as 0129 and 0140 do, ON DELETE
 --    RESTRICT. No patient column.
 --    Both tables: row-level security on, no policy, no privilege for any
@@ -128,9 +129,15 @@
 -- Role bootstrap: this file grants its own EXECUTE. A role bootstrap run
 -- after it must use a runtime-grants.sql that carries this file's block.
 --
--- Undo (not in the ledger; a migration only if the owner signs it): drop
--- the three functions, the two tables, then the two helpers. The audit rows
--- stay.
+-- Undo (not in the ledger; a migration only if the owner signs it), with
+-- STAFF_PREFERENCES_ENABLED off, in one short transaction: drop the three
+-- functions, the two tables, then the two helpers. Dropping the tables
+-- drops their foreign keys, which takes ACCESS EXCLUSIVE on auth.accounts
+-- and identity.staff_facility_memberships: sign-ins and every other read of
+-- them wait until it commits. So take both first, NOWAIT, with this file's
+-- attempts, and at a quiet time. Before the next role bootstrap, take this
+-- file's block out of runtime-grants.sql: the bootstrap would stop at it
+-- and apply nothing. The audit rows stay.
 --
 -- The whole file is one statement (do $sx7$), so whatever raises in it,
 -- however the file is run, applies nothing:
@@ -289,7 +296,7 @@ begin
       message = '0206: the audit CHECKs no longer admit a staff ''auth.'' row on ''session'' with no facility; '
         || 'nothing applied';
   end if;
-  -- The bodies the functions call, as 0001, 0002 and 0074 leave them.
+  -- The bodies the functions call, as 0001, 0002 and 0008 leave them.
   select string_agg(expected.signature, ', ') into v_mismatch
     from (values
       ('platform.current_actor_subject()', 'cf14c2d4a16d44a79ea9dbef9dc79c2b'),
@@ -303,7 +310,7 @@ begin
          is distinct from expected.body_md5;
   if v_mismatch is not null then
     raise exception using errcode = '55000',
-      message = '0206: these bodies are not as 0001, 0002 and 0074 left them: ' || v_mismatch || '; nothing applied';
+      message = '0206: these bodies are not as 0001, 0002 and 0008 left them: ' || v_mismatch || '; nothing applied';
   end if;
 
   -- P1. The preferences.

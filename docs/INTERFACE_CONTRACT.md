@@ -7725,9 +7725,9 @@ The example is the answer with `STAFF_NAME_CHANGE_ENABLED` on (and
   `AUTH_MODE` is `local` (with `AUTH_MODE=oidc` it is `false` whatever the
   setting says, and the route answers `404`); `canChange.password` is `true`
   while `STAFF_PASSWORD_CHANGE_ENABLED` is on (Identity's own sign-in,
-  `AUTH_MODE=local`) and `signIn.hasPassword` is `true`. `preferences` stays
-  `false` (SX-7). A sealed QA or demo login is still refused the change
-  itself (`STAFF_PROFILE_CHANGE_NOT_ALLOWED`).
+  `AUTH_MODE=local`) and `signIn.hasPassword` is `true`. `preferences` is
+  `true` while `STAFF_PREFERENCES_ENABLED` is on (SX-7). A sealed QA or demo
+  login is still refused the change itself (`STAFF_PROFILE_CHANGE_NOT_ALLOWED`).
 - `name` is the account's display name, else the staff record's full name.
 - `signIn.method` is `password` or `single_sign_on` (how this session was
   signed in). `hasPassword` is `false` for a login that has never set one
@@ -16889,6 +16889,10 @@ Headers: `Idempotency-Key`. Body, exactly:
   dropped.
 - `expectedVersion` is the `shortcuts.version` read at this facility: `0` for
   the first save there.
+- The checks run in this order: the body's shape, the `Idempotency-Key`, too
+  many, a repeat, an unknown address, then the key's reuse and the version. So
+  an old save that names an unknown address answers `SHORTCUT_UNKNOWN`, not
+  `412`.
 
 `200` with the read answer at this facility plus `replayed`, under the same
 replay rules as the preferences save. The request's digest includes the
@@ -16984,7 +16988,8 @@ and kept when it is sent again.
   functions, `EXECUTE` for the Identity runtime only, read or write them. Each
   save takes an advisory lock on its row's key first, so two saves of one row
   run one after the other.
-- An ended or held membership's row is neither read nor written. A member
+- An ended or held membership's row is neither read nor written, as the
+  membership is when the read or save begins. A member
   re-invited to the same membership (0086 reactivates the same id) reads the
   old shortcuts again. Nothing deletes these rows yet (retention is an open
   question for the DPO).
@@ -17001,7 +17006,7 @@ and kept when it is sent again.
 - On `SHORTCUT_UNKNOWN`, say which shortcut could not be kept from
   `unknownPages` (the website holds the pages' names) and save again without
   it, with a new `Idempotency-Key` and the same `expectedVersion`: nothing was
-  written.
+  written. That save can still answer `412`: read again.
 - On `503`, keep the tab's shortcuts and show "Your shortcuts could not be
   saved." On a `503` from a read, show "Your settings could not be loaded.
   Please try again."

@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { IsArray, IsInt, IsString, Length, Matches, Max, Min, ValidateNested } from 'class-validator';
+import { IsArray, IsInt, IsObject, IsString, Length, Matches, Max, Min, ValidateNested } from 'class-validator';
 import { SHORTCUT_PAGE_MAX_LENGTH, SHORTCUT_PAGE_MIN_LENGTH, SHORTCUT_PAGE_SHAPE } from './staff-shortcut-pages';
 
 /**
@@ -39,7 +39,9 @@ export class StaffShortcutItemDto {
  * answer their own codes.
  */
 export class SaveStaffShortcutsDto {
+  // ValidateNested alone goes into a list inside the list and passes it.
   @IsArray()
+  @IsObject({ each: true })
   @ValidateNested({ each: true })
   @Type(() => StaffShortcutItemDto)
   items!: StaffShortcutItemDto[];

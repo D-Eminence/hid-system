@@ -411,6 +411,9 @@ describe('staff preferences and Home shortcuts over HTTP (SX-7, 0206)', () => {
     it.each([
       ['an item with a patientId', { items: [{ page: 'patients', patientId: randomUUID() }], expectedVersion: 0 }],
       ['an item that is a bare string', { items: ['patients'], expectedVersion: 0 }],
+      ['a list inside the list', { items: [[{ page: 'patients' }]], expectedVersion: 0 }],
+      ['an empty list inside the list', { items: [[]], expectedVersion: 0 }],
+      ['a list beside an item', { items: [{ page: 'patients' }, [{ page: 'triage' }]], expectedVersion: 0 }],
       ['a numeric page', { items: [{ page: 7 }], expectedVersion: 0 }],
       ['an item with the old name module', { items: [{ module: 'patients' }], expectedVersion: 0 }],
       ['no items', { expectedVersion: 0 }],

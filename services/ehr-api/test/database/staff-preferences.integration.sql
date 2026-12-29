@@ -319,8 +319,8 @@ select pg_temp.move_aside(), pg_temp.change_body('auth.account_id_for_subject(te
 select :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE' || ' | ' || coalesce(to_regclass('identity.staff_preferences')::text, 'none')
   as pinned_6 \gset
 rollback to savepoint pinned;
-select pg_temp.expect('1c3 each of the six bodies the functions call, not as 0001-0074 left it (moved aside first): refused by name, nothing applied',
-  (select string_agg('55000 0206: these bodies are not as 0001, 0002 and 0074 left them: ' || signature || '; nothing applied | none',
+select pg_temp.expect('1c3 each of the six bodies the functions call, not as 0001-0008 left it (moved aside first): refused by name, nothing applied',
+  (select string_agg('55000 0206: these bodies are not as 0001, 0002 and 0008 left them: ' || signature || '; nothing applied | none',
                      ' / ' order by position)
      from unnest(array['platform.current_actor_subject()', 'platform.current_account_id()', 'platform.current_membership_id()',
                        'platform.current_facility_id()', 'platform.current_correlation_id()',

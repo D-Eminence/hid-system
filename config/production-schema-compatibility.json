@@ -2,10 +2,10 @@
   "schema": "hid.schema-compatibility/v1",
   "backward_compatible": true,
   "reviewed_by": "",
-  "review_reference": "UNSIGNED DRAFT: reviewed_by stays empty until the owner signs 0206_staff_preferences_and_shortcuts.sql at f8577a928153ebbfc35b4ea36a510d284039f19d44d5b706c737b8b65cd5e369, runtime-grants.sql at 3874c7b0cd03160d2266292e13d1ff28d78f80e67e05e956e17113b79a3325f1 and this declaration. SX-7 staff language and Home shortcuts (up to 6 page addresses), provisional 0206 (hid-system#348; the final number is given at release, then only the number changes and the hashes are taken again).",
+  "review_reference": "UNSIGNED DRAFT: reviewed_by stays empty until the owner signs 0206_staff_preferences_and_shortcuts.sql at d01c207c9c3da96f98c338ee8db02ba8e9fa4c42cce38722e57001f24bc1f70b, runtime-grants.sql at 3874c7b0cd03160d2266292e13d1ff28d78f80e67e05e956e17113b79a3325f1 and this declaration. SX-7 staff language and Home shortcuts (up to 6 page addresses), provisional 0206 (hid-system#348; the final number is given at release, then only the number changes and the hashes are taken again).",
   "evidence": "To be completed: npm run check:db on this head.",
   "files": {
-    "services/ehr-api/database/migrations/0206_staff_preferences_and_shortcuts.sql": "f8577a928153ebbfc35b4ea36a510d284039f19d44d5b706c737b8b65cd5e369",
+    "services/ehr-api/database/migrations/0206_staff_preferences_and_shortcuts.sql": "d01c207c9c3da96f98c338ee8db02ba8e9fa4c42cce38722e57001f24bc1f70b",
     "services/ehr-api/database/runtime-grants.sql": "3874c7b0cd03160d2266292e13d1ff28d78f80e67e05e956e17113b79a3325f1"
   }
 }
