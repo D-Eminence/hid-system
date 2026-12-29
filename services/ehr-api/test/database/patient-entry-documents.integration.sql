@@ -467,8 +467,30 @@ reset role;
 
 -- 5 (cont.) Only initiated to uploaded, even for the owner; no delete or truncate.
 do $$
-declare file_s uuid := (select id from e7_ids where name = 'file_s');
+declare
+  file_s uuid := (select id from e7_ids where name = 'file_s');
+  waiting uuid := (select id from ehr.patient_entry_documents where idempotency_key = 'e7-key-limits-00000002');
+  confirm constant text := 'update ehr.patient_entry_documents set status = ''uploaded'', object_version_id = ''e7-version-g'', '
+    || 'uploaded_at = clock_timestamp()';
+  change text;
 begin
+  -- Each column alone, changed by a confirm that is otherwise right; and a confirm that does not step the row version.
+  foreach change in array array['id = gen_random_uuid()', 'patient_id = ''e7b10000-0000-4000-8000-000000000002''',
+    'entry_id = (select id from e7_ids where name = ''entry_o'')', 'created_by_account_id = gen_random_uuid()',
+    'idempotency_key = ''e7-key-rewritten-01''', 'request_sha256 = repeat(''0'', 64)', 'original_file_name = ''renamed.png''',
+    'storage_bucket = ''another-bucket''', 'storage_key = ''clinical/objects/e7ffffff-0000-4000-8000-00000000000f''',
+    'declared_media_type = ''image/jpeg''', 'size_bytes = 2', 'sha256_hex = repeat(''0'', 64)',
+    'created_at = created_at - interval ''1 minute'''] loop
+    if pg_temp.sqlstate_of(format('%s, row_version = row_version + 1, %s where id = %L', confirm, change, waiting))
+         is distinct from '55000 A file a patient added changes only from initiated to uploaded, with its object' then
+      raise exception 'A file was rewritten as it was confirmed: %', change;
+    end if;
+  end loop;
+  if pg_temp.sqlstate_of(format('%s where id = %L', confirm, waiting))
+         is distinct from '55000 A file a patient added changes only from initiated to uploaded, with its object'
+     or pg_temp.sqlstate_of(format('%s, row_version = row_version + 2 where id = %L', confirm, waiting)) not like '55000%' then
+    raise exception 'A confirm without the row version''s step';
+  end if;
   if pg_temp.sqlstate_of(format($q$update ehr.patient_entry_documents set original_file_name = 'renamed.jpg'
        where id = %L$q$, file_s)) not like '55000%'
      or pg_temp.sqlstate_of(format($q$update ehr.patient_entry_documents set object_version_id = 'other',
@@ -510,6 +532,12 @@ begin
   if answer <> 'entry_full||||' then raise exception 'The 6th file on a record: %', answer; end if;
   perform pg_temp.as_p(2, 'e7-limit-withdraw-a');
   if (select outcome from ehr.withdraw_my_patient_entry(entry_a)) <> 'withdrawn' then raise exception 'Removing A'; end if;
+  -- A removed record takes no new file, under a new key, and nothing of it counts.
+  perform pg_temp.as_p(2, 'e7-limit-removed-a');
+  answer := pg_temp.open_file(entry_a, 2, 12);
+  if answer <> 'entry_not_found||||' or exists (select 1 from ehr.patient_entry_documents where idempotency_key = 'e7-key-2-0012-aaaaaaaa') then
+    raise exception 'A new file on a removed record: %', answer;
+  end if;
   for n in 7..11 loop
     perform pg_temp.as_p(2, 'e7-limit-b-' || n);
     answer := pg_temp.open_file(entry_b, 2, n);
@@ -631,6 +659,19 @@ begin
      <> '42501 Authorized document scanner context is required' then
     raise exception 'A resolve with another correlation id';
   end if;
+  if pg_temp.sqlstate_of($q$select * from ehr.list_patient_entry_documents_awaiting_scan(0, 100, 'e7-another-correlation')$q$)
+       <> '42501 Authorized document scanner context is required'
+     or pg_temp.sqlstate_of($q$select * from ehr.list_patient_entry_documents_awaiting_scan(0, 100, null)$q$)
+       <> '42501 Authorized document scanner context is required' then
+    raise exception 'A work list with another correlation id';
+  end if;
+  foreach answer in array array['''e7-another-correlation''', 'null'] loop
+    if pg_temp.sqlstate_of(format($q$select ehr.append_patient_entry_document_scan_event(%L, 'e7-version-1', %L,
+         'scan_started', null, 'aws-guardduty-malware-protection-s3', '1.0', null, 'e7-scan-other-correl-01', %s)$q$,
+         file_s, repeat('a', 64), answer)) <> '42501 Authorized document scanner context is required' then
+      raise exception 'A scan event with another correlation id';
+    end if;
+  end loop;
   select format('%s|%s|%s|%s|%s', document_id, object_version_id, status, declared_media_type,
            coalesce(latest_event_type, '-')) into answer
     from ehr.resolve_patient_entry_document_scan_target('hid-e7-documents',

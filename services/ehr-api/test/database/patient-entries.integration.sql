@@ -441,6 +441,7 @@ insert into ehr.patient_entries (patient_id, kind, title, occurred_on, created_b
 do $$
 declare
   first_id uuid := (select id from e6_ids where name = 'first');
+  change text;
   refused record;
 begin
   if (select format('%s|%s', status, withdrawn_at is not null) from ehr.patient_entries where id = first_id)
@@ -463,6 +464,19 @@ begin
      or pg_temp.sqlstate_of($q$truncate ehr.patient_entries cascade$q$) not like '55000%' then
     raise exception 'A withdrawn entry came back, an entry was rewritten, or one was deleted';
   end if;
+  -- Each column alone, changed by a removal that is otherwise right, or on a record already removed.
+  foreach change in array array['id = gen_random_uuid()', 'patient_id = ''e6b10000-0000-4000-8000-000000000002''',
+    'kind = ''other''', 'title = ''Rewritten''', 'facility_name = ''Rewritten''', 'occurred_on = occurred_on - 1',
+    'notes = ''Rewritten''', 'created_by_account_id = gen_random_uuid()', 'idempotency_key = ''e6-key-rewritten-01''',
+    'request_sha256 = repeat(''0'', 64)', 'created_at = created_at - interval ''1 minute'''] loop
+    if pg_temp.sqlstate_of(format('update ehr.patient_entries set status = ''withdrawn'', withdrawn_at = clock_timestamp(), '
+           || 'row_version = row_version + 1, %s where id = %L', change, (select id from e6_ids where name = 'medicine')))
+         is distinct from '55000 A record a patient added changes only from active to withdrawn'
+       or pg_temp.sqlstate_of(format('update ehr.patient_entries set %s where id = %L', change, first_id))
+         is distinct from '55000 A record a patient added changes only from active to withdrawn' then
+      raise exception 'A record was rewritten as it was removed, or after: %', change;
+    end if;
+  end loop;
   -- 6 (cont.) The table's own CHECK holds the kinds, and notes to 1000 characters, even for its owner.
   if pg_temp.sqlstate_of($q$insert into ehr.patient_entries (patient_id, kind, title, occurred_on,
        created_by_account_id, request_sha256) values ('e6b10000-0000-4000-8000-000000000001', 'scan', 'Chest film',
