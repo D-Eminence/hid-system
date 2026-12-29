@@ -579,3 +579,41 @@ work item. Its header gives the details and the measurements.
   ledger keeps both rows). Then 0166's undo. Afterwards 0166 applies again, and 0169 again only once its two columns
   are dropped, which loses the groups written. Had 0166's undo run first (with its check-first skipped), 0169's undo
   is still the way back: it puts back 0166's validator, after which 0166 applies again.
+
+## 0172: the super admin's dashboard counts (role bootstrap)
+
+0172 (monitoring plan of 3 December 2026) adds `platform.dashboard.read` and three counts-only functions,
+`identity.admin_activity_counts(integer)`, `identity.admin_message_failures(integer)` and
+`identity.admin_activity_summary(integer)`, which only `hid_identity_runtime` (and `hid_schema_test_runtime`) may
+execute.
+
+- **`runtime-grants.sql` is staging's file (`520db65f…`, 158,230 bytes) followed by 0172's block** (`ef797dfd…`).
+  Any role bootstrap after 0172 uses this release's `runtime-grants.sql`. The bootstrap revokes every runtime grant in
+  schema `identity` before it applies a file, so staging's file, the production image's file or any older one run
+  after 0172 takes `hid_identity_runtime`'s EXECUTE on the three functions away again, and the super admin's dashboard
+  and System health routes then fail with 42501. The runtime-roles suite's 0172 block makes a bootstrap (and
+  `--verify-only`) run from this release's image, or a later one, fail instead of reporting "verified". A bootstrap
+  run from an older image reads that image's own suite, which has no 0172 block, so it still reports "verified" while
+  the grants are gone: after any such run, run this release's `bootstrap-database-roles.mjs --verify-only` (or
+  re-bootstrap with it). The grants file has already committed by then: re-run the bootstrap with this release's
+  `runtime-grants.sql` to restore them.
+- **Finish 0172 before any role bootstrap with this file.** Its block names the three functions, so it fails while
+  0172 is pending (`function identity.admin_activity_counts(integer) does not exist`) and the bootstrap rolls back,
+  leaving the grants as they were. If a bootstrap cannot wait, use staging's file (`520db65f…`, the first 158,230 bytes
+  of this `runtime-grants.sql`); then, once 0172 is applied, run the bootstrap again with this file.
+
+## 0173 to 0176: own password and name, merge requests, community health worker (role bootstrap)
+
+**After these files are applied, never run the role bootstrap of an older release.** Use this release's
+`runtime-grants.sql` (`9330de9c…`: 0172's file `ef797dfd…` followed by the blocks of 0173, 0174 and 0175) or a later one.
+
+- An older file takes EXECUTE on eleven functions away again: 0173's three, 0174's five commands, and 0175's
+  `identity.approve_patient_merge` and `identity.undo_patient_merge` from Identity's runtime, and 0175's
+  `identity.patient_record_ids` from the EHR, Lab, Pharmacy and Identity runtimes.
+- **`identity.patient_record_ids` matters with every setting off.** The services of this release ask it for each chart
+  they read, so reading any patient's chart, results or medicines then fails with 42501.
+- The older release's own check still says "verified", because its suite does not know these functions. This release's
+  `bootstrap-database-roles.mjs --verify-only` fails and names the first one missing.
+- To put them back, run the bootstrap again with this release's `runtime-grants.sql`.
+- **Finish 0173 to 0175 before any role bootstrap with this file.** Its blocks name their functions, so it fails while
+  one of the files is pending, and the grants stay as they were.

@@ -267,7 +267,7 @@ describe('the registration desk fields (0114)', () => {
             return { rows: options.ninMatch ? [{ patient_id: ninPatient, hid_code: 'HID-NINPAT' }] : [] };
           }
           if (sql.includes('upper(hid_code) = $1')) return { rows: options.statedFound ? [{ id: statedPatient }] : [] };
-          if (sql.includes('from identity.patients') && sql.includes('lower(first_name)')) {
+          if (sql.includes('from identity.patients') && sql.includes('dob = $1::date')) {
             // The stated patient is a candidate only when name and date of birth match the NIN.
             return { rows: options.statedIsDemographicMatch ? [{ id: statedPatient, first_name: 'Amina',
               last_name: 'Okafor', full_name: 'Amina Okafor', dob: '1990-01-02' }] : [] };
@@ -416,6 +416,7 @@ describe('the registration desk fields (0114)', () => {
           return { rows: [{ id: caseId, status: 'linked_existing', row_version: '2', resolved_patient_id: patientId,
             resolved_hid_code: 'HID-ABC234', candidate_count: '1', contact_recorded: true, nin_verified: true }] };
         }
+        if (sql.includes('has_another_nin')) return { rows: [{ active: true, has_another_nin: false }], rowCount: 1 };
         if (sql.includes("identifier_type = 'nin'")) return { rows: [], rowCount: 0 };
         return { rows: [], rowCount: 1 };
       }) };

@@ -61,7 +61,8 @@ describe.each(cases)('$label list paging', ({ list, column, field, cursorParamet
 
   it('selects the sort key as microsecond text and pages on it', async () => {
     const first = await page(repository, { limit: 2 } as TimelineQueryDto);
-    expect(statements[0]?.sql).toContain(`to_char(${column} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as "cursorAt"`);
+    // The visit timeline asks for the linked records first.
+    expect(statements.find((statement) => statement.sql.includes('"cursorAt"'))?.sql).toContain(`to_char(${column} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as "cursorAt"`);
     expect(first.items).toHaveLength(2);
     expect(first.items.every((item) => !('cursorAt' in item))).toBe(true);
     expect(decodeTimelineCursor(first.nextCursor ?? undefined, scope)).toEqual({ sortAt: microseconds, id: ids[1] });

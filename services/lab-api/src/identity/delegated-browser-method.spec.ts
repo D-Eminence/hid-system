@@ -77,7 +77,10 @@ describe('ORD-3 progress: the clinician\'s read reaches Identity as a GET', () =
     const query = jest.fn(async () => ({ rows: [] }));
     const database = { withTransaction: jest.fn(async (_context: unknown, operation: (client: unknown) => unknown) =>
       operation({ query })) };
-    const audit = { record: jest.fn(), recordWithClient: jest.fn() };
+    const auditRow = jest.fn();
+    const auditRowWithClient = jest.fn();
+    const audit = { record: auditRow, recordRequestedPatient: auditRow, recordWithClient: auditRowWithClient,
+      recordRequestedPatientWithClient: auditRowWithClient };
     const provider = new RemoteIdentityProvider(workloadIdentity as unknown as LabWorkloadIdentityService);
     const identity = new IdentityService(provider, audit as never);
     const service = new LabWorkItemProgressService(database as never, identity, audit as never);
@@ -105,7 +108,10 @@ describe('ORD-3 progress: the clinician\'s read reaches Identity as a GET', () =
       const query = jest.fn(async () => ({ rows: [] }));
       const database = { withTransaction: jest.fn(async (_context: unknown, operation: (client: unknown) => unknown) =>
         operation({ query })) };
-      const audit = { record: jest.fn(), recordWithClient: jest.fn() };
+      const auditRow = jest.fn();
+      const auditRowWithClient = jest.fn();
+      const audit = { record: auditRow, recordRequestedPatient: auditRow, recordWithClient: auditRowWithClient,
+        recordRequestedPatientWithClient: auditRowWithClient };
       const provider = new RemoteIdentityProvider(workloadIdentity as unknown as LabWorkloadIdentityService);
       const service = new LabWorkItemProgressService(database as never, new IdentityService(provider, audit as never),
         audit as never);
@@ -144,7 +150,10 @@ describe('ORD-3 progress: the clinician\'s read reaches Identity as a GET', () =
           'AbortError')), { once: true });
       }));
       const database = { withTransaction: jest.fn() };
-      const audit = { record: jest.fn(), recordWithClient: jest.fn() };
+      const auditRow = jest.fn();
+      const auditRowWithClient = jest.fn();
+      const audit = { record: auditRow, recordRequestedPatient: auditRow, recordWithClient: auditRowWithClient,
+        recordRequestedPatientWithClient: auditRowWithClient };
       const provider = new RemoteIdentityProvider(workloadIdentity as unknown as LabWorkloadIdentityService);
       const service = new LabWorkItemProgressService(database as never, new IdentityService(provider, audit as never),
         audit as never);

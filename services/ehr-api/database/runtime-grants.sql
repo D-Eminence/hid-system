@@ -2337,6 +2337,94 @@ revoke all on function outreach.validate_registration_sensitive_tests(),
   outreach.registration_case_sensitive_tests_redact(), outreach.sensitive_test_settings_stamp(),
   outreach.sensitive_tests_enabled(uuid) from public;
 
+-- The super admin's dashboard counts (0172; monitoring
+-- plan of 3 December 2026), as that migration grants them: the Identity
+-- runtime's activity counts per day, failed messages by code and the
+-- People, Care activity and Migrate totals. Counts only; each refuses unless
+-- the session account holds platform.dashboard.read.
+grant execute on function identity.admin_activity_counts(integer), identity.admin_message_failures(integer),
+  identity.admin_activity_summary(integer)
+  to hid_identity_runtime, hid_schema_test_runtime;
+revoke all on function identity.admin_activity_counts(integer), identity.admin_message_failures(integer),
+  identity.admin_activity_summary(integer) from public;
+
+-- Changing your own password while signed in and editing your own name
+-- (0173, SX-6; design note on hid-system#258, 26 November 2026, and the
+-- owner's decision of 7 December 2026), exactly as 0173 grants them: the
+-- password change, the name edit and the own profile version to the Identity
+-- runtime alone. The name rule auth.staff_person_name_acceptable and the
+-- record name identity.staff_record_name are executed by no role (the name
+-- edit and the readers 0173 replaces run them as their owner). The six
+-- readers keep the grants given above. No role has any privilege on
+-- auth.staff_name_changes or auth.password_change_requests (row-level
+-- security on, no policy: only the three functions, as their owner, use
+-- them).
+grant execute on function
+  auth.change_own_password(uuid, uuid, text, text, text, uuid, uuid, text, timestamptz, inet, text),
+  auth.change_own_display_name(text, bigint, text, uuid, inet, text),
+  auth.own_profile_version() to hid_identity_runtime;
+revoke all on function
+  auth.change_own_password(uuid, uuid, text, text, text, uuid, uuid, text, timestamptz, inet, text),
+  auth.change_own_display_name(text, bigint, text, uuid, inet, text),
+  auth.own_profile_version(),
+  auth.staff_person_name_acceptable(text),
+  identity.staff_record_name(text, text) from public;
+revoke all on auth.staff_name_changes, auth.password_change_requests from public;
+
+-- Merge requests and the review list (0174, ID-8a; owner decision Q127 A of
+-- 19 November 2026; design note on hid-system#258, 27 November 2026), exactly
+-- as 0174 grants them: the request, the list, the read, the refusal and the
+-- cancel to the Identity runtime alone (as 0145 grants Identity's unknown
+-- patient commands); no privilege for any runtime on identity.patient_merges
+-- (row-level security on, no policy: only those five functions, as its
+-- owner, use it) or on the six helpers they run as the owner. ID-8b (0175)
+-- adds the approve and undo grants when it is built.
+grant execute on function identity.request_patient_merge(uuid, text, text, text, text),
+  identity.list_patient_merges(text, text, integer, timestamp with time zone, uuid),
+  identity.read_patient_merge(uuid),
+  identity.refuse_patient_merge(uuid, bigint, text, text, text),
+  identity.cancel_patient_merge(uuid, bigint, text, text) to hid_identity_runtime;
+revoke all on function identity.request_patient_merge(uuid, text, text, text, text),
+  identity.list_patient_merges(text, text, integer, timestamp with time zone, uuid),
+  identity.read_patient_merge(uuid),
+  identity.refuse_patient_merge(uuid, bigint, text, text, text),
+  identity.cancel_patient_merge(uuid, bigint, text, text),
+  identity.patient_merge_actor(),
+  identity.patient_merge_audit(record, text, text, uuid, uuid, text, jsonb),
+  identity.patient_merge_source_state(uuid, uuid),
+  identity.patient_merge_target(text, uuid, uuid, uuid),
+  identity.patient_merge_items(uuid[], uuid),
+  identity.patient_merge_refusal(text, text, uuid, uuid, uuid) from public;
+revoke all on identity.patient_merges from public;
+
+-- Merge by link (0175, ID-8b; owner's decision of 1 December 2026, "link
+-- with Ola's condition"; design note on hid-system#258, 1 December 2026),
+-- exactly as 0175 grants them: the chart's records,
+-- identity.patient_record_ids (the patient and its live merged sources when
+-- the session may read the patient), to the EHR, Lab, Pharmacy and Identity
+-- runtimes and the schema test runtime; approve and undo to the Identity
+-- runtime alone; nothing to PUBLIC. The two owner readers
+-- (identity.record_merge_source_held, owned by platform.legal_holds' owner,
+-- and identity.record_merge_target_deletion_pending, owned by
+-- identity.patient_account_deletion_requests' owner) are executed by 0175's
+-- functions' owner alone, which 0175 grants; no runtime holds them. The
+-- replaced consent gate, 0145's three unknown-record functions, 0138's
+-- access log and 0133's two own-work tests (identity.lab_work_patient_allows
+-- and identity.pharmacy_work_patient_allows, which 0175 replaces for Q10 A)
+-- keep their grants above, and so do 0168's ehr.list_order_notices and
+-- ehr.mark_order_notice_seen, which 0175 makes again with one more column
+-- (L10) and their EXECUTE as before. Its two marker policies (lab.work_items,
+-- ehr.record_versions) grant nothing.
+grant execute on function identity.patient_record_ids(uuid)
+  to hid_ehr_runtime, hid_lab_runtime, hid_pharmacy_runtime, hid_identity_runtime, hid_schema_test_runtime;
+grant execute on function identity.approve_patient_merge(uuid, bigint, text, text),
+  identity.undo_patient_merge(uuid, bigint, text, text, text) to hid_identity_runtime;
+revoke all on function identity.patient_record_ids(uuid),
+  identity.approve_patient_merge(uuid, bigint, text, text),
+  identity.undo_patient_merge(uuid, bigint, text, text, text),
+  identity.record_merge_source_held(uuid),
+  identity.record_merge_target_deletion_pending(uuid) from public;
+
 -- Staff preferences and Home shortcuts (0206, SX-7; design note on
 -- hid-system#258, 26 November 2026), exactly as 0206 grants them: the read
 -- and the two saves to the Identity runtime alone (as 0139 and 0140 grant

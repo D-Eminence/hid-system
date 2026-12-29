@@ -16,6 +16,7 @@ import { NIN_VERIFICATION_PROVIDER, type NinCheckOutcome, type NinCheckSettlemen
   type NinVerificationProvider, type NinVerificationResult } from './nin.types';
 import { NinProviderBreaker } from './nin-provider-breaker';
 import { ninStatusOf, patientHasVerifiedNinSql, type NinStatus } from './nin-status';
+import { WITHOUT_NIN_MESSAGES } from './registration-without-nin.service';
 import { QOREID_PROVIDER } from './qoreid-verification.types';
 import type { ApproveRegistrationCaseDto } from './dto/approve-registration-case.dto';
 import type { LinkRegistrationCaseDto } from './dto/link-registration-case.dto';
@@ -97,6 +98,23 @@ export interface RegistrationCaseResult {
 }
 
 /**
+ * One case. While it is under review, whoever may see it in the list (the
+ * member who started it, or an approver here) also gets the person it is about
+ * and who started it, so an approver who opens it by its reference can compare
+ * that person with the patients listed, and knows whether they may decide it.
+ * The sex goes to approvers only: they register the patient with it, and it can
+ * be the NIN record's (Q108), which the desk's answers never tell.
+ */
+export interface RegistrationCaseDetail extends RegistrationCaseResult {
+  fullName?: string;
+  dateOfBirth?: string;
+  gender?: string | null;
+  createdByMe?: boolean;
+  createdByMembershipId?: string;
+  createdByName?: string | null;
+}
+
+/**
  * ID-0: the case's NIN was checked, and, once the case points at a patient,
  * that patient still holds a checked NIN that has not been revoked.
  */
@@ -168,11 +186,15 @@ export interface RegistrationCaseListItem extends RegistrationCaseResult {
    */
   createdByMembershipId: string;
   /**
-   * The name of the member who started the case, by SX-9's rule (the login's
-   * display name, else the staff record's full name, trimmed, blank counting
-   * as unset; null once the login is deleted or when neither is set, while a
-   * disabled or locked login is still named), so "All registrations" can say
-   * who started it. A name only: no contact, account, role or licence.
+   * The name of the member who started the case, as a record shows a staff
+   * member (rename B, the owner's decision of 7 December 2026): the staff
+   * record's full name (the registered name), or "<display name> (registered
+   * as <full name>)" when the login's display name differs from it (each
+   * trimmed, compared in NFC, blank counting as unset); the display name when
+   * the full name is unset; null once the login is deleted or when neither
+   * is set, while a disabled or locked login is still named. So "All
+   * registrations" can say who started it. A name only: no contact, account,
+   * role or licence.
    */
   createdByName: string | null;
 }
@@ -215,6 +237,50 @@ const CASE_SELECT = `
   from identity.registration_cases registration
   left join identity.patients patient on patient.id = registration.resolved_patient_id
 `;
+
+/** The name of the member who started a case, as a record shows it (see RegistrationCaseListItem.createdByName). */
+const CASE_STARTER_NAME = `case when starter_account.status = 'deleted' then null
+                when nullif(btrim(starter.full_name), '') is null then nullif(btrim(starter_account.display_name), '')
+                when nullif(btrim(starter_account.display_name), '') is null
+                  or normalize(btrim(starter_account.display_name), nfc) = normalize(btrim(starter.full_name), nfc)
+                  then btrim(starter.full_name)
+                else btrim(starter_account.display_name) || ' (registered as ' || btrim(starter.full_name) || ')'
+           end as created_by_name`;
+const CASE_STARTER_JOINS = `left join identity.staff_facility_memberships starter_membership
+           on starter_membership.id = registration.created_by_membership_id
+          and starter_membership.facility_id = registration.facility_id
+         left join identity.staff starter
+           on starter.id = starter_membership.staff_id
+          and starter.account_id = starter_membership.account_id
+         left join auth.accounts starter_account on starter_account.id = starter.account_id`;
+
+/** Who a case under review is about, and who started it: the list's fields, and the sex kept on the case. */
+const CASE_PERSON_SQL = `select
+           registration.full_name,
+           registration.dob::text as dob,
+           registration.gender,
+           registration.created_by_membership_id::text as created_by_membership_id,
+           ${CASE_STARTER_NAME}
+         from identity.registration_cases registration
+         ${CASE_STARTER_JOINS}
+        where registration.id = $1 and registration.facility_id = platform.current_facility_id()`;
+
+interface CasePersonRow extends QueryResultRow {
+  full_name: string;
+  dob: string;
+  gender: string | null;
+  created_by_membership_id: string;
+  created_by_name: string | null;
+}
+
+/** The states of a NIN case nobody has decided. */
+const UNDECIDED: ReadonlySet<RegistrationStatus> = new Set<RegistrationStatus>(['pending_new_identity_approval', 'review_required']);
+
+/** 0177: approve-new found a possible match the case does not list. */
+const NEW_MATCH_MESSAGE = 'Someone already registered may be this person. Open this registration again to see them, then decide.';
+
+/** approveNew's refusals that are audited with the case. */
+const RECORDED_REFUSALS: ReadonlySet<string> = new Set(['REGISTRATION_REVIEW_SECOND_PERSON_REQUIRED', 'REGISTRATION_NEW_MATCH_FOUND']);
 
 @Injectable()
 export class NinRegistrationService {
@@ -510,7 +576,7 @@ export class NinRegistrationService {
       return this.project(row);
       });
     } catch (error) {
-      if (isConstraintViolation(error, 'registration_cases_facility_id_created_by_account_id_idempotency_key_key')) {
+      if (isConstraintViolation(error, REPEATED_REQUEST_CONSTRAINT)) {
         return this.database.withTransaction(context, async (client) => {
           const concurrentReplay = await this.findByIdempotency(client, context, idempotencyKey, requestSha256);
           if (!concurrentReplay) throw error;
@@ -524,9 +590,19 @@ export class NinRegistrationService {
     }
   }
 
-  async getCase(caseId: string, context: DataAccessContext): Promise<RegistrationCaseResult> {
+  async getCase(caseId: string, context: DataAccessContext): Promise<RegistrationCaseDetail> {
     return this.database.withTransaction(context, async (client) => {
-      const row = await this.loadCase(client, caseId);
+      let row = await this.loadCase(client, caseId);
+      const createdByMe = row.created_by_account_id === context.actor.accountId;
+      const approver = context.actor.permissions.includes('identity.registration.approve');
+      // 0177: whoever may decide an undecided NIN case sees who matches it now.
+      let newlyListed = 0;
+      if (approver && row.identity_evidence !== 'none' && UNDECIDED.has(row.status)) {
+        newlyListed = await this.listNewMatches(client, caseId, context);
+        // Read again even when this found nobody: another approver may have listed them, or decided, meanwhile.
+        row = await this.loadCase(client, caseId);
+      }
+      const showsPerson = row.status === 'review_required' && (createdByMe || approver);
       await this.audit.recordWithClient(client, {
         correlationId: context.correlationId,
         actorType: 'staff',
@@ -541,23 +617,34 @@ export class NinRegistrationService {
         outcome: 'success',
         purposeOfUse: context.purposeOfUse,
         details: { status: row.status, candidatesShown: row.status === 'review_required'
-          && (row.identity_evidence !== 'none' || (context.actor.permissions.includes('identity.registration.approve')
-            && row.created_by_account_id !== context.actor.accountId)) },
+          && (row.identity_evidence !== 'none' || (approver && !createdByMe)), personShown: showsPerson,
+          ...(newlyListed > 0 ? { newlyListed } : {}) },
       });
       // 0130 (owner Q106): for a registration without a NIN, only an approver
       // who did not start the case sees who might be the same person; the
       // desk sees the outcome only.
       const showsCandidates = row.status === 'review_required'
-        && (row.identity_evidence !== 'none'
-          || (context.actor.permissions.includes('identity.registration.approve')
-            && row.created_by_account_id !== context.actor.accountId));
+        && (row.identity_evidence !== 'none' || (approver && !createdByMe));
       const candidates = showsCandidates ? (await client.query<{
         patientId: string; fullName: string; dateOfBirth: string | null;
       }>(`select patient.id::text as "patientId", patient.full_name as "fullName", patient.dob::text as "dateOfBirth"
            from identity.registration_case_candidates candidate
            join identity.patients patient on patient.id = candidate.patient_id
-          where candidate.case_id = $1 order by candidate.match_score desc, patient.id limit 50`, [caseId])).rows : [];
-      return { ...this.project(row), candidates };
+          where candidate.case_id = $1
+          order by candidate.match_score desc, patient.created_at desc, patient.id`, [caseId])).rows : [];
+      const person = showsPerson ? (await client.query<CasePersonRow>(CASE_PERSON_SQL, [caseId])).rows[0] : undefined;
+      return {
+        ...this.project(row),
+        candidates,
+        ...(person ? {
+          fullName: person.full_name,
+          dateOfBirth: person.dob,
+          ...(approver ? { gender: person.gender } : {}),
+          createdByMe,
+          createdByMembershipId: person.created_by_membership_id,
+          createdByName: person.created_by_name ?? null,
+        } : {}),
+      };
     });
   }
 
@@ -609,18 +696,10 @@ export class NinRegistrationService {
            registration.created_at::text as created_at_cursor,
            (registration.created_by_account_id = $2::uuid) as created_by_me,
            registration.created_by_membership_id::text as created_by_membership_id,
-           case when starter_account.status = 'deleted' then null
-                else coalesce(nullif(btrim(starter_account.display_name), ''),
-                              nullif(btrim(starter.full_name), '')) end as created_by_name
+           ${CASE_STARTER_NAME}
          from identity.registration_cases registration
          left join identity.patients patient on patient.id = registration.resolved_patient_id
-         left join identity.staff_facility_memberships starter_membership
-           on starter_membership.id = registration.created_by_membership_id
-          and starter_membership.facility_id = registration.facility_id
-         left join identity.staff starter
-           on starter.id = starter_membership.staff_id
-          and starter.account_id = starter_membership.account_id
-         left join auth.accounts starter_account on starter_account.id = starter.account_id
+         ${CASE_STARTER_JOINS}
         where registration.facility_id = platform.current_facility_id()
           and ($1::text = 'facility' or registration.created_by_account_id = $2::uuid)
           and ($3::text is null or registration.status = $3::text)
@@ -672,12 +751,28 @@ export class NinRegistrationService {
             this.assertReviewReplay(row, idempotencyKey, requestSha256, 'approved_new_identity');
             return this.auditAndProject(client, context, row, 'identity.registration-case.approve-new.replay');
           }
+          // 0177: a case under review may be decided "a new patient" by an approver who did not start it. The database
+          // holds the same rule (the case trigger and the two insert policies).
+          const underReview = row.status === 'review_required';
+          if (underReview && row.created_by_account_id === context.actor.accountId) {
+            throw new DomainProblem(403, 'REGISTRATION_REVIEW_SECOND_PERSON_REQUIRED', WITHOUT_NIN_MESSAGES.secondPerson);
+          }
           this.assertCaseVersion(row, input.expectedVersion);
-          if (row.status !== 'pending_new_identity_approval') {
+          if (row.status !== 'pending_new_identity_approval' && !underReview) {
             throw new ConflictException('This registration case is not awaiting new-identity approval');
           }
+          const afterReview = underReview ? { afterReview: true, candidateCount: Number(row.candidate_count) } : {};
           const existing = await client.query('select 1 from identity.patient_identifiers where identifier_type = \'nin\' and lookup_hmac = $1 and verified and revoked_at is null limit 1', [row.nin_lookup_hmac]);
           if ((existing.rowCount ?? 0) > 0) throw new ConflictException('This NIN is already linked to a canonical patient');
+          // 0177: nobody is registered as new past a match they were not shown. Opening the case lists it (getCase).
+          // Then once more under 0130's lock on the date of birth, for whoever was registered since: that lock is shared
+          // with the desk's registrations without a NIN, and the search can be slow, so only new patients are read under it.
+          const now = await this.findNewMatches(client, row);
+          await client.query("select pg_advisory_xact_lock(hashtextextended('no-nin-registration-dob:' || $1::date::text, 0))", [row.dob]);
+          const since = await this.findNewMatches(client, row, now.searched);
+          if (now.matches.length > 0 || since.matches.length > 0) {
+            throw new DomainProblem(409, 'REGISTRATION_NEW_MATCH_FOUND', NEW_MATCH_MESSAGE);
+          }
           const patientId = randomUUID();
           await client.query(
             `insert into identity.patients (id, hid_code, first_name, last_name, full_name, dob, gender, status, source_system)
@@ -705,13 +800,14 @@ export class NinRegistrationService {
           await client.query(
             `insert into identity.registration_case_events (
                case_id, event_type, actor_account_id, actor_membership_id,
-               facility_id, patient_id, reason
-             ) values ($1, 'approved_new_identity', $2, $3, $4, $5, $6)`,
-            [caseId, context.actor.accountId, context.membershipId, context.facilityId, patientId, input.reason],
+               facility_id, patient_id, reason, details
+             ) values ($1, 'approved_new_identity', $2, $3, $4, $5, $6, $7::jsonb)`,
+            [caseId, context.actor.accountId, context.membershipId, context.facilityId, patientId, input.reason,
+              JSON.stringify(afterReview)],
           );
-          await this.outbox(client, 'PatientRegistered', caseId, 2, patientId, context,
+          await this.outbox(client, 'PatientRegistered', caseId, Number(row.row_version) + 1, patientId, context,
             { source: 'governed-nin-registration' });
-          await this.outbox(client, 'PatientIdentifierAdded', caseId, 2, patientId, context,
+          await this.outbox(client, 'PatientIdentifierAdded', caseId, Number(row.row_version) + 1, patientId, context,
             { identifierType: 'nin', verified: true });
           await this.audit.recordWithClient(client, {
             correlationId: context.correlationId,
@@ -727,7 +823,8 @@ export class NinRegistrationService {
             resourceId: caseId,
             outcome: 'success',
             purposeOfUse: context.purposeOfUse,
-            details: { status: 'approved_new_identity' },
+            ...(underReview ? { reason: input.reason } : {}),
+            details: { status: 'approved_new_identity', ...afterReview },
           });
           return this.project(await this.loadCase(client, caseId));
         });
@@ -736,6 +833,24 @@ export class NinRegistrationService {
         if (isHidCollision(error)) return { reserved: false as const };
         if (isConstraintViolation(error, 'patient_identifiers_lookup_uq')) {
           throw new DomainProblem(409, 'NIN_ALREADY_LINKED', 'This verified identity is already linked to a canonical patient');
+        }
+        // On record with the case, as a registration without a NIN has it (the transaction has rolled back).
+        if (error instanceof DomainProblem && RECORDED_REFUSALS.has(error.code)) {
+          await this.audit.record({
+            correlationId: context.correlationId,
+            actorType: 'staff',
+            actorSubject: context.actor.subject,
+            actorAccountId: context.actor.accountId,
+            actorMembershipId: context.membershipId,
+            organizationId: context.actor.facility?.organizationId,
+            facilityId: context.facilityId,
+            action: 'identity.registration-case.approve-new',
+            resourceType: 'registration-case',
+            resourceId: caseId,
+            outcome: 'denied',
+            purposeOfUse: context.purposeOfUse,
+            details: { code: error.code },
+          });
         }
         throw error;
       }
@@ -789,6 +904,8 @@ export class NinRegistrationService {
         if ((candidate.rowCount ?? 0) === 0) throw new DomainProblem(409, 'PATIENT_NOT_A_REVIEW_CANDIDATE', 'The selected patient was not a reviewed candidate');
         const existing = await client.query('select 1 from identity.patient_identifiers where identifier_type = \'nin\' and lookup_hmac = $1 and verified and revoked_at is null limit 1', [row.nin_lookup_hmac]);
         if ((existing.rowCount ?? 0) > 0) throw new ConflictException('This NIN is already linked to a canonical patient');
+        // Two decisions that link to the same patient go one after the other.
+        await client.query("select pg_advisory_xact_lock(hashtextextended('registration-link:' || $1::uuid::text, 0))", [input.patientId]);
         await client.query(
           `insert into identity.patient_identifiers (
              id, patient_id, identifier_type, value_ciphertext, lookup_hmac,
@@ -797,6 +914,19 @@ export class NinRegistrationService {
            ) values ($1, $2, 'nin', $3, $4, $5, $6, true, $7, $8, $9, $10)`,
           [randomUUID(), input.patientId, row.nin_ciphertext, row.nin_lookup_hmac, row.nin_key_version, `****${row.nin_last4}`, row.verified_at, row.verification_provider, row.verification_reference, caseId],
         );
+        // The patient is still active, as a registration without a NIN asks too (0130), and holds no other verified NIN, as
+        // for a NIN added later (ID-6). Asked after the insert, which waits for a merge of this patient or a NIN being added
+        // to them at the same moment; a refusal undoes it.
+        const chosen = (await client.query<{ active: boolean; has_another_nin: boolean }>(
+          `select patient.status = 'active' as active,
+                  exists (select 1 from identity.patient_identifiers identifier
+                           where identifier.patient_id = patient.id and identifier.identifier_type = 'nin'
+                             and identifier.lookup_hmac <> $2 and identifier.verified and identifier.revoked_at is null) as has_another_nin
+             from identity.patients patient where patient.id = $1`,
+          [input.patientId, row.nin_lookup_hmac],
+        )).rows[0];
+        if (!chosen?.active) throw new DomainProblem(409, 'PATIENT_NOT_A_REVIEW_CANDIDATE', 'The selected patient was not a reviewed candidate');
+        if (chosen.has_another_nin) throw new DomainProblem(409, 'PATIENT_ALREADY_HAS_NIN', 'This patient already has a verified NIN.');
         await client.query(
           `update identity.registration_cases
               set status = 'linked_existing', resolved_patient_id = $1,
@@ -814,9 +944,9 @@ export class NinRegistrationService {
            ) values ($1, 'linked_existing', $2, $3, $4, $5, $6)`,
           [caseId, context.actor.accountId, context.membershipId, context.facilityId, input.patientId, input.reason],
         );
-        await this.outbox(client, 'PatientIdentifierAdded', caseId, 2, input.patientId, context,
+        await this.outbox(client, 'PatientIdentifierAdded', caseId, Number(row.row_version) + 1, input.patientId, context,
           { identifierType: 'nin', verified: true });
-        await this.outbox(client, 'PatientIdentityResolved', caseId, 2, input.patientId, context,
+        await this.outbox(client, 'PatientIdentityResolved', caseId, Number(row.row_version) + 1, input.patientId, context,
           { resolution: 'reviewed-existing' });
         await this.audit.recordWithClient(client, {
           correlationId: context.correlationId,
@@ -904,17 +1034,84 @@ export class NinRegistrationService {
     );
   }
 
+  /**
+   * Every active patient with this date of birth: rankCandidates keeps nobody with another one, as both names equal
+   * score 60 of the 65 it needs. Asking for the date alone lets PostgreSQL apply it before the row access rules, which
+   * would otherwise run for every active patient.
+   */
   private async findCandidates(client: PoolClient, demographics: NinClaimedDemographics) {
     const result = await client.query<CandidateRow>(
       `select id::text, first_name, last_name, full_name, dob::text
          from identity.patients
-        where status = 'active'
-          and (dob = $1::date or lower(first_name) = lower($2) or lower(last_name) = lower($3))
-        order by created_at asc
-        limit 100`,
-      [demographics.dateOfBirth, demographics.firstName, demographics.lastName],
+        where status = 'active' and dob = $1::date
+        order by created_at asc`,
+      [demographics.dateOfBirth],
     );
     return rankCandidates(result.rows, demographics);
+  }
+
+  /**
+   * 0177: the patients the search finds for an undecided NIN case now who are
+   * not listed for it. The rule is findCandidates' (nobody with another date
+   * of birth reaches its score), over every active patient with the case's
+   * date of birth, and all of them, however many are listed already. The
+   * patients an earlier search read (`searched`) are not read again.
+   */
+  private async findNewMatches(client: PoolClient, row: CaseDataRow, searched: readonly string[] = []) {
+    const people = await client.query<CandidateRow & { listed: boolean }>(
+      `select patient.id::text, patient.first_name, patient.last_name, patient.full_name, patient.dob::text,
+              exists (select 1 from identity.registration_case_candidates candidate
+                       where candidate.case_id = $2 and candidate.patient_id = patient.id) as listed
+         from identity.patients patient
+        where patient.status = 'active' and patient.dob = $1::date and patient.id <> all($3::uuid[])
+        order by patient.created_at desc, patient.id`,
+      [row.dob, row.id, searched],
+    );
+    return {
+      matches: rankCandidates(people.rows.filter((person) => !person.listed),
+        { firstName: row.first_name, lastName: row.last_name, dateOfBirth: row.dob }, Infinity),
+      searched: people.rows.map((person) => person.id),
+    };
+  }
+
+  /**
+   * 0177: lists for a case the patients findNewMatches finds, and answers how
+   * many. The case is then under review (it may have had nobody listed) at its
+   * next version, so an approver who read it before must read it again.
+   */
+  private async listNewMatches(client: PoolClient, caseId: string, context: DataAccessContext): Promise<number> {
+    const row = await this.loadCaseForUpdate(client, caseId);
+    // Decided while this waited for the case.
+    if (!UNDECIDED.has(row.status)) return 0;
+    const { matches } = await this.findNewMatches(client, row);
+    if (matches.length === 0) return 0;
+    let listed = 0;
+    for (const match of matches) {
+      // Not a patient who was merged or closed since the search: the policy asks for an active one too, and would refuse the
+      // whole reading of the case.
+      const written = await client.query(
+        `insert into identity.registration_case_candidates (case_id, patient_id, match_score, match_reasons)
+         select $1::uuid, patient.id, $3::smallint, $4::jsonb
+           from identity.patients patient where patient.id = $2::uuid and patient.status = 'active'`,
+        [caseId, match.patientId, match.score, JSON.stringify(match.reasons)],
+      );
+      listed += written.rowCount ?? 0;
+    }
+    if (listed === 0) return 0;
+    await client.query(
+      `update identity.registration_cases
+          set status = 'review_required', row_version = row_version + 1, updated_at = clock_timestamp()
+        where id = $1`,
+      [caseId],
+    );
+    await client.query(
+      `insert into identity.registration_case_events (
+         case_id, event_type, actor_account_id, actor_membership_id, facility_id, details
+       ) values ($1, 'review_required', $2, $3, $4, $5::jsonb)`,
+      [caseId, context.actor.accountId, context.membershipId, context.facilityId,
+        JSON.stringify({ newlyListed: listed, candidateCount: Number(row.candidate_count) + listed })],
+    );
+    return listed;
   }
 
   /**
@@ -1301,6 +1498,7 @@ export class NinRegistrationService {
               registration.nin_key_version, registration.verification_provider,
               registration.verification_reference, registration.verified_at,
               registration.review_idempotency_key, registration.review_request_sha256,
+              registration.created_by_account_id::text,
               exists (select 1 from identity.registration_case_contacts contact
                        where contact.registration_case_id = registration.id
                          and contact.erased_at is null) as has_contact,
@@ -1404,11 +1602,11 @@ export class NinRegistrationService {
   }
 }
 
-function rankCandidates(rows: readonly CandidateRow[], demographics: NinClaimedDemographics) {
+function rankCandidates(rows: readonly CandidateRow[], demographics: NinClaimedDemographics, limit = 20) {
   return rows.map((row) => scoreRegistrationCandidate(row, demographics))
     .filter((candidate) => candidate.score >= 65)
     .sort((left, right) => right.score - left.score)
-    .slice(0, 20);
+    .slice(0, limit);
 }
 
 export function scoreRegistrationCandidate(row: CandidateRow, demographics: NinClaimedDemographics) {
@@ -1482,6 +1680,12 @@ export function ninHolderChanged(): DomainProblem {
     'The record for this NIN changed while it was being checked. Please wait a minute, then try again.', undefined,
     { extensions: { retryAfterSeconds: 60 } });
 }
+
+/**
+ * registration_cases' unique (facility_id, created_by_account_id, idempotency_key), as PostgreSQL named it: a name
+ * has 63 characters at most, so the generated one is shortened.
+ */
+export const REPEATED_REQUEST_CONSTRAINT = 'registration_cases_facility_id_created_by_account_id_idempo_key';
 
 function isConstraintViolation(error: unknown, constraint: string): boolean {
   return typeof error === 'object'

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
+import { MAX_CANDIDATES, healthIdCandidates } from './health-id-check.mjs';
 
 const MAX_BODY_BYTES = 2048;
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -63,6 +64,11 @@ export function supportServer(recognize, {
         respond(response, 400, { code: 'INVALID_SUPPORT_MESSAGE' });
         return;
       }
+      // Only this message is counted: a request carries no earlier ones, so the chat goes on with a shorter message.
+      if (healthIdCandidates(text).length > MAX_CANDIDATES) {
+        respond(response, 400, { code: 'TOO_MANY_POSSIBLE_HEALTH_IDS' });
+        return;
+      }
       const now = Date.now();
       for (const [id, value] of sessions) if (value.until <= now) sessions.delete(id);
       const budget = sessions.get(sessionId) ?? { until: now + 300_000, count: 0 };
@@ -92,6 +98,8 @@ export function supportServer(recognize, {
         messages: messages.length ? messages : [`I could not answer that. Contact Health ID support${supportContact ? ': ' + supportContact : '.'}`],
       });
     } catch (error) {
+      // onError records the failure (main.mjs: failure-reporting.mjs, a coded hid.server_problem line and, for a code
+      // defect only, a crash event); it never receives the user's text and never changes the answer.
       try { onError(error); } catch { /* reporting must never change the response */ }
       respond(response, 503, { code: 'SUPPORT_BOT_UNAVAILABLE' });
     }

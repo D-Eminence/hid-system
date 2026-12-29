@@ -369,7 +369,7 @@ describe('staff preferences and Home shortcuts over HTTP (SX-7, 0206)', () => {
       expect(fake.state().shortcuts.size).toBe(0);
       expect(recorded()).toEqual([{ action: 'api.identity.staff-shortcuts.update', outcome: 'failure',
         resourceType: 'http-request', resourceId: null, facilityId: primary.id, actorMembershipId: primary.membershipId,
-        organizationId: primary.organizationId, purposeOfUse: null, code: undefined }]);
+        organizationId: primary.organizationId, purposeOfUse: null, code }]);
     });
 
     it.each([
