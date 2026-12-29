@@ -1,21 +1,21 @@
 \set ON_ERROR_STOP on
--- 0186 (billing gap 2A; owner answer 3 of 4 December 2026): a standalone
+-- 0181 (billing gap 2A; owner answer 3 of 4 December 2026): a standalone
 -- pharmacy or laboratory with no payment settings row takes money at the
 -- counter. Rollback-only, apart from the dblink extension below (created
 -- before the transaction where the server has it and it is not there, and
 -- dropped at the end). Fictional data only: uuid prefix b186, .invalid
--- addresses, CAC numbers RC0000000000000186xxx. On a migrated database 0186
+-- addresses, CAC numbers RC0000000000000186xxx. On a migrated database 0181
 -- has run already; where a case needs it, the file is run here as written
 -- (psql \ir, as the runner runs it inside its transaction, as the owner of
--- schema commercial) and stops at its first error (see run0186 below).
+-- schema commercial) and stops at its first error (see run0181 below).
 --   A. Busy refusals, first, while this transaction holds no strong lock
 --      (dblink): another session holds commercial.tills ACCESS EXCLUSIVE,
---      and 0186 tries for about 5 seconds, then refuses 55P03 "0186: ...
+--      and 0181 tries for about 5 seconds, then refuses 55P03 "0181: ...
 --      stayed busy for 5 seconds; nothing applied; ..."; while this
 --      transaction holds an earlier file's strong lock, it refuses at once
 --      ("... so it does not wait; ..."); both are the runner's busy refusal.
 --      Another session writing all four tables (EXCLUSIVE) does not stop it:
---      it answers "0186: already applied".
+--      it answers "0181: already applied".
 --   B. As migrated: commercial.default_where_paid (body md5, plpgsql,
 --      STABLE, not SECURITY DEFINER, search_path, the commercial owner's,
 --      text from one uuid) executed by its owner alone (no runtime role, not
@@ -41,7 +41,7 @@
 --      so do 0123's own QA Pharmacy, QA Laboratory and QA Hospital, installed
 --      here as the 0123 and 0134 suites install them (QA Pharmacy's
 --      pharmacist takes a payment).
---   D. The file as written: back to the state before 0186 with the header's
+--   D. The file as written: back to the state before 0181 with the header's
 --      undo, word for word (dry-run-attempts.test.mjs compares them), which
 --      gives back 0158's and 0160's bodies and the cashier answers; then the
 --      preconditions refuse, nothing applied (each body pinned or relied on
@@ -51,7 +51,7 @@
 --      payment settings row written while it runs (an event trigger stands
 --      in for one) is refused by its post-check; with every
 --      precondition met it applies, writes no settings row, and answers
---      counter again; a second run answers "0186: already applied", and a run
+--      counter again; a second run answers "0181: already applied", and a run
 --      after a change to what it made answers "not in the reviewed state".
 -- After an ownership transfer (the rehearsal's non-superuser definer check),
 -- the Billing tables' facility_owner_rows policies and 0123's owner policies
@@ -69,11 +69,11 @@ create extension dblink with schema public;
 \endif
 \endif
 
--- Runs 0186 as written, as the runner runs it inside its transaction, and keeps what it answered (SQLSTATE and
+-- Runs 0181 as written, as the runner runs it inside its transaction, and keeps what it answered (SQLSTATE and
 -- message, or 'applied'). psql reads ON_ERROR_STOP for a line before the line runs: the line before each run turns it
--- off (this suite goes on), and this macro turns it on for 0186's own lines (0186 stops at its first error, as the
+-- off (this suite goes on), and this macro turns it on for 0181's own lines (0181 stops at its first error, as the
 -- runner's one transaction does). Each run is followed by "\set ON_ERROR_STOP on" and "\set QUIET off".
-\set run0186 '\\set QUIET on \\set LAST_ERROR_SQLSTATE 00000 \\set LAST_ERROR_MESSAGE applied \\set ON_ERROR_STOP on \\ir ../migrations/0186_billing_counter_default.sql'
+\set run0181 '\\set QUIET on \\set LAST_ERROR_SQLSTATE 00000 \\set LAST_ERROR_MESSAGE applied \\set ON_ERROR_STOP on \\ir ../migrations/0181_billing_counter_default.sql'
 
 begin;
 set constraints all deferred;
@@ -89,12 +89,12 @@ end
 $f$;
 -- The runner's test for a file's own busy refusal (dry-run-attempts.mjs).
 create function pg_temp.busy_refusal(sqlstate text, message text) returns text language sql immutable as $f$
-  select case when sqlstate = '55P03' and message ~ '^0186: '
+  select case when sqlstate = '55P03' and message ~ '^0181: '
                    and message ~ '(so it does not wait|stayed busy for 5 seconds)(; nothing applied)?; run the release again at a quieter time$'
               then 'busy refusal: ' || substring(message from '(so it does not wait|stayed busy for 5 seconds)')
               else sqlstate || ' ' || message end;
 $f$;
--- What 0186 makes, and whether it is there: the new function's body (or none) and the two bodies' md5s.
+-- What 0181 makes, and whether it is there: the new function's body (or none) and the two bodies' md5s.
 create function pg_temp.made() returns text language sql stable as $f$
   select concat_ws(' | ',
     'helper ' || coalesce((select md5(proc.prosrc) from pg_proc proc
@@ -118,14 +118,14 @@ select public.dblink_connect('b186_holder',
   format('dbname=%s user=%s host=%s port=%s', quote_ident(current_database()), quote_ident(current_user),
          coalesce(nullif(btrim(split_part(current_setting('unix_socket_directories'), ',', 1)), ''), '127.0.0.1'),
          current_setting('port'))) as connected \gset
--- A1. Another session holds commercial.tills ACCESS EXCLUSIVE (DDL in flight): 0186 tries for about 5 seconds.
+-- A1. Another session holds commercial.tills ACCESS EXCLUSIVE (DDL in flight): 0181 tries for about 5 seconds.
 select public.dblink_exec('b186_holder', 'begin') as began \gset
 select public.dblink_exec('b186_holder', 'lock table commercial.tills in access exclusive mode') as holding \gset
 savepoint busy_five;
 select clock_timestamp() as b186_t0 \gset
 set local role :"b186_owner";
 \set ON_ERROR_STOP off
-:run0186
+:run0181
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint busy_five;
@@ -134,7 +134,7 @@ select pg_temp.busy_refusal(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') as b1
        pg_temp.made() as b186_made_busy_five \gset
 select public.dblink_exec('b186_holder', 'rollback') as ended \gset
 -- A2. This transaction holds an earlier file's strong lock (as the runner's dry run of several files does), and the
--- other session holds commercial.bills ACCESS EXCLUSIVE: 0186 refuses at once.
+-- other session holds commercial.bills ACCESS EXCLUSIVE: 0181 refuses at once.
 select public.dblink_exec('b186_holder', 'begin') as began \gset
 select public.dblink_exec('b186_holder', 'lock table commercial.bills in access exclusive mode') as holding \gset
 savepoint busy_once;
@@ -142,7 +142,7 @@ lock table identity.organizations in share mode;
 select clock_timestamp() as b186_t0 \gset
 set local role :"b186_owner";
 \set ON_ERROR_STOP off
-:run0186
+:run0181
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint busy_once;
@@ -151,14 +151,14 @@ select pg_temp.busy_refusal(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') as b1
        pg_temp.made() as b186_made_busy_once \gset
 select public.dblink_exec('b186_holder', 'rollback') as ended \gset
 -- A3. The other session writes all four tables (EXCLUSIVE: every write and row lock waits for it, reads do not):
--- 0186 takes its ACCESS SHARE and goes on to its preconditions.
+-- 0181 takes its ACCESS SHARE and goes on to its preconditions.
 select public.dblink_exec('b186_holder', 'begin') as began \gset
 select public.dblink_exec('b186_holder', 'lock table commercial.payment_settings, commercial.facility_hmos, '
   || 'commercial.tills, commercial.bills in exclusive mode') as holding \gset
 savepoint busy_writers;
 set local role :"b186_owner";
 \set ON_ERROR_STOP off
-:run0186
+:run0181
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint busy_writers;
@@ -166,10 +166,10 @@ select :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE' as b186_busy_write
 select public.dblink_exec('b186_holder', 'rollback') as ended \gset
 select public.dblink_disconnect('b186_holder') as disconnected \gset
 \else
-\echo '0186 suite: dblink is not available on this server, so A1-A3 (the busy refusals) are skipped'
+\echo '0181 suite: dblink is not available on this server, so A1-A3 (the busy refusals) are skipped'
 \endif
 
--- The outcomes, kept from here (creating a temporary table takes ACCESS EXCLUSIVE on it, which 0186's lock step
+-- The outcomes, kept from here (creating a temporary table takes ACCESS EXCLUSIVE on it, which 0181's lock step
 -- would read as an earlier file's strong lock, so section A records into psql variables first).
 create temporary table b186_outcomes (seq serial, name text primary key, expected text not null, actual text)
   on commit drop;
@@ -184,7 +184,7 @@ select pg_temp.check_case('A2 holding an earlier file''s strong lock, commercial
   'busy refusal: so it does not wait | t', :'b186_busy_once' || ' | ' || :'b186_busy_once_timed');
 select pg_temp.check_case('A2 nothing applied', :'b186_after', :'b186_made_busy_once');
 select pg_temp.check_case('A3 another session writing the four tables does not stop it',
-  '55000 0186: already applied', :'b186_busy_writers');
+  '55000 0181: already applied', :'b186_busy_writers');
 \endif
 
 -- After an ownership transfer, re-point the owner policies that name another role than their table's owner (inside
@@ -244,7 +244,7 @@ select pg_temp.check_case('B2 the new function: executed by its owner alone, not
                                    and to_regprocedure('commercial.default_where_paid(uuid)') is not null
                                    and has_function_privilege(role_row.oid, 'commercial.default_where_paid(uuid)',
                                                               'EXECUTE')), 'none')));
-select pg_temp.check_case('B3 settings_json and payment_record as 0186 leaves them: md5, language, volatility, '
+select pg_temp.check_case('B3 settings_json and payment_record as 0181 leaves them: md5, language, volatility, '
   || 'SECURITY DEFINER, search_path, the commercial owner''s',
   'commercial.payment_record(uuid,jsonb,bigint,text,text) 5d2475a456a85edd9a04bf29e38cd900 plpgsql v t {"search_path=pg_catalog, pg_temp"} t; '
   || 'commercial.settings_json(uuid) db4a68e4975486d418818d030d8066e4 sql s f {"search_path=pg_catalog, pg_temp"} t',
@@ -437,7 +437,7 @@ end
 $f$;
 
 -- C1. What the new function answers, as the suite's owner (the owner of schema commercial or a superuser).
--- (Called by name inside EXECUTE, so a database without 0186 answers each case with its error and the suite goes on.)
+-- (Called by name inside EXECUTE, so a database without 0181 answers each case with its error and the suite goes on.)
 create function pg_temp.default_for(facility uuid) returns text language plpgsql as $f$
 declare
   answer text;
@@ -589,7 +589,7 @@ select pg_temp.check_case('C5 0123''s QA tenant: QA Pharmacy and QA Laboratory c
 select pg_temp.check_case('C5 the QA Pharmacist reads counter and is paid on a counter sale, with no settings row',
   'counter paid', :'b186_qa_paid');
 
--- D. The file as written. Back to the state before 0186 for this transaction with the header's undo, as the owner of
+-- D. The file as written. Back to the state before 0181 for this transaction with the header's undo, as the owner of
 -- schema commercial; then the preconditions, the apply and the re-runs. Rolled back.
 -- Every outcome of D1-D3 is noted in the psql variable b186_d (a savepoint's rollback would take rows of a table with
 -- it) and recorded after the rollback of file_runs.
@@ -602,12 +602,12 @@ $f$;
 savepoint file_runs;
 savepoint undo;
 set local role :"b186_owner";
--- Where the undo fails (a database without 0186), the cases below say so; the suite goes on.
+-- Where the undo fails (a database without 0181), the cases below say so; the suite goes on.
 \set ON_ERROR_STOP off
 -- The header's undo, word for word (dry-run-attempts.test.mjs compares them):
 lock table commercial.payment_settings, commercial.facility_hmos, commercial.tills, commercial.bills
   in access share mode nowait;
-do $undo0186$
+do $undo0181$
 declare
   done constant text := 'coalesce(settings.where_paid, ''cashier'')';
 begin
@@ -619,11 +619,11 @@ begin
        is distinct from '49d373b14f8c3a4c851e06690b43cdf1'
      or (select md5(prosrc) from pg_proc where oid = 'commercial.payment_record(uuid,jsonb,bigint,text,text)'::regprocedure)
        is distinct from '60a18efffc086786dd9910808049b6a0' then
-    raise exception using errcode = '55000', message = 'undo 0186: a body is not as 0158 and 0160 made it; nothing changed';
+    raise exception using errcode = '55000', message = 'undo 0181: a body is not as 0158 and 0160 made it; nothing changed';
   end if;
   drop function commercial.default_where_paid(uuid);
 end
-$undo0186$;
+$undo0181$;
 -- The end of the header's undo.
 \set ON_ERROR_STOP on
 \if :ERROR
@@ -640,58 +640,58 @@ select pg_temp.note(:'b186_d', 'D1 the undo gives back 0158''s and 0160''s bodie
 select pg_temp.note(:'b186_d', 'D1 after the undo the pharmacy answers cashier and its pharmacist is refused',
   'cashier HB403 PAYMENT_AT_CASHIER_ONLY', :'b186_undone') as b186_d \gset
 
--- D2. Each precondition changed in its own savepoint ("tamper"): 0186, run as the owner, refuses with its own words.
+-- D2. Each precondition changed in its own savepoint ("tamper"): 0181, run as the owner, refuses with its own words.
 -- The run is rolled back with the change, so the state after each is the undone one.
 \set tamper 'savepoint tamper;'
 \set run_as_owner 'set local role :"b186_owner";'
 \set refused 'rollback to savepoint tamper; select pg_temp.note(:''b186_d'', :''b186_name'', :''b186_expected'' || '' | '' || :''b186_before'', :''LAST_ERROR_SQLSTATE'' || '' '' || :''LAST_ERROR_MESSAGE'' || '' | '' || pg_temp.made()) as b186_d \\gset'
 \set b186_name 'D2 settings_json not 0158''s'
-\set b186_expected '55000 0186: these functions are not the ones this file replaces or relies on: commercial.settings_json(uuid); nothing applied'
+\set b186_expected '55000 0181: these functions are not the ones this file replaces or relies on: commercial.settings_json(uuid); nothing applied'
 :tamper
 do $t$ begin execute replace(pg_get_functiondef('commercial.settings_json(uuid)'::regprocedure), '''version'', coalesce', '''version'',  coalesce'); end $t$;
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0186
+:run0181
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
 \set b186_name 'D2 payment_record not 0160''s'
-\set b186_expected '55000 0186: these functions are not the ones this file replaces or relies on: commercial.payment_record(uuid,jsonb,bigint,text,text); nothing applied'
+\set b186_expected '55000 0181: these functions are not the ones this file replaces or relies on: commercial.payment_record(uuid,jsonb,bigint,text,text); nothing applied'
 :tamper
 do $t$ begin execute replace(pg_get_functiondef('commercial.payment_record(uuid,jsonb,bigint,text,text)'::regprocedure), 'message = ''PAYMENT_AT_CASHIER_ONLY'';', 'message = ''PAYMENT_AT_CASHIER_ONLY'' ;'); end $t$;
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0186
+:run0181
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
 \set b186_name 'D2 counter_staff_only not 0160''s'
-\set b186_expected '55000 0186: these functions are not the ones this file replaces or relies on: commercial.counter_staff_only(uuid); nothing applied'
+\set b186_expected '55000 0181: these functions are not the ones this file replaces or relies on: commercial.counter_staff_only(uuid); nothing applied'
 :tamper
 do $t$ begin execute replace(pg_get_functiondef('commercial.counter_staff_only(uuid)'::regprocedure), '''reading_starter''', '''reading_starter'', ''receptionist'''); end $t$;
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0186
+:run0181
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
 \set b186_name 'D2 organization_staff_kinds not 0126''s'
-\set b186_expected '55000 0186: these functions are not the ones this file replaces or relies on: identity.organization_staff_kinds(uuid); nothing applied'
+\set b186_expected '55000 0181: these functions are not the ones this file replaces or relies on: identity.organization_staff_kinds(uuid); nothing applied'
 :tamper
 do $t$ begin execute replace(pg_get_functiondef('identity.organization_staff_kinds(uuid)'::regprocedure), 'then ''hospital''', 'then ''clinic'''); end $t$;
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0186
+:run0181
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
 \set b186_name 'D2 payment_record not SECURITY DEFINER'
-\set b186_expected '55000 0186: commercial.settings_json or commercial.payment_record is not owned or set as 0158 and 0160 made them; nothing applied'
+\set b186_expected '55000 0181: commercial.settings_json or commercial.payment_record is not owned or set as 0158 and 0160 made them; nothing applied'
 :tamper
 alter function commercial.payment_record(uuid, jsonb, bigint, text, text) security invoker;
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0186
+:run0181
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
@@ -700,17 +700,17 @@ alter function commercial.payment_record(uuid, jsonb, bigint, text, text) securi
 alter function commercial.settings_json(uuid) set search_path = pg_catalog, public, pg_temp;
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0186
+:run0181
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
 \set b186_name 'D2 settings_json granted to the EHR runtime'
-\set b186_expected '55000 0186: commercial.settings_json or commercial.payment_record is granted to another role than 0158, 0160 and runtime-grants.sql grant it; nothing applied'
+\set b186_expected '55000 0181: commercial.settings_json or commercial.payment_record is granted to another role than 0158, 0160 and runtime-grants.sql grant it; nothing applied'
 :tamper
 grant execute on function commercial.settings_json(uuid) to hid_ehr_runtime;
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0186
+:run0181
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
@@ -719,21 +719,21 @@ grant execute on function commercial.settings_json(uuid) to hid_ehr_runtime;
 grant execute on function commercial.payment_record(uuid, jsonb, bigint, text, text) to public;
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0186
+:run0181
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
 \set b186_name 'D2 0126 missing'
-\set b186_expected '55000 0186: 0126, 0158 and 0160 must be applied first; nothing applied'
+\set b186_expected '55000 0181: 0126, 0158 and 0160 must be applied first; nothing applied'
 :tamper
 alter function identity.organization_staff_kinds(uuid) rename to organization_staff_kinds_set_aside;
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0186
+:run0181
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
-select format('55000 0186: identity.facilities has no uuid organization_id, or %s (the owner of schema commercial) may '
+select format('55000 0181: identity.facilities has no uuid organization_id, or %s (the owner of schema commercial) may '
   || 'not read it or execute identity.organization_staff_kinds(uuid); nothing applied', :'b186_owner') as b186_expected \gset
 \set b186_name 'D2 identity.facilities.organization_id not a uuid'
 :tamper
@@ -741,7 +741,7 @@ alter table identity.facilities rename column organization_id to organization_re
 alter table identity.facilities add column organization_id text;
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0186
+:run0181
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
@@ -752,42 +752,42 @@ select case when :'b186_owner_super' then '00000 applied' else :'b186_expected' 
 revoke execute on function identity.organization_staff_kinds(uuid) from public, :"b186_owner";
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0186
+:run0181
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
 -- This session's own role, where it is not the owner (where it is, the run applies and is rolled back).
 select case when :'b186_owner_is_session' then '00000 applied'
-            else format('42501 0186: apply 0186 as %s, the owner of schema commercial (the role that applied '
+            else format('42501 0181: apply 0181 as %s, the owner of schema commercial (the role that applied '
               || '0157-0162), not %s; nothing applied', :'b186_owner', session_user) end as b186_expected \gset
 \set b186_name 'D2 the applier is not the owner of schema commercial'
 :tamper
 \set ON_ERROR_STOP off
-:run0186
+:run0181
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
 \set b186_name 'D2 half state: another commercial.default_where_paid alone'
-\set b186_expected '55000 0186: commercial.default_where_paid or a body as 0186 leaves it is there, but not all of 0186 (the functions (commercial.default_where_paid(uuid), commercial.payment_record(uuid,jsonb,bigint,text,text), commercial.settings_json(uuid)); the grants (commercial.default_where_paid(uuid))); not in the reviewed state; nothing applied'
+\set b186_expected '55000 0181: commercial.default_where_paid or a body as 0181 leaves it is there, but not all of 0181 (the functions (commercial.default_where_paid(uuid), commercial.payment_record(uuid,jsonb,bigint,text,text), commercial.settings_json(uuid)); the grants (commercial.default_where_paid(uuid))); not in the reviewed state; nothing applied'
 :tamper
 :run_as_owner
 create or replace function commercial.default_where_paid(requested_facility uuid) returns text language sql stable
   set search_path = pg_catalog, pg_temp as $$ select 'cashier' $$;
 \set ON_ERROR_STOP off
-:run0186
+:run0181
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
 \set b186_name 'D2 half state: payment_record put back alone'
-\set b186_expected '55000 0186: commercial.default_where_paid or a body as 0186 leaves it is there, but not all of 0186 (the functions (commercial.payment_record(uuid,jsonb,bigint,text,text))); not in the reviewed state; nothing applied'
+\set b186_expected '55000 0181: commercial.default_where_paid or a body as 0181 leaves it is there, but not all of 0181 (the functions (commercial.payment_record(uuid,jsonb,bigint,text,text))); not in the reviewed state; nothing applied'
 :tamper
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0186
+:run0181
 \set ON_ERROR_STOP off
 \set QUIET off
 do $t$ begin execute replace(pg_get_functiondef('commercial.payment_record(uuid,jsonb,bigint,text,text)'::regprocedure), 'coalesce(settings.where_paid, commercial.default_where_paid(actor.facility_id))', 'coalesce(settings.where_paid, ''cashier'')'); end $t$;
-:run0186
+:run0181
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
@@ -798,7 +798,7 @@ reset role;
 -- needs a superuser, as the rehearsal's session is (it runs this folder as its cluster's superuser on each copy);
 -- elsewhere the case says it did not run.
 \set b186_name 'D2 a payment settings row written while it runs'
-\set b186_expected '55000 0186: a payment settings row was written; it must write none'
+\set b186_expected '55000 0181: a payment settings row was written; it must write none'
 select rolsuper as b186_session_super from pg_roles where rolname = session_user \gset
 \if :b186_session_super
 :tamper
@@ -816,13 +816,13 @@ create event trigger b186_settings_written on ddl_command_end when tag in ('CREA
   execute function public.b186_settings_written();
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0186
+:run0181
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
 reset role;
 \else
-\echo '0186 suite: this session is not a superuser, so the event trigger of "D2 a payment settings row written while it runs" is not made'
+\echo '0181 suite: this session is not a superuser, so the event trigger of "D2 a payment settings row written while it runs" is not made'
 select pg_temp.note(:'b186_d', :'b186_name', 'not run: no superuser', 'not run: no superuser') as b186_d \gset
 \endif
 
@@ -831,7 +831,7 @@ select count(*) as b186_rows_before from commercial.payment_settings \gset
 savepoint apply;
 set local role :"b186_owner";
 \set ON_ERROR_STOP off
-:run0186
+:run0181
 \set ON_ERROR_STOP on
 \set QUIET off
 \if :ERROR
@@ -840,7 +840,7 @@ rollback to savepoint apply;
 reset role;
 select :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE' || ' | ' || pg_temp.made() as b186_applied,
        (select count(*) from commercial.payment_settings) - :b186_rows_before as b186_rows_written \gset
-select pg_temp.note(:'b186_d', 'D3 0186 as written applies on 0158''s and 0160''s bodies', '00000 applied | ' || :'b186_after',
+select pg_temp.note(:'b186_d', 'D3 0181 as written applies on 0158''s and 0160''s bodies', '00000 applied | ' || :'b186_after',
   :'b186_applied') as b186_d \gset
 select pg_temp.note(:'b186_d', 'D3 it writes no payment settings row', '0', :'b186_rows_written') as b186_d \gset
 select pg_temp.ehr('reapplied:pharmacy', 12, 'select commercial.settings_get()');
@@ -851,7 +851,7 @@ select pg_temp.note(:'b186_d', 'D3 the pharmacy answers counter again and its ph
 savepoint second;
 set local role :"b186_owner";
 \set ON_ERROR_STOP off
-:run0186
+:run0181
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint second;
@@ -860,7 +860,7 @@ savepoint changed;
 select pg_temp.outcome('grant execute on function commercial.default_where_paid(uuid) to hid_ehr_runtime') as granted \gset
 set local role :"b186_owner";
 \set ON_ERROR_STOP off
-:run0186
+:run0181
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint changed;
@@ -868,9 +868,9 @@ select :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE' as b186_changed \g
 rollback to savepoint file_runs;
 insert into pg_temp.b186_outcomes (name, expected, actual)
 select noted->>0, noted->>1, noted->>2 from jsonb_array_elements(:'b186_d'::jsonb) with ordinality listed(noted, n) order by n;
-select pg_temp.check_case('D4 a second run answers already applied', '55000 0186: already applied', :'b186_second');
+select pg_temp.check_case('D4 a second run answers already applied', '55000 0181: already applied', :'b186_second');
 select pg_temp.check_case('D4 a run after the new function is granted to a runtime: not in the reviewed state',
-  '55000 0186: commercial.default_where_paid or a body as 0186 leaves it is there, but not all of 0186 (the grants '
+  '55000 0181: commercial.default_where_paid or a body as 0181 leaves it is there, but not all of 0181 (the grants '
   || '(commercial.default_where_paid(uuid))); not in the reviewed state; nothing applied', :'b186_changed');
 select pg_temp.check_case('D the state after the rolled-back runs is the migrated one', :'b186_after', pg_temp.made());
 
@@ -884,10 +884,10 @@ begin
   select string_agg(format(E'  %s\n    expected [%s]\n    got      [%s]', name, expected, actual), E'\n' order by seq)
     into failed from pg_temp.b186_outcomes where expected is distinct from actual;
   if failed is not null then
-    raise exception E'0186 billing counter default suite: % of % cases failed:\n%',
+    raise exception E'0181 billing counter default suite: % of % cases failed:\n%',
       (select count(*) from pg_temp.b186_outcomes where expected is distinct from actual), total, failed;
   end if;
-  raise notice '0186 billing counter default suite: all % cases passed', total;
+  raise notice '0181 billing counter default suite: all % cases passed', total;
 end
 $report$;
 

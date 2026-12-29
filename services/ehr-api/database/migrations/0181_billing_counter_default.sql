@@ -1,4 +1,4 @@
--- 0186 Payment at the counter by default at a standalone pharmacy or
+-- 0181 Payment at the counter by default at a standalone pharmacy or
 -- laboratory (billing gap 2A of Lekan's #375; lane D, Ola). Built on the
 -- owner's answers of 4 December 2026 (#258 7425928204, answer 3:
 -- "Standalone laboratories: Yes", so they default to taking payment at the
@@ -7,12 +7,12 @@
 -- (7480712086: "Billing 0186-0192: go, in your order"). Written on
 -- staging-novu-ci-20261005 at 9cff1f1a (0001-0165 live; release J's
 -- 0166-0169 and then 0170-0174 follow; lane D's 0178 and 0179 and other
--- files are booked). The number is provisional, a booking in the free run
--- after 0185 (#258); the file takes the next free number when it ships. No
+-- files are booked). It was booked as 0186 (#258); in the one billing release
+-- 0186-0189 became 0181-0184 (quotes keep the old numbers). No
 -- body this file makes, replaces or pins names a migration number, so
--- renumbering leaves every md5. The number is written in the "0186: " prefix
+-- renumbering leaves every md5. The number is written in the "0181: " prefix
 -- of every message (both busy refusals: the dry run retries only a file's own
--- number), the transaction marks (hid.m0186_*), the comparison helper's name and
+-- number), the transaction marks (hid.m0181_*), the comparison helper's name and
 -- the comment on the new function; outside this file in the ledger,
 -- components.json, the suite billing-counter-default (its \ir path and the
 -- messages it expects), dry-run-attempts.test.mjs and
@@ -80,7 +80,7 @@
 -- answered, never saved. With no role or code change there is no audit row
 -- (0136's form writes them for role and permission changes) and no 0136-style
 -- count in the file (it would have to read the identity tables, which this
--- file does not lock); the runbook's "Before 0186" has the pre-sign count.
+-- file does not lock); the runbook's "Before 0181" has the pre-sign count.
 --
 -- Locks, taken first (step 0), NOWAIT, in one attempt: ACCESS SHARE on
 -- commercial.payment_settings, commercial.facility_hmos, commercial.tills
@@ -94,11 +94,11 @@
 -- make the replacement wait for the runner's 5 s lock_timeout and fail with
 -- a lock error the dry run does not retry. A busy table fails the attempt
 -- at once and its subtransaction gives back what it took. The attempt is
--- made 50 times, 100 ms apart (about 5 seconds), then 55P03 "0186: ...
+-- made 50 times, 100 ms apart (about 5 seconds), then 55P03 "0181: ...
 -- stayed busy for 5 seconds; nothing applied; run the release again at a
 -- quieter time". When this transaction already holds an earlier migration's
 -- locks that stop other sessions (the runner's dry run of every pending
--- file), one attempt and no sleep: 55P03 "0186: ... so it does not wait;
+-- file), one attempt and no sleep: 55P03 "0181: ... so it does not wait;
 -- nothing applied; ...". Both are the runner's busy refusal, so a dry run
 -- rolls back and tries again (dry-run-attempts.mjs). ACCESS SHARE conflicts
 -- only with ACCESS EXCLUSIVE, so the four are busy only while another
@@ -106,7 +106,7 @@
 -- function takes no table lock of its own: a payment or settings call in
 -- flight finishes with the body it started with, and the next call uses the
 -- new one.
--- What waits while 0186 holds its locks: only ACCESS EXCLUSIVE on the four
+-- What waits while 0181 holds its locks: only ACCESS EXCLUSIVE on the four
 -- tables (DDL, VACUUM FULL, LOCK TABLE). Every read and write of them, every
 -- billing command and every other table go on.
 -- Measured on throwaway PostgreSQL 16 with 0001-0165 applied (fictional
@@ -115,7 +115,7 @@
 -- to commit, was 11.9-41.5 ms and 13.8-36.8 ms. Behind another session's
 -- ACCESS EXCLUSIVE on commercial.tills the file stopped with the 5-second
 -- refusal after 4.98 s (both kinds), and with an earlier lock held in its own
--- transaction at once (9 ms), nothing applied. With 0186's transaction open,
+-- transaction at once (9 ms), nothing applied. With 0181's transaction open,
 -- reads of the four tables, ROW EXCLUSIVE (every write) and EXCLUSIVE on all
 -- four, and ACCESS EXCLUSIVE on identity.facilities, identity.organizations,
 -- identity.organization_applications and auth.account_roles were granted at
@@ -146,7 +146,7 @@
 --   begin;
 --   lock table commercial.payment_settings, commercial.facility_hmos, commercial.tills, commercial.bills
 --     in access share mode nowait;
---   do $undo0186$
+--   do $undo0181$
 --   declare
 --     done constant text := 'coalesce(settings.where_paid, ''cashier'')';
 --   begin
@@ -158,23 +158,23 @@
 --          is distinct from '49d373b14f8c3a4c851e06690b43cdf1'
 --        or (select md5(prosrc) from pg_proc where oid = 'commercial.payment_record(uuid,jsonb,bigint,text,text)'::regprocedure)
 --          is distinct from '60a18efffc086786dd9910808049b6a0' then
---       raise exception using errcode = '55000', message = 'undo 0186: a body is not as 0158 and 0160 made it; nothing changed';
+--       raise exception using errcode = '55000', message = 'undo 0181: a body is not as 0158 and 0160 made it; nothing changed';
 --     end if;
 --     drop function commercial.default_where_paid(uuid);
 --   end
---   $undo0186$;
+--   $undo0181$;
 --   commit;
 -- Both bodies are then 0158's and 0160's byte for byte (owner and grants
 -- kept), and facilities with no settings row answer 'cashier' again. A
 -- standalone pharmacy or laboratory that saved its settings since keeps them
 -- (the undo writes no row). The ledger row stays, as 0165's undo leaves its
--- own; to apply 0186 again, remove the ledger row in the same transaction
+-- own; to apply 0181 again, remove the ledger row in the same transaction
 -- (delete from migration.schema_migrations where version =
--- '0186_billing_counter_default.sql'), and the runner lists it pending. If a
--- later file replaced either body after 0186, its undo runs first: this undo
+-- '0181_billing_counter_default.sql'), and the runner lists it pending. If a
+-- later file replaced either body after 0181, its undo runs first: this undo
 -- then refuses, nothing changed. No image needs rolling back.
 --
--- Release: 0186 on its own or with 0187 (the lab role's billing.bill.create;
+-- Release: 0181 on its own or with 0182 (the lab role's billing.bill.create;
 -- Ola's order), after release J and lane D's booked files. No service image
 -- or website change rides with it (Lekan's Payment setup already sends what it
 -- preloads).
@@ -183,24 +183,24 @@
 -- 0172_inpatient_admission_charges.sql, numbered at integration), which
 -- restates the whole body, with coalesce(settings.where_paid, 'cashier'),
 -- pinned at an earlier BILL-1 body (6f90a43b...). Whichever of the two ships
--- second re-reads the other and re-pins. If ADT-1 ships first, 0186 stops at
+-- second re-reads the other and re-pins. If ADT-1 ships first, 0181 stops at
 -- precondition d, nothing applied, and its replacement text and pins are
--- checked against ADT-1's body before it ships. If 0186 ships first, ADT-1's
--- body keeps 0186's default_where_paid line, or it brings back 'cashier' for
+-- checked against ADT-1's body before it ships. If 0181 ships first, ADT-1's
+-- body keeps 0181's default_where_paid line, or it brings back 'cashier' for
 -- every facility with no settings row.
 --
 -- 0. The locks (above), and two marks for this transaction only: that it
---    holds them (hid.m0186_locked) and the payment settings writes it has
---    made so far (hid.m0186_settings_writes, pg_stat_xact_user_tables).
+--    holds them (hid.m0181_locked) and the payment settings writes it has
+--    made so far (hid.m0181_settings_writes, pg_stat_xact_user_tables).
 -- 1. Preconditions (55000, or 42501 for the applier; nothing applied):
 --    a. inside one transaction (the mark; under plain psql -f each statement
---       commits on its own and the mark is gone: "0186: runs only inside one
+--       commits on its own and the mark is gone: "0181: runs only inside one
 --       transaction ..."; with ON_ERROR_STOP psql stops there; without it
 --       psql goes on, steps 2 and 3 check the mark again and refuse with the
 --       same words, and step 4 finds the new function missing, so either way
 --       nothing outside the session's pg_temp is made or changed);
 --       b. 0126, 0158 and 0160 applied; c. not applied
---       yet: "0186: already applied" only when every comparison of the
+--       yet: "0181: already applied" only when every comparison of the
 --       helper below holds (the new function and both bodies as this file
 --       leaves them, with their owner, language, volatility, SECURITY
 --       DEFINER, search_path and grants); any other state with the new
@@ -225,8 +225,8 @@
 --       the two bodies can be replaced.
 -- Step 4's comparisons are one helper, made after step 0 for this
 -- transaction (pg_temp, dropped at the end, as 0165 makes its own):
--- pg_temp.billing_counter_default_0186_differs() names what differs from
--- what 0186 leaves, or answers null; 1c asks it too. It reads the system
+-- pg_temp.billing_counter_default_0181_differs() names what differs from
+-- what 0181 leaves, or answers null; 1c asks it too. It reads the system
 -- catalogue only.
 -- 2. D1, its grants (none) and comment, in one block that checks the mark
 --    first (the three statements run by EXECUTE as written, so the function
@@ -260,14 +260,14 @@ begin
       -- Both endings are the runner's busy refusal (dry-run-attempts.mjs), so a dry run tries again.
       if holding then
         raise exception using errcode = '55P03',
-          message = '0186: commercial.payment_settings, commercial.facility_hmos, commercial.tills or commercial.bills '
+          message = '0181: commercial.payment_settings, commercial.facility_hmos, commercial.tills or commercial.bills '
             || '(the tables the two replaced bodies open when they are made) is busy, and this transaction already '
             || 'holds an earlier migration''s locks, so it does not wait; nothing applied; run the release again at a '
             || 'quieter time';
       end if;
       if attempt >= 50 then
         raise exception using errcode = '55P03',
-          message = '0186: commercial.payment_settings, commercial.facility_hmos, commercial.tills or commercial.bills '
+          message = '0181: commercial.payment_settings, commercial.facility_hmos, commercial.tills or commercial.bills '
             || '(the tables the two replaced bodies open when they are made) stayed busy for 5 seconds; nothing '
             || 'applied; run the release again at a quieter time';
       end if;
@@ -275,18 +275,18 @@ begin
     end;
   end loop;
   -- For this transaction only: the locks are held, and the payment settings writes made so far (step 4 compares).
-  perform set_config('hid.m0186_locked', 'held', true);
-  perform set_config('hid.m0186_settings_writes',
+  perform set_config('hid.m0181_locked', 'held', true);
+  perform set_config('hid.m0181_settings_writes',
     coalesce((select (stats.n_tup_ins + stats.n_tup_upd + stats.n_tup_del)::text from pg_stat_xact_user_tables stats
                where stats.relid = 'commercial.payment_settings'::regclass), '0'), true);
 end
 $locks$;
 
 -- Step 4's comparisons, as one helper for this file (as 0165 makes its own in pg_temp), dropped at its end: it names
--- what differs from what 0186 leaves, or answers null. Precondition c answers "already applied" only when it answers
+-- what differs from what 0181 leaves, or answers null. Precondition c answers "already applied" only when it answers
 -- null, and step 4 asks it again after the file. It finds the functions by to_regprocedure, so it answers for a state
 -- with a part missing, and reads the system catalogue only.
-create or replace function pg_temp.billing_counter_default_0186_differs()
+create or replace function pg_temp.billing_counter_default_0181_differs()
 returns text
 language plpgsql
 set search_path = pg_catalog, pg_temp
@@ -350,9 +350,9 @@ declare
   mismatch text;
 begin
   -- a. One transaction: step 0's mark is set for its transaction alone.
-  if coalesce(current_setting('hid.m0186_locked', true), '') <> 'held' then
+  if coalesce(current_setting('hid.m0181_locked', true), '') <> 'held' then
     raise exception using errcode = '55000',
-      message = '0186: runs only inside one transaction (the runner, or psql --single-transaction with ON_ERROR_STOP); '
+      message = '0181: runs only inside one transaction (the runner, or psql --single-transaction with ON_ERROR_STOP); '
         || 'nothing applied';
   end if;
   -- b. 0126's kinds, 0158's settings and 0160's payment command.
@@ -362,7 +362,7 @@ begin
      or to_regprocedure('commercial.payment_record(uuid,jsonb,bigint,text,text)') is null
      or to_regprocedure('commercial.counter_staff_only(uuid)') is null then
     raise exception using errcode = '55000',
-      message = '0186: 0126, 0158 and 0160 must be applied first; nothing applied';
+      message = '0181: 0126, 0158 and 0160 must be applied first; nothing applied';
   end if;
   -- c. Not applied yet.
   if to_regprocedure('commercial.default_where_paid(uuid)') is not null
@@ -371,12 +371,12 @@ begin
      or (select md5(proc.prosrc) from pg_proc proc
           where proc.oid = 'commercial.payment_record(uuid,jsonb,bigint,text,text)'::regprocedure)
         = '5d2475a456a85edd9a04bf29e38cd900' then
-    mismatch := pg_temp.billing_counter_default_0186_differs();
+    mismatch := pg_temp.billing_counter_default_0181_differs();
     if mismatch is null then
-      raise exception using errcode = '55000', message = '0186: already applied';
+      raise exception using errcode = '55000', message = '0181: already applied';
     end if;
     raise exception using errcode = '55000',
-      message = '0186: commercial.default_where_paid or a body as 0186 leaves it is there, but not all of 0186 ('
+      message = '0181: commercial.default_where_paid or a body as 0181 leaves it is there, but not all of 0181 ('
         || mismatch || '); not in the reviewed state; nothing applied';
   end if;
   -- d. What the file replaces, and what the new answers rely on, by md5.
@@ -391,7 +391,7 @@ begin
          is distinct from expected.body_md5;
   if mismatch is not null then
     raise exception using errcode = '55000',
-      message = '0186: these functions are not the ones this file replaces or relies on: ' || mismatch
+      message = '0181: these functions are not the ones this file replaces or relies on: ' || mismatch
         || '; nothing applied';
   end if;
   -- e. The two replaced bodies' owner, settings and grants as 0158 and 0160 (and runtime-grants.sql) leave them.
@@ -409,7 +409,7 @@ begin
                    and (proc.proowner <> owner_oid
                         or proc.proconfig is distinct from array['search_path=pg_catalog, pg_temp'])) then
     raise exception using errcode = '55000',
-      message = '0186: commercial.settings_json or commercial.payment_record is not owned or set as 0158 and 0160 '
+      message = '0181: commercial.settings_json or commercial.payment_record is not owned or set as 0158 and 0160 '
         || 'made them; nothing applied';
   end if;
   if exists (select 1 from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
@@ -420,7 +420,7 @@ begin
                      or proc.oid = 'commercial.settings_json(uuid)'::regprocedure
                      or pg_get_userbyid(acl.grantee) not in ('hid_ehr_runtime', 'hid_schema_test_runtime'))) then
     raise exception using errcode = '55000',
-      message = '0186: commercial.settings_json or commercial.payment_record is granted to another role than 0158, '
+      message = '0181: commercial.settings_json or commercial.payment_record is granted to another role than 0158, '
         || '0160 and runtime-grants.sql grant it; nothing applied';
   end if;
   -- f. What the new function reads, as the owner it runs as inside the two bodies.
@@ -430,18 +430,18 @@ begin
      or not has_table_privilege(owner_oid, 'identity.facilities', 'SELECT')
      or not has_function_privilege(owner_oid, 'identity.organization_staff_kinds(uuid)', 'EXECUTE') then
     raise exception using errcode = '55000',
-      message = format('0186: identity.facilities has no uuid organization_id, or %s (the owner of schema commercial) '
+      message = format('0181: identity.facilities has no uuid organization_id, or %s (the owner of schema commercial) '
         || 'may not read it or execute identity.organization_staff_kinds(uuid); nothing applied',
         pg_get_userbyid(owner_oid));
   end if;
   -- g. The applier owns schema commercial (and so both bodies), so the new function has the same owner.
   if owner_oid is distinct from (select role_row.oid from pg_roles role_row where role_row.rolname = current_user) then
     raise exception using errcode = '42501',
-      message = format('0186: apply 0186 as %s, the owner of schema commercial (the role that applied 0157-0162), '
+      message = format('0181: apply 0181 as %s, the owner of schema commercial (the role that applied 0157-0162), '
         || 'not %s; nothing applied', pg_get_userbyid(owner_oid), current_user);
   end if;
   -- For step 4: both replaced functions' ACLs as they are now (CREATE OR REPLACE keeps them).
-  perform set_config('hid.m0186_acls',
+  perform set_config('hid.m0181_acls',
     (select string_agg(proc.oid::regprocedure::text || '=' || coalesce(proc.proacl::text, '-'), ' '
                        order by proc.oid::regprocedure::text)
        from pg_proc proc
@@ -455,9 +455,9 @@ $$;
 -- ones, run by EXECUTE, so the function's text (body md5 32b498cb...) is what a plain CREATE gives.
 do $d1$
 begin
-  if coalesce(current_setting('hid.m0186_locked', true), '') <> 'held' then
+  if coalesce(current_setting('hid.m0181_locked', true), '') <> 'held' then
     raise exception using errcode = '55000',
-      message = '0186: runs only inside one transaction (the runner, or psql --single-transaction with ON_ERROR_STOP); '
+      message = '0181: runs only inside one transaction (the runner, or psql --single-transaction with ON_ERROR_STOP); '
         || 'nothing applied';
   end if;
   execute $create$
@@ -486,7 +486,7 @@ $$
 $create$;
   execute 'revoke all on function commercial.default_where_paid(uuid) from public';
   execute $comment$comment on function commercial.default_where_paid(uuid) is
-  '0186 (billing gap 2A; owner answer 3 of 4 December 2026): where a facility with no payment settings row takes money. counter when its organisation''s kinds (identity.organization_staff_kinds, as the sign-in gate reads them) include pharmacy or laboratory and neither hospital nor clinic; otherwise cashier (also with no recorded kind). commercial.settings_json and commercial.payment_record use it only where no row is saved; a saved row always wins. Owner only.'$comment$;
+  '0181 (billing gap 2A; owner answer 3 of 4 December 2026): where a facility with no payment settings row takes money. counter when its organisation''s kinds (identity.organization_staff_kinds, as the sign-in gate reads them) include pharmacy or laboratory and neither hospital nor clinic; otherwise cashier (also with no recorded kind). commercial.settings_json and commercial.payment_record use it only where no row is saved; a saved row always wins. Owner only.'$comment$;
 end
 $d1$;
 
@@ -503,16 +503,16 @@ declare
   entry jsonb;
   source text;
 begin
-  if coalesce(current_setting('hid.m0186_locked', true), '') <> 'held' then
+  if coalesce(current_setting('hid.m0181_locked', true), '') <> 'held' then
     raise exception using errcode = '55000',
-      message = '0186: runs only inside one transaction (the runner, or psql --single-transaction with ON_ERROR_STOP); '
+      message = '0181: runs only inside one transaction (the runner, or psql --single-transaction with ON_ERROR_STOP); '
         || 'nothing applied';
   end if;
   for entry in select value from jsonb_array_elements(replacements) loop
     source := pg_get_functiondef(to_regprocedure(entry->>'f'));
     if (length(source) - length(replace(source, old_text, ''))) / length(old_text) <> 1 then
       raise exception using errcode = '55000',
-        message = '0186: ' || (entry->>'f') || ' does not read the default once as 0158 and 0160 made it; '
+        message = '0181: ' || (entry->>'f') || ' does not read the default once as 0158 and 0160 made it; '
           || 'nothing applied';
     end if;
     execute replace(source, old_text, entry->>'to');
@@ -523,26 +523,26 @@ $$;
 -- 4. Post-checks: every comparison of the helper, the two ACLs as before, and no settings row written.
 do $$
 declare
-  mismatch text := pg_temp.billing_counter_default_0186_differs();
+  mismatch text := pg_temp.billing_counter_default_0181_differs();
 begin
   if mismatch is not null then
-    raise exception using errcode = '55000', message = '0186: not as this file makes them: ' || mismatch;
+    raise exception using errcode = '55000', message = '0181: not as this file makes them: ' || mismatch;
   end if;
   if (select string_agg(proc.oid::regprocedure::text || '=' || coalesce(proc.proacl::text, '-'), ' '
                         order by proc.oid::regprocedure::text)
         from pg_proc proc
        where proc.oid in ('commercial.settings_json(uuid)'::regprocedure,
                           'commercial.payment_record(uuid,jsonb,bigint,text,text)'::regprocedure))
-     is distinct from current_setting('hid.m0186_acls', true) then
-    raise exception using errcode = '55000', message = '0186: the grants of a replaced function changed';
+     is distinct from current_setting('hid.m0181_acls', true) then
+    raise exception using errcode = '55000', message = '0181: the grants of a replaced function changed';
   end if;
   if coalesce((select (stats.n_tup_ins + stats.n_tup_upd + stats.n_tup_del)::text from pg_stat_xact_user_tables stats
                 where stats.relid = 'commercial.payment_settings'::regclass), '0')
-     is distinct from current_setting('hid.m0186_settings_writes', true) then
-    raise exception using errcode = '55000', message = '0186: a payment settings row was written; it must write none';
+     is distinct from current_setting('hid.m0181_settings_writes', true) then
+    raise exception using errcode = '55000', message = '0181: a payment settings row was written; it must write none';
   end if;
-  raise notice using message = '0186: a standalone pharmacy or laboratory with no payment settings row takes money at '
+  raise notice using message = '0181: a standalone pharmacy or laboratory with no payment settings row takes money at '
     || 'the counter; every saved row, and every other facility, answers as before.';
 end
 $$;
-drop function pg_temp.billing_counter_default_0186_differs();
+drop function pg_temp.billing_counter_default_0181_differs();

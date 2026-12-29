@@ -207,17 +207,17 @@ const acceptedMigrations = new Map([
   ['0176_community_health_worker_role.sql', '10a7f128c07191db86d5237c4cde6724b8c6f40650a65ff9f844e1693773ffa9'],
   // A second approver may register a NIN case under review as a new patient, unsigned.
   ['0177_registration_second_approval.sql', '4622587938f443ebf3ed09e2536b4708da3fd7803a646bccb890fc6da79b810a'],
-  // Billing gap 2A (lane D, #375; owner answer 3 of 4 December 2026), booked as 0186 (provisional; the next free number
-  // when it ships, #258 7480712086), unsigned.
-  ['0186_billing_counter_default.sql', 'e985a4b6504b26c7104e4aeb7bcdd7b2c7131f62bc0645de8cd69c6419f3a334'],
-  // Billing 2b, the lab role's billing.bill.create (lane D; number provisional, given at integration, #258), unsigned.
-  ['0187_lab_bill_create.sql', 'c8b411eab56b41283b1002f9afa1c4ffb6e9d43476bbf8b9b6c6b2323a87c769'],
-  // Billing 2c, the payer (lane D, #375; owner answer 1 of 4 December 2026), booked as 0188 (provisional; the next free
-  // number when it ships, #258 7480712086), unsigned.
-  ['0188_billing_payer.sql', 'd76be522d503b2bd06955af41226afd4b93de92840b0a2da5deea41990d0fb92'],
+  // Billing gap 2A (lane D, #375; owner answer 3 of 4 December 2026), booked as 0186 and renumbered 0181 for the
+  // one billing release, unsigned.
+  ['0181_billing_counter_default.sql', 'f617bb63f7843d055f2b35aab69a0b3b570b1033ae9b03e7e8b81ab6fad42a85'],
+  // Billing 2b, the lab role's billing.bill.create (lane D), booked as 0187 and renumbered 0182, unsigned.
+  ['0182_lab_bill_create.sql', '858e0187429f237d62408f100039da592b106823031bf7f5d05d94dd7a2f8af6'],
+  // Billing 2c, the payer (lane D, #375; owner answer 1 of 4 December 2026), booked as 0188 and renumbered
+  // 0183, unsigned.
+  ['0183_billing_payer.sql', '8dbc72bb4d0f9f93ab1bd67f8b037e4b250299d594e701a1c6ae7c6419c062e5'],
   // Billing 2c, the referred-test functions (lane D, #375; owner answers 1, 2 and 6 of 4 December 2026), booked as
-  // 0189 (provisional; the next free number when it ships, #258 7480712086), unsigned.
-  ['0189_billing_referred_tests.sql', '46ab32a3d635f81131d2f09248d6e6da27dfc39a42af2ac663e8d4b1160aeccb'],
+  // 0189 and renumbered 0184, unsigned.
+  ['0184_billing_referred_tests.sql', '2c1f44a2a5968a36334b423b9406538f20f00fa3c39fcd7bb28d452c2c379663'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

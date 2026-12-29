@@ -1,4 +1,4 @@
--- 0189 Billing 2c, the referred-test functions: the performing laboratory
+-- 0184 Billing 2c, the referred-test functions: the performing laboratory
 -- bills a test another facility referred to it, per test; a referred test
 -- marked other than routine never waits for payment; a lab work item may be
 -- a manual bill's basis; and a referred patient's bill shows the name and
@@ -15,13 +15,13 @@
 -- a facility switches it on, applies to routine referred tests only"), her
 -- re-sizing (7426134847, item 4, "0189, the referred-test functions"), the
 -- coordinator's go of 7 December 2026 (7480712086: "Billing 0186-0192: go,
--- in your order") and Ola's calls on what 0188 left open (7494827894: item 2,
+-- in your order") and Ola's calls on what 0183 left open (7494827894: item 2,
 -- pay-before and the payer; item 3, the deferral's reason). Written on
 -- staging-novu-ci-20261005 at d4879bb9 (0001-0169 live after release J-3's
--- deploy) with 0186, 0187 and 0188 (#419, #420 and feature/billing-payer,
--- which carries both) applied before it: 0188's payer is what lets a
--- referring facility pay. The number is provisional, a booking in the free
--- run after 0185 (#258); the file takes the next free number when it ships.
+-- deploy) with 0181, 0182 and 0183 (#419, #420 and feature/billing-payer,
+-- which carries both) applied before it: 0183's payer is what lets a
+-- referring facility pay. It was booked as 0189 (#258); in the one
+-- billing release 0186-0189 became 0181-0184 (quotes keep the old numbers).
 -- No body this file makes, replaces or pins names a migration number, so
 -- renumbering leaves every md5. The declaration is signed separately.
 --
@@ -35,7 +35,7 @@
 -- exists, after the referral that let the lab see the patient has closed.
 --
 -- THE CALLS THIS FILE BUILDS (Ola's, as the clinical owner; the "Left for
--- 0189" list of 0188's planned contract):
+-- 0184" list of 0183's planned contract):
 -- - Per test, as today (answer 2): a referred test goes the way an own test
 --   goes (0162's commercial.work_item_line and 0159's bill_for_work): with no
 --   visit of the patient at the laboratory (the usual case), a bill of its own
@@ -60,15 +60,15 @@
 --   "Stat, urgent and asap never wait in any case" (call 2, below) is read
 --   with her earlier call (7416009646, about referred tests) as this: whoever
 --   pays, a referred test. Her call on the review's F4 (#425, 7 December
---   2026) keeps it: "as built for 0189, for referred tests whoever pays". A
+--   2026) keeps it: "as built for 0189 [now 0184], for referred tests whoever pays". A
 --   facility's own stat test is held or not as 0162 holds it: it goes ahead
 --   on a deferred bill (its visit's triage deferral) and is held on one that
 --   is not, whoever pays. Clinically an own test marked stat, urgent or asap
 --   should not wait for payment either (her same call), but that changes
 --   0162's rule for own tests, so it is a follow-up of its own, with its
---   cases, for the coordinator to number; 0189 does not read an own test's
+--   cases, for the coordinator to number; 0184 does not read an own test's
 --   priority.
--- - Pay-before and the payer (Ola's call 2, on 0188's open item 1: "Pay-before
+-- - Pay-before and the payer (Ola's call 2, on 0183's open item 1: "Pay-before
 --   does not hold a test whose bill's payer is the referring facility (that
 --   payer is read from the route, never typed, so it cannot be used as a way
 --   round). For an HMO payer, pay-before is lifted only once an HMO cover is
@@ -85,7 +85,7 @@
 --   - The referring facility, for lab tests only (a referral is for a test): a
 --     lab test referred here whose bill names as payer the facility that
 --     referred it (the ordering facility of the test's own route) is not held.
---     0188's bill_payer_put names that payer only from the route of a live
+--     0183's bill_payer_put names that payer only from the route of a live
 --     referred lab line, never typed. A test the payer did not refer is held as
 --     before: an own test, or another facility's referral, on a visit's bill
 --     that facility pays (the cashier names the payer of the whole bill, so a
@@ -114,7 +114,7 @@
 --     receivables for the claim, and cancelled only by another member with
 --     billing.payment.void. Where payment is taken at the cashier (wherePaid
 --     cashier: a saved setting, or with none the default for a facility that is
---     not a standalone pharmacy or laboratory, 0186), a member whose only roles
+--     not a standalone pharmacy or laboratory, 0181), a member whose only roles
 --     there are pharmacist or lab is refused PAYMENT_AT_CASHIER_ONLY (0160's
 --     payment_record) and records no cover. Where it is taken at the counter (a
 --     standalone laboratory's or pharmacy's default), the lab scientist (or,
@@ -131,10 +131,10 @@
 --     the claim. A narrower rule (the cover from another member than the one
 --     who named the payer, or one that leaves nothing of the line for the
 --     patient to pay) can follow as a replacement if the owner wants one. The
---     suites pin today's answer: 0189's for the lab scientist, and
+--     suites pin today's answer: 0184's for the lab scientist, and
 --     patient-billing's for the pharmacist, through 0162's dispensing hook. A
 --     cover of another HMO than the payer does not count. The member
---     reference that naming an HMO payer types (0188, billing.bill.create)
+--     reference that naming an HMO payer types (0183, billing.bill.create)
 --     never lifts it.
 --   - Any other payer (the patient), and a medicine on a bill the referring
 --     facility pays: as 0162's gate holds them. A medicine with no cover of the
@@ -148,14 +148,14 @@
 --   shows the bill number and the Health ID's last 4 only, in every read and
 --   list; a visit's bill here keeps the name (the patient was checked in
 --   here). The HMO payer's reference (the patient's member or authorisation
---   number) is withheld with the name (0188's F8), and so is the approval
+--   number) is withheld with the name (0183's F8), and so is the approval
 --   code of an HMO cover on the bill (the HMO's authorisation number for this
 --   patient's care) in every bill answer. HMO receivables (R7, read with
 --   billing.report.read, which the front desk, the cashier and the lab do not
 --   hold) keep the approval code beside "Referred patient": the HMO pays a
 --   claim against it, and without it the facility could not claim a cover
 --   recorded before the referral closed.
--- - A payer change in the bill's history (0188's open item 3) is not built:
+-- - A payer change in the bill's history (0183's open item 3) is not built:
 --   the audit row stays its trail.
 --
 -- WHAT IT DOES (nothing else)
@@ -195,7 +195,7 @@
 --    (0159's bill_defer_put: emergency, by the system). plpgsql, VOLATILE, not
 --    SECURITY DEFINER, search_path pg_catalog, pg_temp, owned by that owner,
 --    EXECUTE for no role but its owner.
--- R3 commercial.bill_json(uuid) (0188's body) answers "referral" (R1's, null
+-- R3 commercial.bill_json(uuid) (0183's body) answers "referral" (R1's, null
 --    for a bill with no referred test) before "handedOverAt"; and while R1
 --    says patientWithheld: "displayName" "Referred patient", "patient"
 --    {"patientId": null, "displayName": "Referred patient", "healthIdLast4":
@@ -204,11 +204,11 @@
 --    items, every bill and payment command, a counter sale and the receipt
 --    (0160's commercial.receipt answers "bill": bill_json), so each follows the
 --    rule with no change of its own.
--- R4 commercial.bill_create(jsonb, text, text) (0188's body) takes "patient":
+-- R4 commercial.bill_create(jsonb, text, text) (0183's body) takes "patient":
 --    {"labWorkItemId": ...} as its basis: R2 chooses or makes the bill and
 --    puts the first line on it, and the request's other lines follow as manual
 --    lines; merged is R2's (true when the test joined a visit's open bill, as
---    for {"visitQueueEntryId"}), and the payer (0188's P5) applies with it: a
+--    for {"visitQueueEntryId"}), and the payer (0183's P5) applies with it: a
 --    new bill takes the payer, so a referred test's own bill can name the
 --    referring facility at once, and a visit's open bill keeps its own
 --    (another is refused PAYER_DIFFERS, nothing added).
@@ -240,7 +240,7 @@
 --    item's own live line (a lab test's lab line, a medicine's pharmacy line).
 --    Every other case as 0162 made it. Two edits: the priority before the bill
 --    is read, the payer just before the amount due is.
--- R3-R9 are made as 0157 makes its role functions and 0186 and 0188 their
+-- R3-R9 are made as 0157 makes its role functions and 0181 and 0183 their
 -- bodies: each is recreated from its current definition (pg_get_functiondef)
 -- with the edits in step 3 and nothing else, each md5 pinned before and after.
 -- CREATE OR REPLACE keeps each function's owner and ACL (bill_create,
@@ -250,8 +250,8 @@
 -- search_path, so no grant changes and runtime-grants.sql has no block for
 -- this file. No table, column, row, policy, trigger, role or code changes,
 -- and no row is written (step 4 reads pg_stat_xact_user_tables for schema
--- commercial; no audit row at apply, as 0186). A referred test accepted before
--- 0189 stays "Not billed": the hook acts on new work items only; the lab bills
+-- commercial; no audit row at apply, as 0181). A referred test accepted before
+-- 0184 stays "Not billed": the hook acts on new work items only; the lab bills
 -- such a test by hand with R4 while its referral is open.
 --
 -- 0168 and 0169: the order notices (0168) are written by triggers on result
@@ -274,13 +274,13 @@
 -- and commercial.bills%ROWTYPE, and bill_create ehr.visit_queue%ROWTYPE, which
 -- open their tables when they are compiled), and no other. The other five are
 -- plpgsql with no such declaration and open nothing. A missing table is refused
--- before the attempt ("0189: 0086, 0158 and 0159 must be applied first"). A
+-- before the attempt ("0184: 0086, 0158 and 0159 must be applied first"). A
 -- busy table fails the attempt at once and its subtransaction gives back what
 -- it took. The attempt is made 50 times, 100 ms apart (about 5 seconds), then
--- 55P03 "0189: ... stayed busy for 5 seconds; nothing applied; run the
+-- 55P03 "0184: ... stayed busy for 5 seconds; nothing applied; run the
 -- release again at a quieter time". When this transaction already holds an
 -- earlier migration's locks that stop other sessions (the runner's dry run of
--- every pending file), one attempt and no sleep: 55P03 "0189: ... so it does
+-- every pending file), one attempt and no sleep: 55P03 "0184: ... so it does
 -- not wait; nothing applied; ...". Both are the runner's busy refusal, so a
 -- dry run rolls back and tries again (dry-run-attempts.mjs). ACCESS SHARE
 -- conflicts only with ACCESS EXCLUSIVE, so the ten are busy only while another
@@ -288,12 +288,12 @@
 -- FULL). Replacing a function takes no table lock of its own: a call in flight
 -- finishes with the body it started with (a lab work item accepted in that
 -- moment with 0162's hook, so not billed), and the next call uses the new one.
--- What waits while 0189 holds its locks: ACCESS EXCLUSIVE on the ten tables,
+-- What waits while 0184 holds its locks: ACCESS EXCLUSIVE on the ten tables,
 -- and DDL on the seven replaced functions (ALTER FUNCTION, CREATE OR REPLACE:
 -- their catalogue rows are being rewritten). Every read and write of every
 -- table, every billing command, every call of the replaced functions, the lab
 -- and pharmacy hooks and every other table go on.
--- Measured on throwaway PostgreSQL 16 with 0001-0169, 0186, 0187 and 0188
+-- Measured on throwaway PostgreSQL 16 with 0001-0169, 0181, 0182 and 0183
 -- applied (the state it ships on; fictional data), ten runs with a superuser
 -- applier and ten with a NOSUPERUSER NOBYPASSRLS applier, each on a fresh
 -- copy: the whole file, from its first statement to commit (the hold is that
@@ -310,7 +310,7 @@
 -- with the 5-second refusal after 4.96 s (both kinds), and with an earlier
 -- lock held in its own transaction and another session's ACCESS EXCLUSIVE on
 -- ehr.order_routes at once (1 ms), nothing applied (the suite's A1 and A2).
--- With 0189's transaction open, under a 200 ms lock_timeout: reads of
+-- With 0184's transaction open, under a 200 ms lock_timeout: reads of
 -- commercial.bills, ROW EXCLUSIVE (every write) on all ten tables, EXCLUSIVE
 -- on commercial.bills, SHARE ROW EXCLUSIVE on ehr.order_routes, ACCESS
 -- EXCLUSIVE on lab.work_items, lab.specimens, identity.own_work_patients and
@@ -335,7 +335,7 @@
 -- bill through (a counter sale has no referred test). lab-api reads only
 -- commercial.work_item_bills (#403's badge, unchanged). An old ehr-api image
 -- sends no labWorkItemId; the new image's POST /commercial/bills with one on a
--- schema without 0189 answers 503 BILLING_UNAVAILABLE before anything runs (it
+-- schema without 0184 answers 503 BILLING_UNAVAILABLE before anything runs (it
 -- checks for commercial.work_item_bill_new in the same transaction), where the
 -- old bill_create would answer 400 (the patient). The gate's refusals are
 -- the same two (PAYMENT_REQUIRED, PAYMENT_PENDING_CHECK), so lab-api's and
@@ -352,7 +352,7 @@
 --   lock table commercial.bills, commercial.bill_lines, commercial.payments, commercial.hmo_covers, commercial.facility_hmos,
 --     commercial.payment_settings, identity.patients, identity.facilities, ehr.visit_queue, ehr.order_routes
 --     in access share mode nowait;
---   do $undo0189$
+--   do $undo0184$
 --   declare
 --     edits constant text[][] := array[
 --       -- R3 bill_json: the bill's referral, and the referral-open rule on the patient, the name, the HMO reference and the
@@ -539,30 +539,30 @@
 --                      made(signature, body_md5)
 --                 where (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure(made.signature))
 --                       is distinct from made.body_md5) then
---       raise exception using errcode = '55000', message = 'undo 0189: a body is not as 0159, 0162 and 0188 made it; nothing changed';
+--       raise exception using errcode = '55000', message = 'undo 0184: a body is not as 0159, 0162 and 0183 made it; nothing changed';
 --     end if;
 --     drop function commercial.work_item_bill_new(uuid, text, jsonb, jsonb, uuid, text, text);
 --     drop function commercial.bill_referral(uuid);
 --   end
---   $undo0189$;
+--   $undo0184$;
 --   commit;
--- The seven bodies are then as 0159, 0162 and 0188 made them byte for byte
+-- The seven bodies are then as 0159, 0162 and 0183 made them byte for byte
 -- (owner and grants kept), the two functions are gone, and every bill answers
--- as before 0189: no "referral", the patient named after the referral closes,
+-- as before 0184: no "referral", the patient named after the referral closes,
 -- a referred test no longer billed, pay-before as 0162 made it. Bills made
 -- since stay, with their lines (a referred test's line and a bill made on a
 -- work item's basis are ordinary bills); their audit rows stay. A new ehr-api
 -- image's POST /commercial/bills with a labWorkItemId then answers 503
--- BILLING_UNAVAILABLE. The ledger row stays, as 0186's undo leaves its own;
--- to apply 0189 again, remove the ledger row in the same transaction (delete
+-- BILLING_UNAVAILABLE. The ledger row stays, as 0181's undo leaves its own;
+-- to apply 0184 again, remove the ledger row in the same transaction (delete
 -- from migration.schema_migrations where version =
--- '0189_billing_referred_tests.sql'), and the runner lists it pending. If a
--- later file replaced one of the seven bodies after 0189, its undo runs first:
--- this undo then refuses, nothing changed. 0188's undo, if wanted too, runs
+-- '0184_billing_referred_tests.sql'), and the runner lists it pending. If a
+-- later file replaced one of the seven bodies after 0184, its undo runs first:
+-- this undo then refuses, nothing changed. 0183's undo, if wanted too, runs
 -- after this one.
 --
--- Release: 0189 after 0186, 0187 and 0188 (Ola's order), on its own or in one
--- release with 0188. ehr-api's image with the labWorkItemId basis and its two
+-- Release: 0184 after 0181, 0182 and 0183 (Ola's order), on its own or in one
+-- release with 0183. ehr-api's image with the labWorkItemId basis and its two
 -- refusals rides with it or after it; the website's "Take payment" for a
 -- referred test and the "Referred patient" label after both. Nothing else
 -- needs it in a given order. No role bootstrap is needed (no grant changes).
@@ -570,16 +570,16 @@
 -- charges (the inpatient sprint's 0172_inpatient_admission_charges.sql,
 -- numbered at integration), which restates the whole of bill_json, pinned at
 -- an earlier BILL-1 body. Whichever ships second re-reads the other and
--- re-pins: if ADT-1 ships first, 0189 stops at precondition d, nothing
--- applied, and its edits and pins are checked against ADT-1's body; if 0189
--- ships first, ADT-1's bill_json keeps 0189's "referral" and the
+-- re-pins: if ADT-1 ships first, 0184 stops at precondition d, nothing
+-- applied, and its edits and pins are checked against ADT-1's body; if 0184
+-- ships first, ADT-1's bill_json keeps 0184's "referral" and the
 -- referral-open rule (or a referred patient's bill names the patient again).
 --
 -- RENUMBERING (one pass, every place the number appears; no number is in any
 -- body this file makes, replaces or pins, so every md5 stays; the file's
--- sha256 changes): the file name; in this file "0189: " at the start of every
+-- sha256 changes): the file name; in this file "0184: " at the start of every
 -- message (both busy refusals included), the transaction marks
--- (hid.m0189_*), the two helpers' names, the comments on the new functions
+-- (hid.m0184_*), the two helpers' names, the comments on the new functions
 -- and the undo's name and message; release/config/components.json,
 -- scripts/verify-migration-ledger.mjs and
 -- release/test/staging-migration-ledger.test.mjs;
@@ -587,32 +587,32 @@
 -- billing-referred-tests-one-transaction.test.mjs (both find the file by its
 -- name's ending and read the number from it); the suite
 -- services/ehr-api/database/tests/billing-referred-tests.integration.sql (its
--- \ir path and every expected text naming 0189); 0188's and 0187's suites
+-- \ir path and every expected text naming 0184); 0183's and 0182's suites
 -- (billing-payer and lab-bill-create: the comments and messages of the blocks
--- that take 0189 out first); the patient-billing suite
+-- that take 0184 out first); the patient-billing suite
 -- (services/ehr-api/test/database/patient-billing.integration.sql: the
 -- comment and case names of section 10's medicine an HMO pays); ehr-api's
 -- comments; and the docs
 -- (INTERFACE_CONTRACT.md BILL-1, EHR_PLANNED_CONTRACT.md BILL-1,
--- MIGRATION_RUNBOOK.md "Before 0189").
+-- MIGRATION_RUNBOOK.md "Before 0184").
 --
 -- 0. The locks (above), and two marks for this transaction only: that it
---    holds them (hid.m0189_locked) and the rows of schema commercial written
---    so far (hid.m0189_writes, pg_stat_xact_user_tables).
+--    holds them (hid.m0184_locked) and the rows of schema commercial written
+--    so far (hid.m0184_writes, pg_stat_xact_user_tables).
 -- 1. Preconditions (55000, or 42501 for the applier; nothing applied):
 --    a. inside one transaction (the mark; under plain psql -f each statement
---       commits on its own and the mark is gone: "0189: runs only inside one
+--       commits on its own and the mark is gone: "0184: runs only inside one
 --       transaction ..."; with ON_ERROR_STOP psql stops there; without it
 --       psql goes on, steps 2 and 3 check the mark again and refuse with the
 --       same words, and step 4 finds the functions missing, so either way
 --       nothing outside the session's pg_temp is made or changed);
---    b. 0086, 0133, 0157-0162 and 0188 applied;
---    c. not applied yet: "0189: already applied" only when every comparison
+--    b. 0086, 0133, 0157-0162 and 0183 applied;
+--    c. not applied yet: "0184: already applied" only when every comparison
 --       of the helper below holds (the nine bodies with their owner,
 --       language, volatility, SECURITY DEFINER and search_path, the two new
---       signatures, the grants); any other state with a part of 0189: "not in
+--       signatures, the grants); any other state with a part of 0184: "not in
 --       the reviewed state";
---    d. by md5 of pg_proc.prosrc: the seven bodies replaced (0188's bill_json
+--    d. by md5 of pg_proc.prosrc: the seven bodies replaced (0183's bill_json
 --       6928d6d97b4ab265adc493077226ec53 and bill_create
 --       3182ca30ad2b806073d02d360222f3c6; 0159's bill_list
 --       b552b51876dad0b20a039e711aed66e7, outstanding
@@ -620,13 +620,13 @@
 --       c9f81bf8b21dd0ac3e4ab3d5f0732ae3; 0162's hook_lab_work_item
 --       903edbb2d3a10fc4a91610cec007349a and pay_before_refusal
 --       221e77c9fa06bab796189469f4e38c99), and the thirteen the referred tests'
---       billing relies on, each as 0158, 0159, 0160, 0162 and 0188 made it:
+--       billing relies on, each as 0158, 0159, 0160, 0162 and 0183 made it:
 --       commercial.work_item_line and bill_for_work (the hook's line and
 --       bill, whose choice the basis writes out), bill_new, bill_line_put,
 --       bill_defer_put and lagos_day (the basis's bill, line, deferral and the
 --       visit closed today), hook_facility and hook_specimen_collected (the
 --       hook's facility, and the collection gate that asks R9),
---       bill_payer_put (0188: the referring facility from the route),
+--       bill_payer_put (0183: the referring facility from the route),
 --       patient_card, bill_get and receipt (the read and the receipt answer
 --       bill_json), and work_item_bills (#403's badge);
 --    e. the seven replaced bodies owned by the owner of schema commercial and
@@ -650,10 +650,10 @@
 --       rights, a superuser or a BYPASSRLS role passes;
 --    g. the applier is the owner of schema commercial (42501).
 -- Step 4's comparisons are two helpers, made after step 0 for this
--- transaction (pg_temp, dropped at the end, as 0165, 0186 and 0188 make
--- theirs): pg_temp.billing_referred_0189_differs() names what differs from
--- what 0189 leaves, or answers null (1c asks it too);
--- pg_temp.billing_referred_0189_rest() is a digest of the rest of schema
+-- transaction (pg_temp, dropped at the end, as 0165, 0181 and 0183 make
+-- theirs): pg_temp.billing_referred_0184_differs() names what differs from
+-- what 0184 leaves, or answers null (1c asks it too);
+-- pg_temp.billing_referred_0184_rest() is a digest of the rest of schema
 -- commercial and of 0162's two lab triggers (1 keeps it). Both read the system
 -- catalogue only (stored expression trees as text, never printed).
 -- 2. R1 and R2, their grants (revoked from PUBLIC) and comments, in one block
@@ -684,7 +684,7 @@ begin
      or to_regclass('commercial.facility_hmos') is null or to_regclass('commercial.payment_settings') is null
      or to_regclass('identity.patients') is null or to_regclass('identity.facilities') is null
      or to_regclass('ehr.visit_queue') is null or to_regclass('ehr.order_routes') is null then
-    raise exception using errcode = '55000', message = '0189: 0086, 0158 and 0159 must be applied first; nothing applied';
+    raise exception using errcode = '55000', message = '0184: 0086, 0158 and 0159 must be applied first; nothing applied';
   end if;
   loop
     attempt := attempt + 1;
@@ -698,14 +698,14 @@ begin
       -- Both endings are the runner's busy refusal (dry-run-attempts.mjs), so a dry run tries again.
       if holding then
         raise exception using errcode = '55P03',
-          message = '0189: a table the replaced bodies open when they are made (bills, bill lines, payments, HMO '
+          message = '0184: a table the replaced bodies open when they are made (bills, bill lines, payments, HMO '
             || 'covers, HMOs, payment settings, patients, facilities, the waiting list, order routes) is busy, and this '
             || 'transaction already holds an earlier migration''s locks, so it does not wait; nothing applied; run the '
             || 'release again at a quieter time';
       end if;
       if attempt >= 50 then
         raise exception using errcode = '55P03',
-          message = '0189: a table the replaced bodies open when they are made (bills, bill lines, payments, HMO '
+          message = '0184: a table the replaced bodies open when they are made (bills, bill lines, payments, HMO '
             || 'covers, HMOs, payment settings, patients, facilities, the waiting list, order routes) stayed busy for 5 '
             || 'seconds; nothing applied; run the release again at a quieter time';
       end if;
@@ -713,17 +713,17 @@ begin
     end;
   end loop;
   -- For this transaction only: the locks are held; the rows written so far in schema commercial (step 5 compares).
-  perform set_config('hid.m0189_locked', 'held', true);
-  perform set_config('hid.m0189_writes',
+  perform set_config('hid.m0184_locked', 'held', true);
+  perform set_config('hid.m0184_writes',
     coalesce((select sum(stats.n_tup_ins + stats.n_tup_upd + stats.n_tup_del)::text from pg_stat_xact_user_tables stats
                where stats.schemaname = 'commercial'), '0'), true);
 end
 $locks$;
 
--- What differs from the state 0189 leaves, or null (precondition c answers "already applied" only when it answers null,
+-- What differs from the state 0184 leaves, or null (precondition c answers "already applied" only when it answers null,
 -- and step 5 asks it again after the file). It finds every part by name, so it answers for a state with a part
 -- missing, and reads the system catalogue only.
-create or replace function pg_temp.billing_referred_0189_differs()
+create or replace function pg_temp.billing_referred_0184_differs()
 returns text
 language plpgsql
 set search_path = pg_catalog, pg_temp
@@ -815,12 +815,12 @@ begin
 end
 $differs$;
 
--- The schema commercial as it is, but for the nine functions 0189 makes or replaces: every relation (kind, owner, ACL,
+-- The schema commercial as it is, but for the nine functions 0184 makes or replaces: every relation (kind, owner, ACL,
 -- row security), column, default, constraint, index, trigger and policy, every other function (body md5, language,
 -- volatility, SECURITY DEFINER, search_path, owner, ACL) and the schema's ACL; and the two lab triggers that call the
 -- replaced hook and gate. Step 1 keeps it; step 5 compares. Catalogue reads only (stored expression trees as text,
 -- never printed, so no table is opened).
-create or replace function pg_temp.billing_referred_0189_rest()
+create or replace function pg_temp.billing_referred_0184_rest()
 returns text
 language sql
 set search_path = pg_catalog, pg_temp
@@ -883,18 +883,18 @@ declare
   mismatch text;
 begin
   -- a. One transaction: step 0's mark is set for its transaction alone.
-  if coalesce(current_setting('hid.m0189_locked', true), '') <> 'held' then
+  if coalesce(current_setting('hid.m0184_locked', true), '') <> 'held' then
     raise exception using errcode = '55000',
-      message = '0189: runs only inside one transaction (the runner, or psql --single-transaction with ON_ERROR_STOP); '
+      message = '0184: runs only inside one transaction (the runner, or psql --single-transaction with ON_ERROR_STOP); '
         || 'nothing applied';
   end if;
-  -- b. 0133's own work list, 0162's hooks and 0188's payer (this file's pins name their bodies).
+  -- b. 0133's own work list, 0162's hooks and 0183's payer (this file's pins name their bodies).
   if to_regclass('identity.own_work_patients') is null or to_regclass('lab.work_items') is null
      or to_regprocedure('commercial.hook_lab_work_item()') is null
      or to_regprocedure('commercial.pay_before_refusal(uuid,text,uuid)') is null
      or to_regprocedure('commercial.bill_payer_put(uuid,jsonb,uuid,boolean)') is null then
     raise exception using errcode = '55000',
-      message = '0189: 0086, 0133, 0157-0162 and 0188 must be applied first; nothing applied';
+      message = '0184: 0086, 0133, 0157-0162 and 0183 must be applied first; nothing applied';
   end if;
   -- c. Not applied yet.
   if to_regprocedure('commercial.bill_referral(uuid)') is not null
@@ -909,16 +909,16 @@ begin
                   ('commercial.pay_before_refusal(uuid,text,uuid)', 'd8aeaf1c5dab40f4d55f734bb2773865')) made(signature, body_md5)
                  where (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure(made.signature))
                        = made.body_md5) then
-    mismatch := pg_temp.billing_referred_0189_differs();
+    mismatch := pg_temp.billing_referred_0184_differs();
     if mismatch is null then
-      raise exception using errcode = '55000', message = '0189: already applied';
+      raise exception using errcode = '55000', message = '0184: already applied';
     end if;
     raise exception using errcode = '55000',
-      message = '0189: a function 0189 makes, or a body as 0189 leaves it, is there, but not all of 0189 (' || mismatch
+      message = '0184: a function 0184 makes, or a body as 0184 leaves it, is there, but not all of 0184 (' || mismatch
         || '); not in the reviewed state; nothing applied';
   end if;
   -- d. What the file replaces, and what the referred tests' billing relies on, by md5 (each as 0159, 0160, 0162 and
-  -- 0188 made it).
+  -- 0183 made it).
   select string_agg(expected.signature, ', ' order by expected.signature) into mismatch
     from (values
       ('commercial.bill_json(uuid)', '6928d6d97b4ab265adc493077226ec53'),
@@ -948,10 +948,10 @@ begin
          is distinct from expected.body_md5;
   if mismatch is not null then
     raise exception using errcode = '55000',
-      message = '0189: these functions are not the ones this file replaces or relies on: ' || mismatch
+      message = '0184: these functions are not the ones this file replaces or relies on: ' || mismatch
         || '; nothing applied';
   end if;
-  -- e. The seven replaced bodies' owner, settings and grants as 0159, 0162 and 0188 (and runtime-grants.sql) leave them.
+  -- e. The seven replaced bodies' owner, settings and grants as 0159, 0162 and 0183 (and runtime-grants.sql) leave them.
   owner_oid := (select namespace.nspowner from pg_namespace namespace where namespace.nspname = 'commercial');
   if (select count(*) from pg_proc proc
        join (values ('commercial.bill_json(uuid)', 'sql', 's', false),
@@ -968,7 +968,7 @@ begin
                              where language_row.lanname = made.language_name)
         and proc.proconfig = array['search_path=pg_catalog, pg_temp']) <> 7 then
     raise exception using errcode = '55000',
-      message = '0189: a function this file replaces is not owned or set as 0159, 0162 and 0188 made it; nothing applied';
+      message = '0184: a function this file replaces is not owned or set as 0159, 0162 and 0183 made it; nothing applied';
   end if;
   if exists (select 1 from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
               where proc.oid in ('commercial.bill_json(uuid)'::regprocedure,
@@ -985,7 +985,7 @@ begin
                                      'commercial.pay_before_refusal(uuid,text,uuid)'::regprocedure)
                      or pg_get_userbyid(acl.grantee) not in ('hid_ehr_runtime', 'hid_schema_test_runtime'))) then
     raise exception using errcode = '55000',
-      message = '0189: a function this file replaces is granted to another role than 0159, 0162 and runtime-grants.sql '
+      message = '0184: a function this file replaces is granted to another role than 0159, 0162 and runtime-grants.sql '
         || 'grant it; nothing applied';
   end if;
   -- f. The columns the referred tests' billing and the gate's payer rule read, by name and type; the lab hook and the
@@ -1034,8 +1034,8 @@ begin
      or (select relation.relforcerowsecurity from pg_class relation
           where relation.oid = 'identity.own_work_patients'::regclass) then
     raise exception using errcode = '55000',
-      message = format('0189: the order routes, the own work list, the lab work items, the bills or the HMO covers are '
-        || 'not as 0086, 0133, 0159 and 0188 made them, 0162''s lab triggers do not call its hook and gate, or %s (the '
+      message = format('0184: the order routes, the own work list, the lab work items, the bills or the HMO covers are '
+        || 'not as 0086, 0133, 0159 and 0183 made them, 0162''s lab triggers do not call its hook and gate, or %s (the '
         || 'owner of schema '
         || 'commercial) may not read the order routes and the own work list; nothing applied',
         pg_get_userbyid(owner_oid));
@@ -1043,11 +1043,11 @@ begin
   -- g. The applier owns schema commercial, so the new functions have the same owner.
   if owner_oid is distinct from (select role_row.oid from pg_roles role_row where role_row.rolname = current_user) then
     raise exception using errcode = '42501',
-      message = format('0189: apply 0189 as %s, the owner of schema commercial (the role that applied 0157-0162 and '
-        || '0188), not %s; nothing applied', pg_get_userbyid(owner_oid), current_user);
+      message = format('0184: apply 0184 as %s, the owner of schema commercial (the role that applied 0157-0162 and '
+        || '0183), not %s; nothing applied', pg_get_userbyid(owner_oid), current_user);
   end if;
   -- For step 5: the replaced functions' ACLs and the rest of schema commercial as they are now.
-  perform set_config('hid.m0189_acls',
+  perform set_config('hid.m0184_acls',
     (select string_agg(proc.oid::regprocedure::text || '=' || coalesce(proc.proacl::text, '-'), ' '
                        order by proc.oid::regprocedure::text)
        from pg_proc proc
@@ -1058,7 +1058,7 @@ begin
                          'commercial.hmo_receivables(uuid,integer)'::regprocedure,
                          'commercial.hook_lab_work_item()'::regprocedure,
                          'commercial.pay_before_refusal(uuid,text,uuid)'::regprocedure)), true);
-  perform set_config('hid.m0189_rest', pg_temp.billing_referred_0189_rest(), true);
+  perform set_config('hid.m0184_rest', pg_temp.billing_referred_0184_rest(), true);
 end
 $$;
 
@@ -1068,9 +1068,9 @@ $$;
 -- in step 0).
 do $r1$
 begin
-  if coalesce(current_setting('hid.m0189_locked', true), '') <> 'held' then
+  if coalesce(current_setting('hid.m0184_locked', true), '') <> 'held' then
     raise exception using errcode = '55000',
-      message = '0189: runs only inside one transaction (the runner, or psql --single-transaction with ON_ERROR_STOP); '
+      message = '0184: runs only inside one transaction (the runner, or psql --single-transaction with ON_ERROR_STOP); '
         || 'nothing applied';
   end if;
   execute $create$
@@ -1199,14 +1199,14 @@ $create$;
   execute 'revoke all on function commercial.bill_referral(uuid), '
     || 'commercial.work_item_bill_new(uuid, text, jsonb, jsonb, uuid, text, text) from public';
   execute $comment$comment on function commercial.bill_referral(uuid) is
-  '0189 (billing 2c, referred tests; owner answer 6 of 4 December 2026): a bill''s referral, null when no lab line of it bills a test referred here; else {open, patientWithheld}: open while a referral of its tests lets the lab read the patient (accepted, completed or cancelled, before access_ends_at); patientWithheld once none is open, for a bill with a patient that is not a visit''s. Owner only.'$comment$;
+  '0184 (billing 2c, referred tests; owner answer 6 of 4 December 2026): a bill''s referral, null when no lab line of it bills a test referred here; else {open, patientWithheld}: open while a referral of its tests lets the lab read the patient (accepted, completed or cancelled, before access_ends_at); patientWithheld once none is open, for a bill with a patient that is not a visit''s. Owner only.'$comment$;
   execute $comment$comment on function commercial.work_item_bill_new(uuid, text, jsonb, jsonb, uuid, text, text) is
-  '0189 (billing 2c, referred tests): POST /commercial/bills with {"labWorkItemId"} as its basis: this facility''s own lab work item, or one referred here while its referral is open (else REFERRAL_CLOSED); the bill the billing hook would choose (the patient''s visit bill here, open or closed today, merged when it was there; else the test''s own lab bill, one per test), whose first line, a lab test, bills it; a referred test marked other than routine is deferred emergency by the system. Answers the bill and merged. Owner only.'$comment$;
+  '0184 (billing 2c, referred tests): POST /commercial/bills with {"labWorkItemId"} as its basis: this facility''s own lab work item, or one referred here while its referral is open (else REFERRAL_CLOSED); the bill the billing hook would choose (the patient''s visit bill here, open or closed today, merged when it was there; else the test''s own lab bill, one per test), whose first line, a lab test, bills it; a referred test marked other than routine is deferred emergency by the system. Answers the bill and merged. Owner only.'$comment$;
 end
 $r1$;
 
 -- 3. R3-R9: the seven bodies, each recreated from its current definition (pg_get_functiondef) with the edits below and
--- nothing else, in one block that checks the mark first. Each edit is [function, text as made, text as 0189 leaves
+-- nothing else, in one block that checks the mark first. Each edit is [function, text as made, text as 0184 leaves
 -- it, how many times the first is there]; a function's edits are applied in this order, and the header's undo applies
 -- them backwards. CREATE OR REPLACE keeps each function's owner, ACL, language, volatility, SECURITY DEFINER and
 -- search_path.
@@ -1376,9 +1376,9 @@ $now$, '1']];
   signature text;
   source text;
 begin
-  if coalesce(current_setting('hid.m0189_locked', true), '') <> 'held' then
+  if coalesce(current_setting('hid.m0184_locked', true), '') <> 'held' then
     raise exception using errcode = '55000',
-      message = '0189: runs only inside one transaction (the runner, or psql --single-transaction with ON_ERROR_STOP); '
+      message = '0184: runs only inside one transaction (the runner, or psql --single-transaction with ON_ERROR_STOP); '
         || 'nothing applied';
   end if;
   for edit in 1..array_length(edits, 1) loop
@@ -1392,7 +1392,7 @@ begin
     if (length(source) - length(replace(source, edits[edit][2], ''))) / length(edits[edit][2])
        <> edits[edit][4]::integer then
       raise exception using errcode = '55000',
-        message = '0189: ' || signature || ' does not read as it was made; nothing applied';
+        message = '0184: ' || signature || ' does not read as it was made; nothing applied';
     end if;
     source := replace(source, edits[edit][2], edits[edit][3]);
   end loop;
@@ -1404,14 +1404,14 @@ $edit$;
 -- functions' ACLs as before; and the rest of schema commercial (and the two lab triggers) as before.
 do $$
 declare
-  mismatch text := pg_temp.billing_referred_0189_differs();
+  mismatch text := pg_temp.billing_referred_0184_differs();
 begin
   if mismatch is not null then
-    raise exception using errcode = '55000', message = '0189: not as this file makes them: ' || mismatch;
+    raise exception using errcode = '55000', message = '0184: not as this file makes them: ' || mismatch;
   end if;
   if coalesce((select sum(stats.n_tup_ins + stats.n_tup_upd + stats.n_tup_del)::text from pg_stat_xact_user_tables stats
-                where stats.schemaname = 'commercial'), '0') is distinct from current_setting('hid.m0189_writes', true) then
-    raise exception using errcode = '55000', message = '0189: a row of schema commercial was written; none may be';
+                where stats.schemaname = 'commercial'), '0') is distinct from current_setting('hid.m0184_writes', true) then
+    raise exception using errcode = '55000', message = '0184: a row of schema commercial was written; none may be';
   end if;
   if (select string_agg(proc.oid::regprocedure::text || '=' || coalesce(proc.proacl::text, '-'), ' '
                         order by proc.oid::regprocedure::text)
@@ -1423,18 +1423,18 @@ begin
                           'commercial.hmo_receivables(uuid,integer)'::regprocedure,
                           'commercial.hook_lab_work_item()'::regprocedure,
                           'commercial.pay_before_refusal(uuid,text,uuid)'::regprocedure))
-     is distinct from current_setting('hid.m0189_acls', true) then
-    raise exception using errcode = '55000', message = '0189: the grants of a replaced function changed';
+     is distinct from current_setting('hid.m0184_acls', true) then
+    raise exception using errcode = '55000', message = '0184: the grants of a replaced function changed';
   end if;
-  if pg_temp.billing_referred_0189_rest() is distinct from current_setting('hid.m0189_rest', true) then
-    raise exception using errcode = '55000', message = '0189: something else in schema commercial changed';
+  if pg_temp.billing_referred_0184_rest() is distinct from current_setting('hid.m0184_rest', true) then
+    raise exception using errcode = '55000', message = '0184: something else in schema commercial changed';
   end if;
-  raise notice using message = '0189: a test referred here is billed per test at a facility that uses billing; one '
+  raise notice using message = '0184: a test referred here is billed per test at a facility that uses billing; one '
     || 'marked other than routine is deferred and never waits for payment; pay-before does not hold a lab test the '
     || 'facility that referred it pays, nor a test or a medicine an HMO pays once that HMO''s cover is recorded on its '
     || 'own line; a lab work item may be a bill''s basis; and a referred patient''s bill shows the name and Health ID '
     || 'only while the referral is open.';
 end
 $$;
-drop function pg_temp.billing_referred_0189_differs();
-drop function pg_temp.billing_referred_0189_rest();
+drop function pg_temp.billing_referred_0184_differs();
+drop function pg_temp.billing_referred_0184_rest();

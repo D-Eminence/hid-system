@@ -381,10 +381,10 @@ test('0169\'s undo, in its header: the two column comments are the ones both sui
   }
 });
 
-// 0186 (billing gap 2A, the counter default; number provisional, so the file is found by its name's ending and the
+// 0181 (billing gap 2A, the counter default; number provisional, so the file is found by its name's ending and the
 // number read from it): ACCESS SHARE on the four tables the two replaced bodies open when they are made, in one NOWAIT
 // attempt taken first; both refusals are retried, and no other 55P03 is raised.
-test('0186\'s two busy refusals, read from the file, are retried, and its locks come first', async () => {
+test('0181\'s two busy refusals, read from the file, are retried, and its locks come first', async () => {
   const directory = path.join(scripts, '..', 'database', 'migrations');
   const [file, ...others] = (await readdir(directory)).filter(name => /^\d{4}_billing_counter_default\.sql$/.test(name));
   assert.ok(file, 'the migration file of billing gap 2A');
@@ -419,9 +419,9 @@ test('0186\'s two busy refusals, read from the file, are retried, and its locks 
   assert.doesNotMatch(code, /\b(insert\s+into|update\s+[a-z_]+\.[a-z_]+\s+set|delete\s+from)\b/i);
 });
 
-// 0186's undo is in its header as exact SQL; the suite runs it word for word (between its two markers), so the undo
+// 0181's undo is in its header as exact SQL; the suite runs it word for word (between its two markers), so the undo
 // the owner would sign is the one that is tested.
-test('0186\'s header undo is the one its suite runs', async () => {
+test('0181\'s header undo is the one its suite runs', async () => {
   const directory = path.join(scripts, '..', 'database', 'migrations');
   const [file] = (await readdir(directory)).filter(name => /^\d{4}_billing_counter_default\.sql$/.test(name));
   const header = (await readFile(path.join(directory, file), 'utf8')).split('\n');
@@ -439,18 +439,18 @@ test('0186\'s header undo is the one its suite runs', async () => {
   assert.match(undo.join('\n'), /drop function commercial\.default_where_paid\(uuid\);/);
 });
 
-// 0187 (Billing 2b, number provisional): the role table, the audit table and every table its rows check or its count
-// reads, in one NOWAIT attempt, taken first; both refusals are retried, and only under 0187's own number.
-test('0187\'s two busy refusals, read from the file, are retried, and its locks come first', async () => {
-  const file = '0187_lab_bill_create.sql';
+// 0182 (Billing 2b, number provisional): the role table, the audit table and every table its rows check or its count
+// reads, in one NOWAIT attempt, taken first; both refusals are retried, and only under 0182's own number.
+test('0182\'s two busy refusals, read from the file, are retried, and its locks come first', async () => {
+  const file = '0182_lab_bill_create.sql';
   const refusals = await busyRefusalsOf(file);
-  const tables = 'auth.role_permissions, audit.events or a table 0187 reads or its rows check (the roles, permissions, '
+  const tables = 'auth.role_permissions, audit.events or a table 0182 reads or its rows check (the roles, permissions, '
     + 'accounts, staff memberships, organizations, facilities, patients, account roles, staff records and the sealed demo '
     + 'and QA members)';
   assert.deepEqual(refusals, [
-    `0187: ${tables} is busy, and this transaction already holds an earlier migration's locks, so it does not wait; `
+    `0182: ${tables} is busy, and this transaction already holds an earlier migration's locks, so it does not wait; `
       + `nothing applied; ${tail}`,
-    `0187: ${tables} stayed busy for 5 seconds; nothing applied; ${tail}`,
+    `0182: ${tables} stayed busy for 5 seconds; nothing applied; ${tail}`,
   ]);
   for (const message of refusals) {
     assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55P03', message))), true, message);
@@ -472,7 +472,7 @@ test('0187\'s two busy refusals, read from the file, are retried, and its locks 
   }
   assert.ok(attempt > 0 && attempt < handler, 'the role table is locked in the attempt');
   // Every statement after the attempt comes after it: the helper, the preconditions, the row and its audit row.
-  assert.ok(handler < code.indexOf('create or replace function pg_temp.lab_bill_create_0187_differs()'));
+  assert.ok(handler < code.indexOf('create or replace function pg_temp.lab_bill_create_0182_differs()'));
   assert.ok(handler < code.indexOf('insert into auth.role_permissions'));
   assert.ok(handler < code.indexOf('insert into audit.events'));
   // No 55P03 other than the two, and no body that opens a table when it is made.
@@ -482,11 +482,11 @@ test('0187\'s two busy refusals, read from the file, are retried, and its locks 
   assert.doesNotMatch(code, /pg_get_expr/);
 });
 
-// 0188 (billing 2c, the payer; number provisional, so the file is found by its name's ending and the number read
+// 0183 (billing 2c, the payer; number provisional, so the file is found by its name's ending and the number read
 // from it): ACCESS EXCLUSIVE on commercial.bills, SHARE ROW EXCLUSIVE on the two tables its new keys reference and
 // ACCESS SHARE on the five tables the two replaced bodies open when they are made, in one NOWAIT attempt taken first;
 // both refusals are retried, and no other 55P03 is raised.
-test('0188\'s two busy refusals, read from the file, are retried, and its locks come first', async () => {
+test('0183\'s two busy refusals, read from the file, are retried, and its locks come first', async () => {
   const directory = path.join(scripts, '..', 'database', 'migrations');
   const [file, ...others] = (await readdir(directory)).filter(name => /^\d{4}_billing_payer\.sql$/.test(name));
   assert.ok(file, 'the migration file of billing 2c, the payer');
@@ -534,10 +534,10 @@ test('0188\'s two busy refusals, read from the file, are retried, and its locks 
     /\b(insert\s+into|update\s+[a-z_]+\.[a-z_]+|delete\s+from)\b/i);
 });
 
-// 0188's undo is in its header as exact SQL; the suite runs it word for word (between its two markers), so the undo
+// 0183's undo is in its header as exact SQL; the suite runs it word for word (between its two markers), so the undo
 // the owner would sign is the one that is tested. Its two fragments are the ones the file inserts, character for
 // character.
-test('0188\'s header undo is the one its suite runs, and takes out exactly what the file inserts', async () => {
+test('0183\'s header undo is the one its suite runs, and takes out exactly what the file inserts', async () => {
   const directory = path.join(scripts, '..', 'database', 'migrations');
   const [file] = (await readdir(directory)).filter(name => /^\d{4}_billing_payer\.sql$/.test(name));
   const sql = await readFile(path.join(directory, file), 'utf8');
@@ -561,21 +561,21 @@ test('0188\'s header undo is the one its suite runs, and takes out exactly what 
   const body = header.slice(to + 1).join('\n');
   assert.deepEqual(fragments(undo.join('\n')), fragments(body));
   assert.match(undo.join('\n'), /alter table commercial\.bills drop column payer_kind, drop column payer_facility_id/);
-  // 0187's suite runs 0187 as written on the state before it, which on a build with 0188 has 0188's two bodies put
-  // back as 0159 made them (0187 pins bill_create there) and 0188's two functions dropped: with 0188's own fragments,
+  // 0182's suite runs 0182 as written on the state before it, which on a build with 0183 has 0183's two bodies put
+  // back as 0159 made them (0182 pins bill_create there) and 0183's two functions dropped: with 0183's own fragments,
   // so a change to them here must be made there too (its md5 check would stop that suite otherwise).
-  const before0187 = await readFile(path.join(scripts, '..', 'database', 'tests', 'lab-bill-create.integration.sql'),
+  const before0182 = await readFile(path.join(scripts, '..', 'database', 'tests', 'lab-bill-create.integration.sql'),
     'utf8');
-  const putBack = before0187.slice(before0187.indexOf('create function pg_temp.before_0187()'));
-  assert.ok(putBack.length < before0187.length, 'the 0187 suite has its before_0187()');
+  const putBack = before0182.slice(before0182.indexOf('create function pg_temp.before_0182()'));
+  assert.ok(putBack.length < before0182.length, 'the 0182 suite has its before_0182()');
   assert.deepEqual(fragments(putBack), fragments(body));
   assert.match(putBack, /drop function commercial\.bill_payer_set\(uuid, jsonb, bigint, text, text\);\n\s+drop function commercial\.bill_payer_put\(uuid, jsonb, uuid, boolean\);/);
 });
 
-// 0189 (billing 2c, the referred-test functions; number provisional, so the file is found by its name's ending and the
+// 0184 (billing 2c, the referred-test functions; number provisional, so the file is found by its name's ending and the
 // number read from it): ACCESS SHARE on the ten tables the new and replaced bodies open when they are made, in one
 // NOWAIT attempt taken first; both refusals are retried, and no other 55P03 is raised.
-test('0189\'s two busy refusals, read from the file, are retried, and its locks come first', async () => {
+test('0184\'s two busy refusals, read from the file, are retried, and its locks come first', async () => {
   const directory = path.join(scripts, '..', 'database', 'migrations');
   const [file, ...others] = (await readdir(directory)).filter(name => /^\d{4}_billing_referred_tests\.sql$/.test(name));
   assert.ok(file, 'the migration file of billing 2c, the referred-test functions');
@@ -617,10 +617,10 @@ test('0189\'s two busy refusals, read from the file, are retried, and its locks 
     /\b(insert\s+into|update\s+[a-z_]+\.[a-z_]+|delete\s+from)\b/i);
 });
 
-// 0189's undo is in its header as exact SQL; the suite runs it word for word (between its two markers), so the undo
+// 0184's undo is in its header as exact SQL; the suite runs it word for word (between its two markers), so the undo
 // the owner would sign is the one that is tested. Its edits are the file's step 3 edits, character for character, and
-// so are those of the blocks that take 0189 out first in 0188's and 0187's suites.
-test('0189\'s header undo is the one its suite runs, and reverses exactly the file\'s edits', async () => {
+// so are those of the blocks that take 0184 out first in 0183's and 0182's suites.
+test('0184\'s header undo is the one its suite runs, and reverses exactly the file\'s edits', async () => {
   const directory = path.join(scripts, '..', 'database', 'migrations');
   const [file] = (await readdir(directory)).filter(name => /^\d{4}_billing_referred_tests\.sql$/.test(name));
   const sql = await readFile(path.join(directory, file), 'utf8');
@@ -650,7 +650,7 @@ test('0189\'s header undo is the one its suite runs, and reverses exactly the fi
   assert.match(undo.join('\n'), /drop function commercial\.work_item_bill_new\(uuid, text, jsonb, jsonb, uuid, text, text\);\n\s+drop function commercial\.bill_referral\(uuid\);/);
   for (const other of ['billing-payer.integration.sql', 'lab-bill-create.integration.sql']) {
     const text = await readFile(path.join(scripts, '..', 'database', 'tests', other), 'utf8');
-    assert.equal(editsOf(text), fileEdits, `${other} takes 0189 out with the file's own edits`);
+    assert.equal(editsOf(text), fileEdits, `${other} takes 0184 out with the file's own edits`);
   }
 });
 

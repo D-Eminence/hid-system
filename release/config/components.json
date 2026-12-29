@@ -95,7 +95,7 @@
   ],
   "migration": {
     "first": "0001",
-    "last": "0189",
+    "last": "0184",
     "count": 182,
     "files": [
       {
@@ -811,20 +811,20 @@
         "sha256": "4622587938f443ebf3ed09e2536b4708da3fd7803a646bccb890fc6da79b810a"
       },
       {
-        "name": "0186_billing_counter_default.sql",
-        "sha256": "e985a4b6504b26c7104e4aeb7bcdd7b2c7131f62bc0645de8cd69c6419f3a334"
+        "name": "0181_billing_counter_default.sql",
+        "sha256": "f617bb63f7843d055f2b35aab69a0b3b570b1033ae9b03e7e8b81ab6fad42a85"
       },
       {
-        "name": "0187_lab_bill_create.sql",
-        "sha256": "c8b411eab56b41283b1002f9afa1c4ffb6e9d43476bbf8b9b6c6b2323a87c769"
+        "name": "0182_lab_bill_create.sql",
+        "sha256": "858e0187429f237d62408f100039da592b106823031bf7f5d05d94dd7a2f8af6"
       },
       {
-        "name": "0188_billing_payer.sql",
-        "sha256": "d76be522d503b2bd06955af41226afd4b93de92840b0a2da5deea41990d0fb92"
+        "name": "0183_billing_payer.sql",
+        "sha256": "8dbc72bb4d0f9f93ab1bd67f8b037e4b250299d594e701a1c6ae7c6419c062e5"
       },
       {
-        "name": "0189_billing_referred_tests.sql",
-        "sha256": "46ab32a3d635f81131d2f09248d6e6da27dfc39a42af2ac663e8d4b1160aeccb"
+        "name": "0184_billing_referred_tests.sql",
+        "sha256": "2c1f44a2a5968a36334b423b9406538f20f00fa3c39fcd7bb28d452c2c379663"
       }
     ]
   },

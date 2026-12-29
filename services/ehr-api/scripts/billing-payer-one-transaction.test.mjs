@@ -1,6 +1,6 @@
-// 0188 (billing 2c, the payer; number provisional, so the file is found by its name's ending and the number read
-// from it) run by plain psql -f, outside one transaction, where each statement commits on its own (as 0186's test
-// does for 0186, the backend review of 7 December 2026, nit N1). Step 0's mark (hid.m0188_locked) lasts for its
+// 0183 (billing 2c, the payer; number provisional, so the file is found by its name's ending and the number read
+// from it) run by plain psql -f, outside one transaction, where each statement commits on its own (as 0181's test
+// does for 0181, the backend review of 7 December 2026, nit N1). Step 0's mark (hid.m0183_locked) lasts for its
 // transaction only, and precondition 1a, step 2 (the one ALTER TABLE), step 3 (the two new functions, their grants
 // and comments) and step 4 (the two bodies) each check it first. So with ON_ERROR_STOP psql stops at 1a; without it,
 // steps 2, 3 and 4 refuse in the same words and step 5 finds the columns and functions missing. Either way nothing
@@ -10,7 +10,7 @@
 // Runs only when HID_BUSY_CASE_ADMIN_URL names a superuser of a disposable PostgreSQL 16 with pgvector, and needs psql
 // (HID_PSQL, else psql on PATH); skipped otherwise, so a run without a database is unchanged. It makes its own database
 // and NOSUPERUSER NOBYPASSRLS migrator there (named from HID_BUSY_CASE_PREFIX, default hid_busy), applies the files
-// before 0188 with this runner (a copy of the migration folder without 0188 and later files), and drops both at the
+// before 0183 with this runner (a copy of the migration folder without 0183 and later files), and drops both at the
 // end. Fictional data only: the database has none.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -50,7 +50,7 @@ function psql(url, password, file, options) {
   });
 }
 
-test('0188 run by plain psql outside one transaction refuses at each step and leaves nothing outside pg_temp',
+test('0183 run by plain psql outside one transaction refuses at each step and leaves nothing outside pg_temp',
   { skip: adminUrl ? false : 'HID_BUSY_CASE_ADMIN_URL is not set' }, async () => {
   assert.match(prefix, /^[a-z][a-z0-9_]{0,30}$/);
   const [file, ...others] = (await readdir(migrations)).filter((name) => /^\d{4}_billing_payer\.sql$/.test(name));
@@ -92,7 +92,7 @@ test('0188 run by plain psql outside one transaction refuses at each step and le
     const psqlUrl = new URL(url);
     psqlUrl.password = '';
 
-    // What 0188 makes or changes (the payer columns, the two new functions, the two replaced bodies, commercial.bills'
+    // What 0183 makes or changes (the payer columns, the two new functions, the two replaced bodies, commercial.bills'
     // file), every function outside the system schemas (body, grants, settings, comment), the ledger and the bills.
     const state = async () => (await owner.query(`
       select coalesce((select string_agg(attribute.attname, ',' order by attribute.attnum) from pg_attribute attribute

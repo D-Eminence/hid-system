@@ -7,7 +7,7 @@ import { AUDIT_REFUSAL_SQL, CommercialService, FUNCTION_PRESENT_SQL, SWITCHED_ON
   from './commercial.service';
 import { noPaystackSecrets, OnlinePaymentService } from './online-payment.service';
 
-// 0189 (billing 2c, the referred-test functions; number provisional): a lab work item as a bill's basis, and the two
+// 0184 (billing 2c, the referred-test functions; number provisional): a lab work item as a bill's basis, and the two
 // refusals it adds. Fictional identifiers only.
 const facilityId = '123e4567-e89b-42d3-a456-426614174002';
 const membershipId = '123e4567-e89b-42d3-a456-426614174004';
@@ -33,7 +33,7 @@ function request(permissions: readonly string[] = LAB) {
 }
 
 interface Call { sql: string; values: unknown[] }
-/** A database whose schema has 0189's helper (present) or not; every other call answers `answer`. */
+/** A database whose schema has 0184's helper (present) or not; every other call answers `answer`. */
 function controller(answer: unknown | Error, present = true) {
   const calls: Call[] = [];
   const database = {
@@ -74,12 +74,12 @@ const body = { source: 'lab', patient: { labWorkItemId: workItemId }, lines: [{ 
   purpose: 'healthcare-operations' };
 const BILL_CREATE_SQL = 'select commercial.bill_create($1, $2, $3) as answer';
 
-describe('0189 a lab work item as a bill\'s basis (POST /commercial/bills)', () => {
-  it('names 0189\'s helper', () => {
+describe('0184 a lab work item as a bill\'s basis (POST /commercial/bills)', () => {
+  it('names 0184\'s helper', () => {
     expect(WORK_ITEM_BASIS).toBe('commercial.work_item_bill_new(uuid,text,jsonb,jsonb,uuid,text,text)');
   });
 
-  it('passes the basis to bill_create, after checking in the same transaction that the schema has 0189', async () => {
+  it('passes the basis to bill_create, after checking in the same transaction that the schema has 0184', async () => {
     const { controller: routes, calls } = controller({ bill, merged: false });
     await expect(routes.createBill(request(), body, key)).resolves.toEqual({ ...bill, merged: false });
     expect(calls.map((call) => call.sql)).toEqual([SWITCHED_ON_SQL, FUNCTION_PRESENT_SQL, BILL_CREATE_SQL]);
@@ -89,7 +89,7 @@ describe('0189 a lab work item as a bill\'s basis (POST /commercial/bills)', () 
     expect(calls[2]?.values[2]).toMatch(/^[0-9a-f]{64}$/);
   });
 
-  it('with a payer too, checks for 0189 alone (0189 comes after 0188)', async () => {
+  it('with a payer too, checks for 0184 alone (0184 comes after 0183)', async () => {
     const { controller: routes, calls } = controller({ bill, merged: false });
     await routes.createBill(request(), { ...body, payer: { kind: 'referring_facility' } }, key);
     expect(calls[1]?.values).toEqual([WORK_ITEM_BASIS]);
@@ -99,7 +99,7 @@ describe('0189 a lab work item as a bill\'s basis (POST /commercial/bills)', () 
     expect(payerOnly.calls[1]?.values).toEqual([PAYER_COMMAND]);
   });
 
-  it('on a schema without 0189, makes no bill: 503 BILLING_UNAVAILABLE, not the older 400, and audits nothing',
+  it('on a schema without 0184, makes no bill: 503 BILLING_UNAVAILABLE, not the older 400, and audits nothing',
     async () => {
       const { controller: routes, calls } = controller({ bill, merged: false }, false);
       const problem = await problemOf(routes.createBill(request(), body, key));

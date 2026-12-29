@@ -1,14 +1,15 @@
--- 0187 Billing 2b: lab staff create bills (the lab role gets
+-- 0182 Billing 2b: lab staff create bills (the lab role gets
 -- billing.bill.create). Lane D, the clinical owner's billing gaps from
 -- Lekan's #375 (Ola's sizing on hid-system#258, 4 December 2026, comment
 -- 7416009646, item 2b; re-sized with the owner's answers in 7426134847, item
 -- 3, booked as 0187). Written on staging-novu-ci-20261005 at 9cff1f1a
 -- (0001-0165 live; release J's 0166-0169 and 0170-0174 follow, and lane D's
--- 0178-0179 and other lanes' files are booked). The number is provisional
+-- 0178-0179 and other lanes' files are booked). The number was provisional
 -- (coordinator, 7 December 2026, 7480712086: "Use provisional numbers. Each
--- file takes the next free number when it ships"); it ships after 0186 (2A,
--- the counter default), in the same release or the next. It reads nothing
--- 0166-0186 create. It needs BILL-1's role, code and bill functions
+-- file takes the next free number when it ships"); in the one billing
+-- release 0186-0189 became 0181-0184. It ships after 0181 (2A, the
+-- counter default), in the same release. It reads nothing
+-- 0166-0181 create. It needs BILL-1's role, code and bill functions
 -- (0157-0159) and the bodies precondition c pins (from 0001, 0008, 0010,
 -- 0098, 0123, 0158 and 0159), each as it is at 0165. The declaration in
 -- config/production-schema-compatibility.json stays unsigned until the owner
@@ -33,7 +34,7 @@
 --                           membership, facility or patient):
 --                           auth.role-permission.add, resource role-permission
 --                           "lab/billing.bill.create", correlation
---                           0187-lab-bill-create, source hid-0187, reason and
+--                           0182-lab-bill-create, source hid-0182, reason and
 --                           details as written below (the role, the code, the
 --                           migration and the decision; never a name).
 -- L3 The 0136-style count (numbers only, no stop): a NOTICE with the
@@ -53,9 +54,9 @@
 --    tenant counts as real (the owner's rule of 2 December 2026, #258
 --    7348046670: acceptance happens there); the sealed demo tenant is
 --    counted on its own. The same numbers are kept in the transaction-local
---    setting hid.m0187_gains for the suite. There is no stop: the owner
+--    setting hid.m0182_gains for the suite. There is no stop: the owner
 --    answered yes for every lab member, so the numbers are recorded, not
---    held against a maximum. The runbook's "Before 0187" gives the same
+--    held against a maximum. The runbook's "Before 0182" gives the same
 --    query, read-only, for the pre-sign count.
 -- No function, policy, grant or table changes, so runtime-grants.sql is
 -- unchanged. Permissions are read from the role table on every request
@@ -92,7 +93,7 @@
 -- and a lab membership holds lab.work-item.read (a job's code), so every
 -- membership is admitted on exactly the sites it was before: a lab member
 -- stays a lab job on lab., never a billing-only member (product-gate.spec.ts,
--- "0187"). The SX-1 areas do not read the code either (billing shows with
+-- "0182"). The SX-1 areas do not read the code either (billing shows with
 -- billing.bill.read and acts with billing.payment.record), so no area level
 -- changes; the role-matrix fixture lists the lab's new code.
 --
@@ -113,11 +114,11 @@
 -- locks, at the strongest mode it takes (pg_locks before commit; the
 -- suite compares them, B3). A busy table fails the attempt at once and its
 -- subtransaction gives back what it took. The attempt is made 50 times, 100
--- ms apart (about 5 seconds), then 55P03 "0187: ... stayed busy for 5
+-- ms apart (about 5 seconds), then 55P03 "0182: ... stayed busy for 5
 -- seconds; nothing applied; run the release again at a quieter time". When
 -- this transaction already holds an earlier migration's locks that stop
 -- other sessions (the runner's dry run of every pending file), one attempt
--- and no sleep: 55P03 "0187: ... so it does not wait; nothing applied; ...".
+-- and no sleep: 55P03 "0182: ... so it does not wait; nothing applied; ...".
 -- Both are the runner's busy refusal, so a dry run rolls back and tries again
 -- (dry-run-attempts.mjs). The file makes one plpgsql helper in pg_temp, with
 -- no %ROWTYPE or %TYPE, so making it opens no table. Other waits are not
@@ -125,7 +126,7 @@
 -- refusal; nothing applied): a row of auth.roles or auth.permissions that
 -- another session holds FOR UPDATE (the new row's keys), or DDL in flight on
 -- audit.events' identity sequence.
--- What waits while 0187 holds its locks: writes to role rows (only
+-- What waits while 0182 holds its locks: writes to role rows (only
 -- migrations write them) and DDL on the tables above. Reads do not wait, and
 -- neither do audit writes, permission checks, sign-ups, staff changes or
 -- role assignments. Measured on throwaway PostgreSQL 16 with 0001-0165
@@ -144,39 +145,39 @@
 -- locks (step 0 above), take the one row (role lab, code billing.bill.create)
 -- out of auth.role_permissions again, with one audit row as the system actor
 -- (auth.role-permission.remove, resource "lab/billing.bill.create",
--- correlation undo-0187-lab-bill-create, source hid-0187-undo). Lab members
+-- correlation undo-0182-lab-bill-create, source hid-0182-undo). Lab members
 -- lose the code from their next request; the bills and lines they made stay,
--- and their audit rows still name them. The ledger row and 0187's audit row
+-- and their audit rows still name them. The ledger row and 0182's audit row
 -- stay, so a later run of this file answers its half-state refusal.
 --
 -- RENUMBERING (one pass, every place the number appears; no number is in any
 -- body this file pins, so every md5 stays; the file's sha256 changes):
 -- - the file name's number;
--- - in this file: "0187: " at the start of every message (both busy
+-- - in this file: "0182: " at the start of every message (both busy
 --   refusals included), the count's NOTICE, the helper
---   pg_temp.lab_bill_create_0187_differs, the setting hid.m0187_gains, the
---   audit row's correlation id 0187-lab-bill-create, source system hid-0187
---   and details 'migration', '0187', and the undo's names above;
+--   pg_temp.lab_bill_create_0182_differs, the setting hid.m0182_gains, the
+--   audit row's correlation id 0182-lab-bill-create, source system hid-0182
+--   and details 'migration', '0182', and the undo's names above;
 -- - release/config/components.json, scripts/verify-migration-ledger.mjs and
 --   release/test/staging-migration-ledger.test.mjs;
 -- - scripts/tuf-staging-migration-rehearsal.mjs: its audit row count and its
---   query by correlation id 0187-lab-bill-create;
+--   query by correlation id 0182-lab-bill-create;
 -- - services/ehr-api/scripts/dry-run-attempts.test.mjs (the file name and the
---   "0187: " refusals);
+--   "0182: " refusals);
 -- - the suite services/ehr-api/database/tests/lab-bill-create.integration.sql
---   (its \ir path, the q187 variables and every expected text naming 0187);
+--   (its \ir path, the q182 variables and every expected text naming 0182);
 -- - identity-api's product-gate.spec.ts and role-matrix.json (comments);
 -- - docs/INTERFACE_CONTRACT.md (BILL-1), docs/EHR_PLANNED_CONTRACT.md (the
---   role table) and docs/MIGRATION_RUNBOOK.md ("Before 0187").
+--   role table) and docs/MIGRATION_RUNBOOK.md ("Before 0182").
 --
 -- 0. The locks (above).
 -- 1. Preconditions (55000; nothing applied):
 --    a. 0157's role and code: the role lab and the code billing.bill.create
 --       exist and are active;
---    b. not applied yet: "0187: already applied" only when every comparison
+--    b. not applied yet: "0182: already applied" only when every comparison
 --       of the helper below holds (the row, the code and the role active, and
 --       exactly one audit row of this file as written); the row or an audit
---       row of this file in any other state: "0187: ... not in the reviewed
+--       row of this file in any other state: "0182: ... not in the reviewed
 --       state; nothing applied" (a half state: the row without its audit row,
 --       the audit row without the row, or an audit row written otherwise);
 --    c. by md5 of pg_proc.prosrc, the fourteen bodies this file relies on,
@@ -207,7 +208,7 @@
 --    table unchanged (compared row by row, with its time, with the table
 --    before step 2); the holders of billing.bill.create are those before plus
 --    lab; auth.roles and auth.permissions unchanged.
--- The helper, pg_temp.lab_bill_create_0187_differs(), is made after step 0
+-- The helper, pg_temp.lab_bill_create_0182_differs(), is made after step 0
 -- for this transaction (as 0090, 0098, 0100 and 0165 make theirs) and dropped
 -- at the end. It reads auth.roles, auth.permissions, auth.role_permissions and
 -- audit.events, which step 0 already holds, so its reads wait for nothing.
@@ -244,14 +245,14 @@ begin
       -- Both endings are the runner's busy refusal (dry-run-attempts.mjs), so a dry run tries again.
       if holding then
         raise exception using errcode = '55P03',
-          message = '0187: auth.role_permissions, audit.events or a table 0187 reads or its rows check (the roles, '
+          message = '0182: auth.role_permissions, audit.events or a table 0182 reads or its rows check (the roles, '
             || 'permissions, accounts, staff memberships, organizations, facilities, patients, account roles, staff '
             || 'records and the sealed demo and QA members) is busy, and this transaction already holds an earlier '
             || 'migration''s locks, so it does not wait; nothing applied; run the release again at a quieter time';
       end if;
       if attempt >= 50 then
         raise exception using errcode = '55P03',
-          message = '0187: auth.role_permissions, audit.events or a table 0187 reads or its rows check (the roles, '
+          message = '0182: auth.role_permissions, audit.events or a table 0182 reads or its rows check (the roles, '
             || 'permissions, accounts, staff memberships, organizations, facilities, patients, account roles, staff '
             || 'records and the sealed demo and QA members) stayed busy for 5 seconds; nothing applied; run the '
             || 'release again at a quieter time';
@@ -262,10 +263,10 @@ begin
 end
 $locks$;
 
--- What differs from the state 0187 leaves, or null: the row, the code and the role active, and exactly one audit row of
+-- What differs from the state 0182 leaves, or null: the row, the code and the role active, and exactly one audit row of
 -- this file, as written in step 2. Precondition b answers "already applied" only when it answers null, and step 3 asks
 -- it again after the file. It reads only tables step 0 holds.
-create or replace function pg_temp.lab_bill_create_0187_differs()
+create or replace function pg_temp.lab_bill_create_0182_differs()
 returns text
 language plpgsql
 set search_path = pg_catalog, pg_temp
@@ -282,10 +283,10 @@ begin
                      where permission_row.code = 'billing.bill.create' and permission_row.active) then
     differs := differs || 'the role lab or the code (active)'::text;
   end if;
-  if (select count(*) from audit.events event_row where event_row.correlation_id = '0187-lab-bill-create') <> 1
+  if (select count(*) from audit.events event_row where event_row.correlation_id = '0182-lab-bill-create') <> 1
      or not exists (
        select 1 from audit.events event_row
-        where event_row.correlation_id = '0187-lab-bill-create' and event_row.actor_type = 'system'
+        where event_row.correlation_id = '0182-lab-bill-create' and event_row.actor_type = 'system'
           and event_row.actor_account_id is null and event_row.actor_subject is null
           and event_row.actor_membership_id is null and event_row.organization_id is null
           and event_row.facility_id is null and event_row.patient_id is null and event_row.resource_uuid is null
@@ -293,11 +294,11 @@ begin
           and event_row.action = 'auth.role-permission.add' and event_row.outcome = 'success'
           and event_row.resource_type = 'role-permission' and event_row.resource_id = 'lab/billing.bill.create'
           and event_row.purpose_of_use = 'healthcare-operations' and event_row.provenance = 'migration'
-          and event_row.source_system = 'hid-0187'
+          and event_row.source_system = 'hid-0182'
           and event_row.reason = 'Owner answer 5 (4 December 2026): lab staff create bills and add lines to them, '
                                  || 'as the front desk does'
           and event_row.details = jsonb_build_object('roleCode', 'lab', 'permissionCode', 'billing.bill.create',
-                                    'migration', '0187', 'decision',
+                                    'migration', '0182', 'decision',
                                     'Billing 2b, owner answer 5 (hid-system#258, 4 December 2026)')) then
     differs := differs || 'its audit row'::text;
   end if;
@@ -312,23 +313,23 @@ declare
 begin
   -- a. 0157's role and code.
   if not exists (select 1 from auth.roles role_row where role_row.code = 'lab' and role_row.active) then
-    raise exception using errcode = '55000', message = '0187: the role lab is missing or inactive; nothing applied';
+    raise exception using errcode = '55000', message = '0182: the role lab is missing or inactive; nothing applied';
   end if;
   if not exists (select 1 from auth.permissions permission_row
                   where permission_row.code = 'billing.bill.create' and permission_row.active) then
     raise exception using errcode = '55000',
-      message = '0187: the code billing.bill.create is missing or inactive (0157 must be applied first); nothing applied';
+      message = '0182: the code billing.bill.create is missing or inactive (0157 must be applied first); nothing applied';
   end if;
   -- b. Not applied yet.
   if exists (select 1 from auth.role_permissions grant_row
               where grant_row.role_code = 'lab' and grant_row.permission_code = 'billing.bill.create')
-     or exists (select 1 from audit.events event_row where event_row.correlation_id = '0187-lab-bill-create') then
-    if pg_temp.lab_bill_create_0187_differs() is null then
-      raise exception using errcode = '55000', message = '0187: already applied';
+     or exists (select 1 from audit.events event_row where event_row.correlation_id = '0182-lab-bill-create') then
+    if pg_temp.lab_bill_create_0182_differs() is null then
+      raise exception using errcode = '55000', message = '0182: already applied';
     end if;
     raise exception using errcode = '55000',
-      message = '0187: the row lab / billing.bill.create or an audit row of 0187 exists, with other content than 0187 '
-        || 'leaves (' || pg_temp.lab_bill_create_0187_differs() || '); not in the reviewed state; nothing applied';
+      message = '0182: the row lab / billing.bill.create or an audit row of 0182 exists, with other content than 0182 '
+        || 'leaves (' || pg_temp.lab_bill_create_0182_differs() || '); not in the reviewed state; nothing applied';
   end if;
   -- c. The bodies this file relies on, by md5 (as at 0165): the permission check and the live membership it asks for;
   -- the billing caller and holds, and what they read the session with; what the code opens; the count's sealed tests.
@@ -354,7 +355,7 @@ begin
          is distinct from expected.body_md5;
   if mismatch is not null then
     raise exception using errcode = '55000',
-      message = '0187: these functions are not the ones this file relies on: ' || mismatch || '; nothing applied';
+      message = '0182: these functions are not the ones this file relies on: ' || mismatch || '; nothing applied';
   end if;
   -- d. The code is read by those three functions only.
   select string_agg(found.what, ', ' order by found.what) into mismatch
@@ -379,7 +380,7 @@ begin
          found;
   if mismatch is not null then
     raise exception using errcode = '55000',
-      message = '0187: billing.bill.create is read by more than the three functions this file names: ' || mismatch
+      message = '0182: billing.bill.create is read by more than the three functions this file names: ' || mismatch
         || '; nothing applied';
   end if;
   -- e. The attach step's second code stays out of the lab role's reach.
@@ -387,7 +388,7 @@ begin
               where grant_row.role_code = 'lab'
                 and grant_row.permission_code in ('pharmacy.walk-in.create', 'identity.registration.write')) then
     raise exception using errcode = '55000',
-      message = '0187: the role lab holds pharmacy.walk-in.create or identity.registration.write, so the code would '
+      message = '0182: the role lab holds pharmacy.walk-in.create or identity.registration.write, so the code would '
         || 'also open putting a counter sale on a Health ID; nothing applied';
   end if;
 end
@@ -418,7 +419,7 @@ begin
 
   -- L3. The memberships that gain the code, by 0136's "active" rule (identity.has_active_membership's and
   -- auth.membership_has_permission's): live, with an unrevoked facility lab role, and no other unrevoked facility role,
-  -- active, that grants the code already. The same query is the runbook's pre-sign count ("Before 0187").
+  -- active, that grants the code already. The same query is the runbook's pre-sign count ("Before 0182").
   with live_membership as (
     select membership.id, membership.account_id, membership.facility_id
       from identity.staff_facility_memberships membership
@@ -455,9 +456,9 @@ begin
          count(*) filter (where identity.sealed_demo_facility(gaining.facility_id))
     into real_members, real_logins, qa_members, demo_members
     from gaining;
-  perform set_config('hid.m0187_gains', format('real %s (%s staff logins), of them at the sealed QA tenant %s; '
+  perform set_config('hid.m0182_gains', format('real %s (%s staff logins), of them at the sealed QA tenant %s; '
     || 'sealed demo %s', real_members, real_logins, qa_members, demo_members), true);
-  raise notice '0187 count: live lab memberships that gain billing.bill.create (0136''s rule: their permission check turns from no to yes): % at real facilities (% staff logins; % of them at the sealed QA tenant, which counts as real), % at the sealed demo tenant. Numbers only: the owner answered yes for every lab member (4 December 2026).',
+  raise notice '0182 count: live lab memberships that gain billing.bill.create (0136''s rule: their permission check turns from no to yes): % at real facilities (% staff logins; % of them at the sealed QA tenant, which counts as real), % at the sealed demo tenant. Numbers only: the owner answered yes for every lab member (4 December 2026).',
     real_members, real_logins, qa_members, demo_members;
 
   -- L1 and L2.
@@ -466,18 +467,18 @@ begin
     correlation_id, actor_type, action, outcome, resource_type, resource_id, purpose_of_use, reason,
     provenance, source_system, details
   ) values (
-    '0187-lab-bill-create', 'system', 'auth.role-permission.add', 'success', 'role-permission',
+    '0182-lab-bill-create', 'system', 'auth.role-permission.add', 'success', 'role-permission',
     'lab/billing.bill.create', 'healthcare-operations',
     'Owner answer 5 (4 December 2026): lab staff create bills and add lines to them, as the front desk does',
-    'migration', 'hid-0187',
-    jsonb_build_object('roleCode', 'lab', 'permissionCode', 'billing.bill.create', 'migration', '0187',
+    'migration', 'hid-0182',
+    jsonb_build_object('roleCode', 'lab', 'permissionCode', 'billing.bill.create', 'migration', '0182',
                        'decision', 'Billing 2b, owner answer 5 (hid-system#258, 4 December 2026)')
   );
 
   -- 3. Post-checks.
-  mismatch := pg_temp.lab_bill_create_0187_differs();
+  mismatch := pg_temp.lab_bill_create_0182_differs();
   if mismatch is not null then
-    raise exception using errcode = '55000', message = '0187: post-check failed: ' || mismatch;
+    raise exception using errcode = '55000', message = '0182: post-check failed: ' || mismatch;
   end if;
   if (select string_agg(grant_row.role_code || ' ' || grant_row.permission_code || ' ' || grant_row.granted_at::text,
                         ',' order by grant_row.role_code collate "C", grant_row.permission_code collate "C")
@@ -492,10 +493,10 @@ begin
         is distinct from roles_before
      or (select md5(string_agg(to_jsonb(permission_row)::text, ',' order by permission_row.code collate "C"))
            from auth.permissions permission_row) is distinct from codes_before then
-    raise exception using errcode = '55000', message = '0187: post-check failed: the role table';
+    raise exception using errcode = '55000', message = '0182: post-check failed: the role table';
   end if;
 
-  raise notice '0187: the lab role holds billing.bill.create: lab members create bills and add lines from their next request; one audit row.';
+  raise notice '0182: the lab role holds billing.bill.create: lab members create bills and add lines from their next request; one audit row.';
 end
 $$;
-drop function pg_temp.lab_bill_create_0187_differs();
+drop function pg_temp.lab_bill_create_0182_differs();

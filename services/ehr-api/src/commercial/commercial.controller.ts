@@ -92,16 +92,16 @@ function searchText(query: QueryValues): string | null {
 
 const uuidPipe = () => new ParseUUIDPipe();
 
-/** 0188's payer command: a schema without it cannot take a payer (see createBill). */
+/** 0183's payer command: a schema without it cannot take a payer (see createBill). */
 export const PAYER_COMMAND = 'commercial.bill_payer_set(uuid,jsonb,bigint,text,text)';
 
 /**
- * 0189's helper for a lab work item as a bill's basis ({"patient": {"labWorkItemId"}}): a schema without it cannot
- * take one (see createBill). 0189 is applied after 0188, so it also stands for the payer command.
+ * 0184's helper for a lab work item as a bill's basis ({"patient": {"labWorkItemId"}}): a schema without it cannot
+ * take one (see createBill). 0184 is applied after 0183, so it also stands for the payer command.
  */
 export const WORK_ITEM_BASIS = 'commercial.work_item_bill_new(uuid,text,jsonb,jsonb,uuid,text,text)';
 
-/** Whether a request names something only a newer schema takes: a lab work item as its basis (0189), or a payer (0188). */
+/** Whether a request names something only a newer schema takes: a lab work item as its basis (0184), or a payer (0183). */
 function billCreateRequires(body: Body): string | undefined {
   if (body === null || typeof body !== 'object') return undefined;
   const patient = body.patient;
@@ -207,8 +207,8 @@ export class CommercialController {
 
   @Post('bills')
   async createBill(@Req() request: HidRequest, @Body() body: Body, @Headers('idempotency-key') key?: string) {
-    // A payer (0188) needs a schema with 0188: an older bill_create would make the bill and drop the payer. A lab work
-    // item as the basis (0189) needs 0189: an older bill_create would refuse the patient as malformed (400), so the
+    // A payer (0183) needs a schema with 0183: an older bill_create would make the bill and drop the payer. A lab work
+    // item as the basis (0184) needs 0184: an older bill_create would refuse the patient as malformed (400), so the
     // answer is 503 instead, before anything runs.
     const requires = billCreateRequires(body);
     const answer = await this.call<{ bill: Body; merged: boolean; replayed?: boolean }>(
@@ -317,7 +317,7 @@ export class CommercialController {
   }
 
   /**
-   * 0188 (billing 2c): who pays the bill. The body is the payer, {"kind": "patient"}, {"kind": "referring_facility"}
+   * 0183 (billing 2c): who pays the bill. The body is the payer, {"kind": "patient"}, {"kind": "referring_facility"}
    * (the route of the bill's referred test names the facility; facilityId, if sent, must match) or {"kind": "hmo",
    * "hmoId", "reference"} (one of this facility's active HMOs), with expectedVersion. Only while nothing is paid
    * (409 PAYER_LOCKED). Answers the bill, which names the payer.

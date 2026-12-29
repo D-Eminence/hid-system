@@ -1,26 +1,26 @@
--- 0188 Billing 2c, the payer: a bill names who pays it, the patient (as
+-- 0183 Billing 2c, the payer: a bill names who pays it, the patient (as
 -- every bill does today), the referring facility or an HMO (lane D, Ola).
 -- Built on the owner's answers of 4 December 2026 (#258 7425928204, answer
 -- 1: "Yes cause its mostly likely to be bill separate, we must make room for
 -- both": the performing lab bills the patient separately, and the payer can
 -- also be the referring hospital or an HMO; answer 2: "Per test"; answer 6,
--- the referral-open rule, is 0189's), the coordinator's notes there ("New
+-- the referral-open rule, is 0184's), the coordinator's notes there ("New
 -- for 2c: a payer (the patient, or the referring facility or an HMO).
 -- Propose the smallest model change"), Ola's re-sizing (7426134847, item 4,
 -- "0188, the payer") and the coordinator's go of 7 December 2026
 -- (7480712086: "Billing 0186-0192: go, in your order"). Written on
 -- staging-novu-ci-20261005 at d4879bb9 (0001-0169 live after release J-3's
--- deploy); 0186 and 0187 (#419, #420) come before it in Ola's order. 0186
--- touches nothing 0188 reads or replaces. 0187 must be applied first: it pins
+-- deploy); 0181 and 0182 (#419, #420) come before it in Ola's order. 0181
+-- touches nothing 0183 reads or replaces. 0182 must be applied first: it pins
 -- commercial.bill_create at 0159's body and refuses any other function that
--- names billing.bill.create, and 0188 replaces bill_create and adds a payer
--- command that names the code, so 0187 run after 0188 refuses, nothing
--- applied. 0187's suite, which runs 0187 as written, therefore puts 0188's
+-- names billing.bill.create, and 0183 replaces bill_create and adds a payer
+-- command that names the code, so 0182 run after 0183 refuses, nothing
+-- applied. 0182's suite, which runs 0182 as written, therefore puts 0183's
 -- two bodies back as 0159 made them and drops its two functions first (this
 -- branch carries #419 and #420 merged, so its build is the release order,
--- 0186, 0187, 0188, as staging's will be once both land). The number is
--- provisional, a booking in the free run after 0185 (#258); the file takes the
--- next free number when it ships. No body this file makes, replaces or pins
+-- 0181, 0182, 0183, as staging's will be once both land). It was booked
+-- as 0188 (#258); in the one billing release 0186-0189 became 0181-0184
+-- (quotes keep the old numbers). No body this file makes, replaces or pins
 -- names a migration number, so renumbering leaves every md5. The declaration
 -- is signed separately.
 --
@@ -68,10 +68,10 @@
 --    facility of the route (ehr.order_routes, 0086) of the bill's live lab
 --    lines, the route that sent the test here (its receiving facility is the
 --    bill's). A bill with no such line, or lines from two referrers, is
---    refused HB409 PAYER_NOT_REFERRED. Until 0189 bills referred tests
+--    refused HB409 PAYER_NOT_REFERRED. Until 0184 bills referred tests
 --    (hook_lab_work_item returns early on order_route_id, 0162), no bill has
 --    such a line, so the referring facility is refused everywhere; it opens
---    with 0189, which needs no change here. The HMO must be one of the bill's
+--    with 0184, which needs no change here. The HMO must be one of the bill's
 --    facility's active HMOs, else HB404 HMO_NOT_FOUND. A void bill: HB409
 --    BILL_VOID. The same payer again writes nothing. Called with merging
 --    (bill_create adding lines to a visit's open bill), any other payer is
@@ -100,7 +100,7 @@
 --    returns jsonb, for POST /commercial/bills/:billId/payer: the caller
 --    holds billing.bill.create at the session facility (commercial.caller,
 --    as for making a bill: the front desk, cashiers, pharmacists, billing
---    officers, and the lab after 0187), the idempotency key replays
+--    officers, and the lab after 0182), the idempotency key replays
 --    (command bill.payer-set), the bill is this facility's and locked
 --    (commercial.bill_lock: HB404 BILL_NOT_FOUND, HB412 VERSION_CONFLICT),
 --    then P2; it answers the bill (commercial.bill_json). SECURITY DEFINER,
@@ -122,7 +122,7 @@
 --    change its payer: P2 runs with merging, so the same payer goes on and
 --    any other is HB409 PAYER_DIFFERS, nothing added (the whole request
 --    fails); POST .../payer is the one way to change it.
--- P4 and P5 are made as 0157 makes its role functions and 0186 its two
+-- P4 and P5 are made as 0157 makes its role functions and 0181 its two
 -- bodies: each body is recreated from its current definition
 -- (pg_get_functiondef) with one insertion and nothing else, each md5 pinned
 -- before and after. CREATE OR REPLACE keeps each function's owner and ACL
@@ -145,21 +145,21 @@
 -- parses its body) and bill_create (it declares ehr.visit_queue%ROWTYPE)
 -- open when they are made. P2 and P3 declare no %ROWTYPE, %TYPE or
 -- table-typed variable, so making them opens no table. A missing table is
--- refused before the attempt ("0188: 0158 and 0159 must be applied first").
+-- refused before the attempt ("0183: 0158 and 0159 must be applied first").
 -- A busy table fails the attempt at once and its subtransaction gives back
 -- what it took. The attempt is made 50 times, 100 ms apart (about 5
--- seconds), then 55P03 "0188: ... stayed busy for 5 seconds; nothing
+-- seconds), then 55P03 "0183: ... stayed busy for 5 seconds; nothing
 -- applied; run the release again at a quieter time". When this transaction
 -- already holds an earlier migration's locks that stop other sessions (the
 -- runner's dry run of every pending file), one attempt and no sleep: 55P03
--- "0188: ... so it does not wait; nothing applied; ...". Both are the
+-- "0183: ... so it does not wait; nothing applied; ...". Both are the
 -- runner's busy refusal, so a dry run rolls back and tries again
 -- (dry-run-attempts.mjs). ACCESS EXCLUSIVE conflicts with every lock, so
 -- commercial.bills is busy while any other transaction that has read or
 -- written a bill is still open: an open transaction that read one bill
 -- holds the file off until it ends, and then the file holds every billing
 -- command off for its own few milliseconds.
--- What waits while 0188 holds its locks: everything that reads or writes
+-- What waits while 0183 holds its locks: everything that reads or writes
 -- commercial.bills: every billing route (bills, payments, receipts, the
 -- outstanding and HMO lists, end of day where it reads bills), pharmacy-api's
 -- counter sales and its work list's bill badges, and 0162's hooks, which
@@ -169,7 +169,7 @@
 -- never fail for it); writes to identity.facilities and
 -- commercial.facility_hmos (facility changes, Payment setup's save); and DDL
 -- on the five tables read. Every other read and write goes on.
--- Measured on throwaway PostgreSQL 16 with 0001-0169, 0186 and 0187 applied
+-- Measured on throwaway PostgreSQL 16 with 0001-0169, 0181 and 0182 applied
 -- (the state it ships on; fictional data), ten runs with a superuser applier
 -- and ten with a NOSUPERUSER NOBYPASSRLS applier, each on a fresh copy: the
 -- whole file, from its first statement to commit (the hold is that less the
@@ -180,7 +180,7 @@
 -- session's open transaction that had read a bill, the file stopped with the
 -- 5-second refusal after 4.96-4.97 s (both kinds), and with an earlier lock
 -- held in its own transaction at once (2 ms), nothing applied. With
--- 0188's transaction open, a read of commercial.bills, a write of
+-- 0183's transaction open, a read of commercial.bills, a write of
 -- identity.facilities or commercial.facility_hmos and ACCESS EXCLUSIVE on
 -- commercial.bill_lines waited (55P03 under a 200 ms lock_timeout); reads of
 -- identity.facilities and commercial.facility_hmos, ROW EXCLUSIVE on the
@@ -212,7 +212,7 @@
 -- commercial.work_item_bills, unchanged), and lab-api does not call
 -- billing. An old ehr-api image has no payer route, so nobody can name a
 -- payer until the new image runs; the new image's POST .../payer on a schema
--- without 0188 answers 503 BILLING_UNAVAILABLE (the function is missing), and
+-- without 0183 answers 503 BILLING_UNAVAILABLE (the function is missing), and
 -- its POST /commercial/bills with a payer is refused 503 before the bill is
 -- made (the image checks for commercial.bill_payer_set in the same
 -- transaction), so a payer is never silently dropped by an old body. The
@@ -225,7 +225,7 @@
 --   lock table identity.facilities, commercial.facility_hmos in share row exclusive mode nowait;
 --   lock table commercial.bill_lines, commercial.payments, commercial.hmo_covers, identity.patients, ehr.visit_queue
 --     in access share mode nowait;
---   do $undo0188$
+--   do $undo0183$
 --   declare
 --     json_fragment constant text := $fragment$'payer', jsonb_build_object('kind', bill.payer_kind,
 --         'facility', (select jsonb_build_object('id', payer_facility.id, 'name', payer_facility.name)
@@ -246,56 +246,56 @@
 --          is distinct from '46b9c6cb4f4bb67c4cfdae60ac6b0786'
 --        or (select md5(prosrc) from pg_proc where oid = 'commercial.bill_create(jsonb,text,text)'::regprocedure)
 --          is distinct from '665dc20070909425d73c65a2825e46b2' then
---       raise exception using errcode = '55000', message = 'undo 0188: a body is not as 0159 made it; nothing changed';
+--       raise exception using errcode = '55000', message = 'undo 0183: a body is not as 0159 made it; nothing changed';
 --     end if;
 --     drop function commercial.bill_payer_set(uuid, jsonb, bigint, text, text);
 --     drop function commercial.bill_payer_put(uuid, jsonb, uuid, boolean);
 --     alter table commercial.bills drop column payer_kind, drop column payer_facility_id, drop column payer_hmo_id,
 --       drop column payer_hmo_reference;
 --   end
---   $undo0188$;
+--   $undo0183$;
 --   commit;
 -- Dropping a column drops its constraints and keys with it and rewrites no
 -- row. Both bodies are then 0159's byte for byte (owner and grants kept),
--- and every bill answers as before 0188. The payers named since are lost
+-- and every bill answers as before 0183. The payers named since are lost
 -- with the columns; their audit rows (commercial.bill.payer-set) stay and
 -- name each change, so a payer can be put back by hand after a re-apply. A
 -- new ehr-api image's payer route then answers 503 BILLING_UNAVAILABLE. Take
--- 0188's block out of runtime-grants.sql in the same change, before the next
+-- 0183's block out of runtime-grants.sql in the same change, before the next
 -- role bootstrap: with the two functions dropped, its grant stops the
--- bootstrap with 42883 (as for 0169's line). The ledger row stays; to apply 0188 again, remove the ledger row in the same
+-- bootstrap with 42883 (as for 0169's line). The ledger row stays; to apply 0183 again, remove the ledger row in the same
 -- transaction (delete from migration.schema_migrations where version =
--- '0188_billing_payer.sql'), and the runner lists it pending. If a later
--- file replaced either body after 0188 (0189 replaces bill_create), its undo
+-- '0183_billing_payer.sql'), and the runner lists it pending. If a later
+-- file replaced either body after 0183 (0184 replaces bill_create), its undo
 -- runs first: this undo then refuses, nothing changed. Roll ehr-api back to
 -- an image without the payer route only after the undo is not needed, or
 -- before it (the old image never sends a payer).
 --
--- Release: 0188 after 0186 and 0187 (Ola's order), on its own or with 0189
+-- Release: 0183 after 0181 and 0182 (Ola's order), on its own or with 0184
 -- (the referred-test functions, which make the referring facility usable).
 -- Run it at a quiet time: ACCESS EXCLUSIVE on commercial.bills holds every
 -- billing command for its few milliseconds, and an open transaction on bills
 -- (a long report) makes it refuse after 5 seconds (run it again). ehr-api's
 -- image with the payer route rides with it or after it; the website's payer
--- choice after both. runtime-grants.sql's 0188 block (the same grant and
+-- choice after both. runtime-grants.sql's 0183 block (the same grant and
 -- revokes as step 3) is signed with the file; a role bootstrap with it runs
--- only after 0188 is applied (before, its grant stops the bootstrap with
+-- only after 0183 is applied (before, its grant stops the bootstrap with
 -- 42883, the function missing).
 -- One other booked file also changes commercial.bills and replaces
 -- commercial.bill_json: ADT-1's admission charges (the inpatient sprint's
 -- 0172_inpatient_admission_charges.sql, numbered at integration), which adds
 -- admission_id and credit_kobo and restates the whole of bill_json, pinned
 -- at an earlier BILL-1 body. Whichever of the two ships second re-reads the
--- other and re-pins: if ADT-1 ships first, 0188 stops at precondition d,
+-- other and re-pins: if ADT-1 ships first, 0183 stops at precondition d,
 -- nothing applied, and its insertion and pins are checked against ADT-1's
--- body; if 0188 ships first, ADT-1's bill_json keeps 0188's "payer" (or the
+-- body; if 0183 ships first, ADT-1's bill_json keeps 0183's "payer" (or the
 -- bill answers lose it) and its CHECK list keeps bills_payer_ck.
 --
 -- RENUMBERING (one pass, every place the number appears; no number is in any
 -- body this file makes, replaces or pins, so every md5 stays; the file's
--- sha256 changes): the file name; in this file "0188: " at the start of
+-- sha256 changes): the file name; in this file "0183: " at the start of
 -- every message (both busy refusals included), the transaction marks
--- (hid.m0188_*), the two helpers' names, the comments on the new functions
+-- (hid.m0183_*), the two helpers' names, the comments on the new functions
 -- and the undo's names; release/config/components.json,
 -- scripts/verify-migration-ledger.mjs and
 -- release/test/staging-migration-ledger.test.mjs;
@@ -303,29 +303,29 @@
 -- billing-payer-one-transaction.test.mjs (both find the file by its name's
 -- ending and read the number from it); the suite
 -- services/ehr-api/database/tests/billing-payer.integration.sql (its \ir path
--- and every expected text naming 0188); 0187's suite
+-- and every expected text naming 0183); 0182's suite
 -- lab-bill-create.integration.sql (the comments and message of its
--- before_0187, which puts 0188's bodies back); runtime-grants.sql's and
+-- before_0182, which puts 0183's bodies back); runtime-grants.sql's and
 -- runtime-roles.integration.sql's comments; ehr-api's comments; and the docs
 -- (INTERFACE_CONTRACT.md BILL-1, EHR_PLANNED_CONTRACT.md BILL-1,
--- MIGRATION_RUNBOOK.md "Before 0188").
+-- MIGRATION_RUNBOOK.md "Before 0183").
 --
 -- 0. The locks (above), and three marks for this transaction only: that it
---    holds them (hid.m0188_locked), commercial.bills' file
---    (hid.m0188_bills_file, pg_relation_filenode) and the bill rows it has
---    written so far (hid.m0188_bills_writes, pg_stat_xact_user_tables).
+--    holds them (hid.m0183_locked), commercial.bills' file
+--    (hid.m0183_bills_file, pg_relation_filenode) and the bill rows it has
+--    written so far (hid.m0183_bills_writes, pg_stat_xact_user_tables).
 -- 1. Preconditions (55000, or 42501 for the applier; nothing applied):
 --    a. inside one transaction (the mark; under plain psql -f each statement
---       commits on its own and the mark is gone: "0188: runs only inside one
+--       commits on its own and the mark is gone: "0183: runs only inside one
 --       transaction ..."; with ON_ERROR_STOP psql stops there; without it
 --       psql goes on, steps 2, 3 and 4 check the mark again and refuse with
 --       the same words, and step 5 finds the columns missing, so either way
 --       nothing outside the session's pg_temp is made or changed);
 --    b. 0086, 0158, 0159 and 0160 applied;
---    c. not applied yet: "0188: already applied" only when every comparison
+--    c. not applied yet: "0183: already applied" only when every comparison
 --       of the helper below holds (the columns, the CHECK and keys, the four
 --       bodies with their owner, language, volatility, SECURITY DEFINER,
---       search_path and grants); any other state with a part of 0188: "not
+--       search_path and grants); any other state with a part of 0183: "not
 --       in the reviewed state";
 --    d. by md5 of pg_proc.prosrc: the two bodies replaced (0159's bill_json
 --       46b9c6cb4f4bb67c4cfdae60ac6b0786 and bill_create
@@ -351,9 +351,9 @@
 --    g. the applier is the owner of schema commercial and of
 --       commercial.bills (42501).
 -- Step 5's comparisons are two helpers, made after step 0 for this
--- transaction (pg_temp, dropped at the end, as 0165 and 0186 make theirs):
--- pg_temp.billing_payer_0188_differs() names what differs from what 0188
--- leaves, or answers null (1c asks it too); pg_temp.billing_payer_0188_rest()
+-- transaction (pg_temp, dropped at the end, as 0165 and 0181 make theirs):
+-- pg_temp.billing_payer_0183_differs() names what differs from what 0183
+-- leaves, or answers null (1c asks it too); pg_temp.billing_payer_0183_rest()
 -- is a digest of the rest of schema commercial (1 keeps it). Both read the
 -- system catalogue only (stored expression trees as text, never printed).
 -- 2. P1, the one ALTER TABLE, in a block that checks the mark first.
@@ -384,7 +384,7 @@ begin
      or to_regclass('commercial.bill_lines') is null or to_regclass('commercial.payments') is null
      or to_regclass('commercial.hmo_covers') is null or to_regclass('identity.facilities') is null
      or to_regclass('identity.patients') is null or to_regclass('ehr.visit_queue') is null then
-    raise exception using errcode = '55000', message = '0188: 0158 and 0159 must be applied first; nothing applied';
+    raise exception using errcode = '55000', message = '0183: 0158 and 0159 must be applied first; nothing applied';
   end if;
   loop
     attempt := attempt + 1;
@@ -400,14 +400,14 @@ begin
       -- Both endings are the runner's busy refusal (dry-run-attempts.mjs), so a dry run tries again.
       if holding then
         raise exception using errcode = '55P03',
-          message = '0188: commercial.bills, a table its new keys reference (identity.facilities, '
+          message = '0183: commercial.bills, a table its new keys reference (identity.facilities, '
             || 'commercial.facility_hmos) or a table the bill answer reads (bill lines, payments, HMO covers, patients, '
             || 'the waiting list) is busy, and this transaction already holds an earlier migration''s locks, so it does '
             || 'not wait; nothing applied; run the release again at a quieter time';
       end if;
       if attempt >= 50 then
         raise exception using errcode = '55P03',
-          message = '0188: commercial.bills, a table its new keys reference (identity.facilities, '
+          message = '0183: commercial.bills, a table its new keys reference (identity.facilities, '
             || 'commercial.facility_hmos) or a table the bill answer reads (bill lines, payments, HMO covers, patients, '
             || 'the waiting list) stayed busy for 5 seconds; nothing applied; run the release again at a quieter time';
       end if;
@@ -415,18 +415,18 @@ begin
     end;
   end loop;
   -- For this transaction only: the locks are held; the bills' file and the bill rows written so far (step 5 compares).
-  perform set_config('hid.m0188_locked', 'held', true);
-  perform set_config('hid.m0188_bills_file', pg_relation_filenode('commercial.bills'::regclass)::text, true);
-  perform set_config('hid.m0188_bills_writes',
+  perform set_config('hid.m0183_locked', 'held', true);
+  perform set_config('hid.m0183_bills_file', pg_relation_filenode('commercial.bills'::regclass)::text, true);
+  perform set_config('hid.m0183_bills_writes',
     coalesce((select (stats.n_tup_ins + stats.n_tup_upd + stats.n_tup_del)::text from pg_stat_xact_user_tables stats
                where stats.relid = 'commercial.bills'::regclass), '0'), true);
 end
 $locks$;
 
--- What differs from the state 0188 leaves, or null (precondition c answers "already applied" only when it answers null,
+-- What differs from the state 0183 leaves, or null (precondition c answers "already applied" only when it answers null,
 -- and step 5 asks it again after the file). It finds every part by name, so it answers for a state with a part
 -- missing, and reads the system catalogue only.
-create or replace function pg_temp.billing_payer_0188_differs()
+create or replace function pg_temp.billing_payer_0183_differs()
 returns text
 language plpgsql
 set search_path = pg_catalog, pg_temp
@@ -529,11 +529,11 @@ begin
 end
 $differs$;
 
--- The schema commercial as it is, but for what 0188 adds or replaces: every relation (kind, owner, ACL, row security),
+-- The schema commercial as it is, but for what 0183 adds or replaces: every relation (kind, owner, ACL, row security),
 -- column, default, constraint, index, trigger and policy, every function (body md5, language, volatility, SECURITY
 -- DEFINER, search_path, owner, ACL) and the schema's ACL. Step 1 keeps it; step 5 compares. Catalogue reads only
 -- (stored expression trees as text, never printed, so no table is opened).
-create or replace function pg_temp.billing_payer_0188_rest()
+create or replace function pg_temp.billing_payer_0183_rest()
 returns text
 language sql
 set search_path = pg_catalog, pg_temp
@@ -595,9 +595,9 @@ declare
   mismatch text;
 begin
   -- a. One transaction: step 0's mark is set for its transaction alone.
-  if coalesce(current_setting('hid.m0188_locked', true), '') <> 'held' then
+  if coalesce(current_setting('hid.m0183_locked', true), '') <> 'held' then
     raise exception using errcode = '55000',
-      message = '0188: runs only inside one transaction (the runner, or psql --single-transaction with ON_ERROR_STOP); '
+      message = '0183: runs only inside one transaction (the runner, or psql --single-transaction with ON_ERROR_STOP); '
         || 'nothing applied';
   end if;
   -- b. 0086's order routes, 0158's HMOs and 0159's bills and functions.
@@ -607,7 +607,7 @@ begin
      or to_regprocedure('commercial.bill_lock(uuid,uuid,bigint)') is null
      or to_regprocedure('commercial.receipt(uuid,uuid)') is null then
     raise exception using errcode = '55000',
-      message = '0188: 0086, 0158, 0159 and 0160 must be applied first; nothing applied';
+      message = '0183: 0086, 0158, 0159 and 0160 must be applied first; nothing applied';
   end if;
   -- c. Not applied yet.
   if exists (select 1 from pg_attribute attribute
@@ -622,13 +622,13 @@ begin
         = '6928d6d97b4ab265adc493077226ec53'
      or (select md5(proc.prosrc) from pg_proc proc where proc.oid = 'commercial.bill_create(jsonb,text,text)'::regprocedure)
         = '3182ca30ad2b806073d02d360222f3c6' then
-    mismatch := pg_temp.billing_payer_0188_differs();
+    mismatch := pg_temp.billing_payer_0183_differs();
     if mismatch is null then
-      raise exception using errcode = '55000', message = '0188: already applied';
+      raise exception using errcode = '55000', message = '0183: already applied';
     end if;
     raise exception using errcode = '55000',
-      message = '0188: a payer column, constraint or function, or a body as 0188 leaves it, is there, but not all of '
-        || '0188 (' || mismatch || '); not in the reviewed state; nothing applied';
+      message = '0183: a payer column, constraint or function, or a body as 0183 leaves it, is there, but not all of '
+        || '0183 (' || mismatch || '); not in the reviewed state; nothing applied';
   end if;
   -- d. What the file replaces, and what the payer and its answers rely on, by md5 (each as 0159 and 0160 made it).
   select string_agg(expected.signature, ', ' order by expected.signature) into mismatch
@@ -650,7 +650,7 @@ begin
          is distinct from expected.body_md5;
   if mismatch is not null then
     raise exception using errcode = '55000',
-      message = '0188: these functions are not the ones this file replaces or relies on: ' || mismatch
+      message = '0183: these functions are not the ones this file replaces or relies on: ' || mismatch
         || '; nothing applied';
   end if;
   -- e. The two replaced bodies' owner, settings and grants as 0159 (and runtime-grants.sql) leave them.
@@ -668,7 +668,7 @@ begin
                    and (proc.proowner <> owner_oid
                         or proc.proconfig is distinct from array['search_path=pg_catalog, pg_temp'])) then
     raise exception using errcode = '55000',
-      message = '0188: commercial.bill_json or commercial.bill_create is not owned or set as 0159 made them; nothing '
+      message = '0183: commercial.bill_json or commercial.bill_create is not owned or set as 0159 made them; nothing '
         || 'applied';
   end if;
   if exists (select 1 from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
@@ -679,7 +679,7 @@ begin
                      or proc.oid = 'commercial.bill_json(uuid)'::regprocedure
                      or pg_get_userbyid(acl.grantee) not in ('hid_ehr_runtime', 'hid_schema_test_runtime'))) then
     raise exception using errcode = '55000',
-      message = '0188: commercial.bill_json or commercial.bill_create is granted to another role than 0159 and '
+      message = '0183: commercial.bill_json or commercial.bill_create is granted to another role than 0159 and '
         || 'runtime-grants.sql grant it; nothing applied';
   end if;
   -- f. The tables and columns the new keys and the payer read, and the owner's right to read and reference them (the
@@ -710,7 +710,7 @@ begin
      or not has_table_privilege(owner_oid, 'identity.facilities', 'SELECT, REFERENCES')
      or not has_table_privilege(owner_oid, 'ehr.order_routes', 'SELECT') then
     raise exception using errcode = '55000',
-      message = format('0188: the bills, HMOs, facilities or order routes are not as 0086, 0158 and 0159 made them, or '
+      message = format('0183: the bills, HMOs, facilities or order routes are not as 0086, 0158 and 0159 made them, or '
         || '%s (the owner of schema commercial) may not read the facilities and order routes or reference the '
         || 'facilities; nothing applied', pg_get_userbyid(owner_oid));
   end if;
@@ -720,17 +720,17 @@ begin
      or owner_oid is distinct from (select relation.relowner from pg_class relation
                                      where relation.oid = 'commercial.bills'::regclass) then
     raise exception using errcode = '42501',
-      message = format('0188: apply 0188 as %s, the owner of schema commercial and of commercial.bills (the role that '
+      message = format('0183: apply 0183 as %s, the owner of schema commercial and of commercial.bills (the role that '
         || 'applied 0157-0162), not %s; nothing applied', pg_get_userbyid(owner_oid), current_user);
   end if;
   -- For step 5: the replaced functions' ACLs and the rest of schema commercial as they are now.
-  perform set_config('hid.m0188_acls',
+  perform set_config('hid.m0183_acls',
     (select string_agg(proc.oid::regprocedure::text || '=' || coalesce(proc.proacl::text, '-'), ' '
                        order by proc.oid::regprocedure::text)
        from pg_proc proc
       where proc.oid in ('commercial.bill_json(uuid)'::regprocedure,
                          'commercial.bill_create(jsonb,text,text)'::regprocedure)), true);
-  perform set_config('hid.m0188_rest', pg_temp.billing_payer_0188_rest(), true);
+  perform set_config('hid.m0183_rest', pg_temp.billing_payer_0183_rest(), true);
 end
 $$;
 
@@ -740,9 +740,9 @@ $$;
 -- first, so a run outside one transaction changes nothing here.
 do $p1$
 begin
-  if coalesce(current_setting('hid.m0188_locked', true), '') <> 'held' then
+  if coalesce(current_setting('hid.m0183_locked', true), '') <> 'held' then
     raise exception using errcode = '55000',
-      message = '0188: runs only inside one transaction (the runner, or psql --single-transaction with ON_ERROR_STOP); '
+      message = '0183: runs only inside one transaction (the runner, or psql --single-transaction with ON_ERROR_STOP); '
         || 'nothing applied';
   end if;
   execute $alter$
@@ -773,9 +773,9 @@ do $p2$
 declare
   runtime_role text;
 begin
-  if coalesce(current_setting('hid.m0188_locked', true), '') <> 'held' then
+  if coalesce(current_setting('hid.m0183_locked', true), '') <> 'held' then
     raise exception using errcode = '55000',
-      message = '0188: runs only inside one transaction (the runner, or psql --single-transaction with ON_ERROR_STOP); '
+      message = '0183: runs only inside one transaction (the runner, or psql --single-transaction with ON_ERROR_STOP); '
         || 'nothing applied';
   end if;
   execute $create$
@@ -908,14 +908,14 @@ $create$;
     end if;
   end loop;
   execute $comment$comment on function commercial.bill_payer_put(uuid, jsonb, uuid, boolean) is
-  '0188 (billing 2c, the payer; owner answer 1 of 4 December 2026): sets a locked bill''s payer: the patient, the referring facility (the ordering facility of the route of the bill''s referred lab test) or one of the facility''s active HMOs with the member''s reference. Refused once any payment (a waiver or a voided one too) is on the bill; an HMO cover does not lock it. With merging (bill_create adding lines to a visit''s open bill), any other payer is refused PAYER_DIFFERS. Audited as commercial.bill.payer-set. Owner only.'$comment$;
+  '0183 (billing 2c, the payer; owner answer 1 of 4 December 2026): sets a locked bill''s payer: the patient, the referring facility (the ordering facility of the route of the bill''s referred lab test) or one of the facility''s active HMOs with the member''s reference. Refused once any payment (a waiver or a voided one too) is on the bill; an HMO cover does not lock it. With merging (bill_create adding lines to a visit''s open bill), any other payer is refused PAYER_DIFFERS. Audited as commercial.bill.payer-set. Owner only.'$comment$;
   execute $comment$comment on function commercial.bill_payer_set(uuid, jsonb, bigint, text, text) is
-  '0188 (billing 2c, the payer): POST /commercial/bills/:billId/payer for a member with billing.bill.create at the bill''s facility; answers the bill.'$comment$;
+  '0183 (billing 2c, the payer): POST /commercial/bills/:billId/payer for a member with billing.bill.create at the bill''s facility; answers the bill.'$comment$;
 end
 $p2$;
 
 -- 4. P4 and P5: commercial.bill_json names the payer, and commercial.bill_create takes one. Each body is recreated
--- from its current definition with one insertion and nothing else (as 0157 makes its role functions and 0186 its two
+-- from its current definition with one insertion and nothing else (as 0157 makes its role functions and 0181 its two
 -- bodies), so its owner, ACL, language, volatility, SECURITY DEFINER and search_path stay as they are.
 do $$
 declare
@@ -939,9 +939,9 @@ $fragment$;
   source text;
   anchor text;
 begin
-  if coalesce(current_setting('hid.m0188_locked', true), '') <> 'held' then
+  if coalesce(current_setting('hid.m0183_locked', true), '') <> 'held' then
     raise exception using errcode = '55000',
-      message = '0188: runs only inside one transaction (the runner, or psql --single-transaction with ON_ERROR_STOP); '
+      message = '0183: runs only inside one transaction (the runner, or psql --single-transaction with ON_ERROR_STOP); '
         || 'nothing applied';
   end if;
   for entry in 1..2 loop
@@ -949,7 +949,7 @@ begin
     anchor := entries[entry][2];
     if (length(source) - length(replace(source, anchor, ''))) / length(anchor) <> 1 then
       raise exception using errcode = '55000',
-        message = '0188: ' || entries[entry][1] || ' does not read as 0159 made it; nothing applied';
+        message = '0183: ' || entries[entry][1] || ' does not read as 0159 made it; nothing applied';
     end if;
     execute replace(source, anchor,
       case when entry = 1 then json_fragment else create_fragment end || anchor);
@@ -961,16 +961,16 @@ $$;
 -- written; the replaced functions' ACLs as before; and the rest of schema commercial as before.
 do $$
 declare
-  mismatch text := pg_temp.billing_payer_0188_differs();
+  mismatch text := pg_temp.billing_payer_0183_differs();
 begin
   if mismatch is not null then
-    raise exception using errcode = '55000', message = '0188: not as this file makes them: ' || mismatch;
+    raise exception using errcode = '55000', message = '0183: not as this file makes them: ' || mismatch;
   end if;
-  if pg_relation_filenode('commercial.bills'::regclass)::text is distinct from current_setting('hid.m0188_bills_file', true)
+  if pg_relation_filenode('commercial.bills'::regclass)::text is distinct from current_setting('hid.m0183_bills_file', true)
      or coalesce((select (stats.n_tup_ins + stats.n_tup_upd + stats.n_tup_del)::text from pg_stat_xact_user_tables stats
                    where stats.relid = 'commercial.bills'::regclass), '0')
-        is distinct from current_setting('hid.m0188_bills_writes', true) then
-    raise exception using errcode = '55000', message = '0188: commercial.bills was rewritten or a bill written; it must '
+        is distinct from current_setting('hid.m0183_bills_writes', true) then
+    raise exception using errcode = '55000', message = '0183: commercial.bills was rewritten or a bill written; it must '
       || 'be neither';
   end if;
   if (select string_agg(proc.oid::regprocedure::text || '=' || coalesce(proc.proacl::text, '-'), ' '
@@ -978,15 +978,15 @@ begin
         from pg_proc proc
        where proc.oid in ('commercial.bill_json(uuid)'::regprocedure,
                           'commercial.bill_create(jsonb,text,text)'::regprocedure))
-     is distinct from current_setting('hid.m0188_acls', true) then
-    raise exception using errcode = '55000', message = '0188: the grants of a replaced function changed';
+     is distinct from current_setting('hid.m0183_acls', true) then
+    raise exception using errcode = '55000', message = '0183: the grants of a replaced function changed';
   end if;
-  if pg_temp.billing_payer_0188_rest() is distinct from current_setting('hid.m0188_rest', true) then
-    raise exception using errcode = '55000', message = '0188: something else in schema commercial changed';
+  if pg_temp.billing_payer_0183_rest() is distinct from current_setting('hid.m0183_rest', true) then
+    raise exception using errcode = '55000', message = '0183: something else in schema commercial changed';
   end if;
-  raise notice using message = '0188: every bill''s payer is the patient, as before; a member with billing.bill.create '
+  raise notice using message = '0183: every bill''s payer is the patient, as before; a member with billing.bill.create '
     || 'may name the referring facility or an HMO while nothing is paid, and the bill and its receipt name the payer.';
 end
 $$;
-drop function pg_temp.billing_payer_0188_differs();
-drop function pg_temp.billing_payer_0188_rest();
+drop function pg_temp.billing_payer_0183_differs();
+drop function pg_temp.billing_payer_0183_rest();

@@ -2425,8 +2425,8 @@ revoke all on function identity.patient_record_ids(uuid),
   identity.record_merge_source_held(uuid),
   identity.record_merge_target_deletion_pending(uuid) from public;
 
--- The payer of a bill (0188, billing 2c: owner answer 1 of 4 December 2026,
--- hid-system#258), exactly as 0188 grants and revokes them: setting a bill's
+-- The payer of a bill (0183, billing 2c: owner answer 1 of 4 December 2026,
+-- hid-system#258), exactly as 0183 grants and revokes them: setting a bill's
 -- payer (POST /commercial/bills/:billId/payer) to the EHR runtime and the
 -- schema test runtime, as every other bill command; no runtime executes the
 -- helper commercial.bill_payer_put, which the payer command and bill_create
