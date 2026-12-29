@@ -623,8 +623,9 @@ execute.
 0179 (a port of #387's 0111, which replaced #154 on 3 December 2026; the clinical owner's design note on
 hid-system#258, 7214807340) lets a facility administrator switch "One-person lab" on for their facility with a typed
 reason; while it is on, the person who entered a Lab result version may check it themselves, with `selfCheck` and a
-reason. Two-person checking stays the default. On Amazon RDS it also switches it on at the sealed demo's Demo
-Laboratory, and nowhere else (owner decision of 3 November 2026); QA Hospital stays off until its QA Facility Admin
+reason, and release it. Two-person checking stays the default. Once the switch is off again, the person who entered and
+checked a version themselves can no longer release it; someone else who may release does (below). On Amazon RDS it also
+switches it on at the sealed demo's Demo Laboratory, and nowhere else (owner decision of 3 November 2026); QA Hospital stays off until its QA Facility Admin
 switches it. Not every staff view says yet that one person entered and checked a result; the contract's section "0179."
 names those that do not. It ships in release 6, after release 3 (0173-0176), release 4 (0177), then 0178, and in one
 release with 0180; then lab-api, ehr-api and identity-api. 0155-0177 change nothing 0179 pins or locks (measured on
@@ -644,10 +645,13 @@ plain `psql -f` it refuses before any lock.
 
 **Acceptance at QA Hospital** (the owner's rule of 2 December 2026: the QA tenant is a real facility). QA Hospital is
 not switched on by 0179. With the QA logins: the QA Facility Admin switches One-person lab on with a typed reason, the
-QA Lab Scientist self-checks a version they entered with a reason, a doctor (the QA Clinician) sees "checked by the
-same person" and no reason, and the QA Facility Admin switches it off again. The QA logins are created
-`pending_reset` (0123) and can do this only after their first password reset. `lab-one-person-demo` (section 6)
-proves the same flow at the database, through the services' runtime roles.
+QA Lab Scientist self-checks a version they entered with a reason and releases it, a doctor (the QA Clinician) sees
+"checked by the same person" and no reason, and the QA Facility Admin switches it off again. Release every self-checked
+version first: QA Hospital has one QA Lab Scientist, so one left unreleased waits until the switch is on again. To see
+the refusal itself, leave one: after the switch-off its release answers 409 `LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED`;
+switch on, release it, switch off. The QA logins are created `pending_reset` (0123) and can do this only after their
+first password reset. `lab-one-person-demo` (section 6) proves the same flow at the database, through the services'
+runtime roles.
 
 **Before signing (the owner's pre-sign check).** On production, as the owner of schema `identity`, run the install's
 own refusal test, which 0179's header (section 7) gives word for word (`demo_laboratory_ready`). It must answer true.
@@ -684,11 +688,22 @@ facility was switched before:
   the new one) checks under SERIALIZABLE: its waiting check fails 40001 when the switch-on commits, and its retry sees
   the switch on (case 5).
 
+**What switching off does to results already self-checked.** Nothing is unchecked or taken back: a released result stays
+released, and a self-checked version keeps its check, its reason and its mark. A version that was self-checked and not
+released can no longer be released by the person who entered and checked it: lab-api answers them 409
+`LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED`. Anyone else at the facility who may release does it, without a new check (a
+version is checked once). Until then the result stays unreleased, in no released view and not shown to the patient. A
+place with nobody else who may release releases what it means to before it switches off, or switches on again. A
+switch-off waits for such a release in flight, and a release that meets a committed switch-off is refused
+(`lab-one-person-race-checks.mjs` cases 7 and 8). Versions checked by a second person are not affected.
+
 **The undo.** Switch One-person lab off with the setter (a facility administrator, through the new identity-api). The
-tables, rows and columns stay, and every image still reads self-checked versions. Until the new identity-api is live
-there is no route to the setter; then no undo is needed, because today's lab-api answers its 409
-(`LAB_RESULT_VERIFIER_NOT_INDEPENDENT`) with the switch on or off, never a 500. If an undo is needed in that window,
-it is an owner-signed call, by hand, not in the ledger.
+tables, rows and columns stay, and every image still reads self-checked versions; those not released then need someone
+else to release them (above). Today's lab-api does not know that refusal: after a rollback to it with the switch off,
+the self-checker's own release answers 500 and releases nothing, and a second person's works. Until the new identity-api
+is live there is no route to the setter; then no undo is needed, because today's lab-api answers its 409
+(`LAB_RESULT_VERIFIER_NOT_INDEPENDENT`) with the switch on or off, never a 500. If an undo is needed in that window, it
+is an owner-signed call, by hand, not in the ledger.
 
 ## Before 0180: "Discussed with the patient" (pre-sign count, the hold, the undo)
 
