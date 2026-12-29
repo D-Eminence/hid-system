@@ -159,7 +159,7 @@ const SIDE_CHAIN: readonly (readonly [string, string])[] = [
  * brands of the national register and the medicines with two official names
  * are in medicine-names.ts and are read in the same places.
  */
-const ALIASES: Readonly<Record<string, string>> = {
+export const ALIASES: Readonly<Record<string, string>> = {
   'flagyl': 'metronidazole',
   'coartem': 'artemether lumefantrine',
   'camoquin': 'amodiaquine',
