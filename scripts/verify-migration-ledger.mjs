@@ -212,7 +212,7 @@ const acceptedMigrations = new Map([
   ['0179_lab_one_person_check.sql', '6975d56a92fc255336ae3aa3714dc1f9d7b51fd1031483b75e6da5aa32b13ac9'],
   // "Discussed with the patient" (owner decisions Q24, Q28, Q31), booked as 0179 and renumbered 0180 for release 6 (#258,
   // 28 December 2026), unsigned.
-  ['0180_lab_result_discussions.sql', '7509b6306d1ca5b9dc82fdc07c979bbfda5d2666aa37784e3a28b020a8372125'],
+  ['0180_lab_result_discussions.sql', '057f35144ad1cfa0a229fe072c6e29026a9d4cb4dd7acac7da9569aa05e34856'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

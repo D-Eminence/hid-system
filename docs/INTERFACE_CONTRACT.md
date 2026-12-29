@@ -17335,6 +17335,16 @@ call S2):
   still sees the result on the order's screen and can speak with the
   patient about it from there. A mark sent from the ordering facility by
   its id and version releases it like any other, but no screen sends one.
+- Another limit: a route reports a version entered in error only if it
+  reported that version released. When a routed result's correction is entered
+  in error before it is released, the ordering facility is not told: its list
+  and its marks still answer "discussed" and `visibleToPatient` `true`, while
+  the patient's chat no longer uses the result. The performing facility
+  answers 409 `RESULT_ENTERED_IN_ERROR` and lists no such row. The patient is
+  shown nothing more. No command does this today: a wrong-patient report,
+  which voids an unreleased version too, reports every released version of the
+  route in error itself. A later command that enters an unreleased version in
+  error must report it back through the route.
 - `critical` is the flag the laboratory person picked when they recorded the
   result (`abnormalFlag` `critical_candidate`). Nothing compares the value
   with a limit, so a critical value recorded with another flag is not held

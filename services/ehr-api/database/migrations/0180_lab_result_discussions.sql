@@ -790,6 +790,18 @@
 --   Everything else that can hold a routed result (its test, its flag, its
 --   value text, unit and reference range, at any released version) is read
 --   at the ordering facility, and the result is offered there.
+-- - A route reports a version entered in error only if it reported that
+--   version released (0086's lab.return_order_route_invalidation). So when a
+--   routed result's correction is entered in error before it is released, the
+--   ordering facility is not told: its list and its marks still say discussed
+--   and finished_visit true, while the patient's chat no longer uses the
+--   result. The performing facility knows (RESULT_ENTERED_IN_ERROR, and no
+--   row in its list), and the patient is shown nothing more. The
+--   wrong-patient commands (0088, 0090) void an unreleased version too, but
+--   report every released version of the route in error themselves. No other
+--   command enters one in error today, only the Lab runtime's insert right on
+--   lab.result_invalidations allows it: a later command that does must report
+--   it back through the route.
 -- - A corrected result whose earlier released version was held stays held
 --   until the correction is marked (D-B), even when it was the earlier
 --   version's flag or text that was wrong: a clinician decides, nothing here
