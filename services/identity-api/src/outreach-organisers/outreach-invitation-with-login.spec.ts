@@ -181,6 +181,8 @@ describe('POST identity/outreach-invitations/accept/with-login', () => {
     h.tokens.isStaffLogin.mockRejectedValueOnce(fault);
     expect(await h.refusal()).toBe(fault);
     expect(h.invitations.acceptForAccount).not.toHaveBeenCalled();
+    // A failed sign-in has its row, as at the sign-in, and a fault is no wrong password.
+    expect(h.steps).toEqual(['turnstile', 'network', 'password', 'failure-row']);
   });
 
   it('gives no cookie when the session cannot be opened after accepting', async () => {

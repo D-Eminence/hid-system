@@ -115,14 +115,14 @@ count together for the person. The lock lasts 15 minutes from the try that made
 it: a try made meanwhile, right or wrong, is refused and does not change it.
 Made with another of the patient's names, it counts for that name, which so
 gets a lock of its own at its fifth. So five wrong tries with any one of a
-patient's names, by whoever made them, lock sign-in with all of them; if the
-patient signed in with another name in between, only that name. A
-completed reset, and a staff member's own password change, clear the account's
-lockouts, a patient's own among them: the email's, the Health ID's, and the
-phone's when sign-up or the NIN route stored it and it can still be read (any
-other phone's ends by itself). Production sends no SMS: a reset started with a phone
-sends the code to the account's verified email (`email_verified_at` set) only;
-an account without a verified email gets nothing and the answer stays the same.
+patient's names, by whoever made them, lock sign-in with all of them, or with
+that one name only if the patient signed in with another in between. A completed
+reset, and a staff member's own password change, clear the account's lockouts, a
+patient's own among them: the email's, the Health ID's, and the phone's when
+sign-up or the NIN route stored it and it can still be read (any other phone's
+ends by itself). Production sends no SMS: a reset started with a phone sends the
+code to the account's verified email (`email_verified_at` set) only; an account
+without a verified email gets nothing and the answer stays the same.
 A reset started with an email or a Health ID is unchanged. Without
 `CONTACT_LOOKUP_HMAC_KEY_B64`, a phone sign-in or reset answers 503
 `CONTACT_LOOKUP_UNAVAILABLE`. Suspension (above) applies by phone too.
@@ -4425,9 +4425,10 @@ POST /api/v1/identity/outreach-team/:membershipId/remove   # outreach.campaign.w
   see that list. Nobody else is put into it, also when the organiser is the one
   who once created it. The person's own admin places become `enumerator`
   places, so they do not come back as an admin. One exception: somebody who is
-  made an admin of a campaign that is closed or past its end date and that they
-  had no place in, in the same moment their access ends, keeps that place. It
-  lets them manage nothing: a volunteer does not hold `outreach.campaign.write`.
+  made an admin of a campaign they had no place in (as a rule one that is closed
+  or past its end date), in the same moment their access ends, keeps that place.
+  It lets them manage nothing: a volunteer does not hold
+  `outreach.campaign.write`.
 - **Coming back.** They can be invited again. They already have a login
   (`accountCase: "existing"`; the route that sets a password answers 409
   `OUTREACH_INVITATION_SIGN_IN_REQUIRED`), so they accept with it: in one
@@ -4488,7 +4489,8 @@ POST /api/v1/identity/outreach-invitations/accept/with-login   # signed out, Tur
   the invitation, and the invitation is not touched. Wrong tries are answered,
   counted and locked as at `POST /api/v1/auth/login`, in the same count. A
   login that is not a staff login gets the same answer with its right password,
-  and the invitation stays as it was then too: a wrong link is not counted on it.
+  and the invitation stays as it was, unless the link is that person's own
+  invitation still waiting (403 or 409, in the table).
 - **After the right password** an invitation that cannot be accepted gives its
   own answer and no session. It is not a failed sign-in; an audit row names the
   account (below).
@@ -4505,10 +4507,14 @@ POST /api/v1/identity/outreach-invitations/accept/with-login   # signed out, Tur
 | 410 | `OUTREACH_INVITATION_EXPIRED` | expired or cancelled; pausing a group cancels its invitations |
 | 423 | `OUTREACH_ORGANISER_SUSPENDED` | the group is paused |
 | 403, 409 | `OUTREACH_INVITATION_NOT_ELIGIBLE`, `OUTREACH_INVITATION_PATIENT_LOGIN` | the person's own invitation, but this login cannot join a group |
-| 403 | `PRODUCT_NOT_AUTHORISED` | accepted, but the group's place itself is switched off, so there is no session |
+| 403 | `PRODUCT_NOT_AUTHORISED` | accepted, but the group's place itself is switched off and the person has no other that opens Outreach: no session |
 
-- If the session cannot be opened after accepting (5xx, or the last row above),
-  the person is in the group. The same request again answers 409
+- After that 403 the person is in the group, but the ordinary sign-in answers
+  the same until the group's place is switched on again: say so, and don't offer
+  the sign-in. Somebody whom another place lets into Outreach, or who works
+  nowhere, gets 200 and a session without this group.
+- If the session cannot be opened after accepting (5xx), the person is in the
+  group. The same request again answers 409
   `OUTREACH_INVITATION_ALREADY_ACCEPTED`; offer the ordinary sign-in. The same
   holds in the rare case that the password is changed at that very moment: the
   answer is then the 401 of a wrong password, and the new password signs in.
@@ -5482,11 +5488,11 @@ hold no sensitive-test codes, so for them it is the health checks only). `outrea
   `Not known`, and none typed by hand ("Blood group O+", "Group O+"). X is one the website offers: `A+`, `A−`, `B+`,
   `B−`, `AB+`, `AB−`, `O+`, `O−` (the minus is U+2212) or, over none, `Not known`. A genotype at the start, from before
   0171, stays as it is, with the blood group after it. Everything else is a change: a shorter text, another word in it,
-  other upper or lower case, another genotype, another blood group, or `Not known` over one. When only words after
-  the saved text are added they are not read, so another blood group written there is taken as words. A blood group typed by hand is known by
-  "blood group" or "blood type" anywhere in the saved or the added words, also when they only mention it, or by "Group"
-  directly before one; other spellings ("BG: O+") are not known. Both texts are compared as
-  every save stores them, without spaces at the ends and with several made one.
+  other upper or lower case, another genotype, another blood group, or `Not known` over one. When only words after the
+  saved text are added they are not read, so another blood group written there is taken as words. A blood group typed by
+  hand is known by "blood group" or "blood type" anywhere in the saved or the added words, also when they only mention
+  it, or by "Group" directly before one; other spellings ("BG: O+") are not known. Both texts are compared as every save
+  stores them, without spaces at the ends and with several made one.
   The whole text keeps its 500 characters: a longer one is 400, and a saved text cut to make room is a change.
 - `not_done` is the lack of a result, and `invalid` says nothing until the test is repeated, so a late phone's result
   may still replace them. A test's own `version` rises with every change, so 1 means that nobody ever changed it; a

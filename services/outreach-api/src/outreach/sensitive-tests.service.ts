@@ -74,8 +74,9 @@ export class SensitiveTestsService {
    * same key and body answer the current set (200), the same key with another
    * body 409 IDEMPOTENCY_CONFLICT. The registration's campaign is locked and
    * checked before anything is written, except for a first save, which its end
-   * does not decide: after its end a caller who may not correct keeps every saved result (ended-campaign.ts), and one refused entry
-   * refuses the whole save.
+   * does not decide: after its end a caller who may not correct keeps every
+   * saved result (ended-campaign.ts), and one refused entry refuses the whole
+   * save.
    */
   async save(caseId: string, input: SaveRegistrationSensitiveTestsDto, expectedVersion: number | undefined,
     idempotencyKey: string, context: DataAccessContext): Promise<SensitiveTestsSaveResult> {

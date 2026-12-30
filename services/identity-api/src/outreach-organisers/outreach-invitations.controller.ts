@@ -156,8 +156,9 @@ export class OutreachInvitationsPublicController {
    * an invitation that cannot be accepted gives its own answer and no
    * session, and one audit row names the account, as for a right password
    * refused at the sign-in. If the session cannot be opened after accepting, the same
-   * request again answers 409 OUTREACH_INVITATION_ALREADY_ACCEPTED, and an
-   * ordinary sign-in works from then on.
+   * request again answers 409 OUTREACH_INVITATION_ALREADY_ACCEPTED. After a 5xx an
+   * ordinary sign-in works from then on; after 403 PRODUCT_NOT_AUTHORISED (the
+   * group's place is switched off) not before the place is switched on again.
    */
   @Post('with-login')
   @HttpCode(200)
@@ -170,15 +171,16 @@ export class OutreachInvitationsPublicController {
     const refused = (error: unknown) => refusedSignIn({ audit: this.audit, sessionAudit: this.sessionAudit },
       error, input.email, 'staff', request);
     let identity: CredentialIdentity;
+    let staffLogin: boolean;
     try {
       identity = await this.auth.checkPassword(input, event, 'staff');
+      // An account that sign-in refuses like a wrong password (no staff login) gets that answer here too, unless it
+      // holds its own invitation: any made-up link would otherwise tell that the password was right. The invitation then
+      // stays as it was too (countRefusal).
+      staffLogin = await this.auth.isStaffLogin(identity, event);
     } catch (error) {
       throw await refused(error);
     }
-    // An account that sign-in refuses like a wrong password (no staff login) gets that answer here too, unless it
-    // holds its own invitation: any made-up link would otherwise tell that the password was right. The invitation then
-    // stays as it was too (countRefusal).
-    const staffLogin = await this.auth.isStaffLogin(identity, event);
     let accepted: Awaited<ReturnType<OutreachInvitationsService['acceptForAccount']>>;
     try {
       accepted = await this.invitations.acceptForAccount(passwordCheckedContext(identity, request),

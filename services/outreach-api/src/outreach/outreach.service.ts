@@ -380,8 +380,9 @@ export class OutreachService {
    * key and body answer the current screening (200), the same key with another
    * body 409 IDEMPOTENCY_CONFLICT. The registration's campaign is locked and
    * checked before anything is written, except for a first save, which its end
-   * does not decide: after its end a caller who may not correct keeps every saved value (ended-campaign.ts), and a save that would
-   * change nothing writes nothing and answers the current screening.
+   * does not decide: after its end a caller who may not correct keeps every
+   * saved value (ended-campaign.ts), and a save that would change nothing
+   * writes nothing and answers the current screening.
    */
   async saveScreening(caseId: string, input: SaveRegistrationScreeningDto, expectedVersion: number | undefined,
     idempotencyKey: string, context: DataAccessContext): Promise<ScreeningSaveResult> {
