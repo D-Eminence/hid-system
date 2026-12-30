@@ -17,6 +17,7 @@ import { resetEnvironmentForTests } from '../config/environment';
 import { DatabaseService } from '../database/database.service';
 import { StaffResultsController } from './patient-results.controller';
 import { PatientResultsService, STAFF_LAB_MARKED_QUERY, STAFF_LAB_QUERY } from './patient-results.service';
+import { PATIENT_READABLE_SQL } from './patient-readable';
 
 // #258, 7432011384 (from #404's S2): the interceptor copied the raw :patientId into audit.events.patient_id. A path id
 // that is not a UUID failed the row with 22P02 and an unknown v4 id with 23503, so the route's 400, 403 or 404 became a
@@ -159,7 +160,7 @@ describe('The staff chat\'s results read: a :patientId that is no patient, or no
       membershipId: member.facilities[0]!.membershipId } as never);
     const statements: string[] = [];
     database.withTransaction.mockImplementation(async (_context: unknown, work: (client: unknown) => unknown) => work({
-      query: async (sql: string) => { statements.push(sql); return { rows: [] }; } }));
+      query: async (sql: string) => { statements.push(sql); return { rows: sql === PATIENT_READABLE_SQL ? [{ allowed: true }] : [] }; } }));
     const response = await read(knownPatient, true, query);
     expect([response.status, response.body]).toEqual([200, { records: [], nextCursor: null,
       ...(corrections ? { corrections, moreReleased: false, moreBeingCorrected: false } : {}) }]);

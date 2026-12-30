@@ -11,6 +11,7 @@ import { IdentityService } from '../identity/identity.service';
 import { LAB_IMPORT_PAGE_DEFAULT, LAB_IMPORT_PAGE_MAX } from './dto/create-lab-import.dto';
 import type { CreateLabImportDto, ImportedLabObservationDto, ListLabImportsQueryDto } from './dto/create-lab-import.dto';
 import type { OcrLabImportCommand } from './lab-import.types';
+import { patientReadable } from './patient-readable';
 
 interface ImportRow extends QueryResultRow {
   id: string; patient_id: string; facility_id: string; source_type: 'IMPORTED_EXTERNAL';
@@ -100,7 +101,14 @@ export class LabImportsService {
     const limit = Math.min(Math.max(query.limit ?? LAB_IMPORT_PAGE_DEFAULT, 1), LAB_IMPORT_PAGE_MAX);
     const cursor = query.cursor ?? null;
     await this.authorize(patientId, context, 'read_records');
-    return this.database.withTransaction(context, async (client) => {
+    const event = {
+      correlationId: context.correlationId, actorType: 'staff' as const, actorSubject: context.actor.subject,
+      actorAccountId: context.actor.accountId, actorMembershipId: context.membershipId,
+      organizationId: context.actor.facility?.organizationId, facilityId: context.facilityId, patientId,
+      action: 'lab.import.list', resourceType: 'lab-imported-evidence-collection',
+      purposeOfUse: context.purposeOfUse, sourceSystem: 'lab-api',
+    };
+    const read = () => this.database.withTransaction(context, async (client) => {
       // ID-8b: through the chart's linked records where the database has 0175, else the chart patient alone.
       const page = await queryChartRecords<ImportRow>(client, LAB_PATIENT_IMPORTS_QUERY,
         [patientId, context.facilityId, cursor, limit + 1]);
@@ -111,20 +119,21 @@ export class LabImportsService {
         LAB_IMPORT_OBSERVATIONS_QUERY, [ids, owners, context.facilityId])).rows;
       const byImport = new Map<string, QueryResultRow[]>(ids.map((id) => [id, []]));
       for (const { importId, ...observation } of observations) byImport.get(importId)?.push(observation);
-      await this.audit.recordWithClient(client, {
-        correlationId: context.correlationId, actorType: 'staff', actorSubject: context.actor.subject,
-        actorAccountId: context.actor.accountId, actorMembershipId: context.membershipId,
-        organizationId: context.actor.facility?.organizationId, facilityId: context.facilityId, patientId,
-        action: 'lab.import.list', resourceType: 'lab-imported-evidence-collection', outcome: 'success',
-        purposeOfUse: context.purposeOfUse, sourceSystem: 'lab-api',
+      if (!await patientReadable(client, patientId, context.facilityId)) return undefined;
+      await this.audit.recordWithClient(client, { ...event, outcome: 'success',
         details: { recordCount: rows.length, observationCount: observations.length, importIds: ids,
-          ...mergedReadDetails(rows.map((row) => row.patient_id), patientId) },
-      });
+          ...mergedReadDetails(rows.map((row) => row.patient_id), patientId) } });
       return {
         records: rows.map((row) => ({ ...this.project(row), observations: byImport.get(row.id) ?? [] })),
         nextCursor: page.rows.length > limit ? rows.at(-1)!.id : null,
       };
     });
+    // The access ended after Identity's yes: refused, never an empty list. Read once more first, because the patient may
+    // have replaced the grant meanwhile, and a new grant counts only in a transaction begun after it.
+    const page = await read() ?? await read();
+    if (page) return page;
+    await this.audit.record({ ...event, outcome: 'denied', details: { reason: 'row_policy' } });
+    throw accessDenied();
   }
 
   private async create(context: DataAccessContext,
@@ -184,7 +193,7 @@ export class LabImportsService {
   private async authorize(patientId: string, context: DataAccessContext, action: 'read_records' | 'write_records') {
     const decision = await this.identity.authorize(patientId, action, context.purposeOfUse, context);
     if (!decision.allowed || (action === 'write_records' && decision.breakGlass)) {
-      throw new DomainProblem(403, 'LAB_IMPORT_ACCESS_DENIED', 'Imported Lab evidence access is not authorized');
+      throw accessDenied();
     }
   }
 
@@ -226,4 +235,8 @@ export class LabImportsService {
       patientId: row.patient_id, action, resourceType: 'lab-imported-evidence', resourceId: row.id,
       outcome: 'success' as const, purposeOfUse: context.purposeOfUse, details, sourceSystem: 'lab-api' };
   }
+}
+
+function accessDenied(): DomainProblem {
+  return new DomainProblem(403, 'LAB_IMPORT_ACCESS_DENIED', 'Imported Lab evidence access is not authorized');
 }

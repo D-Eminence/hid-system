@@ -6,6 +6,7 @@ import type { DatabaseService } from '../database/database.service';
 import { IdentityService } from '../identity/identity.service';
 import type { IdentityProvider } from '../identity/identity.types';
 import { LabWorkItemProgressService } from '../lab/work-item-progress.service';
+import { PATIENT_READABLE_SQL } from '../lab/patient-readable';
 import { AuditService } from './audit.service';
 
 // #258, 7432011384 and the review's F4: a patient id a request names in its body or query (not its path) went raw into
@@ -37,7 +38,7 @@ function refusingDatabase(failure: () => Error = foreignKey) {
   const query = jest.fn(async (sql: string, values: readonly unknown[] = []) => {
     if (!sql.includes('insert into audit.events')) {
       statements.push(sql);
-      return { rows: [] };
+      return { rows: sql === PATIENT_READABLE_SQL ? [{ allowed: true }] : [] };
     }
     statements.push('insert');
     if (values[7] === unknownPatient) throw failure();

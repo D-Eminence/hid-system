@@ -9,6 +9,7 @@ import { DomainProblem } from '../common/problem';
 import { requireRequestContext } from '../common/request-context';
 import type { HidRequest } from '../common/request-context';
 import { chartRecordIds, mergedReadDetails, queryChartRecords } from '../common/patient-record-ids';
+import { patientReadable } from './patient-readable';
 
 /*
  * Staff chat and the chart's recent results: every released current version,
@@ -572,17 +573,25 @@ export class PatientResultsService {
       throw new DomainProblem(503,'IDENTITY_SERVICE_UNAVAILABLE','Patient authorization is unavailable');});
     if(!decision.allowed||decision.breakGlass||decision.patientId!==patientId||decision.facilityId!==context.facilityId
       ||decision.membershipId!==context.membershipId) throw new DomainProblem(403,'PATIENT_ACCESS_DENIED','Patient access is not authorized');
-    return this.database.withTransaction(context,async client=>{
+    const event={correlationId:request.correlationId,actorType:'staff' as const,actorSubject:context.actor.subject,
+      actorAccountId:context.actor.accountId,actorMembershipId:context.membershipId,facilityId:context.facilityId,
+      organizationId:context.actor.facility?.organizationId,patientId,action:'lab.staff.chat.released-results.read',
+      resourceType:'released-result-collection',purposeOfUse:'direct-care'};
+    const read=()=>this.database.withTransaction(context,async client=>{
       // ID-8b: through the chart's linked records where the database has 0175, else the chart patient alone.
       const answer=marked?await this.markedPage(client,patientId):await this.page(client,patientId,cursor);
+      if(!await patientReadable(client,patientId,context.facilityId)) return undefined;
       // A read that reached a linked record keeps its action under the chart patient, with viaMerge and the linked ids.
-      await this.audit.recordWithClient(client,{correlationId:request.correlationId,actorType:'staff',actorSubject:context.actor.subject,
-        actorAccountId:context.actor.accountId,actorMembershipId:context.membershipId,facilityId:context.facilityId,
-        organizationId:context.actor.facility?.organizationId,patientId,action:'lab.staff.chat.released-results.read',
-        resourceType:'released-result-collection',outcome:'success',purposeOfUse:'direct-care',
+      await this.audit.recordWithClient(client,{...event,outcome:'success',
         details:{recordCount:answer.rows.length,...answer.counts,...mergedReadDetails(answer.rows.map(row=>row.patientId),patientId)}});
       return answer.page;
     });
+    // The access ended after Identity's yes (patientReadable): refused, never an empty page. Read once more first, because
+    // the patient may have replaced the grant meanwhile, and a new grant counts only in a transaction begun after it.
+    const page=await read()??await read();
+    if(page) return page;
+    await this.audit.record({...event,outcome:'denied',details:{reason:'row_policy'}});
+    throw new DomainProblem(403,'PATIENT_ACCESS_DENIED','Patient access is not authorized');
   }
   /** STAFF_LAB_QUERY's page of 200, with the last id as the cursor when there are more. */
   private async page(client:PoolClient,patientId:string,cursor:string) {

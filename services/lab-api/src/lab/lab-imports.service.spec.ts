@@ -9,6 +9,7 @@ import type { DataAccessContext, HidRequest } from '../common/request-context';
 import type { DatabaseService } from '../database/database.service';
 import type { IdentityService } from '../identity/identity.service';
 import { LAB_IMPORT_OBSERVATIONS_QUERY, LAB_PATIENT_IMPORTS_QUERY, LabImportsService } from './lab-imports.service';
+import { PATIENT_READABLE_SQL } from './patient-readable';
 
 const context = {
   correlationId: 'lab-import-correlation', facilityId: '10000000-0000-4000-8000-000000000001',
@@ -203,12 +204,15 @@ describe('LabImportsService.listForPatient', () => {
    * statements out; `statements` has every statement, in order.
    */
   const harness = (stored: ReturnType<typeof evidence>[], decision = { allowed: true, breakGlass: false },
-    options: { linked?: string[]; helperMissing?: boolean } = {}) => {
+    options: { linked?: string[]; helperMissing?: boolean; readable?: boolean[] } = {}) => {
+    let asked = 0;
+    const readable = options.readable ?? [true];
     const queries: { sql: string; params: unknown[] }[] = [];
     const statements: string[] = [];
     const client = { query: jest.fn(async (sql: string, params: unknown[]) => {
       statements.push(sql);
       if (/^(savepoint|release savepoint|rollback to savepoint) /.test(sql)) return { rows: [], rowCount: 0 };
+      if (sql === PATIENT_READABLE_SQL) return { rows: [{ allowed: readable[Math.min(asked++, readable.length - 1)] }], rowCount: 1 };
       queries.push({ sql, params });
       if (sql.includes('from lab.imported_evidence e')) {
         const linkedRead = sql.includes('identity.patient_record_ids(');
@@ -234,7 +238,8 @@ describe('LabImportsService.listForPatient', () => {
     const database = { withTransaction: jest.fn(async <T>(_context: DataAccessContext,
       operation: (db: PoolClient) => Promise<T>) => operation(client)) } as unknown as DatabaseService;
     const identity = { authorize: jest.fn().mockResolvedValue(decision) } as unknown as IdentityService;
-    const audit = { recordWithClient: jest.fn().mockResolvedValue(undefined) } as unknown as AuditService;
+    const audit = { recordWithClient: jest.fn().mockResolvedValue(undefined),
+      record: jest.fn().mockResolvedValue(undefined) } as unknown as AuditService;
     return { service: new LabImportsService(database, identity, audit), queries, statements, database, identity, audit };
   };
 
@@ -264,6 +269,24 @@ describe('LabImportsService.listForPatient', () => {
     await expect(service.listForPatient(context, { patientId })).rejects.toMatchObject({ status: 403, code: 'LAB_IMPORT_ACCESS_DENIED' });
     expect(database.withTransaction).not.toHaveBeenCalled();
     expect(audit.recordWithClient).not.toHaveBeenCalled();
+  });
+
+  it('asks the row policies\' own rule: the patient\'s records at this facility, by consent, never by a received order', () => {
+    expect(PATIENT_READABLE_SQL).toBe("select lab.work_item_allows($1::uuid, $2::uuid, null, 'read_records') as allowed");
+  });
+
+  it('refuses a list whose access ended after Identity\'s yes, with one denied row, never an empty page', async () => {
+    const { service, database, audit } = harness([], undefined, { readable: [false] });
+    await expect(service.listForPatient(context, { patientId })).rejects.toMatchObject({ status: 403, code: 'LAB_IMPORT_ACCESS_DENIED' });
+    expect(database.withTransaction).toHaveBeenCalledTimes(2);
+    expect(audit.recordWithClient).not.toHaveBeenCalled();
+    expect((audit.record as jest.Mock).mock.calls).toEqual([[expect.objectContaining({ action: 'lab.import.list', patientId,
+      outcome: 'denied', facilityId: context.facilityId, details: { reason: 'row_policy' } })]]);
+    // The patient replaced the grant: the second read, in a transaction of its own, answers.
+    const replaced = harness([evidence(1)], undefined, { readable: [false, true] });
+    await expect(replaced.service.listForPatient(context, { patientId })).resolves.toMatchObject({ records: [{ id: evidence(1).id }] });
+    expect(replaced.audit.recordWithClient).toHaveBeenCalledTimes(1);
+    expect(replaced.audit.record).not.toHaveBeenCalled();
   });
 
   it('allows a break-glass read, as get() does', async () => {

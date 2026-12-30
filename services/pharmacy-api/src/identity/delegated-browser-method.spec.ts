@@ -1,6 +1,7 @@
 import type { PharmacyWorkloadIdentityService } from '../auth/pharmacy-workload-identity.service';
 import { requireRequestContext, type HidRequest } from '../common/request-context';
 import { resetEnvironmentForTests } from '../config/environment';
+import { PATIENT_READABLE_SQL } from '../pharmacy/patient-readable';
 import { IdentityService } from './identity.service';
 
 const ENVIRONMENT = { NODE_ENV: 'test', DATABASE_URL: 'postgresql://test:test@localhost:5432/hid', DATABASE_SSL: 'false',
@@ -73,7 +74,7 @@ describe('ORD-3 progress: the clinician\'s read reaches Identity as a GET', () =
   // browser-write check and answer 403 CSRF_VALIDATION_FAILED, so ownProgress would always be unknown.
   it('reports GET, with the cookie and no Origin or CSRF token, for a cookie-only internal POST', async () => {
     const { PharmacyWorkItemProgressService } = await import('../pharmacy/work-item-progress.service');
-    const query = jest.fn(async () => ({ rows: [] }));
+    const query = jest.fn(async (sql: string) => ({ rows: sql === PATIENT_READABLE_SQL ? [{ allowed: true }] : [] }));
     const database = { withTransaction: jest.fn(async (_context: unknown, operation: (client: unknown) => unknown) =>
       operation({ query })) };
     const audit = { recordWithClient: jest.fn() };
@@ -100,7 +101,7 @@ describe('ORD-3 progress: the clinician\'s read reaches Identity as a GET', () =
     fetchMock.mockImplementation(async (_url: string, init: RequestInit) => new Response(JSON.stringify({ ...decision,
       patientId: (JSON.parse(String(init.body)) as { patientId: string }).patientId }),
     { status: 200, headers: { 'content-type': 'application/json' } }));
-    const query = jest.fn(async () => ({ rows: [] }));
+    const query = jest.fn(async (sql: string) => ({ rows: sql === PATIENT_READABLE_SQL ? [{ allowed: true }] : [] }));
     const database = { withTransaction: jest.fn(async (_context: unknown, operation: (client: unknown) => unknown) =>
       operation({ query })) };
     const audit = { recordWithClient: jest.fn() };

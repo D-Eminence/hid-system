@@ -133,10 +133,10 @@ export class OrderRoutesService {
         ? await this.checkSendablePrescriptionAllergies(client, context, patientId, encounterId, orderId, input)
         : NO_ALLERGY_CHECK;
       const allergyMatches = allergyCheck.matches;
-      const row = await this.single<SendRow>(client,
+      const row = await this.undone(client, () => this.single<SendRow>(client,
         'select * from ehr.send_order_route($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
         [routeId, kind, patientId, orderId, encounterId, input.expectedRowVersion, input.receivingFacilityId,
-          input.attestationTextVersion, idempotencyKey, digest], 'ORDER_NOT_FOUND');
+          input.attestationTextVersion, idempotencyKey, digest], 'ORDER_NOT_FOUND'));
       const replayed = row.replayed === true;
       const allergyOverride = allergyMatches.length > 0 && input.allergyAcknowledgement && !replayed
         ? await recordAllergyAcknowledgement(client, context, patientId, orderId, 'send', allergyMatches,
@@ -221,8 +221,8 @@ export class OrderRoutesService {
     return this.repository.run(context, patientId, 'read_records', {
       action: 'ehr.order-route.list', resourceType: 'order-route', resourceId: orderId, details: { kind },
     }, async (client) => {
-      const rows = await this.rows(client, 'select * from ehr.list_order_routes_for_order($1,$2,$3)',
-        [kind, patientId, orderId], 'ORDER_NOT_FOUND');
+      const rows = await this.undone(client, () => this.rows(client,
+        'select * from ehr.list_order_routes_for_order($1,$2,$3)', [kind, patientId, orderId], 'ORDER_NOT_FOUND'));
       const items = rows.map((row) => orderRouteView(row, kind));
       return { value: { items }, details: { resultCount: items.length } };
     }, (client) => this.repository.exists(client, ORDER_TABLE[kind], orderId, patientId, context.facilityId,
@@ -427,6 +427,19 @@ export class OrderRoutesService {
       outcome: 'success',
       purposeOfUse: 'patient-self',
       details,
+    });
+  }
+
+  /**
+   * A command whose ORDER_NOT_FOUND may also mean that the access ended after
+   * Identity's yes: in a savepoint, so that ClinicalRepository.run can still
+   * ask which of the two it is.
+   */
+  private async undone<Answer>(client: PoolClient, command: () => Promise<Answer>): Promise<Answer> {
+    await client.query('savepoint order_route_command');
+    return command().catch(async (error: unknown) => {
+      await client.query('rollback to savepoint order_route_command');
+      throw error;
     });
   }
 

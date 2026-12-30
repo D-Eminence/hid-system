@@ -4,10 +4,10 @@ import { AuditService } from '../audit/audit.service';
 import { AuthService } from '../auth/auth.service';
 import { AuthSessionAuditService } from '../auth/auth-session-audit.service';
 import type { CredentialIdentity, LoginResult } from '../auth/auth.types';
-import type { LoginDto } from '../auth/dto/login.dto';
 import { recordRightPasswordRefused, refusedSignIn } from '../auth/refused-sign-in';
 import { setSessionCookies } from '../auth/session-cookies';
 import { sessionEventFromRequest, sessionSuccessAuditEvent } from '../auth/session-success-audit';
+import { sessionInAnswer, signInAfterSignUp } from '../auth/sign-in-after-sign-up';
 import { TurnstileService } from '../auth/turnstile.service';
 import { AccountOnlyAllowed, AuditAction, AuditFailuresOnly, FacilityOptional, NoAudit, Public, RequirePermissions } from '../common/decorators';
 import { assertAccountless, assertAllowedOrigin } from '../common/public-flow-guards';
@@ -112,7 +112,9 @@ const OWN_INVITATION_ANSWERS: ReadonlySet<string> = new Set(['OUTREACH_INVITATIO
 /**
  * Accepting an outreach invitation signed out. A helper without a Health ID
  * account sets a password (accept); someone with a login gives its email and
- * password (accept/with-login). Both are then signed in. Origin, the
+ * password (accept/with-login). Both are then signed in; a helper whose
+ * first sign-in can't be completed has joined all the same (`signedIn: false`,
+ * no actor) and signs in as usual. Origin, the
  * signed-in check, Turnstile (action outreach-invitation, outreach. hosts
  * only), the network's window, then the password.
  */
@@ -134,13 +136,8 @@ export class OutreachInvitationsPublicController {
     @Res({ passthrough: true }) response: Response) {
     await this.assertPublicTry(input, request);
     const accepted = await this.invitations.acceptWithPassword(input, request.ip, request.correlationId);
-    const result = await this.auth.login(
-      { email: accepted.email, password: input.password } as LoginDto,
-      { correlationId: request.correlationId, sourceIp: request.ip, userAgent: request.header('user-agent'),
-        origin: request.header('origin') },
-      'staff',
-    );
-    return this.signedIn(accepted, result, response);
+    return this.answer(accepted, await signInAfterSignUp(this.auth, { email: accepted.email, password: input.password },
+      request, response, this.environment));
   }
 
   /**
@@ -197,7 +194,9 @@ export class OutreachInvitationsPublicController {
     try {
       const result = await this.auth.openSession(identity, input, event, 'staff');
       await this.audit.record(sessionSuccessAuditEvent('auth.login', result.actor, request));
-      return this.signedIn(accepted, result, response);
+      setSessionCookies(response, result, this.environment);
+      response.setHeader('x-csrf-token', result.csrfToken);
+      return this.answer(accepted, result);
     } catch (error) {
       throw await refused(error);
     }
@@ -212,12 +211,9 @@ export class OutreachInvitationsPublicController {
       origin: request.header('origin'), remoteIp: request.ip });
   }
 
-  private signedIn(accepted: { facilityId: string | null; membershipId: string | null; roleCode: string },
-    result: LoginResult, response: Response) {
-    setSessionCookies(response, result, this.environment);
-    response.setHeader('x-csrf-token', result.csrfToken);
+  private answer(accepted: { facilityId: string | null; membershipId: string | null; roleCode: string }, session: LoginResult | null) {
     return { accepted: true as const, facilityId: accepted.facilityId, membershipId: accepted.membershipId,
-      roleCode: accepted.roleCode, actor: result.actor, expiresAt: result.expiresAt.toISOString() };
+      roleCode: accepted.roleCode, ...sessionInAnswer(session) };
   }
 }
 

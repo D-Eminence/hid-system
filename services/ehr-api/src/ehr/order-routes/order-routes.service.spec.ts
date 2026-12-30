@@ -35,11 +35,17 @@ function harness(answers: Record<string, unknown[] | Error> = {}) {
   const statements: Array<{ sql: string; values: unknown[] }> = [];
   // EHR-C8a: the visit guard's read, kept apart so the other tests see only the order statements.
   const guards: Array<{ sql: string; values: unknown[]; at: number }> = [];
+  // The savepoint around a command that may answer ORDER_NOT_FOUND, kept apart too.
+  const savepoints: Array<{ sql: string; at: number }> = [];
   const client = {
     query: jest.fn(async (sql: string, values: unknown[] = []) => {
       if (/^select status from ehr\.encounters\b/.test(sql)) {
         guards.push({ sql, values, at: statements.length });
         return { rows: (answers['visit'] as unknown[] | undefined) ?? [{ status: 'in_progress' }] };
+      }
+      if (/^(rollback to )?savepoint /.test(sql)) {
+        savepoints.push({ sql, at: statements.length });
+        return { rows: [] };
       }
       statements.push({ sql, values });
       const name = /from\s+([a-z_]+\.[a-z_]+)\(/i.exec(sql)?.[1] ?? sql;
@@ -75,7 +81,7 @@ function harness(answers: Record<string, unknown[] | Error> = {}) {
   };
   const identity = { authorizeSelf: jest.fn(), authorize: jest.fn() };
   const service = new OrderRoutesService(repository as never, database as never, audit as never, identity as never);
-  return { service, statements, guards, audits, repository, database, identity, client };
+  return { service, statements, guards, savepoints, audits, repository, database, identity, client };
 }
 
 const sendRow = { route_id: routeId, reference: '123E4567', state: 'sent', row_version: '1',
@@ -173,6 +179,22 @@ describe('OrderRoutesService send (C1)', () => {
     expect(audits).toEqual([]);
   });
 
+  it('undoes a refused send and a refused list in their savepoint, so that the repository can ask whether the order is hidden', async () => {
+    const refused = databaseError('P0002', 'ORDER_NOT_FOUND');
+    for (const [name, call] of [
+      ['ehr.send_order_route', (service: OrderRoutesService) => service.send(context(), 'lab_request', patientId, encounterId, requestId, sendInput, key)],
+      ['ehr.list_order_routes_for_order', (service: OrderRoutesService) => service.list(context(), 'lab_request', patientId, encounterId, requestId)],
+    ] as const) {
+      const { service, savepoints } = harness({ [name]: refused });
+      await expect(call(service)).rejects.toMatchObject({ status: 404, code: 'ORDER_NOT_FOUND' });
+      expect(savepoints).toEqual([{ sql: 'savepoint order_route_command', at: 0 },
+        { sql: 'rollback to savepoint order_route_command', at: 1 }]);
+    }
+    const sent = harness({ 'ehr.send_order_route': [sendRow] });
+    await sent.service.send(context(), 'lab_request', patientId, encounterId, requestId, sendInput, key);
+    expect(sent.savepoints).toEqual([{ sql: 'savepoint order_route_command', at: 0 }]);
+  });
+
   it('answers 503 ORDER_ROUTE_UNAVAILABLE when the command answers no row', async () => {
     const { service } = harness({ 'ehr.send_order_route': [] });
     await expect(service.send(context(), 'prescription', patientId, encounterId, requestId,
@@ -205,6 +227,7 @@ describe('OrderRoutesService send of a prescription: the allergy check (0117)', 
         parts.guards.push({ sql, values, at: parts.statements.length });
         return { rows: [{ status: 'in_progress' }] };
       }
+      if (/^(rollback to )?savepoint /.test(sql)) return { rows: [] };
       parts.statements.push({ sql, values });
       if (/ehr\.context_allows\(/.test(sql)) return { rows: [{ allowed: readAllowed }] };
       if (!readAllowed && /from ehr\.(prescriptions|recorded_allergies|prescription_allergy_acknowledgements)\b|patient_reported_health_profiles/

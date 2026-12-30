@@ -11,6 +11,7 @@ import { PharmacyOrderRouteAccess } from './order-route-access';
 import { PharmacyOrderRouteCards } from './order-route-cards';
 import { PharmacyController } from './pharmacy.controller';
 import { PATIENT_IMPORTS_QUERY, PharmacyService } from './pharmacy.service';
+import { PATIENT_READABLE_SQL } from './patient-readable';
 
 // Fictional test data only.
 const ids = {
@@ -39,8 +40,11 @@ function row(index: number, overrides: Record<string, unknown> = {}) {
     created_at: new Date(Date.UTC(2026, 10, 5, 10, 0, 60 - index)), request_sha256: 'c'.repeat(64), ...overrides };
 }
 
-function harness(rows: unknown[], decision: Record<string, unknown> = { allowed: true, breakGlass: false }) {
-  const query = jest.fn(async (sql: string) => (sql === PATIENT_IMPORTS_QUERY ? { rows } : { rows: [] }));
+function harness(rows: unknown[], decision: Record<string, unknown> = { allowed: true, breakGlass: false },
+  readable: boolean[] = [true]) {
+  let asked = 0;
+  const query = jest.fn(async (sql: string) => ({ rows: sql === PATIENT_IMPORTS_QUERY ? rows
+    : sql === PATIENT_READABLE_SQL ? [{ allowed: readable[Math.min(asked++, readable.length - 1)] }] : [] }));
   const identity = { authorize: jest.fn().mockResolvedValue(decision) };
   const audit = { recordWithClient: jest.fn() };
   const database = { withTransaction: jest.fn(async (_context: unknown, operation: (client: unknown) => unknown) =>
@@ -97,6 +101,24 @@ describe('GET pharmacy/imports (one patient\'s imported medications)', () => {
     expect(database.withTransaction).not.toHaveBeenCalled();
     expect(query).not.toHaveBeenCalled();
     expect(audit.recordWithClient).not.toHaveBeenCalled();
+  });
+
+  it('asks the row policies\' own rule: the patient\'s records at this facility, by consent, never by a received order', () => {
+    expect(PATIENT_READABLE_SQL).toBe("select pharmacy.work_item_allows($1::uuid, $2::uuid, null, 'read_records') as allowed");
+  });
+
+  it('refuses a list whose access ended after Identity\'s yes, with one denied row, never an empty list', async () => {
+    const { service, audit } = harness([], undefined, [false]);
+    await expect(service.listImports(context, { patientId: ids.patient }))
+      .rejects.toMatchObject({ status: 403, code: 'PHARMACY_ACCESS_DENIED' });
+    expect(audit.recordWithClient.mock.calls).toEqual([[expect.anything(), context, 'pharmacy.import.list',
+      expect.objectContaining({ patientId: ids.patient }), { reason: 'row_policy' }, 'denied']]);
+    // The patient replaced the grant: the second read, in a transaction of its own, answers.
+    const replaced = harness([row(1)], undefined, [false, true]);
+    await expect(replaced.service.listImports(context, { patientId: ids.patient })).resolves.toMatchObject({ items: [{ id: row(1).id }] });
+    expect(replaced.database.withTransaction).toHaveBeenCalledTimes(2);
+    expect(replaced.audit.recordWithClient).toHaveBeenCalledTimes(1);
+    expect(replaced.audit.recordWithClient.mock.calls[0]).toHaveLength(5);
   });
 
   it('passes on an Identity problem unchanged and reads nothing', async () => {
@@ -195,7 +217,7 @@ describe('ID-8b: imported medicines of a record linked to the chart', () => {
       expect(page.items[0]).not.toHaveProperty('chartRecordIds');
       expect(JSON.stringify(page)).not.toContain('chart_record_ids');
       expect(query.mock.calls.map(([sql]) => sql)).toEqual(['savepoint pharmacy_chart_record_ids', PATIENT_IMPORTS_QUERY,
-        'release savepoint pharmacy_chart_record_ids']);
+        'release savepoint pharmacy_chart_record_ids', PATIENT_READABLE_SQL]);
       expect(audit.recordWithClient).toHaveBeenCalledWith(expect.anything(), context, 'pharmacy.import.list', {
         patientId: ids.patient, resourceType: 'pharmacy-imported-medication-evidence-collection', resourceId: ids.patient,
       }, { returnedCount: 2, importIds: [row(1).id, row(2).id], paged: false, viaMerge: true, sourcePatientIds: [source] });
@@ -209,12 +231,14 @@ describe('ID-8b: imported medicines of a record linked to the chart', () => {
       if (sql === PATIENT_IMPORTS_QUERY) {
         throw Object.assign(new Error('function identity.patient_record_ids(uuid) does not exist'), { code: '42883' });
       }
+      if (sql === PATIENT_READABLE_SQL) return { rows: [{ allowed: true }] };
       return { rows: sql === fallback ? [row(1, { chart_record_ids: [ids.patient] })] : [] };
     });
     const page = await service.listImports(context, { patientId: ids.patient, cursor: row(0).id });
     expect(page.items.map((item) => item.id)).toEqual([row(1).id]);
     expect(query.mock.calls.map(([sql]) => sql)).toEqual(['savepoint pharmacy_chart_record_ids', PATIENT_IMPORTS_QUERY,
-      'rollback to savepoint pharmacy_chart_record_ids', fallback, 'release savepoint pharmacy_chart_record_ids']);
+      'rollback to savepoint pharmacy_chart_record_ids', fallback, 'release savepoint pharmacy_chart_record_ids',
+      PATIENT_READABLE_SQL]);
     expect((query.mock.calls[3] as unknown[])[1]).toEqual([ids.patient, ids.facility, row(0).id, 51]);
   });
 });

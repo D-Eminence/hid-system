@@ -1360,6 +1360,8 @@ read audit). The 0017 row-level security policies apply as well. The page is
 `externalLabName`, `collectedAt`, `reportedAt`, `receivedAt` and the source
 document and OCR job, extraction, validation (and version) and publication
 ids. One audit row per page (`lab.import.list`) records ids and counts only.
+When the access ends after that decision, the answer is the same 403 with one
+`denied` row (reason `row_policy`), never an empty page.
 `patientId` is the Identity UUID; a Health ID is never accepted in this URL.
 
 Exact contract should be documented through OpenAPI.
@@ -1436,7 +1438,9 @@ here answers an empty page). It has the guards of `GET imports/:importId`:
 browser route, `pharmacy.import.read`, Identity `read_records` for that patient
 at that facility under `X-Purpose-Of-Use` (break-glass may read), checked
 before any read, so a refusal reads and audits nothing; row-level security
-(`pharmacy_imports_read`) applies as well. One audit row
+(`pharmacy_imports_read`) applies as well. When the access ends after that
+decision, the answer is `403 PHARMACY_ACCESS_DENIED` with one `denied` row
+(reason `row_policy`), never an empty list. One audit row
 `pharmacy.import.list` names the patient, with the returned ids and count only.
 Any other query parameter, `healthId` among them, is refused 400.
 
@@ -4521,8 +4525,8 @@ POST /api/v1/identity/outreach-invitations/accept/with-login   # signed out, Tur
   password, the invitation, the session.
 - Answers `200`, as the route that sets a password does, with the session's
   cookies and CSRF token: `{ accepted: true, facilityId, membershipId,
-  roleCode, actor, expiresAt }`. `actor` has no `modules` ("SX-1" below); read `GET
-  /api/v1/auth/session`.
+  roleCode, signedIn: true, actor, expiresAt }`. `actor` has no `modules`
+  ("SX-1" below); read `GET /api/v1/auth/session`.
 - The session is an ordinary one on `outreach.`. It holds the group, and any
   other place of work of theirs that opens `outreach.` (a hospital's
   administrator, a community health worker). So choose the answer's
@@ -8685,7 +8689,10 @@ routes only (`ReadOnlyPost`), and the patient check
 (`service/authorization/check`, scope `read_records`) reports the browser
 method as `GET` (`X-HID-Original-Method`), not the POST of the internal
 call: the website sends no CSRF token on a read, so a reported POST would be
-refused. Answer `200`, `Cache-Control: no-store`.
+refused. Answer `200`, `Cache-Control: no-store`. When the access ends after
+Identity's decision, the answer is `403 LAB_WORK_ITEM_ACCESS_DENIED` or
+`403 PHARMACY_ACCESS_DENIED` with one `denied` row (reason `row_policy`), never
+`not_received`.
 
 ehr-api also sends `X-HID-Own-Progress: 0133` on the pharmacy call (always;
 not a setting): it reads the 0133 statuses `withdrawn` and `sent_elsewhere`.
@@ -8848,7 +8855,9 @@ Audit, per patient, as the one-patient lookup:
 `pharmacy.work-item.progress.read` / `lab.work-item.progress.read` naming
 the patient, with that patient's `requestedCount`, `foundCount`, work item
 ids and `breakGlass`, plus `"via": "batch"`, in the read's transaction; one
-`denied` row per denied patient, written before the read; lab-api's own
+`denied` row per denied patient, written before the read (a patient whose
+access ended after Identity's decision: in the read's transaction, reason
+`row_policy`); lab-api's own
 `identity.authorization.check` for each patient checked (none for a patient
 not checked within the 2 seconds; a check stopped by the limit writes its
 row when it ends, which may be after the answer: `failure` when the limit
@@ -9204,6 +9213,54 @@ Find a patient shows the owner's words, "No patient has this Health ID."
 `PatientsWorkspace.tsx`), only on `PATIENT_NOT_FOUND`. Every other `404` and
 every `403` stays a refused lookup, as today. A limited account gets today's
 `404`, never a `429`.
+
+## When the access to a patient's records ends during the read (no migration)
+
+Identity decides first, then the service reads. A grant can expire or be
+withdrawn in between, and the row policies then hide every row without an
+error. So each read asks the policies' own rule once more after its last
+statement, in the same transaction. Without the access:
+
+- the answer is the `403` that Identity's refusal gives on that route
+  (ehr-api: `CONSENT_REQUIRED`; the visit's documents: `403` "Patient read
+  access is not authorized"; lab-api and pharmacy-api: the route's own code),
+  never an empty list, `not_received` or a `404` for a record that exists;
+- one audit row says `denied` with the reason `row_policy`
+  (`identity_authorization` stays the reason when Identity refused), and there
+  is no `success` row;
+- a read is run once more before it is refused, because a new grant that
+  replaces the old one counts only in a transaction begun after it. So a
+  replaced grant is not refused. The batch form of the progress does not read
+  again: there the one patient's entry is `denied`, and the next load answers it.
+
+It holds for ehr-api's reads of a patient's records, the visit's documents, a
+patient's released results, the lists of laboratory and pharmacy imports, and
+the progress of lab requests and prescriptions. A read of several statements
+asks once, at its end; the chart summary reads as of one moment, so only an
+access that ended before that moment is refused.
+
+A write of the clinical record in ehr-api (visits, consultations and their
+drafts, notes, vitals, diagnoses, prescriptions, lab requests, allergies, orders
+to another facility) gets the same `denied` row and is never run again after a
+refusal. So a write during which the patient replaces the grant can be refused;
+sent again, it is saved. Nothing of a refused write is kept. The answer is:
+
+- `403 ACCESS_DENIED`, as before, when the policies refuse the row it saves;
+- `403 CONSENT_REQUIRED` when the visit or the record is hidden, also from a
+  person who may now only read. A hidden record is not a `404`, a `409`, a `412`
+  or a `400`: the access is asked before the write gives such an answer;
+- the write's own `403` where it has one (`PERMISSION_DENIED` of an order to
+  another facility, `OCR_PUBLISH_NEEDS_DIRECT_CARE`).
+
+It does not hold yet for the staff record chat, for the upload of a document,
+nor for one document or one import read by its id (`/api/v1/ehr/documents/:documentId/...`,
+`GET /api/v1/lab/imports/:importId`, `GET /api/v1/pharmacy/imports/:importId`),
+which stays a `404` once the access has ended.
+
+A patient id in a request that is no patient is refused like any other patient
+the caller may not read. Its audit rows name no patient and keep the id as
+`requestedPatientId`. A patient id in the path that is no UUID is not taken into
+the request's own row, so that request keeps its `400`.
 
 ## Wave 0: answers for the EHR screens (R-1 to R-4, P2-5, P2-6)
 
@@ -9689,7 +9746,9 @@ One consent check for the whole call, the same as every EHR read: Identity
 decides `read_records` for this patient, member, facility and purpose, and
 the database applies its own row checks as well. Without consent the answer
 is `403 CONSENT_REQUIRED`, audited as `ehr.chart-summary.read` with outcome
-`denied`, and nothing is read. A read writes one EHR success audit row,
+`denied`, and nothing is read. The same answer and row (reason `row_policy`)
+follow when the access ended after Identity's decision and before the one moment
+the chart is read as of. A read writes one EHR success audit row,
 `ehr.chart-summary.read` (resource `chart-summary`, the patient's UUID), with
 the sections asked for and a count per EHR section; never a value, a name, a
 Health ID or a NIN. The route is marked to audit failures only, as the
@@ -10442,7 +10501,8 @@ transaction: `ehr.encounter.create` (with `reusedOpenVisit`, `day` and
 `idempotentReplay`), `ehr.note.create`, `ehr.vital.create`, and one
 `ehr.diagnosis.create` per diagnosis (each with `idempotentReplay`). A replay
 writes the same rows with `idempotentReplay: true`. A consent refusal writes
-one `denied` row per part sent (reason `identity_authorization`). No row
+one `denied` row per part sent (reason `identity_authorization`, or
+`row_policy` when the access ended after Identity's decision). No row
 carries a Health ID, a NIN or clinical text.
 
 ### Screen change needed (Akos frontend branch)
@@ -10617,6 +10677,15 @@ read of the same answer (`GET` and `POST /api/v1/auth/service-session`).
   /api/v1/identity/outreach-invitations/accept/with-login` (outreach
   memberships). After them the website reads `GET /api/v1/auth/session`,
   which carries `modules`.
+- The first three make the account and then sign it in. They answer
+  `signedIn: true` with `actor` and `expiresAt`. If only the sign-in can't be
+  completed the answer is still `200`, with `signedIn: false`, no `actor`, no
+  `expiresAt` and no session cookie, as the patient's activation answers it:
+  the account is made, and the person signs in as usual. A second request is
+  refused for a facility and for an invitation, because the code or the link
+  is used. The organiser's finds the same group again while the browser holds
+  the sign-up's cookie: it answers as the first with the same password, and
+  `401` with another one, which it doesn't take.
 
 ### The map
 
@@ -13592,8 +13661,8 @@ All routes: `X-Facility-Id`, `X-Purpose-Of-Use: direct-care`, permission
 | `GET /api/v1/ehr/my-consultation-drafts` | per patient (below) |
 
 Consent is checked by ehr-api and again by the database (row-level security),
-as for notes: once the patient's grant ends, the draft is hidden from list,
-read and save at once (404 below). Discard still works.
+as for notes: once the patient's grant ends, list, read and save are refused
+at once (`403 CONSENT_REQUIRED`). Discard still works.
 
 **Create** body: `{ "encounterId"?: uuid, "formVersion": 1-1000, "content": { … } }`.
 `encounterId` is optional: any visit of this patient here that was not
@@ -13651,11 +13720,13 @@ Drafts are deleted 7 days after the last save, except while a legal hold
 (DATABASE.md), so the draft is kept, unreadable once expired, until the hold
 is released.
 
-Another member's draft, an expired one, a discarded one and one whose
-patient's grant has ended all answer 404 `CONSULTATION_DRAFT_NOT_FOUND`: the
-database shows the author only their own unexpired drafts of patients they
-may read now. A read or save refused so is audited as other clinical reads
-are (`failure`, reason `not_found`).
+Another member's draft, an expired one and a discarded one all answer 404
+`CONSULTATION_DRAFT_NOT_FOUND`: the database shows the author only their own
+unexpired drafts. A read or save refused so is audited as other clinical reads
+are (`failure`, reason `not_found`). Once the patient's grant has ended, the
+answer is 403 `CONSENT_REQUIRED` with a `denied` row (reason
+`identity_authorization`, or `row_policy` when it ended after Identity's
+decision).
 
 Audit (never the content): `ehr.consultation-draft.create`, `.update`,
 `.read` and `.list`, naming the patient, with `sizeBytes` as stored;

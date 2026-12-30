@@ -7,6 +7,7 @@ import type { DataAccessContext } from '../common/request-context';
 import { DatabaseService } from '../database/database.service';
 import { IdentityService } from '../identity/identity.service';
 import type { LabWorkItemProgressBatchDto, LabWorkItemProgressDto } from './dto/work-item-progress.dto';
+import { patientReadable } from './patient-readable';
 
 /**
  * Where a lab request is in this facility's own laboratory (ORD-3):
@@ -62,7 +63,7 @@ export type LabProgressBatchEntry = { patientId: string; outcome: 'answered'; it
 
 /** What one patient's Identity check decided (section 2.4's table). */
 type BatchVerdict = { outcome: 'answered'; breakGlass: boolean }
-  | { outcome: 'denied'; code: string; reason: 'identity_refusal' | 'identity_authorization' }
+  | { outcome: 'denied'; code: string; reason: 'identity_refusal' | 'identity_authorization' | 'row_policy' }
   | { outcome: 'unavailable'; code: string };
 
 /** A check not done within the budget: that patient is not read, and it is no denial. */
@@ -165,8 +166,14 @@ export class LabWorkItemProgressService {
       await denied('identity_authorization');
       throw new DomainProblem(403, 'LAB_WORK_ITEM_ACCESS_DENIED', 'Lab work-item access is not authorized');
     }
-    return this.database.withTransaction(context, async (client) => ({
-      items: await this.readPatient(client, context, input, decision.breakGlass) }));
+    const read = () => this.database.withTransaction(context, (client) =>
+      this.readPatient(client, context, input, decision.breakGlass));
+    // The access ended after Identity's yes: refused, never 'not_received'. Read once more first, because the patient may
+    // have replaced the grant meanwhile, and a new grant counts only in a transaction begun after it.
+    const items = await read() ?? await read();
+    if (items) return { items };
+    await denied('row_policy');
+    throw new DomainProblem(403, 'LAB_WORK_ITEM_ACCESS_DENIED', 'Lab work-item access is not authorized');
   }
 
   /**
@@ -201,13 +208,25 @@ export class LabWorkItemProgressService {
     }
     const items = new Map<number, LabProgressItem[]>();
     if (verdicts.some((verdict) => verdict.outcome === 'answered')) {
-      await this.database.withTransaction(context, async (client) => {
+      const read = await this.database.withTransaction(context, async (client) => {
+        const answers: Array<{ index: number; answer: LabProgressItem[] | undefined }> = [];
         for (const [index, entry] of input.patients.entries()) {
           const verdict = verdicts[index]!;
           if (verdict.outcome !== 'answered') continue;
-          items.set(index, await this.readPatient(client, context, entry, verdict.breakGlass, { via: 'batch' }));
+          const answer = await this.readPatient(client, context, entry, verdict.breakGlass, { via: 'batch' });
+          answers.push({ index, answer });
+          // This patient's access ended after Identity's yes: its entry and its row say denied, and no other changes.
+          if (!answer) {
+            await this.audit.recordWithClient(client, this.event(context, entry.patientId, 'denied',
+              { requestedCount: entry.sourceEhrOrderIds.length, reason: 'row_policy', via: 'batch' }));
+          }
         }
+        return answers;
       });
+      for (const { index, answer } of read) {
+        if (answer) items.set(index, answer);
+        else verdicts[index] = { outcome: 'denied', code: 'LAB_WORK_ITEM_ACCESS_DENIED', reason: 'row_policy' };
+      }
     }
     return { patients: input.patients.map((entry, index): LabProgressBatchEntry => {
       const verdict = verdicts[index]!;
@@ -223,12 +242,15 @@ export class LabWorkItemProgressService {
    * one-patient answer. Rows are matched to ids of this patient only (ID-8b:
    * of this patient's chart, its own and its linked records'; a read that
    * reached a linked record adds viaMerge and the linked ids to its row).
+   * Undefined, with no row written, when the patient's access is no longer in
+   * force after the read (patientReadable).
    */
   private async readPatient(client: PoolClient, context: DataAccessContext, input: LabWorkItemProgressDto,
-    breakGlass: boolean, extra: { via?: 'batch' } = {}): Promise<LabProgressItem[]> {
+    breakGlass: boolean, extra: { via?: 'batch' } = {}): Promise<LabProgressItem[] | undefined> {
     // ID-8b: through the chart's linked records where the database has 0175, else the chart patient alone.
     const rows = (await queryChartRecords<ProgressRow>(client, LAB_WORK_ITEM_PROGRESS_QUERY,
       [input.patientId, context.facilityId, input.sourceEhrOrderIds])).rows;
+    if (!await patientReadable(client, input.patientId, context.facilityId)) return undefined;
     await this.audit.recordWithClient(client, this.event(context, input.patientId, 'success', {
       requestedCount: input.sourceEhrOrderIds.length, foundCount: rows.length,
       workItemIds: rows.map((row) => row.work_item_id), breakGlass, ...extra,

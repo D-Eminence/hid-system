@@ -1,5 +1,6 @@
 import {DomainProblem} from '../common/problem';
 import {MARKED_READ_TIMEOUT_MS,PatientResultsService,PATIENT_SELF_LAB_QUERY,STAFF_LAB_MARKED_QUERY,STAFF_LAB_QUERY} from './patient-results.service';
+import { PATIENT_READABLE_SQL } from './patient-readable';
 jest.mock('@hid/api-client',()=>({IdentityApiClient:jest.fn().mockImplementation(()=>({authorizePatientSelf:authorize,authorizeStaffRecordRead:authorizeStaff})),IdentityApiProblem:class extends Error{}}));
 jest.mock('../config/environment',()=>({getEnvironment:()=>({IDENTITY_API_URL:'https://identity.example.test'})}));
 const authorize=jest.fn(),authorizeStaff=jest.fn();
@@ -28,8 +29,10 @@ it('rejects staff sessions and invalid cursors without exposing any result metad
 });
 
 function staffSetup() {
+ // As the database of a reader whose access holds; the reads' own fakes answer everything but that question.
  const query=jest.fn().mockResolvedValue({rows:[{id:'result-a',fields:{numericValue:'20.05'}}]});
- const transaction=jest.fn(async(_context,work)=>work({query}));
+ const transaction=jest.fn(async(_context,work)=>work({query:async(sql:string,...values:unknown[])=>{
+  const answer=await query(sql,...values);return sql===PATIENT_READABLE_SQL?{rows:[{allowed:true}]}:answer;}}));
  const service=new PatientResultsService({withTransaction:transaction} as never,{identityHeaders:jest.fn()} as never,{recordWithClient:jest.fn()} as never);
  const request={actor:{kind:'staff',sessionId:'session-a',accountId:'account-a',subject:'staff-a',permissions:['lab.result.released.read'],facility:{membershipId:'membership-a'}},
    facilityId:'facility-a',correlationId:'staff-lab-synthetic',header:(name:string)=>name==='x-purpose-of-use'?'direct-care':name==='cookie'?'synthetic-session':undefined} as never;
@@ -39,9 +42,30 @@ function staffSetup() {
 it('reads exact current released results under the delegated staff facility and consent context',async()=>{
  const s=staffSetup();const result=await s.service.readStaff(s.request,'patient-a');
  // ID-8b: the statement runs in its savepoint (a schema without 0175 falls back inside it).
- expect(s.query.mock.calls.map(call=>call[0])).toEqual(['savepoint lab_chart_record_ids',STAFF_LAB_QUERY,'release savepoint lab_chart_record_ids']);
+ expect(s.query.mock.calls.map(call=>call[0])).toEqual(['savepoint lab_chart_record_ids',STAFF_LAB_QUERY,'release savepoint lab_chart_record_ids',PATIENT_READABLE_SQL]);
  expect(result.records[0]!.fields.numericValue).toBe('20.05');expect(s.query.mock.calls[1][1]).toEqual(['patient-a','']);
  expect(s.transaction.mock.calls[0]![0]).toMatchObject({facilityId:'facility-a',membershipId:'membership-a',purposeOfUse:'direct-care'});
+});
+it('refuses a read whose access ended after Identity said yes, with one denied row and no success row, never an empty page',async()=>{
+ const reader=(readable:boolean[],corrections?:string)=>{
+  const s=staffSetup();const audit={recordWithClient:jest.fn(),record:jest.fn()};let asked=0;
+  const transaction=jest.fn(async(_context:unknown,work:(client:unknown)=>unknown)=>work({query:async(sql:string)=>({rows:
+   sql===PATIENT_READABLE_SQL?[{allowed:readable[Math.min(asked++,readable.length-1)]}]:[]})}));
+  const service=new PatientResultsService({withTransaction:transaction} as never,{identityHeaders:jest.fn()} as never,audit as never);
+  return {audit,transaction,answer:service.readStaff(s.request,'patient-a','',corrections)};
+ };
+ for(const corrections of [undefined,'marked']) {
+  const refused=reader([false],corrections);
+  await expect(refused.answer).rejects.toMatchObject({status:403,code:'PATIENT_ACCESS_DENIED'});
+  expect(refused.transaction).toHaveBeenCalledTimes(2);
+  expect(refused.audit.recordWithClient).not.toHaveBeenCalled();
+  expect(refused.audit.record.mock.calls).toEqual([[expect.objectContaining({action:'lab.staff.chat.released-results.read',patientId:'patient-a',
+   facilityId:'facility-a',outcome:'denied',purposeOfUse:'direct-care',details:{reason:'row_policy'}})]]);
+ }
+ // The patient replaced the grant: the second read, in a transaction of its own, answers.
+ const replaced=reader([false,true]);
+ await expect(replaced.answer).resolves.toEqual({records:[],nextCursor:null});
+ expect([replaced.audit.recordWithClient.mock.calls.length,replaced.audit.record.mock.calls.length]).toEqual([1,0]);
 });
 it.each([{allowed:false},{breakGlass:true},{membershipId:'other'},{patientId:'other'}])('withholds Lab results after a denied or mismatched staff decision %j',async patch=>{
  const s=staffSetup();authorizeStaff.mockResolvedValue({allowed:true,breakGlass:false,patientId:'patient-a',facilityId:'facility-a',membershipId:'membership-a',...patch});
@@ -98,7 +122,7 @@ describe('ID-8b: released results of a record linked to the chart',()=>{
   const statements=s.query.mock.calls.map(call=>call[0] as string);
   expect(statements).toEqual(['savepoint lab_chart_record_ids',STAFF_LAB_QUERY,'rollback to savepoint lab_chart_record_ids',
    STAFF_LAB_QUERY.replace('(select identity.patient_record_ids($1::uuid))::uuid[]','(select array[$1::uuid])::uuid[]'),
-   'release savepoint lab_chart_record_ids']);
+   'release savepoint lab_chart_record_ids',PATIENT_READABLE_SQL]);
   expect(statements[3]).not.toContain('patient_record_ids');
   expect(s.query.mock.calls[3][1]).toEqual(['patient-a','']);
  });
@@ -153,7 +177,7 @@ describe('the newest released results, and the ones being corrected marked',()=>
   await s.service.readStaff(s.request,'patient-a','','marked');
   expect(s.query.mock.calls.map(call=>call[0])).toEqual(["select set_config('jit','off',true)",
    "select set_config('statement_timeout',$1,true)",'savepoint lab_chart_record_ids',STAFF_LAB_MARKED_QUERY,
-   'release savepoint lab_chart_record_ids']);
+   'release savepoint lab_chart_record_ids',PATIENT_READABLE_SQL]);
   // A little less than the 5 seconds that the chart summary waits for all its calls to this service.
   expect([MARKED_READ_TIMEOUT_MS,s.query.mock.calls[1]![1]]).toEqual([4500,['4500']]);
  });

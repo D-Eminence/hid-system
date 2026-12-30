@@ -9,6 +9,7 @@ import { PatientRecordsService } from '../patient-records/patient-records.servic
 import { LIST_READ_LIMIT_MS } from '../order-routes/order-route-reader';
 import { PrescriptionsService } from '../prescriptions/prescriptions.service';
 import { VitalsService } from '../vitals/vitals.service';
+import { CHART_READABLE_SQL } from './chart-readable';
 import { OrderStatus } from './clinical.dto';
 import { ClinicalRepository } from './clinical.repository';
 import { LINKED_RECORD_IDS_SQL, rememberPatientRecordLink } from './patient-record-ids';
@@ -44,7 +45,7 @@ function linkedClient(rows: (sql: string) => unknown[], extra: (sql: string) => 
   const query = jest.fn(async (sql: string, values: unknown[] = []) => {
     calls.push({ sql, values });
     const answer = extra(sql) ?? (sql === PATIENT_OWN_ALLERGIES_SQL ? [{ allergies: null, updated_at: null, old_health_id: null, readable: true }]
-      : LINKED.test(sql) ? rows(sql) : []);
+      : sql === CHART_READABLE_SQL ? [{ allowed: true }] : LINKED.test(sql) ? rows(sql) : []);
     return { rows: answer, rowCount: answer.length };
   });
   return { client: { query } as unknown as PoolClient, calls };

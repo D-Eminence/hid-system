@@ -6,6 +6,7 @@ import type { DataAccessContext } from '../common/request-context';
 import { LabWorkItemProgressDto, WORK_ITEM_PROGRESS_MAX_IDS } from './dto/work-item-progress.dto';
 import { LabWorkItemProgressController } from './work-item-progress.controller';
 import { LAB_WORK_ITEM_PROGRESS_QUERY, LabWorkItemProgressService } from './work-item-progress.service';
+import { PATIENT_READABLE_SQL } from './patient-readable';
 
 // Fictional ids only.
 const ids = {
@@ -24,15 +25,17 @@ const context = { correlationId: 'lab-progress-correlation', facilityId: ids.fac
 const allowed = { allowed: true, patientId: ids.patient, facilityId: ids.facility, membershipId: ids.membership,
   scope: 'read_records', purpose: 'direct-care', breakGlass: false };
 
-function harness(rows: unknown[], decision: unknown = allowed) {
-  const query = jest.fn(async (sql: string) => (sql === LAB_WORK_ITEM_PROGRESS_QUERY ? { rows } : { rows: [] }));
+function harness(rows: unknown[], decision: unknown = allowed, readable: boolean[] = [true]) {
+  let asked = 0;
+  const query = jest.fn(async (sql: string) => ({ rows: sql === LAB_WORK_ITEM_PROGRESS_QUERY ? rows
+    : sql === PATIENT_READABLE_SQL ? [{ allowed: readable[Math.min(asked++, readable.length - 1)] }] : [] }));
   const database = { withTransaction: jest.fn(async (_context: unknown, operation: (client: unknown) => unknown) =>
     operation({ query })) };
   const identity = { authorize: jest.fn().mockResolvedValue(decision) };
   const auditRowWithClient = jest.fn();
   const audit = { recordWithClient: auditRowWithClient, recordRequestedPatientWithClient: auditRowWithClient };
   const service = new LabWorkItemProgressService(database as never, identity as never, audit as never);
-  return { service, query, identity, audit };
+  return { service, query, database, identity, audit };
 }
 
 const at = (time: string) => new Date(`2026-11-18T${time}:00Z`);
@@ -150,6 +153,22 @@ describe('POST lab/work-items/progress (ORD-3)', () => {
       action: 'lab.work-item.progress.read', patientId: ids.patient, outcome: 'denied' }));
   });
 
+  it('refuses a read whose access ended after Identity\'s yes, with one denied row, never not_received', async () => {
+    const { service, database, audit } = harness([], undefined, [false]);
+    await expect(service.read(context, { patientId: ids.patient, sourceEhrOrderIds: [ids.reqA] }))
+      .rejects.toMatchObject({ status: 403, code: 'LAB_WORK_ITEM_ACCESS_DENIED' });
+    // Read twice, then the denied row in a transaction of its own.
+    expect(database.withTransaction).toHaveBeenCalledTimes(3);
+    expect(audit.recordWithClient.mock.calls).toEqual([[expect.anything(), expect.objectContaining({
+      action: 'lab.work-item.progress.read', patientId: ids.patient, outcome: 'denied',
+      details: { requestedCount: 1, reason: 'row_policy' } })]]);
+    // The patient replaced the grant: the second read answers.
+    const replaced = harness([], undefined, [false, true]);
+    await expect(replaced.service.read(context, { patientId: ids.patient, sourceEhrOrderIds: [ids.reqA] }))
+      .resolves.toMatchObject({ items: [{ status: 'not_received' }] });
+    expect(replaced.audit.recordWithClient.mock.calls.map(([, event]) => event.outcome)).toEqual(['success']);
+  });
+
   it('asks Identity as a GET read, whatever the internal call\'s method, and keeps the clinician\'s cookie', async () => {
     const { service, identity } = harness([]);
     const cookieOnly: DataAccessContext = { ...context, authorization: undefined, userCookie: 'hid_access=opaque',
@@ -233,7 +252,7 @@ describe('ID-8b: progress of a lab request of a record linked to the chart', () 
         lastResultAt: null, correctionPending: false, resultPending: false }]);
     expect(JSON.stringify(answer)).not.toContain(source);
     expect(query.mock.calls.map(([sql]) => sql)).toEqual(['savepoint lab_chart_record_ids', LAB_WORK_ITEM_PROGRESS_QUERY,
-      'release savepoint lab_chart_record_ids']);
+      'release savepoint lab_chart_record_ids', PATIENT_READABLE_SQL]);
     expect(audit.recordWithClient).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
       action: 'lab.work-item.progress.read', patientId: ids.patient, outcome: 'success',
       details: { requestedCount: 2, foundCount: 2, workItemIds: [ids.workA, ids.workC], breakGlass: false,
@@ -245,6 +264,7 @@ describe('ID-8b: progress of a lab request of a record linked to the chart', () 
     const missing = Object.assign(new Error('function identity.patient_record_ids(uuid) does not exist'), { code: '42883' });
     query.mockImplementation(async (sql: string) => {
       if (sql === LAB_WORK_ITEM_PROGRESS_QUERY) throw missing;
+      if (sql === PATIENT_READABLE_SQL) return { rows: [{ allowed: true }] };
       return { rows: sql.includes('(select array[$1::uuid])::uuid[]') ? [{ patient_id: ids.patient,
         work_item_id: ids.workA, source_ehr_order_id: ids.reqA, accepted_at: at('09:00'), collected_at: null,
         test_count: 1, released_count: 0, released_at: null }] : [] };
@@ -254,7 +274,8 @@ describe('ID-8b: progress of a lab request of a record linked to the chart', () 
     const fallback = LAB_WORK_ITEM_PROGRESS_QUERY.replace('(select identity.patient_record_ids($1::uuid))::uuid[]',
       '(select array[$1::uuid])::uuid[]');
     expect(query.mock.calls.map(([sql]) => sql)).toEqual(['savepoint lab_chart_record_ids', LAB_WORK_ITEM_PROGRESS_QUERY,
-      'rollback to savepoint lab_chart_record_ids', fallback, 'release savepoint lab_chart_record_ids']);
+      'rollback to savepoint lab_chart_record_ids', fallback, 'release savepoint lab_chart_record_ids',
+      PATIENT_READABLE_SQL]);
     expect((query.mock.calls[3] as unknown[])[1]).toEqual([ids.patient, ids.facility, [ids.reqA]]);
   });
 });

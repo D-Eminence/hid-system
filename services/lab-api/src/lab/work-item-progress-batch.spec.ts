@@ -11,6 +11,7 @@ import type { AuthorizationDecision, AuthorizationRequest } from '../identity/id
 import { LabWorkItemProgressBatchDto, WORK_ITEM_PROGRESS_BATCH_MAX_PATIENTS, WORK_ITEM_PROGRESS_MAX_IDS,
   progressBatchProblems } from './dto/work-item-progress.dto';
 import { LabWorkItemProgressController } from './work-item-progress.controller';
+import { PATIENT_READABLE_SQL } from './patient-readable';
 import { LAB_WORK_ITEM_PROGRESS_QUERY, LabWorkItemProgressService, PROGRESS_BATCH_CHECK_BUDGET_MS,
   PROGRESS_BATCH_CHECK_CONCURRENCY } from './work-item-progress.service';
 
@@ -46,8 +47,10 @@ type Decide = (patientId: string, signal: AbortSignal) => unknown;
  * as Postgres reads a uuid), and a fake Identity decided per patient. Each
  * transaction gets its own client, so a test can tell which one wrote a row.
  */
-function harness(rowsByPatient: Record<string, Row[]>, decide: Decide = (patientId) => allowedFor(patientId)) {
+function harness(rowsByPatient: Record<string, Row[]>, decide: Decide = (patientId) => allowedFor(patientId),
+  readable: (patientId: string) => boolean = () => true) {
   const query = jest.fn(async (sql: string, params: unknown[]) => {
+    if (sql === PATIENT_READABLE_SQL) return { rows: [{ allowed: readable(params[0] as string) }] };
     if (sql !== LAB_WORK_ITEM_PROGRESS_QUERY) return { rows: [] };
     const [patientId, , ids] = params as [string, string, string[]];
     const asked = new Set(ids.map((id) => id.toLowerCase()));
@@ -392,6 +395,19 @@ describe('POST lab/work-items/progress/batch: answers', () => {
     expect(allUnavailable.audit.recordWithClient).not.toHaveBeenCalled();
   });
 
+  it('answers a patient whose access ended after Identity\'s yes as denied, with one denied row, and the others as before', async () => {
+    const rows = Object.fromEntries([1, 2, 3].map((n) => [patient(n), [row(work(n), order(n))]]));
+    const { service, database, audit } = harness(rows, undefined, (id) => id !== patient(2));
+    const answer = await service.readBatch(context, { patients: [1, 2, 3].map((n) => ({ patientId: patient(n),
+      sourceEhrOrderIds: [order(n)] })) });
+    expect(answer.patients.map((entry) => ('code' in entry ? entry : [entry.outcome, entry.items.length]))).toEqual([
+      ['answered', 1], { patientId: patient(2), outcome: 'denied', code: 'LAB_WORK_ITEM_ACCESS_DENIED' }, ['answered', 1]]);
+    expect(database.withTransaction).toHaveBeenCalledTimes(1);
+    expect(auditCalls(audit).map(([, event]) => [event.patientId, event.outcome])).toEqual([[patient(1), 'success'],
+      [patient(2), 'denied'], [patient(3), 'success']]);
+    expect(auditCalls(audit)[1]![1].details).toEqual({ requestedCount: 1, reason: 'row_policy', via: 'batch' });
+  });
+
   it('B13: answers within the budget; a check still running is aborted and one not started is never made', async () => {
     const signals: AbortSignal[] = [];
     const { service, identity, query } = harness({ [patient(1)]: [row(work(1), order(1))] }, (patientId, signal) => {
@@ -511,7 +527,7 @@ describe('POST lab/work-items/progress/batch: lab-api\'s own Identity audit', ()
     const auditRowWithClient = jest.fn();
     const audit = { record: auditRow, recordRequestedPatient: auditRow, recordWithClient: auditRowWithClient,
       recordRequestedPatientWithClient: auditRowWithClient };
-    const query = jest.fn(async () => ({ rows: [] }));
+    const query = jest.fn(async (sql: string) => ({ rows: sql === PATIENT_READABLE_SQL ? [{ allowed: true }] : [] }));
     const database = { withTransaction: jest.fn(async (_context: unknown, operation: (client: unknown) => unknown) =>
       operation({ query })) };
     const service = new LabWorkItemProgressService(database as never, new IdentityService(provider, audit as never),

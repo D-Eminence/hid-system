@@ -3,7 +3,7 @@ import type { PoolClient, QueryResultRow } from 'pg';
 import { DomainProblem } from '../../common/problem';
 import type { DataAccessContext } from '../../common/request-context';
 import { getEnvironment } from '../../config/environment';
-import { DatabaseService } from '../../database/database.service';
+import { DatabaseService, type TransactionOptions } from '../../database/database.service';
 import type { CheckInToVisitQueueDto, UpdateVisitQueueEntryDto, VisitQueueStage } from './visit-queue.dto';
 
 /** EHR-C7 (0135): at most this many cards in one list answer. */
@@ -172,6 +172,8 @@ export class VisitQueueService {
    * or assignee. While the board is on, 0163's guard refuses this for a row
    * with an open or decided ED record (409 VISIT_QUEUE_ON_ED_BOARD). While it
    * is off, the change is made and that record closes (BOARD_OFF_UPDATE_SQL).
+   * A change that PostgreSQL cancels, because a save for the same patient holds
+   * what it waits for and the other way round, is made again.
    */
   async update(context: DataAccessContext, entryId: string, input: UpdateVisitQueueEntryDto): Promise<VisitQueueCard> {
     const clearTriage = input.triageLevel === null;
@@ -187,7 +189,7 @@ export class VisitQueueService {
     const row = await this.call<OutcomeRow>(context, sql, [
       entryId, input.expectedRowVersion, input.stage ?? null, clearTriage ? null : input.triageLevel ?? null,
       clearTriage, clearAssignee ? null : input.assignedMembershipId ?? null, clearAssignee,
-    ]);
+    ], { repeatWhenCancelled: true });
     switch (row?.outcome) {
       case 'updated':
         return toCard(row);
@@ -206,12 +208,12 @@ export class VisitQueueService {
   }
 
   private async call<Row extends QueryResultRow>(context: DataAccessContext, sql: Statement,
-    values: readonly unknown[]): Promise<Row | undefined> {
-    return (await this.query<Row>(context, sql, values))[0];
+    values: readonly unknown[], options: TransactionOptions = {}): Promise<Row | undefined> {
+    return (await this.query<Row>(context, sql, values, options))[0];
   }
 
   private async query<Row extends QueryResultRow>(context: DataAccessContext, sql: Statement,
-    values: readonly unknown[]): Promise<Row[]> {
+    values: readonly unknown[], options: TransactionOptions = {}): Promise<Row[]> {
     const boardOn = edBoardOn();
     try {
       return await this.database.withTransaction(context, async (client: PoolClient) => {
@@ -241,7 +243,7 @@ export class VisitQueueService {
           });
         }
         return merged;
-      });
+      }, options);
     } catch (error) {
       throw translate(error);
     }

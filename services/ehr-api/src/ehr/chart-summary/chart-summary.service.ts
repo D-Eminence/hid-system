@@ -14,6 +14,7 @@ import { OrderRouteReader, returnedByRowPatient, RouteReadTime,
 import { completedElsewhere, type OrderRouteKind, type OrderRouteSummary, type RouteReturn,
   withOrderRoute } from '../order-routes/order-route.mapping';
 import { calendarDate } from '../shared/calendar-date';
+import { chartReadable } from '../shared/chart-readable';
 import { ClinicalRepository } from '../shared/clinical.repository';
 import { chartRecordIds, LINKED_RECORD_IDS_SQL, linkedRecordIds, linkedSql,
   mergedReadDetails } from '../shared/patient-record-ids';
@@ -457,9 +458,6 @@ export const IMPORTED_PAPER_VISITS_SQL = `select e.id as "encounterId", notes.si
  */
 export const MERGED_RECORDS_SQL = LINKED_RECORD_IDS_SQL;
 
-/** Whether the row policies let this reader ($1 the chart patient, $2 the facility) read the chart's rows. */
-export const CHART_READABLE_SQL = `select ehr.context_allows($1::uuid, $2::uuid, 'read_records') as allowed`;
-
 type LocalSections = Pick<ChartSummary['sections'], 'problems' | 'allergies' | 'latestVitals' | 'recentVisits'
   | 'importedRecords'> & {
   medications?: ChartList<ReadMedication>;
@@ -510,8 +508,8 @@ export class ChartSummaryService {
     }
 
     // One consent check and one audit row (ehr.chart-summary.read), as every EHR read. A refusal by Identity is 403
-    // CONSENT_REQUIRED, audited as denied; one by the row policies, asked again inside the transaction, is the same 403,
-    // in the request's own failure row. Neither reads any of the chart. Counts only, never values.
+    // CONSENT_REQUIRED, audited as denied; one by the row policies, asked again inside the transaction, is the same 403
+    // with its own denied row (ClinicalRepository.run). Neither answers any of the chart. Counts only, never values.
     // ID-8b: a read that reached a linked record adds viaMerge and the linked records' ids.
     const { sections: local, sourcePatientIds, routeReturns, resultRequests } = await this.repository.run(
       context, patientId, 'read_records',
@@ -593,7 +591,7 @@ export class ChartSummaryService {
     wanted: ReadonlySet<ChartSection>, emergency: boolean): Promise<LocalRead> {
     const facilityId = context.facilityId;
     // Asked before the first list: a reader whom the row policies do not admit gets the consent error, never empty lists.
-    if ((await client.query<{ allowed: boolean | null }>(CHART_READABLE_SQL, [patientId, facilityId])).rows[0]?.allowed !== true) {
+    if (!await chartReadable(client, patientId, facilityId)) {
       throw new DomainProblem(403, 'CONSENT_REQUIRED', 'Active consent and facility membership are required');
     }
     // Asked first of the lists: without a linked record each list reads the chart patient alone, and stops at its limit.

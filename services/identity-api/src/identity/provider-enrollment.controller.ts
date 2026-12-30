@@ -1,8 +1,7 @@
 import { Body, Controller, Get, HttpCode, Post, Req, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { AuthService } from '../auth/auth.service';
-import type { LoginDto } from '../auth/dto/login.dto';
-import { setSessionCookies } from '../auth/session-cookies';
+import { sessionInAnswer, signInAfterSignUp } from '../auth/sign-in-after-sign-up';
 import { TurnstileService } from '../auth/turnstile.service';
 import { AuditAction, AuditFailuresOnly, Public } from '../common/decorators';
 import { assertAccountless, assertAllowedOrigin, singleCookie } from '../common/public-flow-guards';
@@ -130,7 +129,9 @@ export class ProviderEnrollmentController {
    * Sets the administrator's password, creates the organization, facility,
    * account and membership, and signs the administrator in with that password
    * as a staff sign-in does: the three session cookies and the x-csrf-token
-   * header. The public patient enrollment cookie (hid_enrollment) is left as
+   * header, `signedIn: true`. If that sign-in can't be completed they are
+   * registered all the same: `signedIn: false`, no actor, and they sign in as
+   * usual. The public patient enrollment cookie (hid_enrollment) is left as
    * it is: Novu never expires it at sign-in.
    */
   @Post('activate')
@@ -143,13 +144,8 @@ export class ProviderEnrollmentController {
     await this.enrollments.assertSelfServiceOpen();
     const cookie = singleCookie(request, COOKIE_NAME);
     const activated = await this.completion.activate(cookie, input.password, request.correlationId);
-    const result = await this.auth.login(
-      { email: activated.email, password: input.password } as LoginDto,
-      { correlationId: request.correlationId, sourceIp: request.ip, userAgent: request.header('user-agent') },
-      'staff',
-    );
-    setSessionCookies(response, result, this.environment);
-    response.setHeader('x-csrf-token', result.csrfToken);
+    const session = await signInAfterSignUp(this.auth, { email: activated.email, password: input.password },
+      request, response, this.environment);
     response.clearCookie(COOKIE_NAME, {
       secure: this.environment.AUTH_COOKIE_SECURE,
       sameSite: 'strict',
@@ -161,8 +157,7 @@ export class ProviderEnrollmentController {
       organizationId: activated.organizationId,
       facilityId: activated.facilityId,
       accountId: activated.accountId,
-      actor: result.actor,
-      expiresAt: result.expiresAt.toISOString(),
+      ...sessionInAnswer(session),
     };
   }
 

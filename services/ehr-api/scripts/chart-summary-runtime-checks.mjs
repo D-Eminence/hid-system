@@ -82,7 +82,7 @@ export async function chartSummaryRuntimeChecks({ admin, connect, password }) {
   await ehr.query('set statement_timeout = 15000');
   /** ehr-api's own DatabaseService, with this one login as its pool: the level, the staff context and the retry are its. */
   const databaseOver = (query) => Object.assign(Object.create(DatabaseService.prototype),
-    { pool: { connect: async () => ({ query, release: () => {} }) } });
+    { pool: { query, connect: async () => ({ query, release: () => {} }) } });
   const { rows: facilities } = await admin.query('select id, organization_id as "organizationId" from identity.facilities');
   const organizationOf = (facility) => facilities.find((row) => row.id === facility).organizationId;
   const contextOf = ({ facility = FACILITY, purpose = 'direct-care', permissions = [], correlationId = 'synthetic-chart-summary' }) =>
@@ -331,8 +331,11 @@ export async function chartSummaryRuntimeChecks({ admin, connect, password }) {
     // Identity's answer alone does not open the rows. The policy hides this patient's four, and they are not said to be
     // none: the whole chart is refused, to a reader without the allergies as well.
     for (const permissions of [PERMISSIONS, ['ehr.lab-request.read', 'lab.result.released.read']]) {
-      await assert.rejects(chart(STRANGER, { permissions }), { status: 403, code: 'CONSENT_REQUIRED' },
+      const correlationId = `synthetic-refused-chart-${permissions.length}`;
+      await assert.rejects(chart(STRANGER, { permissions, correlationId }), { status: 403, code: 'CONSENT_REQUIRED' },
         'No count of rows that this reader may not see');
+      assert.deepEqual((await auditOf(correlationId)).map((row) => [row.action, row.outcome, row.details.reason]),
+        [['ehr.chart-summary.read', 'denied', 'row_policy']], 'One row says that it was refused');
     }
     await seed(() => oldRecords(3, 47, CHART));
     const fifty = (await chart(CHART)).answer.sections.importedRecords;
@@ -442,7 +445,8 @@ export async function chartSummaryRuntimeChecks({ admin, connect, password }) {
         await assert.rejects(chart(CHART, { correlationId, meanwhile: [['ehr.diagnoses', change(table, row, off)]] }),
           { status: 403, code: 'CONSENT_REQUIRED' }, `${table}: suspended meanwhile`);
       } finally { await change(table, row, on)(); }
-      assert.deepEqual(await auditOf(correlationId), [], `${table}: and no row says that the chart was read`);
+      assert.deepEqual((await auditOf(correlationId)).map((entry) => [entry.outcome, entry.details.reason]),
+        [['denied', 'row_policy']], `${table}: one row says that it was refused, and none that the chart was read`);
     }
     assert.deepEqual((await chart(CHART)).answer, whole, 'Back as it was');
     return { rows: rows.length, suspended: suspended.length };

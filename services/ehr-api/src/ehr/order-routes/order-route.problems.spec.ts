@@ -1,4 +1,5 @@
 import { DomainProblem } from '../../common/problem';
+import { isSerializationConflict } from '../../database/database.service';
 import { isCrossFacilityControlRefusal, orderRouteProblem } from './order-route.problems';
 
 const error = (code: string, message: string) => Object.assign(new Error(message), { code });
@@ -75,7 +76,12 @@ describe('Order-route refusals (SPEC-FINAL §8.7 conventions, §11)', () => {
   });
 
   it.each(['23505', '23514', '40001', '40P01', '08006'])('answers %s as 503 ORDER_ROUTE_UNAVAILABLE', (code) => {
-    expect(answer(orderRouteProblem(error(code, 'x'), 'staff'))).toEqual({ status: 503, code: 'ORDER_ROUTE_UNAVAILABLE' });
+    const failure = error(code, 'x');
+    const problem = orderRouteProblem(failure, 'staff') as Error;
+    expect(answer(problem)).toEqual({ status: 503, code: 'ORDER_ROUTE_UNAVAILABLE' });
+    // A send that PostgreSQL cancelled is known by it, and is run again.
+    expect(problem.cause).toBe(failure);
+    expect(isSerializationConflict(problem)).toBe(['40001', '40P01'].includes(code));
   });
 
   it('passes a domain problem and a non-database error through unchanged', () => {

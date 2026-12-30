@@ -43,6 +43,11 @@ export const VITALS_STATUS_AWARE = '0142';
 export interface TransactionOptions {
   readOnly?: boolean;
   isolationLevel?: 'READ COMMITTED' | 'REPEATABLE READ' | 'SERIALIZABLE';
+  /**
+   * Run a transaction that PostgreSQL cancels again (CANCELLED_ATTEMPTS in all), as a SERIALIZABLE one
+   * always is. Only for an operation that does nothing outside the database.
+   */
+  repeatWhenCancelled?: boolean;
 }
 
 /** Who a staff transaction runs as (withStaffTransaction): no patient, no purpose of use. */
@@ -67,6 +72,12 @@ export const REPEATABLE_READ_ATTEMPTS = 3;
 const ATTEMPTS = { 'READ COMMITTED': 1, 'REPEATABLE READ': REPEATABLE_READ_ATTEMPTS, SERIALIZABLE: SERIALIZABLE_ATTEMPTS };
 
 /**
+ * How many times a transaction with repeatWhenCancelled is run in all. PostgreSQL waits a second before
+ * it cancels one of two transactions that wait for each other, so three attempts stay far below the limits.
+ */
+export const CANCELLED_ATTEMPTS = 3;
+
+/**
  * The pause before attempt `attempt + 1`: a random time within a window that doubles from 20 ms
  * up to 1000 ms, so transactions that cancelled each other commit in turn (as pharmacy-api).
  */
@@ -74,10 +85,13 @@ export function retryDelayMs(attempt: number, random: () => number = Math.random
   return Math.floor(random() * Math.min(1000, 20 * 2 ** (attempt - 1)));
 }
 
-/** A serialization failure (40001) or a deadlock (40P01): PostgreSQL cancelled the transaction. */
+/**
+ * A serialization failure (40001) or a deadlock (40P01): PostgreSQL cancelled the transaction. Also
+ * an answer an operation made of one, when it names the database's error as its `cause`.
+ */
 export function isSerializationConflict(error: unknown): boolean {
-  const code = typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined;
-  return code === '40001' || code === '40P01';
+  const codeOf = (value: unknown) => (typeof value === 'object' && value !== null ? (value as { code?: unknown }).code : undefined);
+  return [error, error instanceof Error ? error.cause : undefined].some((value) => ['40001', '40P01'].includes(codeOf(value) as string));
 }
 
 @Injectable()
@@ -119,16 +133,20 @@ export class DatabaseService implements OnApplicationShutdown {
    * Runs the operation in one transaction with the request context. A SERIALIZABLE or REPEATABLE
    * READ transaction that PostgreSQL cancels to keep it isolated from concurrent ones (40001,
    * 40P01) is run again from the start, up to SERIALIZABLE_ATTEMPTS or REPEATABLE_READ_ATTEMPTS in
-   * all; any other transaction or error is not retried. The operation must therefore do nothing
-   * outside the database and keep nothing of an attempt that was cancelled (the order route send,
-   * the one SERIALIZABLE caller, and the chart summary, the one REPEATABLE READ caller, do neither).
+   * all. So is a READ COMMITTED one with repeatWhenCancelled, up to CANCELLED_ATTEMPTS (two saves
+   * for the same patient that wait for each other's rows, 40P01). Any other transaction or error is
+   * not retried. The operation must therefore do nothing outside the database and keep nothing of
+   * an attempt that was cancelled (the order route send, the one SERIALIZABLE caller, and the chart
+   * summary, the one REPEATABLE READ caller, do neither).
    */
   async withTransaction<Result>(
     context: DataAccessContext,
     operation: (client: PoolClient) => Promise<Result>,
     options: TransactionOptions = {},
   ): Promise<Result> {
-    const attempts = ATTEMPTS[options.isolationLevel ?? 'READ COMMITTED'];
+    const isolationLevel = options.isolationLevel ?? 'READ COMMITTED';
+    const attempts = isolationLevel === 'READ COMMITTED' && options.repeatWhenCancelled ? CANCELLED_ATTEMPTS
+      : ATTEMPTS[isolationLevel];
     for (let attempt = 1; ; attempt += 1) {
       try {
         return await this.transaction(context, operation, options);

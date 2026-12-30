@@ -7,6 +7,7 @@ import { WORK_ITEM_PROGRESS_MAX_IDS, WorkItemProgressDto } from './dto/work-item
 import { PharmacyWorkItemProgressController } from './work-item-progress.controller';
 import { PharmacyOwnWork } from './own-work-access';
 import { PharmacyRefills } from './prescription-refills';
+import { PATIENT_READABLE_SQL } from './patient-readable';
 import { OWN_PROGRESS_ACCEPTED_HEADER, OWN_PROGRESS_ACCEPTED_VERSION, OWN_PROGRESS_HEADER, OWN_PROGRESS_VERSION,
   PharmacyWorkItemProgressService, WORK_ITEM_PROGRESS_QUERY } from './work-item-progress.service';
 
@@ -46,7 +47,8 @@ type Steps = Record<string, { sent: boolean; acceptedAt?: Date; acceptedWith?: '
  */
 function harness(rows: unknown[], decision: unknown = allowed,
   own?: { withdrawn?: string[]; reasons?: Record<string, string>; error?: Error & { code?: string }; steps?: Steps;
-    stepsError?: Error & { code?: string } }) {
+    stepsError?: Error & { code?: string } }, readable: boolean[] = [true]) {
+  let asked = 0;
   const query = jest.fn(async (sql: string, values: unknown[] = []) => {
     if (sql === WORK_ITEM_PROGRESS_QUERY) return { rows };
     if (STEPS.test(sql)) {
@@ -71,12 +73,14 @@ function harness(rows: unknown[], decision: unknown = allowed,
           withdrawn_reason: withdrawn ? own?.reasons?.[item] ?? 'changed' : null };
       }) };
     }
-    return { rows: [] };
+    return { rows: sql === PATIENT_READABLE_SQL ? [{ allowed: readable[Math.min(asked++, readable.length - 1)] }] : [] };
   });
   const database = { withTransaction: jest.fn(async (_context: unknown, operation: (client: unknown) => unknown) =>
     operation({ query })) };
   const identity = { authorize: jest.fn().mockResolvedValue(decision) };
-  const audit = { recordWithClient: jest.fn() };
+  // A refusal's row goes through recordRequestedPatientWithClient (its patient may be none), every other through recordWithClient.
+  const recordWithClient = jest.fn();
+  const audit = { recordWithClient, recordRequestedPatientWithClient: jest.fn((...args: unknown[]) => recordWithClient(...args)) };
   const service = new PharmacyWorkItemProgressService(database as never, identity as never, audit as never,
     own ? new PharmacyOwnWork(true) : undefined);
   return { service, query, database, identity, audit };
@@ -268,6 +272,22 @@ describe('POST pharmacy/work-items/progress (ORD-3)', () => {
       'denied');
   });
 
+  it('refuses a read whose access ended after Identity\'s yes, with one denied row, never not_received', async () => {
+    const { service, database, audit } = harness([], undefined, undefined, [false]);
+    await expect(service.read(context, { patientId: ids.patient, sourceEhrPrescriptionIds: [ids.rxA] }))
+      .rejects.toMatchObject({ status: 403, code: 'PHARMACY_ACCESS_DENIED' });
+    // Read twice, then the denied row in a transaction of its own.
+    expect(database.withTransaction).toHaveBeenCalledTimes(3);
+    expect(audit.recordWithClient.mock.calls).toEqual([[expect.anything(), context, 'pharmacy.work-item.progress.read',
+      expect.objectContaining({ patientId: ids.patient }), { requestedCount: 1, reason: 'row_policy' }, 'denied']]);
+    // The patient replaced the grant: the second read answers.
+    const replaced = harness([], undefined, undefined, [false, true]);
+    await expect(replaced.service.read(context, { patientId: ids.patient, sourceEhrPrescriptionIds: [ids.rxA] }))
+      .resolves.toMatchObject({ items: [{ status: 'not_received' }] });
+    expect(replaced.audit.recordWithClient).toHaveBeenCalledTimes(1);
+    expect(replaced.audit.recordWithClient.mock.calls[0]).toHaveLength(5);
+  });
+
   it('asks Identity as a GET read, whatever the internal call\'s method, and keeps the clinician\'s cookie', async () => {
     const { service, identity } = harness([]);
     const cookieOnly: DataAccessContext = { ...context, authorization: undefined, userCookie: 'hid_access=opaque',
@@ -289,6 +309,8 @@ describe('POST pharmacy/work-items/progress (ORD-3)', () => {
     expect(audit.recordWithClient).toHaveBeenCalledWith(expect.anything(), context, 'pharmacy.work-item.progress.read',
       expect.objectContaining({ patientId: ids.patient }), expect.objectContaining({ reason: 'identity_refusal' }),
       'denied');
+    // Its patient may be none: only this method keeps the 403 and the row then.
+    expect(audit.recordRequestedPatientWithClient).toHaveBeenCalledTimes(1);
   });
 
   it('does not audit an unreachable Identity as a denial', async () => {
@@ -591,7 +613,7 @@ describe('ID-8b: progress of a prescription of a record linked to the chart', ()
           dispensedAt: null, reversedAt: null, lastFilledAt: null }]);
       expect(JSON.stringify(answer)).not.toContain(source);
       expect(query.mock.calls.map(([sql]) => sql)).toEqual(['savepoint pharmacy_chart_record_ids',
-        WORK_ITEM_PROGRESS_QUERY, 'release savepoint pharmacy_chart_record_ids']);
+        WORK_ITEM_PROGRESS_QUERY, 'release savepoint pharmacy_chart_record_ids', PATIENT_READABLE_SQL]);
       expect(audit.recordWithClient).toHaveBeenCalledWith(expect.anything(), context, 'pharmacy.work-item.progress.read',
         { patientId: ids.patient, resourceType: 'pharmacy-work-item-collection', resourceId: ids.facility },
         { requestedCount: 2, foundCount: 2, workItemIds: [ids.workA, ids.workB], breakGlass: false,
@@ -616,12 +638,14 @@ describe('ID-8b: progress of a prescription of a record linked to the chart', ()
       '(select array[$1::uuid])::uuid[]');
     query.mockImplementation(async (sql: string) => {
       if (sql === WORK_ITEM_PROGRESS_QUERY) throw missing;
+      if (sql === PATIENT_READABLE_SQL) return { rows: [{ allowed: true }] };
       return { rows: sql === fallback ? [rows[1]] : [] };
     });
     const answer = await service.read(context, { patientId: ids.patient, sourceEhrPrescriptionIds: [ids.rxA, ids.rxB] });
     expect(answer.items.map((item) => item.status)).toEqual(['not_received', 'received']);
     expect(query.mock.calls.map(([sql]) => sql)).toEqual(['savepoint pharmacy_chart_record_ids', WORK_ITEM_PROGRESS_QUERY,
-      'rollback to savepoint pharmacy_chart_record_ids', fallback, 'release savepoint pharmacy_chart_record_ids']);
+      'rollback to savepoint pharmacy_chart_record_ids', fallback, 'release savepoint pharmacy_chart_record_ids',
+      PATIENT_READABLE_SQL]);
     expect(query.mock.calls[3]![1]).toEqual([ids.patient, ids.facility, [ids.rxA, ids.rxB]]);
   });
 });

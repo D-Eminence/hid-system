@@ -81,6 +81,7 @@ export function orderRouteProblem(error: unknown, scope: OrderRouteScope,
       return refusal ? new DomainProblem(refusal[0], message, refusal[1]) : orderRouteUnavailable();
     }
     default:
-      return orderRouteUnavailable();
+      // It keeps the database's error (never answered): DatabaseService runs a cancelled send again by it.
+      return Object.assign(orderRouteUnavailable(), { cause: error });
   }
 }
