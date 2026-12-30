@@ -17,7 +17,7 @@
 // expired, used, foreign and made-up links (each leaves one audit row naming the
 // account), two taps at once, wrong passwords
 // up to the lock and shared with POST /auth/login, accounts that are no staff
-// login (told nothing, also by the link itself), an old password hash, a session that cannot be opened after
+// login, an old password hash, a session that cannot be opened after
 // accepting, and the order of the checks before the password.
 //
 // Usage (a loopback test cluster only; the database is copied first):
@@ -478,9 +478,9 @@ try {
     refused((await accept(people.support, await invite(people.support))).answer, 403, 'OUTREACH_INVITATION_NOT_ELIGIBLE');
   });
 
-  await step('an account that is no staff login: a right password leaves nothing on an invitation the asker can look at', async () => {
-    // The asker holds a good link, nine wrong openings away from its end: a tenth wrong try would close it.
-    const own = await invite({ email: 'askers-own-mailbox@example.test' });
+  await step('an account that is no staff login: the invitation stays as it was, after a right password too', async () => {
+    // One more counted wrong link would end this invitation.
+    const own = await invite({ email: 'another-mailbox@example.test' });
     const wrongLink = { ...own, token: 'B'.repeat(43) };
     const open = (link) => browser(OUTREACH).send('POST', '/identity/outreach-invitations/preview', link);
     for (let tries = 0; tries < 9; tries += 1) refused(await open(wrongLink), 400, 'OUTREACH_INVITATION_INVALID');
@@ -488,7 +488,7 @@ try {
     for (const who of [people.patient, people.unverified]) {
       refused((await accept(who, wrongLink)).answer, 401, 'AUTHENTICATION_REQUIRED');
       assert.deepEqual(await invitationRow(own), untouched);
-      assert.equal((await open(own)).status, 200, 'the asker\'s own link still opens');
+      assert.equal((await open(own)).status, 200, 'the link still opens');
     }
     // A staff login is told that the link is wrong, and there the try counts as at the other routes.
     refused((await accept(people.stranger, wrongLink)).answer, 400, 'OUTREACH_INVITATION_INVALID');

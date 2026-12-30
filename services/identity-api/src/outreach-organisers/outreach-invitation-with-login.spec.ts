@@ -162,7 +162,7 @@ describe('POST identity/outreach-invitations/accept/with-login', () => {
       expect(error).toBeInstanceOf(UnauthorizedException);
       expect((error as UnauthorizedException).message).toBe('Invalid credentials');
       expect(h.steps).toEqual(['turnstile', 'network', 'password', 'counted']);
-      // Its wrong link is not counted on the invitation, where the asker could see it.
+      // The invitation stays as it was.
       expect(h.invitations.acceptForAccount).toHaveBeenCalledWith(expect.anything(), expect.anything(), { countRefusal: false });
     }
     for (const result of ['patient_login', 'not_eligible', undefined]) {

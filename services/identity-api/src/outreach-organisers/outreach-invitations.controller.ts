@@ -176,8 +176,8 @@ export class OutreachInvitationsPublicController {
       throw await refused(error);
     }
     // An account that sign-in refuses like a wrong password (no staff login) gets that answer here too, unless it
-    // holds its own invitation: any made-up link would otherwise tell that the password was right. So would a link of
-    // the asker's own, by the wrong try counted on it: such an account's refused try leaves nothing on the invitation.
+    // holds its own invitation: any made-up link would otherwise tell that the password was right. The invitation then
+    // stays as it was too (countRefusal).
     const staffLogin = await this.auth.isStaffLogin(identity, event);
     let accepted: Awaited<ReturnType<OutreachInvitationsService['acceptForAccount']>>;
     try {

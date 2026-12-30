@@ -110,9 +110,8 @@ export async function clearLoginAttempts(client: PoolClient, keys: LoginAttemptK
  *
  * A locked counter does not change: the statement only notes the time on one,
  * so that a try refused by it writes, as any other refused one does, and takes
- * as long. The try's other counters count it, whatever its password. So a name
- * of a locked person is locked by its fifth try, as anybody's name is; were it
- * left open, its slower answers would tell whose name it is.
+ * as long. The try's other counters count it, whatever its password: every name
+ * is locked by its own fifth try, whoever it belongs to.
  */
 export function settleSql(keys: LoginAttemptKeys, passwordRight: boolean, pepperVersion: number): string {
   if (keys.length === 0 || !keys.every((key) => /^[0-9a-f]{64}$/.test(key)) || !Number.isSafeInteger(pepperVersion)) {
