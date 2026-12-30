@@ -1,5 +1,5 @@
 \set ON_ERROR_STOP on
--- An outreach group's volunteers join its campaigns by themselves (0191): on
+-- An outreach group's volunteers join its campaigns by themselves (0178): on
 -- accepting an invitation (new login and existing login), when a campaign is
 -- created, and once for those who had already accepted.
 -- Rollback-only. Fictional people, groups and places only.
@@ -171,7 +171,7 @@ returns void language sql as $$
     (select pg_get_userbyid(relowner) from pg_class where oid = 'outreach.campaigns'::regclass)::text,
     null, null, null, null, statement, keep, 'query')) $$;
 
--- 2. Step C's work, as the owner with no session (a migration): 0191 calls this
+-- 2. Step C's work, as the owner with no session (a migration): 0178 calls this
 -- once for each active group.
 select pg_temp.note('1a before it, G''s campaigns hold only those added by hand', 'go:admin gw:health_worker / go:admin',
   pg_temp.members_of('active') || ' / ' || pg_temp.members_of('planned'));
@@ -204,11 +204,11 @@ select pg_temp.note('1l each place has one event, by the volunteer themself, mar
      from outreach.campaign_members member
      join outreach.campaign_events event on event.campaign_id = member.campaign_id
       and event.details ->> 'membershipId' = member.membership_id::text
-    where event.correlation_id = '0191-outreach-volunteers-join-campaigns'
+    where event.correlation_id = '0178-outreach-volunteers-join-campaigns'
       and member.facility_id in (pg_temp.id('fac:g'), pg_temp.id('fac:q'))));
 select pg_temp.note('1m and one audit row, by the system, naming nobody as having acted', '6 of 6',
   (select count(*) filter (where event.actor_type = 'system' and event.actor_account_id is null and event.actor_membership_id is null
-                 and event.provenance = 'migration' and event.source_system = 'hid-0191' and event.outcome = 'success'
+                 and event.provenance = 'migration' and event.source_system = 'hid-0178' and event.outcome = 'success'
                  and event.organization_id in (pg_temp.id('org:g'), pg_temp.id('org:q'))
                  and event.resource_type = 'outreach-registration-case' and event.details ->> 'automatic' = 'true'
                  and event.details ->> 'reason' = 'already_accepted') || ' of ' || count(*)
@@ -307,7 +307,7 @@ end $$;
 create trigger zz_break before insert on outreach.campaign_members for each row execute function pg_temp.break_join();
 grant execute on function pg_temp.break_join() to public;
 select set_config('vj.break', '40001', true);
-select pg_temp.auth_case('4b a serialization failure is not hidden: the acceptance is run again as a whole', '40001: synthetic failure',
+select pg_temp.auth_case('4b a serialization failure is not hidden: the acceptance fails as a whole', '40001: synthetic failure',
   format('select result from identity.accept_outreach_invitation_with_password(%L, %L, %L)', pg_temp.id('inv3'),
     pg_temp.hex('link-inv3'), pg_temp.password_hash()));
 select set_config('vj.break', '23514', true);
@@ -420,6 +420,23 @@ select pg_temp.note('6t gv is in the other one only', 'false true',
   (pg_temp.members_of('new') like '%gv:%')::text || ' ' || (pg_temp.members_of('another') like '%gv:%')::text);
 select pg_temp.outreach_case('6u outside a campaign gv sees none of its people', 'none', 'gv', 'g',
   format('select full_name from outreach.registration_cases where campaign_id = %L', pg_temp.id('camp:new')), false, 'query');
+
+-- A campaign made earlier, whose creator becomes its admin later: not a new campaign.
+insert into vj_ids values ('camp:earlier', gen_random_uuid());
+set local session_replication_role = replica;
+insert into outreach.campaigns (id, facility_id, created_by_account_id, created_by_membership_id, name, services, status,
+  starts_at, created_at)
+values (pg_temp.id('camp:earlier'), pg_temp.id('fac:g'), pg_temp.id('acct:go'), pg_temp.id('mem:go'), 'Campaign earlier',
+  array['registration']::text[], 'active', transaction_timestamp() - interval '1 second', transaction_timestamp() - interval '1 microsecond');
+set local session_replication_role = origin;
+select pg_temp.outreach_case('6v the creator becomes the admin of a campaign made a moment before this transaction', 'ok', 'go', 'g',
+  format($s$insert into outreach.campaign_members (campaign_id, facility_id, membership_id, role, added_by_account_id,
+      added_by_membership_id) values (%L, %L, %L, 'admin', %L, %L);
+    set constraints outreach.outreach_campaign_volunteers_join immediate;
+    set constraints outreach.outreach_campaign_volunteers_join deferred$s$, pg_temp.id('camp:earlier'), pg_temp.id('fac:g'),
+    pg_temp.id('mem:go'), pg_temp.id('acct:go'), pg_temp.id('mem:go')));
+select pg_temp.note('6w and brings nobody in', 'go:admin 0', pg_temp.members_of('earlier') || ' '
+  || (select count(*) from audit.events where resource_id = pg_temp.id('camp:earlier')::text));
 
 -- 8. Privileges and the new policy.
 select pg_temp.note('7a nobody but the owner may execute the three functions', '0',

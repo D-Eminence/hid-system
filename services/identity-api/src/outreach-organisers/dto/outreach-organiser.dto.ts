@@ -6,6 +6,8 @@ import { OUTREACH_ORGANISER_TERMS_VERSIONS } from '../outreach-organiser-crypto'
 
 const trim = ({ value }: { value: unknown }) => typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : value;
 const trimLower = ({ value }: { value: unknown }) => typeof value === 'string' ? value.trim().toLowerCase() : value;
+const trimOrNone = ({ value }: { value: unknown }) => typeof value === 'string'
+  ? value.trim().replace(/\s+/g, ' ') || undefined : value;
 const compactUpper = ({ value }: { value: unknown }) => typeof value === 'string'
   ? value.replace(/\s+/g, '').toUpperCase() || undefined : value;
 
@@ -85,6 +87,13 @@ export class CreateOutreachInvitationDto {
 
   @Transform(trimLower) @IsEmail() @MaxLength(254)
   email!: string;
+}
+
+/** The organiser ends a volunteer's access (0179): a reason if they want to give one, one line of at most 300 characters. */
+export class RemoveOutreachTeamMemberDto {
+  @IsOptional() @Transform(trimOrNone) @IsString() @MaxLength(300)
+  @Matches(/^[^\x00-\x1f\x7f]*$/, { message: 'Write the reason in plain text' })
+  reason?: string;
 }
 
 /** The invitation link's id and token (0115 accepts by link only). */

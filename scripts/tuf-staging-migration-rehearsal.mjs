@@ -40,8 +40,8 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 // QA tenant), ED-1's 0164 thirteen (one per emergency board role row; 0163 writes none), ORD-7's 0165 two (its
 // code and admin's row), the Outreach sensitive tests' 0171 ten (its 2 codes and 8 role rows: clinician, nurse,
 // outreach_organiser and outreach_volunteer), the admin dashboard counts' 0172 two (platform.dashboard.read for
-// platform_super_admin and platform_admin) and CHW-1's 0176 four (the role and its three role rows). 0191 writes one
-// per campaign place it adds, and none here, as there is no outreach group. Each dry run and
+// platform_super_admin and platform_admin) and CHW-1's 0176 four (the role and its three role rows). 0178 writes one
+// per campaign place it adds, and none here, as there is no outreach group; 0179 writes none. Each dry run and
 // each apply takes that many numbers from audit.events' identity sequence.
 const AUDITED_MIGRATION_ROWS = 9 + 77 + 13 + 2 + 10 + 2 + 4;
 const evidence = {
@@ -859,7 +859,8 @@ try {
       let changed = original;
       const applied = [];
       for (const guard of guards) {
-        if (guard[2] && last < guard[2]) continue;
+        // Nor does a file the live tree has already: its verifier states what its own images answer.
+        if (guard[2] && (last < guard[2] || guard[2] <= liveLast)) continue;
         const occurrences = changed.split(guard[0]).length - 1;
         if (occurrences === 0) continue;
         assert.equal(occurrences, 1, `the live ${basename(verifier)} guard is not as expected`);

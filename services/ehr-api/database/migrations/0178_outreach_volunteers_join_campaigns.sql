@@ -1,7 +1,6 @@
--- 0191: a volunteer who accepts an outreach group's invitation can register
--- people straight away. Written on 61e6c82b (0001-0177 applied); 0191 is a
--- provisional number, renumbered at release. It uses nothing that 0178 to 0190
--- may add: its prerequisites are objects of 0001-0123. The owner signs in
+-- 0178: a volunteer who accepts an outreach group's invitation can register
+-- people straight away. Written on 61e6c82b (0001-0177 applied); its
+-- prerequisites are objects of 0001-0123. The owner signs in
 -- config/production-schema-compatibility.json (reviewed_by).
 --
 -- Owner's decision: remove the organiser's step. Until now accepting an
@@ -21,7 +20,9 @@
 --    active volunteer of the group joins as an 'enumerator', at commit
 --    (deferred trigger outreach_campaign_volunteers_join). The creator stays
 --    its admin and the first admin rule (0111) is unchanged. It runs in the
---    creator's own session under the policies a manual add passes.
+--    creator's own session under the policies a manual add passes. Only a
+--    campaign made in the same transaction counts: a creator who becomes its
+--    admin again later (0179) brings nobody in.
 -- C. Once, for volunteers who accepted before this file: they join the
 --    campaigns of A. THIS STEP CHANGES LIVE DATA. It is the last block but one,
 --    adds only what is missing, and reports how many places it added.
@@ -40,14 +41,17 @@
 -- "invitation_accepted" | "campaign_created" | "already_accepted"}. Who added:
 -- the volunteer themself for A and C (0115's rule for an appointed admin: the
 -- row must name a member of the group), the campaign's creator for B. C's audit
--- rows are the system's (correlation 0191-outreach-volunteers-join-campaigns,
--- source hid-0191) and name nobody as having acted.
+-- rows are the system's (correlation 0178-outreach-volunteers-join-campaigns,
+-- source hid-0178) and name nobody as having acted.
 --
 -- NEVER IN THE WAY. If joining the campaigns fails, the acceptance (or the new
 -- campaign) still stands, nobody is added, and one audit row with outcome
 -- 'failure' gives the SQLSTATE; the organiser can then add the person by hand.
--- Two exceptions stop the command, because outreach-api runs it again: 40001,
--- and a deadlock while a campaign is created.
+-- Three exceptions stop the command, and nothing of it is saved:
+-- - 40001 or a deadlock while a campaign is created: outreach-api runs it again;
+-- - 40001 on an acceptance: identity-api does not run that again, but an
+--   acceptance runs in READ COMMITTED, where nothing on its way raises one;
+-- - a statement timeout on an acceptance. The invitation's link still works.
 --
 -- AT THE SAME MOMENT. An acceptance changes the group's row (updated_at only;
 -- row_version, which support's commands compare, is not touched) before it
@@ -75,11 +79,18 @@
 -- a new privilege: the two new functions are the owner's alone, so
 -- runtime-grants.sql is not touched.
 --
--- WHAT A VOLUNTEER SEES MORE. Being in a campaign shows the people registered
--- in it, their health checks and sensitive results, and the names of the
--- campaign's members (0045, 0111, 0118, 0171). A volunteer now has that for every
--- campaign of their group that was open when they accepted or was created
--- later, including people registered before they joined.
+-- WHAT A VOLUNTEER SEES AND CAN CHANGE MORE, in every campaign of their group
+-- that was open when they accepted or was created later, also for the people
+-- registered before they joined:
+-- - see: the people registered in it, their health checks and sensitive results,
+--   and the names of the campaign's members (0045, 0111, 0118, 0171);
+-- - change, while the campaign is running: register people, record and correct
+--   health checks and sensitive results, and create Health IDs (0119, 0120). A
+--   correction overwrites the result that was there; 0171 keeps no history of it.
+-- It is the right a volunteer had after an organiser's "add". Until now somebody
+-- chose the person for the campaign; now accepting the invitation is enough.
+-- That results stay as they are once a campaign has ended is a rule for
+-- outreach-api, not for this file.
 --
 -- LOCKS, held to commit: EXCLUSIVE on identity.outreach_invitations (no
 -- acceptance is half way) and on outreach.campaigns (no campaign is half closed;
@@ -122,7 +133,7 @@ declare
 begin
   -- a. Not applied yet (checked first: once applied, the body below differs).
   if to_regprocedure('outreach.join_volunteers(uuid,uuid,uuid,text)') is not null then
-    raise exception using errcode = '55000', message = '0191: already applied';
+    raise exception using errcode = '55000', message = '0178: already applied';
   end if;
   -- b. Prerequisites.
   if to_regclass('identity.outreach_organisations') is null or to_regclass('identity.sealed_qa_members') is null
@@ -131,13 +142,13 @@ begin
      or to_regprocedure('outreach.privileged_run_active(text)') is null
      or to_regprocedure('outreach.organiser_tenant_state(uuid)') is null
      or to_regprocedure('identity.attach_outreach_volunteer(identity.outreach_invitations,uuid,uuid,text)') is null then
-    raise exception using errcode = '55000', message = '0191: 0001-0123 must be applied first';
+    raise exception using errcode = '55000', message = '0178: 0001-0123 must be applied first';
   end if;
   if (select md5(proc.prosrc) from pg_proc proc
        where proc.oid = 'identity.attach_outreach_volunteer(identity.outreach_invitations,uuid,uuid,text)'::regprocedure)
      <> 'b223fad0507deafcd74a9c9c64bf058d' then
     raise exception using errcode = '55000',
-      message = '0191: identity.attach_outreach_volunteer is not as 0115 left it; nothing applied';
+      message = '0178: identity.attach_outreach_volunteer is not as 0115 left it; nothing applied';
   end if;
   if (select count(*) from pg_policy policy_row
        where policy_row.polrelid = 'outreach.campaign_members'::regclass and policy_row.polpermissive
@@ -145,7 +156,7 @@ begin
      + (select count(*) from pg_policy policy_row
          where policy_row.polrelid = 'outreach.campaigns'::regclass and policy_row.polpermissive
            and policy_row.polname in ('outreach_campaigns_support_read', 'outreach_campaigns_support_update')) <> 4 then
-    raise exception using errcode = '55000', message = '0191: 0115''s support policies are missing';
+    raise exception using errcode = '55000', message = '0178: 0115''s support policies are missing';
   end if;
   -- c. One owner of everything the new functions read and write.
   table_owner := (select relation.relowner from pg_class relation where relation.oid = 'outreach.campaigns'::regclass);
@@ -158,7 +169,7 @@ begin
                 and relation.relowner <> table_owner)
      or not pg_has_role(current_user, table_owner, 'SET') then
     raise exception using errcode = '42501', message = format(
-      '0191: the outreach, identity, auth and audit tables must have one owner (%s), whom the applier (%s) can SET ROLE to',
+      '0178: the outreach, identity, auth and audit tables must have one owner (%s), whom the applier (%s) can SET ROLE to',
       pg_get_userbyid(table_owner), current_user);
   end if;
   -- d. Locks (see LOCKS).
@@ -173,13 +184,13 @@ begin
     exception when lock_not_available then
       if holding then
         raise exception using errcode = '55P03',
-          message = '0191: identity.outreach_invitations, outreach.campaigns, outreach.campaign_members or '
+          message = '0178: identity.outreach_invitations, outreach.campaigns, outreach.campaign_members or '
             || 'outreach.campaign_events is busy, and this transaction already holds an earlier migration''s locks, so it does not wait; '
             || 'nothing applied; run the release again at a quieter time';
       end if;
       if attempt >= 50 then
         raise exception using errcode = '55P03',
-          message = '0191: identity.outreach_invitations, outreach.campaigns, outreach.campaign_members or '
+          message = '0178: identity.outreach_invitations, outreach.campaigns, outreach.campaign_members or '
             || 'outreach.campaign_events stayed busy for 5 seconds; nothing applied; run the release again at a quieter time';
       end if;
       perform pg_sleep(0.1);
@@ -211,9 +222,9 @@ declare
   audit_actor constant text := case
     when backfill or platform.current_actor_subject() is not distinct from 'system:auth' then 'system' else 'staff' end;
   audit_correlation constant text := case
-    when backfill then '0191-outreach-volunteers-join-campaigns' else platform.current_correlation_id() end;
+    when backfill then '0178-outreach-volunteers-join-campaigns' else platform.current_correlation_id() end;
   audit_source constant text := case
-    when backfill then 'hid-0191' when by_creator then 'outreach-api' else 'identity-api' end;
+    when backfill then 'hid-0178' when by_creator then 'outreach-api' else 'identity-api' end;
   places integer;
   failure text;
 begin
@@ -310,7 +321,7 @@ begin
 end
 $$;
 comment on function outreach.join_volunteers(uuid,uuid,uuid,text) is
-  '0191: adds an active outreach group''s volunteers (all, or one membership) as enumerators to its campaigns (all, or one) that are not closed and have not ended, each with the event and audit row of a manual add, marked automatic. Answers the places added. Owner only: called on accepting an invitation, on a new campaign and once by 0191.';
+  '0178: adds an active outreach group''s volunteers (all, or one membership) as enumerators to its campaigns (all, or one) that are not closed and have not ended, each with the event and audit row of a manual add, marked automatic. Answers the places added. Owner only: called on accepting an invitation, on a new campaign and once by 0178.';
 
 -- A. On accepting: 0115's body, with the group's row changed first and the
 -- campaigns joined last.
@@ -359,13 +370,16 @@ returns trigger language plpgsql security definer
 set search_path = pg_catalog, outreach, identity, platform, pg_temp
 as $$
 begin
-  -- The creator adding themself in their own session, at an outreach group; never support's appointment of an admin.
+  -- The creator adding themself in their own session, at an outreach group, to a campaign made in this same
+  -- transaction (created_at is the clock's time at the insert); never support's appointment of an admin, nor a
+  -- creator who becomes an admin again later.
   if new.membership_id is distinct from platform.current_membership_id()
      or new.added_by_membership_id is distinct from new.membership_id
      or outreach.organiser_tenant_state(new.facility_id) is null
      or not exists (select 1 from outreach.campaigns campaign
                      where campaign.id = new.campaign_id and campaign.facility_id = new.facility_id
-                       and campaign.created_by_membership_id = new.membership_id) then
+                       and campaign.created_by_membership_id = new.membership_id
+                       and campaign.created_at >= transaction_timestamp()) then
     return null;
   end if;
   -- An acceptance in flight finishes first (AT THE SAME MOMENT, in the migration that made this function).
@@ -376,7 +390,7 @@ begin
 end
 $$;
 comment on function outreach.join_volunteers_to_new_campaign() is
-  '0191: when a campaign''s creator is seeded as its first admin at an outreach group, the group''s active volunteers join it as enumerators, at commit. Nothing at any other facility.';
+  '0178: when a new campaign''s creator is seeded as its first admin at an outreach group, the group''s active volunteers join it as enumerators, at commit. Nothing for a campaign made earlier, nor at any other facility.';
 
 -- Both belong to the tables' owner, and to nobody else (a no-op when the
 -- applier is that owner, as on every database built by one migration login).
@@ -417,13 +431,13 @@ begin
   select count(*) as places, count(distinct event.details ->> 'membershipId') as volunteers,
          count(distinct event.resource_id) as campaigns, count(distinct event.facility_id) as groups
     into written from audit.events event
-   where event.correlation_id = '0191-outreach-volunteers-join-campaigns' and event.source_system = 'hid-0191';
+   where event.correlation_id = '0178-outreach-volunteers-join-campaigns' and event.source_system = 'hid-0178';
   if again <> 0 or written.places <> places then
     raise exception using errcode = '55000', message = format(
-      '0191: step C added %s places, a second pass %s and the audit trail has %s; nothing applied',
+      '0178: step C added %s places, a second pass %s and the audit trail has %s; nothing applied',
       places, again, written.places);
   end if;
-  raise notice '0191: step C added % campaign places, for % volunteers in % campaigns of % outreach groups.',
+  raise notice '0178: step C added % campaign places, for % volunteers in % campaigns of % outreach groups.',
     places, written.volunteers, written.campaigns, written.groups;
 end
 $$;
@@ -439,6 +453,7 @@ begin
          and ((proc.oid = 'outreach.join_volunteers(uuid,uuid,uuid,text)'::regprocedure and not proc.prosecdef
                and proc.proconfig = '{"search_path=pg_catalog, outreach, identity, auth, audit, platform, pg_temp"}'::text[])
            or (proc.oid = 'outreach.join_volunteers_to_new_campaign()'::regprocedure and proc.prosecdef
+               and proc.prosrc like '%campaign.created_at >= transaction_timestamp()%'
                and proc.proconfig = '{"search_path=pg_catalog, outreach, identity, platform, pg_temp"}'::text[])
            or (proc.oid = 'identity.attach_outreach_volunteer(identity.outreach_invitations,uuid,uuid,text)'::regprocedure
                and not proc.prosecdef and proc.prosrc like '%outreach.join_volunteers(%'
@@ -465,7 +480,7 @@ begin
     mismatch := 'a support run left open';
   end if;
   if mismatch is not null then
-    raise exception using errcode = '55000', message = format('0191: not as this file makes it: %s', mismatch);
+    raise exception using errcode = '55000', message = format('0178: not as this file makes it: %s', mismatch);
   end if;
 end
 $$;

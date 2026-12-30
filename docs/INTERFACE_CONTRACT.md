@@ -4236,7 +4236,7 @@ POST /api/v1/outreach/registration-cases/campaigns/:campaignId/members # outreac
 
 **Creating** (`{ name, services, startsAt, endsAt? }`)
 - Makes a `planned` campaign, and its creator its first `admin`.
-- At an outreach group, since 0191, every active volunteer of the group is in
+- At an outreach group, since 0178, every active volunteer of the group is in
   the new campaign as an `enumerator` when the call answers (below).
 - An `endsAt` not after `startsAt` answers 400
   `OUTREACH_CAMPAIGN_DATES_INVALID`.
@@ -4272,11 +4272,12 @@ POST /api/v1/outreach/registration-cases/campaigns/:campaignId/members # outreac
   `OUTREACH_STAFF_NOT_AVAILABLE`.
 - Someone already in the campaign gets 409
   `OUTREACH_CAMPAIGN_MEMBER_EXISTS`. At an outreach group that is now the
-  answer for every volunteer who joined by themselves (0191), whatever role is
+  answer for every volunteer who joined by themselves (0178), whatever role is
   asked for.
-- No route removes a member or changes a member's role.
+- No route removes a member or changes a member's role. At an outreach group
+  the organiser can end a volunteer's access to the whole group (0179, below).
 
-**Volunteers join by themselves (0191, number provisional).** Owner's
+**Volunteers join by themselves (0178).** Owner's
 decision: at an outreach group the organiser no longer adds a volunteer to
 each campaign. A hospital's own outreach team is unchanged: its campaigns'
 admins still add people.
@@ -4285,7 +4286,9 @@ admins still add people.
   people straight away. A `planned` campaign counts; registering in it still
   waits until it is `active`.
 - Creating a campaign adds every active volunteer of the group in the same
-  way. The creator is its admin.
+  way, unless it has already ended. The creator is its admin. Only a campaign
+  being made does this: a creator who becomes its admin again later brings
+  nobody in.
 - Creating takes about 6 ms for each volunteer: under a second for 100, 4.5
   seconds for 800, 15 seconds for 2,500 on a busy four-core machine. outreach-api
   stops waiting after 20 seconds, so a group of about 3,000 volunteers or more
@@ -4294,7 +4297,7 @@ admins still add people.
   Before one is, the joining must be made faster.
 - Nobody joins a campaign that is being closed: the acceptance waits until the
   close is saved, and then leaves that campaign out.
-- When 0191 was applied, volunteers who had already accepted joined those
+- When 0178 was applied, volunteers who had already accepted joined those
   campaigns once.
 - Someone already in a campaign keeps their role. Nobody joins at a suspended
   group, or on an ended or held membership, a revoked role, or an account or
@@ -4305,11 +4308,104 @@ admins still add people.
   for the one-time step, and the creator for a new campaign.
 - If joining fails, the acceptance or the campaign stands, nobody is added, and
   one audit row with outcome `failure` gives the SQLSTATE. The organiser can
-  then add the person with the route above.
+  then add the person with the route above. Only a statement timeout stops an
+  acceptance whole; the link still works afterwards.
 - What a volunteer sees grows with it: everyone registered in each of those
   campaigns, by whomever and also before they joined, with contact details,
   consent, health checks and sensitive results (0171), and the names and roles
   of the campaign's members.
+- What a volunteer can change grows with it too, for the same people, while the
+  campaign is running: record and correct their health checks and sensitive
+  results, and create their Health IDs. A correction overwrites the result that
+  was there, and no history of it is kept. It is the right a volunteer had
+  before, once an organiser had added them to the campaign.
+
+**The organiser ends a volunteer's access (0179).**
+Owner's decision: volunteers join by themselves, so an organiser can take that
+access away when a person leaves the group.
+
+```
+POST /api/v1/identity/outreach-team/:membershipId/remove   # outreach.campaign.write, X-Facility-ID, the group's organiser
+```
+
+- Body `{}` or `{ "reason": "at most 300 characters" }`. No password: inviting
+  asks for none, and a person removed by mistake can be invited again.
+- `membershipId` is a member's in `GET /api/v1/identity/outreach-invitations`,
+  which then lists the person with `status: "ended"`.
+- Answers `200`:
+
+```json
+{ "membershipId": "6d2dafaf-5e78-4a3c-9f8d-3b4c5d6e7f80", "status": "ended",
+  "endedAt": "2026-12-28T09:00:00.000Z", "campaignsHandedOver": 0 }
+```
+
+- Sent again for someone whose access has already ended, it answers `200` with
+  the same `endedAt`, `campaignsHandedOver` 0, and changes nothing.
+- Refusals:
+
+| Status | Code | When |
+|---|---|---|
+| 400 | `VALIDATION_FAILED` (`BAD_REQUEST` for an id that is not a UUID) | a longer reason, or another field |
+| 403 | `OUTREACH_ORGANISER_REQUIRED`, or the guard's own code | the caller is not an organiser of this active group: a volunteer, a hospital's staff, a suspended group's organiser |
+| 404 | `OUTREACH_TEAM_MEMBER_NOT_FOUND` | no such member at this group |
+| 409 | `OUTREACH_TEAM_MEMBER_ORGANISER` | an organiser, the caller included |
+| 503 | `OUTREACH_TEAM_UNAVAILABLE` | anything else; asking again is safe |
+
+- **What ends.** The membership and its roles, in one transaction. Outreach and
+  Identity read them on every request, so the person's next request reaches
+  nothing of the group: no campaign, registration, health check, sensitive
+  result, export or Health ID. A save under way at that moment is either stored
+  whole or refused.
+- **What their phone is answered.** An Outreach request at a group where the
+  person's membership was ended, and where they have no active one, answers
+  `401 OUTREACH_MEMBERSHIP_ENDED`, whether they work nowhere else, help another
+  group or work at a hospital. The pages keep what waits on a phone after a 401
+  and delete nothing, where a 403 marks it as refused for good. So it is sent by
+  itself if the person is invited again and accepts within the 14 days a phone
+  keeps it, each entry stored once and under the same membership. The session
+  itself is not ended: a refresh succeeds and shows the group gone. Only
+  Outreach's own requests get this answer (Identity's
+  `POST /api/v1/identity/outreach/authorize`, which outreach-api asks on every
+  request and whose status and code it passes on). A group the person was never
+  in, a missing right, a suspended group and every other route answer 403 as
+  before.
+- **What stays.** Their login and their work anywhere else. Every person, check
+  and result they recorded, under their own membership and name. Their places in
+  the campaigns are kept, closed ones too: a record holds only the membership,
+  and the campaign's `staff` list, where its name is read, names past members
+  only while they have a place there.
+- **Campaigns.** For each campaign, closed ones too, whose only working admin
+  was this person, the organiser who removes them becomes an admin in the same
+  transaction (`campaignsHandedOver` counts them all). A closed campaign can
+  still have people waiting for counselling or a referral, and only its members
+  see that list. Nobody else is put into it, also when the organiser is the one
+  who once created it. The person's own admin places become `enumerator`
+  places, so they never come back as an admin.
+- **Coming back.** They can be invited again. They already have a login, so the
+  link tells them to sign in (`accountCase: "existing"`; the password route
+  answers 409 `OUTREACH_INVITATION_SIGN_IN_REQUIRED`), and accepting signed in
+  brings them back on the same membership, as a volunteer, in the group's open
+  campaigns and in those they were in before, closed ones too. The link they used the first time stays used (409
+  `OUTREACH_INVITATION_ALREADY_ACCEPTED`).
+- A person with no other place of work signs in on `outreach.` with an
+  account-only session (§53, Q88-2), which may use
+  `POST /api/v1/identity/outreach-invitations/signed-in/accept`.
+- **Not on `outreach.` yet, for someone who also works elsewhere.** A person
+  whose other places of work do not open `outreach.` cannot sign in there
+  while they are not in a group: 403 `PRODUCT_NOT_AUTHORISED` (§53, Q97).
+  That is a doctor, clinician, nurse, receptionist, lab scientist, pharmacist
+  or billing staff; a hospital's administrator and a community health worker
+  can. Their open session on `outreach.` ends with the removal too (401). The
+  invitation's link opens on `outreach.`, so they cannot accept it from
+  there; the same holds for such a person's first invitation, before 0179 as
+  well. The route itself takes a session of any site: signed in on their own
+  site (`ehr.`, `lab.` ...), the same invitation is accepted, and `outreach.`
+  then opens for them. The website must not promise these people that signing
+  in on `outreach.` is enough.
+- Audit: `identity.outreach-team.end`, with who, whom, the reason, the roles
+  ended and the campaigns handed over; each of those also writes the event and
+  audit row of an added member, with `{ "automatic": true, "reason":
+  "only_admin_removed" }`.
 
 **The database (0111)**
 - `outreach.validate_campaign_write()` refuses any campaign update by a
@@ -6144,11 +6240,15 @@ active membership:
 - on `outreach.`, signs in with an account-only session: `actor.accountOnly:
   true`, no facility, no roles, no permissions. It reaches only `GET
   /api/v1/auth/session`, `POST /api/v1/auth/logout`, `POST
-  /api/v1/auth/refresh` (public) and "Start an outreach group" (`GET
+  /api/v1/auth/refresh` (public), "Start an outreach group" (`GET
   /api/v1/identity/outreach-organisers/for-my-account/availability`, `POST
-  /api/v1/identity/outreach-organisers/for-my-account`); every other route,
+  /api/v1/identity/outreach-organisers/for-my-account`) and, with 0179, `POST
+  /api/v1/identity/outreach-invitations/signed-in/accept`, so that a volunteer
+  whose access ended can come back by a new invitation; every other route,
   the delegated service session included, answers `403
-  NO_ACTIVE_FACILITY_MEMBERSHIP` before its handler. The start still needs
+  NO_ACTIVE_FACILITY_MEMBERSHIP` before its handler. One answer differs, with
+  0179: an Outreach request at a group that ended this person's access, `401
+  OUTREACH_MEMBERSHIP_ENDED` (§40). The start still needs
   `outreach_organiser_signup_enabled` on (`423
   OUTREACH_ORGANISER_SIGNUP_UNAVAILABLE` while it is off). Once the group is
   started, a refresh gives the normal outreach session at the new group.

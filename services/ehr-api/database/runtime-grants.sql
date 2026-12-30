@@ -1482,7 +1482,8 @@ revoke all on function outreach.validate_registration_campaign_write() from publ
 -- support's organiser commands to the Identity runtime; the consent rows, the
 -- organiser status and the support/retention run check (which the outreach
 -- policies call as the querying role) to the Outreach runtime. Everything
--- else 0115 adds is owner-only.
+-- else 0115 adds is owner-only. 0179 adds the organiser's removal of a
+-- volunteer, for the Identity runtime.
 revoke all on function
   identity.outreach_organiser_terms_version(), identity.outreach_group_name_allowed(text),
   identity.outreach_text_valid(text,integer,integer), identity.outreach_email_valid(text),
@@ -1497,7 +1498,8 @@ revoke all on function
   identity.activate_outreach_organiser_for_account(text,text,text,text,char,bytea,text),
   identity.create_outreach_invitation(uuid,text,text,char), identity.revoke_outreach_invitation(uuid),
   identity.record_outreach_invitation_delivery(uuid,text),
-  identity.list_outreach_team(), identity.preview_outreach_invitation(uuid,char),
+  identity.list_outreach_team(), identity.end_outreach_team_membership(uuid,text),
+  identity.preview_outreach_invitation(uuid,char),
   identity.accept_outreach_invitation_with_password(uuid,char,text),
   identity.accept_outreach_invitation_for_account(uuid,char),
   identity.admin_list_outreach_organisers(text),
@@ -1521,7 +1523,8 @@ grant execute on function
   identity.activate_outreach_organiser_for_account(text,text,text,text,char,bytea,text),
   identity.create_outreach_invitation(uuid,text,text,char), identity.revoke_outreach_invitation(uuid),
   identity.record_outreach_invitation_delivery(uuid,text),
-  identity.list_outreach_team(), identity.preview_outreach_invitation(uuid,char),
+  identity.list_outreach_team(), identity.end_outreach_team_membership(uuid,text),
+  identity.preview_outreach_invitation(uuid,char),
   identity.accept_outreach_invitation_with_password(uuid,char,text),
   identity.accept_outreach_invitation_for_account(uuid,char),
   identity.admin_list_outreach_organisers(text),

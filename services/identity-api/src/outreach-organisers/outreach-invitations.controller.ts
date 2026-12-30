@@ -4,13 +4,13 @@ import { AuthService } from '../auth/auth.service';
 import type { LoginDto } from '../auth/dto/login.dto';
 import { setSessionCookies } from '../auth/session-cookies';
 import { TurnstileService } from '../auth/turnstile.service';
-import { AuditAction, AuditFailuresOnly, FacilityOptional, NoAudit, Public, RequirePermissions } from '../common/decorators';
+import { AccountOnlyAllowed, AuditAction, AuditFailuresOnly, FacilityOptional, NoAudit, Public, RequirePermissions } from '../common/decorators';
 import { assertAccountless, assertAllowedOrigin } from '../common/public-flow-guards';
 import { type HidRequest, requireRequestContext } from '../common/request-context';
 import { getEnvironment } from '../config/environment';
 import { accountOnlyContext } from '../identity/staff-invitations-signed-in.controller';
 import { AcceptOutreachInvitationDto, CreateOutreachInvitationDto, OutreachInvitationProofDto,
-  SignedInOutreachInvitationDto } from './dto/outreach-organiser.dto';
+  RemoveOutreachTeamMemberDto, SignedInOutreachInvitationDto } from './dto/outreach-organiser.dto';
 import { OutreachInvitationsService } from './outreach-invitations.service';
 
 /**
@@ -49,6 +49,30 @@ export class OutreachInvitationsController {
   @AuditAction('identity.outreach-invitation.revoke')
   revoke(@Param('invitationId', new ParseUUIDPipe({ version: '4' })) invitationId: string, @Req() request: HidRequest) {
     return this.invitations.revoke(requireRequestContext(request, 'healthcare-operations'), invitationId);
+  }
+}
+
+/**
+ * The organiser ends a volunteer's access to the group (0179). Who may is as
+ * for inviting; no password, as inviting asks for none and the person can be
+ * invited again.
+ */
+@Controller('identity/outreach-team')
+export class OutreachTeamController {
+  constructor(private readonly invitations: OutreachInvitationsService) {}
+
+  /**
+   * 200 { membershipId, status: 'ended', endedAt, campaignsHandedOver }. Sent
+   * again for someone whose access has already ended, it answers the same
+   * endedAt and changes nothing.
+   */
+  @Post(':membershipId/remove')
+  @HttpCode(200)
+  @RequirePermissions('outreach.campaign.write')
+  @AuditAction('identity.outreach-team.remove')
+  remove(@Param('membershipId', new ParseUUIDPipe({ version: '4' })) membershipId: string,
+    @Body() input: RemoveOutreachTeamMemberDto, @Req() request: HidRequest) {
+    return this.invitations.removeMember(requireRequestContext(request, 'healthcare-operations'), membershipId, input.reason);
   }
 }
 
@@ -118,10 +142,13 @@ export class OutreachInvitationsPublicController {
  * A signed-in Health ID account accepts an outreach invitation (owner
  * decision 5: the same login can work at a hospital and help an outreach
  * group). No X-Facility-ID and no permission; the command writes the audit
- * row at the outreach organisation.
+ * row at the outreach organisation. An account-only session may accept too: a
+ * volunteer whose access ended and who works nowhere else signs in as one, and
+ * a new invitation is how they come back (0179).
  */
 @Controller('identity/outreach-invitations/signed-in')
 @FacilityOptional()
+@AccountOnlyAllowed()
 @NoAudit()
 export class OutreachInvitationsSignedInController {
   constructor(private readonly invitations: OutreachInvitationsService) {}
