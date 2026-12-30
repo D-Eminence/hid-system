@@ -571,12 +571,12 @@ HTTP on port 3000 and proxies only to `http://` upstreams, so it never creates a
 TLS or QUIC session; nginx, its modules, njs, libapk and ssl_client import no
 QUIC method, `SSL_new_listener`, DANE, `PEM_X509_INFO_*`, `CMS_*` or
 `PKCS7_verify` function, and no module is loaded. Both workflows therefore apply
-the committed `security/gateway-runtime.vex.json` to the gateway scan only. It
-names the three CVEs that were then unfixed, CVE-2026-84786, CVE-2026-107494 and
+the committed `security/gateway-runtime.vex.json` to the gateway scan only. Until
+version 12 (since version 13 see "30 December 2026" below) it named the three CVEs that were then unfixed, CVE-2026-84786, CVE-2026-107494 and
 CVE-2026-121482, as `not_affected`, and CVE-2026-107493 and CVE-2026-124709 as
 `fixed` (see below), for the exact libssl3 and libcrypto3 3.5.9-r2 aarch64 Alpine
 3.24.2 purls, and `assertGatewayVex` in `scripts/production-backend-build.mjs`
-refuses it after `hid_expires_at` (2026-12-12), for any other package, version, CVE or Critical finding, or when the
+refuses it after `hid_expires_at` (then 2026-12-12), for any other package, version, CVE or Critical finding, or when the
 sha256 of `gateway/Dockerfile`, `gateway/nginx.conf.template` or
 `gateway/proxy-headers.conf` differs from its `hid_bound_files`, so any gateway
 change needs the VEX re-reviewed. The build scripts read the VEX only for a gateway

@@ -258,9 +258,13 @@ test('committed gateway VEX covers only the two reviewed findings on the install
     for(const n of names) assert.ok(dockerfile.includes(`'${n}=${version}'`),n);
   }
   // Both rest on this: no TLS or QUIC, no TLS upstream, no dynamic module, no busybox-extras (the only package with httpd).
-  const nginx=readFileSync(join(repoRoot,'gateway/nginx.conf.template'),'utf8');
-  assert.deepEqual(nginx.match(/^\s*listen\s.*$/gm)?.map(x=>x.trim()),['listen 3000;']);
-  assert.doesNotMatch(nginx,/https:\/\/|^\s*(load_module|ssl_|proxy_ssl_)/m);
+  const code=p=>readFileSync(join(repoRoot,p),'utf8').replace(/^\s*#.*$/gm,'');
+  const nginx=code('gateway/nginx.conf.template')+code('gateway/proxy-headers.conf');
+  assert.deepEqual(nginx.match(/\blisten\s[^;]*;/g),['listen 3000;']);
+  assert.doesNotMatch(nginx,/https:\/\/|\b(load_module|ssl_\w+|proxy_ssl_\w+|quic)\b/);
+  const upstreams=[...code('gateway/Dockerfile').matchAll(/\b\w+_UPSTREAM=(\S+)/g)].map(m=>m[1]);
+  assert.equal(upstreams.length,7);
+  for(const u of upstreams) assert.match(u,/^http:\/\//);
   assert.doesNotMatch(dockerfile,/busybox-extras/);
   const reviewed=committedMatches(vex);
   assert.deepEqual(vex.hid_bound_files,gatewayBoundFileHashes());
