@@ -35,7 +35,7 @@ async function bootstrap(): Promise<void> {
       else callback(new Error('Origin is not permitted'), false);
     },
     credentials: true,
-    methods: ['GET', 'POST', 'PUT', 'OPTIONS'],
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'OPTIONS'],
     allowedHeaders: ['authorization', 'content-type', 'idempotency-key', 'if-match',
       'x-correlation-id', 'x-csrf-token', 'x-facility-id', 'x-purpose-of-use'],
     exposedHeaders: ['etag', 'location', 'x-correlation-id', 'x-next-cursor'],

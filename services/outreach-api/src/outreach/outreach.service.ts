@@ -6,6 +6,7 @@ import { DomainProblem } from '../common/problem';
 import type { DataAccessContext } from '../common/request-context';
 import { DatabaseService } from '../database/database.service';
 import { IdentityService } from '../identity/identity.service';
+import type { CorrectRegistrationAgeDto } from './dto/correct-registration-age.dto';
 import type { CreateRegistrationCaseDto } from './dto/create-registration-case.dto';
 import type { LinkExistingPatientDto } from './dto/link-existing-patient.dto';
 import type { ExportRegistrationsDto } from './dto/export-registrations.dto';
@@ -14,8 +15,9 @@ import type { UpdateCampaignStatusDto } from './dto/update-campaign-status.dto';
 import type { AddCampaignMemberDto } from './dto/add-campaign-member.dto';
 import type { SaveRegistrationScreeningDto } from './dto/registration-screening.dto';
 import type { ConfirmHealthIdDto, StartHealthIdDto } from './dto/health-id.dto';
-import { ENDED_CAMPAIGN_RULES, lockCampaignEnd, savedResultsKept, screeningAfterEnd,
+import { ENDED_CAMPAIGN_RULES, lockCampaignEnd, savedAgeKept, savedResultsKept, screeningAfterEnd,
   type EndedCampaignRules } from './ended-campaign';
+import { ageChanged, ageCorrectionRefusal, ageOfRemovedRegistration } from './registration-age';
 import { registrationHealthIds } from './registration-health-ids';
 import { OUTREACH_HEALTH_ID_CREATE_READ_BUDGET_MS, ReadBudgetExceeded, withinBudget } from './health-id-budget';
 import type { OutreachCampaign, CampaignMember, CampaignRole, CampaignStaff } from './campaign.types';
@@ -351,6 +353,55 @@ export class OutreachService {
       const rule = outreachRuleProblem(error);
       if (rule) throw rule;
       throw error;
+    }
+  }
+
+  /**
+   * Corrects a registration's age (0180), and answers the registration. The registration is locked first, so what is
+   * compared here is what the correction changes; every read after the lock is fresh (READ COMMITTED). The insert is
+   * the correction: the database checks it, keeps it, and changes the age with it. The same key and body answer the
+   * registration as it is now; the same key with another body is 409 IDEMPOTENCY_CONFLICT. After the campaign's end a
+   * caller who may not correct a saved result may not correct the age either (ended-campaign.ts).
+   */
+  async correctAge(caseId: string, input: CorrectRegistrationAgeDto, idempotencyKey: string,
+    context: DataAccessContext): Promise<OutreachRegistrationCase> {
+    const { ageYears, expectedAgeYears } = input;
+    const guardianName = input.guardianName ?? null;
+    const digest = requestDigest('outreach.registration-case.correct-age',
+      { caseId, ageYears, expectedAgeYears, guardianName });
+    try {
+      return await this.database.withTransaction(context, async (client) => {
+        const current = (await client.query<RegistrationRow>(
+          'select * from outreach.registration_cases where id=$1 for no key update', [caseId])).rows[0];
+        if (!current) throw new DomainProblem(404, 'OUTREACH_REGISTRATION_NOT_FOUND',
+          'The Outreach registration case was not found');
+        if (current.full_name === '[redacted]') throw ageOfRemovedRegistration();
+        const earlier = (await client.query<{ request_sha256: string }>(`select request_sha256
+          from outreach.registration_age_corrections where facility_id=$1 and corrected_by_account_id=$2
+          and idempotency_key=$3`, [context.facilityId, context.actor.accountId, idempotencyKey])).rows[0];
+        if (earlier && earlier.request_sha256 !== digest) throw new DomainProblem(409, 'IDEMPOTENCY_CONFLICT',
+          'The Idempotency-Key belongs to a different Outreach request');
+        const saved = Number(current.age_years);
+        if (earlier || saved === ageYears) return this.find(client, caseId);
+        if (saved !== expectedAgeYears) throw ageChanged(saved);
+        const end = await lockCampaignEnd(client, current.campaign_id, context);
+        if (savedResultsKept(end, context, this.endedCampaignRules)) throw savedAgeKept(end);
+        await client.query(`insert into outreach.registration_age_corrections (
+          registration_case_id,facility_id,previous_age_years,new_age_years,guardian_name,
+          corrected_by_account_id,corrected_by_membership_id,idempotency_key,request_sha256
+        ) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        [caseId, context.facilityId, saved, ageYears, guardianName, context.actor.accountId, context.membershipId,
+          idempotencyKey, digest]);
+        await this.audit.recordWithClient(client, context, 'outreach.registration-case.age-corrected', caseId,
+          current.resolved_patient_id ?? undefined);
+        return this.find(client, caseId);
+      });
+    } catch (error) {
+      // The key was used at the same moment for another registration.
+      this.translateConflict(error, 'IDEMPOTENCY_CONFLICT',
+        'The Idempotency-Key belongs to a different Outreach request');
+      this.translateCampaignRefusal(error);
+      throw ageCorrectionRefusal(error) ?? outreachRuleProblem(error) ?? error;
     }
   }
 

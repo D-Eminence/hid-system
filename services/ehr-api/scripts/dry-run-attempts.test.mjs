@@ -625,3 +625,22 @@ test('0178\'s two busy refusals, read from the file, are ones the dry run retrie
   // Step C changes live data, so it runs after the locks and says how many places it added.
   assert.ok(sql.indexOf("raise notice '0178: step C added % campaign places") > sql.indexOf('exception when lock_not_available then'));
 });
+
+test('0180\'s two busy refusals, read from the file, are ones the dry run retries', async () => {
+  const file = '0180_outreach_age_correction.sql';
+  const refusals = await busyRefusalsOf(file);
+  const sql = await readFile(path.join(scripts, '../database/migrations', file), 'utf8');
+  assert.equal(refusals.length, (sql.match(/errcode = '55P03'/g) ?? []).length, 'every 55P03 the file raises is read here');
+  assert.deepEqual(refusals, [
+    '0180: outreach.registration_cases is busy, and this transaction already holds an earlier migration\'s locks, so it does not wait; '
+      + `nothing applied; ${tail}`,
+    `0180: outreach.registration_cases stayed busy for 5 seconds; nothing applied; ${tail}`,
+  ]);
+  for (const message of refusals) {
+    assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55P03', message))), true, message);
+    assert.equal(isBusyRefusal(new MigrationFileError('0179_outreach_team_member_removal.sql', databaseError('55P03', message))), false);
+    assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('57014', message))), false);
+  }
+  // Everything that needs the lock comes after it.
+  assert.ok(sql.indexOf('create table outreach.registration_age_corrections') > sql.indexOf('exception when lock_not_available then'));
+});

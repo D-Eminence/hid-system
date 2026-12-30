@@ -700,3 +700,18 @@ reads and writes no row and takes no table lock.
   and identity-api go back too, to those of the release before 0179: this release's `runtime-grants.sql` names the
   command the undo drops, so a role bootstrap with it fails, and this release's identity-api answers 503
   `OUTREACH_TEAM_UNAVAILABLE` on the remove route without it.
+
+## 0180: correcting the age of an outreach registration
+
+0180 needs 0179. It adds one table, `outreach.registration_age_corrections`, and replaces one function,
+`outreach.validate_registration_case_write`, whose md5 it checks first (`284b1cf8a649f7f782ba60c5c086c55d`, 0116's). It
+changes no row and writes no audit row.
+
+- **Order: 0180, then the role bootstrap with this release's `runtime-grants.sql`, then outreach-api.** The grants file
+  names 0180's table, so a bootstrap with it fails while 0180 is pending, and the grants stay as they were. outreach-api
+  first would answer 500 on the new route only.
+- Today's services and website work on the new schema. The website's button needs outreach-api first.
+- **Lock:** `outreach.registration_cases` in SHARE ROW EXCLUSIVE, tried for 5 seconds without queueing. While the file
+  runs, reading goes on and saving a registration waits.
+- **It corrects no age by itself.** Ages that were saved wrong stay until somebody who knows the right one enters it.
+- **Undo** (a migration, only if the owner signs it): 0180's header. The corrected ages and their record stay.

@@ -5210,6 +5210,7 @@ in the same transaction and its `area` is cleared.
   `area` (`null` if none) and `hasScreening` (whether a screening the session can see exists).
 - Outreach-group notes (`operationalNotes`) may be up to 1000 characters (was 280); the refusal is
   still 422 `OUTREACH_NOTES_TOO_LONG`.
+- The age can be corrected afterwards (48.10). Nothing else of a registration can.
 - An area the database refuses (its length counted as Postgres does, which can differ from the
   request check for variation selectors) answers 422 `OUTREACH_AREA_INVALID`. NUL characters are
   removed from the area and the screening's text fields.
@@ -5576,6 +5577,50 @@ again.
 
 Runtime proof: `scripts/rehearse-outreach-ended-campaign.mjs` (a throwaway database, the real service as its runtime
 role, every role that may save, both orders of a save and a closing).
+
+### 48.10. Correcting the age of a registration (0180)
+
+`PATCH /api/v1/outreach/registration-cases/:caseId/age`, permission `outreach.registration.write`, with an
+`Idempotency-Key` (16-128 URL-safe characters) as the other writes. Who may is who may save that person's health checks:
+the same permission, facility and campaign.
+
+Body: `{ "ageYears": 0-130, "expectedAgeYears": 0-130, "guardianName"?: string }`, whole numbers; `expectedAgeYears` is
+the age the page showed; `guardianName` is 2 to 120 characters, as at registration, and an empty one is not given.
+
+`200`: the registration, as create answers it, with the new `ageYears`, `rowVersion` and `updatedAt`. The age that is
+saved already is `200` too, whatever `expectedAgeYears` says, and nothing is written. So is the same request sent again;
+it answers the registration as it is now.
+
+| Refused, with nothing written | Answer |
+|---|---|
+| the saved age is neither `expectedAgeYears` nor `ageYears` | 409 `OUTREACH_AGE_CHANGED`; `details.ageYears` is the saved age |
+| the campaign has ended and the caller has no `outreach.campaign.write` (48.9, the same rule) | 409 `OUTREACH_CAMPAIGN_ENDED`; `details.field` is `ageYears` |
+| from 18 or over to under 18 without `guardianName`, at an outreach group, or for a registration with a consent record (a community health worker's) | 422 `OUTREACH_GUARDIAN_REQUIRED` |
+| to under 18 when a Health ID was made from this registration (§49, §50) | 409 `OUTREACH_AGE_HEALTH_ID_EXISTS` |
+| the registration was removed (its details redacted) | 409 `OUTREACH_REGISTRATION_REDACTED` |
+| the key belongs to another request | 409 `IDEMPOTENCY_CONFLICT` |
+| the caller cannot see the registration | 404 `OUTREACH_REGISTRATION_NOT_FOUND` |
+| the group is paused | 423 `OUTREACH_ORGANISER_SUSPENDED` |
+| a wrong body | 400 `VALIDATION_FAILED` |
+
+They are checked in this order: 404, removed, the key, the same age, the age changed, the campaign's end, then the
+database's own (Health ID, guardian, paused).
+
+- Each correction is kept for good in `outreach.registration_age_corrections`: the registration, the age before and
+  after, the guardian's name if one was given, the account, the membership and the time. No route reads it yet. One
+  audit row, `outreach.registration-case.age-corrected`, holds ids only. No outbox event is written: no event carries
+  an age.
+- When the registration is redacted, the guardian's name in its corrections is redacted with it; the ages stay, as the
+  registration's own does.
+- The database makes the correction from that row, so an age cannot change without one, and every other overwrite of a
+  registration is refused as before.
+- What reads the age reads the corrected one: the list, the exports, the hint of a possible duplicate, the "Follow-up
+  needed" list and the under-18 check of a Health ID. A code already sent for a person who turns out to be under 18
+  creates nothing (`OUTREACH_HEALTH_ID_UNDER_18`). A sensitive result saved earlier stays as it is.
+
+Client: `correctRegistrationAge(caseId, input, context, idempotencyKey)`. An API before this answers 404.
+
+Runtime proof: `scripts/rehearse-outreach-ended-campaign.mjs`, step 9.
 
 ### 48.x Recording an export (no migration)
 

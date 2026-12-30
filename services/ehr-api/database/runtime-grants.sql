@@ -1673,6 +1673,15 @@ revoke all on outreach.registration_screenings from public;
 revoke all on function outreach.validate_registration_screening(), outreach.registration_case_area_guard(),
   outreach.registration_case_screening_redact() from public;
 
+-- Corrections of a registration's age (0180), as that migration grants them:
+-- the Outreach runtime adds a correction and reads them; nobody changes or
+-- deletes one (a redaction removes the guardian's name, as the owner). The
+-- three trigger functions are granted to no role.
+grant select, insert on outreach.registration_age_corrections to hid_outreach_runtime;
+revoke all on outreach.registration_age_corrections from public;
+revoke all on function outreach.validate_registration_age_correction(), outreach.apply_registration_age_correction(),
+  outreach.registration_case_age_corrections_redact() from public;
+
 -- Allergies a facility records and allergy-warning acknowledgements (0117),
 -- as that migration grants them (its section 4). Forced RLS on both tables;
 -- no DELETE (rows are never deleted).

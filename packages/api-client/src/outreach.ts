@@ -298,6 +298,14 @@ export interface OutreachSensitiveFollowUpList {
   nextCursor?: string;
 }
 
+/** A correction of a registration's age (0180); guardianName as at registration, for somebody who turns out to be under 18. */
+export interface CorrectOutreachRegistrationAge {
+  ageYears: number;
+  /** The age the page showed. 409 OUTREACH_AGE_CHANGED when the saved one is another; details.ageYears is the saved one. */
+  expectedAgeYears: number;
+  guardianName?: string;
+}
+
 export interface LinkOutreachExistingPatient {
   canonicalPatientId: string;
   expectedVersion: number;
@@ -363,6 +371,14 @@ export class OutreachApiClient {
     idempotencyKey: string, signal?: AbortSignal) {
     return this.request<OutreachRegistrationCase>('/api/v1/outreach/registration-cases',
       'POST', input, context, idempotencyKey, signal);
+  }
+
+  /** Corrects a registration's age (0180) and answers the registration; the age that is saved already changes nothing. */
+  correctRegistrationAge(caseId: string, input: CorrectOutreachRegistrationAge, context: OutreachRequestContext,
+    idempotencyKey: string, signal?: AbortSignal) {
+    return this.request<OutreachRegistrationCase>(
+      `/api/v1/outreach/registration-cases/${encodeURIComponent(caseId)}/age`,
+      'PATCH', input, context, idempotencyKey, signal);
   }
 
   linkExistingPatient(caseId: string, input: LinkOutreachExistingPatient,
@@ -474,7 +490,7 @@ export class OutreachApiClient {
     return this.request<void>('/api/v1/outreach/registration-cases/exports', 'POST', input, context, undefined, signal);
   }
 
-  private async request<Result>(path: string, method: 'GET' | 'POST' | 'PUT', body: unknown,
+  private async request<Result>(path: string, method: 'GET' | 'POST' | 'PUT' | 'PATCH', body: unknown,
     context: OutreachRequestContext, idempotencyKey?: string,
     signal?: AbortSignal, ifMatch?: string, retry = true, timeoutMs?: number): Promise<Result> {
     // A Health ID code is never resent by a retry: each start emails a new code.
