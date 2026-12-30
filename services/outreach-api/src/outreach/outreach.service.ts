@@ -221,16 +221,19 @@ export class OutreachService {
 
   /**
    * A hint, never a refusal (field critique): another registration in the
-   * same campaign has the same phone, or the same name and age. Read as the
-   * caller, so it sees only what the caller may see.
+   * same campaign has the same phone, or the same name and age. The phone of
+   * a person under 18 is not compared, on either side: it is usually the
+   * parent's, shared by brothers and sisters. Read as the caller, so it sees
+   * only what the caller may see.
    */
   private async possibleDuplicate(client: PoolClient, row: RegistrationRow): Promise<boolean> {
     const result = await client.query<{ found: boolean }>(`select exists (
         select 1 from outreach.registration_cases other
          where other.campaign_id=$1 and other.facility_id=$2 and other.id<>$3
-           and ((other.phone is not null and other.phone=$4)
+           and ((other.phone is not null and other.phone=$4 and other.age_years>=18)
              or (lower(btrim(other.full_name))=lower(btrim($5)) and other.age_years=$6))
-      ) as found`, [row.campaign_id, row.facility_id, row.id, row.phone, row.full_name, row.age_years]);
+      ) as found`, [row.campaign_id, row.facility_id, row.id, row.age_years < 18 ? null : row.phone,
+      row.full_name, row.age_years]);
     return result.rows[0]?.found === true;
   }
 

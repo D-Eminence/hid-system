@@ -133,6 +133,16 @@ describe('Outreach group rules (open sign-up on outreach.)', () => {
     expect(hint?.[1]).toEqual([ids.campaign, ids.facility, ids.case, '+2348012345678', 'Ada Fictional', 32]);
   });
 
+  it.each([[17, null], [18, '+2348012345678']])('at %i, compares the phone %p for the duplicate hint: under 18 it is usually the parent\'s', async (age, phone) => {
+    const query = jest.fn().mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [activeCampaign] })
+      .mockResolvedValueOnce({ rows: [{ ...row, age_years: age }] }).mockResolvedValue({ rows: [{ found: false }] });
+    const database = { withTransaction: jest.fn(async (_context, operation) => operation({ query })) };
+    await expect(new OutreachService(database as never, audit as never, identity as never)
+      .create({ ...input, ageYears: age, consent: { ...consent, guardianName: 'Bisi Fictional' } }, 'tenant-key-0003', tenant))
+      .resolves.toMatchObject({ possibleDuplicate: false });
+    expect(query.mock.calls.at(-1)?.[1]).toEqual([ids.campaign, ids.facility, ids.case, phone, 'Ada Fictional', age]);
+  });
+
   it('keeps a hospital registration without consent working as before', async () => {
     const query = jest.fn().mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [{ ...row, campaign_id: null }] })
       .mockResolvedValue({ rows: [] });

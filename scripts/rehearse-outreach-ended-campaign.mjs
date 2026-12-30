@@ -946,6 +946,21 @@ try {
     assert.deepEqual(marks.filter(({ mark }) => mark).map(({ id }) => id), [again]);
     assert.equal(marks.length, 3);
   });
+  await step('under 18: a parent and two children on one phone: no child is taken for somebody already registered; the same child again is', async () => {
+    const hint = async (fullName, ageYears, phone) => (await live.outreach.create({ localCommandId: randomUUID(),
+      temporaryPatientId: `tmp_${randomUUID()}`, fullName, sex: 'female', ageYears, phone, campaignId: children.id,
+      consent: { textVersion: 'outreach-notice-2026-11-01', language: 'en', ...(ageYears < 18
+        ? { method: 'guardian', guardianName: 'Halima Fictional' } : { method: 'self_ticked' }) } }, newKey(), as('volunteer'))).possibleDuplicate;
+    const phone = '+2348000000003';
+    assert.deepEqual([await hint('Halima Fictional', 34, phone), await hint('Zara Fictional', 6, phone), await hint('Amina Fictional', 17, phone)],
+      [false, false, false]);
+    assert.equal(await hint('zara fictional', 6, undefined), true);
+    // 18 or over is as before.
+    assert.equal(await hint('Talatu Fictional', 18, phone), true);
+    // The child first and the parent after: the parent isn't taken for the child.
+    const other = '+2348000000004';
+    assert.deepEqual([await hint('Sani Fictional', 9, other), await hint('Bala Fictional', 41, other)], [false, false]);
+  });
   await step('under 18: two taps at the same moment make one Health ID, and the second answers it', async () => {
     const caseId = await child();
     const hold = makeHeld();

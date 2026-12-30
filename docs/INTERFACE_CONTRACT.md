@@ -5909,7 +5909,9 @@ correction of the age, 48.10) is what is asked for.
 - **The phone** on the registration is usually the parent's. It is not compared with anybody's and not stored on the
   Health ID, so brothers and sisters on one phone each get their own, also when the parent has one with that phone. A
   phone that is no number stops nothing here.
-- **A possible duplicate** is marked when an active patient has the same name and sex, and never refused.
+- **A possible duplicate** is marked when an active patient has the same name and sex, and never refused. The hint a
+  registration answers (`possibleDuplicate`) doesn't compare the phone of a person under 18 either, on either side: only
+  the name and age.
 - Without a parent's or guardian's name: 422 `OUTREACH_GUARDIAN_REQUIRED`, "This registration has no parent's or
   guardian's name, so a Health ID can't be created for a person under 18." Registration asks for the name of everyone
   under 18, so this is only an older or changed registration.
