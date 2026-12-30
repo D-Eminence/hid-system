@@ -149,6 +149,8 @@ describe('C1: a chat for patient A cannot reach patient B through the question',
     expect(s.identity.staffPatientProfile.mock.calls.every(c => c[0] === A)).toBe(true);
     expect(s.lab.staffReleasedResults).toHaveBeenCalled();
     expect((s.lab.staffReleasedResults.mock.calls as unknown[][]).every(c => c[1] === A)).toBe(true);
+    // The chat labels each row verified and released, so it never asks for the results being corrected.
+    expect((s.lab.staffReleasedResults.mock.calls as unknown[][]).every(c => c.length === 4)).toBe(true);
     const payload = s.claude.answer.mock.calls[0]![1];
     expect(JSON.stringify(payload)).not.toContain(B);
     expect(payload.every(source => source.kind !== 'profile' || source.id === A)).toBe(true);

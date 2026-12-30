@@ -84,8 +84,25 @@ export interface LabWorkItem {
 }
 
 export interface PatientLabPage {
-  records: Array<{id:string;version:string;title:string;recordedAt:string;effectiveAt:string|null;fields:Record<string,unknown>}>;
+  /**
+   * `sourceEhrOrderId` and `sourceEncounterId`: with `markCorrections` only, the EHR lab request and visit that the
+   * result answers; null when the caller may not read the order or another facility sent it, missing from an older
+   * lab-api. The EHR checks them against its own rows before it passes them on.
+   */
+  records: Array<{id:string;version:string;title:string;recordedAt:string;effectiveAt:string|null;fields:Record<string,unknown>;
+    sourceEhrOrderId?:string|null;sourceEncounterId?:string|null}>;
   nextCursor: string | null;
+  /**
+   * The staff read with `markCorrections` only: 'marked' says that this is lab-api's one page of the newest released
+   * results, by the time of their last release, and apart from them the results being corrected, as marked rows
+   * (`fields.correctionPending` true, no value), a few of each and without a cursor. `moreReleased` and
+   * `moreBeingCorrected` say whether there are more of each kind. All three are missing from a lab-api that does not
+   * know the option: its page is in the order of the ids, and a result being corrected is missing from it without a
+   * word.
+   */
+  corrections?: 'marked';
+  moreReleased?: boolean;
+  moreBeingCorrected?: boolean;
 }
 
 /** One imported (OCR or external) Lab report with its transcribed observations, as GET /api/v1/lab/imports returns it. */
@@ -124,12 +141,22 @@ export class LabApiClient {
     return this.releasedPage('/api/v1/lab/internal/me/released-results',context,cursor,signal);
   }
 
-  async staffReleasedResults(patientId:string,context:LabRequestContext,cursor?:string,signal?:AbortSignal):Promise<PatientLabPage> {
-    return this.releasedPage('/api/v1/lab/internal/patients/'+encodeURIComponent(patientId)+'/released-results',context,cursor,signal);
+  /**
+   * `markCorrections` asks for the newest released results and, apart from them, the results being corrected, as marked
+   * rows without a value (`corrections: 'marked'` on the page says that lab-api answered them). Only for a caller that
+   * keeps the two apart, and not together with a cursor, which lab-api then refuses; without it the request is the one
+   * an older lab-api knows.
+   */
+  async staffReleasedResults(patientId:string,context:LabRequestContext,cursor?:string,signal?:AbortSignal,
+    options:{markCorrections?:boolean}={}):Promise<PatientLabPage> {
+    return this.releasedPage('/api/v1/lab/internal/patients/'+encodeURIComponent(patientId)+'/released-results',context,cursor,
+      signal,options.markCorrections===true?['corrections=marked']:[]);
   }
 
-  private async releasedPage(path:string,context:LabRequestContext,cursor?:string,signal?:AbortSignal):Promise<PatientLabPage> {
-    const value=await this.request(path+(cursor?'?cursor='+encodeURIComponent(cursor):''),'GET',undefined,context,undefined,'ehr-api',signal);
+  private async releasedPage(path:string,context:LabRequestContext,cursor?:string,signal?:AbortSignal,
+    options:readonly string[]=[]):Promise<PatientLabPage> {
+    const query=[...(cursor?['cursor='+encodeURIComponent(cursor)]:[]),...options].join('&');
+    const value=await this.request(path+(query?'?'+query:''),'GET',undefined,context,undefined,'ehr-api',signal);
     const page=value as PatientLabPage;
     if (!page || !Array.isArray(page.records) || page.records.length>200
       || (page.nextCursor!==null && (typeof page.nextCursor!=='string' || !/^[a-f0-9-]{36}$/i.test(page.nextCursor)))

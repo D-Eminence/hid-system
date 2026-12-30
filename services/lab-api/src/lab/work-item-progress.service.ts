@@ -16,7 +16,9 @@ import type { LabWorkItemProgressBatchDto, LabWorkItemProgressDto } from './dto/
  * - some_results_ready: some of its tests have a released result;
  * - results_ready: every test it asks for has a released result.
  * A result counts only while its current version is released and not marked
- * entered in error, the same rule as the laboratory's own work list.
+ * entered in error, the same rule as the laboratory's own work list. So a
+ * request whose only released result is being corrected goes back to
+ * sample_collected; `correctionPending` says why, beside the status.
  */
 export type LabProgressStatus = 'not_received' | 'received' | 'sample_collected' | 'some_results_ready'
   | 'results_ready';
@@ -27,6 +29,21 @@ export interface LabProgressItem {
   receivedAt: string | null;
   collectedAt: string | null;
   lastResultAt: string | null;
+  /**
+   * One of the request's results is being corrected: its current version is newer than its last released one and not
+   * marked entered in error (releasedView's rule in lab-executions). Whatever the status: with two specimens a test
+   * can be results_ready by one result while the other is being corrected. A field and never a status of its own,
+   * since ehr-api reads a status it does not know as no answer at all.
+   */
+  correctionPending: boolean;
+  /**
+   * A test of the request that was started here still has no released result: none is entered, or the one entered was
+   * never released. Whatever the status too: with two specimens one result makes a test results_ready while the other's
+   * is still to come. False for a result entered in error, and for one being corrected, which was released before
+   * (correctionPending says that). A started test can only be completed: PostgreSQL refuses to move it to failed or
+   * cancelled (0020). So one that the laboratory gave up stays pending.
+   */
+  resultPending: boolean;
 }
 
 /** At most this many Identity checks at once in one batch progress read (decision 4). */
@@ -55,7 +72,8 @@ interface ProgressRow extends QueryResultRow {
   /** ID-8b: the work item's own patient (the chart patient, or a record linked to it); for the audit row only. */
   patient_id?: string;
   work_item_id: string; source_ehr_order_id: string; accepted_at: Date; collected_at: Date | null;
-  test_count: number; released_count: number; released_at: Date | null;
+  test_count: number; released_count: number; released_at: Date | null; correction_pending?: boolean;
+  result_pending?: boolean;
 }
 
 /**
@@ -70,23 +88,36 @@ interface ProgressRow extends QueryResultRow {
  * (identity.patient_record_ids, called once): a lab request of a record
  * linked to the chart by a merge answers its own progress ('some_results_ready'
  * when it has a released result), not 'not_received'. Each row names its own
- * patient, for the audit row. Exported for the tests.
+ * patient, for the audit row. correction_pending: any result of the request has
+ * an earlier version released and its current one neither released nor marked
+ * entered in error (a first version has no earlier one, so its releases are not
+ * looked for). result_pending: any test started for it has no result, or one of
+ * which no version was released. The column also allows the states failed and
+ * cancelled, and a test in one of them is not waited for; but 0020 lets no started
+ * test get there and lab-api writes neither, so that condition leaves nothing out
+ * today. Both are read with the released results, in one pass: every row read
+ * costs a consent check. Exported for the tests.
  */
 export const LAB_WORK_ITEM_PROGRESS_QUERY = `select w.id::text as work_item_id, w.patient_id::text as patient_id,
   w.source_ehr_order_id::text as source_ehr_order_id, w.accepted_at,
-  c.collected_at, t.test_count, rl.released_count, rl.released_at
+  c.collected_at, t.test_count, rl.released_count, rl.released_at, rl.correction_pending, rl.result_pending
   from lab.work_items w
   cross join lateral (select min(s.collected_at) as collected_at from lab.accessions a
     join lab.specimens s on s.accession_id=a.id
     where a.work_item_id=w.id and s.status in ('collected','received') and s.collected_at is not null) c
   cross join lateral (select count(*)::int as test_count from lab.work_item_requested_tests rt
     where rt.work_item_id=w.id) t
-  cross join lateral (select count(distinct e.requested_test_id)::int as released_count,
-      max(rel.released_at) as released_at
+  cross join lateral (select count(distinct e.requested_test_id) filter (where rel.id is not null)::int as released_count,
+      max(rel.released_at) as released_at,
+      coalesce(bool_or(rel.id is null and r.current_version>1 and exists(select 1 from lab.result_releases o
+        where o.result_id=r.id and o.result_version<r.current_version)), false) as correction_pending,
+      coalesce(bool_or(rel.id is null and e.status not in ('failed','cancelled') and not (coalesce(r.current_version,1)>1
+        and exists(select 1 from lab.result_releases o
+          where o.result_id=r.id and o.result_version<r.current_version))), false) as result_pending
     from lab.work_item_requested_tests rt
     join lab.test_executions e on e.requested_test_id=rt.id
-    join lab.results r on r.execution_id=e.id
-    join lab.result_releases rel on rel.result_id=r.id and rel.result_version=r.current_version
+    left join lab.results r on r.execution_id=e.id
+    left join lab.result_releases rel on rel.result_id=r.id and rel.result_version=r.current_version
     where rt.work_item_id=w.id and not exists(select 1 from lab.result_invalidations i
       where i.result_id=r.id and i.result_version=r.current_version)) rl
   where w.patient_id=any(${chartRecordIds(1)}) and w.facility_id=$2::uuid and w.order_route_id is null
@@ -309,13 +340,14 @@ async function withinBudget<T>(check: Promise<T>, signal: AbortSignal): Promise<
 
 function project(id: string, row: ProgressRow | undefined): LabProgressItem {
   if (!row) return { sourceEhrOrderId: id, status: 'not_received', receivedAt: null, collectedAt: null,
-    lastResultAt: null };
+    lastResultAt: null, correctionPending: false, resultPending: false };
   const tests = Number(row.test_count);
   const released = Number(row.released_count);
   const status: LabProgressStatus = tests > 0 && released >= tests ? 'results_ready'
     : released > 0 ? 'some_results_ready' : row.collected_at ? 'sample_collected' : 'received';
   return { sourceEhrOrderId: id, status, receivedAt: iso(row.accepted_at), collectedAt: iso(row.collected_at),
-    lastResultAt: released > 0 ? iso(row.released_at) : null };
+    lastResultAt: released > 0 ? iso(row.released_at) : null, correctionPending: row.correction_pending === true,
+    resultPending: row.result_pending === true };
 }
 
 function iso(value: Date | string | null): string | null {

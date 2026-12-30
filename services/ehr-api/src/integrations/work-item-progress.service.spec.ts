@@ -3,7 +3,7 @@ import { resetEnvironmentForTests } from '../config/environment';
 import { LabRequestsController } from '../ehr/lab-requests/lab-requests.controller';
 import { PrescriptionsController } from '../ehr/prescriptions/prescriptions.controller';
 import type { HidRequest } from '../common/request-context';
-import { LAB_PROGRESS_NOT_RECEIVED, LAB_PROGRESS_UNKNOWN, OWN_PROGRESS_ACCEPTED_HEADER, OWN_PROGRESS_BATCH,
+import { LAB_PROGRESS_UNKNOWN, OWN_PROGRESS_ACCEPTED_HEADER, OWN_PROGRESS_BATCH,
   OWN_PROGRESS_HEADER, OWN_PROGRESS_TIMEOUT_MS, PHARMACY_PROGRESS_NOT_RECEIVED, PHARMACY_PROGRESS_UNKNOWN,
   WorkItemProgressService } from './work-item-progress.service';
 
@@ -203,9 +203,51 @@ describe('own laboratory progress on lab requests (ORD-3)', () => {
     expect(String(url)).toBe('https://lab.example.test/api/v1/lab/work-items/progress');
     expect(JSON.parse(String(options?.body))).toEqual({ patientId, sourceEhrOrderIds: [rx(2)] });
     expect(new Headers(options?.headers).get('x-hid-internal-caller')).toBe('ehr-api');
-    expect(progress.get(rx(1))).toEqual(LAB_PROGRESS_NOT_RECEIVED);
+    // A draft was never sent, so nothing of it is pending: said here as lab-api says it of a request it has no copy of.
+    expect(progress.get(rx(1))).toEqual({ status: 'not_received', receivedAt: null, collectedAt: null, lastResultAt: null,
+      correctionPending: false, resultPending: false });
     expect(progress.get(rx(2))).toEqual({ status: 'results_ready', receivedAt: '2026-11-18T09:00:00.000Z',
       collectedAt: '2026-11-18T09:30:00.000Z', lastResultAt: '2026-11-18T11:05:00.000Z' });
+  });
+
+  it('waits its own short time, or the limit of a caller that has one for all its calls', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+    try {
+      jest.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise((resolve) => setTimeout(() => resolve(json({ items: [
+        { sourceEhrOrderId: rx(2), status: 'received', receivedAt: null, collectedAt: null, lastResultAt: null }] })), 4_000)));
+      const status = async (options?: { timeoutMs: number }) => {
+        const read = service().lab(context, patientId, [{ id: rx(2), status: 'active' }], options);
+        await jest.advanceTimersByTimeAsync(6_000);
+        return (await read).get(rx(2))?.status;
+      };
+      expect(await status()).toBe('unknown');
+      expect(await status({ timeoutMs: 5_000 })).toBe('received');
+    } finally { jest.useRealTimers(); }
+  });
+
+  it('copies the laboratory\'s mark of a result being corrected only when it is a boolean', async () => {
+    const item = (n: number, extra: Record<string, unknown>) => ({ sourceEhrOrderId: rx(n), status: 'results_ready',
+      receivedAt: null, collectedAt: null, lastResultAt: '2026-11-18T12:00:00.000Z', ...extra });
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue(json({ items: [item(1, { correctionPending: true }),
+      item(2, { correctionPending: false }), item(3, {}), item(4, { correctionPending: null }),
+      item(5, { correctionPending: 'true' })] }));
+    const progress = await service().lab(context, patientId, [1, 2, 3, 4, 5].map((n) => ({ id: rx(n), status: 'active' })));
+    const ready = { status: 'results_ready', receivedAt: null, collectedAt: null, lastResultAt: '2026-11-18T12:00:00.000Z' };
+    expect(progress.get(rx(1))).toStrictEqual({ ...ready, correctionPending: true });
+    expect(progress.get(rx(2))).toStrictEqual({ ...ready, correctionPending: false });
+    // A lab-api from before the mark, or an odd one: the status as it is, and no key, so it reads as not known.
+    for (const n of [3, 4, 5]) expect(progress.get(rx(n))).toStrictEqual(ready);
+  });
+
+  it('copies its mark of a result still to come the same way, each mark by itself', async () => {
+    const item = (n: number, extra: Record<string, unknown>) => ({ sourceEhrOrderId: rx(n), status: 'results_ready',
+      receivedAt: null, collectedAt: null, lastResultAt: '2026-11-18T12:00:00.000Z', ...extra });
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue(json({ items: [item(1, { resultPending: true, correctionPending: false }),
+      item(2, { resultPending: false }), item(3, { resultPending: 'false', correctionPending: true })] }));
+    const progress = await service().lab(context, patientId, [1, 2, 3].map((n) => ({ id: rx(n), status: 'active' })));
+    expect([1, 2, 3].map((n) => [progress.get(rx(n))?.correctionPending, progress.get(rx(n))?.resultPending]))
+      .toEqual([[false, true], [undefined, false], [true, undefined]]);
+    expect(progress.get(rx(3))).not.toHaveProperty('resultPending');
   });
 
   it('answers unknown when the laboratory cannot be reached', async () => {

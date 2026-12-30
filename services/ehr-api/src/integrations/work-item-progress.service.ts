@@ -84,6 +84,18 @@ export interface LabOwnProgress {
   receivedAt: string | null;
   collectedAt: string | null;
   lastResultAt: string | null;
+  /**
+   * lab-api's own mark: one of the request's results is being corrected (a newer version than the last released one is
+   * entered and not marked entered in error). The status goes back to 'sample_collected' meanwhile, unless another
+   * result of the same test is released. No key when it is not known: progress 'unknown', or a lab-api from before
+   * this field. A missing key never means that nothing is being corrected.
+   */
+  correctionPending?: boolean;
+  /**
+   * lab-api's second mark: a test it started for the request still has no released result. With two samples one released
+   * result already makes the status 'results_ready' while the other's is still to come. No key when it is not known.
+   */
+  resultPending?: boolean;
 }
 
 export const PHARMACY_PROGRESS_UNKNOWN: PharmacyOwnProgress = Object.freeze({ status: 'unknown', receivedAt: null,
@@ -93,7 +105,7 @@ export const PHARMACY_PROGRESS_NOT_RECEIVED: PharmacyOwnProgress = Object.freeze
 export const LAB_PROGRESS_UNKNOWN: LabOwnProgress = Object.freeze({ status: 'unknown', receivedAt: null,
   collectedAt: null, lastResultAt: null });
 export const LAB_PROGRESS_NOT_RECEIVED: LabOwnProgress = Object.freeze({ status: 'not_received', receivedAt: null,
-  collectedAt: null, lastResultAt: null });
+  collectedAt: null, lastResultAt: null, correctionPending: false, resultPending: false });
 
 // 'accepted' (ORD-4): a pharmacist at this hospital's pharmacy accepted it (acceptedAt), and it is not dispensed yet.
 // 'withdrawn' (0133): sent by itself, then held, cancelled, entered in error, edited or resumed before dispensing.
@@ -151,8 +163,12 @@ export interface PatientOrders { patientId: string; items: readonly OrderItem[] 
  * image without the batch form). Pass the same OwnProgressSlots to both
  * kinds so the page makes at most OWN_PROGRESS_FALLBACK_CONCURRENCY at once
  * across both; without it, each invocation has a limit of its own.
+ *
+ * `timeoutMs`: a one-patient call's limit in place of OWN_PROGRESS_TIMEOUT_MS,
+ * for a caller whose own limit covers it (the chart summary, whose calls to
+ * the laboratory share one).
  */
-export interface OwnProgressOptions { signal?: AbortSignal; slots?: OwnProgressSlots }
+export interface OwnProgressOptions { signal?: AbortSignal; slots?: OwnProgressSlots; timeoutMs?: number }
 
 /**
  * pharmacyForPatients and labForPatients also take `onAnswer`: told each
@@ -298,7 +314,7 @@ export class WorkItemProgressService {
     const asked = items.filter((item) => SENDABLE(item.status)).map((item) => item.id);
     for (const batch of batches(asked)) {
       const answer = await this.call('pharmacy', PHARMACY_PROGRESS_PATH, context,
-        { patientId, sourceEhrPrescriptionIds: batch }, { signal: options.signal });
+        { patientId, sourceEhrPrescriptionIds: batch }, { signal: options.signal, timeoutMs: options.timeoutMs });
       const parsed = answer.ok ? pharmacyItems(answer.payload, batch) : undefined;
       for (const id of batch) result.set(id, parsed?.get(id) ?? PHARMACY_PROGRESS_UNKNOWN);
     }
@@ -312,7 +328,7 @@ export class WorkItemProgressService {
     const asked = items.filter((item) => SENDABLE(item.status)).map((item) => item.id);
     for (const batch of batches(asked)) {
       const answer = await this.call('lab', LAB_PROGRESS_PATH, context,
-        { patientId, sourceEhrOrderIds: batch }, { signal: options.signal });
+        { patientId, sourceEhrOrderIds: batch }, { signal: options.signal, timeoutMs: options.timeoutMs });
       const parsed = answer.ok ? labItems(answer.payload, batch) : undefined;
       for (const id of batch) result.set(id, parsed?.get(id) ?? LAB_PROGRESS_UNKNOWN);
     }
@@ -511,8 +527,8 @@ export class WorkItemProgressService {
    * clinical owner's call on #258, 7241746749). A call that has a signal, or
    * is a batch call, still does not wait on the client alone: see
    * untilStopped. A one-patient call without a signal (every per-visit list
-   * and read, and the chart summary) waits on the client, whose limit now
-   * covers the body, with no extra timer.
+   * and read, and the chart summary's pharmacy call) waits on the client,
+   * whose limit now covers the body, with no extra timer.
    */
   private async call(service: 'pharmacy' | 'lab', path: string, context: DataAccessContext, body: unknown,
     options: { signal?: AbortSignal; timeoutMs?: number; batch?: boolean } = {}): Promise<Answer> {
@@ -584,10 +600,11 @@ export class WorkItemProgressService {
  * read, and its own failure is caught here so it can never be an unhandled
  * rejection. The
  * listener and the timer go in the finally, so a call that settled leaves
- * nothing on the page's signal and no timer running.
+ * nothing on the page's signal and no timer running. The chart summary waits
+ * for its pages of results with it too.
  */
-async function untilStopped<T>(request: Promise<T>, signal: AbortSignal | undefined,
-  timeoutMs: number | undefined): Promise<T> {
+export async function untilStopped<T>(request: Promise<T>, signal: AbortSignal | undefined,
+  timeoutMs?: number): Promise<T> {
   request.catch(() => undefined);
   let stop: () => void = () => undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -652,9 +669,18 @@ function pharmacyItems(answer: unknown, ids: readonly string[]): Map<string, Pha
 /** A laboratory answer's items (one patient's, alone or in a batch entry) by id, or undefined when malformed. */
 function labItems(answer: unknown, ids: readonly string[]): Map<string, LabOwnProgress> | undefined {
   const parsed = parseItems(answer, ids, 'sourceEhrOrderId', LAB_STATUSES, LAB_TIMES);
-  return parsed && new Map([...parsed].map(([id, found]) => [id, { status: found.status as LabOwnProgressStatus,
-    receivedAt: found.receivedAt ?? null, collectedAt: found.collectedAt ?? null,
-    lastResultAt: found.lastResultAt ?? null }]));
+  if (!parsed) return undefined;
+  // Copied only when it is a boolean: a missing or odd mark leaves the key out and never makes the answer unknown.
+  const marks = new Map((answer as { items: Array<Record<string, unknown>> }).items
+    .map((item) => [item.sourceEhrOrderId, item]));
+  return new Map([...parsed].map(([id, found]) => {
+    const { correctionPending, resultPending } = marks.get(id) ?? {};
+    return [id, { status: found.status as LabOwnProgressStatus,
+      receivedAt: found.receivedAt ?? null, collectedAt: found.collectedAt ?? null,
+      lastResultAt: found.lastResultAt ?? null,
+      ...(typeof correctionPending === 'boolean' ? { correctionPending } : {}),
+      ...(typeof resultPending === 'boolean' ? { resultPending } : {}) }];
+  }));
 }
 
 const isTime = (value: unknown) => value === null || (typeof value === 'string' && Number.isFinite(Date.parse(value)));

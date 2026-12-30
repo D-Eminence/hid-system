@@ -136,11 +136,19 @@ try {
   }},crossing,pepperVersion));
   assert.equal(await tried,'locked','A try beside a reset is decided');
   assert.equal((await pool.query('select count(*)::int as count from auth.login_attempts where principal_hmac=any($1)',[crossing])).rows[0].count,0,'The reset clears its counters');
+  // Twelve wrong tries at once are decided one by one, also where the database's own default is a stricter isolation level.
+  const strict=new Pool({ host: socket, user: process.env.PGUSER, database: process.env.PGDATABASE, max: 12, options: '-c default_transaction_isolation=serializable' });
+  try {
+    const together=new LoginAttemptsService({query:text=>strict.query(text)});
+    const outcomes=await Promise.all(Array.from({length:12},()=>together.settle(['c'.repeat(64)],false).catch(error=>error.message)));
+    assert.deepEqual(outcomes.sort(),[...Array(7).fill('locked'),...Array(5).fill('wrong')]);
+  } finally { await strict.end(); }
+  await pool.query('delete from auth.login_attempts where principal_hmac=$1',['c'.repeat(64)]);
   // Later database suites count the enrollments they find.
   await pool.query('delete from identity.public_patient_enrollments where id=$1',[enrollmentId]);
   const unknownIdentifier=`absent-${randomUUID()}@example.invalid`;
   const rate=await Promise.allSettled(Array.from({length:8},()=>otp.start({identifier:unknownIdentifier,purpose:'PASSWORD_RESET',remoteIp:'192.0.2.220',correlationId:'otp-runtime-rate-001'})));
   assert.equal(rate.filter(result=>result.status==='fulfilled').length,5,'Exactly five concurrent first-bucket requests may be accepted');
   assert.equal(rate.filter(result=>result.status==='rejected'&&result.reason.code==='OTP_RATE_LIMITED').length,3);
-  process.stdout.write(JSON.stringify({status:'passed',scope:'local-synthetic-only',role:'hid_identity_api_runtime',otp_start_verify_complete:'passed',provider:'test-double-no-delivery',concurrent_completion_successes:1,concurrent_completion_denials:1,argon2_password_verified:true,common_password_refused_code_kept:true,semantic_audit_count:1,password_updated_email_requested:1,locked_sign_in_unchanged_by_tries:true,reset_unlocks_every_name:true,try_beside_a_reset_decided:true,disabled_after_verification_denied:true,reenabled_old_challenge_denied:true,concurrent_rate_allowed:5,concurrent_rate_denied:3})+'\n');
+  process.stdout.write(JSON.stringify({status:'passed',scope:'local-synthetic-only',role:'hid_identity_api_runtime',otp_start_verify_complete:'passed',provider:'test-double-no-delivery',concurrent_completion_successes:1,concurrent_completion_denials:1,argon2_password_verified:true,common_password_refused_code_kept:true,semantic_audit_count:1,password_updated_email_requested:1,locked_sign_in_unchanged_by_tries:true,reset_unlocks_every_name:true,try_beside_a_reset_decided:true,tries_at_once_under_a_stricter_default:'five_wrong_then_locked',disabled_after_verification_denied:true,reenabled_old_challenge_denied:true,concurrent_rate_allowed:5,concurrent_rate_denied:3})+'\n');
 } finally { await pool.end(); }

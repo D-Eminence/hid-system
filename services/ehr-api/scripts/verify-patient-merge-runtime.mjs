@@ -600,6 +600,11 @@ try {
     { expectedRowVersion: Number(labRequest.rowVersion), status: 'completed', changeReason: 'Synthetic: result reviewed' }),
   200, 'complete the lab request');
   assert.equal(completedRequest.status, 'completed');
+  // The result of a completed request has its request's and its visit's id, and no mark of an error.
+  const resultRequest = (item) => [item?.labRequestId, item?.encounterId, 'requestInError' in (item ?? {})];
+  const reviewed = expectStatus(await onSource(doctor, 'GET', '/chart-summary'), 200, 'the source\'s chart after the review');
+  assert.deepEqual(reviewed.sections.recentResults?.items.map(resultRequest), [[labRequest.id, visit1.id, false]],
+    `the completed request's result: ${JSON.stringify(reviewed.sections.recentResults)}`);
   const finished = expectStatus(await onSource(doctor, 'PATCH', v1, { expectedRowVersion: Number(visit1.rowVersion),
     status: 'completed', endedAt: now() }), 200, 'finish the source\'s first visit');
   assert.equal(finished.status, 'completed');
@@ -695,6 +700,10 @@ try {
   const medication = fromSource(section('medications').items, prescription.id);
   assert.deepEqual([medication?.fromMergedRecord, medication?.ownProgress?.status], [true, 'dispensed'],
     `MR-MED-1 and MR-MED-4 medications: ${JSON.stringify(section('medications'))}`);
+  // It was written without a length, so nobody can say whether its time has passed.
+  assert.deepEqual([medication.durationValue, medication.durationUnit, medication.refillsAllowed,
+    medication.prescribedTimePassed, medication.countedFrom, 'updatedAt' in medication], [null, null, 0, null, null, false],
+  `the medicine's length: ${JSON.stringify(medication)}`);
   const chartAllergy = section('allergies').recorded.find(item => item.id === allergy.id);
   assert.deepEqual([chartAllergy?.fromMergedRecord, chartAllergy?.recordedHere], [true, true],
     `MR-ALG allergies: ${JSON.stringify(section('allergies'))}`);
@@ -714,6 +723,12 @@ try {
   assert.deepEqual([linkedResults.length, sourceResult?.fields?.numericValue, sourceResult?.fields?.recordedFlag],
     [1, '9.4', 'high'],
     `MR-RES-1 recentResults: ${JSON.stringify(section('recentResults'))} leftOut ${JSON.stringify(linked.leftOut)}`);
+  // The result says which request and visit it answers: the source's own, which the lists above show.
+  assert.deepEqual([...resultRequest(sourceResult), 'sourceEhrOrderId' in sourceResult],
+    [labRequest.id, visit1.id, false, false], `the result's request: ${JSON.stringify(sourceResult)}`);
+  // Older history: nobody here has records of the old system, and the counts say so to a reader who may see them.
+  assert.deepEqual(section('importedRecords'), { count: 0, more: false, newestAt: null, paperVisits: [] },
+    `importedRecords: ${JSON.stringify(section('importedRecords'))} leftOut ${JSON.stringify(linked.leftOut)}`);
   evidence.chart = { mergedRecords: linked.mergedRecords, fromMergedRecord: ['recentVisits', 'problems', 'medications',
     'allergies', 'latestVitals', 'openLabRequests', 'recentResults'], medicationOwnProgress: 'dispensed' };
   step('MR-CHART-1: the chart summary answers mergedRecords {included, 1} and each source row with fromMergedRecord '
@@ -943,6 +958,24 @@ try {
       abnormalFlag: 'high', reason: 'Synthetic: transcribed wrongly, read again', revisionKind: 'correction' },
     { key: freshKey('correct') }), 201, 'Q10 A: the own Lab corrects the released result on the merged record');
   assert.equal(correctedResult.currentVersion, 2, `the correction is version 2: ${JSON.stringify(correctedResult)}`);
+  // Until the correction is released the chart says that the result is being corrected, through the link and without a
+  // value of either version, and never lists it as released; the visit's list says it beside the request's progress.
+  const orderedOnVisit = async (label) => {
+    const list = expectStatus(await onTarget(doctor, 'GET', `${v1}/lab-requests`), 200, label);
+    const { status, correctionPending } = list.items.find(item => item.id === labRequest.id)?.ownProgress ?? {};
+    return [status, correctionPending];
+  };
+  const waitingChart = await summaryOf(doctor, target.id, 'the kept record\'s chart while the result is corrected');
+  const waitingResults = waitingChart.sections.recentResults;
+  assert.deepEqual([waitingResults?.items, waitingResults?.beingCorrected?.more, waitingResults?.complete], [[], false, true],
+    `a result being corrected is not among the released ones: ${JSON.stringify(waitingResults)}`);
+  assert.deepEqual(waitingResults.beingCorrected.items.map(({ title, recordedAt, collectedAt, ...item }) =>
+    [item, title === sourceResult.title, recordedAt === sourceResult.recordedAt, collectedAt === sourceResult.effectiveAt]),
+  [[{ id: result.id, releasedInError: false, fromMergedRecord: true, labRequestId: labRequest.id, encounterId: visit1.id },
+    true, true, true]],
+  `the result being corrected: ${JSON.stringify(waitingResults)} after ${JSON.stringify(sourceResult)}`);
+  assert.deepEqual(await orderedOnVisit('the visit\'s requests while the result is corrected'), ['sample_collected', true],
+    'the request\'s progress while its result is corrected');
   expectStatus(await labCall(secondScientist, 'POST', `/results/${result.id}/verify`, { expectedResultVersion: 2,
     occurredAt: now(), reason: 'Correction verified by a second laboratory member' }, { key: freshKey('verify') }), 201,
   'Q10 A: the correction verified');
@@ -963,11 +996,17 @@ try {
   const correctedFromSource = (correctedChart.sections.recentResults?.items ?? []).find(item => item.fromMergedRecord === true);
   assert.deepEqual([correctedFromSource?.fields?.numericValue, correctedFromSource?.fields?.recordedFlag], ['8.9', 'high'],
     `Q10 A: the kept record's chart reads the corrected result through the link: ${JSON.stringify(correctedChart.sections.recentResults)}`);
+  assert.deepEqual(correctedChart.sections.recentResults.beingCorrected, { items: [], more: false },
+    'once the correction is released, nothing is being corrected');
+  assert.deepEqual(await orderedOnVisit('the visit\'s requests after the correction'), ['results_ready', false],
+    'the request\'s progress after the correction');
   evidence.q10 = { decision: 'A', labList: 'the item still listed', resultCorrected: '201 (version 2, verified and released)',
-    dispensingReversed: '201', basis: 'own-work', keptRecordChart: 'the corrected result, fromMergedRecord' };
+    dispensingReversed: '201', basis: 'own-work', keptRecordChart: 'the corrected result, fromMergedRecord',
+    whileCorrected: 'recentResults.beingCorrected without a value, ownProgress.correctionPending true' };
   step('Q10 A: after approve the own Lab, without a grant, still lists the merged record\'s item, corrects the released '
     + 'result (201), and the correction is verified and released; the own pharmacy reverses the dispensing (201); both '
-    + 'on the own-work basis; the kept record\'s chart reads the corrected result through the link');
+    + 'on the own-work basis; the kept record\'s chart says meanwhile that the result is being corrected, without a value, '
+    + 'and then reads the corrected result through the link');
 
   // ── Q1: the named corrections from the kept record's chart, and nothing else ──
   const versionOf = async (table, id) => Number((await one(`select row_version from ehr.${table} where id = $1`, [id])).row_version);
@@ -989,6 +1028,14 @@ try {
     chiefComplaint: 'Synthetic edit', changeReason: reason }), 'Q1: a source visit\'s chief complaint');
   await notFound(onTarget(doctor, 'PATCH', v2, { expectedRowVersion: await versionOf('encounters', visit2.id),
     status: 'on_hold', changeReason: reason }), 'Q1: a source visit put on hold');
+  // Nor are a source's lab request and its visits entered in error from here, as the other edits above.
+  await notFound(onTarget(doctor, 'PATCH', `${v2}/lab-requests/${openRequest.id}`, { expectedRowVersion:
+    await versionOf('lab_requests', openRequest.id), status: 'entered_in_error', changeReason: reason }),
+  'Q1: a source lab request entered in error');
+  for (const [path, visit] of [[v1, visit1], [v2, visit2]]) {
+    await notFound(onTarget(doctor, 'PATCH', path, { expectedRowVersion: await versionOf('encounters', visit.id),
+      status: 'entered_in_error', changeReason: reason }), 'Q1: a source visit entered in error');
+  }
   // A reading's own lookup answers its own code (vitals are not among Q1's changes).
   expectProblem(await onTarget(doctor, 'PATCH', `${v1}/vitals/${sourceVital.id}`, { expectedRowVersion:
     await versionOf('vitals', sourceVital.id), status: 'entered_in_error', changeReason: reason }), 404, 'VITAL_NOT_FOUND',
@@ -1054,8 +1101,9 @@ try {
   assert.equal(expectStatus(await onTarget(doctor, 'POST', '/allergy-check', amoxicillin), 200,
     'the allergy check after the correction').matches.length, 0, 'an allergy entered in error warns no more');
   evidence.q1 = { corrected, auditDetails: ['viaMerge', 'recordPatientId'],
-    refused: { otherEdits: '404 CLINICAL_RESOURCE_NOT_FOUND (8: frequency, completed, resumed, diagnosis notes, request '
-      + 'priority, chief complaint, visit on hold, a new prescription on a source visit)',
+    refused: { otherEdits: '404 CLINICAL_RESOURCE_NOT_FOUND (11: frequency, completed, resumed, diagnosis notes, request '
+      + 'priority and entered in error, chief complaint, visit on hold, both visits entered in error, a new prescription '
+      + 'on a source visit)',
     readingEnteredInError: '404 VITAL_NOT_FOUND', writeNamingTheSource: '403 CONSENT_REQUIRED',
     holdNamingTheSource: '403 CONSENT_REQUIRED, the medicine unchanged' } };
   step('Q1: from the kept record\'s chart the doctor held, then stopped, the source\'s medicine, marked its allergy and '

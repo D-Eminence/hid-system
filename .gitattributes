@@ -1,2 +1,3 @@
 services/ehr-api/database/**/*.sql text eol=lf
 *.mjs text eol=lf
+services/identity-api/src/auth/common-passwords.txt text eol=lf

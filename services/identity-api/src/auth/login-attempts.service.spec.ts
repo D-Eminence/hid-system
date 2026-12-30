@@ -47,7 +47,7 @@ function store(found: (typeof account) | null = account) {
       const keys = [...new Set(sql.match(/[0-9a-f]{64}/g))];
       const was = locked(keys);
       if (was || sql.includes('or not false')) count(keys.filter((key) => !locked([key])));
-      return [{ rows: [] }, { rows: [{ locked: was }] }];
+      return [{ rows: [] }, { rows: [] }, { rows: [{ locked: was }] }];
     }
     if (sql.startsWith('select locked_until is not null')) return { rows: [{ locked: locked([values[0] as string]) }] };
     if (sql.includes('insert into auth.login_attempts') && !locked([values[0] as string])) count([values[0] as string]);
@@ -237,9 +237,11 @@ describe('LoginAttemptsService.settle', () => {
     await new LoginAttemptsService(shared.database).settle([two, one], false);
     expect(shared.database.query).toHaveBeenCalledTimes(1);
     expect((shared.database.query as jest.Mock).mock.calls[0]).toHaveLength(1);
-    const [lock, decide, ...rest] = shared.statements[0]!.split(';');
+    const [isolation, lock, decide, ...rest] = shared.statements[0]!.split(';');
     expect(rest).toEqual([]);
-    expect(lock).toMatch(/^select pg_advisory_xact_lock[\s\S]*order by id/);
+    // Nothing may come before it: PostgreSQL takes it only as the first statement of a transaction.
+    expect(isolation).toBe('set transaction isolation level read committed');
+    expect(lock).toMatch(/^\s+select pg_advisory_xact_lock[\s\S]*order by id/);
     expect(decide).toContain('insert into auth.login_attempts');
     // A locked counter never counts: the insert is for an open one only, and so is its update. An open one counts a wrong
     // password, and any password while another of the try's counters is locked.

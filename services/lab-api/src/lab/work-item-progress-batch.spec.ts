@@ -254,9 +254,9 @@ describe('POST lab/work-items/progress/batch: answers', () => {
     expect(answer).toEqual({ patients: [
       { patientId: a, outcome: 'answered', items: [
         { sourceEhrOrderId: order(1), status: 'received', receivedAt: '2026-11-18T09:00:00.000Z', collectedAt: null,
-          lastResultAt: null },
+          lastResultAt: null, correctionPending: false, resultPending: false },
         { sourceEhrOrderId: order(11), status: 'not_received', receivedAt: null, collectedAt: null,
-          lastResultAt: null }] },
+          lastResultAt: null, correctionPending: false, resultPending: false }] },
       { patientId: b, outcome: 'denied', code: 'LAB_WORK_ITEM_ACCESS_DENIED' },
       { patientId: c, outcome: 'denied', code: 'CONSENT_REQUIRED' },
       { patientId: d, outcome: 'unavailable', code: 'IDENTITY_SERVICE_UNAVAILABLE' },
@@ -359,9 +359,10 @@ describe('POST lab/work-items/progress/batch: answers', () => {
         { patientId: b, sourceEhrOrderIds: [order(3)] }] });
       expect(answer.patients).toEqual([
         { patientId: a, outcome: 'answered', items: [{ sourceEhrOrderId: order(2), status: 'not_received',
-          receivedAt: null, collectedAt: null, lastResultAt: null }] },
+          receivedAt: null, collectedAt: null, lastResultAt: null, correctionPending: false, resultPending: false }] },
         { patientId: b, outcome: 'answered', items: [{ sourceEhrOrderId: order(3), status: 'sample_collected',
-          receivedAt: '2026-11-18T09:00:00.000Z', collectedAt: '2026-11-18T09:30:00.000Z', lastResultAt: null }] }]);
+          receivedAt: '2026-11-18T09:00:00.000Z', collectedAt: '2026-11-18T09:30:00.000Z', lastResultAt: null,
+          correctionPending: false, resultPending: false }] }]);
       expect(progressCalls(query).map((call) => call[1])).toEqual([[a, facility, [order(2)]], [b, facility, [order(3)]]]);
       expect(auditCalls(audit).map(([, event]) => [event.patientId, event.details.workItemIds])).toEqual([
         [a, []], [b, [work(3)]]]);
@@ -408,7 +409,8 @@ describe('POST lab/work-items/progress/batch: answers', () => {
     expect(Date.now() - started).toBeLessThan(1_000);
     expect(answer.patients).toEqual([
       { patientId: patient(1), outcome: 'answered', items: [{ sourceEhrOrderId: order(1), status: 'received',
-        receivedAt: '2026-11-18T09:00:00.000Z', collectedAt: null, lastResultAt: null }] },
+        receivedAt: '2026-11-18T09:00:00.000Z', collectedAt: null, lastResultAt: null,
+        correctionPending: false, resultPending: false }] },
       ...[2, 3, 4, 5, 6].map((n) => ({ patientId: patient(n), outcome: 'unavailable',
         code: 'PROGRESS_CHECK_TIME_LIMIT' }))]);
     expect(identity.authorize.mock.calls.map((call) => call[0])).toEqual([1, 2, 3, 4, 5].map(patient));
@@ -485,7 +487,8 @@ describe('POST lab/work-items/progress/batch: answers', () => {
       { patientId: patient(1), sourceEhrOrderIds: [order(1)] }] });
     expect(answer.patients.map((entry) => entry.patientId)).toEqual([patient(3), upper, patient(1)]);
     expect(answer.patients[1]).toEqual({ patientId: upper, outcome: 'answered', items: [{ sourceEhrOrderId: upperOrder,
-      status: 'received', receivedAt: '2026-11-18T09:00:00.000Z', collectedAt: null, lastResultAt: null }] });
+      status: 'received', receivedAt: '2026-11-18T09:00:00.000Z', collectedAt: null, lastResultAt: null,
+      correctionPending: false, resultPending: false }] });
     expect(query).toHaveBeenCalledWith(LAB_WORK_ITEM_PROGRESS_QUERY, [upper, facility, [upperOrder]]);
   });
 });
