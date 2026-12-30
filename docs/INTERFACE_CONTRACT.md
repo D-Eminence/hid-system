@@ -4245,7 +4245,10 @@ POST /api/v1/outreach/registration-cases/campaigns/:campaignId/members # outreac
   `OUTREACH_CAMPAIGN_ADMIN_REQUIRED`, before the version is compared.
 - It cannot become `active` before `startsAt` (409
   `OUTREACH_CAMPAIGN_NOT_STARTED`).
-- A closed campaign cannot be reopened (409 `OUTREACH_CAMPAIGN_CLOSED`).
+- A closed campaign cannot be reopened (409 `OUTREACH_CAMPAIGN_CLOSED`), and no
+  route moves `endsAt` after the campaign is created.
+- Once it is closed or past `endsAt`, a volunteer's saved results stay as they
+  are: see §48.9.
 
 **staff**
 - Answers `{ yourRole, people: [{ membershipId, name, campaignRole }] }`:
@@ -4882,6 +4885,7 @@ Refusals (problem+json, `code`):
 | 404 | `OUTREACH_REGISTRATION_NOT_FOUND` | the registration is not visible to the session |
 | 409 | `OUTREACH_SCREENING_EXISTS` | no `If-Match`, but a screening exists (reload it and save over it) |
 | 409 | `IDEMPOTENCY_CONFLICT` | the key was used for another body |
+| 409 | `OUTREACH_CAMPAIGN_ENDED` | the campaign is closed or past its end date, and the save would change or empty a saved value (48.9); nothing was written; `details.field` names the field, never a value |
 | 409 | `OUTREACH_REGISTRATION_REDACTED` | the registration was redacted |
 | 412 | `VERSION_CONFLICT` | `If-Match` is not the current version (or no screening exists yet) |
 | 422 | `OUTREACH_SCREENING_OUT_OF_RANGE` | a value outside its range; `detail` names it in plain words, e.g. "Check the blood pressure: systolic must be 50–300 mmHg." |
@@ -5056,6 +5060,7 @@ Refusals (never with a result in them):
 | 409 | `OUTREACH_SENSITIVE_TEST_OFF` | a new or changed result for a test the owner switched off at the session facility (`details.test` names it); withdrawing a stored result as `not_done` is still allowed, and an entry identical to the stored result is skipped (nothing written), so re-sending it does not block the other tests in the body |
 | 409 | `OUTREACH_SENSITIVE_TESTS_EXIST` | no `If-Match`, but results exist |
 | 409 | `IDEMPOTENCY_CONFLICT` | the key was used for another body |
+| 409 | `OUTREACH_CAMPAIGN_ENDED` | the campaign is closed or past its end date, and an entry would change or empty what is saved (48.9); nothing of the whole save was written; `details` are `{ test, field }`, never a result |
 | 409 | `OUTREACH_REGISTRATION_REDACTED` | the registration was redacted |
 | 412 | `VERSION_CONFLICT` | `If-Match` is not the current set version (or nothing exists yet) |
 | 422 | `OUTREACH_SENSITIVE_TEST_RESULT_INVALID` | a result the test does not have (`details`: `{ test, field: 'result' }`) |
@@ -5096,7 +5101,8 @@ out from the stored rows on every read; nothing is stored for them and nothing b
 recorded: `resultGivenInPerson` is not `true`, `posttestCounselled` is not `true`, `referredTo` is `null` (`false` and
 `null` both count as missing). `non_reactive`, `negative`, `invalid`, `not_done` and every genotype result never need
 one. Record the missing fields, or correct or withdraw a wrong result, with the same `PUT` as always, except as
-follows.
+follows. After a campaign's end the missing fields can still be recorded by everybody who may save, while a wrong
+result is corrected by a holder of `outreach.campaign.write` (48.9).
 
 **When the follow-up cannot be saved.** While the owner has a test switched off at the facility (`offers.sensitiveTests`
 leaves it out), its follow-up cannot be recorded: a `PUT` that changes the entry is refused (409
@@ -5185,6 +5191,75 @@ For the website:
 Client: `listSensitiveFollowUps(query, context)` (types `OutreachSensitiveFollowUpQuery`, `OutreachSensitiveFollowUp`,
 `OutreachSensitiveFollowUpList`, `OutreachFollowUpField`); `followUpNeeded` and `followUpMissing` are optional on
 `OutreachSensitiveTest`, as an API before the list omits them.
+
+### 48.9. Results after a campaign's end (no migration)
+
+The owner's decision of 30 December 2026, verbatim: "volunteers should not be able to change old result except the
+current running campaign. immediately its close, no change". It is about the two saves, `PUT :caseId/screening` (48.2)
+and `PUT :caseId/sensitive-tests` (48.8), for a registration whose campaign has ended: its status is `closed`, or its
+`endsAt` has passed (by the database's clock). In a running campaign nothing changes, and a registration without a
+campaign has no end. Reading, the follow-up list, exports, redaction and Health IDs after the end stay as they are.
+Hospitals and clinics use the same routes, so the rule is the same for their campaigns.
+
+**Who.** A caller whose membership holds `outreach.campaign.write` may still correct after the end, exactly as in a
+running campaign (a version, an audit row). From the applied grants these are `outreach_organiser` and, at hospitals
+and clinics, `clinician`, `nurse`, `receptionist`, `admin`, `org_admin` and `org_admin_awaiting_review` (the last four
+hold no sensitive-test codes, so for them it is the health checks only). `outreach_volunteer` and
+`community_health_worker` do not hold it: for them the table below applies. The permission decides, never a role name.
+
+| After the end, a caller without `outreach.campaign.write` sends | Answer |
+|---|---|
+| the same value again | accepted, nothing changes |
+| another value over a saved one, or an empty one | 409 `OUTREACH_CAMPAIGN_ENDED` |
+| a value nobody has saved yet (a late phone): any empty field of the health checks, the outcome and one more medicine included; a first result for a sensitive test | saved, no limit in days |
+| health checks: a value over a stored `not_done` (`malariaRdt`, `hearingLeft`, `hearingRight`, `urineProtein`, `urineGlucose`) | saved like a value nobody has saved yet; a value to `not_done`, or `not_done` emptied, is 409 |
+| sensitive tests: a result, or `invalid`, over a stored `not_done`; a result over a stored `invalid`; the stored entry never changed (its own `version` is 1) | saved like a first result: the whole entry is taken as sent |
+| the same over an entry changed before (its `version` is above 1, for example a result withdrawn as `not_done`) | 409: a holder of `outreach.campaign.write` decides |
+| sensitive tests: a result to `not_done` or `invalid`, or `invalid` to `not_done` | 409 |
+| follow-up of the health checks: `referred`, `referredTo`, `seenByClinician`, `clinicianName` | may be filled in, "no" may become "yes", a text may be corrected; "yes" to "no" and emptying are 409 |
+| follow-up of a saved sensitive result: `resultGivenInPerson`, `posttestCounselled`, `referredTo`, `counsellorName` | the same |
+| another detail of a saved sensitive result (the agreement, `hivPretestCounselled`, `repeatedAfterInvalid`, `testerName`, `testerTrained`) | may be filled in where it is empty; otherwise as a value |
+
+- One refused field or test refuses the whole request, and nothing of it is written.
+- A unit, a timing and a meter limit are values. A reading over its saved meter limit, or the limit over the reading,
+  is a change. Values are compared, not their spelling: 37 is 37.0, and medicines are the same in any order, by name and
+  dose; filling in the dose of a medicine saved without one is a new value. The outcome is one text (the website writes
+  the blood group in it), so nothing can be added to a saved one.
+- `not_done` is the lack of a result, and `invalid` says nothing until the test is repeated, so a late phone's result
+  may still replace them. A test's own `version` rises with every change, so 1 means that nobody ever changed it; a
+  withdrawn result (48.8) always has a higher one and is not brought back. The entry is taken whole, not field by
+  field: the late result comes with its own tester, agreement and `repeatedAfterInvalid`, and nothing of the replaced
+  entry is kept. Sending `not_done` or `invalid` again with another detail is no late result: the details follow the
+  row above.
+- What a body leaves out: a 0170 check keeps its stored value as always (48.2). An 0118 field left out is empty (48.2),
+  so over a saved value it is refused. A detail left out of a sensitive test's entry keeps its stored value.
+- A save that changes nothing writes nothing: 200 with the current version, no new version and no audit row.
+
+**Order of the checks.** 404, then the repeated `Idempotency-Key` (a request that was saved before the end answers 200
+with the saved state after it too), then the version (409 `..._EXISTS`, 412 `VERSION_CONFLICT`), then this rule, then
+the write. The campaign is locked in the save's own transaction before anything is written, as a registration does, so
+a save and a closing at the same moment have one order: the save is kept whole, or it is judged by this rule. A
+campaign that cannot be locked refuses the save (403 `OUTREACH_CAMPAIGN_ACCESS_DENIED`); it never counts as running.
+
+**The answer.** 409 `OUTREACH_CAMPAIGN_ENDED`, `detail` "This campaign is closed, so the saved result was not changed."
+("This campaign has ended, ..." when only the end date has passed; "..., so a new result cannot be added." when new
+values are switched off). It is not a clash: sending again cannot help, and re-reading and re-sending cannot either. A
+website keeps what was typed, says why, and does not send it again by itself. For sensitive tests `details.test` names
+the first refused test: the others may be sent without it, as a new request with a new `Idempotency-Key`. A website
+that knows this code is to be released before the API that answers it. `OUTREACH_CAMPAIGN_CLOSED` keeps its own
+meaning (a closed campaign cannot be opened again).
+
+**Two constants** in `services/outreach-api/src/outreach/ended-campaign.ts`, both on (owner, 30 December
+2026) and tested both ways: `LATE_FIRST_VALUES_ACCEPTED` (values nobody has saved yet; off, a result over
+`not_done` or `invalid` is refused too) and `CAMPAIGN_WRITERS_MAY_CORRECT` (off: the table applies to everybody).
+Follow-up is not affected by the first.
+
+**Opening again.** No route opens a closed campaign or moves its `endsAt`. The rule reads the campaign as it is at the
+save: were either ever done in the database, its results could be changed as in any running campaign until it ends
+again.
+
+Runtime proof: `scripts/rehearse-outreach-ended-campaign.mjs` (a throwaway database, the real service as its runtime
+role, every role that may save, both orders of a save and a closing).
 
 ### 48.x Recording an export (no migration)
 

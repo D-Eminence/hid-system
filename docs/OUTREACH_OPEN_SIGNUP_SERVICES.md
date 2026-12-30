@@ -139,3 +139,7 @@ signing up, verifying the email and activating; "General Hospital" refused; a ca
 the volunteer accepting and registering two fictional people with consent; support's search and deletion; and the
 switch OFF again (a new sign-up and one in progress refused). Usage is in the script's header; it needs only
 `HID_REHEARSAL_ADMIN_URL`, a superuser of a disposable local PostgreSQL 16.
+
+`scripts/rehearse-outreach-ended-campaign.mjs` rehearses, on a throwaway database built the same way, what may still be
+saved to a registration once its campaign is closed or past its end date (INTERFACE_CONTRACT §48.9): every role that
+may save, a save and a closing at the same moment in both orders, and both constants the other way.

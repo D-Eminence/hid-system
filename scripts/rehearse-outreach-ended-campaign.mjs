@@ -1,0 +1,670 @@
+#!/usr/bin/env node
+// Results after a campaign's end (INTERFACE_CONTRACT §48.9), run through the
+// real Outreach service on a throwaway database.
+//
+// It never touches staging or production. It builds a database on a disposable
+// local PostgreSQL 16 in production's shape: every migration of this commit
+// applied by a migration login that is neither a superuser nor BYPASSRLS, then
+// runtime-grants.sql. The service runs as hid_outreach_api_runtime under the
+// session it sets for each request, so the real row policies, triggers and
+// locks decide. Request bodies pass the route's own DTO. Nothing calls the
+// network. All people, groups and numbers are made up.
+//
+// What it rehearses, each step printed as one PASS or FAIL line:
+//   1. who holds outreach.campaign.write, read from the applied grants, and
+//      that every role that may save results can take the campaign lock;
+//   2. a running campaign: a volunteer changes and clears results as before;
+//   3. closing: saved results stay, the follow-up and values nobody has saved
+//      yet may be added, a late result over an unchanged "not done" or
+//      "invalid" too but not over a withdrawn one, the same request again
+//      answers the saved state, and who may still correct;
+//   4. a campaign past its end date, without anybody closing it;
+//   5. a save and a closing at the same moment, in both orders, and many saves
+//      around one closing;
+//   6. a registration without a campaign, and a hospital's campaign with a
+//      community health worker;
+//   7. both constants the other way;
+//   8. a closed campaign opened again or its end date moved (no route does it);
+//   9. a campaign row the session cannot lock is never read as still running.
+//
+// Usage (HID_REHEARSAL_ADMIN_URL: a superuser of a disposable local
+// PostgreSQL 16 with pgvector, on 127.0.0.1, ::1 or localhost):
+//   npm ci --prefix services/ehr-api && npm ci --prefix services/outreach-api
+//   HID_REHEARSAL_ADMIN_URL=postgresql://postgres@127.0.0.1:55432/postgres node scripts/rehearse-outreach-ended-campaign.mjs
+// The database and the migration login it makes are dropped at the end
+// (HID_REHEARSAL_KEEP=1 keeps them). Exit code 0 only when every line is PASS.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { join, resolve } from 'node:path';
+
+const repository = resolve(import.meta.dirname, '..');
+const outreachRoot = join(repository, 'services/outreach-api');
+const ehrRoot = join(repository, 'services/ehr-api');
+const requireOutreach = createRequire(join(outreachRoot, 'package.json'));
+const { Pool } = requireOutreach('pg');
+
+const adminUrl = process.env.HID_REHEARSAL_ADMIN_URL ?? '';
+const keep = process.env.HID_REHEARSAL_KEEP === '1';
+let admin;
+try { admin = new URL(adminUrl); } catch { admin = null; }
+if (!admin || !['postgres:', 'postgresql:'].includes(admin.protocol)
+  || !['127.0.0.1', '[::1]', 'localhost'].includes(admin.hostname)) {
+  process.stderr.write('HID_REHEARSAL_ADMIN_URL must name a superuser of a disposable PostgreSQL 16 on this machine '
+    + '(127.0.0.1, ::1 or localhost). This rehearsal never connects anywhere else.\n');
+  process.exit(2);
+}
+const runId = randomBytes(6).toString('hex');
+const database = `hid_rehearsal_${runId}_ended`;
+const migrator = `hid_rehearsal_migrator_${runId}`;
+const migratorPassword = randomBytes(24).toString('hex');
+const urlFor = (user, password, db, role) => {
+  const url = new URL(adminUrl);
+  url.username = encodeURIComponent(user);
+  url.password = password ? encodeURIComponent(password) : '';
+  url.pathname = `/${db}`;
+  url.search = role ? `?options=${encodeURIComponent(`-c role=${role}`)}` : '';
+  return url.href;
+};
+const adminUser = decodeURIComponent(admin.username || 'postgres');
+const adminPassword = decodeURIComponent(admin.password);
+
+let passed = 0;
+let failed = 0;
+const say = (line) => process.stdout.write(`${line}\n`);
+async function step(name, work) {
+  try {
+    await work();
+    passed += 1;
+    say(`PASS  ${name}`);
+  } catch (error) {
+    failed += 1;
+    const detail = [error?.status, error?.code, error?.message ?? String(error)].filter((part) => part !== undefined && part !== '')
+      .join(' ').replace(/\s+/g, ' ').slice(0, 400);
+    say(`FAIL  ${name}\n      ${detail}`);
+  }
+}
+/** The promise must be refused with each of the expected fields (status, code). */
+async function refused(promise, expected) {
+  let outcome;
+  try { outcome = await promise; } catch (error) {
+    for (const [key, value] of Object.entries(expected)) {
+      assert.deepEqual(error?.[key], value, `refused, but with ${error?.status ?? ''} ${error?.code ?? ''}: ${error?.message ?? error}`);
+    }
+    return error;
+  }
+  throw new Error(`it was allowed: ${JSON.stringify(outcome)?.slice(0, 200)}`);
+}
+const ENDED = { status: 409, code: 'OUTREACH_CAMPAIGN_ENDED' };
+const pause = (milliseconds) => new Promise((settle) => { setTimeout(settle, milliseconds); });
+
+const adminPool = new Pool({ connectionString: urlFor(adminUser, adminPassword, admin.pathname.slice(1) || 'postgres') });
+let created = false;
+let db;
+const databases = [];
+say(`Results after a campaign's end, run ${runId}, ${new Date().toISOString()}`);
+try {
+  const server = (await adminPool.query(`select rolsuper, current_setting('server_version_num')::int as version
+    from pg_roles where rolname = current_user`)).rows[0];
+  assert(server?.rolsuper === true && server.version >= 160000 && server.version < 170000,
+    'HID_REHEARSAL_ADMIN_URL is not a superuser of a PostgreSQL 16');
+  await adminPool.query(`create role ${migrator} login nosuperuser nobypassrls createrole password '${migratorPassword}'`);
+  await adminPool.query(`create database ${database} owner ${migrator}`);
+  created = true;
+  db = new Pool({ connectionString: urlFor(adminUser, adminPassword, database) });
+  for (const extension of ['vector', 'pgcrypto', '"uuid-ossp"']) await db.query(`create extension ${extension} with schema public`);
+  await step('throwaway database: every migration applied by a login without SUPERUSER or BYPASSRLS', async () => {
+    const env = { ...process.env, NODE_ENV: 'test', MIGRATION_TARGET: 'rds', DATABASE_SSL: 'false',
+      DATABASE_URL: urlFor(migrator, migratorPassword, database) };
+    delete env.DATABASE_SSL_ROOT_CERT_BASE64;
+    delete env.HID_TEST_MIGRATION_DIRECTORY;
+    delete env.HID_REHEARSAL_ADMIN_URL;
+    execFileSync(process.execPath, [join(ehrRoot, 'scripts/apply-migrations.mjs')],
+      { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 300_000 });
+    await db.query((await readFile(join(ehrRoot, 'database/runtime-grants.sql'), 'utf8')).replace(/^\\set ON_ERROR_STOP on\r?\n/m, ''));
+    const owner = (await db.query(`select pg_get_userbyid(relation.relowner) as name, role.rolsuper, role.rolbypassrls,
+      relation.relforcerowsecurity from pg_class relation join pg_roles role on role.oid = relation.relowner
+      where relation.oid = 'outreach.campaigns'::regclass`)).rows[0];
+    assert.deepEqual(owner, { name: migrator, rolsuper: false, rolbypassrls: false, relforcerowsecurity: true });
+  });
+  if (failed) throw new Error('stopped: the throwaway database could not be built');
+
+  // ------------------------------------------------------------- the people --
+  // An outreach group with an organiser and volunteers, and a hospital with one person for each other role that may
+  // save results (triggers off for these rows only; every campaign, registration and result goes through the service).
+  const grants = new Map((await db.query(`select role_code, array_agg(permission_code order by permission_code) as codes
+    from auth.role_permissions group by role_code`)).rows.map((row) => [row.role_code, row.codes]));
+  const holders = (code) => [...grants].filter(([, codes]) => codes.includes(code)).map(([role]) => role).sort();
+  const people = {};
+  const sites = { group: { organization: randomUUID(), facility: randomUUID(), name: 'Rehearsal Street Volunteers' },
+    hospital: { organization: randomUUID(), facility: randomUUID(), name: 'Rehearsal Hospital' } };
+  const fixture = await db.connect();
+  try {
+    await fixture.query('begin');
+    await fixture.query('set local session_replication_role = replica');
+    for (const [slug, site] of Object.entries(sites)) {
+      await fixture.query('insert into identity.organizations (id, name, slug) values ($1, $2, $3)',
+        [site.organization, site.name, `rehearsal-${slug}-${runId}`]);
+      await fixture.query(`insert into identity.facilities (id, organization_id, name, code, timezone, active, lifecycle_status)
+        values ($1, $2, $3, $4, 'Africa/Lagos', true, 'verified')`,
+      [site.facility, site.organization, site.name, `R-${slug}-${runId}`.toUpperCase()]);
+    }
+    const hire = async (name, role, site) => {
+      const person = { name, role, site, account: randomUUID(), staff: randomUUID(), membership: randomUUID(),
+        subject: `synthetic:${name}-${runId}` };
+      await fixture.query(`insert into auth.accounts (id, subject, email, display_name, status)
+        values ($1, $2, $3, $4, 'active')`, [person.account, person.subject, `${name}-${runId}@example.test`, `Fictional ${name}`]);
+      await fixture.query(`insert into identity.staff (id, account_id, full_name, email, verification_status, default_role, active)
+        values ($1, $2, $3, $4, 'verified', $5, true)`,
+      [person.staff, person.account, `Fictional ${name}`, `${name}-${runId}@example.test`, role]);
+      await fixture.query(`insert into identity.staff_facility_memberships (id, staff_id, account_id, organization_id, facility_id,
+        membership_role, app_role, is_primary, active) values ($1, $2, $3, $4, $5, $6, $6, true, true)`,
+      [person.membership, person.staff, person.account, site.organization, site.facility, role]);
+      await fixture.query(`insert into auth.account_roles (id, account_id, role_code, scope_type, membership_id, facility_id, grant_reason)
+        values (gen_random_uuid(), $1, $2, 'facility', $3, $4, 'Rehearsal role')`,
+      [person.account, role, person.membership, site.facility]);
+      people[name] = person;
+    };
+    await hire('organiser', 'outreach_organiser', sites.group);
+    await hire('volunteer', 'outreach_volunteer', sites.group);
+    await hire('volunteer-two', 'outreach_volunteer', sites.group);
+    for (const role of holders('outreach.registration.write').filter((code) => !code.startsWith('outreach_'))) {
+      await hire(role, role, sites.hospital);
+    }
+    await fixture.query(`insert into identity.outreach_organisations (organization_id, facility_id, kind, display_name,
+      organiser_account_id, contact_phone_lookup_hmac, contact_phone_ciphertext, contact_key_version, origin, terms_version,
+      terms_accepted_at) values ($1, $2, 'group', $3, $4, $5, $6, 'rehearsal-v1', 'existing_account', '2026-11-01', now())`,
+    [sites.group.organization, sites.group.facility, sites.group.name, people.organiser.account, 'a'.repeat(64), randomBytes(48)]);
+    await fixture.query(`update platform.control_settings set enabled = (control_key = 'outreach_portal_enabled')
+      where control_key in ('outreach_portal_enabled', 'maintenance_mode')`);
+    await fixture.query('commit');
+  } finally { fixture.release(); }
+
+  // ------------------------------------------------------------ the service --
+  Object.assign(process.env, { NODE_ENV: 'test', DATABASE_SSL: 'false', AUTH_MODE: 'local', DATABASE_POOL_MAX: '10',
+    DATABASE_URL: urlFor(adminUser, adminPassword, database, 'hid_outreach_api_runtime'),
+    CORS_ORIGINS: 'https://outreach.healthidentitydirectory.com',
+    OUTREACH_IDENTITY_INTERNAL_SERVICE_TOKEN: randomBytes(32).toString('base64url') });
+  delete process.env.DATABASE_SSL_ROOT_CERT_BASE64;
+  requireOutreach('ts-node').register({ project: join(outreachRoot, 'tsconfig.json'), transpileOnly: true });
+  requireOutreach('reflect-metadata');
+  const load = (path) => requireOutreach(join(outreachRoot, 'src', path));
+  const { plainToInstance } = requireOutreach('class-transformer');
+  const { validateSync } = requireOutreach('class-validator');
+  const { DatabaseService } = load('database/database.service.ts');
+  const { AuditService } = load('audit/audit.service.ts');
+  const { OutreachService } = load('outreach/outreach.service.ts');
+  const { SensitiveTestsService } = load('outreach/sensitive-tests.service.ts');
+  const { SaveRegistrationScreeningDto } = load('outreach/dto/registration-screening.dto.ts');
+  const { SaveRegistrationSensitiveTestsDto } = load('outreach/dto/registration-sensitive-tests.dto.ts');
+  const { LATE_FIRST_VALUES_ACCEPTED, CAMPAIGN_WRITERS_MAY_CORRECT } = load('outreach/ended-campaign.ts');
+  const pool = new DatabaseService();
+  databases.push(pool);
+  const identity = { authorizeExistingPatient: async () => { throw new Error('not used in this rehearsal'); } };
+  const audit = new AuditService();
+  const services = (rules, auditor = audit) => {
+    const Outreach = rules ? class extends OutreachService { endedCampaignRules = rules; } : OutreachService;
+    const Sensitive = rules ? class extends SensitiveTestsService { endedCampaignRules = rules; } : SensitiveTestsService;
+    return { outreach: new Outreach(pool, auditor, identity), sensitive: new Sensitive(pool, auditor) };
+  };
+  const live = services();
+  const as = (name) => {
+    const person = people[name];
+    const permissions = grants.get(person.role);
+    const { facility, organization } = person.site;
+    return { correlationId: `ended-campaign-${randomUUID()}`, facilityId: facility, membershipId: person.membership,
+      purposeOfUse: 'direct-care', actor: { id: person.subject, subject: person.subject, accountId: person.account,
+        roles: [person.role], permissions, facilityIds: [facility], facilities: [], authenticationMethod: 'local',
+        facility: { id: facility, membershipId: person.membership, organizationId: organization, name: person.site.name,
+          roles: [person.role], permissions, isPrimary: true } } };
+  };
+  const body = (Dto, plain) => {
+    const made = plainToInstance(Dto, plain, { enableImplicitConversion: false });
+    const errors = validateSync(made, { whitelist: true, forbidNonWhitelisted: true, forbidUnknownValues: true });
+    assert.equal(errors.length, 0, `invalid body: ${errors.map((error) => error.property).join(', ')}`);
+    return made;
+  };
+  const newKey = () => `ended-${randomUUID()}`;
+  const saveChecks = (who, caseId, plain, version, { on = live, key = newKey() } = {}) =>
+    on.outreach.saveScreening(caseId, body(SaveRegistrationScreeningDto, plain), version, key, as(who));
+  const saveTests = (who, caseId, tests, version, { on = live, key = newKey() } = {}) =>
+    on.sensitive.save(caseId, body(SaveRegistrationSensitiveTestsDto, { tests }), version, key, as(who));
+  /** What the page sends: every 0118 field, null when empty. */
+  const page = (given = {}) => ({ bpSystolic: null, bpDiastolic: null, pulseBpm: null, temperatureC: null, weightKg: null,
+    heightCm: null, glucoseValue: null, glucoseUnit: null, glucoseTiming: null, malariaRdt: null, hearingLeft: null,
+    hearingRight: null, mainComplaint: null, seenByClinician: null, clinicianName: null, outcome: null,
+    medicinesGiven: [], referred: null, referredTo: null, ...given });
+  /** What the page sends for a person it has loaded: every field as stored, with a change. */
+  const loaded = async (caseId, change = {}) => {
+    const { caseId: _case, version: _version, recordedAt: _at, recordedByMembershipId: _by, updatedAt: _updated, ...fields } =
+      (await live.outreach.getScreening(caseId, as('organiser'))).screening;
+    return { ...fields, ...change };
+  };
+  /** Everything stored for a registration, with its audit rows: what "nothing was written" is compared with. */
+  const stored = async (caseId) => ({
+    checks: (await db.query('select * from outreach.registration_screenings where registration_case_id = $1', [caseId])).rows,
+    tests: (await db.query('select * from outreach.registration_sensitive_tests where registration_case_id = $1 order by test', [caseId])).rows,
+    audits: Number((await db.query(`select count(*) as rows from audit.events where resource_id = $1
+      and action like 'outreach.registration-%.recorded'`, [caseId])).rows[0].rows) });
+  const unchanged = async (caseId, work) => {
+    const before = await stored(caseId);
+    const answer = await work();
+    assert.deepEqual(await stored(caseId), before, 'something was written');
+    return answer;
+  };
+  let campaigns = 0;
+  const campaignOf = async (admin, members, endsAt) => {
+    campaigns += 1;
+    const made = await live.outreach.createCampaign({ name: `Rehearsal day ${campaigns}`, services: ['registration'],
+      startsAt: new Date(Date.now() - 60_000).toISOString(), ...(endsAt ? { endsAt } : {}) }, as(admin));
+    const active = await live.outreach.updateCampaignStatus(made.id, { status: 'active', reason: 'The rehearsal day starts' },
+      made.rowVersion, as(admin));
+    for (const member of members) {
+      await live.outreach.addCampaignMember(made.id, { membershipId: people[member].membership, role: 'enumerator' }, as(admin));
+    }
+    return { id: made.id, version: active.rowVersion, admin };
+  };
+  const register = async (who, campaign) => (await live.outreach.create({ localCommandId: randomUUID(),
+    temporaryPatientId: `tmp_${randomUUID()}`, fullName: 'Ngozi Fictional', sex: 'female', ageYears: 34,
+    ...(campaign ? { campaignId: campaign.id } : {}),
+    consent: { textVersion: 'outreach-notice-2026-11-01', language: 'en', method: 'self_ticked' } }, newKey(), as(who))).id;
+  const close = (campaign, on = live) => on.outreach.updateCampaignStatus(campaign.id,
+    { status: 'closed', reason: 'The rehearsal day has ended' }, campaign.version, as(campaign.admin));
+  const reactive = { test: 'hiv', result: 'reactive', consented: true, consentMethod: 'self', guardianName: null,
+    consentNoticeVersion: 'sensitive-notice-2026-12-17', hivPretestCounselled: false, repeatedAfterInvalid: false,
+    resultGivenInPerson: null, posttestCounselled: null, referredTo: null, testerName: 'Bisi Tester', counsellorName: null };
+  const TODAY = { lateFirstValues: true, campaignWritersCorrect: true };
+
+  // --------------------------------------------------------- 1. who may what --
+  say('-- 1. Who may save, who may still correct, and the campaign lock');
+  await step('grants: outreach.campaign.write is held by the organiser and hospital roles, not by volunteers or community health workers', async () => {
+    say(`      outreach.registration.write:   ${holders('outreach.registration.write').join(', ')}`);
+    say(`      outreach.sensitive-test.write: ${holders('outreach.sensitive-test.write').join(', ')}`);
+    say(`      outreach.campaign.write:       ${holders('outreach.campaign.write').join(', ')}`);
+    assert.deepEqual(holders('outreach.registration.write').filter((role) => !holders('outreach.campaign.write').includes(role)),
+      ['community_health_worker', 'outreach_volunteer']);
+    for (const role of ['outreach_organiser', 'clinician', 'nurse']) assert(holders('outreach.campaign.write').includes(role), role);
+    for (const role of holders('outreach.sensitive-test.write')) assert(holders('outreach.registration.write').includes(role), role);
+  });
+  await step('constants: both are on in this build', async () =>
+    assert.deepEqual([LATE_FIRST_VALUES_ACCEPTED, CAMPAIGN_WRITERS_MAY_CORRECT], [true, true]));
+  const hospitalRoles = Object.keys(people).filter((name) => people[name].site === sites.hospital);
+  const lockCampaigns = { group: await campaignOf('organiser', ['volunteer']),
+    hospital: await campaignOf('nurse', hospitalRoles.filter((name) => name !== 'nurse')) };
+  for (const name of ['organiser', 'volunteer', ...hospitalRoles]) {
+    const campaign = lockCampaigns[people[name].site === sites.group ? 'group' : 'hospital'];
+    await step(`lock: ${people[name].role} (a member of the campaign) can lock it FOR SHARE and save`, async () => {
+      const rows = await pool.withTransaction(as(name), async (client) => (await client.query(
+        'select status from outreach.campaigns where id = $1 for share', [campaign.id])).rows, { isolationLevel: 'SERIALIZABLE' });
+      assert.deepEqual(rows, [{ status: 'active' }]);
+      const caseId = await register(name, campaign);
+      assert.equal((await saveChecks(name, caseId, page({ pulseBpm: 72 }))).status, 201);
+      if (grants.get(people[name].role).includes('outreach.sensitive-test.write')) {
+        assert.equal((await saveTests(name, caseId, [reactive])).status, 201);
+      }
+      people[name].lockCase = caseId;
+    });
+  }
+  await close(lockCampaigns.group);
+  await close(lockCampaigns.hospital);
+  for (const name of ['organiser', 'volunteer', ...hospitalRoles]) {
+    const corrects = grants.get(people[name].role).includes('outreach.campaign.write');
+    await step(`after closing: ${people[name].role} ${corrects ? 'may still correct (next version, audited)' : 'may not change a saved value'}`, async () => {
+      const { lockCase } = people[name];
+      const tests = grants.get(people[name].role).includes('outreach.sensitive-test.write');
+      if (corrects) {
+        const before = await stored(lockCase);
+        assert.deepEqual(await saveChecks(name, lockCase, page({ pulseBpm: 90 }), 1)
+          .then(({ status, screening }) => [status, screening.version, screening.pulseBpm]), [200, 2, 90]);
+        if (tests) assert.equal((await saveTests(name, lockCase, [{ ...reactive, result: 'non_reactive' }], 1)).sensitiveTests.version, 2);
+        assert.equal((await stored(lockCase)).audits, before.audits + (tests ? 2 : 1));
+      } else {
+        await unchanged(lockCase, () => refused(saveChecks(name, lockCase, page({ pulseBpm: 90 }), 1), ENDED));
+        if (tests) await unchanged(lockCase, () => refused(saveTests(name, lockCase, [{ ...reactive, result: 'non_reactive' }], 1), ENDED));
+      }
+    });
+  }
+
+  // ------------------------------------------------------------ 2. and 3. --
+  say('-- 2. A running campaign: as before');
+  const main = await campaignOf('organiser', ['volunteer', 'volunteer-two']);
+  const caseA = await register('volunteer', main);
+  const empty = await register('volunteer', main);
+  await step('running: a volunteer saves, changes and clears results', async () => {
+    assert.equal((await saveChecks('volunteer', caseA, page({ pulseBpm: 72, weightKg: 70 }))).status, 201);
+    const changed = await saveChecks('volunteer', caseA, page({ pulseBpm: 80 }), 1);
+    assert.deepEqual([changed.status, changed.screening.version, changed.screening.weightKg], [200, 2, null]);
+    assert.equal((await saveTests('volunteer', caseA, [{ ...reactive, result: 'non_reactive' }])).status, 201);
+    assert.equal((await saveTests('volunteer', caseA, [reactive], 1)).sensitiveTests.tests[0].result, 'reactive');
+  });
+  // Stored before the closing, for a phone that sends late: each case one test, by another volunteer ("the desk").
+  const desk = { ...reactive, testerName: 'Ada Desk', consentMethod: 'guardian', guardianName: 'Mama Ada' };
+  const lateCases = {};
+  for (const [name, results] of Object.entries({ notDone: ['not_done'], notDoneToInvalid: ['not_done'], invalid: ['invalid'],
+    invalidToNotDone: ['invalid'], reactive: ['reactive'], withdrawn: ['reactive', 'not_done'], madeInvalid: ['reactive', 'invalid'] })) {
+    lateCases[name] = await register('volunteer', main);
+    for (const [index, result] of results.entries()) {
+      await saveTests('volunteer-two', lateCases[name], [{ ...desk, result }], index || undefined);
+    }
+  }
+  const notDoneChecks = { malariaRdt: 'not_done', hearingLeft: 'not_done', hearingRight: 'pass', urineProtein: 'not_done', urineGlucose: 'not_done' };
+  lateCases.checks = await register('volunteer', main);
+  await saveChecks('volunteer-two', lateCases.checks, page(notDoneChecks));
+  const lastKey = newKey();
+  const saved = page({ bpSystolic: 120, bpDiastolic: 80, pulseBpm: 80, glucoseValue: 5.6, glucoseUnit: 'mmol/L',
+    medicinesGiven: [{ name: 'Paracetamol', dose: null }], referred: false, respiratoryRate: 18 });
+  await step('running: the last save before closing', async () =>
+    assert.equal((await saveChecks('volunteer', caseA, saved, 2, { key: lastKey })).screening.version, 3));
+  main.closed = await close(main);
+
+  say('-- 3. After closing');
+  await step('closed: the request saved before, sent again with its key, answers the saved state and writes nothing', async () => {
+    const answer = await unchanged(caseA, () => saveChecks('volunteer', caseA, saved, 2, { key: lastKey }));
+    assert.deepEqual([answer.status, answer.screening.version], [200, 3]);
+  });
+  await step('closed: the same values with a new key are accepted and write nothing', async () => {
+    const answer = await unchanged(caseA, () => saveChecks('volunteer', caseA, saved, 3));
+    assert.deepEqual([answer.status, answer.screening.version], [200, 3]);
+    assert.equal((await unchanged(caseA, () => saveTests('volunteer', caseA, [reactive], 2))).status, 200);
+  });
+  for (const [what, change] of Object.entries({ 'another value': { pulseBpm: 81 }, 'an empty value': { pulseBpm: null },
+    'another unit': { glucoseUnit: 'mg/dL', glucoseValue: 101 }, 'a medicine left off the list': { medicinesGiven: [] },
+    '0170\'s value emptied': { respiratoryRate: null }, 'a change beside a permitted follow-up': { referred: true, pulseBpm: 81 } })) {
+    await step(`closed: ${what} is refused with 409 and nothing is written`, async () => {
+      const error = await unchanged(caseA, () => refused(saveChecks('volunteer', caseA, { ...saved, ...change }, 3), ENDED));
+      assert.equal(error.message, 'This campaign is closed, so the saved result was not changed.');
+    });
+  }
+  await step('closed: a refused test beside a permitted first one: nothing of the request is written', () =>
+    unchanged(caseA, () => refused(saveTests('volunteer', caseA, [{ test: 'hbsag', result: 'non_reactive' },
+      { ...reactive, result: 'non_reactive' }], 2), ENDED)));
+  await step('closed: follow-up is filled in and corrected, and a value nobody has saved is added', async () => {
+    const filled = await saveChecks('volunteer', caseA, { ...saved, referred: true, referredTo: 'Clinic A', seenByClinician: true,
+      weightKg: 70.5, outcome: 'Rest and fluids', medicinesGiven: [{ name: 'Paracetamol', dose: '500 mg' }, { name: 'ORS', dose: null }] }, 3);
+    assert.deepEqual([filled.status, filled.screening.version, filled.screening.weightKg, filled.screening.medicinesGiven.length], [200, 4, 70.5, 2]);
+    const corrected = await saveChecks('volunteer-two', caseA, await loaded(caseA, { referredTo: 'Clinic B' }), 4);
+    assert.deepEqual([corrected.screening.referredTo, corrected.screening.pulseBpm, corrected.screening.respiratoryRate], ['Clinic B', 80, 18]);
+    for (const change of [{ referred: false, referredTo: null }, { referredTo: '' }, { referredTo: null }]) {
+      const again = await loaded(caseA, change);
+      await unchanged(caseA, () => refused(saveChecks('volunteer', caseA, again, 5), ENDED));
+    }
+  });
+  await step('closed: a 0170 check left out keeps its value; a 0118 field left out would empty it, so that is refused', async () => {
+    const { respiratoryRate: _left, ...withoutCheck } = await loaded(caseA);
+    assert.equal((await unchanged(caseA, () => saveChecks('volunteer', caseA, withoutCheck, 5))).screening.respiratoryRate, 18);
+    const { pulseBpm: _pulse, ...withoutPulse } = await loaded(caseA);
+    await unchanged(caseA, () => refused(saveChecks('volunteer', caseA, withoutPulse, 5), ENDED));
+  });
+  await step('closed: a sensitive result\'s follow-up is filled in and its text corrected, not emptied or turned to no', async () => {
+    const followed = { ...reactive, resultGivenInPerson: true, posttestCounselled: true, referredTo: 'Clinic A' };
+    assert.equal((await saveTests('volunteer', caseA, [followed], 2)).sensitiveTests.tests[0].followUpNeeded, false);
+    assert.equal((await saveTests('volunteer', caseA, [{ ...followed, referredTo: 'Clinic B' }], 3)).sensitiveTests.tests[0].referredTo, 'Clinic B');
+    await unchanged(caseA, () => refused(saveTests('volunteer', caseA, [{ ...followed, posttestCounselled: false }], 4), ENDED));
+    await unchanged(caseA, () => refused(saveTests('volunteer', caseA, [{ ...followed, referredTo: null }], 4), ENDED));
+  });
+  await step('closed: a late phone\'s first health checks and first results are saved', async () => {
+    assert.equal((await saveChecks('volunteer', empty, page({ pulseBpm: 66 }))).status, 201);
+    assert.equal((await saveTests('volunteer', empty, [reactive])).status, 201);
+    assert.equal((await saveTests('volunteer', empty, [{ test: 'syphilis', result: 'non_reactive' }], 1)).sensitiveTests.tests.length, 2);
+  });
+  for (const [name, result] of [['notDone', 'reactive'], ['notDoneToInvalid', 'invalid'], ['invalid', 'reactive']]) {
+    await step(`closed: a late "${result}" replaces a stored "${name === 'invalid' ? 'invalid' : 'not_done'}" nobody has changed, the whole entry with its own tester`, async () => {
+      const sent = { ...reactive, result, repeatedAfterInvalid: name === 'invalid' };
+      const { audits } = await stored(lateCases[name]);
+      const { status, sensitiveTests } = await saveTests('volunteer', lateCases[name], [sent], 1);
+      const [entry] = sensitiveTests.tests;
+      assert.deepEqual([status, entry.version, entry.followUpNeeded], [200, 2, result === 'reactive']);
+      assert.deepEqual(Object.fromEntries(Object.keys(sent).map((field) => [field, entry[field]])), sent);
+      assert.equal((await stored(lateCases[name])).audits, audits + 1);
+      await unchanged(lateCases[name], () => refused(saveTests('volunteer', lateCases[name], [{ ...sent, result: 'non_reactive' }], 2), ENDED));
+    });
+  }
+  await step('closed: "invalid" to "not done", and a result to "not done", "invalid" or another result, are refused', async () => {
+    await unchanged(lateCases.invalidToNotDone, () => refused(saveTests('volunteer', lateCases.invalidToNotDone, [{ ...desk, result: 'not_done' }], 1), ENDED));
+    for (const result of ['not_done', 'invalid', 'non_reactive']) {
+      await unchanged(lateCases.reactive, () => refused(saveTests('volunteer', lateCases.reactive, [{ ...desk, result }], 1), ENDED));
+    }
+  });
+  await step('closed: a late phone does not bring back a withdrawn result, or replace one changed to "invalid"; the organiser may', async () => {
+    for (const name of ['withdrawn', 'madeInvalid']) {
+      await unchanged(lateCases[name], () => refused(saveTests('volunteer', lateCases[name], [reactive], 2), ENDED));
+      assert.equal((await saveTests('organiser', lateCases[name], [reactive], 2)).sensitiveTests.tests[0].result, 'reactive');
+    }
+  });
+  await step('closed: a health check stored as "not done" takes a late value, with a referral in the same save; a value does not become "not done"', async () => {
+    const found = { malariaRdt: 'positive', hearingLeft: 'refer', hearingRight: 'pass', urineProtein: 'plus3', urineGlucose: 'trace' };
+    await unchanged(lateCases.checks, () => refused(saveChecks('volunteer', lateCases.checks, page({ ...found, hearingRight: 'not_done' }), 1), ENDED));
+    await unchanged(lateCases.checks, () => refused(saveChecks('volunteer', lateCases.checks, page({ ...notDoneChecks, malariaRdt: null }), 1), ENDED));
+    const { screening } = await saveChecks('volunteer', lateCases.checks, page({ ...found, referred: true, referredTo: 'Clinic A' }), 1);
+    assert.deepEqual([screening.version, screening.malariaRdt, screening.hearingLeft, screening.urineProtein, screening.urineGlucose, screening.referred],
+      [2, 'positive', 'refer', 'plus3', 'trace', true]);
+  });
+  await step('closed: reading stays, and a registration into it is refused as before', async () => {
+    assert.equal((await live.outreach.getScreening(caseA, as('volunteer'))).screening.pulseBpm, 80);
+    assert.equal((await live.sensitive.read(caseA, as('volunteer'))).sensitiveTests.tests.length, 1);
+    await refused(register('volunteer', main), { status: 409, code: 'OUTREACH_CAMPAIGN_NOT_ACCEPTING_REGISTRATIONS' });
+  });
+
+  // -------------------------------------------------------- 4. the end date --
+  say('-- 4. A campaign past its end date');
+  await step('end date: before it passes a volunteer changes a result; after it the saved result stays, and the organiser corrects', async () => {
+    const endsAt = Date.now() + 4_000;
+    const dated = await campaignOf('organiser', ['volunteer'], new Date(endsAt).toISOString());
+    const caseId = await register('volunteer', dated);
+    await saveChecks('volunteer', caseId, page({ pulseBpm: 72 }));
+    assert.equal((await saveChecks('volunteer', caseId, page({ pulseBpm: 74 }), 1)).screening.version, 2);
+    await pause(endsAt - Date.now() + 300);
+    const error = await unchanged(caseId, () => refused(saveChecks('volunteer', caseId, page({ pulseBpm: 75 }), 2), ENDED));
+    assert.equal(error.message, 'This campaign has ended, so the saved result was not changed.');
+    assert.equal((await saveChecks('volunteer', caseId, page({ pulseBpm: 74, heightCm: 160 }), 2)).screening.version, 3);
+    assert.equal((await saveChecks('organiser', caseId, page({ pulseBpm: 75 }), 3)).screening.pulseBpm, 75);
+    assert.equal((await db.query('select status from outreach.campaigns where id = $1', [dated.id])).rows[0].status, 'active');
+  });
+
+  // ---------------------------------------------------- 5. the same moment --
+  say('-- 5. A save and a closing at the same moment');
+  /** An audit writer that stops the transaction after its writes, before its commit. */
+  const held = () => {
+    let release;
+    let reached;
+    const waiting = new Promise((settle) => { release = settle; });
+    const written = new Promise((settle) => { reached = settle; });
+    return { release, written, auditor: { recordWithClient: async (...args) => {
+      await audit.recordWithClient(...args);
+      reached();
+      await waiting;
+    } } };
+  };
+  const lockWaits = async () => {
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      const { rows } = await db.query(`select count(*)::int as waiting from pg_stat_activity
+        where datname = $1 and wait_event_type = 'Lock' and application_name = 'hid-outreach-api'`, [database]);
+      if (rows[0].waiting > 0) return;
+      await pause(20);
+    }
+    throw new Error('nobody waited for the campaign lock');
+  };
+  for (const kind of ['health checks', 'sensitive tests']) {
+    const first = (who, caseId, on) => kind === 'health checks' ? saveChecks(who, caseId, page({ pulseBpm: 72 }), undefined, { on })
+      : saveTests(who, caseId, [reactive], undefined, { on });
+    const change = (who, caseId, version, on) => kind === 'health checks'
+      ? saveChecks(who, caseId, page({ pulseBpm: 99 }), version, { on })
+      : saveTests(who, caseId, [{ ...reactive, result: 'non_reactive' }], version, { on });
+    await step(`${kind}: the save is first, so the closing waits; the save is kept whole, and the next change is refused`, async () => {
+      const campaign = await campaignOf('organiser', ['volunteer']);
+      const caseId = await register('volunteer', campaign);
+      await first('volunteer', caseId);
+      const hold = held();
+      const saving = change('volunteer', caseId, 1, services(null, hold.auditor));
+      await hold.written;
+      const closing = close(campaign);
+      await lockWaits().finally(hold.release);
+      assert.equal((await saving).status, 200);
+      assert.equal((await closing).status, 'closed');
+      await unchanged(caseId, () => refused(first('volunteer', caseId), { status: 409 }));
+      await unchanged(caseId, () => refused(kind === 'health checks' ? saveChecks('volunteer', caseId, page({ pulseBpm: 72 }), 2)
+        : saveTests('volunteer', caseId, [reactive], 2), ENDED));
+    });
+    await step(`${kind}: the closing is first, so the save waits, is judged by the rule for after the end, and writes nothing`, async () => {
+      const campaign = await campaignOf('organiser', ['volunteer']);
+      const caseId = await register('volunteer', campaign);
+      const late = await register('volunteer', campaign);
+      await first('volunteer', caseId);
+      const hold = held();
+      const closing = close(campaign, services(null, hold.auditor));
+      await hold.written;
+      const saving = unchanged(caseId, () => refused(change('volunteer', caseId, 1), ENDED));
+      const lateSave = first('volunteer', late);
+      await lockWaits().finally(hold.release);
+      await closing;
+      await saving;
+      assert.equal((await lateSave).status, 201);
+    });
+  }
+  await step('many volunteers changing results around one closing: no change of a saved result commits after it', async () => {
+    const campaign = await campaignOf('organiser', ['volunteer', 'volunteer-two']);
+    const cases = [];
+    for (let index = 0; index < 6; index += 1) {
+      const caseId = await register('volunteer', campaign);
+      await saveChecks('volunteer', caseId, page({ pulseBpm: 60 }));
+      cases.push(caseId);
+    }
+    const outcomes = { saved: 0, refused: 0 };
+    const savers = cases.map(async (caseId, index) => {
+      for (let version = 1; ; version += 1) {
+        try {
+          await saveChecks(index % 2 ? 'volunteer' : 'volunteer-two', caseId, page({ pulseBpm: 60 + version }), version);
+          outcomes.saved += 1;
+        } catch (error) {
+          assert.equal(error?.code, ENDED.code, `${error?.code} ${error?.message}`);
+          outcomes.refused += 1;
+          return;
+        }
+      }
+    });
+    const values = async () => (await db.query(`select registration_case_id, pulse_bpm, version from outreach.registration_screenings
+      where registration_case_id = any($1) order by 1`, [cases])).rows;
+    await pause(150);
+    await close(campaign);
+    const atClosing = await values();
+    await Promise.all(savers);
+    assert.deepEqual(await values(), atClosing);
+    assert.equal(outcomes.refused, cases.length);
+    assert(outcomes.saved > 0, 'no save was tried before the closing');
+    say(`      ${outcomes.saved} changes saved before the closing, ${outcomes.refused} refused after it`);
+  });
+
+  // --------------------------------------- 6. no campaign, and the hospital --
+  say('-- 6. No campaign, and a hospital\'s campaign');
+  await step('no campaign: a registration without one has no end (community health worker and nurse)', async () => {
+    for (const name of ['community_health_worker', 'nurse']) {
+      const caseId = await register(name, null);
+      await saveChecks(name, caseId, page({ pulseBpm: 72 }));
+      assert.equal((await saveChecks(name, caseId, page({ weightKg: 60 }), 1)).screening.pulseBpm, null);
+    }
+  });
+  await step('hospital: a community health worker follows the same rule in a closed campaign; the nurse corrects', async () => {
+    const campaign = await campaignOf('nurse', ['community_health_worker']);
+    const caseId = await register('community_health_worker', campaign);
+    await saveChecks('community_health_worker', caseId, page({ pulseBpm: 72 }));
+    await close(campaign);
+    await unchanged(caseId, () => refused(saveChecks('community_health_worker', caseId, page({ pulseBpm: 73 }), 1), ENDED));
+    assert.equal((await saveChecks('community_health_worker', caseId, page({ pulseBpm: 72, referred: true }), 1)).screening.version, 2);
+    assert.equal((await saveChecks('nurse', caseId, page({ pulseBpm: 73 }), 2)).screening.version, 3);
+  });
+
+  // ------------------------------------------------------- 7. the constants --
+  say('-- 7. The two constants the other way');
+  const off = await campaignOf('organiser', ['volunteer']);
+  const offCase = await register('volunteer', off);
+  const offEmpty = await register('volunteer', off);
+  await saveChecks('volunteer', offCase, page({ pulseBpm: 72 }));
+  await saveTests('volunteer', offCase, [reactive]);
+  const offNotDone = await register('volunteer', off);
+  await saveChecks('volunteer', offNotDone, page({ malariaRdt: 'not_done' }));
+  await saveTests('volunteer', offNotDone, [{ ...reactive, result: 'not_done' }]);
+  await close(off);
+  await step('late first values off: a new value and a first result are refused, the follow-up is still taken', async () => {
+    const on = services({ ...TODAY, lateFirstValues: false });
+    const error = await unchanged(offCase, () => refused(saveChecks('volunteer', offCase, page({ pulseBpm: 72, weightKg: 70 }), 1, { on }), ENDED));
+    assert.equal(error.message, 'This campaign is closed, so a new result cannot be added.');
+    await unchanged(offCase, () => refused(saveTests('volunteer', offCase, [{ test: 'hbsag', result: 'non_reactive' }], 1, { on }), ENDED));
+    await unchanged(offEmpty, () => refused(saveChecks('volunteer', offEmpty, page({ pulseBpm: 72 }), undefined, { on }), ENDED));
+    await unchanged(offEmpty, () => refused(saveTests('volunteer', offEmpty, [reactive], undefined, { on }), ENDED));
+    assert.equal((await saveChecks('volunteer', offCase, page({ pulseBpm: 72, referred: true, referredTo: 'Clinic A' }), 1, { on })).screening.version, 2);
+    assert.equal((await saveTests('volunteer', offCase, [{ ...reactive, posttestCounselled: true }], 1, { on })).sensitiveTests.version, 2);
+    assert.equal((await saveChecks('organiser', offCase, page({ pulseBpm: 72, weightKg: 70, referred: true, referredTo: 'Clinic A' }), 2, { on })).screening.weightKg, 70);
+  });
+  await step('late first values off: a late result over "not done" is refused too, in both kinds', async () => {
+    const on = services({ ...TODAY, lateFirstValues: false });
+    for (const late of [() => saveChecks('volunteer', offNotDone, page({ malariaRdt: 'positive' }), 1, { on }),
+      () => saveTests('volunteer', offNotDone, [reactive], 1, { on })]) {
+      const error = await unchanged(offNotDone, () => refused(late(), ENDED));
+      assert.equal(error.message, 'This campaign is closed, so a new result cannot be added.');
+    }
+  });
+  await step('correcting off: the organiser follows the same rule as a volunteer', async () => {
+    const on = services({ ...TODAY, campaignWritersCorrect: false });
+    await unchanged(offCase, () => refused(saveChecks('organiser', offCase, page({ pulseBpm: 99 }), 3, { on }), ENDED));
+    await unchanged(offCase, () => refused(saveTests('organiser', offCase, [{ ...reactive, result: 'invalid' }], 2, { on }), ENDED));
+    assert.equal((await saveChecks('organiser', offCase, await loaded(offCase, { heightCm: 160 }), 3, { on })).screening.version, 4);
+  });
+
+  // ------------------------------------------------------ 8. opening again --
+  say('-- 8. Opening a closed campaign again, and moving its end date');
+  await step('opening again: the route refuses it for the campaign\'s own admin (409 OUTREACH_CAMPAIGN_CLOSED)', async () => {
+    for (const status of ['active', 'planned']) {
+      await refused(live.outreach.updateCampaignStatus(main.id, { status, reason: 'Opening it again' }, main.closed.rowVersion, as('organiser')),
+        { status: 409, code: 'OUTREACH_CAMPAIGN_CLOSED' });
+    }
+  });
+  await step('opened again or given a later end date in SQL by the campaign\'s admin: the rule judges the campaign as it is now', async () => {
+    const change = (sql) => pool.withTransaction(as('organiser'), (client) => client.query(sql, [main.id]));
+    const version = (await stored(caseA)).checks[0].version;
+    await change('update outreach.campaigns set status = \'active\', row_version = row_version + 1 where id = $1');
+    assert.equal((await saveChecks('volunteer', caseA, await loaded(caseA, { pulseBpm: 81 }), Number(version))).screening.pulseBpm, 81);
+    await change('update outreach.campaigns set ends_at = clock_timestamp(), row_version = row_version + 1 where id = $1');
+    const next = await loaded(caseA, { pulseBpm: 82 });
+    await unchanged(caseA, () => refused(saveChecks('volunteer', caseA, next, Number(version) + 1), ENDED));
+    await change('update outreach.campaigns set ends_at = clock_timestamp() + interval \'1 day\', row_version = row_version + 1 where id = $1');
+    assert.equal((await saveChecks('volunteer', caseA, next, Number(version) + 1)).screening.pulseBpm, 82);
+  });
+  await step('a volunteer cannot change the campaign itself, although they may lock it', async () => {
+    await assert.rejects(pool.withTransaction(as('volunteer'), (client) => client.query(
+      'update outreach.campaigns set status = \'closed\', row_version = row_version + 1 where id = $1', [main.id])), { code: '42501' });
+  });
+
+  // --------------------------------------------------------- 9. no lock row --
+  say('-- 9. A campaign row the session cannot lock');
+  await step('no lock row: the save is refused (403) and nothing is written, never read as still running', async () => {
+    const campaign = await campaignOf('organiser', ['volunteer']);
+    const caseId = await register('volunteer', campaign);
+    await saveChecks('volunteer', caseId, page({ pulseBpm: 72 }));
+    await db.query('drop policy outreach_campaigns_member_lock on outreach.campaigns');
+    const denied = { status: 403, code: 'OUTREACH_CAMPAIGN_ACCESS_DENIED' };
+    await unchanged(caseId, () => refused(saveChecks('volunteer', caseId, page({ pulseBpm: 73 }), 1), denied));
+    await unchanged(caseId, () => refused(saveTests('volunteer', caseId, [reactive]), denied));
+  });
+} catch (error) {
+  failed += 1;
+  say(`FAIL  the rehearsal stopped: ${error?.message ?? error}`);
+} finally {
+  for (const service of databases) await service.onApplicationShutdown?.().catch(() => undefined);
+  await db?.end().catch(() => undefined);
+  if (created && !keep) {
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      const open = await adminPool.query('select count(*)::int as count from pg_stat_activity where datname = $1', [database]);
+      if (open.rows[0].count === 0) break;
+      await pause(100);
+    }
+    await adminPool.query(`drop database if exists ${database} with (force)`).catch(() => undefined);
+    await adminPool.query(`drop role if exists ${migrator}`).catch(() => undefined);
+  } else if (created) {
+    say(`(kept: database ${database}, migration login ${migrator})`);
+  }
+  await adminPool.end().catch(() => undefined);
+}
+say(`\n${passed} passed, ${failed} failed`);
+process.exit(failed === 0 ? 0 : 1);
