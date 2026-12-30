@@ -155,6 +155,18 @@ const schema = z.object({
   // API (US only). 'text_only': such a page is re-read from its text only ('image_has_masked_number'). Any other
   // value fails startup. The text sent stays masked either way.
   OCR_AI_IMAGE_MASKED_PAGES: z.preprocess(emptyToUndefined, z.enum(['text_only', 'send']).default('send')),
+  // Dose checks (reading/dose-checks.ts; README "Dose checks"): each medicine item of a reading is compared with a
+  // dose limits table and given a check reason where a person should look again; they only add reasons. 'off'
+  // (default; unset or empty): no table is read and readings are as before. 'on': the table at
+  // OCR_DOSE_LIMITS_PATH must exist, be valid and be pharmacist_signed with its approval block, or the worker does
+  // not start. 'fictional_test': a table with invented medicines (status fictional_test), for tests only; refused
+  // with NODE_ENV=production or any non-blank HID_DEPLOYMENT_ENV (deployments set staging or production). Any other
+  // value fails startup.
+  OCR_DOSE_CHECKS: z.preprocess(emptyToUndefined, z.enum(['off', 'fictional_test', 'on']).default('off')),
+  OCR_DOSE_LIMITS_PATH: optionalString,
+  // The deployment profile ('staging' or 'production'), as the other services read it; here only to refuse
+  // OCR_DOSE_CHECKS=fictional_test. Not otherwise validated, so an existing deployment's value never stops the worker.
+  HID_DEPLOYMENT_ENV: optionalString,
 }).superRefine((env, context) => {
   if (env.OCR_PROVIDER === 'test' && env.NODE_ENV !== 'test') {
     context.addIssue({ code: 'custom', path: ['OCR_PROVIDER'], message: 'The test OCR provider is restricted to NODE_ENV=test' });
@@ -179,6 +191,14 @@ const schema = z.object({
   }
   if (env.NODE_ENV === 'production' && env.AWS_ENDPOINT_URL && new URL(env.AWS_ENDPOINT_URL).protocol !== 'https:') {
     context.addIssue({ code: 'custom', path: ['AWS_ENDPOINT_URL'], message: 'Production AWS endpoint must use HTTPS' });
+  }
+  if (env.OCR_DOSE_CHECKS !== 'off' && !env.OCR_DOSE_LIMITS_PATH) {
+    context.addIssue({ code: 'custom', path: ['OCR_DOSE_LIMITS_PATH'],
+      message: 'Dose checks need the path of a dose limits table' });
+  }
+  if (env.OCR_DOSE_CHECKS === 'fictional_test' && (env.NODE_ENV === 'production' || env.HID_DEPLOYMENT_ENV)) {
+    context.addIssue({ code: 'custom', path: ['OCR_DOSE_CHECKS'],
+      message: 'Fictional dose limits are for tests only and are refused in a staging or production profile' });
   }
   const hardPageReadsOn = (env.OCR_AI_HARD_PAGE_READS ?? (env.OCR_AI_MODE === 'claude' ? 'on' : 'off')) === 'on';
   if (env.OCR_AI_MODE === 'claude' && hardPageReadsOn && env.OCR_AI_MAX_CONCURRENT_REQUESTS < 2) {

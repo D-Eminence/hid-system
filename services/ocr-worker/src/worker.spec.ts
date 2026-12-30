@@ -3,9 +3,11 @@ import type { OcrWorkerConfig } from './config';
 import { AiInterruptedError, AiTransientError, type PageModelClient } from './reading/claude.client';
 import { paperReadingPayloadSchema, type PaperReadingPayload } from './reading/contract';
 import { readingCountsSchema } from './reading/contract';
+import { loadDoseChecks } from './reading/dose-limits';
 import { LIST_VERSION } from './reading/list-version';
 import { PaperReadingService, type ReadingConfig, type ReadingOutcome } from './reading/reader';
-import { fixturePng, modelItem, modelPage, readPage, syntheticJpeg, withRepeatedScan } from './reading/test-fixtures';
+import { FICTIONAL_DOSE_LIMITS_PATH, fixturePng, modelItem, modelPage, readPage, syntheticJpeg, withRepeatedScan }
+  from './reading/test-fixtures';
 import { ZOOM_JPEG_MAX_SCANS } from './reading/zoom';
 import { DocumentTooManyPagesFailure, SafeWorkerFailure, type ClaimedOcrJob, type CompletedExtraction,
   type DocumentReader, type TextReading, type WorkerOcrProvider, type WorkerRepository } from './types';
@@ -89,6 +91,50 @@ describe('OcrWorker processing', () => {
     const ready = logs().map((line) => JSON.parse(line) as Record<string, unknown>)
       .find((line) => line.event === 'ocr.worker.ready')!;
     expect(ready).toMatchObject({ aiLastResortSeconds: 90, aiHardPageDeadlineMs: 150_000 });
+    expect(ready.doseChecks).toBe('off');
+    expect(Object.keys(ready)).not.toContain('doseLimitsVersion');
+  });
+
+  it('logs the dose checks\' mode and the table\'s version and status once at ready, never its content', async () => {
+    const { repository, reader, provider, pageClient } = mocks();
+    repository.claim.mockResolvedValue(null);
+    const checks = loadDoseChecks({ OCR_DOSE_CHECKS: 'fictional_test', OCR_DOSE_LIMITS_PATH: FICTIONAL_DOSE_LIMITS_PATH });
+    const worker = new OcrWorker(config, repository, reader, provider,
+      new PaperReadingService(readingConfig, pageClient, checks));
+    const running = worker.run();
+    await new Promise((resolve) => { setImmediate(resolve); });
+    worker.stop();
+    await running;
+    const lines = logs();
+    const ready = lines.map((line) => JSON.parse(line) as Record<string, unknown>)
+      .filter((line) => line.event === 'ocr.worker.ready');
+    expect(ready).toHaveLength(1);
+    expect(ready[0]).toMatchObject({ doseChecks: 'fictional_test', doseLimitsVersion: 'fictional-test-1',
+      doseLimitsStatus: 'fictional_test' });
+    expect(lines.join('\n')).not.toMatch(/Fictamol|777|1111|Invented for automated tests/);
+  });
+
+  it('with dose checks on, logs and stores only their counts, mode, version and status; off, neither', async () => {
+    const checks = loadDoseChecks({ OCR_DOSE_CHECKS: 'fictional_test', OCR_DOSE_LIMITS_PATH: FICTIONAL_DOSE_LIMITS_PATH });
+    for (const doseChecks of [checks, null]) {
+      stdout.mockClear();
+      const { repository, reader, provider, pageClient } = mocks();
+      await new OcrWorker(config, repository, reader, provider,
+        new PaperReadingService(readingConfig, pageClient, doseChecks)).processOne(job);
+      const done = logs().map((line) => JSON.parse(line) as Record<string, unknown>)
+        .find((line) => line.event === 'ocr.job.completed')!;
+      const reading = completed(repository).provenance.reading as Record<string, unknown>;
+      if (doseChecks === null) {
+        expect(Object.keys(done)).not.toContain('doseCheckReasons');
+        expect(Object.keys(reading)).not.toContain('doseChecks');
+      } else {
+        // The fictional page's medicine is not in the fictional table: checked, nothing added, zero counts.
+        expect(done.doseCheckReasons).toEqual({});
+        expect(reading.doseChecks).toEqual({ mode: 'fictional_test', limitsVersion: 'fictional-test-1',
+          limitsStatus: 'fictional_test' });
+        expect((reading.counts as Record<string, unknown>).doseCheckReasons).toEqual({});
+      }
+    }
   });
 
   it('verifies the source, checks the allowance, reads text, records pages, reads items, then completes', async () => {

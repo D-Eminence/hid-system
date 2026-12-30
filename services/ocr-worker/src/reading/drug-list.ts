@@ -240,6 +240,8 @@ export function normaliseDrugName(text: string): string {
 }
 
 const withoutSalts = (name: string) => name.split(' ').filter((word) => !SALT_WORDS.has(word)).join(' ').trim();
+/** A normalised name without its salt and form words ("fictamol tabs" is "fictamol"); for the dose checks. */
+export const drugNameWithoutSalts = withoutSalts;
 
 export interface DrugMatch {
   /** The generic name(s) the proposed name stands for, as on the list. */

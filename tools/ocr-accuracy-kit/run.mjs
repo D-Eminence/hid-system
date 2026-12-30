@@ -278,6 +278,14 @@ export async function main(argv = process.argv.slice(2), log = (line) => process
     if (!(error instanceof KitError) && error instanceof Error) log(error.message);
     return 2;
   }
+  // The kit measures reading only and never applies the worker's dose checks (its PaperReadingService is built
+  // without them; they are tested in the worker's own tests), so a setting that asks for them is refused rather than
+  // silently ignored, in fake mode too.
+  const doseChecks = (process.env.OCR_DOSE_CHECKS ?? '').trim();
+  if (doseChecks !== '' && doseChecks !== 'off') {
+    log('refused: the kit does not apply dose checks; unset OCR_DOSE_CHECKS or set it to off');
+    return 2;
+  }
   if (!fake && config.OCR_AI_MODE !== 'claude') {
     log('refused: set OCR_AI_MODE=claude (with ANTHROPIC_API_KEY and OCR_AI_US_PROCESSING_APPROVED=true)');
     return 2;

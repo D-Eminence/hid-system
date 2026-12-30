@@ -106,7 +106,9 @@ Each claimed job runs, in order:
    hard-page zoom counts `zoomCalls`, `zoomLimited` and `zoomFailed`, and
    `hardPageDeadlineHits` (hard pages where `OCR_AI_HARD_PAGE_DEADLINE_MS`
    cut a read). Every kept item gets check reasons
-   (dose, frequency, route, value or unit not as written, corrected wording,
+   (dose, frequency, route, value or unit not as written (a dose after a
+   decimal point read without it, how often read without its count,
+   period or second time of day), a dose, how often or route written but not read, corrected wording,
    lines not together, inactive status (`status_not_active`: past, stopped,
    suspected, ruled out, history, family history), a medicine whose status
    the paper doesn't give (`status_not_written`: "The paper doesn't say
@@ -1714,6 +1716,8 @@ written; the structured payload is unchanged.
     (the page numbers stay in `hardPageDeadlinePages`).
   * `hardReadFailures`: hard-page reads with no answer, by reason code
     (`deadline`, `max_tokens`, `parse_error`, `api_error`, ...).
+  * `doseCheckReasons` (only where the dose checks ran; see "Dose checks"):
+    items given each dose check reason (`contract.ts` `DOSE_CHECK_REASONS`).
   Re-read failures were already stored as the count `rereadFailedPages`.
 
 Neither ever fails a reading: if `listVersion` cannot be computed, or the
@@ -1722,8 +1726,92 @@ the worker logs `ocr.reading.provenance_field_omitted` with a code
 (`LIST_VERSION_UNAVAILABLE`, `READING_COUNTS_FAILED`,
 `READING_COUNTS_INVALID`). Older extractions carry neither field. The OCR
 HTTP service passes neither to the check screen (`publicProvenance` keeps a
-fixed list of scalar keys) and still matches readings for reuse on
-`reading.promptVersion` only.
+fixed list of scalar keys) and matches readings for reuse on
+`reading.promptVersion` and, for the dose checks, `reading.doseChecks` (see
+"Dose checks").
+
+## Dose checks (off by default)
+
+Each medicine item of a finished reading can be compared with a dose limits
+table (`reading/dose-checks.ts`, `reading/dose-limits.ts`). The checks only
+ever add a check reason, which makes the item `check_carefully` with the
+sentence of its first reason; no value, field or other reason is changed,
+removed or cleared, and a dose is never corrected.
+
+| Setting | Values | Default | What it does |
+|---|---|---|---|
+| `OCR_DOSE_CHECKS` | `off`, `fictional_test`, `on` | `off` | `off`: no table is read and readings are exactly as without the setting. `on`: the table must exist, be valid and have status `pharmacist_signed` with a complete approval block, or the worker does not start. `fictional_test`: a table of invented medicines (status `fictional_test`) for tests (the accuracy kit refuses any value but `off`); refused with `NODE_ENV=production` or any `HID_DEPLOYMENT_ENV`. |
+| `OCR_DOSE_LIMITS_PATH` | a file path | none | The table (JSON). Required when `OCR_DOSE_CHECKS` is not `off`; not read when it is `off`. |
+| `HID_DEPLOYMENT_ENV` | any value (deployments set `staging` or `production`) | none | Read only to refuse `fictional_test`, which is refused for any non-blank value. |
+
+The table is read and validated once at start-up. The `ocr.worker.ready` log
+line carries `doseChecks` (the mode) and, when on, `doseLimitsVersion` and
+`doseLimitsStatus`; never the table's content. The repository ships no table
+for real medicines: the table used with `on` is supplied separately, signed by
+a pharmacist. `fixtures/dose-limits.fictional.json` is the fictional table the
+tests use (invented medicines and numbers; never a dose reference).
+
+The table (schema `hid.ocr.dose-limits/v1`): `schema`, `version` (letters,
+digits, `.`, `_`, `-`), `status` (`pharmacist_signed` or `fictional_test`),
+`source` (`title`, `edition`, `pages`), `approval` (`pharmacistName`,
+`pcnRegistration`, `signedOn` as `YYYY-MM-DD`, not later than the day the
+worker starts (UTC); required for
+`pharmacist_signed`, refused for `fictional_test`), optional `notes`, and
+`entries`, one per medicine and population:
+
+* `medicine`: for `pharmacist_signed`, a name on the reader's drug list as
+  written (generic, synonym or brand), keyed by its generic, so a misspelt
+  name stops the worker at start-up; for `fictional_test`, a name that is not
+  on the reader's drug list or near a listed name (the check covers only the
+  reader's list; the people writing a fictional table keep its names
+  invented). Two entries for one medicine are refused.
+* `population`: `adult` (the only value in v1; the reader does not know the
+  patient's age and does not guess it).
+* `forms` (optional), `strengths` (optional, `[{ value, unit, form? }]`),
+  `maxSingleDose` and `maxDailyDose` (optional, `{ value, unit }`),
+  `maxTimesPerDay` (optional, 1 to 24). At least one of them.
+
+Units: `mcg` (also `µg`, `ug`), `mg` and `g` are converted exactly between
+each other; `ml`; `IU` and `units` are one unit. Nothing is converted between
+mass, volume and units: a reading and a limit in different kinds of unit are
+not compared. Numbers are compared exactly (up to 6 decimal places).
+
+The reasons (contract `DOSE_CHECK_REASONS`), each with its sentence, said
+before every other reason except a dose read differently from the paper
+(`strength_mismatch`, `strength_not_as_written`), most serious first:
+
+| Reason | When | Sentence |
+|---|---|---|
+| `dose_above_limit` | The strength read is above `maxSingleDose`. | This dose is above the highest single dose on the approved list. Check it against the paper. |
+| `daily_dose_above_limit` | The strength times the times a day is above `maxDailyDose`. | This dose, given this often, is more than the approved daily maximum. Check the dose and how often against the paper. |
+| `frequency_above_limit` | The times a day are above `maxTimesPerDay`. | This is given more times a day than the approved list allows. Check how often against the paper. |
+| `strength_not_listed` | The strength (and the form, where both the reading and the table give one) is not among `strengths`. | This strength is not on the approved list for this medicine. Check it against the paper. |
+
+How the fields are read: the name is matched through the drug list (its
+generic, or as written without salt and form words); a strength only when it
+is a plain number and unit (`500mg`, `0.5 g`, `1,500 mg`); times a day only
+from a code with an exact number (`od`, `nocte`, `mane`, `stat`, `daily`: 1;
+`bd`, `12hrly`: 2; `tds`, `8hrly`: 3; `qds`, `6hrly`: 4; `N hrly` where N
+divides 24). `prn`, or anything as needed, gives no times a day; nor does a
+range of numbers or a number that is not whole (`1-2 hourly`, `q2-4h`,
+`4-6 hrly`, `1.2 hrly`). Where a field
+shows two readings (`500mg? (or 50mg?)`), or a brand with its generic, each is
+compared and a reason is added when any of them gives it; crossed-out writing
+is not compared; a name with a word cut short or a reading mark is not matched.
+Nothing is added where the medicine is not in the table, the strength or
+frequency cannot be read this way, or the units are of different kinds. A
+medicine read as stopped or past, and a value filled from context, are checked
+like any other.
+
+Provenance: `reading.doseChecks` (`mode`, `limitsVersion`, `limitsStatus`)
+on every reading made with the checks on, whatever its status (the setting it
+was made under; ocr-api compares it before reusing a reading, see the
+ocr-api README "Reuse", so ocr-api's `OCR_DOSE_CHECKS` and
+`OCR_DOSE_LIMITS_VERSION` must be set to match); and
+`reading.counts.doseCheckReasons` (items given each reason) only where the
+checks ran on items (status `read`). The `ocr.job.completed` log line carries
+`doseCheckReasons` on the same condition. With the checks off neither field
+is written.
 
 ## Fair claiming and call limits
 

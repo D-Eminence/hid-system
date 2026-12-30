@@ -39,6 +39,25 @@ describe('OCR environment', () => {
     delete process.env.OCR_AI_MODE;
   });
 
+  it('mirrors the worker OCR_DOSE_CHECKS, off by default, with the limits table version when not off', () => {
+    delete process.env.OCR_DOSE_CHECKS; delete process.env.OCR_DOSE_LIMITS_VERSION;
+    expect(getEnvironment().OCR_DOSE_CHECKS).toBe('off');
+    process.env.OCR_DOSE_CHECKS = ''; resetEnvironmentForTests();
+    expect(getEnvironment().OCR_DOSE_CHECKS).toBe('off');
+    process.env.OCR_DOSE_CHECKS = 'on'; resetEnvironmentForTests();
+    expect(() => getEnvironment()).toThrow(/OCR_DOSE_LIMITS_VERSION/);
+    process.env.OCR_DOSE_LIMITS_VERSION = 'signed-2'; resetEnvironmentForTests();
+    expect(getEnvironment()).toMatchObject({ OCR_DOSE_CHECKS: 'on', OCR_DOSE_LIMITS_VERSION: 'signed-2' });
+    process.env.OCR_DOSE_LIMITS_VERSION = 'not a version'; resetEnvironmentForTests();
+    expect(() => getEnvironment()).toThrow(/OCR_DOSE_LIMITS_VERSION/);
+    process.env.OCR_DOSE_LIMITS_VERSION = 'fictional-test-1'; process.env.OCR_DOSE_CHECKS = 'fictional_test';
+    resetEnvironmentForTests();
+    expect(getEnvironment().OCR_DOSE_CHECKS).toBe('fictional_test');
+    process.env.OCR_DOSE_CHECKS = 'yes'; resetEnvironmentForTests();
+    expect(() => getEnvironment()).toThrow(/OCR_DOSE_CHECKS/);
+    delete process.env.OCR_DOSE_CHECKS; delete process.env.OCR_DOSE_LIMITS_VERSION;
+  });
+
   it('fails closed when a local downstream workload secret is absent', () => {
     delete process.env.EHR_INTERNAL_SERVICE_TOKEN;
     expect(() => getEnvironment()).toThrow(/EHR_INTERNAL_SERVICE_TOKEN/);

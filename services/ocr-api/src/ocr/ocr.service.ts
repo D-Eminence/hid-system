@@ -212,7 +212,12 @@ export class OcrService {
       // the versioned processing contract stored in extraction provenance, a
       // 'hid-paper-reading-v2' payload and the current prompt version. While AI
       // reading is on, a reading made with AI off or whose AI step failed is
-      // never reused: a new job reads the paper again.
+      // never reused: a new job reads the paper again. A reading is reused only
+      // when it was made under the same dose checks (mode and limits table
+      // version in provenance.reading.doseChecks; none when they are off), so
+      // turning them on or changing the table reads the paper again.
+      // A stand-in switch without the field (some tests) means the dose checks are off.
+      const doseChecks = this.readingSwitch.doseChecks ?? null;
       const reusable = await client.query<OcrJobRow>(
         `${JOB_SELECT} where facility_id = $1 and document_id = $2
            and source_object_version_id = $3 and source_sha256_hex = $4 and provider = $5
@@ -223,11 +228,14 @@ export class OcrService {
                 and extraction.structured_payload ->> 'contract' = $7
                 and extraction.provenance #>> '{reading,promptVersion}' = $8
                 and not (coalesce(extraction.provenance #>> '{reading,status}', '') = any($9::text[]))
+                and coalesce(extraction.provenance #>> '{reading,doseChecks,mode}', 'off') = $10
+                and coalesce(extraction.provenance #>> '{reading,doseChecks,limitsVersion}', '') = $11
            )
          order by created_at desc, id desc limit 1`,
         [context.facilityId, source.id, source.objectVersionId, source.sha256Hex,
           input.provider, OCR_PROCESSING_CONTRACT, PAPER_READING_CONTRACT, PROMPT_VERSION,
-          this.readingSwitch.aiReadingOn ? [...READINGS_REDONE_WHEN_AI_ON] : []],
+          this.readingSwitch.aiReadingOn ? [...READINGS_REDONE_WHEN_AI_ON] : [],
+          doseChecks?.mode ?? 'off', doseChecks?.limitsVersion ?? ''],
       );
       const reusableJob = reusable.rows[0];
       if (reusableJob) {

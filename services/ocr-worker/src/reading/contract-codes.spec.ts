@@ -1,5 +1,6 @@
-import { HARD_READ_FAILURE_CODES, READING_DROP_REASON_CODES, readingCountsSchema } from './contract';
-import { DROP_REASONS } from './items';
+import { DOSE_CHECK_REASONS, HARD_READ_FAILURE_CODES, READING_DROP_REASON_CODES, readingCountsSchema } from './contract';
+import { DOSE_CHECK_REASONS as CHECKED_REASONS } from './dose-checks';
+import { checkReasonSentence, DROP_REASONS } from './items';
 import { TIDY_DROP_REASONS } from './tidy';
 import type { HardReadFailure } from './reader';
 
@@ -24,5 +25,27 @@ describe('reading counts: closed key lists', () => {
     expect(readingCountsSchema.safeParse({ ...base, droppedByReason: { paracetamol: 1 } }).success).toBe(false);
     expect(readingCountsSchema.safeParse({ ...base, droppedByReason: {}, hardReadFailures: { malaria: 1 } }).success)
       .toBe(false);
+  });
+});
+
+describe('dose check reasons: a closed list', () => {
+  const base = { version: 1, droppedByReason: {}, droppedByReasonFirstPass: {}, hardPageAgreement: { fieldsCompared: 0,
+    fieldsAgreed: 0, itemsPaired: 0, itemsSingle: 0, drugSplits: 0, alternativesDropped: 0 }, zoomCalls: 0,
+  zoomLimited: 0, zoomFailed: 0, hardPageDeadlineHits: 0, hardReadFailures: {} };
+
+  it('the reasons the checks add are the contract\'s, each with its own sentence', () => {
+    expect(CHECKED_REASONS).toBe(DOSE_CHECK_REASONS);
+    expect([...DOSE_CHECK_REASONS]).toEqual(['dose_above_limit', 'daily_dose_above_limit', 'frequency_above_limit',
+      'strength_not_listed']);
+    for (const code of DOSE_CHECK_REASONS) expect(checkReasonSentence([code])).not.toBe('Check this against the paper.');
+    expect(new Set(DOSE_CHECK_REASONS.map((code) => checkReasonSentence([code]))).size).toBe(DOSE_CHECK_REASONS.length);
+  });
+
+  it('counts accept only those reasons, and counts without them still read', () => {
+    expect(readingCountsSchema.safeParse(base).success).toBe(true);
+    expect(readingCountsSchema.safeParse({ ...base, doseCheckReasons: {} }).success).toBe(true);
+    expect(readingCountsSchema.safeParse({ ...base, doseCheckReasons: { strength_not_listed: 2 } }).success).toBe(true);
+    expect(readingCountsSchema.safeParse({ ...base, doseCheckReasons: { fictamol: 1 } }).success).toBe(false);
+    expect(readingCountsSchema.safeParse({ ...base, doseCheckReasons: { dose_above_limit: -1 } }).success).toBe(false);
   });
 });

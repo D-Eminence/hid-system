@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { captureServerError, isProgrammingError } from '@hid/server-telemetry';
 import type { OcrWorkerConfig } from './config';
-import { listVersionSchema, paperReadingPayloadSchema, READING_COUNTS_VERSION, readingCountsSchema,
-  type ReadingCounts } from './reading/contract';
+import { doseChecksProvenanceSchema, listVersionSchema, paperReadingPayloadSchema, READING_COUNTS_VERSION,
+  readingCountsSchema, type DoseChecksProvenance, type ReadingCounts } from './reading/contract';
 import { LIST_VERSION, LIST_VERSION_ERROR } from './reading/list-version';
 import { HARD_PAGE_PROMPT_VERSION, HARD_PAGE_PROMPT_VERSION_NO_ZOOM, IMAGE_PROMPT_VERSION } from './reading/prompt';
 import { PaperReadingService, ReadingInterruptedError, ReadingUnavailableError, type HardReadUsage, type PassUsageRecord,
@@ -37,6 +37,8 @@ export class OcrWorker {
       aiLastResortSeconds: this.config.OCR_AI_LAST_RESORT_SECONDS,
       textractMaxConcurrent: this.config.OCR_TEXTRACT_MAX_CONCURRENT, remoteProviderCheck: false,
       sourceDeletion: this.sourceDeletionEnabled(),
+      // The dose checks (README "Dose checks"): the mode, and with them on the table's version and status only.
+      ...this.doseChecksLog(),
       ...(this.sourceDeletionEnabled() ? { sourceDeletionIntervalSeconds: this.config.OCR_SOURCE_DELETION_INTERVAL_SECONDS } : {}) });
     await Promise.all([
       ...Array.from({ length: this.config.OCR_WORKER_CONCURRENCY }, (_, index) => this.claimLoop(index)),
@@ -44,6 +46,13 @@ export class OcrWorker {
     ]);
     await this.repository.close();
     this.log('info', 'ocr.worker.stopped', { acceptingClaims: false });
+  }
+
+  private doseChecksLog(): Record<string, string> {
+    // A reading service without the method (a stand-in in some tests) has no dose checks.
+    const inUse = this.reading.doseChecksInUse?.() ?? null;
+    return inUse === null ? { doseChecks: 'off' }
+      : { doseChecks: inUse.mode, doseLimitsVersion: inUse.limitsVersion, doseLimitsStatus: inUse.limitsStatus };
   }
 
   stop(): void {
@@ -133,6 +142,8 @@ export class OcrWorker {
         // needed it but were not sent it (no time left, or no picture). Counts only.
         lastResortReads: summary.lastResortPages.length, lastResortFailed: summary.lastResortFailedPages.length,
         lastResortSkipped: summary.lastResortSkipped.length,
+        // Items given each dose check reason, only where the dose checks ran on items (codes and counts).
+        ...(doseChecksRan(summary) ? { doseCheckReasons: { ...summary.doseCheckReasons } } : {}),
         inputTokens: summary.usage.inputTokens, outputTokens: summary.usage.outputTokens,
         cacheReadInputTokens: summary.usage.cacheReadInputTokens,
         cacheCreationInputTokens: summary.usage.cacheCreationInputTokens,
@@ -394,7 +405,17 @@ function delay(milliseconds: number, signal: AbortSignal): Promise<void> {
 export interface ReadingProvenanceExtras {
   listVersion?: string;
   counts?: ReadingCounts;
+  /**
+   * Whenever the dose checks are on (whatever the reading's status): their mode and the table's version and status,
+   * the setting the reading was made under. The OCR API compares it before reusing a reading.
+   */
+  doseChecks?: DoseChecksProvenance;
   omitted: string[];
+}
+
+/** Whether the dose checks ran on this reading's items: on, and items were read (status 'read'). */
+function doseChecksRan(summary: ReadingOutcome['summary']): boolean {
+  return summary.doseChecks !== null && summary.status === 'read';
 }
 
 export function readingProvenanceExtras(summary: ReadingOutcome['summary'],
@@ -416,12 +437,20 @@ export function readingProvenanceExtras(summary: ReadingOutcome['summary'],
       zoomFailed: summary.zoomFailed,
       hardPageDeadlineHits: summary.hardPageDeadlinePages.length,
       hardReadFailures: countBy(summary.hardPageReadUsage.map((read) => read.failure)),
+      // Only where the dose checks ran on items (on, and status 'read'), so a reading with them off carries the same
+      // counts as before and one with nothing checked (no_text, ai_off, ai_failed, ai_declined) has none.
+      ...(doseChecksRan(summary) ? { doseCheckReasons: { ...summary.doseCheckReasons } } : {}),
     };
     const checked = readingCountsSchema.safeParse(candidate);
     if (checked.success) extras.counts = checked.data;
     else extras.omitted.push('READING_COUNTS_INVALID');
   } catch {
     extras.omitted.push('READING_COUNTS_FAILED');
+  }
+  if (summary.doseChecks !== null) {
+    const checked = doseChecksProvenanceSchema.safeParse(summary.doseChecks);
+    if (checked.success) extras.doseChecks = checked.data;
+    else extras.omitted.push('DOSE_CHECKS_INVALID');
   }
   return extras;
 }
@@ -488,6 +517,8 @@ export function buildCompletion(text: TextReading, outcome: ReadingOutcome,
         usage: summary.usage,
         // Counts that were once only in the completion log (contract.ts readingCountsSchema); codes and counts only.
         ...(extras.counts === undefined ? {} : { counts: extras.counts }),
+        // The dose checks' mode and the limits table's version and status, only where they are on (never content).
+        ...(extras.doseChecks === undefined ? {} : { doseChecks: extras.doseChecks }),
       },
     },
   };

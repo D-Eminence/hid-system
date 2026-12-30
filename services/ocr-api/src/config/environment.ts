@@ -57,7 +57,23 @@ const environmentSchema = z.object({
   // flag only tells job creation whether a reading made with AI off ('ai_off') or one whose AI step failed
   // ('ai_failed') may be reused. With 'claude' such a reading is never reused, so a new job reads it again.
   OCR_AI_MODE: z.enum(['off', 'claude']).default('off'),
+  // Mirror the OCR worker's dose checks (OCR_DOSE_CHECKS off | fictional_test | on, off by default) and, when they
+  // are not off, the version of the dose limits table the worker was started with (the table's "version"). This API
+  // never reads the table: the two only tell job creation which earlier readings may be reused. A reading is reused
+  // only when it was made under the same mode and table version (provenance.reading.doseChecks); with 'off', only a
+  // reading made with the checks off. Set them to the worker's values, or readings are read again instead of reused.
+  OCR_DOSE_CHECKS: z.preprocess(emptyToUndefined, z.enum(['off', 'fictional_test', 'on']).default('off')),
+  OCR_DOSE_LIMITS_VERSION: z.preprocess(emptyToUndefined, z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/,
+    { message: 'letters, digits, ".", "_" and "-" only, at most 64' }).optional()),
 }).superRefine((environment, context) => {
+  if (environment.OCR_DOSE_CHECKS !== 'off' && !environment.OCR_DOSE_LIMITS_VERSION) {
+    context.addIssue({ code: 'custom', path: ['OCR_DOSE_LIMITS_VERSION'],
+      message: 'OCR_DOSE_LIMITS_VERSION is required when OCR_DOSE_CHECKS is not off' });
+  }
+  if (environment.OCR_DOSE_CHECKS === 'fictional_test' && environment.NODE_ENV === 'production') {
+    context.addIssue({ code: 'custom', path: ['OCR_DOSE_CHECKS'],
+      message: 'Fictional dose limits are for tests only and are refused in production' });
+  }
   const modes = [
     ['IDENTITY_SERVICE_IDENTITY_MODE', 'IDENTITY_OCR_INTERNAL_SERVICE_TOKEN', 'IDENTITY_OCR_WORKLOAD_TOKEN_FILE'],
     ['EHR_SERVICE_IDENTITY_MODE', 'EHR_INTERNAL_SERVICE_TOKEN', 'EHR_OCR_WORKLOAD_TOKEN_FILE'],

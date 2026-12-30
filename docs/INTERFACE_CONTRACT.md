@@ -1518,6 +1518,43 @@ OCR output is provisional.
 
 No clinical record may be created solely from this response.
 
+### 14.1. Paper reading: dose check reasons (no migration; off by default)
+
+The paper reading contract (`hid-paper-reading-v2`; the worker's
+`services/ocr-worker/src/reading/contract.ts`, copied byte for byte to
+`services/ocr-api/src/ocr/reading/paper-reading.contract.ts`) is unchanged in
+shape: each item still carries `confidence` (`clear` exactly when
+`checkReasons` is empty), `checkReasons` (codes) and one `checkReason`
+sentence. With the worker's `OCR_DOSE_CHECKS` set to `on` (a dose limits
+table signed by a pharmacist) or `fictional_test` (tests only, refused in
+staging and production), a medicine item may carry four more codes, listed in
+the contract as `DOSE_CHECK_REASONS`:
+
+| Code | Meaning |
+|---|---|
+| `dose_above_limit` | The strength read is above the table's highest single dose. |
+| `daily_dose_above_limit` | The strength read, times how often a day, is above the table's daily maximum. |
+| `frequency_above_limit` | The medicine is given more times a day than the table allows. |
+| `strength_not_listed` | The strength read (with the form, where both are known) is not one the table lists for the medicine. |
+
+These checks only add a code (the item becomes `check_carefully`, and its
+`checkReason` is the dose sentence unless a dose read differently from the
+paper is also flagged); no value, field or other code is changed or removed.
+With `OCR_DOSE_CHECKS=off` (the default) no item carries them.
+
+Extraction provenance: `provenance.reading.doseChecks` =
+`{ mode, limitsVersion, limitsStatus }` (`doseChecksProvenanceSchema`; the
+table's content is never stored) on every reading made with the checks on,
+whatever its status, and `provenance.reading.counts.doseCheckReasons` (items
+per code; optional in `readingCountsSchema`, so earlier counts still read)
+only where the checks ran on items (status `read`). `POST /api/v1/ocr/jobs`
+reuses an earlier reading only when its `reading.doseChecks` mode and
+`limitsVersion` match ocr-api's `OCR_DOSE_CHECKS` and
+`OCR_DOSE_LIMITS_VERSION` (with `off`: no `doseChecks`), so turning the checks
+on, or a new table version, reads the paper again. The review outcome
+(`ocr.validations.provenance.reviewOutcome`) counts these codes per bucket like
+every other check reason. No database change.
+
 ## 15. OCR Validation
 
 Provide an explicit validation workflow.

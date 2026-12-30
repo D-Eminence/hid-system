@@ -1,0 +1,39 @@
+{
+  "schema": "hid.ocr.dose-limits/v1",
+  "version": "fictional-test-1",
+  "status": "fictional_test",
+  "source": {
+    "title": "Invented for automated tests; not a clinical source",
+    "edition": "none",
+    "pages": "none"
+  },
+  "notes": "Every medicine name and number in this table is invented. It is not a dose reference and must never be used for a patient.",
+  "entries": [
+    {
+      "medicine": "Fictamol",
+      "population": "adult",
+      "forms": ["tablet"],
+      "strengths": [{ "value": 250, "unit": "mg" }, { "value": 500, "unit": "mg" }],
+      "maxSingleDose": { "value": 777, "unit": "mg" },
+      "maxDailyDose": { "value": 1111, "unit": "mg" },
+      "maxTimesPerDay": 3
+    },
+    {
+      "medicine": "Testazole",
+      "population": "adult",
+      "strengths": [{ "value": 12.5, "unit": "mcg", "form": "capsule" }, { "value": 25, "unit": "mcg", "form": "tablet" }],
+      "maxSingleDose": { "value": 0.05, "unit": "mg" }
+    },
+    {
+      "medicine": "Examplin",
+      "population": "adult",
+      "strengths": [{ "value": 3, "unit": "ml" }],
+      "maxTimesPerDay": 2
+    },
+    {
+      "medicine": "Mockacillin",
+      "population": "adult",
+      "maxDailyDose": { "value": 9, "unit": "units" }
+    }
+  ]
+}
