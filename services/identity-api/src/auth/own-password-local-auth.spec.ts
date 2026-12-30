@@ -10,6 +10,7 @@ import bcrypt from 'bcryptjs';
 import { resetEnvironmentForTests } from '../config/environment';
 import type { DatabaseService } from '../database/database.service';
 import { LocalAuthProvider } from './local-auth.provider';
+import type { LoginAttemptsService } from './login-attempts.service';
 
 // SX-6 (0173): what the password change asks of LocalAuthProvider: the lock read that counts no try, the stored-hash
 // check with both verifications every time, and the lockout key a success clears.
@@ -34,7 +35,8 @@ describe('LocalAuthProvider for the own password change (SX-6)', () => {
 
   const provider = (locked: boolean | undefined) => {
     const query = jest.fn(async (_sql: string, _values: unknown[]) => ({ rows: locked === undefined ? [] : [{ locked }] }));
-    return { query, provider: new LocalAuthProvider({ query } as unknown as DatabaseService) };
+    return { query, provider: new LocalAuthProvider({ query } as unknown as DatabaseService,
+      { settle: jest.fn() } as unknown as LoginAttemptsService) };
   };
   const hmac = (value: string) => createHmac('sha256', PEPPER).update(value, 'utf8').digest('hex');
 
@@ -52,6 +54,18 @@ describe('LocalAuthProvider for the own password change (SX-6)', () => {
   it('lockoutKey is the same key recordLoginFailure counts on', () => {
     expect(provider(false).provider.lockoutKey('Ada@Example.test')).toEqual({ principalHmac: hmac('ada@example.test'),
       pepperVersion: 1 });
+  });
+
+  it('accountLockoutKeys: every counter of the account, read as the system in one transaction', async () => {
+    const query = jest.fn(async (sql: string) => ({
+      rows: sql.includes('auth.find_patient_account') ? [{ patient_hid_code: 'HID-ABCDEFGH' }] : [] }));
+    const withSystemTransaction = jest.fn(async (_correlation: string, work: (client: unknown) => Promise<unknown>) => work({ query }));
+    const local = new LocalAuthProvider({ withSystemTransaction } as unknown as DatabaseService,
+      { settle: jest.fn() } as unknown as LoginAttemptsService);
+    const id = '10000000-0000-4000-8000-000000000001';
+    expect(await local.accountLockoutKeys({ id, email: 'Ada@Example.test' }, 'own-password-correlation')).toEqual({
+      principalHmacs: [hmac('ada@example.test'), local.personHash(id), hmac('hid-abcdefgh')], pepperVersion: 1 });
+    expect(withSystemTransaction).toHaveBeenCalledWith('own-password-correlation', expect.any(Function));
   });
 
   it('verifyStoredPassword: argon2id verified by argon2, bcrypt run on a dummy too', async () => {

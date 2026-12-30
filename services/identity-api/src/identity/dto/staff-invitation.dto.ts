@@ -167,9 +167,9 @@ export class OpenStaffInvitationDto {
   turnstileToken?: string;
 }
 
-/** Set the password of a new or dormant account (SPEC 4.8): 12-256 characters. */
+/** Set the password of a new or dormant account (SPEC 4.8): 8-256 characters. */
 export class AcceptStaffInvitationDto {
-  @IsString() @MinLength(12) @MaxLength(256)
+  @IsString() @MinLength(8) @MaxLength(256)
   password!: string;
 }
 

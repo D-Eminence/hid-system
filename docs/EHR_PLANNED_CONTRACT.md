@@ -4261,7 +4261,7 @@ Headers: `Idempotency-Key` (required, 16-128 URL-safe characters).
 ```
 
 - `currentPassword`: 1-256 characters.
-- `newPassword`: 12-256 characters, the same rule as a reset (`otp.dto.ts`) and as accepting an invitation. It must differ from the current password.
+- `newPassword`: 8-256 characters, the same rule as a reset (`otp.dto.ts`) and as accepting an invitation. It must differ from the current password.
 
 Answer `200`:
 
@@ -4315,8 +4315,9 @@ How the name is stored:
 | HTTP | Code | Message |
 |---|---|---|
 | 400 | `VALIDATION_FAILED` | Check the highlighted fields. |
-| 400 | `PASSWORD_TOO_SHORT` | Use at least 12 characters. |
+| 400 | `PASSWORD_TOO_SHORT` | Use at least 8 characters. |
 | 400 | `PASSWORD_SAME_AS_CURRENT` | Choose a new password that is different from your current one. |
+| 400 | `PASSWORD_TOO_COMMON` | This password is too easy to guess. Choose another one. |
 | 400 | `STAFF_NAME_INVALID` | Enter your full name: 2 to 80 letters, without digits or the words Health ID, HID, support, admin, administrator or ministry. |
 | 400 | `IDEMPOTENCY_KEY_REQUIRED` | Please try again. |
 | 401 | `AUTHENTICATION_REQUIRED` | Please sign in again. |

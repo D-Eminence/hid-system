@@ -571,12 +571,12 @@ HTTP on port 3000 and proxies only to `http://` upstreams, so it never creates a
 TLS or QUIC session; nginx, its modules, njs, libapk and ssl_client import no
 QUIC method, `SSL_new_listener`, DANE, `PEM_X509_INFO_*`, `CMS_*` or
 `PKCS7_verify` function, and no module is loaded. Both workflows therefore apply
-the committed `security/gateway-runtime.vex.json` to the gateway scan only. It
-names the three CVEs that were then unfixed, CVE-2026-84786, CVE-2026-107494 and
+the committed `security/gateway-runtime.vex.json` to the gateway scan only. Until
+version 12 (since version 13 see "30 December 2026" below) it named the three CVEs that were then unfixed, CVE-2026-84786, CVE-2026-107494 and
 CVE-2026-121482, as `not_affected`, and CVE-2026-107493 and CVE-2026-124709 as
 `fixed` (see below), for the exact libssl3 and libcrypto3 3.5.9-r2 aarch64 Alpine
 3.24.2 purls, and `assertGatewayVex` in `scripts/production-backend-build.mjs`
-refuses it after `hid_expires_at` (2026-12-12), for any other package, version, CVE or Critical finding, or when the
+refuses it after `hid_expires_at` (then 2026-12-12), for any other package, version, CVE or Critical finding, or when the
 sha256 of `gateway/Dockerfile`, `gateway/nginx.conf.template` or
 `gateway/proxy-headers.conf` differs from its `hid_bound_files`, so any gateway
 change needs the VEX re-reviewed. The build scripts read the VEX only for a gateway
@@ -708,6 +708,24 @@ the VEX in place. The three bound files still hash to its `hid_bound_files`.
 Whether to delete the file and its statements (as Q292 A and Q296 A retired
 statements) is left to the owner. Grype's current database could not be fetched
 from the re-check, so its own view of 3.5.10-r0 was not confirmed there.
+
+**30 December 2026: two new findings on the gateway, OpenVEX version 13 (Q334).**
+The scan began to report CVE-2026-157324 (busybox, busybox-binsh and ssl_client
+1.37.0-r35) and CVE-2026-120664 (libssl3 and libcrypto3 3.5.10-r0), five High rows
+from NVD CPE data. Alpine 3.24 serves no fixed package for either, and neither
+code runs in the gateway:
+
+- CVE-2026-157324 is in BusyBox's own web server when it runs CGI scripts. Alpine
+  builds busybox without it; only `busybox-extras` has it, and the image does not
+  install that.
+- CVE-2026-120664 is in the certificate chain check, for a program that accepts
+  every verification error. The gateway serves plain HTTP on port 3000, proxies to
+  `http://` upstreams only and checks no certificate. OpenSSL rates it Low.
+
+Version 13 has one `not_affected` statement for each, for the exact installed
+purls, until 2027-01-26. The five 3.5.9-r2 statements, which matched no installed
+package any more, are retired. No code of the gate and no gateway file changed.
+Replace the statements with pinned fixed packages when Alpine serves them.
 
 Every staging image with High scan findings except the gateway (see above) is admitted against the same exact-image not-affected assessment as
 production, `security/production-runtime-assessment.json`, which covers all

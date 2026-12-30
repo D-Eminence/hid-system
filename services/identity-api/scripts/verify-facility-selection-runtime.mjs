@@ -104,6 +104,7 @@ const request = require('supertest');
 const { DatabaseService } = load('database/database.service.ts');
 const { TokenService } = load('auth/token.service.ts');
 const { LocalAuthProvider } = load('auth/local-auth.provider.ts');
+const { LoginAttemptsService } = load('auth/login-attempts.service.ts');
 const { CurrentStaffContextService } = load('auth/current-staff-context.service.ts');
 const { CurrentPatientContextService } = load('auth/current-patient-context.service.ts');
 const { AuthService } = load('auth/auth.service.ts');
@@ -160,7 +161,7 @@ const boot = async (mode) => {
   assert.equal(getEnvironment().STAFF_FACILITY_SELECTION_MODE, mode);
   const module = await Test.createTestingModule({
     controllers: [AuthController, FacilityStaffController],
-    providers: [DatabaseService, TokenService, LocalAuthProvider, CurrentStaffContextService,
+    providers: [DatabaseService, TokenService, LocalAuthProvider, LoginAttemptsService, CurrentStaffContextService,
       CurrentPatientContextService, AuthService, AuthSessionAuditService, AuditService, WorkloadAuthService,
       TurnstileService, FacilitySelectionStartupCheck, FacilityStaffService, StaffInvitationsService,
       StaffReauthenticationService, FacilityStaffRolesService,

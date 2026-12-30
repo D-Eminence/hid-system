@@ -89,15 +89,12 @@ export const OWN_PASSWORD_ACCOUNT_SQL = `select account.email, account.display_n
    and account.status = 'active'
    and (account.disabled_until is null or account.disabled_until <= clock_timestamp())`;
 
-/** A successful change clears the sign-in lockout of the account's email, as a successful sign-in does. */
-export const CLEAR_LOGIN_ATTEMPTS_SQL = 'delete from auth.login_attempts where principal_hmac = $1 and pepper_version = $2';
-
 /** The answers of SX-6's refusals (docs/INTERFACE_CONTRACT.md, SX-6). */
 export const OWN_PROFILE_MESSAGES = {
   cookieRequired: 'Change your password on the Health ID website.',
   reauthenticationFailed: 'That password isn\'t right',
   reauthenticationLocked: 'Too many wrong passwords. Try again in 15 minutes.',
-  passwordTooShort: 'Use at least 12 characters.',
+  passwordTooShort: 'Use at least 8 characters.',
   passwordSame: 'Choose a new password that is different from your current one.',
   passwordNotSet: 'This account signs in with Google and has no password. Use "Forgot password" on the sign-in page to '
     + 'set one.',

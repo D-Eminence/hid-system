@@ -307,7 +307,8 @@ export interface LinkOutreachExistingPatient {
 /** A problem's details (plain values only). */
 export interface OutreachProblemDetails {
   readonly test?: OutreachSensitiveTestCode;
-  readonly field?: OutreachSensitiveTestField;
+  /** An OUTREACH_CAMPAIGN_ENDED refusal of the health checks names one of theirs, such as `pulseBpm` (§48.9). */
+  readonly field?: OutreachSensitiveTestField | Extract<keyof SaveOutreachRegistrationScreening, string>;
   readonly [key: string]: string | number | boolean | null | undefined;
 }
 

@@ -1,6 +1,7 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { AuthSessionAuditService } from '../auth/auth-session-audit.service';
 import { LocalAuthProvider } from '../auth/local-auth.provider';
+import { countedTry } from '../auth/login-attempts.service';
 import { DomainProblem } from '../common/problem';
 import type { ActorContext, HidRequest } from '../common/request-context';
 
@@ -23,19 +24,20 @@ export class StaffReauthenticationService {
     const email = actor.email;
     if (!email) throw this.failed();
     let accountId: string | undefined;
+    let refusal: unknown;
     try {
       accountId = (await this.local.authenticate(email, currentPassword, 'staff', request.correlationId)).accountId;
     } catch (error) {
       if (!(error instanceof UnauthorizedException)) throw error;
-      accountId = undefined;
+      refusal = error;
     }
     if (!accountId || accountId !== actor.accountId) {
-      await this.sessionAudit.recordLoginFailure(email, {
+      await this.sessionAudit.recordLoginFailure(email, countedTry(refusal, {
         correlationId: request.correlationId,
         actorSubject: actor.subject,
         sourceIp: request.ip,
         userAgent: request.header('user-agent'),
-      });
+      }));
       throw this.failed();
     }
   }

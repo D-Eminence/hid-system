@@ -71,6 +71,6 @@ export class VerifyProviderEnrollmentDto {
 }
 
 export class ActivateProviderEnrollmentDto {
-  @IsString() @MinLength(12) @MaxLength(256)
+  @IsString() @MinLength(8) @MaxLength(256)
   password!: string;
 }

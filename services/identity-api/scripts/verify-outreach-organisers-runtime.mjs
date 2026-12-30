@@ -176,6 +176,9 @@ try {
   await step('verify: the right code (3 arguments)', async () => {
     assert.deepEqual(await organisers.verify(cookie, sent.codes.at(-1).code, correlationId()), { verified: true });
   });
+  await step('activate: a very common password is refused and the sign-up stays good', () =>
+    refuses(organisers.activate(cookie, { termsVersion: '2026-11-01', acceptTerms: true, password: 'Password1' }, correlationId()),
+      { status: 400, code: 'PASSWORD_TOO_COMMON' }));
   await step('activate: account, group and the login\'s email', async () => {
     organiser = await organisers.activate(cookie, { termsVersion: '2026-11-01', acceptTerms: true,
       password: 'a-long-fictional-password' }, correlationId());
@@ -231,6 +234,10 @@ try {
     assert.equal(preview.groupName, 'Verifier Community Volunteers');
     assert.equal(preview.accountCase, 'new');
   });
+  await step('accept: a very common password is refused and the invitation stays good', () =>
+    refuses(invitations.acceptWithPassword({ invitationId: helperInvitation.invitationId, token: sent.invitations.at(-1).token,
+      password: 'Password1', turnstileAction: 'outreach-invitation' }, '203.0.113.20', correlationId()),
+    { status: 400, code: 'PASSWORD_TOO_COMMON' }));
   await step('accept with a password: 3 arguments, the new login\'s email', async () => {
     const accepted = await invitations.acceptWithPassword({ invitationId: helperInvitation.invitationId,
       token: sent.invitations.at(-1).token, password: 'another-long-fictional-password', turnstileAction: 'outreach-invitation' },

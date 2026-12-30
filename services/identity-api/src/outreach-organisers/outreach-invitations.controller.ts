@@ -1,15 +1,21 @@
-import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Req, Res, UnauthorizedException } from '@nestjs/common';
 import type { Response } from 'express';
+import { AuditService } from '../audit/audit.service';
 import { AuthService } from '../auth/auth.service';
+import { AuthSessionAuditService } from '../auth/auth-session-audit.service';
+import type { CredentialIdentity, LoginResult } from '../auth/auth.types';
 import type { LoginDto } from '../auth/dto/login.dto';
+import { recordRightPasswordRefused, refusedSignIn } from '../auth/refused-sign-in';
 import { setSessionCookies } from '../auth/session-cookies';
+import { sessionEventFromRequest, sessionSuccessAuditEvent } from '../auth/session-success-audit';
 import { TurnstileService } from '../auth/turnstile.service';
 import { AccountOnlyAllowed, AuditAction, AuditFailuresOnly, FacilityOptional, NoAudit, Public, RequirePermissions } from '../common/decorators';
 import { assertAccountless, assertAllowedOrigin } from '../common/public-flow-guards';
-import { type HidRequest, requireRequestContext } from '../common/request-context';
+import { DomainProblem } from '../common/problem';
+import { type DataAccessContext, type HidRequest, requireRequestContext } from '../common/request-context';
 import { getEnvironment } from '../config/environment';
 import { accountOnlyContext } from '../identity/staff-invitations-signed-in.controller';
-import { AcceptOutreachInvitationDto, CreateOutreachInvitationDto, OutreachInvitationProofDto,
+import { AcceptOutreachInvitationDto, AcceptOutreachInvitationWithLoginDto, CreateOutreachInvitationDto, OutreachInvitationProofDto,
   RemoveOutreachTeamMemberDto, SignedInOutreachInvitationDto } from './dto/outreach-organiser.dto';
 import { OutreachInvitationsService } from './outreach-invitations.service';
 
@@ -99,10 +105,16 @@ export class OutreachInvitationsPreviewController {
   }
 }
 
+/** The invitation's answers that only its own link, opened with the invited account's email, can get. */
+const OWN_INVITATION_ANSWERS: ReadonlySet<string> = new Set(['OUTREACH_INVITATION_PATIENT_LOGIN',
+  'OUTREACH_INVITATION_NOT_ELIGIBLE']);
+
 /**
- * A helper without a Health ID account accepts an outreach invitation, sets a
- * password and is signed in. Origin, the signed-in check, Turnstile (action
- * outreach-invitation, outreach. hosts only), then the command.
+ * Accepting an outreach invitation signed out. A helper without a Health ID
+ * account sets a password (accept); someone with a login gives its email and
+ * password (accept/with-login). Both are then signed in. Origin, the
+ * signed-in check, Turnstile (action outreach-invitation, outreach. hosts
+ * only), the network's window, then the password.
  */
 @Controller('identity/outreach-invitations/accept')
 @Public()
@@ -112,18 +124,15 @@ export class OutreachInvitationsPublicController {
   private readonly allowedOrigins = new Set(this.environment.CORS_ORIGINS.split(',').map((origin) => origin.trim()));
 
   constructor(private readonly invitations: OutreachInvitationsService, private readonly turnstile: TurnstileService,
-    private readonly auth: AuthService) {}
+    private readonly auth: AuthService, private readonly audit: AuditService,
+    private readonly sessionAudit: AuthSessionAuditService) {}
 
   @Post()
   @HttpCode(200)
   @AuditAction('identity.outreach-invitation.accept')
   async accept(@Body() input: AcceptOutreachInvitationDto, @Req() request: HidRequest,
     @Res({ passthrough: true }) response: Response) {
-    assertAllowedOrigin(request, this.allowedOrigins);
-    assertAccountless(request, this.environment.AUTH_COOKIE_NAME, { code: 'OUTREACH_INVITATION_REQUIRES_SIGN_OUT',
-      detail: 'You are signed in to Health ID. Accept the invitation from your account, or sign out first.' });
-    await this.turnstile.verify({ token: input.turnstileToken, action: input.turnstileAction,
-      origin: request.header('origin'), remoteIp: request.ip });
+    await this.assertPublicTry(input, request);
     const accepted = await this.invitations.acceptWithPassword(input, request.ip, request.correlationId);
     const result = await this.auth.login(
       { email: accepted.email, password: input.password } as LoginDto,
@@ -131,11 +140,92 @@ export class OutreachInvitationsPublicController {
         origin: request.header('origin') },
       'staff',
     );
+    return this.signedIn(accepted, result, response);
+  }
+
+  /**
+   * One request for someone with a login: the password, the invitation, then
+   * the session (owner decision of 30 December 2026). Staff whose work does
+   * not open outreach. (Q97) are refused at its sign-in until they are in a
+   * group; here they join first, so the session is an ordinary one that finds
+   * the new membership, and the sign-in rule itself is unchanged.
+   *
+   * The password is checked, refused and counted exactly as at POST
+   * /auth/login, and until it is right the answer says nothing about the
+   * account or the invitation, which is not touched. With the right password
+   * an invitation that cannot be accepted gives its own answer and no
+   * session, and one audit row names the account, as for a right password
+   * refused at the sign-in. If the session cannot be opened after accepting, the same
+   * request again answers 409 OUTREACH_INVITATION_ALREADY_ACCEPTED. After a 5xx an
+   * ordinary sign-in works from then on; after 403 PRODUCT_NOT_AUTHORISED (the
+   * group's place is switched off) not before the place is switched on again.
+   */
+  @Post('with-login')
+  @HttpCode(200)
+  @AuditAction('identity.outreach-invitation.accept-with-login')
+  async acceptWithLogin(@Body() input: AcceptOutreachInvitationWithLoginDto, @Req() request: HidRequest,
+    @Res({ passthrough: true }) response: Response) {
+    await this.assertPublicTry(input, request);
+    await this.invitations.chargeTry(request.ip, request.correlationId);
+    const event = sessionEventFromRequest(request);
+    const refused = (error: unknown) => refusedSignIn({ audit: this.audit, sessionAudit: this.sessionAudit },
+      error, input.email, 'staff', request);
+    let identity: CredentialIdentity;
+    let staffLogin: boolean;
+    try {
+      identity = await this.auth.checkPassword(input, event, 'staff');
+      // An account that sign-in refuses like a wrong password (no staff login) gets that answer here too, unless it
+      // holds its own invitation: any made-up link would otherwise tell that the password was right. The invitation then
+      // stays as it was too (countRefusal).
+      staffLogin = await this.auth.isStaffLogin(identity, event);
+    } catch (error) {
+      throw await refused(error);
+    }
+    let accepted: Awaited<ReturnType<OutreachInvitationsService['acceptForAccount']>>;
+    try {
+      accepted = await this.invitations.acceptForAccount(passwordCheckedContext(identity, request),
+        { invitationId: input.invitationId, token: input.token }, { countRefusal: staffLogin });
+    } catch (error) {
+      if (error instanceof DomainProblem && error.getStatus() < 500) {
+        if (!OWN_INVITATION_ANSWERS.has(error.code) && !staffLogin) {
+          throw await refused(new UnauthorizedException('Not a staff login'));
+        }
+        await recordRightPasswordRefused(this.audit, request, identity.subject, error.code);
+      }
+      throw error;
+    }
+    try {
+      const result = await this.auth.openSession(identity, input, event, 'staff');
+      await this.audit.record(sessionSuccessAuditEvent('auth.login', result.actor, request));
+      return this.signedIn(accepted, result, response);
+    } catch (error) {
+      throw await refused(error);
+    }
+  }
+
+  private async assertPublicTry(input: { turnstileToken?: string; turnstileAction: 'outreach-invitation' },
+    request: HidRequest): Promise<void> {
+    assertAllowedOrigin(request, this.allowedOrigins);
+    assertAccountless(request, this.environment.AUTH_COOKIE_NAME, { code: 'OUTREACH_INVITATION_REQUIRES_SIGN_OUT',
+      detail: 'You are signed in to Health ID. Accept the invitation from your account, or sign out first.' });
+    await this.turnstile.verify({ token: input.turnstileToken, action: input.turnstileAction,
+      origin: request.header('origin'), remoteIp: request.ip });
+  }
+
+  private signedIn(accepted: { facilityId: string | null; membershipId: string | null; roleCode: string },
+    result: LoginResult, response: Response) {
     setSessionCookies(response, result, this.environment);
     response.setHeader('x-csrf-token', result.csrfToken);
     return { accepted: true as const, facilityId: accepted.facilityId, membershipId: accepted.membershipId,
       roleCode: accepted.roleCode, actor: result.actor, expiresAt: result.expiresAt.toISOString() };
   }
+}
+
+/** The account whose password was just checked, as accountOnlyContext gives a signed-in one: no facility, no role. */
+function passwordCheckedContext(identity: CredentialIdentity, request: HidRequest): DataAccessContext {
+  return { correlationId: request.correlationId, facilityId: '', membershipId: '', purposeOfUse: 'healthcare-operations',
+    actor: { kind: 'staff', id: identity.subject, subject: identity.subject, accountId: identity.accountId ?? '',
+      roles: [], permissions: [], facilityIds: [], facilities: [], authenticationMethod: 'local' } };
 }
 
 /**
