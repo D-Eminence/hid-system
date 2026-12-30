@@ -26,7 +26,10 @@
 //      community health worker;
 //   7. both constants the other way;
 //   8. a closed campaign opened again or its end date moved (no route does it);
-//   9. a campaign row the session cannot lock is never read as still running.
+//   9. correcting a registration's age (0180, §48.10): who may, after the end,
+//      under 18, and two corrections, a closing, a Health ID or a removal at
+//      the same moment;
+//  10. a campaign row the session cannot lock is never read as still running.
 //
 // Usage (HID_REHEARSAL_ADMIN_URL: a superuser of a disposable local
 // PostgreSQL 16 with pgvector, on 127.0.0.1, ::1 or localhost):
@@ -198,6 +201,7 @@ try {
   const { AuditService } = load('audit/audit.service.ts');
   const { OutreachService } = load('outreach/outreach.service.ts');
   const { SensitiveTestsService } = load('outreach/sensitive-tests.service.ts');
+  const { CorrectRegistrationAgeDto } = load('outreach/dto/correct-registration-age.dto.ts');
   const { SaveRegistrationScreeningDto } = load('outreach/dto/registration-screening.dto.ts');
   const { SaveRegistrationSensitiveTestsDto } = load('outreach/dto/registration-sensitive-tests.dto.ts');
   const { LATE_FIRST_VALUES_ACCEPTED, CAMPAIGN_WRITERS_MAY_CORRECT } = load('outreach/ended-campaign.ts');
@@ -685,8 +689,172 @@ try {
       'update outreach.campaigns set status = \'closed\', row_version = row_version + 1 where id = $1', [main.id])), { code: '42501' });
   });
 
-  // --------------------------------------------------------- 9. no lock row --
-  say('-- 9. A campaign row the session cannot lock');
+  // ---------------------------------------------------------------- 9. age --
+  say('-- 9. Correcting the age of a registration');
+  const correct = (who, caseId, from, to, { guardianName, on = live, key = newKey() } = {}) => on.outreach.correctAge(caseId,
+    body(CorrectRegistrationAgeDto, { ageYears: to, expectedAgeYears: from, ...(guardianName ? { guardianName } : {}) }), key, as(who));
+  /** The registration, its corrections and its age audit rows. */
+  const kept = async (caseId) => ({
+    row: (await db.query('select * from outreach.registration_cases where id = $1', [caseId])).rows[0],
+    corrections: (await db.query(`select registration_version::int as version, previous_age_years as before, new_age_years as after,
+      guardian_name as guardian, corrected_by_membership_id as who from outreach.registration_age_corrections
+      where registration_case_id = $1 order by 1`, [caseId])).rows,
+    audits: Number((await db.query(`select count(*) as rows from audit.events where resource_id = $1
+      and action = 'outreach.registration-case.age-corrected'`, [caseId])).rows[0].rows) });
+  const ageUnchanged = async (caseId, work) => {
+    const before = await kept(caseId);
+    const answer = await work();
+    assert.deepEqual(await kept(caseId), before, 'something was written');
+    return answer;
+  };
+  const CHANGED = { status: 409, code: 'OUTREACH_AGE_CHANGED' };
+  const aged = await campaignOf('organiser', ['volunteer', 'volunteer-two']);
+  const person = await register('volunteer', aged);
+  await step('age: a volunteer corrects it; only the age, the version and the time of the registration change, and it is kept who did', async () => {
+    const before = await kept(person);
+    const key = newKey();
+    const answer = await correct('volunteer-two', person, 34, 63, { key });
+    assert.deepEqual([answer.id, answer.ageYears, answer.rowVersion, answer.fullName], [person, 63, 2, 'Ngozi Fictional']);
+    const after = await kept(person);
+    assert.deepEqual({ ...after.row, age_years: 34, row_version: before.row.row_version, updated_at: before.row.updated_at }, before.row);
+    assert.deepEqual(after.corrections, [{ version: 2, before: 34, after: 63, guardian: null, who: people['volunteer-two'].membership }]);
+    assert.equal(after.audits, 1);
+    assert.equal((await ageUnchanged(person, () => correct('volunteer-two', person, 34, 63, { key }))).ageYears, 63);
+    await ageUnchanged(person, () => refused(correct('volunteer-two', person, 34, 64, { key }), { status: 409, code: 'IDEMPOTENCY_CONFLICT' }));
+  });
+  await step('age: the same age again writes nothing; over an age somebody changed meanwhile it is refused with the saved one', async () => {
+    assert.equal((await ageUnchanged(person, () => correct('volunteer', person, 34, 63))).ageYears, 63);
+    const error = await ageUnchanged(person, () => refused(correct('volunteer', person, 34, 43), CHANGED));
+    assert.deepEqual(error.problemOptions.details, { ageYears: 63 });
+  });
+  await step('age: a person outside the campaign or the group finds no registration (404)', async () => {
+    const campaign = await campaignOf('nurse', []);
+    const inside = await register('nurse', campaign);
+    const missing = { status: 404, code: 'OUTREACH_REGISTRATION_NOT_FOUND' };
+    await ageUnchanged(inside, () => refused(correct('clinician', inside, 34, 35), missing));
+    await ageUnchanged(person, () => refused(correct('nurse', person, 63, 64), missing));
+  });
+  await step('age: to under 18 needs the parent\'s or guardian\'s name at a group and for a consent record; a second correction below 18 does not', async () => {
+    const child = await register('volunteer', aged);
+    const needed = { status: 422, code: 'OUTREACH_GUARDIAN_REQUIRED' };
+    await ageUnchanged(child, () => refused(correct('volunteer', child, 34, 4), needed));
+    assert.equal((await correct('volunteer', child, 34, 4, { guardianName: ' Bisi   Fictional ' })).ageYears, 4);
+    assert.equal((await correct('volunteer', child, 4, 14)).ageYears, 14);
+    assert.deepEqual((await kept(child)).corrections.map(({ guardian }) => guardian), ['Bisi Fictional', null]);
+    const field = await register('community_health_worker', null);
+    await ageUnchanged(field, () => refused(correct('community_health_worker', field, 34, 4), needed));
+  });
+  await step('age: after the end a volunteer changes nothing (the same age is still answered), and the organiser corrects', async () => {
+    const campaign = await campaignOf('organiser', ['volunteer']);
+    const caseId = await register('volunteer', campaign);
+    await close(campaign);
+    const error = await ageUnchanged(caseId, () => refused(correct('volunteer', caseId, 34, 63), ENDED));
+    assert.equal(error.message, 'This campaign is closed, so the saved age was not changed.');
+    assert.equal((await ageUnchanged(caseId, () => correct('volunteer', caseId, 20, 34))).ageYears, 34);
+    assert.equal((await correct('organiser', caseId, 34, 63)).ageYears, 63);
+  });
+  await step('age: a closing waits for a correction, and a correction that waited for a closing is refused', async () => {
+    const campaign = await campaignOf('organiser', ['volunteer']);
+    const [first, second] = [await register('volunteer', campaign), await register('volunteer', campaign)];
+    const before = held();
+    const correcting = correct('volunteer', first, 34, 63, { on: services(null, before.auditor) });
+    await before.written;
+    const waiting = pool.withTransaction(as('organiser'), (client) => client.query(
+      'select 1 from outreach.campaigns where id = $1 for update', [campaign.id]));
+    await lockWaits().finally(before.release);
+    assert.equal((await correcting).ageYears, 63);
+    await waiting;
+    const after = held();
+    const closing = close(campaign, services(null, after.auditor));
+    await after.written;
+    const late = ageUnchanged(second, () => refused(correct('volunteer', second, 34, 63), ENDED));
+    await lockWaits().finally(after.release);
+    await closing;
+    await late;
+  });
+  await step('age: two people correcting the same age at the same moment: one is kept, the other is told the saved one', async () => {
+    const caseId = await register('volunteer', aged);
+    const hold = held();
+    const first = correct('volunteer', caseId, 34, 63, { on: services(null, hold.auditor) });
+    await hold.written;
+    const second = refused(correct('volunteer-two', caseId, 34, 36), CHANGED);
+    const same = correct('volunteer-two', caseId, 34, 63);
+    await lockWaits().finally(hold.release);
+    assert.equal((await first).ageYears, 63);
+    assert.deepEqual((await second).problemOptions.details, { ageYears: 63 });
+    assert.equal((await same).ageYears, 63);
+    assert.equal((await kept(caseId)).corrections.length, 1);
+  });
+  /** Identity's own command, as its runtime role in the volunteer's session: a Health ID for a person with no contact. */
+  const makeHealthId = async (caseId, beforeCommit = async () => undefined) => {
+    const client = await db.connect();
+    const { site, membership, subject } = people.volunteer;
+    try {
+      await client.query('begin');
+      await client.query('set local role hid_identity_api_runtime');
+      await client.query(`select set_config('app.actor_subject', $1, true), set_config('app.facility_id', $2, true),
+        set_config('app.membership_id', $3, true), set_config('app.purpose_of_use', 'direct-care', true),
+        set_config('app.correlation_id', 'age-rehearsal-health-id', true)`, [subject, site.facility, membership]);
+      const letters = [...randomBytes(8)].map((byte) => 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[byte % 31]).join('');
+      await client.query(`select * from identity.outreach_health_id_create_unclaimed($1, $2, null, null, null, $3, 'claim-v1', 'otp-v1')`,
+        [caseId, `HID-${letters}`, randomBytes(32).toString('hex')]);
+      await beforeCommit();
+      await client.query('commit');
+    } catch (error) {
+      await client.query('rollback');
+      throw error;
+    } finally { client.release(); }
+  };
+  await step('age: not to under 18 once a Health ID was made, also when it is being made at the same moment; to another adult age yes', async () => {
+    const caseId = await register('volunteer', aged);
+    let release;
+    const hold = new Promise((settle) => { release = settle; });
+    let reached;
+    const made = new Promise((settle) => { reached = settle; });
+    const making = makeHealthId(caseId, async () => { reached(); await hold; });
+    await Promise.race([made, making]);
+    const exists = { status: 409, code: 'OUTREACH_AGE_HEALTH_ID_EXISTS' };
+    const late = refused(correct('volunteer', caseId, 34, 13, { guardianName: 'Bisi Fictional' }), exists);
+    await lockWaits().finally(release);
+    await making;
+    await late;
+    await ageUnchanged(caseId, () => refused(correct('organiser', caseId, 34, 13, { guardianName: 'Bisi Fictional' }), exists));
+    assert.equal((await correct('volunteer', caseId, 34, 43)).healthIdStatus, 'unclaimed');
+  });
+  await step('age: a Health ID that waited for a correction to under 18 is not made', async () => {
+    const caseId = await register('volunteer', aged);
+    const hold = held();
+    const correcting = correct('volunteer', caseId, 34, 13, { guardianName: 'Bisi Fictional', on: services(null, hold.auditor) });
+    await hold.written;
+    const making = makeHealthId(caseId).then(() => 'made', (error) => error.message);
+    await pause(300);
+    hold.release();
+    assert.equal((await correcting).ageYears, 13);
+    assert.equal(await making, 'OUTREACH_HEALTH_ID_UNDER_18');
+  });
+  await step('age: a removed registration takes no correction, and the guardian\'s name is gone from the ones it had', async () => {
+    const caseId = await register('volunteer', aged);
+    await correct('volunteer', caseId, 34, 4, { guardianName: 'Bisi Fictional' });
+    const client = await db.connect();
+    try {
+      await client.query('begin');
+      await client.query(`set local role ${migrator}`);
+      await client.query('select set_config(\'app.correlation_id\', \'age-rehearsal-redaction\', true)');
+      await client.query('select outreach.begin_privileged_run(\'retention\')');
+      const { rows } = await client.query('select outreach.redact_registration_case($1, \'retention\', \'The time to keep it has passed\', null) as done', [caseId]);
+      await client.query('select outreach.end_privileged_run()');
+      await client.query('commit');
+      assert.equal(rows[0].done, true);
+    } catch (error) {
+      await client.query('rollback');
+      throw error;
+    } finally { client.release(); }
+    assert.deepEqual((await kept(caseId)).corrections.map(({ before, after, guardian }) => [before, after, guardian]), [[34, 4, '[redacted]']]);
+    await ageUnchanged(caseId, () => refused(correct('volunteer', caseId, 4, 5), { status: 409, code: 'OUTREACH_REGISTRATION_REDACTED' }));
+  });
+
+  // -------------------------------------------------------- 10. no lock row --
+  say('-- 10. A campaign row the session cannot lock');
   await step('no lock row: a save over something saved is refused (403) and nothing is written, never read as still running', async () => {
     const campaign = await campaignOf('organiser', ['volunteer']);
     const caseId = await register('volunteer', campaign);

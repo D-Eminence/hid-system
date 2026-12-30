@@ -72,11 +72,17 @@ Exclude<CampaignEnd, null> {
  * know it stops sending and keeps what was typed, where a code it knows could make it send again for ever or say
  * something else (§48.9). details name the field (and the test), never a value.
  */
-function refused(end: Exclude<CampaignEnd, null>, what: 'saved' | 'new', details: Record<string, string>): DomainProblem {
+function refused(end: Exclude<CampaignEnd, null>, what: 'saved' | 'new' | 'age', details: Record<string, string>): DomainProblem {
   const ended = end === 'closed' ? 'This campaign is closed' : 'This campaign has ended';
-  return new DomainProblem(409, 'OUTREACH_CAMPAIGN_ENDED', what === 'saved'
-    ? `${ended}, so the saved result was not changed.` : `${ended}, so a new result cannot be added.`,
+  return new DomainProblem(409, 'OUTREACH_CAMPAIGN_ENDED', what === 'new'
+    ? `${ended}, so a new result cannot be added.`
+    : `${ended}, so the saved ${what === 'age' ? 'age' : 'result'} was not changed.`,
   undefined, { details });
+}
+
+/** A correction of the registration's age after the end (0180): the saved age stays, under the same rule as a result. */
+export function savedAgeKept(end: Exclude<CampaignEnd, null>): DomainProblem {
+  return refused(end, 'age', { field: 'ageYears' });
 }
 
 /** Follow-up in the health checks: may be filled in and corrected after the end, not emptied or turned from yes to no. */

@@ -211,6 +211,8 @@ const acceptedMigrations = new Map([
   ['0178_outreach_volunteers_join_campaigns.sql', 'cf99858f5998cb7724d276f87c42bf9da6d90a3689fe33adc042e2209f92daf0'],
   // An outreach organiser ends a volunteer's access, unsigned.
   ['0179_outreach_team_member_removal.sql', 'af82693d66e5f02ff735bf8c177d365f5d564918251ea1aaaabaf5292922435a'],
+  // The age on an outreach registration can be corrected, unsigned.
+  ['0180_outreach_age_correction.sql', 'ff5661b6d3c608f1b4dbeb200964ded0ca1cbb1d54e6094002972103f61f13a2'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

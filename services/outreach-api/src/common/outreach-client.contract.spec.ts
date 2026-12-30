@@ -35,6 +35,27 @@ describe('OutreachApiClient transport contract', () => {
     }
   });
 
+  it('corrects an age with PATCH, once more after a transient error, and names the saved age of a refusal', async () => {
+    const id = '123e4567-e89b-42d3-a456-426614174004';
+    const problem = { 'content-type': 'application/problem+json' };
+    const fetchMock = jest.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ detail: 'temporarily unavailable' }), { status: 503, headers: problem }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ code: 'OUTREACH_AGE_CHANGED', details: { ageYears: 36 } }),
+        { status: 409, headers: problem }));
+    global.fetch = fetchMock;
+    const client = new OutreachApiClient({ baseUrl: 'https://outreach.test' });
+    const error = await client.correctRegistrationAge(id, { ageYears: 63, expectedAgeYears: 20 }, context, 'outreach-client-age-1234')
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(OutreachApiProblem);
+    expect(error).toMatchObject({ status: 409, code: 'OUTREACH_AGE_CHANGED', details: { ageYears: 36 } });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    for (const [url, init] of fetchMock.mock.calls as [string | URL, RequestInit][]) {
+      expect(String(url)).toBe(`https://outreach.test/api/v1/outreach/registration-cases/${id}/age`);
+      expect(init).toMatchObject({ method: 'PATCH', body: JSON.stringify({ ageYears: 63, expectedAgeYears: 20 }),
+        headers: { 'idempotency-key': 'outreach-client-age-1234' } });
+    }
+  });
+
   it('does not retry a version conflict', async () => {
     const payload = { code: 'VERSION_CONFLICT', detail: 'Reload before reconciling' };
     const fetchMock = jest.fn().mockResolvedValue(new Response(JSON.stringify(payload),
