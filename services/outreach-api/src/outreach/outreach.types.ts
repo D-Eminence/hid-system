@@ -24,9 +24,10 @@ export interface OutreachRegistrationCase {
   healthIdCreatedByOutreach: boolean;
   /**
    * How it was created (0120): 'verified' (the person proved an email, 0119),
-   * 'unclaimed' (no contact; nobody can sign in until it is claimed), or null.
+   * 'unclaimed' (no contact; nobody can sign in until it is claimed), 'made'
+   * (no contact and no claim code, for a person under 18; 0181), or null.
    */
-  healthIdStatus: 'verified' | 'unclaimed' | null;
+  healthIdStatus: 'verified' | 'unclaimed' | 'made' | null;
   rowVersion: number;
   createdAt: string;
   updatedAt: string;

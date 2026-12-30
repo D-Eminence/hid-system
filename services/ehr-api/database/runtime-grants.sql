@@ -1718,6 +1718,16 @@ revoke all on identity.outreach_health_id_claims from public;
 revoke all on function identity.outreach_health_id_scrub_claims(integer),
   identity.outreach_health_id_claim_redacted_case() from public;
 
+-- Health IDs made at outreach for people under 18 (0181), as that migration
+-- grants them: the Identity runtime's creation, and the recorded age for the
+-- hospital's view that is still to come. The table of recorded ages and the two
+-- trigger functions are granted to no role.
+grant execute on function identity.outreach_health_id_create_under_18(uuid,text), identity.outreach_recorded_age(uuid)
+  to hid_identity_runtime, hid_schema_test_runtime;
+revoke all on identity.outreach_health_id_ages from public;
+revoke all on function identity.outreach_health_id_age_corrected(), identity.outreach_health_id_age_redacted_case()
+  from public;
+
 -- Sealed QA tenant (0123): identity.patients' registration read calls the two QA member helpers as the reader, so
 -- those two go to the Identity runtime and the schema test runtime (the emergency-contact check Identity asks is
 -- 0098's, already granted above). Nothing to the EHR, Lab, Pharmacy or Notification runtimes; no grant on

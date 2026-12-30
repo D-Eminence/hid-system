@@ -221,16 +221,19 @@ export class OutreachService {
 
   /**
    * A hint, never a refusal (field critique): another registration in the
-   * same campaign has the same phone, or the same name and age. Read as the
-   * caller, so it sees only what the caller may see.
+   * same campaign has the same phone, or the same name and age. The phone of
+   * a person under 18 is not compared, on either side: it is usually the
+   * parent's, shared by brothers and sisters. Read as the caller, so it sees
+   * only what the caller may see.
    */
   private async possibleDuplicate(client: PoolClient, row: RegistrationRow): Promise<boolean> {
     const result = await client.query<{ found: boolean }>(`select exists (
         select 1 from outreach.registration_cases other
          where other.campaign_id=$1 and other.facility_id=$2 and other.id<>$3
-           and ((other.phone is not null and other.phone=$4)
+           and ((other.phone is not null and other.phone=$4 and other.age_years>=18)
              or (lower(btrim(other.full_name))=lower(btrim($5)) and other.age_years=$6))
-      ) as found`, [row.campaign_id, row.facility_id, row.id, row.phone, row.full_name, row.age_years]);
+      ) as found`, [row.campaign_id, row.facility_id, row.id, row.age_years < 18 ? null : row.phone,
+      row.full_name, row.age_years]);
     return result.rows[0]?.found === true;
   }
 
@@ -779,7 +782,8 @@ export class OutreachService {
   /**
    * No contact at all (0120): Identity creates the Health ID with no account
    * and a one-time claim code; 201 { healthId, claimCode, claimExpiresAt,
-   * registration }. The claim code passes through and is never stored,
+   * registration }. For a person under 18 there is no claim code: both are
+   * null (0181). The claim code passes through and is never stored,
    * logged or audited here. A second call finds the Health ID created and
    * Identity answers 409 OUTREACH_HEALTH_ID_ALREADY_CREATED with it only.
    *
@@ -809,7 +813,7 @@ export class OutreachService {
         correlationId: context.correlationId,
         exceptionType: error instanceof Error ? error.constructor.name : 'UnknownException' });
       registration = { ...before, healthId: created.healthId, healthIdCreatedByOutreach: true,
-        healthIdStatus: 'unclaimed' };
+        healthIdStatus: created.claimCode === null ? 'made' : 'unclaimed' };
     }
     return { healthId: created.healthId, claimCode: created.claimCode, claimExpiresAt: created.claimExpiresAt,
       registration };

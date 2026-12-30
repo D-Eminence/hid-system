@@ -22,8 +22,8 @@ export interface OutreachClientOptions {
  */
 export const OUTREACH_HEALTH_ID_CREATE_UNVERIFIED_BROWSER_TIMEOUT_MS = 45_000;
 
-/** How a Health ID created at outreach was created (0120). */
-export type OutreachHealthIdStatus = 'verified' | 'unclaimed';
+/** How a Health ID created at outreach was created (0120; 'made', for a person under 18, since 0181). */
+export type OutreachHealthIdStatus = 'verified' | 'unclaimed' | 'made';
 
 export interface OutreachRegistrationCase {
   id: string;
@@ -50,7 +50,8 @@ export interface OutreachRegistrationCase {
   /**
    * How that Health ID was created (0120): 'verified' (the person proved an
    * email; 0119), 'unclaimed' (no contact; nobody can sign in until it is
-   * claimed), or null when there is none; absent before 0120.
+   * claimed), 'made' (no contact and no claim code, for a person under 18;
+   * 0181), or null when there is none; absent before 0120.
    */
   healthIdStatus?: OutreachHealthIdStatus | null;
   rowVersion: number;
@@ -79,12 +80,13 @@ export interface OutreachHealthIdCreated {
 /**
  * 201 from POST .../health-id/create-unverified (0120): a Health ID with no
  * account and its one-time claim code. The claim code is answered only here,
- * once: print it on the person's slip. Never store or log it.
+ * once: print it on the person's slip. Never store or log it. For a person
+ * under 18 there is no claim code: both are null (0181).
  */
 export interface OutreachHealthIdCreatedUnverified {
   healthId: string;
-  claimCode: string;
-  claimExpiresAt: string;
+  claimCode: string | null;
+  claimExpiresAt: string | null;
   registration: OutreachRegistrationCase;
 }
 

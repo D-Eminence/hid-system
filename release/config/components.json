@@ -95,8 +95,8 @@
   ],
   "migration": {
     "first": "0001",
-    "last": "0180",
-    "count": 181,
+    "last": "0181",
+    "count": 182,
     "files": [
       {
         "name": "0001_platform_and_migration_control.sql",
@@ -821,6 +821,10 @@
       {
         "name": "0180_outreach_age_correction.sql",
         "sha256": "ff5661b6d3c608f1b4dbeb200964ded0ca1cbb1d54e6094002972103f61f13a2"
+      },
+      {
+        "name": "0181_outreach_health_id_under_18.sql",
+        "sha256": "d03fdbdd24c4cf6bb64eb4b0106a592b42bf590ae622be6f5c5038ea8b10d24d"
       }
     ]
   },

@@ -4553,7 +4553,7 @@ No new route. The role uses existing ones:
 The owner answered the design note's five questions with "CHW defaults yes". Each stands as built:
 
 1. No registration number is recorded.
-2. Export stays open to the role, as it is to volunteers.
+2. Export stays open to the role, as it is to volunteers. Replaced by the owner on 30 December 2026: only the outreach group's organiser and a hospital's administrators are offered Export.
 3. At a hospital the role sees every campaign at its facility and the facility's registrations with no campaign. The owner, acting for the DPO, accepted this.
 4. A clinical or front desk member who is also a community health worker is refused on `outreach.` (no gate change).
 5. At a governed hospital, support adds the role to existing memberships only.

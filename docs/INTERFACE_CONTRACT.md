@@ -5596,7 +5596,7 @@ it answers the registration as it is now.
 | the saved age is neither `expectedAgeYears` nor `ageYears` | 409 `OUTREACH_AGE_CHANGED`; `details.ageYears` is the saved age |
 | the campaign has ended and the caller has no `outreach.campaign.write` (48.9, the same rule) | 409 `OUTREACH_CAMPAIGN_ENDED`; `details.field` is `ageYears` |
 | from 18 or over to under 18 without `guardianName`, at an outreach group, or for a registration with a consent record (a community health worker's) | 422 `OUTREACH_GUARDIAN_REQUIRED` |
-| to under 18 when a Health ID was made from this registration (§49, §50) | 409 `OUTREACH_AGE_HEALTH_ID_EXISTS` |
+| from 18 or over to under 18 when a Health ID was made from this registration by email (§49), or without one and claimed since (50.4) | 409 `OUTREACH_AGE_HEALTH_ID_EXISTS`: "This person has their own sign-in for their Health ID, so the age can't be changed to under 18 here. The age was not changed. Contact Health ID support." |
 | the registration was removed (its details redacted) | 409 `OUTREACH_REGISTRATION_REDACTED` |
 | the key belongs to another request | 409 `IDEMPOTENCY_CONFLICT` |
 | the caller cannot see the registration | 404 `OUTREACH_REGISTRATION_NOT_FOUND` |
@@ -5615,7 +5615,9 @@ database's own (Health ID, guardian, paused).
 - The database makes the correction from that row, so an age cannot change without one, and every other overwrite of a
   registration is refused as before.
 - What reads the age reads the corrected one: the list, the exports, the hint of a possible duplicate, the "Follow-up
-  needed" list and the under-18 check of a Health ID. A code already sent for a person who turns out to be under 18
+  needed" list and the under-18 check of a Health ID. Any other correction after a Health ID was made keeps the same
+  Health ID and changes the age recorded with it (50.5). Before 0181 every correction to under 18 was refused once
+  there was a Health ID. A code already sent for a person who turns out to be under 18
   creates nothing (`OUTREACH_HEALTH_ID_UNDER_18`). A sensitive result saved earlier stays as it is.
 
 Client: `correctRegistrationAge(caseId, input, context, idempotencyKey)`. An API before this answers 404.
@@ -5627,7 +5629,10 @@ Runtime proof: `scripts/rehearse-outreach-ended-campaign.mjs`, step 9.
 `POST /outreach/registration-cases/exports`, permission `outreach.registration.read`,
 body `{ "format": "csv" | "pdf" | "docx" | "xlsx", "count": 0-100000, "campaignId"?: uuid }`,
 answers 204. The website builds the CSV, PDF, Word or Excel file itself from the
-list and case reads and then calls this once per export. It writes one audit row,
+list and case reads and then calls this once per export. Since 30 December 2026 it offers
+Export only to an outreach group's organiser (`outreach_organiser`) and to a hospital's
+administrators (`org_admin`, `org_admin_awaiting_review`, `admin`), as the owner decided. This
+route still answers every reader, so that an export from an older page is recorded. It writes one audit row,
 `outreach.registration.exported` (resource type `outreach-registration-export`,
 the campaign as the resource when given), with `{ format, count, campaignId }` only,
 never a registration's contents. A campaign that is not this facility's, or that the
@@ -5700,7 +5705,7 @@ only after the person proves it. The email
 | 404 | `OUTREACH_REGISTRATION_NOT_FOUND` | not visible to this session |
 | 409 | `OUTREACH_REGISTRATION_REDACTED` | the registration's details were removed |
 | 409 | `OUTREACH_HEALTH_ID_ALREADY_CREATED` | a Health ID exists for it; the body carries `"healthId": "HID-..."` and the same in `"details": { "healthId": "HID-..." }` |
-| 422 | `OUTREACH_HEALTH_ID_UNDER_18` | "Health IDs for under-18s can't be created at outreach yet. A parent or guardian can do it later in the app." |
+| 422 | `OUTREACH_HEALTH_ID_UNDER_18` | "A Health ID for a person under 18 is made without an email." (50.5; before 0181's services: "Health IDs for under-18s can't be created at outreach yet. A parent or guardian can do it later in the app.") |
 | 422 | `OUTREACH_HEALTH_ID_PHONE_INVALID` | the registration has a phone that is not a valid number (a phone is optional and is never stored on the Health ID) |
 | 422 | `OUTREACH_HEALTH_ID_EMAIL_INVALID` | missing or not an email (max 254) |
 | 403 | `OUTREACH_HEALTH_ID_NOT_AVAILABLE` | not an outreach group, or a sealed demo/QA one |
@@ -5797,7 +5802,8 @@ answers the `201` even if its request-level audit row cannot be written afterwar
 wrote the creation's own audit row in the same transaction).
 
 The guards are 0119's: campaign membership, not redacted, not a sealed demo or QA group, not suspended,
-18 or over, one Health ID per registration.
+one Health ID per registration. For a person under 18 this route answers as 50.5 says; the rest of 50.1 is about a
+person of 18 or over.
 
 **Where the phone lives.** The registration's phone is unproven, so it is **not** put on the patient: it
 is kept (encrypted, with its lookup HMAC and key version) on the Health ID's claim row,
@@ -5821,7 +5827,8 @@ a redaction that ran while the claim was still being created. The Health ID and 
 | 409 | `OUTREACH_REGISTRATION_REDACTED` | the registration's details were removed |
 | 409 | `OUTREACH_HEALTH_ID_ALREADY_CREATED` | a Health ID exists for it (also a retry of this call); the body carries `"healthId": "HID-..."` only |
 | 409 | `OUTREACH_HEALTH_ID_PHONE_TAKEN` | the phone is on a real patient: "This phone number already has a Health ID. Ask them to sign in with it." |
-| 422 | `OUTREACH_HEALTH_ID_UNDER_18` | as in 49.1 |
+| 422 | `OUTREACH_GUARDIAN_REQUIRED` | under 18, and the registration names no parent or guardian (50.5) |
+| 422 | `OUTREACH_HEALTH_ID_UNDER_18` | only from services before 0181's, for anyone under 18 |
 | 422 | `OUTREACH_HEALTH_ID_PHONE_INVALID` | the registration has a phone that is not a valid number |
 | 422 | `OUTREACH_HEALTH_ID_NAME_INVALID` | the registration's name has nothing printable: "The person's name on this registration can't be used for a Health ID. Check the name and register them again." |
 | 429 | `OUTREACH_HEALTH_ID_TOO_MANY_CREATIONS` | "Too many Health IDs created in a short time. Try again in *N* minutes." (*N* from the real wait; refused tries count, so it can be most of the hour); `Retry-After` |
@@ -5832,8 +5839,9 @@ a redaction that ran while the claim was still being created. The Health ID and 
 ### 50.2. Registration reads
 
 `GET /api/v1/outreach/registration-cases/:caseId` and the list add, beside `healthId` and
-`healthIdCreatedByOutreach`, `"healthIdStatus": "verified" | "unclaimed" | null`: `verified` for a Health
-ID created after the person proved an email (§49), `unclaimed` for one created here, `null` when none was
+`healthIdCreatedByOutreach`, `"healthIdStatus": "verified" | "unclaimed" | "made" | null`: `verified` for a Health
+ID created after the person proved an email (§49), `unclaimed` for one created here with a claim code, `made` for one
+created here without a claim code, for a person under 18 (50.5), `null` when none was
 created. It says how the Health ID was created (`created_via`); the claim flow (50.4) will decide whether a
 claimed one reads differently. Read, as before, with
 `identity.outreach_registration_health_ids_for`, which now also answers `created_via`.
@@ -5842,7 +5850,8 @@ claimed one reads differently. Read, as before, with
 
 `POST /api/v1/identity/outreach/health-id/create-unclaimed` body `{ caseId }`, authenticated as 49.4's
 routes (the Outreach workload plus the volunteer's forwarded sign-in; not a delegated-browser route), in
-the volunteer's own session; no `Idempotency-Key`. `201 { healthId, claimCode, claimExpiresAt }`
+the volunteer's own session; no `Idempotency-Key`. `201 { healthId, claimCode, claimExpiresAt }`, the last two null
+together for a person under 18 (50.5)
 (`Cache-Control: no-store`); refusals as 50.1. Identity generates the Health ID (another is drawn on a
 clash) and the claim code (`crypto.randomInt`), and stores `HMAC-SHA256`, keyed with the key of 0119's
 code verifier, the OTP key (no new secret), of `outreach-claim-code` US `v1` US *Health ID* US *code*
@@ -5864,7 +5873,8 @@ claim codes made there.
 
 **Counts for the platform admin.** `GET /api/v1/admin/overview` (permission `platform.admin.access`) adds
 `outreachHealthIds: { createdAtOutreach, createdWithEmail, createdUnclaimed, unclaimedNotYetClaimed,
-possibleDuplicates }` (numbers; counts only, from `identity.outreach_health_id_counts()`, which itself
+possibleDuplicates }` (numbers; `unclaimedNotYetClaimed` counts only Health IDs with a claim code, so none of 50.5's;
+counts only, from `identity.outreach_health_id_counts()`, which itself
 refuses `42501 PLATFORM_ADMIN_REQUIRED` unless the session account holds `platform.admin.access`), or
 `null` on a database before 0120.
 
@@ -5875,10 +5885,66 @@ refuses `42501 PLATFORM_ADMIN_REQUIRED` unless the session account holds `platfo
   A claim code works for **180 days** and allows **5** wrong tries; after either it is spent. Until it is
   claimed nobody can sign in. The phone kept on the claim row is moved onto the patient then, **only if
   it is still free** (no real patient has it by then).
+- **The claim must refuse while the registration's age is under 18**, checked under the Health ID lock
+  (`outreach-health-id:<registration>`). Correcting an age to under 18 does not cancel a claim code (48.10, 50.5), so
+  the code is still valid on paper; and it works again when the age is corrected back.
+- **The claim must also have a way for a person of 18 or over whose Health ID was made under 18**, and give them a code
+  once: they never had one. That is somebody whose age was typed wrong and corrected, or who has turned 18 since.
 - **Possible duplicates** (a phone already on another unclaimed Health ID's live claim; or no phone and an
   active patient with the same name and sex) are flagged
   `possible_duplicate` and counted (`possibleDuplicates`) for review later; nothing is merged or refused
   automatically.
+
+### 50.5. A person under 18 (0181)
+
+The same route, permission, body and `Idempotency-Key` as 50.1 make a Health ID for a person under 18. There is no new
+route and nothing more to tick or agree to: the parent's or guardian's name kept at registration (or with a
+correction of the age, 48.10) is what is asked for.
+
+`201 { "healthId": "HID-XXXXXX", "claimCode": null, "claimExpiresAt": null, "registration": <with "healthIdStatus": "made"> }`
+
+- **No claim code exists**, and no claim row is written. Nobody can sign in to the Health ID, and there is nothing to
+  print but the Health ID itself. A repeat after a lost answer is 409 `OUTREACH_HEALTH_ID_ALREADY_CREATED` with
+  `healthId`, as in 50.1, and nothing is lost with it.
+- **The phone** on the registration is usually the parent's. It is not compared with anybody's and not stored on the
+  Health ID, so brothers and sisters on one phone each get their own, also when the parent has one with that phone. A
+  phone that is no number stops nothing here.
+- **A possible duplicate** is marked when an active patient has the same name and sex, and never refused. The hint a
+  registration answers (`possibleDuplicate`) doesn't compare the phone of a person under 18 either, on either side: only
+  the name and age.
+- Without a parent's or guardian's name: 422 `OUTREACH_GUARDIAN_REQUIRED`, "This registration has no parent's or
+  guardian's name, so a Health ID can't be created for a person under 18." Registration asks for the name of everyone
+  under 18, so this is only an older or changed registration.
+- The other refusals are 50.1's, without `OUTREACH_HEALTH_ID_PHONE_TAKEN` and `OUTREACH_HEALTH_ID_PHONE_INVALID`. The
+  hourly limit is one for both.
+- **The way by email (§49) refuses everyone under 18**, `OUTREACH_HEALTH_ID_UNDER_18`, at its start and at the code.
+- Whether a person is under 18 is the registration's age as last corrected, read in the transaction that makes the
+  Health ID. A correction at the same moment waits for it, or is waited for.
+- A page of this release on services before 0181's gets 422 `OUTREACH_HEALTH_ID_UNDER_18` from this route.
+
+**After a correction of the age (48.10)** the Health ID stays the same one:
+
+| Health ID | under 18 to under 18, or to 18 or over | 18 or over to under 18 |
+|---|---|---|
+| made under 18 (`made`) | allowed; still no claim code | allowed, with the parent's or guardian's name |
+| made at 18 or over without an email (`unclaimed`) | allowed; the claim code stays | allowed, with the name; the claim code stays and is not cancelled (50.4 says what the claim must do) |
+| made by email (`verified`), or claimed | allowed | 409 `OUTREACH_AGE_HEALTH_ID_EXISTS` |
+
+**The recorded age.** `identity.outreach_health_id_ages` holds, for such a Health ID, the age in years and the day of
+registration in Lagos (`registered_on`): no date of birth is known. The row is written with the Health ID, or when
+somebody with a Health ID becomes under 18 by a correction, and every later correction changes the age in the same
+transaction. It is deleted at once when the registration is redacted; the Health ID stays. No role may read the table.
+`identity.outreach_recorded_age(patient)` answers `age_years` and `registered_on` to Identity's runtime, in the session
+of a signed-in account at any facility, and nothing once the patient has a date of birth. **It does not decide who may
+see the patient**: its caller must have decided that first. No route calls it yet; it is for the hospital's view of the
+record.
+
+The yearly clean-up (§48) goes on leaving a registration with a Health ID alone, under 18 too.
+
+The database writes one audit row, `outreach.health-id.created-unclaimed` with `{ channel: none, under18: true }`.
+
+Runtime proof: `services/ehr-api/test/database/outreach-health-id-under-18.integration.sql` and
+`scripts/rehearse-outreach-ended-campaign.mjs`, step 10.
 
 ## 44. Allergies and the allergy check at prescribing (0117)
 
@@ -13066,7 +13132,7 @@ The owner answered the design note's five questions with "CHW defaults yes".
 Each stands as built:
 
 1. No registration number is recorded.
-2. Export stays open to the role, as to volunteers (see "Export" below).
+2. Export stays open to the role, as to volunteers (see "Export" below). Replaced by the owner on 30 December 2026.
 3. At a hospital the role sees every campaign at its facility and the
    facility's registrations with no campaign (name, phone, age, notes). The
    owner, acting for the DPO, accepted this.
@@ -13236,8 +13302,8 @@ it on, `inviteOptions.roles` at a hospital ends with `{ "code":
   policy, as for volunteers.
 - **Export:** `POST /outreach/registration-cases/exports` needs only
   `outreach.registration.read`, so the role can record an export, as a
-  volunteer can (the owner's item 2; closing it would also close it to
-  volunteers).
+  volunteer can. Since 30 December 2026 the website offers Export only to an
+  outreach group's organiser and a hospital's administrators (48.x).
 - It cannot create, open, close or manage a campaign; link a registration to
   an existing patient (Identity's patient authorization); create a Health ID
   through Outreach at a hospital (0119 refuses groups that are not outreach

@@ -29,11 +29,16 @@
 //   9. correcting a registration's age (0180, §48.10): who may, after the end,
 //      under 18, and two corrections, a closing, a Health ID or a removal at
 //      the same moment;
-//  10. a campaign row the session cannot lock is never read as still running.
+//  10. a Health ID for a person under 18 (0181, §50.5), through Identity's own
+//      service: a parent's phone, brother and sister, no guardian's name, the
+//      way by email, ages corrected in every direction, a creation with a
+//      correction or a removal at the same moment in both orders, a hospital
+//      doctor's read, and the yearly clean-up;
+//  11. a campaign row the session cannot lock is never read as still running.
 //
 // Usage (HID_REHEARSAL_ADMIN_URL: a superuser of a disposable local
 // PostgreSQL 16 with pgvector, on 127.0.0.1, ::1 or localhost):
-//   npm ci --prefix services/ehr-api && npm ci --prefix services/outreach-api
+//   npm ci --prefix services/ehr-api && npm ci --prefix services/outreach-api && npm ci --prefix services/identity-api
 //   HID_REHEARSAL_ADMIN_URL=postgresql://postgres@127.0.0.1:55432/postgres node scripts/rehearse-outreach-ended-campaign.mjs
 // The database and the migration login it makes are dropped at the end
 // (HID_REHEARSAL_KEEP=1 keeps them). Exit code 0 only when every line is PASS.
@@ -272,10 +277,11 @@ try {
     }
     return { id: made.id, version: active.rowVersion, admin };
   };
-  const register = async (who, campaign) => (await live.outreach.create({ localCommandId: randomUUID(),
-    temporaryPatientId: `tmp_${randomUUID()}`, fullName: 'Ngozi Fictional', sex: 'female', ageYears: 34,
+  const register = async (who, campaign, person = {}, guardianName) => (await live.outreach.create({ localCommandId: randomUUID(),
+    temporaryPatientId: `tmp_${randomUUID()}`, fullName: 'Ngozi Fictional', sex: 'female', ageYears: 34, ...person,
     ...(campaign ? { campaignId: campaign.id } : {}),
-    consent: { textVersion: 'outreach-notice-2026-11-01', language: 'en', method: 'self_ticked' } }, newKey(), as(who))).id;
+    consent: { textVersion: 'outreach-notice-2026-11-01', language: 'en',
+      ...(guardianName ? { method: 'guardian', guardianName } : { method: 'self_ticked' }) } }, newKey(), as(who))).id;
   const close = (campaign, on = live) => on.outreach.updateCampaignStatus(campaign.id,
     { status: 'closed', reason: 'The rehearsal day has ended' }, campaign.version, as(campaign.admin));
   const reactive = { test: 'hiv', result: 'reactive', consented: true, consentMethod: 'self', guardianName: null,
@@ -524,20 +530,20 @@ try {
     let reached;
     const waiting = new Promise((settle) => { release = settle; });
     const written = new Promise((settle) => { reached = settle; });
-    return { release, written, auditor: { recordWithClient: async (...args) => {
+    const reach = async () => { reached(); await waiting; };
+    return { release, written, reach, auditor: { recordWithClient: async (...args) => {
       await audit.recordWithClient(...args);
-      reached();
-      await waiting;
+      await reach();
     } } };
   };
-  const lockWaits = async () => {
+  const lockWaits = async (application = 'hid-outreach-api') => {
     for (let attempt = 0; attempt < 50; attempt += 1) {
       const { rows } = await db.query(`select count(*)::int as waiting from pg_stat_activity
-        where datname = $1 and wait_event_type = 'Lock' and application_name = 'hid-outreach-api'`, [database]);
+        where datname = $1 and wait_event_type = 'Lock' and application_name = $2`, [database, application]);
       if (rows[0].waiting > 0) return;
       await pause(20);
     }
-    throw new Error('nobody waited for the campaign lock');
+    throw new Error('nobody waited for a lock');
   };
   for (const kind of ['health checks', 'sensitive tests']) {
     const first = (who, caseId, on) => kind === 'health checks' ? saveChecks(who, caseId, page({ pulseBpm: 72 }), undefined, { on })
@@ -805,7 +811,7 @@ try {
       throw error;
     } finally { client.release(); }
   };
-  await step('age: not to under 18 once a Health ID was made, also when it is being made at the same moment; to another adult age yes', async () => {
+  await step('age: an adult\'s Health ID made with no email, also when it is being made at the same moment: to another adult age, and to under 18 with the name', async () => {
     const caseId = await register('volunteer', aged);
     let release;
     const hold = new Promise((settle) => { release = settle; });
@@ -813,13 +819,13 @@ try {
     const made = new Promise((settle) => { reached = settle; });
     const making = makeHealthId(caseId, async () => { reached(); await hold; });
     await Promise.race([made, making]);
-    const exists = { status: 409, code: 'OUTREACH_AGE_HEALTH_ID_EXISTS' };
-    const late = refused(correct('volunteer', caseId, 34, 13, { guardianName: 'Bisi Fictional' }), exists);
+    const late = correct('volunteer', caseId, 34, 43);
     await lockWaits().finally(release);
     await making;
-    await late;
-    await ageUnchanged(caseId, () => refused(correct('organiser', caseId, 34, 13, { guardianName: 'Bisi Fictional' }), exists));
-    assert.equal((await correct('volunteer', caseId, 34, 43)).healthIdStatus, 'unclaimed');
+    assert.equal((await late).healthIdStatus, 'unclaimed');
+    await ageUnchanged(caseId, () => refused(correct('organiser', caseId, 43, 13), { status: 422, code: 'OUTREACH_GUARDIAN_REQUIRED' }));
+    assert.deepEqual(await correct('organiser', caseId, 43, 13, { guardianName: 'Bisi Fictional' })
+      .then(({ ageYears, healthIdStatus }) => [ageYears, healthIdStatus]), [13, 'unclaimed']);
   });
   await step('age: a Health ID that waited for a correction to under 18 is not made', async () => {
     const caseId = await register('volunteer', aged);
@@ -853,8 +859,270 @@ try {
     await ageUnchanged(caseId, () => refused(correct('volunteer', caseId, 4, 5), { status: 409, code: 'OUTREACH_REGISTRATION_REDACTED' }));
   });
 
-  // -------------------------------------------------------- 10. no lock row --
-  say('-- 10. A campaign row the session cannot lock');
+  // ----------------------------------------------- 10. a Health ID under 18 --
+  say('-- 10. A Health ID for a person under 18');
+  const identityRoot = join(repository, 'services/identity-api');
+  const requireIdentity = createRequire(join(identityRoot, 'package.json'));
+  Object.assign(process.env, { DATABASE_URL: urlFor(adminUser, adminPassword, database, 'hid_identity_api_runtime'),
+    AUTH_SIGNING_SECRET: randomBytes(32).toString('hex'), AUTH_LOGIN_PEPPER: randomBytes(32).toString('hex'), STORAGE_MODE: 'disabled',
+    OTP_HMAC_KEY_B64: randomBytes(32).toString('base64'), OTP_HMAC_KEY_VERSION: 'otp-rehearsal',
+    CONTACT_LOOKUP_HMAC_KEY_B64: randomBytes(32).toString('base64'), NIN_ENCRYPTION_KEY_B64: randomBytes(32).toString('base64'),
+    NIN_KEY_VERSION: 'nin-rehearsal' });
+  const loadIdentity = (path) => requireIdentity(join(identityRoot, 'src', path));
+  const { DatabaseService: IdentityDatabase } = loadIdentity('database/database.service.ts');
+  const { OutreachHealthIdService } = loadIdentity('identity/outreach-health-id.service.ts');
+  const { HidCodeGenerator } = loadIdentity('identity/hid-code-generator.service.ts');
+  const { createContactLookupHmac } = loadIdentity('identity/contact-lookup.ts');
+  const identityPool = new IdentityDatabase();
+  databases.push(identityPool);
+  let sentCode;
+  const healthIdsOn = (on) => new OutreachHealthIdService(on,
+    { deliverOutreachHealthIdCode: async ({ code }) => { sentCode = code; return { outcome: 'accepted' }; } }, new HidCodeGenerator());
+  const healthIds = healthIdsOn(identityPool);
+  /** create-unverified through both services; the call between them is direct here, not over the network. */
+  const makeOn = (on) => (who, caseId) => new OutreachService(pool, audit, { createUnclaimedHealthId: (id, context) =>
+    on.createUnclaimed({ caseId: id }, context) }).createUnverifiedHealthId(caseId, as(who));
+  const make = makeOn(healthIds);
+  /** The same, stopped with the Health ID written and before it is committed. */
+  const makeHeld = () => {
+    const hold = held();
+    const on = { withSystemTransaction: (...args) => identityPool.withSystemTransaction(...args),
+      withTransaction: (context, operation) => identityPool.withTransaction(context, async (client) => {
+        let creates = false;
+        const answer = await operation({ query: (sql, values) => { creates ||= sql.includes('outreach_health_id_create_'); return client.query(sql, values); } });
+        if (creates) await hold.reach();
+        return answer;
+      }) };
+    return { ...hold, make: makeOn(healthIdsOn(on)) };
+  };
+  /** What a doctor at the hospital reads through Identity, in a read-only session (no registration of the group is in it). */
+  const recordedAge = async (healthId) => {
+    const { rows: [{ id }] } = await db.query('select id from identity.patients where hid_code = $1', [healthId]);
+    return identityPool.withTransaction(as('clinician'), async (client) => (await client.query(
+      'select age_years as age, registered_on::text as day from identity.outreach_recorded_age($1)', [id])).rows[0] ?? null, { readOnly: true });
+  };
+  const lagosDay = async (caseId) => (await db.query(`select (created_at at time zone 'Africa/Lagos')::date::text as day
+    from outreach.registration_cases where id = $1`, [caseId])).rows[0].day;
+  const patientOf = async (healthId) => (await db.query('select * from identity.patients where hid_code = $1', [healthId])).rows[0];
+  const claimsOf = async (caseId) => Number((await db.query(`select count(*) as rows from identity.outreach_health_id_claims
+    where registration_case_id = $1`, [caseId])).rows[0].rows);
+  const parentPhone = '+2348000000001';
+  const parentLookup = createContactLookupHmac('phone', parentPhone);
+  const parent = await db.connect();
+  try {
+    await parent.query('begin');
+    await parent.query('set local session_replication_role = replica');
+    await parent.query(`insert into identity.patients (id, hid_code, first_name, last_name, full_name, gender, phone_e164_ciphertext,
+      phone_lookup_hmac, contact_key_version, source_system, status) values (gen_random_uuid(), 'HID-PARENT23', 'Bisi', 'Fictional',
+      'Bisi Fictional', 'female', $1, $2, 'nin-rehearsal', 'hid-public-signup', 'active')`, [randomBytes(48), parentLookup]);
+    await parent.query('commit');
+  } finally { parent.release(); }
+  const children = await campaignOf('organiser', ['volunteer']);
+  const child = (person = {}) => register('volunteer', children, { fullName: 'Ada Fictional', ageYears: 6, phone: parentPhone, ...person }, 'Bisi Fictional');
+  await step('under 18: a child whose registration has the parent\'s phone, which is on the parent\'s own Health ID: made, with no claim code; the phone is stored nowhere new', async () => {
+    const grown = await register('volunteer', children, { fullName: 'Femi Fictional', phone: parentPhone });
+    await refused(make('volunteer', grown), { status: 409, code: 'OUTREACH_HEALTH_ID_PHONE_TAKEN' });
+    const caseId = await child();
+    const answer = await make('volunteer', caseId);
+    assert.deepEqual([answer.claimCode, answer.claimExpiresAt, answer.registration.healthId, answer.registration.healthIdStatus,
+      answer.registration.healthIdCreatedByOutreach, answer.registration.rowVersion], [null, null, answer.healthId, 'made', true, 1]);
+    const patient = await patientOf(answer.healthId);
+    assert.deepEqual([patient.full_name, patient.gender, patient.dob, patient.account_id, patient.phone_lookup_hmac, patient.phone_e164_ciphertext,
+      patient.email_lookup_hmac], ['Ada Fictional', 'female', null, null, null, null, null]);
+    assert.equal(await claimsOf(caseId), 0);
+    assert.equal(Number((await db.query('select count(*) as rows from identity.patients where phone_lookup_hmac = $1', [parentLookup])).rows[0].rows), 1);
+    const error = await refused(make('volunteer', caseId), { status: 409, code: 'OUTREACH_HEALTH_ID_ALREADY_CREATED' });
+    assert.deepEqual(error.extensions, { healthId: answer.healthId });
+    assert.equal((await live.outreach.get(caseId, as('volunteer'))).healthIdStatus, 'made');
+  });
+  await step('under 18: a brother and a sister on one phone each have their own; the same name and sex again is made and marked, not refused', async () => {
+    const [brother, sister] = [await child({ fullName: 'Bayo Fictional', sex: 'male', ageYears: 0 }), await child({ fullName: 'Sade Fictional', ageYears: 17 })];
+    const [one, two] = [await make('volunteer', brother), await make('organiser', sister)];
+    assert.notEqual(one.healthId, two.healthId);
+    const again = await child({ fullName: 'sade  FICTIONAL', phone: '+2348000000002' });
+    await make('volunteer', again);
+    const marks = (await db.query(`select registration_case_id as id, possible_duplicate as mark from identity.outreach_registration_health_ids
+      where registration_case_id = any($1)`, [[brother, sister, again]])).rows;
+    assert.deepEqual(marks.filter(({ mark }) => mark).map(({ id }) => id), [again]);
+    assert.equal(marks.length, 3);
+  });
+  await step('under 18: a parent and two children on one phone: no child is taken for somebody already registered; the same child again is', async () => {
+    const hint = async (fullName, ageYears, phone) => (await live.outreach.create({ localCommandId: randomUUID(),
+      temporaryPatientId: `tmp_${randomUUID()}`, fullName, sex: 'female', ageYears, phone, campaignId: children.id,
+      consent: { textVersion: 'outreach-notice-2026-11-01', language: 'en', ...(ageYears < 18
+        ? { method: 'guardian', guardianName: 'Halima Fictional' } : { method: 'self_ticked' }) } }, newKey(), as('volunteer'))).possibleDuplicate;
+    const phone = '+2348000000003';
+    assert.deepEqual([await hint('Halima Fictional', 34, phone), await hint('Zara Fictional', 6, phone), await hint('Amina Fictional', 17, phone)],
+      [false, false, false]);
+    assert.equal(await hint('zara fictional', 6, undefined), true);
+    // 18 or over is as before.
+    assert.equal(await hint('Talatu Fictional', 18, phone), true);
+    // The child first and the parent after: the parent isn't taken for the child.
+    const other = '+2348000000004';
+    assert.deepEqual([await hint('Sani Fictional', 9, other), await hint('Bala Fictional', 41, other)], [false, false]);
+  });
+  await step('under 18: two taps at the same moment make one Health ID, and the second answers it', async () => {
+    const caseId = await child();
+    const hold = makeHeld();
+    const first = hold.make('volunteer', caseId);
+    await hold.written;
+    const second = refused(make('volunteer', caseId), { status: 409, code: 'OUTREACH_HEALTH_ID_ALREADY_CREATED' });
+    await lockWaits('hid-identity-api').finally(hold.release);
+    assert.deepEqual((await second).extensions, { healthId: (await first).healthId });
+  });
+  await step('under 18: without a parent\'s or guardian\'s name nothing is made (422); a name kept with a correction is enough', async () => {
+    await refused(register('volunteer', children, { ageYears: 6 }), { status: 422 });
+    const older = await child();
+    const strip = await db.connect();
+    try {
+      await strip.query('begin');
+      await strip.query('set local session_replication_role = replica');
+      await strip.query('update outreach.registration_consents set guardian_name = null, method = \'self_ticked\' where registration_case_id = $1', [older]);
+      await strip.query('commit');
+    } finally { strip.release(); }
+    await refused(make('volunteer', older), { status: 422, code: 'OUTREACH_GUARDIAN_REQUIRED' });
+    assert.equal((await live.outreach.get(older, as('volunteer'))).healthId, null);
+    const typed = await register('volunteer', children);
+    await correct('volunteer', typed, 34, 4, { guardianName: 'Bisi Fictional' });
+    await correct('volunteer', typed, 4, 5);
+    assert.equal((await make('volunteer', typed)).registration.healthIdStatus, 'made');
+  });
+  await step('under 18: the way by email is refused at its start, and at the code when the age was corrected in between', async () => {
+    const caseId = await child();
+    const start = (id) => healthIds.start({ caseId: id, channel: 'email', email: `${id}@example.test` }, as('volunteer'));
+    await refused(start(caseId), { status: 422, code: 'OUTREACH_HEALTH_ID_UNDER_18' });
+    const typed = await register('volunteer', children);
+    await start(typed);
+    await correct('volunteer', typed, 34, 12, { guardianName: 'Bisi Fictional' });
+    await refused(healthIds.confirm({ caseId: typed, code: sentCode }, as('volunteer')), { status: 422, code: 'OUTREACH_HEALTH_ID_UNDER_18' });
+    assert.equal((await make('volunteer', typed)).claimCode, null);
+  });
+  await step('under 18: ages corrected in every direction with a Health ID; it stays the same one, and a doctor at a hospital reads the corrected age', async () => {
+    const caseId = await child();
+    const { healthId } = await make('volunteer', caseId);
+    const day = await lagosDay(caseId);
+    assert.deepEqual(await recordedAge(healthId), { age: 6, day });
+    let from = 6;
+    for (const [to, guardianName] of [[16], [61], [19], [9, 'Bisi Fictional'], [8]]) {
+      if (from >= 18 && to < 18) {
+        await ageUnchanged(caseId, () => refused(correct('volunteer', caseId, from, to), { status: 422, code: 'OUTREACH_GUARDIAN_REQUIRED' }));
+      }
+      const answer = await correct('volunteer', caseId, from, to, { guardianName });
+      assert.deepEqual([answer.ageYears, answer.healthId, answer.healthIdStatus], [to, healthId, 'made']);
+      assert.deepEqual(await recordedAge(healthId), { age: to, day });
+      from = to;
+    }
+    assert.equal(await claimsOf(caseId), 0);
+  });
+  await step('under 18: an adult\'s Health ID with a claim code: the code stays when the age is corrected to under 18; one made by email is not corrected there', async () => {
+    const grown = await register('volunteer', children);
+    const made = await make('volunteer', grown);
+    assert.match(made.claimCode, /^[A-Z2-9]{8}$/);
+    assert.equal(await recordedAge(made.healthId), null);
+    const answer = await correct('volunteer', grown, 34, 13, { guardianName: 'Bisi Fictional' });
+    assert.deepEqual([answer.healthId, answer.healthIdStatus, await claimsOf(grown)], [made.healthId, 'unclaimed', 1]);
+    assert.deepEqual(await recordedAge(made.healthId), { age: 13, day: await lagosDay(grown) });
+    const emailed = await register('volunteer', children);
+    await healthIds.start({ caseId: emailed, channel: 'email', email: `${emailed}@example.test` }, as('volunteer'));
+    const { healthId } = await healthIds.confirm({ caseId: emailed, code: sentCode }, as('volunteer'));
+    const exists = { status: 409, code: 'OUTREACH_AGE_HEALTH_ID_EXISTS' };
+    await ageUnchanged(emailed, () => refused(correct('organiser', emailed, 34, 13, { guardianName: 'Bisi Fictional' }), exists));
+    assert.deepEqual(await correct('volunteer', emailed, 34, 43).then((row) => [row.healthId, row.healthIdStatus]), [healthId, 'verified']);
+  });
+  await step('under 18: made first and a correction waiting for it, in every direction: the recorded age is the corrected one', async () => {
+    for (const [ageYears, to] of [[6, 16], [6, 61], [34, 13]]) {
+      const caseId = ageYears < 18 ? await child({ ageYears }) : await register('volunteer', children);
+      const hold = makeHeld();
+      const making = hold.make('volunteer', caseId);
+      await Promise.race([hold.written, making]);
+      const correcting = correct('volunteer', caseId, ageYears, to, { guardianName: ageYears < 18 ? undefined : 'Bisi Fictional' });
+      await lockWaits().finally(hold.release);
+      const { healthId } = await making;
+      assert.deepEqual([(await correcting).ageYears, (await recordedAge(healthId)).age], [to, to]);
+    }
+  });
+  await step('under 18: a correction first and the Health ID waiting for it: it is made for the corrected age, with a claim code or without', async () => {
+    for (const [ageYears, to] of [[6, 16], [6, 61], [34, 13]]) {
+      const caseId = ageYears < 18 ? await child({ ageYears, phone: undefined }) : await register('volunteer', children);
+      const hold = held();
+      const correcting = correct('volunteer', caseId, ageYears, to, { guardianName: ageYears < 18 ? undefined : 'Bisi Fictional', on: services(null, hold.auditor) });
+      await hold.written;
+      const making = make('volunteer', caseId);
+      await lockWaits('hid-identity-api').finally(hold.release);
+      const [{ ageYears: saved }, { healthId, claimCode, registration }] = [await correcting, await making];
+      assert.deepEqual([saved, registration.ageYears, registration.healthIdStatus, claimCode === null],
+        [to, to, to < 18 ? 'made' : 'unclaimed', to < 18]);
+      assert.deepEqual(await recordedAge(healthId), to < 18 ? { age: to, day: await lagosDay(caseId) } : null);
+    }
+  });
+  /** The details of a registration are removed; between the two calls the work waits, uncommitted. */
+  const remove = async (caseId, beforeCommit = async () => undefined) => {
+    const client = await db.connect();
+    try {
+      await client.query('begin');
+      await client.query(`set local role ${migrator}`);
+      await client.query('set local application_name = \'removal\'');
+      await client.query('select set_config(\'app.correlation_id\', \'under-18-rehearsal-removal\', true)');
+      await client.query('select outreach.begin_privileged_run(\'retention\')');
+      const { rows } = await client.query('select outreach.redact_registration_case($1, \'retention\', \'The guardian asked for it\', null) as done', [caseId]);
+      await client.query('select outreach.end_privileged_run()');
+      await beforeCommit();
+      await client.query('commit');
+      return rows[0].done;
+    } catch (error) {
+      await client.query('rollback');
+      throw error;
+    } finally { client.release(); }
+  };
+  await step('under 18: details removed while the Health ID is being made: the removal waits, and takes the recorded age; the Health ID stays', async () => {
+    const caseId = await child();
+    const hold = makeHeld();
+    const making = hold.make('volunteer', caseId);
+    await hold.written;
+    const removing = remove(caseId);
+    await lockWaits('removal').finally(hold.release);
+    const { healthId } = await making;
+    assert.equal(await removing, true);
+    assert.equal(await recordedAge(healthId), null);
+    assert.equal((await patientOf(healthId)).status, 'active');
+    assert.equal((await kept(caseId)).row.full_name, '[redacted]');
+  });
+  await step('under 18: a Health ID asked for while the details are being removed waits, and is not made', async () => {
+    const caseId = await child();
+    let release;
+    let reached;
+    const waiting = new Promise((settle) => { release = settle; });
+    const written = new Promise((settle) => { reached = settle; });
+    const removing = remove(caseId, async () => { reached(); await waiting; });
+    await written;
+    const making = refused(make('volunteer', caseId), { status: 409, code: 'OUTREACH_REGISTRATION_REDACTED' });
+    await lockWaits('hid-identity-api').finally(release);
+    assert.equal(await removing, true);
+    await making;
+    assert.equal(Number((await db.query('select count(*) as rows from identity.outreach_registration_health_ids where registration_case_id = $1', [caseId])).rows[0].rows), 0);
+  });
+  await step('under 18: the yearly clean-up leaves a child with a Health ID as they are, and removes the details of one without', async () => {
+    const year = await campaignOf('organiser', ['volunteer']);
+    const [has, none] = [await register('volunteer', year, { ageYears: 6 }, 'Bisi Fictional'), await register('volunteer', year, { ageYears: 6 }, 'Bisi Fictional')];
+    const { healthId } = await make('volunteer', has);
+    await close(year);
+    const past = await db.connect();
+    try {
+      await past.query('begin');
+      await past.query('set local session_replication_role = replica');
+      await past.query(`update outreach.campaigns set starts_at = now() - interval '500 days', closed_at = now() - interval '400 days',
+        updated_at = now() - interval '400 days' where id = $1`, [year.id]);
+      await past.query('commit');
+    } finally { past.release(); }
+    const swept = await identityPool.withSystemTransaction('under-18-rehearsal-sweep', async (client) =>
+      Number((await client.query('select identity.sweep_expired_outreach_registrations(100) as removed')).rows[0].removed));
+    assert.equal(swept, 1);
+    assert.deepEqual([(await kept(has)).row.full_name, (await kept(none)).row.full_name], ['Ngozi Fictional', '[redacted]']);
+    assert.equal((await recordedAge(healthId)).age, 6);
+  });
+
+  // -------------------------------------------------------- 11. no lock row --
+  say('-- 11. A campaign row the session cannot lock');
   await step('no lock row: a save over something saved is refused (403) and nothing is written, never read as still running', async () => {
     const campaign = await campaignOf('organiser', ['volunteer']);
     const caseId = await register('volunteer', campaign);
