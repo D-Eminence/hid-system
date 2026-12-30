@@ -580,6 +580,13 @@ describe('OutreachHealthIdService (0119)', () => {
       expect(asked('insert into auth.otp_rate_limits')).toHaveLength(1);
     });
 
+    it('at exactly 18 takes the adult way, with a claim code', async () => {
+      registration.age_years = 18;
+      await expect(service().createUnclaimed({ caseId }, context)).resolves
+        .toMatchObject({ claimCode: expect.stringMatching(/^[A-HJKMNP-Z2-9]{8}$/) });
+      expect(asked('outreach_health_id_create_under_18(')).toHaveLength(0);
+    });
+
     it('is not stopped by a phone that is no number', async () => {
       registration.phone = '12';
       await expect(service().createUnclaimed({ caseId }, context)).resolves.toMatchObject({ claimCode: null });
@@ -629,6 +636,14 @@ describe('OutreachHealthIdService (0119)', () => {
       expect(await refusal(service().createUnclaimed({ caseId }, context)))
         .toMatchObject({ code: 'OUTREACH_HEALTH_ID_UNAVAILABLE', status: 503 });
       expect(asked('outreach_health_id_create_under_18(')).toHaveLength(2);
+    });
+
+    it('the way by email refuses at 17 and not at 18', async () => {
+      registration.age_years = 17;
+      expect(await refusal(service().start({ caseId, channel: 'email', email: 'ada@example.test' }, context)))
+        .toMatchObject({ code: 'OUTREACH_HEALTH_ID_UNDER_18', status: 422 });
+      registration.age_years = 18;
+      await expect(service().start({ caseId, channel: 'email', email: 'ada@example.test' }, context)).resolves.toBeDefined();
     });
 
     it('the way by email goes on refusing', async () => {

@@ -5629,7 +5629,10 @@ Runtime proof: `scripts/rehearse-outreach-ended-campaign.mjs`, step 9.
 `POST /outreach/registration-cases/exports`, permission `outreach.registration.read`,
 body `{ "format": "csv" | "pdf" | "docx" | "xlsx", "count": 0-100000, "campaignId"?: uuid }`,
 answers 204. The website builds the CSV, PDF, Word or Excel file itself from the
-list and case reads and then calls this once per export. It writes one audit row,
+list and case reads and then calls this once per export. Since 30 December 2026 it offers
+Export only to an outreach group's organiser (`outreach_organiser`) and to a hospital's
+administrators (`org_admin`, `org_admin_awaiting_review`, `admin`), as the owner decided. This
+route still answers every reader, so that an export from an older page is recorded. It writes one audit row,
 `outreach.registration.exported` (resource type `outreach-registration-export`,
 the campaign as the resource when given), with `{ format, count, campaignId }` only,
 never a registration's contents. A campaign that is not this facility's, or that the
@@ -5885,6 +5888,8 @@ refuses `42501 PLATFORM_ADMIN_REQUIRED` unless the session account holds `platfo
 - **The claim must refuse while the registration's age is under 18**, checked under the Health ID lock
   (`outreach-health-id:<registration>`). Correcting an age to under 18 does not cancel a claim code (48.10, 50.5), so
   the code is still valid on paper; and it works again when the age is corrected back.
+- **The claim must also have a way for a person of 18 or over whose Health ID was made under 18**, and give them a code
+  once: they never had one. That is somebody whose age was typed wrong and corrected, or who has turned 18 since.
 - **Possible duplicates** (a phone already on another unclaimed Health ID's live claim; or no phone and an
   active patient with the same name and sex) are flagged
   `possible_duplicate` and counted (`possibleDuplicates`) for review later; nothing is merged or refused
@@ -13125,7 +13130,7 @@ The owner answered the design note's five questions with "CHW defaults yes".
 Each stands as built:
 
 1. No registration number is recorded.
-2. Export stays open to the role, as to volunteers (see "Export" below).
+2. Export stays open to the role, as to volunteers (see "Export" below). Replaced by the owner on 30 December 2026.
 3. At a hospital the role sees every campaign at its facility and the
    facility's registrations with no campaign (name, phone, age, notes). The
    owner, acting for the DPO, accepted this.
@@ -13295,8 +13300,8 @@ it on, `inviteOptions.roles` at a hospital ends with `{ "code":
   policy, as for volunteers.
 - **Export:** `POST /outreach/registration-cases/exports` needs only
   `outreach.registration.read`, so the role can record an export, as a
-  volunteer can (the owner's item 2; closing it would also close it to
-  volunteers).
+  volunteer can. Since 30 December 2026 the website offers Export only to an
+  outreach group's organiser and a hospital's administrators (48.x).
 - It cannot create, open, close or manage a campaign; link a registration to
   an existing patient (Identity's patient authorization); create a Health ID
   through Outreach at a hospital (0119 refuses groups that are not outreach

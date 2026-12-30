@@ -730,11 +730,16 @@ three functions whose md5 it checks first: `outreach.validate_registration_age_c
   one, so for a person under 18 the Health ID would be made and the page would show an error. A second try then shows
   the Health ID.
 - identity-api before 0181 answers 500 for a person under 18 and works as before for everybody else.
-- Today's services and website work on the new schema. The one difference they see: an age can be corrected to under 18
-  when a Health ID was made without an email.
+- **After 0181, a role bootstrap with an older `runtime-grants.sql` takes the two new grants away.** Making a Health ID
+  for a person under 18 then answers an error until this release's file has been run again.
+- Today's services and website work on the new schema. Until the first Health ID for a person under 18, the one
+  difference they see: an age can be corrected to under 18 when a Health ID was made without an email.
 - **Lock:** `identity.outreach_registration_health_ids`, `outreach.registration_redactions` and
   `outreach.registration_age_corrections` in SHARE ROW EXCLUSIVE, tried for 5 seconds without queueing. While the file
   runs, reading goes on, and making a Health ID at an outreach, correcting an age and removing details wait.
 - **It makes no Health ID by itself.** Children already registered get one when somebody asks for it on their record.
-- **Undo:** first the identity-api of the release before (it refuses everyone under 18), then, if the owner signs it, the
-  one grant 0181's header names. Keep the rest: the Health IDs already made need it.
+- **Undo:** put back identity-api alone (the one before refuses everyone under 18), with a new release in which only
+  identity-api is changed. **Keep this release's outreach-api** once a person under 18 has a Health ID: the one before
+  reads such a Health ID as made by email, and the page and the slip then tell the family to use an email nobody gave.
+  The rollback workflow puts every service back, so don't use it for this. Then, if the owner signs it, take away the one
+  grant 0181's header names. Keep the rest: the Health IDs already made need it.
