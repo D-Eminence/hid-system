@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 0177: a NIN registration is decided on the patients who match it now. Identity's own NinRegistrationController, its
+// 0177: a NIN registration is decided on the patients who match it now, or closed. Identity's own NinRegistrationController, its
 // services, the real security guard, validation pipe, problem filter and audit interceptor, over HTTP, with every
 // statement run as hid_identity_api_runtime in the context Identity's transactions set. The token check and the NIN
 // service are replaced: each request names a fictional member whose facility permissions are read from
@@ -70,11 +70,11 @@ const database = {
   }),
 };
 
-// Fixtures, as the database's owner: one facility with a desk and two approvers.
+// Fixtures, as the database's owner: one facility with two at the desk and two approvers.
 const run = randomUUID().slice(0, 8);
 const letters = Array.from({ length: 8 }, () => 'abcdefghijklmnopqrstuvwxyz'[randomInt(26)]).join('');
 const ids = { organization: randomUUID(), facility: randomUUID() };
-const members = { desk: { role: 'receptionist' }, approver: { role: 'admin' }, colleague: { role: 'admin' } };
+const members = { desk: { role: 'receptionist' }, neighbour: { role: 'receptionist' }, approver: { role: 'admin' }, colleague: { role: 'admin' } };
 const hid = (prefix) => `HID-${prefix}${Array.from({ length: 6 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[randomInt(32)]).join('')}`;
 await pool.query(`insert into identity.organizations (id, name, slug) values ($1, 'Runtime Approval Group', $2)`,
   [ids.organization, `runtime-approval-${run}`]);
@@ -148,11 +148,12 @@ try {
     return response.body;
   };
   const open = async (name, caseId) => (await as(name, 'get', `/${caseId}`).expect(200)).body;
-  const withNin = async (name, person) => (await http.post('/api/v1/identity/nin/resolve')
+  const resolveNin = (name, person, nin) => http.post('/api/v1/identity/nin/resolve')
     .set('Authorization', `Bearer ${name}`).set('X-Facility-ID', ids.facility).set('X-Purpose-Of-Use', 'healthcare-operations')
     .set('Idempotency-Key', `runtime-approval-${run}-${String(keys += 1).padStart(4, '0')}`)
-    .send({ ...person, nin: String(randomInt(10 ** 10, 10 ** 11 - 1)), gender: 'female', purpose: 'healthcare-operations' })
-    .expect(201)).body;
+    .send({ ...person, nin, gender: 'female', purpose: 'healthcare-operations' });
+  const someNin = () => String(randomInt(10 ** 10, 10 ** 11 - 1));
+  const withNin = async (name, person, nin = someNin()) => (await resolveNin(name, person, nin).expect(201)).body;
   let phones = 0;
   const withoutNin = (person) => send('desk', '/without-nin', { ...person, noNinReason: 'not_carried',
     phone: `0803${String(randomInt(10 ** 5)).padStart(5, '0')}${String(phones += 1).padStart(2, '0')}`, addressLine: '1 Synthetic Close, Yaba',
@@ -161,6 +162,8 @@ try {
     { expectedVersion: version, reason: 'Seen with their card at the desk' }, expected);
   const link = (name, registration, patientId, expected) => send(name, `/${registration.caseId}/link-existing`,
     { patientId, expectedVersion: registration.version, reason: 'The same person as the one listed' }, expected);
+  const close = (name, registration, expected) => send(name, `/${registration.caseId}/close`,
+    { expectedVersion: registration.version, reason: 'The patient left before a decision' }, expected);
   const active = async (person) => Number((await pool.query(`select count(*) from identity.patients
     where status = 'active' and first_name = $1 and last_name = $2 and dob = $3::date`,
     [person.firstName, person.lastName, person.dateOfBirth])).rows[0].count);
@@ -176,6 +179,12 @@ try {
   assert.equal(started.status, 'review_required');
   const before = await open('approver', started.caseId);
   assert.deepEqual([listed(before), before.version], [[relative], 1]);
+  //    Who started it sees that too; another member at the desk sees that it waits, and who started it.
+  const own = await open('desk', started.caseId), others = await open('neighbour', started.caseId);
+  assert.deepEqual([own.candidatesShown, listed(own), own.createdByMe], [true, [relative], true]);
+  assert.deepEqual([others.status, others.candidatesShown, others.candidates, others.createdByMe, others.createdByName, others.createdByMembershipId],
+    ['review_required', false, [], false, 'Runtime desk', members.desk.membership]);
+  for (const field of ['candidateCount', 'fullName', 'dateOfBirth', 'gender']) assert(!(field in others), field);
   //    Another registration, approved: one more patient who matches.
   const other = await withoutNin(person);
   assert.equal(other.outcome, 'sent_for_review');
@@ -264,6 +273,9 @@ try {
   assert.equal(await verifiedNins(merged), 0);
   const stillOpen = await open('approver', left.caseId);
   assert.deepEqual([stillOpen.status, stillOpen.version], ['review_required', left.version]);
+  //    They stay on the list, marked.
+  assert.deepEqual(Object.fromEntries(stillOpen.candidates.map(patient => [patient.patientId, patient.active])),
+    { [onRecord]: true, [merged]: false });
   assert.equal((await decide('approver', stillOpen, 201)).status, 'approved_new_identity');
 
   // 6. Two registrations of one person, nobody listed for either, approved at once: the second finds the patient
@@ -281,23 +293,85 @@ try {
   assert.deepEqual([waiting.status, waiting.version, listed(waiting)],
     ['review_required', 2, [decided.find(({ status }) => status === 201).body.patient.patientId]]);
 
-  // On record: each refusal with the case, and who listed whom.
+  // 7. A patient whose name is corrected while an approval waits is found: the approval holds until the correction is
+  //    in, and then reads that patient again.
+  const known = { firstName: 'Ifeoma', lastName: `Named${letters}`, dateOfBirth: '1984-07-01' };
+  const unknown = randomUUID();
+  await pool.query(`insert into identity.patients (id, hid_code, first_name, last_name, full_name, dob, status, source_system)
+    values ($1, $2, 'Unknown', 'Patient', 'Unknown Patient', $3::date, 'active', 'hid')`, [unknown, hid('RT'), known.dateOfBirth]);
+  const waits = await withNin('desk', known);
+  assert.equal(waits.status, 'pending_new_identity_approval');
+  const correction = await pool.connect();
+  await correction.query('begin');
+  await correction.query("select pg_advisory_xact_lock(hashtextextended('no-nin-registration-dob:' || $1::date::text, 0))", [known.dateOfBirth]);
+  const approval = decide('approver', waits, 409);
+  for (let tries = 0; ; tries += 1) {
+    const { rows } = await pool.query(`select count(*)::integer as n from pg_locks where locktype = 'advisory' and not granted
+      and database = (select oid from pg_database where datname = current_database())`);
+    if (rows[0].n > 0) break;
+    assert(tries < 200, 'the approval did not wait for the date of birth');
+    await new Promise(done => setTimeout(done, 25));
+  }
+  await correction.query(`update identity.patients set first_name = $2, last_name = $3, full_name = $2 || ' ' || $3,
+    row_version = row_version + 1 where id = $1`, [unknown, known.firstName, known.lastName]);
+  await correction.query('commit');
+  correction.release();
+  assert.equal((await approval).code, 'REGISTRATION_NEW_MATCH_FOUND');
+  assert.deepEqual(listed(await open('approver', waits.caseId)), [unknown]);
+
+  // 8. Closed with a reason, by an approver who started it too: nobody is registered, and the NIN can be registered again.
+  const leaves = { firstName: 'Sade', lastName: `Closed${letters}`, dateOfBirth: '1990-04-05' }, nin = someNin();
+  const undecided = await withNin('approver', leaves, nin);
+  assert.equal((await resolveNin('desk', leaves, nin)).body.code, 'NIN_REGISTRATION_IN_PROGRESS');
+  await close('desk', undecided, 403);
+  await send('approver', `/${undecided.caseId}/close`, { expectedVersion: 1, reason: 'Short' }, 400);
+  assert.equal((await close('approver', { ...undecided, version: 2 }, 412)).code, 'VERSION_CONFLICT');
+  const closed = await close('approver', undecided, 201);
+  assert.deepEqual([closed.status, closed.version, 'patient' in closed], ['cancelled', 2, false]);
+  assert.equal((await close('colleague', closed, 409)).code, 'REGISTRATION_CASE_ALREADY_DECIDED');
+  assert.equal((await decide('colleague', closed, 409)).status, 409);
+  const elsewhere = randomUUID();
+  await link('colleague', closed, elsewhere, 409);
+  assert.equal(await active(leaves), 0);
+  const again = await withNin('desk', leaves, nin);
+  assert.notEqual(again.caseId, undecided.caseId);
+  assert.equal((await decide('approver', again, 201)).status, 'approved_new_identity');
+  //    One without a NIN is rejected instead, as before.
+  const sent = await withoutNin(leaves);
+  assert.equal(sent.outcome, 'sent_for_review');
+  assert.equal((await close('approver', sent, 409)).code, 'REGISTRATION_CASE_HAS_NO_NIN');
+  assert.equal((await link('approver', sent, elsewhere, 409)).code, 'PATIENT_NOT_A_REVIEW_CANDIDATE');
+
+  // On record: each refusal with the case, who closed one, and who listed whom.
   const refusals = (await pool.query(`select details ->> 'code' as code, count(*)::integer as n from audit.events
     where action = 'identity.registration-case.approve-new' and facility_id = $1 and outcome = 'denied' group by 1 order by 1`,
     [ids.facility])).rows;
-  assert.deepEqual(refusals, [{ code: 'REGISTRATION_NEW_MATCH_FOUND', n: 7 }, { code: 'REGISTRATION_REVIEW_SECOND_PERSON_REQUIRED', n: 1 }]);
+  assert.deepEqual(refusals, [{ code: 'REGISTRATION_NEW_MATCH_FOUND', n: 8 }, { code: 'REGISTRATION_REVIEW_SECOND_PERSON_REQUIRED', n: 1 }]);
+  const refusedLinks = (await pool.query(`select resource_id as "caseId", details ->> 'code' as code, details ->> 'patientId' as "patientId",
+    patient_id from audit.events where action in ('identity.registration-case.link-existing', 'identity.registration.without-nin.review')
+    and facility_id = $1 and outcome = 'denied' and details ? 'patientId' order by sequence_id`, [ids.facility])).rows;
+  assert.deepEqual(refusedLinks, [[left, 'PATIENT_ALREADY_HAS_NIN', onRecord], [left, 'PATIENT_ALREADY_HAS_NIN', onRecord],
+    [left, 'PATIENT_NOT_A_REVIEW_CANDIDATE', merged], [undecided, 'CONFLICT', elsewhere], [sent, 'PATIENT_NOT_A_REVIEW_CANDIDATE', elsewhere]]
+    .map(([registration, code, patientId]) => ({ caseId: registration.caseId, code, patientId, patient_id: null })));
+  const closings = (await pool.query(`select actor_account_id::text as account, reason, details from audit.events
+    where action = 'identity.registration-case.close' and resource_id = $1 and outcome = 'success'`, [undecided.caseId])).rows;
+  assert.deepEqual(closings, [{ account: members.approver.account, reason: 'The patient left before a decision',
+    details: { status: 'cancelled', closedFrom: 'pending_new_identity_approval', candidateCount: 0 } }]);
   const events = (await pool.query(`select case_id::text as "caseId", details from identity.registration_case_events
     where facility_id = $1 and event_type = 'review_required' and details ? 'newlyListed' order by id`, [ids.facility])).rows;
   assert.deepEqual(events, [{ caseId: started.caseId, details: { newlyListed: 1, candidateCount: 2 } },
     { caseId: alone.caseId, details: { newlyListed: 1, candidateCount: 1 } },
     { caseId: crowded.caseId, details: { newlyListed: 40, candidateCount: 60 } },
     { caseId: crowded.caseId, details: { newlyListed: 1, candidateCount: 61 } },
-    { caseId: waiting.caseId, details: { newlyListed: 1, candidateCount: 1 } }]);
+    { caseId: waiting.caseId, details: { newlyListed: 1, candidateCount: 1 } },
+    { caseId: waits.caseId, details: { newlyListed: 1, candidateCount: 1 } }]);
 
   process.stdout.write(JSON.stringify({ status: 'passed', scope: 'local-synthetic-only', role: 'hid_identity_api_runtime',
     registered_since: { refused_until_opened: true, listed_once: true, older_reading_refused: true, linked: true },
     nobody_listed: { refused_until_opened: true, under_review: true, second_person: true },
     nobody_new: 'unchanged', many_listed: { all_listed: true, registered_since: 'listed first' },
     one_nin_each: { linked_at_once: true, another_refused: true, no_longer_active_refused: true, still_open: true },
-    approved_at_once: { one_registered: true, the_other_listed: true }, refusals }) + '\n');
+    approved_at_once: { one_registered: true, the_other_listed: true },
+    matches_shown_to: 'who started it and approvers', name_corrected_while_waiting: 'found',
+    closed: { by_who_started_it: true, nobody_registered: true, nin_registered_again: true }, refusals, refused_links: refusedLinks.length }) + '\n');
 } finally { if (app) await app.close(); await pool.end(); }

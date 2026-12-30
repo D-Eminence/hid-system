@@ -52,14 +52,17 @@ describe('NIN duplicate candidate matching', () => {
   it('asks for everybody with the date of birth, not only the first hundred', async () => {
     const row = (index: number, lastName: string) => ({ id: `patient-${index}`, first_name: 'Amina', last_name: lastName,
       full_name: `Amina ${lastName}`, dob: '1990-01-02' });
-    const query = jest.fn(async (_sql: string, _values: unknown[]) => ({
+    const query = jest.fn(async (_sql: string, _values?: unknown[]) => ({
       rows: [...Array.from({ length: 150 }, (_, index) => row(index, 'Zzzz')), row(150, 'Okafor')] }));
     const registrations = new NinRegistrationService({} as never, {} as never, {} as never, {} as never, {} as never);
     const found = await registrations['findCandidates']({ query } as never,
-      { firstName: 'Amina', lastName: 'Okafor', dateOfBirth: '1990-01-02' });
+      { firstName: 'Amina', lastName: 'Okafor', dateOfBirth: '1990-01-02' }, { purposeOfUse: 'healthcare-operations' } as never);
     expect(found[0]).toMatchObject({ patientId: 'patient-150', score: 100 });
     expect(found).toHaveLength(20);
-    const [sql, values] = query.mock.calls[0]!;
+    // Asked without a purpose of use, which is set again for whatever follows.
+    expect([query.mock.calls[0], query.mock.calls[2]]).toEqual([["select set_config('app.purpose_of_use', '', true)"],
+      ["select set_config('app.purpose_of_use', $1, true)", ['healthcare-operations']]]);
+    const [sql, values] = query.mock.calls[1]!;
     expect(sql.replace(/\s+/g, ' ')).toContain("where status = 'active' and dob = $1::date order by");
     expect(sql).not.toMatch(/\bor\b|\blimit\b/i);
     expect(values).toEqual(['1990-01-02']);

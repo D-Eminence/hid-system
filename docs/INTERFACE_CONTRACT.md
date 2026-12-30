@@ -451,12 +451,18 @@ key) every route below answers 404, as an Identity before 0095 does.
   level: 'view_only'|'clinical_review'|'clinical_collaboration', duration:
   '24h'|'7d'|'30d'|'until_revoked' }`: 201 `{ consentGrantId, membershipId,
   scope, level, duration, startsAt, expiresAt, clinicianName, facilityName,
-  replacedConsentGrantId, replayed: false }` (200 with `replayed: true` for a
-  replay); 403 `PATIENT_RECENT_AUTH_REQUIRED` (sign-in older than 10 minutes),
+  replacedConsentGrantId, replayed: false, emailsClinician }` (200 with
+  `replayed: true` for a replay); 403 `PATIENT_RECENT_AUTH_REQUIRED` (sign-in
+  older than 10 minutes),
   `PATIENT_RECENT_RECOVERY_HOLD`; 404 `SHARE_PROVIDER_UNAVAILABLE`; 409
   `IDEMPOTENCY_KEY_REUSED`; 429 `SHARE_CREATE_LIMITED` (20 a day). The
-  clinician is emailed (`share-received`, no patient name or Health ID). A
-  share is ended with `POST /identity/me/consent-grants/:grantId/revoke`.
+  clinician is emailed (`share-received`, no patient name or Health ID) when
+  their account has a verified email. `emailsClinician` says so: true, the
+  email is being sent (not that it arrived); false, nothing is sent; null on a
+  replay, which sends nothing itself: the first answer said it. A screen that
+  finds no such field (an older identity-api) or null says nothing about an
+  email. A share is ended with
+  `POST /identity/me/consent-grants/:grantId/revoke`.
 - `GET /api/v1/identity/me/access-history`: each item gains `shareLevel`,
   `shareDuration` and `clinicianName`, null unless the grant came from a share
   or a confirmed invitation.
@@ -484,7 +490,8 @@ key) every route below answers 404, as an Identity before 0095 does.
 - `POST /api/v1/identity/me/share-invitations/:invitationId/confirm`: 201 `{
   invitationId, status: 'confirmed', consentGrantId, scope, level, duration,
   startsAt, expiresAt, clinicianName, facilityName, replacedConsentGrantId,
-  replayed }` (200 on a repeat); 403 as `shares`; 404
+  replayed, emailsClinician }` (200 on a repeat; `emailsClinician` as `shares`);
+  403 as `shares`; 404
   `SHARE_INVITATION_NOT_FOUND`; 409 `SHARE_INVITATION_NOT_ACCEPTED`,
   `SHARE_PROVIDER_UNAVAILABLE`.
 - Staff `GET /api/v1/identity/shared-with-me`: 200 `{ items: [{
@@ -1099,10 +1106,11 @@ Do not persist an unkeyed digest of raw NIN in idempotency records.
 GET  /api/v1/identity/registration-cases/:caseId
 POST /api/v1/identity/registration-cases/:caseId/approve-new
 POST /api/v1/identity/registration-cases/:caseId/link-existing
+POST /api/v1/identity/registration-cases/:caseId/close
 POST /api/v1/identity/registration-cases/:caseId/enroll
 ```
 
-`resolve`, `approve-new`, and `link-existing` require `Idempotency-Key`.
+`resolve`, `approve-new`, `link-existing` and `close` require `Idempotency-Key`.
 Review commands require `expectedVersion` and fail with a version conflict when
 the case changed. Replaying the same key and canonical request returns the
 existing terminal result; reusing a key with a different request returns a
@@ -1123,7 +1131,8 @@ cancelled
 `resolved_existing_identity` means the verified NIN was already bound and no
 identity mutation occurred. `linked_existing` requires explicit review of a
 stored candidate. `approved_new_identity` is the only transition that may issue
-a new canonical UUID and HID.
+a new canonical UUID and HID. `cancelled` is a case with a NIN that an approver
+closed; a screen calls it "Closed".
 
 For a case with a NIN, `approve-new` decides two states (0177).
 `pending_new_identity_approval` (nobody is listed for the case) is decided as
@@ -1140,8 +1149,9 @@ with `identity.registration.approve` opens an undecided case with a NIN
 (`GET registration-cases/:caseId`), Identity runs the search again and lists
 every active patient it finds who is not listed yet, beside those listed before.
 The answer has all of them, the best matches first, and of equal ones those
-registered last. If it lists anyone, the case is `review_required` (also when
-nobody was listed) and its `version` is one higher, in that same answer; the
+registered last, and `active` on each: `false` for a listed patient whose record
+is no longer active, who stays on the list and cannot be linked. If it lists
+anyone, the case is `review_required` (also when nobody was listed) and its `version` is one higher, in that same answer; the
 case's event and the read's audit row say how many were listed (`newlyListed`).
 If it finds nobody new, only the read's audit row is written. `approve-new` runs
 the search too: when it finds someone who is not listed, it answers 409
@@ -1160,17 +1170,45 @@ search.
 For a case with a NIN, `link-existing` takes a listed patient who is active and has
 no other verified NIN. One who has another answers 409 `PATIENT_ALREADY_HAS_NIN`
 ("This patient already has a verified NIN."), and one who is no longer active 409
-`PATIENT_NOT_A_REVIEW_CANDIDATE`. Either way the case stays undecided, so another
-patient listed can be linked, or a new one approved.
+`PATIENT_NOT_A_REVIEW_CANDIDATE`. After either, the case stays undecided, so
+another patient listed can be linked, a new one approved, or the case closed. A
+NIN that a patient already holds, the one chosen included, answers 409
+`NIN_ALREADY_LINKED`: no patient can be linked or approved for the case then, and
+it can only be closed. Every refused link (409 or 412), with a NIN or without, is
+audited with the case, the code and the patient chosen (outcome `denied`).
 The decision is final: no route undoes it, and patient merge (ID-8) does not take
 a patient registered with a NIN into another record.
+`close` `{ expectedVersion, reason, purpose }` ends an undecided case with a NIN
+without a patient: `pending_new_identity_approval` or `review_required` becomes
+`cancelled`, and the NIN can be registered again. It needs
+`identity.registration.approve` and a written `reason` (8 to 500 characters); the
+approver who started the case may close it too. It answers the case as the other
+decisions do, and the case, its event and the audit row
+(`identity.registration-case.close`) keep the reason. Refusals: 403 without the
+permission, 404 for a case not at this facility, 412 `VERSION_CONFLICT` when the
+case changed since it was read (open it again), 409
+`REGISTRATION_CASE_ALREADY_DECIDED` when it is decided or closed, and 409
+`REGISTRATION_CASE_HAS_NO_NIN` for a case without a NIN, which is rejected instead
+(ID-2). It is final, like the other decisions.
+While a case with a NIN is under review, the patients listed for it are shown to
+the member who started it and to callers with `identity.registration.approve`.
+`GET registration-cases/:caseId` says so while a case is under review, with or
+without a NIN: `candidatesShown` is `true` when `candidates` holds the patients
+listed, and `false` when they are not shown to this caller. Any other member of the
+desk gets the status, `candidatesShown: false`, an empty `candidates`, no
+`candidateCount`, and `createdByMe` (`false`), `createdByMembershipId` and
+`createdByName`: a screen says that the registration waits for an approver, and who
+started it. A screen reads `candidatesShown` before `candidateCount`, and when it is
+`false` says nothing about how many there are, no later than this release: a
+missing count does not mean that nobody is listed.
 While a case is under review, `GET registration-cases/:caseId` also answers
 `fullName`, `dateOfBirth`, `createdByMe`, `createdByMembershipId` and
 `createdByName`, as in the list (SX-10), to the member who started it and to
-callers with `identity.registration.approve`, with or without a NIN. Those
-callers also get `gender`, which the list does not have: the sex kept on the case
-(the desk's, or the NIN record's when the desk gave none; `null` when there is
-none), which `approve-new` gives the new patient. Nobody else gets these fields.
+callers with `identity.registration.approve`, with or without a NIN. Callers with
+that permission also get `gender`, which the list does not have: the sex kept on
+the case (the desk's, or the NIN record's when the desk gave none; `null` when
+there is none), which `approve-new` gives the new patient. Nobody else gets the person's
+name, date of birth or sex.
 The read's audit row says so as `personShown`, without the details.
 The `approve-new` request does not change: `expectedVersion`, `purpose` and the written
 `reason` (8 to 500 characters), which the case and its event keep. After a
@@ -7995,9 +8033,10 @@ already reads `identity.staff_facility_memberships`, `identity.staff` and
 `auth.accounts`, none under row-level security). No NIN digits are read or
 returned (not even the last four), and candidates are not listed; open one
 case for them. While a case is under review, opening it also answers
-`fullName`, `dateOfBirth`, `createdByMe`, `createdByMembershipId` and
-`createdByName` to the member who started it and to approvers (0177, section
-8).
+`fullName` and `dateOfBirth` to the member who started it and to approvers, and
+`createdByMe`, `createdByMembershipId`, `createdByName` and `candidatesShown` to
+every member of the desk (0177, section 8, which also says when `candidateCount`
+is left out).
 
 Audit: one `identity.registration-case.list` row per answer, outcome
 `success`, details `{ view, status, page: "first" | "next", count, caseIds,
@@ -9922,7 +9961,7 @@ it:
 - `POST identity/registration-cases/:caseId/link-existing` `{ patientId, expectedVersion, reason, purpose }` links to
   one of the case's candidates;
 - `POST identity/registration-cases/:caseId/reject` `{ expectedVersion, reason, purpose }` (cases without a NIN only;
-  a NIN case answers 409 `REGISTRATION_CASE_HAS_NIN`).
+  a NIN case answers 409 `REGISTRATION_CASE_HAS_NIN`, and is closed with `close` instead).
 
 Refusals: 403 `REGISTRATION_REVIEW_SECOND_PERSON_REQUIRED` (the approver started the case), 403
 `REGISTRATION_REVIEW_DENIED`, 404 `REGISTRATION_CASE_NOT_FOUND`, 409 `PATIENT_NOT_A_REVIEW_CANDIDATE`,
@@ -9930,7 +9969,7 @@ Refusals: 403 `REGISTRATION_REVIEW_SECOND_PERSON_REQUIRED` (the approver started
 
 `GET identity/registration-cases/:caseId` and the list answer `identityEvidence` (`nin` or `none`); for a case without a
 NIN, `candidates` is empty unless the reader is an approver who did not start it (minimal cards: patient id, full name,
-date of birth). `GET identity/registration-cases?evidence=none` lists only registrations without a NIN: every one of
+date of birth, and `active`, as in section 8). `GET identity/registration-cases?evidence=none` lists only registrations without a NIN: every one of
 them is a possible duplicate for the later merge review (ID-8a).
 
 Screen change (Akos's frontend branch): "Register without a NIN" from an empty search, with the reason list; show
