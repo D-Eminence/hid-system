@@ -1,12 +1,12 @@
 \set ON_ERROR_STOP on
--- 0179 (a port of #387's 0111; the clinical owner's design note on
+-- 0181 (a port of #387's 0111; the clinical owner's design note on
 -- hid-system#258, 7214807340), owner decision of 3 Nov 2026 13:00:
 -- One-person lab ON at the sealed demo's Demo Laboratory only. Rollback-only.
 -- On the databases CI and the release rehearsals use (plain PostgreSQL, no
--- rds_superuser) 0098 installs the seal and not the seed, and 0179 installs
+-- rds_superuser) 0098 installs the seal and not the seed, and 0181 installs
 -- identity.demo_one_person_lab_install() without calling it, so this suite
--- calls identity.sealed_demo_install() and then the 0179 install itself, as
--- the owner, inside its transaction. (0179's own call on Amazon RDS, and
+-- calls identity.sealed_demo_install() and then the 0181 install itself, as
+-- the owner, inside its transaction. (0181's own call on Amazon RDS, and
 -- the locks it takes there, were measured once in a rolled-back run with
 -- the role rds_superuser, never committed; see the build note.)
 -- It lives beside 0098's and 0102's sealed-demo suites in test/database/,
@@ -20,13 +20,13 @@
 --      no role, and the migration switched nothing on here;
 --   2. refusals, each writing nothing: before 0098's install (no demo), and
 --      with a demo id no longer as 0098 left it; the owner's pre-sign check
---      (0179 header 7) answers false in both and true after 0098's install;
+--      (0181 header 7) answers false in both and true after 0098's install;
 --   3. the install: one setting row (fixed id, one_person true, the plain
 --      reason, the demo login's Demo Laboratory membership, the correlation
 --      id), its current row, one migration audit row naming no person; a
 --      second call writes nothing;
 --   4. ON at Demo Laboratory and OFF at every other facility, demo, QA or
---      real (QA Hospital is not switched on by 0179: its QA Facility Admin
+--      real (QA Hospital is not switched on by 0181: its QA Facility Admin
 --      switches it, the owner's question 1): in the tables, through
 --      lab.one_person_lab_enabled() as the demo login at each of the four
 --      demo facilities, through the administrator's read, and through the
@@ -87,7 +87,7 @@ returns text language sql as $f$
     (select count(*) from identity.facility_lab_check_current), (select count(*) from audit.events),
     (select count(*) from identity.sealed_demo_members))
 $f$;
--- The owner's pre-sign check, the text of 0179's header 7 (keep the two in
+-- The owner's pre-sign check, the text of 0181's header 7 (keep the two in
 -- step): true exactly when the install's refusal test passes.
 create function pg_temp.demo_laboratory_ready()
 returns boolean language sql as $f$
@@ -135,8 +135,8 @@ begin
   perform pg_temp.demo_assert('the migration switched One-person lab on nowhere here (not Amazon RDS)',
     not exists (select 1 from identity.facility_lab_check_settings
                  where id = '98d0000b-0000-4000-8000-000000000001'
-                    or correlation_id = '0179-sealed-demo-one-person-lab')
-    and not exists (select 1 from audit.events where correlation_id = '0179-sealed-demo-one-person-lab'));
+                    or correlation_id = '0181-sealed-demo-one-person-lab')
+    and not exists (select 1 from audit.events where correlation_id = '0181-sealed-demo-one-person-lab'));
 end $$;
 
 -- 2a. Before 0098's install there is no demo: refused, nothing written.
@@ -145,7 +145,7 @@ create temporary table demo_before_install on commit drop as select pg_temp.demo
 select pg_temp.demo_assert('without the sealed demo the owner''s pre-sign check answers false',
   pg_temp.demo_laboratory_ready() is false);
 select pg_temp.demo_assert('without the sealed demo the install is refused',
-  pg_temp.demo_try('select identity.demo_one_person_lab_install()') = '55000 0179: SEALED_DEMO_LAB_CHECK_NOT_DEMO');
+  pg_temp.demo_try('select identity.demo_one_person_lab_install()') = '55000 0181: SEALED_DEMO_LAB_CHECK_NOT_DEMO');
 select pg_temp.demo_assert('the refusal wrote nothing', pg_temp.demo_counts() = (select counts from demo_before_install));
 rollback to savepoint no_demo;
 
@@ -169,7 +169,7 @@ update identity.facilities set code = 'DEMO-LAB-RENAMED' where id = '98d00002-00
 select pg_temp.demo_assert('with another Demo Laboratory code the owner''s pre-sign check answers false',
   pg_temp.demo_laboratory_ready() is false);
 select pg_temp.demo_assert('Demo Laboratory with another code is refused',
-  pg_temp.demo_try('select identity.demo_one_person_lab_install()') = '55000 0179: SEALED_DEMO_LAB_CHECK_NOT_DEMO');
+  pg_temp.demo_try('select identity.demo_one_person_lab_install()') = '55000 0181: SEALED_DEMO_LAB_CHECK_NOT_DEMO');
 select pg_temp.demo_assert('that refusal wrote nothing', pg_temp.demo_counts() = (select counts from demo_before_refusal));
 rollback to savepoint not_demo;
 
@@ -198,7 +198,7 @@ begin
                    and setting.reason = 'Demo Laboratory works as a one-person lab for the demo (owner decision, 3 Nov 2026).'
                    and setting.set_by_account_id = '98d00003-0000-4000-8000-000000000001'
                    and setting.set_by_membership_id = '98d00005-0000-4000-8000-000000000002'
-                   and setting.correlation_id = '0179-sealed-demo-one-person-lab'));
+                   and setting.correlation_id = '0181-sealed-demo-one-person-lab'));
   perform pg_temp.demo_assert('its current row',
     (select count(*) from identity.facility_lab_check_current) = (select current_rows + 1 from demo_counts_before)
     and exists (select 1 from identity.facility_lab_check_current current_state
@@ -208,7 +208,7 @@ begin
     (select count(*) from audit.events) = (select audit_rows + 1 from demo_counts_before)
     and exists (select 1 from audit.events event
                  where event.sequence_id > (select coalesce(last_audit, 0) from demo_counts_before)
-                   and event.correlation_id = '0179-sealed-demo-one-person-lab'
+                   and event.correlation_id = '0181-sealed-demo-one-person-lab'
                    and event.actor_type = 'system' and event.actor_subject is null
                    and event.actor_account_id is null and event.actor_membership_id is null
                    and event.patient_id is null
@@ -240,7 +240,7 @@ begin
     and (select count(*) from pg_temp.demo_switches() switch where not switch.one_person)
       = (select count(*) - 1 from identity.facilities));
   -- The owner's question 1: QA Hospital (0134's one QA Lab Scientist) is not
-  -- switched on by 0179; its QA Facility Admin switches it, as any
+  -- switched on by 0181; its QA Facility Admin switches it, as any
   -- facility administrator.
   perform pg_temp.demo_assert('QA Hospital is there and OFF (left to its QA Facility Admin)',
     exists (select 1 from pg_temp.demo_switches() switch
@@ -743,7 +743,7 @@ reset role;
 -- is OFF, Demo Laboratory is as section 3 left it, and no other facility
 -- changed. Version 2 now needs someone else to release it. QA Hospital has
 -- one lab scientist, so it waits, and the QA Clinician still reads version 1
--- only; switched on again, the QA Lab Scientist releases it (0179's Undo).
+-- only; switched on again, the QA Lab Scientist releases it (0181's Undo).
 set local session_replication_role = replica;
 update lab.results set current_version = 2 where id = 'b12d0000-0000-4000-8000-000000000009';
 insert into lab.result_revisions (id, result_id, execution_id, patient_id, facility_id, version, result_type,

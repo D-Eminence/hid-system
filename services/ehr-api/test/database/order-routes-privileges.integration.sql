@@ -775,7 +775,7 @@ select pg_temp.assert('the late correction''s capability table: owner only, forc
         where p.polrelid = 'ehr.order_route_correction_capabilities'::regclass) = array['a', 'd', 'r']
   and not exists (select 1 from pg_depend d join pg_class s on s.oid = d.objid
                    where s.relkind = 'S' and d.refobjid = 'ehr.order_route_correction_capabilities'::regclass));
--- (Each printed with its white space folded to single spaces: 0180's policy prints on several lines.)
+-- (Each printed with its white space folded to single spaces: 0182's policy prints on several lines.)
 select pg_temp.assert('the work lists'' strict policies', (select array_agg(regexp_replace(p.polrelid::regclass::text
       || ':' || p.polname || ':' || p.polcmd::text || ':' || coalesce(pg_get_expr(p.polqual, p.polrelid), '') || ':'
       || coalesce(pg_get_expr(p.polwithcheck, p.polrelid), ''), '\s+', ' ', 'g')
@@ -789,7 +789,7 @@ select pg_temp.assert('the work lists'' strict policies', (select array_agg(rege
       || 'pg_class relation WHERE (relation.oid = (''lab.work_items''::regclass)::oid)), ''USAGE''::text) THEN '
       || 'ehr.unknown_patient_cancel_scan_open() ELSE false END AS "case"):' end,
     'lab.work_items:lab_work_items_insert:a::lab.work_item_allows(patient_id, facility_id, order_route_id, ''write_records''::text)',
-    -- 0180: the owner's patient gate policy, in 0145's owner-relative form (for PUBLIC, asking who owns the table;
+    -- 0182: the owner's patient gate policy, in 0145's owner-relative form (for PUBLIC, asking who owns the table;
     -- its roles and the ownership transfer are checked in database/tests/lab-result-discussions.integration.sql).
     'lab.work_items:lab_work_items_patient_result_gate:r:( SELECT CASE WHEN pg_has_role(( SELECT relation.relowner '
       || 'FROM pg_class relation WHERE (relation.oid = (''lab.work_items''::regclass)::oid)), ''USAGE''::text) THEN '

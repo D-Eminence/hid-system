@@ -4,8 +4,8 @@ import { IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min
 import { MinTrimmedLength } from '../../common/validation';
 
 /**
- * Why a "Discussed with the patient" mark is withdrawn (0180 D-D): the codes of
- * 0180's result_discussion_events_reason_ck, and @hid/api-client's
+ * Why a "Discussed with the patient" mark is withdrawn (0182 D-D): the codes of
+ * 0182's result_discussion_events_reason_ck, and @hid/api-client's
  * LAB_RESULT_DISCUSSION_REASON_CODES (result-discussions.service.spec.ts holds
  * all three the same).
  */
@@ -27,7 +27,7 @@ export class RecordResultDiscussionDto {
 }
 
 /**
- * A withdrawal reason's bounds in characters (code points), as 0180 counts
+ * A withdrawal reason's bounds in characters (code points), as 0182 counts
  * them: lab.withdraw_result_discussion and the event table's check keep
  * length(reason) of the trimmed text between 8 and 500, so a character
  * outside the Basic Multilingual Plane counts once (the clinical owner's call S4). The

@@ -1,4 +1,4 @@
-// "Discussed with the patient" on a joined record (migration 0180, D-C) and 0175's undo of the join exclude each
+// "Discussed with the patient" on a joined record (migration 0182, D-C) and 0175's undo of the join exclude each
 // other. A mark or a withdrawal on a merged record's result holds the link's identity.patient_merges row FOR SHARE to
 // its end (lab.result_discussion_link_check), and the undo takes that row FOR UPDATE before anything else, then
 // withdraws every active mark made through the link. This script proves, with two and three sessions, the outcomes that
@@ -13,7 +13,7 @@
 // withdrawal.
 //
 // It COMMITS synthetic rows (the suite's fixture, then append-only events), so it runs only against a disposable
-// database that has 0180 applied and the runtime roles (bootstrap-database-roles.mjs) and has never run it:
+// database that has 0182 applied and the runtime roles (bootstrap-database-roles.mjs) and has never run it:
 // LAB_DISCUSSION_RACE_DATABASE_URL names it and LAB_DISCUSSION_RACE_DISPOSABLE=true confirms it may be written.
 // Connect as a superuser (the fixture sets session_replication_role, and the script switches to the runtime roles).
 //

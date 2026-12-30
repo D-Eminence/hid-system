@@ -21,7 +21,7 @@ import { HealthIdInUrlRefusalModule } from './health-id-in-url';
 // ORD-3: read-only progress of this facility's own work items, for ehr-api.
 import { LabWorkItemProgressController } from './work-item-progress.controller';
 import { LabWorkItemProgressService } from './work-item-progress.service';
-// "Discussed with the patient" (0180): the clinician's list, mark and withdrawal.
+// "Discussed with the patient" (0182): the clinician's list, mark and withdrawal.
 import { ResultDiscussionsController } from './result-discussions.controller';
 import { ResultDiscussionsService } from './result-discussions.service';
 

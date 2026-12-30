@@ -1,7 +1,7 @@
 // Called by the disposable full-schema rehearsal (test-patient-evidence-runtime.mjs). Everything here is written in one
 // transaction and rolled back. Fictional data only: ids c18e..., .test addresses.
 //
-// A corrected lab result keeps its hold (0180, D-B, D-E): when any released version of a result was held, for any reason,
+// A corrected lab result keeps its hold (0182, D-B, D-E): when any released version of a result was held, for any reason,
 // its last released version needs a "Discussed with the patient" mark, though it is itself neither sensitive nor critical.
 // Four places judge that, and nobody may be able to see, or have to look for, a result that the others judge otherwise:
 //   the patient's page (lab-api's readPatientLabPage, in the patient's own session);
@@ -370,7 +370,7 @@ export async function labResultHoldRuntimeChecks({ admin }) {
     // 4. Where the ordering clinic cannot see the reason (the stated limit: a routed result held by its specimen alone),
     // the patient's page holds it all the same, and the list at the laboratory that did the test offers it to a doctor
     // there with a grant for the patient, whose mark shows it to the patient. The laboratory does not know the visit, which
-    // the clinic holds (0180, D-F): it is told null, never that the visit is unfinished or the result hidden.
+    // the clinic holds (0182, D-F): it is told null, never that the visit is unfinished or the result hidden.
     await admin.query('savepoint specimen_only');
     const atLaboratory = await listOf(LAB_DOCTOR, PATIENT);
     const marksThere = [...atLaboratory.values()].map((row) => [row.finishedVisit, row.discussion?.state ?? null, row.visibleToPatient]);

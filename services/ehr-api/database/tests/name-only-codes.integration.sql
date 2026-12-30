@@ -1723,10 +1723,10 @@ grant execute on function pg_temp.step_0a_as_owner() to public;
 -- kept) it does not (Rahman's review of #350, undo nits). Then 0169 is taken away whole (its ledger row deleted, its
 -- columns dropped), as on a build without it, for the cases below; ROLLBACK TO ledger_real puts it back.
 savepoint ledger_real;
--- A database built from this tree carries 0180's ledger row (0180 builds on 0166), and step 0a stops on it; the
--- states here are those before it (0180's header takes 0180 out, its ledger row with it, before 0166's undo, and its
+-- A database built from this tree carries 0182's ledger row (0182 builds on 0166), and step 0a stops on it; the
+-- states here are those before it (0182's header takes 0182 out, its ledger row with it, before 0166's undo, and its
 -- suite, lab-result-discussions A2, runs that removal and then this step). The row is found by how its name ends, as
--- step 0a finds it, so this line holds at 0180's final number too.
+-- step 0a finds it, so this line holds at any other number too.
 delete from migration.schema_migrations where version like '%\_lab\_result\_discussions.sql';
 set local role :"q166_owner";
 select case when :'q166_has_0169'::boolean then pg_temp.step_0a_as_owner() else 'not built' end as q166_real_0169 \gset

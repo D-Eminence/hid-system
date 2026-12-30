@@ -410,7 +410,7 @@ export const earlierHeldSql=(result:string,patient:string,facility:string,versio
  * lab is correcting the result and carries no value. A result whose current or
  * last released version was entered in error is left out.
  *
- * "Discussed with the patient" (0180; owner Q24): lab.patient_self_result_gates
+ * "Discussed with the patient" (0182; owner Q24): lab.patient_self_result_gates
  * gives, for each of the patient's results among the ids it is given, its last
  * released version, whether its visit is finished and whether a clinician's
  * mark is active on that version. Only results from a finished visit are read
@@ -419,8 +419,8 @@ export const earlierHeldSql=(result:string,patient:string,facility:string,versio
  * wrong_patient or entered_in_error). A gated result is read only while that
  * version is marked discussed; a mark changes only whether a gated result is
  * read, never which results are gated. `_discussed` tells ehr-api's policy so,
- * which strips it. Before 0180 is applied the gate function does not exist and
- * this query fails, so the patient chat treats Lab as unavailable (0180's
+ * which strips it. Before 0182 is applied the gate function does not exist and
+ * this query fails, so the patient chat treats Lab as unavailable (0182's
  * release order). The staff query is unchanged and keeps full access.
  *
  * A result is gated when its last released version `v` or an earlier released
@@ -450,14 +450,14 @@ export const earlierHeldSql=(result:string,patient:string,facility:string,versio
  * A result of a test with no code is gated too (the clinical owner's decision of the same
  * day): a test ordered by name only (0166; both codes null), since no list can
  * foresee every typo, local term or vague name. #426 kept it out of the
- * patient's record chat until 0180's "Discussed with the patient" mark is
- * live, and named 0180 as where the rule is relaxed. Only that path gives a
+ * patient's record chat until 0182's "Discussed with the patient" mark is
+ * live, and named 0182 as where the rule is relaxed. Only that path gives a
  * requested test a null code: before 0166 code and code_system were NOT NULL
  * (0018), and both writers copy the EHR request's pair (accept-ehr-order, and
  * 0086's acceptance of a routed order). Lab imports, whose code may be null,
  * are kept in other tables that no patient read touches.
  *
- * The clinical owner's call when #426 met 0180 (#258, 8 Dec 2026): a result #426 holds back
+ * The clinical owner's call when #426 met 0182 (#258, 8 Dec 2026): a result #426 holds back
  * (by its name, its value's text, specimen, unit or range, or because it has
  * no code) is released once a clinician marks it "Discussed with the
  * patient", as a result with a sensitive name is. So each of #426's rules is a
@@ -465,7 +465,7 @@ export const earlierHeldSql=(result:string,patient:string,facility:string,versio
  * out for every one of them, exactly as #426 leaves it out, and a marked one
  * is read with its fields whole. The critical-result gate is unchanged.
  *
- * A corrected result keeps its hold (0180, D-B, D-E): when any earlier released
+ * A corrected result keeps its hold (0182, D-B, D-E): when any earlier released
  * version of it was held, the last released one is gated too, though it is
  * itself neither sensitive nor critical, until a clinician marks that last
  * one. The test's name and code and the specimen never change between a
@@ -564,7 +564,7 @@ const text=(value:unknown)=>typeof value==='string'?value:'';
 const FACILITY_ITEM_CODE=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /**
  * Whether a released result is held back from the patient chat until a
- * clinician marks it "Discussed with the patient" (0180, D-B): a sensitive
+ * clinician marks it "Discussed with the patient" (0182, D-B): a sensitive
  * test or a critical result (abnormal flag critical_candidate), judged on the
  * last released version (an earlier version's hold is judged beside it, in
  * the list and in the patient query). The test is read as ehr-api's isSensitiveTest reads
@@ -586,13 +586,13 @@ export function isGatedLabResult(name:unknown,code:unknown,codeSystem:unknown,ab
 /**
  * Whether one version of a result is held by its own text: revisionTextSql's rule, by the same two patterns, for a
  * version whose text lab-api holds rather than reads in the statement. The clinician's list asks it of what an order
- * route reported back (0180's reported_text and the columns beside it).
+ * route reported back (0182's reported_text and the columns beside it).
  */
 export function isHeldByOwnText(value:unknown,unit:unknown,referenceRange:unknown):boolean {
   return SENSITIVE_TEST.test(text(value))||SENSITIVE_TEST.test(text(unit))||SENSITIVE_RANGE.test(text(referenceRange));
 }
 
-/** The patient's page: 200 records and the one more that says another page follows (as before 0180). */
+/** The patient's page: 200 records and the one more that says another page follows (as before 0182). */
 export const PATIENT_LAB_PAGE_ROWS=201;
 /**
  * Candidates the first statement takes: the page and about a tenth more, so a

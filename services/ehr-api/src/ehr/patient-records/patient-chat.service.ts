@@ -209,7 +209,7 @@ export class PatientChatService {
     // Patient: the server, not the model, adds the follow-up lines for what the answer cites, and for
     // what earlier answers in this conversation carried or cite (a vitals answer after a result answer
     // may still speak about that result: a sensitive result shown once marked "Discussed with the
-    // patient", 0180, keeps its line), and the reply lists only the cited sources, keeping their numbers.
+    // patient", 0182, keeps its line), and the reply lists only the cited sources, keeping their numbers.
     const cited=citedNumbers(generated);
     const answer=withPatientLines(generated,combineLines(patientLines(selection.sources.filter((_,index)=>cited.has(index+1))),
       conversationLines(prior.answers,prior.cited)));

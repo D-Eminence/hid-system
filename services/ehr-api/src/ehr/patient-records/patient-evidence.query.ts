@@ -122,7 +122,7 @@ export function evidenceQuery(audience: EvidenceAudience): string {
   // Test requests: current or finished ones from a completed visit, without the reason or priority; no sensitive test.
   // No request without a code either (Ola's decision of 7 Dec 2026, #258, 7496653943): a test ordered by name only
   // (0166, LAB_REQUEST_NAME_ONLY_ENABLED; both codes null) is kept out, as no list can foresee every typo or vague name.
-  // 0180's mark relaxes the rule for results only (the clinical owner's call of 8 Dec 2026, #258): a request with no code stays out,
+  // 0182's mark relaxes the rule for results only (the clinical owner's call of 8 Dec 2026, #258): a request with no code stays out,
   // marked or not, as a sensitive request does. Only that path writes a null code: before 0166 both were NOT NULL (0004),
   // the API refuses a blank code, and every other writer (seeds, the demo and QA tenants) gives a code; so nothing a
   // patient sees today is hidden. A routed order's content still shows on the patient's Sent orders card

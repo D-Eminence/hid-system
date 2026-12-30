@@ -140,7 +140,7 @@ describe('LabExecutionsService.listForSpecimen patient authorization',()=>{
   }
  });
 
- it('puts the facility\'s One-person lab switch on each execution as well as its result, read once a request, after the authorization (0179)',async()=>{
+ it('puts the facility\'s One-person lab switch on each execution as well as its result, read once a request, after the authorization (0181)',async()=>{
   const on=listHarness(async()=>decision(),specimen,[execution,{...execution,id:'70000000-0000-4000-8000-000000000002'}],true);
   const listed=await on.service.listForSpecimen(context,specimenId) as unknown as {items:{onePersonLab:boolean;result:{onePersonLab:boolean}|null}[]};
   expect(listed.items.map(item=>[item.onePersonLab,item.result?.onePersonLab])).toEqual([[true,true],[true,true]]);
@@ -198,10 +198,10 @@ describe('LabExecutionsService.listForSpecimen patient authorization',()=>{
 });
 
 /**
- * Owner decision 33.3 (migration 0179): the One-person lab self-check. The database decides whether the facility is a
+ * Owner decision 33.3 (migration 0181): the One-person lab self-check. The database decides whether the facility is a
  * One-person lab and refuses as its refusal table says; Lab checks the typed reason first and maps the refusals.
  */
-describe('LabExecutionsService.verifyResult one-person lab (owner decision 33.3, 0179)',()=>{
+describe('LabExecutionsService.verifyResult one-person lab (owner decision 33.3, 0181)',()=>{
  const resultId='b0000000-0000-4000-8000-000000000001',settingId='e0000000-0000-4000-8000-000000000001';
  const verifier={...context,actor:{...context.actor,permissions:[...context.actor.permissions,'lab.result.verify']}};
  const execution={id:executionId,accession_id:'80000000-0000-4000-8000-000000000001',specimen_id:specimenId,requested_test_id:'90000000-0000-4000-8000-000000000001',patient_id:patientId,facility_id:context.facilityId,status:'completed',method:null,started_at:new Date(),completed_at:new Date(),row_version:'2',idempotency_key:'execution-test-key-0001',request_sha256:'a'.repeat(64),completed_idempotency_key:null,completed_request_sha256:null,test_name:'Haemoglobin',test_code:'718-7',test_code_system:'http://loinc.org'};
@@ -258,7 +258,7 @@ describe('LabExecutionsService.verifyResult one-person lab (owner decision 33.3,
    await ordinary.service.verifyResult(verifier,resultId,{...base,reason:'Manual result verified',...extra},'verify-key-000000002');
    const plain=insertCall(ordinary.client);
    expect(plain?.[1]?.[12]).toBe(false);
-   // Exactly the digest an ordinary check had before 0179, so its replays still match.
+   // Exactly the digest an ordinary check had before 0181, so its replays still match.
    expect(plain?.[1]?.[10]).toBe(requestDigest('lab.result.verify',{resultId,...base,reason:'Manual result verified'}));
    const details=auditDetails(ordinary.audit);
    expect(details.selfCheck).toBe(false);expect(details).not.toHaveProperty('onePersonSettingId');
@@ -299,7 +299,7 @@ describe('LabExecutionsService.verifyResult one-person lab (owner decision 33.3,
  it('passes every other error of the insert on unchanged',async()=>{
   for(const error of [Object.assign(new Error('LAB_RESULT_SECOND_CHECK_REQUIRED'),{code:'22023'}),
    Object.assign(new Error('LAB_RESULT_SELF_CHECK_REASON_INVALID'),{code:'23514'}),
-   // 0179 never raises the code as a message: only 0077's words with it as the DETAIL are mapped.
+   // 0181 never raises the code as a message: only 0077's words with it as the DETAIL are mapped.
    Object.assign(new Error('LAB_RESULT_SELF_CHECK_REASON_REQUIRED'),{code:'23514'}),
    Object.assign(new Error('Governance command must bind the exact current result version'),{code:'23514',detail:'LAB_RESULT_SELF_CHECK_REASON_REQUIRED'}),
    Object.assign(new Error('could not serialize access due to concurrent update'),{code:'40001'}),

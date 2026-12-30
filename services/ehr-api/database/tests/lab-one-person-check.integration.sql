@@ -1,11 +1,11 @@
 \set ON_ERROR_STOP on
--- 0179, owner decision 33.3 ("two-person lab check default; a single-person
+-- 0181, owner decision 33.3 ("two-person lab check default; a single-person
 -- facility may release with a typed, logged reason"; the clinical owner's
 -- design note on hid-system#258, 7214807340, porting #387's 0111, whose
 -- suite this extends). Rollback-only, apart from the dblink extension below.
 -- Fictional data only: uuid prefixes b11 and c178, .invalid addresses.
 --
--- A. The migration (0179 run as written, psql \ir, as the runner runs it
+-- A. The migration (0181 run as written, psql \ir, as the runner runs it
 --    inside its transaction, as the owner of schema identity):
 --    1. as the runner left it: the two tables (owner, row-level security
 --       forced, no privilege), their foreign keys (no foreign key to
@@ -17,26 +17,26 @@
 --       DETAIL only as DETAIL, the setting held FOR SHARE for a self-check
 --       and for a release by the person who made it, that release's refusal
 --       after 0077's own, the whole whitespace set trimmed);
---    2. back to the state before 0179 for this transaction (renames and
---       drops of what 0179 made only, 0077's governance body back), and
---       0179 applies again, as written, to the same catalog; run with jit
+--    2. back to the state before 0181 for this transaction (renames and
+--       drops of what 0181 made only, 0077's governance body back), and
+--       0181 applies again, as written, to the same catalog; run with jit
 --       on and with jit off, the runner's setting is the same after it;
 --    3. pg_locks before commit against the header's Locks paragraph: every
---       table 0179 locks, at the strongest mode held, and nothing else;
+--       table 0181 locks, at the strongest mode held, and nothing else;
 --    4. the preconditions refuse, nothing applied: a pinned body replaced,
 --       a governance trigger with a WHEN clause or disabled,
 --       organization.manage held by the lab role, a column or a constraint
 --       of lab.result_verifications changed (the constraint print runs
 --       under the locks, section 1b); the post-checks refuse a privilege on
 --       a new table or function (default privileges); a second run answers
---       "0179: already applied";
+--       "0181: already applied";
 --    5. the busy refusal while this transaction holds an earlier file's
 --       locks (dblink holds lab.results, which the governance body's
 --       compile opens; then auth.role_permissions, which section 1b reads
 --       under the locks, never section 0): at once, "... so it does not
 --       wait ...", the runner's busy refusal (the 5-second one is proven by
 --       the runner in the build, as this transaction always holds the state
---       before 0179's locks).
+--       before 0181's locks).
 -- B. The data path (#387's suite). A facility is two-person until its
 --    administrator (organization.manage at the session facility) switches
 --    One-person lab on, with a typed reason, as the Identity runtime with
@@ -85,12 +85,12 @@ create extension dblink with schema public;
 \endif
 \endif
 
--- Runs 0179 as written, as the runner runs it inside its transaction, and keeps what it answered (SQLSTATE and
+-- Runs 0181 as written, as the runner runs it inside its transaction, and keeps what it answered (SQLSTATE and
 -- message, or 'applied'). psql stops an included file at its first error while ON_ERROR_STOP is on, and reads
--- ON_ERROR_STOP for a line before the line runs; so the line before turns it off for the line that includes 0179
--- (this suite goes on), and this line turns it on for 0179's own lines (0179 stops at its first error, as the
+-- ON_ERROR_STOP for a line before the line runs; so the line before turns it off for the line that includes 0181
+-- (this suite goes on), and this line turns it on for 0181's own lines (0181 stops at its first error, as the
 -- runner's one transaction does). Each run is followed by "\set ON_ERROR_STOP on" and "\set QUIET off".
-\set run0179 '\\set QUIET on \\set LAST_ERROR_SQLSTATE 00000 \\set LAST_ERROR_MESSAGE applied \\set ON_ERROR_STOP on \\ir ../migrations/0179_lab_one_person_check.sql'
+\set run0181 '\\set QUIET on \\set LAST_ERROR_SQLSTATE 00000 \\set LAST_ERROR_MESSAGE applied \\set ON_ERROR_STOP on \\ir ../migrations/0181_lab_one_person_check.sql'
 
 begin;
 
@@ -101,7 +101,7 @@ grant usage on sequence q179_passed to public;
 create function pg_temp.expect(case_name text, expected text, actual text) returns void language plpgsql as $f$
 begin
   if expected is distinct from coalesce(actual, 'null') then
-    raise exception E'0179 lab one-person check suite failed: %:\n  expected [%]\n  got      [%]', case_name,
+    raise exception E'0181 lab one-person check suite failed: %:\n  expected [%]\n  got      [%]', case_name,
       expected, coalesce(actual, 'null');
   end if;
   perform nextval('pg_temp.q179_passed');
@@ -110,7 +110,7 @@ $f$;
 grant execute on function pg_temp.expect(text, text, text) to public;
 -- The runner's test for a file's own busy refusal (dry-run-attempts.mjs).
 create function pg_temp.busy_refusal(sqlstate text, message text) returns text language sql immutable as $f$
-  select case when sqlstate = '55P03' and message ~ '^0179: '
+  select case when sqlstate = '55P03' and message ~ '^0181: '
                    and message ~ '(so it does not wait|stayed busy for 5 seconds)(; nothing applied)?; run the release again at a quieter time$'
               then 'busy refusal: ' || substring(message from '(so it does not wait|stayed busy for 5 seconds)')
               else sqlstate || ' ' || message end;
@@ -118,9 +118,9 @@ $f$;
 create function pg_temp.run_outcome(sqlstate text, message text) returns text language sql as $f$
   select case when message = 'applied' then 'applied' else sqlstate || ' ' || message end
 $f$;
--- What 0179 makes, printed without oids: the two tables (columns, constraints, indexes, policies, triggers, row-level
+-- What 0181 makes, printed without oids: the two tables (columns, constraints, indexes, policies, triggers, row-level
 -- security, privileges), the four functions (body md5, owner, attributes, EXECUTE), lab.result_verifications' columns
--- and constraints, and the governance body and triggers. 'none' parts when 0179 is not applied.
+-- and constraints, and the governance body and triggers. 'none' parts when 0181 is not applied.
 create function pg_temp.catalog_print() returns text language sql as $f$
   select concat_ws(E'\n',
     -- The privileges as granted (a NULL ACL is the default one, as after a dump and restore, so read through
@@ -325,7 +325,7 @@ select pg_temp.expect('A1f lab.result_verifications: self_check boolean not null
                 where constraint_row.conrelid = 'lab.result_verifications'::regclass
                   and constraint_row.conname in ('result_verifications_one_person_setting_fk',
                                                  'result_verifications_self_check_ck')));
--- The governance body: 0179's md5 (its post-check pins it too), its three triggers exactly, and in the text: 0077's
+-- The governance body: 0181's md5 (its post-check pins it too), its three triggers exactly, and in the text: 0077's
 -- message raised three times (an invalidated version, and a same-person check without self_check, with and without
 -- the DETAIL), LAB_RESULT_SELF_CHECK_REASON_REQUIRED only as a DETAIL, the setting held FOR SHARE twice (the exclusion
 -- of a switch-off and a self-check, or a release by the person who made it, rests on that row lock:
@@ -362,10 +362,10 @@ select pg_temp.expect('A1g the governance body and its three triggers',
                         and pg_get_constraintdef(constraint_row.oid) like '%' || chr(12288) || '%'
                         and pg_get_constraintdef(constraint_row.oid) like '%' || chr(65279) || '%'));
 
--- A2. The state before 0179 for this transaction, for A3-A5: what 0179 made under other names (renames only: a DROP
+-- A2. The state before 0181 for this transaction, for A3-A5: what 0181 made under other names (renames only: a DROP
 -- of the tables would hold every table they reference), its two columns and their constraints dropped, and 0077's
--- governance body back, word for word (its md5 is 0179's precondition pin).
-create function pg_temp.before_0179() returns void language plpgsql as $f$
+-- governance body back, word for word (its md5 is 0181's precondition pin).
+create function pg_temp.before_0181() returns void language plpgsql as $f$
 declare
   name text;
   kept text;
@@ -445,68 +445,68 @@ end
 $governance$;
   if (select md5(proc.prosrc) from pg_proc proc where proc.oid = 'lab.validate_result_governance()'::regprocedure)
      is distinct from '6bf52a22ce45e834d4f2a194a06babad' then
-    raise exception 'onepl: the state before 0179 does not have 0077''s governance body';
+    raise exception 'onepl: the state before 0181 does not have 0077''s governance body';
   end if;
 end
 $f$;
 
--- A2b. From the state before, 0179 applies again, as written, to the same catalog.
+-- A2b. From the state before, 0181 applies again, as written, to the same catalog.
 savepoint again;
-select pg_temp.before_0179();
+select pg_temp.before_0181();
 set local role :"q179_owner";
 \set ON_ERROR_STOP off
-:run0179
+:run0181
 \set ON_ERROR_STOP on
 \set QUIET off
 reset role;
-select pg_temp.expect('A2 from the state before 0179 it applies again, as written, to the same catalog',
+select pg_temp.expect('A2 from the state before 0181 it applies again, as written, to the same catalog',
   'applied | as made', pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | '
   || case when pg_temp.catalog_print() = :'q179_applied' then 'as made' else 'not as made' end);
 rollback to savepoint again;
 
--- A2c. JIT (the clinical owner's call C2): 0179 turns it off for its lock step's attempts and for its one ALTER TABLE
+-- A2c. JIT (the clinical owner's call C2): 0181 turns it off for its lock step's attempts and for its one ALTER TABLE
 -- on lab.result_verifications only (dry-run-attempts.test.mjs pins where) and puts the runner's own setting back right
 -- after each, so the rest of the file and every later file in the runner's transaction run with the runner's value: on
 -- stays on, off stays off. The ALTER TABLE's saved copy is the value the runner had, so the lock step had put it back.
 savepoint jit;
-select pg_temp.before_0179();
+select pg_temp.before_0181();
 set local jit = on;
 set local role :"q179_owner";
 \set ON_ERROR_STOP off
-:run0179
+:run0181
 \set ON_ERROR_STOP on
 \set QUIET off
 select pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | jit ' || current_setting('jit')
-       || ' | saved ' || current_setting('lab_one_person_0179.jit', true) as q179_jit_on \gset
+       || ' | saved ' || current_setting('lab_one_person_0181.jit', true) as q179_jit_on \gset
 reset role;
 rollback to savepoint jit;
-select pg_temp.before_0179();
+select pg_temp.before_0181();
 set local jit = off;
 set local role :"q179_owner";
 \set ON_ERROR_STOP off
-:run0179
+:run0181
 \set ON_ERROR_STOP on
 \set QUIET off
 select pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | jit ' || current_setting('jit')
-       || ' | saved ' || current_setting('lab_one_person_0179.jit', true) as q179_jit_off \gset
+       || ' | saved ' || current_setting('lab_one_person_0181.jit', true) as q179_jit_off \gset
 reset role;
 rollback to savepoint jit;
-select pg_temp.expect('A2c JIT: the runner''s setting is the same after 0179 as before it (on stays on, off stays off)',
+select pg_temp.expect('A2c JIT: the runner''s setting is the same after 0181 as before it (on stays on, off stays off)',
   'applied | jit on | saved on // applied | jit off | saved off', :'q179_jit_on' || ' // ' || :'q179_jit_off');
 
--- A3. The locks: every table lock 0179 adds to those the state before 0179 holds, and the strongest mode held on
--- each table it locks (lab.result_verifications is held ACCESS EXCLUSIVE by A2's drops already; 0179's own ACCESS
+-- A3. The locks: every table lock 0181 adds to those the state before 0181 holds, and the strongest mode held on
+-- each table it locks (lab.result_verifications is held ACCESS EXCLUSIVE by A2's drops already; 0181's own ACCESS
 -- EXCLUSIVE, last in its attempt, is pinned by the attempt's statement, dry-run-attempts.test.mjs). On a database
 -- without rds_superuser, so without the Amazon RDS branch (measured once with it, in the build). Then rolled back.
 savepoint locks;
-select pg_temp.before_0179();
+select pg_temp.before_0181();
 create temporary table locks_before on commit drop as
   select lock_row.relation, lock_row.mode from pg_locks lock_row
    where lock_row.pid = pg_backend_pid() and lock_row.granted and lock_row.locktype = 'relation';
 grant select on locks_before to public;
 set local role :"q179_owner";
 \set ON_ERROR_STOP off
-:run0179
+:run0181
 \set ON_ERROR_STOP on
 \set QUIET off
 reset role;
@@ -517,7 +517,7 @@ create function pg_temp.lock_rank(mode text) returns integer language sql immuta
   select array_position(array['AccessShareLock', 'RowShareLock', 'RowExclusiveLock', 'ShareUpdateExclusiveLock',
     'ShareLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock'], mode);
 $f$;
-select pg_temp.expect('A3 the locks: the tables and modes 0179''s Locks paragraph declares, nothing else, nothing stronger',
+select pg_temp.expect('A3 the locks: the tables and modes 0181''s Locks paragraph declares, nothing else, nothing stronger',
   'applied | auth.permissions AccessShareLock, auth.role_permissions AccessShareLock, '
   || 'identity.facilities ShareRowExclusiveLock, identity.facility_lab_check_current AccessExclusiveLock, '
   || 'identity.facility_lab_check_settings AccessExclusiveLock, identity.staff_facility_memberships ShareRowExclusiveLock, '
@@ -543,7 +543,7 @@ select pg_temp.expect('A3 the locks: the tables and modes 0179''s Locks paragrap
 rollback to savepoint locks;
 
 -- A4. The preconditions and post-checks refuse, nothing applied; "already applied". Each in a savepoint of its own,
--- on the state before 0179, as the owner of schema identity. "nothing applied": no table of 0179's names.
+-- on the state before 0181, as the owner of schema identity. "nothing applied": no table of 0181's names.
 create function pg_temp.made() returns text language sql as $f$
   select 'tables ' || (select count(*) from pg_class where oid in (to_regclass('identity.facility_lab_check_settings'),
                                                                    to_regclass('identity.facility_lab_check_current')))
@@ -553,7 +553,7 @@ create function pg_temp.made() returns text language sql as $f$
 $f$;
 grant execute on function pg_temp.made() to public;
 savepoint tamper;
-select pg_temp.before_0179();
+select pg_temp.before_0181();
 create or replace function platform.reject_mutation() returns trigger language plpgsql as $f$
 begin
   raise exception using errcode = '55000', message = tg_table_schema || '.' || tg_table_name || ' is append-only (tampered)';
@@ -562,127 +562,127 @@ $f$;
 savepoint run;
 set local role :"q179_owner";
 \set ON_ERROR_STOP off
-:run0179
+:run0181
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint run;
 select pg_temp.made() as q179_made \gset
 rollback to savepoint tamper;
 select pg_temp.expect('A4a a pinned body replaced (platform.reject_mutation): refused, nothing applied',
-  '55000 0179: an object this migration relies on differs from 0001-0177: platform.reject_mutation() md5 ? | '
+  '55000 0181: an object this migration relies on differs from the migrations before it: platform.reject_mutation() md5 ? | '
   || 'tables 0 columns 0 body 6bf52a22ce45e834d4f2a194a06babad',
   regexp_replace(pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'), 'md5 [0-9a-f]{32}', 'md5 ?')
   || ' | ' || :'q179_made');
 savepoint tamper;
-select pg_temp.before_0179();
+select pg_temp.before_0181();
 create or replace function identity.sealed_demo_facility(requested_facility_id uuid) returns boolean language sql
   stable as $f$ select true $f$;
 savepoint run;
 set local role :"q179_owner";
 \set ON_ERROR_STOP off
-:run0179
+:run0181
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint run;
 select pg_temp.made() as q179_made \gset
 rollback to savepoint tamper;
 select pg_temp.expect('A4b 0098''s sealed_demo_facility replaced: refused, nothing applied',
-  '55000 0179: an object this migration relies on differs from 0001-0177: identity.sealed_demo_facility(uuid) md5 ? | '
+  '55000 0181: an object this migration relies on differs from the migrations before it: identity.sealed_demo_facility(uuid) md5 ? | '
   || 'tables 0 columns 0 body 6bf52a22ce45e834d4f2a194a06babad',
   regexp_replace(pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'), 'md5 [0-9a-f]{32}', 'md5 ?')
   || ' | ' || :'q179_made');
 savepoint tamper;
-select pg_temp.before_0179();
+select pg_temp.before_0181();
 create or replace function identity.staff_record_name(shown_name text, registered_name text) returns text language sql
   immutable set search_path = pg_catalog, pg_temp as $f$ select shown_name $f$;
 savepoint run;
 set local role :"q179_owner";
 \set ON_ERROR_STOP off
-:run0179
+:run0181
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint run;
 select pg_temp.made() as q179_made \gset
 rollback to savepoint tamper;
 select pg_temp.expect('A4b2 0173''s staff_record_name replaced: refused, nothing applied',
-  '55000 0179: an object this migration relies on differs from 0001-0177: identity.staff_record_name(text,text) md5 ? | '
+  '55000 0181: an object this migration relies on differs from the migrations before it: identity.staff_record_name(text,text) md5 ? | '
   || 'tables 0 columns 0 body 6bf52a22ce45e834d4f2a194a06babad',
   regexp_replace(pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'), 'md5 [0-9a-f]{32}', 'md5 ?')
   || ' | ' || :'q179_made');
 savepoint tamper;
-select pg_temp.before_0179();
+select pg_temp.before_0181();
 drop trigger lab_release_validate on lab.result_releases;
 create trigger lab_release_validate before insert on lab.result_releases for each row when (true)
   execute function lab.validate_result_governance();
 savepoint run;
 set local role :"q179_owner";
 \set ON_ERROR_STOP off
-:run0179
+:run0181
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint run;
 select pg_temp.made() as q179_made \gset
 rollback to savepoint tamper;
 select pg_temp.expect('A4c a governance trigger with a WHEN clause (not printed, so no table opened): refused',
-  '55000 0179: an object this migration relies on differs from 0001-0177: the three triggers of '
+  '55000 0181: an object this migration relies on differs from the migrations before it: the three triggers of '
   || 'lab.validate_result_governance() | tables 0 columns 0 body 6bf52a22ce45e834d4f2a194a06babad',
   pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || :'q179_made');
 savepoint tamper;
-select pg_temp.before_0179();
+select pg_temp.before_0181();
 alter table lab.result_invalidations disable trigger lab_invalidation_validate;
 savepoint run;
 set local role :"q179_owner";
 \set ON_ERROR_STOP off
-:run0179
+:run0181
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint run;
 select pg_temp.made() as q179_made \gset
 rollback to savepoint tamper;
 select pg_temp.expect('A4d a governance trigger disabled: refused, nothing applied',
-  '55000 0179: an object this migration relies on differs from 0001-0177: the three triggers of '
+  '55000 0181: an object this migration relies on differs from the migrations before it: the three triggers of '
   || 'lab.validate_result_governance() | tables 0 columns 0 body 6bf52a22ce45e834d4f2a194a06babad',
   pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || :'q179_made');
 savepoint tamper;
-select pg_temp.before_0179();
+select pg_temp.before_0181();
 insert into auth.role_permissions (role_code, permission_code) values ('lab', 'organization.manage');
 savepoint run;
 set local role :"q179_owner";
 \set ON_ERROR_STOP off
-:run0179
+:run0181
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint run;
 select pg_temp.made() as q179_made \gset
 rollback to savepoint tamper;
 select pg_temp.expect('A4e the lab role holds organization.manage: refused, nothing applied',
-  '55000 0179: an object this migration relies on differs from 0001-0177: organization.manage (missing, inactive, or '
+  '55000 0181: an object this migration relies on differs from the migrations before it: organization.manage (missing, inactive, or '
   || 'held by the lab role) | tables 0 columns 0 body 6bf52a22ce45e834d4f2a194a06babad',
   pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || :'q179_made');
 savepoint tamper;
-select pg_temp.before_0179();
+select pg_temp.before_0181();
 alter table lab.result_verifications add column checked_twice boolean;
 savepoint run;
 set local role :"q179_owner";
 \set ON_ERROR_STOP off
-:run0179
+:run0181
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint run;
 select pg_temp.made() as q179_made \gset
 rollback to savepoint tamper;
 select pg_temp.expect('A4f a column added to lab.result_verifications: refused, nothing applied',
-  '55000 0179: an object this migration relies on differs from 0001-0177: the columns of lab.result_verifications | '
+  '55000 0181: an object this migration relies on differs from the migrations before it: the columns of lab.result_verifications | '
   || 'tables 0 columns 0 body 6bf52a22ce45e834d4f2a194a06babad',
   pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || :'q179_made');
 savepoint tamper;
-select pg_temp.before_0179();
+select pg_temp.before_0181();
 alter table lab.result_verifications drop constraint result_verifications_reason_check,
   add constraint result_verifications_reason_check check (length(btrim(reason)) between 1 and 500) not valid;
 savepoint run;
 set local role :"q179_owner";
 \set ON_ERROR_STOP off
-:run0179
+:run0181
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint run;
@@ -690,54 +690,54 @@ select pg_temp.made() as q179_made \gset
 rollback to savepoint tamper;
 select pg_temp.expect('A4g a constraint of lab.result_verifications printed otherwise (section 1b, under the locks): '
   || 'refused, nothing applied',
-  '55000 0179: an object this migration relies on differs from 0001-0177: the constraints of lab.result_verifications | '
+  '55000 0181: an object this migration relies on differs from the migrations before it: the constraints of lab.result_verifications | '
   || 'tables 0 columns 0 body 6bf52a22ce45e834d4f2a194a06babad',
   pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || :'q179_made');
 -- The new objects: default privileges that would grant a new table or a new function to a runtime are caught by the
 -- post-checks (section 3), and nothing is applied.
 savepoint tamper;
-select pg_temp.before_0179();
+select pg_temp.before_0181();
 alter default privileges for role :"q179_owner" in schema identity grant select on tables to hid_lab_runtime;
 savepoint run;
 set local role :"q179_owner";
 \set ON_ERROR_STOP off
-:run0179
+:run0181
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint run;
 select pg_temp.made() as q179_made \gset
 rollback to savepoint tamper;
 select pg_temp.expect('A4h a new table granted by default privileges: the post-check refuses, nothing applied',
-  '55000 0179: post-check failed: the owner, row-level security or privileges of a new table | '
+  '55000 0181: post-check failed: the owner, row-level security or privileges of a new table | '
   || 'tables 0 columns 0 body 6bf52a22ce45e834d4f2a194a06babad',
   pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || :'q179_made');
 savepoint tamper;
-select pg_temp.before_0179();
+select pg_temp.before_0181();
 alter default privileges for role :"q179_owner" in schema lab grant execute on functions to hid_ehr_runtime;
 savepoint run;
 set local role :"q179_owner";
 \set ON_ERROR_STOP off
-:run0179
+:run0181
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint run;
 select pg_temp.made() as q179_made \gset
 rollback to savepoint tamper;
 select pg_temp.expect('A4i a new function granted to another runtime by default privileges: the post-check refuses',
-  '55000 0179: post-check failed: the owner, attributes or EXECUTE of a new function | '
+  '55000 0181: post-check failed: the owner, attributes or EXECUTE of a new function | '
   || 'tables 0 columns 0 body 6bf52a22ce45e834d4f2a194a06babad',
   pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || :'q179_made');
 -- A schema the applier may not use (another owner's, no USAGE) is no reason to stop: the comparison with the state
 -- before goes by object id. (A superuser applier never met it; an ordinary owner did, with a bare 42501.)
 savepoint tamper;
-select pg_temp.before_0179();
+select pg_temp.before_0181();
 create schema q179_not_the_owners;
 create table q179_not_the_owners.kept (note text);
 revoke all on schema q179_not_the_owners from public;
 savepoint run;
 set local role :"q179_owner";
 \set ON_ERROR_STOP off
-:run0179
+:run0181
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint tamper;
@@ -746,21 +746,21 @@ select pg_temp.expect('A4k a schema the applier may not use: applied', 'applied'
 savepoint tamper;
 set local role :"q179_owner";
 \set ON_ERROR_STOP off
-:run0179
+:run0181
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint tamper;
-select pg_temp.expect('A4j a second run answers "0179: already applied" (55000); nothing changed',
-  '55000 0179: already applied | as made',
+select pg_temp.expect('A4j a second run answers "0181: already applied" (55000); nothing changed',
+  '55000 0181: already applied | as made',
   pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | '
   || case when pg_temp.catalog_print() = :'q179_applied' then 'as made' else 'not as made' end);
 
 -- A5. The busy refusal while this transaction holds an earlier file's locks (here A2's drops' ACCESS EXCLUSIVE on
 -- lab.result_verifications): another session holds lab.results (ACCESS EXCLUSIVE, as DDL would; the governance
--- body's compile opens it, so it is in 0179's attempt), and 0179 refuses at once.
+-- body's compile opens it, so it is in 0181's attempt), and 0181 refuses at once.
 \if :q179_dblink_available
 savepoint busy;
-select pg_temp.before_0179();
+select pg_temp.before_0181();
 select public.dblink_connect('q179_blocker',
   format('dbname=%s user=%s host=%s port=%s', quote_ident(current_database()), quote_ident(current_user),
          coalesce(nullif(btrim(split_part(current_setting('unix_socket_directories'), ',', 1)), ''), '127.0.0.1'),
@@ -770,7 +770,7 @@ select public.dblink_exec('q179_blocker', 'lock table lab.results in access excl
 savepoint run;
 set local role :"q179_owner";
 \set ON_ERROR_STOP off
-:run0179
+:run0181
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint run;
@@ -779,14 +779,14 @@ rollback to savepoint busy;
 select public.dblink_exec('q179_blocker', 'rollback') as ended \gset
 select public.dblink_disconnect('q179_blocker') as disconnected \gset
 select pg_temp.expect('A5 lab.results held by another session, and this transaction holds an earlier file''s locks: '
-  || '0179 refuses at once, as the runner retries; nothing applied',
+  || '0181 refuses at once, as the runner retries; nothing applied',
   'busy refusal: so it does not wait | tables 0 columns 0 body 6bf52a22ce45e834d4f2a194a06babad',
   pg_temp.busy_refusal(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || :'q179_made');
--- A5b. The same with auth.role_permissions held instead (DDL on a permission table): 0179 reads organization.manage
+-- A5b. The same with auth.role_permissions held instead (DDL on a permission table): 0181 reads organization.manage
 -- only under its locks (section 1b), so it refuses at once with its busy refusal, never the server's lock timeout
 -- after 5 seconds (which the runner does not retry). The runner's lock_timeout, 5 s, is set for the run.
 savepoint busy;
-select pg_temp.before_0179();
+select pg_temp.before_0181();
 select public.dblink_connect('q179_blocker',
   format('dbname=%s user=%s host=%s port=%s', quote_ident(current_database()), quote_ident(current_user),
          coalesce(nullif(btrim(split_part(current_setting('unix_socket_directories'), ',', 1)), ''), '127.0.0.1'),
@@ -797,7 +797,7 @@ savepoint run;
 set local lock_timeout = '5s';
 set local role :"q179_owner";
 \set ON_ERROR_STOP off
-:run0179
+:run0181
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint run;
@@ -805,12 +805,12 @@ select pg_temp.made() as q179_made \gset
 rollback to savepoint busy;
 select public.dblink_exec('q179_blocker', 'rollback') as ended \gset
 select public.dblink_disconnect('q179_blocker') as disconnected \gset
-select pg_temp.expect('A5b auth.role_permissions held by another session: section 0 reads no table, so 0179 refuses '
+select pg_temp.expect('A5b auth.role_permissions held by another session: section 0 reads no table, so 0181 refuses '
   || 'at once with its busy refusal, not the lock timeout; nothing applied',
   'busy refusal: so it does not wait | tables 0 columns 0 body 6bf52a22ce45e834d4f2a194a06babad',
   pg_temp.busy_refusal(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || :'q179_made');
 \else
-\echo '0179 suite: dblink is not available on this server, so A5 and A5b (the busy refusals) are skipped'
+\echo '0181 suite: dblink is not available on this server, so A5 and A5b (the busy refusals) are skipped'
 \endif
 select pg_temp.expect('A after part A the catalog is as the runner left it', 'as made',
   case when pg_temp.catalog_print() = :'q179_applied' then 'as made' else 'not as made' end);
@@ -1423,7 +1423,7 @@ set local role hid_lab_api_runtime;
 select pg_temp.onepl_session('A', 'direct-care');
 select pg_temp.onepl_expect('4b off: A releases R2 v2, which A checked alone', pg_temp.onepl_try(
   pg_temp.onepl_release(2, 2, 'A')), '23514 LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED');
--- Every refusal before 0179 keeps its code: the version, the actor, the exact check, and the released version's key.
+-- Every refusal before 0181 keeps its code: the version, the actor, the exact check, and the released version's key.
 select pg_temp.onepl_expect('4b off: A releases R2 v1, no longer the current version', pg_temp.onepl_try(
   pg_temp.onepl_release(2, 1, 'A')), '23514 Governance command must bind the exact current result version');
 select pg_temp.onepl_expect('4b off: A releases R2 v2 as another member', pg_temp.onepl_try(replace(
@@ -1552,7 +1552,7 @@ alter table lab.result_verifications enable trigger lab_verification_validate;
 
 do $$
 begin
-  raise notice '0179 lab one-person check suite: % cases passed', currval('pg_temp.q179_passed');
+  raise notice '0181 lab one-person check suite: % cases passed', currval('pg_temp.q179_passed');
 end $$;
 
 rollback;

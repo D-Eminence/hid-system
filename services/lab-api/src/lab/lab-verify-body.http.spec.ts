@@ -8,7 +8,7 @@ import type { ActorContext, HidRequest } from '../common/request-context';
 import { LabExecutionsController } from './lab-executions.controller';
 import { LabExecutionsService } from './lab-executions.service';
 
-// The check body of owner decision 33.3 (migration 0179) over HTTP, with the global ValidationPipe exactly as main.ts
+// The check body of owner decision 33.3 (migration 0181) over HTTP, with the global ValidationPipe exactly as main.ts
 // sets it: selfCheck is an optional boolean on verify only; release still refuses it. Both routes answer 201, as
 // before. The service is a fake, so a 400 here never reaches the database.
 const facilityId = '10000000-0000-4000-8000-000000000001';
@@ -33,7 +33,7 @@ const guard = { canActivate: jest.fn((execution: ExecutionContext) => {
 })
 class LabVerifyHttpModule {}
 
-describe('POST lab/results/:id/verify and /release bodies (owner decision 33.3, 0179)', () => {
+describe('POST lab/results/:id/verify and /release bodies (owner decision 33.3, 0181)', () => {
   let app: INestApplication;
   beforeEach(async () => {
     jest.clearAllMocks();

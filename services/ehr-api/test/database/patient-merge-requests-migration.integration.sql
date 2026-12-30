@@ -272,7 +272,7 @@ drop function identity.request_patient_merge(uuid, text, text, text, text),
   identity.patient_merge_actor(), identity.patient_merge_audit(record, text, text, uuid, uuid, text, jsonb),
   identity.patient_merge_source_state(uuid, uuid), identity.patient_merge_target(text, uuid, uuid, uuid),
   identity.patient_merge_items(uuid[], uuid), identity.patient_merge_refusal(text, text, uuid, uuid, uuid);
--- 0180, when it is there, names the merge its discussion events were written through (a foreign key; its trigger goes
+-- 0182, when it is there, names the merge its discussion events were written through (a foreign key; its trigger goes
 -- with the table).
 alter table if exists lab.result_discussion_events drop constraint if exists result_discussion_events_merge_fk;
 drop table identity.patient_merges;
@@ -411,7 +411,7 @@ select pg_temp.expect('3g2i the vitals'' reference to their visit dropped (D4 co
 -- afterwards (3h-3l cannot see it), so a second session holds the tables while the file runs. Every ehr., lab. and
 -- pharmacy. table, and the identity tables whose policies the file reads (identity.registration_cases,
 -- identity.outreach_health_id_claims), held in ACCESS EXCLUSIVE: the file applies, with lock_timeout set so a wait
--- would fail the case instead of hanging. (0180's event table, which this transaction altered above and which is not
+-- would fail the case instead of hanging. (0182's event table, which this transaction altered above and which is not
 -- there when 0174 is applied, is left out.) identity.patient_search_refs (whose CHECKs it reads) held so: busy at once.
 \if :m207_dblink_available
 select public.dblink_connect('m207_blocker',
@@ -459,7 +459,7 @@ set local lock_timeout = default;
 \echo '0174 migrations suite: dblink is not available on this server, so 3g3 (no clinical table even for a moment) is skipped'
 \endif
 
--- The locks the file adds, on tables that were there before it ran (0180's event table, altered above, left out here
+-- The locks the file adds, on tables that were there before it ran (0182's event table, altered above, left out here
 -- and of 3h, as in 3g3).
 create temporary table locks_seen (label text, table_name text, mode text);
 create function pg_temp.record_locks(label text) returns void language sql as $$

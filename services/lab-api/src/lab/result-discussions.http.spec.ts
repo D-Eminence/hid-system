@@ -16,10 +16,10 @@ import { ResultDiscussionsService } from './result-discussions.service';
 // audit service, over a database double that refuses an audit row as audit.events does: a patient_id that is no
 // patient fails its foreign key (23503, events_patient_id_fkey), and one that is not a UUID fails its type (22P02).
 // Synthetic identifiers only.
-const facilityId = '10000000-0000-4000-8000-000000000180';
-const knownPatient = '5a000000-0000-4000-8000-000000000180';
+const facilityId = '10000000-0000-4000-8000-000000000182';
+const knownPatient = '5a000000-0000-4000-8000-000000000182';
 const unknownPatient = '5a000000-0000-4000-8000-0000000000ff';
-const resultId = '5b000000-0000-4000-8000-000000000180';
+const resultId = '5b000000-0000-4000-8000-000000000182';
 const key = 'synthetic-discussion-http-0001';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const databaseError = (code: string, message: string, extra: Record<string, unknown> = {}) =>
@@ -27,9 +27,9 @@ const databaseError = (code: string, message: string, extra: Record<string, unkn
 
 describe('"Discussed with the patient" over HTTP: a patient id that is no patient, or no UUID (S2)', () => {
   const actor = (permissions: string[]): ActorContext => ({ kind: 'staff', id: 'staff:doctor', subject: 'staff:doctor',
-    accountId: '20000000-0000-4000-8000-000000000180', roles: ['doctor'], permissions, facilityIds: [facilityId],
-    authenticationMethod: 'local', facilities: [{ id: facilityId, membershipId: '40000000-0000-4000-8000-000000000180',
-      organizationId: '30000000-0000-4000-8000-000000000180', name: 'Synthetic Clinic', roles: ['doctor'], permissions,
+    accountId: '20000000-0000-4000-8000-000000000182', roles: ['doctor'], permissions, facilityIds: [facilityId],
+    authenticationMethod: 'local', facilities: [{ id: facilityId, membershipId: '40000000-0000-4000-8000-000000000182',
+      organizationId: '30000000-0000-4000-8000-000000000182', name: 'Synthetic Clinic', roles: ['doctor'], permissions,
       isPrimary: true }] });
   const permissions = ['lab.result.released.read', 'lab.result.discuss'];
   /** The rows audit.events keeps, as the insert's values name them. */
@@ -51,7 +51,7 @@ describe('"Discussed with the patient" over HTTP: a patient id that is no patien
       details: JSON.parse(String(values[15])) as Record<string, unknown> });
     return { rows: [] };
   };
-  // The 0180 commands: no direct-care grant for either patient (an unknown id has none), so each refuses as 0180 does,
+  // The 0182 commands: no direct-care grant for either patient (an unknown id has none), so each refuses as 0182 does,
   // unless a test sets what they answer.
   let commandRow: Record<string, unknown> | null = null;
   const client = { query: jest.fn(async (sql: string, values: readonly unknown[] = []) => {
@@ -166,14 +166,14 @@ describe('"Discussed with the patient" over HTTP: a patient id that is no patien
       expect(database.withTransaction).not.toHaveBeenCalled();
     });
 
-  // A doctor with a write grant at the facility that performed a routed test: 0180 answers finished_visit null, since the
+  // A doctor with a write grant at the facility that performed a routed test: 0182 answers finished_visit null, since the
   // ordering facility holds the visit (D-F). The bodies carry null, never false and never a missing field.
   const event = { event_no: 1, occurred_at: '2026-11-04T09:00:00Z', finished_visit: null, replayed: false, record_patient_id: knownPatient };
   const listed = { result_id: resultId, result_version: 1, test_code_system: 'http://loinc.org', test_code: '75622-1',
     test_name: 'HIV 1+2 Ab/Ag', abnormal_flag: 'normal', released_at: '2026-11-01T08:00:00Z', finished_visit: null,
     discussion_state: 'discussed', discussion_event_no: 1, discussion_at: '2026-11-04T09:00:00Z',
-    discussion_by_membership_id: '40000000-0000-4000-8000-000000000180', discussion_by_system: null, withdrawal_reason_code: null,
-    release_id: '5c000000-0000-4000-8000-000000000180', record_patient_id: knownPatient, on_merged_record: false, earlier_flags: [],
+    discussion_by_membership_id: '40000000-0000-4000-8000-000000000182', discussion_by_system: null, withdrawal_reason_code: null,
+    release_id: '5c000000-0000-4000-8000-000000000182', record_patient_id: knownPatient, on_merged_record: false, earlier_flags: [],
     reported_text: null, reported_unit: null, reported_range: null, earlier_texts: [], earlier_units: [], earlier_ranges: [] };
 
   it('answers a mark at the performing facility of a routed order with visibleToPatient null, its row with finishedVisit null', async () => {

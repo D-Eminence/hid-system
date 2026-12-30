@@ -1,4 +1,4 @@
-// Owner decision 33.3 (migration 0179, a port of #387's 0111): a switch-off of One-person lab excludes a self-check,
+// Owner decision 33.3 (migration 0181, a port of #387's 0111): a switch-off of One-person lab excludes a self-check,
 // and the release of a self-checked version by the person who checked it. The governance trigger holds
 // identity.facility_lab_check_current FOR SHARE for either and the setter takes it FOR UPDATE; this script proves, with
 // two sessions, the outcomes that the single-session suite (database/tests/lab-one-person-check.integration.sql) cannot:
@@ -13,7 +13,7 @@
 //      its snapshot does not see the new setting row, so it reads "off" and adds no DETAIL (the safe side, as in 3);
 //      the next check, after the switch-on commits, gets the DETAIL LAB_RESULT_SELF_CHECK_REASON_REQUIRED too. A
 //      READ COMMITTED self-check waiting on an open switch-on reads "off" the same way: 23514
-//      LAB_RESULT_SECOND_CHECK_REQUIRED, and sent again after the switch-on it is accepted (0179's known limit, which
+//      LAB_RESULT_SECOND_CHECK_REQUIRED, and sent again after the switch-on it is accepted (0181's known limit, which
 //      the clinical owner accepted on 1 December 2026 as the safe side);
 //   5. the Lab API's own check runs SERIALIZABLE (its snapshot taken by the session's set_config, before the insert),
 //      so at a facility switched before, waiting on an open switch-on, it fails 40001 instead, and its retry (as
@@ -34,7 +34,7 @@
 //      4), or fails 40001 and its retry is accepted (SERIALIZABLE, the Lab API's, as in 5).
 //
 // It COMMITS synthetic rows (the suite's fixture, then append-only settings and a verification), so it runs only
-// against a disposable database that has 0179 applied and the runtime roles (bootstrap-database-roles.mjs) and has
+// against a disposable database that has 0181 applied and the runtime roles (bootstrap-database-roles.mjs) and has
 // never run it: LAB_ONE_PERSON_RACE_DATABASE_URL names it and LAB_ONE_PERSON_RACE_DISPOSABLE=true confirms it may be
 // written. Connect as a superuser (the fixture sets session_replication_role, and the script switches to the runtime
 // roles). Nothing it prints carries a reason or patient data beyond the synthetic fixture's ids.

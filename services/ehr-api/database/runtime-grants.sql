@@ -2425,9 +2425,9 @@ revoke all on function identity.patient_record_ids(uuid),
   identity.record_merge_source_held(uuid),
   identity.record_merge_target_deletion_pending(uuid) from public;
 
--- One-person lab check (0179, owner decision 33.3; the clinical owner's
+-- One-person lab check (0181, owner decision 33.3; the clinical owner's
 -- design note on hid-system#258, 27 November 2026, porting #387's 0111),
--- exactly as 0179 grants it: the facility administrator's switch and its
+-- exactly as 0181 grants it: the facility administrator's switch and its
 -- read run as the Identity runtime, the Lab API's one-boolean read as the
 -- Lab runtime; nothing to any other runtime or to PUBLIC. The two new
 -- tables (identity.facility_lab_check_settings,
@@ -2441,12 +2441,12 @@ revoke all on function identity.set_facility_one_person_lab(boolean,text),
 grant execute on function identity.set_facility_one_person_lab(boolean,text),
   identity.facility_one_person_lab_state() to hid_identity_runtime;
 grant execute on function lab.one_person_lab_enabled() to hid_lab_runtime;
--- The sealed demo's switch at Demo Laboratory (0179) is the owner's alone.
+-- The sealed demo's switch at Demo Laboratory (0181) is the owner's alone.
 revoke all on function identity.demo_one_person_lab_install() from public;
 
--- Lab result discussions, "Discussed with the patient" (0180, a port of #177's
+-- Lab result discussions, "Discussed with the patient" (0182, a port of #177's
 -- 0107; the clinical owner's design note on hid-system#258, 27 November
--- 2026), exactly as 0180 grants them: the patient gate the Lab API's patient
+-- 2026), exactly as 0182 grants them: the patient gate the Lab API's patient
 -- query calls with its page's result ids, and the clinician's record,
 -- withdraw and list (paged) commands, to the
 -- Lab runtime and the schema test runtime only, never PUBLIC. Each command
@@ -2454,7 +2454,7 @@ revoke all on function identity.demo_one_person_lab_install() from public;
 -- patient's direct-care grant itself. The visit check, the target and link
 -- helpers and the trigger function of a merge's undo are the owner's alone;
 -- the event table is granted to no role (the commands and that function
--- write it as its owner). 0180's removal before 0166's undo (its header)
+-- write it as its owner). 0182's removal before 0166's undo (its header)
 -- takes these lines out before the next role bootstrap.
 grant execute on function lab.patient_self_result_gates(uuid, uuid[], uuid[]),
   lab.record_result_discussion(uuid, uuid, bigint, text, text),

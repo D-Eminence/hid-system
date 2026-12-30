@@ -126,10 +126,10 @@ select pg_temp.expect('1d receptionist', 'ehr.document.read-own ehr.document.wri
   || 'identity.patient.read identity.registration.write ocr.job.read-own ocr.job.start ocr.job.write '
   || 'outreach.campaign.read outreach.campaign.write outreach.registration.read outreach.registration.write',
   pg_temp.role_line('receptionist'));
--- 0150 (Q141 B) gives doctors ocr.job.start again, and 0180 gives doctors and
+-- 0150 (Q141 B) gives doctors ocr.job.start again, and 0182 gives doctors and
 -- clinicians lab.result.discuss ("Discussed with the patient"); nothing else
 -- of theirs changes after 0136.
-select pg_temp.expect('1e doctor (with 0150''s ocr.job.start and 0180''s lab.result.discuss)', 'ehr.diagnosis.read ehr.diagnosis.write ehr.document.read ehr.document.write '
+select pg_temp.expect('1e doctor (with 0150''s ocr.job.start and 0182''s lab.result.discuss)', 'ehr.diagnosis.read ehr.diagnosis.write ehr.document.read ehr.document.write '
   || 'ehr.encounter.read ehr.encounter.write ehr.lab-request.read ehr.lab-request.write ehr.note.read ehr.note.write '
   || 'ehr.order-route.send ehr.prescription.read ehr.prescription.write ehr.vital.read ehr.vital.write '
   || 'identity.authorization.check identity.break-glass.write identity.consent.read identity.consent.write '
@@ -161,7 +161,7 @@ select pg_temp.expect('1h nurse (gains ocr.job.start only)', 'ehr.diagnosis.read
   || 'ocr.job.start ocr.job.write ocr.patient.confirm ocr.publication.write ocr.validation.write outreach.campaign.read '
   || 'outreach.campaign.write outreach.registration.read outreach.registration.write pharmacy.dispensing.read '
   || 'pharmacy.import.read pharmacy.import.write pharmacy.work-item.read', pg_temp.role_line('nurse'));
-select pg_temp.expect('1i clinician (gains ocr.job.start only; 0180''s lab.result.discuss later)', 'ehr.diagnosis.read ehr.diagnosis.write '
+select pg_temp.expect('1i clinician (gains ocr.job.start only; 0182''s lab.result.discuss later)', 'ehr.diagnosis.read ehr.diagnosis.write '
   || 'ehr.document.read ehr.document.write ehr.encounter.read ehr.encounter.write ehr.lab-request.read '
   || 'ehr.lab-request.write ehr.note.read ehr.note.write ehr.order-route.send ehr.prescription.read '
   || 'ehr.prescription.write ehr.vital.read ehr.vital.write identity.authorization.check identity.break-glass.write '

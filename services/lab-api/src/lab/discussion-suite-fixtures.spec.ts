@@ -4,11 +4,11 @@ import { isGatedLabResult, LOINC_SYSTEM_SQL_PATTERN, PATIENT_SELF_LAB_QUERY, SEN
   SENSITIVE_TEST_SQL_PATTERN } from './patient-results.service';
 
 /*
- * The clinical owner's call S1 (0180): every fixture 0180's suite labels sensitive is gated by
+ * The clinical owner's call S1 (0182): every fixture 0182's suite labels sensitive is gated by
  * lab-api (isGatedLabResult, which the clinician's list uses, and the patient
  * query's SQL pattern) and by ehr-api's isSensitiveTest; every other fixture of
  * the suite is ordinary to all three by its name and code. 0165's list (#347,
- * which releases before 0180) is in this tree, so "Retroviral screening", the
+ * which releases before 0182) is in this tree, so "Retroviral screening", the
  * undotted "RVS" and the dotted "R.V.S." are all gated by name;
  * LAB_REQUEST_NAME_ONLY_ENABLED stays off until that list's build is live.
  * Since #426 a test with no code (0166's name-only path) is gated whatever its
@@ -46,7 +46,7 @@ const sqlGated = (name: string | null, code: string | null, system: string | nul
   sqlPattern.test(name ?? '') || (loincSystem.test((system ?? '').trim()) && loincCodes.has((code ?? '').trim()))
   || code === null || flag === 'critical_candidate';
 
-describe('0180\'s suite fixtures: the sensitive ones are gated by lab-api and ehr-api alike (the clinical owner\'s call S1)', () => {
+describe('0182\'s suite fixtures: the sensitive ones are gated by lab-api and ehr-api alike (the clinical owner\'s call S1)', () => {
   // lrd_chain writes the requested test with LOINC 718-7, or both codes null for a name-only test (0166);
   // lrd_report writes a routed report "Routed Test <n>", LOINC 718-7.
   const codes = (chain: Chain) => chain.nameOnly ? { system: null, code: null } : { system: 'http://loinc.org', code: '718-7' };
@@ -117,7 +117,7 @@ describe('0180\'s suite fixtures: the sensitive ones are gated by lab-api and eh
       expect([name, isGatedLabResult(name, '718-7', 'http://loinc.org', 'normal').sensitive, sqlPattern.test(name),
         isSensitiveTest(name, '718-7', 'http://loinc.org')]).toEqual([name, true, true, true]);
     }
-    // 0165's list (#347, merged; it releases before 0180) gates the dotted form too.
+    // 0165's list (#347, merged; it releases before 0182) gates the dotted form too.
     expect([isGatedLabResult('R.V.S.', '718-7', 'http://loinc.org', 'normal').sensitive, sqlPattern.test('R.V.S.'),
       isSensitiveTest('R.V.S.', '718-7', 'http://loinc.org')]).toEqual([true, true, true]);
   });

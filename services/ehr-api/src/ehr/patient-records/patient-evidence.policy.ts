@@ -56,7 +56,7 @@ const FREE_TEXT_TITLES = new Set<SourceKind>(['note', 'import', 'import_version'
  * its test, its own text or no code, #426; and a critical one; and a corrected
  * one an earlier released version of which was held) reaches the
  * patient chat only while a clinician's "Discussed with the patient" mark is
- * active on its last released version (0180; lab-api says so in
+ * active on its last released version (0182; lab-api says so in
  * `_discussed`; gatedLabResult); sensitive test requests, requests with no
  * code, diagnoses and medicines are still left out outright: hiding is the
  * safe direction. A
@@ -877,11 +877,11 @@ export function isSensitiveDiagnosisCode(code: unknown, codeSystem: unknown): bo
 /**
  * A lab request or result with no code: 0166's name-only path, which saves a test with its code and code system both
  * null (LAB_REQUEST_NAME_ONLY_ENABLED). The clinical owner's decision of 7 Dec 2026 (#258, 7496653943; #426) keeps it out of the
- * patient's record chat (both patient queries and this second layer) until 0180's "Discussed with the patient" mark is
- * live, since no name list can foresee every typo, local term or vague name ("Rapid test", "Serology"); 0180 is where
- * this rule is relaxed. The clinical owner's call when #426 met 0180 (#258, 8 Dec 2026): a Lab result with no code is held back as a
+ * patient's record chat (both patient queries and this second layer) until 0182's "Discussed with the patient" mark is
+ * live, since no name list can foresee every typo, local term or vague name ("Rapid test", "Serology"); 0182 is where
+ * this rule is relaxed. The clinical owner's call when #426 met 0182 (#258, 8 Dec 2026): a Lab result with no code is held back as a
  * result with a sensitive name is, and released only while a clinician's mark is active on its last released version
- * (gatedLabResult, below; lab-api gates it with t.code is null). A request (order) with no code follows what 0180 does
+ * (gatedLabResult, below; lab-api gates it with t.code is null). A request (order) with no code follows what 0182 does
  * for sensitive requests: it stays out outright (PATIENT_EVIDENCE_QUERY: l.test_code is not null; sensitive(), below),
  * as a mark is on a result version only. Nothing else gives a request or a requested test a null or blank code (both
  * were NOT NULL before 0166, the API trims the code and refuses a blank one, and lab-api copies the request's pair), so
@@ -1034,7 +1034,7 @@ function excluded(record: Evidence): boolean {
     case 'encounter': if (f.status !== 'completed') return true; break;
     // A sensitive test (by its name or code, its own text, or no code: #426), a critical result, or a corrected one an
     // earlier released version of which was held, is shown only
-    // while a clinician's "Discussed with the patient" mark is active on its last released version (0180; the clinical owner's
+    // while a clinician's "Discussed with the patient" mark is active on its last released version (0182; the clinical owner's
     // call of 8 Dec 2026, #258): lab-api says so in `_discussed` (true, and nothing else, is a mark), which
     // internal() then strips. lab-api reads only results from a finished visit, and gates them the same way; an
     // older lab-api image sends no `_discussed`, so this holds them.
@@ -1044,9 +1044,9 @@ function excluded(record: Evidence): boolean {
   return sensitive(record);
 }
 /**
- * What holds a Lab result back until a clinician's mark (0180, D-B), judged on what lab-api sends of its last released
+ * What holds a Lab result back until a clinician's mark (0182, D-B), judged on what lab-api sends of its last released
  * version: a sensitive test, or a critical result. A test is sensitive by its name, code or LOINC code (as before
- * 0180), and since the clinical owner's decision of 7 Dec 2026 (#258, 7496653943; #426) by the result's own text, or by having no code
+ * 0182), and since the clinical owner's decision of 7 Dec 2026 (#258, 7496653943; #426) by the result's own text, or by having no code
  * (withoutCode, above). Its own text: its value's text or its specimen type matching the test list ("Rapid test" with
  * "HIV-1/2 antibodies: REACTIVE", "Infant PCR" on a DBS specimen), and since her call 2 for round 2 its unit or
  * reference range, which reach the patient too (PATIENT_FIELDS) and are free text as well ("Non-reactive (HIV-1/2)" as
@@ -1055,10 +1055,10 @@ function excluded(record: Evidence): boolean {
  * reads as p24, "Hb as expected" as Hb AS): the safe side, which the clinical owner kept. The reference range is read without the
  * pregnancy words since her call 2 for round 3 (SENSITIVE_RANGE), so an Hb, TSH or prolactin range with a pregnancy
  * row ("Women (non-pregnant): 12-16 g/dL") does not hold the result back; a range with HIV, hepatitis or any other
- * word of the list still does. The clinical owner's call when #426 met 0180 (#258, 8 Dec 2026): each of these is released by a mark,
+ * word of the list still does. The clinical owner's call when #426 met 0182 (#258, 8 Dec 2026): each of these is released by a mark,
  * as a sensitive name is, and none is released without one; the critical-result gate is unchanged.
  *
- * A corrected result keeps its hold (0180, D-B): lab-api, which alone reads the earlier released versions, says in
+ * A corrected result keeps its hold (0182, D-B): lab-api, which alone reads the earlier released versions, says in
  * `_earlierHeld` whether one of them was held by its own text or flag, and then this version needs a mark too, though it
  * is itself neither. A correction that does not say (an older lab-api image) is held; an original has no earlier
  * version. Its mark given, it carries the talk-to-your-doctor line every result does (RESULT_LINE).

@@ -89,8 +89,8 @@ export interface PatientLabPage {
 }
 
 /**
- * "Discussed with the patient" (migration 0180; owner Q24 b; not live until
- * 0180 is signed and applied). Browser routes through the gateway, staff only,
+ * "Discussed with the patient" (migration 0182; owner Q24 b; not live until
+ * 0182 is signed and applied). Browser routes through the gateway, staff only,
  * at a facility, under direct care, never an internal caller:
  * - GET /api/v1/lab/patients/:patientId/result-discussions?cursor=&limit=
  *   (lab.result.released.read and a direct-care read grant): one
@@ -100,7 +100,7 @@ export interface PatientLabPage {
  *   LabRecordResultDiscussionInput: 201 LabResultDiscussionRecorded;
  * - POST .../results/:resultId/discussion/withdrawal (the same), a
  *   LabWithdrawResultDiscussionInput: 200 LabResultDiscussionWithdrawn.
- * The reason codes are 0180's result_discussion_events_reason_ck.
+ * The reason codes are 0182's result_discussion_events_reason_ck.
  */
 export const LAB_RESULT_DISCUSSION_REASON_CODES = ['marked_in_error', 'not_yet_discussed', 'wrong_patient', 'other'] as const;
 export type LabResultDiscussionReasonCode = (typeof LAB_RESULT_DISCUSSION_REASON_CODES)[number];
@@ -121,13 +121,13 @@ export interface LabWithdrawResultDiscussionInput {
 }
 
 /**
- * The latest event on a result version, as 0180's actor CHECK allows it. A
+ * The latest event on a result version, as 0182's actor CHECK allows it. A
  * clinician's (actorKind 'staff') names the member who wrote it. One written by
  * Health ID itself (actorKind 'system') names no member, is always a
  * withdrawal with reason code 'other', and carries its own words in bySystem:
  * the undo of a record merge ("Withdrawn by Health ID: the two joined patient
- * records were separated again") or 0180's owner-signed undo ("Withdrawn by
- * the owner-signed undo of 0180"). A screen branches on actorKind and says
+ * records were separated again") or 0182's owner-signed undo ("Withdrawn by
+ * the owner-signed undo of 0182"). A screen branches on actorKind and says
  * "Mark withdrawn on (date) by Health ID, not by a clinician. Mark it again only
  * if it was discussed with the patient."; it may show bySystem beside it, as
  * given. A clinician's reason text is never returned.

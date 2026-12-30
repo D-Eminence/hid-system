@@ -135,7 +135,7 @@ describe('ProblemDetailsFilter database errors', () => {
     expect(logged).not.toContain(secret);
   });
 
-  it('answers a One-person lab refusal of a check or a release (0179) as its code and logs only the SQLSTATE', () => {
+  it('answers a One-person lab refusal of a check or a release (0181) as its code and logs only the SQLSTATE', () => {
     const typedReason = 'Only scientist on duty, patient Ada Obi';
     for (const error of [
       Object.assign(new Error('Result verifier must be independent and result must be eligible'), { code: '23514',

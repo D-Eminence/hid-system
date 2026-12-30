@@ -34,9 +34,9 @@ function staff(facility: FacilityAssignment): ActorContext {
 }
 const meta = (key: symbol, target: object) => Reflect.getMetadata(key, target) as unknown;
 
-// Owner decision 33.3 (migration 0179): GET /api/v1/identity/facility-settings and POST
+// Owner decision 33.3 (migration 0181): GET /api/v1/identity/facility-settings and POST
 // /api/v1/identity/facility-settings/one-person-lab, as #387 shaped them. The database's own decisions (who may switch,
-// the serialized setter, the repeat that writes nothing, the audit row) are 0179's suite's
+// the serialized setter, the repeat that writes nothing, the audit row) are 0181's suite's
 // (services/ehr-api/database/tests/lab-one-person-check.integration.sql).
 
 describe('facility settings routes: metadata', () => {
@@ -142,7 +142,7 @@ describe('facility settings routes over HTTP', () => {
     expect(auditedActions()).toContain('api.identity.facility.one-person-lab.change');
   });
 
-  it('counts the reason in characters as 0179 does: ten code points with variation selectors are enough', async () => {
+  it('counts the reason in characters as 0181 does: ten code points with variation selectors are enough', async () => {
     // "✔️" is two code points (U+2714 U+FE0F); PostgreSQL's length() counts 10 for five of them, and so does the DTO.
     answer = () => ({ rows: [{ enabled: true, changed_at: '2026-11-03T10:00:00Z', setting_id: '50000000-0000-4000-8000-000000000001' }] });
     const changed = await post({ enabled: true, reason: ' ' + '\u2714\uFE0F'.repeat(5) + ' ' });

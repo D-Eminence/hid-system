@@ -25,11 +25,11 @@ function iso(value: Timestamp | undefined): string | null {
 }
 
 /**
- * The answers to the facility settings commands (migration 0179,
+ * The answers to the facility settings commands (migration 0181,
  * identity.set_facility_one_person_lab and
  * identity.facility_one_person_lab_state). The database raises each refusal
  * with a bare code as the message: 42501 for authority, 22023 for invalid
- * input, P0001 for a business refusal. Anything else (a database before 0179
+ * input, P0001 for a business refusal. Anything else (a database before 0181
  * included) is not an answer about the request and is 503; the database's
  * message and the reason are never answered.
  */
@@ -56,8 +56,8 @@ export function facilitySettingProblem(error: unknown): DomainProblem {
 /**
  * A facility's own settings, changed by its administrator (organization.manage
  * at the X-Facility-ID facility). Today one: One-person lab (owner decision
- * 33.3, migration 0179). Every facility is two-person until it is switched on
- * (0179 switches it on at the sealed demo's Demo Laboratory only, on Amazon
+ * 33.3, migration 0181). Every facility is two-person until it is switched on
+ * (0181 switches it on at the sealed demo's Demo Laboratory only, on Amazon
  * RDS; QA Hospital is left to its QA Facility Admin); each switch is recorded
  * with who, when, which way and the typed reason, and audited by the database
  * (identity.facility.one-person-lab.on / .off).

@@ -14,7 +14,7 @@ const KOGBOOGUN = `${anyAccents('kogb', '[ -]*')}(?:[ -]*${anyAccents('o')}){1,3
 // (identity.patient_record_ids, once, from the materialized `chart` CTE) in place of `r.patient_id=$1`, and each row's
 // `patientId` (for the audit row only) and `fromMergedRecord`. Nothing else in the text changed.
 const STAFF_LAB_QUERY_SHA256 = 'e5f688e7216e036a9e7b8c13cac27a8e97a9a272522ec9b115a495a23a247dc8';
-// The patient query's gate (0180), judged on the last released version: the name, a LOINC code, #426's rules (the
+// The patient query's gate (0182), judged on the last released version: the name, a LOINC code, #426's rules (the
 // value's text, unit and range, the specimen, no code) and a critical flag. The clinical owner's call of 8 Dec 2026 (#258) made #426's
 // rules parts of it, so a mark releases each of them as it releases a sensitive name, and nothing else does. Last, a
 // version released before it that was held (EARLIER), by the clinical lead's decision that a corrected result keeps its hold.
@@ -270,7 +270,7 @@ describe('0165: fewer false positives, and the missing names and spellings (S4)'
     expect(SENSITIVE_TEST_SQL_PATTERN.replace('|tp[ .-]?pa|', '|').replace(`|${KOGBOOGUN}|`, '|'))
       .not.toMatch(/\[ [.-]*\]|\[a-z\]\*hiv|hepat\[[^\]]*\][*+]/);
     expect(SENSITIVE_TEST_SQL_PATTERN).toContain(`|${KOGBOOGUN}|`);
-    // 0180: the name is read in the patient query's gate (a gated result is read only while marked discussed).
+    // 0182: the name is read in the patient query's gate (a gated result is read only while marked discussed).
     expect(PATIENT_SELF_LAB_QUERY).toContain(`\n (coalesce(t.name,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}'\n`);
     expect(SENSITIVE_TEST_SQL_PATTERN).not.toContain("'");
   });
@@ -612,7 +612,7 @@ describe('0165: the CD4 forms stop where a digit follows (S4)', () => {
   });
 });
 
-describe('"Discussed with the patient": finished visits only, and the mark (0180)', () => {
+describe('"Discussed with the patient": finished visits only, and the mark (0182)', () => {
   it('gates the batch\'s candidates only, on the last released version, and reads only results from a finished visit (the clinical owner\'s call S2)', () => {
     expect(PATIENT_SELF_LAB_QUERY).toContain('g as materialized (select g.result_id,g.released_version,g.finished_visit,g.discussed\n'
       + ' from lab.patient_self_result_gates($1,array(select page.id from page),\n array(select page.id from page where page.gated)) g)\n');
@@ -622,7 +622,7 @@ describe('"Discussed with the patient": finished visits only, and the mark (0180
     // Inner join: a result the gate function does not return (another patient, no patient-self session) is not read.
     expect(PATIENT_SELF_LAB_QUERY).not.toMatch(/left join g |left join lab\.patient_self_result_gates/);
     expect(PATIENT_SELF_LAB_QUERY.match(/patient_self_result_gates/g)).toHaveLength(1);
-    // Never the gate over every result of the patient (the one-argument form 0180 no longer has).
+    // Never the gate over every result of the patient (the one-argument form 0182 no longer has).
     expect(PATIENT_SELF_LAB_QUERY).not.toContain('patient_self_result_gates($1)');
   });
 
@@ -682,7 +682,7 @@ describe('"Discussed with the patient": finished visits only, and the mark (0180
   });
 });
 
-describe('isGatedLabResult: what the clinician may mark (0180, D-B)', () => {
+describe('isGatedLabResult: what the clinician may mark (0182, D-B)', () => {
   // A facility test's code (0165): HID-FACILITY and the item's UUID. "cd4a" is one of its letter groups.
   const FACILITY_CODE = '0f1e2d3c-cd4a-4b5c-8d9e-0a1b2c3d4e5f';
 
@@ -777,7 +777,7 @@ describe("Ola's decision of 7 Dec 2026: the result's own text, specimen, unit an
     referenceRange: { hidden: string[]; shown: string[]; pregnancyWordsOnlyShown: string[]; hcgCutOffShownForOla: string[] } } = JSON.parse(
     readFileSync(join(__dirname, '../../../ehr-api/test/fixtures/sensitive-test-names-7-dec-2026.json'), 'utf8'));
 
-  // With 0180 (the clinical owner's call of 8 Dec 2026, #258), the rule is a part of the gate: such a result is left out unless its
+  // With 0182 (the clinical owner's call of 8 Dec 2026, #258), the rule is a part of the gate: such a result is left out unless its
   // last released version is marked discussed, as a result with a sensitive name is.
   it('gates a result when the value of its released version has text, a unit or a range that matches, whatever its name', () => {
     const rule = ` or coalesce(v.text_value,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}' or coalesce(v.unit,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}'\n`

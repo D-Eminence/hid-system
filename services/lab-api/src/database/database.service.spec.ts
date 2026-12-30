@@ -186,7 +186,7 @@ describe('Lab DatabaseService staff session (0133 D13, owner\'s Q120 B)', () => 
   });
 });
 
-describe('0179 and 0180: the schema this image needs (readiness)', () => {
+describe('0181 and 0182: the schema this image needs (readiness)', () => {
   const withPool = (rows: unknown[]) => {
     const query = jest.fn().mockResolvedValue({ rows });
     const database = Object.create(DatabaseService.prototype) as DatabaseService;
@@ -194,7 +194,7 @@ describe('0179 and 0180: the schema this image needs (readiness)', () => {
     return { database, query };
   };
 
-  it('reads the catalog for 0179\'s lab.result_verifications.self_check and lab.one_person_lab_enabled(), and for 0180\'s gate, opening no table', async () => {
+  it('reads the catalog for 0181\'s lab.result_verifications.self_check and lab.one_person_lab_enabled(), and for 0182\'s gate, opening no table', async () => {
     const { database, query } = withPool([{ present: true }]);
     await expect(database.requiredSchemaPresent()).resolves.toBe(true);
     expect(query).toHaveBeenCalledWith(REQUIRED_SCHEMA_QUERY);
@@ -209,7 +209,7 @@ describe('0179 and 0180: the schema this image needs (readiness)', () => {
     expect(flat).not.toMatch(/(?<!')lab\.\w+\(/);
   });
 
-  it('is false on a database without 0179 or 0180', async () => {
+  it('is false on a database without 0181 or 0182', async () => {
     await expect(withPool([{ present: false }]).database.requiredSchemaPresent()).resolves.toBe(false);
     await expect(withPool([]).database.requiredSchemaPresent()).resolves.toBe(false);
   });

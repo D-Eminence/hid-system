@@ -22,7 +22,7 @@ const profile: PatientProfileInput = { firstName: 'Adaeze', lastName: 'Okafor', 
 const today = new Date('2026-10-05T09:00:00.000Z');
 const encounterId = '60000000-0000-4000-8000-000000000001';
 let n = 0;
-// A Lab result says whether an earlier released version was held, as lab-api sends it (0180): none was, unless the test says so.
+// A Lab result says whether an earlier released version was held, as lab-api sends it (0182): none was, unless the test says so.
 const record = (kind: SourceKind, given: Record<string, unknown>, extra: Partial<Evidence> & { originHint?: string } = {}) => {
   n += 1;
   const fields = kind === 'lab_result' ? { _earlierHeld: false, ...given } : given;
@@ -1722,7 +1722,7 @@ describe('0165: the CD4 forms stop where a digit follows (S4)', () => {
   });
 });
 
-describe('"Discussed with the patient": the mark on Lab results (0180)', () => {
+describe('"Discussed with the patient": the mark on Lab results (0182)', () => {
   const lab = (test: string, more: Record<string, unknown> = {}, codeSystem: string | null = 'LOCAL', code: string | null = 'X1') =>
     record('lab_result', { test, codeSystem, code, specimen: 'Blood', resultType: 'text', textValue: 'Synthetic value', recordedFlag: 'normal',
       releasedAt: '2026-10-01T10:00:00.000Z', verification: 'released', ...more }, { title: test });
@@ -1816,7 +1816,7 @@ describe('"Discussed with the patient": the mark on Lab results (0180)', () => {
     expect(sourceView(kept).notices).toEqual([RESULT_LINE]);
   });
 
-  // The clinical owner's call when #426 met 0180 (#258, 8 Dec 2026): a result #426 holds back by its own text (its value's text,
+  // The clinical owner's call when #426 met 0182 (#258, 8 Dec 2026): a result #426 holds back by its own text (its value's text,
   // specimen, unit or reference range) is released once a clinician marks it discussed, as a sensitive name is; until
   // then it stays out exactly as #426 holds it. The name and code below are ordinary.
   it('releases a result held back by its value, specimen, unit or range once discussed, and only then', () => {
@@ -2045,9 +2045,9 @@ describe("Ola's decision of 7 Dec 2026: a Lab result's own text, specimen, unit 
 });
 
 // Ola's decision of 7 Dec 2026 (#258, 7496653943): a lab request or result with no code, 0166's name-only path (code
-// and code system both null), is kept out of the patient chat whatever its name until 0180's "discussed" mark is live.
+// and code system both null), is kept out of the patient chat whatever its name until 0182's "discussed" mark is live.
 // The patient queries leave the same rows out (PATIENT_EVIDENCE_QUERY; lab-api's PATIENT_SELF_LAB_QUERY gates them).
-// With 0180 (the clinical owner's call of 8 Dec 2026, #258), a result with no code is released by a mark, and a request never is: the
+// With 0182 (the clinical owner's call of 8 Dec 2026, #258), a result with no code is released by a mark, and a request never is: the
 // block on the mark, above. Here, with no mark, each stays out as before.
 describe("The clinical owner's decision of 7 Dec 2026: a test with no code is kept out unless its result is marked discussed (S4)", () => {
   const checks: { hidden: Record<string, string[]>; shown: string[] } = JSON.parse(

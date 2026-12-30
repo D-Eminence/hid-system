@@ -5,7 +5,7 @@ import { SetOnePersonLabDto } from './dto/facility-settings.dto';
 import { FacilitySettingsService } from './facility-settings.service';
 
 /**
- * A facility's own settings (owner decision 33.3, migration 0179): the Admin
+ * A facility's own settings (owner decision 33.3, migration 0181): the Admin
  * Settings page reads them and the facility administrator switches One-person
  * lab. Each route needs a staff session at the X-Facility-ID facility with
  * organization.manage (the admin and org_admin roles; not an administrator
@@ -15,7 +15,7 @@ import { FacilitySettingsService } from './facility-settings.service';
  * state, one setter at a time per facility; a repeat writes nothing and is
  * 409 FACILITY_SETTING_UNCHANGED. No Idempotency-Key (a repeat is harmless and
  * refused), no If-Match yet (it can come later on the current row's
- * row_version, with no migration). Before 0179 each route answers 503
+ * row_version, with no migration). Before 0181 each route answers 503
  * FACILITY_SETTINGS_UNAVAILABLE and nothing else changes.
  */
 @Controller('identity')

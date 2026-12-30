@@ -95,7 +95,7 @@
   ],
   "migration": {
     "first": "0001",
-    "last": "0180",
+    "last": "0182",
     "count": 180,
     "files": [
       {
@@ -811,11 +811,11 @@
         "sha256": "4622587938f443ebf3ed09e2536b4708da3fd7803a646bccb890fc6da79b810a"
       },
       {
-        "name": "0179_lab_one_person_check.sql",
+        "name": "0181_lab_one_person_check.sql",
         "sha256": "8eb663a75b69ac50eee479206e055d8b268b739025d6adede80264467a37a9d0"
       },
       {
-        "name": "0180_lab_result_discussions.sql",
+        "name": "0182_lab_result_discussions.sql",
         "sha256": "babbbf4270f15f8ca953d125a5392109afea507b9bafec895a7f00ff4ba2db53"
       }
     ]

@@ -25,7 +25,7 @@ describe('HealthController', () => {
     expect(database.requiredSchemaPresent).toHaveBeenCalledTimes(1);
   });
 
-  it('0179 and 0180: is not ready (503 LAB_SCHEMA_NOT_READY) on a database without them, while still live', async () => {
+  it('0181 and 0182: is not ready (503 LAB_SCHEMA_NOT_READY) on a database without them, while still live', async () => {
     database.requiredSchemaPresent.mockResolvedValueOnce(false);
     expect(controller.live()).toEqual({ status: 'ok' });
     const refused = await controller.ready().catch((error: unknown) => error);

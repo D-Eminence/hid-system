@@ -140,7 +140,7 @@ describe('The patient chat still answers normally with what the policy leaves', 
   });
 });
 
-describe('"Discussed with the patient": Lab results the clinician marked (0180)', () => {
+describe('"Discussed with the patient": Lab results the clinician marked (0182)', () => {
   type LabRow = { id: string; version: string; title: string; recordedAt: string; effectiveAt: string; fields: Record<string, unknown> };
   const result = (n: number, test: string, fields: Record<string, unknown>): LabRow => ({ id: `33333333-3333-4333-8333-0000000001${String(n).padStart(2, '0')}`,
     version: `1:release-${n}`, title: test, recordedAt: '2026-09-06T12:00:00.000Z', effectiveAt: '2026-09-06T09:00:00.000Z',
@@ -196,9 +196,9 @@ describe('"Discussed with the patient": Lab results the clinician marked (0180)'
     expect(JSON.stringify(reply)).not.toMatch(forbidden);
   });
 
-  it('holds a merged record\'s held result exactly as the patient\'s own (0175; 0180\'s D-C)', async () => {
+  it('holds a merged record\'s held result exactly as the patient\'s own (0175; 0182\'s D-C)', async () => {
     // lab-api reads the session's own record only, so it sends none of these rows. Were one ever sent, a mark made on the
-    // kept record's chart does not count for the patient (0180's gate: _discussed stays false), and only the field
+    // kept record's chart does not count for the patient (0182's gate: _discussed stays false), and only the field
     // _discussed is a mark: what else the row says about the join or a mark changes nothing.
     const joined = [undiscussedHiv, criticalPotassium].map(row => ({ ...row, fromMergedRecord: true, discussed: true }));
     const s = setup([...joined, ordinary]);

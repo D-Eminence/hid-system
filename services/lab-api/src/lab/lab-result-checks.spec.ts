@@ -144,19 +144,19 @@ describe('LabExecutionsService.verifyResult by the person who entered the result
 });
 
 /**
- * Migration 0179 (owner decision 33.3), the refusal table, when the member checking a version entered it. Every path
- * an image before 0179's Lab API can reach keeps 0077's words byte for byte; with One-person lab on, a check without
+ * Migration 0181 (owner decision 33.3), the refusal table, when the member checking a version entered it. Every path
+ * an image before 0181's Lab API can reach keeps 0077's words byte for byte; with One-person lab on, a check without
  * selfCheck adds the DETAIL LAB_RESULT_SELF_CHECK_REASON_REQUIRED, which only this image reads. The new codes come only
  * with selfCheck true, which only this image sends.
  */
-describe('0179: a check by the person who entered the version, by the refusal table', () => {
+describe('0181: a check by the person who entered the version, by the refusal table', () => {
   beforeEach(() => {
     jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
   });
   afterEach(() => jest.restoreAllMocks());
 
-  /** 0077's refusal with 0179's DETAIL, as node-postgres reports it: One-person lab on, no selfCheck. */
+  /** 0077's refusal with 0181's DETAIL, as node-postgres reports it: One-person lab on, no selfCheck. */
   const withDetail = () => Object.assign(refusal(), { detail: 'LAB_RESULT_SELF_CHECK_REASON_REQUIRED' });
 
   it('switch off, no selfCheck: 0077\'s refusal stays 409 LAB_RESULT_VERIFIER_NOT_INDEPENDENT', async () => {
@@ -228,10 +228,10 @@ describe('0179: a check by the person who entered the version, by the refusal ta
 });
 
 /**
- * Migration 0179, the release of a version its own author checked: theirs only while the facility is a One-person lab
+ * Migration 0181, the release of a version its own author checked: theirs only while the facility is a One-person lab
  * (the clinical owner's decision). The database decides and refuses 23514 LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED.
  */
-describe('0179: a release by the person who entered and checked the version', () => {
+describe('0181: a release by the person who entered and checked the version', () => {
   beforeEach(() => {
     jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);

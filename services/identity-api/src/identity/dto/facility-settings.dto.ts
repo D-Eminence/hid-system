@@ -4,7 +4,7 @@ import { IsBoolean, IsString, registerDecorator } from 'class-validator';
 const trim = ({ value }: { value: unknown }) => typeof value === 'string' ? value.trim() : value;
 
 /**
- * A length counted as 0179 counts it: in Unicode code points (PostgreSQL's length() of text), not in UTF-16 units
+ * A length counted as 0181 counts it: in Unicode code points (PostgreSQL's length() of text), not in UTF-16 units
  * and not as class-validator's MinLength/MaxLength count (they leave out the variation selectors U+FE0E and U+FE0F,
  * so a reason of five "✔️" is 10 here and in the database but 5 there).
  */
@@ -23,8 +23,8 @@ function CodePointLength(min: number, max: number): PropertyDecorator {
 }
 
 /**
- * Switch One-person lab (owner decision 33.3, migration 0179): the target state and a typed reason of 10 to 500
- * characters after trimming (JavaScript's trim, the whitespace 0179's setter trims too), counted in characters (code
+ * Switch One-person lab (owner decision 33.3, migration 0181): the target state and a typed reason of 10 to 500
+ * characters after trimming (JavaScript's trim, the whitespace 0181's setter trims too), counted in characters (code
  * points) as the setter counts them.
  */
 export class SetOnePersonLabDto {

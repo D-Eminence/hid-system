@@ -51,7 +51,7 @@
 // the limits (20 a member, 50 a facility in 24 hours). Owner SQL there only
 // ages routes, writes and then removes synthetic endings for the limits, and
 // reads what the database holds.
-// "Discussed with the patient" for a routed result (0180, step 13b): what the patient's page holds back by the
+// "Discussed with the patient" for a routed result (0182, step 13b): what the patient's page holds back by the
 // result's value text, unit or range is offered to the ordering doctor, and so is its ordinary correction; the text
 // itself is in no answer, audit row or log line.
 // ORD-3 (step 10b): the doctor, signed in with the cookie, reads through ehr-api where each order is in the
@@ -2093,7 +2093,7 @@ try {
     reason: 'Verified by a second laboratory member' }, { key: freshKey('verify') }), 201, 'verify W1');
   expectStatus(await labCall(wpLabAdmin, 'POST', `/results/${wpResultId}/release`, { expectedResultVersion: 1, occurredAt: now(),
     reason: 'Released to the ordering facility' }, { key: freshKey('release') }), 201, 'release W1');
-  // "Discussed with the patient" (0180, D-F): the patient reads a released Lab result only from a finished visit.
+  // "Discussed with the patient" (0182, D-F): the patient reads a released Lab result only from a finished visit.
   // While the doctor's visit is in progress the result is withheld; the doctor then finishes the visit through the
   // product (in progress to completed, with its end time, the fixed reason). Orders may still be added to and sent
   // from a completed visit (visit-guard refuses only a visit entered in error), so this verifier's later orders go on.
@@ -3504,7 +3504,7 @@ try {
   ordering: 'withdrawn (ordering_released)', patientsTold: 'ORDER_ROUTE_CANCELLED for each' };
   step('release closes the released facility\'s routes both ways and tells the patients');
 
-  // ── 13b. "Discussed with the patient" for a routed result (0180, D-B): the ordering doctor is offered what the
+  // ── 13b. "Discussed with the patient" for a routed result (0182, D-B): the ordering doctor is offered what the
   // patient's page holds back, by the result's own text as it was reported back, at the version shown and at the ones
   // released before it. The answer carries the reason and never the text. ──
   const heldTexts = ['Synthetic: HIV-1/2 antibodies REACTIVE', 'HIV-1 RNA copies/mL', 'Synthetic range: HIV-1/2 non-reactive'];

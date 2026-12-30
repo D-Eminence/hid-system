@@ -78,7 +78,7 @@ import { OutreachHealthIdService } from './outreach-health-id.service';
     AdminFacilityStaffController,
     // The facility profile collected at sign-up and in the setup wizard (0114).
     FacilityProfileController,
-    // The facility's own settings: One-person lab (owner decision 33.3, 0179).
+    // The facility's own settings: One-person lab (owner decision 33.3, 0181).
     FacilitySettingsController,
     // The directory of laboratories and pharmacies an order can go to (P4c).
     OrderDestinationsController,

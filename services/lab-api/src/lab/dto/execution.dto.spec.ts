@@ -24,7 +24,7 @@ const reasonMessages = async (dto: new () => object, body: Record<string, unknow
     .flatMap((error) => Object.values(error.constraints ?? {}));
 
 describe.each([['GovernResultDto (check and release)', GovernResultDto, govern],
-  ['VerifyResultDto (check, 0179)', VerifyResultDto, govern], ['VerifyResultDto (self-check, 0179)', VerifyResultDto, { ...govern, selfCheck: true }],
+  ['VerifyResultDto (check, 0181)', VerifyResultDto, govern], ['VerifyResultDto (self-check, 0181)', VerifyResultDto, { ...govern, selfCheck: true }],
   ['CorrectResultDto (correction)', CorrectResultDto, correct]] as const)('%s reason', (_name, dto, body) => {
   it('asks for the 3 characters the website does', () => {
     expect(REASON_MIN).toBe(3);
@@ -46,7 +46,7 @@ describe.each([['GovernResultDto (check and release)', GovernResultDto, govern],
   });
 });
 
-describe('VerifyResultDto selfCheck (owner decision 33.3, 0179)', () => {
+describe('VerifyResultDto selfCheck (owner decision 33.3, 0181)', () => {
   const selfCheckMessages = async (body: Record<string, unknown>) =>
     (await validate(plainToInstance(VerifyResultDto, body) as object)).flatMap((error) => Object.values(error.constraints ?? {}));
 

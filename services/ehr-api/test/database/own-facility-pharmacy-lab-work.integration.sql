@@ -371,7 +371,7 @@ begin
       ('identity.lab_work_patient_allows(uuid,uuid,uuid,text)',
        case when to_regprocedure('identity.patient_record_ids(uuid)') is not null then '470e0ea4abc292065b1fc13dd55482cd'
             else 'ef568a87ef2d6d35004638e12796f969' end, 's'),
-      -- 0086's (lab.work_item_allows as 0180 writes it): D2 is a policy of its own next to theirs.
+      -- 0086's (lab.work_item_allows as 0182 writes it): D2 is a policy of its own next to theirs.
       ('lab.work_item_allows(uuid,uuid,uuid,text)', 'b837ba2e33d3e515a44453282400a284', 's'),
       ('pharmacy.work_item_allows(uuid,uuid,uuid,text)', 'b710e0c6b66ce87c8c4a059ad435b774', 's'),
       ('lab.work_item_patient_cards(uuid[])', '97a221aa4faba22b5d2467dc42effc26', 's'),
@@ -463,7 +463,7 @@ begin
                                                 where oid = 'pharmacy.validate_dispensing()'::regprocedure), 'MEMBER')) then
     raise exception 'own facility work: a hid_ role is a member of the validator''s owner';
   end if;
-  -- 0086's chain policy functions are untouched but for 0180's PL/pgSQL form of Lab's
+  -- 0086's chain policy functions are untouched but for 0182's PL/pgSQL form of Lab's
   -- (B1: the imported evidence keeps them as its only policies).
   if (select string_agg(md5(prosrc), ',' order by oid::regprocedure::text) from pg_proc
        where oid in ('lab.context_allows(uuid,uuid,text)'::regprocedure,

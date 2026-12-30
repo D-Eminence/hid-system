@@ -1,4 +1,4 @@
--- 0179 One-person lab check (owner decision 33.3: "two-person lab check
+-- 0181 One-person lab check (owner decision 33.3: "two-person lab check
 -- default; a single-person facility may release with a typed, logged
 -- reason"; and owner decision of 3 Nov 2026 13:00: "switch One-person lab
 -- ON at Demo Laboratory only"; unsigned until the owner signs). A port of
@@ -9,13 +9,13 @@
 -- note's addendum (7311399070). Written on staging 75fbc62a (Release G:
 -- 0001-0154), booked as 0178, and measured again on 0001-0177 (below).
 --
--- The number: booked as 0178, renumbered 0179 on 28 December 2026 for
+-- The number: booked as 0178, renumbered 0181 on 28 December 2026 for
 -- release 6 (hid-system#258), after release 3's 0173-0176 and release 4's
 -- 0177. 0178 is booked for other work and is not on this branch, so the
 -- release contract reads "missing migration prefix" for it until it is; no
 -- allowance is made for the gap, and this file is measured again once 0178
 -- is in. The number is fixed before the owner signs: it is in
--- every message and comment below, in both busy refusals ("0179: "), the
+-- every message and comment below, in both busy refusals ("0181: "), the
 -- temporary table and the demo's correlation id, which Amazon RDS writes
 -- into audit.events for good (section 4). The renumber changed no function
 -- body but identity.demo_one_person_lab_install()'s (its refusal and its
@@ -23,7 +23,7 @@
 -- name a record shows, 2e) and asks for no later file's marker: its 14 md5
 -- pins (section 0 c) prove every object it uses. So a missing table is
 -- refused "0001-0153 must be applied first", and a pin that does not hold
--- "differs from 0001-0177", the base they were measured on.
+-- "differs from the migrations before it", the base they were measured on.
 --
 -- What 0155-0177 change of what this file reads, pins or locks (measured
 -- with both appliers): none of the 14 bodies, the governance function's
@@ -69,7 +69,7 @@
 -- verified_by) with 23514 'Result verifier must be independent and result
 -- must be eligible' (0077:648), and the Lab API with 409
 -- LAB_RESULT_VERIFIER_NOT_INDEPENDENT (lab-executions.service.ts:41, :50-54).
--- 0179 lets a facility's administrator allow the person who entered a result
+-- 0181 lets a facility's administrator allow the person who entered a result
 -- to check it, with a typed reason that is kept. It lasts as long as the
 -- switch is on, for the release too: once it is off, a version its own author
 -- checked and nobody has released yet is released by someone else (the
@@ -175,7 +175,7 @@
 --    98d0000b-0000-4000-8000-000000000001, one_person true, the reason
 --    'Demo Laboratory works as a one-person lab for the demo (owner
 --    decision, 3 Nov 2026).', correlation id
---    0179-sealed-demo-one-person-lab), its current row, and one audit row of
+--    0181-sealed-demo-one-person-lab), its current row, and one audit row of
 --    the migration's own (actor system, provenance migration, source system
 --    hid-sealed-demo, action identity.facility.one-person-lab.on, resource
 --    the facility, details settingId, onePersonLab true, previous false;
@@ -186,7 +186,7 @@
 --    sealed demo's as 0098 left it (the facility, its organization, the demo
 --    staff account and its lab membership there, each in
 --    identity.sealed_demo_members where 0098 marks it); else 55000
---    0179: SEALED_DEMO_LAB_CHECK_NOT_DEMO and nothing is written. Once: when
+--    0181: SEALED_DEMO_LAB_CHECK_NOT_DEMO and nothing is written. Once: when
 --    Demo Laboratory already has any setting row (a tester or the owner
 --    switched it since), it writes nothing and answers {"settings": 0}. As
 --    0098 D3 and 0102 D1, it runs only on Amazon RDS (the role rds_superuser
@@ -202,7 +202,7 @@
 --    Before signing (the owner's question 2: decision 33.3 and "on at Demo
 --    Laboratory only" stand), the owner runs on production, as the owner of
 --    schema identity, the install's own refusal test; it must answer true
---    (false: 0179 stops with SEALED_DEMO_LAB_CHECK_NOT_DEMO and holds back
+--    (false: 0181 stops with SEALED_DEMO_LAB_CHECK_NOT_DEMO and holds back
 --    the release). The suite lab-one-person-demo runs this text and expects
 --    false without the demo, true after 0098's install and false with
 --    another Demo Laboratory code:
@@ -232,21 +232,21 @@
 -- LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED), reads the switch
 -- (onePersonLab) and shows checkedBySamePerson and, to lab staff, the
 -- self-check's reason; released views keep enteredByYou, add
--- checkedBySamePerson and never show the reason. The same image calls 0180's
--- functions too, so 0180 is applied before it (0180's header). The new
+-- checkedBySamePerson and never show the reason. The same image calls 0182's
+-- functions too, so 0182 is applied before it (0182's header). The new
 -- Identity API adds GET /api/v1/identity/facility-settings and
 -- POST /api/v1/identity/facility-settings/one-person-lab (4).
 --
 -- Release: release 6, after release 3 (0173-0176), release 4 (0177), then
--- 0178: this file and 0180 are one release with one declaration and one
--- runtime-grants.sql. 0179 and 0180 first, then the Lab API, then the EHR API
+-- 0178: this file and 0182 are one release with one declaration and one
+-- runtime-grants.sql. 0181 and 0182 first, then the Lab API, then the EHR API
 -- and the Identity API.
 -- The health website's side is already on health main: the switch, the
 -- self-check step and the same-scientist mark (health#147) with website
 -- batch 4 (health#149, 4 November 2026), and the released-results line
 -- (health#157) with bdaf4f5b (website release D, health#322); both PRs were
 -- closed on 2 December 2026. After release only its copy and registry
--- updates and the 0111 -> 0179 renames follow. There is no 500 window: until
+-- updates and the 0111 -> 0181 renames follow. There is no 500 window: until
 -- the new Lab API is live, a same-person check at Demo Laboratory gets
 -- today's 409. The release plan quotes the dry run's hold (Locks).
 --
@@ -254,7 +254,7 @@
 -- psql --single-transaction with ON_ERROR_STOP), so a refusal or an error
 -- anywhere applies nothing (no table, column, function, grant or row). The
 -- last step of section 0 sets a mark for its transaction alone
--- (hid.m0179_section0); where each statement is a transaction of its own
+-- (hid.m0181_section0); where each statement is a transaction of its own
 -- (psql -f without --single-transaction) section 1 finds it gone and refuses
 -- (55000) before any lock or change. That stops psql only with
 -- ON_ERROR_STOP. Without it psql goes on after the refusal and commits what
@@ -311,18 +311,18 @@
 -- ledger). Migrations 0001 through 0177 are immutable.
 --
 -- Grants files. runtime-grants.sql is the file of releases 3 and 4
--- (9330de9c...; 0177 adds none) followed by 0179's block and then 0180's;
+-- (9330de9c...; 0177 adds none) followed by 0181's block and then 0182's;
 -- only that union may run after this release. The role bootstrap revokes every
 -- runtime grant before it applies the file, so that file (or any earlier one)
--- alone, run after 0179, drops the setter's and the state's EXECUTE from
+-- alone, run after 0181, drops the setter's and the state's EXECUTE from
 -- hid_identity_runtime and lab.one_person_lab_enabled()'s from
 -- hid_lab_runtime. Nothing in that run says so: an older release's bootstrap
--- runs its own runtime-roles suite, which does not know 0179, and reports
+-- runs its own runtime-roles suite, which does not know 0181, and reports
 -- "provisioned and verified"; lab-api stays ready, while entering, checking
--- and releasing a result fail (42501). So after 0179 or 0180 the role
+-- and releasing a result fail (42501). So after 0181 or 0182 the role
 -- bootstrap of an older release is never run. This release's own shows the
 -- loss with --verify-only and repairs it. Both files are applied before any
--- bootstrap with this release's file: between the two it stops at 0180's
+-- bootstrap with this release's file: between the two it stops at 0182's
 -- first function and leaves the grants as they were.
 --
 -- 0. Preconditions (catalog reads only; each failure raises 55000 or 42501
@@ -382,11 +382,11 @@
 -- held to commit, so an attempt that fails never holds it. A busy table or
 -- index fails the attempt at once and its subtransaction releases what it
 -- took; the attempt is made again every 100 ms for at most 5 seconds (50
--- attempts), then 55P03 "0179: ... stayed busy for 5 seconds; nothing
+-- attempts), then 55P03 "0181: ... stayed busy for 5 seconds; nothing
 -- applied; ...". When this transaction already holds an earlier migration's
 -- locks that stop other sessions' reads or writes (the runner's dry run of
 -- every pending file; its own ledger table aside), one attempt and no
--- sleep: 55P03 "0179: ... so it does not wait; nothing applied; ..." at
+-- sleep: 55P03 "0181: ... so it does not wait; nothing applied; ..." at
 -- once. Both are the runner's busy refusals (dry-run-attempts.mjs), so the
 -- dry run rolls back and tries again; the apply does not, so run the
 -- release again.
@@ -483,12 +483,12 @@ begin
   -- superuser's bypass alone). Section d checks that one owner holds
   -- everything this file changes or references.
   if schema_owner is null then
-    raise exception using errcode = '55000', message = '0179: 0001-0153 must be applied first';
+    raise exception using errcode = '55000', message = '0181: 0001-0153 must be applied first';
   end if;
   if applier <> schema_owner
      and not (pg_has_role(applier, schema_owner, 'USAGE') and pg_has_role(applier, schema_owner, 'SET')) then
     raise exception using errcode = '42501',
-      message = format('0179: %s is not %s and may not act as it (INHERIT and SET)', current_user,
+      message = format('0181: %s is not %s and may not act as it (INHERIT and SET)', current_user,
         pg_get_userbyid(schema_owner));
   end if;
   -- a. The tables this file reads and references (no later file's marker:
@@ -504,7 +504,7 @@ begin
      or to_regclass('auth.role_permissions') is null
      or to_regclass('audit.events') is null
      or to_regclass('identity.sealed_demo_members') is null then
-    raise exception using errcode = '55000', message = '0179: 0001-0153 must be applied first';
+    raise exception using errcode = '55000', message = '0181: 0001-0153 must be applied first';
   end if;
   -- b. Not applied yet.
   if to_regclass('identity.facility_lab_check_settings') is not null
@@ -513,7 +513,7 @@ begin
      or exists (select 1 from pg_attribute attribute
                  where attribute.attrelid = 'lab.result_verifications'::regclass
                    and attribute.attname in ('self_check', 'one_person_setting_id') and not attribute.attisdropped) then
-    raise exception using errcode = '55000', message = '0179: already applied';
+    raise exception using errcode = '55000', message = '0181: already applied';
   end if;
   -- c. The bodies replaced and relied on, as 0001-0177 leave them.
   select string_agg(format('%s md5 %s', expected.proc, coalesce(md5(proc.prosrc), 'none (missing)')), '; ')
@@ -583,7 +583,7 @@ begin
   end if;
   if mismatch is not null then
     raise exception using errcode = '55000',
-      message = format('0179: an object this migration relies on differs from 0001-0177: %s', mismatch);
+      message = format('0181: an object this migration relies on differs from the migrations before it: %s', mismatch);
   end if;
   -- d. One owner for the function replaced, 0173's staff_record_name (which no
   -- role but its owner may execute, and the state runs), the tables altered,
@@ -603,13 +603,13 @@ begin
              'audit.events'::regclass)) owner_row;
   if mismatch is distinct from pg_get_userbyid(schema_owner) then
     raise exception using errcode = '55000',
-      message = format('0179: the objects this migration changes or references must share one owner (found %s)', mismatch);
+      message = format('0181: the objects this migration changes or references must share one owner (found %s)', mismatch);
   end if;
   -- e. The mark for section 1: set for this transaction only, it is gone in a later statement that runs in a
   -- transaction of its own (plain psql -f), which section 1 then refuses; only ON_ERROR_STOP makes psql stop there
   -- (see Partial state).
-  perform set_config('hid.m0179_section0', 'checked', true);
-  raise notice '0179: owners checked: identity=%, applier=%', pg_get_userbyid(schema_owner), current_user;
+  perform set_config('hid.m0181_section0', 'checked', true);
+  raise notice '0181: owners checked: identity=%, applier=%', pg_get_userbyid(schema_owner), current_user;
 end;
 $$;
 
@@ -642,9 +642,9 @@ declare
        and namespace.nspname <> 'migration');
 begin
   -- One transaction only: section 0's mark is set for its transaction alone. Refused here, before any lock.
-  if coalesce(current_setting('hid.m0179_section0', true), '') = '' then
+  if coalesce(current_setting('hid.m0181_section0', true), '') = '' then
     raise exception using errcode = '55000',
-      message = '0179: runs only inside one transaction (the runner, or psql --single-transaction with ON_ERROR_STOP); '
+      message = '0181: runs only inside one transaction (the runner, or psql --single-transaction with ON_ERROR_STOP); '
         || 'nothing applied';
   end if;
   -- Compiling the index step's plans would cost more than the 5 seconds the attempts may take (see Locks).
@@ -678,7 +678,7 @@ begin
     exception when lock_not_available then
       if holding then
         raise exception using errcode = '55P03',
-          message = '0179: lab.result_verifications or a table 0179 reads or references (the Lab executions, '
+          message = '0181: lab.result_verifications or a table 0181 reads or references (the Lab executions, '
             || 'accessions, work items, results and result versions, the permission tables, the facilities and '
             || 'staff memberships, on Amazon RDS the audit events, organizations, patients, accounts and sealed '
             || 'demo members, or their indexes) is busy, and this transaction already holds an earlier '
@@ -686,7 +686,7 @@ begin
       end if;
       if attempt >= 50 then
         raise exception using errcode = '55P03',
-          message = '0179: lab.result_verifications or a table 0179 reads or references (the Lab executions, '
+          message = '0181: lab.result_verifications or a table 0181 reads or references (the Lab executions, '
             || 'accessions, work items, results and result versions, the permission tables, the facilities and '
             || 'staff memberships, on Amazon RDS the audit events, organizations, patients, accounts and sealed '
             || 'demo members, or their indexes) stayed busy for 5 seconds; nothing applied; run the release again '
@@ -713,7 +713,7 @@ begin
                  where role_permission.role_code = 'lab'
                    and role_permission.permission_code = 'organization.manage') then
     raise exception using errcode = '55000',
-      message = '0179: an object this migration relies on differs from 0001-0177: organization.manage (missing, '
+      message = '0181: an object this migration relies on differs from the migrations before it: organization.manage (missing, '
         || 'inactive, or held by the lab role)';
   end if;
   if (select string_agg(constraint_row.conname || ':' || md5(pg_get_constraintdef(constraint_row.oid)), ','
@@ -731,7 +731,7 @@ begin
        || 'result_verifications_result_version_check:c2b2ccfdc6631e490605b7f5b45015e6,'
        || 'result_verifications_verified_by_membership_id_facility_id_fkey:28abb36e2a0ed34de01a8e9032f98172' then
     raise exception using errcode = '55000',
-      message = '0179: an object this migration relies on differs from 0001-0177: the constraints of '
+      message = '0181: an object this migration relies on differs from the migrations before it: the constraints of '
         || 'lab.result_verifications';
   end if;
 end
@@ -743,7 +743,7 @@ $$;
 -- opened). The object id is kept beside the name: the post-check finds each
 -- object by it, since a lookup by name needs USAGE on the object's schema,
 -- which the applier may lack on a schema of another owner's.
-create temporary table lab_one_person_0179_before on commit drop as
+create temporary table lab_one_person_0181_before on commit drop as
   select 'function'::text as kind, proc.oid as id, proc.oid::regprocedure::text as name,
          proc.proowner::text || ' ' || coalesce(proc.proacl::text, '') as state
     from pg_proc proc where proc.oid = 'lab.validate_result_governance()'::regprocedure
@@ -854,7 +854,7 @@ $$;
 -- restored after it.
 do $$
 begin
-  perform set_config('lab_one_person_0179.jit', current_setting('jit'), true);
+  perform set_config('lab_one_person_0181.jit', current_setting('jit'), true);
   perform set_config('jit', 'off', true);
 end
 $$;
@@ -868,7 +868,7 @@ alter table lab.result_verifications
     and (not self_check or length(btrim(reason, U&' \0009\000A\000B\000C\000D\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000\FEFF')) between 10 and 500));
 do $$
 begin
-  perform set_config('jit', current_setting('lab_one_person_0179.jit'), true);
+  perform set_config('jit', current_setting('lab_one_person_0181.jit'), true);
 end
 $$;
 comment on column lab.result_verifications.self_check is
@@ -1163,7 +1163,7 @@ declare
   lab_membership constant uuid := '98d00005-0000-4000-8000-000000000002';
   setting constant uuid := '98d0000b-0000-4000-8000-000000000001';
   demo_reason constant text := 'Demo Laboratory works as a one-person lab for the demo (owner decision, 3 Nov 2026).';
-  demo_correlation constant text := '0179-sealed-demo-one-person-lab';
+  demo_correlation constant text := '0181-sealed-demo-one-person-lab';
 begin
   -- The setter's lock family: one switch of this facility at a time.
   perform pg_advisory_xact_lock(hashtextextended('one-person-lab:' || laboratory::text, 0));
@@ -1179,7 +1179,7 @@ begin
                      where membership.id = lab_membership and membership.account_id = staff_account
                        and membership.facility_id = laboratory
                        and membership.organization_id = laboratory_organization) then
-    raise exception using errcode = '55000', message = '0179: SEALED_DEMO_LAB_CHECK_NOT_DEMO';
+    raise exception using errcode = '55000', message = '0181: SEALED_DEMO_LAB_CHECK_NOT_DEMO';
   end if;
   -- Once: any setting of Demo Laboratory (this one, or a later switch by a
   -- tester or the owner) is kept.
@@ -1213,7 +1213,7 @@ end
 $$;
 revoke all on function identity.demo_one_person_lab_install() from public;
 comment on function identity.demo_one_person_lab_install() is
-  '0179: switches One-person lab ON at the sealed demo''s Demo Laboratory only (owner decision, 3 Nov 2026): one setting row, its current row and one migration audit row (actor system, provenance migration, hid-sealed-demo, 0179-sealed-demo-one-person-lab). Demo ids only (55000 otherwise); a second call, or any existing setting of Demo Laboratory, writes nothing.';
+  '0181: switches One-person lab ON at the sealed demo''s Demo Laboratory only (owner decision, 3 Nov 2026): one setting row, its current row and one migration audit row (actor system, provenance migration, hid-sealed-demo, 0181-sealed-demo-one-person-lab). Demo ids only (55000 otherwise); a second call, or any existing setting of Demo Laboratory, writes nothing.';
 
 -- 3. Post-checks (still under the locks; catalog reads, and the new tables'
 -- policies printed, which opens only the new tables).
@@ -1340,7 +1340,7 @@ begin
   -- before: row-level security, FORCE and policies unchanged.
   if mismatch is null then
     select string_agg(before_row.kind || ' ' || before_row.name, ', ') into mismatch
-      from lab_one_person_0179_before before_row
+      from lab_one_person_0181_before before_row
      where before_row.state is distinct from (
        case before_row.kind
          when 'function' then (select proc.proowner::text || ' ' || coalesce(proc.proacl::text, '') from pg_proc proc
@@ -1393,7 +1393,7 @@ begin
     mismatch := 'the owner, attributes or EXECUTE of identity.demo_one_person_lab_install()';
   end if;
   if mismatch is not null then
-    raise exception using errcode = '55000', message = format('0179: post-check failed: %s', mismatch);
+    raise exception using errcode = '55000', message = format('0181: post-check failed: %s', mismatch);
   end if;
 end;
 $$;
@@ -1406,9 +1406,9 @@ declare summary jsonb;
 begin
   if exists (select 1 from pg_catalog.pg_roles where rolname = 'rds_superuser') then
     summary := identity.demo_one_person_lab_install();
-    raise notice '0179: One-person lab at Demo Laboratory: %', summary::text;
+    raise notice '0181: One-person lab at Demo Laboratory: %', summary::text;
   else
-    raise notice '0179: not an Amazon RDS database; One-person lab is not switched on at Demo Laboratory (the function is installed)';
+    raise notice '0181: not an Amazon RDS database; One-person lab is not switched on at Demo Laboratory (the function is installed)';
   end if;
 end
 $$;

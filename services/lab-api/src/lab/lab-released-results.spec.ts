@@ -33,7 +33,7 @@ const enteredAt=new Date('2026-10-02T10:30:00.000Z'),verifiedAt=new Date('2026-1
 const releasedAt=new Date('2026-10-02T13:00:00.000Z'),invalidatedAt=new Date('2026-10-02T15:00:00.000Z');
 const acceptedAt=new Date('2026-10-01T09:05:00.000Z');
 const CORRECTION_REASON='Synthetic transcription correction';
-// A self-check's typed reason (0179): Lab staff read it, a released-only reader never does.
+// A self-check's typed reason (0181): Lab staff read it, a released-only reader never does.
 const SELF_CHECK_REASON='Only scientist on duty, rechecked the sample';
 interface Revision {version:number;value:number;verified?:boolean;released?:boolean;invalidated?:boolean;selfCheck?:boolean}
 interface StoredResult {executionId:string;currentVersion:number;revisions:Revision[]}
@@ -354,11 +354,11 @@ describe('The released view says when a correction of a released result is waiti
 });
 
 /**
- * Owner decision 33.3 (migration 0179): a One-person lab's scientist checks a version they entered, with a typed reason.
+ * Owner decision 33.3 (migration 0181): a One-person lab's scientist checks a version they entered, with a typed reason.
  * Lab staff see the switch, who entered each version, whether it was checked by the same person and why; every
  * released view keeps enteredByYou and adds checkedBySamePerson, never the reason and never the switch.
  */
-describe('One-person lab marks (owner decision 33.3, 0179)',()=>{
+describe('One-person lab marks (owner decision 33.3, 0181)',()=>{
  // Version 1 (12.5) self-checked and released; version 2 (7.1), a correction, entered and not checked.
  const selfChecked:StoredResult={executionId,currentVersion:2,revisions:[{version:1,value:12.5,verified:true,released:true,selfCheck:true},{version:2,value:7.1}]};
  const scientist=(permissions:string[])=>({...contextWith(permissions),actor:{...contextWith(permissions).actor,accountId:scientistId}});
@@ -404,7 +404,7 @@ describe('One-person lab marks (owner decision 33.3, 0179)',()=>{
   expect(statements().filter(sql=>sql.includes('select lab.one_person_lab_enabled()'))).toHaveLength(1);
  });
 
- // Whom the database refuses the release of a checked version (0179, LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED): only
+ // Whom the database refuses the release of a checked version (0181, LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED): only
  // the member who entered and checked it, while the facility is not a One-person lab. The read's own fields say so.
  it('the marks and the switch say whose release needs a second person',async()=>{
   const waiting=(selfCheck:boolean):StoredResult=>({executionId,currentVersion:1,revisions:[{version:1,value:12.5,verified:true,selfCheck}]});

@@ -13,11 +13,11 @@ import type { DataAccessContext } from '../common/request-context';
 export const OWN_FACILITY_WORK = '0133';
 
 /**
- * Migrations 0179 (owner decision 33.3) and 0180: the schema this image needs. Every check names
+ * Migrations 0181 (owner decision 33.3) and 0182: the schema this image needs. Every check names
  * lab.result_verifications.self_check, every Lab staff result read calls lab.one_person_lab_enabled(), and the
  * patient's own Lab read asks lab.patient_self_result_gates, so on a database without either file those requests would
  * answer 500. A catalog read (no table is opened, no function is called, no privilege needed); GET /health/ready
- * answers not ready (503) while it is false, so a deploy that reaches a database before 0180, the later of the two,
+ * answers not ready (503) while it is false, so a deploy that reaches a database before 0182, the later of the two,
  * fails its health check and the running tasks stay. Exported for the tests.
  */
 export const REQUIRED_SCHEMA_QUERY = `select exists (select 1 from pg_catalog.pg_attribute attribute

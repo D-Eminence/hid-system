@@ -1813,9 +1813,9 @@ the rule. When the person who entered it tries, Lab answers
 `409 LAB_RESULT_VERIFIER_NOT_INDEPENDENT` with the detail "You entered this
 result, so someone else at your lab must check it." Earlier backends
 answered `500`. A check of a version marked entered in error is refused by
-the same database rule and still answers `500`. Since 0179 a facility may be a
+the same database rule and still answers `500`. Since 0181 a facility may be a
 One-person lab, where the person who entered a version may check it with a
-typed reason; see "0179. One-person lab check" below.
+typed reason; see "0181. One-person lab check" below.
 
 Each result revision Lab answers also carries `enteredByYou` (boolean): true
 when the member asking entered that version. That is every revision in the
@@ -8801,9 +8801,9 @@ lengths (`services/lab-api/src/lab/dto/accept-ehr-order.dto.ts:22-24`,
   with `testCodeSystem` and `testCode` both left out
   (`EHR_PLANNED_CONTRACT.md`, ORD-7, "Lab requests by name only"). Such a
   request and its result are kept out of the patient's record chat until
-  0180's "Discussed with the patient" mark is live (with 0180, its result
+  0182's "Discussed with the patient" mark is live (with 0182, its result
   is read while a clinician's mark is active on its last released
-  version, and the request stays out: section "0180.", the clinical owner's call of 8 Dec
+  version, and the request stays out: section "0182.", the clinical owner's call of 8 Dec
   2026); a routed one still shows its test name on the patient's Sent
   orders card, as the clinical owner accepted.
   Off, everything above holds.
@@ -8878,13 +8878,13 @@ note names three of them (malaria smear, Widal, genotype).
   And a request or
   result with no code (0166's name-only path)
   is kept out of the patient's record chat, whatever its name, until
-  0180's "Discussed with the patient" mark is live; a routed one still
+  0182's "Discussed with the patient" mark is live; a routed one still
   shows its test name on the patient's Sent orders card, as Ola accepted.
-  A coded request is judged as above. With 0180 (the clinical owner's call of 8 Dec 2026,
+  A coded request is judged as above. With 0182 (the clinical owner's call of 8 Dec 2026,
   #258), each result this fix holds back, by its name, its own text or no
   code, is read while a clinician's mark is active on its last released
   version, as a result with a sensitive name is, and a request with no
-  code stays out (section "0180.").
+  code stays out (section "0182.").
 - **Planned (ORD-7, Release B):** a lab test catalogue with LOINC codes, into
   which the HID-LAB codes move, and a lab request saved with a name and no
   code.
@@ -16772,7 +16772,7 @@ region), `NOT_FOUND` (no such bucket or object), `AWS_ACCESS_DENIED`, `AWS_THROT
 answers a missing `reports/latest.json` with 403: before the first report is saved, as before the grant is applied,
 the reason is `AWS_ACCESS_DENIED`, not `NOT_FOUND`.
 
-## 0179. One-person lab check (owner decision 33.3; migration 0179; not live until signed)
+## 0181. One-person lab check (owner decision 33.3; migration 0181; not live until signed)
 
 Owner decision 33.3: "two-person lab check default; a single-person facility
 may release with a typed, logged reason"; and the owner's decision of 3
@@ -16781,14 +16781,14 @@ the clinical owner's design note on hid-system#258 (27 November 2026,
 7214807340), after the backend reviewer's reviews (7168032363, 7168041037, 7223557280) and
 with the clinical owner's addendum (7311399070); a port of #387's 0111 and its services
 (`ed20bc9f`; #387 replaced #154 on 3 December 2026, the same commit). It was
-booked as 0178 and is 0179 in release 6 (28 December 2026), after release 3's
+booked as 0178 and is 0181 in release 6 (28 December 2026), after release 3's
 0173-0176, release 4's 0177, then 0178 (booked for other work, not in this tree
-yet), and in one release with 0180 ("Discussed with the patient"). Nothing
+yet), and in one release with 0182 ("Discussed with the patient"). Nothing
 here is live until the owner signs the declaration that names it.
 
 0077 asks a second person to check a result (409
 `LAB_RESULT_VERIFIER_NOT_INDEPENDENT`, "Lab results: check, release and
-correction" above). 0179 lets a facility's administrator allow the person who
+correction" above). 0181 lets a facility's administrator allow the person who
 entered it to check it, with a typed reason that is kept.
 
 Rules:
@@ -16832,13 +16832,13 @@ Rules:
   committed switch-off is retried by the Lab API and then refused. The same
   holds for a release by the person who self-checked the version; a second
   person's release waits for no switch and holds up none.
-- The sealed demo: on production (Amazon RDS) 0179 switches One-person lab ON
+- The sealed demo: on production (Amazon RDS) 0181 switches One-person lab ON
   at Demo Laboratory only, with the reason "Demo Laboratory works as a
   one-person lab for the demo (owner decision, 3 Nov 2026)." and an audit row
   of the migration's own (`actor_type system`, `source_system
-  hid-sealed-demo`, correlation id `0179-sealed-demo-one-person-lab`). Demo
+  hid-sealed-demo`, correlation id `0181-sealed-demo-one-person-lab`). Demo
   Hospital, Demo Pharmacy, Demo Outreach and every real facility stay off. QA
-  Hospital (0134's one QA Lab Scientist) is not switched on by 0179: its QA
+  Hospital (0134's one QA Lab Scientist) is not switched on by 0181: its QA
   Facility Admin switches it like any facility administrator (the clinical
   owner's pick for the owner's question 1). The demo login may switch Demo
   Laboratory off like any facility administrator.
@@ -16867,7 +16867,7 @@ When a checked version is released:
 This refusal comes after 0077's (not the current version, no exact valid
 check, marked entered in error), which keep their words. The refused release
 writes nothing, so a patient or a clinician sees no more than before it. Two
-other refusals of a release are as before 0179:
+other refusals of a release are as before 0181:
 
 - An order from another facility whose route is closed. The Lab API refuses
   it before it writes the release: 409 `ORDER_ROUTE_CLOSED` to a member who
@@ -16908,7 +16908,7 @@ Identity API (`X-Facility-ID`, CSRF for a cookie session; both routes run for
 - `POST /api/v1/identity/facility-settings/one-person-lab`
   (`organization.manage`), body `{ "enabled": boolean, "reason": string }`
   (the target state; the reason 10 to 500 characters after trimming, counted
-  in characters as 0179 counts them, else 400 `VALIDATION_FAILED`), answers 200 `{ "enabled": boolean, "changedAt":
+  in characters as 0181 counts them, else 400 `VALIDATION_FAILED`), answers 200 `{ "enabled": boolean, "changedAt":
   string, "settingId": string }`. No `Idempotency-Key`: a repeat writes
   nothing and is 409 `FACILITY_SETTING_UNCHANGED`. `If-Match` can come later,
   on the current row's `row_version`, with no migration.
@@ -16937,7 +16937,7 @@ Lab API:
   characters after trimming is 400 `LAB_RESULT_SELF_CHECK_REASON_INVALID`.
   `selfCheck` must be `true`, `false` or absent; `null`, a string or a number
   is 400 `VALIDATION_FAILED`, and so is `selfCheck` on the release route. Both
-  routes answer 201, as before. An image before 0179's Lab API refuses the
+  routes answer 201, as before. An image before 0181's Lab API refuses the
   field with 400 `VALIDATION_FAILED`; send it only when the result read
   carries `onePersonLab: true`. An ordinary check (no `selfCheck`, or
   `false`) is digested as before, so its replays match.
@@ -16961,8 +16961,8 @@ Lab API:
   `selfCheckReason` or `onePersonLab`; they never read the switch.
 - A missing key (an older image) means off / not known: show today's screen.
 - `GET /api/v1/health/ready` answers 503 `LAB_SCHEMA_NOT_READY` (still live)
-  on a database without 0179's `lab.result_verifications.self_check` and
-  `lab.one_person_lab_enabled()`, or without 0180's
+  on a database without 0181's `lab.result_verifications.self_check` and
+  `lab.one_person_lab_enabled()`, or without 0182's
   `lab.patient_self_result_gates`, which the same image asks, so a deploy
   that reaches such a database fails its health check and the running tasks
   stay.
@@ -16975,7 +16975,7 @@ Lab API:
     Lab read, whose `verification` text is the same for every result);
   - a result reported back to the facility that sent the order
     (`ehr.list_order_routes_for_order`);
-  - the clinician's "Discussed with the patient" list (section "0180.");
+  - the clinician's "Discussed with the patient" list (section "0182.");
   - a merged record's result, which has its row in the chart only (0175).
 
   There a self-check reads as any checked result, so a screen on those reads
@@ -17020,15 +17020,15 @@ Lab API logs only the SQLSTATE of a mapped refusal. The outbox event
 `LabResultVerified` is unchanged. In the patient's own Activity a self-check
 shows as any check does.
 
-Order: 0179 and 0180, then the Lab API (it sends `self_check` and calls
-`lab.one_person_lab_enabled()`; the same image calls 0180's functions), then
+Order: 0181 and 0182, then the Lab API (it sends `self_check` and calls
+`lab.one_person_lab_enabled()`; the same image calls 0182's functions), then
 the Identity API. The health website's side is already on health main: the
 switch, the self-check step and the same-scientist mark (health#147) came in
 with website batch 4 (health#149, 4 November 2026), and the released-results
 line (health#157) with bdaf4f5b (website release D, health#322); both PRs
 were closed on 2 December 2026. After release only its copy and registry
-updates and the 0111 -> 0179 renames follow. Today's images run unchanged
-on 0179. Until the new Identity API is live nobody can switch (Demo
+updates and the 0111 -> 0181 renames follow. Today's images run unchanged
+on 0181. Until the new Identity API is live nobody can switch (Demo
 Laboratory reads on, on Amazon RDS).
 
 A known limit: a check by the person who entered the version, made while a
@@ -17061,7 +17061,7 @@ to it with the switch off, it answers that one release 500 and releases
 nothing, and a second person's release works. The setter has no route until
 the new Identity API's image is live; in that window today's Lab API answers
 409 with the switch on, so no undo is needed. If one is, it is an
-owner-signed call. 0179 has no down migration.
+owner-signed call. 0181 has no down migration.
 
 Joined patient records (0175): a self-check is about who entered the version
 and what the facility's switch says, never about which patient record the
@@ -17088,7 +17088,7 @@ view, the switch off, the self-checked correction refused to its author, what
 the doctor reads while it waits, and a second lab scientist's release) and
 checks lab-api's readiness.
 
-## 0180. "Discussed with the patient" (owner decisions Q24, Q28 and Q31; migration 0180; not live until signed)
+## 0182. "Discussed with the patient" (owner decisions Q24, Q28 and Q31; migration 0182; not live until signed)
 
 Owner decisions Q24 (4 November 2026, "yes": Lab results reach the patient
 chat only from finished visits, and the server side of the "Discussed with
@@ -17098,19 +17098,19 @@ clinical owner's design note on hid-system#258 (27 November 2026,
 comment 7214807340), the backend reviewer's reviews of it, and the addendum of 1 December
 2026 (7311399070) that takes the backend reviewer's should-fix (7223557280): a withdrawal
 the owner-signed undo writes names no member. A port of #177's 0107 and its
-services. It was booked as 0179 and took 0180 on 28 December 2026, when it was
-joined with the one-person lab check (0179). Nothing here is live until the
-owner signs the declaration that names both files. The database is 0180's header and `docs/MIGRATION_RUNBOOK.md`
-("Before 0180"); this section is the services.
+services. It was booked as 0181 and took 0182 on 28 December 2026, when it was
+joined with the one-person lab check (0181). Nothing here is live until the
+owner signs the declaration that names both files. The database is 0182's header and `docs/MIGRATION_RUNBOOK.md`
+("Before 0182"); this section is the services.
 
-Release order: in one release with 0179, after release 3 (0173-0176),
+Release order: in one release with 0181, after release 3 (0173-0176),
 release 4 (0177), then 0178.
 It depends on ID-8b's consent gate (0175) and applies with that gate only
-("Joined patient records", below). 0179 and 0180, then lab-api
-(its patient query joins 0180's gate: before 0180 is applied that query
+("Joined patient records", below). 0181 and 0182, then lab-api
+(its patient query joins 0182's gate: before 0182 is applied that query
 fails and the patient chat treats Lab as unavailable; its three routes call
-0180's commands), then ehr-api, then identity-api (0179's switch), then the
-health website (health#366, after health#157). An older lab-api never calls 0180's functions, and its patient
+0182's commands), then ehr-api, then identity-api (0181's switch), then the
+health website (health#366, after health#157). An older lab-api never calls 0182's functions, and its patient
 query reads as before.
 That is how they depend on each other; the release starts the services'
 rollouts together, so for some minutes any of them may be ahead of another,
@@ -17168,14 +17168,14 @@ nothing it read is sent and nothing is saved.
   it is not marked it stays out exactly as #426 leaves it out. A mark
   changes only whether a gated result is read, never which results are
   gated: the lists are unchanged.
-- A corrected result keeps its hold (0180's D-B and D-E). A mark is on one
+- A corrected result keeps its hold (0182's D-B and D-E). A mark is on one
   version, so a new released version of a gated result needs a new mark,
   even when that version is itself neither sensitive nor critical. A version
   that was never released does not count; one released and entered in error
   since does. lab-api's patient query reads the earlier released versions in
   the patient's own session, by the result's key.
 - A test ordered by its name only (0166) is gated whatever its name: it
-  has no code (#426). 0180's suite uses "Retroviral screening" as its
+  has no code (#426). 0182's suite uses "Retroviral screening" as its
   gated name-only result. lab-api's `discussion-suite-fixtures.spec.ts`
   checks every fixture the suite calls sensitive against three gates:
   lab-api's `isGatedLabResult`, the patient query's SQL pattern and
@@ -17206,9 +17206,9 @@ nothing it read is sent and nothing is saved.
   sends neither, so a gated result stays out, and so does every correction.
   Do not roll lab-api back past this release; ask the owner first.
 - lab-api gates each candidate result of the patient's page in the database.
-  Measured on 29 December 2026 (0180's header, "LAB-API'S PAGES"), page 1 takes
+  Measured on 29 December 2026 (0182's header, "LAB-API'S PAGES"), page 1 takes
   0.4 to 1.1 s at 215 results, 1.0 to 1.5 s at 615 and 1.3 to 3.1 s at 2,015,
-  less than before 0180 in every case. Should a page ever take longer than
+  less than before 0182 in every case. Should a page ever take longer than
   ehr-api's 10 s Lab call allows, or Lab be down, ehr-api treats Lab as
   unavailable. That fails safe (nothing is shown too early) but is more than
   "no Lab result": ehr-api's patient chat history
@@ -17219,7 +17219,7 @@ nothing it read is sent and nothing is saved.
   exchanges age out, the patient clears the chat or Lab answers again. Without
   Lab-bound history, each turn still waits up to 10 s on each evidence read
   that asks Lab, and answers without Lab results. A lab-api image running ahead
-  of 0180 has the same effect. The optional ehr-api change that hides Lab-bound
+  of 0182 has the same effect. The optional ehr-api change that hides Lab-bound
   exchanges while Lab is unavailable, instead of refusing, is a lane D
   follow-up.
 
@@ -17227,7 +17227,7 @@ nothing it read is sent and nothing is saved.
 
 While a record is merged into another (a live link; "Own lab and pharmacy
 work", ID-8b), a held result on either record is held in the same way, and
-the kept record's doctor finds and marks both (0180's header, D-C; the
+the kept record's doctor finds and marks both (0182's header, D-C; the
 suite's section E). This replaces the rule of 5 December 2026, under which
 nobody could mark a merged record's result.
 
@@ -17383,7 +17383,7 @@ call S2):
   member (`byMembershipId` `null`), is always a withdrawal with `reasonCode`
   `other`, and carries its own words in `bySystem`: "Withdrawn by Health ID:
   the two joined patient records were separated again" (the undo of a merge)
-  or "Withdrawn by the owner-signed undo of 0180". The screen branches on
+  or "Withdrawn by the owner-signed undo of 0182". The screen branches on
   `actorKind`, never on the words, and says of a `system` row "Mark withdrawn
   on (date) by Health ID, not by a clinician. Mark it again only if it was
   discussed with the patient."; it may show `bySystem` beside it, as given.
@@ -17411,7 +17411,7 @@ call S2):
   `visibleToPatient` can still be `true`.
 
 `POST /api/v1/lab/patients/:patientId/results/:resultId/discussion` needs
-`lab.result.discuss` (roles doctor and clinician; 0180, D-A), a direct-care
+`lab.result.discuss` (roles doctor and clinician; 0182, D-A), a direct-care
 write grant for the patient (never break-glass) and an `Idempotency-Key`
 (16-128 URL-safe characters). Body `{ "resultVersion": 2 }`, the released
 version the clinician discussed. 201:
@@ -17436,7 +17436,7 @@ needs the same. Body `{ "resultVersion": 2, "reasonCode": "not_yet_discussed",
 "reason": "..." }`: `reasonCode` one of `marked_in_error`,
 `not_yet_discussed`, `wrong_patient`, `other`; `reason` 8-500 characters
 (the clinical owner's call S4):
-- characters are code points, as 0180 counts them with `length()`, so a
+- characters are code points, as 0182 counts them with `length()`, so a
   character outside the Basic Multilingual Plane counts once and a
   character with a variation selector counts as its two code points;
 - at least 8 once the spaces at either end are taken off, and at most 500
@@ -17485,7 +17485,7 @@ then the database.
 | 400 | `RESULT_DISCUSSION_INVALID` | The request is invalid | a request the database finds invalid (SQLSTATE 22023) |
 | 401 | `AUTHENTICATION_REQUIRED` | Valid Identity authentication is required by the Lab service | no bearer token and no session cookie. When Identity refuses the token or cookie, its status, code and words are passed on |
 | 403 | `FACILITY_ACCESS_DENIED` | Identity did not authorize the actor at this facility | no `X-Facility-Id`, or the actor has no membership at it. A patient session has none, so it is refused here |
-| 403 | `PERMISSION_DENIED` | Required Lab permission is missing | no `lab.result.discuss` at the facility (`lab.result.released.read` to list), whether the guard or the database finds it missing. Before 0180 is applied no role holds `lab.result.discuss`, so the guard answers this to every mark and withdrawal |
+| 403 | `PERMISSION_DENIED` | Required Lab permission is missing | no `lab.result.discuss` at the facility (`lab.result.released.read` to list), whether the guard or the database finds it missing. Before 0182 is applied no role holds `lab.result.discuss`, so the guard answers this to every mark and withdrawal |
 | 403 | `PATIENT_ACCESS_DENIED` | Patient access is not authorized | no direct-care write grant (read grant to list) for the patient, including a v4 id that is no patient (the same answer, so it does not say whether a patient exists); also a mark or a withdrawal asked for by the id of a record merged into another, whoever asks |
 | 404 | `RESULT_NOT_FOUND` | The result was not found | no such result for this patient that this facility can see (a formerly joined record's result, once the merge is undone, included). A withdrawal of a version that was never released (or, for a routed result, never reported back released) also answers this: no mark can be on it |
 | 409 | `RESULT_VERSION_CHANGED` | The result has a newer version; reload it | a mark of a version older than the last released one (for a routed result, the last reported one): reload |
@@ -17495,7 +17495,7 @@ then the database.
 | 409 | `RESULT_DISCUSSION_CHANGED` | The mark on this result was changed after this request; reload it | a repeated request whose event is no longer the version's current state, or a repeated mark whose version a later released version (for a routed result, one reported back) has replaced |
 | 409 | `IDEMPOTENCY_KEY_REUSED` | The Idempotency-Key was used for another request | the key was used for another request |
 | 503 | `IDENTITY_SERVICE_UNAVAILABLE` | The service could not complete the request. | Identity could not be reached |
-| 503 | `LAB_SERVICE_UNAVAILABLE` | The service could not complete the request. | anything else; the database's text is never sent. The list answers this when a page takes longer than 15 s: nothing can then be marked from the screen for that patient. Before 0180 is applied, the list answers this too (its function is not there); a mark or a withdrawal is refused earlier, by the guard's 403 `PERMISSION_DENIED` |
+| 503 | `LAB_SERVICE_UNAVAILABLE` | The service could not complete the request. | anything else; the database's text is never sent. The list answers this when a page takes longer than 15 s: nothing can then be marked from the screen for that patient. Before 0182 is applied, the list answers this too (its function is not there); a mark or a withdrawal is refused earlier, by the guard's 403 `PERMISSION_DENIED` |
 
 ### Audit
 
@@ -17526,7 +17526,7 @@ database, `lab.result.discussion.withdraw` with `provenance` `system` and
 `sourceSystem` `identity-api`, naming no member. The guard runs before
 the interceptor; its refusals (401 `AUTHENTICATION_REQUIRED`, 403
 `FACILITY_ACCESS_DENIED`, and the guard's 403 `PERMISSION_DENIED`, which
-before 0180 is applied is every mark and withdrawal) write the row lab-api
+before 0182 is applied is every mark and withdrawal) write the row lab-api
 writes for every refusal of its guard, `auth.refusal.<action>` (for example
 `auth.refusal.lab.result.discussion.record.request`), within its rate limits. The event
 table is the clinical record of every mark and withdrawal.
@@ -17541,7 +17541,7 @@ Two sessions that meet (a mark or a withdrawal and the undo of a merge):
 
 ### Undo
 
-Owner-signed, by hand (0180's header): every active mark is withdrawn first,
+Owner-signed, by hand (0182's header): every active mark is withdrawn first,
 each by a system row naming no member, with one system audit row per
 withdrawal; then the two role rows go. lab-api and ehr-api can stay: with no
 active mark, every gated result is hidden, and the finished-visit gate holds.

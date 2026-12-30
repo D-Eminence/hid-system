@@ -222,7 +222,7 @@ try {
     assert.equal((await staffLabRead('50000000-0000-4000-8000-000000000001')).length,1,'Restricted Lab role reads authorized staff released results');
     assert.equal((await staffLabRead(a)).length,0,'Staff Lab collection excludes another patient without consent');
     assert.equal((await staffLabRead('50000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000003')).length,0,'Staff Lab collection retains facility isolation');
-    // "Discussed with the patient" (0180): the patient reads a result only from a finished visit. The fixture's
+    // "Discussed with the patient" (0182): the patient reads a result only from a finished visit. The fixture's
     // encounter is still in progress, so the result is withheld until the clinician completes the visit.
     const labPatient='50000000-0000-4000-8000-000000000001',labResult='f2000000-0000-4000-8000-000000000002';
     const labEncounter='80000000-0000-4000-8000-000000000001';
@@ -286,14 +286,14 @@ try {
     }
     assert.equal((await patientLabRead()).length,1,'The result is back once the visit is finished again');
     // A sensitive test, or a critical result, reaches the patient only while its released version is marked
-    // discussed. A clinician's mark and withdrawal are staff rows naming the member (0180's actor CHECK); the
+    // discussed. A clinician's mark and withdrawal are staff rows naming the member (0182's actor CHECK); the
     // owner-signed undo's withdrawal is a system row naming no member, and it hides the result as well.
     const discussionEvent=(eventNo,kind,actorKind='staff')=>admin.query(`insert into lab.result_discussion_events(result_id,result_version,patient_id,
       result_facility_id,event_no,kind,reason_code,reason,actor_kind,actor_account_id,actor_membership_id,actor_facility_id,idempotency_key,
       request_sha256,correlation_id)
       select rel.result_id,rel.result_version,rel.patient_id,rel.facility_id,$1::integer,$2::text,
         case when $2::text='withdrawn' then case when $3::text='system' then 'other' else 'not_yet_discussed' end end,
-        case when $2::text='withdrawn' then case when $3::text='system' then 'Withdrawn by the owner-signed undo of 0180'
+        case when $2::text='withdrawn' then case when $3::text='system' then 'Withdrawn by the owner-signed undo of 0182'
           else 'Synthetic withdrawal reason' end end,$3::text,
         case when $3::text='staff' then $4::uuid end,case when $3::text='staff' then $5::uuid end,case when $3::text='staff' then rel.facility_id end,
         'synthetic-discussion-key-'||$1::integer::text||'-'||$6::text,repeat('a',64),'synthetic-discussion-runtime'
@@ -443,8 +443,8 @@ try {
       [r.kind,r.actor_kind,r.named]),[['discussed','staff',true],['withdrawn','staff',true]],'Both rows are staff rows naming the QA Clinician');
     // The clinical owner's decision of 7 Dec 2026 (#258, 7496653943; #426), run in PostgreSQL as lab-api runs it: the same released
     // result is held back when its value's text or its specimen type names a sensitive test, when its test is one of
-    // the clinical owner's new names, and when its requested test has no code (name only, 0166). The clinical owner's call when #426 met 0180 (#258,
-    // 8 Dec 2026): each of these is a part of 0180's gate, so the result stays out while it is not marked, exactly as
+    // the clinical owner's new names, and when its requested test has no code (name only, 0166). The clinical owner's call when #426 met 0182 (#258,
+    // 8 Dec 2026): each of these is a part of 0182's gate, so the result stays out while it is not marked, exactly as
     // #426 leaves it out, and is released once a clinician marks its last released version discussed, as a result with
     // a sensitive name is. Each change (and a mark, where a case adds one) is made by the superuser with triggers off,
     // inside a transaction that is rolled back, so the rows below are as they were; the page is read in that
@@ -608,7 +608,7 @@ try {
     assert.deepEqual(await listedIf(`update lab.result_revisions set abnormal_flag='critical_candidate',unit='HIV-1 RNA copies/mL' where ${labRevision}`),
       [{sensitive:true,critical:true,earlierVersion:false}],'A critical result whose unit names the test is listed as both');
     // The review of d5f1d19f (F3): the list reads the version it lists, as the patient's page gates the last released
-    // version, so a version that was never released changes nothing (one that was released before it does: 0180, D-B;
+    // version, so a version that was never released changes nothing (one that was released before it does: 0182, D-B;
     // lab-result-hold-runtime-checks.mjs, below). The fixture's result has version 1 and its
     // correction, version 2, which is the one released. In the last two cases version 1 is the one released (its
     // release and verification are moved to it) and version 2 is a correction still waiting, so the list shows version 1.
@@ -634,7 +634,7 @@ try {
       assert.deepEqual(listed,heldBack?[{version,sensitive:true,critical:false,earlierVersion:false}]:[],
         `The clinician's list ${heldBack?`offers version ${version} of`:'leaves out'} ${why}, as the patient's page ${heldBack?'holds it back':'shows it'}`);
     }
-    // Joined patient records (0175; 0180's D-C), with lab-api's own code as the restricted Lab login (set as its role), in
+    // Joined patient records (0175; 0182's D-C), with lab-api's own code as the restricted Lab login (set as its role), in
     // one transaction that is rolled back. The fixture's record is merged into a kept one that has the sign-in, and its
     // critical result is held: the kept record's clinician finds, marks and withdraws it by the kept record's id, the kept
     // patient's own page never has it, and undoing the merge withdraws the mark, leaves the kept record's clinician
@@ -704,7 +704,7 @@ try {
       assert.deepEqual([taken.state,taken.fromMergedRecord],['withdrawn',true]);
       const again=await lab.record(clinician,kept,labResult,{resultVersion:2},'synthetic-joined-mark-0002');
       await assert.rejects(lab.record(clinician,labPatient,labResult,{resultVersion:2},'synthetic-joined-mark-0003'),{code:'PATIENT_ACCESS_DENIED'});
-      // The undo of the merge, with 0180's trigger on.
+      // The undo of the merge, with 0182's trigger on.
       await admin.query(`update identity.patient_merges set status='undone',undone_at=clock_timestamp(),undone_by_account_id=$2,undone_by_membership_id=$3,
         undo_reason='Synthetic undo of the merge',undo_idempotency_key='synthetic-merge-undo-key-01',undo_request_sha256=repeat('c',64) where id=$1`,
         [link,verifier,verifierMembership]);

@@ -55,7 +55,7 @@ describe('The patient evidence query', () => {
   const completed = (alias: string) =>
     `join ehr.encounters e on e.id=${alias}.encounter_id and e.patient_id=${alias}.patient_id and e.facility_id=${alias}.facility_id and e.status='completed'`;
 
-  it('reads the patient\'s own record only: no merge link is followed (0175, Q3; 0180, D-C)', () => {
+  it('reads the patient\'s own record only: no merge link is followed (0175, Q3; 0182, D-C)', () => {
     for (const query of [PATIENT_EVIDENCE_QUERY, attachmentTextQuery('patient')]) {
       expect(query).not.toMatch(/patient_record_ids|patient_merges|merged/i);
       expect(query).toMatch(/patient_id\s*=\s*\$1/);

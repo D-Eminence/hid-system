@@ -8,13 +8,13 @@ import { ResultDiscussionsService } from './result-discussions.service';
 const uuid = () => new ParseUUIDPipe({ version: '4' });
 
 /**
- * The EHR's "Discussed with the patient" button (patient chat part 2, 0180).
+ * The EHR's "Discussed with the patient" button (patient chat part 2, 0182).
  * Browser routes through the gateway (/api/v1/lab/...), facility required,
  * direct care only; never an internal caller. Listing needs
  * lab.result.released.read; marking and withdrawing need lab.result.discuss
  * (doctor, clinician). The database checks the member's care access to the
  * patient again (write consent to mark or withdraw, read consent to list).
- * Before 0180 is applied no role holds lab.result.discuss, so the guard
+ * Before 0182 is applied no role holds lab.result.discuss, so the guard
  * answers a mark or a withdrawal 403 PERMISSION_DENIED (audited as every
  * guard refusal is, auth.refusal.<action>), and the list, which passes the
  * guard, answers 503 LAB_SERVICE_UNAVAILABLE (its function is not there).

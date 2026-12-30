@@ -15,7 +15,7 @@ import { earlierHeldSql, isGatedLabResult, isHeldByOwnText, OWN_TEXT_SQL, PATIEN
   SENSITIVE_TEST_SQL_PATTERN } from './patient-results.service';
 
 /**
- * "Discussed with the patient" (patient chat part 2, migration 0180, owner
+ * "Discussed with the patient" (patient chat part 2, migration 0182, owner
  * Q24 b; a port of #177's lab-api). A clinician with care access to the
  * patient marks a released sensitive or critical result as discussed; while
  * the mark on the result's last released version is active (and its visit is
@@ -37,10 +37,10 @@ import { earlierHeldSql, isGatedLabResult, isHeldByOwnText, OWN_TEXT_SQL, PATIEN
  * patient the member may not see does, never 503. The database writes the
  * clinician's row (actor_kind staff, the session's account, membership and
  * facility); a row that names no member (actor_kind system) is written only
- * by the undo of a record merge (0175) and by 0180's owner-signed undo, and
+ * by the undo of a record merge (0175) and by 0182's owner-signed undo, and
  * the list shows its words.
  *
- * Joined records (0175; 0180's D-C): while a record is merged into this
+ * Joined records (0175; 0182's D-C): while a record is merged into this
  * patient's, the list also has this facility's results on that record, and a
  * mark or a withdrawal of one is asked for by this patient's id like any
  * other. The database decides both (the consent gate) and answers the record
@@ -49,14 +49,14 @@ import { earlierHeldSql, isGatedLabResult, isHeldByOwnText, OWN_TEXT_SQL, PATIEN
  * patient's own chat reads no merged record, so such a result is never
  * `visibleToPatient`.
  *
- * A routed order (0180's D-F): the facility that performed the test does not
- * know the visit, which the ordering facility holds, so 0180 answers its own
+ * A routed order (0182's D-F): the facility that performed the test does not
+ * know the visit, which the ordering facility holds, so 0182 answers its own
  * result of one with finished_visit null and the answer has `finishedVisit`
  * null: not known here, never false. While such a result is marked,
  * `visibleToPatient` is null too, for the patient's chat may use it; whatever
  * makes it false on its own (no active mark, a withdrawal, a merged record)
  * still does. Once the route has ended as wrong patient or entered in error,
- * the chat never uses the result, and 0180 answers false there too.
+ * the chat never uses the result, and 0182 answers false there too.
  */
 
 type Action = 'lab.result.discussion.list' | 'lab.result.discussion.record' | 'lab.result.discussion.withdraw';
@@ -65,7 +65,7 @@ interface Resource { resourceType: string; resourceId: string; patientId: string
 interface CommandRow { event_id: string; event_no: number | string; state: string; occurred_at: Date | string;
   finished_visit: boolean | null; replayed: boolean; record_patient_id: string }
 /**
- * A row of lab.list_result_discussions (0180). release_id is the release (for
+ * A row of lab.list_result_discussions (0182). release_id is the release (for
  * a routed result, the released report) the row shows: the cursor for the
  * page after it. record_patient_id is the record the result is on: the
  * patient asked for, or one merged into theirs by a live link (0175).
@@ -95,12 +95,12 @@ export type ResultDiscussionItem = LabResultDiscussionItem;
 
 /**
  * The most of the patient's results one page of the list reads (one call of
- * lab.list_result_discussions with one more row, which says more follow; 0180
+ * lab.list_result_discussions with one more row, which says more follow; 0182
  * refuses a limit above 201). The gate is lab-api's (D-G), so a page reads this
  * many results whatever their gate, and returns the gated ones among them: a
  * page may hold fewer than its limit, or none, and still have a next page.
  * Bounded so a page stays well under lab-api's 15-second statement timeout for
- * a patient with thousands of results (the clinical owner's call S2; measured in 0180's header).
+ * a patient with thousands of results (the clinical owner's call S2; measured in 0182's header).
  */
 export const RESULT_DISCUSSION_PAGE_READ = 200;
 
@@ -126,7 +126,7 @@ export const RESULT_DISCUSSION_PAGE_READ = 200;
  * whose rows this session cannot read: it is looked up and not found. Its text
  * comes with the list's row instead, as it was reported back to this facility
  * (reportedTextHolds). Only the specimen type is not reported, so a routed
- * result held by its specimen alone is not offered here (0180's stated
+ * result held by its specimen alone is not offered here (0182's stated
  * limits). At the performing facility it is a local row, offered to a member
  * holding this list's grant (direct-care read_records; route access alone does
  * not open the list).
@@ -161,7 +161,7 @@ const CONFLICTS: Readonly<Record<string, string>> = {
   IDEMPOTENCY_KEY_REUSED: 'The Idempotency-Key was used for another request',
 };
 
-/** The problem for an error of a result-discussion command (0180). Never the database's text. */
+/** The problem for an error of a result-discussion command (0182). Never the database's text. */
 export function resultDiscussionProblem(error: unknown): DomainProblem {
   if (error instanceof DomainProblem) return error;
   const code = typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined;
@@ -263,14 +263,14 @@ export class ResultDiscussionsService {
 
   /**
    * POST .../results/:resultId/discussion/withdrawal: withdraws that version's mark, with a reason code and a reason.
-   * `visibleToPatient` false is about that version only: a newer marked version stays in the patient's chat (0180, D-E),
+   * `visibleToPatient` false is about that version only: a newer marked version stays in the patient's chat (0182, D-E),
    * so the screen loads the list again.
    */
   async withdraw(request: HidRequest, patientId: string, resultId: string, input: WithdrawResultDiscussionDto,
     idempotencyKey: string): Promise<LabResultDiscussionWithdrawn> {
     const context = this.context(request);
     const { resultVersion, reasonCode } = input;
-    // The trimmed text, counted in characters (code points) as 0180 counts it.
+    // The trimmed text, counted in characters (code points) as 0182 counts it.
     const reason = typeof input.reason === 'string' ? input.reason.trim() : '';
     const characters = [...reason].length;
     if (characters < WITHDRAWAL_REASON_MIN || characters > WITHDRAWAL_REASON_MAX) {
@@ -339,7 +339,7 @@ export class ResultDiscussionsService {
 const REASON_CODES = new Set<string>(WITHDRAWAL_REASON_CODES);
 
 /**
- * The latest event as 0180's actor CHECK allows it: a clinician's names the
+ * The latest event as 0182's actor CHECK allows it: a clinician's names the
  * member; one Health ID wrote (the undo of a record merge, or the
  * owner-signed undo) names no member, is a withdrawal with reason code other,
  * and carries its words (discussion_by_system). Any
@@ -394,7 +394,7 @@ function reportedTextHolds(row: ListRow): OwnTextHolds {
 }
 
 /**
- * A row's gate (0180, D-B). `named` is its test and flag at the version shown;
+ * A row's gate (0182, D-B). `named` is its test and flag at the version shown;
  * `text` what its own text holds back, read in the database for a local row its
  * test does not already make sensitive, else judged on what the row carries.
  * earlierVersion: a version released before the one shown was held.
@@ -410,7 +410,7 @@ function gateOf(row: ListRow, named: { sensitive: boolean; critical: boolean }, 
       || earlier.some(flag => flag === null || flag === 'critical_candidate') };
 }
 
-/** Whether the visit is finished; null when 0180 answers that it is not known here. A row that does not say counts as not finished. */
+/** Whether the visit is finished; null when 0182 answers that it is not known here. A row that does not say counts as not finished. */
 const finishedVisitOf = (row: { finished_visit: boolean | null }) => (row.finished_visit === null ? null : row.finished_visit === true);
 
 /** The result is not on the record of the patient asked for: a record merged into it (0175). A row naming none counts so. */

@@ -2653,7 +2653,7 @@ insert into chart_catalogue values
   ('lab.specimen_command_idempotency', true, 'not a chart read', 'the command replay store'),
   ('lab.outbox_events', true, 'not a chart read', 'the outbox'),
   ('lab.result_discussion_events', true, 'not a chart read',
-   'the marks "discussed with the patient" (0180), read only by its functions'),
+   'the marks "discussed with the patient" (0182), read only by its functions'),
   -- Pharmacy (pharmacy-api).
   ('pharmacy.work_items', true, 'helper read', 'work item progress'),
   ('pharmacy.dispensings', true, 'helper read', 'work item progress'),

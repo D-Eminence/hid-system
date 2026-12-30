@@ -92,7 +92,7 @@
 // ehr-api and pharmacy-api, the two services that read
 // PRESCRIPTION_REFILLS_ENABLED, boot with it on, so every step above also runs
 // with refills on; pharmacy-api answers ready (GET /health/ready, which needs
-// 0154's fill_number), and so does lab-api (it needs 0179's self_check and
+// 0154's fill_number), and so does lab-api (it needs 0181's self_check and
 // lab.one_person_lab_enabled()). The doctor writes active prescriptions with
 // refills (0-11: 12 is refused, and a PATCH cannot set them); refills need a duration
 // (400 REFILLS_NEED_DURATION without one), which a create carries only with
@@ -160,7 +160,7 @@
 // runs unchanged, and ORD-12's steps check that no answer carries anything
 // of refills, that fillNumber and refillsAllowed are unknown fields and that
 // a second dispensing is refused as before.
-// 0179 (One-person lab, owner decision 33.3): the lab scientist completes the
+// 0181 (One-person lab, owner decision 33.3): the lab scientist completes the
 // test and enters its result. Two-person (the default), a check of that entry
 // keeps 0077's refusal (409 LAB_RESULT_VERIFIER_NOT_INDEPENDENT) and a
 // self-check is 409 LAB_RESULT_SECOND_CHECK_REQUIRED. The administrator
@@ -169,7 +169,7 @@
 // setting; a repeat is 409 FACILITY_SETTING_UNCHANGED; the lab scientist is
 // refused 403). The lab scientist's execution read then says onePersonLab; a
 // check without selfCheck is 409 LAB_RESULT_SELF_CHECK_REASON_REQUIRED
-// (0077's refusal with 0179's DETAIL) and a self-check reason of 9 characters
+// (0077's refusal with 0181's DETAIL) and a self-check reason of 9 characters
 // 400; the self-check is recorded with the setting in force (self_check and
 // one_person_setting_id) and audited (selfCheck, onePersonSettingId), its
 // answer marks the version checkedBySamePerson with the reason, and, released,
@@ -497,9 +497,9 @@ try {
   ]);
   // ORD-12: pharmacy-api is ready only on a database with 0154's pharmacy.dispensings.fill_number (GET /health/ready).
   expectStatus(await http(pharmacy, 'GET', '/health/ready'), 200, 'pharmacy-api ready on a database with 0154');
-  // lab-api is ready only on a database with 0179's self_check column and lab.one_person_lab_enabled(), and 0180's
+  // lab-api is ready only on a database with 0181's self_check column and lab.one_person_lab_enabled(), and 0182's
   // lab.patient_self_result_gates.
-  expectStatus(await http(lab, 'GET', '/health/ready'), 200, 'lab-api ready on a database with 0179 and 0180');
+  expectStatus(await http(lab, 'GET', '/health/ready'), 200, 'lab-api ready on a database with 0181 and 0182');
   step(`four services booted from their own code; lab-api and pharmacy-api with OWN_WORK_PATIENT_CARD_ENABLED=${OWN_WORK_PATIENT_CARD_ENABLED}; `
     + `ehr-api and pharmacy-api with PRESCRIPTION_REFILLS_ENABLED=${PRESCRIPTION_REFILLS_ENABLED}; pharmacy-api and lab-api ready`);
 
@@ -1253,12 +1253,12 @@ try {
   step('the lab scientist without a grant works the hospital\'s own lab request; every row, the execution reads included, '
     + 'names the patient with basis own-work');
 
-  // ── 0179: One-person lab (owner decision 33.3), through identity-api and lab-api as their runtime roles ──
+  // ── 0181: One-person lab (owner decision 33.3), through identity-api and lab-api as their runtime roles ──
   // The hospital is two-person (the default): the lab scientist's check of their own entry keeps 0077's refusal (409
   // LAB_RESULT_VERIFIER_NOT_INDEPENDENT) and a self-check is refused (409 LAB_RESULT_SECOND_CHECK_REQUIRED). The
   // administrator (org_admin) reads the setting and switches One-person lab on with a typed reason; a repeat is 409
   // FACILITY_SETTING_UNCHANGED and the lab scientist may not switch (403). Then the lab scientist's reads say
-  // onePersonLab; a check without selfCheck is 409 LAB_RESULT_SELF_CHECK_REASON_REQUIRED (0077's refusal with 0179's
+  // onePersonLab; a check without selfCheck is 409 LAB_RESULT_SELF_CHECK_REASON_REQUIRED (0077's refusal with 0181's
   // DETAIL), a self-check reason of 9 characters 400; the self-check is recorded with the setting in force and audited,
   // and released the doctor's view says checkedBySamePerson without the reason. A correction self-checked before the
   // administrator switches it off is then not the lab scientist's to release (409
@@ -1368,7 +1368,7 @@ try {
     switchedOff: { releaseBySelfChecker: 'LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED', releaseBySecondPerson: 201,
       whileTheCorrectionWaits: 'the released views answer the earlier value with correctionPending; the chart leaves the result out' },
     releasedView: 'checkedBySamePerson, no reason, no switch' };
-  step('0179: two-person by default (0077\'s refusal; a self-check refused); the administrator switches One-person lab on '
+  step('0181: two-person by default (0077\'s refusal; a self-check refused); the administrator switches One-person lab on '
     + '(a repeat 409, the lab scientist 403); a check without selfCheck 409 REASON_REQUIRED, a short reason 400; the '
     + 'self-check is recorded and audited with the setting; the doctor\'s released view says checkedBySamePerson only; '
     + 'switched off, the lab scientist may not release the correction they self-checked (409, nothing recorded): the doctor '

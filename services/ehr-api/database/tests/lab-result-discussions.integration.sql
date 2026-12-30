@@ -1,11 +1,11 @@
 \set ON_ERROR_STOP on
--- 0180 "Discussed with the patient" (the clinical owner's design note on
+-- 0182 "Discussed with the patient" (the clinical owner's design note on
 -- hid-system#258, 7214807340; a port of #177's 0107, f11044c6, whose suite
 -- this extends). Rollback-only, apart from the dblink extension below and
 -- A6's own fixtures, which another session commits and deletes again.
 -- Fictional data only: uuid prefix c179, .invalid addresses.
 --
--- A. The migration (0180 run as written, psql \ir, as the runner runs it
+-- A. The migration (0182 run as written, psql \ir, as the runner runs it
 --    inside its transaction, as the tables' owner):
 --    1. as the runner left it: the eight functions, the event table (row-level
 --       security forced, no privilege), its two policies by name, command,
@@ -15,7 +15,7 @@
 --       transfer, section 9), its
 --       foreign keys (the one to identity.patients kept: ID-8b's "kept"),
 --       EXECUTE for the Lab and schema test runtimes only, lab.result.discuss
---       for doctor and clinician only, 0180's three audit rows; 0166's two
+--       for doctor and clinician only, 0182's three audit rows; 0166's two
 --       pair CHECKs by definition and the four code columns nullable; who
 --       wrote a row (the addendum 7311399070): actor_kind text not null
 --       default 'staff', the three actor ids nullable, the actor CHECK by
@@ -25,9 +25,9 @@
 --       none is a MEMBER of the owner, with or without INHERIT, so none may
 --       SET ROLE to it);
 --    2. the header's removal (before 0166's undo): with no event recorded it
---       takes 0180 out whole (policy, functions, table, role rows,
---       permission, ledger row) and 0166's step 0a no longer stops on 0180;
---       0180 then applies again, as written; step 0a finds the file by how
+--       takes 0182 out whole (policy, functions, table, role rows,
+--       permission, ledger row) and 0166's step 0a no longer stops on 0182;
+--       0182 then applies again, as written; step 0a finds the file by how
 --       its name ends, so the ledger row renumbered 0183 is refused too;
 --       and each of the header's two
 --       blocks takes every lock it needs first, NOWAIT: while another
@@ -38,7 +38,7 @@
 --       runner's 5-second lock_timeout, so a block that waits fails its
 --       case instead of holding the suite;
 --    3. pg_locks before commit against the header's Locks paragraph: every
---       table 0180 locks, at the strongest mode held, and nothing else; run
+--       table 0182 locks, at the strongest mode held, and nothing else; run
 --       with jit on and with jit off, the runner's setting is the same after
 --       it (A3b);
 --    4. the preconditions refuse, nothing applied: 0166's pair CHECK gone or
@@ -49,13 +49,13 @@
 --       inheriting it (A4j: pg_has_role's USAGE misses it, MEMBER does not);
 --       a code another file adds to both roles passes (the tolerant
 --       check), and the roles' codes after are theirs before plus
---       lab.result.discuss; a second run answers "0180: already applied";
+--       lab.result.discuss; a second run answers "0182: already applied";
 --    5. the busy refusal while this transaction holds an earlier file's
 --       locks (dblink holds lab.accessions): at once, "... so it does not
 --       wait ...", the runner's busy refusal; and the same while another
 --       session holds identity.organizations, which only the audit rows'
 --       foreign key checks open (A5b). This transaction always holds strong
---       locks, so the 5-second path runs 0180's lock step (word for word, as
+--       locks, so the 5-second path runs 0182's lock step (word for word, as
 --       a function) in a fresh session that holds nothing, while another
 --       session reads lab.work_items: it tries every 100 ms and refuses
 --       after about 5 seconds, "... stayed busy for 5 seconds ...", holding
@@ -104,7 +104,7 @@
 --    rows out with their audit rows; the gate then hides the gated results
 --    that were marked (a critical one and a name-only "Retroviral
 --    screening"), the list
---    shows each system row as "Withdrawn by the owner-signed undo of 0180",
+--    shows each system row as "Withdrawn by the owner-signed undo of 0182",
 --    the commands refuse, every gate row reads not discussed, the step
 --    after it finds no active mark, and a second run writes nothing. The
 --    other order is why: with the role rows gone first, a clinician cannot
@@ -117,7 +117,7 @@
 --    real facility or patient). It also runs after an ownership transfer
 --    (the rehearsal's non-superuser ownership check): staging's owner
 --    policies that name the owner at migration time (0095's and its family,
---    0061 to 0137; not 0180's) are re-pointed to the table's current owner
+--    0061 to 0137; not 0182's) are re-pointed to the table's current owner
 --    inside its rolled-back savepoint first.
 -- E. Joined records (D-C; ID-8b's 0175): while a merge's link is live, the kept
 --    record's doctor finds the merged record's released results in the kept
@@ -146,12 +146,12 @@ create extension dblink with schema public;
 \endif
 \endif
 
--- Runs 0180 as written, as the runner runs it inside its transaction, and keeps what it answered (SQLSTATE and
+-- Runs 0182 as written, as the runner runs it inside its transaction, and keeps what it answered (SQLSTATE and
 -- message, or 'applied'). psql stops an included file at its first error while ON_ERROR_STOP is on, and reads
--- ON_ERROR_STOP for a line before the line runs; so the line before turns it off for the line that includes 0180
--- (this suite goes on), and this line turns it on for 0180's own lines (0180 stops at its first error, as the
+-- ON_ERROR_STOP for a line before the line runs; so the line before turns it off for the line that includes 0182
+-- (this suite goes on), and this line turns it on for 0182's own lines (0182 stops at its first error, as the
 -- runner's one transaction does). Each run is followed by "\set ON_ERROR_STOP on" and "\set QUIET off".
-\set run0180 '\\set QUIET on \\set LAST_ERROR_SQLSTATE 00000 \\set LAST_ERROR_MESSAGE applied \\set ON_ERROR_STOP on \\ir ../migrations/0180_lab_result_discussions.sql'
+\set run0182 '\\set QUIET on \\set LAST_ERROR_SQLSTATE 00000 \\set LAST_ERROR_MESSAGE applied \\set ON_ERROR_STOP on \\ir ../migrations/0182_lab_result_discussions.sql'
 
 begin;
 
@@ -162,11 +162,11 @@ grant usage on sequence q180_passed to public;
 create function pg_temp.expect(case_name text, expected text, actual text) returns void language plpgsql as $f$
 begin
   if expected is distinct from coalesce(actual, 'null') then
-    raise exception E'0180 lab result discussions suite failed: %:\n  expected [%]\n  got      [%]', case_name,
+    raise exception E'0182 lab result discussions suite failed: %:\n  expected [%]\n  got      [%]', case_name,
       expected, coalesce(actual, 'null');
   end if;
   perform nextval('pg_temp.q180_passed');
-  raise notice '0180 suite: % passed', case_name;
+  raise notice '0182 suite: % passed', case_name;
 end
 $f$;
 grant execute on function pg_temp.expect(text, text, text) to public;
@@ -182,13 +182,13 @@ $f$;
 grant execute on function pg_temp.outcome(text) to public;
 -- The runner's test for a file's own busy refusal (dry-run-attempts.mjs).
 create function pg_temp.busy_refusal(sqlstate text, message text) returns text language sql immutable as $f$
-  select case when sqlstate = '55P03' and message ~ '^0180: '
+  select case when sqlstate = '55P03' and message ~ '^0182: '
                    and message ~ '(so it does not wait|stayed busy for 5 seconds)(; nothing applied)?; run the release again at a quieter time$'
               then 'busy refusal: ' || substring(message from '(so it does not wait|stayed busy for 5 seconds)')
               else sqlstate || ' ' || message end;
 $f$;
--- What 0180 makes, and whether it is there: the table, the eight functions (body, owner, attributes, grants), the
--- policies and trigger, the permission and its role rows. Nothing printed when 0180 is not applied but "none".
+-- What 0182 makes, and whether it is there: the table, the eight functions (body, owner, attributes, grants), the
+-- policies and trigger, the permission and its role rows. Nothing printed when 0182 is not applied but "none".
 create function pg_temp.made() returns text language sql as $f$
   select concat_ws(' | ',
     'table ' || coalesce(to_regclass('lab.result_discussion_events')::text, 'none'),
@@ -276,7 +276,7 @@ select pg_temp.expect('A1a the eight functions: owners, definer, volatility, sea
                            'record_result_discussion', 'withdraw_result_discussion', 'list_result_discussions',
                            'result_discussion_link_check', 'withdraw_marks_on_merge_undo')
       and proc.proconfig = array['search_path=pg_catalog, pg_temp']));
--- A1b's and A1c's reads, as functions: each also asked again below with a privilege 0180 never gives.
+-- A1b's and A1c's reads, as functions: each also asked again below with a privilege 0182 never gives.
 create function pg_temp.a1b() returns text language sql as $f$
   select coalesce((select string_agg(format('%s on %s%s', coalesce(grantee.rolname, 'PUBLIC'), proc.oid::regprocedure,
                                             case when privilege.is_grantable then ' with grant option' else '' end), '; ')
@@ -388,20 +388,20 @@ select pg_temp.expect('A1h lab.result.discuss: active, for clinician and doctor 
                 from (select role_code, count(*) n from auth.role_permissions where role_code in ('doctor', 'clinician')
                          and not pg_temp.later_role_code(permission_code)
                        group by role_code) counted)));
-select pg_temp.expect('A1i 0180''s audit rows: the system actor, no person, the code and each role''s row',
+select pg_temp.expect('A1i 0182''s audit rows: the system actor, no person, the code and each role''s row',
   'auth.permission.add permission lab.result.discuss | auth.role-permission.add role-permission clinician/lab.result.discuss | '
   || 'auth.role-permission.add role-permission doctor/lab.result.discuss | system only, no account, membership, '
-  || 'facility or patient, source hid-0180',
+  || 'facility or patient, source hid-0182',
   (select string_agg(format('%s %s %s', event_row.action, event_row.resource_type, event_row.resource_id), ' | '
                      order by event_row.action, event_row.resource_id)
-     from audit.events event_row where event_row.correlation_id = '0180-lab-result-discussions')
+     from audit.events event_row where event_row.correlation_id = '0182-lab-result-discussions')
   || ' | ' || (select case when bool_and(event_row.actor_type = 'system' and event_row.actor_account_id is null
                                          and event_row.actor_membership_id is null and event_row.facility_id is null
-                                         and event_row.patient_id is null and event_row.source_system = 'hid-0180'
+                                         and event_row.patient_id is null and event_row.source_system = 'hid-0182'
                                          and event_row.provenance = 'migration')
-                           then 'system only, no account, membership, facility or patient, source hid-0180'
-                           else 'not as 0180 writes them' end
-                 from audit.events event_row where event_row.correlation_id = '0180-lab-result-discussions'));
+                           then 'system only, no account, membership, facility or patient, source hid-0182'
+                           else 'not as 0182 writes them' end
+                 from audit.events event_row where event_row.correlation_id = '0182-lab-result-discussions'));
 select pg_temp.expect('A1j 0166 under it: the four code columns nullable, the two pair CHECKs by definition',
   'code null | code_system null | test_code null | test_code_system null | '
   || 'order_route_result_reports_test_code_pair_ck CHECK (((test_code_system IS NULL) = (test_code IS NULL))) | '
@@ -486,9 +486,9 @@ select pg_temp.expect('A1m the writers: the two commands, each writing staff, an
               'none'));
 
 -- A2. The header's removal, before 0166's undo (as the tables' owner, the block's body word for word). With no
--- event recorded it takes 0180 out whole; 0166's step 0a (its header's block, word for word as 0166's suite runs
--- it) then no longer stops on 0180, and 0180 applies again as written.
-create function pg_temp.remove_0180() returns void language plpgsql as $remove0180$
+-- event recorded it takes 0182 out whole; 0166's step 0a (its header's block, word for word as 0166's suite runs
+-- it) then no longer stops on 0182, and 0182 applies again as written.
+create function pg_temp.remove_0182() returns void language plpgsql as $remove0182$
 begin
   lock table lab.work_items, lab.result_discussion_events, lab.result_releases, identity.facilities,
     identity.staff_facility_memberships, identity.patients, identity.patient_merges in access exclusive mode nowait;
@@ -497,16 +497,16 @@ begin
   lock table audit.events, migration.schema_migrations in row exclusive mode nowait;
   if exists (select 1 from lab.result_discussion_events) then
     raise exception using errcode = '55000',
-      message = 'remove 0180: a mark or withdrawal is recorded, and the events are never dropped; 0180 stays, '
+      message = 'remove 0182: a mark or withdrawal is recorded, and the events are never dropped; 0182 stays, '
         || 'and 0166 is not undone';
   end if;
   insert into audit.events (correlation_id, actor_type, action, outcome, resource_type, resource_id,
     purpose_of_use, reason, provenance, source_system, details)
-  select 'remove-0180-lab-result-discussions', 'system', 'auth.role-permission.remove', 'success',
+  select 'remove-0182-lab-result-discussions', 'system', 'auth.role-permission.remove', 'success',
          'role-permission', grant_row.role_code || '/' || grant_row.permission_code, 'healthcare-operations',
-         'Owner-signed removal of 0180 before 0166''s undo', 'migration', 'hid-0180-undo',
+         'Owner-signed removal of 0182 before 0166''s undo', 'migration', 'hid-0182-undo',
          jsonb_build_object('roleCode', grant_row.role_code, 'permissionCode', grant_row.permission_code,
-           'migration', '0180', 'undo', true)
+           'migration', '0182', 'undo', true)
     from auth.role_permissions grant_row
    where grant_row.permission_code = 'lab.result.discuss'
    order by grant_row.role_code collate "C";
@@ -522,14 +522,14 @@ begin
   drop table lab.result_discussion_events;
   insert into audit.events (correlation_id, actor_type, action, outcome, resource_type, resource_id,
     purpose_of_use, reason, provenance, source_system, details)
-  values ('remove-0180-lab-result-discussions', 'system', 'auth.permission.remove', 'success', 'permission',
-    'lab.result.discuss', 'healthcare-operations', 'Owner-signed removal of 0180 before 0166''s undo',
-    'migration', 'hid-0180-undo',
-    jsonb_build_object('permissionCode', 'lab.result.discuss', 'migration', '0180', 'undo', true));
+  values ('remove-0182-lab-result-discussions', 'system', 'auth.permission.remove', 'success', 'permission',
+    'lab.result.discuss', 'healthcare-operations', 'Owner-signed removal of 0182 before 0166''s undo',
+    'migration', 'hid-0182-undo',
+    jsonb_build_object('permissionCode', 'lab.result.discuss', 'migration', '0182', 'undo', true));
   delete from auth.permissions where code = 'lab.result.discuss';
-  delete from migration.schema_migrations where version = '0180_lab_result_discussions.sql';
+  delete from migration.schema_migrations where version = '0182_lab_result_discussions.sql';
 end
-$remove0180$;
+$remove0182$;
 -- 0166's step 0a, the body of 0166's header block (dry-run-attempts.test.mjs compares 0166's suite's copy with it).
 create function pg_temp.undo_0166_step_0a() returns void language plpgsql as $undo0166$
 declare
@@ -555,15 +555,15 @@ begin
   end if;
 end
 $undo0166$;
-grant execute on function pg_temp.remove_0180() to public;
+grant execute on function pg_temp.remove_0182() to public;
 grant execute on function pg_temp.undo_0166_step_0a() to public;
 -- The header's undo (run in C), the block's body word for word.
-create function pg_temp.undo_0180() returns void language plpgsql as $undo0180$
+create function pg_temp.undo_0182() returns void language plpgsql as $undo0182$
 declare
   mark record;
   withdrawal uuid;
-  undo_reason constant text := 'Withdrawn by the owner-signed undo of 0180';
-  correlation constant text := 'undo-0180-lab-result-discussions';
+  undo_reason constant text := 'Withdrawn by the owner-signed undo of 0182';
+  correlation constant text := 'undo-0182-lab-result-discussions';
 begin
   lock table lab.result_discussion_events, auth.role_permissions in share row exclusive mode nowait;
   lock table audit.events in row exclusive mode nowait;
@@ -579,30 +579,30 @@ begin
     if not pg_try_advisory_xact_lock(hashtextextended('lab.result_discussion:' || mark.result_id::text || ':'
                                        || mark.result_version::text, 0)) then
       raise exception using errcode = '55P03',
-        message = 'undo 0180: a mark or withdrawal is in flight; nothing changed; run the undo again';
+        message = 'undo 0182: a mark or withdrawal is in flight; nothing changed; run the undo again';
     end if;
     insert into lab.result_discussion_events (result_id, result_version, patient_id, merge_id,
       result_facility_id, event_no, kind, reason_code, reason, actor_kind, idempotency_key, request_sha256,
       correlation_id)
     values (mark.result_id, mark.result_version, mark.patient_id, mark.merge_id, mark.result_facility_id,
-      mark.event_no + 1, 'withdrawn', 'other', undo_reason, 'system', 'undo-0180:' || mark.id::text,
-      encode(sha256(convert_to('undo-0180:' || mark.id::text, 'UTF8')), 'hex'), correlation)
+      mark.event_no + 1, 'withdrawn', 'other', undo_reason, 'system', 'undo-0182:' || mark.id::text,
+      encode(sha256(convert_to('undo-0182:' || mark.id::text, 'UTF8')), 'hex'), correlation)
     returning id into withdrawal;
     insert into audit.events (correlation_id, actor_type, facility_id, patient_id, action, outcome,
       resource_type, resource_id, purpose_of_use, reason, provenance, source_system, details)
     values (correlation, 'system', mark.actor_facility_id, mark.patient_id, 'lab.result.discussion.withdraw',
-      'success', 'lab-result', mark.result_id::text, 'healthcare-operations', 'Owner-signed undo of 0180',
-      'migration', 'hid-0180-undo',
+      'success', 'lab-result', mark.result_id::text, 'healthcare-operations', 'Owner-signed undo of 0182',
+      'migration', 'hid-0182-undo',
       jsonb_build_object('resultVersion', mark.result_version, 'reasonCode', 'other', 'eventId', withdrawal,
-        'markEventId', mark.id, 'migration', '0180', 'undo', true));
+        'markEventId', mark.id, 'migration', '0182', 'undo', true));
   end loop;
   insert into audit.events (correlation_id, actor_type, action, outcome, resource_type, resource_id,
     purpose_of_use, reason, provenance, source_system, details)
   select correlation, 'system', 'auth.role-permission.remove', 'success', 'role-permission',
          grant_row.role_code || '/' || grant_row.permission_code, 'healthcare-operations',
-         'Owner-signed undo of 0180', 'migration', 'hid-0180-undo',
+         'Owner-signed undo of 0182', 'migration', 'hid-0182-undo',
          jsonb_build_object('roleCode', grant_row.role_code, 'permissionCode', grant_row.permission_code,
-           'migration', '0180', 'undo', true)
+           'migration', '0182', 'undo', true)
     from auth.role_permissions grant_row
    where grant_row.permission_code = 'lab.result.discuss'
    order by grant_row.role_code collate "C";
@@ -615,43 +615,43 @@ begin
                                 order by event.result_id, event.result_version, event.event_no desc) latest
                  where latest.kind = 'discussed') then
     raise exception using errcode = '55000',
-      message = 'undo 0180: a role row or an active mark is left; nothing changed';
+      message = 'undo 0182: a role row or an active mark is left; nothing changed';
   end if;
 end
-$undo0180$;
-grant execute on function pg_temp.undo_0180() to public;
+$undo0182$;
+grant execute on function pg_temp.undo_0182() to public;
 -- The ledger row as the runner writes it, wherever this suite runs (a database built by the runner has it).
-select exists (select 1 from migration.schema_migrations where version = '0180_lab_result_discussions.sql')
+select exists (select 1 from migration.schema_migrations where version = '0182_lab_result_discussions.sql')
   as q180_ledger_row \gset
 savepoint removal;
 \if :q180_ledger_row
 \else
 insert into migration.schema_migrations (version, checksum_sha256, applied_by, execution_ms)
-values ('0180_lab_result_discussions.sql', repeat('0', 64), 'lab-result-discussions suite', 1);
+values ('0182_lab_result_discussions.sql', repeat('0', 64), 'lab-result-discussions suite', 1);
 \endif
 -- Another file that builds on 0166 and is applied (ORD-6's groups file, 0169) is named too.
 select coalesce(string_agg(version || ', ', '' order by version), '') as q180_groups_file
   from migration.schema_migrations where version like '%\_lab\_request\_groups.sql' \gset
 select pg_temp.outcome('select pg_temp.undo_0166_step_0a()') as q180_step0a_before \gset
 set local role :"q180_owner";
-select pg_temp.outcome('select pg_temp.remove_0180()') as q180_removed \gset
+select pg_temp.outcome('select pg_temp.remove_0182()') as q180_removed \gset
 reset role;
 select pg_temp.made() as q180_made_removed \gset
 select pg_temp.outcome('select pg_temp.undo_0166_step_0a()') as q180_step0a_after \gset
-select (select count(*) from migration.schema_migrations where version = '0180_lab_result_discussions.sql')
-       || ' ledger row, ' || (select count(*) from audit.events where correlation_id = 'remove-0180-lab-result-discussions')
+select (select count(*) from migration.schema_migrations where version = '0182_lab_result_discussions.sql')
+       || ' ledger row, ' || (select count(*) from audit.events where correlation_id = 'remove-0182-lab-result-discussions')
        || ' audit rows' as q180_removal_rows \gset
 set local jit = on;
 set local role :"q180_owner";
 \set ON_ERROR_STOP off
-:run0180
+:run0182
 \set ON_ERROR_STOP on
 \set QUIET off
 reset role;
 select current_setting('jit') as q180_jit_on \gset
-select pg_temp.expect('A2 the removal: 0166''s step 0a stopped on 0180, then 0180 is out whole (its ledger row too) '
-  || 'and step 0a passes; 0180 applies again exactly as the runner made it',
-  '55000 undo 0166: ' || :'q180_groups_file' || '0180_lab_result_discussions.sql needs 0166; undo it first, or do not '
+select pg_temp.expect('A2 the removal: 0166''s step 0a stopped on 0182, then 0182 is out whole (its ledger row too) '
+  || 'and step 0a passes; 0182 applies again exactly as the runner made it',
+  '55000 undo 0166: ' || :'q180_groups_file' || '0182_lab_result_discussions.sql needs 0166; undo it first, or do not '
   || 'undo 0166 | ok | table none | functions 0 | trigger 0 | policy 0 | permission 0 | role rows 0 | '
   || coalesce('55000 undo 0166: ' || nullif(rtrim(:'q180_groups_file', ', '), '') || ' needs 0166; undo it first, or do '
               || 'not undo 0166', 'ok')
@@ -661,9 +661,9 @@ select pg_temp.expect('A2 the removal: 0166''s step 0a stopped on 0180, then 018
   || case when pg_temp.catalog_print() = :'q180_applied' then 'as made' else 'not as made' end);
 rollback to savepoint removal;
 -- A2 renumbered: 0166's step 0a finds this file by how its name ends, at any number (#346's a3d55351; the backend
--- review of #404, S1), so a final number other than the booked 0180 is refused all the same, by its own name.
+-- review of #404, S1), so a final number other than the booked 0182 is refused all the same, by its own name.
 savepoint removal_renumbered;
-delete from migration.schema_migrations where version = '0180_lab_result_discussions.sql';
+delete from migration.schema_migrations where version = '0182_lab_result_discussions.sql';
 insert into migration.schema_migrations (version, checksum_sha256, applied_by, execution_ms)
 values ('0183_lab_result_discussions.sql', repeat('0', 64), 'lab-result-discussions suite', 1);
 select pg_temp.expect('A2 renumbered: 0166''s step 0a refuses on the file at another number, naming it',
@@ -678,7 +678,7 @@ rollback to savepoint removal_renumbered;
 -- once. The undo's rows' foreign key checks open identity.patients and the other tables they reference at ROW
 -- SHARE: while another session holds identity.patients (ACCESS EXCLUSIVE, as DDL would), it refuses at once. With
 -- the blocks as they were (f44e264a), the removal waited at its DROP TABLE and the undo at its first row's check.
--- The removal's last statement deletes 0180's ledger row: while another session holds the ledger, it refuses at
+-- The removal's last statement deletes 0182's ledger row: while another session holds the ledger, it refuses at
 -- once, before any change (A2d). A runner plan or dry run holds the ledger at ACCESS EXCLUSIVE for its whole
 -- transaction (its bootstrap ALTER); this transaction read the ledger above and keeps that read's ACCESS SHARE, which
 -- an ACCESS EXCLUSIVE holder here would wait for, so the holder takes SHARE, which the removal's ROW EXCLUSIVE meets
@@ -696,7 +696,7 @@ select public.dblink_exec('q180_holder', 'set local lock_timeout = ''10s''') as 
 select public.dblink_exec('q180_holder', 'do $r$ begin perform 1 from identity.patients limit 1; end $r$') as reading \gset
 set local lock_timeout = '5s';
 set local role :"q180_owner";
-select pg_temp.outcome('select pg_temp.remove_0180()') as q180_removal_busy \gset
+select pg_temp.outcome('select pg_temp.remove_0182()') as q180_removal_busy \gset
 reset role;
 select pg_temp.made() as q180_made_busy \gset
 select public.dblink_exec('q180_holder', 'rollback') as ended \gset
@@ -711,7 +711,7 @@ select public.dblink_exec('q180_holder', 'set local lock_timeout = ''10s''') as 
 select public.dblink_exec('q180_holder', 'lock table identity.patients in access exclusive mode') as holding \gset
 set local lock_timeout = '5s';
 set local role :"q180_owner";
-select pg_temp.outcome('select pg_temp.undo_0180()') as q180_undo_locked \gset
+select pg_temp.outcome('select pg_temp.undo_0182()') as q180_undo_locked \gset
 reset role;
 select pg_temp.made() as q180_made_locked \gset
 select public.dblink_exec('q180_holder', 'rollback') as ended \gset
@@ -726,7 +726,7 @@ select public.dblink_exec('q180_holder', 'set local lock_timeout = ''10s''') as 
 select public.dblink_exec('q180_holder', 'lock table migration.schema_migrations in share mode') as holding \gset
 set local lock_timeout = '5s';
 set local role :"q180_owner";
-select pg_temp.outcome('select pg_temp.remove_0180()') as q180_removal_ledger \gset
+select pg_temp.outcome('select pg_temp.remove_0182()') as q180_removal_ledger \gset
 reset role;
 select pg_temp.made() as q180_made_ledger \gset
 select public.dblink_exec('q180_holder', 'rollback') as ended \gset
@@ -738,13 +738,13 @@ select pg_temp.expect('A2d the removal while another session holds the runner''s
   || 'trigger 1 | policy 1 | permission 1 | role rows 2',
   :'q180_removal_ledger' || ' | ' || :'q180_made_ledger');
 \else
-\echo '0180 suite: dblink is not available on this server, so A2b, A2c and A2d (the blocks'' locks) are skipped'
+\echo '0182 suite: dblink is not available on this server, so A2b, A2c and A2d (the blocks'' locks) are skipped'
 \endif
 
--- The state before 0180 for this transaction, for A3-A5, by renames and deletes only (DROP would hold every table
+-- The state before 0182 for this transaction, for A3-A5, by renames and deletes only (DROP would hold every table
 -- the new table references): the table and its indexes, the eight functions, the policy and the trigger on identity.patient_merges under other names, the
--- code and its role rows deleted. 0180's earlier audit rows stay (its post-check counts this transaction's only).
-create function pg_temp.before_0180() returns void language plpgsql as $f$
+-- code and its role rows deleted. 0182's earlier audit rows stay (its post-check counts this transaction's only).
+create function pg_temp.before_0182() returns void language plpgsql as $f$
 declare
   name text;
 begin
@@ -776,20 +776,20 @@ begin
 end
 $f$;
 
--- A3. The locks: every table lock 0180 adds to those the state before 0180 holds, and the strongest mode held on
+-- A3. The locks: every table lock 0182 adds to those the state before 0182 holds, and the strongest mode held on
 -- each table it locks (on lab.work_items, identity.patient_merges, auth.permissions and auth.role_permissions the
--- renames and deletes above already hold a lock: lab.work_items' ACCESS EXCLUSIVE, which 0180 also takes last, and
+-- renames and deletes above already hold a lock: lab.work_items' ACCESS EXCLUSIVE, which 0182 also takes last, and
 -- identity.patient_merges' SHARE ROW EXCLUSIVE, here under the trigger rename's ACCESS EXCLUSIVE, are pinned by the
 -- attempt's statement, dry-run-attempts.test.mjs). Then rolled back.
 savepoint locks;
-select pg_temp.before_0180();
+select pg_temp.before_0182();
 create temporary table locks_before on commit drop as
   select lock_row.relation, lock_row.mode from pg_locks lock_row
    where lock_row.pid = pg_backend_pid() and lock_row.granted and lock_row.locktype = 'relation';
 set local jit = off;
 set local role :"q180_owner";
 \set ON_ERROR_STOP off
-:run0180
+:run0182
 \set ON_ERROR_STOP on
 \set QUIET off
 reset role;
@@ -801,7 +801,7 @@ create function pg_temp.lock_rank(mode text) returns integer language sql immuta
   select array_position(array['AccessShareLock', 'RowShareLock', 'RowExclusiveLock', 'ShareUpdateExclusiveLock',
     'ShareLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock'], mode);
 $f$;
-select pg_temp.expect('A3 the locks: the tables and modes 0180''s Locks paragraph declares, nothing else, nothing stronger',
+select pg_temp.expect('A3 the locks: the tables and modes 0182''s Locks paragraph declares, nothing else, nothing stronger',
   'applied | audit.events RowExclusiveLock, auth.accounts RowShareLock, auth.permissions RowExclusiveLock, '
   || 'auth.role_permissions ShareRowExclusiveLock, auth.roles RowShareLock, ehr.encounters AccessShareLock, '
   || 'ehr.lab_requests AccessShareLock, ehr.order_routes AccessShareLock, identity.facilities ShareRowExclusiveLock, '
@@ -835,84 +835,84 @@ rollback to savepoint locks;
 -- A3b. JIT: the lock step turns it off for its attempts only and puts the runner's own setting back, so the rest of
 -- the file and every later file in the runner's transaction run with the runner's value (A2 ran the file with jit on,
 -- A3 with jit off).
-select pg_temp.expect('A3b JIT: the runner''s setting is the same after 0180 as before it (on stays on, off stays off)',
+select pg_temp.expect('A3b JIT: the runner''s setting is the same after 0182 as before it (on stays on, off stays off)',
   'on // off', :'q180_jit_on' || ' // ' || :'q180_jit_off');
 
 -- A4. The preconditions refuse, nothing applied; the tolerant role check; "already applied". Each in a savepoint of
--- its own, on the state before 0180, as the tables' owner.
+-- its own, on the state before 0182, as the tables' owner.
 create function pg_temp.run_outcome(sqlstate text, message text) returns text language sql as $f$
   select case when message = 'applied' then 'applied' else sqlstate || ' ' || message end
 $f$;
 savepoint tamper;
-select pg_temp.before_0180();
+select pg_temp.before_0182();
 alter table lab.order_route_result_reports drop constraint order_route_result_reports_test_code_pair_ck;
 set local role :"q180_owner";
 \set ON_ERROR_STOP off
-:run0180
+:run0182
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint tamper;
 select pg_temp.expect('A4a 0166''s pair CHECK on the routed reports gone: 0166 is the marker',
-  '55000 0180: 0001-0154, 0166 and 0175 must be applied first | table none',
+  '55000 0182: 0001-0154, 0166 and 0175 must be applied first | table none',
   pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | '
   || 'table ' || coalesce(to_regclass('lab.result_discussion_events_q180_kept')::text, 'none'));
 savepoint tamper;
-select pg_temp.before_0180();
+select pg_temp.before_0182();
 alter table lab.work_item_requested_tests drop constraint work_item_requested_tests_code_pair_ck,
   add constraint work_item_requested_tests_code_pair_ck check ((code_system is null) = (code is null) or code = '');
 set local role :"q180_owner";
 \set ON_ERROR_STOP off
-:run0180
+:run0182
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint tamper;
 select pg_temp.expect('A4b 0166''s pair CHECK on the requested tests printed otherwise (section 1b, under the locks)',
-  '55000 0180: 0166''s pair CHECKs on lab.work_item_requested_tests and lab.order_route_result_reports are not as 0166 '
+  '55000 0182: 0166''s pair CHECKs on lab.work_item_requested_tests and lab.order_route_result_reports are not as 0166 '
   || 'made them',
   pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 savepoint tamper;
-select pg_temp.before_0180();
+select pg_temp.before_0182();
 alter table lab.order_route_result_reports alter column test_code set not null;
 set local role :"q180_owner";
 \set ON_ERROR_STOP off
-:run0180
+:run0182
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint tamper;
 select pg_temp.expect('A4c a code column NOT NULL again (0166''s nullable pair pinned)',
-  '55000 0180: an object this migration relies on differs from 0001-0177: lab.order_route_result_reports.test_code',
+  '55000 0182: an object this migration relies on differs from the migrations before it: lab.order_route_result_reports.test_code',
   pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 savepoint tamper;
-select pg_temp.before_0180();
+select pg_temp.before_0182();
 alter table ehr.encounters alter column imported_paper_records drop not null;
 set local role :"q180_owner";
 \set ON_ERROR_STOP off
-:run0180
+:run0182
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint tamper;
 select pg_temp.expect('A4d the encounter''s imported_paper_records nullable (D-F reads it, pinned boolean NOT NULL)',
-  '55000 0180: an object this migration relies on differs from 0001-0177: ehr.encounters.imported_paper_records',
+  '55000 0182: an object this migration relies on differs from the migrations before it: ehr.encounters.imported_paper_records',
   pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 savepoint tamper;
-select pg_temp.before_0180();
+select pg_temp.before_0182();
 create or replace function platform.current_facility_id() returns uuid language sql stable
   set search_path = pg_catalog, pg_temp
   as $f$ select nullif(current_setting('app.facility_id', true), '')::uuid $f$;
 set local role :"q180_owner";
 \set ON_ERROR_STOP off
-:run0180
+:run0182
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint tamper;
 select pg_temp.expect('A4e a pinned body replaced (platform.current_facility_id)',
-  '55000 0180: a function this migration relies on differs from 0001-0177: platform.current_facility_id()',
+  '55000 0182: a function this migration relies on differs from the migrations before it: platform.current_facility_id()',
   -- The message ends with the md5 found.
   regexp_replace(pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'), ' md5 [0-9a-f]{32}$', ''));
 -- The consent gate: ID-8b's (0175) only. Its body with one comment line more is refused; so is a database without
 -- 0175's index of the live links.
 savepoint tamper;
-select pg_temp.before_0180();
+select pg_temp.before_0182();
 do $$ begin
   execute regexp_replace(pg_get_functiondef('identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamptz)'
                                               ::regprocedure),
@@ -920,104 +920,104 @@ do $$ begin
 end $$;
 set local role :"q180_owner";
 \set ON_ERROR_STOP off
-:run0180
+:run0182
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint tamper;
 select pg_temp.expect('A4e2 the consent gate is the one ID-8b''s 0175 leaves (e71c7b0e), and any other body refuses',
-  '55000 0180: a function this migration relies on differs from 0001-0177: '
+  '55000 0182: a function this migration relies on differs from the migrations before it: '
   || 'identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamptz) | e71c7b0e27a5ec62c308043ca6ee0f0b',
   regexp_replace(pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'), ' md5 [0-9a-f]{32}$', '') || ' | '
   || (select md5(prosrc) from pg_proc
        where oid = 'identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamptz)'::regprocedure));
 savepoint tamper;
-select pg_temp.before_0180();
+select pg_temp.before_0182();
 drop index identity.patient_merges_one_live_link_per_source_ux;
 set local role :"q180_owner";
 \set ON_ERROR_STOP off
-:run0180
+:run0182
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint tamper;
 select pg_temp.expect('A4e3 0175''s index of the live links gone: 0175 must be applied first',
-  '55000 0180: 0001-0154, 0166 and 0175 must be applied first',
+  '55000 0182: 0001-0154, 0166 and 0175 must be applied first',
   pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 savepoint tamper;
-select pg_temp.before_0180();
+select pg_temp.before_0182();
 insert into auth.permissions (code, description, active)
 values ('lab.result.discuss', 'Mark a released Lab result as discussed with the patient, or withdraw the mark', false);
 set local role :"q180_owner";
 \set ON_ERROR_STOP off
-:run0180
+:run0182
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint tamper;
 select pg_temp.expect('A4f a row of lab.result.discuss already there, switched off: a plain insert refuses, never '
   || 'reactivates it',
-  '55000 0180: the permission lab.result.discuss is already there (a row of auth.permissions or auth.role_permissions); '
+  '55000 0182: the permission lab.result.discuss is already there (a row of auth.permissions or auth.role_permissions); '
   || 'nothing applied',
   pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 savepoint tamper;
-select pg_temp.before_0180();
+select pg_temp.before_0182();
 delete from auth.role_permissions where role_code = 'doctor' and permission_code = 'ocr.job.start';
 set local role :"q180_owner";
 \set ON_ERROR_STOP off
-:run0180
+:run0182
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint tamper;
 select pg_temp.expect('A4g a doctor code 0001-0153 give (ocr.job.start, 0150) missing',
-  '55000 0180: the role table is not in the reviewed state (doctor lacks a code 0001-0153 give it); nothing applied',
+  '55000 0182: the role table is not in the reviewed state (doctor lacks a code 0001-0153 give it); nothing applied',
   pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 -- An applier that is not the owner of schema lab and may not act as it is told so, before anything is read.
 savepoint tamper;
-select pg_temp.before_0180();
+select pg_temp.before_0182();
 set local role hid_lab_runtime;
 \set ON_ERROR_STOP off
-:run0180
+:run0182
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint tamper;
 select pg_temp.expect('A4l an applier that is not the owner and may not act as it',
-  format('42501 0180: hid_lab_runtime is not %s and may not act as it (INHERIT and SET)', :'q180_owner'),
+  format('42501 0182: hid_lab_runtime is not %s and may not act as it (INHERIT and SET)', :'q180_owner'),
   pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 -- A runtime role granted the owner WITH INHERIT FALSE, SET TRUE: it may SET ROLE to the owner, so it may act as it,
--- though pg_has_role's USAGE (inherited privileges) says no. MEMBER says yes, and 0180 refuses (section 0e; with
+-- though pg_has_role's USAGE (inherited privileges) says no. MEMBER says yes, and 0182 refuses (section 0e; with
 -- USAGE, as f44e264a had it, the check passed).
 savepoint tamper;
-select pg_temp.before_0180();
+select pg_temp.before_0182();
 grant :"q180_owner" to hid_lab_runtime with inherit false, set true;
 select 'USAGE ' || pg_has_role('hid_lab_runtime', :'q180_owner', 'USAGE') || ', MEMBER '
        || pg_has_role('hid_lab_runtime', :'q180_owner', 'MEMBER') as q180_usage_member \gset
 set local role :"q180_owner";
 \set ON_ERROR_STOP off
-:run0180
+:run0182
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint tamper;
 -- (hid_lab_api_runtime, the Lab API's login role, is a member of hid_lab_runtime, so of the owner too; the list is
 -- sorted here.)
 select pg_temp.expect('A4j a runtime role that may SET ROLE to the owner without inheriting it: USAGE misses it, '
-  || 'MEMBER does not, and 0180 refuses',
-  format('USAGE false, MEMBER true | 42501 0180: missing privileges: runtime role hid_lab_api_runtime is a member of '
+  || 'MEMBER does not, and 0182 refuses',
+  format('USAGE false, MEMBER true | 42501 0182: missing privileges: runtime role hid_lab_api_runtime is a member of '
     || '%1$s; runtime role hid_lab_runtime is a member of %1$s', :'q180_owner'),
   :'q180_usage_member' || ' | '
-  || (select case when outcome like '42501 0180: missing privileges: %'
-                  then '42501 0180: missing privileges: '
+  || (select case when outcome like '42501 0182: missing privileges: %'
+                  then '42501 0182: missing privileges: '
                        || (select string_agg(item, '; ' order by item)
                              from regexp_split_to_table(substr(outcome, 33), '; ') item)
                   else outcome end
         from pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') outcome));
--- The tolerant check: a code a later file adds to both roles (as 0155, 0157 and 0164 do), here a stand-in code; 0180
+-- The tolerant check: a code a later file adds to both roles (as 0155, 0157 and 0164 do), here a stand-in code; 0182
 -- applies, and each role's codes after are its codes before plus lab.result.discuss.
 savepoint tamper;
-select pg_temp.before_0180();
+select pg_temp.before_0182();
 insert into auth.permissions (code, description) values ('q180.sprint.stand-in', 'A stand-in for a sprint file''s code');
 insert into auth.role_permissions (role_code, permission_code) values ('clinician', 'q180.sprint.stand-in'),
   ('doctor', 'q180.sprint.stand-in');
 set local role :"q180_owner";
 \set ON_ERROR_STOP off
-:run0180
+:run0182
 \set ON_ERROR_STOP on
 \set QUIET off
 reset role;
@@ -1034,22 +1034,22 @@ rollback to savepoint tamper;
 savepoint tamper;
 set local role :"q180_owner";
 \set ON_ERROR_STOP off
-:run0180
+:run0182
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint tamper;
-select pg_temp.expect('A4i a second run answers "0180: already applied" (55000); nothing changed',
-  '55000 0180: already applied | as made',
+select pg_temp.expect('A4i a second run answers "0182: already applied" (55000); nothing changed',
+  '55000 0182: already applied | as made',
   pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | '
   || case when pg_temp.catalog_print() = :'q180_applied' then 'as made' else 'not as made' end);
 
 -- A5. The busy refusal while this transaction holds an earlier file's locks (here the renames' ACCESS EXCLUSIVE):
--- another session holds lab.accessions (ACCESS EXCLUSIVE, as DDL would), and 0180 refuses at once. A5 and A5b run
--- 0180 under the runner's 5-second lock_timeout, so a lock 0180 would wait for fails the case instead of holding the
+-- another session holds lab.accessions (ACCESS EXCLUSIVE, as DDL would), and 0182 refuses at once. A5 and A5b run
+-- 0182 under the runner's 5-second lock_timeout, so a lock 0182 would wait for fails the case instead of holding the
 -- suite.
 \if :q180_dblink_available
 savepoint busy;
-select pg_temp.before_0180();
+select pg_temp.before_0182();
 select public.dblink_connect('q180_blocker',
   format('dbname=%s user=%s host=%s port=%s', quote_ident(current_database()), quote_ident(current_user),
          coalesce(nullif(btrim(split_part(current_setting('unix_socket_directories'), ',', 1)), ''), '127.0.0.1'),
@@ -1059,14 +1059,14 @@ select public.dblink_exec('q180_blocker', 'lock table lab.accessions in access e
 set local lock_timeout = '5s';
 set local role :"q180_owner";
 \set ON_ERROR_STOP off
-:run0180
+:run0182
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint busy;
 select public.dblink_exec('q180_blocker', 'rollback') as ended \gset
 select public.dblink_disconnect('q180_blocker') as disconnected \gset
 select pg_temp.expect('A5 lab.accessions held by another session, and this transaction holds an earlier file''s locks: '
-  || '0180 refuses at once, as the runner retries; nothing applied',
+  || '0182 refuses at once, as the runner retries; nothing applied',
   'busy refusal: so it does not wait | as made',
   pg_temp.busy_refusal(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | '
   || case when pg_temp.catalog_print() = :'q180_applied' then 'as made' else 'not as made' end);
@@ -1074,7 +1074,7 @@ select pg_temp.expect('A5 lab.accessions held by another session, and this trans
 -- audit rows' foreign key checks open it, at ROW SHARE even for a null key, and give it back before commit, so A3
 -- would not show it without the lock step; f44e264a did not lock it there, and its audit rows waited for it.
 savepoint busy;
-select pg_temp.before_0180();
+select pg_temp.before_0182();
 select public.dblink_connect('q180_blocker',
   format('dbname=%s user=%s host=%s port=%s', quote_ident(current_database()), quote_ident(current_user),
          coalesce(nullif(btrim(split_part(current_setting('unix_socket_directories'), ',', 1)), ''), '127.0.0.1'),
@@ -1085,26 +1085,26 @@ select public.dblink_exec('q180_blocker', 'lock table identity.organizations in 
 set local lock_timeout = '5s';
 set local role :"q180_owner";
 \set ON_ERROR_STOP off
-:run0180
+:run0182
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint busy;
 select public.dblink_exec('q180_blocker', 'rollback') as ended \gset
 select public.dblink_disconnect('q180_blocker') as disconnected \gset
-select pg_temp.expect('A5b identity.organizations held by another session: 0180 refuses at once, its own busy refusal; '
+select pg_temp.expect('A5b identity.organizations held by another session: 0182 refuses at once, its own busy refusal; '
   || 'nothing applied',
   'busy refusal: so it does not wait | as made',
   pg_temp.busy_refusal(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | '
   || case when pg_temp.catalog_print() = :'q180_applied' then 'as made' else 'not as made' end);
 -- A5c. The 5-second path (the backend review of #404, minor: A5 and A5b always hold an earlier file's locks, so only
 -- the at-once refusal was reached). This transaction always holds strong locks (its temporary objects, and the state
--- before 0180), so 0180's lock step runs here as a function, its DO block's body word for word
+-- before 0182), so 0182's lock step runs here as a function, its DO block's body word for word
 -- (dry-run-attempts.test.mjs compares the two), in a fresh session that holds nothing, while a third session reads
 -- lab.work_items (ACCESS SHARE, as any Lab reader does): every attempt fails at the last lock (ACCESS EXCLUSIVE on
 -- lab.work_items NOWAIT), every 100 ms, and after 50 attempts, about 5 seconds, it refuses with the 5-second busy
 -- refusal; the attempts gave back what they took. Under an 8-second statement_timeout, so a step that waits longer
 -- fails the case. A step that gave up at once (attempt >= 1) or never (attempt >= 500000) fails it too.
-create function pg_temp.lock_step_0180() returns void language plpgsql as $locks$
+create function pg_temp.lock_step_0182() returns void language plpgsql as $locks$
 declare
   attempt integer := 0;
   runner_lock_timeout text := current_setting('lock_timeout');
@@ -1120,9 +1120,9 @@ declare
        and namespace.nspname <> 'migration');
 begin
   -- One transaction only: section 0's mark is set for its transaction alone. Refused here, before any lock.
-  if coalesce(current_setting('hid.m0180_section0', true), '') = '' then
+  if coalesce(current_setting('hid.m0182_section0', true), '') = '' then
     raise exception using errcode = '55000',
-      message = '0180: runs only inside one transaction (the runner, or psql --single-transaction with ON_ERROR_STOP); '
+      message = '0182: runs only inside one transaction (the runner, or psql --single-transaction with ON_ERROR_STOP); '
         || 'nothing applied';
   end if;
   -- Compiling the index step's plans would cost more than the 5 seconds the attempts may take (see Locks).
@@ -1151,18 +1151,18 @@ begin
       exit;
     exception when lock_not_available then
       -- Both endings are the runner's busy refusal (dry-run-attempts.mjs), so a dry run tries again. The release's
-      -- one declaration names 0179 and this file, so once 0179 is in, a run with it is refused: both say what to sign.
+      -- one declaration names 0181 and this file, so once 0181 is in, a run with it is refused: both say what to sign.
       if holding then
         raise exception using errcode = '55P03',
-          message = '0180: if 0179 is already applied, a new declaration naming 0180 and runtime-grants.sql must be '
-            || 'signed before the release is run again; lab.work_items or a table 0180 locks (its Lab, EHR, identity, '
+          message = '0182: if 0181 is already applied, a new declaration naming 0182 and runtime-grants.sql must be '
+            || 'signed before the release is run again; lab.work_items or a table 0182 locks (its Lab, EHR, identity, '
             || 'role and audit tables, or their indexes) is busy, and this transaction already holds an earlier '
             || 'migration''s locks, so it does not wait; nothing applied; run the release again at a quieter time';
       end if;
       if attempt >= 50 then
         raise exception using errcode = '55P03',
-          message = '0180: if 0179 is already applied, a new declaration naming 0180 and runtime-grants.sql must be '
-            || 'signed before the release is run again; lab.work_items or a table 0180 locks (its Lab, EHR, identity, '
+          message = '0182: if 0181 is already applied, a new declaration naming 0182 and runtime-grants.sql must be '
+            || 'signed before the release is run again; lab.work_items or a table 0182 locks (its Lab, EHR, identity, '
             || 'role and audit tables, or their indexes) stayed busy for 5 seconds; nothing applied; run the release '
             || 'again at a quieter time';
       end if;
@@ -1181,15 +1181,15 @@ select public.dblink_connect('q180_runner',
          coalesce(nullif(btrim(split_part(current_setting('unix_socket_directories'), ',', 1)), ''), '127.0.0.1'),
          current_setting('port'))) as connected \gset
 select public.dblink_exec('q180_runner',
-  regexp_replace(pg_get_functiondef('pg_temp.lock_step_0180()'::regprocedure), 'FUNCTION pg_temp_[0-9]+\.',
+  regexp_replace(pg_get_functiondef('pg_temp.lock_step_0182()'::regprocedure), 'FUNCTION pg_temp_[0-9]+\.',
                  'FUNCTION pg_temp.')) as created \gset
 select public.dblink_exec('q180_runner', $o$create function pg_temp.lock_step_outcome() returns text language plpgsql as $f$
 declare
   started timestamptz := clock_timestamp();
 begin
-  perform set_config('hid.m0180_section0', 'checked', true);
+  perform set_config('hid.m0182_section0', 'checked', true);
   begin
-    perform pg_temp.lock_step_0180();
+    perform pg_temp.lock_step_0182();
   exception when others then
     return sqlstate || '|' || sqlerrm || '|' || round(extract(epoch from clock_timestamp() - started)::numeric, 1);
   end;
@@ -1448,7 +1448,7 @@ select pg_temp.expect('A6 a duplicate sent while the first is in flight waits fo
   :'q180_race_first' || ' | ' || :'q180_race_second' || ' | ' || :'q180_race_first_done' || ' | '
   || :'q180_race_events' || ' | ' || :'q180_race_left' || ' left');
 \else
-\echo '0180 suite: dblink is not available on this server, so A5, A5b and A5c (the busy refusals) and A6 (a duplicate in flight) are skipped'
+\echo '0182 suite: dblink is not available on this server, so A5, A5b and A5c (the busy refusals) and A6 (a duplicate in flight) are skipped'
 \endif
 
 -- B. The data path. Fixtures (#177's, and patient PC for the note's changes). IDs:
@@ -1826,13 +1826,13 @@ language sql as $f$
   select format('select w.event_no, w.state, w.finished_visit, w.replayed from lab.withdraw_result_discussion(%L, %L, %s, %L, %L, %L, %L) w',
     pg_temp.lrd_id(1006, patient), pg_temp.r(n), v, code, reason, key, sha)
 $f$;
--- One page of up to 201 rows (0180's bound, what lab-api asks for; all the suite's), from the first.
+-- One page of up to 201 rows (0182's bound, what lab-api asks for; all the suite's), from the first.
 create function pg_temp.list_rows(query_tail text, patient integer default 1) returns text language sql as $f$
   select format('select %s from lab.list_result_discussions(%L, null, 201) l', query_tail,
     pg_temp.lrd_id(1006, patient))
 $f$;
 -- S2's equivalence. The gate and the list as f44e264a had them (the gate over every result of the patient, the whole
--- list), word for word but for their names, run as the 0180 functions' owner (copies_owned(), again after section
+-- list), word for word but for their names, run as the 0182 functions' owner (copies_owned(), again after section
 -- 9's transfer): the gate bounded by its ids and the paged list must answer exactly as these do.
 create function pg_temp.gates_whole(p_patient_id uuid)
 returns table (result_id uuid, released_version bigint, finished_visit boolean, discussed boolean)
@@ -2643,7 +2643,7 @@ select pg_temp.lrd_case('T8b another actor kind',
   pg_temp.direct_event(1, 'discussed', null, null, 'patient', pg_temp.lrd_id(1003, 1), pg_temp.lrd_id(1005, 1),
     pg_temp.lrd_id(1002, 1)), false, null);
 select pg_temp.lrd_case('T9 a system row as the undo writes it (a withdrawal, reason code other, no member): taken',
-  'ok', pg_temp.direct_event(2, 'withdrawn', 'other', 'Withdrawn by the owner-signed undo of 0180', 'system', null,
+  'ok', pg_temp.direct_event(2, 'withdrawn', 'other', 'Withdrawn by the owner-signed undo of 0182', 'system', null,
     null, null), false, null);
 select pg_temp.lrd_case('T9b a clinician''s mark as the commands write it (staff, all three ids): taken', 'ok',
   pg_temp.direct_event(1, 'discussed', null, null, 'staff', pg_temp.lrd_id(1003, 1), pg_temp.lrd_id(1005, 1),
@@ -2839,7 +2839,7 @@ select pg_temp.lrd_case('L6c a later row''s correction released between pages: p
     format('("%s rows, as the whole list after the first two but for 5: t; next first page begins with 5 at v2")',
       :q180_whole_count - 3)));
 
--- 7d. A corrected result keeps its hold (0180, D-B): what the two services judge by. Results of PA at FA, each of
+-- 7d. A corrected result keeps its hold (0182, D-B): what the two services judge by. Results of PA at FA, each of
 -- several versions: 51 to 55 and 57 "Haemoglobin" with a code, 56 "Retroviral screening" (56; a sensitive name) by its
 -- name only, and 58 to 64 routed ones that came back to FA. The word lists and the gate are the services' (D-G;
 -- scripts/test-patient-evidence-runtime.mjs compares the two services over these cases and more), so the cases here are
@@ -2953,7 +2953,7 @@ create function pg_temp.earlier_listed(lo integer, hi integer) returns text lang
     || ''' '' order by numbered.n)')) || format(' join generate_series(%s, %s) numbered(n) on '
     || 'l.result_id = format(''c1791014-0000-4000-8000-%%s'', lpad(numbered.n::text, 12, ''0''))::uuid', lo, hi)
 $f$;
--- The same from the tables themselves, as the session at hand may read them: what the patient's query reads (0180's
+-- The same from the tables themselves, as the session at hand may read them: what the patient's query reads (0182's
 -- lab-api, earlierHeldSql), with the unit of an earlier version that is not g/dL after its flag.
 create function pg_temp.earlier_read(lo integer, hi integer, units boolean) returns text language sql as $f$
   select format($q$select string_agg(numbered.n || ':' || latest.version || ':' || coalesce((
@@ -3104,7 +3104,7 @@ select 'S5 every row the commands wrote is a staff row naming its member (none i
                                       or e.actor_facility_id is null) || ' without a member'
           from lab.result_discussion_events e);
 
--- 9. Another owner, a non-bypass one. On either kind of build the tables involved and the 0180 functions move to a
+-- 9. Another owner, a non-bypass one. On either kind of build the tables involved and the 0182 functions move to a
 -- fresh NOSUPERUSER NOBYPASSRLS role for these cases (rolled back after), with no step for the policy on
 -- lab.work_items: it asks who owns the table at each statement (0145's form), so it admits the new owner, and the
 -- owner then sees only what the policies admit, as production's owner does. identity.patient_merges stays with the
@@ -3264,7 +3264,7 @@ rollback to savepoint non_bypass_owner;
 -- leave the older result 1 (v2) in the list. (#177's case made 520, past
 -- its lab-api's 500; as a NOSUPERUSER owner the list then runs for minutes, past
 -- the rehearsal's 180 s a suite. The function has no LIMIT outside its
--- one-row lateral subqueries, which 0180's post-check pins by its body's md5.)
+-- one-row lateral subqueries, which 0182's post-check pins by its body's md5.)
 savepoint long_list;
 set local session_replication_role = replica;
 select pg_temp.lrd_chain(n, 1, 1, 1, 'completed', 'active', null, 1, 1, 'normal', false, 'Haemoglobin')
@@ -3309,7 +3309,7 @@ select pg_temp.expect('L5 the 201-row edge: of 202 rows the first page has 201 a
   || 'of 201 rows one page has them all',
   '201 | 1 | 201', :'q180_edge_first' || ' | ' || :'q180_edge_rest' || ' | ' || :'q180_edge_all');
 
--- 10. S2 (0180's header): every owner-run function and trigger that reads lab.work_items, run in patient PA's own
+-- 10. S2 (0182's header): every owner-run function and trigger that reads lab.work_items, run in patient PA's own
 -- patient-self session (PA has work items) as the runtime that may call it, with the owner-only policy and without
 -- it (dropped in a subtransaction): a refusal or no row either way, and nothing written. A count is asked as "(0)",
 -- so 'ok' means no row. Under an owner that bypasses row-level security the policy changes nothing, so the answer
@@ -3444,7 +3444,7 @@ select pg_temp.s2('S2-19 identity.approve_patient_merge', '42501 MERGE_DENIED', 
     'lrd-suite-s2-merge-0001'));
 select pg_temp.lrd_outcome('section 10 (S2)');
 
--- C. The undo of 0180's header, as the tables' owner: the block's body word for word (pg_temp.undo_0180(), made in
+-- C. The undo of 0182's header, as the tables' owner: the block's body word for word (pg_temp.undo_0182(), made in
 -- A2; dry-run-attempts.test.mjs compares them).
 -- The active marks, each as (result, version, mark event, actor membership); the step after the undo counts them.
 create function pg_temp.active_marks() returns text language sql as $f$
@@ -3499,27 +3499,27 @@ select public.dblink_exec('q180_flight', 'begin') as began \gset
 select public.dblink_exec('q180_flight', format('do $do$ begin perform pg_advisory_xact_lock(hashtextextended(%L, 0)); end $do$',
   'lab.result_discussion:' || pg_temp.r(35) || ':1')) as in_flight \gset
 set local role :"q180_owner";
-select pg_temp.outcome('select pg_temp.undo_0180()') as q180_undo_busy \gset
+select pg_temp.outcome('select pg_temp.undo_0182()') as q180_undo_busy \gset
 reset role;
 select pg_temp.active_marks() = :'q180_marks_in_flight' as q180_unchanged \gset
 select public.dblink_exec('q180_flight', 'rollback') as ended \gset
 select public.dblink_disconnect('q180_flight') as disconnected \gset
 rollback to savepoint undo_busy;
 select pg_temp.expect('C1 a withdrawal in flight on a marked version: the undo refuses, nothing changed',
-  '55P03 undo 0180: a mark or withdrawal is in flight; nothing changed; run the undo again | t',
+  '55P03 undo 0182: a mark or withdrawal is in flight; nothing changed; run the undo again | t',
   :'q180_undo_busy' || ' | ' || :'q180_unchanged');
 \endif
 -- C2. The undo.
 savepoint undo;
 select count(*) as q180_audit_before from audit.events \gset
 set local role :"q180_owner";
-select pg_temp.outcome('select pg_temp.undo_0180()') as q180_undone \gset
+select pg_temp.outcome('select pg_temp.undo_0182()') as q180_undone \gset
 reset role;
 select pg_temp.expect('C2a the undo: every active mark withdrawn by a system row naming no member (the next event, '
   || 'reason code other, the undo''s words, no account, membership or facility, never the marking clinician''s; a key '
   || 'and digest from the mark''s id), one system audit row each; then the two role rows out with their audit rows',
   'ok | 7 withdrawals, system rows naming no member | 7 lab.result.discussion.withdraw, 2 auth.role-permission.remove, '
-  || 'system, hid-0180-undo | role rows 0 | active marks none',
+  || 'system, hid-0182-undo | role rows 0 | active marks none',
   :'q180_undone' || ' | '
   || (select count(*) || ' withdrawals, '
              || case when bool_and(withdrawal.kind = 'withdrawn' and withdrawal.event_no = mark.event_no + 1
@@ -3527,11 +3527,11 @@ select pg_temp.expect('C2a the undo: every active mark withdrawn by a system row
                                    and withdrawal.actor_account_id is null and withdrawal.actor_membership_id is null
                                    and withdrawal.actor_facility_id is null
                                    and withdrawal.reason_code = 'other'
-                                   and withdrawal.reason = 'Withdrawn by the owner-signed undo of 0180'
-                                   and withdrawal.idempotency_key = 'undo-0180:' || mark.id
+                                   and withdrawal.reason = 'Withdrawn by the owner-signed undo of 0182'
+                                   and withdrawal.idempotency_key = 'undo-0182:' || mark.id
                                    and withdrawal.request_sha256
-                                       = encode(sha256(convert_to('undo-0180:' || mark.id, 'UTF8')), 'hex')
-                                   and withdrawal.correlation_id = 'undo-0180-lab-result-discussions')
+                                       = encode(sha256(convert_to('undo-0182:' || mark.id, 'UTF8')), 'hex')
+                                   and withdrawal.correlation_id = 'undo-0182-lab-result-discussions')
                      then 'system rows naming no member'
                      when bool_or(withdrawal.actor_account_id = mark.actor_account_id
                                   or withdrawal.actor_membership_id = mark.actor_membership_id)
@@ -3547,7 +3547,7 @@ select pg_temp.expect('C2a the undo: every active mark withdrawn by a system row
                       || case when bool_and(actor_type = 'system' and actor_account_id is null
                                             and actor_membership_id is null and provenance = 'migration')
                               then 'system' else 'not system' end || ', ' || min(source_system)
-                 from audit.events where correlation_id = 'undo-0180-lab-result-discussions')
+                 from audit.events where correlation_id = 'undo-0182-lab-result-discussions')
   || ' | role rows ' || (select count(*) from auth.role_permissions where permission_code = 'lab.result.discuss')
   || ' | active marks ' || pg_temp.active_marks());
 select pg_temp.as_patient(1);
@@ -3559,23 +3559,23 @@ select pg_temp.expect('C2a2 the gate then hides the result: PA''s critical 14 an
   || 'discussed, so lab-api''s gate (finished and (discussed or not gated)) leaves both out',
   'ok | ok', :'q180_gate14_after' || ' | ' || :'q180_gate33_after');
 select pg_temp.as_staff(1);
-select pg_temp.expect('C2a3 the list shows each system row as "Withdrawn by the owner-signed undo of 0180": withdrawn, '
+select pg_temp.expect('C2a3 the list shows each system row as "Withdrawn by the owner-signed undo of 0182": withdrawn, '
   || 'reason code other, no membership',
   'ok | ok',
   pg_temp.lrd_try('hid_lab_runtime', pg_temp.lrd_q(pg_temp.list_rows('l.result_id, l.result_version, '
     || 'l.discussion_state, l.discussion_by_membership_id, l.discussion_by_system, l.withdrawal_reason_code')
     || format(' where l.result_id in (%L, %L)', pg_temp.r(1), pg_temp.r(14)),
-    format('(%s,2,withdrawn,,"Withdrawn by the owner-signed undo of 0180",other)|'
-           || '(%s,1,withdrawn,,"Withdrawn by the owner-signed undo of 0180",other)', pg_temp.r(1), pg_temp.r(14))),
+    format('(%s,2,withdrawn,,"Withdrawn by the owner-signed undo of 0182",other)|'
+           || '(%s,1,withdrawn,,"Withdrawn by the owner-signed undo of 0182",other)', pg_temp.r(1), pg_temp.r(14))),
     false) || ' | '
   || pg_temp.lrd_try('hid_lab_runtime', pg_temp.lrd_q(pg_temp.list_rows('l.discussion_state, '
     || 'l.discussion_by_membership_id, l.discussion_by_system, l.withdrawal_reason_code', 3)
     || format(' where l.result_id = %L', pg_temp.r(33)),
-    '(withdrawn,,"Withdrawn by the owner-signed undo of 0180",other)'), false));
+    '(withdrawn,,"Withdrawn by the owner-signed undo of 0182",other)'), false));
 select pg_temp.expect('C2b the audit rows name ids and the reason code only, never the reason text',
   'none',
   coalesce((select string_agg(event_row.resource_id, ',') from audit.events event_row
-             where event_row.correlation_id = 'undo-0180-lab-result-discussions'
+             where event_row.correlation_id = 'undo-0182-lab-result-discussions'
                and (event_row.details::text like '%Withdrawn by the owner-signed%'
                     or (event_row.action = 'lab.result.discussion.withdraw'
                         and (event_row.patient_id is null or event_row.details ->> 'reasonCode' <> 'other')))), 'none'));
@@ -3602,7 +3602,7 @@ select pg_temp.expect('C2f the step after the undo (the header''s count): no act
 select count(*) as q180_events_after_undo from lab.result_discussion_events \gset
 select count(*) as q180_audit_after_undo from audit.events \gset
 set local role :"q180_owner";
-select pg_temp.outcome('select pg_temp.undo_0180()') as q180_undone_again \gset
+select pg_temp.outcome('select pg_temp.undo_0182()') as q180_undone_again \gset
 reset role;
 select pg_temp.expect('C2g run again, it writes nothing', 'ok | 0 events, 0 audit rows',
   :'q180_undone_again' || ' | ' || (select count(*) from lab.result_discussion_events) - :q180_events_after_undo
@@ -3627,11 +3627,11 @@ rollback to savepoint other_order;
 -- C4. The header's removal refuses once an event is recorded: the events are never dropped.
 savepoint removal_refused;
 set local role :"q180_owner";
-select pg_temp.outcome('select pg_temp.remove_0180()') as q180_removal_refused \gset
+select pg_temp.outcome('select pg_temp.remove_0182()') as q180_removal_refused \gset
 reset role;
 rollback to savepoint removal_refused;
 select pg_temp.expect('C4 the removal with events recorded: refused, nothing changed',
-  '55000 remove 0180: a mark or withdrawal is recorded, and the events are never dropped; 0180 stays, and 0166 is not '
+  '55000 remove 0182: a mark or withdrawal is recorded, and the events are never dropped; 0182 stays, and 0166 is not '
   || 'undone | table lab.result_discussion_events | functions 8 | trigger 1 | policy 1 | permission 1 | role rows 2',
   :'q180_removal_refused' || ' | ' || pg_temp.made());
 
@@ -3655,7 +3655,7 @@ savepoint qa_tenant;
 -- ownership check moves every object to a NOLOGIN NOSUPERUSER NOBYPASSRLS owner), those policies no longer match it,
 -- and identity.sealed_qa_install(), a SECURITY DEFINER function now running as the new owner, is refused by row-level
 -- security ("new row violates row-level security policy for table patient_consent_shares"). Those policies are
--- staging's, not 0180's, and an ownership transfer in production would strand all 50; that is outside 0180. So here,
+-- staging's, not 0182's, and an ownership transfer in production would strand all 50; that is outside 0182. So here,
 -- inside this savepoint and nowhere else, each policy whose USING is exactly (CURRENT_USER = '<x>'::name), with <x> not
 -- the table's current owner, is re-pointed to the current owner, with its WITH CHECK re-pointed when it is the same
 -- clause and kept as it is otherwise. With the owner the policies name (any build the runner made), nothing matches and
@@ -3682,7 +3682,7 @@ begin
            then format(' with check (current_user = %L::name)', stranded.owner_name) else '' end);
     repointed := repointed + 1;
   end loop;
-  raise notice '0180 suite, section D: % stranded owner policies re-pointed to the current owner, inside the savepoint; '
+  raise notice '0182 suite, section D: % stranded owner policies re-pointed to the current owner, inside the savepoint; '
     '% other policies still name another owner and are left as they are (Billing''s and stock''s facility_owner_rows)',
     repointed,
     (select count(*) from pg_policy policy_row
@@ -4056,7 +4056,7 @@ select pg_temp.expect('E5b a read grant on the kept record (staff 5) lists them 
 select pg_temp.expect('E5f the tables the list''s own-text lookup reads, by row-level security alone: on a read grant on '
   || 'the kept record (staff 5) the merged record''s rows too, on that record',
   'ok', pg_temp.lrd_try('hid_lab_runtime', pg_temp.lrd_q(pg_temp.lrd_tables(), '("41:PS 42:PS 43:PT 44:PS 45:PS")'), true));
--- A corrected result on the merged record keeps its hold as one on the patient's own does (0180, D-B): PS's critical 42,
+-- A corrected result on the merged record keeps its hold as one on the patient's own does (0182, D-B): PS's critical 42,
 -- corrected and released again without the flag, is in the kept record's list with its earlier version's flag, and the
 -- list's own lookup of the versions (the session's own read) finds the same.
 savepoint corrected_on_merged;
@@ -4311,7 +4311,7 @@ rollback to savepoint merge_link;
 select pg_temp.lrd_outcome('lab result discussion suite');
 do $$
 begin
-  raise notice '0180 lab result discussions suite: % part A, C, D and E cases passed', currval('pg_temp.q180_passed');
+  raise notice '0182 lab result discussions suite: % part A, C, D and E cases passed', currval('pg_temp.q180_passed');
 end $$;
 
 rollback;

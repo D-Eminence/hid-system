@@ -31,7 +31,7 @@ function harness(answer: (sql: string, values: unknown[]) => unknown) {
 
 const dbError = (code: string, message: string) => Object.assign(new Error(message), { code });
 
-describe('FacilitySettingsService (owner decision 33.3, 0179)', () => {
+describe('FacilitySettingsService (owner decision 33.3, 0181)', () => {
   it('reads the switch of the session facility in a read-only staff transaction', async () => {
     const { service, calls } = harness(async () => ({ rows: [{ enabled: true, changed_at: new Date('2026-11-03T10:00:00.000Z'),
       changed_by_name: 'Ada Obi', reason: 'Only one scientist works here' }] }));

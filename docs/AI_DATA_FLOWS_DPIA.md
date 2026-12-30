@@ -1,11 +1,11 @@
-# AI data flows: what "Discussed with the patient" (0180) changes, for the DPIA
+# AI data flows: what "Discussed with the patient" (0182) changes, for the DPIA
 
-This page covers migration 0180 and the services released with it, and nothing else. It is written from the code. The
-rules are in `docs/INTERFACE_CONTRACT.md`, section "0180.", and in the header of `0180_lab_result_discussions.sql`.
+This page covers migration 0182 and the services released with it, and nothing else. It is written from the code. The
+rules are in `docs/INTERFACE_CONTRACT.md`, section "0182.", and in the header of `0182_lab_result_discussions.sql`.
 
 ## No new path
 
-0180 adds no provider and no provider call. It sets which lab results two existing paths of the patient's own chat may
+0182 adds no provider and no provider call. It sets which lab results two existing paths of the patient's own chat may
 carry: the answer (Anthropic) and the search index (AWS Bedrock embeddings). The staff chat does not change.
 
 ## The rule

@@ -15,9 +15,9 @@ export class HealthController {
   }
 
   /**
-   * Ready when the database answers and has the schema this image needs (migration 0179's
+   * Ready when the database answers and has the schema this image needs (migration 0181's
    * lab.result_verifications.self_check and lab.one_person_lab_enabled(), which every check and every Lab staff result
-   * read name, and 0180's lab.patient_self_result_gates, which the patient's own Lab read asks); otherwise 503, so a
+   * read name, and 0182's lab.patient_self_result_gates, which the patient's own Lab read asks); otherwise 503, so a
    * deploy that reaches a database without either file fails its health check instead of answering 500.
    */
   @Get('ready')

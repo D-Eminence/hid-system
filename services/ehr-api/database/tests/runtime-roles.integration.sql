@@ -1353,10 +1353,10 @@ begin
 end
 $$;
 
--- One-person lab check (0179, owner decision 33.3), once 0179 is applied:
+-- One-person lab check (0181, owner decision 33.3), once 0181 is applied:
 -- exactly the grants its block of runtime-grants.sql gives. The bootstrap
 -- revokes every runtime grant before it applies a file, so an older file
--- (release 3's 9330de9c..., or any earlier one) run after 0179 would drop the
+-- (release 3's 9330de9c..., or any earlier one) run after 0181 would drop the
 -- setter's and the state's EXECUTE from hid_identity_runtime and
 -- lab.one_person_lab_enabled()'s from hid_lab_runtime, and still report
 -- "provisioned and verified": the Identity API's facility settings and the
@@ -1364,8 +1364,8 @@ $$;
 -- so it stops this release's bootstrap run with such a file, and its
 -- --verify-only shows the loss after an older release's bootstrap, which
 -- runs that release's own suite and does report "verified": never run one
--- after 0179 (docs/MIGRATION_RUNBOOK.md, "Before 0179"). Before 0179 (an older database) nothing is asked; a database with
--- only part of 0179 fails (a missing function).
+-- after 0181 (docs/MIGRATION_RUNBOOK.md, "Before 0181"). Before 0181 (an older database) nothing is asked; a database with
+-- only part of 0181 fails (a missing function).
 do $$
 declare
   role_name text;
@@ -1385,12 +1385,12 @@ begin
   end if;
   foreach signature in array identity_functions loop
     if not has_function_privilege('hid_identity_runtime', signature, 'EXECUTE') then
-      raise exception '0179 one-person lab: hid_identity_runtime cannot execute % (an older runtime-grants.sql after 0179?)',
+      raise exception '0181 one-person lab: hid_identity_runtime cannot execute % (an older runtime-grants.sql after 0181?)',
         signature;
     end if;
   end loop;
   if not has_function_privilege('hid_lab_runtime', lab_read, 'EXECUTE') then
-    raise exception '0179 one-person lab: hid_lab_runtime cannot execute % (an older runtime-grants.sql after 0179?)',
+    raise exception '0181 one-person lab: hid_lab_runtime cannot execute % (an older runtime-grants.sql after 0181?)',
       lab_read;
   end if;
   foreach role_name in array array['hid_ehr_runtime', 'hid_lab_runtime', 'hid_pharmacy_runtime', 'hid_ocr_runtime',
@@ -1398,7 +1398,7 @@ begin
       'hid_schema_test_runtime'] loop
     foreach signature in array identity_functions loop
       if has_function_privilege(role_name, signature, 'EXECUTE') then
-        raise exception '0179 one-person lab: % may execute %, which only the Identity runtime may', role_name, signature;
+        raise exception '0181 one-person lab: % may execute %, which only the Identity runtime may', role_name, signature;
       end if;
     end loop;
   end loop;
@@ -1406,7 +1406,7 @@ begin
       'hid_ocr_worker', 'hid_outreach_runtime', 'hid_notification_runtime', 'hid_event_dispatcher',
       'hid_schema_test_runtime'] loop
     if has_function_privilege(role_name, lab_read, 'EXECUTE') then
-      raise exception '0179 one-person lab: % may execute %, which only the Lab runtime may', role_name, lab_read;
+      raise exception '0181 one-person lab: % may execute %, which only the Lab runtime may', role_name, lab_read;
     end if;
   end loop;
   -- And no one else, whatever its name: no other direct EXECUTE grant on the four (the owner's own aside; PUBLIC
@@ -1420,7 +1420,7 @@ begin
     expected_names := case when signature = any(identity_functions) then array['hid_identity_runtime']
                            when signature = lab_read then array['hid_lab_runtime'] else '{}'::text[] end;
     if grantee_names is distinct from expected_names then
-      raise exception '0179 one-person lab: EXECUTE on % is held by %, not by % as 0179''s block grants it',
+      raise exception '0181 one-person lab: EXECUTE on % is held by %, not by % as 0181''s block grants it',
         signature, grantee_names, expected_names;
     end if;
   end loop;
@@ -1439,7 +1439,7 @@ begin
              where attribute_row.attrelid = table_name::regclass and attribute_row.attnum > 0
                and not attribute_row.attisdropped and acl.grantee <> owner_oid) names;
     if grantee_names <> '{}'::text[] then
-      raise exception '0179 one-person lab: % or one of its columns is granted to %, and 0179''s block grants it to no role',
+      raise exception '0181 one-person lab: % or one of its columns is granted to %, and 0181''s block grants it to no role',
         table_name, grantee_names;
     end if;
   end loop;
@@ -1453,25 +1453,25 @@ begin
                 and not pg_has_role(role_row.oid, (select relation.relowner from pg_class relation
                                                     where relation.oid = 'identity.facility_lab_check_settings'::regclass),
                                     'MEMBER')) then
-    raise exception '0179 one-person lab: a runtime role may run the demo install or use a one-person lab table';
+    raise exception '0181 one-person lab: a runtime role may run the demo install or use a one-person lab table';
   end if;
 end
 $$;
 
--- "Discussed with the patient" (0180, lane D), once 0180 is
--- applied: exactly the grants 0180's block of runtime-grants.sql gives, which
--- are also the grants 0180 gives where the role exists. The bootstrap revokes
+-- "Discussed with the patient" (0182, lane D), once 0182 is
+-- applied: exactly the grants 0182's block of runtime-grants.sql gives, which
+-- are also the grants 0182 gives where the role exists. The bootstrap revokes
 -- every function in schema lab from the Lab and schema test runtimes before it
--- applies a file, so a grants file without 0180's block (an older one, or a
--- union that dropped it) run after 0180 would take away their EXECUTE on
--- 0180's four commands (the patient gate, the mark, the withdrawal and the
+-- applies a file, so a grants file without 0182's block (an older one, or a
+-- union that dropped it) run after 0182 would take away their EXECUTE on
+-- 0182's four commands (the patient gate, the mark, the withdrawal and the
 -- list) and would still report "provisioned and verified": the patient chat
 -- would then carry no Lab result, and the clinician's three routes would fail
 -- (the backend review of #404, S3, 7427580230). This suite fails instead:
 -- this release's bootstrap run with such a file, and its --verify-only after
 -- an older release's bootstrap, which runs that release's own suite and does
--- report "verified" (never run one after 0180). Before 0180 nothing is asked, and a database with only part of
--- 0180 fails (a missing function or table).
+-- report "verified" (never run one after 0182). Before 0182 nothing is asked, and a database with only part of
+-- 0182 fails (a missing function or table).
 do $$
 declare
   runtimes constant text[] := array['hid_identity_runtime', 'hid_ehr_runtime', 'hid_pharmacy_runtime', 'hid_lab_runtime',
@@ -1500,18 +1500,18 @@ begin
   end if;
   foreach signature in array commands || helpers loop
     if to_regprocedure(signature) is null then
-      raise exception 'lab result discussions: % is missing (only part of 0180 applied?)', signature;
+      raise exception 'lab result discussions: % is missing (only part of 0182 applied?)', signature;
     end if;
   end loop;
   if to_regclass('lab.result_discussion_events') is null then
-    raise exception 'lab result discussions: lab.result_discussion_events is missing (only part of 0180 applied?)';
+    raise exception 'lab result discussions: lab.result_discussion_events is missing (only part of 0182 applied?)';
   end if;
 
   -- The grants the block gives: the Lab and schema test runtimes run the four commands.
   foreach signature in array commands loop
     foreach role_name in array callers loop
       if not has_function_privilege(role_name, signature, 'EXECUTE') then
-        raise exception 'lab result discussions: % cannot execute % (a runtime-grants.sql without 0180''s block, run after 0180?)',
+        raise exception 'lab result discussions: % cannot execute % (a runtime-grants.sql without 0182''s block, run after 0182?)',
           role_name, signature;
       end if;
     end loop;
@@ -1526,12 +1526,12 @@ begin
                and acl.grantee <> proc.proowner) names;
     expected_names := case when signature = any(commands) then callers else '{}'::text[] end;
     if grantee_names is distinct from expected_names then
-      raise exception 'lab result discussions: EXECUTE on % is held by %, not by % as 0180''s block grants it',
+      raise exception 'lab result discussions: EXECUTE on % is held by %, not by % as 0182''s block grants it',
         signature, grantee_names, expected_names;
     end if;
     foreach role_name in array runtimes loop
       if not role_name = any (expected_names) and has_function_privilege(role_name, signature, 'EXECUTE') then
-        raise exception 'lab result discussions: % may execute %, which 0180''s block does not grant it', role_name, signature;
+        raise exception 'lab result discussions: % may execute %, which 0182''s block does not grant it', role_name, signature;
       end if;
     end loop;
   end loop;

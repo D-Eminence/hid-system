@@ -54,7 +54,7 @@ describe('LabRemoteSecurityGuard',()=>{
   authenticate.mockRestore();
  });
 
- it('refuses a browser call to the 0180 routes with the words both contracts quote (the clinical owner\'s call S5)',async()=>{
+ it('refuses a browser call to the 0182 routes with the words both contracts quote (the clinical owner\'s call S5)',async()=>{
   Object.assign(process.env,{NODE_ENV:'test',DATABASE_URL:'postgresql://test:test@localhost:5432/hid',DATABASE_SSL:'false',CORS_ORIGINS:'https://ehr.test',LAB_SERVICE_IDENTITY_MODE:'local-secret',LAB_INTERNAL_SERVICE_TOKEN:'z'.repeat(32)});resetEnvironmentForTests();
   const facilityId='123e4567-e89b-42d3-a456-426614174001';
   const metadata=new Map<unknown,unknown>([[REQUIRED_PERMISSIONS,['lab.result.discuss']]]);

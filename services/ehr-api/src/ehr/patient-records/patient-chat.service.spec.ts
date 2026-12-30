@@ -642,7 +642,7 @@ describe('Record chat answers: dated questions and no dashes',()=>{
  });
 });
 
-describe('Records answers after a result answer keep its line (0180: a discussed result is still spoken of)',()=>{
+describe('Records answers after a result answer keep its line (0182: a discussed result is still spoken of)',()=>{
  const VITAL=item('vital',40,{recorded_at:'2026-10-02T10:00:00Z',pulse_bpm:80,systolic_mmhg:120,diastolic_mmhg:80});
  const afterResult=(answer:string,exchangeAnswer=`Haemoglobin 12.5 g/dL [1].\n\n${RESULT_LINE}`,cited=[binding(LAB)])=>{
   const s=setup([VITAL]);s.plan.mockResolvedValue({intent:'records',recordIntent:'summary',query:'vitals'});s.answer.mockResolvedValue(answer);

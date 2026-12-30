@@ -22,7 +22,7 @@ const EXEC=`e.id::text,e.accession_id::text,e.specimen_id::text,e.requested_test
  e.completed_request_sha256,t.name as test_name,t.code as test_code,t.code_system as test_code_system`;
 interface WorkItemOrderRow extends QueryResultRow {id:string;patient_id:string;source_ehr_order_id:string;source_ehr_order_version:string;
  test_code_system:string|null;test_code:string|null;test_name:string;accepted_at:Date}
-/** The member's facility's One-person lab switch (0179's lab.one_person_lab_enabled()), read at most once a request. */
+/** The member's facility's One-person lab switch (0181's lab.one_person_lab_enabled()), read at most once a request. */
 type OnePersonRead=()=>Promise<boolean>;
 const REV=`rr.id::text,rr.result_id::text,rr.execution_id::text,rr.patient_id::text,rr.facility_id::text,rr.version::text,
  rr.result_type,rr.numeric_value::text,rr.text_value,rr.unit,rr.reference_range,rr.abnormal_flag,rr.entry_source,
@@ -34,7 +34,7 @@ const executionDenied=()=>new DomainProblem(403,'LAB_EXECUTION_ACCESS_DENIED','L
  * The release insert's refusals Lab answers 409, each a 23514 with its bare code as the message:
  * - ORDER_ROUTE_CLOSED: the Lab return trigger refuses a release on an order route from another facility that is
  *   cancelled, or accepted and past its work window (P4c, SPEC-FINAL §6, P3).
- * - LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED (0179, lab.validate_result_governance): the member entered this version
+ * - LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED (0181, lab.validate_result_governance): the member entered this version
  *   and checked it themselves, and their facility is no longer a One-person lab. Anyone else who may release does.
  */
 const RELEASE_REFUSALS:Readonly<Record<string,string>>=Object.freeze({
@@ -65,9 +65,9 @@ export function verifierRefusal(error:unknown,enteredByYou:boolean):DomainProble
  return new DomainProblem(409,'LAB_RESULT_VERIFIER_NOT_INDEPENDENT','You entered this result, so someone else at your lab must check it.',undefined,{cause:error});
 }
 
-/** The DETAIL 0179 adds to 0077's refusal when the member who entered the version checks it in a One-person lab without selfCheck. */
+/** The DETAIL 0181 adds to 0077's refusal when the member who entered the version checks it in a One-person lab without selfCheck. */
 const SELF_CHECK_REASON_REQUIRED='LAB_RESULT_SELF_CHECK_REASON_REQUIRED';
-/** 0179's refusals of a self-check (selfCheck true, which only this image sends), each a bare code: [SQLSTATE, status, words]. */
+/** 0181's refusals of a self-check (selfCheck true, which only this image sends), each a bare code: [SQLSTATE, status, words]. */
 const SELF_CHECK_REFUSALS:Readonly<Record<string,readonly [sqlState:string,status:number,detail:string]>>=Object.freeze({
  LAB_RESULT_SECOND_CHECK_REQUIRED:['23514',409,'A second person must check this result.'],
  LAB_RESULT_SELF_CHECK_REASON_INVALID:['22023',400,'The reason must be 10 to 500 characters.'],
@@ -76,12 +76,12 @@ const SELF_CHECK_REFUSALS:Readonly<Record<string,readonly [sqlState:string,statu
 const selfCheckReasonInvalid=()=>new DomainProblem(400,'LAB_RESULT_SELF_CHECK_REASON_INVALID','The reason must be 10 to 500 characters.');
 
 /**
- * The check insert's refusals under owner decision 33.3 (migration 0179, lab.validate_result_governance), read
+ * The check insert's refusals under owner decision 33.3 (migration 0181, lab.validate_result_governance), read
  * before verifierRefusal:
  * - 0077's refusal with the DETAIL LAB_RESULT_SELF_CHECK_REASON_REQUIRED: the member who entered the version checked
  *   it without selfCheck while the facility is a One-person lab. The database adds the DETAIL only then, so it is
  *   answered 409 LAB_RESULT_SELF_CHECK_REASON_REQUIRED. Without the DETAIL (the facility is two-person) the same
- *   refusal is verifierRefusal's, 409 LAB_RESULT_VERIFIER_NOT_INDEPENDENT, exactly as before 0179; and an image
+ *   refusal is verifierRefusal's, 409 LAB_RESULT_VERIFIER_NOT_INDEPENDENT, exactly as before 0181; and an image
  *   before this one, which reads no DETAIL, answers 409 LAB_RESULT_VERIFIER_NOT_INDEPENDENT for both.
  * - On a self-check only: LAB_RESULT_SECOND_CHECK_REQUIRED (23514, the facility is two-person, 409),
  *   LAB_RESULT_SELF_CHECK_REASON_INVALID (22023, 400) and LAB_RESULT_SELF_CHECK_NOT_YOURS (23514, someone else
@@ -194,11 +194,11 @@ export class LabExecutionsService {
  }
 
  /**
-  * Check (verify) an exact version. selfCheck true (owner decision 33.3, migration 0179) asks the One-person lab
+  * Check (verify) an exact version. selfCheck true (owner decision 33.3, migration 0181) asks the One-person lab
   * self-check of a version the member entered: its reason must be 10 to 500 characters after trimming, refused 400
   * LAB_RESULT_SELF_CHECK_REASON_INVALID here, before the database. The database decides whether the facility is a
   * One-person lab and whether the member entered the version, and refuses as selfCheckRefusal and verifierRefusal say.
-  * An ordinary check (selfCheck absent or false) is sent, digested and answered exactly as before 0179.
+  * An ordinary check (selfCheck absent or false) is sent, digested and answered exactly as before 0181.
   */
  async verifyResult(context:DataAccessContext,resultId:string,input:VerifyResultDto,key:string){this.permission(context,'lab.result.verify');
   const selfCheck=input.selfCheck===true;
@@ -206,11 +206,11 @@ export class LabExecutionsService {
   return this.govern(context,resultId,{expectedResultVersion:input.expectedResultVersion,occurredAt:input.occurredAt,reason:input.reason},key,'verify',selfCheck);}
  /**
   * Release an exact checked version. The database decides who may (releaseRefusal): a version the member entered and
-  * checked themselves is theirs to release only while the facility is a One-person lab (0179).
+  * checked themselves is theirs to release only while the facility is a One-person lab (0181).
   */
  async releaseResult(context:DataAccessContext,resultId:string,input:GovernResultDto,key:string){this.permission(context,'lab.result.release');return this.govern(context,resultId,input,key,'release',false);}
  private async govern(context:DataAccessContext,resultId:string,input:GovernResultDto,key:string,operation:'verify'|'release',selfCheck:boolean){
-  // A self-check is part of the request it replays; an ordinary check digests exactly as before 0179, so its replays match.
+  // A self-check is part of the request it replays; an ordinary check digests exactly as before 0181, so its replays match.
   const digest=requestDigest(`lab.result.${operation}`,{resultId,...input,...(selfCheck?{selfCheck:true}:{})});
   return this.database.withTransaction(context,async client=>{
    const head=await client.query<{id:string;execution_id:string;patient_id:string;facility_id:string;current_version:string}>(`select id::text,execution_id::text,patient_id::text,facility_id::text,current_version::text from lab.results where id=$1 for update`,[resultId]);
@@ -219,7 +219,7 @@ export class LabExecutionsService {
    const table=operation==='verify'?'lab.result_verifications':'lab.result_releases';
    const replay=await client.query<{request_sha256:string}>(`select request_sha256 from ${table} where facility_id=$1 and ${operation==='verify'?'verified_by':'released_by'}=$2 and idempotency_key=$3`,[context.facilityId,context.actor.accountId,key]);
    if(replay.rows[0]){if(replay.rows[0].request_sha256!==digest)throw new DomainProblem(409,'IDEMPOTENCY_CONFLICT','Governance command conflicts with existing request');return this.resultAggregate(client,resultId,context.actor.accountId,this.onePersonReader(client));}
-   // The One-person lab setting a self-check was recorded under (0179 sets it, never the client), for its audit row.
+   // The One-person lab setting a self-check was recorded under (0181 sets it, never the client), for its audit row.
    let onePersonSettingId:string|null=null;
    if(operation==='verify'){
     // Who entered this version, only to word the database's refusal of a check by its author (verifierRefusal).
@@ -290,13 +290,13 @@ export class LabExecutionsService {
   return {items};});}
  private async find(client:PoolClient,id:string,lock=false) {const result=await client.query<ExecutionRow>(`select ${EXEC} from lab.test_executions e join lab.work_item_requested_tests t on t.id=e.requested_test_id where e.id=$1${lock?' for update of e':''}`,[id]);const row=result.rows[0];if(!row)throw new DomainProblem(404,'LAB_EXECUTION_NOT_FOUND','Lab execution was not found');return row;}
  /**
-  * An execution for Lab staff. onePersonLab is the member's facility's One-person lab switch (0179), on the execution
+  * An execution for Lab staff. onePersonLab is the member's facility's One-person lab switch (0181), on the execution
   * as well as its result, so a first entry can say before the result exists whether a second person must check it.
   */
  private async aggregate(client:PoolClient,row:ExecutionRow,accountId:string,onePerson:OnePersonRead) {const results=await client.query<{id:string}>(`select id::text from lab.results where execution_id=$1`,[row.id]);return {id:row.id,accessionId:row.accession_id,specimenId:row.specimen_id,requestedTestId:row.requested_test_id,
   test:{codeSystem:row.test_code_system,code:row.test_code,name:row.test_name},patientId:row.patient_id,facilityId:row.facility_id,status:row.status,
   method:row.method,startedAt:row.started_at,completedAt:row.completed_at,version:Number(row.row_version),onePersonLab:await onePerson(),result:results.rows[0]?await this.resultAggregate(client,results.rows[0].id,accountId,onePerson):null};}
- /** The member's facility's One-person lab switch (0179), read at most once for the request that holds this reader. */
+ /** The member's facility's One-person lab switch (0181), read at most once for the request that holds this reader. */
  private onePersonReader(client:PoolClient):OnePersonRead {let read:Promise<boolean>|undefined;
   return ()=>read??=client.query<{enabled:boolean|null}>(`select lab.one_person_lab_enabled() as enabled`).then(result=>result.rows[0]?.enabled===true);}
  /**
@@ -304,7 +304,7 @@ export class LabExecutionsService {
   * revision's author and the session's account), so the website need not offer a check that Lab refuses; the author's
   * id is never answered.
   *
-  * Owner decision 33.3 (migration 0179): onePersonLab is the member's own facility's One-person lab switch, read through
+  * Owner decision 33.3 (migration 0181): onePersonLab is the member's own facility's One-person lab switch, read through
   * `onePerson` (once a request, see onePersonReader); each revision also says whether it was checked by the person who
   * entered it (`checkedBySamePerson`, null until checked) and that self-check's typed reason (`selfCheckReason`, else
   * null). The released-only reads pass no reader and never read the switch, and releasedView drops the reason.
@@ -328,7 +328,7 @@ export class LabExecutionsService {
   * result's current version is newer than the latest released one and not marked entered in error (a correction or
   * amendment entered after the release, checked or not), so the clinician knows the result shown is being corrected.
   *
-  * Owner decision 33.3 (migration 0179): each released revision keeps `enteredByYou` and says whether it was checked by
+  * Owner decision 33.3 (migration 0181): each released revision keeps `enteredByYou` and says whether it was checked by
   * the person who entered it (`checkedBySamePerson`), never that self-check's typed reason (`selfCheckReason` is left
   * out), and the view carries no One-person lab switch.
   */

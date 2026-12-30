@@ -55,7 +55,7 @@ const withdrawn = { event_id: 'e2', event_no: '2', state: 'withdrawn', occurred_
   finished_visit: true, replayed: false, record_patient_id: PATIENT };
 
 describe('Marking a result as discussed with the patient', () => {
-  it('calls the 0180 command with the patient, result, version, key and a stable digest, and audits ids only', async () => {
+  it('calls the 0182 command with the patient, result, version, key and a stable digest, and audits ids only', async () => {
     const s = setup([recorded]);
     const answer = await s.service.record(staffRequest(), PATIENT, RESULT, { resultVersion: 2 }, KEY);
     expect(answer).toEqual({ resultId: RESULT, resultVersion: 2, state: 'discussed', eventNo: 1,
@@ -82,8 +82,8 @@ describe('Marking a result as discussed with the patient', () => {
       .toMatchObject({ replayed: true, visibleToPatient: false, state: 'discussed' });
   });
 
-  // The performing facility's own result of an order another facility routed to it (0180, D-F): that facility holds the visit.
-  it('answers visibleToPatient null, never false, when 0180 does not know the visit, and audits finishedVisit null', async () => {
+  // The performing facility's own result of an order another facility routed to it (0182, D-F): that facility holds the visit.
+  it('answers visibleToPatient null, never false, when 0182 does not know the visit, and audits finishedVisit null', async () => {
     for (const replayed of [false, true]) {
       const s = setup([{ ...recorded, finished_visit: null, replayed }]);
       await expect(s.service.record(staffRequest(), PATIENT, RESULT, { resultVersion: 1 }, KEY)).resolves
@@ -126,7 +126,7 @@ describe('Marking a result as discussed with the patient', () => {
   it('refuses a repeated request whose version was entered in error since, never answering the mark again', async () => {
     const s = setup([recorded]);
     await expect(s.service.record(staffRequest(), PATIENT, RESULT, { resultVersion: 1 }, KEY)).resolves.toMatchObject({ state: 'discussed' });
-    // 0180 refuses the same key and body from then on, as it refuses a first mark.
+    // 0182 refuses the same key and body from then on, as it refuses a first mark.
     s.query.mockRejectedValueOnce(Object.assign(new Error('RESULT_ENTERED_IN_ERROR'), { code: 'P0001' }));
     await expect(s.service.record(staffRequest(), PATIENT, RESULT, { resultVersion: 1 }, KEY))
       .rejects.toMatchObject({ status: 409, code: 'RESULT_ENTERED_IN_ERROR', message: 'This result was entered in error' });
@@ -177,7 +177,7 @@ describe('Withdrawing the mark', () => {
     } finally { log.mockRestore(); warn.mockRestore(); err.mockRestore(); }
   });
 
-  it('answers visibleToPatient false also when 0180 does not know the visit, first sent or repeated', async () => {
+  it('answers visibleToPatient false also when 0182 does not know the visit, first sent or repeated', async () => {
     for (const replayed of [false, true]) {
       const s = setup([{ ...withdrawn, finished_visit: null, replayed }]);
       await expect(s.service.withdraw(staffRequest(), PATIENT, RESULT, input, KEY)).resolves
@@ -226,7 +226,7 @@ describe('Listing the results a clinician may mark', () => {
     const s = setup(rows);
     const { results, nextCursor } = await s.service.list(staffRequest(), PATIENT);
     expect(nextCursor).toBeNull();
-    // First, for its transaction only, no compiling of the plan. Then the first page: no cursor, and 201, the page's read of 200 with the one more that says more follow (0180's most).
+    // First, for its transaction only, no compiling of the plan. Then the first page: no cursor, and 201, the page's read of 200 with the one more that says more follow (0182's most).
     expect(s.query.mock.calls[0]).toEqual([PATIENT_LAB_JIT_OFF]);
     expect(s.query.mock.calls[1]).toEqual(['select * from lab.list_result_discussions($1,$2,$3)', [PATIENT, null, 201]]);
     expect(results.map(r => r.resultId)).toEqual(['r-hiv', 'r-k', 'r-psa']);
@@ -315,7 +315,7 @@ describe('Listing the results a clinician may mark', () => {
 
     it('pages on the release the last row showed, so a correction between pages repeats nothing (the re-review of 4 December)',
       async () => {
-        // The database's paging on 0180's key: newest release first (release time, then result id), after the key of the release
+        // The database's paging on 0182's key: newest release first (release time, then result id), after the key of the release
         // the cursor names. Releases never change; a correction is a new release of the same result.
         type Release = { release_id: string; result_id: string; at: number };
         const releases: Release[] = Array.from({ length: 6 }, (_, n) => ({ release_id: `rel-${n}`, result_id: `r-k-${n}`, at: 100 - n }));
@@ -582,7 +582,7 @@ describe('Listing the results a clinician may mark', () => {
     describe('a result reported back through an order route', () => {
       type Said = [text: string | null, unit: string | null, range: string | null];
       const ORDINARY: Said = ['Clear', 'g/L', 'Adult: 12-16; pregnancy: > 11'];
-      /** A routed row as 0180 answers it: `said` is what was reported back, oldest first, the last one shown. */
+      /** A routed row as 0182 answers it: `said` is what was reported back, oldest first, the last one shown. */
       const routed = (result_id: string, said: Said[], more: Record<string, unknown> = {}) => {
         const shown = said.at(-1)!, earlier = said.slice(0, -1);
         return { ...base, result_id, release_id: `rel-${result_id}`, result_version: String(said.length), test_code: '718-7',
@@ -667,7 +667,7 @@ describe('Listing the results a clinician may mark', () => {
   });
 
   /**
-   * Joined records (0175; 0180's D-C): the database answers the record each result is on. A held result of a record merged
+   * Joined records (0175; 0182's D-C): the database answers the record each result is on. A held result of a record merged
    * into the patient's is offered like the patient's own; what the answer says of it, and what the audit names, is here
    * (that the database finds, marks and withdraws it, and what the undo of the merge does, is the suite's section E).
    */
@@ -760,8 +760,8 @@ describe('Listing the results a clinician may mark', () => {
     });
   });
 
-  describe('who wrote the latest event (0180\'s actor_kind)', () => {
-    const UNDO_WORDS = 'Withdrawn by the owner-signed undo of 0180';
+  describe('who wrote the latest event (0182\'s actor_kind)', () => {
+    const UNDO_WORDS = 'Withdrawn by the owner-signed undo of 0182';
     const hiv = { ...base, result_id: 'r-hiv', test_code: '75622-1', test_name: 'HIV 1+2 Ab/Ag', abnormal_flag: 'normal' };
     const listed = async (row: Record<string, unknown>) => {
       const s = setup([{ ...hiv, ...row }]);
@@ -784,7 +784,7 @@ describe('Listing the results a clinician may mark', () => {
         byMembershipId: 'membership-b', bySystem: null, reasonCode: 'wrong_patient' });
     });
 
-    it('shows no discussion for a row 0180\'s actor CHECK refuses, so the result is never shown as visible on it', async () => {
+    it('shows no discussion for a row 0182\'s actor CHECK refuses, so the result is never shown as visible on it', async () => {
       const at = '2026-12-01T09:00:00Z';
       for (const row of [
         // A system row that is a mark, or has another reason code; one that names a member; a staff row with no member.
@@ -856,7 +856,7 @@ describe('resultDiscussionProblem', () => {
   });
 });
 
-describe('The withdrawal reason codes (0180 D-D)', () => {
+describe('The withdrawal reason codes (0182 D-D)', () => {
   it('are @hid/api-client\'s, in the same order', () => {
     expect([...WITHDRAWAL_REASON_CODES]).toEqual([...LAB_RESULT_DISCUSSION_REASON_CODES]);
     expect([...WITHDRAWAL_REASON_CODES]).toEqual(['marked_in_error', 'not_yet_discussed', 'wrong_patient', 'other']);
@@ -907,7 +907,7 @@ describe('Request bodies (whitelist, forbidNonWhitelisted)', () => {
   });
 });
 
-describe('A withdrawal reason counts characters (code points), as 0180 does (the clinical owner\'s call S4)', () => {
+describe('A withdrawal reason counts characters (code points), as 0182 does (the clinical owner\'s call S4)', () => {
   // U+1F9EA (test tube) is outside the Basic Multilingual Plane: two UTF-16 units, one character to the database.
   const TUBE = '\u{1F9EA}';
   const check = async (reason: string) => (await validate(plainToInstance(WithdrawResultDiscussionDto,
