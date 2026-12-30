@@ -125,10 +125,11 @@ export class LabAccessionsService {
         ? `status='collected',collected_at=$5,collected_by=$6,collected_by_membership_id=$7,collection_notes=$8`
         : operation==='receive'
           ? `status='received',received_at=$5,received_by=$6,received_by_membership_id=$7,receipt_condition=$8`
-          : `status='rejected',rejected_at=clock_timestamp(),rejected_by=$6,rejected_by_membership_id=$7,rejection_reason=$8`;
+          // The database takes the time of a rejection itself. A value the statement doesn't name is refused by PostgreSQL.
+          : `status='rejected',rejected_at=clock_timestamp(),rejected_by=$5,rejected_by_membership_id=$6,rejection_reason=$7`;
       const values=operation==='collect'?[specimenId,accessionId,context.facilityId,expectedVersion,payload.collectedAt,context.actor.accountId,context.membershipId,payload.notes]
         : operation==='receive'?[specimenId,accessionId,context.facilityId,expectedVersion,payload.receivedAt,context.actor.accountId,context.membershipId,payload.condition]
-          : [specimenId,accessionId,context.facilityId,expectedVersion,null,context.actor.accountId,context.membershipId,payload.reason];
+          : [specimenId,accessionId,context.facilityId,expectedVersion,context.actor.accountId,context.membershipId,payload.reason];
       const result=await client.query<SpecimenRow>(`update lab.specimens set ${set},row_version=row_version+1
         where id=$1 and accession_id=$2 and facility_id=$3 and row_version=$4 returning ${SPECIMEN_COLUMNS}`,values)
         .catch((error:unknown) => { throw labPayBeforeRefusal(error) ?? error; });

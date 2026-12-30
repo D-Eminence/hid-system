@@ -79,6 +79,12 @@ export class PostgresIdentityProvider implements IdentityProvider {
     return (await client.query<{ record_kind: string }>(RECORD_KIND_SQL, [patientId])).rows[0]?.record_kind;
   }
 
+  /**
+   * Every Health ID is stored in capitals (patients_hid_code_check), so the
+   * column is compared as it is: PostgreSQL then does that first and asks the
+   * row rules about one patient. With a function around the column it asks
+   * them about every patient (health-id-lookup.integration.sql).
+   */
   async lookupExactHid(hid: string, context: DataAccessContext): Promise<IdentityPatient | null> {
     return this.database.withTransaction(context, async (client) => {
       const result = await client.query<PatientRow>(
@@ -86,7 +92,7 @@ export class PostgresIdentityProvider implements IdentityProvider {
                 patient_row.full_name, patient_row.dob::text, patient_row.gender, patient_row.row_version::text,
                 ${patientHasVerifiedNinSql('patient_row.id')} as nin_verified
            from identity.patients patient_row
-          where upper(patient_row.hid_code) = upper($1)
+          where patient_row.hid_code = upper($1)
             and patient_row.status = 'active'
           limit 1`,
         [hid],

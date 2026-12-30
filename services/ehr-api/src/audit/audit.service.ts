@@ -51,21 +51,37 @@ export interface AuditEventRow extends QueryResultRow {
 export class AuditService {
   constructor(private readonly database: DatabaseService) {}
 
+  /**
+   * One row, committed by itself. Its patientId is often only the id that the
+   * request named, which may be no patient. audit.events refuses such a row
+   * (23503 on events_patient_id_fkey), so it is written again with no
+   * patientId and the id in details.requestedPatientId: the request keeps its
+   * own answer (a 403, a 404) and its row, instead of a 503 and none (as
+   * lab-api's recordRequestedPatient). Any other failure refuses the request.
+   */
   async record(event: AuditEventInput): Promise<void> {
     this.assertActorFacility(event);
     try {
-      await this.database.query(
-        `insert into audit.events (
-           correlation_id, actor_type, actor_subject, actor_account_id,
-           actor_membership_id, organization_id, facility_id, patient_id, action,
-           resource_type, resource_id, outcome, purpose_of_use, source_ip,
-           user_agent, details, provenance, source_system
-         ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb, $17, $18)`,
-        this.values(event),
-      );
+      await this.insert(event).catch((error: unknown) => {
+        if (!event.patientId || !isUnknownPatient(error)) throw error;
+        return this.insert({ ...event, patientId: undefined,
+          details: { ...event.details, requestedPatientId: event.patientId } });
+      });
     } catch {
       throw new ServiceUnavailableException('Audit persistence is unavailable; request was denied');
     }
+  }
+
+  private async insert(event: AuditEventInput): Promise<void> {
+    await this.database.query(
+      `insert into audit.events (
+         correlation_id, actor_type, actor_subject, actor_account_id,
+         actor_membership_id, organization_id, facility_id, patient_id, action,
+         resource_type, resource_id, outcome, purpose_of_use, source_ip,
+         user_agent, details, provenance, source_system
+       ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb, $17, $18)`,
+      this.values(event),
+    );
   }
 
   async recordWithClient(client: PoolClient, event: AuditEventInput): Promise<void> {
@@ -174,4 +190,10 @@ function isDatabaseError(value: unknown): value is { code: string } {
     && value !== null
     && 'code' in value
     && typeof (value as { code?: unknown }).code === 'string';
+}
+
+/** audit.events refusing a row's patient_id as no patient (23503 on events_patient_id_fkey). */
+function isUnknownPatient(error: unknown): boolean {
+  return isDatabaseError(error) && error.code === '23503'
+    && (error as { constraint?: unknown }).constraint === 'events_patient_id_fkey';
 }

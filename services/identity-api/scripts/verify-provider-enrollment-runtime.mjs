@@ -712,8 +712,9 @@ try {
   const activated = await activate(`${enrollmentCookie}; hid_enrollment=synthetic-patient-enrollment`, password);
   assert.equal(activated.status, 200, `activation failed: ${JSON.stringify(activated.body)}`);
   assert.deepEqual(Object.keys(activated.body).sort(),
-    ['accountId', 'activated', 'actor', 'expiresAt', 'facilityId', 'organizationId']);
+    ['accountId', 'activated', 'actor', 'expiresAt', 'facilityId', 'organizationId', 'signedIn']);
   assert.equal(activated.body.activated, true);
+  assert.equal(activated.body.signedIn, true);
   assert.equal(activated.body.status, undefined, 'Activation answered an MFA status');
   const { organizationId, facilityId, accountId } = activated.body;
   assert.equal(activated.body.actor.accountId, accountId);
@@ -1392,9 +1393,27 @@ try {
   const realVerified = await verify({ challengeId: realStarted.body.challengeId,
     code: await codeFor(realStarted.body.challengeId) });
   assert.equal(realVerified.status, 200);
+  // Five wrong sign-ins with this email before it had an account lock it for
+  // 15 minutes. The activation still answers that the account is made, only
+  // without a session, and the administrator signs in as usual afterwards.
+  const signInReal = secret => http.post('/api/v1/auth/login').set('Origin', ehrOrigin).set('X-Forwarded-For', '198.51.100.36')
+    .send({ email: emailReal, password: secret, turnstileAction: 'staff-login',
+      turnstileToken: turnstile('staff-login', new URL(ehrOrigin).hostname) });
+  for (let attempt = 0; attempt < 5; attempt += 1) expectProblem(await signInReal('Wrong-Provider-Password-2026'), 401);
   const activatedReal = await activate(cookies(realVerified).find(value => value.startsWith('hid_provider_enrollment=')),
     password);
   assert.equal(activatedReal.status, 200, `the real company's activation failed: ${JSON.stringify(activatedReal.body)}`);
+  assert.deepEqual(Object.keys(activatedReal.body).sort(), ['accountId', 'activated', 'facilityId', 'organizationId', 'signedIn']);
+  assert.equal(activatedReal.body.signedIn, false);
+  assert.equal(activatedReal.headers['x-csrf-token'], undefined);
+  assert.deepEqual(setCookies(activatedReal).map(value => value.split('=')[0]), ['hid_provider_enrollment'],
+    'An activation without a session set a session cookie');
+  assert.equal(await count('select count(*)::int n from auth.sessions where account_id=$1', [activatedReal.body.accountId]), 0);
+  expectProblem(await signInReal(password), 401);
+  await owner.query(`update auth.login_attempts set window_started_at = window_started_at - interval '16 minutes',
+    locked_until = locked_until - interval '16 minutes' where locked_until > clock_timestamp()`);
+  assert.equal((await signInReal(password)).status, 200, 'The administrator could not sign in after the wait');
+  session.activation_while_locked = { status: 200, signedIn: false, sessionCookies: 0, signInAfterTheWait: 200 };
   assert.deepEqual((await owner.query(`select o.name, o.active, c.organization_id = o.id bound
       from identity.organizations o join identity.organization_cac_registrations c on c.cac_registration_number=$2
     where o.id=$1`, [activatedReal.body.organizationId, cacLapse])).rows,

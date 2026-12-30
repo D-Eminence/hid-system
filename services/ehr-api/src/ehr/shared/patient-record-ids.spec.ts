@@ -23,6 +23,7 @@ import { PrescriptionDispensingDetails } from '../prescriptions/prescription-dis
 import { PrescriptionsService } from '../prescriptions/prescriptions.service';
 import { LATEST_VITALS_SQL, VITAL_CORRECTIONS_SQL, VITAL_READ_SQL, VITALS_LIST_SQL, VitalsService } from '../vitals/vitals.service';
 import { correctionRecordSql } from './merged-record-correction';
+import { CHART_READABLE_SQL } from './chart-readable';
 import { EncounterStatus } from './clinical.dto';
 import { ClinicalRepository } from './clinical.repository';
 import { chartRecordIds, chartRecordSql, forgetPatientRecordLink, LINKED_RECORD_IDS_SQL, linkedSql, mergedReadDetails,
@@ -107,7 +108,8 @@ function fakeClient(answer: (sql: string, values: unknown[]) => unknown[] = () =
     calls.push({ sql, values });
     const answered = answer(sql, values);
     const rows = answered.length === 0 && sql === PATIENT_OWN_ALLERGIES_SQL
-      ? [{ allergies: null, updated_at: null, old_health_id: null, readable: true }] : answered;
+      ? [{ allergies: null, updated_at: null, old_health_id: null, readable: true }]
+      : sql === CHART_READABLE_SQL ? [{ allowed: true }] : answered;
     return { rows, rowCount: rows.length };
   }) };
   return { client: client as unknown as PoolClient & { query: jest.Mock }, calls };
@@ -229,10 +231,10 @@ describe('ID-8b: the helper and its fallback (shared/patient-record-ids.ts)', ()
       return calls.map(({ sql }) => sql);
     };
     // With an array the database reads and checks each of the patient's visits before it stops at the limit.
-    expect(await listed([])).toEqual([LINKED_RECORD_IDS_SQL, ownRecordOnly(ENCOUNTER_LIST_SQL)]);
-    expect(await listed([S])).toEqual([LINKED_RECORD_IDS_SQL, ENCOUNTER_LIST_SQL]);
+    expect(await listed([])).toEqual([LINKED_RECORD_IDS_SQL, ownRecordOnly(ENCOUNTER_LIST_SQL), CHART_READABLE_SQL]);
+    expect(await listed([S])).toEqual([LINKED_RECORD_IDS_SQL, ENCOUNTER_LIST_SQL, CHART_READABLE_SQL]);
     // Before 0175 there is nothing to ask.
-    expect(await listed([S], false)).toEqual([ownRecordOnly(ENCOUNTER_LIST_SQL)]);
+    expect(await listed([S], false)).toEqual([ownRecordOnly(ENCOUNTER_LIST_SQL), CHART_READABLE_SQL]);
   });
 
   it('audits viaMerge and the linked records only when a row came through the link', () => {

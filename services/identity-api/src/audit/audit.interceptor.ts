@@ -13,6 +13,9 @@ import { answeredProblem } from '../common/problem';
 import type { HidRequest } from '../common/request-context';
 import { AuditService } from './audit.service';
 
+/** A UUID as PostgreSQL's uuid type takes it, in its canonical form. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 @Injectable()
 export class AuditInterceptor implements NestInterceptor {
   private readonly logger = new Logger(AuditInterceptor.name);
@@ -98,9 +101,15 @@ export class AuditInterceptor implements NestInterceptor {
     );
   }
 
+  /**
+   * The path's :patientId, only when it is a UUID (a malformed id is not
+   * stored at all: the row's patient_id is a uuid, and 22P02 turned the
+   * route's 400 into a 503 with no row). A UUID that is no patient is written
+   * by AuditService.record with no patientId and the id in details.
+   */
   private patientId(request: HidRequest): string | undefined {
     const value = request.params?.patientId;
-    return typeof value === 'string' ? value : undefined;
+    return typeof value === 'string' && UUID.test(value) ? value : undefined;
   }
 
   private purpose(request: HidRequest): string | undefined {

@@ -11,6 +11,7 @@ import { WORK_ITEM_PROGRESS_BATCH_MAX_PATIENTS, WORK_ITEM_PROGRESS_MAX_IDS, Work
 import { PharmacyOwnWork } from './own-work-access';
 import { PharmacyRefills } from './prescription-refills';
 import { PharmacyWorkItemProgressController, progressVersions } from './work-item-progress.controller';
+import { PATIENT_READABLE_SQL } from './patient-readable';
 import { PROGRESS_BATCH_CHECK_BUDGET_MS, PROGRESS_BATCH_CHECK_CONCURRENCY, PharmacyWorkItemProgressService,
   WORK_ITEM_PROGRESS_QUERY } from './work-item-progress.service';
 
@@ -61,7 +62,8 @@ type Authorize = (patientId: string, scope: string, context: DataAccessContext, 
  * work-item-progress.spec.ts. Each transaction gets its own client, so a test
  * can tell which transaction an audit row went into.
  */
-function harness(rowsByPatient: Record<string, Row[]> = {}, own?: Own) {
+function harness(rowsByPatient: Record<string, Row[]> = {}, own?: Own,
+  readable: (patientId: string) => boolean = () => true) {
   const query = jest.fn(async (sql: string, values: unknown[] = []) => {
     if (sql === WORK_ITEM_PROGRESS_QUERY) {
       const [patientId, , asked] = values as [string, string, string[]];
@@ -91,7 +93,7 @@ function harness(rowsByPatient: Record<string, Row[]> = {}, own?: Own) {
           withdrawn_reason: withdrawn ? own?.reasons?.[item] ?? 'changed' : null };
       }) };
     }
-    return { rows: [] };
+    return { rows: sql === PATIENT_READABLE_SQL ? [{ allowed: readable(values[0] as string) }] : [] };
   });
   let opened = 0;
   const database = { withTransaction: jest.fn(async (_context: unknown, operation: (client: unknown) => unknown) => {
@@ -100,7 +102,9 @@ function harness(rowsByPatient: Record<string, Row[]> = {}, own?: Own) {
   }) };
   const identity = { authorize: jest.fn<Promise<unknown>, Parameters<Authorize>>(
     async (patientId) => ({ ...allowed, patientId })) };
-  const audit = { recordWithClient: jest.fn() };
+  // The denials before the read go through recordRequestedPatientWithClient (their patient may be none).
+  const recordWithClient = jest.fn();
+  const audit = { recordWithClient, recordRequestedPatientWithClient: jest.fn((...args: unknown[]) => recordWithClient(...args)) };
   const ownWork = own ? new PharmacyOwnWork(true) : undefined;
   const service = new PharmacyWorkItemProgressService(database as never, identity as never, audit as never, ownWork);
   return { service, query, database, identity, audit, ownWork };
@@ -489,6 +493,8 @@ describe('readBatch: each patient as by a call of its own', () => {
         { patientId: patient(2), outcome: 'denied', code: 'PHARMACY_ACCESS_DENIED' }]);
     expect(nobodyAllowed.database.withTransaction).toHaveBeenCalledTimes(1);
     expect(auditRows(nobodyAllowed.audit).map(({ args }) => args[4])).toEqual(['denied', 'denied']);
+    // A patient refused before the read may be none: only this method keeps the call and the other patients then.
+    expect(nobodyAllowed.audit.recordRequestedPatientWithClient).toHaveBeenCalledTimes(2);
     expect(progressCalls(nobodyAllowed.query)).toEqual([]);
     expect(states).not.toHaveBeenCalled();
 
@@ -505,6 +511,23 @@ describe('readBatch: each patient as by a call of its own', () => {
         { patientId: patient(2), outcome: 'unavailable', code: 'IDENTITY_SERVICE_UNAVAILABLE' }] });
     expect(nobodyChecked.database.withTransaction).not.toHaveBeenCalled();
     expect(nobodyChecked.audit.recordWithClient).not.toHaveBeenCalled();
+  });
+
+  it('answers a patient whose access ended after Identity\'s yes as denied, with one denied row, and the others as before', async () => {
+    const received = (n: number): Row => ({ work_item_id: work(n), source_ehr_prescription_id: rx(n),
+      accepted_at: new Date('2026-11-18T09:00:00Z'), dispensed_at: null, reversed_at: null });
+    const { service, database, audit } = harness(Object.fromEntries([1, 2, 3].map((n) => [patient(n), [received(n)]])),
+      undefined, (id) => id !== patient(2));
+    const answer = await service.readBatch(context, { patients: [1, 2, 3].map((n) => ({ patientId: patient(n),
+      sourceEhrPrescriptionIds: [rx(n)] })) });
+    // The third patient's items are the third patient's, although the second has none.
+    expect(answer.patients.map((entry) => ('code' in entry ? entry
+      : entry.items.map((item) => [item.sourceEhrPrescriptionId, item.status])))).toEqual([[[rx(1), 'received']],
+      { patientId: patient(2), outcome: 'denied', code: 'PHARMACY_ACCESS_DENIED' }, [[rx(3), 'received']]]);
+    expect(database.withTransaction).toHaveBeenCalledTimes(1);
+    expect(audit.recordWithClient.mock.calls.map((call) => [call[2], call[3].patientId, call[5]])).toEqual([
+      [ACTION, patient(1), undefined], [ACTION, patient(2), 'denied'], [ACTION, patient(3), undefined]]);
+    expect(audit.recordWithClient.mock.calls[1]![4]).toEqual({ requestedCount: 1, reason: 'row_policy', via: 'batch' });
   });
 
   it('A13 aborts the checks still running when the budget is up and starts none after it; the rest is still read',

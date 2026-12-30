@@ -17,13 +17,14 @@ import { OrderRouteReader, ROUTE_REPORTS_SQL } from '../order-routes/order-route
 import { PatientRecordsController } from '../patient-records/patient-records.controller';
 import { PrescriptionsController } from '../prescriptions/prescriptions.controller';
 import { STAFF_SOURCE_PERMISSIONS } from '../patient-records/staff-chat-scope.service';
+import { CHART_READABLE_SQL } from '../shared/chart-readable';
 import { ClinicalRepository } from '../shared/clinical.repository';
 import { ownRecordOnly, rememberPatientRecordLink } from '../shared/patient-record-ids';
 import { PatientVitalsController } from '../vitals/patient-vitals.controller';
 import { LATEST_VITALS_SQL } from '../vitals/vitals.service';
 import { ChartSummaryController } from './chart-summary.controller';
 import {
-  ACTIVE_PROBLEMS_SQL, CHART_LIMITS, CHART_READABLE_SQL, CHART_SECTION_PERMISSIONS, CHART_SECTIONS, CURRENT_MEDICATIONS_SQL,
+  ACTIVE_PROBLEMS_SQL, CHART_LIMITS, CHART_SECTION_PERMISSIONS, CHART_SECTIONS, CURRENT_MEDICATIONS_SQL,
   ChartSummaryService, EMERGENCY_VISITS_SQL, IMPORTED_PAPER_VISITS_SQL, IMPORTED_RECORDS_SQL, LAB_WAIT_MS, LEFT_OUT_MESSAGES,
   MERGED_RECORDS_SQL, NO_MERGED_RECORDS, OPEN_LAB_REQUESTS_SQL, RECENT_VISITS_SQL, RESULT_PAGE_LIMIT,
   RESULT_REQUESTS_IN_ERROR_SQL, RESULT_REQUESTS_SQL, ROUTE_READS_MS,
@@ -424,7 +425,12 @@ describe('EHR-C4 chart summary: consent', () => {
         authorization: { allowed: true, breakGlass: purpose === 'emergency' } });
       await expect(service.read(contextFor(permissions, purpose), patientId)).rejects.toMatchObject({ status: 403,
         code: 'CONSENT_REQUIRED', message: 'Active consent and facility membership are required' });
-      expect(queries).toEqual([{ sql: CHART_READABLE_SQL, values: [patientId, facilityId] }]);
+      // Asked once more in a transaction of its own, before it is refused (a grant that was replaced meanwhile).
+      const asked = { sql: CHART_READABLE_SQL, values: [patientId, facilityId] };
+      expect(queries).toEqual([asked, asked]);
+      expect(audit.record).toHaveBeenCalledTimes(1);
+      expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'ehr.chart-summary.read',
+        outcome: 'denied', patientId, details: expect.objectContaining({ reason: 'row_policy' }) }));
       for (const call of [audit.recordWithClient, identity.staffPatientProfile, lab.staffReleasedResults, progress.pharmacy,
         progress.lab]) expect(call).not.toHaveBeenCalled();
     }
@@ -1218,8 +1224,9 @@ describe('Chart summary: the lab request and visit that a result answers', () =>
       const { items, queries } = await read([named(1)], { ...inError, rows: { labRequests: [open] } });
       expect(items[0]).toMatchObject({ requestInError: true });
       expect(items[0]).not.toHaveProperty('labRequestId');
-      // The last of the chart's own reads.
-      expect(queries.at(-1)!.sql).toBe(ownRecordOnly(RESULT_REQUESTS_IN_ERROR_SQL));
+      // The last of the chart's own reads; then whether the access is still in force.
+      expect(queries.at(-1)!.sql).toBe(CHART_READABLE_SQL);
+      expect(queries.at(-2)!.sql).toBe(ownRecordOnly(RESULT_REQUESTS_IN_ERROR_SQL));
     });
 
     it('reads them by themselves, by their own status or their visit\'s, for the linked records too', async () => {

@@ -169,3 +169,14 @@ describe('PostgresIdentityProvider record kind (0145, ID-7)', () => {
     expect(query.mock.calls.some(([sql]) => sql.includes('patient_record_kind($1'))).toBe(false);
   });
 });
+
+describe('PostgresIdentityProvider: opening a patient by Health ID', () => {
+  it('compares the stored Health ID as it is, so the row rules are asked about one patient', async () => {
+    const { identity, query } = provider({ allowed: false });
+    await expect(identity.lookupExactHid('hid-abcdefgh', context)).resolves.toBeNull();
+    const [sql, values] = query.mock.calls[0]!;
+    expect(sql).toMatch(/where patient_row\.hid_code = upper\(\$1\)\s+and patient_row\.status = 'active'/);
+    expect(sql).not.toMatch(/upper\([a-z_.]*hid_code\)/);
+    expect(values).toEqual(['hid-abcdefgh']);
+  });
+});

@@ -19,6 +19,7 @@ import { OWN_WORK_PATIENT_CARDS_OFF, PharmacyOwnWorkPatientCards } from './own-w
 import { classifyBillingError } from './stock/billing-errors';
 import { billingFields, workItemBilling } from './stock/stock.service';
 import { OWN_WORK_OFF, PharmacyOwnWork, type OwnWorkState, type OwnWorkWithdrawnReason } from './own-work-access';
+import { patientReadable } from './patient-readable';
 import { workListSince } from './work-list-window';
 import { PRESCRIPTION_DETAILS_OFF, PharmacyPrescriptionDetails,
   type WorkItemDispensingDetails } from './prescription-dispensing-details';
@@ -1346,7 +1347,9 @@ export class PharmacyService {
   async listImports(context: DataAccessContext, query: ListImportedMedicationsQueryDto) {
     const limit = query.limit ?? IMPORT_PAGE_DEFAULT;
     await this.authorize(query.patientId, context, 'read_records');
-    return this.database.withTransaction(context, async (client) => {
+    const resource = { patientId: query.patientId, resourceType: 'pharmacy-imported-medication-evidence-collection',
+      resourceId: query.patientId };
+    const read = () => this.database.withTransaction(context, async (client) => {
       // ID-8b: through the chart's linked records where the database has 0175, else the chart patient alone.
       const rows = (await queryChartRecords<ImportRow>(client, PATIENT_IMPORTS_QUERY,
         [query.patientId, context.facilityId, query.cursor ?? null, limit + 1])).rows;
@@ -1354,13 +1357,19 @@ export class PharmacyService {
         || (Array.isArray(row.chart_record_ids) && row.chart_record_ids.includes(row.patient_id))))
         .slice(0, limit);
       const nextCursor = rows.length > limit && page.length === limit ? page[page.length - 1]!.id : null;
-      await this.audit.recordWithClient(client, context, 'pharmacy.import.list', {
-        patientId: query.patientId, resourceType: 'pharmacy-imported-medication-evidence-collection',
-        resourceId: query.patientId,
-      }, { returnedCount: page.length, importIds: page.map((row) => row.id), paged: Boolean(query.cursor),
+      if (!await patientReadable(client, query.patientId, context.facilityId)) return undefined;
+      await this.audit.recordWithClient(client, context, 'pharmacy.import.list', resource, { returnedCount: page.length,
+        importIds: page.map((row) => row.id), paged: Boolean(query.cursor),
         ...mergedReadDetails(page.map((row) => row.patient_id), query.patientId) });
       return { items: page.map((row) => this.projectImport(row)), nextCursor };
     });
+    // The access ended after Identity's yes: refused, never an empty list. Read once more first, because the patient may
+    // have replaced the grant meanwhile, and a new grant counts only in a transaction begun after it.
+    const list = await read() ?? await read();
+    if (list) return list;
+    await this.database.withTransaction(context, (client) => this.audit.recordWithClient(client, context,
+      'pharmacy.import.list', resource, { reason: 'row_policy' }, 'denied'));
+    throw new DomainProblem(403, 'PHARMACY_ACCESS_DENIED', 'Pharmacy access is not authorized');
   }
 
   private async authorize(patientId: string, context: DataAccessContext,

@@ -6,6 +6,7 @@ import { DomainProblem } from '../common/problem';
 import { offlineAuditDetails, type DataAccessContext } from '../common/request-context';
 import { DatabaseService } from '../database/database.service';
 import { IdentityApiService } from '../integrations/identity-api.service';
+import { chartReadable } from '../ehr/shared/chart-readable';
 import { chartRecordIds, chartRecordSql, mergedReadDetails } from '../ehr/shared/patient-record-ids';
 import type { StorageProvider } from '../storage/storage.types';
 import { STORAGE_PROVIDER } from '../storage/storage.types';
@@ -218,7 +219,7 @@ export class DocumentService {
   async list(patientId: string, encounterId: string, context: DataAccessContext) {
     const authorization = await this.identity.authorize(patientId, 'read_records', context.purposeOfUse, context);
     if (!authorization.allowed) throw new ForbiddenException('Patient read access is not authorized');
-    return this.database.withTransaction(context, async (client) => {
+    const read = () => this.database.withTransaction(context, async (client) => {
       // ehr.documents_effective counts only scans bound to the document's
       // version and SHA-256, as download and OCR do; the media type is the one
       // the scan detected (owner decision D3) once there is one.
@@ -227,11 +228,19 @@ export class DocumentService {
       const uploadedBy = ownUploadsOnly(context, FULL_DOCUMENT_READ) ? context.actor.accountId : null;
       const result = await client.query<{ patientId: string }>(chartRecordSql(client, DOCUMENT_LIST_SQL),
         [patientId, encounterId, context.facilityId, uploadedBy]);
+      // The access can end after Identity's yes, and the row policy then hides every document.
+      if (!await chartReadable(client, patientId, context.facilityId)) return undefined;
       const event = this.auditEvent(context, 'ehr.document.list', 'success', patientId, encounterId);
       await this.audit.recordWithClient(client, { ...event,
         details: { ...event.details, ...mergedReadDetails(result.rows, patientId) } });
       return { items: result.rows };
     });
+    // Read once more before it is refused, as ClinicalRepository.run: the patient may have replaced the grant meanwhile.
+    const list = await read() ?? await read();
+    if (list) return list;
+    const refused = this.auditEvent(context, 'ehr.document.list', 'denied', patientId, encounterId);
+    await this.audit.record({ ...refused, details: { ...refused.details, reason: 'row_policy' } });
+    throw new ForbiddenException('Patient read access is not authorized');
   }
 
   async getOcrSource(documentId: string, context: DataAccessContext) {

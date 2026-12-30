@@ -1,8 +1,7 @@
 import { Body, Controller, Get, HttpCode, Post, Req, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { AuthService } from '../auth/auth.service';
-import type { LoginDto } from '../auth/dto/login.dto';
-import { setSessionCookies } from '../auth/session-cookies';
+import { sessionInAnswer, signInAfterSignUp } from '../auth/sign-in-after-sign-up';
 import { TurnstileService } from '../auth/turnstile.service';
 import { AccountOnlyAllowed, AuditAction, AuditFailuresOnly, FacilityOptional, NoAudit, Public } from '../common/decorators';
 import { assertAccountless, assertAllowedOrigin, singleCookie } from '../common/public-flow-guards';
@@ -87,7 +86,8 @@ export class OutreachOrganiserController {
    * in as a staff sign-in does: the session cookies and the x-csrf-token
    * header. The new organisation is shown as "Unverified organiser" (Health
    * ID does not verify groups) and its campaigns can go live at once (owner
-   * decision Q38).
+   * decision Q38). If the sign-in can't be completed the group is made all the
+   * same: `signedIn: false`, no actor, and they sign in as usual.
    */
   @Post('activate')
   @HttpCode(200)
@@ -98,14 +98,8 @@ export class OutreachOrganiserController {
     this.assertAccountless(request);
     const activated = await this.organisers.activate(singleCookie(request, OUTREACH_SIGNUP_COOKIE), input,
       request.correlationId);
-    const result = await this.auth.login(
-      { email: activated.email, password: input.password } as LoginDto,
-      { correlationId: request.correlationId, sourceIp: request.ip, userAgent: request.header('user-agent'),
-        origin: request.header('origin') },
-      'staff',
-    );
-    setSessionCookies(response, result, this.environment);
-    response.setHeader('x-csrf-token', result.csrfToken);
+    const session = await signInAfterSignUp(this.auth, { email: activated.email, password: input.password },
+      request, response, this.environment, activated.replayed);
     response.clearCookie(OUTREACH_SIGNUP_COOKIE, {
       secure: this.environment.AUTH_COOKIE_SECURE, sameSite: 'strict', httpOnly: true, path: OUTREACH_SIGNUP_COOKIE_PATH,
     });
@@ -116,8 +110,7 @@ export class OutreachOrganiserController {
       accountId: activated.accountId,
       organiserStatus: 'active' as const,
       label: 'Unverified organiser' as const,
-      actor: result.actor,
-      expiresAt: result.expiresAt.toISOString(),
+      ...sessionInAnswer(session),
     };
   }
 

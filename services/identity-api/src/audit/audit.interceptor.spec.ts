@@ -22,10 +22,10 @@ class Routes {
 
 const answer = { healthId: 'HID-QQ7RR6', claimCode: 'K7MP2QXW', claimExpiresAt: '2027-05-13T08:00:00.000Z' };
 
-function executionContext(handler: () => unknown): ExecutionContext {
+function executionContext(handler: () => unknown, params: Record<string, string> = {}): ExecutionContext {
   const request = { method: 'POST', correlationId: 'audit-interceptor-test', facilityId: 'f', route: { path: '/x' },
     actor: { subject: 'staff:v', accountId: 'a', kind: 'staff', facility: { membershipId: 'm' } },
-    header: () => undefined, query: {}, params: {} };
+    header: () => undefined, query: {}, params };
   return {
     getHandler: () => handler, getClass: () => Routes,
     switchToHttp: () => ({ getRequest: () => request, getResponse: () => ({ statusCode: 201 }) }),
@@ -70,6 +70,15 @@ describe('AuditInterceptor post-success audit', () => {
       .rejects.toBeInstanceOf(ServiceUnavailableException);
     expect(audit.record.mock.calls.map(([event]) => event.outcome)).toEqual(['success', 'failure']);
     expect(logged).not.toHaveBeenCalled();
+  });
+
+  it('names the path\'s patient only when it is a UUID: another id refused the row, and the 400 became a 503', async () => {
+    audit.record.mockResolvedValue(undefined);
+    const patientId = '123E4567-e89b-42d3-a456-426614176002';
+    for (const id of [patientId, 'p', '', `${patientId} `, 'undefined', patientId.slice(1)]) {
+      await firstValueFrom(interceptor.intercept(executionContext(Routes.prototype.required, { patientId: id }), next));
+    }
+    expect(audit.record.mock.calls.map(([row]) => row.patientId)).toEqual([patientId, ...Array(5).fill(undefined)]);
   });
 
   it('only create-unclaimed is marked among the outreach Health ID routes, and only at the method', () => {

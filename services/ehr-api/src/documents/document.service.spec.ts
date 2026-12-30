@@ -1,6 +1,7 @@
 import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import type { DataAccessContext } from '../common/request-context';
 import { DomainProblem, ProblemDetailsFilter } from '../common/problem';
+import { CHART_READABLE_SQL } from '../ehr/shared/chart-readable';
 import { DocumentService } from './document.service';
 
 const documentId = '123e4567-e89b-42d3-a456-426614174010';
@@ -402,7 +403,8 @@ describe('DocumentService: the document scanner', () => {
 
 describe('DocumentService: downstream uses the detected media type (owner decision D3)', () => {
   // A JPEG uploaded as image/png, scanned clean with detectedMediaType image/jpeg.
-  function cleanHarness(overrides: Record<string, unknown> = {}) {
+  function cleanHarness(overrides: Record<string, unknown> = {}, readable: boolean[] = [true]) {
+    let asked = 0;
     const row = {
       id: documentId, patient_id: patientId, facility_id: facilityId, created_by: uploaderAccountId,
       storage_bucket: 'synthetic-bucket', storage_key: 'clinical/objects/synthetic', object_version_id: objectVersionId,
@@ -413,6 +415,7 @@ describe('DocumentService: downstream uses the detected media type (owner decisi
     const issued: string[] = [];
     const client = { query: jest.fn(async (sql: string) => {
       issued.push(sql);
+      if (sql === CHART_READABLE_SQL) return { rows: [{ allowed: readable[Math.min(asked++, readable.length - 1)] }], rowCount: 1 };
       return /from ehr\.documents_effective/.test(sql) ? { rows: [row], rowCount: 1 } : { rows: [], rowCount: 0 };
     }) };
     const database = { withTransaction: jest.fn(async (_c: unknown, operation: (value: typeof client) => unknown) =>
@@ -421,7 +424,7 @@ describe('DocumentService: downstream uses the detected media type (owner decisi
     const audit = { record: jest.fn().mockResolvedValue(undefined), recordWithClient: jest.fn().mockResolvedValue(undefined) };
     const storage = { createDownload: jest.fn().mockResolvedValue({ url: 'https://s3.example/signed', expiresInSeconds: 60 }) };
     const service = new DocumentService(database as never, identity as never, audit as never, storage as never);
-    return { service, storage, issued, identity, audit };
+    return { service, storage, issued, identity, audit, database };
   }
 
   it('signs the download as the detected type, inline, under a name with its extension', async () => {
@@ -444,6 +447,21 @@ describe('DocumentService: downstream uses the detected media type (owner decisi
     const pending = cleanHarness({ detected_media_type: null, scan_status: null, status: 'uploaded' });
     await expect(pending.service.getOcrSource(documentId, uploader)).resolves
       .toMatchObject({ mediaType: null, scanStatus: 'pending' });
+  });
+
+  it('refuses a list whose access ended after Identity\'s yes, with one denied row, never an empty list', async () => {
+    const encounterId = '123e4567-e89b-42d3-a456-426614174099';
+    const refused = cleanHarness({}, [false]);
+    await expect(refused.service.list(patientId, encounterId, uploader)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(refused.database.withTransaction).toHaveBeenCalledTimes(2);
+    const rows = [...refused.audit.record.mock.calls, ...refused.audit.recordWithClient.mock.calls.map((call) => [call[1]])];
+    expect(rows.map(([row]) => [row.patientId, row.outcome, row.details.reason])).toEqual([[patientId, 'denied', 'row_policy']]);
+    // Asked after the list, both times: a list that lost its rows on the way is refused too.
+    expect(refused.issued.map((sql) => (sql === CHART_READABLE_SQL ? 'asked' : 'listed'))).toEqual(['listed', 'asked', 'listed', 'asked']);
+    // The patient replaced the grant: the second read, in a transaction of its own, answers.
+    const replaced = cleanHarness({}, [false, true]);
+    await expect(replaced.service.list(patientId, encounterId, uploader)).resolves.toBeDefined();
+    expect(replaced.audit.record.mock.calls.filter(([row]) => row.outcome === 'denied')).toEqual([]);
   });
 
   it('lists from ehr.documents_effective, the detected type first', async () => {

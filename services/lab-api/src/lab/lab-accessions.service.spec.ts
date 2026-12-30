@@ -78,6 +78,28 @@ describe('LabAccessionsService',()=>{
     expect(queries.some((q)=>q.includes('insert into lab.outbox_events'))).toBe(true);
   });
 
+  // PostgreSQL refuses a statement with a value whose parameter it doesn't name (42P18), as a rejection's once had.
+  it.each([
+    ['collect',{expectedVersion:1,collectedAt:'2026-08-10T10:00:00Z',notes:'Left arm'}],
+    ['receive',{expectedVersion:1,receivedAt:'2026-08-10T10:30:00Z',condition:'Good'}],
+    ['reject',{expectedVersion:1,reason:'Haemolysed'}],
+  ] as const)('sends no value that the statement of %s does not name, and none too few',async(command,input)=>{
+    const updates:Array<{sql:string;values:unknown[]}>=[];
+    const {service}=harness(async(sql,values)=>{
+      if(sql.includes('update lab.specimens')) { updates.push({sql,values:values??[]}); return {rows:[{...specimen,row_version:'2'}]}; }
+      if(sql.includes('select')&&sql.includes('from lab.specimens')) return {rows:[specimen]};
+      if(sql.includes('specimen_command_idempotency')&&sql.includes('select')) return {rows:[]};
+      return {rows:[],rowCount:1};
+    });
+    await (service[command] as (...given:unknown[])=>Promise<unknown>).call(service,context,accessionId,specimenId,input,'specimen-command-key-0002');
+    expect(updates).toHaveLength(1);
+    const {sql,values}=updates[0]!;
+    const named=[...new Set([...sql.matchAll(/\$(\d+)/g)].map((match)=>Number(match[1])))].sort((a,b)=>a-b);
+    expect(named).toEqual(values.map((_value,index)=>index+1));
+    expect(sql).toContain(`status='${command==='collect'?'collected':command==='receive'?'received':'rejected'}'`);
+    if(command==='reject') expect(values.slice(4)).toEqual([context.actor.accountId,context.membershipId,'Haemolysed']);
+  });
+
   it('denies absent permission and break-glass mutation before persistence',async()=>{
     const noPermission={...context,actor:{...context.actor,permissions:[]}};
     const first=harness(async()=>({rows:[]}));

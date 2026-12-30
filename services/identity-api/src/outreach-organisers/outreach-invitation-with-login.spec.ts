@@ -78,7 +78,7 @@ function harness() {
 describe('POST identity/outreach-invitations/accept/with-login', () => {
   it('checks the person, the network and the password, then accepts as that account, then opens an ordinary session', async () => {
     const h = harness();
-    await expect(h.send()).resolves.toEqual({ ...accepted, actor, expiresAt: new Date(1).toISOString() });
+    await expect(h.send()).resolves.toEqual({ ...accepted, signedIn: true, actor, expiresAt: new Date(1).toISOString() });
     expect(h.steps).toEqual(['turnstile', 'network', 'password', 'accept', 'session', 'audit']);
     expect(h.turnstile.verify).toHaveBeenCalledWith({ token: 'opaque-proof', action: 'outreach-invitation', origin: ORIGIN,
       remoteIp: '203.0.113.10' });

@@ -8,6 +8,7 @@ import { DatabaseService } from '../database/database.service';
 import { IdentityService } from '../identity/identity.service';
 import type { WorkItemProgressBatchDto, WorkItemProgressDto } from './dto/work-item-progress.dto';
 import { OWN_WORK_OFF, PharmacyOwnWork, type OwnWorkState } from './own-work-access';
+import { patientReadable } from './patient-readable';
 import { PharmacyRefills, REFILLS_OFF } from './prescription-refills';
 
 /**
@@ -182,7 +183,7 @@ export type PharmacyProgressBatchEntry = { patientId: string; outcome: 'answered
 
 /** One patient's check in the batch. */
 type Verdict = { outcome: 'answered'; breakGlass: boolean }
-  | { outcome: 'denied'; code: string; reason: 'identity_refusal' | 'identity_authorization' }
+  | { outcome: 'denied'; code: string; reason: 'identity_refusal' | 'identity_authorization' | 'row_policy' }
   | { outcome: 'unavailable'; code: string };
 
 /** Not checked before the budget ran out, or aborted by it. */
@@ -223,8 +224,8 @@ export class PharmacyWorkItemProgressService {
     // read_records, which is all this asks for. request.method here is the
     // POST of the internal ehr-api call, never the clinician's.
     const readContext: DataAccessContext = { ...context, requestMethod: 'GET' };
-    const denied = (reason: string) => this.database.withTransaction(context, (client) => this.audit.recordWithClient(
-      client, context, 'pharmacy.work-item.progress.read', { patientId: input.patientId,
+    const denied = (reason: string) => this.database.withTransaction(context, (client) => this.audit
+      .recordRequestedPatientWithClient(client, context, 'pharmacy.work-item.progress.read', { patientId: input.patientId,
         resourceType: 'pharmacy-work-item-collection', resourceId: context.facilityId },
       { requestedCount: input.sourceEhrPrescriptionIds.length, reason }, 'denied'));
     let decision: Awaited<ReturnType<IdentityService['authorize']>>;
@@ -239,22 +240,29 @@ export class PharmacyWorkItemProgressService {
       await denied('identity_authorization');
       throw new DomainProblem(403, 'PHARMACY_ACCESS_DENIED', 'Pharmacy access is not authorized');
     }
-    return this.database.withTransaction(context, async (client) => {
+    const read = () => this.database.withTransaction(context, async (client) => {
       // ID-8b: through the chart's linked records where the database has 0175, else the chart patient alone; a
       // read that reached a linked record adds viaMerge and the linked ids to its row, which names the chart patient.
       const rows = (await queryChartRecords<ProgressRow>(client, WORK_ITEM_PROGRESS_QUERY,
         [input.patientId, context.facilityId, input.sourceEhrPrescriptionIds])).rows;
+      // 0133: whether each item was withdrawn before it was dispensed, and why (no flag when it cannot be read);
+      // ORD-4: in the same reader statement, its pharmacist's acceptance (none when it cannot be read).
+      const states = await this.ownWork.states(client, rows.map((row) => row.work_item_id), context.correlationId, 'flag');
+      if (!await patientReadable(client, input.patientId, context.facilityId)) return undefined;
       await this.audit.recordWithClient(client, context, 'pharmacy.work-item.progress.read', {
         patientId: input.patientId, resourceType: 'pharmacy-work-item-collection', resourceId: context.facilityId,
       }, { requestedCount: input.sourceEhrPrescriptionIds.length, foundCount: rows.length,
         workItemIds: rows.map((row) => row.work_item_id), breakGlass: decision.breakGlass,
         ...mergedReadDetails(rows.map((row) => row.patient_id), input.patientId) });
-      // 0133: whether each item was withdrawn before it was dispensed, and why (no flag when it cannot be read);
-      // ORD-4: in the same reader statement, its pharmacist's acceptance (none when it cannot be read).
-      const states = await this.ownWork.states(client, rows.map((row) => row.work_item_id), context.correlationId, 'flag');
       return { items: progressItems(input.sourceEhrPrescriptionIds, rows, states, current, accepted,
         this.refills.enabled) };
     });
+    // The access ended after Identity's yes: refused, never 'not_received'. Read once more first, because the patient may
+    // have replaced the grant meanwhile, and a new grant counts only in a transaction begun after it.
+    const answer = await read() ?? await read();
+    if (answer) return answer;
+    await denied('row_policy');
+    throw new DomainProblem(403, 'PHARMACY_ACCESS_DENIED', 'Pharmacy access is not authorized');
   }
 
   /**
@@ -288,7 +296,8 @@ export class PharmacyWorkItemProgressService {
     if (denied.length > 0) {
       await this.database.withTransaction(context, async (client) => {
         for (const { entry, reason } of denied) {
-          await this.audit.recordWithClient(client, context, 'pharmacy.work-item.progress.read', resource(entry.patientId),
+          await this.audit.recordRequestedPatientWithClient(client, context, 'pharmacy.work-item.progress.read',
+            resource(entry.patientId),
             { requestedCount: entry.sourceEhrPrescriptionIds.length, reason, via: 'batch' }, 'denied');
         }
       });
@@ -299,29 +308,45 @@ export class PharmacyWorkItemProgressService {
     });
     const answered = new Map<number, PharmacyProgressItem[]>();
     if (allowed.length > 0) {
-      const items = await this.database.withTransaction(context, async (client) => {
-        const found: Array<{ entry: WorkItemProgressDto; rows: ProgressRow[] }> = [];
-        for (const { entry, breakGlass } of allowed) {
+      const read = await this.database.withTransaction(context, async (client) => {
+        const found: Array<(typeof allowed)[number] & { rows: ProgressRow[] }> = [];
+        for (const patient of allowed) {
+          const { entry } = patient;
           // Today's statement, bound to this patient and this patient's ids
           // only: no id reaches a statement bound to another patient (ID-8b:
           // the patient's chart, its own and its linked records, as read()).
           const rows = (await queryChartRecords<ProgressRow>(client, WORK_ITEM_PROGRESS_QUERY,
             [entry.patientId, context.facilityId, entry.sourceEhrPrescriptionIds])).rows;
-          await this.audit.recordWithClient(client, context, 'pharmacy.work-item.progress.read', resource(entry.patientId),
-            { requestedCount: entry.sourceEhrPrescriptionIds.length, foundCount: rows.length,
-              workItemIds: rows.map((row) => row.work_item_id), breakGlass, via: 'batch',
-              ...mergedReadDetails(rows.map((row) => row.patient_id), entry.patientId) });
-          found.push({ entry, rows });
+          found.push({ ...patient, rows });
         }
         // 0133's and ORD-4's reader once for the whole call (at most 100 work
         // items, within one statement of the reader); each item keeps its own
         // state, so a patient's items are built from its own rows only.
         const states = await this.ownWork.states(client, found.flatMap(({ rows }) => rows.map((row) => row.work_item_id)),
           context.correlationId, 'flag');
-        return found.map(({ entry, rows }) =>
-          progressItems(entry.sourceEhrPrescriptionIds, rows, states, current, accepted, this.refills.enabled));
+        const answers: Array<{ index: number; items?: PharmacyProgressItem[] }> = [];
+        for (const { entry, index, breakGlass, rows } of found) {
+          if (!await patientReadable(client, entry.patientId, context.facilityId)) {
+            // This patient's access ended after Identity's yes: its entry and its row say denied, and no other changes.
+            answers.push({ index });
+            await this.audit.recordWithClient(client, context, 'pharmacy.work-item.progress.read',
+              resource(entry.patientId), { requestedCount: entry.sourceEhrPrescriptionIds.length, reason: 'row_policy',
+                via: 'batch' }, 'denied');
+            continue;
+          }
+          await this.audit.recordWithClient(client, context, 'pharmacy.work-item.progress.read', resource(entry.patientId),
+            { requestedCount: entry.sourceEhrPrescriptionIds.length, foundCount: rows.length,
+              workItemIds: rows.map((row) => row.work_item_id), breakGlass, via: 'batch',
+              ...mergedReadDetails(rows.map((row) => row.patient_id), entry.patientId) });
+          answers.push({ index,
+            items: progressItems(entry.sourceEhrPrescriptionIds, rows, states, current, accepted, this.refills.enabled) });
+        }
+        return answers;
       });
-      allowed.forEach(({ index }, position) => answered.set(index, items[position]!));
+      for (const { index, items } of read) {
+        if (items) answered.set(index, items);
+        else verdicts[index] = { outcome: 'denied', code: 'PHARMACY_ACCESS_DENIED', reason: 'row_policy' };
+      }
     }
     return { patients: patients.map((entry, index): PharmacyProgressBatchEntry => {
       const verdict = verdicts[index]!;

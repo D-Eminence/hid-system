@@ -2748,7 +2748,7 @@ try {
   const reportL1 = lateReports.items.find(item => item.routeId === routeL1.id);
   assert.deepEqual([reportL1.late, reportL1.endedKindBefore, reportL1.discoveredBy, reportL1.discoveredOn,
     reportL1.orderingSenderActive, reportL1.requiredActions, reportL1.reporterLateReportsLast30Days, reportL1.stateBefore,
-    reportL1.note], [true, 'support', 'patient', lagosDay(0), true, ['referred_to_dpo', 'ordering_facility_told'], 1, 'completed',
+    reportL1.note], [true, 'support', 'patient', bodyL1.discoveredOn, true, ['referred_to_dpo', 'ordering_facility_told'], 1, 'completed',
     lateNotes.labSupport]);
   assert(reportL1.flags.includes('late_correction'), JSON.stringify(reportL1.flags));
   const lateReview = (actions, version) => adminCall('POST', `/admin/wrong-patient-reports/${reportL1.reportId}/review`,
@@ -2992,8 +2992,8 @@ try {
   const bLateRows = await all(`select patient_id, details from audit.events where action = 'lab.order-route.wrong-patient-correction'
     and resource_id = $1 order by sequence_id`, [routeL1.id]);
   assert.deepEqual(bLateRows.map(row => [row.patient_id, row.details.replayed, row.details.late, row.details.endedKindBefore,
-    row.details.discoveredBy, row.details.discoveredOn]), [[patient.id, false, true, 'support', 'patient', lagosDay(0)],
-    [patient.id, true, true, 'support', 'patient', lagosDay(0)]]);
+    row.details.discoveredBy, row.details.discoveredOn]), [[patient.id, false, true, 'support', 'patient', bodyL1.discoveredOn],
+    [patient.id, true, true, 'support', 'patient', bodyL1.discoveredOn]]);
   const lookupRows = await all(`select action, patient_id, details from audit.events
     where action in ('lab.order-route.correctable', 'pharmacy.order-route.correctable') order by sequence_id`);
   assert(lookupRows.length >= 7 && lookupRows.every(row => row.patient_id === null && Array.isArray(row.details.routeIds)

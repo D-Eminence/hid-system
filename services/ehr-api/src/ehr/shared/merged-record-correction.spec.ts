@@ -6,6 +6,7 @@ import { DiagnosesService } from '../diagnoses/diagnoses.service';
 import { EncountersService } from '../encounters/encounters.service';
 import { LabRequestsService } from '../lab-requests/lab-requests.service';
 import { PrescriptionsService } from '../prescriptions/prescriptions.service';
+import { CHART_READABLE_SQL, CHART_WRITABLE_SQL } from './chart-readable';
 import { DiagnosisVerificationStatus, EncounterStatus, OrderStatus } from './clinical.dto';
 import { ClinicalRepository } from './clinical.repository';
 import { VISIT_FINISH_REASON } from './change-reason';
@@ -44,7 +45,8 @@ function fakeClient(answers: Answer[]) {
     calls.push({ sql, values });
     const found = answers.find(([pattern]) => pattern.test(sql));
     const rows = found ? found[1](values) : sql === PATIENT_OWN_ALLERGIES_SQL
-      ? [{ allergies: null, updated_at: null, old_health_id: null, readable: true }] : [];
+      ? [{ allergies: null, updated_at: null, old_health_id: null, readable: true }]
+      : [CHART_READABLE_SQL, CHART_WRITABLE_SQL].includes(sql) ? [{ allowed: true }] : [];
     return { rows, rowCount: rows.length };
   });
   return { client: { query } as unknown as PoolClient, calls };

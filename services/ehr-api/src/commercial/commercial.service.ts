@@ -64,7 +64,7 @@ export class CommercialService {
         const row = (await client.query<{ answer: Answer }>(call.sql, [...call.values])).rows[0];
         if (!row) throw billingProblem('BILLING_UNAVAILABLE');
         return row.answer;
-      });
+      }, { repeatWhenCancelled: true });
     } catch (error) {
       const failure = classifyBillingError(error);
       if (failure.refusal === null) {

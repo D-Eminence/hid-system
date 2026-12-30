@@ -11,9 +11,9 @@ class Routes {
   handler() { return undefined; }
 }
 
-function executionContext(): ExecutionContext {
+function executionContext(patientId = 'p'): ExecutionContext {
   const request = { method: 'GET', correlationId: 'audit-interceptor-test', facilityId: 'f',
-    route: { path: '/api/v1/patients/:patientId/notes' }, params: { patientId: 'p' },
+    route: { path: '/api/v1/patients/:patientId/notes' }, params: { patientId },
     actor: { subject: 'staff:v', accountId: 'a', kind: 'staff', facility: { membershipId: 'm' } },
     header: () => undefined, query: {} };
   return {
@@ -41,6 +41,15 @@ describe('AuditInterceptor failure rows', () => {
     expect(row.details).toEqual({ method: 'GET', route: '/api/v1/patients/:patientId/notes', status, code,
       durationMs: expect.any(Number) });
     expect(JSON.stringify(row.details)).not.toContain('Adaeze');
+  });
+
+  it('names the path\'s patient only when it is a UUID: another id refused the row, and the 400 became a 503', async () => {
+    const failing: CallHandler = { handle: () => throwError(() => new NotFoundException()) };
+    const patientId = '123E4567-e89b-42d3-a456-426614176002';
+    for (const id of [patientId, 'p', '', `${patientId} `, 'undefined', patientId.slice(1)]) {
+      await expect(firstValueFrom(interceptor.intercept(executionContext(id), failing))).rejects.toBeInstanceOf(NotFoundException);
+    }
+    expect(audit.record.mock.calls.map(([row]) => row.patientId)).toEqual([patientId, ...Array(5).fill(undefined)]);
   });
 
   it('answers with the same status and code as the ProblemDetailsFilter', () => {
