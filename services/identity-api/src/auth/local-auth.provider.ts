@@ -1,4 +1,4 @@
-import { createHmac, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import * as argon2 from 'argon2';
 import bcrypt from 'bcryptjs';
@@ -7,6 +7,11 @@ import { getEnvironment } from '../config/environment';
 import type { CredentialIdentity } from './auth.types';
 import { AccountSuspendedProblem } from './account-suspended';
 import { patientPhoneLookupValue } from '../identity/contact-lookup';
+import { accountLoginCounters } from './account-login-counters';
+import {
+  type LoginAttemptKeys, type LoginTryOutcome, LoginAttemptsService, loginCounterHmac, patientAccountCounter, RefusedLoginTry,
+} from './login-attempts.service';
+import { PasswordCheckQueue } from './password-check-queue';
 import { loginPrincipalKey, patientPrincipal } from './patient-principal';
 
 interface AccountRow {
@@ -46,17 +51,73 @@ export class LocalAuthProvider {
    */
   private readonly dummyBcryptHash = bcrypt.hash(randomBytes(32).toString('base64'), 10);
 
-  constructor(private readonly database: DatabaseService) {}
+  private readonly passwordChecks = new PasswordCheckQueue();
+
+  constructor(private readonly database: DatabaseService, private readonly attempts: LoginAttemptsService) {}
 
   async authenticate(principal: string, password: string,
     actorKind: 'staff' | 'patient' = 'staff', correlationId?: string): Promise<CredentialIdentity> {
-    // A patient signs in with an email, a Health ID or a phone number (owner
-    // decision of 2026-10-28); staff with an email only.
-    const patient = actorKind === 'patient' ? patientPrincipal(principal) : undefined;
+    // A name that is locked is refused here, before any lookup. A patient's
+    // own counter is looked at only after the password check (settle below),
+    // so that a try by a locked person takes as long as any other, and does
+    // not tell that two names belong to one person.
     if (await this.isLockedOut(principal, actorKind)) {
       throw new UnauthorizedException('Invalid credentials');
     }
+    const { account, accepted } = await this.passwordChecks.run(async (waited) => {
+      // Looked at again after a wait: tries sent together end here once the first of them have locked the name.
+      if (waited && await this.isLockedOut(principal, actorKind)) throw new UnauthorizedException('Invalid credentials');
+      return this.checkAndSettle(principal, password, actorKind, correlationId);
+    });
+    if (!account || !accepted) throw new RefusedLoginTry();
+    // Only now, with the password proved right: a suspended, blocked or
+    // disabled patient account is told so (403 ACCOUNT_SUSPENDED). Its hash
+    // is never upgraded and no session is issued. A workforce account (or a
+    // row without the flag) falls through to the uniform 401 below.
+    if (actorKind === 'patient' && account.workforce === false
+      && (SUSPENDED_STATUSES.has(account.status) || account.disabled_now === true)) {
+      throw new AccountSuspendedProblem(account.subject);
+    }
+    if (account.status !== 'active' || account.disabled_now === true) {
+      throw new UnauthorizedException('Invalid credentials');
+    }
 
+    const expectedRowVersion = Number(account.row_version);
+    const verifiedTokenVersion = Number(account.token_version);
+    if (!Number.isSafeInteger(expectedRowVersion) || expectedRowVersion < 1
+      || !Number.isSafeInteger(verifiedTokenVersion) || verifiedTokenVersion < 1) {
+      throw new UnauthorizedException('Invalid credentials');
+    }
+    const passwordUpgrade = account.password_algorithm === 'bcrypt_legacy'
+      ? {
+          hash: await argon2.hash(password, {
+            type: argon2.argon2id,
+            memoryCost: 65_536,
+            timeCost: 3,
+            parallelism: 1,
+          }),
+          expectedRowVersion,
+        }
+      : undefined;
+
+    return {
+      subject: account.subject,
+      accountId: account.id,
+      ...(account.email ? { email: account.email } : {}),
+      displayName: account.display_name,
+      facilities: [],
+      authenticationMethod: 'local',
+      ...(passwordUpgrade ? { passwordUpgrade } : {}),
+      verifiedAccount: { rowVersion: expectedRowVersion, tokenVersion: verifiedTokenVersion },
+    };
+  }
+
+  /** The account a name finds, and whether the password is its own and the try may go on (LoginAttemptsService.settle). */
+  private async checkAndSettle(principal: string, password: string, actorKind: 'staff' | 'patient',
+    correlationId: string | undefined): Promise<{ account: AccountRow | undefined; accepted: boolean }> {
+    // A patient signs in with an email, a Health ID or a phone number (owner
+    // decision of 2026-10-28); staff with an email only.
+    const patient = actorKind === 'patient' ? patientPrincipal(principal) : undefined;
     // A patient sign-in also finds a suspended account (any status but
     // 'deleted'; accounts_email_ci_uq allows one per email), so that, once the
     // password is proved right, it can say the account is suspended (owner
@@ -116,49 +177,16 @@ export class LocalAuthProvider {
     // which accounts still hold a hid-1.0 bcrypt hash (by email, Health ID or
     // phone) nor whether a refused password was right.
     const passwordValid = await this.verifyStoredPassword(password, account?.password_hash, account?.password_algorithm);
-    if (!account || !passwordValid) {
-      throw new UnauthorizedException('Invalid credentials');
-    }
-    // Only now, with the password proved right: a suspended, blocked or
-    // disabled patient account is told so (403 ACCOUNT_SUSPENDED). Its hash
-    // is never upgraded and no session is issued. A workforce account (or a
-    // row without the flag) falls through to the uniform 401 below.
-    if (actorKind === 'patient' && account.workforce === false
-      && (SUSPENDED_STATUSES.has(account.status) || account.disabled_now === true)) {
-      throw new AccountSuspendedProblem(account.subject);
-    }
-    if (account.status !== 'active' || account.disabled_now === true) {
-      throw new UnauthorizedException('Invalid credentials');
-    }
-
-    const expectedRowVersion = Number(account.row_version);
-    const verifiedTokenVersion = Number(account.token_version);
-    if (!Number.isSafeInteger(expectedRowVersion) || expectedRowVersion < 1
-      || !Number.isSafeInteger(verifiedTokenVersion) || verifiedTokenVersion < 1) {
-      throw new UnauthorizedException('Invalid credentials');
-    }
-    const passwordUpgrade = account.password_algorithm === 'bcrypt_legacy'
-      ? {
-          hash: await argon2.hash(password, {
-            type: argon2.argon2id,
-            memoryCost: 65_536,
-            timeCost: 3,
-            parallelism: 1,
-          }),
-          expectedRowVersion,
-        }
-      : undefined;
-
-    return {
-      subject: account.subject,
-      accountId: account.id,
-      ...(account.email ? { email: account.email } : {}),
-      displayName: account.display_name,
-      facilities: [],
-      authenticationMethod: 'local',
-      ...(passwordUpgrade ? { passwordUpgrade } : {}),
-      verifiedAccount: { rowVersion: expectedRowVersion, tokenVersion: verifiedTokenVersion },
-    };
+    // The try is decided and, when refused, counted under the lock of its
+    // counters: the name typed and, for a patient, the person, so that tries
+    // sent together, or by the person's other names, share the five. A name
+    // with no account has a stand-in for the person: the same work either way.
+    const person = account?.id ?? `none:${loginPrincipalKey(principal, actorKind)}`;
+    const outcome = await this.attempts.settle([
+      this.lockoutKey(principal, actorKind).principalHmac,
+      ...(patient ? [this.personHash(person)] : []),
+    ], passwordValid);
+    return { account, accepted: outcome === 'accepted' };
   }
 
   /**
@@ -166,7 +194,8 @@ export class LocalAuthProvider {
    * five wrong passwords in 15 minutes lock it for 15 minutes). A read only:
    * it never counts a try. SX-6's password change asks it before checking the
    * current password, so a locked person is told so (429) instead of the
-   * try counting again.
+   * try counting again. A try that passes it is still decided by
+   * LoginAttemptsService.settle once its password is checked.
    */
   async isLockedOut(principal: string, actorKind: 'staff' | 'patient' = 'staff'): Promise<boolean> {
     const key = this.lockoutKey(principal, actorKind);
@@ -179,10 +208,34 @@ export class LocalAuthProvider {
     return attempt.rows[0]?.locked === true;
   }
 
-  /** The auth.login_attempts key of a principal: what a sign-in's success clears, and SX-6's password change too. */
+  /** The auth.login_attempts key of a principal: what a sign-in's success clears. */
   lockoutKey(principal: string, actorKind: 'staff' | 'patient' = 'staff'): { principalHmac: string; pepperVersion: number } {
     return { principalHmac: this.principalHash(loginPrincipalKey(principal, actorKind)),
       pepperVersion: this.environment.AUTH_LOGIN_PEPPER_VERSION };
+  }
+
+  /**
+   * Decides a staff member's re-entered password once it is checked, as a
+   * sign-in's is decided; one that is not accepted is counted (the caller
+   * writes its login_failed row with `tryCounted`).
+   */
+  settleStaffTry(email: string, passwordRight: boolean): Promise<LoginTryOutcome> {
+    return this.attempts.settle([this.lockoutKey(email, 'staff').principalHmac], passwordRight);
+  }
+
+  /**
+   * Every counter of one account that Identity can work out, a patient's own
+   * among them (accountLoginCounters): what SX-6's password change clears.
+   */
+  async accountLockoutKeys(account: { id: string; email: string }, correlationId: string):
+    Promise<{ principalHmacs: LoginAttemptKeys; pepperVersion: number }> {
+    return { principalHmacs: await this.database.withSystemTransaction(correlationId,
+      (client) => accountLoginCounters(client, account)), pepperVersion: this.environment.AUTH_LOGIN_PEPPER_VERSION };
+  }
+
+  /** The auth.login_attempts key of a patient's own counter, one for all the names the patient signs in with. */
+  personHash(accountId: string): string {
+    return patientAccountCounter(accountId);
   }
 
   /**
@@ -203,8 +256,6 @@ export class LocalAuthProvider {
   }
 
   principalHash(email: string): string {
-    const pepper = this.environment.AUTH_LOGIN_PEPPER;
-    if (!pepper) throw new Error('Login-attempt pepper is unavailable');
-    return createHmac('sha256', pepper).update(email.trim().toLowerCase(), 'utf8').digest('hex');
+    return loginCounterHmac(email);
   }
 }

@@ -48,6 +48,7 @@ const request = require('supertest');
 const { DatabaseService } = load('database/database.service.ts');
 const { TokenService } = load('auth/token.service.ts');
 const { LocalAuthProvider } = load('auth/local-auth.provider.ts');
+const { LoginAttemptsService } = load('auth/login-attempts.service.ts');
 const { CurrentStaffContextService } = load('auth/current-staff-context.service.ts');
 const { CurrentPatientContextService } = load('auth/current-patient-context.service.ts');
 const { AuthService } = load('auth/auth.service.ts');
@@ -91,7 +92,7 @@ const provider = await createFakeProvider(ISSUER, {
 let app;
 try {
   const module = await Test.createTestingModule({ controllers: [AuthController, SsoController],
-    providers: [{ provide: DatabaseService, useValue: database }, TokenService, LocalAuthProvider,
+    providers: [{ provide: DatabaseService, useValue: database }, TokenService, LocalAuthProvider, LoginAttemptsService,
       CurrentStaffContextService, CurrentPatientContextService, AuthService, AuthSessionAuditService,
       AuditService, WorkloadAuthService, TurnstileService, SsoService, SsoProviderClient,
       { provide: SSO_HTTP, useValue: provider.http },

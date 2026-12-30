@@ -13,6 +13,7 @@ import { LocalAuthProvider } from './local-auth.provider';
 import type { SessionEventMetadata } from './token.service';
 import { TokenService } from './token.service';
 import { recordAccountSecurityNotice } from './account-security-notice';
+import { countedTry } from './login-attempts.service';
 import { loginPrincipalKey } from './patient-principal';
 import { isProductGateRefusal } from './product-gate';
 import { createContactLookupHmac } from '../identity/contact-lookup';
@@ -251,7 +252,7 @@ export class GoogleAuthenticationService {
       if (!(error instanceof UnauthorizedException)) {
         throw this.unavailable();
       }
-      await this.sessionAudit.recordLoginFailure(loginPrincipalKey(principal, 'patient'), event);
+      await this.sessionAudit.recordLoginFailure(loginPrincipalKey(principal, 'patient'), countedTry(error, event));
       throw this.denied();
     }
     if (credential.accountId !== actor.accountId) {

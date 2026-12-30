@@ -14,6 +14,8 @@ import type { UpdateCampaignStatusDto } from './dto/update-campaign-status.dto';
 import type { AddCampaignMemberDto } from './dto/add-campaign-member.dto';
 import type { SaveRegistrationScreeningDto } from './dto/registration-screening.dto';
 import type { ConfirmHealthIdDto, StartHealthIdDto } from './dto/health-id.dto';
+import { ENDED_CAMPAIGN_RULES, lockCampaignEnd, savedResultsKept, screeningAfterEnd,
+  type EndedCampaignRules } from './ended-campaign';
 import { registrationHealthIds } from './registration-health-ids';
 import { OUTREACH_HEALTH_ID_CREATE_READ_BUDGET_MS, ReadBudgetExceeded, withinBudget } from './health-id-budget';
 import type { OutreachCampaign, CampaignMember, CampaignRole, CampaignStaff } from './campaign.types';
@@ -102,6 +104,8 @@ export function decodeRegistrationCursor(cursor: string): { micros: string; id: 
 @Injectable()
 export class OutreachService {
   private readonly logger = new Logger(OutreachService.name);
+  /** What may still be saved after a campaign's end (ended-campaign.ts holds the two constants). */
+  protected readonly endedCampaignRules: EndedCampaignRules = ENDED_CAMPAIGN_RULES;
 
   constructor(
     private readonly database: DatabaseService,
@@ -374,7 +378,10 @@ export class OutreachService {
    * (no If-Match), the next version on an update (If-Match the current one).
    * The last save's Idempotency-Key and digest are kept on the row: the same
    * key and body answer the current screening (200), the same key with another
-   * body 409 IDEMPOTENCY_CONFLICT.
+   * body 409 IDEMPOTENCY_CONFLICT. The registration's campaign is locked and
+   * checked before anything is written: after its end a caller who may not
+   * correct keeps every saved value (ended-campaign.ts), and a save that would
+   * change nothing writes nothing and answers the current screening.
    */
   async saveScreening(caseId: string, input: SaveRegistrationScreeningDto, expectedVersion: number | undefined,
     idempotencyKey: string, context: DataAccessContext): Promise<ScreeningSaveResult> {
@@ -384,7 +391,7 @@ export class OutreachService {
     const digest = requestDigest('registration_screening_save', screeningDigestPayload(caseId, fields, given));
     try {
       return await this.database.withTransaction(context, async (client): Promise<ScreeningSaveResult> => {
-        await this.assertCaseVisible(client, caseId);
+        const campaignId = await this.assertCaseVisible(client, caseId);
         const current = (await client.query<ScreeningRow>(`select * from outreach.registration_screenings
           where registration_case_id=$1 for update`, [caseId])).rows[0];
         if (current && current.idempotency_key === idempotencyKey) {
@@ -393,13 +400,28 @@ export class OutreachService {
           return { status: 200, screening: registrationScreening(current) };
         }
         // The 0170 checks a save leaves out keep their stored values (INTERFACE_CONTRACT §48.2).
-        const merged = mergeScreening(fields, given, current);
+        let merged = mergeScreening(fields, given, current);
         assertScreeningPlausible(merged);
-        const values = screeningValues(merged);
-        let row: ScreeningRow | undefined;
         if (!current) {
           if (expectedVersion !== undefined) throw new DomainProblem(412, 'VERSION_CONFLICT',
             'The screening changed; reload before saving');
+        } else {
+          if (expectedVersion === undefined) throw new DomainProblem(409, 'OUTREACH_SCREENING_EXISTS',
+            'This person already has a screening; reload it and save your changes over it');
+          if (Number(current.version) !== expectedVersion) throw new DomainProblem(412, 'VERSION_CONFLICT',
+            'The screening changed; reload before saving');
+        }
+        // With nothing saved yet the end decides nothing (a late first value is accepted), so the campaign isn't locked.
+        const end = !current && this.endedCampaignRules.lateFirstValues ? null
+          : await lockCampaignEnd(client, campaignId, context);
+        if (savedResultsKept(end, context, this.endedCampaignRules)) {
+          const after = screeningAfterEnd(end, merged, current, this.endedCampaignRules);
+          if (current && !after.changed) return { status: 200, screening: registrationScreening(current) };
+          merged = after.fields;
+        }
+        const values = screeningValues(merged);
+        let row: ScreeningRow | undefined;
+        if (!current) {
           row = (await client.query<ScreeningRow>(`insert into outreach.registration_screenings (
             registration_case_id,facility_id,${SCREENING_COLUMNS},version,
             recorded_by_account_id,recorded_by_membership_id,updated_by_account_id,updated_by_membership_id,
@@ -410,10 +432,6 @@ export class OutreachService {
           [caseId, context.facilityId, ...values, context.actor.accountId, context.membershipId,
             idempotencyKey, digest])).rows[0];
         } else {
-          if (expectedVersion === undefined) throw new DomainProblem(409, 'OUTREACH_SCREENING_EXISTS',
-            'This person already has a screening; reload it and save your changes over it');
-          if (Number(current.version) !== expectedVersion) throw new DomainProblem(412, 'VERSION_CONFLICT',
-            'The screening changed; reload before saving');
           row = (await client.query<ScreeningRow>(`update outreach.registration_screenings set
             bp_systolic=$2,bp_diastolic=$3,pulse_bpm=$4,temperature_c=$5,weight_kg=$6,height_cm=$7,
             glucose_value=$8,glucose_unit=$9,glucose_timing=$10,malaria_rdt=$11,hearing_left=$12,hearing_right=$13,
@@ -440,11 +458,13 @@ export class OutreachService {
     }
   }
 
-  /** 404 unless the session can see the registration (its row-level security). */
-  private async assertCaseVisible(client: PoolClient, caseId: string): Promise<void> {
-    const result = await client.query('select id from outreach.registration_cases where id=$1', [caseId]);
-    if (!result.rows[0]) throw new DomainProblem(404, 'OUTREACH_REGISTRATION_NOT_FOUND',
+  /** The registration's campaign (null for none); 404 unless the session can see it (its row-level security). */
+  private async assertCaseVisible(client: PoolClient, caseId: string): Promise<string | null> {
+    const row = (await client.query<{ id: string; campaign_id: string | null }>(
+      'select id,campaign_id from outreach.registration_cases where id=$1', [caseId])).rows[0];
+    if (!row) throw new DomainProblem(404, 'OUTREACH_REGISTRATION_NOT_FOUND',
       'The Outreach registration case was not found');
+    return row.campaign_id ?? null;
   }
 
   async listCampaigns(context: DataAccessContext): Promise<readonly OutreachCampaign[]> {
@@ -641,10 +661,12 @@ export class OutreachService {
    * (0110: campaign_members forces row-level security and has no UPDATE
    * policy, so before 0110 its membership lock refused every campaign
    * registration under a migration owner without BYPASSRLS); its refusal
-   * answers 403 like this check. The campaign lock needs the campaign UPDATE
-   * policy, so it relies on every role with outreach.registration.write also
-   * holding outreach.campaign.write (runtime-command-privileges.integration.sql
-   * checks this); without it the lock returns no row and the request is refused.
+   * answers 403 like this check. The campaign lock needs one of the campaign's
+   * UPDATE policies: 0038's for a holder of outreach.campaign.write, and 0115's
+   * outreach_campaigns_member_lock for a member of the campaign who holds only
+   * outreach.registration.write (outreach_volunteer, community_health_worker;
+   * runtime-command-privileges.integration.sql checks both). Without either the
+   * lock returns no row and the request is refused.
    */
   private async assertCampaignAcceptsRegistration(client: PoolClient, campaignId: string,
     context: DataAccessContext): Promise<void> {

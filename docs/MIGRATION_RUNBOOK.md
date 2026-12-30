@@ -688,9 +688,15 @@ reads and writes no row and takes no table lock.
   identity-api first would answer 503 `OUTREACH_TEAM_UNAVAILABLE` on the new route only.
 - Today's services work on the new schema. The website's "remove" button needs identity-api first.
 - The new identity-api answers 401 `OUTREACH_MEMBERSHIP_ENDED`, no longer 403, to the Outreach requests of somebody whose
-  access to that group was ended, so that what waits on their phone is kept (INTERFACE_CONTRACT.md §40). Today's
-  Outreach pages and outreach-api already handle it: they act on the status, not on the code.
+  access to that group was ended, so that what waits on their phone is kept (INTERFACE_CONTRACT.md §40). Somebody who
+  still has a place of work but none that opens `outreach.` (a doctor, a nurse, somebody whose only other group is
+  suspended) gets 401 `AUTHENTICATION_REQUIRED`, as before. Today's Outreach pages and outreach-api already handle both:
+  they act on the status, not on the code. A save under way in the moment of the removal can be answered 403 or 404, and
+  the phone marks that one entry as refused.
 - **identity-api rolled back after somebody was removed:** the person stays out, but the older image answers their phone 403
   again, so what waits there is marked refused, and somebody with no other place of work cannot accept a new invitation
   signed in until the newer image is back.
-- **Undo** (a migration, only if the owner signs it): 0179's header. People already removed stay removed.
+- **Undo** (a migration, only if the owner signs it): 0179's header. People already removed stay removed. The grants file
+  and identity-api go back too, to those of the release before 0179: this release's `runtime-grants.sql` names the
+  command the undo drops, so a role bootstrap with it fails, and this release's identity-api answers 503
+  `OUTREACH_TEAM_UNAVAILABLE` on the remove route without it.

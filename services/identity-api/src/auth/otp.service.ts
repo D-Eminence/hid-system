@@ -10,7 +10,10 @@ import type { RecoveryOtpPurpose } from './dto/otp.dto';
 import { emailFirstName, staffEmailFirstName } from './email-first-name';
 import { NotificationOtpClient, type OtpDeliveryOutcome } from './notification-otp.client';
 import { consumeRateLimit, lockRateLimitBucket, rateLimitBlocked } from './rate-limit';
+import { accountLoginCounters } from './account-login-counters';
 import { recordAccountSecurityNotice } from './account-security-notice';
+import { clearLoginAttempts } from './login-attempts.service';
+import { assertNewPassword } from './password-hash';
 import { patientPhoneLookupValue } from '../identity/contact-lookup';
 import { patientPrincipal } from './patient-principal';
 
@@ -399,6 +402,8 @@ export class OtpService implements BeforeApplicationShutdown {
     correlationId: string;
   }): Promise<{ completed: true }> {
     this.assertConfigured();
+    // Before the challenge is read: a refused password leaves the verified code good for another try.
+    assertNewPassword(input.newPassword);
     const suppliedTokenHmac = this.hmac('otp-completion', input.challengeId, input.verificationToken);
     const outcome = await this.database.withSystemTransaction(input.correlationId, async (client) => {
       const challenge = (await client.query<VerifiedChallengeRow>(
@@ -430,6 +435,11 @@ export class OtpService implements BeforeApplicationShutdown {
         [input.challengeId, input.purpose, suppliedTokenHmac, passwordHash],
       );
       if (completed.rows[0]?.completed !== true) return { kind: 'invalid' as const };
+      // The new password signs in at once, whatever was mistyped before it.
+      if (this.environment.AUTH_LOGIN_PEPPER) {
+        await clearLoginAttempts(client, await accountLoginCounters(client,
+          { id: challenge.account_id, email: challenge.email }), this.environment.AUTH_LOGIN_PEPPER_VERSION);
+      }
       // "Your Health ID password was changed" in the patient's inbox (0093).
       await recordAccountSecurityNotice(client, challenge.account_id, 'SECURITY_PASSWORD_CHANGED', this.logger,
         input.correlationId);

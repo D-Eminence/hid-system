@@ -110,6 +110,7 @@ const request = require('supertest');
 const { DatabaseService } = load('database/database.service.ts');
 const { TokenService } = load('auth/token.service.ts');
 const { LocalAuthProvider } = load('auth/local-auth.provider.ts');
+const { LoginAttemptsService } = load('auth/login-attempts.service.ts');
 const { CurrentStaffContextService } = load('auth/current-staff-context.service.ts');
 const { CurrentPatientContextService } = load('auth/current-patient-context.service.ts');
 const { AuthService } = load('auth/auth.service.ts');
@@ -334,7 +335,7 @@ try {
       AdminSelfServiceFacilitiesController, AdminSelfServiceApplicationsController, AdminController,
       FacilityStaffController, StaffInvitationsPublicController, StaffInvitationsSignedInController,
       AdminFacilityStaffController, ConsentController, IdentityController, NinRegistrationController],
-    providers: [DatabaseService, TokenService, LocalAuthProvider,
+    providers: [DatabaseService, TokenService, LocalAuthProvider, LoginAttemptsService,
       CurrentStaffContextService, CurrentPatientContextService, AuthService, AuthSessionAuditService,
       AuditService, WorkloadAuthService, TurnstileService, IntegrationRuntimeService,
       ProviderEnrollmentService, OrganizationProfileCompletionService, OrganizationApplicationsService,
@@ -705,6 +706,9 @@ try {
   // password (P71; owner decision 2): the three session cookies, x-csrf-token
   // and the actor. hid_enrollment is left alone; the enrollment cookie is cleared.
   expectProblem(await activate(undefined, password), 401, 'ORGANIZATION_COMPLETION_SESSION_INVALID');
+  // A very common password is refused before anything is spent: the same session activates just below.
+  expectProblem(await activate(enrollmentCookie, 'Password1'), 400, 'PASSWORD_TOO_COMMON');
+  assert.deepEqual(await sessionState(challengeId), { activation_attempts: 0, ended: false });
   const activated = await activate(`${enrollmentCookie}; hid_enrollment=synthetic-patient-enrollment`, password);
   assert.equal(activated.status, 200, `activation failed: ${JSON.stringify(activated.body)}`);
   assert.deepEqual(Object.keys(activated.body).sort(),
@@ -2575,7 +2579,11 @@ try {
     networkLimit: { perHour: 20, refused: 429 } };
 
   // ── 7. Accept as a new account; sign in on the role's host ──
-  expectProblem(await acceptInvitation(invitationCookie(amakaLink), 'Too-short-1'), 400, 'VALIDATION_FAILED');
+  expectProblem(await acceptInvitation(invitationCookie(amakaLink), '7 chars'), 400, 'VALIDATION_FAILED');
+  // A very common one is refused too, and spends none of the session's attempts.
+  expectProblem(await acceptInvitation(invitationCookie(amakaLink), 'Password1'), 400, 'PASSWORD_TOO_COMMON');
+  assert.equal(Number((await owner.query('select accept_attempts from identity.staff_invitations where id=$1',
+    [amaka.invitationId])).rows[0].accept_attempts), 0);
   expectProblem(await acceptInvitation(undefined, invitationPassword), 401, 'STAFF_INVITATION_SESSION_INVALID');
   // The pre-check's budget: a spent session ends before any hash.
   await owner.query('update identity.staff_invitations set accept_attempts = 5 where id=$1', [amaka.invitationId]);
@@ -2616,7 +2624,7 @@ try {
   const amakaView = await facilityPermissions(amakaSession, hospital.facilityId);
   assert.deepEqual(amakaView.permissions, await permissionsOf('doctor'));
   assert.deepEqual(amakaView.selfService, { review: 'reviewed', organizationType: 'hospital' });
-  p4b.accept = { weakPassword: 400, noCookie: 401, spentBudget: '401 before any hash, session ended', status: 200,
+  p4b.accept = { weakPassword: 400, commonPassword: 'PASSWORD_TOO_COMMON, no attempt spent', noCookie: 401, spentBudget: '401 before any hash, session ended', status: 200,
     answer: Object.keys(amakaAccepted.body).sort(), cookieCleared: true, sessionIssued: false, again: 401,
     account: 'staff-invitation:<id>, email verified, active', staff: 'verified, license_number not written',
     membership: 'doctor, primary', attestation: 'facility_attestation by the administrator',

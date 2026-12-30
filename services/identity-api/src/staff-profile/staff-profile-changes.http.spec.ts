@@ -9,6 +9,7 @@ import request from 'supertest';
 import { AuditService } from '../audit/audit.service';
 import { AuthSessionAuditService } from '../auth/auth-session-audit.service';
 import { LocalAuthProvider } from '../auth/local-auth.provider';
+import { CLEAR_LOGIN_ATTEMPTS_SQL } from '../auth/login-attempts.service';
 import { NotificationOtpClient } from '../auth/notification-otp.client';
 import { SecurityGuard } from '../auth/security.guard';
 import { type SessionRenewal, TokenService } from '../auth/token.service';
@@ -17,7 +18,7 @@ import type { ActorContext, FacilityAssignment, HidRequest } from '../common/req
 import { resetEnvironmentForTests } from '../config/environment';
 import { DatabaseService } from '../database/database.service';
 import {
-  CHANGE_OWN_DISPLAY_NAME_SQL, CHANGE_OWN_PASSWORD_SQL, CLEAR_LOGIN_ATTEMPTS_SQL, OWN_PASSWORD_ACCOUNT_SQL,
+  CHANGE_OWN_DISPLAY_NAME_SQL, CHANGE_OWN_PASSWORD_SQL, OWN_PASSWORD_ACCOUNT_SQL,
   OWN_PASSWORD_REPLAY_SQL, OWN_PROFILE_STARTUP_SQL, OWN_PROFILE_VERSION_SQL,
 } from './staff-profile-changes';
 import { StaffProfileChangesService } from './staff-profile-changes.service';
@@ -48,7 +49,7 @@ describe('own password and name (SX-6, 0173) as served', () => {
   const sessions = new Map<string, { kind: 'staff' | 'patient'; live: boolean }>();
   let audit: { record: jest.Mock; recordWithClient: jest.Mock };
   let tokens: { verify: jest.Mock; verifyCsrf: jest.Mock; renewSignIn: jest.Mock };
-  let local: { isLockedOut: jest.Mock; verifyStoredPassword: jest.Mock; lockoutKey: jest.Mock };
+  let local: { isLockedOut: jest.Mock; settleStaffTry: jest.Mock; verifyStoredPassword: jest.Mock; accountLockoutKeys: jest.Mock };
   let sessionAudit: { record: jest.Mock; recordLoginFailure: jest.Mock };
   let notification: { deliverPasswordUpdated: jest.Mock };
   let database: { query: jest.Mock; withTransaction: jest.Mock };
@@ -90,7 +91,8 @@ describe('own password and name (SX-6, 0173) as served', () => {
     local = {
       isLockedOut: jest.fn(async () => state.locked),
       verifyStoredPassword: jest.fn(async (password: string, hash: string | null) => hash === STORED && password === CURRENT),
-      lockoutKey: jest.fn(() => ({ principalHmac: 'c'.repeat(64), pepperVersion: 1 })),
+      settleStaffTry: jest.fn(async (_email: string, right: boolean) => (right ? 'accepted' : 'wrong')),
+      accountLockoutKeys: jest.fn(async () => ({ principalHmacs: ['c'.repeat(64)], pepperVersion: 1 })),
     };
     sessionAudit = { record: jest.fn(), recordLoginFailure: jest.fn().mockResolvedValue(undefined) };
     notification = { deliverPasswordUpdated: jest.fn().mockResolvedValue({ outcome: 'accepted' }) };
@@ -407,7 +409,7 @@ describe('own password and name (SX-6, 0173) as served', () => {
     it('PASSWORD_TOO_SHORT and PASSWORD_SAME_AS_CURRENT, after the current password is checked', async () => {
       const short = await changePassword(signIn(), { currentPassword: CURRENT, newPassword: 'short' });
       expect(short.status).toBe(400);
-      expect(short.body).toMatchObject({ code: 'PASSWORD_TOO_SHORT', detail: 'Use at least 12 characters.' });
+      expect(short.body).toMatchObject({ code: 'PASSWORD_TOO_SHORT', detail: 'Use at least 8 characters.' });
       const same = await changePassword(signIn(), { currentPassword: CURRENT, newPassword: CURRENT });
       expect(same.status).toBe(400);
       expect(same.body.code).toBe('PASSWORD_SAME_AS_CURRENT');

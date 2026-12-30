@@ -66,7 +66,7 @@ export class OutreachTermsDto {
 }
 
 export class ActivateOutreachOrganiserDto extends OutreachTermsDto {
-  @IsString() @MinLength(12) @MaxLength(256)
+  @IsString() @MinLength(8) @MaxLength(256)
   password!: string;
 }
 
@@ -106,7 +106,26 @@ export class OutreachInvitationProofDto {
 }
 
 export class AcceptOutreachInvitationDto extends OutreachInvitationProofDto {
-  @IsString() @MinLength(12) @MaxLength(256)
+  @IsString() @MinLength(8) @MaxLength(256)
+  password!: string;
+
+  @IsIn(['outreach-invitation'])
+  turnstileAction!: 'outreach-invitation';
+
+  @IsOptional() @IsString() @MaxLength(2048)
+  turnstileToken?: string;
+}
+
+/**
+ * With a login that exists: its email and password, as POST /auth/login takes
+ * them (never the length asked of a new password), and the link.
+ */
+export class AcceptOutreachInvitationWithLoginDto extends OutreachInvitationProofDto {
+  @Transform(({ value }: { value: unknown }) => typeof value === 'string' ? value.trim().toLowerCase() : value)
+  @IsEmail() @MaxLength(254)
+  email!: string;
+
+  @IsString() @MinLength(6) @MaxLength(256)
   password!: string;
 
   @IsIn(['outreach-invitation'])

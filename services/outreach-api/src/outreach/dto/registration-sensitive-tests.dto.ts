@@ -4,6 +4,10 @@ import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsOptional, IsStr
 import { CONSENT_METHODS, SENSITIVE_TEST_RESULTS, SENSITIVE_TESTS } from '../registration-sensitive-tests';
 import { trimmedText } from './registration-screening.dto';
 
+/** As trimmedText, but an empty text is an explicit null: sent as empty, not left out (ended-campaign.ts). */
+const trimmedOrNull = ({ value }: { value: unknown }) =>
+  typeof value === 'string' ? trimmedText({ value }) ?? null : value;
+
 /**
  * One test's result (0171). Shapes and lengths are checked here (400); the
  * result each test has and HIV-only pre-test counselling by the service (422)
@@ -19,21 +23,21 @@ export class SaveSensitiveTestDto {
    */
   @IsOptional() @IsBoolean() consented?: boolean | null;
   @IsOptional() @IsIn(CONSENT_METHODS) consentMethod?: typeof CONSENT_METHODS[number] | null;
-  @IsOptional() @Transform(trimmedText) @IsString() @MaxLength(100) guardianName?: string | null;
+  @IsOptional() @Transform(trimmedOrNull) @IsString() @MaxLength(100) guardianName?: string | null;
   /** The version of the website's sensitive-test notice read to the person. */
   @IsOptional() @IsString() @Matches(/^[a-z0-9][a-z0-9.-]{2,63}$/) consentNoticeVersion?: string | null;
   @IsOptional() @IsBoolean() hivPretestCounselled?: boolean | null;
   @IsOptional() @IsBoolean() repeatedAfterInvalid?: boolean | null;
   @IsOptional() @IsBoolean() resultGivenInPerson?: boolean | null;
   @IsOptional() @IsBoolean() posttestCounselled?: boolean | null;
-  @IsOptional() @Transform(trimmedText) @IsString() @MaxLength(200) referredTo?: string | null;
+  @IsOptional() @Transform(trimmedOrNull) @IsString() @MaxLength(200) referredTo?: string | null;
   /** Who did the test; optional. */
-  @IsOptional() @Transform(trimmedText) @IsString() @MaxLength(100) testerName?: string | null;
+  @IsOptional() @Transform(trimmedOrNull) @IsString() @MaxLength(100) testerName?: string | null;
   /**
    * Who did the test and the counselling ("Tested and counselled by"; may be the tester): optional for every test
    * (the owner's decision of 17 December 2026: trained-tester status is not enforced in the app).
    */
-  @IsOptional() @Transform(trimmedText) @IsString() @MaxLength(100) counsellorName?: string | null;
+  @IsOptional() @Transform(trimmedOrNull) @IsString() @MaxLength(100) counsellorName?: string | null;
   /** An optional tick that they are trained to test and counsel for this test; never required (false by default). */
   @IsOptional() @IsBoolean() testerTrained?: boolean | null;
 }

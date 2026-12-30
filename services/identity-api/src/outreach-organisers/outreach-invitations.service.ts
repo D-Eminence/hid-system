@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import type { QueryResultRow } from 'pg';
 import { NotificationOtpClient, type OtpDeliveryOutcome } from '../auth/notification-otp.client';
-import { assertPasswordLength, hashAccountPassword } from '../auth/password-hash';
+import { assertNewPassword, hashAccountPassword } from '../auth/password-hash';
 import { consumeRateLimit } from '../auth/rate-limit';
 import { DomainProblem } from '../common/problem';
 import type { DataAccessContext } from '../common/request-context';
@@ -123,7 +123,7 @@ export const OUTREACH_INVITATION_REFUSALS: ReadonlyArray<readonly [string, () =>
   ['OUTREACH_INVITATION_INVALID', () => new DomainProblem(400, 'OUTREACH_INVITATION_INVALID',
     'Check the helper\'s name and email, then try again.')],
   ['OUTREACH_INVITATION_PASSWORD_INVALID', () => new DomainProblem(400, 'OUTREACH_INVITATION_PASSWORD_INVALID',
-    'That password could not be used. Choose another password of at least 12 characters.')],
+    'That password could not be used. Choose another password of at least 8 characters.')],
   ['OUTREACH_ORGANISER_SUSPENDED', () => new DomainProblem(423, 'OUTREACH_ORGANISER_SUSPENDED',
     'This outreach group has been paused by Health ID. Contact Health ID support.')],
   ['OUTREACH_ROLE_ONLY_AT_OUTREACH_GROUP', () => new DomainProblem(409, 'OUTREACH_ROLE_ONLY_AT_OUTREACH_GROUP',
@@ -311,7 +311,7 @@ export class OutreachInvitationsService {
    * counters commit.
    */
   async acceptWithPassword(input: AcceptOutreachInvitationDto, remoteIp: string | undefined, correlationId: string) {
-    assertPasswordLength(input.password);
+    assertNewPassword(input.password);
     const key = this.requireKey();
     await this.chargeNetwork(key, remoteIp, correlationId);
     const passwordHash = await hashAccountPassword(input.password);
@@ -337,7 +337,20 @@ export class OutreachInvitationsService {
     return { email, facilityId: row.facility_id, membershipId: row.membership_id, roleCode: OUTREACH_VOLUNTEER_ROLE };
   }
 
-  /** A signed-in account accepts (owner decision 5: it may also hold hospital roles elsewhere). */
+  /**
+   * The limit on tries from one network, for the route that signs in and
+   * accepts: charged before the password is looked at, as preview and
+   * acceptWithPassword charge theirs, from the same 20 an hour.
+   */
+  async chargeTry(remoteIp: string | undefined, correlationId: string): Promise<void> {
+    await this.chargeNetwork(this.requireKey(), remoteIp, correlationId);
+  }
+
+  /**
+   * An account accepts (owner decision 5: it may also hold hospital roles
+   * elsewhere): signed in, or with the password just checked. The command
+   * compares its email with the invitation's and checks the person.
+   */
   async acceptForAccount(context: DataAccessContext, input: SignedInOutreachInvitationDto) {
     const key = this.requireKey();
     let row: AcceptRow | undefined;

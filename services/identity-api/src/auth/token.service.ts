@@ -9,6 +9,7 @@ import type { CredentialIdentity, HidJwtClaims, LoginResult } from './auth.types
 import { CurrentStaffContextService } from './current-staff-context.service';
 import { CurrentPatientContextService } from './current-patient-context.service';
 import { isProductGateRefusal, isStaffProduct, productForOrigin, type StaffProduct } from './product-gate';
+import { clearLoginAttempts } from './login-attempts.service';
 import { clearOpenPatientElsewhere, openPatientEnabled } from './open-patient';
 
 interface SessionRow {
@@ -96,6 +97,8 @@ export interface SessionEventMetadata {
   sourceIp?: string;
   userAgent?: string;
   principalHmac?: string;
+  /** A patient's own counter (LocalAuthProvider.personHash): cleared with principalHmac's. */
+  personHmac?: string;
   pepperVersion?: number;
   /** The browser's Origin, when it sent one: an outreach. origin gets the short idle lock. */
   origin?: string;
@@ -265,10 +268,8 @@ export class TokenService {
         }
       }
       if (event.principalHmac && event.pepperVersion) {
-        await client.query(
-          `delete from auth.login_attempts where principal_hmac = $1 and pepper_version = $2`,
-          [event.principalHmac, event.pepperVersion],
-        );
+        await clearLoginAttempts(client,
+          [event.principalHmac, ...(event.personHmac ? [event.personHmac] : [])], event.pepperVersion);
       }
       await this.insertSession(client, {
         id: sessionId,
@@ -294,6 +295,22 @@ export class TokenService {
     });
 
     return { actor: { ...actor, sessionId }, accessToken, refreshToken, csrfToken, expiresAt, refreshExpiresAt };
+  }
+
+  /**
+   * Whether the account is a staff login: issue() would sign it in on the
+   * event's site, or refuse it there by name (product-gate.ts), and not with
+   * the 401 of an account that is no active, verified staff.
+   */
+  async isStaffLogin(subject: string, event: SessionEventMetadata): Promise<boolean> {
+    try {
+      await this.resolveActor(subject, 'local', 'staff', undefined, eventProduct(event));
+      return true;
+    } catch (error) {
+      if (isProductGateRefusal(error)) return true;
+      if (error instanceof UnauthorizedException) return false;
+      throw error;
+    }
   }
 
   async refresh(refreshToken: string, event: SessionEventMetadata): Promise<LoginResult> {
