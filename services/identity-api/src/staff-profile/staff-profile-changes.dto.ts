@@ -3,7 +3,7 @@ import { IsInt, IsString, Max, MaxLength, Min, MinLength } from 'class-validator
 /**
  * POST /identity/me/password (SX-6). Both fields are checked here only for
  * their type and the 256-character bound (400 VALIDATION_FAILED); a new
- * password under 12 characters is the route's own 400 PASSWORD_TOO_SHORT,
+ * password under 8 characters is the route's own 400 PASSWORD_TOO_SHORT,
  * answered after the current password is checked. Neither value is ever
  * logged, audited, hashed into a request digest or stored as given.
  */

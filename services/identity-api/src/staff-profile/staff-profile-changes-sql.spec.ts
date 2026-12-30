@@ -3,9 +3,10 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { acceptableChosenStaffName, hasReservedWord, staffNameShapeAcceptable } from '../identity/staff-names';
 import {
-  CHANGE_OWN_DISPLAY_NAME_SQL, CHANGE_OWN_PASSWORD_SQL, CLEAR_LOGIN_ATTEMPTS_SQL, OWN_PASSWORD_ACCOUNT_SQL,
+  CHANGE_OWN_DISPLAY_NAME_SQL, CHANGE_OWN_PASSWORD_SQL, OWN_PASSWORD_ACCOUNT_SQL,
   OWN_PASSWORD_REPLAY_SQL, OWN_PROFILE_STARTUP_SQL, OWN_PROFILE_VERSION_SQL,
 } from './staff-profile-changes';
+import { CLEAR_LOGIN_ATTEMPTS_SQL } from '../auth/login-attempts.service';
 import { REFRESH_CREDENTIALS_CHANGED_SQL, SIGN_IN_ACCOUNT_UNCHANGED_SQL } from '../auth/token.service';
 import { FACILITY_STAFF_NAMES_SQL } from './facility-staff-names.service';
 

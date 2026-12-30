@@ -1,11 +1,13 @@
 import { BeforeApplicationShutdown, HttpException, Injectable, Logger } from '@nestjs/common';
+import { minLength } from 'class-validator';
 import type { QueryResultRow } from 'pg';
 import { AuthSessionAuditService } from '../auth/auth-session-audit.service';
 import type { LoginResult } from '../auth/auth.types';
 import { staffEmailFirstName } from '../auth/email-first-name';
 import { LocalAuthProvider } from '../auth/local-auth.provider';
+import { clearLoginAttempts, type LoginAttemptKeys } from '../auth/login-attempts.service';
 import { NotificationOtpClient } from '../auth/notification-otp.client';
-import { hashAccountPassword } from '../auth/password-hash';
+import { assertNewPassword, hashAccountPassword } from '../auth/password-hash';
 import { TokenService } from '../auth/token.service';
 import { AFTER_RESPONSE_SHUTDOWN_GRACE_MS, AfterResponseTasks } from '../common/after-response-tasks';
 import { DomainProblem } from '../common/problem';
@@ -14,7 +16,7 @@ import { DatabaseService } from '../database/database.service';
 import { acceptableChosenStaffName, normalizeChosenStaffName } from '../identity/staff-names';
 import type { ChangeOwnNameDto, ChangeOwnPasswordDto } from './staff-profile-changes.dto';
 import {
-  CHANGE_OWN_DISPLAY_NAME_SQL, CHANGE_OWN_PASSWORD_SQL, CLEAR_LOGIN_ATTEMPTS_SQL, OWN_PASSWORD_ACCOUNT_SQL,
+  CHANGE_OWN_DISPLAY_NAME_SQL, CHANGE_OWN_PASSWORD_SQL, OWN_PASSWORD_ACCOUNT_SQL,
   OWN_PASSWORD_REPLAY_SQL, OWN_PROFILE_MESSAGES, ownProfileProblem,
 } from './staff-profile-changes';
 
@@ -106,15 +108,17 @@ export class StaffProfileChangesService implements BeforeApplicationShutdown {
    *  3. a locked sign-in: 429 STAFF_REAUTHENTICATION_LOCKED, counting nothing;
    *  4. the current password, checked against the stored hash as a sign-in
    *     checks it (LocalAuthProvider); a wrong one counts towards the lockout
-   *     (AuthSessionAuditService.recordLoginFailure) and answers 403
+   *     (LocalAuthProvider.settleStaffTry) and answers 403
    *     STAFF_REAUTHENTICATION_FAILED. An account with no email has no
    *     lockout key and cannot be checked: the same 403;
-   *  5. a new password under 12 characters: 400 PASSWORD_TOO_SHORT; the same
-   *     as the current one: 400 PASSWORD_SAME_AS_CURRENT;
+   *  5. a new password under 8 characters: 400 PASSWORD_TOO_SHORT; the same
+   *     as the current one: 400 PASSWORD_SAME_AS_CURRENT; a very common one:
+   *     400 PASSWORD_TOO_COMMON (assertNewPassword);
    *  6. the new argon2id hash, outside any transaction;
    *  7. one transaction: 0173's auth.change_own_password (with the verified
    *     hash as its compare-and-swap value and the renewed session's digest)
-   *     and the lockout cleared; the access token of the renewed session is
+   *     and the account's lockouts cleared, a patient's own too
+   *     (LocalAuthProvider.accountLockoutKeys); the access token of the renewed session is
    *     signed after it commits (TokenService.renewSignIn);
    *  8. after the answer, the password-updated email, keyed by the change.
    * A database or other failure in any step answers 503
@@ -140,7 +144,7 @@ export class StaffProfileChangesService implements BeforeApplicationShutdown {
     let account: OwnAccountRow;
     let email: string;
     let newHash: string;
-    let lockout: { principalHmac: string; pepperVersion: number };
+    let lockout: { principalHmacs: LoginAttemptKeys; pepperVersion: number };
     try {
       ({ account, email, newHash, lockout } = await this.checkCurrentPassword(request, actor, input));
     } catch (error) {
@@ -163,7 +167,7 @@ export class StaffProfileChangesService implements BeforeApplicationShutdown {
           ])).rows[0];
           if (!row) throw new Error('The password change answered no row');
           if (row.replayed !== true) {
-            await client.query(CLEAR_LOGIN_ATTEMPTS_SQL, [lockout.principalHmac, lockout.pepperVersion]);
+            await clearLoginAttempts(client, lockout.principalHmacs, lockout.pepperVersion);
           }
           return row;
         });
@@ -196,7 +200,7 @@ export class StaffProfileChangesService implements BeforeApplicationShutdown {
    */
   private async checkCurrentPassword(request: HidRequest, actor: NonNullable<HidRequest['actor']>,
     input: ChangeOwnPasswordDto): Promise<{ account: OwnAccountRow; email: string; newHash: string;
-      lockout: { principalHmac: string; pepperVersion: number } }> {
+      lockout: { principalHmacs: LoginAttemptKeys; pepperVersion: number } }> {
     const account = (await this.database.query<OwnAccountRow>(OWN_PASSWORD_ACCOUNT_SQL,
       [actor.accountId, actor.subject])).rows[0];
     if (!account) throw new DomainProblem(401, 'AUTHENTICATION_REQUIRED', 'Valid authentication is required');
@@ -210,22 +214,30 @@ export class StaffProfileChangesService implements BeforeApplicationShutdown {
     if (await this.local.isLockedOut(email, 'staff')) {
       throw new DomainProblem(429, 'STAFF_REAUTHENTICATION_LOCKED', OWN_PROFILE_MESSAGES.reauthenticationLocked);
     }
-    if (!(await this.local.verifyStoredPassword(input.currentPassword, account.password_hash,
-      account.password_algorithm))) {
+    const outcome = await this.local.settleStaffTry(email, await this.local.verifyStoredPassword(input.currentPassword,
+      account.password_hash, account.password_algorithm));
+    if (outcome !== 'accepted') {
       await this.sessionAudit.recordLoginFailure(email, {
         correlationId: request.correlationId, actorSubject: actor.subject, sourceIp: request.ip,
-        userAgent: request.header('user-agent'),
+        userAgent: request.header('user-agent'), tryCounted: true,
       });
+      // Locked by other tries while this password was being checked: the answer of step 3, right or wrong.
+      if (outcome === 'locked') {
+        throw new DomainProblem(429, 'STAFF_REAUTHENTICATION_LOCKED', OWN_PROFILE_MESSAGES.reauthenticationLocked);
+      }
       throw new DomainProblem(403, 'STAFF_REAUTHENTICATION_FAILED', OWN_PROFILE_MESSAGES.reauthenticationFailed);
     }
-    if (input.newPassword.length < 12) {
+    // Counted as the sign-in form counts it, so that it takes what is set here.
+    if (!minLength(input.newPassword, 8)) {
       throw new DomainProblem(400, 'PASSWORD_TOO_SHORT', OWN_PROFILE_MESSAGES.passwordTooShort);
     }
     if (input.newPassword === input.currentPassword) {
       throw new DomainProblem(400, 'PASSWORD_SAME_AS_CURRENT', OWN_PROFILE_MESSAGES.passwordSame);
     }
+    assertNewPassword(input.newPassword);
     const newHash = await hashAccountPassword(input.newPassword);
-    return { account, email, newHash, lockout: this.local.lockoutKey(email, 'staff') };
+    const lockout = await this.local.accountLockoutKeys({ id: actor.accountId, email }, request.correlationId);
+    return { account, email, newHash, lockout };
   }
 
   /**

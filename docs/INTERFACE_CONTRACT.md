@@ -20,6 +20,24 @@ input. Cookie sessions are host-only; browser token storage is prohibited.
 Authentication OTP commands are purpose-bound and use three stages: start
 returns a generic challenge, verify accepts exactly six digits and returns an
 opaque one-time completion credential, and complete consumes that credential.
+A new password is 8 to 256 characters on every route that sets one (owner
+decision of 2026-12-29; at least 12 before). Characters are counted as
+class-validator counts them, on sign-in too: an emoji is one.
+A new password that is very common is refused on the same routes (owner
+decision of 2026-12-30): `400 PASSWORD_TOO_COMMON` "This password is too easy
+to guess. Choose another one." Compared without regard to case and to spaces at
+the ends, that is: one of the 10,000 most used passwords
+(`services/identity-api/src/auth/common-passwords.txt`; source and licence
+beside it), one character repeated, a plain run along the digits, the alphabet
+or the keyboard, or one of our own words, or "password", with a simple ending
+("Nigeria@2026").
+Nothing is asked about capitals, digits or signs. It is answered before a
+code, link, invitation or attempt is read or used up (a staff member's own
+change: after the current password), so the same request with another password
+goes through; a route that takes a Turnstile token needs a new one with it. The
+password someone signs in with is never
+compared with the list. A page that does not know the code can show the
+problem's `detail`.
 Identity calls Notification API directly over workload authentication; these
 credentials never use the ordinary-notification event path. Ordinary domain
 events remain minimum-necessary versioned envelopes delivered through outbox,
@@ -92,9 +110,19 @@ gets the same answer as a wrong email: the dummy hashes are verified and
 sign-in answers 401 "Invalid credentials"; the recovery start answers its
 usual 202 and sends nothing. Sign-in's lockout (5 failures in 15 minutes) and
 the recovery start's cooldown are keyed by the E.164 number, so `0803...` and
-`+234803...` share one. Production sends no SMS: a reset started with a phone
-sends the code to the account's verified email (`email_verified_at` set) only;
-an account without a verified email gets nothing and the answer stays the same.
+`+234803...` share one. A patient's tries by email, Health ID and phone also
+count together for the person. The lock lasts 15 minutes from the try that made
+it: a try made meanwhile, right or wrong, is refused and does not change it.
+Made with another of the patient's names, it counts for that name, which so
+gets a lock of its own at its fifth. So five wrong tries with any one of a
+patient's names, by whoever made them, lock sign-in with all of them, or with
+that one name only if the patient signed in with another in between. A completed
+reset, and a staff member's own password change, clear the account's lockouts, a
+patient's own among them: the email's, the Health ID's, and the phone's when
+sign-up or the NIN route stored it and it can still be read (any other phone's
+ends by itself). Production sends no SMS: a reset started with a phone sends the
+code to the account's verified email (`email_verified_at` set) only; an account
+without a verified email gets nothing and the answer stays the same.
 A reset started with an email or a Health ID is unchanged. Without
 `CONTACT_LOOKUP_HMAC_KEY_B64`, a phone sign-in or reset answers 503
 `CONTACT_LOOKUP_UNAVAILABLE`. Suspension (above) applies by phone too.
@@ -946,7 +974,7 @@ POST /api/v1/identity/patient-enrollments/activate
 ```
 
 Owner decision of 2026-10-28, for the sign-up without a NIN and the NIN route
-alike. Body `{ password }` (12-256), with the `hid_enrollment` cookie, an
+alike. Body `{ password }` (8-256), with the `hid_enrollment` cookie, an
 approved Origin and no session (else 409 `PATIENT_ENROLLMENT_REQUIRES_SIGN_OUT`
 or `GOOGLE_ONBOARDING_REQUIRES_SIGN_OUT`). It answers
 `200 { stage: "active", hidCode, signedIn }`:
@@ -4274,6 +4302,8 @@ POST /api/v1/outreach/registration-cases/campaigns/:campaignId/members # outreac
 
 **Creating** (`{ name, services, startsAt, endsAt? }`)
 - Makes a `planned` campaign, and its creator its first `admin`.
+- At an outreach group, since 0178, every active volunteer of the group is in
+  the new campaign as an `enumerator` when the call answers (below).
 - An `endsAt` not after `startsAt` answers 400
   `OUTREACH_CAMPAIGN_DATES_INVALID`.
 
@@ -4283,7 +4313,10 @@ POST /api/v1/outreach/registration-cases/campaigns/:campaignId/members # outreac
   `OUTREACH_CAMPAIGN_ADMIN_REQUIRED`, before the version is compared.
 - It cannot become `active` before `startsAt` (409
   `OUTREACH_CAMPAIGN_NOT_STARTED`).
-- A closed campaign cannot be reopened (409 `OUTREACH_CAMPAIGN_CLOSED`).
+- A closed campaign cannot be reopened (409 `OUTREACH_CAMPAIGN_CLOSED`), and no
+  route moves `endsAt` after the campaign is created.
+- Once it is closed or past `endsAt`, a volunteer's saved results stay as they
+  are: see §48.9.
 
 **staff**
 - Answers `{ yourRole, people: [{ membershipId, name, campaignRole }] }`:
@@ -4307,8 +4340,232 @@ POST /api/v1/outreach/registration-cases/campaigns/:campaignId/members # outreac
 - Someone who is not an active staff member at the facility gets 422
   `OUTREACH_STAFF_NOT_AVAILABLE`.
 - Someone already in the campaign gets 409
-  `OUTREACH_CAMPAIGN_MEMBER_EXISTS`.
-- No route removes a member.
+  `OUTREACH_CAMPAIGN_MEMBER_EXISTS`. At an outreach group that is now the
+  answer for every volunteer who joined by themselves (0178), whatever role is
+  asked for.
+- No route removes a member or changes a member's role. At an outreach group
+  the organiser can end a volunteer's access to the whole group (0179, below).
+
+**Volunteers join by themselves (0178).** Owner's
+decision: at an outreach group the organiser no longer adds a volunteer to
+each campaign. A hospital's own outreach team is unchanged: its campaigns'
+admins still add people.
+- Accepting an invitation adds the person as an `enumerator` to every campaign
+  of that group that is not closed and has not ended, so they can register
+  people straight away. A `planned` campaign counts; registering in it still
+  waits until it is `active`.
+- Creating a campaign adds every active volunteer of the group in the same
+  way, unless it has already ended. The creator is its admin. Only a campaign
+  being made does this: a creator who becomes its admin again later brings
+  nobody in.
+- Creating takes about 6 ms for each volunteer: under a second for 100, 4.5
+  seconds for 800, 15 seconds for 2,500 on a busy four-core machine. outreach-api
+  stops waiting after 20 seconds, so a group of about 3,000 volunteers or more
+  could get an error for a campaign that was created, and a second try would
+  make another. A group can invite 30 people a day, so none is near that size.
+  Before one is, the joining must be made faster.
+- Nobody joins a campaign that is being closed: the acceptance waits until the
+  close is saved, and then leaves that campaign out.
+- When 0178 was applied, volunteers who had already accepted joined those
+  campaigns once.
+- Someone already in a campaign keeps their role. Nobody joins at a suspended
+  group, or on an ended or held membership, a revoked role, or an account or
+  staff record that is not active.
+- Each place writes the event and the audit row of a manual add, both with
+  `{ "automatic": true, "reason": "invitation_accepted" | "campaign_created" |
+  "already_accepted" }`. `added_by` is the volunteer themself on accepting and
+  for the one-time step, and the creator for a new campaign.
+- If joining fails, the acceptance or the campaign stands, nobody is added, and
+  one audit row with outcome `failure` gives the SQLSTATE. The organiser can
+  then add the person with the route above. Only a statement timeout stops an
+  acceptance whole; the link still works afterwards.
+- What a volunteer sees grows with it: everyone registered in each of those
+  campaigns, by whomever and also before they joined, with contact details,
+  consent, health checks and sensitive results (0171), and the names and roles
+  of the campaign's members.
+- What a volunteer can change grows with it too, for the same people: record
+  their health checks and sensitive results, and create their Health IDs. They
+  correct saved results only while the campaign is running; after its end those
+  stay as they are, and a volunteer adds only what nobody has saved yet and the
+  follow-up (§48.9). A correction overwrites the result that was there, and no
+  history of it is kept. It is the right a volunteer had before, once an
+  organiser had added them to the campaign.
+
+**The organiser ends a volunteer's access (0179).**
+Owner's decision: volunteers join by themselves, so an organiser can take that
+access away when a person leaves the group.
+
+```
+POST /api/v1/identity/outreach-team/:membershipId/remove   # outreach.campaign.write, X-Facility-ID, the group's organiser
+```
+
+- Body `{}` or `{ "reason": "at most 300 characters" }`. No password: inviting
+  asks for none, and a person removed by mistake can be invited again.
+- `membershipId` is a member's in `GET /api/v1/identity/outreach-invitations`,
+  which then lists the person with `status: "ended"`.
+- Answers `200`:
+
+```json
+{ "membershipId": "6d2dafaf-5e78-4a3c-9f8d-3b4c5d6e7f80", "status": "ended",
+  "endedAt": "2026-12-28T09:00:00.000Z", "campaignsHandedOver": 0 }
+```
+
+- Sent again for someone whose access has already ended, it answers `200` with
+  the same `endedAt`, `campaignsHandedOver` 0, and changes nothing.
+- Refusals:
+
+| Status | Code | When |
+|---|---|---|
+| 400 | `VALIDATION_FAILED` (`BAD_REQUEST` for an id that is not a UUID) | a longer reason, or another field |
+| 401 | `AUTHENTICATION_REQUIRED` | no session on `outreach.`; also a suspended group's organiser with no other place that opens `outreach.`, because suspending ends the group's roles and with them the session |
+| 403 | `OUTREACH_ORGANISER_REQUIRED`, or the guard's own code | the caller is not an organiser of this active group: a volunteer, a hospital's staff, a suspended group's organiser whom another place still admits on `outreach.` |
+| 404 | `OUTREACH_TEAM_MEMBER_NOT_FOUND` | no such member at this group |
+| 409 | `OUTREACH_TEAM_MEMBER_ORGANISER` | an organiser, the caller included |
+| 503 | `OUTREACH_TEAM_UNAVAILABLE` | anything else; asking again is safe |
+
+- **What ends.** The membership and its roles, in one transaction. Outreach and
+  Identity read them on every request, so the person's next request reaches
+  nothing of the group: no campaign, registration, health check, sensitive
+  result, export or Health ID. A save under way at that moment is either stored
+  whole or refused, with 403 or 404: the phone then marks that one entry as
+  refused.
+- **What their phone is answered.** An Outreach request at a group where the
+  person's membership was ended, and where they have no active one, answers
+  401. The code depends on whether their session on `outreach.` goes on:
+  - `OUTREACH_MEMBERSHIP_ENDED` when it does: they have no other place of work,
+    or another one opens `outreach.` (an active group, a hospital as its
+    administrator or as a community health worker). A refresh succeeds and shows
+    the group gone.
+  - `AUTHENTICATION_REQUIRED` when it does not: they still have a place of work,
+    but none that opens `outreach.` (a doctor or a nurse, or somebody whose only
+    other group is suspended). It is the answer of any session that has ended,
+    so a page must not tie its words about ended access to the first code alone.
+
+  The pages act on the status: they keep what waits on a phone after a 401 and
+  delete nothing, where a 403 marks it as refused for good. So it is sent by
+  itself if the person is invited again and accepts within the 14 days a phone
+  keeps it, each entry stored once and under the same membership. Only
+  Outreach's own requests get the first code (Identity's
+  `POST /api/v1/identity/outreach/authorize`, which outreach-api asks on every
+  request and whose status and code it passes on). For somebody whose session
+  goes on, a group they were never in, a missing right, a suspended group and
+  every other route answer 403 as before. Somebody who is only in a suspended
+  group gets 401 `AUTHENTICATION_REQUIRED`, also as before.
+- **What stays.** Their login and their work anywhere else. Every person, check
+  and result they recorded, under their own membership and name. Their places in
+  the campaigns are kept, closed ones too: a record holds only the membership,
+  and the campaign's `staff` list, where its name is read, names past members
+  only while they have a place there.
+- **Campaigns.** For each campaign, closed ones too, whose only working admin
+  was this person, the organiser who removes them becomes an admin in the same
+  transaction (`campaignsHandedOver` counts them all). A closed campaign can
+  still have people waiting for counselling or a referral, and only its members
+  see that list. Nobody else is put into it, also when the organiser is the one
+  who once created it. The person's own admin places become `enumerator`
+  places, so they do not come back as an admin. One exception: somebody who is
+  made an admin of a campaign they had no place in (as a rule one that is closed
+  or past its end date), in the same moment their access ends, keeps that place.
+  It lets them manage nothing: a volunteer does not hold
+  `outreach.campaign.write`.
+- **Coming back.** They can be invited again. They already have a login
+  (`accountCase: "existing"`; the route that sets a password answers 409
+  `OUTREACH_INVITATION_SIGN_IN_REQUIRED`), so they accept with it: in one
+  request on `outreach.` (next section) or signed in. Either brings them back
+  on the same membership, as a volunteer, in the group's open campaigns and in
+  those they were in before, closed ones too. They also see the people who were
+  registered while they were away: in every campaign that is open when they
+  return, and in one closed since if it was still open when they left. The link
+  they used the first time stays used (409
+  `OUTREACH_INVITATION_ALREADY_ACCEPTED`).
+- A person with no other place of work signs in on `outreach.` with an
+  account-only session (§53, Q88-2), which may use
+  `POST /api/v1/identity/outreach-invitations/signed-in/accept`.
+- **Someone who also works elsewhere.** A person whose other places of work do
+  not open `outreach.` cannot sign in there while they are not in a group: 403
+  `PRODUCT_NOT_AUTHORISED` (§53, Q97, unchanged). That is a doctor, clinician,
+  nurse, receptionist, lab scientist, pharmacist or billing staff, and somebody
+  whose only other group is suspended; a hospital's administrator and a
+  community health worker can. Their open
+  session on `outreach.` ends with the removal too (401). They accept their
+  first invitation, or a new one, with the route in the next section, and
+  `outreach.` opens for them from then on.
+- Audit: `identity.outreach-team.end`, with who, whom, the reason, the roles
+  ended and the campaigns handed over; each of those also writes the event and
+  audit row of an added member, with `{ "automatic": true, "reason":
+  "only_admin_removed" }`.
+
+**Accepting an invitation with a login, in one request.** Owner's decision (30
+December 2026): staff with a login at a workplace may sign in on `outreach.`
+to accept a waiting invitation. The page sends the login and the link
+together.
+
+```
+POST /api/v1/identity/outreach-invitations/accept/with-login   # signed out, Turnstile action outreach-invitation
+```
+
+```json
+{ "invitationId": "3f0b8f8e-3c56-4e1a-9d6b-1f2a3b4c5d6e", "token": "<43 characters, from the link>",
+  "email": "nurse@example.test", "password": "...",
+  "turnstileAction": "outreach-invitation", "turnstileToken": "..." }
+```
+
+- For everybody with a staff login: a workplace, a group already, or none.
+  `email` and `password` are as at `POST /api/v1/auth/login`. Another field
+  answers 400 `VALIDATION_FAILED`.
+- The order: Origin, not signed in, Turnstile, the network's limit (20 an hour,
+  shared with the preview and with the route that sets a password), the
+  password, the invitation, the session.
+- Answers `200`, as the route that sets a password does, with the session's
+  cookies and CSRF token: `{ accepted: true, facilityId, membershipId,
+  roleCode, actor, expiresAt }`. `actor` has no `modules` ("SX-1" below); read `GET
+  /api/v1/auth/session`.
+- The session is an ordinary one on `outreach.`. It holds the group, and any
+  other place of work of theirs that opens `outreach.` (a hospital's
+  administrator, a community health worker). So choose the answer's
+  `facilityId`, not the first facility.
+- **Before the right password** the answer says nothing about the account or
+  the invitation, and the invitation is not touched. Wrong tries are answered,
+  counted and locked as at `POST /api/v1/auth/login`, in the same count. A
+  login that is not a staff login gets the same answer with its right password,
+  and the invitation stays as it was, unless the link is that person's own
+  invitation still waiting (403 or 409, in the table).
+- **After the right password** an invitation that cannot be accepted gives its
+  own answer and no session. It is not a failed sign-in; an audit row names the
+  account (below).
+
+| Status | Code | When |
+|---|---|---|
+| 400, 403 | `ORIGIN_DENIED`, the `TURNSTILE_*` codes | as at the route that sets a password |
+| 409 | `OUTREACH_INVITATION_REQUIRES_SIGN_OUT` | the browser is signed in: use `signed-in/accept`, or sign out |
+| 429 | `OUTREACH_INVITATION_RATE_LIMITED` | the network's limit: opening the link and accepting each use one of the 20 |
+| 401 | `AUTHENTICATION_REQUIRED` | wrong email or password, a locked or disabled login, or a login that is not a staff login |
+| 400 | `OUTREACH_INVITATION_INVALID` | the link is not right |
+| 403 | `OUTREACH_INVITATION_WRONG_ACCOUNT` | sent to another email; it stays good for that person |
+| 409 | `OUTREACH_INVITATION_ALREADY_ACCEPTED`, `OUTREACH_INVITEE_ALREADY_MEMBER` | used, or already in the group: an ordinary sign-in works while they are in the group; somebody whose access was ended since needs their newest invitation |
+| 410 | `OUTREACH_INVITATION_EXPIRED` | expired or cancelled; pausing a group cancels its invitations |
+| 423 | `OUTREACH_ORGANISER_SUSPENDED` | the group is paused |
+| 403, 409 | `OUTREACH_INVITATION_NOT_ELIGIBLE`, `OUTREACH_INVITATION_PATIENT_LOGIN` | the person's own invitation, but this login cannot join a group |
+| 403 | `PRODUCT_NOT_AUTHORISED` | accepted, but the group's place itself is switched off and the person has no other that opens Outreach: no session |
+
+- After that 403 the person is in the group, but the ordinary sign-in answers
+  the same until the group's place is switched on again: say so, and don't offer
+  the sign-in. Somebody whom another place lets into Outreach, or who works
+  nowhere, gets 200 and a session without this group.
+- If the session cannot be opened after accepting (5xx), the person is in the
+  group. The same request again answers 409
+  `OUTREACH_INVITATION_ALREADY_ACCEPTED`; offer the ordinary sign-in. The same
+  holds in the rare case that the password is changed at that very moment: the
+  answer is then the 401 of a wrong password, and the new password signs in.
+- No cookie remembers an invitation, there is no new kind of session, and the
+  sign-in rule (Q97) is unchanged. With `AUTH_MODE=oidc` there is no password
+  sign-in, here as at `POST /api/v1/auth/login`; `signed-in/accept` stays.
+- Audit: `auth.login` and `identity.outreach-invitation.accept`, as for a
+  sign-in and an acceptance made apart. A refusal's row has the action
+  `api.identity.outreach-invitation.accept-with-login`, outcome `failure`, and
+  names no account. When
+  the password was right and the invitation was refused, a second row names it,
+  as at the sign-in: `auth.login.refused`, outcome `denied`, details `reason`
+  (the invitation's code in lower case) and `product`.
 
 **The database (0111)**
 - `outreach.validate_campaign_write()` refuses any campaign update by a
@@ -4917,9 +5174,11 @@ Refusals (problem+json, `code`):
 |---|---|---|
 | 400 | `VALIDATION_FAILED` | wrong type or shape, too long, unknown field or value, more than 10 medicines, more than 1 decimal |
 | 400 | `IDEMPOTENCY_KEY_REQUIRED` | no or malformed `Idempotency-Key` |
+| 403 | `OUTREACH_CAMPAIGN_ACCESS_DENIED` | the registration's campaign could not be locked for the save (48.9); nothing was written |
 | 404 | `OUTREACH_REGISTRATION_NOT_FOUND` | the registration is not visible to the session |
 | 409 | `OUTREACH_SCREENING_EXISTS` | no `If-Match`, but a screening exists (reload it and save over it) |
 | 409 | `IDEMPOTENCY_CONFLICT` | the key was used for another body |
+| 409 | `OUTREACH_CAMPAIGN_ENDED` | the campaign is closed or past its end date, and the save would change or empty a saved value (48.9); nothing was written; `details.field` names the field, never a value |
 | 409 | `OUTREACH_REGISTRATION_REDACTED` | the registration was redacted |
 | 412 | `VERSION_CONFLICT` | `If-Match` is not the current version (or no screening exists yet) |
 | 422 | `OUTREACH_SCREENING_OUT_OF_RANGE` | a value outside its range; `detail` names it in plain words, e.g. "Check the blood pressure: systolic must be 50–300 mmHg." |
@@ -5090,10 +5349,12 @@ Refusals (never with a result in them):
 |---|---|---|
 | 400 | `VALIDATION_FAILED` | wrong shape, unknown test, result or field, too long, no entries or more than 7 |
 | 400 | `IDEMPOTENCY_KEY_REQUIRED` | no or malformed `Idempotency-Key` |
+| 403 | `OUTREACH_CAMPAIGN_ACCESS_DENIED` | the registration's campaign could not be locked for the save (48.9); nothing was written |
 | 404 | `OUTREACH_REGISTRATION_NOT_FOUND` | the registration is not visible to the session |
 | 409 | `OUTREACH_SENSITIVE_TEST_OFF` | a new or changed result for a test the owner switched off at the session facility (`details.test` names it); withdrawing a stored result as `not_done` is still allowed, and an entry identical to the stored result is skipped (nothing written), so re-sending it does not block the other tests in the body |
 | 409 | `OUTREACH_SENSITIVE_TESTS_EXIST` | no `If-Match`, but results exist |
 | 409 | `IDEMPOTENCY_CONFLICT` | the key was used for another body |
+| 409 | `OUTREACH_CAMPAIGN_ENDED` | the campaign is closed or past its end date, and an entry would change or empty what is saved (48.9); nothing of the whole save was written; `details` are `{ test, field }`, never a result |
 | 409 | `OUTREACH_REGISTRATION_REDACTED` | the registration was redacted |
 | 412 | `VERSION_CONFLICT` | `If-Match` is not the current set version (or nothing exists yet) |
 | 422 | `OUTREACH_SENSITIVE_TEST_RESULT_INVALID` | a result the test does not have (`details`: `{ test, field: 'result' }`) |
@@ -5134,7 +5395,8 @@ out from the stored rows on every read; nothing is stored for them and nothing b
 recorded: `resultGivenInPerson` is not `true`, `posttestCounselled` is not `true`, `referredTo` is `null` (`false` and
 `null` both count as missing). `non_reactive`, `negative`, `invalid`, `not_done` and every genotype result never need
 one. Record the missing fields, or correct or withdraw a wrong result, with the same `PUT` as always, except as
-follows.
+follows. After a campaign's end the missing fields can still be recorded by everybody who may save, while a wrong
+result is corrected by a holder of `outreach.campaign.write` (48.9).
 
 **When the follow-up cannot be saved.** While the owner has a test switched off at the facility (`offers.sensitiveTests`
 leaves it out), its follow-up cannot be recorded: a `PUT` that changes the entry is refused (409
@@ -5223,6 +5485,93 @@ For the website:
 Client: `listSensitiveFollowUps(query, context)` (types `OutreachSensitiveFollowUpQuery`, `OutreachSensitiveFollowUp`,
 `OutreachSensitiveFollowUpList`, `OutreachFollowUpField`); `followUpNeeded` and `followUpMissing` are optional on
 `OutreachSensitiveTest`, as an API before the list omits them.
+
+### 48.9. Results after a campaign's end (no migration)
+
+The owner's decision of 30 December 2026, verbatim: "volunteers should not be able to change old result except the
+current running campaign. immediately its close, no change". It is about the two saves, `PUT :caseId/screening` (48.2)
+and `PUT :caseId/sensitive-tests` (48.8), for a registration whose campaign has ended: its status is `closed`, or its
+`endsAt` has passed (by the database's clock). In a running campaign nothing changes, and a registration without a
+campaign has no end. Reading, the follow-up list, exports, redaction and Health IDs after the end stay as they are.
+Hospitals and clinics use the same routes, so the rule is the same for their campaigns.
+
+**Who.** A caller whose membership holds `outreach.campaign.write` may still correct after the end, exactly as in a
+running campaign (a version, an audit row). From the applied grants these are `outreach_organiser` and, at hospitals
+and clinics, `clinician`, `nurse`, `receptionist`, `admin`, `org_admin` and `org_admin_awaiting_review` (the last four
+hold no sensitive-test codes, so for them it is the health checks only). `outreach_volunteer` and
+`community_health_worker` do not hold it: for them the table below applies. The permission decides, never a role name.
+
+| After the end, a caller without `outreach.campaign.write` sends | Answer |
+|---|---|
+| the same value again | accepted, nothing changes |
+| another value over a saved one, or an empty one | 409 `OUTREACH_CAMPAIGN_ENDED` |
+| health checks: the saved `outcome` text in full, with something added (see below) | saved like a value nobody has saved yet, as sent |
+| a value nobody has saved yet (a late phone): any empty field of the health checks, the outcome and one more medicine included; a first result for a sensitive test | saved, no limit in days |
+| health checks: a value over a stored `not_done` (`malariaRdt`, `hearingLeft`, `hearingRight`, `urineProtein`, `urineGlucose`) | saved like a value nobody has saved yet; a value to `not_done`, or `not_done` emptied, is 409 |
+| sensitive tests: a result, or `invalid`, over a stored `not_done`; a result over a stored `invalid`; the stored entry never changed (its own `version` is 1) | saved like a first result: the whole entry is taken as sent |
+| the same over an entry changed before (its `version` is above 1, for example a result withdrawn as `not_done`) | 409: a holder of `outreach.campaign.write` decides |
+| sensitive tests: a result to `not_done` or `invalid`, or `invalid` to `not_done` | 409 |
+| follow-up of the health checks: `referred`, `referredTo`, `seenByClinician`, `clinicianName` | may be filled in, "no" may become "yes", a text may be corrected; "yes" to "no" and emptying are 409 |
+| follow-up of a saved sensitive result: `resultGivenInPerson`, `posttestCounselled`, `referredTo`, `counsellorName` | the same |
+| another detail of a saved sensitive result (the agreement, `hivPretestCounselled`, `repeatedAfterInvalid`, `testerName`, `testerTrained`) | may be filled in where it is empty; otherwise as a value |
+
+- One refused field or test refuses the whole request, and nothing of it is written.
+- A unit, a timing and a meter limit are values. A reading over its saved meter limit, or the limit over the reading,
+  is a change. Values are compared, not their spelling: 37 is 37.0, and medicines are the same in any order, by name and
+  dose; filling in the dose of a medicine saved without one is a new value.
+- The outcome is one text, and the website writes the blood group at its start, so two stations can each save a part of
+  it. Something added is not a change of it (the clinical lead's rules, 30 December 2026). Accepted, together or alone,
+  and stored as sent: more after the saved text, with a space before it, and a full stop, comma or semicolon directly
+  after the saved text if there is one; and `Blood group: X. ` in its place, when the saved text has no blood group or
+  `Not known`, and none typed by hand ("Blood group O+", "Group O+"). X is one the website offers: `A+`, `A−`, `B+`,
+  `B−`, `AB+`, `AB−`, `O+`, `O−` (the minus is U+2212) or, over none, `Not known`. A genotype at the start, from before
+  0171, stays as it is, with the blood group after it. Everything else is a change: a shorter text, another word in it,
+  other upper or lower case, another genotype, another blood group, or `Not known` over one. When only words after the
+  saved text are added they are not read, so another blood group written there is taken as words. A blood group typed by
+  hand is known by "blood group" or "blood type" anywhere in the saved or the added words, also when they only mention
+  it, or by "Group" directly before one; other spellings ("BG: O+") are not known. Both texts are compared as every save
+  stores them, without spaces at the ends and with several made one.
+  The whole text keeps its 500 characters: a longer one is 400, and a saved text cut to make room is a change.
+- `not_done` is the lack of a result, and `invalid` says nothing until the test is repeated, so a late phone's result
+  may still replace them. A test's own `version` rises with every change, so 1 means that nobody ever changed it; a
+  withdrawn result (48.8) always has a higher one and is not brought back. The entry is taken whole, not field by
+  field: the late result comes with its own tester, agreement and `repeatedAfterInvalid`, and nothing of the replaced
+  entry is kept. Sending `not_done` or `invalid` again with another detail is no late result: the details follow the
+  row above.
+- A "no" in a sensitive test's entry (`consented`, `hivPretestCounselled`, `repeatedAfterInvalid`, `testerTrained`, the follow-up) counts as
+  nothing saved: it may become "yes" after the end, and a "no" sent over nothing is not stored. The health checks go by
+  the table: a stored `referred` or `seenByClinician` "no" is a value that may become "yes".
+- What a body leaves out: a 0170 check keeps its stored value as always (48.2). An 0118 field left out is empty (48.2),
+  so over a saved value it is refused. A detail left out of a sensitive test's entry keeps its stored value.
+- A save by a caller under this rule that changes nothing writes nothing: 200 with the current version, no new version
+  and no audit row. A holder of `outreach.campaign.write` saves as in a running campaign.
+
+**Order of the checks.** 404, then the repeated `Idempotency-Key` (a request that was saved before the end answers 200
+with the saved state after it too, while no later save has replaced its key, 48.2), then the version (409 `..._EXISTS`, 412 `VERSION_CONFLICT`), then this rule, then
+the write. The campaign is locked in the save's own transaction before anything is written, as a registration does, so
+a save and a closing at the same moment have one order: the save is kept whole, or it is judged by this rule. With
+nothing saved yet for the registration (no health checks, or no sensitive test) the end decides nothing while late first
+values are accepted, so that first save does not lock the campaign. A campaign that cannot be locked refuses the save (403 `OUTREACH_CAMPAIGN_ACCESS_DENIED`); it never counts as running.
+
+**The answer.** 409 `OUTREACH_CAMPAIGN_ENDED`, `detail` "This campaign is closed, so the saved result was not changed."
+("This campaign has ended, ..." when only the end date has passed; "..., so a new result cannot be added." when new
+values are switched off). It is not a clash: sending again cannot help, and re-reading and re-sending cannot either. A
+website keeps what was typed, says why, and does not send it again by itself. For sensitive tests `details.test` names
+the first refused test: the others may be sent without it, as a new request with a new `Idempotency-Key`. A website
+that knows this code is to be released before the API that answers it. `OUTREACH_CAMPAIGN_CLOSED` keeps its own
+meaning (a closed campaign cannot be opened again).
+
+**Two constants** in `services/outreach-api/src/outreach/ended-campaign.ts`, both on (owner, 30 December
+2026) and tested both ways: `LATE_FIRST_VALUES_ACCEPTED` (values nobody has saved yet; off, a result over
+`not_done` or `invalid` is refused too) and `CAMPAIGN_WRITERS_MAY_CORRECT` (off: the table applies to everybody).
+Follow-up is not affected by the first.
+
+**Opening again.** No route opens a closed campaign or moves its `endsAt`. The rule reads the campaign as it is at the
+save: were either ever done in the database, its results could be changed as in any running campaign until it ends
+again.
+
+Runtime proof: `scripts/rehearse-outreach-ended-campaign.mjs` (a throwaway database, the real service as its runtime
+role, every role that may save, both orders of a save and a closing).
 
 ### 48.x Recording an export (no migration)
 
@@ -6143,11 +6492,19 @@ active membership:
 - on `outreach.`, signs in with an account-only session: `actor.accountOnly:
   true`, no facility, no roles, no permissions. It reaches only `GET
   /api/v1/auth/session`, `POST /api/v1/auth/logout`, `POST
-  /api/v1/auth/refresh` (public) and "Start an outreach group" (`GET
+  /api/v1/auth/refresh` (public), "Start an outreach group" (`GET
   /api/v1/identity/outreach-organisers/for-my-account/availability`, `POST
-  /api/v1/identity/outreach-organisers/for-my-account`); every other route,
+  /api/v1/identity/outreach-organisers/for-my-account`) and, with 0179, `POST
+  /api/v1/identity/outreach-invitations/signed-in/accept`, so that a volunteer
+  whose access ended can come back by a new invitation; every other route,
   the delegated service session included, answers `403
-  NO_ACTIVE_FACILITY_MEMBERSHIP` before its handler. The start still needs
+  NO_ACTIVE_FACILITY_MEMBERSHIP` before its handler. One answer differs, with
+  0179: an Outreach request at a group that ended this person's access, `401
+  OUTREACH_MEMBERSHIP_ENDED` (§40). Somebody who still has a place of work
+  but none that opens `outreach.` (a doctor, or somebody whose only other group
+  is suspended) is not in this section: they have an active membership, so they
+  get no account-only session, and that request answers `401
+  AUTHENTICATION_REQUIRED`. The start still needs
   `outreach_organiser_signup_enabled` on (`423
   OUTREACH_ORGANISER_SIGNUP_UNAVAILABLE` while it is off). Once the group is
   started, a refresh gives the normal outreach session at the new group.
@@ -7878,8 +8235,9 @@ Idempotency-Key or anything else is read (`403 COOKIE_SESSION_REQUIRED`
    checks it. A wrong one counts towards the sign-in lockout and answers
    `403 STAFF_REAUTHENTICATION_FAILED`. An account with no email has no
    lockout key and cannot be checked: the same `403`.
-5. A new password under 12 characters: `400 PASSWORD_TOO_SHORT`; the same as
-   the current one: `400 PASSWORD_SAME_AS_CURRENT`.
+5. A new password under 8 characters: `400 PASSWORD_TOO_SHORT`; the same as
+   the current one: `400 PASSWORD_SAME_AS_CURRENT`; a very common one: `400
+   PASSWORD_TOO_COMMON`.
 6. One transaction: the stored hash must still be the one checked (else
    `409 PASSWORD_CHANGED_MEANWHILE` "Your password was changed meanwhile.
    Sign in again."); the presented session must still be this account's live
@@ -7891,7 +8249,8 @@ Idempotency-Key or anything else is read (`403 COOKIE_SESSION_REQUIRED`
    presented session is renewed in its own sign-in (same family, so the
    chosen facility, the open patient and single sign-on provenance stay; same
    product site and authentication method; never past the sign-in's absolute
-   end); the sign-in lockout is cleared; one audit row is written.
+   end); the account's sign-in lockouts are cleared, a patient's own too; one
+   audit row is written.
 
 A sign-in with the old password that was in flight when the change committed
 gets no session: a password sign-in carries the account's row and token
@@ -8002,8 +8361,9 @@ and comparing the registered name instead is left to a later migration.
 | HTTP | Code | Message |
 | --- | --- | --- |
 | 400 | `VALIDATION_FAILED` | One or more request fields are invalid. |
-| 400 | `PASSWORD_TOO_SHORT` | Use at least 12 characters. |
+| 400 | `PASSWORD_TOO_SHORT` | Use at least 8 characters. |
 | 400 | `PASSWORD_SAME_AS_CURRENT` | Choose a new password that is different from your current one. |
+| 400 | `PASSWORD_TOO_COMMON` | This password is too easy to guess. Choose another one. |
 | 400 | `STAFF_NAME_INVALID` | Enter your full name in one alphabet: 2 to 6 words of letters (2 to 80 characters in all), joined by single spaces, apostrophes or hyphens, without digits or the words Health ID, HID, support, admin, administrator or ministry. |
 | 400 | `STAFF_NAME_UNCHANGED` | That's already your name. |
 | 400 | `IDEMPOTENCY_KEY_REQUIRED` | Idempotency-Key must contain 16 to 128 URL-safe characters |
@@ -10136,10 +10496,10 @@ read of the same answer (`GET` and `POST /api/v1/auth/service-session`).
   the facility's `permissions` each time the answer is built.
 - `POST /api/v1/auth/google/link` answers `{ linked: true }` to a patient
   session, with no actor, so it has no `modules`.
-- Three routes that sign staff in answer an `actor` without `modules`,
-  unchanged: `POST /api/v1/identity/provider-enrollments/activate` (a new
-  administrator), `POST /api/v1/identity/outreach-organisers/activate` and
-  `POST /api/v1/identity/outreach-invitations/accept` (outreach
+- Four routes that sign staff in answer an `actor` without `modules`: `POST /api/v1/identity/provider-enrollments/activate` (a new
+  administrator), `POST /api/v1/identity/outreach-organisers/activate`,
+  `POST /api/v1/identity/outreach-invitations/accept` and `POST
+  /api/v1/identity/outreach-invitations/accept/with-login` (outreach
   memberships). After them the website reads `GET /api/v1/auth/session`,
   which carries `modules`.
 

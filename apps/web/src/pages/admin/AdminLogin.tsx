@@ -18,7 +18,7 @@ import {
   verifyPrivilegedTotp,
 } from '../../lib/hidApi'
 import { safeSignOut, identityClient } from '../../lib/identityClient'
-import { isStrongPassword, maskEmailAddress, PASSWORD_REQUIREMENTS_TEXT } from '../../lib/utils'
+import { isPasswordLongEnough, maskEmailAddress, PASSWORD_REQUIREMENTS_TEXT } from '../../lib/utils'
 
 type AdminStep = 'login' | 'forgot' | 'reset' | 'mfa-enroll' | 'mfa-verify'
 
@@ -61,7 +61,7 @@ export default function AdminLogin() {
     resetCaptcha,
     runWithCaptcha,
   } = useCaptchaGate()
-  const canSubmitReset = isStrongPassword(resetPassword) && resetPassword === confirmResetPassword
+  const canSubmitReset = isPasswordLongEnough(resetPassword) && resetPassword === confirmResetPassword
   const loginCaptchaReady = step === 'login' && !!email.trim() && !!password
   const forgotCaptchaReady = step === 'forgot' && !otpSent && !!email.trim()
 
@@ -219,7 +219,7 @@ export default function AdminLogin() {
 
   async function submitPasswordReset() {
     if (!canSubmitReset) {
-      showToast('Enter a strong password and confirm it.', 'error')
+      showToast('Use matching passwords of at least 8 characters.', 'error')
       return
     }
 
@@ -418,7 +418,7 @@ export default function AdminLogin() {
           <Input
             label="New Password"
             type="password"
-            placeholder="Enter a strong password"
+            placeholder="Enter a new password"
             value={resetPassword}
             onChange={event => setResetPassword(event.target.value)}
             autoComplete="new-password"

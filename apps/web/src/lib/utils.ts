@@ -134,17 +134,12 @@ export function calculateAge(iso: string | null | undefined): string {
   return `${age}`
 }
 
-export const PASSWORD_MIN_LENGTH = 8
-export const PASSWORD_MAX_LENGTH = 20
-export const PASSWORD_REQUIREMENTS_TEXT = '8 to 20 characters. Include one uppercase letter, one lowercase letter, one number, and one special character.'
+export const PASSWORD_REQUIREMENTS_TEXT = 'At least 8 characters.'
 
-export function isStrongPassword(value: string): boolean {
-  return value.length >= PASSWORD_MIN_LENGTH &&
-    value.length <= PASSWORD_MAX_LENGTH &&
-    /[A-Z]/.test(value) &&
-    /[a-z]/.test(value) &&
-    /\d/.test(value) &&
-    /[^A-Za-z0-9]/.test(value)
+/** Identity takes 8 to 256 characters, and refuses very common passwords in its own words. */
+export function isPasswordLongEnough(value: string): boolean {
+  const { length } = [...value]
+  return length >= 8 && length <= 256
 }
 
 export function getPersonInitials(fullName: string | null | undefined): string {

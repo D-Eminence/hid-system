@@ -3,13 +3,14 @@ import * as telemetry from '@hid/server-telemetry';
 import { Logger, UnauthorizedException } from '@nestjs/common';
 import type { AuthSessionAuditService } from '../auth/auth-session-audit.service';
 import type { LocalAuthProvider } from '../auth/local-auth.provider';
+import { CLEAR_LOGIN_ATTEMPTS_SQL } from '../auth/login-attempts.service';
 import type { NotificationOtpClient } from '../auth/notification-otp.client';
 import type { SessionRenewal, TokenService } from '../auth/token.service';
 import { DomainProblem } from '../common/problem';
 import type { ActorContext, HidRequest } from '../common/request-context';
 import type { DatabaseService } from '../database/database.service';
 import {
-  CHANGE_OWN_DISPLAY_NAME_SQL, CHANGE_OWN_PASSWORD_SQL, CLEAR_LOGIN_ATTEMPTS_SQL, OWN_PASSWORD_ACCOUNT_SQL,
+  CHANGE_OWN_DISPLAY_NAME_SQL, CHANGE_OWN_PASSWORD_SQL, OWN_PASSWORD_ACCOUNT_SQL,
   OWN_PASSWORD_REPLAY_SQL, ownProfileProblem,
 } from './staff-profile-changes';
 import { StaffProfileChangesService } from './staff-profile-changes.service';
@@ -43,7 +44,7 @@ const changedRow = { change_id: '70000000-0000-4000-8000-000000000001', token_ve
   password_changed_at: new Date('2026-11-26T09:00:00Z'), other_sign_ins_ended: 2,
   session_id: '50000000-0000-4000-8000-000000000002', session_expires_at: new Date('2026-11-26T17:00:00Z'), replayed: false };
 
-function setup(options: { replay?: Record<string, unknown>; account?: Record<string, unknown> | null; locked?: boolean;
+function setup(options: { replay?: Record<string, unknown>; account?: Record<string, unknown> | null; locked?: boolean; lockedMeanwhile?: boolean;
   verified?: boolean; changed?: Record<string, unknown> | Error; nameRow?: Record<string, unknown> | Error } = {}) {
   const client = {
     query: jest.fn(async (text: string, _values?: unknown[]) => {
@@ -79,7 +80,9 @@ function setup(options: { replay?: Record<string, unknown>; account?: Record<str
   const local = {
     isLockedOut: jest.fn(async () => options.locked === true),
     verifyStoredPassword: jest.fn(async () => options.verified !== false),
-    lockoutKey: jest.fn(() => ({ principalHmac: 'h'.repeat(64), pepperVersion: 1 })),
+    settleStaffTry: jest.fn(async (_email: string, right: boolean) => (options.lockedMeanwhile ? 'locked'
+      : right ? 'accepted' : 'wrong')),
+    accountLockoutKeys: jest.fn(async () => ({ principalHmacs: ['h'.repeat(64)], pepperVersion: 1 })),
   };
   const sessionAudit = { recordLoginFailure: jest.fn(async () => undefined) };
   const notification = { deliverPasswordUpdated: jest.fn(async () => ({ outcome: 'accepted' })) };
@@ -132,21 +135,26 @@ describe('StaffProfileChangesService.changePassword (SX-6)', () => {
     // No password as given reaches the database, in any call.
     expect(JSON.stringify([...s.client.query.mock.calls, ...s.database.query.mock.calls])).not.toMatch(/fictional (current|new) passphrase/);
     expect(s.client.query).toHaveBeenCalledWith(CLEAR_LOGIN_ATTEMPTS_SQL, ['h'.repeat(64), 1]);
-    // The lockout cleared is the account's own email's, as a staff sign-in keys it.
-    expect(s.local.lockoutKey).toHaveBeenCalledWith('Ada@Example.test', 'staff');
+    // The lockouts cleared are the account's own.
+    expect(s.local.accountLockoutKeys).toHaveBeenCalledWith({ id: ACCOUNT, email: 'Ada@Example.test' }, 'own-profile-correlation');
     expect(s.sessionAudit.recordLoginFailure).not.toHaveBeenCalled();
     await s.service.settleConfirmations();
     expect(s.notification.deliverPasswordUpdated).toHaveBeenCalledWith({ challengeId: changedRow.change_id,
       recipient: 'Ada@Example.test', firstName: 'Ada', correlationId: 'own-profile-correlation' });
   });
 
-  it('the lockout cleared is the one keyed by the account\'s email (the key derived from the argument)', async () => {
-    const s = setup({ account: { email: 'Bayo@Example.test', display_name: 'Bayo Fictional', password_hash: STORED,
-      password_algorithm: 'argon2id' } });
-    s.local.lockoutKey.mockImplementation(((principal: string, kind: string) => ({
-      principalHmac: `${kind}:${principal.toLowerCase()}`.padEnd(64, '0'), pepperVersion: 3 })) as never);
+  it('every lockout of the account is cleared with the change, a patient\'s own too, and none when it is a replay', async () => {
+    const keys = { principalHmacs: ['e'.repeat(64), 'a'.repeat(64), 'c'.repeat(64)], pepperVersion: 3 };
+    const cleared = (s: ReturnType<typeof setup>) => s.client.query.mock.calls.filter(([text]) => text === CLEAR_LOGIN_ATTEMPTS_SQL)
+      .map(([, values]) => values);
+    const s = setup();
+    s.local.accountLockoutKeys.mockResolvedValue(keys);
     await s.service.changePassword(request(), { currentPassword: CURRENT, newPassword: NEW }, KEY);
-    expect(s.client.query).toHaveBeenCalledWith(CLEAR_LOGIN_ATTEMPTS_SQL, ['staff:bayo@example.test'.padEnd(64, '0'), 3]);
+    expect(cleared(s)).toEqual([['a'.repeat(64), 3], ['c'.repeat(64), 3], ['e'.repeat(64), 3]]);
+    const again = setup({ changed: { ...changedRow, replayed: true } });
+    again.local.accountLockoutKeys.mockResolvedValue(keys);
+    await again.service.changePassword(request(), { currentPassword: CURRENT, newPassword: NEW }, KEY);
+    expect(cleared(again)).toEqual([]);
   });
 
   it('a bcrypt_legacy account: the current password is checked as bcrypt, and the new hash is argon2id', async () => {
@@ -168,11 +176,11 @@ describe('StaffProfileChangesService.changePassword (SX-6)', () => {
       expect.any(Function));
   });
 
-  it('a new password of exactly 12 characters is accepted', async () => {
+  it('a new password of exactly 8 characters is accepted', async () => {
     const s = setup();
-    const changed = await s.service.changePassword(request(), { currentPassword: CURRENT, newPassword: 'twelve chars' },
+    const changed = await s.service.changePassword(request(), { currentPassword: CURRENT, newPassword: '8 chars.' },
       KEY);
-    expect('twelve chars').toHaveLength(12);
+    expect('8 chars.').toHaveLength(8);
     expect(changed.answer.changed).toBe(true);
     expect(s.tokens.renewSignIn).toHaveBeenCalledTimes(1);
   });
@@ -199,14 +207,14 @@ describe('StaffProfileChangesService.changePassword (SX-6)', () => {
     await ok.service.settleConfirmations();
     await refusal(setup({ verified: false }).service.changePassword(request(),
       { currentPassword: 'wrong fictional pass', newPassword: NEW }, KEY));
-    await refusal(setup().service.changePassword(request(), { currentPassword: CURRENT, newPassword: 'short pass' }, KEY));
+    await refusal(setup().service.changePassword(request(), { currentPassword: CURRENT, newPassword: 'shorter' }, KEY));
     await refusal(setup({ changed: Object.assign(new Error('terminating connection'), { code: '57P01' }) }).service
       .changePassword(request(), { currentPassword: CURRENT, newPassword: NEW }, KEY));
     const failing = setup();
     failing.database.query.mockRejectedValueOnce(new Error('connection reset'));
     await refusal(failing.service.changePassword(request(), { currentPassword: CURRENT, newPassword: NEW }, KEY));
     const seen = logged();
-    for (const password of [CURRENT, NEW, 'wrong fictional pass', 'short pass']) expect(seen).not.toContain(password);
+    for (const password of [CURRENT, NEW, 'wrong fictional pass', 'shorter']) expect(seen).not.toContain(password);
   });
 
   it.each([
@@ -217,6 +225,8 @@ describe('StaffProfileChangesService.changePassword (SX-6)', () => {
       s.local.verifyStoredPassword.mockResolvedValueOnce(false);
       s.sessionAudit.recordLoginFailure.mockRejectedValueOnce(Object.assign(new Error('deadlock'), { code: '40P01' }));
     }],
+    ['the lockouts\' keys', (s: ReturnType<typeof setup>) => s.local.accountLockoutKeys.mockRejectedValueOnce(
+      new Error('pool ended'))],
     ['the current password check', (s: ReturnType<typeof setup>) => s.local.verifyStoredPassword.mockRejectedValueOnce(
       new Error('verifier failed'))],
   ])('%s failing: 503 DEPENDENCY_UNAVAILABLE (not a 500), nothing changed', async (_label, arrange) => {
@@ -262,7 +272,17 @@ describe('StaffProfileChangesService.changePassword (SX-6)', () => {
     expect(await refusal(s.service.changePassword(request(), { currentPassword: 'wrong fictional pass', newPassword: NEW }, KEY)))
       .toEqual({ status: 403, code: 'STAFF_REAUTHENTICATION_FAILED' });
     expect(s.sessionAudit.recordLoginFailure).toHaveBeenCalledWith('Ada@Example.test', { correlationId: 'own-profile-correlation',
-      actorSubject: actor.subject, sourceIp: '192.0.2.10', userAgent: 'Fictional Browser/1.0' });
+      actorSubject: actor.subject, sourceIp: '192.0.2.10', userAgent: 'Fictional Browser/1.0', tryCounted: true });
+    expect(s.tokens.renewSignIn).not.toHaveBeenCalled();
+  });
+
+  it.each([['a right', true], ['a wrong', false]])('%s password decided after other tries locked the sign-in: 429, recorded, '
+    + 'nothing changed or said about it', async (_label, verified) => {
+    const s = setup({ verified, lockedMeanwhile: true });
+    expect(await refusal(s.service.changePassword(request(), { currentPassword: CURRENT, newPassword: '7 chars' }, KEY)))
+      .toEqual({ status: 429, code: 'STAFF_REAUTHENTICATION_LOCKED' });
+    expect(s.local.settleStaffTry).toHaveBeenCalledWith('Ada@Example.test', verified);
+    expect(s.sessionAudit.recordLoginFailure).toHaveBeenCalledTimes(1);
     expect(s.tokens.renewSignIn).not.toHaveBeenCalled();
   });
 
@@ -274,14 +294,32 @@ describe('StaffProfileChangesService.changePassword (SX-6)', () => {
     expect(s.sessionAudit.recordLoginFailure).not.toHaveBeenCalled();
   });
 
-  it('after the current password: PASSWORD_TOO_SHORT under 12, PASSWORD_SAME_AS_CURRENT, nothing changed', async () => {
+  it('after the current password: PASSWORD_TOO_SHORT under 8, PASSWORD_SAME_AS_CURRENT, nothing changed', async () => {
     const s = setup();
-    expect(await refusal(s.service.changePassword(request(), { currentPassword: CURRENT, newPassword: 'elevenchars' }, KEY)))
+    expect(await refusal(s.service.changePassword(request(), { currentPassword: CURRENT, newPassword: '7 chars' }, KEY)))
+      .toEqual({ status: 400, code: 'PASSWORD_TOO_SHORT' });
+    // Five emoji are five characters, as the sign-in form counts them: it would refuse them.
+    expect(await refusal(s.service.changePassword(request(), { currentPassword: CURRENT, newPassword: '😀'.repeat(5) }, KEY)))
       .toEqual({ status: 400, code: 'PASSWORD_TOO_SHORT' });
     expect(await refusal(s.service.changePassword(request(), { currentPassword: CURRENT, newPassword: CURRENT }, KEY)))
       .toEqual({ status: 400, code: 'PASSWORD_SAME_AS_CURRENT' });
-    expect(s.local.verifyStoredPassword).toHaveBeenCalledTimes(2);
+    expect(s.local.verifyStoredPassword).toHaveBeenCalledTimes(3);
     expect(s.tokens.renewSignIn).not.toHaveBeenCalled();
+  });
+
+  it('a very common new password is 400 PASSWORD_TOO_COMMON, nothing changed or counted; the next one is taken', async () => {
+    const s = setup();
+    for (const newPassword of ['Password1', '12345678', 'Nigeria@2026']) {
+      expect(await refusal(s.service.changePassword(request(), { currentPassword: CURRENT, newPassword }, KEY)))
+        .toEqual({ status: 400, code: 'PASSWORD_TOO_COMMON' });
+    }
+    expect(s.tokens.renewSignIn).not.toHaveBeenCalled();
+    expect(s.sessionAudit.recordLoginFailure).not.toHaveBeenCalled();
+    // The current password may itself be a common one: it is only checked against its hash.
+    const changed = await s.service.changePassword(request(), { currentPassword: 'password1',
+      newPassword: 'yellow kettle by the window' }, KEY);
+    expect(changed.answer.changed).toBe(true);
+    await s.service.settleConfirmations();
   });
 
   it('a session without a token id (not Identity\'s own) is 401 before anything is read', async () => {

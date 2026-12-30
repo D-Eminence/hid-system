@@ -12,6 +12,7 @@ import { resetEnvironmentForTests } from '../config/environment';
 import { AccountSuspendedProblem } from './account-suspended';
 import type { DatabaseService } from '../database/database.service';
 import { LocalAuthProvider } from './local-auth.provider';
+import type { LoginAttemptsService } from './login-attempts.service';
 
 const originalEnvironment = { ...process.env };
 const hid = 'HID-ABCDEFGH';
@@ -30,7 +31,9 @@ function fixture(accountRow: typeof account | null = account, locked = false) {
   const withSystemTransaction = jest.fn(async (_correlationId: string,
     work: (client: PoolClient) => Promise<unknown>) => work(client));
   const database = { query, withSystemTransaction } as unknown as DatabaseService;
-  return { provider: new LocalAuthProvider(database), query, accountQuery, withSystemTransaction };
+  // The try's decision under the counters' lock has its own suite (login-attempts.service.spec.ts).
+  const attempts = { settle: jest.fn(async (_keys: readonly string[], right: boolean) => right ? 'accepted' : 'wrong') };
+  return { provider: new LocalAuthProvider(database, attempts as unknown as LoginAttemptsService), query, accountQuery, withSystemTransaction };
 }
 
 describe('LocalAuthProvider HID sign-in', () => {

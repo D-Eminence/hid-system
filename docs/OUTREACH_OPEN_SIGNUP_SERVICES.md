@@ -23,9 +23,11 @@ identity-api (all under `/api/v1`):
 | `GET identity/outreach-invitations` | the organiser at the X-Facility-ID group | `{ members, invitations }` (pending invitations) |
 | `POST identity/outreach-invitations` | the organiser | `{ name, email }`: invite a helper as `outreach_volunteer`; 409 if already invited or in the team; 429 at 50 waiting, 30 made today, or after 10 undeliverable emails today |
 | `POST identity/outreach-invitations/:invitationId/revoke` | the organiser | cancel a waiting invitation |
+| `POST identity/outreach-team/:membershipId/remove` | the organiser | `{}` or `{ reason }` (300 at most): end a volunteer's access to the group (0179); 200 `{ membershipId, status: 'ended', endedAt, campaignsHandedOver }`, the same `endedAt` when asked again; 404 `OUTREACH_TEAM_MEMBER_NOT_FOUND`, 409 `OUTREACH_TEAM_MEMBER_ORGANISER` (INTERFACE_CONTRACT.md §40) |
 | `POST identity/outreach-invitations/preview` | anyone with the link | `{ invitationId, token }`: the group, who invited, `accountCase` new, existing or patient_login |
-| `POST identity/outreach-invitations/accept` | signed out, Turnstile `outreach-invitation` | `{ invitationId, token, password }`; signs the helper in |
-| `POST identity/outreach-invitations/signed-in/accept` | a signed-in account | `{ invitationId, token }` |
+| `POST identity/outreach-invitations/accept` | signed out, Turnstile `outreach-invitation` | `{ invitationId, token, password }`; signs the helper in, already an enumerator in the group's open campaigns (0178) |
+| `POST identity/outreach-invitations/accept/with-login` | signed out, Turnstile `outreach-invitation` | `{ invitationId, token, email, password }`: anyone with a staff login, one whose work does not open `outreach.` too, accepts and is signed in with one request; a wrong password is answered and counted as at `auth/login` (INTERFACE_CONTRACT.md §40) |
+| `POST identity/outreach-invitations/signed-in/accept` | a signed-in account, one with no place of work too (0179) | `{ invitationId, token }`; the same campaigns (0178); a volunteer whose access ended comes back this way |
 | `GET admin/outreach-organisers?status=active` | `platform.facility.read` | the groups (`active`, `suspended`, or `all` by default), each with its `version`, the phone, `status` (`active`/`suspended`) and `label` ("Unverified organiser" or "Paused") |
 | `POST admin/outreach-organisers/:organizationId/suspend` | `platform.facility.manage` and `.unlock` | If-Match version and `{ reason }`; answers `{ status: 'suspended', label: 'Paused', version, revokedRoles }` |
 | `POST admin/outreach-campaigns/:campaignId/close` | `platform.facility.manage` and `.unlock` | the campaign's version as If-Match and `{ reason }` |
@@ -108,7 +110,22 @@ when none, purpose `healthcare-operations`), ADM = a platform administrator's tr
 - P `identity.preview_outreach_invitation(invitation_id, link_hmac)`; P
   `identity.accept_outreach_invitation_with_password(invitation_id, link_hmac, password_hash)` returns `(result,
   account_id, membership_id, facility_id, hid_subject)`; A `identity.accept_outreach_invitation_for_account(
-  invitation_id, link_hmac)` returns `(result, membership_id, facility_id)`.
+  invitation_id, link_hmac)` returns `(result, membership_id, facility_id)`. Since 0178 both also add the person as an
+  enumerator to every campaign of the group that is not closed and has not ended; a campaign created later adds every
+  active volunteer (INTERFACE_CONTRACT.md §40). Neither the arguments nor the answers changed. Since 0179 a person whose
+  membership of the group ended gets that same membership back. Someone whose other work does not open `outreach.` (a
+  doctor, a nurse, a lab scientist), or whose only other group is suspended, is refused at its sign-in until they are in
+  an active group. They accept there with their
+  email, password and the link in one request (`accept/with-login`), the first time and again; Identity checks the
+  password first and then makes this same call as that account (INTERFACE_CONTRACT.md §40).
+- A `identity.end_outreach_team_membership(membership_id, reason)` (0179) returns `(membership_id, ended_at,
+  campaigns_handed_over)`; refusals `OUTREACH_ORGANISER_PERMISSION_DENIED`, `OUTREACH_TEAM_MEMBER_NOT_FOUND`,
+  `OUTREACH_TEAM_MEMBER_ORGANISER` and `OUTREACH_TEAM_REASON_INVALID`. `campaigns_handed_over` counts closed campaigns
+  too. The person's later Outreach requests at that group answer 401, so that what waits on their phone is kept for a new
+  invitation: `OUTREACH_MEMBERSHIP_ENDED`, or `AUTHENTICATION_REQUIRED` for somebody who still has a place of work but
+  none that opens `outreach.` (a doctor, a nurse, somebody whose only other group is suspended). A save under way in the
+  moment of the removal can be answered 403 or 404, and the phone marks that one entry as refused
+  (INTERFACE_CONTRACT.md §40).
 - ADM `identity.admin_list_outreach_organisers(state)` with `'active'`, `'suspended'` or `'all'` (not read-only: it
   writes an audit row; Identity reads the row's `status`, or `suspended_at`, and no review column),
   `identity.admin_suspend_outreach_organiser(organization_id, expected_version, reason)` (Identity reads
@@ -123,7 +140,12 @@ when none, purpose `healthcare-operations`), ADM = a platform administrator's tr
   not an outreach group.
 
 `services/identity-api/scripts/verify-outreach-organisers-runtime.mjs` runs these calls through the real services
-against a disposable Postgres 16 with 0115 and 0116 applied.
+against a disposable Postgres 16 with every migration applied, and checks that a volunteer is in every open campaign
+when acceptances and new campaigns happen at the same moment, and in none that is being closed (0178); and that a
+removed person's phone is answered 401 at that group only, and what waited on it arrives once after a new invitation.
+
+`services/identity-api/scripts/verify-outreach-accept-with-login-runtime.mjs` runs `accept/with-login` over HTTP against
+the whole Identity service and a disposable Postgres 16: ten kinds of person, every refusal, the lock and two taps at once.
 
 ## Launch rehearsal
 
@@ -136,6 +158,11 @@ notification-api's own template), and nothing calls Turnstile, an email or SMS p
 PASS or FAIL line per step:
 the switch OFF as seeded (every sign-up step refused, nothing created, no email); operations turning it ON; an organiser
 signing up, verifying the email and activating; "General Hospital" refused; a campaign opened and a volunteer invited;
-the volunteer accepting and registering two fictional people with consent; support's search and deletion; and the
+the volunteer accepting, being in the campaign with nobody adding them, and registering two fictional people with
+consent; support's search and deletion; and the
 switch OFF again (a new sign-up and one in progress refused). Usage is in the script's header; it needs only
 `HID_REHEARSAL_ADMIN_URL`, a superuser of a disposable local PostgreSQL 16.
+
+`scripts/rehearse-outreach-ended-campaign.mjs` rehearses, on a throwaway database built the same way, what may still be
+saved to a registration once its campaign is closed or past its end date (INTERFACE_CONTRACT §48.9): every role that
+may save, a save and a closing at the same moment in both orders, and both constants the other way.

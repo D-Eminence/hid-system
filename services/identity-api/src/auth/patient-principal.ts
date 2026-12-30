@@ -45,7 +45,9 @@ export function patientPrincipal(raw: string): PatientPrincipal {
  * The principal a sign-in's lockout (auth.login_attempts) is kept under. A
  * patient's phone is its E.164 number, so 0803... and +234803... share one
  * lockout; an email and a Health ID are lowercased as before, so existing
- * lockouts carry over. Staff sign in with an email only.
+ * lockouts carry over. Staff sign in with an email only. A patient's
+ * tries count for the person as well, whichever name was typed
+ * (LocalAuthProvider.personHash).
  */
 export function loginPrincipalKey(raw: string, actorKind: 'staff' | 'patient'): string {
   if (actorKind !== 'patient') return raw.trim().toLowerCase();

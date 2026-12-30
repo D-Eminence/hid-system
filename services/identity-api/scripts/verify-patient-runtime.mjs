@@ -28,6 +28,7 @@ const request = require('supertest');
 const { DatabaseService } = load('database/database.service.ts');
 const { TokenService } = load('auth/token.service.ts');
 const { LocalAuthProvider } = load('auth/local-auth.provider.ts');
+const { LoginAttemptsService } = load('auth/login-attempts.service.ts');
 const { CurrentStaffContextService } = load('auth/current-staff-context.service.ts');
 const { CurrentPatientContextService } = load('auth/current-patient-context.service.ts');
 const { AuthService } = load('auth/auth.service.ts');
@@ -61,7 +62,7 @@ const database = {
 let app;
 try {
   const module = await Test.createTestingModule({ controllers: [AuthController, PatientSelfController],
-    providers: [{ provide: DatabaseService, useValue: database }, TokenService, LocalAuthProvider,
+    providers: [{ provide: DatabaseService, useValue: database }, TokenService, LocalAuthProvider, LoginAttemptsService,
       CurrentStaffContextService, CurrentPatientContextService, AuthService, AuthSessionAuditService,
       AuditService, WorkloadAuthService, TurnstileService, PatientSelfService,
       { provide: GoogleAuthenticationService, useValue: {
@@ -92,6 +93,15 @@ try {
   await http.post('/api/v1/auth/patient/login').send(input).expect(403);
   await http.post('/api/v1/auth/patient/login').set('Origin', origin).send({ ...input, turnstileAction: 'staff-login' }).expect(400);
   await http.post('/api/v1/auth/patient/login').set('Origin', origin).send({ ...input, password: 'wrong-password-000000' }).expect(401);
+  // A password chosen before very common ones were refused still signs in: only a new one is checked.
+  const earlierId = randomUUID(), earlierEmail = `synthetic-patient-${earlierId}@example.invalid`;
+  await pool.query("insert into auth.accounts(id,subject,email,display_name,status,password_hash,password_algorithm) values($1,$2,$3,'Synthetic patient','active',$4,'argon2id')",
+    [earlierId, `synthetic:patient-runtime:${earlierId}`, earlierEmail,
+      await require('argon2').hash('password1', { type: require('argon2').argon2id })]);
+  await pool.query("insert into identity.patients(id,account_id,hid_code,first_name,last_name,full_name,status) values($1,$2,'HID-RUNTMECMN','Runtime','Earlier','Runtime Earlier','active')", [randomUUID(), earlierId]);
+  const earlier = await http.post('/api/v1/auth/patient/login').set('Origin', origin)
+    .send({ email: earlierEmail, password: 'password1', turnstileAction: 'patient-login' }).expect(200);
+  assert.equal(earlier.body.actor.accountId, earlierId);
   const first = await login().expect(200);
   assert.equal(first.body.actor.kind, 'patient'); assert.equal(first.body.actor.patientId, patientId);
   assert.equal(first.body.actor.accountId, accountId); assert.notEqual(accountId, patientId);

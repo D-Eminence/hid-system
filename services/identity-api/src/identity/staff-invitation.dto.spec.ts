@@ -334,9 +334,9 @@ describe('staff invitation DTOs (SPEC 6.1)', () => {
     }
   });
 
-  it('accepts with a password of 12-256 characters', async () => {
-    await expect(validate(AcceptStaffInvitationDto, { password: 'twelve chars' })).resolves.toBeDefined();
-    await refused(AcceptStaffInvitationDto, { password: 'eleven char' });
+  it('accepts with a password of 8-256 characters', async () => {
+    await expect(validate(AcceptStaffInvitationDto, { password: '8 chars.' })).resolves.toBeDefined();
+    await refused(AcceptStaffInvitationDto, { password: '7 chars' });
     await refused(AcceptStaffInvitationDto, { password: 'x'.repeat(257) });
   });
 

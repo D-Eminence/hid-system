@@ -1,5 +1,5 @@
 import { Body, Controller, Post, Req,Get,Param,ParseUUIDPipe,Header } from '@nestjs/common';
-import { AuditAction, DelegatedBrowserRequest, Public, RequirePermissions } from '../common/decorators';
+import { AuditAction, DelegatedBrowserRequest, EndedOutreachMembershipWaits, Public, RequirePermissions } from '../common/decorators';
 import { requireRequestContext, type HidRequest } from '../common/request-context';
 import { AuthorizationCheckDto } from './dto/authorization-check.dto';
 import { AuthorizeOutreachDto } from './dto/authorize-outreach.dto';
@@ -111,6 +111,7 @@ export class IdentityController {
 
   @Post('outreach/authorize')
   @DelegatedBrowserRequest()
+  @EndedOutreachMembershipWaits()
   @AuditAction('identity.outreach.authorization.request')
   async authorizeOutreach(@Body() input: AuthorizeOutreachDto, @Req() request: HidRequest) {
     await this.workloadAuth.authenticateOutreach(

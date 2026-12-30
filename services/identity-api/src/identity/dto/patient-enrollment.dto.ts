@@ -42,5 +42,5 @@ export class VerifyPatientEnrollmentContactDto {
 }
 
 export class ActivatePatientEnrollmentDto {
-  @IsString() @MinLength(12) @MaxLength(256) password!: string;
+  @IsString() @MinLength(8) @MaxLength(256) password!: string;
 }

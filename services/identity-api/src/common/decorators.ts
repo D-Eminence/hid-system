@@ -37,6 +37,16 @@ export const DELEGATED_BROWSER_REQUEST = Symbol('DELEGATED_BROWSER_REQUEST');
  * reported method in request.delegatedBrowserMethod.
  */
 export const DelegatedBrowserRequest = (): MethodDecorator => SetMetadata(DELEGATED_BROWSER_REQUEST, true);
+export const ENDED_OUTREACH_MEMBERSHIP_WAITS = Symbol('ENDED_OUTREACH_MEMBERSHIP_WAITS');
+/**
+ * The route through which Outreach asks about its own requests. A volunteer
+ * whose membership of the group in X-Facility-ID was ended by its organiser
+ * (0179) is refused there with 401 OUTREACH_MEMBERSHIP_ENDED instead of a 403.
+ * A phone keeps an entry waiting after a 401 and marks it refused after a named
+ * 403, so what the person has not sent yet goes by itself once a new invitation
+ * brings them back. Every other refusal on the route is as elsewhere.
+ */
+export const EndedOutreachMembershipWaits = (): MethodDecorator => SetMetadata(ENDED_OUTREACH_MEMBERSHIP_WAITS, true);
 export const PATIENT_ONLY = Symbol('PATIENT_ONLY');
 /**
  * A route only a patient session may use: patient allowed, facility optional,
@@ -53,7 +63,8 @@ export const ACCOUNT_ONLY_ALLOWED = Symbol('ACCOUNT_ONLY_ALLOWED');
 /**
  * A route an account-only session (Q88-2: a verified staff login with no
  * facility membership, signed in on outreach.) may use: "Start an outreach
- * group" and the session routes that page needs. SecurityGuard refuses an
+ * group", accepting an outreach invitation (0179: a volunteer whose access
+ * ended comes back that way) and the session routes those pages need. SecurityGuard refuses an
  * account-only session on every other route with 403
  * NO_ACTIVE_FACILITY_MEMBERSHIP before a handler runs.
  */

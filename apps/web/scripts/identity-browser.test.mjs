@@ -95,7 +95,7 @@ test('patient enrollment requires one contact, verifies its code, and activates 
   assert.throws(() => api.start('123', 'token', '50000000-0000-4000-8000-000000000001'), /11-digit NIN/)
   assert.throws(() => api.contact('email', 'invalid'), /valid email/)
   assert.throws(() => api.verifyContact(challenge.challengeId, '12345'), /six-digit/)
-  assert.throws(() => api.activate('short'), /12–256/)
+  assert.throws(() => api.activate('short'), /8–256/)
   assert.equal(requests.length, count)
 })
 test('segmented OTP paste replaces stale digits and leaves partial paste incomplete', () => {

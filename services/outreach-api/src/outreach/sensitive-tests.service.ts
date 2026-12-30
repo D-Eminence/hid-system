@@ -5,7 +5,9 @@ import { requestDigest } from '../common/idempotency';
 import { DomainProblem } from '../common/problem';
 import type { DataAccessContext } from '../common/request-context';
 import { DatabaseService } from '../database/database.service';
-import type { SaveRegistrationSensitiveTestsDto } from './dto/registration-sensitive-tests.dto';
+import type { SaveRegistrationSensitiveTestsDto, SaveSensitiveTestDto } from './dto/registration-sensitive-tests.dto';
+import { ENDED_CAMPAIGN_RULES, lockCampaignEnd, savedResultsKept, sensitiveTestAfterEnd,
+  type EndedCampaignRules } from './ended-campaign';
 import { outreachRuleProblem } from './outreach-tenant';
 import { assertSensitiveTestComplete, normalizeSensitiveTests, pregnancyTestNotApplicable,
   registrationSensitiveTests, sameSensitiveTest, sensitiveTestOff, sensitiveTestsEnabled, sensitiveTestsRefusal,
@@ -38,6 +40,9 @@ function entryValues(entry: SensitiveTestFields): unknown[] {
  */
 @Injectable()
 export class SensitiveTestsService {
+  /** What may still be saved after a campaign's end (ended-campaign.ts holds the two constants). */
+  protected readonly endedCampaignRules: EndedCampaignRules = ENDED_CAMPAIGN_RULES;
+
   constructor(private readonly database: DatabaseService, private readonly audit: AuditService) {}
 
   /**
@@ -67,7 +72,11 @@ export class SensitiveTestsService {
    * OUTREACH_SENSITIVE_TEST_OFF), except withdrawing a stored result as
    * not_done. The Idempotency-Key and digest are kept on each row written: the
    * same key and body answer the current set (200), the same key with another
-   * body 409 IDEMPOTENCY_CONFLICT.
+   * body 409 IDEMPOTENCY_CONFLICT. The registration's campaign is locked and
+   * checked before anything is written, except for a first save, which its end
+   * does not decide: after its end a caller who may not correct keeps every
+   * saved result (ended-campaign.ts), and one refused entry refuses the whole
+   * save.
    */
   async save(caseId: string, input: SaveRegistrationSensitiveTestsDto, expectedVersion: number | undefined,
     idempotencyKey: string, context: DataAccessContext): Promise<SensitiveTestsSaveResult> {
@@ -76,7 +85,7 @@ export class SensitiveTestsService {
     const digest = requestDigest('registration_sensitive_tests_save', { caseId, tests: entries });
     try {
       return await this.database.withTransaction(context, async (client): Promise<SensitiveTestsSaveResult> => {
-        const sex = await this.visibleCase(client, caseId);
+        const { sex, campaignId } = await this.visibleCase(client, caseId);
         const rows = (await client.query<SensitiveTestRow>(`select * from outreach.registration_sensitive_tests
           where registration_case_id=$1 for update`, [caseId])).rows;
         const replayed = rows.filter((row) => row.idempotency_key === idempotencyKey);
@@ -95,10 +104,18 @@ export class SensitiveTestsService {
           if (current.version !== expectedVersion) throw new DomainProblem(412, 'VERSION_CONFLICT',
             'The test results changed; reload before saving');
         }
+        // With nothing saved yet the end decides nothing (a late first value is accepted), so the campaign isn't locked.
+        const end = !current && this.endedCampaignRules.lateFirstValues ? null
+          : await lockCampaignEnd(client, campaignId, context);
+        const saving = savedResultsKept(end, context, this.endedCampaignRules)
+          ? entries.map((entry) => sensitiveTestAfterEnd(end,
+            input.tests.find((given) => given.test === entry.test) as SaveSensitiveTestDto, entry,
+            rows.find((row) => row.test === entry.test), this.endedCampaignRules))
+          : entries;
         const enabled = await sensitiveTestsEnabled(client, context.facilityId);
         const setVersion = (current?.version ?? 0) + 1;
         const written: SensitiveTestRow[] = [];
-        for (const entry of entries) {
+        for (const entry of saving) {
           const stored = rows.find((row) => row.test === entry.test);
           // An unchanged stored result writes nothing, so it is skipped before the
           // OFF check: re-sending it after the owner switched its test off must not
@@ -146,13 +163,16 @@ export class SensitiveTestsService {
     }
   }
 
-  /** The registration's recorded sex; 404 unless the session can see the registration (its row-level security). */
-  private async visibleCase(client: PoolClient, caseId: string): Promise<string> {
-    const result = await client.query<{ sex: string }>('select sex from outreach.registration_cases where id=$1',
-      [caseId]);
+  /**
+   * The registration's recorded sex and its campaign (null for none); 404 unless the session can see the registration
+   * (its row-level security).
+   */
+  private async visibleCase(client: PoolClient, caseId: string): Promise<{ sex: string; campaignId: string | null }> {
+    const result = await client.query<{ sex: string; campaign_id: string | null }>(
+      'select sex,campaign_id from outreach.registration_cases where id=$1', [caseId]);
     const row = result.rows[0];
     if (!row) throw new DomainProblem(404, 'OUTREACH_REGISTRATION_NOT_FOUND',
       'The Outreach registration case was not found');
-    return row.sex;
+    return { sex: row.sex, campaignId: row.campaign_id ?? null };
   }
 }
