@@ -652,8 +652,12 @@ select count(*) as places_step_c_would_add, count(distinct membership.id) as vol
                     where existing.campaign_id = campaign.id and existing.membership_id = membership.id);
 ```
 
-- **Busy.** 0191 needs a moment with no invitation being accepted and no campaign member or event being written. After
-  5 seconds it stops with its busy refusal (55P03), nothing applied; run the release again.
+- **Busy.** 0191 needs a moment with no invitation being accepted, no campaign being changed, nobody being registered in
+  one and no campaign member or event being written. After 5 seconds it stops with its busy refusal (55P03), nothing
+  applied; run the release again. While it applies, registrations in a campaign wait for it.
+- **Renumbering** changes the file's sha256 but not the md5 of `identity.attach_outreach_volunteer`
+  (`2ec1c1aea85c86c3d56e29e90248ebde`), which a later migration that replaces that function should check: the function's
+  body names no migration number.
 - **`runtime-grants.sql` does not change:** 0191's functions are the owner's alone. No service changes, and today's
   images work before and after it.
 - **Undo** (a migration, only if the owner signs it): 0191's header. The places already added stay.

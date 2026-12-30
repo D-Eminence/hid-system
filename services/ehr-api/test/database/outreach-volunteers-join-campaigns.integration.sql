@@ -464,6 +464,10 @@ select pg_temp.note('7e inside a support run only this event is admitted: the pe
 select pg_temp.note('7f the trigger is deferred to commit and enabled', 'true',
   (select (tgdeferrable and tginitdeferred and tgenabled = 'O')::text from pg_trigger
     where tgname = 'outreach_campaign_volunteers_join' and tgrelid = 'outreach.campaign_members'::regclass));
+select pg_temp.note('7g the bodies of the accept and trigger functions name no migration, so renumbering keeps their md5', '2 of 2',
+  (select count(*) filter (where proc.prosrc !~ '\m0[0-9]{3}\M') || ' of ' || count(*) from pg_proc proc
+    where proc.oid in ('outreach.join_volunteers_to_new_campaign()'::regprocedure,
+      'identity.attach_outreach_volunteer(identity.outreach_invitations,uuid,uuid,text)'::regprocedure)));
 
 -- 9. Result.
 do $$

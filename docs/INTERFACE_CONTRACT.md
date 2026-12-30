@@ -4286,6 +4286,14 @@ admins still add people.
   waits until it is `active`.
 - Creating a campaign adds every active volunteer of the group in the same
   way. The creator is its admin.
+- Creating takes about 6 ms for each volunteer: under a second for 100, 4.5
+  seconds for 800, 15 seconds for 2,500 on a busy four-core machine. outreach-api
+  stops waiting after 20 seconds, so a group of about 3,000 volunteers or more
+  could get an error for a campaign that was created, and a second try would
+  make another. A group can invite 30 people a day, so none is near that size.
+  Before one is, the joining must be made faster.
+- Nobody joins a campaign that is being closed: the acceptance waits until the
+  close is saved, and then leaves that campaign out.
 - When 0191 was applied, volunteers who had already accepted joined those
   campaigns once.
 - Someone already in a campaign keeps their role. Nobody joins at a suspended

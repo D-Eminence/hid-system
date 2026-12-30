@@ -54,6 +54,17 @@
 -- writes the membership, and a new campaign locks that row FOR SHARE. So one
 -- waits for the other and then sees it. A new campaign whose SERIALIZABLE
 -- picture is older than the acceptance gets 40001 and is run again.
+-- The campaigns are locked FOR SHARE as they are chosen, as a registration does
+-- (0110): one being closed (organiser or support) finishes first, and once it is
+-- closed nobody joins it.
+--
+-- HOW LONG. A new campaign takes about 6 ms for each volunteer (0.7 seconds for
+-- 100, 4.5 for 800, 15 for 2,500, on a busy four-core machine), nearly all of it
+-- the campaign tables' own policies asking the creator's permission for each row.
+-- It happens at commit, where a statement_timeout of 15 seconds did not stop it,
+-- and outreach-api stops waiting after 20. So a group of about 3,000 volunteers
+-- or more could see an error for a campaign that was created. A group can invite
+-- 30 people a day (0115), so none is near that.
 --
 -- POLICIES. No policy is changed or dropped. A and C have no campaign session,
 -- so they run inside 0115's support run (outreach.privileged_runs), which only
@@ -71,7 +82,8 @@
 -- later, including people registered before they joined.
 --
 -- LOCKS, held to commit: EXCLUSIVE on identity.outreach_invitations (no
--- acceptance is half way), SHARE ROW EXCLUSIVE on outreach.campaign_members and
+-- acceptance is half way) and on outreach.campaigns (no campaign is half closed;
+-- registrations wait), SHARE ROW EXCLUSIVE on outreach.campaign_members and
 -- ACCESS EXCLUSIVE on outreach.campaign_events. NOWAIT, 50 attempts 100 ms
 -- apart (about 5 seconds), else 55P03; when this transaction already holds an
 -- earlier migration's strong locks (the runner's dry run), one attempt. Both are
@@ -79,12 +91,16 @@
 --
 -- PRECONDITIONS (55000 or 42501, nothing applied): 0001-0123 applied; not
 -- applied yet; attach_outreach_volunteer as 0115 wrote it (md5
--- b223fad0507deafcd74a9c9c64bf058d); 0115's three support policies on the
--- campaign members; one owner of the outreach, identity, auth and audit tables,
+-- b223fad0507deafcd74a9c9c64bf058d); 0115's four support policies on the
+-- campaigns and their members; one owner of the outreach, identity, auth and audit tables,
 -- whom the applier may SET ROLE to.
 --
 -- OLD SERVICES ON THIS SCHEMA: today's identity-api and outreach-api work
 -- unchanged and get the new behaviour at once. No service changes.
+--
+-- RENUMBERING: the bodies of attach_outreach_volunteer and of the trigger's
+-- function name no migration number, so a new number leaves their md5 as it is (a
+-- later migration checks the first one's).
 --
 -- UNDO: drop the trigger, the two functions and the policy, and put back 0115's
 -- body of attach_outreach_volunteer. The places already added stay; their event
@@ -128,7 +144,7 @@ begin
          and policy_row.polname in ('outreach_campaign_members_support_read', 'outreach_campaign_members_support_create'))
      + (select count(*) from pg_policy policy_row
          where policy_row.polrelid = 'outreach.campaigns'::regclass and policy_row.polpermissive
-           and policy_row.polname = 'outreach_campaigns_support_read') <> 3 then
+           and policy_row.polname in ('outreach_campaigns_support_read', 'outreach_campaigns_support_update')) <> 4 then
     raise exception using errcode = '55000', message = '0191: 0115''s support policies are missing';
   end if;
   -- c. One owner of everything the new functions read and write.
@@ -150,20 +166,21 @@ begin
     attempt := attempt + 1;
     begin
       lock table identity.outreach_invitations in exclusive mode nowait;
+      lock table outreach.campaigns in exclusive mode nowait;
       lock table outreach.campaign_members in share row exclusive mode nowait;
       lock table outreach.campaign_events in access exclusive mode nowait;
       exit;
     exception when lock_not_available then
       if holding then
         raise exception using errcode = '55P03',
-          message = '0191: identity.outreach_invitations, outreach.campaign_members or outreach.campaign_events is '
-            || 'busy, and this transaction already holds an earlier migration''s locks, so it does not wait; '
+          message = '0191: identity.outreach_invitations, outreach.campaigns, outreach.campaign_members or '
+            || 'outreach.campaign_events is busy, and this transaction already holds an earlier migration''s locks, so it does not wait; '
             || 'nothing applied; run the release again at a quieter time';
       end if;
       if attempt >= 50 then
         raise exception using errcode = '55P03',
-          message = '0191: identity.outreach_invitations, outreach.campaign_members or outreach.campaign_events '
-            || 'stayed busy for 5 seconds; nothing applied; run the release again at a quieter time';
+          message = '0191: identity.outreach_invitations, outreach.campaigns, outreach.campaign_members or '
+            || 'outreach.campaign_events stayed busy for 5 seconds; nothing applied; run the release again at a quieter time';
       end if;
       perform pg_sleep(0.1);
     end;
@@ -210,21 +227,27 @@ begin
     if not by_creator then
       perform outreach.begin_privileged_run('support');
     end if;
-    with joined as (
+    with open_campaigns as (
+      -- FOR SHARE: one being closed finishes first, and its status is read again.
+      select campaign.id, campaign.facility_id, campaign.starts_at
+        from outreach.campaigns campaign
+       where campaign.facility_id = target_facility_id
+         and (target_campaign_id is null or campaign.id = target_campaign_id)
+         and campaign.status <> 'closed'
+         and (campaign.ends_at is null or campaign.ends_at > clock_timestamp())
+       order by campaign.id
+         for share
+    ), joined as (
       insert into outreach.campaign_members (campaign_id, facility_id, membership_id, role, added_by_account_id,
         added_by_membership_id)
       select campaign.id, campaign.facility_id, membership.id, 'enumerator',
              case when by_creator then platform.current_account_id() else membership.account_id end,
              case when by_creator then platform.current_membership_id() else membership.id end
-        from outreach.campaigns campaign
+        from open_campaigns campaign
         join identity.staff_facility_memberships membership on membership.facility_id = campaign.facility_id
         join identity.staff staff on staff.id = membership.staff_id and staff.account_id = membership.account_id
         join auth.accounts account on account.id = membership.account_id
-       where campaign.facility_id = target_facility_id
-         and (target_campaign_id is null or campaign.id = target_campaign_id)
-         and campaign.status <> 'closed'
-         and (campaign.ends_at is null or campaign.ends_at > clock_timestamp())
-         and (target_membership_id is null or membership.id = target_membership_id)
+       where (target_membership_id is null or membership.id = target_membership_id)
          and membership.active and membership.migration_hold_reason is null
          and staff.active and account.status = 'active'
          and exists (select 1 from auth.account_roles assignment
@@ -298,8 +321,9 @@ as $$
 declare
   attached uuid := gen_random_uuid();
 begin
-  -- 0191: changed, not only locked, and before the membership: a campaign created at the same moment waits here,
-  -- or is run again (see AT THE SAME MOMENT in 0191). row_version is support's, so it stays.
+  -- Changed, not only locked, and before the membership: a campaign created at the same moment waits here, or is
+  -- run again (AT THE SAME MOMENT, in the migration that made outreach.join_volunteers). row_version is support's,
+  -- so it stays.
   update identity.outreach_organisations organisation set updated_at = clock_timestamp()
    where organisation.facility_id = invitation.facility_id;
   insert into identity.staff_facility_memberships (id, staff_id, account_id, organization_id, facility_id,
@@ -323,7 +347,7 @@ begin
     invitation.organization_id, invitation.facility_id, 'identity.outreach-invitation.accept', 'success',
     'outreach-invitation', invitation.id::text, 'healthcare-operations', 'application', 'identity-api',
     jsonb_build_object('roleCode', 'outreach_volunteer'));
-  -- 0191: they can register people straight away.
+  -- They can register people straight away.
   perform outreach.join_volunteers(invitation.facility_id, null, attached, 'invitation_accepted');
   return attached;
 end
@@ -344,7 +368,7 @@ begin
                        and campaign.created_by_membership_id = new.membership_id) then
     return null;
   end if;
-  -- An acceptance in flight finishes first (see AT THE SAME MOMENT in 0191).
+  -- An acceptance in flight finishes first (AT THE SAME MOMENT, in the migration that made this function).
   perform 1 from identity.outreach_organisations organisation
     where organisation.facility_id = new.facility_id for share;
   perform outreach.join_volunteers(new.facility_id, new.campaign_id, null, 'campaign_created');

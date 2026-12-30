@@ -126,7 +126,7 @@ when none, purpose `healthcare-operations`), ADM = a platform administrator's tr
 
 `services/identity-api/scripts/verify-outreach-organisers-runtime.mjs` runs these calls through the real services
 against a disposable Postgres 16 with every migration applied, and checks that a volunteer is in every open campaign
-when acceptances and new campaigns happen at the same moment (0191).
+when acceptances and new campaigns happen at the same moment, and in none that is being closed (0191).
 
 ## Launch rehearsal
 

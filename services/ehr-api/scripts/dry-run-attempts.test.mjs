@@ -608,7 +608,7 @@ test('0191\'s two busy refusals, read from the file, are ones the dry run retrie
   const refusals = await busyRefusalsOf(file);
   const sql = await readFile(path.join(scripts, '../database/migrations', file), 'utf8');
   assert.equal(refusals.length, (sql.match(/errcode = '55P03'/g) ?? []).length, 'every 55P03 the file raises is read here');
-  const tables = 'identity.outreach_invitations, outreach.campaign_members or outreach.campaign_events';
+  const tables = 'identity.outreach_invitations, outreach.campaigns, outreach.campaign_members or outreach.campaign_events';
   assert.deepEqual(refusals, [
     `0191: ${tables} is busy, and this transaction already holds an earlier migration's locks, so it does not wait; `
       + `nothing applied; ${tail}`,
@@ -619,6 +619,9 @@ test('0191\'s two busy refusals, read from the file, are ones the dry run retrie
     assert.equal(isBusyRefusal(new MigrationFileError('0177_registration_second_approval.sql', databaseError('55P03', message))), false);
     assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('57014', message))), false);
   }
+  // Nobody joins a campaign that is half closed: a row lock taken to close it (ROW SHARE) conflicts with EXCLUSIVE only.
+  const campaignsLock = sql.indexOf('lock table outreach.campaigns in exclusive mode nowait;');
+  assert.ok(campaignsLock > 0 && campaignsLock < sql.indexOf('exception when lock_not_available then'));
   // Step C changes live data, so it runs after the locks and says how many places it added.
   assert.ok(sql.indexOf("raise notice '0191: step C added % campaign places") > sql.indexOf('exception when lock_not_available then'));
 });

@@ -16,7 +16,7 @@
 //   versions, a stale version refused, a new group's campaign going Active at
 //   once (owner decision Q38: no Health ID check first), a registration with
 //   consent, volunteers in the group's campaigns with nobody adding them, also
-//   when an acceptance and a new campaign meet (0191), the governance read
+//   when an acceptance meets a new campaign or one being closed (0191), the governance read
 //   ("unverified"), support's close and appoint, the retention sweep (owner decision 3) redacting a registration
 //   kept past its year, suspension, and the suspended organiser refused when
 //   starting again.
@@ -373,6 +373,47 @@ try {
       where action = 'outreach.campaign.member-added' and outcome = 'failure'`);
     assert.equal(failures.rows[0].count, 0);
   });
+  // A campaign is closed but not committed while a volunteer accepts: the acceptance waits for it and stays out of it.
+  const acceptWhileClosing = async (n, database, context, close) => {
+    const closing = await newCampaign(`Closing Health Day ${n}`);
+    const staying = await newCampaign(`Staying Health Day ${n}`);
+    const link = await invitedLink(`closing${n}`);
+    let accepting;
+    await database.withTransaction(context, async (client) => {
+      await close(client, closing);
+      accepting = invitations.acceptWithPassword(link, `203.0.113.${50 + n}`, correlationId());
+      accepting.catch(() => undefined);
+      let waiting = 0;
+      for (let attempt = 0; attempt < 100 && waiting === 0; attempt += 1) {
+        await new Promise((settle) => { setTimeout(settle, 50); });
+        waiting = (await db.query(`select count(*)::int as count from pg_stat_activity
+          where datname = current_database() and wait_event_type = 'Lock'
+            and query like '%accept_outreach_invitation_with_password%'`)).rows[0].count;
+      }
+      assert.equal(waiting, 1, 'the acceptance did not wait for the campaign being closed');
+    });
+    const { membershipId } = await accepting;
+    assert.equal((await db.query('select status from outreach.campaigns where id = $1', [closing.id])).rows[0].status, 'closed');
+    assert.deepEqual(await memberOf(closing.id, membershipId), []);
+    assert.deepEqual(await memberOf(staying.id, membershipId), ['enumerator']);
+    const written = await db.query(`select
+        (select count(*)::int from outreach.campaign_events where campaign_id = $1 and details ->> 'membershipId' = $3::text) as events,
+        (select count(*)::int from audit.events where resource_id = $1::text and details ->> 'membershipId' = $3::text) as audited,
+        (select count(*)::int from audit.events where action = 'outreach.campaign.member-added' and outcome = 'failure'
+           and facility_id = $2) as failures`, [closing.id, organiser.facilityId, membershipId]);
+    assert.deepEqual(written.rows[0], { events: 0, audited: 0, failures: 0 });
+  };
+  await step('volunteers: accepting while the organiser closes a campaign adds them to the open ones only (0191)', () =>
+    acceptWhileClosing(1, outreachDatabase, atOrganiserGroup(), async (client, campaign) => {
+      // As updateCampaignStatus does it.
+      await client.query('select * from outreach.campaigns where id = $1 for update', [campaign.id]);
+      await client.query(`update outreach.campaigns set status = 'closed', row_version = row_version + 1 where id = $1`, [campaign.id]);
+    }));
+  await step('volunteers: accepting while support closes a campaign adds them to the open ones only (0191)', () =>
+    acceptWhileClosing(2, identityDatabase, supportContext(), async (client, campaign) => {
+      assert.equal((await client.query('select identity.admin_close_outreach_campaign($1, $2, $3) as result',
+        [campaign.id, campaign.rowVersion, 'The health day is over'])).rows[0].result, 'closed');
+    }));
   await step('support: appoint and close a campaign (identity.admin_* answering text)', async () => {
     const helper = await db.query(`select membership.id from identity.staff_facility_memberships membership
       join auth.accounts account on account.id = membership.account_id
