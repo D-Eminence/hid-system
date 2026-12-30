@@ -7,6 +7,7 @@ import { LabAccessionsService } from './lab-accessions.service';
 import { LabExecutionsService } from './lab-executions.service';
 import { LabWorkItemsService } from './lab-work-items.service';
 import { LabOrderRouteAccess } from './order-route-access';
+import { PATIENT_READABLE_SQL } from './patient-readable';
 import { LabOrderRouteCards } from './order-route-cards';
 
 // P4c (SPEC-FINAL §4.3, §9.2, §14.1, PRIV P12): every per-item Lab route
@@ -43,6 +44,7 @@ function harness(access: { outcome: string; route_id: string | null; work_item_i
   const client = { query: jest.fn(async (sql: string, values: readonly unknown[] = []) => {
     statements.push({ sql, values });
     if (sql.includes('lab.order_route_access_for')) return { rows: [{ work_item_id: workItemId, ...access }] };
+    if (sql === PATIENT_READABLE_SQL) return { rows: [{ allowed: decision.allowed }] };
     if (sql.includes('from lab.work_items')) return { rows: [{ id: workItemId, patient_id: patientId, facility_id: facilityId,
       ordering_facility_id: facilityId, source_ehr_order_id: routeId, source_ehr_order_version: '1', source_encounter_id: routeId,
       status: 'accepted', priority: 'routine', accepted_by: 'a', accepted_at: new Date(), row_version: '1', created_at: new Date(),

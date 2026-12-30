@@ -40,12 +40,14 @@ export class DemoRequestsService {
     const requestId = randomUUID();
     const keyHash = createHash('sha256').update(`hid-demo-request\n${idempotencyKey}`).digest('hex');
     const inserted = await this.database.withSystemTransaction(request.correlationId, async (client) => {
+      // ON CONFLICT names no column: with one, PostgreSQL also applies the read policy to the new row, which this role
+      // does not pass (0044's demo_requests_admin_read).
       const result = await client.query(
         `insert into identity.demo_requests (id, idempotency_key_sha256, contact_name,
            contact_email, contact_phone, contact_role, organization_name, organization_type,
            product_code, message, source_page, source_section, cta_label)
          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
-         on conflict (idempotency_key_sha256) do nothing`,
+         on conflict do nothing`,
         [requestId, keyHash, input.contactName, input.contactEmail.toLowerCase(),
           input.contactPhone ?? null, input.contactRole ?? null, input.organizationName ?? null,
           input.organizationType ?? null, input.productCode, input.message ?? null,

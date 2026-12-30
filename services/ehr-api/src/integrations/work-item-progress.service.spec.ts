@@ -205,7 +205,7 @@ describe('own laboratory progress on lab requests (ORD-3)', () => {
     expect(new Headers(options?.headers).get('x-hid-internal-caller')).toBe('ehr-api');
     // A draft was never sent, so nothing of it is pending: said here as lab-api says it of a request it has no copy of.
     expect(progress.get(rx(1))).toEqual({ status: 'not_received', receivedAt: null, collectedAt: null, lastResultAt: null,
-      correctionPending: false, resultPending: false });
+      correctionPending: false, resultPending: false, sampleRejected: false, sampleRejectedAt: null });
     expect(progress.get(rx(2))).toEqual({ status: 'results_ready', receivedAt: '2026-11-18T09:00:00.000Z',
       collectedAt: '2026-11-18T09:30:00.000Z', lastResultAt: '2026-11-18T11:05:00.000Z' });
   });
@@ -248,6 +248,25 @@ describe('own laboratory progress on lab requests (ORD-3)', () => {
     expect([1, 2, 3].map((n) => [progress.get(rx(n))?.correctionPending, progress.get(rx(n))?.resultPending]))
       .toEqual([[false, true], [undefined, false], [true, undefined]]);
     expect(progress.get(rx(3))).not.toHaveProperty('resultPending');
+  });
+
+  it('copies its mark of a rejected sample the same way, with the time only when it is one', async () => {
+    const time = '2026-11-18T11:05:00.000Z';
+    const item = (n: number, extra: Record<string, unknown>) => ({ sourceEhrOrderId: rx(n), status: 'received',
+      receivedAt: '2026-11-18T09:00:00.000Z', collectedAt: null, lastResultAt: null, ...extra });
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue(json({ items: [item(1, { sampleRejected: true, sampleRejectedAt: time }),
+      item(2, { sampleRejected: false, sampleRejectedAt: null }), item(3, {}), item(4, { sampleRejected: 'true', sampleRejectedAt: time }),
+      item(5, { sampleRejected: true, sampleRejectedAt: 'yesterday, maybe' }), item(6, { sampleRejected: true }),
+      item(7, { sampleRejected: false, sampleRejectedAt: time }), item(8, { sampleRejected: true, sampleRejectedAt: 20261118 })] }));
+    const progress = await service().lab(context, patientId, [1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({ id: rx(n), status: 'active' })));
+    const plain = { status: 'received', receivedAt: '2026-11-18T09:00:00.000Z', collectedAt: null, lastResultAt: null };
+    expect(progress.get(rx(1))).toStrictEqual({ ...plain, sampleRejected: true, sampleRejectedAt: time });
+    expect(progress.get(rx(2))).toStrictEqual({ ...plain, sampleRejected: false, sampleRejectedAt: null });
+    // A lab-api from before the mark, or an odd one: no key, so it reads as not known. The answer itself stays.
+    for (const n of [3, 4]) expect(progress.get(rx(n))).toStrictEqual(plain);
+    // Rejected at a time that cannot be read: still rejected.
+    for (const n of [5, 6, 8]) expect(progress.get(rx(n))).toStrictEqual({ ...plain, sampleRejected: true, sampleRejectedAt: null });
+    expect(progress.get(rx(7))).toStrictEqual({ ...plain, sampleRejected: false, sampleRejectedAt: null });
   });
 
   it('answers unknown when the laboratory cannot be reached', async () => {

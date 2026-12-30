@@ -8,6 +8,7 @@ import type { DataAccessContext } from '../common/request-context';
 import { DatabaseService } from '../database/database.service';
 import type { CompleteExecutionDto,CorrectResultDto,EnterResultDto,GovernResultDto,StartExecutionDto } from './dto/execution.dto';
 import { LabOrderRouteAccess,basisDetails,type LabRouteResource,type RecordAction } from './order-route-access';
+import { readById,type ByIdRead } from './patient-readable';
 
 interface ExecutionRow extends QueryResultRow {id:string;accession_id:string;specimen_id:string;requested_test_id:string;patient_id:string;
  facility_id:string;status:'in_progress'|'completed';method:string|null;started_at:Date;completed_at:Date|null;row_version:string;
@@ -123,6 +124,10 @@ export class LabExecutionsService {
    if(execution.status!=='completed'||Number(execution.row_version)!==input.expectedExecutionVersion) throw new DomainProblem(412,'EXECUTION_NOT_RESULT_ELIGIBLE','Result requires expected completed execution version');
    const replay=await client.query<RevisionRow>(`select ${REV} from lab.result_revisions rr where rr.facility_id=$1 and rr.entered_by=$2 and rr.idempotency_key=$3`,[context.facilityId,context.actor.accountId,key]);
    if(replay.rows[0]) {if(replay.rows[0].request_sha256!==digest) throw new DomainProblem(409,'IDEMPOTENCY_CONFLICT','Result command conflicts with existing revision');return this.resultAggregate(client,replay.rows[0].result_id,context.actor.accountId);}
+   // A first result from a screen read before the test had one (a colleague's, or one's own from another window). Asked under
+   // the execution's lock; the loser of a race meets the unique key instead, is run again, and is then refused here.
+   if(!resultId){const saved=await client.query(`select 1 from lab.results where execution_id=$1`,[executionId]);
+    if(saved.rows.length>0) throw new DomainProblem(412,'VERSION_CONFLICT','A result is already saved for this test');}
    let headId=resultId; let version=1;
    if(!resultId) {const created=await client.query<{id:string}>(`insert into lab.results(execution_id,patient_id,facility_id,created_by,created_by_membership_id)
     values($1,$2,$3,$4,$5) returning id::text`,[executionId,execution.patient_id,execution.facility_id,context.actor.accountId,context.membershipId]);headId=created.rows[0]?.id??null;}
@@ -159,6 +164,10 @@ export class LabExecutionsService {
    const table=operation==='verify'?'lab.result_verifications':'lab.result_releases';
    const replay=await client.query<{request_sha256:string}>(`select request_sha256 from ${table} where facility_id=$1 and ${operation==='verify'?'verified_by':'released_by'}=$2 and idempotency_key=$3`,[context.facilityId,context.actor.accountId,key]);
    if(replay.rows[0]){if(replay.rows[0].request_sha256!==digest)throw new DomainProblem(409,'IDEMPOTENCY_CONFLICT','Governance command conflicts with existing request');return this.resultAggregate(client,resultId,context.actor.accountId);}
+   // The same version checked or released twice, from a screen read before the first: the version has not moved, so the
+   // comparison above does not see it.
+   const done=await client.query(`select 1 from ${table} where result_id=$1 and result_version=$2`,[resultId,input.expectedResultVersion]);
+   if(done.rows.length>0)throw new DomainProblem(412,'VERSION_CONFLICT',operation==='verify'?'This result is already checked':'This result is already released');
    if(operation==='verify'){
     // Who entered this version, only to word the database's refusal of a check by its author (verifierRefusal).
     const author=await client.query<{entered_by:string}>(`select entered_by::text from lab.result_revisions where result_id=$1 and version=$2`,[resultId,input.expectedResultVersion]);
@@ -169,14 +178,16 @@ export class LabExecutionsService {
    const execution=await this.find(client,row.execution_id);const event=operation==='verify'?'LabResultVerified':'LabResultReleased';await this.outbox(client,event,resultId,input.expectedResultVersion,execution,context,{resultId,resultVersion:input.expectedResultVersion,status:operation==='verify'?'verified_not_released':'released'});await this.audit.recordWithClient(client,this.auditEvent(context,execution,`lab.result.${operation}`,{resultId,resultVersion:input.expectedResultVersion,reason:input.reason.trim(),...basisDetails(basis)}));return this.resultAggregate(client,resultId,context.actor.accountId);
   },{isolationLevel:'SERIALIZABLE'});
  }
- async getResultHistory(context:DataAccessContext,id:string){this.permission(context,'lab.result.released.read');return this.database.withTransaction(context,async client=>{
+ async getResultHistory(context:DataAccessContext,id:string){this.permission(context,'lab.result.released.read');const full=context.actor.permissions.includes('lab.execution.read');
+  return this.readOne(context,full?'lab.result.history.read':'lab.result.released.read','lab-result',id,async(client,guard)=>{
   const head=await client.query<{patient_id:string}>(`select patient_id::text from lab.results where id=$1`,[id]);const source=head.rows[0];
   // ID-8b (F12, a known answer): authorized as the row's own patient. A result of a record merged into a chart (which the
   // chart's reads show through the link) answers 403 here: that record's grants ended at the merge, and Identity needs a
   // grant on the exact patient asked for. The chart's own reads (STAFF_LAB_QUERY, the work-item progress) answer it.
-  if(!source)throw new DomainProblem(404,'LAB_RESULT_NOT_FOUND','Lab result was not found');const basis=await this.authorize(client,context,'result',id,source.patient_id,'read_records');
+  if(!source)throw guard.hidden(()=>new DomainProblem(404,'LAB_RESULT_NOT_FOUND','Lab result was not found'));const basis=await this.authorize(client,context,'result',id,source.patient_id,'read_records');
   // Lab staff who may read executions (and so unreleased values) keep the full history; every other reader gets the released view.
-  const result=await this.resultAggregate(client,id,context.actor.accountId);const full=context.actor.permissions.includes('lab.execution.read');const view=full?result:this.releasedView(result);
+  const result=await this.resultAggregate(client,id,context.actor.accountId);const view=full?result:this.releasedView(result);
+  await guard.stillAllowed(client,basis,source.patient_id,context.facilityId);
   if(!view)throw new DomainProblem(404,'LAB_RESULT_NOT_FOUND','No released Lab result is available');
   await this.audit.recordWithClient(client,this.readAudit(context,source.patient_id,full?'lab.result.history.read':'lab.result.released.read','lab-result',id,{versionsReturned:view.revisions.map(r=>r.version),...basisDetails(basis)}));
   return view;});}
@@ -187,10 +198,11 @@ export class LabExecutionsService {
   * and Identity authorizes the patient before any result is read. Every reader, Lab staff included, gets released
   * revisions only; a result with none is left out.
   */
- async listReleasedForEhrOrder(context:DataAccessContext,sourceEhrOrderId:string){this.permission(context,'lab.result.released.read');return this.database.withTransaction(context,async client=>{
+ async listReleasedForEhrOrder(context:DataAccessContext,sourceEhrOrderId:string){this.permission(context,'lab.result.released.read');let workItemId=sourceEhrOrderId;
+  return this.readOne(context,'lab.result.released.read','lab-work-item',()=>workItemId,async(client,guard)=>{
   const found=await client.query<WorkItemOrderRow>(`select id::text,patient_id::text,source_ehr_order_id::text,source_ehr_order_version::text,
    test_code_system,test_code,test_name,accepted_at from lab.work_items where source_ehr_order_id=$1 and facility_id=$2`,[sourceEhrOrderId,context.facilityId]);
-  const item=found.rows[0];if(!item)throw new DomainProblem(404,'LAB_WORK_ITEM_NOT_FOUND','Lab work item was not found');
+  const item=found.rows[0];if(!item)throw guard.hidden(()=>new DomainProblem(404,'LAB_WORK_ITEM_NOT_FOUND','Lab work item was not found'));workItemId=item.id;
   // ID-8b (F12, a known answer): authorized as the work item's own patient, so an order of a record merged into a chart
   // answers 403 here, as getResultHistory does.
   const basis=await this.authorize(client,context,'work_item',item.id,item.patient_id,'read_records');
@@ -198,6 +210,7 @@ export class LabExecutionsService {
    join lab.work_item_requested_tests t on t.id=e.requested_test_id where t.work_item_id=$1 and r.patient_id=$2 and r.facility_id=$3
    order by e.started_at,r.id`,[item.id,item.patient_id,context.facilityId]);
   const results=[];for(const head of heads.rows){const view=this.releasedView(await this.resultAggregate(client,head.id,context.actor.accountId));if(view)results.push(view);}
+  await guard.stillAllowed(client,basis,item.patient_id,context.facilityId);
   await this.audit.recordWithClient(client,this.readAudit(context,item.patient_id,'lab.result.released.read','lab-work-item',item.id,
    {sourceEhrOrderId:item.source_ehr_order_id,results:results.map(r=>({resultId:r.id,versionsReturned:r.revisions.map(v=>v.version)})),...basisDetails(basis)}));
   return {workItemId:item.id,sourceEhrOrderId:item.source_ehr_order_id,sourceEhrOrderVersion:Number(item.source_ehr_order_version),patientId:item.patient_id,
@@ -210,20 +223,28 @@ export class LabExecutionsService {
   * staff without a personal grant) and the ids returned only: `lab.execution.read` and `lab.execution.list`, which
   * the patient's access log shows as views.
   */
- async get(context:DataAccessContext,id:string) {this.permission(context,'lab.execution.read');return this.database.withTransaction(context,async client=>{const row=await this.find(client,id);const basis=await this.authorize(client,context,'execution',row.id,row.patient_id,'read_records');
-  const execution=await this.aggregate(client,row,context.actor.accountId);
+ async get(context:DataAccessContext,id:string) {this.permission(context,'lab.execution.read');return this.readOne(context,'lab.execution.read','lab-execution',id,async(client,guard)=>{const row=await this.find(client,id,false,guard);const basis=await this.authorize(client,context,'execution',row.id,row.patient_id,'read_records');
+  const execution=await this.aggregate(client,row,context.actor.accountId);await guard.stillAllowed(client,basis,row.patient_id,context.facilityId);
   await this.audit.recordWithClient(client,this.auditEvent(context,row,'lab.execution.read',{accessionId:row.accession_id,specimenId:row.specimen_id,resultId:execution.result?.id??null,versionsReturned:execution.result?execution.result.revisions.map(r=>r.version):[],...basisDetails(basis)}));
   return execution;});}
- async listForSpecimen(context:DataAccessContext,specimenId:string) {this.permission(context,'lab.execution.read');return this.database.withTransaction(context,async client=>{
+ async listForSpecimen(context:DataAccessContext,specimenId:string) {this.permission(context,'lab.execution.read');return this.readOne(context,'lab.execution.list','lab-specimen',specimenId,async(client,guard)=>{
   // Authorize the specimen's patient, as get() does, before any execution or result value is read.
   const specimen=await client.query<{patient_id:string}>(`select patient_id::text from lab.specimens where id=$1`,[specimenId]);
-  const source=specimen.rows[0];if(!source)throw new DomainProblem(404,'LAB_SPECIMEN_NOT_FOUND','Lab specimen was not found');
+  const source=specimen.rows[0];if(!source)throw guard.hidden(()=>new DomainProblem(404,'LAB_SPECIMEN_NOT_FOUND','Lab specimen was not found'));
   const basis=await this.authorize(client,context,'specimen',specimenId,source.patient_id,'read_records');
   const rows=await client.query<ExecutionRow>(`select ${EXEC} from lab.test_executions e join lab.work_item_requested_tests t on t.id=e.requested_test_id where e.specimen_id=$1 and e.patient_id=$2 order by e.started_at`,[specimenId,source.patient_id]);
   const items=await Promise.all(rows.rows.map(row=>this.aggregate(client,row,context.actor.accountId)));
+  await guard.stillAllowed(client,basis,source.patient_id,context.facilityId);
   await this.audit.recordWithClient(client,this.readAudit(context,source.patient_id,'lab.execution.list','lab-specimen',specimenId,{executions:items.map(item=>({executionId:item.id,resultId:item.result?.id??null,versionsReturned:item.result?item.result.revisions.map(r=>r.version):[]})),...basisDetails(basis)}));
   return {items};});}
- private async find(client:PoolClient,id:string,lock=false) {const result=await client.query<ExecutionRow>(`select ${EXEC} from lab.test_executions e join lab.work_item_requested_tests t on t.id=e.requested_test_id where e.id=$1${lock?' for update of e':''}`,[id]);const row=result.rows[0];if(!row)throw new DomainProblem(404,'LAB_EXECUTION_NOT_FOUND','Lab execution was not found');return row;}
+ /** One read by id in its transaction, refused as readById says: 403 LAB_EXECUTION_ACCESS_DENIED with one `denied` row. */
+ private readOne<Answer>(context:DataAccessContext,action:string,resourceType:'lab-result'|'lab-work-item'|'lab-specimen'|'lab-execution',
+  resourceId:string|(()=>string),read:(client:PoolClient,guard:ByIdRead)=>Promise<Answer>){
+  return readById(guard=>this.database.withTransaction(context,client=>read(client,guard)),async patientId=>{
+   await this.audit.record({...this.readAudit(context,patientId,action,resourceType,typeof resourceId==='string'?resourceId:resourceId(),{reason:'row_policy'}),outcome:'denied'});
+   throw executionDenied();});
+ }
+ private async find(client:PoolClient,id:string,lock=false,guard?:ByIdRead) {const result=await client.query<ExecutionRow>(`select ${EXEC} from lab.test_executions e join lab.work_item_requested_tests t on t.id=e.requested_test_id where e.id=$1${lock?' for update of e':''}`,[id]);const row=result.rows[0];if(!row){const notFound=()=>new DomainProblem(404,'LAB_EXECUTION_NOT_FOUND','Lab execution was not found');throw guard?.hidden(notFound)??notFound();}return row;}
  private async aggregate(client:PoolClient,row:ExecutionRow,accountId:string) {const results=await client.query<{id:string}>(`select id::text from lab.results where execution_id=$1`,[row.id]);return {id:row.id,accessionId:row.accession_id,specimenId:row.specimen_id,requestedTestId:row.requested_test_id,
   test:{codeSystem:row.test_code_system,code:row.test_code,name:row.test_name},patientId:row.patient_id,facilityId:row.facility_id,status:row.status,
   method:row.method,startedAt:row.started_at,completedAt:row.completed_at,version:Number(row.row_version),result:results.rows[0]?await this.resultAggregate(client,results.rows[0].id,accountId):null};}
@@ -261,6 +282,6 @@ export class LabExecutionsService {
  }
  private event(client:PoolClient,row:ExecutionRow,v:number,t:string,reason:string,c:DataAccessContext){return client.query(`insert into lab.execution_events(execution_id,patient_id,facility_id,event_version,event_type,actor_id,actor_membership_id,reason,correlation_id) values($1,$2,$3,$4,$5,$6,$7,$8,$9)`,[row.id,row.patient_id,row.facility_id,v,t,c.actor.accountId,c.membershipId,reason,c.correlationId]);}
  private outbox(client:PoolClient,type:string,id:string,v:number,row:{patient_id:string;facility_id:string},c:DataAccessContext,payload:Record<string,unknown>){return client.query(`insert into lab.outbox_events(event_type,aggregate_id,aggregate_version,facility_id,patient_id,correlation_id,payload) values($1,$2,$3,$4,$5,$6,$7::jsonb)`,[type,id,v,row.facility_id,row.patient_id,c.correlationId,JSON.stringify(payload)]);}
- private readAudit(c:DataAccessContext,patientId:string,action:string,resourceType:'lab-result'|'lab-work-item'|'lab-specimen',resourceId:string,details:Record<string,unknown>){return {correlationId:c.correlationId,actorType:'staff' as const,actorSubject:c.actor.subject,actorAccountId:c.actor.accountId,actorMembershipId:c.membershipId,organizationId:c.actor.facility?.organizationId,facilityId:c.facilityId,patientId,action,resourceType,resourceId,outcome:'success' as const,purposeOfUse:c.purposeOfUse,details,sourceSystem:'lab-api'};}
+ private readAudit(c:DataAccessContext,patientId:string,action:string,resourceType:'lab-result'|'lab-work-item'|'lab-specimen'|'lab-execution',resourceId:string,details:Record<string,unknown>){return {correlationId:c.correlationId,actorType:'staff' as const,actorSubject:c.actor.subject,actorAccountId:c.actor.accountId,actorMembershipId:c.membershipId,organizationId:c.actor.facility?.organizationId,facilityId:c.facilityId,patientId,action,resourceType,resourceId,outcome:'success' as const,purposeOfUse:c.purposeOfUse,details,sourceSystem:'lab-api'};}
  private auditEvent(c:DataAccessContext,row:ExecutionRow,action:string,details:Record<string,unknown>){return {correlationId:c.correlationId,actorType:'staff' as const,actorSubject:c.actor.subject,actorAccountId:c.actor.accountId,actorMembershipId:c.membershipId,organizationId:c.actor.facility?.organizationId,facilityId:row.facility_id,patientId:row.patient_id,action,resourceType:action.includes('result')?'lab-result':'lab-execution',resourceId:row.id,outcome:'success' as const,purposeOfUse:c.purposeOfUse,details,sourceSystem:'lab-api'};}
 }

@@ -8,7 +8,7 @@ import { DomainProblem, ProblemDetailsFilter } from '../../common/problem';
 import type { ActorContext, HidRequest } from '../../common/request-context';
 import { LabExecutionsController } from '../lab-executions.controller';
 import { LabExecutionsService } from '../lab-executions.service';
-import { CorrectResultDto, GovernResultDto, REASON_MIN } from './execution.dto';
+import { CorrectResultDto, GovernResultDto, REASON_MIN, StartExecutionDto } from './execution.dto';
 
 // Lab keeps a check, release or correction reason of 3 to 500 characters, not counting spaces at either end (0020,
 // 0021), and the website asks for as many (REASON_MIN). The DTOs checked only the 500, so a reason of 1 or 2
@@ -16,6 +16,7 @@ import { CorrectResultDto, GovernResultDto, REASON_MIN } from './execution.dto';
 const govern = { expectedResultVersion: 1, occurredAt: '2026-11-03T10:00:00Z', reason: 'Checked against the analyser print' };
 const correct = { expectedExecutionVersion: 2, resultType: 'numeric', numericValue: 12.4, expectedResultVersion: 1,
   reason: 'Transcription error', revisionKind: 'correction' };
+const start = { expectedSpecimenVersion: 3, startedAt: '2026-11-03T09:00:00Z', reason: 'Routine analysis' };
 const MESSAGE = 'reason must be at least 3 characters';
 
 /** The reason messages class-validator gives for a body. */
@@ -24,7 +25,7 @@ const reasonMessages = async (dto: new () => object, body: Record<string, unknow
     .flatMap((error) => Object.values(error.constraints ?? {}));
 
 describe.each([['GovernResultDto (check and release)', GovernResultDto, govern],
-  ['CorrectResultDto (correction)', CorrectResultDto, correct]] as const)('%s reason', (_name, dto, body) => {
+  ['CorrectResultDto (correction)', CorrectResultDto, correct], ['StartExecutionDto (a test\'s start)', StartExecutionDto, start]] as const)('%s reason', (_name, dto, body) => {
   it('asks for the 3 characters the website does', () => {
     expect(REASON_MIN).toBe(3);
   });

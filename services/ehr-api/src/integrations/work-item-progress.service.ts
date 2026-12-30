@@ -96,6 +96,14 @@ export interface LabOwnProgress {
    * result already makes the status 'results_ready' while the other's is still to come. No key when it is not known.
    */
   resultPending?: boolean;
+  /**
+   * lab-api's third mark: the laboratory rejected the request's sample and waits for no other, so no result will come
+   * from it. The status stays 'received'. No key when it is not known, as for correctionPending: a missing key never
+   * means that the sample was accepted.
+   */
+  sampleRejected?: boolean;
+  /** When it was rejected; there only with sampleRejected, and null while that is false. */
+  sampleRejectedAt?: string | null;
 }
 
 export const PHARMACY_PROGRESS_UNKNOWN: PharmacyOwnProgress = Object.freeze({ status: 'unknown', receivedAt: null,
@@ -105,7 +113,8 @@ export const PHARMACY_PROGRESS_NOT_RECEIVED: PharmacyOwnProgress = Object.freeze
 export const LAB_PROGRESS_UNKNOWN: LabOwnProgress = Object.freeze({ status: 'unknown', receivedAt: null,
   collectedAt: null, lastResultAt: null });
 export const LAB_PROGRESS_NOT_RECEIVED: LabOwnProgress = Object.freeze({ status: 'not_received', receivedAt: null,
-  collectedAt: null, lastResultAt: null, correctionPending: false, resultPending: false });
+  collectedAt: null, lastResultAt: null, correctionPending: false, resultPending: false, sampleRejected: false,
+  sampleRejectedAt: null });
 
 // 'accepted' (ORD-4): a pharmacist at this hospital's pharmacy accepted it (acceptedAt), and it is not dispensed yet.
 // 'withdrawn' (0133): sent by itself, then held, cancelled, entered in error, edited or resumed before dispensing.
@@ -670,16 +679,19 @@ function pharmacyItems(answer: unknown, ids: readonly string[]): Map<string, Pha
 function labItems(answer: unknown, ids: readonly string[]): Map<string, LabOwnProgress> | undefined {
   const parsed = parseItems(answer, ids, 'sourceEhrOrderId', LAB_STATUSES, LAB_TIMES);
   if (!parsed) return undefined;
-  // Copied only when it is a boolean: a missing or odd mark leaves the key out and never makes the answer unknown.
+  // Copied only when it is a boolean: a missing or odd mark leaves the key out and never makes the answer unknown. An odd
+  // time of the rejection leaves only the time out (null): that the sample was rejected is what must not be lost.
   const marks = new Map((answer as { items: Array<Record<string, unknown>> }).items
     .map((item) => [item.sourceEhrOrderId, item]));
   return new Map([...parsed].map(([id, found]) => {
-    const { correctionPending, resultPending } = marks.get(id) ?? {};
+    const { correctionPending, resultPending, sampleRejected, sampleRejectedAt } = marks.get(id) ?? {};
     return [id, { status: found.status as LabOwnProgressStatus,
       receivedAt: found.receivedAt ?? null, collectedAt: found.collectedAt ?? null,
       lastResultAt: found.lastResultAt ?? null,
       ...(typeof correctionPending === 'boolean' ? { correctionPending } : {}),
-      ...(typeof resultPending === 'boolean' ? { resultPending } : {}) }];
+      ...(typeof resultPending === 'boolean' ? { resultPending } : {}),
+      ...(typeof sampleRejected === 'boolean' ? { sampleRejected, sampleRejectedAt:
+        sampleRejected && typeof sampleRejectedAt === 'string' && isTime(sampleRejectedAt) ? sampleRejectedAt : null } : {}) }];
   }));
 }
 

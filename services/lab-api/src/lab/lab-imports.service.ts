@@ -69,18 +69,36 @@ export class LabImportsService {
     return this.create(context, input, `ocr-publication:${input.publicationId}`, input);
   }
 
+  /**
+   * One import with its observations. Its row says whose it is, so it is read
+   * first: one that this reader's row policies hide answers 404, as an id that
+   * is no import does, and Identity is not asked. The access can end after
+   * Identity's yes, and the policies then hide the observations: refused as
+   * listForPatient refuses, never an import without its values.
+   */
   async get(context: DataAccessContext, importId: string) {
-    return this.database.withTransaction(context, async (client) => {
+    let shown: ImportRow | undefined;
+    const read = () => this.database.withTransaction(context, async (client) => {
       const row = await this.find(client, importId);
+      // An import is never deleted: one that the first read showed is hidden now.
+      if (!row && shown) return undefined;
+      if (!row) throw new DomainProblem(404, 'LAB_IMPORT_NOT_FOUND', 'Imported Lab evidence was not found');
       // ID-8b (F12, a known answer): authorized as the import's own patient. An import of a record merged into a chart
       // (which the chart's import list shows through the link) answers 403 here: that record's grants ended at the
       // merge, and Identity needs a grant on the exact patient asked for.
-      await this.authorize(row.patient_id, context, 'read_records');
+      if (!shown) await this.authorize(row.patient_id, context, 'read_records');
+      shown = row;
       const observations = await client.query(
         `select ${OBSERVATION_COLUMNS} from lab.imported_observations where import_id=$1 order by "ordinal"`, [row.id]);
+      if (!await patientReadable(client, row.patient_id, context.facilityId)) return undefined;
       await this.audit.recordWithClient(client, this.auditEvent(context, row, 'lab.import.read'));
       return { ...this.project(row), observations: observations.rows };
     });
+    // Once more before it is refused, as listForPatient: the patient may have replaced the grant meanwhile.
+    const evidence = await read() ?? await read();
+    if (evidence) return evidence;
+    await this.audit.record({ ...this.auditEvent(context, shown!, 'lab.import.read', { reason: 'row_policy' }), outcome: 'denied' });
+    throw accessDenied();
   }
 
   /**
@@ -212,11 +230,8 @@ export class LabImportsService {
     }
   }
 
-  private async find(client: PoolClient, id: string): Promise<ImportRow> {
-    const result = await client.query<ImportRow>(`${IMPORT_SELECT} where id=$1`, [id]);
-    const row = result.rows[0];
-    if (!row) throw new DomainProblem(404, 'LAB_IMPORT_NOT_FOUND', 'Imported Lab evidence was not found');
-    return row;
+  private async find(client: PoolClient, id: string): Promise<ImportRow | undefined> {
+    return (await client.query<ImportRow>(`${IMPORT_SELECT} where id=$1`, [id])).rows[0];
   }
 
   private project(row: ImportRow) {

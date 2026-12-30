@@ -1,10 +1,12 @@
+import 'reflect-metadata';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { ValidationPipe } from '@nestjs/common';
 import { REQUIRED_PERMISSIONS, PUBLIC_ROUTE } from '../common/decorators';
 import type { HidRequest, PlatformAdminContext } from '../common/request-context';
 import * as environment from '../config/environment';
 import { AdminDemoRequestsController, PublicDemoRequestsController } from './demo-requests.controller';
-import type { CreateDemoRequestDto } from './demo-request.dto';
+import { CreateDemoRequestDto } from './demo-request.dto';
 import { DemoRequestsService } from './demo-requests.service';
 
 const input: CreateDemoRequestDto = {
@@ -64,11 +66,22 @@ describe('commercial demo intake boundary', () => {
       accepted: true, replayed: true,
     });
     expect(query.mock.calls[0]?.[1]?.[3]).toBe('ada@example.invalid');
+    // Without a column: with one, PostgreSQL asks the read policy of the new row too, and the public form may not read
+    // (demo-requests.integration.sql runs both forms as this service's role).
+    expect(String(query.mock.calls[0]?.[0])).toMatch(/on conflict do nothing\s*$/);
     expect(query.mock.calls[0]?.[1]?.[1]).toMatch(/^[a-f0-9]{64}$/);
     expect(audit.recordWithClient).toHaveBeenCalledTimes(1);
     const event = audit.recordWithClient.mock.calls[0]?.[1];
     expect(JSON.stringify(event)).not.toContain('Ada@Example.Invalid');
     expect(JSON.stringify(event)).not.toContain('Example Clinic');
+  });
+
+  it('refuses a phone or an email longer than the database keeps, counted as it is stored', async () => {
+    const pipe = new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true });
+    const body = (extra: Record<string, unknown>) => pipe.transform({ ...input, ...extra }, { type: 'body', metatype: CreateDemoRequestDto });
+    await expect(body({ contactPhone: `+${'2'.repeat(31)}`, contactEmail: '  Ada@Example.COM ' })).resolves
+      .toMatchObject({ contactPhone: `+${'2'.repeat(31)}`, contactEmail: 'ada@example.com' });
+    await expect(body({ contactPhone: `+${'2'.repeat(32)}`, contactEmail: 'ada@example.com' })).rejects.toMatchObject({ status: 400 });
   });
 
   // Migration 0064 (audit_platform_scope_ck) accepts a platform actor's audit row only when its action starts with

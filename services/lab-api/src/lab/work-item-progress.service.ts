@@ -45,6 +45,14 @@ export interface LabProgressItem {
    * cancelled (0020). So one that the laboratory gave up stays pending.
    */
   resultPending: boolean;
+  /**
+   * The laboratory rejected the request's sample, and no other sample of it is waited for, taken or received, so no
+   * result can come from this request: nothing makes a second sample for it here. A field and never a status of its own,
+   * for the reason correctionPending gives; the status stays 'received'. False once a result of the request is released.
+   */
+  sampleRejected: boolean;
+  /** When the (last) sample was rejected; null while sampleRejected is false. */
+  sampleRejectedAt: string | null;
 }
 
 /** At most this many Identity checks at once in one batch progress read (decision 4). */
@@ -74,7 +82,7 @@ interface ProgressRow extends QueryResultRow {
   patient_id?: string;
   work_item_id: string; source_ehr_order_id: string; accepted_at: Date; collected_at: Date | null;
   test_count: number; released_count: number; released_at: Date | null; correction_pending?: boolean;
-  result_pending?: boolean;
+  result_pending?: boolean; sample_rejected?: boolean; sample_rejected_at?: Date | null;
 }
 
 /**
@@ -97,15 +105,22 @@ interface ProgressRow extends QueryResultRow {
  * cancelled, and a test in one of them is not waited for; but 0020 lets no started
  * test get there and lab-api writes neither, so that condition leaves nothing out
  * today. Both are read with the released results, in one pass: every row read
- * costs a consent check. Exported for the tests.
+ * costs a consent check. sample_rejected: at least one sample of the request was
+ * rejected and none is waited for, taken or received (one cancelled or entered
+ * in error counts for neither); read with the first sample's time, for the same
+ * reason. Exported for the tests.
  */
 export const LAB_WORK_ITEM_PROGRESS_QUERY = `select w.id::text as work_item_id, w.patient_id::text as patient_id,
   w.source_ehr_order_id::text as source_ehr_order_id, w.accepted_at,
-  c.collected_at, t.test_count, rl.released_count, rl.released_at, rl.correction_pending, rl.result_pending
+  c.collected_at, c.sample_rejected, c.sample_rejected_at, t.test_count, rl.released_count, rl.released_at,
+  rl.correction_pending, rl.result_pending
   from lab.work_items w
-  cross join lateral (select min(s.collected_at) as collected_at from lab.accessions a
-    join lab.specimens s on s.accession_id=a.id
-    where a.work_item_id=w.id and s.status in ('collected','received') and s.collected_at is not null) c
+  cross join lateral (select min(s.collected_at) filter (where s.status in ('collected','received')) as collected_at,
+      coalesce(bool_or(s.status='rejected') and not bool_or(s.status in ('required','collected','received')), false)
+        as sample_rejected,
+      max(s.rejected_at) filter (where s.status='rejected') as sample_rejected_at
+    from lab.accessions a join lab.specimens s on s.accession_id=a.id
+    where a.work_item_id=w.id) c
   cross join lateral (select count(*)::int as test_count from lab.work_item_requested_tests rt
     where rt.work_item_id=w.id) t
   cross join lateral (select count(distinct e.requested_test_id) filter (where rel.id is not null)::int as released_count,
@@ -362,14 +377,16 @@ async function withinBudget<T>(check: Promise<T>, signal: AbortSignal): Promise<
 
 function project(id: string, row: ProgressRow | undefined): LabProgressItem {
   if (!row) return { sourceEhrOrderId: id, status: 'not_received', receivedAt: null, collectedAt: null,
-    lastResultAt: null, correctionPending: false, resultPending: false };
+    lastResultAt: null, correctionPending: false, resultPending: false, sampleRejected: false, sampleRejectedAt: null };
   const tests = Number(row.test_count);
   const released = Number(row.released_count);
   const status: LabProgressStatus = tests > 0 && released >= tests ? 'results_ready'
     : released > 0 ? 'some_results_ready' : row.collected_at ? 'sample_collected' : 'received';
+  const rejected = row.sample_rejected === true && released === 0;
   return { sourceEhrOrderId: id, status, receivedAt: iso(row.accepted_at), collectedAt: iso(row.collected_at),
     lastResultAt: released > 0 ? iso(row.released_at) : null, correctionPending: row.correction_pending === true,
-    resultPending: row.result_pending === true };
+    resultPending: row.result_pending === true, sampleRejected: rejected,
+    sampleRejectedAt: rejected ? iso(row.sample_rejected_at ?? null) : null };
 }
 
 function iso(value: Date | string | null): string | null {

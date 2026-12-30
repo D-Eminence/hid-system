@@ -185,6 +185,14 @@ describe('prescription dispensing details: on', () => {
       quantityUnit: 'g' })).resolves.toBeInstanceOf(CreatePrescriptionWithDetailsDto);
   });
 
+  // Nine digits passed, and the database's numeric(12,4) refused the prescription with a 500. With the details or without.
+  it.each([true, false])('takes a dose up to the most the database keeps, and no more (details on: %s)', async (on) => {
+    const dose = (doseQuantity: number) => pipe(on).transform({ ...body, doseQuantity, doseUnit: 'mg' });
+    await expect(dose(99_999_999.9999)).resolves.toMatchObject({ doseQuantity: 99_999_999.9999 });
+    expect(await refusal(dose(100_000_000))).toMatchObject({ status: 400, code: 'VALIDATION_FAILED',
+      errors: [{ field: 'doseQuantity' }] });
+  });
+
   it('still refuses an unknown field', async () => {
     expect(await refusal(pipe(true).transform({ ...body, imageUrl: 'https://example.invalid/a.png' }))).toEqual({
       status: 400, code: 'VALIDATION_FAILED', errors: [{ field: 'imageUrl', messages: ['property imageUrl should not exist'] }] });
