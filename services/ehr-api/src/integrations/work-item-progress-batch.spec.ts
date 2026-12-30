@@ -148,6 +148,21 @@ describe('C1: one batch call for the page', () => {
       collectedAt: '2026-11-20T08:30:00.000Z', lastResultAt: '2026-11-20T10:05:00.000Z' });
   });
 
+  it('keeps lab-api\'s mark of a result being corrected in the batch form, and leaves a missing one out', async () => {
+    const item = (n: number, extra: Record<string, unknown>) => ({ sourceEhrOrderId: order(n), status: 'sample_collected',
+      receivedAt: null, collectedAt: null, lastResultAt: null, ...extra });
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue(json({ patients: [
+      { patientId: patient(1), outcome: 'answered', items: [item(1, { correctionPending: true }), item(2, {})] },
+      { patientId: patient(2), outcome: 'answered', items: [item(3, { correctionPending: false })] }] }));
+    const progress = await service().labForPatients(context, [
+      { patientId: patient(1), items: [{ id: order(1), status: 'active' }, { id: order(2), status: 'active' }] },
+      { patientId: patient(2), items: [{ id: order(3), status: 'active' }] }]);
+    const taken = { status: 'sample_collected', receivedAt: null, collectedAt: null, lastResultAt: null };
+    expect(progress.get(order(1))).toStrictEqual({ ...taken, correctionPending: true });
+    expect(progress.get(order(2))).toStrictEqual(taken);
+    expect(progress.get(order(3))).toStrictEqual({ ...taken, correctionPending: false });
+  });
+
   it('makes no call when nothing is sendable, and every id is not received', async () => {
     const fetch = jest.spyOn(globalThis, 'fetch');
     const progress = await service().pharmacyForPatients(context, [

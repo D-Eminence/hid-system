@@ -97,16 +97,18 @@ export async function clearLoginAttempts(client: PoolClient, keys: LoginAttemptK
 }
 
 /**
- * The two statements of settle, as one text without parameters: PostgreSQL
+ * The statements of settle, as one text without parameters: PostgreSQL
  * takes it in one round trip and runs it as one transaction, so the lock is
  * held only while the database works, never while this process is busy with
  * other people's password checks. The text holds only HMACs in hex, a whole
  * number and a boolean, each checked here; never anything a person typed.
  *
- * The first statement takes the transaction lock of each counter (a row lock
- * cannot do it for a counter that has no row yet), in the order of the locks'
- * ids, so that two tries that share some counters never wait for each other
- * in a circle. The second starts after it, so it sees every earlier try.
+ * It takes the transaction lock of each counter first (a row lock cannot do it
+ * for a counter that has no row yet), in the order of the locks' ids, so that
+ * two tries that share some counters never wait for each other in a circle.
+ * The decision is a statement of its own, so it sees every earlier try. That
+ * needs READ COMMITTED, which the text asks for itself, as
+ * DatabaseService.withTransaction does.
  *
  * A locked counter does not change. The try's other counters count it, whatever
  * its password: every name is locked by its own fifth try, whoever it belongs
@@ -120,7 +122,8 @@ export function settleSql(keys: LoginAttemptKeys, passwordRight: boolean, pepper
     throw new Error('Not a login-attempt counter');
   }
   const counters = `array[${[...keys].sort().map((key) => `'${key}'`).join(', ')}]::char(64)[]`;
-  return `select pg_advisory_xact_lock(counter.id)
+  return `set transaction isolation level read committed;
+    select pg_advisory_xact_lock(counter.id)
       from (select distinct hashtextextended('login-attempts:${pepperVersion}:' || key, 0) as id
               from unnest(${counters}) key order by id) counter;
     with locked as materialized (
@@ -169,7 +172,7 @@ export class LoginAttemptsService {
       const results = await this.database.query<{ locked: boolean }>(
         settleSql(keys, passwordRight, this.environment.AUTH_LOGIN_PEPPER_VERSION)) as unknown as
         { rows: { locked: boolean }[] }[];
-      const answer = results[1]?.rows[0]?.locked;
+      const answer = results.at(-1)?.rows[0]?.locked;
       if (typeof answer !== 'boolean') throw new Error('The try was not decided');
       locked = answer;
     } catch {

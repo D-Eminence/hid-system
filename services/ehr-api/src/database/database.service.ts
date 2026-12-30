@@ -57,6 +57,16 @@ export interface StaffTransactionContext {
 export const SERIALIZABLE_ATTEMPTS = 12;
 
 /**
+ * The same for a REPEATABLE READ transaction. PostgreSQL cancels one when a row it locks was changed after its first
+ * read. The audit row locks the rows that it refers to (KEY SHARE): the patient's, the account's, the membership's, the
+ * facility's and its organization's. So a change of one of them that another session made under FOR UPDATE is enough.
+ * The next attempt starts after that change.
+ */
+export const REPEATABLE_READ_ATTEMPTS = 3;
+
+const ATTEMPTS = { 'READ COMMITTED': 1, 'REPEATABLE READ': REPEATABLE_READ_ATTEMPTS, SERIALIZABLE: SERIALIZABLE_ATTEMPTS };
+
+/**
  * The pause before attempt `attempt + 1`: a random time within a window that doubles from 20 ms
  * up to 1000 ms, so transactions that cancelled each other commit in turn (as pharmacy-api).
  */
@@ -106,18 +116,19 @@ export class DatabaseService implements OnApplicationShutdown {
   }
 
   /**
-   * Runs the operation in one transaction with the request context. A SERIALIZABLE transaction
-   * that PostgreSQL cancels to keep concurrent ones serializable (40001, 40P01) is run again from
-   * the start, up to SERIALIZABLE_ATTEMPTS in all; any other transaction or error is not retried.
-   * The operation must therefore do nothing outside the database (the order route send, its one
-   * SERIALIZABLE caller, does not).
+   * Runs the operation in one transaction with the request context. A SERIALIZABLE or REPEATABLE
+   * READ transaction that PostgreSQL cancels to keep it isolated from concurrent ones (40001,
+   * 40P01) is run again from the start, up to SERIALIZABLE_ATTEMPTS or REPEATABLE_READ_ATTEMPTS in
+   * all; any other transaction or error is not retried. The operation must therefore do nothing
+   * outside the database and keep nothing of an attempt that was cancelled (the order route send,
+   * the one SERIALIZABLE caller, and the chart summary, the one REPEATABLE READ caller, do neither).
    */
   async withTransaction<Result>(
     context: DataAccessContext,
     operation: (client: PoolClient) => Promise<Result>,
     options: TransactionOptions = {},
   ): Promise<Result> {
-    const attempts = options.isolationLevel === 'SERIALIZABLE' ? SERIALIZABLE_ATTEMPTS : 1;
+    const attempts = ATTEMPTS[options.isolationLevel ?? 'READ COMMITTED'];
     for (let attempt = 1; ; attempt += 1) {
       try {
         return await this.transaction(context, operation, options);
@@ -128,7 +139,7 @@ export class DatabaseService implements OnApplicationShutdown {
     }
   }
 
-  /** Waits before the next attempt of a cancelled SERIALIZABLE transaction. */
+  /** Waits before the next attempt of a cancelled transaction. */
   protected async pauseBeforeRetry(attempt: number): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, retryDelayMs(attempt)));
   }

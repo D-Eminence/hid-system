@@ -8,8 +8,9 @@ import { ALLERGY_CORRECTION_READ_SQL, ALLERGY_LIST_SQL, AllergiesService } from 
 import { PATIENT_OWN_ALLERGIES_SQL, ALLERGIES_FOR_CHECK_SQL, allergiesForCheck, EMERGENCY_ALLERGIES_SQL, patientReportedAllergies,
 } from '../allergies/allergy-reader';
 import { ALLERGY_ACKNOWLEDGEMENTS_SQL, checkPrescriptionAllergies } from '../allergies/prescription-allergy-gate';
-import { ACTIVE_PROBLEMS_SQL, CURRENT_MEDICATIONS_SQL, EMERGENCY_VISITS_SQL, MERGED_RECORDS_SQL, OPEN_LAB_REQUESTS_SQL,
-  RECENT_VISITS_SQL } from '../chart-summary/chart-summary.service';
+import { ACTIVE_PROBLEMS_SQL, CURRENT_MEDICATIONS_SQL, EMERGENCY_VISITS_SQL, IMPORTED_PAPER_VISITS_SQL, MERGED_RECORDS_SQL,
+  OPEN_LAB_REQUESTS_SQL, RECENT_VISITS_SQL, RESULT_REQUESTS_IN_ERROR_SQL,
+  RESULT_REQUESTS_SQL } from '../chart-summary/chart-summary.service';
 import { NOTE_LIST_SQL, NOTE_READ_SQL, NOTE_REVISIONS_SQL } from '../clinical-notes/clinical-notes.service';
 import { DIAGNOSIS_LIST_SQL, DIAGNOSIS_READ_SQL, DiagnosesService } from '../diagnoses/diagnoses.service';
 import { LAB_REQUEST_LIST_SQL, LAB_REQUEST_READ_SQL } from '../lab-requests/lab-requests.service';
@@ -63,6 +64,8 @@ const LINKED_READS: [string, string, string][] = [
   ['chart: active problems', ACTIVE_PROBLEMS_SQL, '$1'],
   ['chart: current medicines', CURRENT_MEDICATIONS_SQL, '$1'],
   ['chart: open lab requests', OPEN_LAB_REQUESTS_SQL, '$1'],
+  ['chart: paper records visits', IMPORTED_PAPER_VISITS_SQL, '$1'],
+  ['chart: the requests a result may name', RESULT_REQUESTS_SQL, '$1'],
   ['duplicate medicines (ORD-10)', CURRENT_PRESCRIPTIONS_QUERY, '$1'],
   ['prescriptions list', prescriptions.listSql(), '$2'],
   ['prescriptions list, dispensing details on', prescriptionsWithDetails.listSql(), '$2'],
@@ -143,9 +146,18 @@ describe('ID-8b: every chart read takes identity.patient_record_ids once, bindin
     expect(ownRecordOnly(MERGED_RECORDS_SQL)).toContain('(select array[$1::uuid])::uuid[]');
   });
 
+  it('reads the lab requests in error, and the visits in error, of the same records (one InitPlan each)', () => {
+    const sql = RESULT_REQUESTS_IN_ERROR_SQL;
+    expect(helperParameters(sql)).toEqual(['$1', '$1']);
+    expect(sql.match(/\b[le]\.patient_id = any\(\(select identity\.patient_record_ids\(\$1::uuid\)\)::uuid\[\]\)/g)).toHaveLength(2);
+    expect(sql).not.toMatch(/patient_id = \$1\b/);
+    expect(ownRecordOnly(sql).match(/\b[le]\.patient_id = \$1::uuid/g)).toHaveLength(2);
+    expect(ownRecordOnly(sql)).not.toContain('patient_record_ids');
+  });
+
   it('answers fromMergedRecord as the row\'s own patient against the chart patient on every chart row', () => {
     for (const sql of [EMERGENCY_ALLERGIES_SQL, RECENT_VISITS_SQL, EMERGENCY_VISITS_SQL, ACTIVE_PROBLEMS_SQL,
-      CURRENT_MEDICATIONS_SQL, OPEN_LAB_REQUESTS_SQL, LATEST_VITALS_SQL]) {
+      CURRENT_MEDICATIONS_SQL, OPEN_LAB_REQUESTS_SQL, LATEST_VITALS_SQL, IMPORTED_PAPER_VISITS_SQL]) {
       expect(fromMergedParameters(sql)).toEqual(['$1']);
     }
   });
@@ -423,6 +435,8 @@ const NOT_LINKED: Readonly<Record<string, string>> = {
   PATIENT_EVIDENCE_QUERY: 'not a chart read: the patient\'s own portal chat, which shows no linked record (Q3)',
   STAFF_ATTACHMENT_TEXT_QUERY: 'a chart read kept on the chart patient: the staff chat\'s documents and imported files; '
     + 'with a linked record its coverage says they are not read (MERGED_DOCUMENTS_NOT_READ)',
+  IMPORTED_RECORDS_SQL: 'a chart read kept on the chart patient: how many old records it has, as their own route lists them '
+    + '(GET imported-records); a merge source is a desk or unknown record made here, which has none (0174 D2)',
   PATIENT_OWN_ALLERGIES_SQL: 'the patient\'s own words, the chart patient\'s only: a merged source never had a login, '
     + 'here or in the old Health ID',
   REFILLS_COLLECTABLE_QUERY: 'not a chart read: one prescription by id, just written on the chart patient (ORD-12)',
