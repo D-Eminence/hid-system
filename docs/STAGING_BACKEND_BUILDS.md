@@ -885,6 +885,16 @@ from the `CDKMetadata` version string. `security/npm-audit-exceptions.json` now 
 no entries; both gated audits stay on the gate. The release tests keep the
 removed entry as a fixture (`WITHDRAWN_MINIMATCH_ENTRY`).
 
+**30 December 2026: a new advisory for the same bundled copy.**
+[GHSA-p9q2-3w37-w9wr](https://github.com/advisories/GHSA-p9q2-3w37-w9wr) (moderate)
+covers minimatch 11.0.0 to 11.0.24: a crafted glob pattern takes too long to compile.
+infra/aws installs 11.0.9 inside aws-cdk-lib 2.278.0, so its audit fails on every
+branch. There is no fix to take: 2.279.0 bundles 11.0.12 and 2.280.0, the latest,
+11.0.22. The basis of the November exception holds unchanged (build time only, our
+own patterns, in no runtime image), and the entry expires on 29 January 2027.
+Before then, move to an aws-cdk-lib release that bundles 11.0.25 or later and delete
+the entry.
+
 ## npm audit exception: picomatch in apps/ehr build tooling (2026-11-17)
 
 The EHR release-bound offline cache job of `tuf-local-gates.yml` now
