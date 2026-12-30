@@ -690,4 +690,7 @@ reads and writes no row and takes no table lock.
 - The new identity-api answers 401 `OUTREACH_MEMBERSHIP_ENDED`, no longer 403, to the Outreach requests of somebody whose
   access to that group was ended, so that what waits on their phone is kept (INTERFACE_CONTRACT.md §40). Today's
   Outreach pages and outreach-api already handle it: they act on the status, not on the code.
+- **identity-api rolled back after somebody was removed:** the person stays out, but the older image answers their phone 403
+  again, so what waits there is marked refused, and somebody with no other place of work cannot accept a new invitation
+  signed in until the newer image is back.
 - **Undo** (a migration, only if the owner signs it): 0179's header. People already removed stay removed.
