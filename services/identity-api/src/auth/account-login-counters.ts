@@ -1,5 +1,5 @@
 import type { PoolClient } from 'pg';
-import { PATIENT_PHONE_E164, patientPhoneLookupValue } from '../identity/contact-lookup';
+import { normalizePatientPhone, patientPhoneLookupValue } from '../identity/contact-lookup';
 import { PatientProfileCrypto } from '../patient-profile/patient-profile-crypto';
 import { type LoginAttemptKeys, loginCounterHmac, patientAccountCounter } from './login-attempts.service';
 
@@ -34,10 +34,12 @@ async function enrollmentPhone(client: PoolClient, accountId: string): Promise<s
        from identity.public_patient_enrollments where account_id = $1::uuid and state = 'active'`, [accountId])).rows[0];
   if (!row) return undefined;
   const crypto = new PatientProfileCrypto();
-  const phone = crypto.decryptEnrollment(row.id, 'phone', row.key_version, row.signup_phone_ciphertext)
+  const stored = crypto.decryptEnrollment(row.id, 'phone', row.key_version, row.signup_phone_ciphertext)
     ?? (row.contact_channel === 'phone'
       ? crypto.decryptEnrollment(row.id, 'contact', row.key_version, row.contact_ciphertext) : undefined);
-  if (!phone || !PATIENT_PHONE_E164.test(phone)) return undefined;
+  // As sign-in counts it: the NIN route keeps a trunk 0 typed after +234.
+  const phone = stored ? normalizePatientPhone(stored) : undefined;
+  if (!phone) return undefined;
   let lookup: string;
   try {
     lookup = patientPhoneLookupValue(phone);

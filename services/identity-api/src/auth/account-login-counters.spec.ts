@@ -81,6 +81,12 @@ describe('accountLoginCounters', () => {
     expect(await accountLoginCounters(client, account)).toContain(counter(PHONE));
   });
 
+  it('a phone the NIN route stored with the trunk 0 is cleared as sign-in counts it', async () => {
+    const { client } = database({ hid: HID, phoneHolder: ACCOUNT, enrollment: enrolled({ contact_channel: 'phone',
+      contact_ciphertext: encrypted('contact', '+23408031234567'), signup_phone_ciphertext: null }) });
+    expect(await accountLoginCounters(client, account)).toEqual([...person, counter(HID.toLowerCase()), counter(PHONE)]);
+  });
+
   it.each([
     ['now finds another account', { enrollment: enrolled(), phoneHolder: '30000000-0000-4000-8000-000000000001' }],
     ['finds none', { enrollment: enrolled() }],

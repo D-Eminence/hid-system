@@ -116,13 +116,17 @@ it: a try made meanwhile, right or wrong, is refused and does not change it.
 Made with another of the patient's names, it counts for that name, which so
 gets a lock of its own at its fifth. So five wrong tries with any one of a
 patient's names, by whoever made them, lock sign-in with all of them, or with
-that one name only if the patient signed in with another in between. A completed
+that one name only, for instance if the patient signed in with another in
+between, was locked already, or had tried another shortly before. A completed
 reset, and a staff member's own password change, clear the account's lockouts, a
 patient's own among them: the email's, the Health ID's, and the phone's when
 sign-up or the NIN route stored it and it can still be read (any other phone's
-ends by itself). Production sends no SMS: a reset started with a phone sends the
-code to the account's verified email (`email_verified_at` set) only; an account
-without a verified email gets nothing and the answer stays the same.
+ends by itself). When many people sign in at the same moment, a sign-in waits
+for its turn, at most 20 seconds; after that it is answered 503 `SIGN_IN_BUSY`
+(the browser gets the gateway's own 503) and doesn't count as a wrong try.
+Production sends no SMS: a reset started with a phone sends the code to the
+account's verified email (`email_verified_at` set) only; an account without a
+verified email gets nothing and the answer stays the same.
 A reset started with an email or a Health ID is unchanged. Without
 `CONTACT_LOOKUP_HMAC_KEY_B64`, a phone sign-in or reset answers 503
 `CONTACT_LOOKUP_UNAVAILABLE`. Suspension (above) applies by phone too.
