@@ -60,7 +60,8 @@ export class LocalAuthProvider {
     // A name that is locked is refused here, before any lookup. A patient's
     // own counter is looked at only after the password check (settle below),
     // so that a try by a locked person takes as long as any other, and does
-    // not tell that two names belong to one person.
+    // not tell that two names belong to one person. For the same reason such a
+    // try counts for the name it was made with (settleSql).
     if (await this.isLockedOut(principal, actorKind)) {
       throw new UnauthorizedException('Invalid credentials');
     }

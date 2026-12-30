@@ -111,7 +111,10 @@ usual 202 and sends nothing. Sign-in's lockout (5 failures in 15 minutes) and
 the recovery start's cooldown are keyed by the E.164 number, so `0803...` and
 `+234803...` share one. A patient's tries by email, Health ID and phone also
 count together for the person. The lock lasts 15 minutes from the try that made
-it: a try made meanwhile, right or wrong, is refused and does not change it. A
+it: a try made meanwhile, right or wrong, is refused and does not change it.
+Made with another of the patient's names, it counts for that name, which so
+gets a lock of its own at its fifth. So five wrong tries with any one of a
+patient's names, by whoever made them, lock sign-in with all of them. A
 completed reset, and a staff member's own password change, clear the account's
 lockouts, a patient's own among them: the email's, the Health ID's, and the
 phone's when sign-up or the NIN route stored it (any other phone's ends by
@@ -4481,7 +4484,9 @@ POST /api/v1/identity/outreach-invitations/accept/with-login   # signed out, Tur
   `facilityId`, not the first facility.
 - **Before the right password** the answer says nothing about the account or
   the invitation, and the invitation is not touched. Wrong tries are answered,
-  counted and locked as at `POST /api/v1/auth/login`, in the same count.
+  counted and locked as at `POST /api/v1/auth/login`, in the same count. A
+  login that is not a staff login gets the same answer with its right password,
+  and the invitation stays as it was then too: a wrong link is not counted on it.
 - **After the right password** an invitation that cannot be accepted gives its
   own answer and no session. It is not a failed sign-in; an audit row names the
   account (below).

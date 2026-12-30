@@ -85,7 +85,7 @@ describe('POST identity/outreach-invitations/accept/with-login', () => {
     expect(h.provider.authenticate).toHaveBeenCalledWith(input.email, input.password, 'staff', 'with-login-test');
     expect(h.invitations.acceptForAccount).toHaveBeenCalledWith(expect.objectContaining({ facilityId: '', membershipId: '',
       purposeOfUse: 'healthcare-operations', actor: expect.objectContaining({ subject: identity.subject, roles: [], permissions: [] }) }),
-    { invitationId: input.invitationId, token: input.token });
+    { invitationId: input.invitationId, token: input.token }, { countRefusal: true });
     // The session of any sign-in there: the verified account, the site's own product, the lockout cleared by it.
     expect(h.tokens.issue).toHaveBeenCalledWith({ ...identity, actorKind: 'staff' },
       expect.objectContaining({ product: 'outreach', origin: ORIGIN, principalHmac: 'principal-hmac' }));
@@ -162,6 +162,8 @@ describe('POST identity/outreach-invitations/accept/with-login', () => {
       expect(error).toBeInstanceOf(UnauthorizedException);
       expect((error as UnauthorizedException).message).toBe('Invalid credentials');
       expect(h.steps).toEqual(['turnstile', 'network', 'password', 'counted']);
+      // Its wrong link is not counted on the invitation, where the asker could see it.
+      expect(h.invitations.acceptForAccount).toHaveBeenCalledWith(expect.anything(), expect.anything(), { countRefusal: false });
     }
     for (const result of ['patient_login', 'not_eligible', undefined]) {
       const h = harness();
@@ -171,6 +173,14 @@ describe('POST identity/outreach-invitations/accept/with-login', () => {
       expect(await h.refusal()).toBe(problem);
       expect(h.sessionAudit.recordLoginFailure).not.toHaveBeenCalled();
     }
+  });
+
+  it('leaves the invitation alone when it cannot be told whether the account is a staff login', async () => {
+    const h = harness();
+    const fault = new ServiceUnavailableException('Database is unavailable');
+    h.tokens.isStaffLogin.mockRejectedValueOnce(fault);
+    expect(await h.refusal()).toBe(fault);
+    expect(h.invitations.acceptForAccount).not.toHaveBeenCalled();
   });
 
   it('gives no cookie when the session cannot be opened after accepting', async () => {

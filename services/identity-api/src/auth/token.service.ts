@@ -267,10 +267,6 @@ export class TokenService {
           throw new UnauthorizedException('Credentials changed during authentication; retry login');
         }
       }
-      if (event.principalHmac && event.pepperVersion) {
-        await clearLoginAttempts(client,
-          [event.principalHmac, ...(event.personHmac ? [event.personHmac] : [])], event.pepperVersion);
-      }
       await this.insertSession(client, {
         id: sessionId,
         accountId: actor.accountId,
@@ -292,6 +288,12 @@ export class TokenService {
           ...(singleSignOn ? { sso_client: singleSignOn.clientId } : {}) },
       });
       if (singleSignOn) await this.recordSingleSignOn(client, sessionId, actor.accountId, singleSignOn);
+      // Last, after the new session has taken the account's row: a reset of the same account locks that row first,
+      // then clears the same counters. The other way round the two would wait for each other.
+      if (event.principalHmac && event.pepperVersion) {
+        await clearLoginAttempts(client,
+          [event.principalHmac, ...(event.personHmac ? [event.personHmac] : [])], event.pepperVersion);
+      }
     });
 
     return { actor: { ...actor, sessionId }, accessToken, refreshToken, csrfToken, expiresAt, refreshExpiresAt };

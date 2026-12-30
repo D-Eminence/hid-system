@@ -116,7 +116,9 @@ try {
   assert.deepEqual(locked.map(row=>[row.failure_count,row.locked]),[[5,true],[5,true]]);
   assert.deepEqual(await signIns('wrong-again'),names.map(()=>'Invalid credentials'));
   assert.deepEqual(await signIns(forgotten),names.map(()=>'Invalid credentials'),'Five wrong tries by phone lock all three names');
-  assert.deepEqual(await counters(),locked,'A try made while sign-in is locked changes no counter');
+  const after=await counters();
+  assert.deepEqual(after.filter(row=>row.locked),locked,'A try made while sign-in is locked changes no locked counter');
+  assert.deepEqual(after.filter(row=>!row.locked).map(row=>row.failure_count),[2,2],'It counts for the name it was made with, a right password too');
   const lost=await otp.start({identifier:patientEmail,purpose:'PASSWORD_RESET',remoteIp:'192.0.2.222',correlationId:'otp-locked-start-001'});
   const found=await otp.verify({challengeId:lost.challengeId,purpose:'PASSWORD_RESET',code:delivered.code,correlationId:'otp-locked-verify-001'});
   await otp.complete({...completion,challengeId:lost.challengeId,verificationToken:found.verificationToken,correlationId:'otp-locked-complete-001'});

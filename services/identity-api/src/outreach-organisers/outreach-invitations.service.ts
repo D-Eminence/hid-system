@@ -349,15 +349,22 @@ export class OutreachInvitationsService {
   /**
    * An account accepts (owner decision 5: it may also hold hospital roles
    * elsewhere): signed in, or with the password just checked. The command
-   * compares its email with the invitation's and checks the person.
+   * compares its email with the invitation's and checks the person. It answers
+   * a `result` so that a wrong link it counted commits; with `countRefusal`
+   * false every refusal is rolled back and leaves the invitation as it was.
    */
-  async acceptForAccount(context: DataAccessContext, input: SignedInOutreachInvitationDto) {
+  async acceptForAccount(context: DataAccessContext, input: SignedInOutreachInvitationDto,
+    { countRefusal = true }: { countRefusal?: boolean } = {}) {
     const key = this.requireKey();
     let row: AcceptRow | undefined;
     try {
-      row = await this.database.withTransaction(context, async (client) => (await client.query<AcceptRow>(
-        'select * from identity.accept_outreach_invitation_for_account($1,$2)',
-        [input.invitationId, linkHmac(key, input.invitationId, input.token)])).rows[0]);
+      row = await this.database.withTransaction(context, async (client) => {
+        const answer = (await client.query<AcceptRow>(
+          'select * from identity.accept_outreach_invitation_for_account($1,$2)',
+          [input.invitationId, linkHmac(key, input.invitationId, input.token)])).rows[0];
+        if (!countRefusal && answer?.result !== 'ready') throw invitationResultProblem(answer?.result);
+        return answer;
+      });
     } catch (error) {
       throw outreachInvitationProblem(error);
     }

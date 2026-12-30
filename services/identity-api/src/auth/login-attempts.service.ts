@@ -86,7 +86,9 @@ export const CLEAR_LOGIN_ATTEMPTS_SQL = 'delete from auth.login_attempts where p
 /**
  * Clears the counters a successful sign-in, password reset or password change
  * resets, in its transaction: one by one in the order settle writes them, so
- * that neither waits for the other in a circle.
+ * that neither waits for the other in a circle. Its caller holds the account's
+ * row by then (a new session's foreign key takes it too): the account first,
+ * then the counters, in every transaction that touches both.
  */
 export async function clearLoginAttempts(client: PoolClient, keys: LoginAttemptKeys, pepperVersion: number): Promise<void> {
   for (const key of [...keys].sort()) {
@@ -106,9 +108,11 @@ export async function clearLoginAttempts(client: PoolClient, keys: LoginAttemptK
  * ids, so that two tries that share some counters never wait for each other
  * in a circle. The second starts after it, so it sees every earlier try.
  *
- * While one of the counters is locked none of them counts: the statement only
- * notes the time on one locked counter, so that such a try writes, as any other
- * refused one does, and takes as long.
+ * A locked counter does not change: the statement only notes the time on one,
+ * so that a try refused by it writes, as any other refused one does, and takes
+ * as long. The try's other counters count it, whatever its password. So a name
+ * of a locked person is locked by its fifth try, as anybody's name is; were it
+ * left open, its slower answers would tell whose name it is.
  */
 export function settleSql(keys: LoginAttemptKeys, passwordRight: boolean, pepperVersion: number): string {
   if (keys.length === 0 || !keys.every((key) => /^[0-9a-f]{64}$/.test(key)) || !Number.isSafeInteger(pepperVersion)) {
@@ -118,26 +122,25 @@ export function settleSql(keys: LoginAttemptKeys, passwordRight: boolean, pepper
   return `select pg_advisory_xact_lock(counter.id)
       from (select distinct hashtextextended('login-attempts:${pepperVersion}:' || key, 0) as id
               from unnest(${counters}) key order by id) counter;
-    with state as (
-      select coalesce(bool_or(locked_until > clock_timestamp()), false) as locked
-        from auth.login_attempts where principal_hmac = any(${counters}) and pepper_version = ${pepperVersion}
+    with locked as materialized (
+      select principal_hmac from auth.login_attempts
+       where principal_hmac = any(${counters}) and pepper_version = ${pepperVersion}
+         and locked_until > clock_timestamp()
     ), noted as (
       update auth.login_attempts set updated_at = clock_timestamp()
-       where pepper_version = ${pepperVersion} and principal_hmac = (
-         select min(principal_hmac) from auth.login_attempts
-          where principal_hmac = any(${counters}) and pepper_version = ${pepperVersion}
-            and locked_until > clock_timestamp())
+       where pepper_version = ${pepperVersion} and principal_hmac = (select min(principal_hmac) from locked)
     ), counted as (
       insert into auth.login_attempts (
         principal_hmac, pepper_version, failure_count, window_started_at,
         locked_until, last_failed_at
       ) select key, ${pepperVersion}, 1, clock_timestamp(), null, clock_timestamp()
-          from state, unnest(${counters}) key
-         where not state.locked and not ${passwordRight === true}
+          from unnest(${counters}) key
+         where key not in (select principal_hmac from locked)
+           and (exists (select from locked) or not ${passwordRight === true})
          order by key
       ${COUNT_FAILED_TRY_SQL}
     )
-    select locked from state`;
+    select exists (select from locked) as locked`;
 }
 
 @Injectable()
@@ -147,7 +150,8 @@ export class LoginAttemptsService {
 
   /**
    * Decides one sign-in try whose password has been checked (LoginTryOutcome).
-   * A wrong password is counted here, unless a counter is locked already.
+   * A wrong password is counted here, and while one of the counters is locked
+   * so is a right one, on those that are not (settleSql).
    *
    * Every try, right or wrong, ends here, in one short transaction under the
    * lock of its counters. So tries that arrive together, on any number of

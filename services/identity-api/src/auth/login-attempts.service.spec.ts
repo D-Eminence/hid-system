@@ -46,7 +46,7 @@ function store(found: (typeof account) | null = account) {
     if (sql.includes('pg_advisory_xact_lock')) {
       const keys = [...new Set(sql.match(/[0-9a-f]{64}/g))];
       const was = locked(keys);
-      if (!was && sql.includes('and not false')) count(keys);
+      if (was || sql.includes('or not false')) count(keys.filter((key) => !locked([key])));
       return [{ rows: [] }, { rows: [{ locked: was }] }];
     }
     if (sql.startsWith('select locked_until is not null')) return { rows: [{ locked: locked([values[0] as string]) }] };
@@ -160,8 +160,28 @@ describe('a patient\'s tries count for the person', () => {
     const { attempt } = copies(shared);
     for (const name of [EMAIL, HID, PHONE, '08031234567', EMAIL]) expect(await attempt(name, 'wrong')).toBe(REFUSED);
     for (const name of [EMAIL, HID, PHONE]) expect(await attempt(name, RIGHT)).toBe(REFUSED);
-    // While the person is locked no try counts, by none of the names.
-    expect([PERSON, hmac(EMAIL), hmac(HID.toLowerCase()), hmac(PHONE)].map((key) => shared.counts.get(key))).toEqual([5, 2, 1, 2]);
+    // The person's lock stays as it is; each of these tries, a right password too, counts for its name.
+    expect([PERSON, hmac(EMAIL), hmac(HID.toLowerCase()), hmac(PHONE)].map((key) => shared.counts.get(key))).toEqual([5, 3, 2, 3]);
+  });
+
+  it.each([['wrong', 'wrong'], ['right', RIGHT]])('a second name of a locked person is locked by its fifth try, as anybody\'s name is: '
+    + 'the sixth is not checked (a %s password)', async (_label, password) => {
+    const checks = async (found: typeof account | null) => {
+      const shared = store(found);
+      const { attempt } = copies(shared);
+      if (found) shared.counts.set(PERSON, 5);
+      const each: number[] = [];
+      for (let index = 0; index < 7; index += 1) {
+        (argon2.verify as jest.Mock).mockClear();
+        expect(await attempt(PHONE, password)).toBe(REFUSED);
+        each.push((argon2.verify as jest.Mock).mock.calls.length);
+      }
+      expect(shared.counts.get(hmac(PHONE))).toBe(5);
+      return each;
+    };
+    // The same number of slow checks for a locked patient's phone and for a phone of nobody.
+    expect(await checks(account)).toEqual([1, 1, 1, 1, 1, 0, 0]);
+    expect(await checks(null)).toEqual([1, 1, 1, 1, 1, 0, 0]);
   });
 
   it('a person locked under one name is not answered faster under another: the passwords are checked', async () => {
@@ -179,7 +199,7 @@ describe('a patient\'s tries count for the person', () => {
       if (lockedBefore) shared.counts.set(PERSON, 5);
       await copies(shared).attempt(EMAIL, password);
       // The statements but for the counters' names and the password's answer, which the lock's state makes moot.
-      return shared.statements.map((sql) => sql.replace(/'[0-9a-f]{64}'/g, 'key').replace(/and not (true|false)/, 'and not answer'));
+      return shared.statements.map((sql) => sql.replace(/'[0-9a-f]{64}'/g, 'key').replace(/or not (true|false)/, 'or not answer'));
     };
     const known = await work(account, 'wrong', false);
     expect(await work(null, 'wrong', false)).toEqual(known);
@@ -223,8 +243,9 @@ describe('LoginAttemptsService.settle', () => {
     expect(rest).toEqual([]);
     expect(lock).toMatch(/^select pg_advisory_xact_lock[\s\S]*order by id/);
     expect(decide).toContain('insert into auth.login_attempts');
-    // Nothing counts while a counter is locked: the insert is for an open one only, and so is its update.
-    expect(decide).toMatch(/where not state\.locked and not false\s+order by key/);
+    // A locked counter never counts: the insert is for an open one only, and so is its update. An open one counts a wrong
+    // password, and any password while another of the try's counters is locked.
+    expect(decide).toMatch(/where key not in \(select principal_hmac from locked\)\s+and \(exists \(select from locked\) or not false\)\s+order by key/);
     expect(decide).toMatch(/where coalesce\(auth\.login_attempts\.locked_until <= clock_timestamp\(\), true\)\s+\)/);
     // The order the counters are named in does not matter.
     expect(settleSql([one, two], false, 1)).toBe(shared.statements[0]);

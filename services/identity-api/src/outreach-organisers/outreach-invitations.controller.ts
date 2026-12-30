@@ -175,15 +175,17 @@ export class OutreachInvitationsPublicController {
     } catch (error) {
       throw await refused(error);
     }
+    // An account that sign-in refuses like a wrong password (no staff login) gets that answer here too, unless it
+    // holds its own invitation: any made-up link would otherwise tell that the password was right. So would a link of
+    // the asker's own, by the wrong try counted on it: such an account's refused try leaves nothing on the invitation.
+    const staffLogin = await this.auth.isStaffLogin(identity, event);
     let accepted: Awaited<ReturnType<OutreachInvitationsService['acceptForAccount']>>;
     try {
       accepted = await this.invitations.acceptForAccount(passwordCheckedContext(identity, request),
-        { invitationId: input.invitationId, token: input.token });
+        { invitationId: input.invitationId, token: input.token }, { countRefusal: staffLogin });
     } catch (error) {
       if (error instanceof DomainProblem && error.getStatus() < 500) {
-        // An account that sign-in refuses like a wrong password (no staff login) gets that answer here too, unless
-        // it holds its own invitation: any made-up link would otherwise tell that the password was right.
-        if (!OWN_INVITATION_ANSWERS.has(error.code) && !(await this.auth.isStaffLogin(identity, event))) {
+        if (!OWN_INVITATION_ANSWERS.has(error.code) && !staffLogin) {
           throw await refused(new UnauthorizedException('Not a staff login'));
         }
         await recordRightPasswordRefused(this.audit, request, identity.subject, error.code);
