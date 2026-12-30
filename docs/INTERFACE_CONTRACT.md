@@ -34,7 +34,8 @@ or the keyboard, or one of our own words, or "password", with a simple ending
 Nothing is asked about capitals, digits or signs. It is answered before a
 code, link, invitation or attempt is read or used up (a staff member's own
 change: after the current password), so the same request with another password
-goes through. The password someone signs in with is never
+goes through; a route that takes a Turnstile token needs a new one with it. The
+password someone signs in with is never
 compared with the list. A page that does not know the code can show the
 problem's `detail`.
 Identity calls Notification API directly over workload authentication; these
@@ -117,8 +118,8 @@ gets a lock of its own at its fifth. So five wrong tries with any one of a
 patient's names, by whoever made them, lock sign-in with all of them. A
 completed reset, and a staff member's own password change, clear the account's
 lockouts, a patient's own among them: the email's, the Health ID's, and the
-phone's when sign-up or the NIN route stored it (any other phone's ends by
-itself). Production sends no SMS: a reset started with a phone
+phone's when sign-up or the NIN route stored it and it can still be read (any
+other phone's ends by itself). Production sends no SMS: a reset started with a phone
 sends the code to the account's verified email (`email_verified_at` set) only;
 an account without a verified email gets nothing and the answer stays the same.
 A reset started with an email or a Health ID is unchanged. Without
@@ -4423,9 +4424,9 @@ POST /api/v1/identity/outreach-team/:membershipId/remove   # outreach.campaign.w
   see that list. Nobody else is put into it, also when the organiser is the one
   who once created it. The person's own admin places become `enumerator`
   places, so they do not come back as an admin. One exception: somebody who is
-  made an admin of a closed campaign they had no place in, in the same moment
-  their access ends, keeps that place. It lets them manage nothing: a volunteer
-  does not hold `outreach.campaign.write`.
+  made an admin of a campaign that is closed or past its end date and that they
+  had no place in, in the same moment their access ends, keeps that place. It
+  lets them manage nothing: a volunteer does not hold `outreach.campaign.write`.
 - **Coming back.** They can be invited again. They already have a login
   (`accountCase: "existing"`; the route that sets a password answers 409
   `OUTREACH_INVITATION_SIGN_IN_REQUIRED`), so they accept with it: in one
@@ -4499,13 +4500,14 @@ POST /api/v1/identity/outreach-invitations/accept/with-login   # signed out, Tur
 | 401 | `AUTHENTICATION_REQUIRED` | wrong email or password, a locked or disabled login, or a login that is not a staff login |
 | 400 | `OUTREACH_INVITATION_INVALID` | the link is not right |
 | 403 | `OUTREACH_INVITATION_WRONG_ACCOUNT` | sent to another email; it stays good for that person |
-| 409 | `OUTREACH_INVITATION_ALREADY_ACCEPTED`, `OUTREACH_INVITEE_ALREADY_MEMBER` | used, or already in the group: an ordinary sign-in works |
+| 409 | `OUTREACH_INVITATION_ALREADY_ACCEPTED`, `OUTREACH_INVITEE_ALREADY_MEMBER` | used, or already in the group: an ordinary sign-in works while they are in the group; somebody whose access was ended since needs their newest invitation |
 | 410 | `OUTREACH_INVITATION_EXPIRED` | expired or cancelled; pausing a group cancels its invitations |
 | 423 | `OUTREACH_ORGANISER_SUSPENDED` | the group is paused |
 | 403, 409 | `OUTREACH_INVITATION_NOT_ELIGIBLE`, `OUTREACH_INVITATION_PATIENT_LOGIN` | the person's own invitation, but this login cannot join a group |
+| 403 | `PRODUCT_NOT_AUTHORISED` | accepted, but the group's place itself is switched off, so there is no session |
 
-- If the session cannot be opened after accepting (5xx), the person is in the
-  group. The same request again answers 409
+- If the session cannot be opened after accepting (5xx, or the last row above),
+  the person is in the group. The same request again answers 409
   `OUTREACH_INVITATION_ALREADY_ACCEPTED`; offer the ordinary sign-in. The same
   holds in the rare case that the password is changed at that very moment: the
   answer is then the 401 of a wrong password, and the new password signs in.
@@ -4514,7 +4516,8 @@ POST /api/v1/identity/outreach-invitations/accept/with-login   # signed out, Tur
   sign-in, here as at `POST /api/v1/auth/login`; `signed-in/accept` stays.
 - Audit: `auth.login` and `identity.outreach-invitation.accept`, as for a
   sign-in and an acceptance made apart. A refusal's row has the action
-  `identity.outreach-invitation.accept-with-login` and names no account. When
+  `api.identity.outreach-invitation.accept-with-login`, outcome `failure`, and
+  names no account. When
   the password was right and the invitation was refused, a second row names it,
   as at the sign-in: `auth.login.refused`, outcome `denied`, details `reason`
   (the invitation's code in lower case) and `product`.
@@ -5478,7 +5481,10 @@ hold no sensitive-test codes, so for them it is the health checks only). `outrea
   `Not known`, and none typed by hand ("Blood group O+", "Group O+"). X is one the website offers: `A+`, `A−`, `B+`,
   `B−`, `AB+`, `AB−`, `O+`, `O−` (the minus is U+2212) or, over none, `Not known`. A genotype at the start, from before
   0171, stays as it is, with the blood group after it. Everything else is a change: a shorter text, another word in it,
-  other upper or lower case, another genotype, another blood group, or `Not known` over one. Both texts are compared as
+  other upper or lower case, another genotype, another blood group, or `Not known` over one. When only words after
+  the saved text are added they are not read, so another blood group written there is taken as words. A blood group typed by hand is known by
+  "blood group" or "blood type" anywhere in the saved or the added words, also when they only mention it, or by "Group"
+  directly before one; other spellings ("BG: O+") are not known. Both texts are compared as
   every save stores them, without spaces at the ends and with several made one.
   The whole text keeps its 500 characters: a longer one is 400, and a saved text cut to make room is a change.
 - `not_done` is the lack of a result, and `invalid` says nothing until the test is repeated, so a late phone's result
@@ -5487,7 +5493,7 @@ hold no sensitive-test codes, so for them it is the health checks only). `outrea
   field: the late result comes with its own tester, agreement and `repeatedAfterInvalid`, and nothing of the replaced
   entry is kept. Sending `not_done` or `invalid` again with another detail is no late result: the details follow the
   row above.
-- A "no" in a sensitive test's entry (`hivPretestCounselled`, `repeatedAfterInvalid`, `testerTrained`, the follow-up) counts as
+- A "no" in a sensitive test's entry (`consented`, `hivPretestCounselled`, `repeatedAfterInvalid`, `testerTrained`, the follow-up) counts as
   nothing saved: it may become "yes" after the end, and a "no" sent over nothing is not stored. The health checks go by
   the table: a stored `referred` or `seenByClinician` "no" is a value that may become "yes".
 - What a body leaves out: a 0170 check keeps its stored value as always (48.2). An 0118 field left out is empty (48.2),
@@ -5496,7 +5502,7 @@ hold no sensitive-test codes, so for them it is the health checks only). `outrea
   and no audit row. A holder of `outreach.campaign.write` saves as in a running campaign.
 
 **Order of the checks.** 404, then the repeated `Idempotency-Key` (a request that was saved before the end answers 200
-with the saved state after it too), then the version (409 `..._EXISTS`, 412 `VERSION_CONFLICT`), then this rule, then
+with the saved state after it too, while no later save has replaced its key, 48.2), then the version (409 `..._EXISTS`, 412 `VERSION_CONFLICT`), then this rule, then
 the write. The campaign is locked in the save's own transaction before anything is written, as a registration does, so
 a save and a closing at the same moment have one order: the save is kept whole, or it is judged by this rule. With
 nothing saved yet for the registration (no health checks, or no sensitive test) the end decides nothing while late first

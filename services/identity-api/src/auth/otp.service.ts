@@ -435,7 +435,7 @@ export class OtpService implements BeforeApplicationShutdown {
         [input.challengeId, input.purpose, suppliedTokenHmac, passwordHash],
       );
       if (completed.rows[0]?.completed !== true) return { kind: 'invalid' as const };
-      // The new password signs in at once, whatever was mistyped before it.
+      // The new password signs in at once, whatever was mistyped before it: by email, Health ID and a phone it can read.
       if (this.environment.AUTH_LOGIN_PEPPER) {
         await clearLoginAttempts(client, await accountLoginCounters(client,
           { id: challenge.account_id, email: challenge.email }), this.environment.AUTH_LOGIN_PEPPER_VERSION);
