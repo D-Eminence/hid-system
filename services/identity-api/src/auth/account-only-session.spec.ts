@@ -34,6 +34,8 @@ const ALLOWED = [
   // Product sign-out while single sign-on is on (0127): today's sign-out, then the provider's end-session
   // address, so an account-only session on outreach. can sign out there as it does today.
   'AuthController.ssoLogout',
+  // A volunteer whose access to a group ended (0179) signs in with no membership; a new invitation brings them back.
+  'OutreachInvitationsSignedInController.accept',
   'OutreachOrganiserAccountController.availability',
   'OutreachOrganiserAccountController.start',
 ].sort();
@@ -115,7 +117,7 @@ const ROUTES = allRoutes();
 const signedIn = ROUTES.filter((route) => !route.isPublic);
 const key = (route: Route) => route.label.split(' ')[0]!;
 
-describe('an account-only session reaches "Start an outreach group" and nothing else (Q88-2)', () => {
+describe('an account-only session reaches "Start an outreach group", an outreach invitation and nothing else (Q88-2, 0179)', () => {
   it('finds the controllers (a sanity check on the walk)', () => {
     expect(ROUTES.length).toBeGreaterThan(100);
     expect(signedIn.map(key)).toEqual(expect.arrayContaining(ALLOWED));

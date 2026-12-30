@@ -617,3 +617,80 @@ execute.
 - To put them back, run the bootstrap again with this release's `runtime-grants.sql`.
 - **Finish 0173 to 0175 before any role bootstrap with this file.** Its blocks name their functions, so it fails while
   one of the files is pending, and the grants stay as they were.
+
+## Before 0178: how many campaign places step C will add
+
+0178 lets an outreach group's volunteers join its campaigns by themselves. Its step C changes live
+data once: volunteers who accepted before it join their groups' campaigns that are not closed and have not ended.
+
+- **The count comes from the release's own dry run,** which prints it and rolls back: `0178: step C added N campaign
+  places, for ...`. The apply prints it again. Its rows stay findable: `audit.events` with correlation
+  `0178-outreach-volunteers-join-campaigns`.
+- **To know it earlier,** run this, which reads only, as a login that is a superuser or has BYPASSRLS. The outreach
+  tables force row-level security, so for any other login, the tables' owner too, it stops with an error instead of
+  answering a wrong 0:
+
+```sql
+set default_transaction_read_only = on;
+set row_security = off;
+select count(*) as places_step_c_would_add, count(distinct membership.id) as volunteers,
+       count(distinct campaign.id) as campaigns, count(distinct campaign.facility_id) as groups
+  from identity.outreach_organisations organisation
+  join outreach.campaigns campaign on campaign.facility_id = organisation.facility_id
+  join identity.staff_facility_memberships membership on membership.facility_id = campaign.facility_id
+  join identity.staff staff on staff.id = membership.staff_id and staff.account_id = membership.account_id
+  join auth.accounts account on account.id = membership.account_id
+ where organisation.status = 'active'
+   and campaign.status <> 'closed'
+   and (campaign.ends_at is null or campaign.ends_at > clock_timestamp())
+   and membership.active and membership.migration_hold_reason is null
+   and staff.active and account.status = 'active'
+   and exists (select 1 from auth.account_roles assignment
+                where assignment.membership_id = membership.id and assignment.scope_type = 'facility'
+                  and assignment.role_code = 'outreach_volunteer' and assignment.revoked_at is null)
+   and not exists (select 1 from outreach.campaign_members existing
+                    where existing.campaign_id = campaign.id and existing.membership_id = membership.id);
+```
+
+- **How many open campaigns each group has** says how much more its volunteers will see. With about 5 nobody notices;
+  with about 20, ask the organiser to close the old ones first. Under the same two `set` lines:
+
+```sql
+select campaign.facility_id, count(*) as open_campaigns
+  from identity.outreach_organisations organisation
+  join outreach.campaigns campaign on campaign.facility_id = organisation.facility_id
+ where organisation.status = 'active' and campaign.status <> 'closed'
+   and (campaign.ends_at is null or campaign.ends_at > clock_timestamp())
+ group by campaign.facility_id order by open_campaigns desc;
+```
+
+- **Somebody taken out of a campaign directly in the database** before 0178 is in it again after step C, which knows
+  only who is missing. To keep somebody out, end their access to the group (0179).
+- **Busy.** 0178 needs a moment with no invitation being accepted, no campaign being changed, nobody being registered in
+  one and no campaign member or event being written. After 5 seconds it stops with its busy refusal (55P03), nothing
+  applied; run the release again. While it applies, registrations in a campaign wait for it.
+- **Renumbering** changes the file's sha256 but not the md5 of `identity.attach_outreach_volunteer`
+  (`2ec1c1aea85c86c3d56e29e90248ebde`), which a later migration that replaces that function should check: the function's
+  body names no migration number.
+- **`runtime-grants.sql` does not change:** 0178's functions are the owner's alone. No service changes, and today's
+  images work before and after it.
+- **Undo** (a migration, only if the owner signs it): 0178's header. The places already added stay.
+
+## 0179: an organiser ends a volunteer's access
+
+0179 needs 0178. It adds one command and replaces one of 0178's functions, `identity.attach_outreach_volunteer`, the one
+for accepting an invitation. It checks the md5 of that one and of the trigger's, which it relies on
+(`outreach.join_volunteers_to_new_campaign`, `629ef96aca6eec3d03d340d017ae92ac` in 0178), and stops if either differs. It
+reads and writes no row and takes no table lock.
+
+- **Order: 0179, then the role bootstrap with this release's `runtime-grants.sql`, then identity-api.** The grants file
+  names 0179's command, so a bootstrap with it fails while 0179 is pending, and the grants stay as they were.
+  identity-api first would answer 503 `OUTREACH_TEAM_UNAVAILABLE` on the new route only.
+- Today's services work on the new schema. The website's "remove" button needs identity-api first.
+- The new identity-api answers 401 `OUTREACH_MEMBERSHIP_ENDED`, no longer 403, to the Outreach requests of somebody whose
+  access to that group was ended, so that what waits on their phone is kept (INTERFACE_CONTRACT.md §40). Today's
+  Outreach pages and outreach-api already handle it: they act on the status, not on the code.
+- **identity-api rolled back after somebody was removed:** the person stays out, but the older image answers their phone 403
+  again, so what waits there is marked refused, and somebody with no other place of work cannot accept a new invitation
+  signed in until the newer image is back.
+- **Undo** (a migration, only if the owner signs it): 0179's header. People already removed stay removed.

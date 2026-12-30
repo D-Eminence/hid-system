@@ -2,7 +2,7 @@ import type { ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { IdentityApiClient } from '@hid/api-client';
+import { IdentityApiClient, IdentityApiProblem } from '@hid/api-client';
 import { REQUIRED_PERMISSIONS } from '../common/decorators';
 import { resetEnvironmentForTests } from '../config/environment';
 import { OutreachController } from '../outreach/outreach.controller';
@@ -124,6 +124,16 @@ describe('OutreachSecurityGuard', () => {
     expect(identity).toHaveBeenCalledWith('outreach.registration.write', expect.objectContaining({
       requestMethod: 'POST', origin: ORIGIN, csrfToken: 'csrf', cookie }));
   });
+
+  // 0179: a phone keeps what it has not sent after a 401, and marks it refused after a named 403.
+  it.each([[401, 'OUTREACH_MEMBERSHIP_ENDED'], [403, 'FACILITY_ACCESS_DENIED']])(
+    'answers Identity\'s %i %s as it is', async (status, code) => {
+      jest.spyOn(IdentityApiClient.prototype, 'authorizeOutreachPermission')
+        .mockRejectedValue(new IdentityApiProblem(status, { code, detail: 'Refused by Identity' }));
+      await expect(guard('outreach.registration.write').canActivate(execution({
+        'x-facility-id': facilityId, cookie, origin: ORIGIN, 'x-csrf-token': 'csrf',
+      }, 'POST'))).rejects.toMatchObject({ status, code });
+    });
 
   // CHW-1: a cashier given community_health_worker through SX-4 keeps roles ['cashier'] (the two role columns);
   // Identity answers the grant in grantedRoles, and the request's membership carries it to the registration rules.
