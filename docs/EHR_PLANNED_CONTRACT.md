@@ -3265,7 +3265,7 @@ above is the lab request's part.
   catalogue status reports them from the settings alone and a name-only
   save on a schema without 0166 fails with a 500.
   - **Later files first** (the clinical owner's call on #258, 7241746749):
-    0169 (ORD-6 groups), "Discussed with the patient" (0182, booked 0181)
+    0169 (ORD-6 groups), "Discussed with the patient" (0182, booked 0179)
     and ORD-8 (its number is given when it ships) build on 0166, and so may
     a later file, which says so in its header. With one applied, it is undone first by its own undo,
     or 0166 is not undone: after 0169, 0166's undo would leave a state no
@@ -4896,7 +4896,7 @@ Audit:
 
 ### Migration file name
 
-ORD-8's migration file (its number is given when it ships; 0182, once booked for it, is "Discussed with the patient") must be named `<number>_order_sets_and_templates.sql`, and so must any other ORD-8 file that requires 0166. Only the number may change.
+ORD-8's migration file (its number is given when it ships; 0180, once booked for it, is a registration fix) must be named `<number>_order_sets_and_templates.sql`, and so must any other ORD-8 file that requires 0166. Only the number may change.
 
 - Why: ORD-8 builds on 0166 (it may call `ehr.catalog_diagnosis_listed`, which 0166's undo drops), so 0166's undo must refuse while ORD-8's file is applied. 0166's undo finds that file by how its name ends, because 0166 ships and is signed before ORD-8's number exists, and its bytes cannot change after it is applied (the runner refuses a changed checksum). A file named any other way would let 0166's undo run under ORD-8.
 - No other file may end `_order_sets_and_templates.sql` unless it requires 0166: 0166's undo refuses on it too.
@@ -5097,7 +5097,7 @@ Release C (lane D); Phase 1 (Q162). Size **L**:
 Akos items:
 - none; owner question Q24 b (the clinician's "Discussed with the patient" mark, for the health website's results screen, health#366)
 
-Status: planned, not live. Owner decisions Q24 (4 Nov 2026, "yes"), Q28 ("keep") and Q31 (TB stays visible); the clinical owner's design note on hid-system#258 (27 Nov 2026) and its addendum (1 Dec 2026). Migration 0182 (booked as 0181 until 28 December 2026), in one release with 0181 (the one-person lab check) after release 3 (0173-0176), release 4 (0177), then 0178; it follows ID-8b's 0175, whose consent gate it depends on (while two records are joined, the kept record's doctor lists, marks and withdraws the merged record's results too; 0182's header, D-C). The live contract's section "0182. "Discussed with the patient"" holds the full shapes, refusals and audit; this section is what the screen needs.
+Status: planned, not live. Owner decisions Q24 (4 Nov 2026, "yes"), Q28 ("keep") and Q31 (TB stays visible); the clinical owner's design note on hid-system#258 (27 Nov 2026) and its addendum (1 Dec 2026). Migration 0182 (booked as 0179, and 0180 until 30 December 2026), in one release with 0181 (the one-person lab check) after 0178, 0179 and 0180; it follows ID-8b's 0175, whose consent gate it depends on (while two records are joined, the kept record's doctor lists, marks and withdraws the merged record's results too; 0182's header, D-C). The live contract's section "0182. "Discussed with the patient"" holds the full shapes, refusals and audit; this section is what the screen needs.
 
 #426 (staging `0e506f02`) holds back every sensitive Lab result, a result whose own value text, unit, reference range or specimen names a sensitive test, and a result or request of a test with no code. The rules with 0182:
 - the patient chat reads a Lab result from a finished visit only (a completed visit that is not an Imported paper records visit, a live request, a route not ended wrong-patient or entered-in-error);
@@ -5129,7 +5129,7 @@ All routes take `X-Purpose-Of-Use: direct-care`; the two POSTs take an `Idempote
 - `visibleToPatient` is `true`, `false` or `null`. `null` only while a mark on this version is active and `finishedVisit` is `null`: the patient's chat may use the result, and it can't be checked here. With no active mark, after a withdrawal and for a merged record it is `false`. The ordering facility's list says `true` or `false` for the same result, except a result held by its specimen alone, which that list leaves out.
 - `visibleToPatient` can be `true` while the laboratory has a correction that is not released yet: the patient then sees "The lab is correcting this result." in place of the value.
 - A withdrawal always answers `visibleToPatient` `false`. That is about the version withdrawn only: a newer released version that is marked itself stays in the patient's chat until its own mark is withdrawn.
-- The patient's own Activity shows no list, mark or withdrawal yet; migration 0182, in a later release, adds them.
+- The patient's own Activity shows no list, mark or withdrawal yet; a migration in a later release adds them.
 - Mark: body `{ "resultVersion": 2 }`. Withdraw: body `{ "resultVersion": 2, "reasonCode": "marked_in_error | not_yet_discussed | wrong_patient | other", "reason": "8-500 characters" }`. The reason is kept in Lab's record only and is never shown back.
 - The reason is counted in characters (code points), as the database counts it. An emoji outside the Basic Multilingual Plane counts once; a character with a variation selector counts twice. It needs at least 8 once trimmed and at most 500 as sent.
 - The types are `@hid/api-client`'s `LabResultDiscussionListQuery`, `LabResultDiscussionList`, `LabResultDiscussionRecorded` and `LabResultDiscussionWithdrawn`.
@@ -5192,7 +5192,7 @@ The words are given exactly as sent, with no added full stop where lab-api sends
 
 ### Target
 
-In one release with 0181, after release 3 (0173-0176), release 4 (0177), then 0178: 0181 and 0182, then lab-api, ehr-api and identity-api (0181's switch), which roll out side by side, then the website. Size **M**:
+In one release with 0181, after 0178, 0179 and 0180: 0181 and 0182, then lab-api, ehr-api and identity-api (0181's switch), which roll out side by side, then the website. Size **M**:
 - one append-only table, a patient gate and three commands in the database;
 - lab-api's patient query and three routes;
 - ehr-api's policy and the lines across the conversation;

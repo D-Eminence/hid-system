@@ -607,9 +607,9 @@ execute.
 
 **After these files are applied, never run the role bootstrap of an older release.** Use this release's
 `runtime-grants.sql` (`9330de9c…`: 0172's file `ef797dfd…` followed by the blocks of 0173, 0174 and 0175), and **only
-until 0178 is applied**: 0178 brings lines of its own, which this file would take away again while the bootstrap still
-reports success. Between 0178 and 0181 use the file that comes with 0178; once 0181 or 0182 is applied, only release 6's
-file or a later one ("Before 0181", Grants).
+until 0179 is applied**: 0179 brings a command of its own, whose grant this file would take away again while the bootstrap
+still reports success. After 0179 use the file that comes with it (`9c5baac3…`) or a later one; once 0181 or 0182 is
+applied, only release 6's file or a later one ("Before 0181", Grants).
 
 - An older file takes EXECUTE on eleven functions away again: 0173's three, 0174's five commands, and 0175's
   `identity.approve_patient_merge` and `identity.undo_patient_merge` from Identity's runtime, and 0175's
@@ -622,6 +622,83 @@ file or a later one ("Before 0181", Grants).
 - **Finish 0173 to 0175 before any role bootstrap with this file.** Its blocks name their functions, so it fails while
   one of the files is pending, and the grants stay as they were.
 
+## Before 0178: how many campaign places step C will add
+
+0178 lets an outreach group's volunteers join its campaigns by themselves. Its step C changes live
+data once: volunteers who accepted before it join their groups' campaigns that are not closed and have not ended.
+
+- **The count comes from the release's own dry run,** which prints it and rolls back: `0178: step C added N campaign
+  places, for ...`. The apply prints it again. Its rows stay findable: `audit.events` with correlation
+  `0178-outreach-volunteers-join-campaigns`.
+- **To know it earlier,** run this, which reads only, as a login that is a superuser or has BYPASSRLS. The outreach
+  tables force row-level security, so for any other login, the tables' owner too, it stops with an error instead of
+  answering a wrong 0:
+
+```sql
+set default_transaction_read_only = on;
+set row_security = off;
+select count(*) as places_step_c_would_add, count(distinct membership.id) as volunteers,
+       count(distinct campaign.id) as campaigns, count(distinct campaign.facility_id) as groups
+  from identity.outreach_organisations organisation
+  join outreach.campaigns campaign on campaign.facility_id = organisation.facility_id
+  join identity.staff_facility_memberships membership on membership.facility_id = campaign.facility_id
+  join identity.staff staff on staff.id = membership.staff_id and staff.account_id = membership.account_id
+  join auth.accounts account on account.id = membership.account_id
+ where organisation.status = 'active'
+   and campaign.status <> 'closed'
+   and (campaign.ends_at is null or campaign.ends_at > clock_timestamp())
+   and membership.active and membership.migration_hold_reason is null
+   and staff.active and account.status = 'active'
+   and exists (select 1 from auth.account_roles assignment
+                where assignment.membership_id = membership.id and assignment.scope_type = 'facility'
+                  and assignment.role_code = 'outreach_volunteer' and assignment.revoked_at is null)
+   and not exists (select 1 from outreach.campaign_members existing
+                    where existing.campaign_id = campaign.id and existing.membership_id = membership.id);
+```
+
+- **How many open campaigns each group has** says how much more its volunteers will see. With about 5 nobody notices;
+  with about 20, ask the organiser to close the old ones first. Under the same two `set` lines:
+
+```sql
+select campaign.facility_id, count(*) as open_campaigns
+  from identity.outreach_organisations organisation
+  join outreach.campaigns campaign on campaign.facility_id = organisation.facility_id
+ where organisation.status = 'active' and campaign.status <> 'closed'
+   and (campaign.ends_at is null or campaign.ends_at > clock_timestamp())
+ group by campaign.facility_id order by open_campaigns desc;
+```
+
+- **Somebody taken out of a campaign directly in the database** before 0178 is in it again after step C, which knows
+  only who is missing. To keep somebody out, end their access to the group (0179).
+- **Busy.** 0178 needs a moment with no invitation being accepted, no campaign being changed, nobody being registered in
+  one and no campaign member or event being written. After 5 seconds it stops with its busy refusal (55P03), nothing
+  applied; run the release again. While it applies, registrations in a campaign wait for it.
+- **Renumbering** changes the file's sha256 but not the md5 of `identity.attach_outreach_volunteer`
+  (`2ec1c1aea85c86c3d56e29e90248ebde`), which a later migration that replaces that function should check: the function's
+  body names no migration number.
+- **`runtime-grants.sql` does not change:** 0178's functions are the owner's alone. No service changes, and today's
+  images work before and after it.
+- **Undo** (a migration, only if the owner signs it): 0178's header. The places already added stay.
+
+## 0179: an organiser ends a volunteer's access
+
+0179 needs 0178. It adds one command and replaces one of 0178's functions, `identity.attach_outreach_volunteer`, the one
+for accepting an invitation. It checks the md5 of that one and of the trigger's, which it relies on
+(`outreach.join_volunteers_to_new_campaign`, `629ef96aca6eec3d03d340d017ae92ac` in 0178), and stops if either differs. It
+reads and writes no row and takes no table lock.
+
+- **Order: 0179, then the role bootstrap with this release's `runtime-grants.sql`, then identity-api.** The grants file
+  names 0179's command, so a bootstrap with it fails while 0179 is pending, and the grants stay as they were.
+  identity-api first would answer 503 `OUTREACH_TEAM_UNAVAILABLE` on the new route only.
+- Today's services work on the new schema. The website's "remove" button needs identity-api first.
+- The new identity-api answers 401 `OUTREACH_MEMBERSHIP_ENDED`, no longer 403, to the Outreach requests of somebody whose
+  access to that group was ended, so that what waits on their phone is kept (INTERFACE_CONTRACT.md §40). Today's
+  Outreach pages and outreach-api already handle it: they act on the status, not on the code.
+- **identity-api rolled back after somebody was removed:** the person stays out, but the older image answers their phone 403
+  again, so what waits there is marked refused, and somebody with no other place of work cannot accept a new invitation
+  signed in until the newer image is back.
+- **Undo** (a migration, only if the owner signs it): 0179's header. People already removed stay removed.
+
 ## Before 0181: One-person lab check (the owner's pre-sign check, the hold, the switch, the undo)
 
 0181 (a port of #387's 0111, which replaced #154 on 3 December 2026; the clinical owner's design note on
@@ -631,16 +708,16 @@ reason, and release it. Two-person checking stays the default. Once the switch i
 checked a version themselves can no longer release it; someone else who may release does (below). On Amazon RDS it also
 switches it on at the sealed demo's Demo Laboratory, and nowhere else (owner decision of 3 November 2026); QA Hospital stays off until its QA Facility Admin
 switches it. Not every staff view says yet that one person entered and checked a result; the contract's section "0181."
-names those that do not. It ships in release 6, after release 3 (0173-0176), release 4 (0177), then 0178, and in one
-release with 0182; then lab-api, ehr-api and identity-api. 0155-0177 change nothing 0181 pins or locks (measured on
-0001-0177; 0181's header, "What 0155-0177 change"): Billing's hooks are on lab work items and specimens, before a result
+names those that do not. It ships in release 6, after 0178, 0179 and 0180, and in one release with 0182; then lab-api,
+ehr-api and identity-api. 0155-0179 change nothing 0181 pins or locks (measured on 0001-0179; 0181's header, "What
+0155-0179 change"): Billing's hooks are on lab work items and specimens, before a result
 is entered, and 0173's rule for the name a record shows is the one new function it uses. The health website's side is
 already on health main: the switch, the self-check step and the same-scientist mark (health#147) came in with website
 batch 4 (health#149, 4 November 2026), and the released-results line (health#157) with bdaf4f5b (website release D,
 health#322); both PRs were closed on 2 December 2026. After release only its copy and registry updates and the
-0111 -> 0181 renames follow. It was booked as 0178 and renumbered on 28 December 2026; 0178 is booked for other work, so
-the release contract reads "missing migration prefix" for it until it is in. The number is in its
-messages and in the demo's audit row, so it is fixed before the owner signs. The new lab-api answers
+0111 -> 0181 renames follow. It was booked as 0178, renumbered 0179 on 28 December 2026 and 0181 on 30 December 2026.
+0180 is a registration fix's and goes first; without it in the tree the release contract reads "missing migration
+prefix". The number is in its messages and in the demo's audit row, so it is fixed before the owner signs. The new lab-api answers
 `GET /api/v1/health/ready` 503 `LAB_SCHEMA_NOT_READY` (still live) on a database without 0181 or without 0182, so a
 deploy of it before both files are applied fails its health check and the running tasks stay.
 
@@ -667,8 +744,7 @@ back. Record the time and the answer in the schema declaration's evidence.
 
 **Grants.** `runtime-grants.sql` ships with 0181's block (the setter and the state to `hid_identity_runtime`,
 `lab.one_person_lab_enabled()` to `hid_lab_runtime`). The role bootstrap revokes every runtime grant before it applies
-the file, so the file of releases 3 and 4 (`9330de9c…`, the first 163,897 bytes of this one) or any earlier one alone after 0181
-would drop them, and 0182's four commands with them.
+the file, so 0179's file (`9c5baac3…`, the first 164,080 bytes of this one) or any earlier one alone after 0181 would drop them, and 0182's four commands with them.
 - **After 0181 or 0182, never run the role bootstrap of an older release,** also not after a failed release has brought the
   old images back. It runs its own runtime-roles suite, which knows neither file, so it reports "provisioned and verified"
   while the seven functions of 0181 and 0182 have lost their grants. lab-api stays ready, but entering, checking and
@@ -732,8 +808,8 @@ is an owner-signed call, by hand, not in the ledger.
 
 0182 (a port of #177's 0107, built on 0166) adds the clinician's "Discussed with the patient" mark for released Lab
 results, the patient chat's finished-visit gate, and the permission `lab.result.discuss` for the doctor and clinician
-roles. It was booked as 0181 and renumbered on 28 December 2026. It ships in release 6, after release 3 (0173-0176),
-release 4 (0177), then 0178, and in one release with 0181, which goes first; it depends on ID-8b's consent gate (0175)
+roles. It was booked as 0179, renumbered 0180 on 28 December 2026 and 0182 on 30 December 2026. It ships in release 6,
+after 0178, 0179 and 0180, and in one release with 0181, which goes first; it depends on ID-8b's consent gate (0175)
 and applies with that body only (md5 `e71c7b0e27a5ec62c308043ca6ee0f0b`: a change to the body moves the pin). Then
 lab-api (its patient query needs 0182's gate; before 0182 that query fails and the patient chat treats Lab as
 unavailable), ehr-api, identity-api (0181's switch) and the health website.

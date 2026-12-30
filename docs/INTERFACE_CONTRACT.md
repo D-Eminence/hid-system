@@ -4239,6 +4239,8 @@ POST /api/v1/outreach/registration-cases/campaigns/:campaignId/members # outreac
 
 **Creating** (`{ name, services, startsAt, endsAt? }`)
 - Makes a `planned` campaign, and its creator its first `admin`.
+- At an outreach group, since 0178, every active volunteer of the group is in
+  the new campaign as an `enumerator` when the call answers (below).
 - An `endsAt` not after `startsAt` answers 400
   `OUTREACH_CAMPAIGN_DATES_INVALID`.
 
@@ -4272,8 +4274,141 @@ POST /api/v1/outreach/registration-cases/campaigns/:campaignId/members # outreac
 - Someone who is not an active staff member at the facility gets 422
   `OUTREACH_STAFF_NOT_AVAILABLE`.
 - Someone already in the campaign gets 409
-  `OUTREACH_CAMPAIGN_MEMBER_EXISTS`.
-- No route removes a member.
+  `OUTREACH_CAMPAIGN_MEMBER_EXISTS`. At an outreach group that is now the
+  answer for every volunteer who joined by themselves (0178), whatever role is
+  asked for.
+- No route removes a member or changes a member's role. At an outreach group
+  the organiser can end a volunteer's access to the whole group (0179, below).
+
+**Volunteers join by themselves (0178).** Owner's
+decision: at an outreach group the organiser no longer adds a volunteer to
+each campaign. A hospital's own outreach team is unchanged: its campaigns'
+admins still add people.
+- Accepting an invitation adds the person as an `enumerator` to every campaign
+  of that group that is not closed and has not ended, so they can register
+  people straight away. A `planned` campaign counts; registering in it still
+  waits until it is `active`.
+- Creating a campaign adds every active volunteer of the group in the same
+  way, unless it has already ended. The creator is its admin. Only a campaign
+  being made does this: a creator who becomes its admin again later brings
+  nobody in.
+- Creating takes about 6 ms for each volunteer: under a second for 100, 4.5
+  seconds for 800, 15 seconds for 2,500 on a busy four-core machine. outreach-api
+  stops waiting after 20 seconds, so a group of about 3,000 volunteers or more
+  could get an error for a campaign that was created, and a second try would
+  make another. A group can invite 30 people a day, so none is near that size.
+  Before one is, the joining must be made faster.
+- Nobody joins a campaign that is being closed: the acceptance waits until the
+  close is saved, and then leaves that campaign out.
+- When 0178 was applied, volunteers who had already accepted joined those
+  campaigns once.
+- Someone already in a campaign keeps their role. Nobody joins at a suspended
+  group, or on an ended or held membership, a revoked role, or an account or
+  staff record that is not active.
+- Each place writes the event and the audit row of a manual add, both with
+  `{ "automatic": true, "reason": "invitation_accepted" | "campaign_created" |
+  "already_accepted" }`. `added_by` is the volunteer themself on accepting and
+  for the one-time step, and the creator for a new campaign.
+- If joining fails, the acceptance or the campaign stands, nobody is added, and
+  one audit row with outcome `failure` gives the SQLSTATE. The organiser can
+  then add the person with the route above. Only a statement timeout stops an
+  acceptance whole; the link still works afterwards.
+- What a volunteer sees grows with it: everyone registered in each of those
+  campaigns, by whomever and also before they joined, with contact details,
+  consent, health checks and sensitive results (0171), and the names and roles
+  of the campaign's members.
+- What a volunteer can change grows with it too, for the same people, while the
+  campaign is running: record and correct their health checks and sensitive
+  results, and create their Health IDs. A correction overwrites the result that
+  was there, and no history of it is kept. It is the right a volunteer had
+  before, once an organiser had added them to the campaign.
+
+**The organiser ends a volunteer's access (0179).**
+Owner's decision: volunteers join by themselves, so an organiser can take that
+access away when a person leaves the group.
+
+```
+POST /api/v1/identity/outreach-team/:membershipId/remove   # outreach.campaign.write, X-Facility-ID, the group's organiser
+```
+
+- Body `{}` or `{ "reason": "at most 300 characters" }`. No password: inviting
+  asks for none, and a person removed by mistake can be invited again.
+- `membershipId` is a member's in `GET /api/v1/identity/outreach-invitations`,
+  which then lists the person with `status: "ended"`.
+- Answers `200`:
+
+```json
+{ "membershipId": "6d2dafaf-5e78-4a3c-9f8d-3b4c5d6e7f80", "status": "ended",
+  "endedAt": "2026-12-28T09:00:00.000Z", "campaignsHandedOver": 0 }
+```
+
+- Sent again for someone whose access has already ended, it answers `200` with
+  the same `endedAt`, `campaignsHandedOver` 0, and changes nothing.
+- Refusals:
+
+| Status | Code | When |
+|---|---|---|
+| 400 | `VALIDATION_FAILED` (`BAD_REQUEST` for an id that is not a UUID) | a longer reason, or another field |
+| 403 | `OUTREACH_ORGANISER_REQUIRED`, or the guard's own code | the caller is not an organiser of this active group: a volunteer, a hospital's staff, a suspended group's organiser |
+| 404 | `OUTREACH_TEAM_MEMBER_NOT_FOUND` | no such member at this group |
+| 409 | `OUTREACH_TEAM_MEMBER_ORGANISER` | an organiser, the caller included |
+| 503 | `OUTREACH_TEAM_UNAVAILABLE` | anything else; asking again is safe |
+
+- **What ends.** The membership and its roles, in one transaction. Outreach and
+  Identity read them on every request, so the person's next request reaches
+  nothing of the group: no campaign, registration, health check, sensitive
+  result, export or Health ID. A save under way at that moment is either stored
+  whole or refused.
+- **What their phone is answered.** An Outreach request at a group where the
+  person's membership was ended, and where they have no active one, answers
+  `401 OUTREACH_MEMBERSHIP_ENDED`, whether they work nowhere else, help another
+  group or work at a hospital. The pages keep what waits on a phone after a 401
+  and delete nothing, where a 403 marks it as refused for good. So it is sent by
+  itself if the person is invited again and accepts within the 14 days a phone
+  keeps it, each entry stored once and under the same membership. The session
+  itself is not ended: a refresh succeeds and shows the group gone. Only
+  Outreach's own requests get this answer (Identity's
+  `POST /api/v1/identity/outreach/authorize`, which outreach-api asks on every
+  request and whose status and code it passes on). A group the person was never
+  in, a missing right, a suspended group and every other route answer 403 as
+  before.
+- **What stays.** Their login and their work anywhere else. Every person, check
+  and result they recorded, under their own membership and name. Their places in
+  the campaigns are kept, closed ones too: a record holds only the membership,
+  and the campaign's `staff` list, where its name is read, names past members
+  only while they have a place there.
+- **Campaigns.** For each campaign, closed ones too, whose only working admin
+  was this person, the organiser who removes them becomes an admin in the same
+  transaction (`campaignsHandedOver` counts them all). A closed campaign can
+  still have people waiting for counselling or a referral, and only its members
+  see that list. Nobody else is put into it, also when the organiser is the one
+  who once created it. The person's own admin places become `enumerator`
+  places, so they never come back as an admin.
+- **Coming back.** They can be invited again. They already have a login, so the
+  link tells them to sign in (`accountCase: "existing"`; the password route
+  answers 409 `OUTREACH_INVITATION_SIGN_IN_REQUIRED`), and accepting signed in
+  brings them back on the same membership, as a volunteer, in the group's open
+  campaigns and in those they were in before, closed ones too. The link they used the first time stays used (409
+  `OUTREACH_INVITATION_ALREADY_ACCEPTED`).
+- A person with no other place of work signs in on `outreach.` with an
+  account-only session (§53, Q88-2), which may use
+  `POST /api/v1/identity/outreach-invitations/signed-in/accept`.
+- **Not on `outreach.` yet, for someone who also works elsewhere.** A person
+  whose other places of work do not open `outreach.` cannot sign in there
+  while they are not in a group: 403 `PRODUCT_NOT_AUTHORISED` (§53, Q97).
+  That is a doctor, clinician, nurse, receptionist, lab scientist, pharmacist
+  or billing staff; a hospital's administrator and a community health worker
+  can. Their open session on `outreach.` ends with the removal too (401). The
+  invitation's link opens on `outreach.`, so they cannot accept it from
+  there; the same holds for such a person's first invitation, before 0179 as
+  well. The route itself takes a session of any site: signed in on their own
+  site (`ehr.`, `lab.` ...), the same invitation is accepted, and `outreach.`
+  then opens for them. The website must not promise these people that signing
+  in on `outreach.` is enough.
+- Audit: `identity.outreach-team.end`, with who, whom, the reason, the roles
+  ended and the campaigns handed over; each of those also writes the event and
+  audit row of an added member, with `{ "automatic": true, "reason":
+  "only_admin_removed" }`.
 
 **The database (0111)**
 - `outreach.validate_campaign_write()` refuses any campaign update by a
@@ -5453,6 +5588,11 @@ Two sources, always kept apart and labelled on screens:
 
 - **Recorded** (`ehr.recorded_allergies`, 0117): what a clinician recorded at a facility.
 - **Reported by the patient** (`ehr.patient_reported_health_profiles.allergies`, 0094): free text the patient typed.
+  Until their first save here, the allergies their old Health ID kept (`ehr.imported_patient_health_profiles`, 0062),
+  with that record's date and `fromOldHealthId: true`; an old text that is, as a whole, a listed way
+  to say "none" answers null, any other is answered as written. From the first
+  save on, only what they saved, also when they saved no allergies. An old text can be longer than 1,000 characters.
+  Only the chart patient's own, never a linked record's.
 
 All routes are direct care only (`X-Purpose-Of-Use: direct-care`), go through `ClinicalRepository.run` (Identity's
 authorization, then forced RLS) and are audited by action, resource and counts, never by substance, reaction or
@@ -5460,7 +5600,7 @@ reason text.
 
 | Route | Permission | Answer |
 | --- | --- | --- |
-| `GET ehr/patients/:patientId/allergies[?includeEnteredInError=true]` | `ehr.note.read` | `{ recorded: RecordedAllergy[], patientReported: { allergies: string \| null, updatedAt } }` |
+| `GET ehr/patients/:patientId/allergies[?includeEnteredInError=true]` | `ehr.note.read` | `{ recorded: RecordedAllergy[], patientReported: { allergies: string \| null, updatedAt: string \| null, fromOldHealthId: boolean } }` |
 | `POST ehr/patients/:patientId/allergies` (`Idempotency-Key`) | `ehr.note.write` | 201 `RecordedAllergy` |
 | `POST ehr/patients/:patientId/allergies/:allergyId/entered-in-error` | `ehr.note.write` | 200 `RecordedAllergy` |
 | `POST ehr/patients/:patientId/allergy-check` | `ehr.prescription.write` | `{ matches: AllergyMatch[], acknowledgementRequired, warningToken }` |
@@ -5471,6 +5611,11 @@ enteredInErrorReason, rowVersion, createdAt, updatedAt, recordedHere`. Recorded 
 clinician with read access at any facility sees those recorded at every facility; only the recording facility
 (`recordedHere: true`) may mark one entered in error (else 409 `ALLERGY_RECORDED_ELSEWHERE`, decided from a plain
 read before the row is locked, because under forced RLS a locking read at another facility sees no row).
+
+`patientReported` is `{ allergies: string | null, updatedAt: string | null, fromOldHealthId: boolean }` in the list; the
+emergency read and the chart summary add `source`. `fromOldHealthId` is false whenever `allergies` is null. Where the
+access to the patient's records ended after the request was allowed, every read of it (the list, the check, the chart
+summary and the emergency read) answers `403 CONSENT_REQUIRED`, never an empty text.
 
 Create body: `{ substance (1-200, one line), reaction? (1-500, one line), severity }`. "NKDA", "No known allergies",
 "none" and the like are refused with 400 `ALLERGY_NOT_A_SUBSTANCE` (they are not an allergy). The list answers active
@@ -5484,7 +5629,8 @@ matchKind (same_medicine | same_class | cross_reactivity), className?, recordedH
 whether it was recorded at the current facility, and when), message`. The message is plain English: the allergy with
 its severity and reaction ("Penicillin allergy: SEVERE (Anaphylaxis)." or "Patient-reported allergy: “…”."), why
 it matched, then where it came from ("Recorded by a clinician at this facility on 3 Mar 2026.", "… at another
-facility …", or "Entered by the patient in their Health ID portal, not checked by a clinician."). The same substance,
+facility …", "Entered by the patient in their Health ID portal, not checked by a clinician.", or "Kept from the
+patient's old Health ID, not checked by a clinician."). The same substance,
 severity and reaction recorded more than once is one line with every id in `allergyIds` ("recorded at 2
 facilities"). The medicine's display text and code are compared with each allergy (the patient's text is split into
 terms on commas, semicolons, slashes, new lines and "and"; "none", "nil", "NKDA" and the like are ignored; a hyphen
@@ -5552,7 +5698,8 @@ of three letters, no control character but new lines) and the token are checked 
 refusals are the 409 above with the current warning, never a 400. A valid acknowledgement writes the prescription (or
 the change, or the route, or lets the hand-off go on) and one `ehr.prescription_allergy_acknowledgements` row with
 its stage (`create | activate | resume | send | handoff`), the reason, the matched recorded allergy ids and the
-patient's own terms that matched. The audit of that create, update, send or hand-off
+patient's own terms that matched. One row names at most 50 ids and 50 terms (0117): a reason that covers more is
+stored in several rows, with the same stage and reason; their `createdAt` differ by milliseconds. The audit of that create, update, send or hand-off
 (`ehr.prescription.pharmacy-handoff.eligibility-checked`) adds `allergyOverride: true, matchedRecordedCount,
 patientReportedMatched` (counts and a flag, never the substance or the reason). The hand-off stores its row in the
 EHR transaction that ends before pharmacy-api is called, as it does its audit row, so a refusal by Pharmacy after
@@ -5584,12 +5731,12 @@ current break-glass grant, as before) also answers `allergies`, read-only and la
 allergies: {
   recorded: [{ source: "recorded", id, substance, reaction | null, severity (mild | moderate | severe | unknown),
                recordedHere, recordedOn }],          // active only, every facility, most serious first, at most 200
-  patientReported: { source: "patient_reported", allergies: string | null, updatedAt | null }
+  patientReported: { source: "patient_reported", allergies: string | null, updatedAt | null, fromOldHealthId }
 }
 ```
 
 `recordedHere` is whether it was recorded at the current facility; `recordedOn` when. No route changes an allergy
-under the emergency purpose. RLS needs no new policy: 0117's and 0094's read policies
+under the emergency purpose. RLS needs no new policy: 0117's, 0094's and 0062's read policies
 (`ehr.imported_record_read_context`) go through `ehr.context_allows` at the current facility, which admits the
 reasoned break-glass grant for `read_records` under purpose `emergency` (and only that action). The audit
 (`ehr.emergency.records.read`) adds `recordedAllergyCount` and `patientReportedAllergies` (a flag), never the
@@ -6096,11 +6243,15 @@ active membership:
 - on `outreach.`, signs in with an account-only session: `actor.accountOnly:
   true`, no facility, no roles, no permissions. It reaches only `GET
   /api/v1/auth/session`, `POST /api/v1/auth/logout`, `POST
-  /api/v1/auth/refresh` (public) and "Start an outreach group" (`GET
+  /api/v1/auth/refresh` (public), "Start an outreach group" (`GET
   /api/v1/identity/outreach-organisers/for-my-account/availability`, `POST
-  /api/v1/identity/outreach-organisers/for-my-account`); every other route,
+  /api/v1/identity/outreach-organisers/for-my-account`) and, with 0179, `POST
+  /api/v1/identity/outreach-invitations/signed-in/accept`, so that a volunteer
+  whose access ended can come back by a new invitation; every other route,
   the delegated service session included, answers `403
-  NO_ACTIVE_FACILITY_MEMBERSHIP` before its handler. The start still needs
+  NO_ACTIVE_FACILITY_MEMBERSHIP` before its handler. One answer differs, with
+  0179: an Outreach request at a group that ended this person's access, `401
+  OUTREACH_MEMBERSHIP_ENDED` (§40). The start still needs
   `outreach_organiser_signup_enabled` on (`423
   OUTREACH_ORGANISER_SIGNUP_UNAVAILABLE` while it is off). Once the group is
   started, a refresh gives the normal outreach session at the new group.
@@ -8433,34 +8584,71 @@ What is compared: only this patient's prescriptions at this facility that
 the clinician may read under consent, and only current ones (draft, active
 or on hold, not ended before today in Lagos), at most 500, newest first.
 They match when the codes are the same (and the code systems are the same, or
-one is missing), or when the two name a medicine in common once numbers,
-units, dose form and anything in brackets are set aside (`matchedBy: name`). A
+one is missing), or when the two name a medicine in common once numbers, units,
+dose form and anything in brackets are set aside (`matchedBy: name`). A
 strength ends the name of its medicine and a separator (`/`, `+`, `&`, `,`,
 "and", "with", "plus") starts the next, so a combination product names each of
-its medicines. A hyphen between two words may join two medicines or belong to
-one name, so it is read both ways: the whole name as before (also with the
-hyphens inside words left out, so "Co-trimoxazole" and "Cotrimoxazole" match),
-and each part that names a medicine on its own. A part does when it has a word
-of at least 5 letters that is not a salt, a group, a form or a direction
-("sodium", "vitamin", "syringe", "daily"), is a metal with its salt ("ferrous
-sulphate"), or is a short name staff write (ORS, HCTZ, PCM and HIV
-abbreviations, for example; zinc beside ORS and INH beside another TB
-medicine). After a strength, in brackets or not, a part counts only with a
-strength of its own, so a form, a note or a maker does not ("40 mg pre-filled
-syringe", "120 mg/5 ml - after meals"), and the words between the strength and
-the hyphen are left out, as is half of a form ("Aspirin enteric-coated"); a
-strength may also come first ("Tab 500mg Paracetamol - Emzor"). Insulin ranges
-and pens name no medicine alone, so a short-acting and a long-acting insulin
-("Humulin-R", "Humulin-N") do not match. A word that is missing from these
-lists can only add a warning. A display that says 3TC names lamivudine as
-well. A number is set aside on its own: the word after it is kept, and a name
-such as B12 or D3 keeps its digits. Examples: "Amoxicillin 500 mg capsules"
-and "amoxicillin 250mg" match; "Codeine 30 paracetamol 500" and "Paracetamol 1
-g" match (both hold paracetamol); "Amoxicillin-clavulanic acid" and
-"Amoxicillin" match; "Co-trimoxazole" and "Co-amoxiclav" do not; "Amoxicillin"
-and "Ampicillin" do not; "Vitamin B12 1000 mcg" and "Vitamin B6 50mg" do not;
-"Insulin 70/30 mixtard" and "Insulin" do not (words after the last strength
-with no separator before them belong to the medicine before it).
+its medicines, and also all of them together, as the next prescriber may type
+them with only a space between ("20mg Artemether + 120mg Lumefantrine" and
+"Artemether Lumefantrine 20/120"). A hyphen between two words may join two
+medicines or belong to one name, so it is read both ways: the whole name as
+before (also with the hyphens inside words left out, so "Co-trimoxazole" and
+"Cotrimoxazole" match), and each part that names a medicine on its own. A part
+does when it has a word of at least 5 letters that is not a salt, a group, a
+form or a direction ("sodium", "vitamin", "syringe", "daily"), is a metal with
+its salt ("ferrous sulphate"), or is a short name staff write (ORS, HCTZ, PCM
+and HIV abbreviations, for example; zinc beside ORS and INH beside another TB
+medicine). After a strength a part counts only with a strength of its own, so a
+form, a note or a maker does not ("40 mg pre-filled syringe", "120 mg/5 ml -
+after meals"), and the words between the strength and the hyphen are left out,
+as is half of a form ("Aspirin enteric-coated"). A strength may also come first
+("Tab 500mg Paracetamol - Emzor"), and then each medicine of a combination
+counts, up to a hyphen with spaces ("500 mg Amoxicillin-clavulanic acid"). A
+word joined straight after a strength in brackets counts too ("Losartan (50
+mg)-hydrochlorothiazide"). Insulin ranges and pens name no medicine alone, so a
+short-acting and a long-acting insulin ("Humulin-R", "Humulin-N") do not match.
+A display that says 3TC names lamivudine as well, and "Vitamin B-complex" and
+"Vit B Co" name B complex. Common directions typed before or after a name are
+no part of it ("Metformin 500 mg bd" and "Metformin 850 mg" match, "Humulin R -
+before meals" and "Humulin R" too), and those directions alone do not match
+beside a medicine ("Amoxicillin 500 mg tds x 5/7" and "Paracetamol 1 g tds x
+5/7" do not), nor does the reason after "for" ("od for hypertension"). A note
+after the last number is read with the name and without it ("Ciprofloxacin 500
+mg bd x 5/7 for typhoid"), as is all that follows a route or a time with a
+slash after a dose ("Soluble insulin 10 units S/C tds premeals"). Words that
+start with a direction are a note, not a medicine ("od R/V 2/52"), unless a
+form or a word such as "then" or "add" stands before what is left, or a strength
+beside it ("tds Tab Zinc 20 mg", "bd then Cefuroxime"). A form or a device names
+no medicine beside one ("100 IU/ml pen"), but "Pen V", "Pen G" and "X-pen" are
+names. The fluid a medicine is given in is no part of its name and no order of
+its own ("Oxytocin 20 units in 1 L N/S", "Quinine 600 mg D/W"); any other fluid
+is ("IVF N/S 1 L alternate with D/S 1 L"). So is a fluid
+that something is added to ("N/S 1 L + 40 units oxytocin" is both), but up to
+100 ml added to a medicine only dilutes it ("Neb Salbutamol 2.5 mg + 2 ml
+N/S"). N/S, D/S, D/W and R/L are read as fluids, also without the slash beside
+a volume, a strength or "IVF", and NS, DNS, DW and RL when they are the whole
+name; so are D5W and 0.9% NaCl, and dextrose alone is dextrose water. A fluid
+used locally ("N/S nasal drops") is not the infusion, but two local uses of one
+fluid match, as do two strengths (dextrose 5% and 50%). The forms, makers and
+directions are lists: a word missing from them can add a warning (two medicines
+that share only an unusual note, such as ", hold if BP low") or lose one
+("Crushed Metformin 500 mg" and "Metformin 850 mg"), so no warning is never a
+promise that there is no repeat. Nor is a brand, a salt or another spelling
+matched ("Augmentin" and "Amoxiclav", "Losartan potassium" and "Losartan",
+"Frusemide" and "Furosemide"). A strength in mg, g, mcg, %, units, mmol,
+ampoules or vials straight after a "+", "&", "and", "with" or "plus" belongs to
+the medicine that follows it ("Paracetamol 120 mg/5 ml syrup + 500 mg
+amoxicillin"). Any other number there, and any number after a comma, starts a
+note on the medicine before it (", 1 tube", "with 3 ml saline"), which then
+counts with the note and without it. A number is set aside on its own: the word
+after it is kept, and a name such as B12 or D3 keeps its digits.
+Examples: "Amoxicillin 500 mg capsules" and "amoxicillin 250mg" match;
+"Codeine 30 paracetamol 500" and "Paracetamol 1 g" match (both hold
+paracetamol); "Amoxicillin-clavulanic acid" and "Amoxicillin" match;
+"Co-trimoxazole" and "Co-amoxiclav" do not; "Amoxicillin" and "Ampicillin" do
+not; "Vitamin B12 1000 mcg" and "Vitamin B6 50mg" do not; "Insulin 70/30
+mixtard" and "Insulin" do not (words after the last strength belong to the
+medicine before it, unless a "+" or an "and" stands before that strength).
 
 Refusals: `403 CONSENT_REQUIRED` when Identity refuses the read, or when the
 database does not allow this patient's records to be read here (so "no
@@ -9091,7 +9279,7 @@ Answer `200`:
     "demographics": { "patientId": "<uuid>", "fullName": "...", "firstName": "...", "lastName": "...", "dateOfBirth": "1990-01-01", "gender": "female" },
     "problems": { "items": [{ "id": "<uuid>", "encounterId": "<uuid>", "codeSystem": "ICD-10", "code": "B50.9", "display": "...", "clinicalStatus": "active", "verificationStatus": "confirmed", "onsetAt": null, "notes": null, "createdAt": "..." }], "more": false },
     "medications": { "items": [{ "id": "<uuid>", "encounterId": "<uuid>", "medicationDisplay": "...", "medicationCodeSystem": null, "medicationCode": null, "doseQuantity": "1", "doseUnit": "tablet", "routeCode": "oral", "frequency": "...", "instructions": "...", "startsOn": "2026-11-18", "endsOn": null, "status": "active", "createdAt": "...", "ownProgress": { "status": "dispensed", "receivedAt": "...", "dispensedAt": "...", "reversedAt": null } }], "more": false },
-    "allergies": { "recorded": [{ "source": "recorded", "id": "<uuid>", "substance": "...", "reaction": "...", "severity": "severe", "recordedHere": true, "recordedOn": "..." }], "patientReported": { "source": "patient_reported", "allergies": null, "updatedAt": null } },
+    "allergies": { "recorded": [{ "source": "recorded", "id": "<uuid>", "substance": "...", "reaction": "...", "severity": "severe", "recordedHere": true, "recordedOn": "..." }], "patientReported": { "source": "patient_reported", "allergies": null, "updatedAt": null, "fromOldHealthId": false } },
     "latestVitals": { "facilityId": "<uuid>", "measures": { "pulseBpm": { "value": 76, "recordedAt": "...", "vitalId": "<uuid>", "encounterId": "<uuid>", "corrected": false } } },
     "recentVisits": { "items": [{ "id": "<uuid>", "encounterNumber": "...", "encounterType": "ambulatory", "status": "in_progress", "startedAt": "...", "endedAt": null, "chiefComplaint": "...", "importedPaperRecords": false }], "more": false },
     "openLabRequests": { "items": [{ "id": "<uuid>", "encounterId": "<uuid>", "testCodeSystem": "HID-LAB", "testCode": "MP-SMEAR", "testDisplay": "...", "priority": "routine", "status": "active", "specimenTypeCode": null, "clinicalInformation": null, "createdAt": "...", "ownProgress": { "status": "received", "receivedAt": "...", "collectedAt": null, "lastResultAt": null }, "orderRoute": null }], "more": false },
@@ -16781,9 +16969,8 @@ the clinical owner's design note on hid-system#258 (27 November 2026,
 7214807340), after the backend reviewer's reviews (7168032363, 7168041037, 7223557280) and
 with the clinical owner's addendum (7311399070); a port of #387's 0111 and its services
 (`ed20bc9f`; #387 replaced #154 on 3 December 2026, the same commit). It was
-booked as 0178 and is 0181 in release 6 (28 December 2026), after release 3's
-0173-0176, release 4's 0177, then 0178 (booked for other work, not in this tree
-yet), and in one release with 0182 ("Discussed with the patient"). Nothing
+booked as 0178 and is 0181 in release 6 (30 December 2026), after 0178, 0179
+and 0180, and in one release with 0182 ("Discussed with the patient"). Nothing
 here is live until the owner signs the declaration that names it.
 
 0077 asks a second person to check a result (409
@@ -17098,13 +17285,12 @@ clinical owner's design note on hid-system#258 (27 November 2026,
 comment 7214807340), the backend reviewer's reviews of it, and the addendum of 1 December
 2026 (7311399070) that takes the backend reviewer's should-fix (7223557280): a withdrawal
 the owner-signed undo writes names no member. A port of #177's 0107 and its
-services. It was booked as 0181 and took 0182 on 28 December 2026, when it was
-joined with the one-person lab check (0181). Nothing here is live until the
+services. It was booked as 0179, took 0180 on 28 December 2026, when it was
+joined with the one-person lab check, and 0182 on 30 December 2026. Nothing here is live until the
 owner signs the declaration that names both files. The database is 0182's header and `docs/MIGRATION_RUNBOOK.md`
 ("Before 0182"); this section is the services.
 
-Release order: in one release with 0181, after release 3 (0173-0176),
-release 4 (0177), then 0178.
+Release order: in one release with 0181, after 0178, 0179 and 0180.
 It depends on ID-8b's consent gate (0175) and applies with that gate only
 ("Joined patient records", below). 0181 and 0182, then lab-api
 (its patient query joins 0182's gate: before 0182 is applied that query
@@ -17534,7 +17720,7 @@ table is the clinical record of every mark and withdrawal.
 The patient's own Activity shows none of these yet: a list, a mark and a
 withdrawal, by a clinician or by Health ID, are in the audit trail only
 (`identity.patient_self_access_log`, 0175, picks the actions it shows by
-name). Migration 0182, in a later release, adds them with their words.
+name). A migration in a later release adds them with their words.
 
 Two sessions that meet (a mark or a withdrawal and the undo of a merge):
 `services/ehr-api/scripts/lab-result-discussion-race-checks.mjs`.

@@ -1356,7 +1356,7 @@ $$;
 -- One-person lab check (0181, owner decision 33.3), once 0181 is applied:
 -- exactly the grants its block of runtime-grants.sql gives. The bootstrap
 -- revokes every runtime grant before it applies a file, so an older file
--- (release 3's 9330de9c..., or any earlier one) run after 0181 would drop the
+-- (0179's 9c5baac3..., or any earlier one) run after 0181 would drop the
 -- setter's and the state's EXECUTE from hid_identity_runtime and
 -- lab.one_person_lab_enabled()'s from hid_lab_runtime, and still report
 -- "provisioned and verified": the Identity API's facility settings and the

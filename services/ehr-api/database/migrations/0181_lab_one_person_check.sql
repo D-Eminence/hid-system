@@ -7,14 +7,14 @@
 -- note on hid-system#258 says (27 November 2026, 7214807340), after the
 -- backend reviews (7168032363, 7168041037 and 7223557280) and with the
 -- note's addendum (7311399070). Written on staging 75fbc62a (Release G:
--- 0001-0154), booked as 0178, and measured again on 0001-0177 (below).
+-- 0001-0154), booked as 0178, and measured again on 0001-0179 (below).
 --
--- The number: booked as 0178, renumbered 0181 on 28 December 2026 for
--- release 6 (hid-system#258), after release 3's 0173-0176 and release 4's
--- 0177. 0178 is booked for other work and is not on this branch, so the
--- release contract reads "missing migration prefix" for it until it is; no
--- allowance is made for the gap, and this file is measured again once 0178
--- is in. The number is fixed before the owner signs: it is in
+-- The number: booked as 0178, renumbered 0179 on 28 December 2026 for
+-- release 6 (hid-system#258) and 0181 on 30 December 2026, after the
+-- outreach volunteers' 0178 and 0179. 0180 is a registration fix's and goes
+-- before this file; the release contract makes no allowance for a gap, so it
+-- reads "missing migration prefix" on a tree without 0180. The number is
+-- fixed before the owner signs: it is in
 -- every message and comment below, in both busy refusals ("0181: "), the
 -- temporary table and the demo's correlation id, which Amazon RDS writes
 -- into audit.events for good (section 4). The renumber changed no function
@@ -25,7 +25,7 @@
 -- refused "0001-0153 must be applied first", and a pin that does not hold
 -- "differs from the migrations before it", the base they were measured on.
 --
--- What 0155-0177 change of what this file reads, pins or locks (measured
+-- What 0155-0179 change of what this file reads, pins or locks (measured
 -- with both appliers): none of the 14 bodies, the governance function's
 -- attributes or triggers, or lab.result_verifications' columns, constraints
 -- or policies. In turn:
@@ -58,8 +58,14 @@
 --   identity.registration_case_candidates. This file pins, reads and replaces
 --   none of them; its one lock on identity.patients (ROW SHARE, on Amazon RDS
 --   only, for the audit row's foreign key) is the same.
+-- - 0178 and 0179 (an outreach group's volunteers join its campaigns, and an
+--   organiser ends a volunteer's access) make or replace functions and one
+--   trigger and one policy of the outreach tables, none of which this file
+--   pins, reads or replaces. 0179's command writes
+--   identity.staff_facility_memberships when it is called, so it waits for
+--   section 1's lock like any other write there.
 -- So a check and a self-check take the same path as before and the refusal
--- table (6) holds. The new tables of 0155-0177 that reference
+-- table (6) holds. The new tables of 0155-0179 that reference
 -- identity.facilities or identity.staff_facility_memberships take ROW SHARE
 -- for their key checks, which section 1's SHARE ROW EXCLUSIVE does not block.
 --
@@ -237,8 +243,8 @@
 -- Identity API adds GET /api/v1/identity/facility-settings and
 -- POST /api/v1/identity/facility-settings/one-person-lab (4).
 --
--- Release: release 6, after release 3 (0173-0176), release 4 (0177), then
--- 0178: this file and 0182 are one release with one declaration and one
+-- Release: release 6, after 0178 and 0179 (applied on 30 December 2026) and
+-- 0180: this file and 0182 are one release with one declaration and one
 -- runtime-grants.sql. 0181 and 0182 first, then the Lab API, then the EHR API
 -- and the Identity API.
 -- The health website's side is already on health main: the switch, the
@@ -308,11 +314,11 @@
 -- The setter has no route until the new Identity API's image is live; in
 -- that window today's Lab API answers 409 with the switch on, so no undo is
 -- needed. If one is, it is an owner-signed call (by hand, not in the
--- ledger). Migrations 0001 through 0177 are immutable.
+-- ledger). Migrations 0001 through 0179 are immutable.
 --
--- Grants files. runtime-grants.sql is the file of releases 3 and 4
--- (9330de9c...; 0177 adds none) followed by 0181's block and then 0182's;
--- only that union may run after this release. The role bootstrap revokes every
+-- Grants files. runtime-grants.sql is the file of the release before this one
+-- (0179's, 9c5baac3..., with 0180's lines if it brings any) followed by
+-- 0181's block and then 0182's; only that union may run after this release. The role bootstrap revokes every
 -- runtime grant before it applies the file, so that file (or any earlier one)
 -- alone, run after 0181, drops the setter's and the state's EXECUTE from
 -- hid_identity_runtime and lab.one_person_lab_enabled()'s from
@@ -331,7 +337,7 @@
 --    (else 42501); a. the tables it reads and references exist; b. not
 --    applied yet (neither new table, no self_check column, no demo seed
 --    function); c. the bodies replaced or relied on are byte for byte
---    0001-0177's (md5 of pg_proc.prosrc; 0098's sealed_demo_facility and
+--    0001-0179's (md5 of pg_proc.prosrc; 0098's sealed_demo_facility and
 --    sealed_demo_account and 0173's staff_record_name among them); the governance function's attributes
 --    and its three triggers in full (each printed only when it has no WHEN
 --    clause, so no table is opened); lab.result_verifications has exactly
@@ -515,7 +521,7 @@ begin
                    and attribute.attname in ('self_check', 'one_person_setting_id') and not attribute.attisdropped) then
     raise exception using errcode = '55000', message = '0181: already applied';
   end if;
-  -- c. The bodies replaced and relied on, as 0001-0177 leave them.
+  -- c. The bodies replaced and relied on, as 0001-0179 leave them.
   select string_agg(format('%s md5 %s', expected.proc, coalesce(md5(proc.prosrc), 'none (missing)')), '; ')
     into mismatch
     from (values

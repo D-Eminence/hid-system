@@ -43,6 +43,13 @@ interface TeamRow extends QueryResultRow {
   expires_at: Date | string | null;
 }
 
+/** identity.end_outreach_team_membership (0179). */
+interface EndedRow extends QueryResultRow {
+  membership_id: string;
+  ended_at: Date | string;
+  campaigns_handed_over: number;
+}
+
 /** identity.preview_outreach_invitation (0115). */
 interface PreviewRow extends QueryResultRow {
   result: string;
@@ -70,6 +77,11 @@ function iso(value: Date | string | null | undefined): string | null {
 function unavailable(): DomainProblem {
   return new DomainProblem(503, 'OUTREACH_INVITATION_UNAVAILABLE',
     'Invitations are not working right now. Please try again in a few minutes.');
+}
+
+function teamUnavailable(): DomainProblem {
+  return new DomainProblem(503, 'OUTREACH_TEAM_UNAVAILABLE',
+    'This person\'s access could not be ended right now. Please try again in a few minutes.');
 }
 
 /** A facility the signed-in organiser works at is an outreach organisation and they organise it. */
@@ -121,6 +133,17 @@ export const OUTREACH_INVITATION_REFUSALS: ReadonlyArray<readonly [string, () =>
   ['OUTREACH_ORGANISER_SIGNUP_DENIED', unavailable],
 ];
 
+/** The refusal codes identity.end_outreach_team_membership (0179) raises, in plain English. */
+export const OUTREACH_TEAM_REFUSALS: ReadonlyArray<readonly [string, () => DomainProblem]> = [
+  ['OUTREACH_ORGANISER_PERMISSION_DENIED', teamOrganiserRequired],
+  ['OUTREACH_TEAM_MEMBER_NOT_FOUND', () => new DomainProblem(404, 'OUTREACH_TEAM_MEMBER_NOT_FOUND',
+    'That person is not in your team. Reload the list.')],
+  ['OUTREACH_TEAM_MEMBER_ORGANISER', () => new DomainProblem(409, 'OUTREACH_TEAM_MEMBER_ORGANISER',
+    'An organiser cannot be removed here. Contact Health ID support.')],
+  ['OUTREACH_TEAM_REASON_INVALID', () => new DomainProblem(400, 'OUTREACH_TEAM_REASON_INVALID',
+    'Shorten the reason to 300 characters.')],
+];
+
 /** The database's command refusals in plain English. */
 export function outreachInvitationProblem(error: unknown): DomainProblem {
   if (error instanceof DomainProblem) return error;
@@ -137,6 +160,11 @@ export function outreachInvitationProblem(error: unknown): DomainProblem {
 
 function organiserRequired(): DomainProblem {
   return new DomainProblem(403, 'OUTREACH_ORGANISER_REQUIRED', 'Only the organiser of this outreach group can invite helpers.');
+}
+
+function teamOrganiserRequired(): DomainProblem {
+  return new DomainProblem(403, 'OUTREACH_ORGANISER_REQUIRED',
+    'Only the organiser of this outreach group can end someone\'s access.');
 }
 
 /**
@@ -212,6 +240,30 @@ export class OutreachInvitationsService {
         name: row.full_name, email: row.email, status: row.status, expiresAt: iso(row.expires_at),
         createdAt: iso(row.created_at), acceptedAt: null })),
     };
+  }
+
+  /**
+   * Ends a volunteer's membership of the organiser's group (0179). From their
+   * next request they reach nothing of the group; what they recorded stays
+   * under their name, and so does their login. The organiser becomes an admin
+   * of each campaign that would be left without a working one.
+   */
+  async removeMember(context: DataAccessContext, membershipId: string, reason?: string) {
+    if (!isOutreachOrganiserAt(context)) throw teamOrganiserRequired();
+    let row: EndedRow | undefined;
+    try {
+      row = await this.database.withTransaction(context, async (client) => (await client.query<EndedRow>(
+        'select * from identity.end_outreach_team_membership($1,$2)', [membershipId, reason ?? null])).rows[0]);
+    } catch (error) {
+      for (const [refusal, problem] of OUTREACH_TEAM_REFUSALS) {
+        if (hasRefusal(error, refusal)) throw problem();
+      }
+      throw teamUnavailable();
+    }
+    const endedAt = iso(row?.ended_at);
+    if (!row || !endedAt) throw teamUnavailable();
+    return { membershipId: row.membership_id, status: 'ended' as const, endedAt,
+      campaignsHandedOver: row.campaigns_handed_over };
   }
 
   /** Cancels a pending invitation of the organiser's group. */

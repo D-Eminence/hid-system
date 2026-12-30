@@ -41,8 +41,9 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 // code and admin's row), the Outreach sensitive tests' 0171 ten (its 2 codes and 8 role rows: clinician, nurse,
 // outreach_organiser and outreach_volunteer), the admin dashboard counts' 0172 two (platform.dashboard.read for
 // platform_super_admin and platform_admin), CHW-1's 0176 four (the role and its three role rows) and 0182's three
-// (lab.result.discuss and its clinician and doctor role rows). 0166 writes none, and 0181's one is on Amazon RDS only.
-// Each dry run and each apply takes that many numbers from audit.events' identity sequence.
+// (lab.result.discuss and its clinician and doctor role rows). 0178 writes one per campaign place it adds, and none
+// here, as there is no outreach group; 0166 and 0179 write none, and 0181's one is on Amazon RDS only. Each dry run
+// and each apply takes that many numbers from audit.events' identity sequence.
 const AUDITED_MIGRATION_ROWS = 9 + 77 + 13 + 2 + 10 + 2 + 4 + 3;
 const evidence = {
   schema_version: 1, scope: 'local-synthetic-only', status: 'failed', staging_accepted: false,
@@ -874,6 +875,7 @@ try {
       let changed = original;
       const applied = [];
       for (const guard of guards) {
+        // Nor does a file the live tree has already: its verifier states what its own images answer.
         if (guard[2] && (last < guard[2] || guard[2] <= liveLast)) continue;
         const occurrences = changed.split(guard[0]).length - 1;
         if (occurrences === 0) continue;

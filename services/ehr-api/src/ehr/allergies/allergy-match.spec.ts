@@ -1,4 +1,6 @@
-import { allergyTerms, isNoKnownAllergy, matchAllergies, near, type AllergyForCheck } from './allergy-match';
+import {
+  allergyTerms, isNoKnownAllergy, saysNoAllergy, matchAllergies, near, OLD_TEXTS_THAT_SAY_NONE, type AllergyForCheck,
+} from './allergy-match';
 
 const recorded = (substance: string, id = '123e4567-e89b-42d3-a456-426614174010'): AllergyForCheck =>
   ({ source: 'recorded', id, substance, reaction: 'Rash', severity: 'moderate' });
@@ -131,6 +133,34 @@ describe('allergy matching (0117)', () => {
     expect(matchAllergies({ display: 'Amoxicillin 500 mg' }, [recorded('EpiPen')])).toEqual([]);
     expect(matchAllergies({ display: 'Amoxicillin 500 mg' }, [reported('Bee stings (carries Epi pen)')])).toEqual([]);
     expect(matchAllergies({ display: 'Amoxapine 50 mg' }, [recorded('Penicillin')])).toEqual([]);
+  });
+
+  it.each([
+    ['X-pen 2 MU', 'Penicillin'], ['Xpen 5MU', 'penicillin'], ['Crystapen 1 MU', 'Penicillin'], ['Pen G 5 MU', 'Amoxicillin'],
+    ['PenG 5 MU', 'Penicillin'], ['Pen V 250 mg', 'Penicillin'], ['PenV 250 mg', 'Penicillin'], ['Pen VK 250 mg', 'Penicillin'],
+    ['Procaine Pen 4 MU', 'Penicillin'], ['Amox 500 mg', 'Penicillin'], ['Ampi 500 mg', 'Penicillin'],
+    ['Cipro 500 mg', 'Ciprofloxacin'], ['Cipro 500 mg', 'Levofloxacin'], ['Diclo 50 mg', 'Diclofenac'], ['Diclo 50 mg', 'Ibuprofen'],
+    ['PCM 1 g', 'Paracetamol'], ['Metro 400 mg', 'Metronidazole'], ['Metro 400 mg', 'Flagyl'], ['ABC/3TC 600/300 mg', 'Abacavir'],
+    ['NVP 200 mg', 'Nevirapine'], ['TDF/3TC/EFV', 'Efavirenz'], ['SXT 960 mg', 'Septrin'], ['SXT 960 mg', 'sulfa drugs'],
+    ['Genta 80 mg', 'Gentamicin'], ['Doxy 100 mg', 'Doxycycline'], ['Erythro 500 mg', 'Erythromycin'],
+    ['Azithro 500 mg', 'Azithromycin'], ['Azithro 500 mg', 'Erythromycin'],
+  ])('reads the short name in %s against an allergy to %s, whoever wrote it and either way round', (short, name) => {
+    for (const allergy of [recorded, reported]) {
+      expect(matchAllergies({ display: short }, [allergy(name)])).toHaveLength(1);
+      expect(matchAllergies({ display: name }, [allergy(short.replace(/ [\d/]+ ?(?:mg|MU|g)$/, ''))]).length).toBeGreaterThan(0);
+    }
+  });
+
+  it('never takes a device, an inhaler or another medicine for a short name', () => {
+    for (const display of ['Epi pen', 'Epi-pen 0.3 mg', 'EpiPen', 'Flex pen', 'Mixtard 30 FlexPen', 'Insulin pen', 'Mixtard 30 pen',
+      'Pen needles 4 mm', 'Penfill cartridge', 'Lidocaine 2%', 'Cyproheptadine 4 mg']) {
+      expect(matchAllergies({ display }, [recorded('Penicillin'), recorded('X-pen'), reported('Pen V, PenG, procaine pen')])).toEqual([]);
+    }
+    for (const display of ['Metoprolol 50 mg', 'Meto 50 mg', 'Metoclopramide 10 mg', 'Metformin 500 mg']) {
+      expect(matchAllergies({ display }, [recorded('Metro'), recorded('Metronidazole')])).toEqual([]);
+    }
+    expect(matchAllergies({ display: 'Salbutamol INH' }, [recorded('Isoniazid')])).toEqual([]);
+    expect(matchAllergies({ display: 'Amoxicillin 500 mg' }, [reported('Bee stings (carries Epi pen)')])).toEqual([]);
   });
 
   it('covers the carbapenems and ceftazidime with aztreonam', () => {
@@ -304,6 +334,102 @@ describe('allergy matching (0117)', () => {
     expect(matchAllergies({ display: 'Amoxicillin 500 mg' },
       [at('a', 'f1', true, '2026-03-03'), { ...at('b', 'f2', false, '2026-03-03'), severity: 'mild', reaction: 'Rash' }]))
       .toHaveLength(2);
+  });
+
+  describe('saysNoAllergy: an old Health ID text that only says "none"', () => {
+    /** The whole list, spelled out: a text can't join it without somebody reading it here. */
+    it('takes these texts for a "none", and no other', () => {
+      const labelled = ['allergies', 'allergy', 'drug allergies', 'drug allergy'].flatMap((label) =>
+        ['none', 'none known', 'nil', 'no', 'nka', 'nkda'].flatMap((answer) => [`${label}: ${answer}`, `${label} ${answer}`]));
+      expect([...OLD_TEXTS_THAT_SAY_NONE].filter((text) => !labelled.includes(text))).toEqual([
+        // Nothing was written.
+        '', '-', '--', '\u2013', '\u2014', '.', '..', '?', 'null', 'undefined',
+        // One word.
+        'none', 'nil', 'nill', 'no', 'nope', 'nothing', 'na', 'n/a', 'n / a', 'n.a', 'not applicable', 'nka', 'n.k.a', 'nkda',
+        'n.k.d.a', 'none known', 'nil known', 'none reported', 'none that i know of', 'none that i am aware of', 'not that i know of',
+        // No allergy at all.
+        'no allergy', 'no allergies', 'no any allergy', 'no known allergy', 'no known allergies', 'no allergies known',
+        'nil allergies', 'nil known allergies', 'no history of allergy', 'no history of allergies', 'no known allergies (nka)',
+        'nka (no known allergies)',
+        // None to drugs, which is what NKDA says too.
+        'no drug allergy', 'no drug allergies', 'no known drug allergy', 'no known drug allergies', 'nil known drug allergies',
+        'no known medicine allergies', 'no known medication allergies', 'no known drug allergies (nkda)',
+        'nkda (no known drug allergies)', 'no drug or food allergies', 'no food or drug allergies', 'no known drug or food allergies',
+        'no known food or drug allergies', 'no known drug and food allergies', 'no known food and drug allergies',
+        'no known drug/food allergies', 'no known food/drug allergies',
+        // In the patient's own voice.
+        'not allergic', 'not allergic to anything', 'i am not allergic', 'i am not allergic to anything',
+        'im not allergic to anything', 'i have no allergy', 'i have no allergies', 'i have no known allergies',
+        'i dont have allergies', 'i dont have any allergy', 'i dont have any allergies', 'i do not have allergies',
+        'i do not have any allergies',
+        // With the form's own words before it: "Allergies: none", "Drug allergy nil".
+        'allergies: na', 'allergies: n/a', 'allergies: no known allergies', 'allergies: no known drug allergies',
+        'known allergies: none', 'known allergies: nil', 'known drug allergies: none', 'known drug allergies: nil',
+        'known drug allergies: nkda',
+      ]);
+      expect(labelled.every((text) => OLD_TEXTS_THAT_SAY_NONE.has(text))).toBe(true);
+      for (const text of OLD_TEXTS_THAT_SAY_NONE) expect([text, saysNoAllergy(text)]).toEqual([text, true]);
+    });
+
+    it('is a none only as a whole: one more word before it or after it, and it is shown', () => {
+      const more = ['penicillin', 'peanuts', 'food', 'food allergy', 'yes', 'but', 'except', 'unknown', 'reaction', 'rash', '+', '\u2713', '*', '\ud83e\udd5c'];
+      for (const text of [...OLD_TEXTS_THAT_SAY_NONE].filter((one) => one !== '')) {
+        for (const word of more) {
+          for (const joined of [`${text} ${word}`, `${word} ${text}`, `${text}, ${word}`, `${text}. ${word}`, `${text}\n${word}`, `${word}\n${text}`,
+            `${word}: ${text}`, `${text}: ${word}`, `${text}/${word}`, `${word} - ${text}`, `${text} (${word})`]) {
+            expect([joined, saysNoAllergy(joined)]).toEqual([joined, false]);
+          }
+        }
+      }
+    });
+
+    it.each([' \n ', '\u200b', '\ufeff \u200e', '...', 'None', 'none.', 'NONE', ' None \n', 'NKDA', 'N.K.D.A.', 'n.k.d.a', 'N/A', 'N.A.',
+      'No Known Allergies', 'No  known allergies', 'No\u00a0known allergies', 'No known allergies.', 'I have no known allergies.',
+      'I don\'t have any allergies', 'I don\u2019t have any allergies', 'I\'m not allergic to anything', 'No known drug allergies (NKDA)',
+      'Allergies: none', 'Allergies : None', 'ALLERGIES:NIL', 'Allergy - nil', 'Allergy \u2013 nil', 'Allergies none', 'Drug allergy: NKDA', 'Allergies: NKDA'])(
+      'takes %j for a "none", however it is typed', (text) => expect(saysNoAllergy(text)).toBe(true));
+
+    it.each(['Penicillin', 'No penicillin', 'none except penicillin', 'nil. penicillin', 'no; penicillin', 'N/A penicillin',
+      'None at first, now penicillin', 'No known allergies except Septrin', 'No known drug allergies. Food: groundnuts',
+      'Not allergic to penicillin', 'not allergic to drugs, only to eggs', 'No latex', 'Drug allergy', 'Food allergies',
+      'Drug allergy: yes', 'No drug allergies. Food allergies', 'No drug allergies\nFood allergies', 'Allergic to food, not drugs',
+      'No other allergies', 'Unknown drug', 'I don\'t know', 'Not sure', 'Yes', 'Y', '+', '+++', '\u2713', '\ud83e\udd5c', 'no \ud83e\udd5c', '102', 'E102',
+      'NSAIDs', 'Nuts', 'Nitrates', 'NAN', 'NaCl', 'K', '\u041f\u0435\u043d\u0438\u0446\u0438\u043b\u043b\u0438\u043d', '\u0628\u0646\u0633\u0644\u064a\u0646', 'Babu', 'Ko si', 'No ????', '????', '/', '*'])(
+      'keeps %j as the patient\'s own words', (text) => expect(saysNoAllergy(text)).toBe(false));
+
+    it.each(['Food allergies - NKDA', 'Food allergies NKDA', 'Food allergy: NKDA', 'Food/NKDA', 'Environmental allergies NKDA', 'Drug and food allergies: NKDA',
+      'Drug allergy: NKFA', 'Drug allergy NKFA', 'Medicines: NKFA', 'Known allergy: NKDA', 'Known allergies NKFA', 'NKDA - food allergy',
+      'NKDA (food allergies)', 'NKDA food allergy', 'NKFA', 'Allergies: NKFA', 'No known food allergies', 'No environmental allergies'])(
+      'keeps %j: NKDA speaks of drugs only, and NKFA of food only', (text) => expect(saysNoAllergy(text)).toBe(false));
+
+    it.each(['Unknown', 'Not known', 'Medicine: not known', 'Drug allergy (unknown)', 'Drug allergy: unknown', 'Food allergy - unknown', 'Allergies unknown',
+      'Known drug allergy: unknown', 'Drug allergy: nothing known', 'Known drug allergy: N/A', 'Food allergy na', 'Drug allergy na', 'Allergies na'])(
+      'keeps %j: it may be an allergy, and it isn\'t known to what', (text) => expect(saysNoAllergy(text)).toBe(false));
+
+    it.each(['Non-drug allergies', 'Non-food allergies', 'Not drug allergies', 'No drug, food allergy', 'Non-allergic reaction to drugs',
+      'Allergy: no drug allergy', 'Known allergy: no drug allergy', 'Food allergy: no drug allergy', 'Drug allergy: no food allergy'])(
+      'keeps %j: allergic, but to something else', (text) => expect(saysNoAllergy(text)).toBe(false));
+
+    it.each(['Known allergy: no reaction', 'Allergy - no known reaction', 'No reaction', 'No recorded reaction', 'No reaction for now', 'No allergies at the moment',
+      'Not allergic at the moment', 'Known allergy: nothing yet', 'Known allergy - none yet', 'Patient denies recorded drug allergy'])(
+      'keeps %j: it may be an allergy that is quiet now, or that the patient disputes', (text) => expect(saysNoAllergy(text)).toBe(false));
+
+    it.each(['Non-NKDA', 'False: NKDA', 'No known allergies: no', 'No known allergies: N/A', 'NKDA: nil', 'No allergies? No', 'No known allergies = false',
+      '[ ] No known allergies', 'NKDA ( )', 'No known allergies: ____', 'Food allergy / none', 'Drug/no', 'Allergies =/= none', 'Allergy \u2116', 'No\nFood allergy',
+      'Nil\nDrug allergy', 'Drug allergy\nNo', 'No known\nallergies', 'No (food allergy)', 'No - food allergy', 'No, food allergy', 'No allergic to food', 'NKDA*'])(
+      'keeps %j: the "none" may be denied, unticked or of something else', (text) => expect(saysNoAllergy(text)).toBe(false));
+
+    it.each(['None at the moment', 'Patient denies any drug allergies', 'No food and/or drug allergies', 'Drug: nil, Food: nil', 'Known allergies: NKDA', 'None, N/A'])(
+      'shows %j as written, a rarer way to say none: that harms nobody', (text) => expect(saysNoAllergy(text)).toBe(false));
+
+    it('answers a very long text at once', () => {
+      expect(saysNoAllergy(' '.repeat(5000))).toBe(true);
+      const started = Date.now();
+      for (const text of ['no known drug and food '.repeat(5000), 'n.'.repeat(50_000), `${' '.repeat(50_000)}x`, `x${' '.repeat(50_000)}`, ' - '.repeat(20_000)]) {
+        expect(saysNoAllergy(text)).toBe(false);
+      }
+      expect(Date.now() - started).toBeLessThan(200);
+    });
   });
 
   it('isNoKnownAllergy recognises "no known allergies" and the like', () => {

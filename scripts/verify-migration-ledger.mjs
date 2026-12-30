@@ -207,12 +207,16 @@ const acceptedMigrations = new Map([
   ['0176_community_health_worker_role.sql', '10a7f128c07191db86d5237c4cde6724b8c6f40650a65ff9f844e1693773ffa9'],
   // A second approver may register a NIN case under review as a new patient, unsigned.
   ['0177_registration_second_approval.sql', '4622587938f443ebf3ed09e2536b4708da3fd7803a646bccb890fc6da79b810a'],
-  // One-person lab check (owner decision 33.3), booked as 0178 and renumbered 0181 for release 6 (#258, 28 December 2026:
-  // 0178 is booked for other work and comes in before this release), unsigned.
-  ['0181_lab_one_person_check.sql', '8eb663a75b69ac50eee479206e055d8b268b739025d6adede80264467a37a9d0'],
-  // "Discussed with the patient" (owner decisions Q24, Q28, Q31), booked as 0181 and renumbered 0182 for release 6 (#258,
-  // 28 December 2026), unsigned.
-  ['0182_lab_result_discussions.sql', 'babbbf4270f15f8ca953d125a5392109afea507b9bafec895a7f00ff4ba2db53'],
+  // An outreach group's volunteers join its campaigns by themselves, unsigned.
+  ['0178_outreach_volunteers_join_campaigns.sql', 'cf99858f5998cb7724d276f87c42bf9da6d90a3689fe33adc042e2209f92daf0'],
+  // An outreach organiser ends a volunteer's access, unsigned.
+  ['0179_outreach_team_member_removal.sql', 'af82693d66e5f02ff735bf8c177d365f5d564918251ea1aaaabaf5292922435a'],
+  // One-person lab check (owner decision 33.3), booked as 0178, renumbered 0179 and then 0181 for release 6 (#258, 28 and
+  // 30 December 2026; 0180 is a registration fix's and comes in before this release), unsigned.
+  ['0181_lab_one_person_check.sql', '6eabd4574bc0db5ec36cfdecf833f1a6f03c8edcbaa8f6492a0721f73c6f9c19'],
+  // "Discussed with the patient" (owner decisions Q24, Q28, Q31), booked as 0179, renumbered 0180 and then 0182 for release 6
+  // (#258, 28 and 30 December 2026), unsigned.
+  ['0182_lab_result_discussions.sql', 'd6f3a6582d03662de23a63ac1b7ab61b3563d4fa0c2a5a49c8a21517630393cd'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

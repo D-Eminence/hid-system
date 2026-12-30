@@ -9,11 +9,12 @@
 -- 0107_lab_result_discussions.sql (f11044c6; "#177's 0107" below, not
 -- staging's 0107), changed as the note and the addendum say (CHANGES,
 -- below).
--- The number: this file was booked as 0181 and took 0182 on 28 December 2026,
--- when it was joined with the one-person lab check (0181) on release 3's
--- files (0173-0176); release 4's 0177 goes before it, and 0178 is booked for
--- other work and goes before it too. Notes and reviews before that day (#258,
--- #404, 0166's and 0169's headers) name it 0181. No migration number appears
+-- The number: this file was booked as 0179, took 0180 on 28 December 2026,
+-- when it was joined with the one-person lab check on release 3's files
+-- (0173-0176), and 0182 on 30 December 2026, when the outreach volunteers'
+-- 0178 and 0179 were live and 0180 had gone to a registration fix; the check
+-- is 0181. Notes and reviews before those days (#258, #404, 0166's and 0169's
+-- headers) name it 0179, then 0180. No migration number appears
 -- inside a function body, a policy, a trigger or a CHECK, so renumbering left
 -- every md5 of this file's; the messages, comments, the busy refusals, the
 -- audit rows and the undo carry it and were renamed with the file
@@ -21,7 +22,7 @@
 -- 0175 (ID-8b, #361: a merge links two records), whose consent gate section 0
 -- c pins; D-C says what the commands do under that gate. It was built and
 -- first measured on #346's head ab3c698e over staging 75fbc62a (Release G:
--- 0001-0154, and names-only there as 0156), and measured again on 0001-0177
+-- 0001-0154, and names-only there as 0156), and measured again on 0001-0179
 -- (below). In the database 0181 and this file need nothing from each other.
 -- The two ship together (RELEASE, below), and one declaration names both; the
 -- owner signs it separately.
@@ -191,7 +192,7 @@
 --    kind, columns and validated, and in section 1b by their printed
 --    definitions. #177's 0105 marker is gone. The ten md5 pins were measured
 --    again on ab3c698e (0001-0154 and 0166, superuser and NOSUPERUSER
---    NOBYPASSRLS builds alike): all ten hold, unchanged. On 0001-0177 the
+--    NOBYPASSRLS builds alike): all ten hold, unchanged. On 0001-0179 the
 --    consent gate's is 0175's, and an eleventh pins 0175's undo command.
 -- 2. Column pins on 0166. The code columns of lab.work_item_requested_tests
 --    (code_system, code) and lab.order_route_result_reports
@@ -806,7 +807,7 @@
 -- so (55000 "0182: section 0's mark is gone, ..."), which undoes nothing. So
 -- the file is never run with plain psql -f.
 --
--- RELEASE. After release 3 (0173-0176), release 4 (0177), then 0178,
+-- RELEASE. After 0178 and 0179 (applied on 30 December 2026) and 0180,
 -- with the one-person lab check (0181) in one release, 0181 first; both
 -- follow ID-8b (0175) and this file depends on its gate (D-C; section 0 c).
 -- 0181 and 0182, then lab-api
@@ -840,7 +841,8 @@
 -- both roles' codes, this file's row included.
 -- RENUMBERING (the backend review of #404, minor: one checklist, every
 -- place the number appears, so a number is given in one pass; done from
--- 0181 to 0182 on 28 December 2026). No number is in any of the eight bodies,
+-- 0179 to 0180 on 28 December 2026 and from 0180 to 0182 on 30 December
+-- 2026). No number is in any of the eight bodies,
 -- the policy or the CHECKs, so every md5 stays; the file's sha256 changes.
 -- Rename together:
 -- - the file name's number only: the name keeps its ending
@@ -1156,7 +1158,7 @@
 -- (S2). The hold and the page measurements above are ab3c698e's, not
 -- measured again on the merge.
 -- Checked on release J's order (5 December 2026; the backend review of
--- #404, M1), with the numbers of that day (this file booked as 0181, ID-8b
+-- #404, M1), with the numbers of that day (this file booked as 0179, ID-8b
 -- as 0173): staging ed7cbf7b, each release J file at its PR's head, then
 -- this file, with both appliers: the plan, the dry run, the apply, the role
 -- bootstrap and its verification pass, 0 pending after, and the suite
@@ -1184,7 +1186,15 @@
 -- on identity.patients, identity.patient_identifiers and
 -- identity.registration_case_candidates: this file pins, reads and replaces
 -- none of them, and its lock on identity.patients (SHARE ROW EXCLUSIVE) is as
--- before. 0178 is not in yet; this file is checked again once it is.
+-- before.
+-- Checked on 0001-0179 (0de6a367, then 0181 and this file; 30 December 2026),
+-- with both appliers, through the runner: every pin above holds unchanged and
+-- the suite passes. 0178 and 0179 (an outreach group's volunteers join its
+-- campaigns, and an organiser ends a volunteer's access) make or replace
+-- functions and one trigger and one policy of the outreach tables, none of
+-- which this file pins, reads or replaces. 0179's command writes
+-- identity.staff_facility_memberships when it is called, so it waits for this
+-- file's lock like any other write there. 0180 is not in that tree.
 --
 -- 0. Preconditions (catalog reads only, no table opened; 55000, or 42501
 --    for privileges; nothing applied): first, the applier is the owner of
@@ -1310,7 +1320,7 @@ begin
                    and policy_row.polname = 'lab_work_items_patient_result_gate') then
     raise exception using errcode = '55000', message = '0182: already applied';
   end if;
-  -- c. The bodies relied on, as 0001-0177 leave them (md5 of pg_proc.prosrc). The consent gate is ID-8b's (0175; its
+  -- c. The bodies relied on, as 0001-0179 leave them (md5 of pg_proc.prosrc). The consent gate is ID-8b's (0175; its
   -- comments keep that file's earlier number, 0173), not 0104's: a merged record opens on the kept record's grants
   -- (D-C). 0175's undo of a merge takes the link's row FOR UPDATE before anything else and sets it 'undone' with an
   -- UPDATE of its status (section 3's link check and trigger rely on both). The other nine are as 0001-0154 left them.

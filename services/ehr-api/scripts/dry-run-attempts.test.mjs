@@ -876,6 +876,29 @@ test('0177\'s two busy refusals, read from the file, are ones the dry run retrie
   assert.ok(sql.indexOf('pg_get_expr(') > handler, 'no policy is printed before the locks');
 });
 
+test('0178\'s two busy refusals, read from the file, are ones the dry run retries', async () => {
+  const file = '0178_outreach_volunteers_join_campaigns.sql';
+  const refusals = await busyRefusalsOf(file);
+  const sql = await readFile(path.join(scripts, '../database/migrations', file), 'utf8');
+  assert.equal(refusals.length, (sql.match(/errcode = '55P03'/g) ?? []).length, 'every 55P03 the file raises is read here');
+  const tables = 'identity.outreach_invitations, outreach.campaigns, outreach.campaign_members or outreach.campaign_events';
+  assert.deepEqual(refusals, [
+    `0178: ${tables} is busy, and this transaction already holds an earlier migration's locks, so it does not wait; `
+      + `nothing applied; ${tail}`,
+    `0178: ${tables} stayed busy for 5 seconds; nothing applied; ${tail}`,
+  ]);
+  for (const message of refusals) {
+    assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55P03', message))), true, message);
+    assert.equal(isBusyRefusal(new MigrationFileError('0177_registration_second_approval.sql', databaseError('55P03', message))), false);
+    assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('57014', message))), false);
+  }
+  // Nobody joins a campaign that is half closed: a row lock taken to close it (ROW SHARE) conflicts with EXCLUSIVE only.
+  const campaignsLock = sql.indexOf('lock table outreach.campaigns in exclusive mode nowait;');
+  assert.ok(campaignsLock > 0 && campaignsLock < sql.indexOf('exception when lock_not_available then'));
+  // Step C changes live data, so it runs after the locks and says how many places it added.
+  assert.ok(sql.indexOf("raise notice '0178: step C added % campaign places") > sql.indexOf('exception when lock_not_available then'));
+});
+
 test('0181\'s two busy refusals, read from the file, are ones the dry run retries', async () => {
   const file = '0181_lab_one_person_check.sql';
   const refusals = await busyRefusalsOf(file);

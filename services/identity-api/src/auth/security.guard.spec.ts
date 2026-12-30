@@ -2,14 +2,15 @@ jest.mock('jose', () => ({ createRemoteJWKSet: jest.fn(), jwtVerify: jest.fn(), 
 import { type ExecutionContext, UnauthorizedException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { AuditService } from '../audit/audit.service';
-import { FacilityOptional, PatientAllowed, SignedOutAllowed } from '../common/decorators';
+import { ENDED_OUTREACH_MEMBERSHIP_WAITS, FacilityOptional, PatientAllowed, SignedOutAllowed } from '../common/decorators';
 import { DomainProblem } from '../common/problem';
 import type { ActorContext, FacilityAssignment, HidRequest } from '../common/request-context';
 import { resetEnvironmentForTests } from '../config/environment';
 import type { DatabaseService } from '../database/database.service';
+import { IdentityController } from '../identity/identity.controller';
 import { EmergencyContactController } from '../patient-safety/emergency-contact.controller';
 import { PatientSelfController } from './patient-self.controller';
-import { SecurityGuard } from './security.guard';
+import { ENDED_OUTREACH_MEMBERSHIP_SQL, SecurityGuard } from './security.guard';
 import type { TokenService } from './token.service';
 
 // A9: a patient-only route refused a staff session in the handler, where the
@@ -186,5 +187,82 @@ describe('SecurityGuard: a SignedOutAllowed route (product sign-out) also admits
     const request = httpRequest({ Authorization: 'Bearer access-token' }, 'POST');
     await expect(guard.canActivate(context(request, signOut, owner))).resolves.toBe(true);
     expect(request.actor?.subject).toBe(patient.subject);
+  });
+});
+
+// 0179: the phone of a volunteer whose access was ended keeps what it has not sent after a 401 and marks it refused
+// after a named 403. The real answer of the question is checked in verify-outreach-organisers-runtime.mjs.
+describe('SecurityGuard: the requests of a volunteer whose outreach membership was ended get 401 on Outreach\'s route (0179)', () => {
+  const group = '10000000-0000-4000-8000-0000000000f1';
+  const nowhereElse: ActorContext = { ...staff, id: 'staff:left', subject: 'staff:left', roles: [], permissions: [],
+    facilityIds: [], facilities: [], accountOnly: true };
+  const elsewhere = (roles: string[]): ActorContext => ({ ...staff, roles, facilities: [{ ...facility, roles }] });
+  const standsAs = (actor: ActorContext, ended: boolean | undefined) => {
+    const audit = { record: jest.fn(async () => undefined) };
+    const query = jest.fn(async (sql: string, parameters: unknown[]) => sql === ENDED_OUTREACH_MEMBERSHIP_SQL
+      ? { rows: ended === undefined ? [] : [{ ended }] } : { rows: [{ enabled: parameters[0] !== 'maintenance_mode' }] });
+    const tokens = { verify: jest.fn(async () => ({ actor, claims: {} })), verifyCsrf: jest.fn(() => true) };
+    const guard = new SecurityGuard(new Reflector(), tokens as unknown as TokenService,
+      audit as unknown as AuditService, { query } as unknown as DatabaseService);
+    const asked = () => query.mock.calls.filter(([sql]) => sql === ENDED_OUTREACH_MEMBERSHIP_SQL).map(([, values]) => values);
+    return { guard, audit, asked };
+  };
+  const request = (facilityId = group) => httpRequest({ authorization: 'Bearer signed', 'x-facility-id': facilityId }, 'POST');
+  const authorizeOutreach = IdentityController.prototype.authorizeOutreach;
+
+  it.each([
+    ['works nowhere else', nowhereElse],
+    ['helps a second group', elsewhere(['outreach_volunteer'])],
+    ['works at a hospital', elsewhere(['org_admin'])],
+  ])('someone who %s: 401 OUTREACH_MEMBERSHIP_ENDED, still audited as refused', async (_who, actor) => {
+    const { guard, audit, asked } = standsAs(actor, true);
+    const sent = request();
+    const problem = await refusal(guard.canActivate(context(sent, authorizeOutreach, IdentityController)));
+    expect([problem.getStatus(), problem.code]).toEqual([401, 'OUTREACH_MEMBERSHIP_ENDED']);
+    expect(asked()).toEqual([[actor.accountId, group]]);
+    expect(sent.facilityId).toBeUndefined();
+    expect(audit.record).toHaveBeenCalledTimes(1);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'auth.authorization.denied', outcome: 'denied' }));
+  });
+
+  it.each([
+    ['works nowhere else', nowhereElse, 'NO_ACTIVE_FACILITY_MEMBERSHIP'],
+    ['helps a second group', elsewhere(['outreach_volunteer']), 'FACILITY_ACCESS_DENIED'],
+    ['works at a hospital', elsewhere(['org_admin']), 'FACILITY_ACCESS_DENIED'],
+  ])('someone who %s and was never ended there keeps the 403 (a wrong facility)', async (_who, actor, code) => {
+    for (const ended of [false, undefined]) {
+      const problem = await refusal(standsAs(actor, ended).guard
+        .canActivate(context(request(), authorizeOutreach, IdentityController)));
+      expect([problem.getStatus(), problem.code]).toEqual([403, code]);
+    }
+  });
+
+  it('asks nothing for an active member, whose missing permission stays the route\'s own 403', async () => {
+    const { guard, asked } = standsAs(elsewhere(['outreach_volunteer']), true);
+    await expect(guard.canActivate(context(request(facility.id), authorizeOutreach, IdentityController))).resolves.toBe(true);
+    expect(asked()).toEqual([]);
+  });
+
+  it('asks nothing without a valid X-Facility-ID', async () => {
+    const { guard, asked } = standsAs(nowhereElse, true);
+    const problem = await refusal(guard.canActivate(context(request('not-a-uuid'), authorizeOutreach, IdentityController)));
+    expect([problem.getStatus(), problem.code]).toEqual([403, 'NO_ACTIVE_FACILITY_MEMBERSHIP']);
+    expect(asked()).toEqual([]);
+  });
+
+  it('keeps the 403 on a route that is not marked', async () => {
+    const { guard, asked } = standsAs(elsewhere(['org_admin']), true);
+    const problem = await refusal(guard.canActivate(context(request(),
+      IdentityController.prototype.authorizeOutreachPatient, IdentityController)));
+    expect([problem.getStatus(), problem.code]).toEqual([403, 'FACILITY_ACCESS_DENIED']);
+    expect(asked()).toEqual([]);
+  });
+
+  it('is marked on Outreach\'s route and no other route of the controller', () => {
+    const marked = Object.getOwnPropertyNames(IdentityController.prototype).filter((name) => {
+      const handler = (IdentityController.prototype as unknown as Record<string, unknown>)[name];
+      return typeof handler === 'function' && Reflect.getMetadata(ENDED_OUTREACH_MEMBERSHIP_WAITS, handler) === true;
+    });
+    expect(marked).toEqual(['authorizeOutreach']);
   });
 });

@@ -96,7 +96,7 @@
   "migration": {
     "first": "0001",
     "last": "0182",
-    "count": 180,
+    "count": 182,
     "files": [
       {
         "name": "0001_platform_and_migration_control.sql",
@@ -811,12 +811,20 @@
         "sha256": "4622587938f443ebf3ed09e2536b4708da3fd7803a646bccb890fc6da79b810a"
       },
       {
+        "name": "0178_outreach_volunteers_join_campaigns.sql",
+        "sha256": "cf99858f5998cb7724d276f87c42bf9da6d90a3689fe33adc042e2209f92daf0"
+      },
+      {
+        "name": "0179_outreach_team_member_removal.sql",
+        "sha256": "af82693d66e5f02ff735bf8c177d365f5d564918251ea1aaaabaf5292922435a"
+      },
+      {
         "name": "0181_lab_one_person_check.sql",
-        "sha256": "8eb663a75b69ac50eee479206e055d8b268b739025d6adede80264467a37a9d0"
+        "sha256": "6eabd4574bc0db5ec36cfdecf833f1a6f03c8edcbaa8f6492a0721f73c6f9c19"
       },
       {
         "name": "0182_lab_result_discussions.sql",
-        "sha256": "babbbf4270f15f8ca953d125a5392109afea507b9bafec895a7f00ff4ba2db53"
+        "sha256": "d6f3a6582d03662de23a63ac1b7ab61b3563d4fa0c2a5a49c8a21517630393cd"
       }
     ]
   },
