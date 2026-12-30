@@ -709,6 +709,24 @@ Whether to delete the file and its statements (as Q292 A and Q296 A retired
 statements) is left to the owner. Grype's current database could not be fetched
 from the re-check, so its own view of 3.5.10-r0 was not confirmed there.
 
+**30 December 2026: two new findings on the gateway, OpenVEX version 13 (Q334).**
+The scan began to report CVE-2026-157324 (busybox, busybox-binsh and ssl_client
+1.37.0-r35) and CVE-2026-120664 (libssl3 and libcrypto3 3.5.10-r0), five High rows
+from NVD CPE data. Alpine 3.24 serves no fixed package for either, and neither
+code runs in the gateway:
+
+- CVE-2026-157324 is in BusyBox's own web server when it runs CGI scripts. Alpine
+  builds busybox without it; only `busybox-extras` has it, and the image does not
+  install that.
+- CVE-2026-120664 is in the certificate chain check, for a program that accepts
+  every verification error. The gateway serves plain HTTP on port 3000, proxies to
+  `http://` upstreams only and checks no certificate. OpenSSL rates it Low.
+
+Version 13 has one `not_affected` statement for each, for the exact installed
+purls, until 2027-01-26. The five 3.5.9-r2 statements, which matched no installed
+package any more, are retired. No code of the gate and no gateway file changed.
+Replace the statements with pinned fixed packages when Alpine serves them.
+
 Every staging image with High scan findings except the gateway (see above) is admitted against the same exact-image not-affected assessment as
 production, `security/production-runtime-assessment.json`, which covers all
 twelve assessed components. Editing it rebuilds every staging image.
