@@ -115,7 +115,8 @@ count together for the person. The lock lasts 15 minutes from the try that made
 it: a try made meanwhile, right or wrong, is refused and does not change it.
 Made with another of the patient's names, it counts for that name, which so
 gets a lock of its own at its fifth. So five wrong tries with any one of a
-patient's names, by whoever made them, lock sign-in with all of them. A
+patient's names, by whoever made them, lock sign-in with all of them; if the
+patient signed in with another name in between, only that name. A
 completed reset, and a staff member's own password change, clear the account's
 lockouts, a patient's own among them: the email's, the Health ID's, and the
 phone's when sign-up or the NIN route stored it and it can still be read (any

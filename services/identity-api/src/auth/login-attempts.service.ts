@@ -108,10 +108,12 @@ export async function clearLoginAttempts(client: PoolClient, keys: LoginAttemptK
  * ids, so that two tries that share some counters never wait for each other
  * in a circle. The second starts after it, so it sees every earlier try.
  *
- * A locked counter does not change: the statement only notes the time on one,
- * so that a try refused by it writes, as any other refused one does, and takes
- * as long. The try's other counters count it, whatever its password: every name
- * is locked by its own fifth try, whoever it belongs to.
+ * A locked counter does not change. The try's other counters count it, whatever
+ * its password: every name is locked by its own fifth try, whoever it belongs
+ * to. When all of them are locked the statement only notes the time on one, so
+ * that such a try writes, as any other refused one does, and takes as long.
+ * Never both: PostgreSQL gives the two parts no order, and only rows written in
+ * the keys' order keep a try and clearLoginAttempts out of a circle.
  */
 export function settleSql(keys: LoginAttemptKeys, passwordRight: boolean, pepperVersion: number): string {
   if (keys.length === 0 || !keys.every((key) => /^[0-9a-f]{64}$/.test(key)) || !Number.isSafeInteger(pepperVersion)) {
@@ -127,7 +129,8 @@ export function settleSql(keys: LoginAttemptKeys, passwordRight: boolean, pepper
          and locked_until > clock_timestamp()
     ), noted as (
       update auth.login_attempts set updated_at = clock_timestamp()
-       where pepper_version = ${pepperVersion} and principal_hmac = (select min(principal_hmac) from locked)
+       where pepper_version = ${pepperVersion} and principal_hmac = (
+         select min(principal_hmac) from locked having count(*) = ${keys.length})
     ), counted as (
       insert into auth.login_attempts (
         principal_hmac, pepper_version, failure_count, window_started_at,

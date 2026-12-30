@@ -164,8 +164,7 @@ describe('a patient\'s tries count for the person', () => {
     expect([PERSON, hmac(EMAIL), hmac(HID.toLowerCase()), hmac(PHONE)].map((key) => shared.counts.get(key))).toEqual([5, 3, 2, 3]);
   });
 
-  it.each([['wrong', 'wrong'], ['right', RIGHT]])('a second name of a locked person is locked by its fifth try, as anybody\'s name is: '
-    + 'the sixth is not checked (a %s password)', async (_label, password) => {
+  it.each([['wrong', 'wrong'], ['right', RIGHT]])('every name has its own five tries, whoever it belongs to and whatever else is locked (a %s password)', async (_label, password) => {
     const checks = async (found: typeof account | null) => {
       const shared = store(found);
       const { attempt } = copies(shared);
@@ -179,7 +178,6 @@ describe('a patient\'s tries count for the person', () => {
       expect(shared.counts.get(hmac(PHONE))).toBe(5);
       return each;
     };
-    // The same number of slow checks for a locked patient's phone and for a phone of nobody.
     expect(await checks(account)).toEqual([1, 1, 1, 1, 1, 0, 0]);
     expect(await checks(null)).toEqual([1, 1, 1, 1, 1, 0, 0]);
   });

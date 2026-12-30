@@ -18,7 +18,7 @@ require('reflect-metadata');
 const { Pool } = require('pg');
 const { OtpService } = require(join(service, 'src/auth/otp.service.ts'));
 const { LocalAuthProvider } = require(join(service, 'src/auth/local-auth.provider.ts'));
-const { LoginAttemptsService } = require(join(service, 'src/auth/login-attempts.service.ts'));
+const { clearLoginAttempts, LoginAttemptsService } = require(join(service, 'src/auth/login-attempts.service.ts'));
 const { createContactLookupHmac } = require(join(service, 'src/identity/contact-lookup.ts'));
 const pool = new Pool({ host: socket, user: process.env.PGUSER, database: process.env.PGDATABASE, max: 20 });
 let delivered;
@@ -86,7 +86,7 @@ try {
   await pool.query("update auth.accounts set status='active',token_version=token_version+1,row_version=row_version+1 where id=$1",[disabledId]);
   await assert.rejects(otp.complete(disabledCompletion),error=>error.code==='OTP_INVALID_OR_EXPIRED');
   // Sign-in is locked for a patient by email, Health ID and phone together; the new password of a reset signs in by each at once.
-  const local=new LocalAuthProvider(database,new LoginAttemptsService(database));
+  const attempts=new LoginAttemptsService(database), local=new LocalAuthProvider(database,attempts);
   const patientAccount=randomUUID(), patientId=randomUUID(), enrollmentId=randomUUID();
   const patientEmail=`synthetic-${patientAccount}@example.invalid`, hid='HID-RUNTMERST', phone='+2348030000417';
   const forgotten='Synthetic-Forgotten-Password-2026', phoneLookup=createContactLookupHmac('phone',phone), emailLookup=createContactLookupHmac('email',patientEmail);
@@ -124,11 +124,23 @@ try {
   await otp.complete({...completion,challengeId:lost.challengeId,verificationToken:found.verificationToken,correlationId:'otp-locked-complete-001'});
   assert.deepEqual(await counters(),[],'A completed reset clears the counters of the account');
   assert.deepEqual(await signIns(completion.newPassword),[patientAccount,patientAccount,patientAccount],'The new password signs in by every name at once');
+  // A try on a counter that is open, while a reset is between its two deletes: neither waits for the other in a circle.
+  const crossing=['a','b'].map(letter=>letter.repeat(64)), pepperVersion=Number(process.env.AUTH_LOGIN_PEPPER_VERSION ?? 1);
+  await pool.query(`insert into auth.login_attempts(principal_hmac,pepper_version,failure_count,window_started_at,locked_until,last_failed_at)
+    values($1,$3,5,clock_timestamp(),clock_timestamp()+interval '10 minutes',clock_timestamp()),($2,$3,1,clock_timestamp(),null,clock_timestamp())`,[...crossing,pepperVersion]);
+  let tried;
+  await database.withSystemTransaction('otp-crossing-clear-001',client=>clearLoginAttempts({query:async(...statement)=>{
+    const result=await client.query(...statement);
+    if(!tried){tried=attempts.settle(crossing,true).catch(error=>error.message);await Promise.race([tried,new Promise(done=>{setTimeout(done,400);})]);}
+    return result;
+  }},crossing,pepperVersion));
+  assert.equal(await tried,'locked','A try beside a reset is decided');
+  assert.equal((await pool.query('select count(*)::int as count from auth.login_attempts where principal_hmac=any($1)',[crossing])).rows[0].count,0,'The reset clears its counters');
   // Later database suites count the enrollments they find.
   await pool.query('delete from identity.public_patient_enrollments where id=$1',[enrollmentId]);
   const unknownIdentifier=`absent-${randomUUID()}@example.invalid`;
   const rate=await Promise.allSettled(Array.from({length:8},()=>otp.start({identifier:unknownIdentifier,purpose:'PASSWORD_RESET',remoteIp:'192.0.2.220',correlationId:'otp-runtime-rate-001'})));
   assert.equal(rate.filter(result=>result.status==='fulfilled').length,5,'Exactly five concurrent first-bucket requests may be accepted');
   assert.equal(rate.filter(result=>result.status==='rejected'&&result.reason.code==='OTP_RATE_LIMITED').length,3);
-  process.stdout.write(JSON.stringify({status:'passed',scope:'local-synthetic-only',role:'hid_identity_api_runtime',otp_start_verify_complete:'passed',provider:'test-double-no-delivery',concurrent_completion_successes:1,concurrent_completion_denials:1,argon2_password_verified:true,common_password_refused_code_kept:true,semantic_audit_count:1,password_updated_email_requested:1,locked_sign_in_unchanged_by_tries:true,reset_unlocks_every_name:true,disabled_after_verification_denied:true,reenabled_old_challenge_denied:true,concurrent_rate_allowed:5,concurrent_rate_denied:3})+'\n');
+  process.stdout.write(JSON.stringify({status:'passed',scope:'local-synthetic-only',role:'hid_identity_api_runtime',otp_start_verify_complete:'passed',provider:'test-double-no-delivery',concurrent_completion_successes:1,concurrent_completion_denials:1,argon2_password_verified:true,common_password_refused_code_kept:true,semantic_audit_count:1,password_updated_email_requested:1,locked_sign_in_unchanged_by_tries:true,reset_unlocks_every_name:true,try_beside_a_reset_decided:true,disabled_after_verification_denied:true,reenabled_old_challenge_denied:true,concurrent_rate_allowed:5,concurrent_rate_denied:3})+'\n');
 } finally { await pool.end(); }
