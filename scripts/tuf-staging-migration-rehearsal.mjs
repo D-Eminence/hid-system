@@ -40,10 +40,11 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 // QA tenant), ED-1's 0164 thirteen (one per emergency board role row; 0163 writes none), ORD-7's 0165 two (its
 // code and admin's row), the Outreach sensitive tests' 0171 ten (its 2 codes and 8 role rows: clinician, nurse,
 // outreach_organiser and outreach_volunteer), the admin dashboard counts' 0172 two (platform.dashboard.read for
-// platform_super_admin and platform_admin) and CHW-1's 0176 four (the role and its three role rows). 0178 writes one
-// per campaign place it adds, and none here, as there is no outreach group; 0179 writes none. Each dry run and
-// each apply takes that many numbers from audit.events' identity sequence.
-const AUDITED_MIGRATION_ROWS = 9 + 77 + 13 + 2 + 10 + 2 + 4;
+// platform_super_admin and platform_admin), CHW-1's 0176 four (the role and its three role rows) and 0182's three
+// (lab.result.discuss and its clinician and doctor role rows). 0178 writes one per campaign place it adds, and none
+// here, as there is no outreach group; 0166 and 0179 write none, and 0181's one is on Amazon RDS only. Each dry run
+// and each apply takes that many numbers from audit.events' identity sequence.
+const AUDITED_MIGRATION_ROWS = 9 + 77 + 13 + 2 + 10 + 2 + 4 + 3;
 const evidence = {
   schema_version: 1, scope: 'local-synthetic-only', status: 'failed', staging_accepted: false,
   started_at: new Date().toISOString(), checks: {}, artifacts: [],
@@ -373,9 +374,10 @@ try {
   // control, seeded off), 0157 (BILL-1) 77, 0164 (ED-1) thirteen (one per
   // emergency board role row), 0165 (ORD-7 facility items) two (its code
   // and admin's row), 0171 (Outreach sensitive tests) ten (its two codes
-  // and eight role rows), 0172 (admin dashboard counts) two and 0176
-  // (CHW-1) four (the role and its three role rows), so the dry run takes
-  // AUDITED_MIGRATION_ROWS numbers from
+  // and eight role rows), 0172 (admin dashboard counts) two, 0176
+  // (CHW-1) four (the role and its three role rows) and 0182 ("Discussed
+  // with the patient") three (its code and its two role rows), so the dry
+  // run takes AUDITED_MIGRATION_ROWS numbers from
   // audit.events' identity sequence:
   // sequences are not transactional, so the rollback leaves those numbers
   // unused (a gap, as any rolled-back audited request leaves; nothing reads
@@ -500,7 +502,9 @@ try {
   // (ORD-7 facility items) exactly two; 0171 (Outreach sensitive tests) ten,
   // its two codes and eight role rows; 0172 (admin dashboard counts) one
   // auth.role-permission.add per super-admin role row for
-  // platform.dashboard.read; 0176 (CHW-1) exactly four. Every historical
+  // platform.dashboard.read; 0176 (CHW-1) exactly four; 0182 exactly three,
+  // the system actor's auth.permission.add for lab.result.discuss and
+  // auth.role-permission.add for clinician and doctor. Every historical
   // audit row is unchanged.
   await withClient('hid_upgrade', async client => {
     await client.query("set timezone = 'UTC'");
@@ -508,7 +512,7 @@ try {
       where correlation_id not in ('0150-doctors-start-readings-q141b', '0155-appointments-appt1',
         '0156-appointment-notices-appt1', '0157-billing-roles-and-codes', '0164-emergency-board-ed1',
         '0165-catalog-facility-items', '0171-outreach-sensitive-tests', '0172-admin-dashboard-counts',
-        '0176-community-health-worker-role')
+        '0176-community-health-worker-role', '0182-lab-result-discussions')
       order by to_jsonb(t)::text collate "C"`)).rows;
     assert.deepEqual({ rows: kept.length, sha256: sha256(kept.map(row => row.value).join('\n')) },
       upgradeBefore['audit.events'], 'Upgrade changed a historical audit.events row');
@@ -598,9 +602,20 @@ try {
       resource_id: 'community_health_worker', provenance: 'migration', source_system: 'hid-0176',
       actor_account_id: null, facility_id: null, patient_id: null }],
     'Migration 0176 must write exactly its four audit rows');
+    // 0182: exactly its three rows, as the system actor, naming no person, facility or patient.
+    const discuss = (action, resourceType, resourceId) => ({ actor_type: 'system', action, outcome: 'success',
+      resource_type: resourceType, resource_id: resourceId, provenance: 'migration', source_system: 'hid-0182',
+      actor_account_id: null, facility_id: null, patient_id: null });
+    assert.deepEqual((await client.query(`select actor_type, action, outcome, resource_type, resource_id, provenance,
+        source_system, actor_account_id, facility_id, patient_id
+      from audit.events where correlation_id = '0182-lab-result-discussions' order by action, resource_id`)).rows,
+    [discuss('auth.permission.add', 'permission', 'lab.result.discuss'),
+      discuss('auth.role-permission.add', 'role-permission', 'clinician/lab.result.discuss'),
+      discuss('auth.role-permission.add', 'role-permission', 'doctor/lab.result.discuss')],
+    'Migration 0182 must write exactly its three audit rows');
     // The dry run's numbers and the apply's.
     assert.deepEqual(upgradeAfter[auditSequence], advanced(upgradeBefore[auditSequence], 2 * AUDITED_MIGRATION_ROWS),
-      'Only 0150, 0155, 0156, 0157, 0164, 0165, 0171, 0172 and 0176 take numbers from audit.events\' identity sequence (in the dry run and in the apply)');
+      'Only 0150, 0155, 0156, 0157, 0164, 0165, 0171, 0172, 0176 and 0182 take numbers from audit.events\' identity sequence (in the dry run and in the apply)');
   });
   const expectedChanged = new Set([
     'migration.schema_migrations', 'auth.sessions', 'auth.otp_challenges', 'identity.outbox_events',
@@ -824,7 +839,8 @@ try {
       // would replace the first): BILL-5's two for a live tree before 0157, then the community health worker
       // after the billing roles, both as release I and later write that line and as BILL-5's guard leaves it.
       // A third element is the migration that changes the shape: at a point before it the live line holds as it is
-      // (0176's role is not in the list after 0173, 0174 or 0175).
+      // (0176's role is not in the list after 0173, 0174 or 0175). A live tree that has that migration itself runs
+      // the image written with it, so its line holds as it is at every point.
       'services/identity-api/scripts/verify-provider-enrollment-runtime.mjs': [[
         "{ code: 'pharmacist', licenceBody: 'PCN' }, { code: 'receptionist', licenceBody: null }]);",
         "{ code: 'pharmacist', licenceBody: 'PCN' }, { code: 'receptionist', licenceBody: null }, { code: 'cashier', licenceBody: null }, { code: 'billing_officer', licenceBody: null }]);", '0157'], [

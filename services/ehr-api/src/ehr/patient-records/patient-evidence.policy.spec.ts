@@ -6,6 +6,7 @@ import { LAB_CORRECTING, PATIENT_FIELDS, LOINC_SYSTEM_SQL_PATTERN, SENSITIVE_CON
   initialismForm, isSensitiveDiagnosisCode, isSensitiveTest, oneLetterTypos, patientEvidence, redactIdentifiers,
   type PatientProfileInput } from './patient-evidence.policy';
 import { evidence, type Evidence, type SourceKind } from './patient-evidence.types';
+import { RESULT_LINE, sourceView } from './patient-chat-safety';
 
 // The kanjamau fragment since the review of round 2: its k with the accented forms of k (Unicode's table, as in the
 // policy), Hausa's hooked k in both cases (U+0198, U+0199), then any marks or none, then anjamau with any accents.
@@ -21,8 +22,10 @@ const profile: PatientProfileInput = { firstName: 'Adaeze', lastName: 'Okafor', 
 const today = new Date('2026-10-05T09:00:00.000Z');
 const encounterId = '60000000-0000-4000-8000-000000000001';
 let n = 0;
-const record = (kind: SourceKind, fields: Record<string, unknown>, extra: Partial<Evidence> & { originHint?: string } = {}) => {
+// A Lab result says whether an earlier released version was held, as lab-api sends it (0182): none was, unless the test says so.
+const record = (kind: SourceKind, given: Record<string, unknown>, extra: Partial<Evidence> & { originHint?: string } = {}) => {
   n += 1;
+  const fields = kind === 'lab_result' ? { _earlierHeld: false, ...given } : given;
   return evidence({ kind, id: `22222222-2222-4222-8222-${String(n).padStart(12, '0')}`, version: '1', title: `Synthetic ${kind}`,
     recordedAt: '2026-10-01T10:00:00.000Z', effectiveAt: null, provenance: 'Synthetic provenance', quality: 'recorded',
     ...extra, fields });
@@ -1719,6 +1722,155 @@ describe('0165: the CD4 forms stop where a digit follows (S4)', () => {
   });
 });
 
+describe('"Discussed with the patient": the mark on Lab results (0182)', () => {
+  const lab = (test: string, more: Record<string, unknown> = {}, codeSystem: string | null = 'LOCAL', code: string | null = 'X1') =>
+    record('lab_result', { test, codeSystem, code, specimen: 'Blood', resultType: 'text', textValue: 'Synthetic value', recordedFlag: 'normal',
+      releasedAt: '2026-10-01T10:00:00.000Z', verification: 'released', ...more }, { title: test });
+
+  it('keeps a sensitive result once lab-api says it is discussed, without the internal mark', () => {
+    const out = one(lab('HIV 1/2 antibody', { _discussed: true }));
+    expect(out.fields).toMatchObject({ test: 'HIV 1/2 antibody', textValue: 'Synthetic value' });
+    expect('_discussed' in out.fields).toBe(false);
+    expect(out.content).not.toContain('discussed');
+    const view = sourceView(out);
+    expect(JSON.stringify(view)).not.toMatch(/discussed/i);
+    expect(view.notices).toEqual([RESULT_LINE]);
+    // The same by LOINC code, whatever the display text, and by a local code read against the names.
+    expect(clean([lab('Synthetic screen', { _discussed: true }, 'http://loinc.org', '75622-1')])).toHaveLength(1);
+    expect(clean([lab('Synthetic screen', { _discussed: true }, 'LOCAL', 'HIV-AB')])).toHaveLength(1);
+  });
+
+  it('drops a sensitive result without the mark, or with any value other than true (an older lab-api sends none)', () => {
+    for (const mark of [undefined, false, 'true', 1, null, {}]) {
+      const fields = mark === undefined ? {} : { _discussed: mark };
+      expect([mark, clean([lab('HIV 1/2 antibody', fields), lab('Synthetic screen', fields, 'http://loinc.org', '75622-1'),
+        lab('Synthetic screen', fields, 'LOCAL', 'HIV-AB')])]).toEqual([mark, []]);
+    }
+  });
+
+  // lab-api sends the test's name as both the title and `test`; the policy reads each, so a sensitive title alone holds
+  // the result back, with an ordinary test, code and text (the review of 7291bc0b, F5).
+  it('holds back a result whose title is sensitive though its test field is ordinary, until discussed', () => {
+    const titled = (more: Record<string, unknown>) => record('lab_result', { test: 'Full blood count', codeSystem: 'LOCAL', code: 'X1',
+      specimen: 'Blood', resultType: 'text', textValue: 'Synthetic value', recordedFlag: 'normal', releasedAt: '2026-10-01T10:00:00.000Z',
+      verification: 'released', ...more }, { title: 'HIV 1/2 antibody' });
+    for (const mark of [undefined, false, 'true', 1, null, {}])
+      expect([mark, clean([titled(mark === undefined ? {} : { _discussed: mark })])]).toEqual([mark, []]);
+    const kept = one(titled({ _discussed: true }));
+    expect([kept.title, '_discussed' in kept.fields, sourceView(kept).notices]).toEqual(['HIV 1/2 antibody', false, [RESULT_LINE]]);
+    expect(clean([lab('Full blood count'), lab('Full blood count', { _discussed: false })])).toHaveLength(2);
+  });
+
+  it('holds back a critical result until discussed, and keeps an ordinary one either way', () => {
+    expect(clean([lab('Potassium', { recordedFlag: 'critical_candidate' })])).toEqual([]);
+    expect(clean([lab('Potassium', { recordedFlag: 'critical_candidate', _discussed: false })])).toEqual([]);
+    const kept = one(lab('Potassium', { recordedFlag: 'critical_candidate', _discussed: true }));
+    expect(kept.fields.recordedFlag).toBe('critical_candidate');
+    expect(clean([lab('Haemoglobin', { recordedFlag: 'low' }), lab('Haemoglobin', { recordedFlag: 'high', _discussed: false }),
+      lab('Haemoglobin', { recordedFlag: 'normal', _discussed: true })])).toHaveLength(3);
+  });
+
+  // The clinical lead's decision: a corrected result keeps its hold. lab-api reads the earlier released versions and says
+  // in `_earlierHeld` whether one of them was held; this version is itself neither sensitive nor critical.
+  it('holds back a corrected result an earlier released version of which was held, until this version is discussed', () => {
+    const corrected = { revisionKind: 'correction', _earlierHeld: true };
+    for (const mark of [undefined, false, 'true', 1, null, {}])
+      expect([mark, clean([lab('Potassium', mark === undefined ? corrected : { ...corrected, _discussed: mark })])]).toEqual([mark, []]);
+    const kept = one(lab('Potassium', { ...corrected, _discussed: true }));
+    expect(kept.fields).toMatchObject({ test: 'Potassium', textValue: 'Synthetic value', recordedFlag: 'normal', revisionKind: 'correction' });
+    // Marked, it carries the talk-to-your-doctor line, and nothing tells the patient that an earlier version was held.
+    expect(sourceView(kept).notices).toEqual([RESULT_LINE]);
+    expect(Object.keys(kept.fields).filter(key => key.startsWith('_'))).toEqual([]);
+    expect(kept.content + JSON.stringify(sourceView(kept))).not.toMatch(/earlier|held/i);
+    // A correction of an ordinary result is shown, marked or not.
+    for (const mark of [true, false])
+      expect(clean([lab('Potassium', { revisionKind: 'correction', _earlierHeld: false, _discussed: mark })])).toHaveLength(1);
+  });
+
+  it('holds back a correction that does not say whether an earlier version was held (an older lab-api), and never an original', () => {
+    for (const said of [undefined, null, 'false', 0, {}]) for (const revisionKind of ['correction', 'amendment', undefined, null])
+      expect([said, revisionKind, clean([lab('Potassium', { revisionKind, _earlierHeld: said, _discussed: false })])]).toEqual([said, revisionKind, []]);
+    expect(clean([lab('Potassium', { revisionKind: 'original', _earlierHeld: undefined })])).toHaveLength(1);
+    expect(clean([lab('Potassium', { revisionKind: 'correction', _earlierHeld: undefined, _discussed: true })])).toHaveLength(1);
+    // What is said is taken: an original said to have a held earlier version is held.
+    expect(clean([lab('Potassium', { revisionKind: 'original', _earlierHeld: true })])).toEqual([]);
+  });
+
+  it('holds back the placeholder of a waiting correction by the same rule, judged on the last released version', () => {
+    const pending = (more: Record<string, unknown>) => record('lab_result', { test: 'Potassium', codeSystem: 'LOCAL', code: 'X1',
+      specimen: 'Blood', correctionPending: true, status: LAB_CORRECTING, ...more }, { title: 'Potassium', version: '3:pending:r' });
+    expect(clean([pending({ _earlierHeld: true, _discussed: false }), pending({ _earlierHeld: undefined, _discussed: false })])).toEqual([]);
+    for (const more of [{ _earlierHeld: true, _discussed: true }, { _earlierHeld: false, _discussed: false }])
+      expect(one(pending(more)).fields).toEqual({ test: 'Potassium', codeSystem: 'LOCAL', code: 'X1', specimen: 'Blood',
+        correctionPending: true, status: LAB_CORRECTING });
+  });
+
+  it('holds back a name-only test (0166, both codes null) until discussed, whatever its name (#426; the clinical owner\'s call of 8 Dec 2026)', () => {
+    expect(clean([lab('Retroviral screening', {}, null, null), lab('Full blood count', {}, null, null)])).toEqual([]);
+    for (const mark of [false, 'true', 1, null])
+      expect([mark, clean([lab('Full blood count', { _discussed: mark }, null, null)])]).toEqual([mark, []]);
+    expect(one(lab('Retroviral screening', { _discussed: true }, null, null)).fields).toMatchObject({ codeSystem: null, code: null });
+    const kept = one(lab('Full blood count', { _discussed: true }, null, null));
+    expect(kept.fields).toMatchObject({ test: 'Full blood count', codeSystem: null, code: null, textValue: 'Synthetic value' });
+    expect('_discussed' in kept.fields).toBe(false);
+    expect(sourceView(kept).notices).toEqual([RESULT_LINE]);
+  });
+
+  // The clinical owner's call when #426 met 0182 (#258, 8 Dec 2026): a result #426 holds back by its own text (its value's text,
+  // specimen, unit or reference range) is released once a clinician marks it discussed, as a sensitive name is; until
+  // then it stays out exactly as #426 holds it. The name and code below are ordinary.
+  it('releases a result held back by its value, specimen, unit or range once discussed, and only then', () => {
+    const OWN_TEXT: Record<string, unknown>[] = [{ textValue: 'HIV-1/2 antibodies: REACTIVE' }, { specimen: 'DBS' },
+      { specimen: 'Dried blood spot' }, { resultType: 'numeric', textValue: undefined, numericValue: '5.2', unit: 'HIV-1 RNA copies/mL' },
+      { referenceRange: 'Non-reactive (HIV-1/2)' }, { referenceRange: 'Pregnancy test: negative' }, { textValue: 'Determined positive' }];
+    for (const more of OWN_TEXT) {
+      for (const mark of [undefined, false, 'true', 1, null, {}]) {
+        const fields = mark === undefined ? more : { ...more, _discussed: mark };
+        expect([more, mark, clean([lab('Rapid test', fields), lab('Full blood count', fields, 'http://loinc.org', '57021-8')])])
+          .toEqual([more, mark, []]);
+      }
+      const kept = one(lab('Rapid test', { ...more, _discussed: true }));
+      expect([more, '_discussed' in kept.fields, sourceView(kept).notices]).toEqual([more, false, [RESULT_LINE]]);
+      expect(kept.fields).toMatchObject(Object.fromEntries(Object.entries(more).filter(([, value]) => value !== undefined)));
+    }
+    // What #426 shows stays shown, marked or not: an ordinary value, and a range whose only words of the list are
+    // pregnancy words (call 2 for round 3).
+    for (const more of [{}, { textValue: 'Malaria parasite seen (++)' }, { referenceRange: 'Women (non-pregnant): 12-16 g/dL' },
+      { unit: 'x10^9/L', referenceRange: 'Male 13-17, female 12-15' }])
+      expect([more, clean([lab('Rapid test', more), lab('Rapid test', { ...more, _discussed: false }),
+        lab('Rapid test', { ...more, _discussed: true })]).length]).toEqual([more, 3]);
+  });
+
+  it('still drops a request with no code, even if a mark were sent with it: a mark is on a result version only', () => {
+    expect(clean([record('investigation', { ...completed, test: 'Full blood count', codeSystem: null, code: null, status: 'completed',
+      _discussed: true }, { title: 'Full blood count' })])).toEqual([]);
+    expect(clean([record('investigation', { ...completed, test: 'Full blood count', codeSystem: 'HID-LAB', code: 'FBC',
+      status: 'completed', _discussed: true }, { title: 'Full blood count' })])).toHaveLength(1);
+  });
+
+  it('keeps a discussed sensitive result whose correction is pending as the placeholder only', () => {
+    const out = one(record('lab_result', { test: 'HIV 1/2 antibody', codeSystem: 'LOCAL', code: 'X1', specimen: 'Blood',
+      correctionPending: true, status: LAB_CORRECTING, numericValue: '99.9', _discussed: true }, { title: 'HIV 1/2 antibody', version: '2:pending:r' }));
+    expect(out.fields).toEqual({ test: 'HIV 1/2 antibody', codeSystem: 'LOCAL', code: 'X1', specimen: 'Blood', correctionPending: true, status: LAB_CORRECTING });
+  });
+
+  it('still drops sensitive test requests, diagnoses and medicines, even if a mark were sent with them', () => {
+    expect(clean([
+      record('investigation', { ...completed, test: 'HIV 1/2 antibody', codeSystem: 'LOCAL', code: 'X1', status: 'completed', _discussed: true },
+        { title: 'HIV 1/2 antibody' }),
+      record('diagnosis', { _encounterId: encounterId, codeSystem: 'ICD-10', code: 'B20', condition: 'HIV disease', clinicalStatus: 'active',
+        verificationStatus: 'confirmed', _discussed: true }, { title: 'HIV disease' }),
+      record('prescription', { ...completed, medication: 'Tenofovir/lamivudine/dolutegravir', status: 'active', _discussed: true },
+        { title: 'Tenofovir/lamivudine/dolutegravir' }),
+    ])).toEqual([]);
+  });
+
+  it('gates the same results as without the mark: isSensitiveTest is unchanged by it', () => {
+    for (const name of ['HIV 1/2 antibody', 'Beta hCG', 'VDRL', 'CD4 count']) expect([name, isSensitiveTest(name)]).toEqual([name, true]);
+    for (const name of ['Haemoglobin', 'Potassium', 'Full blood count']) expect([name, isSensitiveTest(name)]).toEqual([name, false]);
+  });
+});
+
 // Ola's list of 7 Dec 2026 as clinical owner (#258, 7496653943): typed names of HIV, hepatitis B, pregnancy, genotype
 // and drug tests that every copy of the list missed (the three-copy check of 310 names). They are test words only, so
 // a diagnosis is judged exactly as before. lab-api builds the same pattern string and reads the same two fixtures.
@@ -1893,9 +2045,11 @@ describe("Ola's decision of 7 Dec 2026: a Lab result's own text, specimen, unit 
 });
 
 // Ola's decision of 7 Dec 2026 (#258, 7496653943): a lab request or result with no code, 0166's name-only path (code
-// and code system both null), is kept out of the patient chat whatever its name until 0179's "discussed" mark is live.
-// The patient queries leave the same rows out (PATIENT_EVIDENCE_QUERY, lab-api's PATIENT_SELF_LAB_QUERY).
-describe("Ola's decision of 7 Dec 2026: a test with no code is kept out until 0179 (S4)", () => {
+// and code system both null), is kept out of the patient chat whatever its name until 0182's "discussed" mark is live.
+// The patient queries leave the same rows out (PATIENT_EVIDENCE_QUERY; lab-api's PATIENT_SELF_LAB_QUERY gates them).
+// With 0182 (the clinical owner's call of 8 Dec 2026, #258), a result with no code is released by a mark, and a request never is: the
+// block on the mark, above. Here, with no mark, each stays out as before.
+describe("The clinical owner's decision of 7 Dec 2026: a test with no code is kept out unless its result is marked discussed (S4)", () => {
   const checks: { hidden: Record<string, string[]>; shown: string[] } = JSON.parse(
     readFileSync(join(__dirname, '../../../test/fixtures/sensitive-test-names-7-dec-2026.json'), 'utf8'));
   const lab = (test: string, codeSystem: string | null = null, code: string | null = null) => record('lab_result', { test, codeSystem, code,

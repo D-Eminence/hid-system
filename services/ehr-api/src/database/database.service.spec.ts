@@ -20,7 +20,8 @@ function service() {
       const calls: Call[] = [];
       connections.push(calls);
       return {
-        query: async (sql: string, values: unknown[] = []) => { calls.push({ sql, values }); return { rows: [], rowCount: 0 }; },
+        query: async (sql: string, values: unknown[] = []) => { calls.push({ sql, values });
+          return { rows: sql.includes('patient_self_context(') ? [{ current: true, in_time: true }] : [], rowCount: 0 }; },
         release: () => undefined,
       };
     },

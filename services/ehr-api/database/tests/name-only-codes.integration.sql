@@ -1680,7 +1680,7 @@ select pg_temp.expect('B8d as the owner with FORCE on: a plain look answers fals
 -- columns kept, its guard gone, 0166's validator) does not (Rahman's 7231133313, undo nits), nor with its columns
 -- dropped too; the same with 0169 renumbered (0172): step 0a finds each file that builds on 0166 by how its name ends,
 -- never by its number, which is given when it ships, after 0166 is applied and signed; another lane's later file does
--- not refuse (it is listed for the operator to read its header). B8e2 the files booked 0179 and 0180 (ORD-8's name is
+-- not refuse (it is listed for the operator to read its header). B8e2 the files once booked 0179 and 0180 (ORD-8's name is
 -- fixed in docs/EHR_PLANNED_CONTRACT.md): at their booked numbers they refuse; renumbered (0183, 0187), with another
 -- lane's files at 0179 and 0180 (release J's order), each refuses, by its name alone, and those files do not.
 create function pg_temp.ledger_row(version text) returns void language sql as $f$
@@ -1723,6 +1723,11 @@ grant execute on function pg_temp.step_0a_as_owner() to public;
 -- kept) it does not (Rahman's review of #350, undo nits). Then 0169 is taken away whole (its ledger row deleted, its
 -- columns dropped), as on a build without it, for the cases below; ROLLBACK TO ledger_real puts it back.
 savepoint ledger_real;
+-- A database built from this tree carries 0182's ledger row (0182 builds on 0166), and step 0a stops on it; the
+-- states here are those before it (0182's header takes 0182 out, its ledger row with it, before 0166's undo, and its
+-- suite, lab-result-discussions A2, runs that removal and then this step). The row is found by how its name ends, as
+-- step 0a finds it, so this line holds at any other number too.
+delete from migration.schema_migrations where version like '%\_lab\_result\_discussions.sql';
 set local role :"q166_owner";
 select case when :'q166_has_0169'::boolean then pg_temp.step_0a_as_owner() else 'not built' end as q166_real_0169 \gset
 reset role;

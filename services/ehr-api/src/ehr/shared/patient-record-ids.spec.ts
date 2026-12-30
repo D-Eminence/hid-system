@@ -240,7 +240,8 @@ describe('ID-8b: DatabaseService asks for the helper in each staff transaction\'
       connections.push(calls);
       return { release: () => undefined, query: async (sql: string, values: unknown[] = []) => {
         calls.push({ sql, values });
-        return { rows: sql.includes('set_config') && present !== undefined ? [{ patientRecordLink: present }] : [] };
+        return { rows: sql.includes('patient_self_context(') ? [{ current: true, in_time: true }]
+          : sql.includes('set_config') && present !== undefined ? [{ patientRecordLink: present }] : [] };
       } };
     } };
     const database = Object.create(DatabaseService.prototype) as DatabaseService;

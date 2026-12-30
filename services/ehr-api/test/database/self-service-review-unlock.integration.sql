@@ -583,7 +583,9 @@ begin
      or platform_row.details ->> 'licenceBody' <> 'MDCN'
      or (platform_row.details ->> 'sessionsRevoked')::integer <> 2
      or platform_row.details ->> 'membershipId' <> membership::text
-     or platform_row.details::text ~ '77 ?123'
+     -- An id is random and can hold these digits: every UUID is taken out, whatever key holds it, and the rest is read.
+     or regexp_replace(platform_row.details::text, '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', '', 'gi')
+        ~ '77 ?123'
      or system_row.actor_type <> 'system' or system_row.facility_id <> facility
      or system_row.organization_id <> current_setting('hid.test.u_org_1')::uuid
      or system_row.details -> 'grantedRoles' <> '["org_admin", "doctor"]'::jsonb then

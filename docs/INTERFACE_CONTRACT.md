@@ -1813,7 +1813,9 @@ the rule. When the person who entered it tries, Lab answers
 `409 LAB_RESULT_VERIFIER_NOT_INDEPENDENT` with the detail "You entered this
 result, so someone else at your lab must check it." Earlier backends
 answered `500`. A check of a version marked entered in error is refused by
-the same database rule and still answers `500`.
+the same database rule and still answers `500`. Since 0181 a facility may be a
+One-person lab, where the person who entered a version may check it with a
+typed reason; see "0181. One-person lab check" below.
 
 Each result revision Lab answers also carries `enteredByYou` (boolean): true
 when the member asking entered that version. That is every revision in the
@@ -1881,9 +1883,10 @@ limits above still apply to the answer it becomes. The staff chat location is
 nested in the gateway's `^~ /api/v1/ehr/` location, because that location
 stops nginx from looking at regex locations outside it. Its history and source
 routes stay on the ordinary EHR proxy. A failed turn is still a 503: ehr-api
-answers `PATIENT_CHAT_UNAVAILABLE`, which reaches the browser as ehr-api wrote
-it (the gateway passes ehr-api's own 503s through: "What the website gets",
-under Q108). Only when ehr-api is down or past the gateway's read timeout does
+answers `PATIENT_CHAT_UNAVAILABLE` (or, for the patient,
+`PATIENT_TIME_LIMIT_REACHED`: "A patient's own request that outlives its
+permission"), which reaches the browser as ehr-api wrote it (the gateway
+passes ehr-api's own 503s through: "What the website gets", under Q108). Only when ehr-api is down or past the gateway's read timeout does
 the browser get the gateway's own `503 UPSTREAM_UNAVAILABLE`. ehr-api logs only
 the category (for example `timeout`, `model_answer_cut_off`,
 `model_request_failed` with the provider's status), the audience and the correlation ID, never the question, record text,
@@ -7461,7 +7464,8 @@ chat, `= /api/v1/ehr/me/chat` and Billing's seven `^~ /api/v1/commercial/...`
 locations) sets `error_page 502 504 = @upstream_unavailable` instead, so
 ehr-api's own `503` passes through with its own code and body
 (`APPOINTMENTS_NOT_AVAILABLE`, `ED_BOARD_NOT_AVAILABLE`,
-`PATIENT_CHAT_DISABLED`, `PATIENT_CHAT_UNAVAILABLE`, `BILLING_UNAVAILABLE`,
+`PATIENT_CHAT_DISABLED`, `PATIENT_CHAT_UNAVAILABLE`,
+`PATIENT_TIME_LIMIT_REACHED`, `BILLING_UNAVAILABLE`,
 `DEPENDENCY_UNAVAILABLE`, `PLATFORM_CONTROL_UNAVAILABLE`,
 `PLATFORM_MAINTENANCE`, ...). Any `502` or `504` there still becomes `503
 UPSTREAM_UNAVAILABLE`: nginx's own (ehr-api down, refusing connections or past
@@ -8881,7 +8885,7 @@ VALIDATION_FAILED` (`services/ehr-api/src/common/validation.ts:3-9`,
 - Send the code system as `ICD-10` (or `ICD-11` with an ICD-11 code). The
   patient's own record chat leaves out sensitive diagnoses by code only when
   the code system contains "ICD"; it also checks the name, whatever the code
-  system (`services/ehr-api/src/ehr/patient-records/patient-evidence.policy.ts:719,774-813,864-868,902-903`).
+  system (`services/ehr-api/src/ehr/patient-records/patient-evidence.policy.ts:725,780-819,870-874,902-903`).
   Both code checks below run for every code system containing "ICD",
   whichever revision it names (`ICD-10`, `ICD-11`, `ICD-10/11`, `ICD`,
   `http://id.who.int/icd/release/11/mms`): the label is free text and the
@@ -8985,8 +8989,11 @@ lengths (`services/lab-api/src/lab/dto/accept-ehr-order.dto.ts:22-24`,
   with `testCodeSystem` and `testCode` both left out
   (`EHR_PLANNED_CONTRACT.md`, ORD-7, "Lab requests by name only"). Such a
   request and its result are kept out of the patient's record chat until
-  0179's "Discussed with the patient" mark is live; a routed one still
-  shows its test name on the patient's Sent orders card, as Ola accepted.
+  0182's "Discussed with the patient" mark is live (with 0182, its result
+  is read while a clinician's mark is active on its last released
+  version, and the request stays out: section "0182.", the clinical owner's call of 8 Dec
+  2026); a routed one still shows its test name on the patient's Sent
+  orders card, as the clinical owner accepted.
   Off, everything above holds.
 - **Answer for tests with no LOINC code: use the local code system
   `HID-LAB`.** Send `testCodeSystem: "HID-LAB"`, the code from the table as
@@ -9021,7 +9028,7 @@ note names three of them (malaria smear, Widal, genotype).
 
 - Keep these names as they are. The patient's own record chat leaves out
   sensitive tests. For a code that is not LOINC it checks both the name and
-  the code text against its word list (`patient-evidence.policy.ts:84-541,723-749`),
+  the code text against its word list (`patient-evidence.policy.ts:90-547,729-755`),
   and the database filter checks the name only
   (`patient-evidence.query.ts:126-130`). "HIV screening",
   "Hepatitis B surface antigen", "Hepatitis C antibody" and "Haemoglobin
@@ -9059,9 +9066,13 @@ note names three of them (malaria smear, Widal, genotype).
   And a request or
   result with no code (0166's name-only path)
   is kept out of the patient's record chat, whatever its name, until
-  0179's "Discussed with the patient" mark is live; a routed one still
+  0182's "Discussed with the patient" mark is live; a routed one still
   shows its test name on the patient's Sent orders card, as Ola accepted.
-  A coded request is judged as above.
+  A coded request is judged as above. With 0182 (the clinical owner's call of 8 Dec 2026,
+  #258), each result this fix holds back, by its name, its own text or no
+  code, is read while a clinician's mark is active on its last released
+  version, as a result with a sensitive name is, and a request with no
+  code stays out (section "0182.").
 - **Planned (ORD-7, Release B):** a lab test catalogue with LOINC codes, into
   which the HID-LAB codes move, and a lab request saved with a name and no
   code.
@@ -9140,8 +9151,8 @@ still.
   ICD-11, SNOMED CT, LOINC and HID-LAB are all accepted the same way; none is
   looked up or checked against a code list.
 - Code systems are read in one place only: the patient's own record chat
-  recognises LOINC (`patient-evidence.policy.ts:542-562,745-749`) and ICD-10 and ICD-11
-  (`patient-evidence.policy.ts:719,774-813,864-868,902-903`) to leave out sensitive
+  recognises LOINC (`patient-evidence.policy.ts:548-568,751-755`) and ICD-10 and ICD-11
+  (`patient-evidence.policy.ts:725,780-819,870-874,902-903`) to leave out sensitive
   tests and diagnoses. The ICD-11 ranges are a draft waiting for the clinical
   lead (R-1).
 - **No FHIR API.** No service on this branch has a FHIR route or returns
@@ -10143,7 +10154,7 @@ backend does with the key, the audit and Lab's answers, beside EHR-C5's.
   all replay and are answered as a smaller set. The group route's
   whole-call digest refuses that first, and ORD-8's must too. The caller
   sends after its own commit with `sendGroup` (public, for ORD-8).
-- **ORD-8's hand-off (0180; Rahman's review of #350).** `createInTransaction`
+- **ORD-8's hand-off (the backend reviewer's review of #350).** `createInTransaction`
   enforces none of the group route's body checks
   (`CreateLabRequestGroupBodyPipe`): 1-20 tests, each test's code pair both
   or neither, tests by name only only while
@@ -16948,3 +16959,777 @@ region), `NOT_FOUND` (no such bucket or object), `AWS_ACCESS_DENIED`, `AWS_THROT
 `TIMEOUT`, `INVALID_REPORT`, `UPSTREAM_UNAVAILABLE`. The task role has no `s3:ListBucket` on the bucket, so S3
 answers a missing `reports/latest.json` with 403: before the first report is saved, as before the grant is applied,
 the reason is `AWS_ACCESS_DENIED`, not `NOT_FOUND`.
+
+## 0181. One-person lab check (owner decision 33.3; migration 0181; not live until signed)
+
+Owner decision 33.3: "two-person lab check default; a single-person facility
+may release with a typed, logged reason"; and the owner's decision of 3
+November 2026: "switch One-person lab ON at Demo Laboratory only". Built to
+the clinical owner's design note on hid-system#258 (27 November 2026,
+7214807340), after the backend reviewer's reviews (7168032363, 7168041037, 7223557280) and
+with the clinical owner's addendum (7311399070); a port of #387's 0111 and its services
+(`ed20bc9f`; #387 replaced #154 on 3 December 2026, the same commit). It was
+booked as 0178 and is 0181 in release 6 (30 December 2026), after 0178, 0179
+and 0180, and in one release with 0182 ("Discussed with the patient"). Nothing
+here is live until the owner signs the declaration that names it.
+
+0077 asks a second person to check a result (409
+`LAB_RESULT_VERIFIER_NOT_INDEPENDENT`, "Lab results: check, release and
+correction" above). 0181 lets a facility's administrator allow the person who
+entered it to check it, with a typed reason that is kept.
+
+Rules:
+
+- Every facility is two-person (One-person lab off) until its administrator
+  switches it on. Who may switch: a staff session at the facility holding
+  `organization.manage` (roles `admin` and `org_admin`); not an administrator
+  awaiting support's review (`org_admin_awaiting_review`), not lab staff.
+  Each switch takes the target state and a typed reason of 10 to 500
+  characters after trimming, and is recorded with who, when, which way and
+  why (`identity.facility_lab_check_settings`, append-only, and
+  `identity.facility_lab_check_current`); the database writes an audit row
+  `identity.facility.one-person-lab.on` or `.off` (`actor_type staff`, the
+  facility, the reason, `details {settingId, onePersonLab, previous}`). One
+  setter at a time per facility; a repeat of the state it already has writes
+  nothing.
+- While it is on, the person who entered a version may check it only by
+  asking for a self-check: `selfCheck: true` with a typed reason of 10 to 500
+  characters after trimming. The check records `self_check` and the setting
+  in force (`one_person_setting_id`, the database's, never the client's).
+- Release needs the exact valid check, as before. The person who entered a
+  version and checked it themselves may release it only while the switch is
+  on. While it is off they are refused, whatever it was when they checked
+  the version, and anyone else at the lab who may release does. A version is
+  checked once, so nobody has to check it again: refusing the second person
+  too would leave the result stuck. A version a second person checked is
+  released as before, by whoever may release, switch on or off.
+- Without `selfCheck` a same-person check is refused in 0077's words, byte for
+  byte, whether the switch is on or off; with the switch on the refusal also
+  carries the DETAIL `LAB_RESULT_SELF_CHECK_REASON_REQUIRED`. Today's Lab API
+  reads no DETAIL and never sends `self_check`, so every path it can reach
+  answers as it does today (409 `LAB_RESULT_VERIFIER_NOT_INDEPENDENT`), switch
+  on or off, for good: there is no 500 window and no later migration.
+- A check's new codes come only with `selfCheck: true`, which only the new
+  Lab API sends, and the release's only on a version checked that way. A
+  different person's ordinary check is as before; a different
+  person's self-check is refused. A version marked entered in error keeps
+  0077's refusal, whoever checks it and whatever is asked.
+- A switch-off and a self-check exclude each other: a switch-off waits for an
+  open self-check to commit, and a self-check that started before a
+  committed switch-off is retried by the Lab API and then refused. The same
+  holds for a release by the person who self-checked the version; a second
+  person's release waits for no switch and holds up none.
+- The sealed demo: on production (Amazon RDS) 0181 switches One-person lab ON
+  at Demo Laboratory only, with the reason "Demo Laboratory works as a
+  one-person lab for the demo (owner decision, 3 Nov 2026)." and an audit row
+  of the migration's own (`actor_type system`, `source_system
+  hid-sealed-demo`, correlation id `0181-sealed-demo-one-person-lab`). Demo
+  Hospital, Demo Pharmacy, Demo Outreach and every real facility stay off. QA
+  Hospital (0134's one QA Lab Scientist) is not switched on by 0181: its QA
+  Facility Admin switches it like any facility administrator (the clinical
+  owner's pick for the owner's question 1). The demo login may switch Demo
+  Laboratory off like any facility administrator.
+
+When the person checking entered the version:
+
+| Switch | `selfCheck` | The database says | Today's Lab API | The new Lab API |
+| --- | --- | --- | --- | --- |
+| off | absent or `false` | 23514, 0077's words | 409 `LAB_RESULT_VERIFIER_NOT_INDEPENDENT` | the same |
+| on | absent or `false` | 23514, 0077's words, DETAIL `LAB_RESULT_SELF_CHECK_REASON_REQUIRED` | 409 `LAB_RESULT_VERIFIER_NOT_INDEPENDENT` (it reads no DETAIL) | 409 `LAB_RESULT_SELF_CHECK_REASON_REQUIRED` |
+| off | `true` | 23514 `LAB_RESULT_SECOND_CHECK_REQUIRED` | cannot send it | 409 `LAB_RESULT_SECOND_CHECK_REQUIRED` |
+| on | `true` | accepted; a reason outside 10-500 characters is 22023 `LAB_RESULT_SELF_CHECK_REASON_INVALID` | cannot send it | 201, or 400 `LAB_RESULT_SELF_CHECK_REASON_INVALID` (a reason of fewer than 3 characters after trimming, one of only whitespace included, or of more than 500 before trimming as the check's own rule counts them, is 400 `VALIDATION_FAILED` first, as for every check; see below) |
+
+Someone else's version with `selfCheck: true`: 23514
+`LAB_RESULT_SELF_CHECK_NOT_YOURS`, 409 in the new Lab API.
+
+When a checked version is released:
+
+| Checked by | Released by | Switch | The database says | The new Lab API |
+| --- | --- | --- | --- | --- |
+| a second person | anyone who may release | on or off | accepted | 201 |
+| the person who entered it | the same person | on | accepted | 201 |
+| the person who entered it | the same person | off | 23514 `LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED` | 409 `LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED` |
+| the person who entered it | anyone else who may release | on or off | accepted | 201 |
+
+This refusal comes after 0077's (not the current version, no exact valid
+check, marked entered in error), which keep their words. The refused release
+writes nothing, so a patient or a clinician sees no more than before it. Two
+other refusals of a release are as before 0181:
+
+- An order from another facility whose route is closed. The Lab API refuses
+  it before it writes the release: 409 `ORDER_ROUTE_CLOSED` to a member who
+  holds the patient's own consent, else 404 `LAB_RESULT_NOT_FOUND`. In the
+  database this rule is asked before the return trigger's
+  `ORDER_ROUTE_CLOSED`. So a caller meets
+  `LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED` only on an open route, or when
+  the route closes while the release is running.
+- A version already released, sent again with a new `Idempotency-Key`,
+  whoever sends it. The database's unique key refuses it (23505), and the Lab
+  API has no code for that: it answers 500 `INTERNAL_ERROR`, and the first
+  release stands.
+
+While a self-checked version waits for someone else, every read answers as it
+does for any checked version that waits:
+
+- A first version is in no released view (a clinician's history read answers
+  404 `LAB_RESULT_NOT_FOUND`), and the patient does not see it.
+- A correction of a released result leaves the earlier value, known to be
+  wrong, as what clinicians read until the correction is released. The
+  released views (`GET .../results/:resultId/history` and
+  `GET .../ehr-orders/:id/released-results`) answer it with
+  `correctionPending: true`. The chart's recent results and the staff chat
+  leave the result out. A facility that sent the order still reads the value
+  returned to it, with no mark that a correction waits. A patient who could
+  read the result is told "The lab is correcting this result.", with no value.
+
+Identity API (`X-Facility-ID`, CSRF for a cookie session; both routes run for
+`healthcare-operations` whatever `X-Purpose-Of-Use` says):
+
+- `GET /api/v1/identity/facility-settings` (`organization.manage`) answers
+  200 `{ "onePersonLab": { "enabled": boolean, "changedAt": string|null,
+  "changedByName": string|null, "reason": string|null } }`. `changedByName`
+  names the person as records do since 0173: the registered name, or
+  `<display name> (registered as <registered name>)` where the two differ. A
+  404 (an image without this route) means the setting is not available yet:
+  hide the switch.
+- `POST /api/v1/identity/facility-settings/one-person-lab`
+  (`organization.manage`), body `{ "enabled": boolean, "reason": string }`
+  (the target state; the reason 10 to 500 characters after trimming, counted
+  in characters as 0181 counts them, else 400 `VALIDATION_FAILED`), answers 200 `{ "enabled": boolean, "changedAt":
+  string, "settingId": string }`. No `Idempotency-Key`: a repeat writes
+  nothing and is 409 `FACILITY_SETTING_UNCHANGED`. `If-Match` can come later,
+  on the current row's `row_version`, with no migration.
+
+| HTTP | `code` | Plain words |
+| --- | --- | --- |
+| 400 | `VALIDATION_FAILED` | Check the reason (10 to 500 characters) and try again. |
+| 400 | `FACILITY_SETTING_REASON_INVALID` | Enter a reason of 10 to 500 characters. |
+| 400 | `FACILITY_SETTING_INVALID` | The setting could not be read; try again. |
+| 403 | `PERMISSION_DENIED` or `FACILITY_SETTING_PERMISSION_DENIED` | Only the facility administrator can change this. |
+| 409 | `FACILITY_SETTING_UNCHANGED` | One-person lab is already set that way. |
+| 503 | `FACILITY_SETTINGS_UNAVAILABLE` | Facility settings are unavailable; try again later. |
+
+Lab API:
+
+- `POST /api/v1/lab/results/:resultId/verify` takes `{ "expectedResultVersion":
+  number, "occurredAt": string, "reason": string (3 to 500),
+  "selfCheck"?: boolean }`. Send `selfCheck: true` only for a self-check,
+  with exactly the reason the person typed (never an automatic default
+  reason); a self-check's reason must be 10 to 500 characters after trimming,
+  counted in characters (code points). The check's own rule comes first, as
+  for every check: a reason of fewer than 3 characters after trimming (one of
+  only whitespace included), or of more than 500 before trimming as that rule
+  counts them (it does not count the variation selectors U+FE0E and U+FE0F),
+  is 400 `VALIDATION_FAILED`. Any other self-check reason outside 10 to 500
+  characters after trimming is 400 `LAB_RESULT_SELF_CHECK_REASON_INVALID`.
+  `selfCheck` must be `true`, `false` or absent; `null`, a string or a number
+  is 400 `VALIDATION_FAILED`, and so is `selfCheck` on the release route. Both
+  routes answer 201, as before. An image before 0181's Lab API refuses the
+  field with 400 `VALIDATION_FAILED`; send it only when the result read
+  carries `onePersonLab: true`. An ordinary check (no `selfCheck`, or
+  `false`) is digested as before, so its replays match.
+- `POST /api/v1/lab/results/:resultId/release` keeps its body and its 201.
+  New: 409 `LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED` (above). A repeat of
+  a release that succeeded, with the same `Idempotency-Key` and body, still
+  answers it, whatever the switch says since.
+- Lab staff reads (GET an execution, a specimen's executions, the full
+  history with `lab.execution.read`, and the answers to start, complete,
+  enter, correct, check and release) carry `onePersonLab: boolean` (the
+  caller's own facility, read once a request) on the result, and on the
+  execution itself in the execution answers (GET an execution, a specimen's
+  executions, start and complete), so a first entry can say before the
+  result exists whether a second person must check it; and, per revision,
+  `enteredByYou: boolean`,
+  `checkedBySamePerson: boolean|null` (null until checked) and
+  `selfCheckReason: string|null` (a self-check's typed reason).
+- The released views (`GET .../results/:resultId/history` without
+  `lab.execution.read`, and `GET .../ehr-orders/:id/released-results`) keep
+  `enteredByYou`, add `checkedBySamePerson`, and never carry
+  `selfCheckReason` or `onePersonLab`; they never read the switch.
+- A missing key (an older image) means off / not known: show today's screen.
+- `GET /api/v1/health/ready` answers 503 `LAB_SCHEMA_NOT_READY` (still live)
+  on a database without 0181's `lab.result_verifications.self_check` and
+  `lab.one_person_lab_enabled()`, or without 0182's
+  `lab.patient_self_result_gates`, which the same image asks, so a deploy
+  that reaches such a database fails its health check and the running tasks
+  stay.
+- A limit of this release: not every staff view says that one person entered
+  and checked a result, and any facility may switch One-person lab on, so any
+  facility can have such a result. `checkedBySamePerson` is given by the Lab
+  staff reads, the released-result history and the released results of an
+  order (above). It is not given by:
+  - the chart's recent results and the staff chat (both from lab-api's staff
+    Lab read, whose `verification` text is the same for every result);
+  - a result reported back to the facility that sent the order
+    (`ehr.list_order_routes_for_order`);
+  - the clinician's "Discussed with the patient" list (section "0182.");
+  - a merged record's result, which has its row in the chart only (0175).
+
+  There a self-check reads as any checked result, so a screen on those reads
+  must not say or suggest that a second person checked it. A later release
+  adds the flag to them.
+
+| HTTP | `code` | Plain words |
+| --- | --- | --- |
+| 409 | `LAB_RESULT_VERIFIER_NOT_INDEPENDENT` | You entered this result, so someone else at your lab must check it. |
+| 409 | `LAB_RESULT_SELF_CHECK_REASON_REQUIRED` | You entered this result. Type why you are checking it yourself. |
+| 409 | `LAB_RESULT_SECOND_CHECK_REQUIRED` | A second person must check this result. |
+| 400 | `LAB_RESULT_SELF_CHECK_REASON_INVALID` | The reason must be 10 to 500 characters. |
+| 409 | `LAB_RESULT_SELF_CHECK_NOT_YOURS` | Someone else entered this result; check it normally. |
+| 409 | `LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED` | One-person lab is switched off here. Someone else must release this result, because you entered and checked it. |
+
+Screens: Admin Settings shows One-person lab on or off with who, when and why,
+and changes it with a typed reason. On the Lab screen, when
+`result.status === 'entered_unverified'` and the current revision has
+`enteredByYou`: with `onePersonLab`, a required reason box (10 to 500) and
+`selfCheck: true`; without it, "A second person must check this result." and
+no check button. When `result.status === 'verified_not_released'` and the
+current revision has both `enteredByYou` and `checkedBySamePerson`: with
+`onePersonLab`, the release button as before; without it, the table's words
+for `LAB_RESULT_SECOND_PERSON_RELEASE_REQUIRED` and no release button. There
+is no separate field for it: whoever self-checked a version also entered it,
+so these three say it. The switch can change after the read, and someone else
+may have released the version since, so the screen handles the 409 too and,
+after any release that was refused or failed, reads the result again before it
+offers the release button. Where Admin Settings switches it off, say that
+results already checked by the person who entered them, and not released, then
+need someone else to release them, and that clinicians keep reading the
+earlier value of a result until its correction is released, so waiting
+corrections are released first. Result history shows "Checked by the same
+person" (and the reason for Lab staff) where `checkedBySamePerson`.
+
+Audit: `identity.facility.one-person-lab.on` / `.off` (database),
+`api.identity.facility-settings.read` and
+`api.identity.facility.one-person-lab.change` (Identity API request rows),
+and `lab.result.verify` with `details.selfCheck` and, for a self-check,
+`details.onePersonSettingId`. No log carries the reason or patient data; the
+Lab API logs only the SQLSTATE of a mapped refusal. The outbox event
+`LabResultVerified` is unchanged. In the patient's own Activity a self-check
+shows as any check does.
+
+Order: 0181 and 0182, then the Lab API (it sends `self_check` and calls
+`lab.one_person_lab_enabled()`; the same image calls 0182's functions), then
+the Identity API. The health website's side is already on health main: the
+switch, the self-check step and the same-scientist mark (health#147) came in
+with website batch 4 (health#149, 4 November 2026), and the released-results
+line (health#157) with bdaf4f5b (website release D, health#322); both PRs
+were closed on 2 December 2026. After release only its copy and registry
+updates and the 0111 -> 0181 renames follow. Today's images run unchanged
+on 0181. Until the new Identity API is live nobody can switch (Demo
+Laboratory reads on, on Amazon RDS).
+
+A known limit: a check by the person who entered the version, made while a
+switch-on is still in progress, can read the switch as off. It then gets
+0077's refusal without the DETAIL, or `LAB_RESULT_SECOND_CHECK_REQUIRED` for
+a self-check, and is answered as in a two-person lab; sent again after the
+switch-on commits, it sees the switch on. This is the safe side and is
+accepted (the clinical owner's call of 1 December 2026). At a facility's
+first switch-on (every facility's first, QA Hospital's in the acceptance
+included) the setter inserts the facility's current row, so there is nothing
+to wait on: any check made while it is open, the Lab API's included, reads
+off at once (the race checks' case 6). At a facility switched before, a
+check waits on the facility's current row: a READ COMMITTED check reads off
+when the switch-on commits (case 4), while the Lab API, which checks under
+SERIALIZABLE, fails 40001 then and retries, and the retry sees the switch on
+(case 5), so the API answers as the switch then stands.
+
+Undo: switch One-person lab off with the setter (a facility administrator,
+through the new Identity API). The tables, rows and columns stay, and every
+image still reads self-checked versions; a Lab API rollback with the switch
+on answers a same-person check with today's 409, never a 500. From the
+switch-off a version that was self-checked and not released needs someone
+else to release it; released ones stay released. That includes a value whose
+correction waits: clinicians go on reading it, though it is known to be
+wrong, until someone else releases the correction. So waiting corrections are
+released first of all, before the switch-off. A place with nobody else
+releases everything it means to release before it switches off, or switches
+on again. Today's Lab API does not know the release's refusal: rolled back
+to it with the switch off, it answers that one release 500 and releases
+nothing, and a second person's release works. The setter has no route until
+the new Identity API's image is live; in that window today's Lab API answers
+409 with the switch on, so no undo is needed. If one is, it is an
+owner-signed call. 0181 has no down migration.
+
+Joined patient records (0175): a self-check is about who entered the version
+and what the facility's switch says, never about which patient record the
+item names. A facility's own lab goes on finishing the work it holds on a
+record that was merged (0175, Q10), and that includes a self-check there.
+
+Proof: the suites `services/ehr-api/database/tests/lab-one-person-check.integration.sql`
+and `services/ehr-api/test/database/lab-one-person-demo.integration.sql` (its
+section 6 runs the flow at QA Hospital with the QA logins, as the owner's rule
+of 2 December 2026 asks: the QA Facility Admin switches it on, the QA Lab
+Scientist self-checks with a reason, the QA Clinician sees "checked by the
+same person", the switch goes off again, and a version self-checked before
+that is no longer the QA Lab Scientist's to release); the two-session checks `services/ehr-api/scripts/lab-one-person-race-checks.mjs`;
+the services' specs (lab-api `lab-result-checks`, `lab-executions.service`,
+`lab-released-results`, `lab-verify-body.http`, `execution.dto`, `problem`,
+`health.controller`, `database.service`; identity-api
+`facility-settings.service`, `facility-settings.http`); and
+`services/ehr-api/scripts/verify-own-facility-work-runtime.mjs`, which runs
+the flow above through identity-api and lab-api booted from their own code as
+their runtime roles (two-person refusals, the switch on with its audit row, a
+repeat 409, the lab scientist 403, the DETAIL's 409, a short reason's 400,
+the self-check recorded and audited with the setting, the doctor's released
+view, the switch off, the self-checked correction refused to its author, what
+the doctor reads while it waits, and a second lab scientist's release) and
+checks lab-api's readiness.
+
+## 0182. "Discussed with the patient" (owner decisions Q24, Q28 and Q31; migration 0182; not live until signed)
+
+Owner decisions Q24 (4 November 2026, "yes": Lab results reach the patient
+chat only from finished visits, and the server side of the "Discussed with
+the patient" mark), Q28 ("keep": the sensitive lists stay as decided) and
+Q31 (TB results stay visible and off the sensitive list). Built to the
+clinical owner's design note on hid-system#258 (27 November 2026,
+comment 7214807340), the backend reviewer's reviews of it, and the addendum of 1 December
+2026 (7311399070) that takes the backend reviewer's should-fix (7223557280): a withdrawal
+the owner-signed undo writes names no member. A port of #177's 0107 and its
+services. It was booked as 0179, took 0180 on 28 December 2026, when it was
+joined with the one-person lab check, and 0182 on 30 December 2026. Nothing here is live until the
+owner signs the declaration that names both files. The database is 0182's header and `docs/MIGRATION_RUNBOOK.md`
+("Before 0182"); this section is the services.
+
+Release order: in one release with 0181, after 0178, 0179 and 0180.
+It depends on ID-8b's consent gate (0175) and applies with that gate only
+("Joined patient records", below). 0181 and 0182, then lab-api
+(its patient query joins 0182's gate: before 0182 is applied that query
+fails and the patient chat treats Lab as unavailable; its three routes call
+0182's commands), then ehr-api, then identity-api (0181's switch), then the
+health website (health#366, after health#157). An older lab-api never calls 0182's functions, and its patient
+query reads as before.
+That is how they depend on each other; the release starts the services'
+rollouts together, so for some minutes any of them may be ahead of another,
+and after a failed release the old images come back. A new ehr-api shows no
+sensitive or critical result, and no correction, that an older lab-api
+sends it, and an older ehr-api is sent only what a new lab-api lets through;
+the finished-visit rule holds from when lab-api is new.
+
+### A patient's own request that outlives its permission
+
+Identity gives each authorization of a patient's own request up to 30 s; a
+chat turn asks for a new one before each of its steps. ehr-api and lab-api ask
+the database once more at the end of each patient transaction whether that
+time and the session still hold. If not, the transaction is rolled back:
+nothing it read is sent and nothing is saved.
+
+- 503 `PATIENT_TIME_LIMIT_REACHED` when the time has run out. Behind the
+  gateway only `POST /ehr/me/chat` can bring this code: on the other routes
+  the gateway's own 30 s end first, and the answer is 503
+  `UPSTREAM_UNAVAILABLE`. Show both as "can't be shown right now", never as an
+  empty or a shorter list. Asking again is safe.
+- 401 `AUTHENTICATION_REQUIRED` when the session ended, or was renewed
+  meanwhile (a renewal ends the old session): the same 401 that the ehr-api
+  and lab-api guards give an ended session.
+- A statement of the route's own may notice the end first, in the moment
+  before it runs, and then the route's own refusal is the answer: 403
+  `PATIENT_SESSION_REQUIRED` (orders, appointments), 403
+  `PATIENT_ACCESS_DENIED` (saving health details, a chat question), 404
+  `ATTACHMENT_NOT_FOUND` (a document's download), 503
+  `PATIENT_CHAT_UNAVAILABLE` (a chat question) or 500 `INTERNAL_ERROR` (the
+  chat's history). Nothing is sent or saved then either. Asking again gives
+  the 401.
+- When Lab is the slow one, the chat answers as in "What the patient chat
+  gets".
+
+### What the patient chat gets
+
+- A Lab result only from a finished visit: its encounter completed and not an
+  Imported paper records visit (0113; every one, signed or not), its lab
+  request active, on hold or completed, and the route it came through (if
+  any) not ended `wrong_patient` or `entered_in_error`. A result from an
+  open, cancelled or wrong-patient visit stays out. The staff chat keeps
+  every released result, as today.
+- A gated result only while a clinician's mark is active on its last
+  released version. A version is held when it is a sensitive test or a
+  critical result (`recordedFlag` `critical_candidate`), and a result is
+  gated when its last released version, or any version released before it,
+  was held. A test is sensitive by the services' list, by name or by a
+  listed LOINC code (ehr-api also reads the code against the names), and, since #426
+  (staging `0e506f02`), by the result's own text (the value's text, the
+  unit, the reference range read without the pregnancy words, or the
+  specimen type matching the list) or by having no code. The clinical owner's call of 8
+  December 2026 (#258): a result #426 holds back is released by a mark,
+  the same as a result with a sensitive name, and by nothing else; while
+  it is not marked it stays out exactly as #426 leaves it out. A mark
+  changes only whether a gated result is read, never which results are
+  gated: the lists are unchanged.
+- A corrected result keeps its hold (0182's D-B and D-E). A mark is on one
+  version, so a new released version of a gated result needs a new mark,
+  even when that version is itself neither sensitive nor critical. A version
+  that was never released does not count; one released and entered in error
+  since does. lab-api's patient query reads the earlier released versions in
+  the patient's own session, by the result's key.
+- A test ordered by its name only (0166) is gated whatever its name: it
+  has no code (#426). 0182's suite uses "Retroviral screening" as its
+  gated name-only result. lab-api's `discussion-suite-fixtures.spec.ts`
+  checks every fixture the suite calls sensitive against three gates:
+  lab-api's `isGatedLabResult`, the patient query's SQL pattern and
+  ehr-api's `isSensitiveTest`. It also checks that every other fixture is
+  ordinary by name and code (the clinical owner's call S1), and that the suite's
+  name-only "Full blood count", ordinary by name, is gated by its missing
+  code. 0165's list (#347) is in this tree since release J, so "R.V.S."
+  and other dotted initialisms are gated by name.
+  `LAB_REQUEST_NAME_ONLY_ENABLED` stays off until the clinical owner's conditions on #258
+  are met.
+- The two services read a test's code alike since #347 (0165) is in this
+  tree (the clinical owner's call S3): neither reads a facility test's UUID code
+  (`HID-FACILITY`) as a test name. The same spec holds the two services to
+  this.
+- The answer that cites a result ends with "Talk to your doctor about what
+  this result means." (the server adds it, once). A later records answer in
+  the same conversation keeps the lines that earlier answers carried or
+  that their cited sources owe, each once, in the fixed order.
+- Sensitive test requests, test requests with no code (#426), diagnoses
+  and medicines stay out of the patient chat outright: a mark is on a Lab
+  result version only.
+- lab-api tells ehr-api whether the result is marked in an internal field,
+  `_discussed`; ehr-api lets a gated result through only when it is `true`
+  and strips the field before the model, the search index, saved history or
+  the source viewer sees it. A second one, `_earlierHeld`, says whether an
+  earlier released version was held by its own text or flag, which ehr-api
+  cannot see; it is judged and stripped in the same way. An older lab-api
+  sends neither, so a gated result stays out, and so does every correction.
+  Do not roll lab-api back past this release; ask the owner first.
+- lab-api gates each candidate result of the patient's page in the database.
+  Measured on 29 December 2026 (0182's header, "LAB-API'S PAGES"), page 1 takes
+  0.4 to 1.1 s at 215 results, 1.0 to 1.5 s at 615 and 1.3 to 3.1 s at 2,015,
+  less than before 0182 in every case. Should a page ever take longer than
+  ehr-api's 10 s Lab call allows, or Lab be down, ehr-api treats Lab as
+  unavailable. That fails safe (nothing is shown too early) but is more than
+  "no Lab result": ehr-api's patient chat history
+  (`PatientChatHistoryService.readCurrent`) answers 503
+  `CHAT_HISTORY_SOURCE_UNAVAILABLE` if any of the last 10 exchanges of the past
+  30 days is bound to a `lab_result`. Every chat turn reads that history first,
+  and so does the history view, so both fail for that patient until those
+  exchanges age out, the patient clears the chat or Lab answers again. Without
+  Lab-bound history, each turn still waits up to 10 s on each evidence read
+  that asks Lab, and answers without Lab results. A lab-api image running ahead
+  of 0182 has the same effect. The optional ehr-api change that hides Lab-bound
+  exchanges while Lab is unavailable, instead of refusing, is a lane D
+  follow-up.
+
+### Joined patient records (0175)
+
+While a record is merged into another (a live link; "Own lab and pharmacy
+work", ID-8b), a held result on either record is held in the same way, and
+the kept record's doctor finds and marks both (0182's header, D-C; the
+suite's section E). This replaces the rule of 5 December 2026, under which
+nobody could mark a merged record's result.
+
+- The list asked for by the kept record's id also has this facility's results
+  on the merged record, each with `fromMergedRecord` `true`. The merged
+  record's id is in no answer.
+- Mark and withdraw take such a result by the kept record's id too, on the
+  kept record's direct-care write grant; a deny directive on either record
+  refuses. The event is kept on the result's own record and names the link.
+- By the merged record's own id, the list answers as every read of a merged
+  record does (on the kept record's grant), and mark and withdraw answer 403
+  `PATIENT_ACCESS_DENIED`. Its rows are that record's own (`fromMergedRecord`
+  `false`), and `visibleToPatient` is `false` for each.
+- The patient sees no more than before: the patient's own chat and portal
+  read their own record only (Q3), so a merged record's result, held or not,
+  marked or not, is not in the kept record's chat, and `visibleToPatient` is
+  always `false` for it. A merged record has no sign-in of its own.
+- When 0175's undo separates the two records, every mark made through the
+  link is withdrawn in the same transaction by Health ID (a system row; its
+  words are under `discussion`, below), with one ids-only audit row each. The
+  kept record's doctor then no longer sees the other record's results: the
+  list leaves them out, and a mark or a withdrawal answers 404
+  `RESULT_NOT_FOUND`, a repeated request included. Marks made on the other
+  record's own chart before the merge stay, and so do marks on the kept
+  record's own results. Withdrawals made through the link stay (the safe
+  direction). So a mark made on the other record's own chart, then withdrawn
+  and made again through the link, is withdrawn by the undo and the first one
+  does not come back. By the clinical lead's answer of 28 December 2026 this
+  is as wanted: a clinician of that record has to mark the result again.
+
+### Routes (lab-api; browser routes through the gateway)
+
+Staff only, at a facility (`X-Facility-Id`), with `X-Purpose-Of-Use:
+direct-care` (any other purpose, emergency included, answers 400
+`PURPOSE_OF_USE_REQUIRED`), never an internal caller. Each answer is sent
+with `Cache-Control: no-store`. The types are `@hid/api-client`'s
+(`LabResultDiscussionListQuery`, `LabResultDiscussionList`,
+`LabResultDiscussionRecorded`, `LabResultDiscussionWithdrawn`).
+
+`GET /api/v1/lab/patients/:patientId/result-discussions?cursor=&limit=`
+needs `lab.result.released.read` and a direct-care read grant for the
+patient. It lists the patient's gated results this facility can see (its
+own, and those reported back through routes it ordered), each at its last
+released version that is not entered in error, newest released first. A
+correction of a result that was held is one of them, whatever it says
+itself (`gate.earlierVersion`), or nobody could release it to the patient.
+The list comes one page at a time, paged as `GET /api/v1/lab/imports` is (the clinical owner's
+call S2):
+
+- `cursor`: the previous page's `nextCursor` (a v4 UUID; treat it as
+  opaque). It names the release, or for a routed result the released
+  report, that the previous page's last row showed. Omit it for the first
+  page. A cursor that is not a release of this patient, or of a record merged
+  into this patient's that the list shows, at this facility, or a released
+  report of a route it ordered for this patient, gives an empty last page.
+- `limit`: the most results a page returns, 1-100, 50 when omitted, written
+  in plain digits.
+- A page reads at most 200 of the patient's results after the cursor, in
+  one call of `lab.list_result_discussions(patient, cursor, 201)` (the
+  201st row only says more follow). The function takes a limit of 1-201,
+  what lab-api asks for, and refuses any other (22023, which lab-api would
+  answer 400 `RESULT_DISCUSSION_INVALID`). It returns the gated ones among
+  them, up to `limit`. A page can hold fewer than `limit` results, or none,
+  while `nextCursor` is set: follow `nextCursor` until it is `null`.
+- A page that takes longer than lab-api's 15 s statement timeout answers 503
+  `LAB_SERVICE_UNAVAILABLE`. No history measured comes near it (2,015 results:
+  3.1 to 4.8 s for the first page). The screen then says that it can't show
+  these results right now, never that there are none; what is held back stays
+  held back.
+- `nextCursor` is the release of the last result returned when more gated
+  results followed within the 200 read; otherwise it is the release of the
+  200th result read when the list goes on; otherwise it is `null`.
+- Pages are keyed on something that never changes, as `GET
+  /api/v1/lab/imports` pages on `received_at`: the next page goes on from
+  the cursor's release time and result id. A release or a report is never
+  changed, so a correction released or a routed report entered in error
+  between two pages neither repeats a row nor skips one. A correction
+  released while a clinician pages moves its result to the top of the list:
+  it is not on a later page of that walk, and the next first page shows it
+  first (as a new import is on the next load of the imports list).
+
+```json
+{ "results": [ {
+    "resultId": "uuid", "resultVersion": 2,
+    "test": { "codeSystem": "http://loinc.org", "code": "75622-1", "name": "HIV 1+2 Ab/Ag" },
+    "releasedAt": "2026-11-01T08:00:00.000Z",
+    "gate": { "sensitive": true, "critical": false, "earlierVersion": false },
+    "finishedVisit": true,
+    "discussion": { "state": "discussed", "eventNo": 1, "at": "2026-11-02T08:00:00.000Z",
+      "actorKind": "staff", "byMembershipId": "uuid", "bySystem": null, "reasonCode": null },
+    "fromMergedRecord": false,
+    "visibleToPatient": true } ],
+  "nextCursor": null }
+```
+
+- `test`: a test ordered by its name only (0166) has both codes `null`, and
+  is gated whatever its name (`gate.sensitive` `true`: it has no code,
+  #426). A facility's own test (0165: code system `HID-FACILITY` and the
+  item's UUID) is gated by its name only; its UUID is never read as a test
+  name.
+- `gate` says what holds the result back until it is marked; at least one of
+  the three is `true`. `sensitive` and `critical` are the version shown
+  (`resultVersion`). `earlierVersion` is `true` when a version released
+  before it was held, for any reason, entered in error since or not; when it
+  is the only one, the version shown is itself ordinary and the screen says
+  "An earlier version of this result was held back. Mark this one only after
+  you have discussed the correction." It is `false` when nothing was released
+  before. A test's name and codes and the specimen are the same for every
+  version of a result, so when one of these is the reason, a correction has
+  both `sensitive` and `earlierVersion`.
+- The list's gate reads the test (name and codes) and the flag that
+  `lab.list_result_discussions` returns, and the result's own text as the
+  patient's gate reads it (#426; the clinical owner's call 1 on the review
+  of #404's merge with #426, 8 Dec 2026): a result whose value's text, unit
+  or specimen names a sensitive test, or whose reference range does (read
+  without the pregnancy words), is listed with `gate.sensitive` `true`
+  whatever its test's name. lab-api reads the facility's own results' text
+  in one more statement for the page, under the clinician's own read grant.
+  For a result reported back through an order route,
+  `lab.list_result_discussions` returns the value's text, the unit and the
+  reference range as they were reported back, of the version shown and of
+  each version reported back before it, and lab-api judges them by the same
+  patterns (`gate.sensitive`, `gate.earlierVersion`). The answer carries the
+  gate only: the text is in no answer, log or audit row.
+- One limit: a route does not report the specimen's type back. A routed
+  result held by its specimen alone (a dried blood spot), and each
+  correction of it, is held from the patient and is not in the ordering
+  facility's list. At the performing facility it is a local result, offered
+  only to a member there who holds `lab.result.released.read` and an active
+  direct-care `read_records` grant for the patient. Route access alone does
+  not open the list (403 `PATIENT_ACCESS_DENIED`), so where nobody there
+  holds such a grant the result is offered to nobody. The ordering doctor
+  still sees the result on the order's screen and can speak with the
+  patient about it from there. A mark sent from the ordering facility by
+  its id and version releases it like any other, but no screen sends one.
+- Another limit: a route reports a version entered in error only if it
+  reported that version released. When a routed result's correction is entered
+  in error before it is released, the ordering facility is not told: its list
+  and its marks still answer "discussed" and `visibleToPatient` `true`, while
+  the patient's chat no longer uses the result. The performing facility
+  answers 409 `RESULT_ENTERED_IN_ERROR` and lists no such row. The patient is
+  shown nothing more. No command does this today: a wrong-patient report,
+  which voids an unreleased version too, reports every released version of the
+  route in error itself. A later command that enters an unreleased version in
+  error must report it back through the route.
+- `critical` is the flag the laboratory person picked when they recorded the
+  result (`abnormalFlag` `critical_candidate`). Nothing compares the value
+  with a limit, so a critical value recorded with another flag is not held
+  for being critical, and does not hold a correction.
+- `discussion`: the latest event on that version, or `null` when there is
+  none. A clinician's (`actorKind` `staff`) names the member who wrote it in
+  `byMembershipId`. One written by Health ID (`actorKind` `system`) names no
+  member (`byMembershipId` `null`), is always a withdrawal with `reasonCode`
+  `other`, and carries its own words in `bySystem`: "Withdrawn by Health ID:
+  the two joined patient records were separated again" (the undo of a merge)
+  or "Withdrawn by the owner-signed undo of 0182". The screen branches on
+  `actorKind`, never on the words, and says of a `system` row "Mark withdrawn
+  on (date) by Health ID, not by a clinician. Mark it again only if it was
+  discussed with the patient."; it may show `bySystem` beside it, as given.
+  A clinician's withdrawal reason text is never returned.
+- `finishedVisit`: `true` or `false` for a test this facility ordered (its own
+  result, or one reported back through a route it ordered). `null` for this
+  facility's own result of a test another facility ordered from it: that
+  facility holds the visit, and it is not known here. Never show `null` as an
+  unfinished visit. Once that order's route has ended as wrong patient or
+  entered in error, it is `false` here too: the patient's chat never uses such
+  a result.
+- `fromMergedRecord`: the result is on a record merged into this patient's.
+- `visibleToPatient`: the visit is finished, a mark on this version is active
+  and the result is on the patient's own record (not a merged one, whichever
+  id the list was asked for by). `null` when such a mark is active and
+  `finishedVisit` is `null`: the patient's chat may use the result, which
+  can't be checked here. Without an active mark (never marked, or withdrawn)
+  and on a merged record it is `false`, whatever `finishedVisit` says. Never
+  show `null` as "the chat doesn't use this result". The ordering facility's
+  list says `true` or `false` for the same result, except a result held by its
+  specimen alone, which that list leaves out (the limit above). A result from
+  an unfinished visit may be marked, but it stays out of the patient chat. While the
+  laboratory has a correction that is not released yet, the patient's chat
+  shows "The lab is correcting this result." in place of the value, and
+  `visibleToPatient` can still be `true`.
+
+`POST /api/v1/lab/patients/:patientId/results/:resultId/discussion` needs
+`lab.result.discuss` (roles doctor and clinician; 0182, D-A), a direct-care
+write grant for the patient (never break-glass) and an `Idempotency-Key`
+(16-128 URL-safe characters). Body `{ "resultVersion": 2 }`, the released
+version the clinician discussed. 201:
+
+```json
+{ "resultId": "uuid", "resultVersion": 2, "state": "discussed", "eventNo": 1,
+  "discussedAt": "2026-11-02T08:00:00.000Z", "fromMergedRecord": false,
+  "visibleToPatient": true, "replayed": false }
+```
+
+The same key and body, or a mark of a version already marked, answers the
+existing mark with `replayed` true. `visibleToPatient` is as in the list:
+`null` at the facility that performed a test another facility ordered, unless
+that order's route has ended as wrong patient or entered in error (`false`).
+Once that version or a later one was entered in error, both are refused as a
+first mark is (409 `RESULT_ENTERED_IN_ERROR`): no answer says that the
+patient's chat can use a result that was entered in error, but for the
+unreleased correction of a routed result (the limit above).
+
+`POST /api/v1/lab/patients/:patientId/results/:resultId/discussion/withdrawal`
+needs the same. Body `{ "resultVersion": 2, "reasonCode": "not_yet_discussed",
+"reason": "..." }`: `reasonCode` one of `marked_in_error`,
+`not_yet_discussed`, `wrong_patient`, `other`; `reason` 8-500 characters
+(the clinical owner's call S4):
+- characters are code points, as 0182 counts them with `length()`, so a
+  character outside the Basic Multilingual Plane counts once and a
+  character with a variation selector counts as its two code points;
+- at least 8 once the spaces at either end are taken off, and at most 500
+  as sent, the request check `execution.dto.ts` uses for a reason
+  (`MinTrimmedLength`, `MaxLength`);
+- lab-api counts the trimmed text's code points again and sends that text.
+
+The reason is stored only in Lab's event table: it never goes
+into an audit row, a log, an error or an answer (its code does). 200:
+
+```json
+{ "resultId": "uuid", "resultVersion": 2, "state": "withdrawn", "eventNo": 2,
+  "withdrawnAt": "2026-11-04T10:00:00.000Z", "fromMergedRecord": false,
+  "visibleToPatient": false, "replayed": false }
+```
+
+Withdrawing needs no currency check (the safe direction), so `resultVersion`
+may be older than the last released version:
+- `visibleToPatient` `false` is about that version only, never about the
+  result. A newer released version that is marked itself stays in the patient's
+  chat, whatever reason the older one was withdrawn for, until its own mark is
+  withdrawn. So the screen loads the list again after every withdrawal, first
+  sent or repeated, and shows what the list says of the result.
+- A result that was never held back needs no mark. Withdrawing one made on it
+  does not hide it. No list offers such a result.
+- A repeated withdrawal answers its event also after the version was entered in
+  error: that version is withdrawn and held back, as the answer says.
+
+### Errors
+
+Each refusal is an `application/problem+json` body. `code` and `detail`
+are given below exactly as lab-api sends them (the clinical owner's call S5). A 5xx
+always carries the detail "The service could not complete the request.",
+whatever the cause. The checks run in this order: the security guard
+(401, `FACILITY_ACCESS_DENIED`, `PERMISSION_DENIED`), the path and body or
+query checks (`BAD_REQUEST`, `VALIDATION_FAILED`), the key, the purpose,
+then the database.
+
+| Status | Code | Detail | When |
+|---|---|---|---|
+| 400 | `BAD_REQUEST` | Validation failed (uuid v 4 is expected) | `patientId` or `resultId` in the path is not a v4 UUID |
+| 400 | `VALIDATION_FAILED` | One or more request fields are invalid. | a body or list query outside the shapes above, or an unknown field (`errors` names each field and its messages). This includes a `reason` with fewer than 8 characters once trimmed or more than 500 as sent, or with a NUL character, a `resultVersion` above 9007199254740991 (the largest integer JavaScript holds exactly), and a `cursor` or `limit` outside its shape |
+| 400 | `IDEMPOTENCY_KEY_REQUIRED` | Idempotency-Key must contain 16 to 128 URL-safe characters | a mark or withdrawal without a valid key |
+| 400 | `PURPOSE_OF_USE_REQUIRED` | Direct care is required | the purpose is not `direct-care` |
+| 400 | `RESULT_DISCUSSION_INVALID` | A reason of 8 to 500 characters is required | lab-api's own count of the trimmed reason's code points is outside 8-500 where the request check counted fewer (a character with a variation selector) |
+| 400 | `RESULT_DISCUSSION_INVALID` | The request is invalid | a request the database finds invalid (SQLSTATE 22023) |
+| 401 | `AUTHENTICATION_REQUIRED` | Valid Identity authentication is required by the Lab service | no bearer token and no session cookie. When Identity refuses the token or cookie, its status, code and words are passed on |
+| 403 | `FACILITY_ACCESS_DENIED` | Identity did not authorize the actor at this facility | no `X-Facility-Id`, or the actor has no membership at it. A patient session has none, so it is refused here |
+| 403 | `PERMISSION_DENIED` | Required Lab permission is missing | no `lab.result.discuss` at the facility (`lab.result.released.read` to list), whether the guard or the database finds it missing. Before 0182 is applied no role holds `lab.result.discuss`, so the guard answers this to every mark and withdrawal |
+| 403 | `PATIENT_ACCESS_DENIED` | Patient access is not authorized | no direct-care write grant (read grant to list) for the patient, including a v4 id that is no patient (the same answer, so it does not say whether a patient exists); also a mark or a withdrawal asked for by the id of a record merged into another, whoever asks |
+| 404 | `RESULT_NOT_FOUND` | The result was not found | no such result for this patient that this facility can see (a formerly joined record's result, once the merge is undone, included). A withdrawal of a version that was never released (or, for a routed result, never reported back released) also answers this: no mark can be on it |
+| 409 | `RESULT_VERSION_CHANGED` | The result has a newer version; reload it | a mark of a version older than the last released one (for a routed result, the last reported one): reload |
+| 409 | `RESULT_NOT_RELEASED` | This version of the result is not released | a mark of a version newer than the last released one, including a routed result's version newer than the last one reported back |
+| 409 | `RESULT_ENTERED_IN_ERROR` | This result was entered in error | a mark, sent first or repeated with the same key, once that version or a later one was entered in error (for a routed result, reported back so). It is asked before the version, so a version older or newer than the last released one answers this too. A repeated withdrawal still answers its event then |
+| 409 | `RESULT_NOT_DISCUSSED` | This result is not marked as discussed | a withdrawal with no active mark on that version |
+| 409 | `RESULT_DISCUSSION_CHANGED` | The mark on this result was changed after this request; reload it | a repeated request whose event is no longer the version's current state, or a repeated mark whose version a later released version (for a routed result, one reported back) has replaced |
+| 409 | `IDEMPOTENCY_KEY_REUSED` | The Idempotency-Key was used for another request | the key was used for another request |
+| 503 | `IDENTITY_SERVICE_UNAVAILABLE` | The service could not complete the request. | Identity could not be reached |
+| 503 | `LAB_SERVICE_UNAVAILABLE` | The service could not complete the request. | anything else; the database's text is never sent. The list answers this when a page takes longer than 15 s: nothing can then be marked from the screen for that patient. Before 0182 is applied, the list answers this too (its function is not there); a mark or a withdrawal is refused earlier, by the guard's 403 `PERMISSION_DENIED` |
+
+### Audit
+
+Every call that reaches the database writes one ids-only row from lab-api
+(`lab.result.discussion.list`, `.record` or `.withdraw`; `sourceSystem`
+`lab-api`): in its transaction on success (the version, event number,
+replay, finished visit (`null` where it is not known) or reason code; for a
+list page, the results
+returned and read, the limit and whether a next page follows; for a merged
+record's results also `viaMerge` `true` with the record's id,
+`recordPatientId`, or for a list `sourcePatientIds`: the row's patient is the
+one asked for), and after the rollback on a refusal (`outcome` `denied` for a 403, else `failure`,
+with the code and status; for a list page, also the limit and whether a
+cursor was given). Every call that passes lab-api's guard also gets the
+request interceptor's row, stored with the interceptor's `api.` prefix
+(`api.lab.result.discussion.list.request`, `api.lab.result.discussion.record.request`
+or `api.lab.result.discussion.withdraw.request`), with no body; a refusal
+after the guard and before the database (the purpose, the key, the body, a
+path id, the reason's length) is in that row only. A row names the patient
+only when the path's id is one: a refusal for a v4 id that is no patient is
+written with no `patientId` and the id in `details.requestedPatientId`
+(lab-api's row and the interceptor's alike; audit.events refuses a
+`patientId` that is no patient), and the interceptor's row leaves out a
+path id that is not a UUID. So an unknown id answers 403
+`PATIENT_ACCESS_DENIED` and a malformed one 400 `BAD_REQUEST`, each with
+its rows, never 503. A withdrawal by 0175's undo has one row from the
+database, `lab.result.discussion.withdraw` with `provenance` `system` and
+`sourceSystem` `identity-api`, naming no member. The guard runs before
+the interceptor; its refusals (401 `AUTHENTICATION_REQUIRED`, 403
+`FACILITY_ACCESS_DENIED`, and the guard's 403 `PERMISSION_DENIED`, which
+before 0182 is applied is every mark and withdrawal) write the row lab-api
+writes for every refusal of its guard, `auth.refusal.<action>` (for example
+`auth.refusal.lab.result.discussion.record.request`), within its rate limits. The event
+table is the clinical record of every mark and withdrawal.
+
+The patient's own Activity shows none of these yet: a list, a mark and a
+withdrawal, by a clinician or by Health ID, are in the audit trail only
+(`identity.patient_self_access_log`, 0175, picks the actions it shows by
+name). A migration in a later release adds them with their words.
+
+Two sessions that meet (a mark or a withdrawal and the undo of a merge):
+`services/ehr-api/scripts/lab-result-discussion-race-checks.mjs`.
+
+### Undo
+
+Owner-signed, by hand (0182's header): every active mark is withdrawn first,
+each by a system row naming no member, with one system audit row per
+withdrawal; then the two role rows go. lab-api and ehr-api can stay: with no
+active mark, every gated result is hidden, and the finished-visit gate holds.
+The list then shows each such withdrawal as Health ID's, with the undo's
+words.

@@ -545,8 +545,11 @@ do $$ begin
           and resource_id = current_setting('hid.test.member_2')) <> 3
      or exists (select 1 from identity.staff_licence_attestations where attested_person_name <> 'Dele Doctor'
                  and membership_id = current_setting('hid.test.member_2')::uuid)
+     -- An id is random and can hold the digits of a licence number: every UUID is taken out, whatever key holds it,
+     -- and the rest is read.
      or exists (select 1 from audit.events where action like 'identity.facility-staff.%'
-                 and details::text ~ 'manage-people|Dele|Ngozi|7007|2002|RN/') then
+                 and regexp_replace(details::text, '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', '', 'gi')
+                     ~ 'manage-people|Dele|Ngozi|7007|2002|RN/') then
     raise exception 'The role changes left the wrong state';
   end if;
 end $$;
