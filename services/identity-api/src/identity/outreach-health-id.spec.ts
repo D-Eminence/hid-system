@@ -55,6 +55,7 @@ describe('OutreachHealthIdService (0119)', () => {
   let startResult: () => unknown;
   let confirmResult: (parameters: unknown[]) => unknown;
   let createResult: (parameters: unknown[]) => unknown;
+  let under18Result: (parameters: unknown[]) => unknown;
   let rateBlocked: boolean;
   const blockedBuckets = new Set<string>();
   const queries: { sql: string; parameters: unknown[]; system: boolean }[] = [];
@@ -65,7 +66,7 @@ describe('OutreachHealthIdService (0119)', () => {
     return {
       query: jest.fn(async (sql: string, parameters: unknown[] = []) => {
         queries.push({ sql, parameters, system });
-        if (sql.includes('outreach_health_id_registration(')) return { rows: [registration] };
+        if (sql.includes('outreach_health_id_registration(')) return { rows: [{ ...registration }] };
         if (sql.includes('outreach_health_id_open_challenge(')) return { rows: open ? [open] : [] };
         if (sql.includes('outreach_health_id_start(')) {
           const value = startResult();
@@ -73,6 +74,7 @@ describe('OutreachHealthIdService (0119)', () => {
         }
         if (sql.includes('outreach_health_id_confirm(')) return { rows: [confirmResult(parameters)] };
         if (sql.includes('outreach_health_id_create_unclaimed(')) return { rows: [createResult(parameters)] };
+        if (sql.includes('outreach_health_id_create_under_18(')) return { rows: [under18Result(parameters)] };
         if (sql.includes('outreach_health_id_delivery_failed(')) return { rows: [] };
         if (sql.includes('patient_contact_lookup_ready')) return { rows: [{ ready: true }] };
         if (sql.includes('public_patient_contact_already_bound')) {
@@ -120,6 +122,7 @@ describe('OutreachHealthIdService (0119)', () => {
     confirmResult = () => ({ outcome: 'created', hid_code: 'HID-AB2CD3', patient_id: 'p' });
     createResult = (parameters) => ({ hid_code: parameters[1], patient_id: 'p',
       claim_expires_at: new Date('2027-05-12T08:00:00Z') });
+    under18Result = (parameters) => ({ hid_code: parameters[1], patient_id: 'p' });
     notification.deliverOutreachHealthIdCode.mockReset().mockResolvedValue({ outcome: 'accepted' });
     hidCodes.generate.mockReset().mockReturnValue('HID-AB2CD3');
     database.withTransaction.mockClear();
@@ -460,7 +463,7 @@ describe('OutreachHealthIdService (0119)', () => {
       expect(new PatientProfileCrypto().decryptLookupBoundPhone('f'.repeat(64), phoneCiphertext)).toBeUndefined();
       // The same key as 0119's code verifier; labelled, bound to the Health ID, the uppercased code.
       expect(claimHmac).toBe(createHmac('sha256', Buffer.from(OTP_KEY, 'base64'))
-        .update(`outreach-claim-code\u001fv1\u001f${answer.healthId}\u001f${answer.claimCode.toUpperCase()}`).digest('hex'));
+        .update(`outreach-claim-code\u001fv1\u001f${answer.healthId}\u001f${answer.claimCode!.toUpperCase()}`).digest('hex'));
       expect(JSON.stringify(queries.map((q) => q.parameters))).not.toContain(answer.claimCode);
     });
 
@@ -498,16 +501,13 @@ describe('OutreachHealthIdService (0119)', () => {
       expect(queries.some((q) => q.sql.includes('outreach_health_id_create_unclaimed('))).toBe(false);
     });
 
-    it('refuses an existing Health ID with it (never a claim code), an under-18 and an invalid phone', async () => {
+    it('refuses an existing Health ID with it (never a claim code) and an invalid phone', async () => {
       registration.existing_hid_code = 'HID-ZZ9YY8';
       const created = await refusal(service().createUnclaimed({ caseId }, context));
       expect(created).toMatchObject({ code: 'OUTREACH_HEALTH_ID_ALREADY_CREATED', status: 409,
         extensions: { healthId: 'HID-ZZ9YY8' } });
       expect(created.extensions).toEqual({ healthId: 'HID-ZZ9YY8' });
       registration.existing_hid_code = null;
-      registration.age_years = 17;
-      expect((await refusal(service().createUnclaimed({ caseId }, context))).code).toBe('OUTREACH_HEALTH_ID_UNDER_18');
-      registration.age_years = 30;
       registration.phone = '12';
       expect((await refusal(service().createUnclaimed({ caseId }, context))).code).toBe('OUTREACH_HEALTH_ID_PHONE_INVALID');
       expect(queries.some((q) => q.sql.includes('outreach_health_id_create_unclaimed('))).toBe(false);
@@ -532,13 +532,13 @@ describe('OutreachHealthIdService (0119)', () => {
       const answer = await service().createUnclaimed({ caseId }, context);
       expect(answer.healthId).toBe('HID-FREE56');
       expect(hmacs).toHaveLength(3);
-      expect(hmacs[2]).toBe(outreachClaimCodeHmac(Buffer.from(OTP_KEY, 'base64'), 'HID-FREE56', answer.claimCode));
+      expect(hmacs[2]).toBe(outreachClaimCodeHmac(Buffer.from(OTP_KEY, 'base64'), 'HID-FREE56', answer.claimCode!));
     });
 
     it.each([
       ['OUTREACH_REGISTRATION_NOT_FOUND', '42501', 404], ['OUTREACH_REGISTRATION_REDACTED', '55000', 409],
       ['OUTREACH_HEALTH_ID_NOT_AVAILABLE', '42501', 403], ['OUTREACH_ORGANISER_SUSPENDED', '55000', 423],
-      ['OUTREACH_HEALTH_ID_UNDER_18', '22023', 422], ['OUTREACH_HEALTH_ID_PHONE_TAKEN', '23505', 409],
+      ['OUTREACH_HEALTH_ID_PHONE_TAKEN', '23505', 409],
     ])('maps the database refusal %s (%s) to %d', async (message, sqlstate, status) => {
       createResult = () => { throw pgError(message, sqlstate); };
       expect(await refusal(service().createUnclaimed({ caseId }, context))).toMatchObject({ code: message, status });
@@ -559,6 +559,86 @@ describe('OutreachHealthIdService (0119)', () => {
       resetEnvironmentForTests();
       expect((await refusal(service().createUnclaimed({ caseId }, context))).code).toBe('OUTREACH_HEALTH_ID_UNAVAILABLE');
       expect(queries).toHaveLength(0);
+    });
+  });
+
+  describe('createUnclaimed for a person under 18 (0181)', () => {
+    const asked = (name: string) => queries.filter((q) => q.sql.includes(name));
+    beforeEach(() => { registration.age_years = 6; });
+
+    it.each([0, 6, 17])('creates it at %d without a claim code, and never looks at the phone', async (age) => {
+      registration.age_years = age;
+      bound = { [`phone:${createContactLookupHmac('phone', '+2348012345678')}`]: true };
+      await expect(service().createUnclaimed({ caseId }, context)).resolves
+        .toEqual({ healthId: 'HID-AB2CD3', claimCode: null, claimExpiresAt: null });
+      const [call, ...others] = asked('outreach_health_id_create_under_18(');
+      expect(call).toMatchObject({ parameters: [caseId, 'HID-AB2CD3'], system: false });
+      expect(others).toHaveLength(0);
+      expect(asked('already_bound').concat(asked('create_unclaimed('))).toHaveLength(0);
+      expect(JSON.stringify(queries.map((q) => q.parameters))).not.toContain('8012345678');
+      // Counted in the volunteer's hour like any other.
+      expect(asked('insert into auth.otp_rate_limits')).toHaveLength(1);
+    });
+
+    it('is not stopped by a phone that is no number', async () => {
+      registration.phone = '12';
+      await expect(service().createUnclaimed({ caseId }, context)).resolves.toMatchObject({ claimCode: null });
+    });
+
+    it('answers a repeat 409 with the Health ID, and stops at the hourly limit', async () => {
+      registration.existing_hid_code = 'HID-ZZ9YY8';
+      expect(await refusal(service().createUnclaimed({ caseId }, context)))
+        .toMatchObject({ code: 'OUTREACH_HEALTH_ID_ALREADY_CREATED', status: 409, extensions: { healthId: 'HID-ZZ9YY8' } });
+      registration.existing_hid_code = null;
+      rateBlocked = true;
+      expect(await refusal(service().createUnclaimed({ caseId }, context)))
+        .toMatchObject({ code: 'OUTREACH_HEALTH_ID_TOO_MANY_CREATIONS', status: 429 });
+      expect(asked('outreach_health_id_create_under_18(')).toHaveLength(0);
+    });
+
+    it.each([
+      ['OUTREACH_GUARDIAN_REQUIRED', '23514', 422], ['OUTREACH_HEALTH_ID_NAME_INVALID', '23514', 422],
+      ['OUTREACH_REGISTRATION_REDACTED', '55000', 409], ['OUTREACH_HEALTH_ID_ALREADY_CREATED', '23505', 409],
+      ['OUTREACH_ORGANISER_SUSPENDED', '55000', 423],
+    ])('maps the database refusal %s (%s) to %d', async (message, sqlstate, status) => {
+      under18Result = () => { throw pgError(message, sqlstate); };
+      expect(await refusal(service().createUnclaimed({ caseId }, context))).toMatchObject({ code: message, status });
+      expect(asked('outreach_health_id_create_under_18(')).toHaveLength(1);
+    });
+
+    it('draws another Health ID when the generated one is taken', async () => {
+      hidCodes.generate.mockReturnValueOnce('HID-TAKEN2').mockReturnValue('HID-FREE34');
+      under18Result = (parameters) => {
+        if (parameters[1] === 'HID-TAKEN2') throw pgError('duplicate', '23505', { constraint: 'patients_hid_code_ci_uq' });
+        return { hid_code: parameters[1], patient_id: 'p' };
+      };
+      await expect(service().createUnclaimed({ caseId }, context)).resolves.toMatchObject({ healthId: 'HID-FREE34' });
+    });
+
+    it('takes the other way when the age was corrected across 18 after it was read, in both directions', async () => {
+      under18Result = () => { registration.age_years = 30; throw pgError('OUTREACH_HEALTH_ID_NOT_UNDER_18', '23514'); };
+      await expect(service().createUnclaimed({ caseId }, context)).resolves
+        .toMatchObject({ claimCode: expect.stringMatching(/^[A-HJKMNP-Z2-9]{8}$/) });
+      under18Result = (parameters) => ({ hid_code: parameters[1], patient_id: 'p' });
+      createResult = () => { registration.age_years = 17; throw pgError('OUTREACH_HEALTH_ID_UNDER_18', '23514'); };
+      await expect(service().createUnclaimed({ caseId }, context)).resolves.toMatchObject({ claimCode: null });
+    });
+
+    it('answers 503 when it is corrected across 18 twice', async () => {
+      under18Result = () => { throw pgError('OUTREACH_HEALTH_ID_NOT_UNDER_18', '23514'); };
+      expect(await refusal(service().createUnclaimed({ caseId }, context)))
+        .toMatchObject({ code: 'OUTREACH_HEALTH_ID_UNAVAILABLE', status: 503 });
+      expect(asked('outreach_health_id_create_under_18(')).toHaveLength(2);
+    });
+
+    it('the way by email goes on refusing', async () => {
+      expect(await refusal(service().start({ caseId, channel: 'email', email: 'ada@example.test' }, context)))
+        .toMatchObject({ code: 'OUTREACH_HEALTH_ID_UNDER_18', status: 422 });
+      open = { challenge_id: 'c', expires_at: new Date(OPEN_UNTIL), verifier_key_version: 'otp-v3',
+        email_ciphertext: Buffer.alloc(40), key_version: 'nin-v2' };
+      expect(await refusal(service().confirm({ caseId, code: '123456' }, context)))
+        .toMatchObject({ code: 'OUTREACH_HEALTH_ID_UNDER_18', status: 422 });
+      expect(notification.deliverOutreachHealthIdCode).not.toHaveBeenCalled();
     });
   });
 

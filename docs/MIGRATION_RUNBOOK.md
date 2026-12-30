@@ -715,3 +715,26 @@ changes no row and writes no audit row.
   runs, reading goes on and saving a registration waits.
 - **It corrects no age by itself.** Ages that were saved wrong stay until somebody who knows the right one enters it.
 - **Undo** (a migration, only if the owner signs it): 0180's header. The corrected ages and their record stay.
+
+## 0181: a Health ID for a person under 18 at an outreach
+
+0181 needs 0180. It adds one table, `identity.outreach_health_id_ages`, four functions and two triggers, and replaces
+three functions whose md5 it checks first: `outreach.validate_registration_age_correction`
+(`14a8b7297b19964d1561019314693096`, 0180's), `identity.outreach_registration_health_ids_for`
+(`e7df2fbf1f685847e7263c307f71dbd1`, 0121's) and `identity.outreach_health_id_counts`
+(`6286747f6d5ddefe8724d0620b446d4e`, 0120's). It changes no row and writes no audit row.
+
+- **Order: 0181, the role bootstrap with this release's `runtime-grants.sql`, outreach-api, identity-api, the website.**
+  The grants file names 0181's functions, so a bootstrap with it fails while 0181 is pending. **outreach-api goes before
+  identity-api** (or with it): the outreach-api of the release before takes an answer without a claim code for a broken
+  one, so for a person under 18 the Health ID would be made and the page would show an error. A second try then shows
+  the Health ID.
+- identity-api before 0181 answers 500 for a person under 18 and works as before for everybody else.
+- Today's services and website work on the new schema. The one difference they see: an age can be corrected to under 18
+  when a Health ID was made without an email.
+- **Lock:** `identity.outreach_registration_health_ids`, `outreach.registration_redactions` and
+  `outreach.registration_age_corrections` in SHARE ROW EXCLUSIVE, tried for 5 seconds without queueing. While the file
+  runs, reading goes on, and making a Health ID at an outreach, correcting an age and removing details wait.
+- **It makes no Health ID by itself.** Children already registered get one when somebody asks for it on their record.
+- **Undo:** first the identity-api of the release before (it refuses everyone under 18), then, if the owner signs it, the
+  one grant 0181's header names. Keep the rest: the Health IDs already made need it.

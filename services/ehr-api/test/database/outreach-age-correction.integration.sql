@@ -256,7 +256,7 @@ select pg_temp.ac_case('3e a child''s age to an adult''s', 'rows 1', 'gv', pg_te
 select pg_temp.ac_case('3f a hospital''s registration without a consent record needs none', 'rows 1', 'hn', pg_temp.correct('ward', 20, 6, 'hn'));
 select pg_temp.ac_case('3g a community health worker''s does', '23514: OUTREACH_GUARDIAN_REQUIRED', 'hc', pg_temp.correct('field', 20, 6, 'hc'));
 select pg_temp.ac_case('3h and is corrected with it', 'rows 1', 'hc', pg_temp.correct('field', 20, 6, 'hc', 'Ngozi Example'));
-select pg_temp.ac_case('3i to under 18 when a Health ID was made', '55000: OUTREACH_AGE_HEALTH_ID_EXISTS', 'gv',
+select pg_temp.ac_case('3i also when a Health ID was made without an email (the others: outreach-health-id-under-18)', 'rows 1', 'gv',
   pg_temp.correct('made', 30, 13, 'gv', 'Ngozi Example', 'age-suite-key-0000005'));
 select pg_temp.ac_case('3j to 18 or over it is corrected', 'rows 1', 'gv', pg_temp.correct('made', 30, 31, 'gv', null, 'age-suite-key-0000005'));
 

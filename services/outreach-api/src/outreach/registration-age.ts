@@ -22,8 +22,8 @@ export function ageCorrectionRefusal(error: unknown): DomainProblem | undefined 
   if (message === 'OUTREACH_REGISTRATION_REDACTED') return ageOfRemovedRegistration();
   if (message === 'OUTREACH_AGE_HEALTH_ID_EXISTS') {
     return new DomainProblem(409, 'OUTREACH_AGE_HEALTH_ID_EXISTS',
-      'This person already has a Health ID, which is only for people of 18 or over. The age was not changed. '
-        + 'Contact Health ID support.');
+      "This person has their own sign-in for their Health ID, so the age can't be changed to under 18 here. "
+        + 'The age was not changed. Contact Health ID support.');
   }
   if (message === 'OUTREACH_GUARDIAN_REQUIRED') {
     return new DomainProblem(422, 'OUTREACH_GUARDIAN_REQUIRED',

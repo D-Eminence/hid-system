@@ -196,7 +196,9 @@ export class OutreachController {
    * one-time claim code (201 { healthId, claimCode, claimExpiresAt,
    * registration }). Body {}. The claim code is answered once: a retry, with
    * the same Idempotency-Key or not, answers 409 OUTREACH_HEALTH_ID_ALREADY_CREATED
-   * with healthId only.
+   * with healthId only. For a person under 18 there is no claim code: both are
+   * null (0181), and 422 OUTREACH_GUARDIAN_REQUIRED without a parent's or
+   * guardian's name.
    */
   @Post(':caseId/health-id/create-unverified')
   @HttpCode(201)

@@ -779,7 +779,8 @@ export class OutreachService {
   /**
    * No contact at all (0120): Identity creates the Health ID with no account
    * and a one-time claim code; 201 { healthId, claimCode, claimExpiresAt,
-   * registration }. The claim code passes through and is never stored,
+   * registration }. For a person under 18 there is no claim code: both are
+   * null (0181). The claim code passes through and is never stored,
    * logged or audited here. A second call finds the Health ID created and
    * Identity answers 409 OUTREACH_HEALTH_ID_ALREADY_CREATED with it only.
    *
@@ -809,7 +810,7 @@ export class OutreachService {
         correlationId: context.correlationId,
         exceptionType: error instanceof Error ? error.constructor.name : 'UnknownException' });
       registration = { ...before, healthId: created.healthId, healthIdCreatedByOutreach: true,
-        healthIdStatus: 'unclaimed' };
+        healthIdStatus: created.claimCode === null ? 'made' : 'unclaimed' };
     }
     return { healthId: created.healthId, claimCode: created.claimCode, claimExpiresAt: created.claimExpiresAt,
       registration };

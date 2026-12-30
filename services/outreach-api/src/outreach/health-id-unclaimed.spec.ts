@@ -116,6 +116,21 @@ describe('Outreach Health ID with no contact (0120)', () => {
       expect(JSON.stringify([query.mock.calls, audit.recordWithClient.mock.calls])).not.toContain(created.claimCode);
     });
 
+    it('a person under 18 (0181): no claim code, and the registration says made, also when it cannot be read again', async () => {
+      const made = { healthId: created.healthId, claimCode: null, claimExpiresAt: null };
+      const answered = { ...made, registration: expect.objectContaining({ id: caseId, healthId: created.healthId,
+        healthIdCreatedByOutreach: true, healthIdStatus: 'made' }) };
+      identity.createUnclaimedHealthId.mockResolvedValue(made);
+      registrationRead([]);
+      registrationRead([{ registration_case_id: caseId, hid_code: created.healthId, created_via: 'made' }]);
+      await expect(service().createUnverifiedHealthId(caseId, context)).resolves.toEqual(answered);
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      registrationRead([]);
+      query.mockRejectedValueOnce(new Error('connection terminated'));
+      await expect(service().createUnverifiedHealthId(caseId, context)).resolves.toEqual(answered);
+      warn.mockRestore();
+    });
+
     it('never throws a returned claim code away: a failed re-read answers 201 from the earlier read', async () => {
       const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
       identity.createUnclaimedHealthId.mockResolvedValue(created);
@@ -330,6 +345,20 @@ describe('Outreach Health ID with no contact (0120)', () => {
         expect(timers.mock.calls.map((call) => call[1])).toContain(10_000);
       } finally {
         timers.mockRestore();
+      }
+    });
+
+    it('IdentityApiClient accepts no claim code only together with no end (a person under 18, 0181)', async () => {
+      const client = new IdentityApiClient({ baseUrl: 'https://identity.test', caller: 'outreach-api',
+        workloadHeaders: async () => ({}) });
+      const none = { healthId: 'HID-QQ7RR6', claimCode: null, claimExpiresAt: null };
+      global.fetch = jest.fn().mockImplementation(async () => json(201, none));
+      await expect(client.outreachHealthIdCreateUnclaimed({ caseId }, { correlationId: 'c', facilityId })).resolves.toEqual(none);
+      for (const half of [{ ...none, claimCode: created.claimCode }, { ...none, claimExpiresAt: created.claimExpiresAt },
+        { healthId: none.healthId }]) {
+        global.fetch = jest.fn().mockImplementation(async () => json(201, half));
+        await expect(client.outreachHealthIdCreateUnclaimed({ caseId }, { correlationId: 'c', facilityId }))
+          .rejects.toMatchObject({ status: 502, payload: null });
       }
     });
 

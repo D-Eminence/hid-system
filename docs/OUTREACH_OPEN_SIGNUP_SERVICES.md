@@ -165,4 +165,5 @@ switch OFF again (a new sign-up and one in progress refused). Usage is in the sc
 
 `scripts/rehearse-outreach-ended-campaign.mjs` rehearses, on a throwaway database built the same way, what may still be
 saved to a registration once its campaign is closed or past its end date (INTERFACE_CONTRACT §48.9): every role that
-may save, a save and a closing at the same moment in both orders, and both constants the other way. It also rehearses the correction of an age (§48.10).
+may save, a save and a closing at the same moment in both orders, and both constants the other way. It also rehearses the correction of an age (§48.10)
+and a Health ID for a person under 18 (§50.5).

@@ -213,6 +213,8 @@ const acceptedMigrations = new Map([
   ['0179_outreach_team_member_removal.sql', 'af82693d66e5f02ff735bf8c177d365f5d564918251ea1aaaabaf5292922435a'],
   // The age on an outreach registration can be corrected, unsigned.
   ['0180_outreach_age_correction.sql', 'ff5661b6d3c608f1b4dbeb200964ded0ca1cbb1d54e6094002972103f61f13a2'],
+  // A Health ID for a person under 18 at an outreach, unsigned.
+  ['0181_outreach_health_id_under_18.sql', 'd03fdbdd24c4cf6bb64eb4b0106a592b42bf590ae622be6f5c5038ea8b10d24d'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))
