@@ -1,5 +1,21 @@
 {
   "schema_version": "hid.npm-audit-exceptions/v1",
   "description": "Reviewed npm audit exceptions, read by release/scripts/npm-audit-with-exceptions.mjs. Only the infra/aws audit steps in .github/workflows/tuf-local-gates.yml and tuf-publish.yml and the apps/ehr audit in tuf-local-gates.yml use it; every other npm audit runs plain npm audit --audit-level=moderate. An entry covers one advisory in one package, at npm's exact vulnerable range, severity and installed paths, in one audited directory, until expires_at (00:00 UTC). An uncovered advisory, an expired entry or a stale entry fails the audit; an entry with dependent_paths also fails when the advisory reaches a package path it does not list, and one with ends_when_fix_published fails once a fixed version is published. See docs/STAGING_BACKEND_BUILDS.md.",
-  "exceptions": []
+  "exceptions": [
+    {
+      "directory": "infra/aws",
+      "id": "GHSA-p9q2-3w37-w9wr",
+      "package": "minimatch",
+      "vulnerable_range": ">=11.0.0 <11.0.25",
+      "severity": "moderate",
+      "paths": [
+        "node_modules/aws-cdk-lib/node_modules/minimatch"
+      ],
+      "justification": "Denial of service through crafted glob patterns (superlinear compile time, CWE-407). This minimatch (11.0.9) is bundled inside aws-cdk-lib 2.278.0 and runs only while CDK synthesizes infra/aws, in three places: asset exclude patterns (IgnoreStrategy), the bundling-stacks context patterns (Stack.bundlingRequired) and construct-id selectors. The patterns come from this repository's source and CDK context, and the strings matched are this repository's construct paths and asset file paths, so no outside input reaches minimatch. infra/aws is not copied into any runtime image, its node_modules are not in the TUF publication tooling archive, and its one Lambda asset (runtime/workload-issuer) contains no CDK code. The worst case is a slow synth on a developer or CI machine.",
+      "fix_status": "No fix available. aws-cdk-lib 2.278.0 (pinned) bundles minimatch 11.0.9, 2.279.0 bundles 11.0.12 and 2.280.0 (latest on 2026-12-30) bundles 11.0.22, all below the fixed 11.0.25, and npm overrides cannot replace a bundled dependency. Remove this entry when infra/aws moves to an aws-cdk-lib release that bundles minimatch 11.0.25 or later.",
+      "approved_by": "D-Eminence (owner), in chat 30 Dec 2026: \"Q332: YES\"",
+      "approved_at": "2026-12-30",
+      "expires_at": "2027-01-29"
+    }
+  ]
 }

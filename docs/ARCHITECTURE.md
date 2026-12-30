@@ -448,6 +448,18 @@ the DPO's approval of recording sensitive results "under those safeguards"
   lengths, the entry ranges, the owner's OFF list). A pregnancy test is
   refused only for a registration recorded as male (its sex defaults to
   unknown and never changes).
+* **Results after a campaign's end (owner, 30 December 2026).** Verbatim:
+  "volunteers should not be able to change old result except the current
+  running campaign. immediately its close, no change". Once a registration's
+  campaign is closed or past its end date, outreach-api keeps every saved
+  value for a caller without `outreach.campaign.write`: follow-up and values
+  nobody has saved yet may still be added (a result over a "not done" or
+  "invalid" that nobody ever changed counts as one), and the same values again
+  are accepted and write nothing; anything else is 409
+  `OUTREACH_CAMPAIGN_ENDED` with nothing written. Each save over
+  something already saved share-locks the campaign in its own transaction, as a
+  registration does, so it has one order with a closing. The rule lives in the service only (no migration), with two
+  constants, both on by the owner's decision (INTERFACE_CONTRACT §48.9).
 * **Trained-tester status is not enforced (owner, 17 December 2026).** The
   clinical lead's sign-off asked that every HIV, syphilis, HBsAg and anti-HCV
   result other than `not_done` name who did the test and the counselling

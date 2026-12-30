@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { createHmac, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import type { PoolClient, QueryResultRow } from 'pg';
 import { NotificationOtpClient, type OtpDeliveryOutcome } from '../auth/notification-otp.client';
-import { assertPasswordLength, hashAccountPassword } from '../auth/password-hash';
+import { assertNewPassword, hashAccountPassword } from '../auth/password-hash';
 import { consumeRateLimit } from '../auth/rate-limit';
 import { requireNoRecentRecoveryHold } from '../auth/recent-authentication';
 import { requestDigest } from '../common/idempotency';
@@ -342,7 +342,7 @@ export class StaffInvitationsService {
    * the person signs in on their role's host.
    */
   async accept(sessionToken: string | undefined, password: string, correlationId: string) {
-    assertPasswordLength(password);
+    assertNewPassword(password);
     const key = this.requireKey('public-accept');
     if (!sessionToken || !/^[A-Za-z0-9_-]{43}$/.test(sessionToken)) throw staffRefusal('STAFF_INVITATION_SESSION_INVALID');
     const sessionHmac = this.hmac(key, 'session', sessionToken);

@@ -21,6 +21,7 @@ import { resetEnvironmentForTests } from '../config/environment';
 import type { DatabaseService } from '../database/database.service';
 import type { CurrentPatientContextService } from './current-patient-context.service';
 import type { CurrentStaffContextService } from './current-staff-context.service';
+import { CLEAR_LOGIN_ATTEMPTS_SQL } from './login-attempts.service';
 import {
   CredentialsChangedDuringSignIn, isOutreachOrigin, REFRESH_CREDENTIALS_CHANGED_SQL, SIGN_IN_ACCOUNT_UNCHANGED_SQL,
   TokenService,
@@ -214,6 +215,17 @@ describe('TokenService and a change of credentials meanwhile (SX-6)', () => {
     await expect(service.issue(signIn({ rowVersion: 5, tokenVersion: 1 }), { correlationId: 's4-changed' }))
       .rejects.toBeInstanceOf(CredentialsChangedDuringSignIn);
     expect(inserted(clientQuery)).toBe(false);
+  });
+
+  it('clears the sign-in\'s counters after the session is stored: the account first, as a reset takes them', async () => {
+    const { service, clientQuery } = serviceWithUpgradeResult(true);
+    await service.issue(signIn({ rowVersion: 5, tokenVersion: 1 }), { correlationId: 'counters-last',
+      principalHmac: 'b'.repeat(64), personHmac: 'a'.repeat(64), pepperVersion: 1 });
+    const statements = clientQuery.mock.calls.map(([sql]) => String(sql));
+    const cleared = statements.flatMap((sql, index) => sql === CLEAR_LOGIN_ATTEMPTS_SQL ? [index] : []);
+    expect(cleared).toEqual([statements.length - 2, statements.length - 1]);
+    expect(cleared[0]).toBeGreaterThan(statements.findIndex((sql) => sql.includes('insert into auth.sessions')));
+    expect(cleared.map((index) => clientQuery.mock.calls[index]![1])).toEqual([['a'.repeat(64), 1], ['b'.repeat(64), 1]]);
   });
 
   it('asks nothing more of a sign-in that carries no verified versions (single sign-on, OIDC)', async () => {

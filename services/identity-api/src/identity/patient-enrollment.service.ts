@@ -6,6 +6,7 @@ import type { PoolClient, QueryResultRow } from 'pg';
 import { emailFirstName } from '../auth/email-first-name';
 import { GoogleAuthenticationService } from '../auth/google-authentication.service';
 import { NotificationOtpClient } from '../auth/notification-otp.client';
+import { assertNewPassword } from '../auth/password-hash';
 import { consumeRateLimit, rateLimitBlocked, type RateLimitWindow } from '../auth/rate-limit';
 import { AFTER_RESPONSE_SHUTDOWN_GRACE_MS, AfterResponseTasks } from '../common/after-response-tasks';
 import { DomainProblem } from '../common/problem';
@@ -493,9 +494,7 @@ export class PatientEnrollmentService implements BeforeApplicationShutdown {
 
   async activate(cookie: string | undefined, password: string, correlationId: string,
     googleCookie?: string) {
-    if (typeof password !== 'string' || password.length < 12 || password.length > 256) {
-      throw new DomainProblem(400, 'PASSWORD_INVALID', 'Password must be 12–256 characters');
-    }
+    assertNewPassword(password);
     const row = await this.requireEnrollment(cookie, correlationId);
     if (row.state !== 'set_password' && row.state !== 'active') {
       throw new DomainProblem(409, 'ENROLLMENT_STAGE_INVALID', 'Contact verification is required');

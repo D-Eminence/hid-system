@@ -90,8 +90,8 @@ export function createPatientEnrollmentApi(send: PatientEnrollmentTransport) {
       })
     },
     activate(password: string) {
-      if (password.length < 12 || password.length > 256) {
-        throw new Error('Use a password of 12–256 characters.')
+      if (password.length < 8 || password.length > 256) {
+        throw new Error('Use a password of 8–256 characters.')
       }
       return send<ActivatedPatientEnrollment>(`${endpoint}/activate`, {
         method: 'POST', body: JSON.stringify({ password }),

@@ -236,38 +236,46 @@ const gatewayPurl=n=>`pkg:apk/alpine/${n}@3.5.9-r2?arch=aarch64&distro=alpine-3.
 // As grype 0.120.0 reported them in run 46631453936: NVD CPE matches with fix state unknown.
 const gatewayMatch=(id,n='libssl3',status='not_affected')=>({vulnerability:{id,severity:'High',namespace:'nvd:cpe',fix:{versions:[],state:'unknown'}},
   artifact:{name:n,version:'3.5.9-r2',type:'apk',purl:gatewayPurl(n)},appliedIgnoreRules:[{namespace:'vex','vex-status':status}]});
-// What grype reports for a committed statement: the statement's own status as the applied VEX rule.
-const gatewayMatches=vex=>vex.statements.flatMap(s=>['libssl3','libcrypto3'].map(n=>gatewayMatch(s.vulnerability.name,n,s.status)));
-const gatewayFixed=['CVE-2026-107493','CVE-2026-124709'];
+// What each committed statement covers, by CVE.
+const gatewayStatements={'CVE-2026-120664':[['libcrypto3','libssl3'],'3.5.10-r0','openssl'],
+  'CVE-2026-157324':[['busybox','busybox-binsh','ssl_client'],'1.37.0-r35','busybox']};
+const committedPurl=(n,version,origin)=>`pkg:apk/alpine/${n}@${version}?arch=aarch64&distro=alpine-3.24.2${n===origin?'':`&upstream=${origin}`}`;
+// What grype reports for the committed statements (run 52766698895): NVD CPE matches, suppressed with the statement's own status.
+const committedMatches=vex=>vex.statements.flatMap(s=>{const [names,version,origin]=gatewayStatements[s.vulnerability.name];
+  return names.map(n=>{const m=gatewayMatch(s.vulnerability.name,n,s.status);m.artifact={...m.artifact,version,purl:committedPurl(n,version,origin)};return m;});});
+const committedNow=Date.parse('2026-12-30T12:00:00Z');
 test('gateway VEX edits rebuild only the gateway',()=>assert.deepEqual(selectComponents([gatewayVexPath]),['gateway']));
-test('committed gateway VEX covers only the reviewed Alpine OpenSSL findings and expires by 2026-12-12',()=>{
+test('committed gateway VEX covers only the two reviewed findings on the installed Alpine packages and expires by 2027-01-26',()=>{
   const vex=JSON.parse(readFileSync(new URL('../'+gatewayVexPath,import.meta.url)));
-  assert.ok(Date.parse(vex.hid_expires_at)<=Date.parse('2026-12-12T00:00:00Z'));
-  assert.deepEqual(vex.statements.map(s=>s.vulnerability.name).sort(),
-    ['CVE-2026-107493','CVE-2026-107494','CVE-2026-121482','CVE-2026-124709','CVE-2026-84786']);
+  assert.ok(Date.parse(vex.hid_expires_at)<=Date.parse('2027-01-26T00:00:00Z'));
+  assert.deepEqual(vex.statements.map(s=>s.vulnerability.name).sort(),Object.keys(gatewayStatements));
+  const dockerfile=readFileSync(join(repoRoot,'gateway/Dockerfile'),'utf8');
   for(const s of vex.statements){
-    if(gatewayFixed.includes(s.vulnerability.name)){
-      // Fixed in the pinned 3.5.9-r2 (aports 451182c954b0 secfixes); grype's Alpine 3.24 data lagged it.
-      assert.equal(s.status,'fixed');assert.equal('justification' in s,false);
-      assert.match(s.status_notes,/451182c954b0df3bb2cfa3072612dddd3563dbe1/);
-    } else {
-      assert.equal(s.status,'not_affected');assert.equal(s.justification,'vulnerable_code_not_in_execute_path');
-    }
-    assert.deepEqual(s.products.map(p=>p['@id']).sort(),[gatewayPurl('libcrypto3'),gatewayPurl('libssl3')]);
+    const [names,version,origin]=gatewayStatements[s.vulnerability.name];
+    assert.equal(s.status,'not_affected');assert.equal(s.justification,'vulnerable_code_not_in_execute_path');
+    assert.deepEqual(s.products.map(p=>p['@id']).sort(),names.map(n=>committedPurl(n,version,origin)).sort());
+    // Each statement names the exact version the image installs, so a new package version needs a new review.
+    for(const n of names) assert.ok(dockerfile.includes(`'${n}=${version}'`),n);
   }
-  const reviewed=gatewayMatches(vex);
+  // Both rest on this: no TLS or QUIC, no TLS upstream, no dynamic module, no busybox-extras (the only package with httpd).
+  const code=p=>readFileSync(join(repoRoot,p),'utf8').replace(/^\s*#.*$/gm,'');
+  const nginx=code('gateway/nginx.conf.template')+code('gateway/proxy-headers.conf');
+  assert.deepEqual(nginx.match(/\blisten\s[^;]*;/g),['listen 3000;']);
+  assert.doesNotMatch(nginx,/https:\/\/|\b(load_module|ssl_\w+|proxy_ssl_\w+|quic)\b/);
+  const upstreams=[...code('gateway/Dockerfile').matchAll(/\b\w+_UPSTREAM=(\S+)/g)].map(m=>m[1]);
+  assert.equal(upstreams.length,7);
+  for(const u of upstreams) assert.match(u,/^http:\/\//);
+  assert.doesNotMatch(dockerfile,/busybox-extras/);
+  const reviewed=committedMatches(vex);
   assert.deepEqual(vex.hid_bound_files,gatewayBoundFileHashes());
-  assertGatewayVex(reviewed,vex,Date.parse('2026-12-01T12:00:00Z'));
-  assert.throws(()=>assertGatewayVex(reviewed,vex,Date.parse('2026-12-12T00:00:00Z')),/unexpired gateway OpenVEX/);
-  // The fixed statements suppress only as 'fixed', and only on the 3.5.9-r2 purls.
-  for(const id of gatewayFixed){
-    assertGatewayVex([gatewayMatch(id,'libssl3','fixed'),gatewayMatch(id,'libcrypto3','fixed')],vex,Date.parse('2026-12-01T12:00:00Z'));
-    assert.throws(()=>assertGatewayVex([gatewayMatch(id)],vex,Date.parse('2026-12-01T12:00:00Z')),/Unassessed/);
-    const r1=gatewayMatch(id,'libssl3','fixed');r1.artifact.purl=r1.artifact.purl.replace('3.5.9-r2','3.5.9-r1');
-    assert.throws(()=>assertGatewayVex([r1],vex,Date.parse('2026-12-01T12:00:00Z')),/Unassessed/);
+  assert.equal(reviewed.length,5);
+  assertGatewayVex(reviewed,vex,committedNow);
+  assert.throws(()=>assertGatewayVex(reviewed,vex,Date.parse('2027-01-26T00:00:00Z')),/unexpired gateway OpenVEX/);
+  // Neither statement covers another version, another package or another finding.
+  for(const m of reviewed) for(const alter of [x=>x.artifact.purl=x.artifact.purl.replace(x.artifact.version,`${x.artifact.version}0`),
+    x=>x.artifact.purl=x.artifact.purl.replace(/alpine\/[\w-]+@/,'alpine/other@'),x=>x.vulnerability.id='CVE-2026-99999',x=>x.vulnerability.severity='Critical']){
+    const changed=structuredClone(m);alter(changed);assert.throws(()=>assertGatewayVex([changed],vex,committedNow),/Unassessed/);
   }
-  // The not_affected statements never suppress as 'fixed'.
-  assert.throws(()=>assertGatewayVex([gatewayMatch('CVE-2026-84786','libssl3','fixed')],vex,Date.parse('2026-12-01T12:00:00Z')),/Unassessed/);
 });
 test('gateway VEX suppresses only exact, High, VEX-applied Alpine package matches',()=>{
   const now=Date.now(),vex={'@context':'https://openvex.dev/ns/v0.2.0',timestamp:new Date(now-86400000).toISOString(),
@@ -335,12 +343,12 @@ const gatewayFixture=()=>{
   return root;
 };
 test('the gateway VEX is bound to the gateway Dockerfile, nginx template and proxy headers it was reviewed against',()=>{
-  const now=Date.parse('2026-12-01T12:00:00Z');
+  const now=committedNow;
   for(const changed of gatewayBoundFiles){
     const root=gatewayFixture();
     try{
       const vex=JSON.parse(readFileSync(join(root,gatewayVexPath)));
-      const reviewed=vex.statements.map(s=>gatewayMatch(s.vulnerability.name,'libssl3',s.status));
+      const reviewed=committedMatches(vex);
       assertGatewayVex(reviewed,vex,now,root);
       writeFileSync(join(root,changed),readFileSync(join(root,changed),'utf8')+'\n# changed\n');
       assert.throws(()=>assertGatewayVex(reviewed,vex,now,root),/Gateway changed since its OpenVEX was reviewed/,changed);
@@ -383,12 +391,12 @@ test('the release candidate step admits the gateway scan only with the committed
   const {validatePublication}=await import('./production-deployment.mjs');
   const vexFile=join(repoRoot,gatewayVexPath);
   const vex=JSON.parse(readFileSync(vexFile));
-  const ignored=gatewayMatches(vex);
+  const ignored=committedMatches(vex);
   const dir=mkdtempSync(join(tmpdir(),'hid-candidate-gw-'));
   const write=(receipt,scan)=>{writeFileSync(join(dir,'publication.json'),JSON.stringify(receipt));writeFileSync(join(dir,'grype.json'),JSON.stringify(scan));};
   const scan={descriptor:{version:'test'},distro:{name:'alpine',version:'3.24.2'},matches:[],ignoredMatches:ignored};
   const sha=createHash('sha256').update(readFileSync(vexFile)).digest('hex');
-  const realNow=Date.now; Date.now=()=>Date.parse('2026-12-01T12:00:00Z');
+  const realNow=Date.now; Date.now=()=>committedNow;
   try {
     write({component:'gateway',assessment_sha256:null,vex_sha256:sha},scan);
     assert.equal(validatePublication(dir,repoRoot).component,'gateway');
