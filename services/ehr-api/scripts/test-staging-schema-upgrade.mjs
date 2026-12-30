@@ -9,10 +9,9 @@
 // config/production-schema-compatibility.json. So, as a NOSUPERUSER
 // NOBYPASSRLS migrator:
 //   1. hid_upgrade gets every migration except the declared ones, then a role
-//      bootstrap with the runtime-grants.sql of that baseline (the parent of
-//      the commit, a merge included, that added the first declared migration,
-//      or the file named by HID_BASELINE_RUNTIME_GRANTS) and the
-//      runtime-roles suite;
+//      bootstrap with the runtime-grants.sql of that baseline (of the newest
+//      commit whose migrations are exactly those, or the file named by
+//      HID_BASELINE_RUNTIME_GRANTS) and the runtime-roles suite;
 //   2. the declared migrations are dry-run (all pending in one transaction,
 //      which must change nothing) and applied; recorded checksums are kept;
 //   3. without re-running runtime-grants.sql, a role bootstrap with this
@@ -169,12 +168,17 @@ try {
   if (process.env.HID_BASELINE_RUNTIME_GRANTS) {
     baselineGrants = await readFile(process.env.HID_BASELINE_RUNTIME_GRANTS, 'utf8');
   } else {
-    const declaredPath = `services/ehr-api/database/migrations/${declared[0]}`;
-    const added = (...how) => git('log', ...how, '--diff-filter=A', '--format=%H', '--', declaredPath)
-      .trim().split('\n').filter(Boolean).at(-1);
-    // A file that a merge itself added (renumbered while two branches were joined) is in no ordinary commit's diff.
-    const addedBy = added() ?? added('--first-parent', '-m');
-    baselineRevision = addedBy ? `${addedBy}^` : 'HEAD';
+    // The release this one follows, not the parent of the commit that added a declared file: a file renumbered on its
+    // own branch is "added" there again, after an earlier version of it and of its grants.
+    const migrationsPath = 'services/ehr-api/database/migrations';
+    const commits = ['HEAD', ...git('log', '--full-history', '--format=%H', '--', migrationsPath, 'services/ehr-api/database/runtime-grants.sql')
+      .trim().split('\n').filter(Boolean)];
+    baselineRevision = commits.find(commit => {
+      const held = git('ls-tree', '--name-only', commit, `${migrationsPath}/`).trim().split('\n')
+        .map(file => path.posix.basename(file)).filter(name => /^\d{4}_[a-z0-9_]+\.sql$/.test(name)).sort();
+      return held.length === baseline.length && held.every((name, index) => name === baseline[index]);
+    });
+    assert.ok(baselineRevision, 'No commit holds exactly the baseline migrations: name its grants file in HID_BASELINE_RUNTIME_GRANTS');
     baselineGrants = git('show', `${baselineRevision}:services/ehr-api/database/runtime-grants.sql`);
   }
 

@@ -5179,7 +5179,7 @@ The words are given exactly as sent, with no added full stop where lab-api sends
   - A `system` withdrawal says "Mark withdrawn on (date) by Health ID, not by a clinician. Mark it again only if it was discussed with the patient." and no clinician's name; `bySystem` may stand beside it. The result is held back again from that moment, and only a clinician's new mark lets it through. Branch on `actorKind`, never on the text.
   - On `RESULT_VERSION_CHANGED`, reload the result and ask again: a new released version needs a new mark, also when it no longer looks sensitive or critical.
   - "Critical" is the flag the laboratory person picked; do not say that Health ID checked the value.
-- The website's change is health#366 (after health#157); its "#177, migration 0107" and "0181" texts become 0182, and it reads `fromMergedRecord`.
+- The website's change is health#366 (after health#157); its "#177, migration 0107", "0179" and "0180" texts for this mark become 0182, and it reads `fromMergedRecord`.
 
 ### Depends on
 

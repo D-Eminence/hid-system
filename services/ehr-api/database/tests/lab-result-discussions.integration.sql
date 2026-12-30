@@ -661,7 +661,7 @@ select pg_temp.expect('A2 the removal: 0166''s step 0a stopped on 0182, then 018
   || case when pg_temp.catalog_print() = :'q180_applied' then 'as made' else 'not as made' end);
 rollback to savepoint removal;
 -- A2 renumbered: 0166's step 0a finds this file by how its name ends, at any number (#346's a3d55351; the backend
--- review of #404, S1), so a final number other than the booked 0182 is refused all the same, by its own name.
+-- review of #404, S1), so this file under a number other than 0182 is refused all the same, by its own name.
 savepoint removal_renumbered;
 delete from migration.schema_migrations where version = '0182_lab_result_discussions.sql';
 insert into migration.schema_migrations (version, checksum_sha256, applied_by, execution_ms)

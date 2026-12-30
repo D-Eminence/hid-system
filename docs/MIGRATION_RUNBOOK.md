@@ -687,8 +687,8 @@ for accepting an invitation. It checks the md5 of that one and of the trigger's,
 (`outreach.join_volunteers_to_new_campaign`, `629ef96aca6eec3d03d340d017ae92ac` in 0178), and stops if either differs. It
 reads and writes no row and takes no table lock.
 
-- **Order: 0179, then the role bootstrap with this release's `runtime-grants.sql`, then identity-api.** The grants file
-  names 0179's command, so a bootstrap with it fails while 0179 is pending, and the grants stay as they were.
+- **Order: 0179, then the role bootstrap with that release's `runtime-grants.sql` (`9c5baac3…`; release 6's also names
+  0181's and 0182's functions and fails before them), then identity-api.** The grants file names 0179's command, so a bootstrap with it fails while 0179 is pending, and the grants stay as they were.
   identity-api first would answer 503 `OUTREACH_TEAM_UNAVAILABLE` on the new route only.
 - Today's services work on the new schema. The website's "remove" button needs identity-api first.
 - The new identity-api answers 401 `OUTREACH_MEMBERSHIP_ENDED`, no longer 403, to the Outreach requests of somebody whose
@@ -709,9 +709,10 @@ checked a version themselves can no longer release it; someone else who may rele
 switches it on at the sealed demo's Demo Laboratory, and nowhere else (owner decision of 3 November 2026); QA Hospital stays off until its QA Facility Admin
 switches it. Not every staff view says yet that one person entered and checked a result; the contract's section "0181."
 names those that do not. It ships in release 6, after 0178, 0179 and 0180, and in one release with 0182; then lab-api,
-ehr-api and identity-api. 0155-0179 change nothing 0181 pins or locks (measured on 0001-0179; 0181's header, "What
-0155-0179 change"): Billing's hooks are on lab work items and specimens, before a result
-is entered, and 0173's rule for the name a record shows is the one new function it uses. The health website's side is
+ehr-api and identity-api. 0155-0179 change nothing 0181 pins or replaces, and its lock list is the same (measured on
+0001-0179; 0181's header, "What 0155-0179 change"): Billing's hooks are on lab work items and specimens, before a result
+is entered, and 0173's rule for the name a record shows is the one new function it uses. An organiser's removal of a
+volunteer (0179) waits while 0181 applies. The health website's side is
 already on health main: the switch, the self-check step and the same-scientist mark (health#147) came in with website
 batch 4 (health#149, 4 November 2026), and the released-results line (health#157) with bdaf4f5b (website release D,
 health#322); both PRs were closed on 2 December 2026. After release only its copy and registry updates and the
@@ -744,7 +745,7 @@ back. Record the time and the answer in the schema declaration's evidence.
 
 **Grants.** `runtime-grants.sql` ships with 0181's block (the setter and the state to `hid_identity_runtime`,
 `lab.one_person_lab_enabled()` to `hid_lab_runtime`). The role bootstrap revokes every runtime grant before it applies
-the file, so 0179's file (`9c5baac3…`, the first 164,080 bytes of this one) or any earlier one alone after 0181 would drop them, and 0182's four commands with them.
+the file, so the file of the release before this one (0179's is `9c5baac3…`, the first 164,080 bytes of this one) or any earlier one alone after 0181 would drop them, and 0182's four commands with them.
 - **After 0181 or 0182, never run the role bootstrap of an older release,** also not after a failed release has brought the
   old images back. It runs its own runtime-roles suite, which knows neither file, so it reports "provisioned and verified"
   while the seven functions of 0181 and 0182 have lost their grants. lab-api stays ready, but entering, checking and

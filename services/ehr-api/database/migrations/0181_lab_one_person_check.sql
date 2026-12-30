@@ -23,7 +23,7 @@
 -- name a record shows, 2e) and asks for no later file's marker: its 14 md5
 -- pins (section 0 c) prove every object it uses. So a missing table is
 -- refused "0001-0153 must be applied first", and a pin that does not hold
--- "differs from the migrations before it", the base they were measured on.
+-- "differs from the migrations before it" (measured on 0001-0179, below).
 --
 -- What 0155-0179 change of what this file reads, pins or locks (measured
 -- with both appliers): none of the 14 bodies, the governance function's
@@ -63,7 +63,8 @@
 --   trigger and one policy of the outreach tables, none of which this file
 --   pins, reads or replaces. 0179's command writes
 --   identity.staff_facility_memberships when it is called, so it waits for
---   section 1's lock like any other write there.
+--   section 1's lock like any other write there. 0178 also adds campaign
+--   places with their audit rows once; this file reads neither.
 -- So a check and a self-check take the same path as before and the refusal
 -- table (6) holds. The new tables of 0155-0179 that reference
 -- identity.facilities or identity.staff_facility_memberships take ROW SHARE
@@ -314,7 +315,7 @@
 -- The setter has no route until the new Identity API's image is live; in
 -- that window today's Lab API answers 409 with the switch on, so no undo is
 -- needed. If one is, it is an owner-signed call (by hand, not in the
--- ledger). Migrations 0001 through 0179 are immutable.
+-- ledger). Every migration before this one is immutable.
 --
 -- Grants files. runtime-grants.sql is the file of the release before this one
 -- (0179's, 9c5baac3..., with 0180's lines if it brings any) followed by
@@ -336,8 +337,8 @@
 --    schema identity or a member that inherits it and may SET ROLE to it
 --    (else 42501); a. the tables it reads and references exist; b. not
 --    applied yet (neither new table, no self_check column, no demo seed
---    function); c. the bodies replaced or relied on are byte for byte
---    0001-0179's (md5 of pg_proc.prosrc; 0098's sealed_demo_facility and
+--    function); c. the bodies replaced or relied on are byte for byte as the
+--    migrations before this one leave them (md5 of pg_proc.prosrc; 0098's sealed_demo_facility and
 --    sealed_demo_account and 0173's staff_record_name among them); the governance function's attributes
 --    and its three triggers in full (each printed only when it has no WHEN
 --    clause, so no table is opened); lab.result_verifications has exactly
@@ -521,7 +522,7 @@ begin
                    and attribute.attname in ('self_check', 'one_person_setting_id') and not attribute.attisdropped) then
     raise exception using errcode = '55000', message = '0181: already applied';
   end if;
-  -- c. The bodies replaced and relied on, as 0001-0179 leave them.
+  -- c. The bodies replaced and relied on, as the migrations before this one leave them.
   select string_agg(format('%s md5 %s', expected.proc, coalesce(md5(proc.prosrc), 'none (missing)')), '; ')
     into mismatch
     from (values

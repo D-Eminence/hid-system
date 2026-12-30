@@ -13,8 +13,9 @@
 -- when it was joined with the one-person lab check on release 3's files
 -- (0173-0176), and 0182 on 30 December 2026, when the outreach volunteers'
 -- 0178 and 0179 were live and 0180 had gone to a registration fix; the check
--- is 0181. Notes and reviews before those days (#258, #404, 0166's and 0169's
--- headers) name it 0179, then 0180. No migration number appears
+-- is 0181. Notes and reviews before those days (#258, #404) name it 0179, then
+-- 0180; 0166's and 0169's headers name it 0179, and their 0180 is ORD-8, which
+-- has no number now. No migration number appears
 -- inside a function body, a policy, a trigger or a CHECK, so renumbering left
 -- every md5 of this file's; the messages, comments, the busy refusals, the
 -- audit rows and the undo carry it and were renamed with the file
@@ -839,10 +840,10 @@
 -- production there, read only, whether section 1b's check of the two roles
 -- would pass. ORD-8, when it ships, pins
 -- both roles' codes, this file's row included.
--- RENUMBERING (the backend review of #404, minor: one checklist, every
--- place the number appears, so a number is given in one pass; done from
+-- RENUMBERING (the backend review of #404, minor: one checklist of the
+-- places the number appears, so a number is given in one pass; done from
 -- 0179 to 0180 on 28 December 2026 and from 0180 to 0182 on 30 December
--- 2026). No number is in any of the eight bodies,
+-- 2026; a search of the whole repository for the old number ends it). No number is in any of the eight bodies,
 -- the policy or the CHECKs, so every md5 stays; the file's sha256 changes.
 -- Rename together:
 -- - the file name's number only: the name keeps its ending
@@ -871,15 +872,19 @@
 --   query by correlation id 0182-lab-result-discussions;
 -- - runtime-grants.sql's 0182 block comment and runtime-roles.integration.sql's
 --   0182 block;
--- - the suites: lab-result-discussions (its \ir path, the q180 variables and
---   every expected text that names 0182), order-routes-privileges,
+-- - the suites: lab-result-discussions (its \ir path and every expected text
+--   that names 0182; its q180 variables keep their name, as the q179 ones of
+--   lab-one-person-check do), order-routes-privileges, patient-merge-link,
+--   patient-merge-requests-migration, own-facility-pharmacy-lab-work,
 --   doctors-start-readings and role-permission-changes (comments and case
 --   names), and services/ehr-api/scripts/dry-run-attempts.test.mjs (the file
 --   name and the "0182: " refusals); name-only-codes' B8e and B8e2 rows test
 --   the booked number on purpose and stay;
 -- - the comments that name it in lab-api, ehr-api, @hid/api-client,
---   scripts/production-backend-build.mjs and
---   services/ehr-api/scripts/verify-order-routes-runtime.mjs, and the docs:
+--   scripts/production-backend-build.mjs and services/ehr-api/scripts'
+--   verify-order-routes-runtime.mjs, verify-own-facility-work-runtime.mjs,
+--   lab-result-hold-runtime-checks.mjs and
+--   lab-result-discussion-race-checks.mjs, 0181's header, and the docs:
 --   the live contract's section "0182.", the planned contract, the runbook's
 --   "Before 0182" and the DPIA.
 -- Then measure the pins again, run the suites, and the owner signs the new
@@ -1194,7 +1199,8 @@
 -- functions and one trigger and one policy of the outreach tables, none of
 -- which this file pins, reads or replaces. 0179's command writes
 -- identity.staff_facility_memberships when it is called, so it waits for this
--- file's lock like any other write there. 0180 is not in that tree.
+-- file's lock like any other write there. 0178 also adds campaign places with
+-- their audit rows once; this file reads neither. 0180 was not in that tree.
 --
 -- 0. Preconditions (catalog reads only, no table opened; 55000, or 42501
 --    for privileges; nothing applied): first, the applier is the owner of
@@ -1320,7 +1326,7 @@ begin
                    and policy_row.polname = 'lab_work_items_patient_result_gate') then
     raise exception using errcode = '55000', message = '0182: already applied';
   end if;
-  -- c. The bodies relied on, as 0001-0179 leave them (md5 of pg_proc.prosrc). The consent gate is ID-8b's (0175; its
+  -- c. The bodies relied on, as the migrations before this one leave them (md5 of pg_proc.prosrc). The consent gate is ID-8b's (0175; its
   -- comments keep that file's earlier number, 0173), not 0104's: a merged record opens on the kept record's grants
   -- (D-C). 0175's undo of a merge takes the link's row FOR UPDATE before anything else and sets it 'undone' with an
   -- UPDATE of its status (section 3's link check and trigger rely on both). The other nine are as 0001-0154 left them.

@@ -820,11 +820,11 @@
       },
       {
         "name": "0181_lab_one_person_check.sql",
-        "sha256": "6eabd4574bc0db5ec36cfdecf833f1a6f03c8edcbaa8f6492a0721f73c6f9c19"
+        "sha256": "26c92bac00c3f05078f547bf76e82b0cd515c21675de33f1735308eeb3a922f3"
       },
       {
         "name": "0182_lab_result_discussions.sql",
-        "sha256": "d6f3a6582d03662de23a63ac1b7ab61b3563d4fa0c2a5a49c8a21517630393cd"
+        "sha256": "bbe49527f6d3ffcc426a5e742498b5d06f908d9e9e2a175bc1500af951fcea91"
       }
     ]
   },
