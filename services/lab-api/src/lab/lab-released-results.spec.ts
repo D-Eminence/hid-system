@@ -34,17 +34,23 @@ const enteredAt=new Date('2026-10-02T10:30:00.000Z'),verifiedAt=new Date('2026-1
 const releasedAt=new Date('2026-10-02T13:00:00.000Z'),invalidatedAt=new Date('2026-10-02T15:00:00.000Z');
 const acceptedAt=new Date('2026-10-01T09:05:00.000Z');
 const CORRECTION_REASON='Synthetic transcription correction';
-interface Revision {version:number;value:number;verified?:boolean;released?:boolean;invalidated?:boolean}
+interface Revision {version:number;value:number;verified?:boolean;released?:boolean|Date;invalidated?:boolean;critical?:boolean}
+const withdrawnBy=scientistId,withdrawalReason='sample_mix_up';
 interface StoredResult {executionId:string;currentVersion:number;revisions:Revision[]}
 const revisionRow=(id:string,result:StoredResult,r:Revision)=>({id:`revision-${id}-${r.version}`,result_id:id,execution_id:result.executionId,
  patient_id:patientId,facility_id:facilityId,version:String(r.version),result_type:'numeric',numeric_value:String(r.value),text_value:null,
- unit:'g/dL',reference_range:'12.0-16.0',abnormal_flag:'normal',entry_source:'manual',verification_status:'unverified',entered_at:enteredAt,
+ unit:'g/dL',reference_range:'12.0-16.0',abnormal_flag:r.critical?'critical_candidate':'normal',entry_source:'manual',verification_status:'unverified',entered_at:enteredAt,
  entered_by:scientistId,correction_reason:r.version===1?null:CORRECTION_REASON,request_sha256:'a'.repeat(64),verified_at:r.verified?verifiedAt:null,
- released_at:r.released?releasedAt:null,invalidated_at:r.invalidated?invalidatedAt:null});
+ released_at:r.released instanceof Date?r.released:r.released?releasedAt:null,invalidated_at:r.invalidated?invalidatedAt:null,
+ invalidated_by:r.invalidated?withdrawnBy:null,invalidation_reason:r.invalidated?withdrawalReason:null});
 /** The revision as a released-only reader receives it. */
-const released=(version:number,value:number,verificationStatus:'verified'|'entered_in_error'='verified')=>({version,resultType:'numeric',
- numericValue:value,textValue:null,unit:'g/dL',referenceRange:'12.0-16.0',abnormalFlag:'normal',entrySource:'manual',verificationStatus,
+const released=(version:number,value:number)=>({version,resultType:'numeric',
+ numericValue:value,textValue:null,unit:'g/dL',referenceRange:'12.0-16.0',abnormalFlag:'normal',entrySource:'manual',verificationStatus:'verified',
  releaseStatus:'released',enteredAt,enteredByYou:false,releasedAt,correctionReason:version===1?null:CORRECTION_REASON});
+/** A withdrawn result as a released-only reader receives it: no revision, but when, why, since when it could be seen and whether it was critical. */
+const withdrawnView=(currentVersion:number,withdrawal:object={})=>({id:resultId,executionId,status:'entered_in_error',verificationStatus:'entered_in_error',
+ currentVersion,currentReleasedVersion:null,correctionPending:false,revisions:[],
+ withdrawal:{at:invalidatedAt,reason:withdrawalReason,releasedAt,wasCritical:false,...withdrawal}});
 
 // Version 1 (12.5) released; version 2 (7.1), a correction, entered and not verified.
 const correctedAfterRelease:StoredResult={executionId,currentVersion:2,revisions:[{version:1,value:12.5,verified:true,released:true},{version:2,value:7.1}]};
@@ -110,14 +116,57 @@ describe('LabExecutionsService.getResultHistory for released-only readers',()=>{
   expect(JSON.stringify(history)).not.toContain('7.1');
  });
 
- it('keeps every released revision, marking one later entered in error',async()=>{
-  const superseded=harness({results:{[resultId]:{executionId,currentVersion:3,revisions:[{version:1,value:12.5,verified:true,released:true,invalidated:true},
+ it('keeps every released revision, and says that a correction waits',async()=>{
+  const {service}=harness({results:{[resultId]:{executionId,currentVersion:3,revisions:[{version:1,value:12.5,verified:true,released:true},
    {version:2,value:13.4,verified:true,released:true},{version:3,value:7.1}]}}});
-  await expect(superseded.service.getResultHistory(doctor,resultId)).resolves.toEqual({id:resultId,executionId,status:'released',
-   verificationStatus:'verified',currentVersion:2,currentReleasedVersion:2,correctionPending:true,revisions:[released(1,12.5,'entered_in_error'),released(2,13.4)]});
-  const withdrawn=harness({results:{[resultId]:{executionId,currentVersion:2,revisions:[{version:1,value:12.5,verified:true,released:true,invalidated:true},{version:2,value:7.1}]}}});
-  await expect(withdrawn.service.getResultHistory(doctor,resultId)).resolves.toEqual({id:resultId,executionId,status:'entered_in_error',
-   verificationStatus:'entered_in_error',currentVersion:1,currentReleasedVersion:1,correctionPending:true,revisions:[released(1,12.5,'entered_in_error')]});
+  await expect(service.getResultHistory(doctor,resultId)).resolves.toEqual({id:resultId,executionId,status:'released',
+   verificationStatus:'verified',currentVersion:2,currentReleasedVersion:2,correctionPending:true,revisions:[released(1,12.5),released(2,13.4)]});
+ });
+
+ // A withdrawal of any version is one of the whole result, for good: also of a version that a lab-api which did not look
+ // for a withdrawal saved, checked or released above it.
+ it.each([
+  ['the released version',[{version:1,value:12.5,verified:true,released:true,invalidated:true}]],
+  ['a correction that was waiting',[{version:1,value:12.5,verified:true,released:true},{version:2,value:7.1,invalidated:true}]],
+  ['a released correction',[{version:1,value:12.5,verified:true,released:true},{version:2,value:7.1,verified:true,released:true,invalidated:true}]],
+  ['a correction that was waiting, a version 3 typed above it',[{version:1,value:12.5,verified:true,released:true},{version:2,value:7.1,invalidated:true},{version:3,value:4.4}]],
+  ['a correction that was waiting, a version 3 checked above it',[{version:1,value:12.5,verified:true,released:true},{version:2,value:7.1,invalidated:true},{version:3,value:4.4,verified:true}]],
+  ['a correction that was waiting, a version 3 released above it',[{version:1,value:12.5,verified:true,released:true},{version:2,value:7.1,invalidated:true},{version:3,value:4.4,verified:true,released:true}]],
+  ['the released version, a version 2 released above it',[{version:1,value:12.5,verified:true,released:true,invalidated:true},{version:2,value:7.1,verified:true,released:true}]],
+ ] as [string,Revision[]][])('answers a withdrawn result without any value, with when and why: %s',async(_name,revisions)=>{
+  const {service,audit,client}=harness({results:{[resultId]:{executionId,currentVersion:revisions.length,revisions}}});
+  const view=withdrawnView(revisions.filter(r=>r.released).at(-1)!.version);
+  await expect(service.getResultHistory(doctor,resultId)).resolves.toEqual(view);
+  const listed=await byOrder(service).listReleasedForEhrOrder(doctor,sourceEhrOrderId);
+  expect(listed.results).toEqual([view]);
+  for(const hidden of ['12.5','7.1','4.4','12.0-16.0','g/dL',withdrawnBy])expect(JSON.stringify(listed)).not.toContain(hidden);
+  expect(audit.recordWithClient).toHaveBeenCalledWith(client,auditEvent({action:'lab.result.released.read',resourceType:'lab-result',
+   resourceId:resultId,details:{versionsReturned:[]}}));
+ });
+
+ it('says since when a withdrawn result could be seen: the first release of any version',async()=>{
+  const first=new Date('2026-10-01T08:00:00.000Z');
+  const {service}=harness({results:{[resultId]:{executionId,currentVersion:2,revisions:[{version:1,value:12.5,verified:true,released:first},
+   {version:2,value:7.1,verified:true,released:true,invalidated:true}]}}});
+  await expect(service.getResultHistory(doctor,resultId)).resolves.toEqual(withdrawnView(2,{releasedAt:first}));
+ });
+
+ it.each([
+  ['a released version was critical',true,[{version:1,value:2.1,verified:true,released:true,critical:true,invalidated:true}]],
+  ['a released version was critical, its correction not',true,[{version:1,value:2.1,verified:true,released:true,critical:true},{version:2,value:7.1,verified:true,released:true,invalidated:true}]],
+  ['a released version was critical, a correction was waiting',true,[{version:1,value:2.1,verified:true,released:true,critical:true},{version:2,value:7.1,invalidated:true}]],
+  ['only the waiting correction was critical',false,[{version:1,value:12.5,verified:true,released:true},{version:2,value:2.1,critical:true,invalidated:true}]],
+ ] as [string,boolean,Revision[]][])('says whether a withdrawn result was critical, without its value: %s',async(_name,wasCritical,revisions)=>{
+  const {service}=harness({results:{[resultId]:{executionId,currentVersion:revisions.length,revisions}}});
+  const history=await service.getResultHistory(doctor,resultId);
+  expect(history).toEqual(withdrawnView(revisions.filter(r=>r.released).at(-1)!.version,{wasCritical}));
+  expect(JSON.stringify(history)).not.toContain('2.1');
+ });
+
+ it('still answers nothing of a result withdrawn before it was ever released',async()=>{
+  const {service}=harness({results:{[resultId]:{executionId,currentVersion:1,revisions:[{version:1,value:9.9,verified:true,invalidated:true}]}}});
+  await expect(service.getResultHistory(doctor,resultId)).rejects.toMatchObject({status:404,code:'LAB_RESULT_NOT_FOUND'});
+  await expect(byOrder(service).listReleasedForEhrOrder(doctor,sourceEhrOrderId)).resolves.toMatchObject({results:[]});
  });
 
  it('keeps stored version numbers, so a revision never released leaves a gap and nothing else',async()=>{

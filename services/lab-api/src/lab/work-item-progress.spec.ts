@@ -228,7 +228,8 @@ describe('POST lab/work-items/progress (ORD-3)', () => {
     expect(LAB_WORK_ITEM_PROGRESS_QUERY).toMatch(/w\.order_route_id is null/);
     expect(LAB_WORK_ITEM_PROGRESS_QUERY).toMatch(/w\.facility_id=\$2::uuid/);
     expect(LAB_WORK_ITEM_PROGRESS_QUERY).toMatch(/rel\.result_version=r\.current_version/);
-    expect(LAB_WORK_ITEM_PROGRESS_QUERY).toMatch(/not exists\(select 1 from lab\.result_invalidations/);
+    expect(LAB_WORK_ITEM_PROGRESS_QUERY).toMatch(/not exists\(select 1 from lab\.result_invalidations i\s+where i\.result_id=r\.id\)/);
+    expect(LAB_WORK_ITEM_PROGRESS_QUERY).not.toContain('i.result_version');
     expect(LAB_WORK_ITEM_PROGRESS_QUERY).toMatch(/s\.status in \('collected','received'\)/);
     // Being corrected: released before, and a newer version neither released nor entered in error.
     expect(LAB_WORK_ITEM_PROGRESS_QUERY).toMatch(/o\.result_version<r\.current_version/);
@@ -239,6 +240,82 @@ describe('POST lab/work-items/progress (ORD-3)', () => {
     expect(LAB_WORK_ITEM_PROGRESS_QUERY).toMatch(/left join lab\.results r on r\.execution_id=e\.id/);
     expect(LAB_WORK_ITEM_PROGRESS_QUERY).toMatch(/bool_or\(rel\.id is null and e\.status not in \('failed','cancelled'\)/);
     expect(LAB_WORK_ITEM_PROGRESS_QUERY).not.toMatch(/\b(insert|update|delete|for update|for share)\b/i);
+  });
+});
+
+/*
+ * A request whose result was withdrawn stayed 'sample_collected' for ever. Lab now says 'result_withdrawn', but only to
+ * an ehr-api that asks for it by a header: one that does not know the word would turn the whole answer unknown.
+ */
+describe('progress of a lab request whose result was withdrawn', () => {
+  /** A row as the statement answers it: `any_withdrawn` for any withdrawn result, `withdrawn` where nothing else is left. */
+  const item = (fields: object = {}) => ({ work_item_id: ids.workA, source_ehr_order_id: ids.reqA, accepted_at: at('09:00'),
+    collected_at: at('09:30'), test_count: 1, released_count: 0, released_at: null, withdrawn: true, any_withdrawn: true, ...fields });
+  const input = { patientId: ids.patient, sourceEhrOrderIds: [ids.reqA] };
+  const answer = async (row: object, asked?: boolean) => (await harness([row]).service.read(context, input, asked)).items[0];
+
+  it('says result_withdrawn to a caller that reads it, with the times it has', async () => {
+    expect(await answer(item(), true)).toEqual({ sourceEhrOrderId: ids.reqA, status: 'result_withdrawn',
+      receivedAt: '2026-11-18T09:00:00.000Z', collectedAt: '2026-11-18T09:30:00.000Z', lastResultAt: null, correctionPending: false,
+      resultPending: false, sampleRejected: false, sampleRejectedAt: null, withdrawn: true });
+  });
+
+  it('says beside every other status that a result was withdrawn', async () => {
+    for (const [fields, status] of [
+      [{ test_count: 2, released_count: 1, released_at: at('10:00') }, 'some_results_ready'],
+      [{ released_count: 1, released_at: at('10:00') }, 'results_ready'],
+      [{}, 'sample_collected'], [{ collected_at: null }, 'received']] as const) {
+      expect(await answer(item({ withdrawn: false, ...fields }), true)).toMatchObject({ status, withdrawn: true });
+    }
+  });
+
+  it('leaves the flag out where no result was withdrawn, and for a caller that does not ask', async () => {
+    const none = { withdrawn: false, any_withdrawn: false, released_count: 1, released_at: at('10:00') };
+    expect(await answer(item(none), true)).not.toHaveProperty('withdrawn');
+    for (const asked of [undefined, false]) {
+      expect(await answer(item(), asked)).not.toHaveProperty('withdrawn');
+      expect(await answer(item({ released_count: 1, released_at: at('10:00') }), asked)).toEqual({ sourceEhrOrderId: ids.reqA,
+        status: 'results_ready', receivedAt: '2026-11-18T09:00:00.000Z', collectedAt: '2026-11-18T09:30:00.000Z',
+        lastResultAt: '2026-11-18T10:00:00.000Z', correctionPending: false, resultPending: false, sampleRejected: false,
+        sampleRejectedAt: null });
+    }
+    expect((await harness([]).service.read(context, input, true)).items[0]).not.toHaveProperty('withdrawn');
+  });
+
+  it('says it beside the marks of a correction or a result still to come, and on the read that is tried once more', async () => {
+    const both = item({ withdrawn: false, correction_pending: true, result_pending: true });
+    expect(await answer(both, true)).toMatchObject({ status: 'sample_collected', correctionPending: true, resultPending: true, withdrawn: true });
+    const again = harness([item()], undefined, [false, true]);
+    await expect(again.service.read(context, input, true)).resolves.toMatchObject({ items: [{ status: 'result_withdrawn', withdrawn: true }] });
+    const refused = harness([item()], undefined, [false, false]);
+    await expect(refused.service.read(context, input, true)).rejects.toMatchObject({ status: 403 });
+    expect(refused.audit.recordWithClient.mock.calls.map(([, event]) => event.outcome)).toEqual(['denied']);
+  });
+
+  it('answers the status it always did to a caller that does not', async () => {
+    for (const asked of [undefined, false]) expect((await answer(item(), asked))?.status).toBe('sample_collected');
+  });
+
+  it('keeps a released result, and a request with other work, as they were', async () => {
+    expect((await answer(item({ released_count: 1, released_at: at('10:00') }), true))?.status).toBe('results_ready');
+    expect((await answer(item({ withdrawn: false }), true))?.status).toBe('sample_collected');
+  });
+
+  it('takes the header on both routes, its value matched exactly', async () => {
+    const read = jest.fn(async () => ({ items: [] }));
+    const readBatch = jest.fn(async () => ({ patients: [] }));
+    const controller = new LabWorkItemProgressController({ read, readBatch } as never);
+    for (const [value, asked] of [[undefined, false], ['result-withdrawn', true], ['result-withdrawn, result-withdrawn', false],
+      ['Result-Withdrawn', false]] as const) {
+      const headers: Record<string, string> = { authorization: 'Bearer doctor', 'x-purpose-of-use': 'direct-care',
+        ...(value ? { 'x-hid-lab-progress': value } : {}) };
+      const request = { correlationId: context.correlationId, actor: context.actor, facilityId: ids.facility, method: 'POST', headers,
+        header: (name: string) => headers[name.toLowerCase()] } as never;
+      await controller.read(input, request);
+      await controller.readBatch({ patients: [input] }, request);
+      expect(read).toHaveBeenLastCalledWith(expect.anything(), input, asked);
+      expect(readBatch).toHaveBeenLastCalledWith(expect.anything(), { patients: [input] }, asked);
+    }
   });
 });
 

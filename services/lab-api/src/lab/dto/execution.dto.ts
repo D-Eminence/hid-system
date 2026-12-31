@@ -39,3 +39,13 @@ export class GovernResultDto {
  @IsDateString() occurredAt!:string;
  @IsString() @MinTrimmedLength(REASON_MIN) @MaxLength(500) reason!:string;
 }
+/**
+ * Why a result is withdrawn: one of these codes, never free text, so no name can be typed. The code itself is stored
+ * as the reason of lab.result_invalidations (8 to 500 characters, 0021); the website holds the words.
+ */
+export const WITHDRAWAL_REASONS=['other_person','sample_mix_up','sample_unusable','result_not_reliable','wrong_test_or_double'] as const;
+export type WithdrawalReason=(typeof WITHDRAWAL_REASONS)[number];
+export class WithdrawResultDto {
+ @IsInt() @Min(1) expectedResultVersion!:number;
+ @IsIn(WITHDRAWAL_REASONS) reason!:WithdrawalReason;
+}

@@ -1779,10 +1779,11 @@ versions. Receipt records custody only; it creates no execution, QC, or result.
 
 `GET /api/v1/lab/work-items` and `GET /api/v1/pharmacy/work-items` answer at
 most 200 items: open work first, oldest first, then done work, newest first.
-Lab work is open while any test it asks for has no released result at its
-current version (or that result is marked entered in error); a work item with
-no requested test is open. Pharmacy work is open while it has no dispensing;
-a reversed dispensing counts as done, because a reversed fill still counts and
+Lab work is open while any test it asks for is unfinished. A test is finished
+when it has a released result at its current version, or when its result was
+withdrawn and no other sample of it still has work (see "Withdrawing a
+result"). A work item with no requested test is open. Pharmacy work is open
+while it has no dispensing; a reversed dispensing counts as done, because a reversed fill still counts and
 the item cannot be dispensed again, unless a refill is open (ORD-12: while
 pharmacy-api's `PRESCRIPTION_REFILLS_ENABLED` is on, an own item with a refill
 open is open work too, after the items waiting for their first fill; one row
@@ -1799,9 +1800,9 @@ midnight, so the session's time zone plays no part. The window applies before
 the 200 cap and the order above, so older done work no longer fills the list;
 the cap, the order and the audit rows are unchanged. The answer carries
 `since` (`"YYYY-MM-DD"`) beside `items`, so a screen can say how far back it
-shows. There is no way to ask either list for older done work: a done item
-stays readable by its id (`GET /api/v1/lab/work-items/{id}`,
-`GET /api/v1/pharmacy/work-items/{id}`). A pharmacy item withdrawn on a change
+shows. An older done item stays readable by its id
+(`GET /api/v1/lab/work-items/{id}`, `GET /api/v1/pharmacy/work-items/{id}`),
+and a Lab one is found by its sample number (see "Withdrawing a result"). A pharmacy item withdrawn on a change
 (ORD-2) counts as done work, so it too leaves the list 90 days after it was
 received. The day an item was received decides, not the day its work was
 finished: an item received before `since` leaves the list as soon as it is
@@ -1812,18 +1813,22 @@ backends send no `since` and apply no window, so clients treat `since` as
 optional.
 
 Each Lab work-list item also carries `openWork` (boolean): true while the work
-item is open by the rule above, false once every test it asks for has a
-released, current result not marked entered in error. It is the value the
+item is open by the rule above, false once every test it asks for is
+finished. It is the value the
 list is ordered by, so a client can show finished work as done. Earlier
-backends do not send it, so clients treat it as optional. Pharmacy sends no
+backends do not send it, so clients treat it as optional. An item that is
+closed because a result of it was withdrawn, with no released result left for
+that test, also carries `withdrawn: true`; every other item leaves the field
+out, and so do earlier backends. Pharmacy sends no
 such field: its items already carry `dispensing` (null while open; a reversed
 dispensing counts as done), which is the same rule.
 
 Known limit of the Lab list (no schema change in this step). Every row the
 list reads from a Lab table pays its own row-level security check, mostly the
 member's consent check, over a millisecond each. The list reads each Lab
-table once: about 5 checks per work item at the laboratory plus 2 per row
-answered (the oldest-200 list read 3 per work item). Measured on PostgreSQL 16
+table once, and again the result, execution and samples of each withdrawal:
+about 5 checks per work item at the laboratory plus 2 per row answered (the
+oldest-200 list read 3 per work item). Measured on PostgreSQL 16
 on a shared 2.1 GHz Xeon as the restricted Lab login with lab-api's 15-second
 statement limit: 1,041-1,050 work items 8.8-12.1 s, 1,541 work items 11.1 s,
 2,041 work items over the limit (the oldest-200 list: 4.7-5.7 s, 6.2 s and
@@ -1887,9 +1892,9 @@ someone other than the person who entered that version; the database keeps
 the rule. When the person who entered it tries, Lab answers
 `409 LAB_RESULT_VERIFIER_NOT_INDEPENDENT` with the detail "You entered this
 result, so someone else at your lab must check it." Earlier backends
-answered `500`. A check of a version marked entered in error is refused by
-the same database rule and still answers `500`. A version that somebody has
-already checked answers `412 VERSION_CONFLICT` to both.
+answered `500`. A check of a withdrawn version is refused
+`409 LAB_RESULT_WITHDRAWN` (see "Withdrawing a result"). A version that
+somebody has already checked answers `412 VERSION_CONFLICT` to both.
 
 Each result revision Lab answers also carries `enteredByYou` (boolean): true
 when the member asking entered that version. That is every revision in the
@@ -1936,9 +1941,120 @@ clinician who placed the order reads, and `GET .../results/{resultId}/history`
 for a reader without `lab.execution.read`. It is true while a newer version
 of that released result waits to be checked and released: a correction or
 amendment entered after the release, checked or not, and not marked entered
-in error. Lab answers nothing else of that version (no value, reason or
+in error. It is false once the released version is itself marked entered in
+error, as nothing newer is then released on that result. Lab answers nothing else of that version (no value, reason or
 version number), and the read's audit row still names only the versions
 returned. Earlier backends do not send it, so clients treat it as optional.
+
+### Withdrawing a result
+
+No migration. `POST /api/v1/lab/results/{resultId}/withdraw` marks a result as
+one that must not be used. It hides the whole result at once, every version and
+a correction still waiting included, from everyone outside the laboratory. It
+deletes nothing, and there is no undo: the right result is entered on a new
+request. It works before and after release, with no limit of time.
+
+Permission `lab.result.entered-in-error` (role `lab`), the same access to the
+patient's work as a correction, `Idempotency-Key` required, and
+`X-Purpose-Of-Use: direct-care`. One person is enough, the one who entered the
+result included.
+
+```json
+{ "expectedResultVersion": 2, "reason": "other_person" }
+```
+
+`expectedResultVersion` is the result's `currentVersion` as the member read it.
+`reason` is one of:
+
+| `reason` | Meaning |
+|---|---|
+| `other_person` | the result belongs to another person |
+| `sample_mix_up` | the samples were or may have been mixed up |
+| `sample_unusable` | the sample could not give a right result |
+| `result_not_reliable` | the machine, the control or the reading was wrong |
+| `wrong_test_or_double` | another test than the one asked for, or entered twice |
+
+Answer `200`:
+
+```json
+{
+  "result": { "id": "...", "status": "entered_in_error", "currentVersion": 2, "currentReleasedVersion": null,
+              "withdrawal": { "at": "2026-12-29T09:14:03.000Z", "reason": "other_person", "byYou": true }, "revisions": ["..."] },
+  "withdrawal": { "at": "2026-12-29T09:14:03.000Z", "reason": "other_person", "byYou": true, "wasReleased": true },
+  "alreadyWithdrawn": false
+}
+```
+
+`result` is the full result, as the other Lab commands answer it. `wasReleased`
+says whether any version had been released. When someone withdrew the result
+before, the answer is `200` with `alreadyWithdrawn: true` and the first
+person's time and reason; only an audit row is added. The same key with the
+same content gives the first answer again.
+
+| Status | Code | When |
+|---|---|---|
+| 400 | `VALIDATION_FAILED` | another reason, or no version |
+| 400 | `PURPOSE_OF_USE_REQUIRED` | a purpose other than direct care |
+| 403 | `PERMISSION_DENIED` | no permission |
+| 403 | `LAB_EXECUTION_ACCESS_DENIED` | no access to this work |
+| 404 | `LAB_RESULT_NOT_FOUND` | no result here that the member may read |
+| 409 | `ORDER_FROM_ANOTHER_FACILITY` | the order came from another facility: report it on the order (section 21) |
+| 409 | `IDEMPOTENCY_CONFLICT` | the key was used with other content |
+| 412 | `VERSION_CONFLICT` | the result changed since it was read: read it again |
+
+A correction, check or release of a result answers `409 LAB_RESULT_WITHDRAWN`
+once any version of it was withdrawn, and so does entering a first result again
+on the same test. These commands and this route are SERIALIZABLE transactions
+that read each other's rows, so when they meet one of them is run again against
+what the other saved: on this facility's own order, a saved withdrawal is never
+followed by a correction, check or release.
+
+An order from another facility is withdrawn by its own command ("Not our
+patient", section 21), which is not SERIALIZABLE. A correction sent at the same
+moment may still be saved after it. That version is never checked or released.
+A newer version on top of a withdrawn one, saved that way or by an earlier
+backend, is withdrawn with this route like any other on an own order.
+
+What the reads then answer:
+
+- A withdrawal of any version is one of the whole result, for good. A newer
+  version on top of it, even a released one, does not bring the result back in
+  any read below.
+- The laboratory (`lab.execution.read`): every version with its values and
+  `verificationStatus: "entered_in_error"`, `currentReleasedVersion: null`, and
+  `withdrawal` with `at`, `reason` and `byYou` (of the newest withdrawal).
+- The released view (`released-results` and the history of a reader without
+  `lab.execution.read`): a result that had been released stays in the list with
+  `status: "entered_in_error"`, `correctionPending: false`, **no revisions**
+  and `withdrawal` with `at`, `reason`, `releasedAt` (when a version of it was
+  first released, so since when it could be seen) and `wasCritical` (whether a
+  released version was flagged `critical_candidate`). It carries no value. A
+  result never released stays left out. Earlier backends send neither
+  `releasedAt` nor `wasCritical`, so clients treat both as optional.
+- The chart's recent results, the patient's app and both chats leave it out.
+- The order's own progress (ORD-3): `result_withdrawn` where nothing else of the
+  request is released or in work, and `withdrawn: true` beside any other status,
+  so that `some_results_ready` and `results_ready` do not hide it.
+- An order sent to another facility: its route views (section 21) still answer
+  each released version with its value, beside an `entered_in_error` report of
+  the same version, so a client shows the value only when asked to.
+- `reason` is `null` when the stored text is not one of the codes above (a
+  withdrawal made by an order from another facility).
+
+The ordering doctor gets the `lab_result_withdrawn` notice when a version had
+been released; a notice that cannot be written does not stop the withdrawal.
+The outbox event is `LabResultEnteredInError`, and the audit rows are
+`lab.result.withdraw` and, for a later person, `lab.result.withdraw.repeat`.
+None of them carries a value or a name.
+
+`GET /api/v1/lab/work-items?accessionNumber=LAB-20261229-0000000001` finds the
+one work item of a sample number (on the tube and the slip), however old it is
+and however many are newer: the same permission, item and audit row as the
+list, one item at most, none when the number is not this laboratory's. Letter
+case and spaces around the number are ignored; anything that is not one sample
+number is `400 INVALID_ACCESSION_NUMBER`. Earlier backends ignore the
+parameter and answer the list, so a client checks the `accessionNumber` of
+what it gets.
 
 ### Record chat: where each source came from
 
@@ -8724,7 +8840,17 @@ pharmacy-api answers them only to a call that carries it. To a call without
 it, from an ehr-api older than 0133, it answers `withdrawn` as `received`
 (times kept) and `sent_elsewhere` as `not_received` (times null). That
 ehr-api knows four statuses, and one it does not know would turn its whole
-page `unknown`. The lab call carries no such header.
+page `unknown`. The lab call carries a header of its own.
+
+ehr-api also sends `X-HID-Lab-Progress: result-withdrawn` on the lab call
+(always; not a setting): it reads the status `result_withdrawn` and the flag
+`withdrawn` beside any status. lab-api answers them only to a call that
+carries the header with exactly that value. To a call without it, from an
+older ehr-api, it answers `sample_collected`, or `received` when no sample is
+recorded as collected, as before, because one status that ehr-api does not
+know would turn its whole page `unknown`, and no flag. A lab-api older than
+this ignores the header, and one from before the flag leaves it out. So either
+image may be deployed, or rolled back, first.
 
 ORD-4 (Release B, migration 0144, not live until signed): ehr-api also
 sends a second header on the pharmacy call, `X-HID-Own-Progress-Accepted:
@@ -8737,7 +8863,7 @@ second header it answers `accepted` as `received` (times kept) and leaves
 Release A pharmacy-api ignores the second header and never sends `accepted`
 or `acceptedAt` (the new ehr-api reads a missing `acceptedAt` as `null`).
 So either image may be deployed, or rolled back, first. The lab call
-carries neither header.
+carries neither of these two headers.
 
 Request (ids only, in the body; never a Health ID, never in the URL):
 
@@ -8790,6 +8916,15 @@ marks that stand beside the status and never change it:
   request is waited for, taken or received, and once a result is released. The
   laboratory's reason is not answered here.
 
+And one that is there only for a call with `X-HID-Lab-Progress`, on the one-patient and the
+several-patient route alike:
+
+- `withdrawn`: `true` when any result of the request was withdrawn, beside
+  whatever `status` says. A request with one result withdrawn and another
+  released is `some_results_ready` or `results_ready`, which alone would not
+  tell the doctor. It is left out where no result was withdrawn (never `false`)
+  and carries no value, reason or time: the released results say those.
+
 | `status` | Meaning |
 | --- | --- |
 | `not_received` | no work item here that the clinician may read |
@@ -8797,9 +8932,10 @@ marks that stand beside the status and never change it:
 | `sample_collected` | a sample was taken (collected or received; not rejected, cancelled or entered in error) |
 | `some_results_ready` | some of its tests have a released result |
 | `results_ready` | every test it asks for has a released result |
+| `result_withdrawn` | (only to a call with `X-HID-Lab-Progress`) the laboratory withdrew the result, none is released, and no other sample has work: the test must be asked for again if it is still needed. Without the header it is answered `sample_collected`, or `received` when no sample is recorded as collected |
 
-A result counts only while its current version is released and not marked
-entered in error (the laboratory work list's rule). Only this facility's
+A result counts only while its current version is released and no version of
+it was withdrawn (the laboratory work list's rule). Only this facility's
 own work is read: work on an order route to another facility is left out
 (its progress is on the EHR item's `orderRoute`).
 
@@ -8840,7 +8976,8 @@ only, the clinician's own credentials, `X-Facility-Id`, the same permission,
 one-patient routes. ehr-api always sends both `X-HID-Own-Progress: 0133` and
 `X-HID-Own-Progress-Accepted: ord4` on the pharmacy call, and pharmacy-api
 reads them exactly as on the one-patient route, with the same answers by
-header. The lab call carries neither.
+header. The lab call carries neither; it carries `X-HID-Lab-Progress`, read as
+on the one-patient route.
 
 Request: `{ "patients": [ { "patientId", "sourceEhrPrescriptionIds" } ] }`
 (lab: `sourceEhrOrderIds`). Each entry is exactly the one-patient body; 1-50
@@ -8939,9 +9076,11 @@ does not send it. An `acceptedAt` that is not a time makes the batch
 `GET .../lab-requests/:requestId`: each lab request gains `ownProgress` with
 the lab fields above (`status`, `receivedAt`, `collectedAt`, `lastResultAt`)
 and lab-api's marks (`correctionPending`, `resultPending`, `sampleRejected` with
-`sampleRejectedAt`), here, on "Ordered by me" and on the chart summary's lab
-requests. A mark that is not known has no key: with `unknown`, or from a
-lab-api that does not send it. A missing key never means "no".
+`sampleRejectedAt`, and `withdrawn: true` where lab-api sends it), here, on
+"Ordered by me" and on the chart summary's lab requests. A mark that is not
+known has no key: with `unknown`, or from a lab-api that does not send it. A
+missing key never means "no". A `withdrawn` that is not a boolean makes the
+batch `unknown`, as for the times.
 
 `ownProgress.status` is also:
 - `not_received` for a draft (never sent, so not asked about);

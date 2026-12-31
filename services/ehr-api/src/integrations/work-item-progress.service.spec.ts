@@ -3,7 +3,7 @@ import { resetEnvironmentForTests } from '../config/environment';
 import { LabRequestsController } from '../ehr/lab-requests/lab-requests.controller';
 import { PrescriptionsController } from '../ehr/prescriptions/prescriptions.controller';
 import type { HidRequest } from '../common/request-context';
-import { LAB_PROGRESS_UNKNOWN, OWN_PROGRESS_ACCEPTED_HEADER, OWN_PROGRESS_BATCH,
+import { LAB_PROGRESS_HEADER, LAB_PROGRESS_UNKNOWN, OWN_PROGRESS_ACCEPTED_HEADER, OWN_PROGRESS_BATCH,
   OWN_PROGRESS_HEADER, OWN_PROGRESS_TIMEOUT_MS, PHARMACY_PROGRESS_NOT_RECEIVED, PHARMACY_PROGRESS_UNKNOWN,
   WorkItemProgressService } from './work-item-progress.service';
 
@@ -121,7 +121,7 @@ describe('own pharmacy progress on prescriptions (ORD-3)', () => {
     });
 
   it('tells pharmacy-api it reads the 0133 statuses (X-HID-Own-Progress: 0133, unchanged) and ORD-4\'s '
-    + '(X-HID-Own-Progress-Accepted: ord4); the lab call carries neither', async () => {
+    + '(X-HID-Own-Progress-Accepted: ord4); the lab call carries neither, and says that it reads result_withdrawn', async () => {
     const fetch = jest.spyOn(globalThis, 'fetch').mockImplementation(async (url) => (String(url).includes('/pharmacy/')
       ? json({ items: [{ sourceEhrPrescriptionId: rx(2), status: 'received', receivedAt: null, dispensedAt: null,
         reversedAt: null, acceptedAt: null }] })
@@ -141,6 +141,10 @@ describe('own pharmacy progress on prescriptions (ORD-3)', () => {
     const labHeaders = new Headers(labCall![1]?.headers);
     expect(labHeaders.has('x-hid-own-progress')).toBe(false);
     expect(labHeaders.has('x-hid-own-progress-accepted')).toBe(false);
+    // The lab call says it reads 'result_withdrawn', by a header of its own; the pharmacy call does not carry it.
+    expect(LAB_PROGRESS_HEADER).toEqual({ 'x-hid-lab-progress': 'result-withdrawn' });
+    expect(labHeaders.get('x-hid-lab-progress')).toBe('result-withdrawn');
+    expect(pharmacyHeaders.has('x-hid-lab-progress')).toBe(false);
   });
 
   it('does not call at all when every item is a draft', async () => {
@@ -267,6 +271,40 @@ describe('own laboratory progress on lab requests (ORD-3)', () => {
     // Rejected at a time that cannot be read: still rejected.
     for (const n of [5, 6, 8]) expect(progress.get(rx(n))).toStrictEqual({ ...plain, sampleRejected: true, sampleRejectedAt: null });
     expect(progress.get(rx(7))).toStrictEqual({ ...plain, sampleRejected: false, sampleRejectedAt: null });
+  });
+
+  it('reads result_withdrawn, and the old statuses of a lab-api that does not know it', async () => {
+    const item = (n: number, status: string) => ({ sourceEhrOrderId: rx(n), status, receivedAt: '2026-11-18T09:00:00.000Z',
+      collectedAt: '2026-11-18T09:30:00.000Z', lastResultAt: null });
+    jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(json({ items: [item(1, 'result_withdrawn'), item(2, 'received')] }))
+      .mockResolvedValueOnce(json({ items: [item(1, 'sample_collected'), item(2, 'received')] }));
+    const asked = [{ id: rx(1), status: 'active' }, { id: rx(2), status: 'active' }];
+    const statuses = async () => [...(await service().lab(context, patientId, asked)).values()].map((found) => found.status);
+    expect(await statuses()).toEqual(['result_withdrawn', 'received']);
+    expect(await statuses()).toEqual(['sample_collected', 'received']);
+  });
+
+  it('passes on that a result was withdrawn, beside any status, and nothing where lab-api does not say so', async () => {
+    const item = (n: number, fields: object) => ({ sourceEhrOrderId: rx(n), receivedAt: '2026-11-18T09:00:00.000Z',
+      collectedAt: '2026-11-18T09:30:00.000Z', lastResultAt: '2026-11-18T11:05:00.000Z', ...fields });
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue(json({ items: [item(1, { status: 'some_results_ready', withdrawn: true }),
+      item(2, { status: 'results_ready' }), item(3, { status: 'results_ready', withdrawn: false })] }));
+    const progress = await service().lab(context, patientId, [1, 2, 3].map((n) => ({ id: rx(n), status: 'active' })));
+    expect(progress.get(rx(1))).toEqual({ status: 'some_results_ready', receivedAt: '2026-11-18T09:00:00.000Z',
+      collectedAt: '2026-11-18T09:30:00.000Z', lastResultAt: '2026-11-18T11:05:00.000Z', withdrawn: true });
+    for (const n of [2, 3]) expect(progress.get(rx(n))).not.toHaveProperty('withdrawn');
+    // Beside the laboratory's two marks, each as it is.
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue(json({ items: [item(1, { status: 'result_withdrawn', withdrawn: true,
+      correctionPending: false, resultPending: true })] }));
+    expect((await service().lab(context, patientId, [{ id: rx(1), status: 'active' }])).get(rx(1)))
+      .toMatchObject({ status: 'result_withdrawn', withdrawn: true, correctionPending: false, resultPending: true });
+  });
+
+  it('is unknown when withdrawn is anything but a boolean, as for a time that is not one', async () => {
+    for (const withdrawn of ['true', 1, null]) {
+      jest.spyOn(globalThis, 'fetch').mockResolvedValue(json({ items: [{ sourceEhrOrderId: rx(1), status: 'results_ready', withdrawn }] }));
+      expect((await service().lab(context, patientId, [{ id: rx(1), status: 'active' }])).get(rx(1))).toEqual(LAB_PROGRESS_UNKNOWN);
+    }
   });
 
   it('answers unknown when the laboratory cannot be reached', async () => {

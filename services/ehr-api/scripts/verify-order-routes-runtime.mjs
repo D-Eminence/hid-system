@@ -3526,8 +3526,9 @@ try {
     return [place?.[0], place?.[1].find(item => item.id === lrE.id).orderRoute.effectiveState, section.finishedKnown];
   };
   assert.deepEqual(await chartRequests(), ['finished', 'completed', true], 'a released result from the other laboratory');
-  // No route of lab-api marks a result by itself, so the row is written as the laboratory's runtime role, in the
-  // administrator's session and with every trigger on; 0086 reports it to the ordering facility.
+  // lab-api's withdrawal is for a laboratory's own orders, and an order from another facility has none yet, so the row
+  // is written as the laboratory's runtime role, in the administrator's session and with every trigger on; 0086 reports
+  // it to the ordering facility.
   const ulLabSession = new Client({ connectionString: databaseUrl('hid_lab_api_runtime') });
   await ulLabSession.connect();
   try {
@@ -3549,19 +3550,21 @@ try {
   assert.deepEqual([viewE.effectiveState, viewE.endedKind, viewE.results.map(item => item.kind)],
     ['completed', null, ['released', 'entered_in_error']]);
   assert.deepEqual(await chartRequests(), ['waiting', 'completed', true], 'its only result was marked entered in error');
-  // A corrected version puts it back, once it is released.
-  expectStatus(await labCall(ulLabMember, 'POST', `/executions/${workE.run.id}/results/${workE.resultId}/corrections`,
-    { expectedExecutionVersion: workE.run.version, resultType: 'numeric', numericValue: 5.1, unit: '%',
-      referenceRange: '4.0-5.6', abnormalFlag: 'normal', expectedResultVersion: 1,
-      reason: 'Synthetic correction after the calibration' }, { key: freshKey('correct') }), 201, 'the corrected version');
-  assert.deepEqual(await chartRequests(), ['waiting', 'completed', true], 'the corrected version is not released yet');
+  // Nothing puts it back: a marked result is not corrected, checked or released, whatever its version.
+  const refusedE = {
+    correction: expectProblem(await labCall(ulLabMember, 'POST', `/executions/${workE.run.id}/results/${workE.resultId}/corrections`,
+      { expectedExecutionVersion: workE.run.version, resultType: 'numeric', numericValue: 5.1, unit: '%',
+        referenceRange: '4.0-5.6', abnormalFlag: 'normal', expectedResultVersion: 1,
+        reason: 'Synthetic correction after the calibration' }, { key: freshKey('correct') }), 409, 'LAB_RESULT_WITHDRAWN').code };
   for (const step of ['verify', 'release']) {
-    expectStatus(await labCall(ulLabAdmin, 'POST', `/results/${workE.resultId}/${step}`, { expectedResultVersion: 2,
-      occurredAt: now(), reason: `Synthetic ${step} of the corrected version` }, { key: freshKey(step) }), 201, step);
+    refusedE[step] = expectProblem(await labCall(ulLabAdmin, 'POST', `/results/${workE.resultId}/${step}`,
+      { expectedResultVersion: 1, occurredAt: now(), reason: `Synthetic ${step} of the marked version` },
+      { key: freshKey(step) }), 409, 'LAB_RESULT_WITHDRAWN').code;
   }
-  assert.deepEqual(await chartRequests(), ['finished', 'completed', true], 'the corrected version is released');
-  evidence.chartSummaryInError = { released: 'finished', markedInError: 'waiting', correctionEntered: 'waiting',
-    correctionReleased: 'finished' };
+  assert.deepEqual(await all('select version::int as version from lab.result_revisions where result_id = $1', [workE.resultId]), [{ version: 1 }],
+    'a refused correction saved a version');
+  assert.deepEqual(await chartRequests(), ['waiting', 'completed', true], 'a marked result stays no result');
+  evidence.chartSummaryInError = { released: 'finished', markedInError: 'waiting', refused: refusedE };
   step('the chart summary keeps a request waiting while the other laboratory\'s only result is marked in error');
 
   // ── Timing (p95 of 25 calls each, with this run's routes and work) ──

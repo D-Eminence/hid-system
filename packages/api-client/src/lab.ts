@@ -78,9 +78,36 @@ export interface LabWorkItem {
   accessionNumber?: string | null;
   specimenStatuses?: string[];
   openWork?: boolean;
+  /** true on a listed work item that is closed because its result was withdrawn; absent on every other. */
+  withdrawn?: true;
   /** lab-api's own shapes (order-route-cards.ts): the route card, and the patient when one may be shown. */
   orderRoute?: unknown;
   patient?: unknown;
+}
+
+/** Why the laboratory withdrew a result: the only reasons POST /api/v1/lab/results/:id/withdraw takes. */
+export type LabWithdrawalReason = 'other_person' | 'sample_mix_up' | 'sample_unusable' | 'result_not_reliable'
+  | 'wrong_test_or_double';
+
+/** The body of POST /api/v1/lab/results/:id/withdraw (lab.result.entered-in-error, Idempotency-Key required). */
+export interface LabWithdrawResultInput {
+  expectedResultVersion: number;
+  reason: LabWithdrawalReason;
+}
+
+/**
+ * `withdrawal` on a result any version of which was withdrawn; absent
+ * otherwise. `reason` is null when it is not one of the codes. `byYou` is for
+ * laboratory staff only (not on the released view). `releasedAt` (the first
+ * release of any version) and `wasCritical` (a released version was flagged
+ * critical) are on the released view only, which has no revisions of it.
+ */
+export interface LabResultWithdrawal {
+  at: string;
+  reason: LabWithdrawalReason | null;
+  byYou?: boolean;
+  releasedAt?: string;
+  wasCritical?: boolean;
 }
 
 export interface PatientLabPage {

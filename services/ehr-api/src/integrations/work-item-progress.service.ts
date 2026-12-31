@@ -78,7 +78,7 @@ export interface PharmacyOwnProgress {
 }
 
 export type LabOwnProgressStatus = 'not_received' | 'received' | 'sample_collected' | 'some_results_ready'
-  | 'results_ready' | 'unknown';
+  | 'results_ready' | 'result_withdrawn' | 'unknown';
 export interface LabOwnProgress {
   status: LabOwnProgressStatus;
   receivedAt: string | null;
@@ -104,6 +104,11 @@ export interface LabOwnProgress {
   sampleRejected?: boolean;
   /** When it was rejected; there only with sampleRejected, and null while that is false. */
   sampleRejectedAt?: string | null;
+  /**
+   * true when the laboratory withdrew any result of the request, whatever
+   * `status` says; absent otherwise, and from a lab-api that does not send it.
+   */
+  withdrawn?: true;
 }
 
 export const PHARMACY_PROGRESS_UNKNOWN: PharmacyOwnProgress = Object.freeze({ status: 'unknown', receivedAt: null,
@@ -147,7 +152,19 @@ export const OWN_PROGRESS_HEADER = Object.freeze({ 'x-hid-own-progress': '0133' 
  * first. Always sent; not a setting.
  */
 export const OWN_PROGRESS_ACCEPTED_HEADER = Object.freeze({ 'x-hid-own-progress-accepted': 'ord4' });
-const LAB_STATUSES = new Set(['not_received', 'received', 'sample_collected', 'some_results_ready', 'results_ready']);
+
+/**
+ * Sent on the lab call only: this ehr-api reads 'result_withdrawn' (the
+ * laboratory withdrew the result, and nothing else of the request is released
+ * or in work) and `withdrawn` beside any status. lab-api answers them only to
+ * a call that carries this value exactly; to an older ehr-api it answers
+ * 'sample_collected' or 'received' and no flag, and an older lab-api ignores
+ * the header, so either image may be deployed, or rolled back, first. Always
+ * sent; not a setting.
+ */
+export const LAB_PROGRESS_HEADER = Object.freeze({ 'x-hid-lab-progress': 'result-withdrawn' });
+const LAB_STATUSES = new Set(['not_received', 'received', 'sample_collected', 'some_results_ready', 'results_ready',
+  'result_withdrawn']);
 const LAB_TIMES = ['receivedAt', 'collectedAt', 'lastResultAt'];
 
 /** A draft was never sent, so it is not asked about; every other status may have been. */
@@ -569,7 +586,8 @@ export class WorkItemProgressService {
           ...(context.origin ? { origin: context.origin } : {}),
           'x-hid-internal-caller': 'ehr-api',
           ...caller,
-          ...(service === 'pharmacy' ? { ...OWN_PROGRESS_HEADER, ...OWN_PROGRESS_ACCEPTED_HEADER } : {}),
+          ...(service === 'pharmacy' ? { ...OWN_PROGRESS_HEADER, ...OWN_PROGRESS_ACCEPTED_HEADER }
+            : LAB_PROGRESS_HEADER),
         },
       });
       // The batch form's time limit runs from here until the payload is parsed (headers and body).
@@ -683,15 +701,18 @@ function labItems(answer: unknown, ids: readonly string[]): Map<string, LabOwnPr
   // time of the rejection leaves only the time out (null): that the sample was rejected is what must not be lost.
   const marks = new Map((answer as { items: Array<Record<string, unknown>> }).items
     .map((item) => [item.sourceEhrOrderId, item]));
+  // `withdrawn` is not one of those marks: an odd one makes the batch unknown, as an odd time does.
+  if ([...marks.values()].some(({ withdrawn }) => withdrawn !== undefined && typeof withdrawn !== 'boolean')) return undefined;
   return new Map([...parsed].map(([id, found]) => {
-    const { correctionPending, resultPending, sampleRejected, sampleRejectedAt } = marks.get(id) ?? {};
+    const { correctionPending, resultPending, sampleRejected, sampleRejectedAt, withdrawn } = marks.get(id) ?? {};
     return [id, { status: found.status as LabOwnProgressStatus,
       receivedAt: found.receivedAt ?? null, collectedAt: found.collectedAt ?? null,
       lastResultAt: found.lastResultAt ?? null,
       ...(typeof correctionPending === 'boolean' ? { correctionPending } : {}),
       ...(typeof resultPending === 'boolean' ? { resultPending } : {}),
       ...(typeof sampleRejected === 'boolean' ? { sampleRejected, sampleRejectedAt:
-        sampleRejected && typeof sampleRejectedAt === 'string' && isTime(sampleRejectedAt) ? sampleRejectedAt : null } : {}) }];
+        sampleRejected && typeof sampleRejectedAt === 'string' && isTime(sampleRejectedAt) ? sampleRejectedAt : null } : {}),
+      ...(withdrawn ? { withdrawn: true as const } : {}) }];
   }));
 }
 

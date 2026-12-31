@@ -32,7 +32,7 @@ const allowedFor = (patientId: string): AuthorizationDecision => ({ allowed: tru
 
 interface Row {
   work_item_id: string; source_ehr_order_id: string; accepted_at: Date; collected_at: Date | null;
-  test_count: number; released_count: number; released_at: Date | null;
+  test_count: number; released_count: number; released_at: Date | null; withdrawn?: boolean; any_withdrawn?: boolean;
 }
 const at = (time: string) => new Date(`2026-11-18T${time}:00Z`);
 const row = (workItem: string, sourceOrder: string, fields: Partial<Row> = {}): Row => ({ work_item_id: workItem,
@@ -102,12 +102,12 @@ describe('POST lab/work-items/progress/batch (ORD-3, decision 4): route', () => 
     const progress = { readBatch: jest.fn().mockResolvedValue({ patients: [] }) };
     const controller = new LabWorkItemProgressController(progress as never);
     const headers: Record<string, string> = { cookie: 'hid_access=opaque', 'x-purpose-of-use': 'direct-care' };
-    const request = { method: 'POST', correlationId: context.correlationId, facilityId: facility, actor: context.actor,
+    const request = { method: 'POST', correlationId: context.correlationId, facilityId: facility, actor: context.actor, headers,
       header: (name: string) => headers[name.toLowerCase()] };
     const input = { patients: [{ patientId: patient(1), sourceEhrOrderIds: [order(1)] }] };
     await controller.readBatch(input, request as unknown as HidRequest);
     expect(progress.readBatch).toHaveBeenCalledWith(expect.objectContaining({ correlationId: context.correlationId,
-      facilityId: facility, purposeOfUse: 'direct-care' }), input);
+      facilityId: facility, purposeOfUse: 'direct-care' }), input, false);
   });
 });
 
@@ -326,25 +326,31 @@ describe('POST lab/work-items/progress/batch: answers', () => {
         row(work(1), order(1)),
         row(work(2), order(2), { accepted_at: at('09:01'), collected_at: at('09:30'), test_count: 2 }),
         row(work(3), order(3), { accepted_at: at('09:02'), collected_at: at('09:31'), test_count: 2,
-          released_count: 1, released_at: at('10:15') })],
+          released_count: 1, released_at: at('10:15'), any_withdrawn: true })],
       [patient(2)]: [
         row(work(4), order(4), { accepted_at: at('09:03'), collected_at: at('09:32'), released_count: 1,
           released_at: at('11:05') }),
-        row(work(5), order(5), { test_count: 0 })],
+        row(work(5), order(5), { test_count: 0 }),
+        row(work(6), order(6), { collected_at: at('09:33'), withdrawn: true, any_withdrawn: true })],
     };
     const patients = [
       { patientId: patient(1), sourceEhrOrderIds: [order(9), order(3), order(2), order(1)] },
-      { patientId: patient(2), sourceEhrOrderIds: [order(5), order(4), order(8)] }];
+      { patientId: patient(2), sourceEhrOrderIds: [order(5), order(4), order(8), order(6)] }];
     const batch = harness(rows);
-    const answer = await batch.service.readBatch(context, { patients });
+    const answer = await batch.service.readBatch(context, { patients }, true);
     const statuses = answer.patients.flatMap((entry) => ('items' in entry
       ? entry.items.map((item) => item.status) : []));
     expect(new Set(statuses)).toEqual(new Set(['not_received', 'received', 'sample_collected', 'some_results_ready',
-      'results_ready']));
+      'results_ready', 'result_withdrawn']));
+    // Beside 'some_results_ready' too, and only to a caller that asks for it.
+    const flagged = (given: typeof answer) => given.patients.flatMap((entry) => ('items' in entry
+      ? entry.items.filter((item) => item.withdrawn).map((item) => [item.sourceEhrOrderId, item.status]) : []));
+    expect(flagged(answer)).toEqual([[order(3), 'some_results_ready'], [order(6), 'result_withdrawn']]);
+    expect(flagged(await harness(rows).service.readBatch(context, { patients }))).toEqual([]);
     const successRows = auditCalls(batch.audit).map(([, event]) => event);
     for (const [index, entry] of patients.entries()) {
       const single = harness(rows);
-      const alone = await single.service.read(context, entry);
+      const alone = await single.service.read(context, entry, true);
       expect(answer.patients[index]).toEqual({ patientId: entry.patientId, outcome: 'answered', items: alone.items });
       const [, readEvent] = auditCalls(single.audit)[0]!;
       expect(successRows[index]).toEqual({ ...readEvent, details: { ...readEvent.details, via: 'batch' } });

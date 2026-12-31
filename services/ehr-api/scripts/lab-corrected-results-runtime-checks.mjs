@@ -5,7 +5,7 @@
 // hid_lab_api_runtime under row-level security, in the consent-backed clinician's staff context. The chart summary's
 // read (STAFF_LAB_MARKED_QUERY, corrections=marked) answers the ten newest of the staff query's rows, by their last
 // release, and apart from them the ten last released of the results being corrected: one marked row for each whose
-// current version is newer than its last released one and not marked entered in error. The progress of a lab request
+// current version is newer than its last released one and no version of which was withdrawn. The progress of a lab request
 // (LabWorkItemProgressService) says the same with correctionPending, with resultPending that a test started for it
 // still has no released result, and with sampleRejected that the laboratory rejected its sample and waits for no other. A result found through a merge link, a chart with some hundred results, and what must
 // stay out are read as well. Each row has the EHR lab request and visit that it answers, null where this reader may not
@@ -47,8 +47,9 @@ const STATES = {
   started: '',
 };
 /** The states that are marked, with the last released version. */
-const MARKED = { correction_entered: 1, correction_checked: 1, corrected_twice_unreleased: 1, second_correction_entered: 2,
-  error_and_new_version_waiting: 1 };
+const MARKED = { correction_entered: 1, correction_checked: 1, corrected_twice_unreleased: 1, second_correction_entered: 2 };
+/** The states with a withdrawn version: left out of every read, whatever was entered after it. */
+const WITHDRAWN = Object.keys(STATES).filter((state) => /[xi]/.test(STATES[state]));
 const ROUTE = id('d1', 8);
 /** The other released results of the busy chart: more than one page of the staff query. */
 const MANY = 300;
@@ -308,7 +309,7 @@ export async function labCorrectedResultsRuntimeChecks({ admin, connect, passwor
     assert.equal(read.moreReleased, staff.length > MARKED_READ_LIMIT, `${what}: whether there are more released ones`);
     const corrected = planned(...patients);
     assert.deepEqual(numbers(read.corrected), corrected.slice(0, MARKED_READ_LIMIT).map((item) => item.n),
-      `${what}: every result being corrected, and none that was never released or whose newest version is in error`);
+      `${what}: every result being corrected, and none that was never released or that was withdrawn`);
     assert.equal(read.moreBeingCorrected, corrected.length > MARKED_READ_LIMIT, `${what}: whether there are more being corrected`);
     assert.ok([...read.released, ...read.corrected].every((row) => row.ehrOrder?.id && row.ehrOrder.encounterId),
       `${what}: every order of the chart's own`);
@@ -321,7 +322,7 @@ export async function labCorrectedResultsRuntimeChecks({ admin, connect, passwor
       [...[307, 305, 303, 301].map((n) => [n, 'released', '1', false]), [101, 'released', '1', true],
         [4, 'correction_released', '2', false], [1, 'released', '1', false]],
       'The released results are those whose current version is released');
-    assert.deepEqual(numbers(chart.corrected), [302, 102, 7, 6, 5, 3, 2], 'Each result being corrected, the linked record\'s too');
+    assert.deepEqual(numbers(chart.corrected), [302, 102, 6, 5, 3, 2], 'Each result being corrected, the linked record\'s too');
     for (const row of chart.corrected) {
       const item = itemOf(row);
       const { n, state, patient, sameRequestAs } = item;
@@ -335,7 +336,7 @@ export async function labCorrectedResultsRuntimeChecks({ admin, connect, passwor
         ehrOrder: { id: id('d3', sameRequestAs ?? n), encounterId: source.workItem.source_encounter_id },
         fields: { test, codeSystem: 'http://loinc.org', code: '718-7', specimen: 'whole blood',
           collectedAt: row.fields.collectedAt, releasedAt: row.fields.releasedAt, correctionPending: true,
-          releasedInError: state === 'error_and_new_version_waiting' } }, `${state} (${n})`);
+          releasedInError: false } }, `${state} (${n})`);
       assert.equal(new Date(row.fields.releasedAt).toISOString(), last, `${state}: its last release`);
       assert.equal(new Date(row.fields.collectedAt).getTime(), row.effectiveAt.getTime(), `${state}: when its sample was taken`);
     }
@@ -411,7 +412,7 @@ export async function labCorrectedResultsRuntimeChecks({ admin, connect, passwor
       '3 correction_checked': ['sample_collected', true, false], '4 correction_released': ['results_ready', false, false],
       '5 corrected_twice_unreleased': ['sample_collected', true, false],
       '6 second_correction_entered': ['sample_collected', true, false],
-      '7 error_and_new_version_waiting': ['sample_collected', true, false],
+      '7 error_and_new_version_waiting': ['sample_collected', false, false],
       '8 released_then_error': ['sample_collected', false, false], '9 correction_in_error': ['sample_collected', false, false],
       '10 never_released': ['sample_collected', false, true], '11 never_released_corrected': ['sample_collected', false, true],
       '101 released': ['results_ready', false, false], '102 correction_entered': ['sample_collected', true, false],
@@ -428,6 +429,10 @@ export async function labCorrectedResultsRuntimeChecks({ admin, connect, passwor
       [501, 'received', true, rejectedAt(501, 0)], [502, 'sample_collected', false, null], [503, 'received', false, null],
       [504, 'received', true, rejectedAt(504, 0)], [505, 'received', false, null], [506, 'received', true, rejectedAt(506, 0)],
       [507, 'received', false, null]], 'The mark of a rejected sample, beside the unchanged status');
+    // To a caller that reads it, the withdrawn ones say so, in place of that status and beside the marks; no other does.
+    assert.deepEqual((await service.read(context, { patientId: CHART, sourceEhrOrderIds: ids }, true)).items,
+      items.map((item, i) => (WITHDRAWN.includes(asked[i].state) && item.status !== 'not_received'
+        ? { ...item, status: 'result_withdrawn', withdrawn: true } : item)), 'The same, with the withdrawn results named');
     // A started test can only be completed, so none of the laboratory's own gets into the column's two other states.
     const end = async (status) => {
       await admin.query('begin');
@@ -504,7 +509,7 @@ export async function labCorrectedResultsRuntimeChecks({ admin, connect, passwor
       const { items, beingCorrected, complete } = await throughChart(CHART, page, permissions);
       assert.deepEqual(items.map(said), [[307, null, null, null], [305, null, null, null], opened(303), [301, true, null, null],
         [101, true, null, null], [4, true, null, null], [1, true, null, null]], 'The released results, in Lab\'s order');
-      assert.deepEqual(beingCorrected.items.map(said), [[302, true, null, null], [102, true, null, null], [7, null, null, null],
+      assert.deepEqual(beingCorrected.items.map(said), [[302, true, null, null], [102, true, null, null],
         [6, null, null, null], opened(5), [3, true, null, null], [2, true, null, null]], 'And those being corrected');
       assert.equal(complete, true);
       // Nothing of a result is held back or changed for the mark.

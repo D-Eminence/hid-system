@@ -13,7 +13,8 @@ import { patientReadable } from './patient-readable';
 
 /*
  * Staff chat and the chart's recent results: every released current version,
- * with the correction reason. ID-8b (0175): the chart patient's results and,
+ * with the correction reason, of a result no version of which was withdrawn.
+ * ID-8b (0175): the chart patient's results and,
  * while a merge links a record to it, that record's too (the chart's record
  * ids, identity.patient_record_ids, called once, from the materialized `chart`
  * CTE; lab.context_allows still decides every row). Each row answers
@@ -40,7 +41,7 @@ export const STAFF_LAB_QUERY = `with chart as materialized (select ${chartRecord
  join lab.work_item_requested_tests t on t.id=e.requested_test_id and t.patient_id=r.patient_id and t.facility_id=r.facility_id
  join lab.specimens s on s.id=e.specimen_id and s.patient_id=r.patient_id and s.facility_id=r.facility_id
  where r.patient_id=any((select chart.record_ids from chart)::uuid[]) and r.id::text>$2 and not exists(select 1 from lab.result_invalidations i
- where i.result_id=r.id and i.result_version=r.current_version and i.patient_id=r.patient_id)
+ where i.result_id=r.id and i.patient_id=r.patient_id)
  order by r.id::text limit 201`;
 
 /** corrections=marked answers at most this many rows of each kind: as many as the chart summary shows. */
@@ -68,10 +69,12 @@ export const MARKED_READ_TIMEOUT_MS = 4_500;
  * marked row.
  *
  * A result is being corrected by the rule of releasedView (lab-executions):
- * its current version is newer than its last released one and is not marked
- * entered in error. Its row says which test it is, when its sample was taken
+ * its current version is newer than its last released one and no version of it
+ * was withdrawn. A withdrawn result is left out of both kinds, for good, as in
+ * STAFF_LAB_QUERY. Its row says which test it is, when its sample was taken
  * and when it was last released, with `correctionPending` true and
- * `releasedInError` (the last released version was marked entered in error).
+ * `releasedInError` (the last released version was marked entered in error:
+ * always false, as such a result is left out).
  * It has no value, unit, range, flag or reason of any version, and nothing of
  * the newer one: its `version` is the last released one's. A released row has
  * the fields of STAFF_LAB_QUERY.
@@ -119,7 +122,7 @@ const markedRows = (beingCorrected: boolean) => `(select r.id,
  join lab.specimens s on s.id=e.specimen_id and s.patient_id=r.patient_id and s.facility_id=r.facility_id
  where v.result_id=r.id and v.version=r.result_version and v.patient_id=r.patient_id and v.facility_id=r.facility_id offset 0) o
  where not (select exists(select 1 from lab.result_invalidations i
- where i.result_id=r.id and i.result_version=r.current_version and i.patient_id=r.patient_id))
+ where i.result_id=r.id and i.patient_id=r.patient_id))
  order by r.released_at desc,r.id desc limit ${MARKED_READ_LIMIT + 1})`;
 export const STAFF_LAB_MARKED_QUERY = `with chart as materialized (select ${chartRecordIds(1)} as record_ids),
  mine as materialized (select r.id,r.execution_id,r.patient_id,r.facility_id,r.current_version from lab.results r
@@ -468,9 +471,8 @@ export const SENSITIVE_LOINC_SQL_LIST=SENSITIVE_LOINC_CODES.map(code=>`'${code}'
  * found first. When it is the current version, the row is as staff see it,
  * less the lab's correction reason. When a correction is pending (the current
  * version is not released yet), the patient gets a placeholder that says the
- * lab is correcting the result and carries no value. A result whose current or
- * last released version was entered in error is left out, and so is a
- * sensitive test.
+ * lab is correcting the result and carries no value. A result any version of
+ * which was entered in error is left out, and so is a sensitive test.
  *
  * A test is sensitive by its name, by a listed LOINC code, or (Ola's decision
  * of 7 Dec 2026, #258, 7496653943) by the result's own text: a released result
@@ -527,9 +529,7 @@ export const PATIENT_SELF_LAB_QUERY = `select r.id,
  join lab.work_item_requested_tests t on t.id=e.requested_test_id and t.patient_id=r.patient_id and t.facility_id=r.facility_id
  join lab.specimens s on s.id=e.specimen_id and s.patient_id=r.patient_id and s.facility_id=r.facility_id
  where r.patient_id=$1 and r.id::text>$2 and not exists(select 1 from lab.result_invalidations i
- where i.result_id=r.id and i.result_version=r.current_version and i.patient_id=r.patient_id)
- and not exists(select 1 from lab.result_invalidations i
- where i.result_id=r.id and i.result_version=rel.result_version and i.patient_id=r.patient_id)
+ where i.result_id=r.id and i.patient_id=r.patient_id)
  and coalesce(t.name,'') !~* '${SENSITIVE_TEST_SQL_PATTERN}'
  and not (btrim(coalesce(t.code_system,'')) ~* '${LOINC_SYSTEM_SQL_PATTERN}' and btrim(coalesce(t.code,'')) in (${SENSITIVE_LOINC_SQL_LIST}))
  and not exists(select 1 from lab.result_revisions x where x.result_id=r.id and x.version=rel.result_version

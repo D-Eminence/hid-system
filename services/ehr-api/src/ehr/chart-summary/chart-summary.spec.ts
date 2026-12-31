@@ -1718,6 +1718,12 @@ describe('Chart summary: lab requests still waiting, and those with results back
     expect(places(section.items)).toEqual([1, 2]);
   });
 
+  it('keeps a request whose result was withdrawn with the waiting ones, and passes the laboratory\'s word on', async () => {
+    expect(await one(own('result_withdrawn'))).toEqual(['waiting', true]);
+    const { section } = await read(requests(1), () => ({ ...own('result_withdrawn'), withdrawn: true }));
+    expect(section.items[0]!.ownProgress).toMatchObject({ status: 'result_withdrawn', withdrawn: true });
+  });
+
   it('keeps a request on hold with the waiting ones, results or not', async () => {
     expect(await one(own('results_ready'), null, { status: 'on_hold' })).toEqual(['waiting', true]);
     expect(await one(LAB_PROGRESS_UNKNOWN, route(), { status: 'on_hold' })).toEqual(['waiting', true]);
