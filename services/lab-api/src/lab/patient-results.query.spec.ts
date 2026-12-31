@@ -12,12 +12,13 @@ const KOGBOOGUN = `${anyAccents('kogb', '[ -]*')}(?:[ -]*${anyAccents('o')}){1,3
 // The text of PATIENT_LAB_QUERY at 34d69557 (sha256 b58a3981dd83affda7f7a685bc86fba05adb0a3374ff9f85cc2835c6be2b2039),
 // which the staff chat kept unchanged until ID-8b (0175) changed it on purpose: the chart's record ids
 // (identity.patient_record_ids, once, from the materialized `chart` CTE) in place of `r.patient_id=$1`, and each row's
-// `patientId` (for the audit row only) and `fromMergedRecord`. Nothing else in the text changed.
-const STAFF_LAB_QUERY_SHA256 = 'e5f688e7216e036a9e7b8c13cac27a8e97a9a272522ec9b115a495a23a247dc8';
+// `patientId` (for the audit row only) and `fromMergedRecord`. Since the laboratory can withdraw a result, a withdrawal
+// of any version leaves the result out, not only one of the current version. Nothing else in the text changed.
+const STAFF_LAB_QUERY_SHA256 = '4cca7191b9925ccad85744156b75051488593d386ab6db4ac80f64e1da272776';
 const LOINC_SHA256 = 'a775ca2c7186606ab7a30fded571d975c4ac9d3c060a92a1953c9d3aa53c677d';
 
 describe('Lab result queries for the patient and the staff chat (A6)', () => {
-  it('keeps the staff query exactly as ID-8b left it, with the correction reason', () => {
+  it('keeps the staff query exactly as it is, with the correction reason', () => {
     expect(sha(STAFF_LAB_QUERY)).toBe(STAFF_LAB_QUERY_SHA256);
     expect(STAFF_LAB_QUERY).toContain("'correctionReason',v.correction_reason");
     expect(STAFF_LAB_QUERY).not.toContain(SENSITIVE_TEST_SQL_PATTERN);
@@ -47,9 +48,12 @@ describe('Lab result queries for the patient and the staff chat (A6)', () => {
     expect(PATIENT_SELF_LAB_QUERY).toContain("r.current_version::text||':pending:'||rel.id::text");
   });
 
-  it('leaves out a result whose current or last released version was entered in error', () => {
-    expect(PATIENT_SELF_LAB_QUERY).toContain('i.result_version=r.current_version and i.patient_id=r.patient_id');
-    expect(PATIENT_SELF_LAB_QUERY).toContain('i.result_version=rel.result_version and i.patient_id=r.patient_id');
+  it('leaves out a result any version of which was entered in error, for the patient and the staff', () => {
+    for (const query of [PATIENT_SELF_LAB_QUERY, STAFF_LAB_QUERY]) {
+      expect(query).toContain('not exists(select 1 from lab.result_invalidations i\n where i.result_id=r.id and i.patient_id=r.patient_id)');
+      expect(query.match(/lab\.result_invalidations/g)).toHaveLength(1);
+      expect(query).not.toContain('i.result_version');
+    }
     expect(PATIENT_SELF_LAB_QUERY).toContain('ver.result_version=rel.result_version');
   });
 
@@ -852,7 +856,7 @@ describe('The chart summary\'s read of the newest results and those being correc
     // Nothing of any version's row: no value, unit, range, flag or reason, in the fields or beside them.
     expect(corrected).not.toMatch(/\bv\.(?!result_id\b|version\b|patient_id\b|facility_id\b)/);
     expect(released).not.toContain('correctionPending');
-    // Whether the version that was released is in error; the current one, entered in error, is left out below.
+    // Whether the version that was released is in error: never now, since a result with any withdrawn version is left out below.
     expect(fields(corrected)).toMatch(/'correctionPending',true, 'releasedInError',exists\(select 1 from lab\.result_invalidations i where i\.result_id=r\.id and i\.result_version=r\.result_version and i\.patient_id=r\.patient_id\)$/);
   });
 
@@ -874,9 +878,9 @@ describe('The chart summary\'s read of the newest results and those being correc
     for (const branch of [released, corrected]) {
       expect(branch).toContain('v.version=r.result_version');
       expect(branch).not.toMatch(/v\.version=r\.current_version|current_version::text/);
-      // A current version entered in error stays left out, with nothing newer to wait for.
+      // A withdrawal of any version leaves the result out of both kinds, for good: nothing newer brings it back.
       expect(flat(branch)).toContain('where not (select exists(select 1 from lab.result_invalidations i where i.result_id=r.id '
-        + 'and i.result_version=r.current_version and i.patient_id=r.patient_id)) order by');
+        + 'and i.patient_id=r.patient_id)) order by');
     }
     expect(released).toContain("r.result_version::text||':'||r.release_id::text version");
     expect(corrected).toContain("r.result_version::text||':pending:'||r.release_id::text version");

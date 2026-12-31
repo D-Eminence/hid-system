@@ -2,7 +2,10 @@ import { Body, Controller, Header, HttpCode, Post, Req } from '@nestjs/common';
 import { AuditAction, InternalCaller, ReadOnlyPost, RequirePermissions } from '../common/decorators';
 import { requireRequestContext, type HidRequest } from '../common/request-context';
 import { LabWorkItemProgressBatchDto, LabWorkItemProgressDto } from './dto/work-item-progress.dto';
-import { LabWorkItemProgressService } from './work-item-progress.service';
+import { LAB_PROGRESS_HEADER, LAB_PROGRESS_WITHDRAWN, LabWorkItemProgressService } from './work-item-progress.service';
+
+/** Whether the caller reads 'result_withdrawn' and `withdrawn`: the header's value matched exactly, on both routes alike. */
+const readsWithdrawn = (request: HidRequest) => request.headers[LAB_PROGRESS_HEADER] === LAB_PROGRESS_WITHDRAWN;
 
 /**
  * ORD-3. Read-only, for ehr-api only (the internal caller check), with the
@@ -10,7 +13,8 @@ import { LabWorkItemProgressService } from './work-item-progress.service';
  * the doctor's read does not depend on any laboratory member's grant. A POST
  * so the ids stay in the body; it changes nothing. The batch form (decision 4)
  * reads several patients in one call, each decided as by a call of its own,
- * under the same checks.
+ * under the same checks. 'result_withdrawn' and `withdrawn` are answered only
+ * when the call carries X-HID-Lab-Progress: result-withdrawn.
  */
 @Controller('lab/work-items')
 export class LabWorkItemProgressController {
@@ -24,7 +28,7 @@ export class LabWorkItemProgressController {
   @RequirePermissions('ehr.lab-request.read')
   @AuditAction('lab.work-item.progress.request')
   read(@Body() input: LabWorkItemProgressDto, @Req() request: HidRequest) {
-    return this.progress.read(requireRequestContext(request), input);
+    return this.progress.read(requireRequestContext(request), input, readsWithdrawn(request));
   }
 
   // A path of its own, not a second body on progress: an image without this
@@ -37,6 +41,6 @@ export class LabWorkItemProgressController {
   @RequirePermissions('ehr.lab-request.read')
   @AuditAction('lab.work-item.progress.batch.request')
   readBatch(@Body() input: LabWorkItemProgressBatchDto, @Req() request: HidRequest) {
-    return this.progress.readBatch(requireRequestContext(request), input);
+    return this.progress.readBatch(requireRequestContext(request), input, readsWithdrawn(request));
   }
 }

@@ -55,6 +55,7 @@ describe('ID-8b: the chart reads that take the chart\'s record ids', () => {
 const NOT_CHART_READS: Readonly<Record<string, string>> = {
   LAB_IMPORT_OBSERVATIONS_QUERY: 'the observations of the imports a chart read already found, by their ids and own patients',
   WORK_LIST_QUERY: 'the Lab work list at the session facility, by facility, never one patient\'s chart',
+  WORK_ITEM_BY_ACCESSION_QUERY: 'the one work item of a sample number at the session facility, never one patient\'s chart',
   PATIENT_SELF_LAB_QUERY: 'the patient\'s own released results in the portal, which shows no linked record (Q3)',
 };
 

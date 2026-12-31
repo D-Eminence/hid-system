@@ -1431,8 +1431,8 @@ select pg_temp.same('2e a critical correction keeps its result and version (the 
   (select (notice ->> 'result_id')::uuid = pg_temp.id('res_a1') and notice ->> 'result_version' = '3'
      from pg_temp.notice(pg_temp.id('lr_a'), 'lab_result_critical') notice)::text, 'true');
 select pg_temp.same('2f Q''s critical result', pg_temp.notices(pg_temp.id('lr_q')), 'lab_result_critical:1:1:needs-seen');
--- 2g. Own work, withdrawn (Rahman's 7230720975 item 1, the own path). No
--- service invalidates an own result today, but the Lab runtime may insert
+-- 2g. Own work, withdrawn (Rahman's 7230720975 item 1, the own path).
+-- lab-api's POST /lab/results/{id}/withdraw inserts, as the Lab runtime,
 -- an invalidation of an own result's current version, and that withdraws a
 -- released result. LA invalidates A2 v1 (released): lab_result_withdrawn to
 -- DA, no route, the invalidation its source. B1 (v1 released, critical)

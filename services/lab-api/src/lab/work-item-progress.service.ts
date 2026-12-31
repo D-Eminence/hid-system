@@ -15,14 +15,24 @@ import { patientReadable } from './patient-readable';
  * - received: the laboratory has it and no sample is taken yet;
  * - sample_collected: a sample was taken (collectedAt, the first one);
  * - some_results_ready: some of its tests have a released result;
- * - results_ready: every test it asks for has a released result.
- * A result counts only while its current version is released and not marked
- * entered in error, the same rule as the laboratory's own work list. So a
+ * - results_ready: every test it asks for has a released result;
+ * - result_withdrawn: the laboratory withdrew its result, none is released and no
+ *   other sample still has work. Answered only to a caller that reads it (LAB_PROGRESS_HEADER).
+ * A result counts only while its current version is released and no version of
+ * it was withdrawn, the same rule as the laboratory's own work list. So a
  * request whose only released result is being corrected goes back to
  * sample_collected; `correctionPending` says why, beside the status.
  */
 export type LabProgressStatus = 'not_received' | 'received' | 'sample_collected' | 'some_results_ready'
-  | 'results_ready';
+  | 'results_ready' | 'result_withdrawn';
+
+/**
+ * Sent by an ehr-api that reads 'result_withdrawn' and `withdrawn`. Any other
+ * caller gets the status it always got ('sample_collected' or 'received') and
+ * no flag: one word it does not know would turn its whole answer unknown.
+ */
+export const LAB_PROGRESS_HEADER = 'x-hid-lab-progress';
+export const LAB_PROGRESS_WITHDRAWN = 'result-withdrawn';
 
 export interface LabProgressItem {
   sourceEhrOrderId: string;
@@ -31,8 +41,8 @@ export interface LabProgressItem {
   collectedAt: string | null;
   lastResultAt: string | null;
   /**
-   * One of the request's results is being corrected: its current version is newer than its last released one and not
-   * marked entered in error (releasedView's rule in lab-executions). Whatever the status: with two specimens a test
+   * One of the request's results is being corrected: its current version is newer than its last released one and no
+   * version of it was withdrawn (releasedView's rule in lab-executions). Whatever the status: with two specimens a test
    * can be results_ready by one result while the other is being corrected. A field and never a status of its own,
    * since ehr-api reads a status it does not know as no answer at all.
    */
@@ -40,7 +50,7 @@ export interface LabProgressItem {
   /**
    * A test of the request that was started here still has no released result: none is entered, or the one entered was
    * never released. Whatever the status too: with two specimens one result makes a test results_ready while the other's
-   * is still to come. False for a result entered in error, and for one being corrected, which was released before
+   * is still to come. False for a withdrawn result, and for one being corrected, which was released before
    * (correctionPending says that). A started test can only be completed: PostgreSQL refuses to move it to failed or
    * cancelled (0020). So one that the laboratory gave up stays pending.
    */
@@ -53,6 +63,12 @@ export interface LabProgressItem {
   sampleRejected: boolean;
   /** When the (last) sample was rejected; null while sampleRejected is false. */
   sampleRejectedAt: string | null;
+  /**
+   * true when any result of the request was withdrawn, whatever `status` says:
+   * 'some_results_ready' and 'results_ready' alone would hide it. Absent
+   * otherwise, and without LAB_PROGRESS_HEADER.
+   */
+  withdrawn?: true;
 }
 
 /** At most this many Identity checks at once in one batch progress read (decision 4). */
@@ -83,6 +99,7 @@ interface ProgressRow extends QueryResultRow {
   work_item_id: string; source_ehr_order_id: string; accepted_at: Date; collected_at: Date | null;
   test_count: number; released_count: number; released_at: Date | null; correction_pending?: boolean;
   result_pending?: boolean; sample_rejected?: boolean; sample_rejected_at?: Date | null;
+  withdrawn: boolean; any_withdrawn: boolean;
 }
 
 /**
@@ -98,22 +115,24 @@ interface ProgressRow extends QueryResultRow {
  * linked to the chart by a merge answers its own progress ('some_results_ready'
  * when it has a released result), not 'not_received'. Each row names its own
  * patient, for the audit row. correction_pending: any result of the request has
- * an earlier version released and its current one neither released nor marked
- * entered in error (a first version has no earlier one, so its releases are not
- * looked for). result_pending: any test started for it has no result, or one of
- * which no version was released. The column also allows the states failed and
- * cancelled, and a test in one of them is not waited for; but 0020 lets no started
- * test get there and lab-api writes neither, so that condition leaves nothing out
- * today. Both are read with the released results, in one pass: every row read
- * costs a consent check. sample_rejected: at least one sample of the request was
- * rejected and none is waited for, taken or received (one cancelled or entered
- * in error counts for neither); read with the first sample's time, for the same
- * reason. Exported for the tests.
+ * an earlier version released and its current one not (a first version has no
+ * earlier one, so its releases are not looked for). result_pending: any test
+ * started for it has no result, or one of which no version was released. The
+ * column also allows the states failed and cancelled, and a test in one of them
+ * is not waited for; but 0020 lets no started test get there and lab-api writes
+ * neither, so that condition leaves nothing out today. Both are read with the
+ * released results, in one pass: every row read costs a consent check. A result
+ * any version of which was withdrawn counts in none of these. sample_rejected:
+ * at least one sample of the request was rejected and none is waited for, taken
+ * or received (one cancelled or entered in error counts for neither); read with
+ * the first sample's time, for the same reason. any_withdrawn: the request has a
+ * withdrawn result; withdrawn: that, and no other sample (not yet taken, taken or
+ * received) without one. Exported for the tests.
  */
 export const LAB_WORK_ITEM_PROGRESS_QUERY = `select w.id::text as work_item_id, w.patient_id::text as patient_id,
   w.source_ehr_order_id::text as source_ehr_order_id, w.accepted_at,
   c.collected_at, c.sample_rejected, c.sample_rejected_at, t.test_count, rl.released_count, rl.released_at,
-  rl.correction_pending, rl.result_pending
+  rl.correction_pending, rl.result_pending, wd.withdrawn, wd.any_withdrawn
   from lab.work_items w
   cross join lateral (select min(s.collected_at) filter (where s.status in ('collected','received')) as collected_at,
       coalesce(bool_or(s.status='rejected') and not bool_or(s.status in ('required','collected','received')), false)
@@ -135,7 +154,17 @@ export const LAB_WORK_ITEM_PROGRESS_QUERY = `select w.id::text as work_item_id, 
     left join lab.results r on r.execution_id=e.id
     left join lab.result_releases rel on rel.result_id=r.id and rel.result_version=r.current_version
     where rt.work_item_id=w.id and not exists(select 1 from lab.result_invalidations i
-      where i.result_id=r.id and i.result_version=r.current_version)) rl
+      where i.result_id=r.id)) rl
+  cross join lateral (with withdrawn_results as (select e.specimen_id from lab.work_item_requested_tests rt
+      join lab.test_executions e on e.requested_test_id=rt.id
+      join lab.results r on r.execution_id=e.id
+      join lab.result_invalidations i on i.result_id=r.id
+      where rt.work_item_id=w.id)
+    select exists(select 1 from withdrawn_results) as any_withdrawn,
+      exists(select 1 from withdrawn_results) and not exists(select 1 from lab.accessions a
+      join lab.specimens s on s.accession_id=a.id
+      where a.work_item_id=w.id and s.status in ('required','collected','received')
+        and not exists(select 1 from withdrawn_results v where v.specimen_id=s.id)) as withdrawn) wd
   where w.patient_id=any(${chartRecordIds(1)}) and w.facility_id=$2::uuid and w.order_route_id is null
     and w.source_ehr_order_id=any($3::uuid[])`;
 
@@ -157,7 +186,8 @@ export class LabWorkItemProgressService {
   constructor(private readonly database: DatabaseService, private readonly identity: IdentityService,
     private readonly audit: AuditService) {}
 
-  async read(context: DataAccessContext, input: LabWorkItemProgressDto): Promise<{ items: LabProgressItem[] }> {
+  async read(context: DataAccessContext, input: LabWorkItemProgressDto, readsWithdrawn = false):
+    Promise<{ items: LabProgressItem[] }> {
     // The clinician's browser request to ehr-api was a read (GET), and this
     // route only reads, so Identity is told GET: its delegated path then
     // checks a forwarded cookie without the browser-write Origin and CSRF
@@ -182,7 +212,7 @@ export class LabWorkItemProgressService {
       throw new DomainProblem(403, 'LAB_WORK_ITEM_ACCESS_DENIED', 'Lab work-item access is not authorized');
     }
     const read = () => this.database.withTransaction(context, (client) =>
-      this.readPatient(client, context, input, decision.breakGlass));
+      this.readPatient(client, context, input, decision.breakGlass, readsWithdrawn));
     // The access ended after Identity's yes: refused, never 'not_received'. Read once more first, because the patient may
     // have replaced the grant meanwhile, and a new grant counts only in a transaction begun after it.
     const items = await read() ?? await read();
@@ -200,7 +230,7 @@ export class LabWorkItemProgressService {
    * changes nothing in another's answer, so it is an entry, never a refusal
    * of the call.
    */
-  async readBatch(context: DataAccessContext, input: LabWorkItemProgressBatchDto):
+  async readBatch(context: DataAccessContext, input: LabWorkItemProgressBatchDto, readsWithdrawn = false):
     Promise<{ patients: LabProgressBatchEntry[] }> {
     // MY-1 reads for direct care only; an emergency read keeps the one-patient
     // route, where each break-glass read is a request of its own.
@@ -228,7 +258,8 @@ export class LabWorkItemProgressService {
         for (const [index, entry] of input.patients.entries()) {
           const verdict = verdicts[index]!;
           if (verdict.outcome !== 'answered') continue;
-          const answer = await this.readPatient(client, context, entry, verdict.breakGlass, { via: 'batch' });
+          const answer = await this.readPatient(client, context, entry, verdict.breakGlass, readsWithdrawn,
+            { via: 'batch' });
           answers.push({ index, answer });
           // This patient's access ended after Identity's yes: its entry and its row say denied, and no other changes.
           if (!answer) {
@@ -261,7 +292,7 @@ export class LabWorkItemProgressService {
    * force after the read (patientReadable).
    */
   private async readPatient(client: PoolClient, context: DataAccessContext, input: LabWorkItemProgressDto,
-    breakGlass: boolean, extra: { via?: 'batch' } = {}): Promise<LabProgressItem[] | undefined> {
+    breakGlass: boolean, readsWithdrawn: boolean, extra: { via?: 'batch' } = {}): Promise<LabProgressItem[] | undefined> {
     // ID-8b: through the chart's linked records where the database has 0175, else the chart patient alone.
     const rows = (await queryChartRecords<ProgressRow>(client, LAB_WORK_ITEM_PROGRESS_QUERY,
       [input.patientId, context.facilityId, input.sourceEhrOrderIds])).rows;
@@ -271,7 +302,7 @@ export class LabWorkItemProgressService {
       workItemIds: rows.map((row) => row.work_item_id), breakGlass, ...extra,
       ...mergedReadDetails(rows.map((row) => row.patient_id), input.patientId) }));
     const found = new Map(rows.map((row) => [row.source_ehr_order_id.toLowerCase(), row]));
-    return input.sourceEhrOrderIds.map((id) => project(id, found.get(id.toLowerCase())));
+    return input.sourceEhrOrderIds.map((id) => project(id, found.get(id.toLowerCase()), readsWithdrawn));
   }
 
   /**
@@ -375,18 +406,20 @@ async function withinBudget<T>(check: Promise<T>, signal: AbortSignal): Promise<
   }
 }
 
-function project(id: string, row: ProgressRow | undefined): LabProgressItem {
+function project(id: string, row: ProgressRow | undefined, readsWithdrawn: boolean): LabProgressItem {
   if (!row) return { sourceEhrOrderId: id, status: 'not_received', receivedAt: null, collectedAt: null,
     lastResultAt: null, correctionPending: false, resultPending: false, sampleRejected: false, sampleRejectedAt: null };
   const tests = Number(row.test_count);
   const released = Number(row.released_count);
   const status: LabProgressStatus = tests > 0 && released >= tests ? 'results_ready'
-    : released > 0 ? 'some_results_ready' : row.collected_at ? 'sample_collected' : 'received';
+    : released > 0 ? 'some_results_ready' : row.withdrawn && readsWithdrawn ? 'result_withdrawn'
+      : row.collected_at ? 'sample_collected' : 'received';
   const rejected = row.sample_rejected === true && released === 0;
   return { sourceEhrOrderId: id, status, receivedAt: iso(row.accepted_at), collectedAt: iso(row.collected_at),
     lastResultAt: released > 0 ? iso(row.released_at) : null, correctionPending: row.correction_pending === true,
     resultPending: row.result_pending === true, sampleRejected: rejected,
-    sampleRejectedAt: rejected ? iso(row.sample_rejected_at ?? null) : null };
+    sampleRejectedAt: rejected ? iso(row.sample_rejected_at ?? null) : null,
+    ...(row.any_withdrawn && readsWithdrawn ? { withdrawn: true as const } : {}) };
 }
 
 function iso(value: Date | string | null): string | null {

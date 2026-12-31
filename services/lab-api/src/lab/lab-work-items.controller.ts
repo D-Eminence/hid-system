@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, HttpCode, Param, ParseUUIDPipe, Post, Req } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Param, ParseUUIDPipe, Post, Query, Req } from '@nestjs/common';
 import { AuditAction, RequirePermissions } from '../common/decorators';
 import { InternalCaller } from '../common/decorators';
 import { requireRequestContext, type HidRequest } from '../common/request-context';
@@ -19,8 +19,8 @@ export class LabWorkItemsController {
   @Get()
   @RequirePermissions('lab.work-item.read')
   @AuditAction('lab.work-item.list.request')
-  list(@Req() request: HidRequest) {
-    return this.workItems.list(requireRequestContext(request));
+  list(@Req() request: HidRequest, @Query('accessionNumber') accessionNumber?: string) {
+    return this.workItems.list(requireRequestContext(request), accessionNumber);
   }
 
   @Get(':workItemId')

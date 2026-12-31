@@ -253,7 +253,7 @@ export type {
   CreateEhrFacilityItemInput, EhrCatalogDoseForm, EhrCatalogLabCategory, EhrCatalogLabTest, EhrCatalogLabTestQuery,
   EhrCatalogListStatus, EhrCatalogMedicine, EhrCatalogMedicineQuery, EhrCatalogSearchAnswer, EhrCatalogStatus,
   EhrClientOptions, EhrFacilityItem, EhrFacilityItemKind, EhrFacilityItemList, EhrFacilityLabTest, EhrFacilityMedicine,
-  EhrInternalCaller, EhrLabHandoff, EhrLabPriority, EhrLabRequest, EhrLabRequestCreated, EhrLabRequestGroupCreated,
+  EhrInternalCaller, EhrLabHandoff, EhrLabOwnProgress, EhrLabPriority, EhrLabRequest, EhrLabRequestCreated, EhrLabRequestGroupCreated,
   EhrLabRequestGroupInput, EhrLabRequestGroupTestInput, EhrOcrClinicalNoteImport, EhrOcrDocumentSource, EhrOrderNotice,
   EhrOrderNoticeCounts, EhrOrderNoticeKind, EhrOrderNoticeListQuery, EhrOrderNoticePage, EhrOrderNoticeSummary,
   EhrOrderNoticeVersion, EhrOrderStatus, EhrRequestContext, EhrResourceReference, EhrStaffRequestContext,

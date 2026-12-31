@@ -29,8 +29,9 @@ const SCIENTIST = { account: '4c000000-0000-4000-8000-0000000000a1', staff: '4c0
 /** Work items with every test released at its current version (done). */
 const DONE_WORK_ITEMS = 1040;
 const OPEN_STATES = ['no_test', 'test_only', 'accession_only', 'specimen_only', 'executed', 'result_entered',
-  'released_then_amended', 'released_then_entered_in_error'];
-const DONE_STATES = ['amended_and_released_again'];
+  'released_then_amended'];
+/** Done: released again after an amendment, or released and then withdrawn (which the list says of that item only). */
+const DONE_STATES = ['released_then_entered_in_error', 'amended_and_released_again'];
 const OTHER_FACILITY_STATES = ['other_facility_released', 'other_facility_open'];
 /** A first day before every synthetic item: the window leaves none out. */
 const WIDE_SINCE = '2025-01-01';
@@ -184,8 +185,8 @@ export async function labWorkListRuntimeChecks({ admin, connect, password }) {
   const { rows, ms, consentChecks } = clinician;
   assert.equal(rows.length, 200, 'The work list answers 200 rows');
   assert.ok(rows.every((row) => row.facility_id === FACILITY), 'Another facility\'s work is never shown');
-  // Each work item and its requested test once, each release and its result and execution once, and the accession
-  // and specimens of the rows answered: no Lab table is read again per work item (the first open-first query read
+  // Each work item and its requested test once, each release and its result and execution once, the one withdrawal
+  // with its result, execution and specimen, and the accession and specimens of the rows answered: no Lab table is read again per work item (the first open-first query read
   // about 10 rows a work item and timed out here; the oldest-200 query read 3).
   const bound = 2 * visible + 3 * releases + 2 * rows.length + 100;
   assert.ok(consentChecks > 0 && consentChecks <= bound,
@@ -202,13 +203,15 @@ export async function labWorkListRuntimeChecks({ admin, connect, password }) {
     'Every open state comes first, oldest first');
   assert.deepEqual(mine.slice(openPlan.length).map((row) => row.id),
     donePlan.slice(0, mine.length - openPlan.length).map((item) => id('c1', item.n)), 'Done work fills the rest, newest first');
+  assert.deepEqual(mine.filter((row) => row.withdrawn).map((row) => row.test_name), ['released_then_entered_in_error'],
+    'Only the work item whose result was withdrawn says so');
   // The window (Q123 A): from WINDOW_SINCE, open work of any age (some from before it) and only the done work received
   // from its Lagos midnight on, in the same order; the same rows whatever the session's TimeZone.
   const windowed = await readWorkList('staff:test-clinician', '40000000-0000-4000-8000-000000000001', { since: WINDOW_SINCE });
   const windowStart = Date.parse('2026-01-01T23:00:00Z');
   const inWindow = donePlan.filter((item) => Date.parse(item.at) >= windowStart);
   assert.ok(openPlan.some((item) => Date.parse(item.at) < windowStart), 'Some open work is older than the window');
-  assert.deepEqual(inWindow.map((item) => item.n), [...DONE_STATES.map((_, i) => 2101 + i), 2202],
+  assert.deepEqual(inWindow.map((item) => item.n), [...DONE_STATES.map((_, i) => 2101 + i).reverse(), 2202],
     'The window keeps the done work from its Lagos midnight on');
   assert.deepEqual(windowed.rows.filter((row) => row.id !== FIXTURE_WORK_ITEM).map((row) => row.id),
     [...openPlan, ...inWindow].map((item) => id('c1', item.n)),

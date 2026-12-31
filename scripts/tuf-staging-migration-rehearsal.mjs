@@ -55,10 +55,11 @@ let pgBindir;
 let started = false;
 const liveFailures = [];
 
-function command(label, executable, commandArgs, extraEnvironment = {}, expected = 0) {
+function command(label, executable, commandArgs, extraEnvironment = {}, expected = 0,
+  { cwd = repository, timeout = 180_000 } = {}) {
   const result = spawnSync(executable, commandArgs, {
-    cwd: repository, env: { ...baseEnvironment, ...extraEnvironment },
-    encoding: 'utf8', timeout: 180_000, maxBuffer: 16 * 1024 * 1024,
+    cwd, env: { ...baseEnvironment, ...extraEnvironment },
+    encoding: 'utf8', timeout, maxBuffer: 16 * 1024 * 1024,
   });
   // Environment values are deliberately excluded from retained logs.
   logs.push({ label, executable: basename(executable), args: commandArgs,
@@ -695,6 +696,19 @@ try {
   }
   evidence.checks.service_database_suites = { suites: serviceSuites, runs: serviceSuiteRuns };
   assert.deepEqual(suiteFailures, [], `service database suites failed:\n${suiteFailures.join('\n')}`);
+  // Withdrawing a lab result, through lab-api's own services as its exact runtime role and on two connections at once
+  // (a withdrawal beside a correction, a check, a release and another withdrawal). lab-api's own tests skip this file,
+  // which needs a database: a fresh copy, as it commits its rows.
+  const labWithdrawDatabase = 'hid_lab_withdraw_rehearsal';
+  command('copy the migrated database for the lab withdrawal tests', join(pgBindir, 'createdb'),
+    ['-T', serviceSuitesDatabase, labWithdrawDatabase]);
+  const labApi = join(repository, 'services/lab-api');
+  const labWithdraw = JSON.parse(command('lab result withdrawal on two connections', process.execPath,
+    [join(labApi, 'node_modules/jest/bin/jest.js'), '--runInBand', '--json', 'src/lab/lab-result-withdraw.pg.spec.ts'],
+    { LAB_WITHDRAW_REHEARSAL_URL: url(labWithdrawDatabase) }, 0, { cwd: labApi, timeout: 900_000 }));
+  assert(labWithdraw.success && labWithdraw.numPassedTests > 0 && labWithdraw.numPassedTests === labWithdraw.numTotalTests,
+    'Every lab withdrawal test must run and pass');
+  evidence.checks.lab_result_withdrawal = { tests: labWithdraw.numPassedTests };
   const workflowEnvironment = {
     PGDATABASE: database, DATABASE_URL: url(database), CORS_ORIGINS: 'http://127.0.0.1', AUTH_MODE: 'local',
     AUTH_SIGNING_SECRET: randomBytes(32).toString('base64url'),
