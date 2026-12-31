@@ -28,6 +28,10 @@ Only `contactName`, `contactEmail`, `productCode`, `turnstileAction`, and `turns
 
 The backend validates the exact origin and a single-use Turnstile `book-demo` action in staging and production. A repeated idempotency key returns `{ "accepted": true, "replayed": true }` without creating another request. Contact details remain in the Identity-owned table; semantic audit records only the selected product and request ID.
 
+### Email to the Health ID team
+
+Owner decision of 31 December 2026: each stored request, a "Book a demo" or an "Earn with Health ID" one (`sourceSection` `referral`), is also emailed at once to `hello@healthidentitydirectory.com`. The visitor does nothing for it. After the insert commits, Identity calls `POST /api/v1/notifications/demo-request` (workload-authenticated, not routed by the gateway, key `demo-request:<requestId>`) with the stored contact fields, `receivedAt` and the delivery plan. notification-api fixes the recipient and refuses a body that names one. The email is plain text, and a reply goes to the visitor. A repeated idempotency key sends nothing. The answer above never waits for the email and never changes when it fails: Identity logs the correlation ID, outcome and a safe code (`DEMO_REQUEST_EMAIL_FAILED`), and the request stays in the admin list. An older notification-api answers 404 and nothing is sent, so release notification-api first or together with identity-api.
+
 ## Platform administration
 
 `GET /api/v1/admin/demo-requests?status=new&productCode=ehr&limit=50` requires `platform.demo.read` and returns `{ "items": [...] }`, with contact, organization, source, status, version, and timestamps. `POST /api/v1/admin/demo-requests/{requestId}/status` requires `platform.demo.manage`, an `If-Match` header containing the current version, and `{ "status": "contacted", "reason": "Reached the requester by email" }`. States are `new`, `contacted`, `qualified`, and `closed`. Successful transitions write immutable state events and semantic audit in the same transaction. There is no public list, edit, or admin signup route.
