@@ -48,6 +48,9 @@ function line(value: string | undefined, limit = 200): string {
     .slice(0, limit).join('');
 }
 
+/** An address every provider takes as a reply-to. Another one (a curly apostrophe, a quoted name) could fail the whole send. */
+const PLAIN_ADDRESS = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
+
 /** The visitor's message, with its line breaks. */
 function paragraphs(value: string | undefined): string {
   return (value ?? '').split(/\r\n|[\n\r\u2028\u2029]/).map((part) => line(part, 2000)).join('\n')
@@ -56,8 +59,9 @@ function paragraphs(value: string | undefined): string {
 
 /**
  * One request from the public website, to the Health ID team. Plain text
- * only, so nothing a visitor typed can be markup. Replying answers the
- * visitor (`replyTo`). Outside production the subject says it is a test.
+ * only, so nothing a visitor typed can be markup, and each line of the message
+ * is quoted, so it can't pass for a line of ours. Replying answers the visitor
+ * (`replyTo`) when the address is a plain one; otherwise the text says so. Outside production the subject says it is a test.
  */
 export function demoRequestContent(input: DemoRequestDetails & {
   receivedAt: Date;
@@ -66,7 +70,8 @@ export function demoRequestContent(input: DemoRequestDetails & {
   const referral = input.sourceSection === REFERRAL_SECTION;
   const kind = referral ? 'referral' : 'demo request';
   const who = line(input.organizationName, 80) || line(input.contactName, 80);
-  const message = paragraphs(input.message);
+  const message = paragraphs(input.message).replace(/^/gm, '> ');
+  const canReply = PLAIN_ADDRESS.test(input.contactEmail);
   const page = [line(input.sourcePage), line(input.ctaLabel, 120)].filter(Boolean).join(', button ');
   const facts: ReadonlyArray<readonly [string, string]> = [
     ['Name', line(input.contactName)],
@@ -83,10 +88,11 @@ export function demoRequestContent(input: DemoRequestDetails & {
     subject: `${input.deployment === 'production' ? '' : '[Test] '}New ${kind}: ${who}`,
     text: `A new ${kind} came in from the website.\n\n`
       + facts.filter(([, value]) => value).map(([label, value]) => `${label}: ${value}`).join('\n')
-      + (message ? `\n\nMessage:\n${message}` : '')
-      + `\n\nReply to this email to answer ${line(input.contactName, 80)}.\n`
+      + (input.message ? `\n\nMessage:\n${message}` : '')
+      + `\n\n${canReply ? `Reply to this email to answer ${line(input.contactName, 80)}.`
+        : 'A reply to this email does not reach them. Write to the email address above, and check it first.'}\n`
       + `See every request: ${ADMIN_ORIGINS[input.deployment]}/admin/demos\n\n`
       + 'A visitor typed these details and nobody has checked them. Be careful with links in the message.',
-    replyTo: input.contactEmail,
+    ...(canReply ? { replyTo: input.contactEmail } : {}),
   };
 }

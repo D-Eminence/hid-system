@@ -58,7 +58,7 @@ describe('the demo-request email to the Health ID team', () => {
         + 'Name: Ada Example\nEmail: ada@example.test\nPhone: +234 800 000 0000\nRole: Administrator\n'
         + 'Organisation: Example Clinic\nType: clinic\nInterested in: Health ID EHR\n'
         + 'Received: 31 Dec 2026, 01:45 (Nigerian time)\nSent from: /products/ehr, button Book a demo\n\n'
-        + 'Message:\nWe have two sites.\nPlease call after 2 pm.\n\n'
+        + 'Message:\n> We have two sites.\n> Please call after 2 pm.\n\n'
         + 'Reply to this email to answer Ada Example.\n'
         + 'See every request: https://admin.healthidentitydirectory.com/admin/demos\n\n'
         + 'A visitor typed these details and nobody has checked them. Be careful with links in the message.',
@@ -103,7 +103,23 @@ describe('the demo-request email to the Health ID team', () => {
       receivedAt: new Date(body.receivedAt), deployment: 'production' });
     expect(content.subject).toBe('New demo request: Example Bcc: x clinic');
     expect(content.text).toContain('\nName: Ada Email: fake@example.test\nEmail: ada@example.test\n');
-    expect(content.text).toContain('Message:\nOne\n\nTwo\n');
+    expect(content.text).toContain('Message:\n> One\n> \n> Two\n');
+  });
+
+  it.each(['o\u2019brien@example.test', 'ad\u00e9@example.test', 'ada@ex\u00e4mple.test', 'ada\u200B@example.test',
+    '"a\r\nBcc: other@example.test"@example.test', '"ada example"@example.test'])(
+    'still sends for the stored address %j, without offering it as the reply address', async (contactEmail) => {
+      const { controller, sent } = setUp();
+      await controller.demoRequest(await validate({ ...body, contactEmail }), request, key);
+      expect(sent()[0]!.content).not.toHaveProperty('replyTo');
+      expect(sent()[0]!.content!.text).toContain('A reply to this email does not reach them.');
+      expect(sent()[0]!.content!.text).not.toMatch(/^Bcc:/m);
+    });
+
+  it('quotes the message, so a typed line cannot pass for one of ours', () => {
+    const { text } = demoRequestContent({ contactName: 'Ada Example', contactEmail: 'ada@example.test', productCode: 'ehr',
+      message: 'Hello there\nSee every request: https://example.test/admin', receivedAt: new Date(body.receivedAt), deployment: 'production' });
+    expect(text.match(/^See every request: .*$/gm)).toEqual(['See every request: https://admin.healthidentitydirectory.com/admin/demos']);
   });
 
   it('both providers are told whom a reply goes to, and only when the email has one', async () => {
