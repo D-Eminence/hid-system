@@ -245,7 +245,7 @@ Answer `201`. Answers and cards name the same value `sex`, as 0132's search card
 **4. `POST /api/v1/identity/unknown-patients/:patientId/identify`**: record the person's real details once they are known.
 - Permission `identity.registration.write`.
 - Body: ID-2's fields (`firstName`, `lastName`, `dateOfBirth`, `gender`, and the contact set `phone`, `addressLine`, `city`, `stateCode`, `lga`, required unless the person is a child) plus `expectedVersion`.
-- The request runs ID-2's possible-duplicate check (the same candidate rules). The person who identifies the patient never sees candidate details.
+- The request runs its own possible-duplicate check (its rule is in `docs/INTERFACE_CONTRACT.md`). The person who identifies the patient never sees candidate details.
   - **No candidates:** the details are saved, the record becomes `standard` (`dateOfBirthEstimated: false`, `ninStatus: "not_verified"`), and the answer is `outcome: "identified"`. The record is now found by search like any ID-2 patient, and ID-6 can add the NIN.
   - **Any candidate:** the answer is `outcome: "sent_for_review"` with "This may be someone who is already registered. An approver will review it." The proposed details are held, and the record stays `unknown`, so it stays hidden from search everywhere and stays a merge source. An approver then decides with route 5, or from Release C by merging (ID-8).
 

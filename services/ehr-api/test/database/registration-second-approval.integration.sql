@@ -321,34 +321,44 @@ select pg_temp.check_case('6 a case without a NIN', 'New Person 10/1980-01-02/fe
   concat_ws('/', :'none_full_name', :'none_dob', :'none_gender', right(:'none_created_by_membership_id', 1), :'none_created_by_name'));
 
 -- 7. The search again, as Identity sends it (word for word, checked by the same spec).
-prepare people_now as select patient.id::text, patient.first_name, patient.last_name, patient.full_name, patient.dob::text, patient.row_version::text,
+prepare people_now as select match.patient_id::text as "patientId", match.score, match.reasons,
               exists (select 1 from identity.registration_case_candidates candidate
-                       where candidate.case_id = $2 and candidate.patient_id = patient.id) as listed
-         from identity.patients patient
-        where patient.status = 'active' and patient.dob = $1::date
-        order by patient.created_at desc, patient.id;
---    Then once more for whoever was registered or changed since, by the version each was read at.
-prepare people_since as select patient.id::text, patient.first_name, patient.last_name, patient.full_name, patient.dob::text, patient.row_version::text,
-              exists (select 1 from identity.registration_case_candidates candidate
-                       where candidate.case_id = $2 and candidate.patient_id = patient.id) as listed
-         from identity.patients patient
-        where patient.status = 'active' and patient.dob = $1::date and not (patient.row_version = $3::bigint and patient.id = any($4::uuid[]))
-        order by patient.created_at desc, patient.id;
---    Asked without a purpose of use, as Identity does: the rule for registrations opens these patients without one.
-create function pg_temp.people(member integer, case_n integer, born date, read_version bigint default null, read_ids uuid[] default null)
-returns text language plpgsql as $f$
+                       where candidate.case_id = $4 and candidate.patient_id = match.patient_id) as listed
+         from identity.registration_candidates($1, $2, $3::date) match
+        where match.score >= 76
+        order by match.score desc, match.patient_id;
+create function pg_temp.people(member integer, case_n integer, born date) returns text language plpgsql as $f$
 declare found_people text;
 begin
   perform pg_temp.as_member(member);
   perform set_config('app.purpose_of_use', '', true);
-  execute case when read_version is null then format('create temporary table people_found on commit drop as execute people_now(%L, %L)', born,
-      'e2260500-0000-4000-8000-' || lpad(case_n::text, 12, '0'))
-    else format('create temporary table people_found on commit drop as execute people_since(%L, %L, %L, %L)', born,
-      'e2260500-0000-4000-8000-' || lpad(case_n::text, 12, '0'), read_version, read_ids) end;
-  select string_agg(full_name || case when listed then ' (listed)' else ' (not listed)' end, ', ' order by full_name desc)
-    into found_people from people_found;
+  execute (select format('create temporary table people_found on commit drop as execute people_now(%L, %L, %L, %L)',
+      registration.first_name, registration.last_name, born, registration.id)
+    from identity.registration_cases registration where registration.id = ('e2260500-0000-4000-8000-' || lpad(case_n::text, 12, '0'))::uuid);
+  select string_agg(patient.full_name || case when listed then ' (listed)' else ' (not listed)' end, ', ' order by patient.full_name desc)
+    into found_people from people_found join identity.patients patient on patient.id = "patientId"::uuid;
   drop table people_found;
   return coalesce(found_people, 'nobody');
+end
+$f$;
+--    Who was saved since a search began, as Identity asks it behind the locks (word for word too).
+prepare saved_since as select patient.first_name, patient.last_name
+         from identity.patients patient
+        where patient.status = 'active'
+          and patient.dob between make_date(extract(year from $1::date)::integer - 1, 1, 1)
+                              and make_date(extract(year from $1::date)::integer + 1, 12, 31)
+          and patient.xmin = any (array(select xid(number::text::xid8)
+                from generate_series($2::bigint, pg_snapshot_xmax(pg_current_snapshot())::text::bigint) number));
+create function pg_temp.saved_since(member integer, born date, before text) returns text language plpgsql as $f$
+declare saved_people text;
+begin
+  perform pg_temp.as_member(member);
+  perform set_config('app.purpose_of_use', '', true);
+  execute format('create temporary table saved_found on commit drop as execute saved_since(%L, %L)', born, before);
+  select string_agg(first_name || ' ' || last_name, ', ' order by first_name desc) into saved_people
+    from saved_found where last_name in ('Since', 'Alone');
+  drop table saved_found;
+  return coalesce(saved_people, 'nobody');
 end
 $f$;
 create function pg_temp.list_match(member integer, case_n integer, patient uuid) returns text language plpgsql as $f$
@@ -393,16 +403,12 @@ select pg_temp.check_case('7 approved as a new patient', 'approved_new_identity'
 --    The search finds that patient too, and says who is listed.
 select pg_temp.check_case('7 the case as kept', 'review_required/1/1', pg_temp.as_kept(21));
 select pg_temp.check_case('7 the search now', 'Ngozika Since (listed), Ngozi Since (not listed)', pg_temp.people(3, 21, '1986-07-08'));
---    Asked once more, only those not read before are found, and whoever changed since they were read.
-select array_agg(id)::text as since_ids, (array_agg(id) filter (where first_name = 'Ngozika'))::text as one_id
-  from identity.patients where last_name = 'Since' \gset
-select pg_temp.check_case('7 whoever was registered since', 'Ngozi Since (not listed)',
-  pg_temp.people(3, 21, '1986-07-08', 1, :'one_id'::uuid[]));
-select pg_temp.check_case('7 nobody new or changed', 'nobody', pg_temp.people(3, 21, '1986-07-08', 1, :'since_ids'::uuid[]));
-reset role;
-update identity.patients set row_version = row_version + 1 where id = :'since_id';
-set local role hid_identity_api_runtime;
-select pg_temp.check_case('7 whoever changed since', 'Ngozi Since (not listed)', pg_temp.people(3, 21, '1986-07-08', 1, :'since_ids'::uuid[]));
+--    All of this is one transaction: it saved both, also for a date a day or a year away, and a later one saved nobody.
+select pg_snapshot_xmin(pg_current_snapshot())::text as this_one, pg_snapshot_xmax(pg_current_snapshot())::text as a_later_one \gset
+select pg_temp.check_case('7 saved since', 'Ngozika Since, Ngozi Since', pg_temp.saved_since(3, '1986-07-08', :'this_one'));
+select pg_temp.check_case('7 saved since, a year away', 'Ngozika Since, Ngozi Since', pg_temp.saved_since(3, '1985-07-08', :'this_one'));
+select pg_temp.check_case('7 saved since, two years away', 'nobody', pg_temp.saved_since(3, '1984-07-08', :'this_one'));
+select pg_temp.check_case('7 saved later', 'nobody', pg_temp.saved_since(3, '1986-07-08', :'a_later_one'));
 --    They are listed before the case is decided (Identity's refusal until then is in the spec and the runtime check).
 select pg_temp.check_case('7 the case is not moved without a newly listed patient', '42501 Registration review transition is invalid',
   pg_temp.back_to_review(3, 21));

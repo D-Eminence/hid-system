@@ -33,6 +33,12 @@ import type { NinStatus } from './nin-status';
  */
 export const NO_NIN_FACILITY_DAILY_ALERT = 50;
 
+/**
+ * registration_cases' unique (facility_id, created_by_account_id, idempotency_key), as PostgreSQL named it: a name
+ * has 63 characters at most, so the generated one is shortened.
+ */
+export const REPEATED_REQUEST_CONSTRAINT = 'registration_cases_facility_id_created_by_account_id_idempo_key';
+
 export type WithoutNinDecision = 'create_new' | 'link_existing' | 'reject';
 
 interface RegisterRow extends QueryResultRow {
@@ -94,6 +100,8 @@ export const WITHOUT_NIN_MESSAGES = {
   secondPerson: 'Another approver must decide this registration, because you started it.',
   notFound: 'This registration was not found at this facility.',
   notAwaiting: 'This registration has already been decided.',
+  /** 0177 and 0182, with a NIN or without: approve-new found a possible match the case does not list. */
+  newMatch: 'Someone already registered may be this person. Open this registration again to see them, then decide.',
   versionConflict: 'This registration has changed. Reload it and try again.',
   notCandidate: 'Choose one of the people listed for this registration.',
   notWithoutNin: 'This registration has a NIN. Approve, link or close it instead.',
@@ -166,6 +174,7 @@ export class RegistrationWithoutNinService {
       keyVersion: this.fieldProtector.keyVersion,
     } : null;
     let row: RegisterRow;
+    let repeated = false;
     try {
       row = await this.hidGenerator.reserve<RegisterRow>(async (candidateHid) => {
         try {
@@ -183,6 +192,12 @@ export class RegistrationWithoutNinService {
           return { reserved: true as const, result };
         } catch (error) {
           if (isHidCollision(error)) return { reserved: false as const };
+          // The same request sent twice at once (a double click): the other was recorded first. The command, asked again,
+          // finds it and answers what it did.
+          if (!repeated && isDatabaseError(error) && error.code === '23505' && error.constraint === REPEATED_REQUEST_CONSTRAINT) {
+            repeated = true;
+            return { reserved: false as const };
+          }
           throw error;
         }
       });
@@ -305,7 +320,11 @@ export class RegistrationWithoutNinService {
       case 'NO_NIN_REVIEW_NOT_WITHOUT_NIN':
         return new DomainProblem(409, 'REGISTRATION_CASE_HAS_NIN', WITHOUT_NIN_MESSAGES.notWithoutNin);
       case 'VERSION_CONFLICT':
-        return new DomainProblem(412, 'VERSION_CONFLICT', WITHOUT_NIN_MESSAGES.versionConflict);
+        // 0182: past a match the approver was not shown. The database raises it as this conflict, which an image
+        // before that release answers too, and gives the reason as the detail.
+        return error.detail === 'REGISTRATION_NEW_MATCH_FOUND'
+          ? new DomainProblem(409, 'REGISTRATION_NEW_MATCH_FOUND', WITHOUT_NIN_MESSAGES.newMatch)
+          : new DomainProblem(412, 'VERSION_CONFLICT', WITHOUT_NIN_MESSAGES.versionConflict);
       case 'PATIENT_NOT_A_REVIEW_CANDIDATE':
         return new DomainProblem(409, 'PATIENT_NOT_A_REVIEW_CANDIDATE', WITHOUT_NIN_MESSAGES.notCandidate);
       case 'PATIENT_RECORD_UNKNOWN':
@@ -337,7 +356,7 @@ export class RegistrationWithoutNinService {
   }
 }
 
-function isDatabaseError(value: unknown): value is { code: string; message: string } {
+function isDatabaseError(value: unknown): value is { code: string; message: string; detail?: string; constraint?: string } {
   return typeof value === 'object' && value !== null
     && typeof (value as { code?: unknown }).code === 'string'
     && typeof (value as { message?: unknown }).message === 'string';

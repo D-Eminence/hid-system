@@ -9,7 +9,7 @@ import { FacilityProfileDto, facilityProfileForDatabase } from './dto/facility-p
 import { StartProviderEnrollmentDto } from './dto/provider-enrollment.dto';
 import { ResolveNinDto } from './dto/resolve-nin.dto';
 import { FacilityProfileService, facilityProfileProblem, facilityProfileVersion } from './facility-profile.service';
-import { ninResolutionRequestDigest, NinRegistrationService } from './nin-registration.service';
+import { ninResolutionRequestDigest, NinRegistrationService, sameName } from './nin-registration.service';
 
 /**
  * 0114: the sign-up, setup wizard and registration desk fields Health ID now
@@ -251,7 +251,9 @@ describe('the registration desk fields (0114)', () => {
     });
     afterEach(() => jest.restoreAllMocks());
 
-    function setup(options: { ninMatch?: boolean; statedFound?: boolean; statedIsDemographicMatch?: boolean } = {}) {
+    /** `stated`: who has the Health ID; `checked`: the names the NIN service has; `said`: what the case's row says of it. */
+    function setup(options: { ninMatch?: boolean; statedFound?: boolean; statedIsDemographicMatch?: boolean;
+      stated?: Record<string, unknown>; checked?: Record<string, string>; said?: 'matches' | 'no_match' | null } = {}) {
       const statements: Array<{ sql: string; values: unknown[] }> = [];
       const client = {
         query: jest.fn(async (sql: string, values: unknown[] = []) => {
@@ -266,18 +268,21 @@ describe('the registration desk fields (0114)', () => {
           if (sql.includes('identifier.lookup_hmac = $1')) {
             return { rows: options.ninMatch ? [{ patient_id: ninPatient, hid_code: 'HID-NINPAT' }] : [] };
           }
-          if (sql.includes('upper(hid_code) = $1')) return { rows: options.statedFound ? [{ id: statedPatient }] : [] };
-          if (sql.includes('from identity.patients') && sql.includes('dob = $1::date')) {
+          if (sql.includes('patient.hid_code = $1')) {
+            return { rows: options.statedFound ? [{ id: statedPatient, first_name: 'Tunde', last_name: 'Bello', dob: '1984-07-09',
+              listed: false, ...options.stated }] : [] };
+          }
+          if (sql.includes('from identity.registration_candidates(')) {
             // The stated patient is a candidate only when name and date of birth match the NIN.
-            return { rows: options.statedIsDemographicMatch ? [{ id: statedPatient, first_name: 'Amina',
-              last_name: 'Okafor', full_name: 'Amina Okafor', dob: '1990-01-02' }] : [] };
+            return { rows: options.statedIsDemographicMatch ? [{ patientId: statedPatient, score: 95,
+              reasons: ['date_of_birth', 'first_name', 'last_name'] }] : [] };
           }
           if (sql.includes('insert into identity.registration_cases')) return { rows: [{ id: values[0] }] };
           if (sql.includes('where registration.id = $1 and registration.facility_id')) {
             return { rows: [{ id: 'case', status: options.ninMatch ? 'resolved_existing_identity' : 'review_required',
               row_version: '1', resolved_patient_id: options.ninMatch ? ninPatient : null,
               resolved_hid_code: options.ninMatch ? 'HID-NINPAT' : null, candidate_count: '1',
-              contact_recorded: true }] };
+              contact_recorded: true, stated_health_id: options.said ?? null }] };
           }
           return { rows: [], rowCount: 1 };
         }),
@@ -289,7 +294,7 @@ describe('the registration desk fields (0114)', () => {
           keyVersion: 'test-v1' })) };
       const provider = { name: 'synthetic', verify: jest.fn(async () => ({ verified: true, provider: 'synthetic',
         reference: 'ref-1', verifiedAt: new Date().toISOString(),
-        demographics: { firstName: 'Amina', lastName: 'Okafor', dateOfBirth: '1990-01-02' } })) };
+        demographics: { firstName: 'Amina', lastName: 'Okafor', dateOfBirth: '1990-01-02', ...options.checked } })) };
       const registrations = new NinRegistrationService(database as never, audit as never, protector as never,
         {} as never, provider as never);
       return { registrations, statements, audit };
@@ -323,11 +328,14 @@ describe('the registration desk fields (0114)', () => {
     });
 
     it.each([
-      ['belongs to a patient whose name and date of birth do not match the NIN', true],
-      ['belongs to no patient', false],
+      ['belongs to a patient whose names and date of birth are others', true, {}],
+      ['belongs to a patient with the same date of birth and no name in common', true, { dob: '1990-01-02' }],
+      ['belongs to a patient with one of the names and another date of birth', true, { first_name: 'Amina' }],
+      ['belongs to a patient with both names and no date of birth', true, { first_name: 'Amina', last_name: 'Okafor', dob: null }],
+      ['belongs to no patient', false, {}],
     ])('never adds a review candidate for a stated Health ID that %s, and records the same outcome', async (_label,
-      statedFound) => {
-      const { registrations, statements, audit } = setup({ statedFound });
+      statedFound, stated) => {
+      const { registrations, statements, audit } = setup({ statedFound, stated });
       await registrations.resolve(desk({ hasExistingHealthId: true, existingHealthId: 'HID-ABC234' }),
         'resolve-key-000000002', context);
       const insert = statements.find(({ sql }) => sql.startsWith('insert into identity.registration_cases'))!;
@@ -342,6 +350,82 @@ describe('the registration desk fields (0114)', () => {
       expect(JSON.stringify(statements)).not.toContain(statedPatient.slice(0, 8) + '","score');
     });
 
+    // The NIN's names are Amina Okafor, born 2 January 1990.
+    it.each([
+      ['whose surname has changed', 'Amina', 'Adeyemi', ['first_name']],
+      ['whose first name is written another way', 'AMEENAH', 'Adeyemi', ['first_name']],
+      ['whose first name is longer there', 'Aminatu', 'Adeyemi', ['first_name']],
+      ['whose first name has two letters exchanged', 'Aimna', 'Adeyemi', ['first_name']],
+      ['whose record says Baby', 'Baby', 'Okafor', ['last_name']],
+      ['whose record says Baby and the name in one box', 'Baby Okafor', '.', ['first_name']],
+      ['whose record has one name', 'Okafor', 'Okafor', ['first_name', 'last_name']],
+      ['whose record has the names in the other boxes', 'Okafor-Bello', 'Hajiya Amina', ['first_name', 'last_name']],
+    ])('lists the patient of a stated Health ID %s, when the date of birth is theirs too', async (_label, first, last, names) => {
+      const { registrations, statements, audit } = setup({ statedFound: true,
+        stated: { first_name: first, last_name: last, dob: '1990-01-02' } });
+      await registrations.resolve(desk({ hasExistingHealthId: true, existingHealthId: 'HID-ABC234' }),
+        'resolve-key-000000007', context);
+      // A second person decides it.
+      const insert = statements.find(({ sql }) => sql.startsWith('insert into identity.registration_cases'))!;
+      expect(insert.values[4]).toBe('review_required');
+      const candidates = statements.filter(({ sql }) => sql.startsWith('insert into identity.registration_case_candidates'));
+      expect(candidates.map(({ values }) => values.slice(1))).toEqual([[statedPatient, 90,
+        JSON.stringify(['date_of_birth', ...names, 'stated_hid'])]]);
+      const event = statements.find(({ sql }) => sql.startsWith('insert into identity.registration_case_events'))!;
+      expect(JSON.parse(event.values[6] as string)).toMatchObject({ statedHealthId: 'matches' });
+      expect(JSON.stringify(audit.recordWithClient.mock.calls)).toContain('"statedHealthId":"matches"');
+    });
+
+    it.each([
+      ['a title', 'Alhaji', 'Bello', 'Alhaji Musa', 'Danjuma'],
+      ['a word that says nobody\'s name', 'Baby', 'Bello', 'Baby', 'Danjuma'],
+      ['a single letter', 'A', 'Bello', 'A.', 'Danjuma'],
+      ['a short name with another letter', 'Ade', 'Musa', 'Ada', 'Danjuma'],
+      ['a name with the same two consonants', 'John', 'Bello', 'Jane', 'Danjuma'],
+    ])('does not take %s for a name in common', async (_label, first, last, givenFirst, givenLast) => {
+      const { registrations, statements } = setup({ statedFound: true,
+        stated: { first_name: first, last_name: last, dob: '1990-01-02' }, checked: { firstName: givenFirst, lastName: givenLast } });
+      await registrations.resolve(desk({ hasExistingHealthId: true, existingHealthId: 'HID-ABC234' }),
+        'resolve-key-000000008', context);
+      expect(statements.some(({ sql }) => sql.startsWith('insert into identity.registration_case_candidates'))).toBe(false);
+    });
+
+    // As 0182 compares names; the live check asks the database the same.
+    it.each([['Fatimah', 'Fatimat'], ['Aishah', 'Aishat'], ['Mohd', 'Mohammed'], ['Muhd .', 'Muhammad'], ['Aliyu', 'Aliu'],
+      ['Usman', 'Uthman'], ['Ngozi', 'Ngosi'], ['Chidimma', 'Chidinma'], ['Baby Olatunji', 'Olantunji'], ['Ameenah', 'Amina'],
+      ['Abdurrahman', 'Abdul-Rahman'], ['Ɗanladi', 'DANLADI'], ['Sa’adatu', 'Saadatu'], ['Adéṣinà', 'Adesina'], ['Philip', 'Filip'],
+      ['Alhaji Musa', 'Musa'], ['Abdul', 'Abdulsalam'], ['Hafsat Bello', 'Hafsah'], ['Oluwatoyin', 'Oluwatobi'], ['Isa', 'Isatu'],
+      ['Khadijat', 'Kadijah'], ['Bukky', 'Buky'], ['Yusouf', 'Yousuf'], ['Marie', 'Mariam'], ['Abdulhafiz', 'Abdulafis'], ['Ɓaɓa', 'Baba'],
+    ])('takes %s and %s for one name', (one, other) => {
+      expect([sameName(one, other), sameName(other, one)]).toEqual([true, true]);
+    });
+
+    it.each([['John', 'Jane'], ['Mary', 'Umar'], ['Amaka', 'Emeka'], ['Ruth', 'Rita'], ['Aisha', 'Shehu'], ['Bello', 'Bala'],
+      ['Ade', 'Ada'], ['Muhammad', 'Ahmad'], ['Alhaji', 'Alhaji Musa'], ['Mrs', 'Mrs'], ['Baby', 'Baby'], ['B.', 'B'], ['N/A', 'N/A'],
+      ['.', '.'], ['', ''], ['Alhaji Musa', 'Alhaji Danjuma'], ['Mrs Okafor', 'Mrs Bello'], ['Asabe', 'Asibi'],
+    ])('does not take %s and %s for one name', (one, other) => {
+      expect([sameName(one, other), sameName(other, one)]).toEqual([false, false]);
+    });
+
+    it('gives the desk what the case says of the stated Health ID, and nothing when none was stated', async () => {
+      for (const said of ['matches', 'no_match', null] as const) {
+        const { registrations } = setup({ said });
+        const answer = await registrations.resolve(desk(), 'resolve-key-000000009', context);
+        if (said) expect(answer.statedHealthId).toBe(said);
+        else expect(answer).not.toHaveProperty('statedHealthId');
+      }
+    });
+
+    // With a function on the column, PostgreSQL applies the row access rules to every active patient before it compares.
+    it('compares the stated Health ID with the column as it is', async () => {
+      const { registrations, statements } = setup({ statedFound: true });
+      await registrations.resolve(desk({ hasExistingHealthId: true, existingHealthId: 'HID-ABC234' }),
+        'resolve-key-000000010', context);
+      const lookup = statements.find(({ sql }) => sql.includes('hid_code = $1'))!;
+      expect(lookup.values[0]).toBe('HID-ABC234');
+      expect(statements.some(({ sql }) => /(upper|lower)\((\w+\.)?hid_code\)/.test(sql))).toBe(false);
+    });
+
     it('marks a candidate already matched by name and date of birth with stated_hid, and adds no other', async () => {
       const { registrations, statements } = setup({ statedFound: true, statedIsDemographicMatch: true });
       await registrations.resolve(desk({ hasExistingHealthId: true, existingHealthId: 'HID-ABC234' }),
@@ -354,6 +438,11 @@ describe('the registration desk fields (0114)', () => {
       expect(candidates[0]!.values[2]).not.toBe(65);
       expect(JSON.parse(candidates[0]!.values[3] as string)).toContain('stated_hid');
       expect(JSON.parse(candidates[0]!.values[3] as string).length).toBeGreaterThan(1);
+      // The comparison gets the names and date the NIN check returned, and gives the 20 best on which both names compare.
+      const listed = statements.filter(({ sql }) => sql.includes('from identity.registration_candidates('));
+      expect(listed.map(({ values }) => values)).toEqual([['Amina', 'Okafor', '1990-01-02', statedPatient]]);
+      // The patient of the stated Health ID counts wherever they rank.
+      expect(listed[0]!.sql).toContain('where score >= 76 order by coalesce(patient_id = $4::uuid, false) desc, score desc, patient_id limit 20');
       const event = statements.find(({ sql }) => sql.startsWith('insert into identity.registration_case_events'))!;
       expect(JSON.parse(event.values[6] as string)).toMatchObject({ statedHealthId: 'matches' });
     });

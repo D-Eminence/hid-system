@@ -16,7 +16,7 @@ import { NIN_VERIFICATION_PROVIDER, type NinCheckOutcome, type NinCheckSettlemen
   type NinVerificationProvider, type NinVerificationResult } from './nin.types';
 import { NinProviderBreaker } from './nin-provider-breaker';
 import { ninStatusOf, patientHasVerifiedNinSql, type NinStatus } from './nin-status';
-import { WITHOUT_NIN_MESSAGES } from './registration-without-nin.service';
+import { REPEATED_REQUEST_CONSTRAINT, WITHOUT_NIN_MESSAGES } from './registration-without-nin.service';
 import { QOREID_PROVIDER } from './qoreid-verification.types';
 import type { ApproveRegistrationCaseDto } from './dto/approve-registration-case.dto';
 import type { LinkRegistrationCaseDto } from './dto/link-registration-case.dto';
@@ -41,6 +41,8 @@ interface RegistrationCaseRow extends QueryResultRow {
   resolved_hid_code: string | null;
   candidate_count: string;
   contact_recorded?: boolean;
+  /** D13: see CASE_STATED_HEALTH_ID. */
+  stated_health_id?: 'matches' | 'no_match' | null;
   /** ID-0: see CASE_NIN_VERIFIED. */
   nin_verified?: boolean;
   /** 0130: 'none' for a registration without a NIN. */
@@ -50,24 +52,30 @@ interface RegistrationCaseRow extends QueryResultRow {
 
 /**
  * D13: how the Health ID the patient stated compares with what matching found.
- * 'no_match' covers both "no such Health ID" and "someone else", so nothing
- * recorded tells staff whether a Health ID exists.
+ * 'no_match' covers both "no such Health ID" and "someone else", so neither the
+ * record nor the answer tells staff whether a Health ID exists.
  */
 type StatedHealthIdOutcome = 'none' | 'matches' | 'no_match';
 
-export interface CandidateRow extends QueryResultRow {
+interface CandidateRow extends QueryResultRow {
+  patientId: string;
+  score: number;
+  reasons: string[];
+}
+
+/** The active patient whose Health ID was stated, and whether they are listed for the case already. */
+interface StatedPatientRow extends QueryResultRow {
   id: string;
   first_name: string;
   last_name: string;
-  full_name: string;
   dob: string | null;
+  listed: boolean;
 }
 
-/** A patient a search read, at the version it read. */
-interface SearchedPatient {
-  id: string;
-  version: string;
-}
+/** Listed for the stated Health ID, the same date of birth and one name: after a patient whose names both agree (95). */
+const STATED_SCORE = 90;
+/** Up to how many transactions an approval asks who was saved since its search began (savedSince). */
+const MOST_TRANSACTIONS_ASKED = 500;
 
 interface CaseDataRow extends RegistrationCaseRow {
   facility_id: string;
@@ -86,6 +94,7 @@ interface CaseDataRow extends RegistrationCaseRow {
   review_idempotency_key: string | null;
   review_request_sha256: string | null;
   has_contact: boolean;
+  stated_hid_code?: string | null;
 }
 
 export interface RegistrationCaseResult {
@@ -99,6 +108,11 @@ export interface RegistrationCaseResult {
   ninStatus: NinStatus;
   /** 0130: 'none' when the desk registered the patient without a NIN, else 'nin' (the NIN was checked). */
   identityEvidence: 'nin' | 'none';
+  /**
+   * D13, for a registration with a NIN whose patient gave a Health ID (else left out): 'matches' when it is the patient
+   * the NIN found or one listed, 'no_match' when it is not, which does not say whether it is anyone's.
+   */
+  statedHealthId?: 'matches' | 'no_match';
   candidates?: Array<{ patientId: string; fullName: string; dateOfBirth: string | null }>;
   patient?: { patientId: string; hid: string };
 }
@@ -233,6 +247,22 @@ export interface RegistrationCaseList {
   nextCursor: string | null;
 }
 
+/**
+ * D13: whether the Health ID the patient stated is the one of a patient listed for the case, or of the patient it
+ * resolved to. Null when none is held, and for a registration without a NIN, whose desk is not told who matches (0130).
+ * Each patient listed is read by id, their Health ID compared before the row rules: looked up by Health ID, which has no
+ * index the rules let it use, the whole table would be read, and beyond some 40,000 patients the statement compiled each time.
+ */
+const CASE_STATED_HEALTH_ID = `(select case when patient.hid_code = contact.stated_hid_code
+                       or exists (select 1 from identity.registration_case_candidates candidate
+                                   where candidate.case_id = registration.id
+                                     and (select true from identity.patients listed
+                                           where listed.id = candidate.patient_id and listed.hid_code = contact.stated_hid_code))
+                     then 'matches' else 'no_match' end
+       from identity.registration_case_contacts contact
+      where contact.registration_case_id = registration.id and contact.erased_at is null
+        and contact.stated_hid_code is not null and registration.identity_evidence = 'nin_verified') as stated_health_id`;
+
 const CASE_SELECT = `
   select
     registration.id::text,
@@ -243,6 +273,7 @@ const CASE_SELECT = `
     (select count(*)::text from identity.registration_case_candidates candidate where candidate.case_id = registration.id) as candidate_count,
     exists (select 1 from identity.registration_case_contacts contact
              where contact.registration_case_id = registration.id and contact.erased_at is null) as contact_recorded,
+    ${CASE_STATED_HEALTH_ID},
     ${CASE_NIN_VERIFIED},
     registration.identity_evidence,
     registration.created_by_account_id::text as created_by_account_id
@@ -287,9 +318,6 @@ interface CasePersonRow extends QueryResultRow {
 
 /** The states of a NIN case nobody has decided. */
 const UNDECIDED: ReadonlySet<RegistrationStatus> = new Set<RegistrationStatus>(['pending_new_identity_approval', 'review_required']);
-
-/** 0177: approve-new found a possible match the case does not list. */
-const NEW_MATCH_MESSAGE = 'Someone already registered may be this person. Open this registration again to see them, then decide.';
 
 /** approveNew's refusals that are audited with the case. linkExisting's all are. */
 const RECORDED_REFUSALS: ReadonlySet<string> = new Set(['REGISTRATION_REVIEW_SECOND_PERSON_REQUIRED', 'REGISTRATION_NEW_MATCH_FOUND']);
@@ -472,18 +500,14 @@ export class NinRegistrationService {
         // again.
         throw ninHolderChanged();
       }
-      const candidates = existingPatient ? [] : await this.findCandidates(client, verification.demographics, context);
-      // D13: the stated Health ID is a hint only. It never adds a candidate
-      // (that would show staff a patient who gave this facility no consent,
-      // and make a typo linkable): it only marks a patient who is already a
-      // candidate by name and date of birth, or the verified NIN match.
-      let statedOutcome: StatedHealthIdOutcome = 'none';
-      if (statedHid) {
-        const stated = await this.findStatedPatient(client, statedHid);
-        const listed = stated ? candidates.find((candidate) => candidate.patientId === stated) : undefined;
-        if (listed) listed.reasons = [...listed.reasons, 'stated_hid'];
-        statedOutcome = stated && (listed || stated === existingPatient?.patient_id) ? 'matches' : 'no_match';
-      }
+      // D13: the stated Health ID lists its patient when the date of birth and one name are theirs too, so someone whose
+      // surname has changed, or whose record has one name, is seen. With another date of birth, or no name in common, it
+      // lists nobody (a typing mistake would show staff someone else), and the answer says that it does not fit.
+      const stated = statedHid ? await this.findStatedPatient(client, statedHid) : null;
+      const candidates = existingPatient ? [] : await this.findCandidates(client, verification.demographics, stated);
+      const statedOutcome: StatedHealthIdOutcome = !statedHid ? 'none'
+        : stated && (stated.id === existingPatient?.patient_id || candidates.some((candidate) => candidate.patientId === stated.id))
+          ? 'matches' : 'no_match';
       const status: RegistrationStatus = existingPatient
         ? 'resolved_existing_identity'
         : candidates.length > 0 ? 'review_required' : 'pending_new_identity_approval';
@@ -607,10 +631,13 @@ export class NinRegistrationService {
       let row = await this.loadCase(client, caseId);
       const createdByMe = row.created_by_account_id === context.actor.accountId;
       const approver = context.actor.permissions.includes('identity.registration.approve');
-      // 0177: whoever may decide an undecided NIN case sees who matches it now.
+      // 0177: whoever may decide an undecided NIN case sees who matches it now. 0182: so does an approver who did not
+      // start a registration without a NIN, whose search is the database's.
       let newlyListed = 0;
-      if (approver && row.identity_evidence !== 'none' && UNDECIDED.has(row.status)) {
-        newlyListed = await this.listNewMatches(client, caseId, context);
+      const withoutNin = row.identity_evidence === 'none';
+      if (approver && UNDECIDED.has(row.status) && !(withoutNin && createdByMe)) {
+        newlyListed = withoutNin ? await this.searchAgainWithoutNin(client, caseId)
+          : await this.listNewMatches(client, caseId, context);
         // Read again even when this found nobody: another approver may have listed them, or decided, meanwhile.
         row = await this.loadCase(client, caseId);
       }
@@ -644,7 +671,8 @@ export class NinRegistrationService {
           where candidate.case_id = $1
           order by candidate.match_score desc, patient.created_at desc, patient.id`, [caseId])).rows : [];
       const person = underReview ? (await client.query<CasePersonRow>(CASE_PERSON_SQL, [caseId])).rows[0] : undefined;
-      const { candidateCount, ...known } = this.project(row);
+      // The stated Health ID, like the matches, is for the member who started it and approvers.
+      const { candidateCount, ...known } = this.project(createdByMe || approver ? row : { ...row, stated_health_id: null });
       return {
         ...known,
         ...(underReview && !showsPerson ? {} : { candidateCount }),
@@ -762,7 +790,8 @@ export class NinRegistrationService {
           const row = await this.loadCaseForUpdate(client, caseId);
           if (row.status === 'approved_new_identity') {
             this.assertReviewReplay(row, idempotencyKey, requestSha256, 'approved_new_identity');
-            return this.auditAndProject(client, context, row, 'identity.registration-case.approve-new.replay');
+            return this.auditAndProject(client, context, await this.loadCase(client, caseId),
+              'identity.registration-case.approve-new.replay');
           }
           // 0177: a case under review may be decided "a new patient" by an approver who did not start it. The database
           // holds the same rule (the case trigger and the two insert policies).
@@ -778,14 +807,17 @@ export class NinRegistrationService {
           const existing = await client.query('select 1 from identity.patient_identifiers where identifier_type = \'nin\' and lookup_hmac = $1 and verified and revoked_at is null limit 1', [row.nin_lookup_hmac]);
           if ((existing.rowCount ?? 0) > 0) throw new ConflictException('This NIN is already linked to a canonical patient');
           // 0177: nobody is registered as new past a match they were not shown. Opening the case lists it (getCase).
-          // Then once more under 0130's lock on the date of birth, for whoever was registered or changed since: that lock is
-          // shared with the desk's registrations without a NIN, and the search can be slow, so only those are read under it.
-          const now = await this.findNewMatches(client, row, context);
+          // 0182: one approval of a new patient at a time, with a NIN or without, and none beside a desk registration without a NIN
+          // for the same date of birth, so each sees the patient the other made. These are the locks of
+          // identity.review_patient_without_nin, in its order, after the case's own. Every facility waits for the first of
+          // them, so the search comes before it, and behind them it asks who was saved since that search began, in any way.
+          const newMatch = () => new DomainProblem(409, 'REGISTRATION_NEW_MATCH_FOUND', WITHOUT_NIN_MESSAGES.newMatch);
+          const before = (await client.query<{ xid: string }>('select pg_snapshot_xmin(pg_current_snapshot())::text as xid')).rows[0]!.xid;
+          if ((await this.findNewMatches(client, row, context)).length > 0) throw newMatch();
+          await client.query("select pg_advisory_xact_lock(hashtextextended('registration-approve-new', 0))");
           await client.query("select pg_advisory_xact_lock(hashtextextended('no-nin-registration-dob:' || $1::date::text, 0))", [row.dob]);
-          const since = await this.findNewMatches(client, row, context, now.searched);
-          if (now.matches.length > 0 || since.matches.length > 0) {
-            throw new DomainProblem(409, 'REGISTRATION_NEW_MATCH_FOUND', NEW_MATCH_MESSAGE);
-          }
+          if (await this.savedSince(client, row, context, before)
+            && (await this.findNewMatches(client, row, context)).length > 0) throw newMatch();
           const patientId = randomUUID();
           await client.query(
             `insert into identity.patients (id, hid_code, first_name, last_name, full_name, dob, gender, status, source_system)
@@ -886,7 +918,8 @@ export class NinRegistrationService {
         const row = await this.loadCaseForUpdate(client, caseId);
         if (row.status === 'linked_existing') {
           this.assertReviewReplay(row, idempotencyKey, requestSha256, 'linked_existing');
-          return this.auditAndProject(client, context, row, 'identity.registration-case.link-existing.replay');
+          return this.auditAndProject(client, context, await this.loadCase(client, caseId),
+            'identity.registration-case.link-existing.replay');
         }
         this.assertCaseVersion(row, input.expectedVersion);
         if (row.status !== 'review_required') throw new ConflictException('This registration case is not awaiting duplicate review');
@@ -986,7 +1019,8 @@ export class NinRegistrationService {
       if (row.identity_evidence === 'none') throw new DomainProblem(409, 'REGISTRATION_CASE_HAS_NO_NIN', WITHOUT_NIN_MESSAGES.notWithNin);
       if (row.status === 'cancelled' && row.review_idempotency_key === idempotencyKey) {
         this.assertReviewReplay(row, idempotencyKey, requestSha256, 'cancelled');
-        return this.auditAndProject(client, context, row, 'identity.registration-case.close.replay');
+        return this.auditAndProject(client, context, await this.loadCase(client, caseId),
+          'identity.registration-case.close.replay');
       }
       if (!UNDECIDED.has(row.status)) throw new DomainProblem(409, 'REGISTRATION_CASE_ALREADY_DECIDED', WITHOUT_NIN_MESSAGES.notAwaiting);
       this.assertCaseVersion(row, input.expectedVersion);
@@ -1079,11 +1113,19 @@ export class NinRegistrationService {
     };
   }
 
-  /** The active patient with this Health ID, if any (D13). */
-  private async findStatedPatient(client: PoolClient, hid: string): Promise<string | null> {
-    const found = await client.query<{ id: string }>(
-      `select id::text from identity.patients where upper(hid_code) = $1 and status = 'active' limit 1`, [hid]);
-    return found.rows[0]?.id ?? null;
+  /**
+   * The active patient with this Health ID, if any (D13), and whether the case, if given, lists them. The table's check
+   * allows capitals only, and the request is upper-cased, so they are compared as they are: with upper(hid_code) PostgreSQL
+   * applies the row access rules to every active patient first.
+   */
+  private async findStatedPatient(client: PoolClient, hid: string, caseId: string | null = null): Promise<StatedPatientRow | null> {
+    await this.withoutCompiling(client);
+    const found = await client.query<StatedPatientRow>(
+      `select patient.id::text, patient.first_name, patient.last_name, patient.dob::text,
+              exists (select 1 from identity.registration_case_candidates candidate
+                       where candidate.case_id = $2::uuid and candidate.patient_id = patient.id) as listed
+         from identity.patients patient where patient.hid_code = $1 and patient.status = 'active'`, [hid, caseId]);
+    return found.rows[0] ?? null;
   }
 
   /**
@@ -1105,20 +1147,18 @@ export class NinRegistrationService {
     );
   }
 
-  /**
-   * Every active patient with this date of birth: rankCandidates keeps nobody with another one, as both names equal
-   * score 60 of the 65 it needs. Asking for the date alone lets PostgreSQL apply it before the row access rules, which
-   * would otherwise run for every active patient.
-   */
-  private async findCandidates(client: PoolClient, demographics: NinClaimedDemographics, context: DataAccessContext) {
-    const result = await this.searchPatients<CandidateRow>(client, context,
-      `select id::text, first_name, last_name, full_name, dob::text
-         from identity.patients
-        where status = 'active' and dob = $1::date
-        order by created_at asc`,
-      [demographics.dateOfBirth],
+  private async findCandidates(client: PoolClient, demographics: NinClaimedDemographics, stated: StatedPatientRow | null) {
+    // 0182: the comparison is the database's, the same for a registration without a NIN. Below 76 only the date of
+    // birth and the last name are the same: the desk lists those for a registration without a NIN, not here.
+    const result = await client.query<CandidateRow>(
+      `select patient_id::text as "patientId", score, reasons
+         from identity.registration_candidates($1, $2, $3::date)
+        where score >= 76
+        order by coalesce(patient_id = $4::uuid, false) desc, score desc, patient_id limit 20`,
+      [demographics.firstName, demographics.lastName, demographics.dateOfBirth, stated?.id ?? null],
     );
-    return rankCandidates(result.rows, demographics);
+    // The patient of the stated Health ID first, as for a registration without a NIN, and then the best.
+    return withStatedPatient(result.rows, stated, demographics).slice(0, 20);
   }
 
   /**
@@ -1134,35 +1174,51 @@ export class NinRegistrationService {
 
   /**
    * 0177: the patients the search finds for an undecided NIN case now who are
-   * not listed for it. The rule is findCandidates' (nobody with another date
-   * of birth reaches its score), over every active patient with the case's
-   * date of birth, and all of them, however many are listed already. The
-   * patients an earlier search read (`searched`) are read again only if their
-   * record changed since. Each version is a comparison of its own, which
-   * PostgreSQL applies before the row access rules, like the date.
+   * not listed for it. The rule is findCandidates' (0182), the stated Health
+   * ID's patient included, and all of them are found, however many are listed
+   * already. The function asks the rule for registrations once, so the patients
+   * it finds are not read here again; only the stated Health ID's patient is.
    */
-  private async findNewMatches(client: PoolClient, row: CaseDataRow, context: DataAccessContext, searched: readonly SearchedPatient[] = []) {
-    const versions = new Map<string, string[]>();
-    for (const { id, version } of searched) {
-      const read = versions.get(version);
-      if (read) read.push(id); else versions.set(version, [id]);
-    }
-    const unchanged = [...versions.keys()].map((_version, n) =>
-      ` and not (patient.row_version = $${2 * n + 3}::bigint and patient.id = any($${2 * n + 4}::uuid[]))`).join('');
-    const people = await this.searchPatients<CandidateRow & { row_version: string; listed: boolean }>(client, context,
-      `select patient.id::text, patient.first_name, patient.last_name, patient.full_name, patient.dob::text, patient.row_version::text,
+  private async findNewMatches(client: PoolClient, row: CaseDataRow, context: DataAccessContext) {
+    const found = await this.searchPatients<CandidateRow & { listed: boolean }>(client, context,
+      `select match.patient_id::text as "patientId", match.score, match.reasons,
               exists (select 1 from identity.registration_case_candidates candidate
-                       where candidate.case_id = $2 and candidate.patient_id = patient.id) as listed
-         from identity.patients patient
-        where patient.status = 'active' and patient.dob = $1::date${unchanged}
-        order by patient.created_at desc, patient.id`,
-      [row.dob, row.id, ...[...versions].flat()],
+                       where candidate.case_id = $4 and candidate.patient_id = match.patient_id) as listed
+         from identity.registration_candidates($1, $2, $3::date) match
+        where match.score >= 76
+        order by match.score desc, match.patient_id`,
+      [row.first_name, row.last_name, row.dob, row.id],
     );
-    return {
-      matches: rankCandidates(people.rows.filter((person) => !person.listed),
-        { firstName: row.first_name, lastName: row.last_name, dateOfBirth: row.dob }, Infinity),
-      searched: people.rows.map((person): SearchedPatient => ({ id: person.id, version: person.row_version })),
-    };
+    const stated = row.stated_hid_code ? await this.findStatedPatient(client, row.stated_hid_code, row.id) : null;
+    const unlisted = found.rows.filter((match) => !match.listed);
+    return stated?.listed ? unlisted
+      : withStatedPatient(unlisted, stated, { firstName: row.first_name, lastName: row.last_name, dateOfBirth: row.dob });
+  }
+
+  /**
+   * Whether a patient who could match the case was saved by the transaction `before` or a later one: every patient a
+   * search that began at `before` could not see yet is one of them. Then the case is searched again; this decides nothing.
+   * Any date a year either side is near enough here, and one name like one of the case's: 0182 lists nobody without both.
+   * The date and the transaction are comparisons PostgreSQL applies before the row access rules, so those run for the few
+   * patients saved meanwhile, however many share the date. Each patient near the date is compared with every transaction since
+   * `before`, and one that is open for long, anywhere on the server, keeps `before` old: past some hundreds of transactions
+   * the search itself is the shorter way.
+   */
+  private async savedSince(client: PoolClient, row: CaseDataRow, context: DataAccessContext, before: string): Promise<boolean> {
+    const since = await client.query<{ many: boolean }>(
+      'select pg_snapshot_xmax(pg_current_snapshot())::text::bigint - $1::bigint > $2 as many', [before, MOST_TRANSACTIONS_ASKED]);
+    if (since.rows[0]!.many) return true;
+    await this.withoutCompiling(client);
+    const saved = await this.searchPatients<{ first_name: string; last_name: string }>(client, context,
+      `select patient.first_name, patient.last_name
+         from identity.patients patient
+        where patient.status = 'active'
+          and patient.dob between make_date(extract(year from $1::date)::integer - 1, 1, 1)
+                              and make_date(extract(year from $1::date)::integer + 1, 12, 31)
+          and patient.xmin = any (array(select xid(number::text::xid8)
+                from generate_series($2::bigint, pg_snapshot_xmax(pg_current_snapshot())::text::bigint) number))`,
+      [row.dob, before]);
+    return saved.rows.some((patient) => oneNameInCommon([row.first_name, row.last_name], [patient.first_name, patient.last_name]));
   }
 
   /**
@@ -1174,7 +1230,7 @@ export class NinRegistrationService {
     const row = await this.loadCaseForUpdate(client, caseId);
     // Decided while this waited for the case.
     if (!UNDECIDED.has(row.status)) return 0;
-    const { matches } = await this.findNewMatches(client, row, context);
+    const matches = await this.findNewMatches(client, row, context);
     if (matches.length === 0) return 0;
     let listed = 0;
     for (const match of matches) {
@@ -1203,6 +1259,20 @@ export class NinRegistrationService {
         JSON.stringify({ newlyListed: listed, candidateCount: Number(row.candidate_count) + listed })],
     );
     return listed;
+  }
+
+  /** 0182: the same for a registration without a NIN, which only its own commands write. Answers how many were listed. */
+  private async searchAgainWithoutNin(client: PoolClient, caseId: string): Promise<number> {
+    try {
+      const result = await client.query<{ listed: number }>('select identity.search_again_without_nin($1::uuid) as listed', [caseId]);
+      return result.rows[0]?.listed ?? 0;
+    } catch (error) {
+      // The permission was withdrawn after the guard read it: the command asks again.
+      if (error instanceof Error && error.message === 'NO_NIN_REVIEW_DENIED') {
+        throw new DomainProblem(403, 'REGISTRATION_REVIEW_DENIED', WITHOUT_NIN_MESSAGES.reviewDenied);
+      }
+      throw error;
+    }
   }
 
   /**
@@ -1550,7 +1620,7 @@ export class NinRegistrationService {
     if (digestResult.rows[0]?.request_sha256 !== digest) {
       throw new DomainProblem(409, 'IDEMPOTENCY_KEY_REUSED', 'Idempotency-Key was already used with a different request');
     }
-    return row;
+    return this.withRecordedAnswer(client, row);
   }
 
   private async loadCase(client: PoolClient, caseId: string): Promise<RegistrationCaseRow> {
@@ -1562,7 +1632,31 @@ export class NinRegistrationService {
     );
     const row = result.rows[0];
     if (!row) throw new DomainProblem(404, 'REGISTRATION_CASE_NOT_FOUND', 'The registration case was not found');
-    return row;
+    return this.withRecordedAnswer(client, row);
+  }
+
+  /**
+   * For a statement that reads a whole table: PostgreSQL compiles one it expects to be long, which takes longer than the
+   * statement itself. Until the transaction ends.
+   */
+  private async withoutCompiling(client: PoolClient): Promise<void> {
+    await client.query("select set_config('jit', 'off', true)");
+  }
+
+  /**
+   * D13: a stated Health ID is erased when its holder asks for that, and the case's own contact stays. The case then goes
+   * on saying what was recorded for it: an answer that disappeared would say that the Health ID was somebody's.
+   */
+  private async withRecordedAnswer(client: PoolClient, row: RegistrationCaseRow): Promise<RegistrationCaseRow> {
+    if (row.stated_health_id || row.contact_recorded !== true || row.identity_evidence === 'none') return row;
+    // The events have no index on the case.
+    await this.withoutCompiling(client);
+    const recorded = await client.query<{ said: 'matches' | 'no_match' | null }>(
+      `select case when exists (select 1 from identity.registration_case_candidates candidate
+                                 where candidate.case_id = $1 and candidate.match_reasons ? 'stated_hid') then 'matches'
+                   else (select nullif(event.details->>'statedHealthId', 'none') from identity.registration_case_events event
+                          where event.case_id = $1 and event.details ? 'statedHealthId' limit 1) end as said`, [row.id]);
+    return { ...row, stated_health_id: recorded.rows[0]?.said ?? null };
   }
 
   /**
@@ -1593,6 +1687,8 @@ export class NinRegistrationService {
               exists (select 1 from identity.registration_case_contacts contact
                        where contact.registration_case_id = registration.id
                          and contact.erased_at is null) as has_contact,
+              (select contact.stated_hid_code from identity.registration_case_contacts contact
+                where contact.registration_case_id = registration.id and contact.erased_at is null) as stated_hid_code,
               ${CASE_NIN_VERIFIED},
               (select count(*)::text from identity.registration_case_candidates candidate where candidate.case_id = registration.id) as candidate_count
          from identity.registration_cases registration
@@ -1637,6 +1733,7 @@ export class NinRegistrationService {
       contactRecorded: row.contact_recorded === true,
       ninStatus: ninStatusOf(row.nin_verified),
       identityEvidence: row.identity_evidence === 'none' ? 'none' : 'nin',
+      ...(row.stated_health_id ? { statedHealthId: row.stated_health_id } : {}),
       ...(row.resolved_patient_id && row.resolved_hid_code
         ? { patient: { patientId: row.resolved_patient_id, hid: row.resolved_hid_code } }
         : {}),
@@ -1693,30 +1790,6 @@ export class NinRegistrationService {
   }
 }
 
-function rankCandidates(rows: readonly CandidateRow[], demographics: NinClaimedDemographics, limit = 20) {
-  return rows.map((row) => scoreRegistrationCandidate(row, demographics))
-    .filter((candidate) => candidate.score >= 65)
-    .sort((left, right) => right.score - left.score)
-    .slice(0, limit);
-}
-
-export function scoreRegistrationCandidate(row: CandidateRow, demographics: NinClaimedDemographics) {
-    const first = similarity(normalizeName(row.first_name), normalizeName(demographics.firstName));
-    const last = similarity(normalizeName(row.last_name), normalizeName(demographics.lastName));
-    const dob = row.dob === demographics.dateOfBirth;
-    const score = Math.round(first * 25 + last * 35 + (dob ? 40 : 0));
-    const reasons = [
-      ...(dob ? ['date_of_birth'] : []),
-      ...(first >= 0.8 ? ['first_name'] : []),
-      ...(last >= 0.8 ? ['last_name'] : []),
-    ];
-    return { patientId: row.id, score, reasons };
-}
-
-export function normalizeName(value: string): string {
-  return value.normalize('NFKD').replace(/\p{Diacritic}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-}
-
 export function ninResolutionRequestDigest(input: ResolveNinDto, ninLookupHmac: string): string {
   return requestDigest('identity.nin.resolve', {
     ninLookupHmac,
@@ -1739,20 +1812,124 @@ export function ninResolutionRequestDigest(input: ResolveNinDto, ninLookupHmac: 
   });
 }
 
-export function similarity(left: string, right: string): number {
-  if (!left || !right) return 0;
-  if (left === right) return 1;
-  const leftBigrams = new Set<string>();
-  for (let index = 0; index < left.length - 1; index += 1) leftBigrams.add(left.slice(index, index + 2));
-  const rightBigrams = new Set<string>();
-  for (let index = 0; index < right.length - 1; index += 1) rightBigrams.add(right.slice(index, index + 2));
-  let intersection = 0;
-  for (const value of leftBigrams) if (rightBigrams.has(value)) intersection += 1;
-  return (2 * intersection) / (leftBigrams.size + rightBigrams.size || 1);
-}
-
 function ninAlreadyLinked(): DomainProblem {
   return new DomainProblem(409, 'NIN_ALREADY_LINKED', 'This verified identity is already linked to a canonical patient');
+}
+
+/**
+ * The search's matches with the patient of the stated Health ID (D13): marked when the search found them, else first
+ * among them when the date of birth is theirs and one name is.
+ */
+function withStatedPatient(matches: readonly CandidateRow[], stated: StatedPatientRow | null,
+  person: Pick<NinClaimedDemographics, 'firstName' | 'lastName' | 'dateOfBirth'>): CandidateRow[] {
+  if (!stated) return [...matches];
+  if (matches.some((match) => match.patientId === stated.id)) {
+    return matches.map((match) => match.patientId === stated.id ? { ...match, reasons: [...match.reasons, 'stated_hid'] } : match);
+  }
+  const agrees = (name: string) => sameName(name, person.firstName) || sameName(name, person.lastName);
+  const names = [...(agrees(stated.first_name) ? ['first_name'] : []), ...(agrees(stated.last_name) ? ['last_name'] : [])];
+  if (stated.dob !== person.dateOfBirth || names.length === 0) return [...matches];
+  return [{ patientId: stated.id, score: STATED_SCORE, reasons: ['date_of_birth', ...names, 'stated_hid'] }, ...matches];
+}
+
+// One name written two ways, by the rules of 0182 (identity.registration_name_level at 2 or more), which the service may
+// not ask about one patient. A change to those rules changes these too: the live check compares the two.
+
+/** Words that never say who, and titles and joined openings, which are left out beside another word. */
+const NO_NAMES: ReadonlySet<string> = new Set(['baby', 'boy', 'girl', 'twin', 'infant', 'newborn', 'child', 'unknown', 'nil',
+  'nill', 'none', 'na', 'xxx']);
+const TITLES: ReadonlySet<string> = new Set(['alhaji', 'alhaja', 'alh', 'hajiya', 'hajia', 'hajj', 'haj', 'mallam', 'malam',
+  'malama', 'mall', 'mal', 'chief', 'elder', 'otunba', 'mr', 'mrs', 'miss', 'ms', 'madam', 'sir', 'dr', 'doctor', 'engr',
+  'engineer', 'barr', 'barrister', 'pastor', 'evang', 'rev', 'reverend', 'prof', 'professor', 'hon']);
+const OPENINGS: ReadonlySet<string> = new Set(['of', 'abdul', 'abdu', 'abd', 'al', 'el', 'oluwa', 'nana', 'ibn', 'bin', 'bint',
+  'dan']);
+/** Short and other everyday forms of three names. */
+const EVERYDAY_FORMS: ReadonlyMap<string, string> = new Map([['mohd', 'mohammed'], ['muhd', 'mohammed'], ['md', 'mohammed'],
+  ['moh', 'mohammed'], ['muh', 'mohammed'], ['ahmadu', 'ahmad'], ['amadu', 'ahmad'], ['umoru', 'umar']]);
+/** Letters that decomposition leaves whole, such as the hooked letters in Hausa names. */
+const PLAIN_LETTERS: Readonly<Record<string, string>> = { 'ɓ': 'b', 'ɗ': 'd', 'ƙ': 'k', 'ƴ': 'y', 'ŋ': 'n', 'ɛ': 'e', 'ɔ': 'o',
+  'ə': 'e', 'ǝ': 'e', 'ı': 'i', 'ł': 'l', 'ø': 'o', 'đ': 'd' };
+
+/** Whether two names say the same person's name: as typed without spaces, or word by word. */
+export function sameName(one: string, other: string): boolean {
+  const [a, b] = [readName(one), readName(other)];
+  // An initial or a title alone, which 0182 compares too, is no name in common here: one name is enough.
+  if (![a, b].every(({ words }) => words.some((word) => word.length > 1 && !TITLES.has(word)))) return false;
+  const long = (words: string[]) => words.filter((word) => word.length >= 3);
+  return alike(a.typed, b.typed) || long(a.words).some((word) => long(b.words).some((written) => alike(word, written)));
+}
+
+/**
+ * Whether a name of one person is like a name of the other, whichever is written first: an initial, a title and 'Baby' count too.
+ * Whoever 0182 lists for a case with a NIN has such a name (both of theirs agree, or every word of the shorter full name).
+ * A name in another alphabet always counts: 0182 compares those by their marks too, and all it costs is one more search.
+ */
+export function oneNameInCommon(one: readonly string[], other: readonly string[]): boolean {
+  if ([...one, ...other].some((name) => /(?!\p{Script=Latin})\p{L}/u.test(name))) return true;
+  const theirs = other.map(readName);
+  return one.map(readName).some((a) => theirs.some((b) => alike(a.typed, b.typed)
+    || a.words.some((word) => b.words.some((written) => alike(word, written)))));
+}
+
+/** A name without capitals, marks and apostrophes: as typed without its spaces, and the words of it that say who. */
+function readName(name: string): { typed: string; words: string[] } {
+  // 'N/A' is no name; the initials N. A. are.
+  if (/^\s*n\s*\/\s*a[\s.]*$/i.test(name)) return { typed: '', words: [] };
+  const all = name.normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '').replace(/[ɓɗƙƴŋɛɔəǝıłøđ]/g, (letter) => PLAIN_LETTERS[letter]!)
+    .replace(/['`’‘ʼʻ]/g, '').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const said = all.filter((word) => !NO_NAMES.has(word));
+  const own = said.filter((word) => !TITLES.has(word) && !OPENINGS.has(word));
+  return { typed: all.join(''), words: (own.length > 0 ? own : said).map((word) => EVERYDAY_FORMS.get(word) ?? word) };
+}
+
+/** 0182's identity.registration_word_level, at 2 (close) or 3 (the same). */
+function alike(one: string, other: string): boolean {
+  if (one === other) return one !== '';
+  if (Math.min(one.length, other.length) < 3) return false;
+  const heard = [one, other].map(asHeard) as [string, string];
+  const [shorter, longer] = heard[0].length <= heard[1].length ? heard : [heard[1], heard[0]];
+  // The same, the same with another ending, or a short form inside the long one. Ahmad is not short for Muhammad.
+  if (shorter.length >= 3 && ['', 'a', 'e', 'i', 'u', 't', 'at', 'tu', 'atu'].some((ending) => longer === shorter + ending)) return true;
+  if (shorter.length >= 4 && longer.includes(shorter)
+    && !(['amad', 'amed', 'amadu'].includes(shorter) && longer.startsWith('m'))) return true;
+  // One letter different (two in a long word), as typed or as heard; an 'abdul' they share is not counted.
+  const bothAbdul = (pair: readonly string[]) => pair.every((word) => /^abdul./.test(word));
+  for (const pair of [[one, other], heard]) {
+    const [a, b] = (bothAbdul(pair) ? pair.map((word) => word.slice(5)) : pair) as [string, string];
+    const least = Math.min(a.length, b.length);
+    if (least >= 3 && !(a.length === 3 && b.length === 3) && slips(a, b) <= (least >= 8 ? 2 : 1)) return true;
+  }
+  // The same consonants, at least three of them, in names that differ in their vowels.
+  if (shorter.length < 4) return false;
+  const [a, b] = (bothAbdul(heard) ? heard.map((word) => word.replace(/z/g, 's').replace(/h/g, '')) : heard).map(consonants) as [string, string];
+  return a === b && a.replace(/^\*+/, '').length >= 3;
+}
+
+/** One spelling for letters and pairs that are written more than one way. */
+function asHeard(word: string): string {
+  return word.replace(/ph/g, 'f').replace(/kh/g, 'k').replace(/th/g, 't').replace(/ck/g, 'k').replace(/q/g, 'k').replace(/ou/g, 'u')
+    .replace(/oo/g, 'u').replace(/ee/g, 'i').replace(/y/g, 'i').replace(/(.)h(?![aeiou])/g, '$1').replace(/(.)\1+/g, '$1')
+    .replace(/ie$/, 'i').replace(/^oluwa/, 'olu');
+}
+
+function consonants(word: string): string {
+  const stem = word.replace(/(atu|at|a|u)$/, '').replace(/^[aeiou]+/, '*');
+  return (stem.slice(0, 1) + stem.slice(1).replace(/[aeiou]/g, '')).replace(/(.)\1+/g, '$1');
+}
+
+/** Letters added, left out or changed, and neighbours swapped, between two words. */
+function slips(one: string, other: string): number {
+  const rows = [Array.from({ length: other.length + 1 }, (_, j) => j)];
+  for (let i = 1; i <= one.length; i += 1) {
+    const row = [i];
+    for (let j = 1; j <= other.length; j += 1) {
+      const swapped = i > 1 && j > 1 && one[i - 1] === other[j - 2] && one[i - 2] === other[j - 1];
+      row.push(Math.min(rows[i - 1]![j]! + 1, row[j - 1]! + 1, rows[i - 1]![j - 1]! + (one[i - 1] === other[j - 1] ? 0 : 1),
+        swapped ? rows[i - 2]![j - 2]! + 1 : Infinity));
+    }
+    rows.push(row);
+  }
+  return rows[one.length]![other.length]!;
 }
 
 function isHidCollision(error: unknown): boolean {
@@ -1775,12 +1952,6 @@ export function ninHolderChanged(): DomainProblem {
     'The record for this NIN changed while it was being checked. Please wait a minute, then try again.', undefined,
     { extensions: { retryAfterSeconds: 60 } });
 }
-
-/**
- * registration_cases' unique (facility_id, created_by_account_id, idempotency_key), as PostgreSQL named it: a name
- * has 63 characters at most, so the generated one is shortened.
- */
-export const REPEATED_REQUEST_CONSTRAINT = 'registration_cases_facility_id_created_by_account_id_idempo_key';
 
 function isConstraintViolation(error: unknown, constraint: string): boolean {
   return typeof error === 'object'

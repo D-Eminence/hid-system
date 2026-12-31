@@ -1170,7 +1170,8 @@ did not start it, a new patient. So a screen that offers `approve-new` only for
 `createdByMe` is false, no later than this release. A decision with the
 `version` read before someone was listed gets 412 `VERSION_CONFLICT`. The desk's
 own reading of a case neither searches nor changes it. `link-existing` does not
-search.
+search. A case without a NIN has the same rule (0182, under "Registration without
+a NIN").
 For a case with a NIN, `link-existing` takes a listed patient who is active and has
 no other verified NIN. One who has another answers 409 `PATIENT_ALREADY_HAS_NIN`
 ("This patient already has a verified NIN."), and one who is no longer active 409
@@ -5128,29 +5129,46 @@ tables.
 The Idempotency-Key is bound to all of these fields. A retry with a different phone, address or
 stated Health ID under the same key is refused (409 `IDEMPOTENCY_KEY_REUSED`).
 
-Stated Health ID (D13). It is a hint only. It never adds a review candidate, never shows
-staff a patient they could not otherwise see, and never bypasses the name and date-of-birth
-matching (a patient-lookup by Health ID needs the patient's consent; this route does not).
+Stated Health ID (D13). It never links anybody by itself, and it shows staff a patient only when
+the verified NIN details agree with that patient's record too (a patient-lookup by Health ID needs
+the patient's consent; this route does not).
 - If the patient it names is already a review candidate (by name and date of birth against the
-  verified NIN details), that candidate gains the reason `stated_hid`. Nothing else changes.
+  verified NIN details), that candidate gains the reason `stated_hid`.
+- If not, that patient, when active, is listed all the same (0182) when the date of birth is the same
+  and one name is: a word of either name on the record, which may be spelled another way, as the search
+  itself compares names. An initial or a title alone is no name in common. So someone whose surname has
+  changed, or whose record says "Baby" or has one name, is listed. The case is then `review_required`:
+  only an approver who did not start it may decide that this is a new patient, and link-existing takes
+  that patient, from any approver, as it takes every patient listed. An undecided case started before is
+  searched the same way when an approver opens or approves it.
 - If the NIN matches a patient, the NIN match wins.
-- Otherwise it is noted internally as `no_match`. Staff are never told whether the Health ID
-  exists.
+- Otherwise nobody is listed for it, and the answer says `"statedHealthId": "no_match"`. That is the
+  same whether the Health ID is another patient's or nobody's: staff are never told which.
 - link-existing refuses (409 `PATIENT_NOT_A_REVIEW_CANDIDATE`) a candidate whose only reason is
   `stated_hid`.
 
-Response (`RegistrationCaseResult`) gains one field:
+Response (`RegistrationCaseResult`) gains two fields:
 
 ```json
-{ "caseId": "…", "status": "…", "version": 1, "candidateCount": 1,
-  "contactRecorded": true, "patient": { "patientId": "…", "hid": "HID-…" } }
+{ "caseId": "…", "status": "…", "version": 1, "candidateCount": 1, "contactRecorded": true,
+  "statedHealthId": "matches", "patient": { "patientId": "…", "hid": "HID-…" } }
 ```
 
 `contactRecorded` is false when the request carried no desk fields (43.0) or the contact has
 been erased.
 
-The same `contactRecorded` field appears on `GET /api/v1/identity/registration-cases/:id`,
-approve-new and link-existing. No phone or address is ever returned.
+`statedHealthId` (0182) is `matches` when the Health ID the patient gave is the one of the patient the
+NIN found, of a patient listed for the case, or of the patient it was decided to be; `no_match` when
+it is not. It is left out when none was given, once the case's contact is erased, for a registration
+without a NIN, and for a colleague who neither started the case nor may approve it. When only the stated
+Health ID is erased, because its holder asked for that, the case goes on saying what was recorded for it.
+A screen says on `no_match`, to the desk and to the approver, that the Health ID does not fit this
+person's details, so they check it with the patient before a new record is made. For a case started
+before 0182, a `no_match` is certain only once an approver has opened it; on one decided before, it says
+only that no patient with that Health ID was listed.
+
+The same fields appear on `GET /api/v1/identity/registration-cases/:id`, approve-new, link-existing and close.
+The case list (SX-10) has `contactRecorded` only. No phone or address is ever returned.
 
 ### 43.4. Setup wizard and facility profile (after activation)
 
@@ -7809,7 +7827,10 @@ as any other.
 In every row nothing is sent to the NIN service, QoreID is not paid, 0137's
 guard is not asked and nothing is kept there, and the breaker is neither asked
 nor touched (the record answers while the breaker is tripped). A "does not
-match" answer writes no case and names nothing from the record. If the patient
+match" answer writes no case and names nothing from the record. This is also the
+answer when an approver linked the NIN to a record that is written differently
+(another date of birth, the names the other way round): the NIN's own details do
+not match that record, the record's do. If the patient
 or the NIN changes between this read and the case being written, nothing is
 written: `409 NIN_CHECK_IN_PROGRESS`, "The record for this NIN changed while
 it was being checked. Please wait a minute, then try again.", with
@@ -8273,7 +8294,8 @@ Answer, newest first:
 }
 ```
 
-The item has the same fields as `GET registration-cases/:caseId` (with
+The item has the same fields as `GET registration-cases/:caseId` but
+`statedHealthId`, for which a screen opens the case (43.3) (with
 `ninStatus` from ID-0; `patient` only once the case points at a patient), plus
 `fullName`, `dateOfBirth`, `createdAt`, `updatedAt`, `createdByMe`,
 `createdByMembershipId` (the membership at this facility that started the case,
@@ -10304,13 +10326,20 @@ Answer 201, the outcome only, never who might be the same person:
 ```
 
 or `"status": "review_required", "outcome": "sent_for_review"` with the message "This may be someone who is already
-registered. An approver will review it before a record is made." and no `patient`.
+registered. An approver will review it before a record is made." and no `patient`. The same request sent again under its
+`Idempotency-Key`, also at the same moment (a double click), makes nothing new and answers `"replayed": true` with the
+registration as it is now: once an approver has decided it, with their decision.
 
-Possible duplicates (any one sends the case for review): an active patient with the same date of birth and the same
-last name (or the first and last names swapped); the same phone (a patient's sign-in phone, or a phone a desk recorded
-for a registration without a NIN, compared by the contact lookup HMAC); the stated Health ID; an open registration
-without a NIN with the same date of birth and last name or the same phone. Sealed demo and QA patients are never
-candidates, and registration without a NIN is refused at a sealed facility.
+Possible duplicates. Any one of these sends the case for review:
+- an active patient whose names and date of birth compare (`identity.registration_candidates`, 0182, which the NIN route
+  uses too), or who has the same date of birth and the same last name (score 75; not listed for a registration with a NIN);
+- the same phone: a patient's sign-in phone, or a phone a desk recorded for a registration without a NIN, compared by the
+  contact lookup HMAC;
+- the stated Health ID;
+- an open registration without a NIN, or an unknown record in review, that matches in the same way (names and date of
+  birth, or the same date of birth and the same last name) or whose phone is the same.
+
+Sealed demo and QA patients are never candidates, and registration without a NIN is refused at a sealed facility.
 
 Refusals (problem details, plain words): 400 `PHONE_REQUIRED`, `NOT_A_CHILD`, `REGISTRATION_WITHOUT_NIN_INVALID`,
 `VALIDATION_FAILED`; 403 `REGISTRATION_WITHOUT_NIN_DENIED`, `REGISTRATION_WITHOUT_NIN_NOT_AVAILABLE` (sealed facility);
@@ -10331,7 +10360,22 @@ it:
 
 Refusals: 403 `REGISTRATION_REVIEW_SECOND_PERSON_REQUIRED` (the approver started the case), 403
 `REGISTRATION_REVIEW_DENIED`, 404 `REGISTRATION_CASE_NOT_FOUND`, 409 `PATIENT_NOT_A_REVIEW_CANDIDATE`,
-`REGISTRATION_CASE_ALREADY_DECIDED`, 412 `VERSION_CONFLICT`.
+`REGISTRATION_CASE_ALREADY_DECIDED`, `REGISTRATION_NEW_MATCH_FOUND`, 412 `VERSION_CONFLICT`.
+
+A case without a NIN is decided on the patients who match it now, as one with a NIN is (0182). When an approver who did
+not start it opens a case under review (`GET registration-cases/:caseId`), the possible-duplicate search runs again (names
+and date of birth, the recorded phone, the stated Health ID) and lists every active patient it finds who is not listed yet;
+the desk's search lists 20, the patient of the stated Health ID first and then the best. If it lists anyone, `version` is one higher in that same answer, and the case's event
+and the read's audit row say how many (`newlyListed`). `approve-new` searches too: while someone who matches is not listed
+it answers 409 `REGISTRATION_NEW_MATCH_FOUND` ("Someone already registered may be this person. Open this registration again
+to see them, then decide."), writes nothing but an audit row with outcome `denied`, and answers the same until an approver
+who did not start the case opens it again. A screen opens the case before it offers a decision, and again after this
+answer. A decision with the `version` read before gets 412 `VERSION_CONFLICT`. Approvals of a new patient, with a NIN or
+without, wait for each other, so the second one sees the patient the first one made; an approval and a desk registration
+wait for each other when the date of birth is the same. Two desks, or an approval and a desk, at the same moment do so for
+the same date of birth only: the same person given two dates of birth, or known only by the phone, can be registered twice
+there. Linking and rejecting do not search, and neither does the desk's own reading or that of the approver who started the case. For a
+child registered without a phone the stated Health ID is not kept, so only the desk's search has it.
 
 `GET identity/registration-cases/:caseId` and the list answer `identityEvidence` (`nin` or `none`); for a case without a
 NIN, `candidates` is empty unless the reader is an approver who did not start it (minimal cards: patient id, full name,
@@ -14408,7 +14452,7 @@ Never the arrival note.
 optional `gender`, and `phone`, `addressLine`, `city`, `stateCode`, `lga`
 together, required unless the person is under 18 on today's Lagos date) plus
 `expectedVersion`. A `gender` left out keeps the sex recorded when the record
-was made. ID-2's possible-duplicate rule runs (the same date of birth and last
+was made. Its own possible-duplicate rule runs (the same date of birth and last
 name or swapped names, the same phone; among active standard patients the
 facility's seal allows, identified unknown records' held phones, and open
 registrations without a NIN and other unknown records in review, at
