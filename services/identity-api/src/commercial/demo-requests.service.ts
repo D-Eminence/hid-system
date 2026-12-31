@@ -1,7 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { type BeforeApplicationShutdown, Injectable, Logger } from '@nestjs/common';
 import type { QueryResultRow } from 'pg';
 import { AuditService } from '../audit/audit.service';
+import { NotificationOtpClient } from '../auth/notification-otp.client';
+import { AFTER_RESPONSE_SHUTDOWN_GRACE_MS, AfterResponseTasks } from '../common/after-response-tasks';
 import { DomainProblem } from '../common/problem';
 import type { PlatformAdminContext, HidRequest } from '../common/request-context';
 import { DatabaseService } from '../database/database.service';
@@ -33,8 +35,18 @@ const DEMO_PROJECTION = `id::text, contact_name as "contactName", contact_email 
   status, row_version::text as version, created_at as "createdAt", updated_at as "updatedAt"`;
 
 @Injectable()
-export class DemoRequestsService {
-  constructor(private readonly database: DatabaseService, private readonly audit: AuditService) {}
+export class DemoRequestsService implements BeforeApplicationShutdown {
+  private readonly logger = new Logger(DemoRequestsService.name);
+  /** The team's email about a new request: sent after the visitor's answer, never waited for. */
+  private readonly emails = new AfterResponseTasks(this.logger,
+    'Demo request email could not be sent', 'DEMO_REQUEST_EMAIL_FAILED');
+
+  constructor(private readonly database: DatabaseService, private readonly audit: AuditService,
+    private readonly notification: NotificationOtpClient) {}
+
+  async beforeApplicationShutdown(): Promise<void> {
+    await this.emails.settle(AFTER_RESPONSE_SHUTDOWN_GRACE_MS);
+  }
 
   async submit(input: CreateDemoRequestDto, idempotencyKey: string, request: HidRequest) {
     const requestId = randomUUID();
@@ -68,7 +80,32 @@ export class DemoRequestsService {
       }
       return result.rowCount === 1;
     });
+    // Once stored and only then: a repeated press or a retry stores nothing and sends nothing.
+    if (inserted) this.tellTeam(requestId, input, request.correlationId);
     return { accepted: true, replayed: !inserted };
+  }
+
+  /**
+   * One email to the Health ID team for each stored request (owner decision
+   * of 31 December 2026). A failure is logged with the correlation id and the
+   * outcome only, never what the visitor typed; the request stays in the
+   * admin list either way.
+   */
+  private tellTeam(requestId: string, input: CreateDemoRequestDto, correlationId: string): void {
+    const { contactName, contactEmail, contactPhone, contactRole, organizationName, organizationType, productCode,
+      message, sourcePage, sourceSection, ctaLabel } = input;
+    const details = Object.fromEntries(Object.entries({ contactName, contactEmail: contactEmail.toLowerCase(),
+      contactPhone, contactRole, organizationName, organizationType, productCode, message, sourcePage, sourceSection,
+      ctaLabel }).filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
+    const receivedAt = new Date();
+    this.emails.run(correlationId, async () => {
+      const delivery = await this.notification.deliverDemoRequest({ requestId, details, receivedAt, correlationId });
+      this.emails.reportDelivery(delivery);
+      if (delivery.outcome !== 'accepted') {
+        this.logger.warn(`Demo request email was not accepted (correlation ${correlationId}, `
+          + `outcome ${delivery.outcome}${delivery.safeCode ? `, code ${delivery.safeCode}` : ''})`);
+      }
+    });
   }
 
   async list(context: PlatformAdminContext, filters: ListDemoRequestsDto) {

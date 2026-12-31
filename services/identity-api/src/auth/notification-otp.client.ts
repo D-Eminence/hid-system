@@ -446,6 +446,26 @@ export class NotificationOtpClient {
   }
 
   /**
+   * A "Book a demo" or "Earn with Health ID" request, to the Health ID team's
+   * inbox (owner decision of 31 December 2026). notification-api fixes the
+   * recipient; nothing here names one. Keyed by the stored request, so each is
+   * sent once. Best-effort: the visitor never waits for it, and the request is
+   * in the admin list whatever the outcome.
+   */
+  async deliverDemoRequest(input: {
+    requestId: string;
+    details: Record<string, string>;
+    receivedAt: Date;
+    correlationId: string;
+  }): Promise<{ outcome: OtpDeliveryOutcome; provider?: string; safeCode?: string }> {
+    const plan = await this.integrations.deliveryPlan('email').catch(() => null);
+    if (!plan) return { outcome: 'definitive_failure', safeCode: 'delivery_policy_unavailable' };
+    return this.post('demo-request', `demo-request:${input.requestId}`, input.correlationId, {
+      ...input.details, receivedAt: input.receivedAt.toISOString(), plan,
+    }, OTP_TIMEOUT_MS);
+  }
+
+  /**
    * N1 (B6, 0097): ask notification-api to send one empty web push (it signs
    * the VAPID token; Identity never holds the private key). Keyed
    * web-push:<subscriptionId>:<claimedThrough epoch ms>, the round. No
@@ -512,7 +532,8 @@ export class NotificationOtpClient {
 
   private async post(path: 'otp' | 'emergency-contact-alert' | 'staff-invitation' | 'patient-welcome'
     | 'password-reset-code' | 'staff-password-reset-code' | 'password-updated' | 'email-change-code' | 'contact-changed'
-    | 'patient-share-invitation' | 'share-received' | 'record-access-alert' | 'account-deletion' | 'appointment-notice',
+    | 'patient-share-invitation' | 'share-received' | 'record-access-alert' | 'account-deletion' | 'appointment-notice'
+    | 'demo-request',
     idempotencyKey: string, correlationId: string,
     body: Record<string, unknown>, timeoutMs: number,
   ): Promise<{ outcome: OtpDeliveryOutcome; provider?: string; safeCode?: string }> {
