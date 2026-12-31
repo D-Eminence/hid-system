@@ -1,9 +1,10 @@
 import 'reflect-metadata';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ValidationPipe } from '@nestjs/common';
+import { Logger, ValidationPipe } from '@nestjs/common';
 import { REQUIRED_PERMISSIONS, PUBLIC_ROUTE } from '../common/decorators';
 import type { HidRequest, PlatformAdminContext } from '../common/request-context';
+import type { NotificationOtpClient } from '../auth/notification-otp.client';
 import * as environment from '../config/environment';
 import { AdminDemoRequestsController, PublicDemoRequestsController } from './demo-requests.controller';
 import { CreateDemoRequestDto } from './demo-request.dto';
@@ -18,6 +19,11 @@ const request = {
   correlationId: 'demo-correlation-0001', ip: '203.0.113.1',
   header: jest.fn((name: string) => name === 'origin' ? 'https://www.healthidentitydirectory.com' : undefined),
 } as unknown as HidRequest;
+
+function team(outcome: () => Promise<unknown> = () => Promise.resolve({ outcome: 'accepted' })) {
+  const deliver = jest.fn(outcome);
+  return { deliver, client: { deliverDemoRequest: deliver } as unknown as NotificationOtpClient };
+}
 
 describe('commercial demo intake boundary', () => {
   afterEach(() => jest.restoreAllMocks());
@@ -58,7 +64,7 @@ describe('commercial demo intake boundary', () => {
     const query = jest.fn().mockResolvedValueOnce({ rowCount: 1 }).mockResolvedValueOnce({ rowCount: 0 });
     const database = { withSystemTransaction: jest.fn(async (_id, operation) => operation({ query })) };
     const audit = { recordWithClient: jest.fn() };
-    const service = new DemoRequestsService(database as never, audit as never);
+    const service = new DemoRequestsService(database as never, audit as never, team().client);
     await expect(service.submit(input, 'public-demo-key-0001', request)).resolves.toEqual({
       accepted: true, replayed: false,
     });
@@ -84,6 +90,56 @@ describe('commercial demo intake boundary', () => {
     await expect(body({ contactPhone: `+${'2'.repeat(32)}`, contactEmail: 'ada@example.com' })).rejects.toMatchObject({ status: 400 });
   });
 
+  describe('the email to the Health ID team', () => {
+    const service = (client: NotificationOtpClient, rowCount = 1, transaction?: () => Promise<never>) => new DemoRequestsService({
+      withSystemTransaction: transaction ?? jest.fn(async (_id, operation) => operation({ query: jest.fn().mockResolvedValue({ rowCount }) })),
+    } as never, { recordWithClient: jest.fn() } as never, client);
+
+    it('tells the team once about a stored request, with what was typed and no security-check proof', async () => {
+      const { deliver, client } = team();
+      await service(client).submit({ ...input, message: 'We would like a walkthrough.' }, 'public-demo-key-0001', request);
+      expect(deliver).toHaveBeenCalledTimes(1);
+      expect(deliver).toHaveBeenCalledWith({ requestId: expect.stringMatching(/^[0-9a-f-]{36}$/), receivedAt: expect.any(Date),
+        correlationId: 'demo-correlation-0001', details: { contactName: 'Ada Example', contactEmail: 'ada@example.invalid',
+          organizationName: 'Example Clinic', productCode: 'ehr', message: 'We would like a walkthrough.' } });
+    });
+
+    it('sends nothing for a repeated request or one that was not stored', async () => {
+      const { deliver, client } = team();
+      await expect(service(client, 0).submit(input, 'public-demo-key-0001', request)).resolves.toEqual({ accepted: true, replayed: true });
+      await expect(service(client, 1, () => Promise.reject(new Error('down'))).submit(input, 'public-demo-key-0001', request)).rejects.toThrow('down');
+      expect(deliver).not.toHaveBeenCalled();
+    });
+
+    it('answers the visitor without waiting for the email, and shutting down waits for it', async () => {
+      let finish: (value: unknown) => void = () => undefined;
+      const { client } = team(() => new Promise((resolve) => { finish = resolve; }));
+      const demo = service(client);
+      await expect(demo.submit(input, 'public-demo-key-0001', request)).resolves.toEqual({ accepted: true, replayed: false });
+      let stopped = false;
+      const stopping = demo.beforeApplicationShutdown().then(() => { stopped = true; });
+      await Promise.resolve();
+      expect(stopped).toBe(false);
+      finish({ outcome: 'accepted' });
+      await stopping;
+    });
+
+    it.each([
+      ['refused', () => Promise.resolve({ outcome: 'definitive_failure', safeCode: 'http_404' })],
+      ['broken', () => Promise.reject(new Error('ada@example.invalid'))],
+    ])('a %s email never fails the request, and is logged without what the visitor typed', async (_name, outcome) => {
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      jest.spyOn(console, 'log').mockImplementation(() => undefined);
+      jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      const demo = service(team(outcome).client);
+      await expect(demo.submit(input, 'public-demo-key-0001', request)).resolves.toEqual({ accepted: true, replayed: false });
+      await demo.beforeApplicationShutdown();
+      const logged = JSON.stringify(warn.mock.calls);
+      expect(logged).toContain('demo-correlation-0001');
+      expect(logged).not.toMatch(/ada@|Ada Example|Example Clinic/i);
+    });
+  });
+
   // Migration 0064 (audit_platform_scope_ck) accepts a platform actor's audit row only when its action starts with
   // 'admin.' or 'api.admin.' and it names no facility, membership or organization. A row outside that shape fails the
   // insert, which rolled back the whole list and answered the Overview with a 500.
@@ -105,7 +161,7 @@ describe('commercial demo intake boundary', () => {
       ? { ...row, status: 'contacted', version: '2' } : row], rowCount: 1 }));
     const database = { withPlatformTransaction: jest.fn(async (_context, operation) => operation({ query })) };
     const audit = { recordWithClient: jest.fn() };
-    const service = new DemoRequestsService(database as never, audit as never);
+    const service = new DemoRequestsService(database as never, audit as never, team().client);
     const context: PlatformAdminContext = {
       actor: { kind: 'staff', subject: 'admin-subject', accountId: '0b1f6c9e-2d4a-4c1b-8e7f-3a2b1c0d9e8f',
         platformPermissions: ['platform.admin.access', 'platform.demo.read', 'platform.demo.manage'] },

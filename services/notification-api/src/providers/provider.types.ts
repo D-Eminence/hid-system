@@ -17,6 +17,8 @@ export interface MessageContent {
    * the text only.
    */
   html?: string;
+  /** Who a reply to this email goes to, when it is not the sender (the team's demo-request email). Email only. */
+  replyTo?: string;
 }
 
 export interface OtpMessage {

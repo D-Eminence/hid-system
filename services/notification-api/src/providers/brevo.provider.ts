@@ -25,13 +25,14 @@ export class BrevoFallbackProvider implements OtpProvider {
   }
 
   private request(message: OtpMessage): { path: string; body: object } | null {
-    const { subject, text, html } = messageContent(message);
+    const { subject, text, html, replyTo } = messageContent(message);
     if (message.channel === 'email' && this.environment.BREVO_EMAIL_FROM) {
       return {
         path: '/v3/smtp/email',
         body: {
           sender: { email: this.environment.BREVO_EMAIL_FROM },
           to: [{ email: message.recipient }],
+          ...(replyTo ? { replyTo: { email: replyTo } } : {}),
           subject,
           textContent: text,
           ...(html ? { htmlContent: html } : {}),
