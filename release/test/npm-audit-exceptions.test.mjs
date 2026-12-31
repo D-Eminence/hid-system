@@ -14,6 +14,7 @@ const reviewedText = await readFile(new URL('../../security/npm-audit-exceptions
 const reviewed = JSON.parse(reviewedText)
 const NOW = new Date('2026-11-17T12:00:00Z')
 const MINIMATCH_PATH = 'node_modules/aws-cdk-lib/node_modules/minimatch'
+const MATCHER_PATH = 'node_modules/aws-cdk-lib/node_modules/@isaacs/nonrecursive-glob-match'
 
 // Shaped like `npm --prefix infra/aws audit --json` on the 2026-11-01 lockfile.
 const minimatchAdvisory = (changes = {}) => ({ source: 1244012, name: 'minimatch', dependency: 'minimatch',
@@ -148,6 +149,21 @@ const AWS_AUDIT_30_DEC = {
     }
   }
 }
+// The same audit on 31 December 2026: two more advisories, one of them for the matcher
+// inside minimatch too.
+function awsAudit31Dec() {
+  const audit = structuredClone(AWS_AUDIT_30_DEC)
+  const memory = (name, range) => ({ name, dependency: name, title: 'minimatch: DFA cache eviction bypass causes excessive memory retention in minimatch with fixed patterns',
+    url: 'https://github.com/advisories/GHSA-69rp-mmxg-f33g', severity: 'moderate', cwe: ['CWE-770'], range })
+  audit.vulnerabilities['@isaacs/nonrecursive-glob-match'] = { name: '@isaacs/nonrecursive-glob-match', severity: 'moderate', isDirect: false,
+    via: [{ source: 1, ...memory('@isaacs/nonrecursive-glob-match', '>=1.0.1 <=1.1.10') }], effects: [], range: '1.0.1 - 1.1.10', nodes: [MATCHER_PATH], fixAvailable: true }
+  audit.vulnerabilities.minimatch.via.push({ source: 2, ...memory('minimatch', '>=11.0.0 <=11.0.22') },
+    { source: 3, name: 'minimatch', dependency: 'minimatch', title: 'minimatch cache weight ignores optimizationLevel:2 row expansion',
+      url: 'https://github.com/advisories/GHSA-x3pc-7mcg-p4r2', severity: 'moderate', cwe: ['CWE-400', 'CWE-770'], range: '>=11.0.8 <11.0.14' })
+  audit.metadata.vulnerabilities.moderate += 1
+  audit.metadata.vulnerabilities.total += 1
+  return audit
+}
 // The reviewed file as it was from 18 November to 1 December: the minimatch entry alone.
 const minimatchFile = () => withEntries(entry())
 function evaluate(auditReport, file = minimatchFile(), now = NOW, directory = 'infra/aws') {
@@ -158,20 +174,41 @@ function evaluate(auditReport, file = minimatchFile(), now = NOW, directory = 'i
 const failuresOf = result => result.failures.join('\n')
 const json = value => `${JSON.stringify(value, null, 2)}\n`
 
-test('the reviewed file holds one exception: the 30 December minimatch advisory in infra/aws, until 29 January', () => {
+test('the reviewed file holds four exceptions: the 30 and 31 December minimatch advisories in infra/aws, until 29 January', () => {
   // Both withdrawn entries are kept in this file as fixtures (WITHDRAWN_MINIMATCH_ENTRY
   // and WITHDRAWN_PICOMATCH_ENTRY).
   assert.deepEqual(reviewed.exceptions.map(item => [item.directory, item.id, item.package, item.vulnerable_range, item.severity, item.paths, item.expires_at]),
-    [['infra/aws', 'GHSA-p9q2-3w37-w9wr', 'minimatch', '>=11.0.0 <11.0.25', 'moderate', [MINIMATCH_PATH], '2027-01-29']])
-  assert.match(reviewed.exceptions[0].approved_by, /^D-Eminence \(owner\), in chat /)
+    [['infra/aws', 'GHSA-p9q2-3w37-w9wr', 'minimatch', '>=11.0.0 <11.0.25', 'moderate', [MINIMATCH_PATH], '2027-01-29'],
+    ['infra/aws', 'GHSA-69rp-mmxg-f33g', '@isaacs/nonrecursive-glob-match', '>=1.0.1 <=1.1.10', 'moderate', [MATCHER_PATH], '2027-01-29'],
+    ['infra/aws', 'GHSA-69rp-mmxg-f33g', 'minimatch', '>=11.0.0 <=11.0.22', 'moderate', [MINIMATCH_PATH], '2027-01-29'],
+    ['infra/aws', 'GHSA-x3pc-7mcg-p4r2', 'minimatch', '>=11.0.8 <11.0.14', 'moderate', [MINIMATCH_PATH], '2027-01-29']])
+  for (const item of reviewed.exceptions) assert.match(item.approved_by, /^D-Eminence \(owner\), in chat /)
   assert.ok(EXCEPTION_GATE_DIRECTORIES.includes('infra/aws'))
+})
+
+test('the 30 December entry covers the infra/aws audit of that day', () => {
+  const file = withEntries(reviewed.exceptions[0])
   const day = new Date(`${reviewed.exceptions[0].approved_at}T12:00:00Z`)
-  const result = evaluate(AWS_AUDIT_30_DEC, reviewed, day)
+  const result = evaluate(AWS_AUDIT_30_DEC, file, day)
   assert.equal(result.ok, true, failuresOf(result))
   assert.deepEqual(result.covered.map(({ finding, path }) => [finding.id, path]), [['GHSA-p9q2-3w37-w9wr', MINIMATCH_PATH]])
   // Without the entry, or from the day it expires, the same audit fails.
   assert.match(failuresOf(evaluate(AWS_AUDIT_30_DEC, emptyFile, day)), /no reviewed exception: GHSA-p9q2-3w37-w9wr minimatch/)
-  assert.match(failuresOf(evaluate(AWS_AUDIT_30_DEC, reviewed, new Date('2027-01-29T00:00:00Z'))), /expired exception: GHSA-p9q2-3w37-w9wr/)
+  assert.match(failuresOf(evaluate(AWS_AUDIT_30_DEC, file, new Date('2027-01-29T00:00:00Z'))), /expired exception: GHSA-p9q2-3w37-w9wr/)
+})
+
+test('the infra/aws audit of 31 December needs all four entries, each until 29 January', () => {
+  const day = new Date('2026-12-31T12:00:00Z')
+  const result = evaluate(awsAudit31Dec(), reviewed, day)
+  assert.equal(result.ok, true, failuresOf(result))
+  assert.deepEqual(result.covered.map(({ finding, path }) => `${finding.id} ${path}`).sort(), [`GHSA-69rp-mmxg-f33g ${MATCHER_PATH}`,
+    `GHSA-69rp-mmxg-f33g ${MINIMATCH_PATH}`, `GHSA-p9q2-3w37-w9wr ${MINIMATCH_PATH}`, `GHSA-x3pc-7mcg-p4r2 ${MINIMATCH_PATH}`])
+  for (const left of reviewed.exceptions) {
+    const without = evaluate(awsAudit31Dec(), withEntries(...reviewed.exceptions.filter(item => item !== left)), day)
+    assert.equal(without.ok, false, left.id)
+    assert.ok(failuresOf(without).includes(`no reviewed exception: ${left.id} ${left.package}`), left.id)
+  }
+  assert.match(failuresOf(evaluate(awsAudit31Dec(), reviewed, new Date('2027-01-29T00:00:00Z'))), /expired exception: GHSA-69rp-mmxg-f33g/)
 })
 
 test('the withdrawn minimatch entry covered the infra/aws minimatch advisory as npm reported it on the 2026-11-01 lockfile', () => {
@@ -282,7 +319,7 @@ test('malformed exception files fail closed', () => {
   for (const [name, text] of Object.entries(bad)) assert.throws(() => parseExceptions(text, NOW), AuditGateError, name)
   assert.doesNotThrow(() => parseExceptions(json(withEntries(entry({ expires_at: '2027-02-04' }))), NOW))
   assert.doesNotThrow(() => parseExceptions(json(minimatchFile()), NOW))
-  assert.doesNotThrow(() => parseExceptions(reviewedText, new Date(`${reviewed.exceptions[0].approved_at}T12:00:00Z`)))
+  assert.doesNotThrow(() => parseExceptions(reviewedText, new Date(`${reviewed.exceptions.map(item => item.approved_at).sort().at(-1)}T12:00:00Z`)))
 })
 
 test('npm errors and anything but a version 2 audit report fail closed', () => {
