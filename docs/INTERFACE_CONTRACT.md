@@ -10459,7 +10459,10 @@ Refusals: 400 `PATIENT_SEARCH_TOO_BROAD`, `PATIENT_SEARCH_PHONE_INVALID`,
 `PATIENT_SEARCH_DATE_INVALID`, `VALIDATION_FAILED` (unknown field, malformed
 Health ID, a name over 100 characters), `PURPOSE_OF_USE_REQUIRED`; 403
 (permission); 429 `PATIENT_SEARCH_LIMITED` ("Too many searches. Please wait a
-few minutes and try again."); 503 `PATIENT_SEARCH_UNAVAILABLE`.
+few minutes and try again."); 429 `PATIENT_SEARCH_HEALTH_ID_LIMITED` ("Too many
+searches with this Health ID and a name or date of birth that does not match
+it. Try again in an hour. A patient of this facility can still be found with
+the Health ID alone."); 503 `PATIENT_SEARCH_UNAVAILABLE`.
 
 ### `POST /api/v1/identity/patient-search/emergency`
 
@@ -10517,6 +10520,17 @@ in an hour; 5 emergency searches per member in an hour. A limit answers 429
 and writes one warning log line `event: "identity.patient_search.limited"`
 with the mode, which limit, the facility id and the correlation id; never
 what was searched for.
+
+Wrong tries with one Health ID are counted as well, per facility and Health
+ID, whoever searches: a search with the Health ID and the last name or the
+date of birth (with or without other keys) that answers `no_match` is one. The
+fifth in an hour is answered and writes the warning line (limit `health_id`);
+from then on, for an hour, such a search answers 429
+`PATIENT_SEARCH_HEALTH_ID_LIMITED` there without searching, also with the right
+details, and writes the line again. Such searches with one Health ID run one
+after the other in a facility. `found` and `no_such_patient` count nothing; the
+Health ID alone, or with only a first name or phone, finds the facility's own
+patients and is neither counted nor refused; other facilities are not affected.
 
 ### Audit
 

@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { createHmac, randomBytes } from 'node:crypto';
 import { AuditService } from '../audit/audit.service';
-import { consumeRateLimit, type RateLimitWindow } from '../auth/rate-limit';
+import { consumeRateLimit, lockRateLimitBucket, rateLimitBlocked, type RateLimitWindow } from '../auth/rate-limit';
 import { DomainProblem } from '../common/problem';
 import type { DataAccessContext } from '../common/request-context';
 import { getEnvironment } from '../config/environment';
@@ -21,6 +21,11 @@ export const PATIENT_SEARCH_MEMBER_WINDOW: RateLimitWindow = { windowSeconds: 60
 export const PATIENT_SEARCH_FACILITY_WINDOW: RateLimitWindow = { windowSeconds: 3600, maxRequests: 300 };
 /** 5 emergency searches per member in an hour, with an alert (plan ID-3b). */
 export const EMERGENCY_SEARCH_MEMBER_WINDOW: RateLimitWindow = { windowSeconds: 3600, maxRequests: 5 };
+
+/** Searches with one Health ID and a last name or date of birth that does not match it, per facility in an hour. */
+export const HEALTH_ID_WRONG_TRIES = 5;
+/** The window of the wrong ones: the last of them is answered and closes the Health ID to such searches there for an hour. */
+export const HEALTH_ID_WRONG_WINDOW: RateLimitWindow = { windowSeconds: 3600, maxRequests: HEALTH_ID_WRONG_TRIES - 1 };
 
 /** The warning log line a search limit writes (the alert): never a name, date of birth, Health ID or phone. */
 export const PATIENT_SEARCH_LIMITED_EVENT = 'identity.patient_search.limited';
@@ -79,6 +84,8 @@ export const PATIENT_SEARCH_MESSAGES = {
     + 'date of birth, or the phone with the last name. The Health ID, the phone, or the last name with the date of '
     + 'birth on their own find only this facility\'s patients.',
   limited: 'Too many searches. Please wait a few minutes and try again.',
+  healthIdLimited: 'Too many searches with this Health ID and a name or date of birth that does not match it. Try again '
+    + 'in an hour. A patient of this facility can still be found with the Health ID alone.',
   unavailable: 'Patient search is not available right now. Please try again in a minute.',
   notPermitted: 'You do not have permission to search for patients here.',
   phoneInvalid: 'Enter the phone number with its country code, or a Nigerian number starting with 0.',
@@ -98,7 +105,10 @@ export const PATIENT_SEARCH_MESSAGES = {
  * does): 30 standard searches per member in 10 minutes and 300 per facility
  * in an hour; 5 emergency searches per member in an hour. A limit answers
  * 429, is audited and writes a warning log line (the alert). Then
- * identity.staff_patient_search runs as the member and writes the search's
+ * identity.staff_patient_search runs as the member. A Health ID given with a
+ * last name or date of birth that does not match it is counted with that
+ * search, per facility and Health ID: after 5 in an hour such searches are
+ * refused there for an hour, the right one too. The function writes the search's
  * audit rows itself (key kinds and a keyed hash of the values, never the
  * values; the outcome; one row per patient shown). Refusals before or from
  * the database are audited here as denied identity.patient.search (or
@@ -164,27 +174,50 @@ export class PatientSearchService {
     kinds: PatientSearchKeyKind[], reason: string | null): Promise<PatientSearchAnswer> {
     let phoneHmacs: string[] | null;
     let criteriaHash: string;
+    let healthIdBucket: string | null;
     try {
       phoneHmacs = keys.phone
         ? patientPhoneStoredForms(keys.phone).map((form) => createContactLookupHmac('phone', form)) : null;
       criteriaHash = this.criteriaHash(mode, keys);
+      // Only the keys that reach every facility: with anything less a Health ID finds this facility's own patients,
+      // whose cards the Health ID alone shows.
+      healthIdBucket = keys.healthId !== undefined && (keys.lastName !== undefined || keys.dateOfBirth !== undefined)
+        ? this.bucket('patient-search-health-id', `${context.facilityId}\0${keys.healthId}`) : null;
     } catch {
       await this.refused(context, mode, kinds, 'unavailable', 'failure');
       throw new DomainProblem(503, 'PATIENT_SEARCH_UNAVAILABLE', PATIENT_SEARCH_MESSAGES.unavailable);
     }
     await this.count(context, mode, kinds);
 
-    let rows: SearchRow[];
+    let rows: SearchRow[] | null;
+    let lastWrongTry = false;
     try {
-      rows = await this.database.withTransaction(context, async (client) =>
-        (await client.query<SearchRow>(PATIENT_SEARCH_SQL, [mode, keys.firstName ?? null, keys.lastName ?? null,
-          keys.dateOfBirth ?? null, keys.healthId ?? null, phoneHmacs, reason, criteriaHash])).rows);
+      rows = await this.database.withTransaction(context, async (client) => {
+        if (healthIdBucket) {
+          // One at a time for the facility and the Health ID, to the end of the search: searches sent together are
+          // counted one after the other.
+          await lockRateLimitBucket(client, 'account', healthIdBucket);
+          if (await rateLimitBlocked(client, 'account', healthIdBucket)) return null;
+        }
+        const answered = (await client.query<SearchRow>(PATIENT_SEARCH_SQL, [mode, keys.firstName ?? null,
+          keys.lastName ?? null, keys.dateOfBirth ?? null, keys.healthId ?? null, phoneHmacs, reason, criteriaHash])).rows;
+        if (healthIdBucket && answered[0]?.outcome === 'no_match') {
+          lastWrongTry = await consumeRateLimit(client, 'account', healthIdBucket, HEALTH_ID_WRONG_WINDOW);
+        }
+        return answered;
+      });
     } catch (error) {
       const problem = searchProblem(error);
       await this.refused(context, mode, kinds, problem.code === 'PATIENT_SEARCH_UNAVAILABLE' ? 'unavailable'
         : problem.code.toLowerCase(), problem.code === 'PATIENT_SEARCH_UNAVAILABLE' ? 'failure' : 'denied');
       throw problem;
     }
+    if (!rows) {
+      return this.limited(context, mode, kinds, 'health_id',
+        new DomainProblem(429, 'PATIENT_SEARCH_HEALTH_ID_LIMITED', PATIENT_SEARCH_MESSAGES.healthIdLimited));
+    }
+    // Whoever guesses may stop here: the alert does not wait for the next try.
+    if (lastWrongTry) this.alert(context, mode, 'health_id');
     return this.answer(mode, rows);
   }
 
@@ -240,11 +273,22 @@ export class PatientSearchService {
       throw new DomainProblem(503, 'PATIENT_SEARCH_UNAVAILABLE', PATIENT_SEARCH_MESSAGES.unavailable);
     }
     if (!limited) return;
-    // The alert: a warning log line with the limit, never what was searched for.
-    this.logger.warn({ event: PATIENT_SEARCH_LIMITED_EVENT, mode, limit: limited,
+    await this.limited(context, mode, kinds, limited,
+      new DomainProblem(429, 'PATIENT_SEARCH_LIMITED', PATIENT_SEARCH_MESSAGES.limited));
+  }
+
+  /** A limit's refusal: the alert, the audit row and the 429. */
+  private async limited(context: DataAccessContext, mode: PatientSearchMode, kinds: PatientSearchKeyKind[],
+    limit: 'member' | 'facility' | 'health_id', problem: DomainProblem): Promise<never> {
+    this.alert(context, mode, limit);
+    await this.refused(context, mode, kinds, `limited_${limit}`);
+    throw problem;
+  }
+
+  /** The alert: a warning log line with the limit, never what was searched for. */
+  private alert(context: DataAccessContext, mode: PatientSearchMode, limit: 'member' | 'facility' | 'health_id'): void {
+    this.logger.warn({ event: PATIENT_SEARCH_LIMITED_EVENT, mode, limit,
       correlationId: context.correlationId, facilityId: context.facilityId });
-    await this.refused(context, mode, kinds, `limited_${limited}`);
-    throw new DomainProblem(429, 'PATIENT_SEARCH_LIMITED', PATIENT_SEARCH_MESSAGES.limited);
   }
 
   /** A bucket for auth.otp_rate_limits: HMAC-SHA-256 with the OTP key over the label and the id, never the id itself. */
