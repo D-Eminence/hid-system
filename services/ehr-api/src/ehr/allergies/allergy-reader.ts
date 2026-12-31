@@ -37,6 +37,8 @@ export interface PatientReportedAllergies {
   updatedAt: Date | null;
   /** The text is what their old Health ID kept: not entered here, and perhaps not by the patient. */
   fromOldHealthId: boolean;
+  /** The entries of the old Health ID's list, which `text` has joined with ", ". Absent when it kept no list. */
+  entries?: readonly string[];
 }
 
 /**
@@ -71,7 +73,8 @@ export async function allergiesForCheck(
       ...(row.facility_id ? { facilityId: row.facility_id, recordedHere: row.facility_id === facilityId } : {}),
       ...(row.created_at ? { recordedOn: new Date(row.created_at) } : {}) })),
     ...(reported.text && allergyTerms(reported.text).length > 0
-      ? [{ source: 'patient_reported' as const, substance: reported.text, fromOldHealthId: reported.fromOldHealthId }] : []),
+      ? [{ source: 'patient_reported' as const, substance: reported.text, fromOldHealthId: reported.fromOldHealthId,
+        ...(reported.entries ? { entries: reported.entries } : {}) }] : []),
   ];
 }
 
@@ -82,24 +85,27 @@ export async function allergiesForCheck(
  * with no allergies in it, and the old text is then no longer read: the rule
  * of the patient's own pages. One statement, so one snapshot: a first save
  * committed meanwhile gives the old text or the saved one, never neither. A
- * list is answered as its items; any other form (none is expected) as it is
- * written, so that nothing is dropped.
+ * list is answered as its items, together and one by one (`old_entries`); any
+ * other form (none is expected) as it is written, so that nothing is dropped.
  * It always answers one row, which says whether this reader may read the
  * patient's records at all (`readable`): row-level security admits the same
  * reader to both tables (ehr.imported_record_read_context) and hides their
  * rows from any other without an error.
  * recorded-allergies.integration.sql runs it word for word.
  */
-export const PATIENT_OWN_ALLERGIES_SQL = `select own.allergies, own.updated_at, own.old_health_id,
+export const PATIENT_OWN_ALLERGIES_SQL = `select own.allergies, own.updated_at, own.old_health_id, own.old_entries,
       ehr.imported_record_read_context($1) as readable
     from (select 1) one left join (
-      select allergies, updated_at, false as old_health_id
+      select allergies, updated_at, false as old_health_id, null::text[] as old_entries
         from ehr.patient_reported_health_profiles where patient_id = $1
       union all
       select case jsonb_typeof(clinical_payload -> 'allergies')
           when 'array' then (select string_agg(item.value, ', ' order by item.place)
             from jsonb_array_elements_text(clinical_payload -> 'allergies') with ordinality item(value, place))
-          else clinical_payload ->> 'allergies' end, source_updated_at, true
+          else clinical_payload ->> 'allergies' end, source_updated_at, true,
+        case jsonb_typeof(clinical_payload -> 'allergies')
+          when 'array' then (select array_agg(item.value order by item.place) filter (where item.value is not null)
+            from jsonb_array_elements_text(clinical_payload -> 'allergies') with ordinality item(value, place)) end
         from ehr.imported_patient_health_profiles where patient_id = $1
          and not exists (select 1 from ehr.patient_reported_health_profiles where patient_id = $1)
     ) own on true`;
@@ -112,7 +118,7 @@ export const PATIENT_OWN_ALLERGIES_SQL = `select own.allergies, own.updated_at, 
  */
 export async function patientReportedAllergies(client: PoolClient, patientId: string): Promise<PatientReportedAllergies> {
   const result = await client.query<{ allergies: string | null; updated_at: Date | null; old_health_id: boolean | null;
-    readable: boolean | null }>(PATIENT_OWN_ALLERGIES_SQL, [patientId]);
+    old_entries?: string[] | null; readable: boolean | null }>(PATIENT_OWN_ALLERGIES_SQL, [patientId]);
   const row = result.rows[0];
   if (row?.readable !== true) {
     throw new DomainProblem(403, 'CONSENT_REQUIRED', 'Active consent to read the patient\'s records is required to read their allergies');
@@ -121,7 +127,7 @@ export async function patientReportedAllergies(client: PoolClient, patientId: st
   const fromOldHealthId = row.old_health_id === true;
   // An old "none" is not an answer of today: it reads as nothing reported.
   if (fromOldHealthId && (text === null || saysNoAllergy(text))) return { text: null, updatedAt: null, fromOldHealthId: false };
-  return { text, updatedAt: row.updated_at, fromOldHealthId };
+  return { text, updatedAt: row.updated_at, fromOldHealthId, ...(row.old_entries ? { entries: row.old_entries } : {}) };
 }
 
 /**
