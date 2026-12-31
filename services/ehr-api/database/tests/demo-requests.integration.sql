@@ -15,6 +15,25 @@ select set_config('app.actor_subject', 'system:auth', true);
 insert into identity.demo_requests(id, idempotency_key_sha256, contact_name, contact_email, product_code)
 values ('b3000000-0000-4000-8000-000000000001', repeat('a', 64),
  'Synthetic demo contact', 'demo-contact@example.invalid', 'api');
+-- As identity-api saves the public form: the same key a second time saves nothing and fails nothing. ON CONFLICT must
+-- name no column. With one, PostgreSQL asks the read policy of the new row as well, and this role may not read it, so the
+-- row is refused.
+do $$ declare saved integer; begin
+  for attempt in 1..2 loop
+    insert into identity.demo_requests(id, idempotency_key_sha256, contact_name, contact_email, product_code)
+    values (gen_random_uuid(), repeat('b', 64), 'Synthetic demo contact', 'demo-contact@example.invalid', 'ehr')
+    on conflict do nothing;
+    get diagnostics saved = row_count;
+    if saved <> 2 - attempt then raise exception 'demo request, attempt %: % saved', attempt, saved; end if;
+  end loop;
+  begin
+    insert into identity.demo_requests(id, idempotency_key_sha256, contact_name, contact_email, product_code)
+    values (gen_random_uuid(), repeat('c', 64), 'Synthetic demo contact', 'demo-contact@example.invalid', 'ehr')
+    on conflict (idempotency_key_sha256) do nothing;
+    raise exception 'a named column is not refused any more: the comment above is out of date';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
 do $$ begin
   if exists(select 1 from identity.demo_requests
     where id = 'b3000000-0000-4000-8000-000000000001') then

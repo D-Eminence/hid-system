@@ -1361,7 +1361,8 @@ read audit). The 0017 row-level security policies apply as well. The page is
 document and OCR job, extraction, validation (and version) and publication
 ids. One audit row per page (`lab.import.list`) records ids and counts only.
 When the access ends after that decision, the answer is the same 403 with one
-`denied` row (reason `row_policy`), never an empty page.
+`denied` row (reason `row_policy`), never an empty page; and for one import
+never an import without its observations.
 `patientId` is the Identity UUID; a Health ID is never accepted in this URL.
 
 Exact contract should be documented through OpenAPI.
@@ -1887,7 +1888,8 @@ the rule. When the person who entered it tries, Lab answers
 `409 LAB_RESULT_VERIFIER_NOT_INDEPENDENT` with the detail "You entered this
 result, so someone else at your lab must check it." Earlier backends
 answered `500`. A check of a version marked entered in error is refused by
-the same database rule and still answers `500`.
+the same database rule and still answers `500`. A version that somebody has
+already checked answers `412 VERSION_CONFLICT` to both.
 
 Each result revision Lab answers also carries `enteredByYou` (boolean): true
 when the member asking entered that version. That is every revision in the
@@ -1898,12 +1900,34 @@ version's author and the session, and never answers anyone's account id. A
 client can use it to offer no check to the person who entered the version.
 Earlier backends do not send it, so clients treat it as optional.
 
-The `reason` of a check, a release (`POST .../results/{resultId}/release`)
-and a correction (`POST .../executions/{executionId}/results/{resultId}/corrections`)
-needs at least 3 characters, not counting spaces at either end, and at most
-500: what Lab keeps. A shorter one is refused `400 VALIDATION_FAILED` with
-the field error `reason must be at least 3 characters`; earlier backends
-passed it to the database and answered `500`.
+The `reason` of a check, a release (`POST .../results/{resultId}/release`),
+a correction (`POST .../executions/{executionId}/results/{resultId}/corrections`),
+an accession, a rejected sample and a test's start needs at least 3
+characters, not counting spaces at either end, and at most 500: what Lab
+keeps. A shorter one is refused `400 VALIDATION_FAILED` with the field error
+`reason must be at least 3 characters`; earlier backends passed it to the
+database and answered `500`. The `notes` of a collected sample and the
+`condition` of a received one are optional and may be shorter ("OK"): they are
+kept on the sample as they are.
+
+A sample is collected once, and then received or rejected. Any other step is
+refused `409 SPECIMEN_STEP_NOT_ALLOWED` with the reason in the detail, for
+example "This sample has not been collected yet" or "A sample that has been
+received can no longer be rejected". A first result for a test that has one, and
+a second check or release of the same version, are refused
+`412 VERSION_CONFLICT`. Earlier backends answered `500` to all of these, and
+`409 LAB_RESULT_VERIFIER_NOT_INDEPENDENT` to a second check by the person who
+entered the version.
+
+A command from a screen read before somebody else's change is refused `412`, as
+before: `VERSION_CONFLICT`, or `SPECIMEN_NOT_EXECUTABLE` for the start of a test
+and `EXECUTION_NOT_RESULT_ELIGIBLE` for a result. An accession or a start that
+somebody has already made with other details answers `409 IDEMPOTENCY_CONFLICT`.
+In each case, read the record again.
+
+A dispensed quantity (`quantityDispensed`) and a prescribed dose
+(`doseQuantity`) are at most 99,999,999.9999, with up to four decimals; more is
+refused `400 VALIDATION_FAILED` on the field.
 
 The released view of a result also carries `correctionPending` (boolean).
 That is each result of
@@ -8752,7 +8776,19 @@ automatic sends only), so with both headers it reads `accepted` (before
 ORD-4, `received`).
 
 Lab item: `sourceEhrOrderId`, `status`, `receivedAt`, `collectedAt`
-(the first sample taken), `lastResultAt` (the latest released result).
+(the first sample taken), `lastResultAt` (the latest released result), and
+marks that stand beside the status and never change it:
+
+- `correctionPending` (boolean): one of its results is being corrected, so a
+  newer version than the last released one waits to be checked and released;
+- `resultPending` (boolean): a test started for it still has no released
+  result;
+- `sampleRejected` (boolean) and `sampleRejectedAt`: the laboratory rejected
+  its sample and waits for no other, so no result will come from this request.
+  A test that is still needed takes a new request. The status stays
+  `received`. It is `false`, and the time `null`, while another sample of the
+  request is waited for, taken or received, and once a result is released. The
+  laboratory's reason is not answered here.
 
 | `status` | Meaning |
 | --- | --- |
@@ -8901,7 +8937,11 @@ does not send it. An `acceptedAt` that is not a time makes the batch
 
 `GET .../encounters/:encounterId/lab-requests` and
 `GET .../lab-requests/:requestId`: each lab request gains `ownProgress` with
-the lab fields above (`status`, `receivedAt`, `collectedAt`, `lastResultAt`).
+the lab fields above (`status`, `receivedAt`, `collectedAt`, `lastResultAt`)
+and lab-api's marks (`correctionPending`, `resultPending`, `sampleRejected` with
+`sampleRejectedAt`), here, on "Ordered by me" and on the chart summary's lab
+requests. A mark that is not known has no key: with `unknown`, or from a
+lab-api that does not send it. A missing key never means "no".
 
 `ownProgress.status` is also:
 - `not_received` for a draft (never sent, so not asked about);
@@ -9234,10 +9274,15 @@ statement, in the same transaction. Without the access:
   again: there the one patient's entry is `denied`, and the next load answers it.
 
 It holds for ehr-api's reads of a patient's records, the visit's documents, a
-patient's released results, the lists of laboratory and pharmacy imports, and
-the progress of lab requests and prescriptions. A read of several statements
-asks once, at its end; the chart summary reads as of one moment, so only an
-access that ended before that moment is refused.
+patient's released results, the lists of laboratory and pharmacy imports, the
+progress of lab requests and prescriptions, and lab-api's reads by id: one
+import, one accession and its specimens, one execution, a specimen's
+executions, a result's history and the released results of an order. lab-api
+asks again only where the reader's own grant was the basis: a read on a received
+order or on the laboratory's own work needs no grant, and is checked at its
+start. A read of several statements asks once, at its end; the chart summary
+reads as of one moment, so only an access that ended before that moment is
+refused.
 
 A write of the clinical record in ehr-api (visits, consultations and their
 drafts, notes, vitals, diagnoses, prescriptions, lab requests, allergies, orders
@@ -9253,9 +9298,17 @@ sent again, it is saved. Nothing of a refused write is kept. The answer is:
   another facility, `OCR_PUBLISH_NEEDS_DIRECT_CARE`).
 
 It does not hold yet for the staff record chat, for the upload of a document,
-nor for one document or one import read by its id (`/api/v1/ehr/documents/:documentId/...`,
-`GET /api/v1/lab/imports/:importId`, `GET /api/v1/pharmacy/imports/:importId`),
-which stays a `404` once the access has ended.
+nor for one document read by its id (`/api/v1/ehr/documents/:documentId/...`).
+One pharmacy import (`GET /api/v1/pharmacy/imports/:importId`) is read in one
+statement before Identity is asked, so its answer is complete.
+
+A read by id in lab-api and pharmacy-api, and of one document, finds the record
+before Identity is asked. When the access had ended before the request it
+answers the same `404` as an id that does not exist: the service cannot see the
+record, and does not say that there is one. It is the route's own `403` where
+the record can still be seen for another reason, such as another received order
+of the same patient. ehr-api's reads under a patient's path ask Identity first,
+so they answer `403 CONSENT_REQUIRED`, for an unknown id too.
 
 A patient id in a request that is no patient is refused like any other patient
 the caller may not read. Its audit rows name no patient and keep the id as

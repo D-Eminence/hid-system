@@ -407,6 +407,8 @@ export class CreatePrescriptionDto {
   @IsOptionalButNotNull()
   @IsNumber({ maxDecimalPlaces: 4 })
   @Min(0.0001)
+  // The most the database keeps (numeric(12,4)).
+  @Max(99_999_999.9999)
   doseQuantity?: number;
 
   @IsOptionalButNotNull()

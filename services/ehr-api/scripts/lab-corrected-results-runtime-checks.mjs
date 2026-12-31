@@ -6,8 +6,8 @@
 // read (STAFF_LAB_MARKED_QUERY, corrections=marked) answers the ten newest of the staff query's rows, by their last
 // release, and apart from them the ten last released of the results being corrected: one marked row for each whose
 // current version is newer than its last released one and not marked entered in error. The progress of a lab request
-// (LabWorkItemProgressService) says the same with correctionPending, and with resultPending that a test started for it
-// still has no released result. A result found through a merge link, a chart with some hundred results, and what must
+// (LabWorkItemProgressService) says the same with correctionPending, with resultPending that a test started for it
+// still has no released result, and with sampleRejected that the laboratory rejected its sample and waits for no other. A result found through a merge link, a chart with some hundred results, and what must
 // stay out are read as well. Each row has the EHR lab request and visit that it answers, null where this reader may not
 // see the order or another facility sent it. Last, lab-api's page goes through ehr-api's ChartSummaryService: a result
 // whose request, or whose visit, is entered in error keeps its place and its value, and is said to be so.
@@ -55,7 +55,14 @@ const MANY = 300;
 /** The results of the chart with both kinds, every third one being corrected, and how many share the time of their release. */
 const HUNDRED = 100, AT_ONCE = 11;
 
+/**
+ * Requests by the state of their samples alone, with no test started: [n, the state of each sample].
+ */
+const SAMPLES = [[501, ['rejected']], [502, ['rejected', 'collected']], [503, ['rejected', 'required']],
+  [504, ['rejected', 'cancelled', 'entered_in_error']], [505, ['cancelled']], [506, ['rejected', 'rejected']], [507, []]];
 const hour = (n) => Date.parse('2026-03-01T08:00:00Z') + n * 3_600_000;
+/** When the k-th sample of a request was rejected: the later ones first, so that the answer's time is a choice. */
+const rejectedAt = (n, k) => new Date(hour(n) - k * 60_000).toISOString();
 const TWO_YEARS_AGO = Date.parse('2024-03-01T08:00:00Z');
 /** When a version of a result was released: as `times` says for it, else each result has its own hour. */
 const releasedAt = ({ n, times }, version) => new Date(times?.[version - 1] ?? hour(n) + version * 60_000).toISOString();
@@ -205,6 +212,23 @@ export async function labCorrectedResultsRuntimeChecks({ admin, connect, passwor
             values($1,$2,$3,$4,$5,$6,'entered_in_error',$7,$8,$9,'Synthetic entered in error',$10||'-i',repeat('e',64),$10)`,
           stage);
         }
+      }
+    }
+    for (const [n, samples] of SAMPLES) {
+      const own = { patient_id: CHART, facility_id: FACILITY }, key = `corrected-result-${String(n).padStart(6, '0')}`;
+      await add('lab.work_items', { ...source.workItem, ...own, id: id('d2', n), source_ehr_order_id: id('d3', n),
+        ordering_facility_id: FACILITY, order_route_id: null, idempotency_key: key });
+      await add('lab.work_item_requested_tests', { ...source.test, ...own, id: id('d4', n), work_item_id: id('d2', n),
+        name: `Synthetic test ${n}` });
+      if (samples.length > 0) await add('lab.accessions', { ...source.accession, ...own, id: id('d5', n), work_item_id: id('d2', n),
+        accession_number: `CRT-${String(n).padStart(10, '0')}`, idempotency_key: key });
+      for (const [k, status] of samples.entries()) {
+        const taken = status === 'required' ? { collected_at: null, collected_by: null, collected_by_membership_id: null } : {};
+        const rejected = status === 'rejected' ? { rejected_at: rejectedAt(n, k), rejected_by: actor.by,
+          rejected_by_membership_id: actor.membership, rejection_reason: 'Synthetic haemolysed sample' } : {};
+        await add('lab.specimens', { ...source.specimen, ...own, id: id('d6', n * 8 + k), accession_id: id('d5', n),
+          requirement_id: id('d7', n * 8 + k), specimen_identifier: `CRT-S-${n}-${k}`, status, received_at: null, received_by: null,
+          received_by_membership_id: null, receipt_condition: null, ...taken, ...rejected });
       }
     }
     await admin.query('commit');
@@ -397,6 +421,13 @@ export async function labCorrectedResultsRuntimeChecks({ admin, connect, passwor
       '305 released': ['results_ready', false, true], '307 released': ['results_ready', false, false],
     }, 'The status as before, with correctionPending and resultPending beside it');
     assert.ok(items.every((item) => item.status !== 'sample_collected' || item.lastResultAt === null));
+    assert.ok(items.every((item) => item.sampleRejected === false && item.sampleRejectedAt === null), 'None of these was rejected');
+    // A rejected sample counts while no other sample of the request is waited for, taken or received.
+    const bySample = await service.read(context, { patientId: CHART, sourceEhrOrderIds: SAMPLES.map(([n]) => id('d3', n)) });
+    assert.deepEqual(bySample.items.map((item, i) => [SAMPLES[i][0], item.status, item.sampleRejected, item.sampleRejectedAt]), [
+      [501, 'received', true, rejectedAt(501, 0)], [502, 'sample_collected', false, null], [503, 'received', false, null],
+      [504, 'received', true, rejectedAt(504, 0)], [505, 'received', false, null], [506, 'received', true, rejectedAt(506, 0)],
+      [507, 'received', false, null]], 'The mark of a rejected sample, beside the unchanged status');
     // A started test can only be completed, so none of the laboratory's own gets into the column's two other states.
     const end = async (status) => {
       await admin.query('begin');

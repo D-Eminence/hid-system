@@ -7,6 +7,7 @@ import { IdentityService } from '../identity/identity.service';
 import type { AuthorizationDecision,AuthorizationRequest,IdentityProvider } from '../identity/identity.types';
 import { LabExecutionsService } from './lab-executions.service';
 import { LabOrderRouteAccess } from './order-route-access';
+import { PATIENT_READABLE_SQL } from './patient-readable';
 
 // Released Lab results for readers who hold lab.result.released.read without
 // lab.execution.read (the doctor, clinician and nurse roles, 0021): they get the
@@ -65,6 +66,7 @@ const harness=({results={[resultId]:correctedAfterRelease} as Record<string,Stor
  item=workItem as typeof workItem|null}={},authorize:(request:AuthorizationRequest)=>Promise<AuthorizationDecision>=async()=>decision())=>{
  const order=listed??Object.keys(results);
  const client={query:jest.fn(async(sql:string,values:readonly unknown[]=[])=>{
+  if(sql===PATIENT_READABLE_SQL)return {rows:[{allowed:true}]};
   if(/\bfrom lab\.work_items\b/.test(sql))return {rows:item?[item]:[]};
   if(/\bjoin lab\.test_executions\b/.test(sql))return {rows:order.map(id=>({id,execution_id:results[id]?.executionId}))};
   const stored=results[String(values[0])];

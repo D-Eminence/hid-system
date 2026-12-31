@@ -80,17 +80,22 @@ describe('POST lab/work-items/progress (ORD-3)', () => {
       sourceEhrOrderIds: [ids.reqE, ids.reqD, ids.reqC, ids.reqB, ids.reqA] });
     expect(answer.items).toEqual([
       { sourceEhrOrderId: ids.reqE, status: 'not_received', receivedAt: null, collectedAt: null, lastResultAt: null,
-        correctionPending: false, resultPending: false },
+        correctionPending: false, resultPending: false,
+        sampleRejected: false, sampleRejectedAt: null },
       { sourceEhrOrderId: ids.reqD, status: 'results_ready', receivedAt: '2026-11-18T09:03:00.000Z',
         collectedAt: '2026-11-18T09:32:00.000Z', lastResultAt: '2026-11-18T11:05:00.000Z',
-        correctionPending: false, resultPending: false },
+        correctionPending: false, resultPending: false,
+        sampleRejected: false, sampleRejectedAt: null },
       { sourceEhrOrderId: ids.reqC, status: 'some_results_ready', receivedAt: '2026-11-18T09:02:00.000Z',
         collectedAt: '2026-11-18T09:31:00.000Z', lastResultAt: '2026-11-18T10:15:00.000Z',
-        correctionPending: false, resultPending: false },
+        correctionPending: false, resultPending: false,
+        sampleRejected: false, sampleRejectedAt: null },
       { sourceEhrOrderId: ids.reqB, status: 'sample_collected', receivedAt: '2026-11-18T09:01:00.000Z',
-        collectedAt: '2026-11-18T09:30:00.000Z', lastResultAt: null, correctionPending: false, resultPending: false },
+        collectedAt: '2026-11-18T09:30:00.000Z', lastResultAt: null, correctionPending: false, resultPending: false,
+        sampleRejected: false, sampleRejectedAt: null },
       { sourceEhrOrderId: ids.reqA, status: 'received', receivedAt: '2026-11-18T09:00:00.000Z', collectedAt: null,
-        lastResultAt: null, correctionPending: false, resultPending: false },
+        lastResultAt: null, correctionPending: false, resultPending: false,
+        sampleRejected: false, sampleRejectedAt: null },
     ]);
     expect(query).toHaveBeenCalledWith(LAB_WORK_ITEM_PROGRESS_QUERY,
       [ids.patient, ids.facility, [ids.reqE, ids.reqD, ids.reqC, ids.reqB, ids.reqA]]);
@@ -135,6 +140,25 @@ describe('POST lab/work-items/progress (ORD-3)', () => {
     const { items } = await service.read(context, { patientId: ids.patient, sourceEhrOrderIds: [ids.reqA, ids.reqB, ids.reqC] });
     expect(items.map((item) => [item.status, item.correctionPending, item.resultPending])).toEqual([
       ['results_ready', false, true], ['results_ready', false, false], ['not_received', false, false]]);
+  });
+
+  it('says beside the unchanged status when the laboratory rejected the sample, and when', async () => {
+    const row = (work: string, request: string, rest: Record<string, unknown>) => ({ work_item_id: work,
+      source_ehr_order_id: request, accepted_at: at('09:00'), collected_at: null, test_count: 1, released_count: 0,
+      released_at: null, ...rest });
+    const { service } = harness([
+      row(ids.workA, ids.reqA, { sample_rejected: true, sample_rejected_at: at('11:05') }),
+      // Another sample of it is still in use, so the query answers false, and the time of the rejected one is not shown.
+      row(ids.workB, ids.reqB, { sample_rejected: false, sample_rejected_at: at('11:06'), collected_at: at('11:30') }),
+      // A released result outweighs a rejected sample.
+      row(ids.workC, ids.reqC, { sample_rejected: true, sample_rejected_at: at('11:07'), released_count: 1, released_at: at('12:00') }),
+      row(ids.workD, ids.reqD, { sample_rejected: false, sample_rejected_at: null }),
+    ]);
+    const { items } = await service.read(context, { patientId: ids.patient,
+      sourceEhrOrderIds: [ids.reqA, ids.reqB, ids.reqC, ids.reqD, ids.reqE] });
+    expect(items.map((item) => [item.status, item.sampleRejected, item.sampleRejectedAt])).toEqual([
+      ['received', true, '2026-11-18T11:05:00.000Z'], ['sample_collected', false, null], ['results_ready', false, null],
+      ['received', false, null], ['not_received', false, null]]);
   });
 
   it('a work item without a requested test stays received or sample collected', async () => {
@@ -247,9 +271,11 @@ describe('ID-8b: progress of a lab request of a record linked to the chart', () 
     expect(answer.items).toEqual([
       { sourceEhrOrderId: ids.reqC, status: 'some_results_ready', receivedAt: '2026-11-18T08:00:00.000Z',
         collectedAt: '2026-11-18T08:10:00.000Z', lastResultAt: '2026-11-18T10:15:00.000Z',
-        correctionPending: false, resultPending: false },
+        correctionPending: false, resultPending: false,
+        sampleRejected: false, sampleRejectedAt: null },
       { sourceEhrOrderId: ids.reqA, status: 'received', receivedAt: '2026-11-18T09:00:00.000Z', collectedAt: null,
-        lastResultAt: null, correctionPending: false, resultPending: false }]);
+        lastResultAt: null, correctionPending: false, resultPending: false,
+        sampleRejected: false, sampleRejectedAt: null }]);
     expect(JSON.stringify(answer)).not.toContain(source);
     expect(query.mock.calls.map(([sql]) => sql)).toEqual(['savepoint lab_chart_record_ids', LAB_WORK_ITEM_PROGRESS_QUERY,
       'release savepoint lab_chart_record_ids', PATIENT_READABLE_SQL]);

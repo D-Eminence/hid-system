@@ -3,11 +3,13 @@ import type { Response } from 'express';
 import type { PoolClient } from 'pg';
 import type { AuditService } from '../audit/audit.service';
 import { DomainProblem, ProblemDetailsFilter } from '../common/problem';
+import { requestDigest } from '../common/idempotency';
 import type { DataAccessContext, HidRequest } from '../common/request-context';
 import type { DatabaseService } from '../database/database.service';
 import type { IdentityService } from '../identity/identity.service';
 import { LabExecutionsService } from './lab-executions.service';
 import { LabOrderRouteAccess } from './order-route-access';
+import { PATIENT_READABLE_SQL } from './patient-readable';
 
 // Checking (verifying) a Lab result, by the person who entered it and by someone else. The database keeps the rule
 // that the checker of a result version is not the person who entered it (lab.validate_result_governance, 0021, 0077).
@@ -72,6 +74,67 @@ function answer(exception: unknown) {
   new ProblemDetailsFilter().catch(exception, host);
   return (response.json as jest.Mock).mock.calls[0]?.[0] as { status: number; code: string; detail: string };
 }
+
+describe('a result, check or release made twice from a screen read before the first', () => {
+  const enter = { expectedExecutionVersion: 2, resultType: 'numeric' as const, numericValue: 12.5, unit: 'g/dL' };
+  /** The rows of a completed test, with a row for the question that starts with `ask`; `saved`: this very command, saved before. */
+  function made(ask: string, saved?: { question: string; digest: string }) {
+    const statements: string[] = [];
+    const client = { query: jest.fn(async (sql: string) => {
+      statements.push(sql);
+      if (sql.startsWith(ask)) return { rows: [{ '?column?': 1 }] };
+      if (saved && sql.includes(saved.question)) return { rows: [{ result_id: resultId, request_sha256: saved.digest }] };
+      if (sql.includes('from lab.results where id=$1 for update')) return { rows: [{ id: resultId, execution_id: executionId,
+        patient_id: patientId, facility_id: facilityId, current_version: '1' }] };
+      if (sql.includes('from lab.test_executions e')) return { rows: [{ id: executionId, patient_id: patientId,
+        facility_id: facilityId, status: 'completed', row_version: '2' }] };
+      return { rows: [] };
+    }) };
+    const database = { withTransaction: async <T>(_c: DataAccessContext, fn: (c: PoolClient) => Promise<T>) =>
+      fn(client as unknown as PoolClient) } as unknown as DatabaseService;
+    const identity = { authorize: jest.fn().mockResolvedValue({ allowed: true, breakGlass: false }) } as unknown as IdentityService;
+    const audit = { recordWithClient: jest.fn().mockResolvedValue(undefined) };
+    return { service: new LabExecutionsService(database, audit as unknown as AuditService, new LabOrderRouteAccess(identity)),
+      statements, audit };
+  }
+
+  // Each met the unique key and answered 500; the shared words for VERSION_CONFLICT tell the person to read it again.
+  it.each([
+    ['a first result', 'select 1 from lab.results where execution_id=$1', 'A result is already saved for this test',
+      (service: LabExecutionsService) => service.enterResult(context, executionId, enter, key)],
+    ['a check', 'select 1 from lab.result_verifications where result_id=$1', 'This result is already checked',
+      (service: LabExecutionsService) => service.verifyResult(context, resultId, check, key)],
+    ['a release', 'select 1 from lab.result_releases where result_id=$1', 'This result is already released',
+      (service: LabExecutionsService) => service.releaseResult(context, resultId, check, key)],
+  ])('refuses %s as changed meanwhile, writing nothing', async (_name, ask, message, call) => {
+    const { service, statements, audit } = made(ask);
+    await expect(call(service)).rejects.toMatchObject({ status: 412, code: 'VERSION_CONFLICT', message });
+    expect(statements.filter((sql) => /^\s*(insert|update)\b/i.test(sql))).toEqual([]);
+    expect(audit.recordWithClient).not.toHaveBeenCalled();
+  });
+
+  // The person's own command, sent again after its answer was lost: it was saved, so it is answered, never refused as above.
+  it.each([
+    ['a first result', 'select 1 from lab.results where execution_id=$1', 'rr.idempotency_key=$3', requestDigest('lab.result.enter',
+      { executionId, resultId: null, expectedExecutionVersion: 2, expectedResultVersion: null, resultType: 'numeric', numericValue: 12.5,
+        textValue: null, unit: 'g/dL', referenceRange: null, abnormalFlag: 'unknown', correctionReason: null }),
+    (service: LabExecutionsService) => service.enterResult(context, executionId, enter, key)],
+    ['a check', 'select 1 from lab.result_verifications where result_id=$1', 'select request_sha256 from lab.result_verifications',
+      requestDigest('lab.result.verify', { resultId, ...check }),
+      (service: LabExecutionsService) => service.verifyResult(context, resultId, check, key)],
+    ['a release', 'select 1 from lab.result_releases where result_id=$1', 'select request_sha256 from lab.result_releases',
+      requestDigest('lab.result.release', { resultId, ...check }),
+      (service: LabExecutionsService) => service.releaseResult(context, resultId, check, key)],
+  ])('answers %s sent again with its own key as saved, writing nothing more', async (_name, ask, question, digest, call) => {
+    const { service, statements, audit } = made(ask, { question, digest });
+    await expect(call(service)).resolves.toBeDefined();
+    expect(statements.filter((sql) => /^\s*(insert|update)\b/i.test(sql))).toEqual([]);
+    expect(audit.recordWithClient).not.toHaveBeenCalled();
+    // The key is the member's: the same key with another body is still a conflict.
+    const other = made(ask, { question, digest: 'f'.repeat(64) });
+    await expect(call(other.service)).rejects.toMatchObject({ status: 409, code: 'IDEMPOTENCY_CONFLICT' });
+  });
+});
 
 describe('LabExecutionsService.verifyResult by the person who entered the result', () => {
   beforeEach(() => {
@@ -152,6 +215,7 @@ describe('Each result revision says whether the member asking entered it', () =>
   function stored(authors: string[]) {
     const client = { query: jest.fn(async (sql: string) => {
       if (sql.includes('lab.order_route_access_for')) return { rows: [{ outcome: 'none', route_id: null, work_item_id: workItemId }] };
+      if (sql === PATIENT_READABLE_SQL) return { rows: [{ allowed: true }] };
       if (sql.includes('select patient_id::text from lab.specimens')) return { rows: [{ patient_id: patientId }] };
       if (sql.includes('select patient_id::text from lab.results')) return { rows: [{ patient_id: patientId }] };
       if (sql.includes('select id::text from lab.results where execution_id=$1')) return { rows: [{ id: resultId }] };

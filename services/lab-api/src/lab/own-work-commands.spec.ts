@@ -70,7 +70,7 @@ const revision = { id: 'd0000000-0000-4000-8000-000000000001', result_id: result
   entered_by: otherAccount, verified_at: null, released_at: null, invalidated_at: null };
 
 /** Each command's rows, as the database would answer them for an own work item; `own` is D9's answer. */
-function harness(options: { own?: boolean; executionStatus?: 'in_progress' | 'completed' } = {}) {
+function harness(options: { own?: boolean; executionStatus?: 'in_progress' | 'completed'; specimenStatus?: string } = {}) {
   const statements: { sql: string; values: readonly unknown[] }[] = [];
   const answer = (sql: string): unknown[] => {
     if (sql.includes('lab.order_route_access_for')) return [{ outcome: 'none', route_id: null, work_item_id: workItemId }];
@@ -82,7 +82,9 @@ function harness(options: { own?: boolean; executionStatus?: 'in_progress' | 'co
     if (/insert into lab\.specimens\(/.test(sql)) return [specimen('required', '1')];
     if (/from lab\.specimens s join lab\.accessions a/.test(sql)) return [{ id: specimenId, accession_id: accessionId,
       patient_id: patientId, facility_id: facilityId, status: 'received', row_version: '3', work_item_id: workItemId }];
-    if (/from lab\.specimens\s+where id=\$1 and accession_id=\$2 for update/.test(sql)) return [specimen('required', '1')];
+    if (/from lab\.specimens\s+where id=\$1 and accession_id=\$2 for update/.test(sql)) {
+      return [specimen(options.specimenStatus ?? 'required', '1')];
+    }
     if (/update lab\.specimens set/.test(sql)) return [specimen('collected', '2')];
     if (/select patient_id::text from lab\.specimens where id=\$1/.test(sql)) return [{ patient_id: patientId }];
     if (/from lab\.specimens where accession_id=\$1/.test(sql)) return [specimen('required', '1')];
@@ -103,7 +105,7 @@ function harness(options: { own?: boolean; executionStatus?: 'in_progress' | 'co
     if (/from lab\.results where id=\$1 for update/.test(sql)) return [{ id: resultId, execution_id: executionId,
       patient_id: patientId, facility_id: facilityId, current_version: '1' }];
     if (/select entered_by::text from lab\.result_revisions/.test(sql)) return [{ entered_by: otherAccount }];
-    if (/from lab\.result_verifications where result_id=\$1 and result_version=\$2/.test(sql)) {
+    if (/select id::text from lab\.result_verifications where result_id=\$1 and result_version=\$2/.test(sql)) {
       return [{ id: 'e0000000-0000-4000-8000-000000000001' }];
     }
     if (/select patient_id::text from lab\.results where id=\$1/.test(sql)) return [{ patient_id: patientId }];
@@ -182,8 +184,9 @@ describe('every Lab command on an own work item goes on the own-work basis (0133
   afterEach(() => jest.restoreAllMocks());
 
   it.each(COMMANDS)('%s: asks D9 about its %s, never Identity, and audits basis own-work naming the patient',
-    async (_name, resource, resourceId, action, audited, executionStatus, call) => {
-      const h = harness({ executionStatus });
+    async (name, resource, resourceId, action, audited, executionStatus, call) => {
+      // A sample is received, or rejected, once it was collected.
+      const h = harness({ executionStatus, specimenStatus: /^(receive|reject) a specimen$/.test(name) ? 'collected' : 'required' });
       await expect(call(h)).resolves.toBeDefined();
       expect(h.asked()).toEqual([[resource, resourceId, action]]);
       expect(h.identity.authorize).not.toHaveBeenCalled();

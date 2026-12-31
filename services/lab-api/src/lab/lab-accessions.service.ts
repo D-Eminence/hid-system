@@ -9,6 +9,19 @@ import { DatabaseService } from '../database/database.service';
 import type { CollectSpecimenDto, CreateAccessionDto, ReceiveSpecimenDto, RejectSpecimenDto } from './dto/accession.dto';
 import type { LabAccessionResult, LabSpecimenResult, SpecimenStatus } from './lab-accessions.types';
 import { LabOrderRouteAccess, basisDetails } from './order-route-access';
+import { readById } from './patient-readable';
+
+/**
+ * The reason a sample's event keeps for an optional note. The event keeps 3 to 500 characters (0019), while a note may be
+ * 'OK' or 1,000 characters long: such a note is not refused, the event says what was done, and the note itself is kept in
+ * full on the sample (collection_notes, receipt_condition). Counted as PostgreSQL counts, a character outside the Basic
+ * Multilingual Plane once.
+ */
+const eventReason = (note:string|undefined,done:string) => { const text=note?.trim()??''; const length=[...text].length;
+  return length>=3&&length<=500?text:done; };
+
+/** The state a sample must be in for each step; the database's trigger refuses every other step (0019). */
+const STEP_FROM = { collect:'required',receive:'collected',reject:'collected' } as const;
 
 const operationDenied = () => new DomainProblem(403,'LAB_OPERATION_ACCESS_DENIED','Lab operation is not authorized');
 
@@ -81,13 +94,18 @@ export class LabAccessionsService {
 
   async get(context:DataAccessContext, accessionId:string):Promise<LabAccessionResult> {
     this.permission(context,'lab.accession.read');
-    return this.database.withTransaction(context,async (client) => {
+    return readById((guard)=>this.database.withTransaction(context,async (client) => {
       const result=await client.query<AccessionRow>(`select ${ACCESSION_COLUMNS} from lab.accessions where id=$1`,[accessionId]);
-      const row=result.rows[0]; if(!row) throw new DomainProblem(404,'LAB_ACCESSION_NOT_FOUND','Lab accession was not found');
+      const row=result.rows[0]; if(!row) throw guard.hidden(()=>new DomainProblem(404,'LAB_ACCESSION_NOT_FOUND','Lab accession was not found'));
       const basis=await this.routeAccess.authorize(client,context,'accession',row.id,row.patient_id,'read_records',operationDenied);
+      const accession=await this.aggregate(client,row); await guard.stillAllowed(client,basis,row.patient_id,context.facilityId);
       await this.audit.recordWithClient(client,this.auditEvent(context,row,'lab.accession.read',basisDetails(basis)));
-      return this.aggregate(client,row);
-    },{ readOnly:false });
+      return accession;
+    },{ readOnly:false }),async (patientId) => {
+      await this.audit.record({ ...this.auditEvent(context,{ id:accessionId,patient_id:patientId,facility_id:context.facilityId },
+        'lab.accession.read',{ reason:'row_policy' }),outcome:'denied' });
+      throw operationDenied();
+    });
   }
 
   async listSpecimens(context:DataAccessContext, accessionId:string):Promise<{items:LabSpecimenResult[]}> {
@@ -96,11 +114,11 @@ export class LabAccessionsService {
 
   collect(context:DataAccessContext,accessionId:string,specimenId:string,input:CollectSpecimenDto,key:string) {
     return this.transition(context,accessionId,specimenId,'collect','lab.specimen.collect','collected',input.expectedVersion,key,
-      { collectedAt:input.collectedAt,notes:input.notes?.trim()||null },input.notes?.trim()||'Specimen collected');
+      { collectedAt:input.collectedAt,notes:input.notes?.trim()||null },eventReason(input.notes,'Specimen collected'));
   }
   receive(context:DataAccessContext,accessionId:string,specimenId:string,input:ReceiveSpecimenDto,key:string) {
     return this.transition(context,accessionId,specimenId,'receive','lab.specimen.receive','received',input.expectedVersion,key,
-      { receivedAt:input.receivedAt,condition:input.condition?.trim()||null },input.condition?.trim()||'Specimen received');
+      { receivedAt:input.receivedAt,condition:input.condition?.trim()||null },eventReason(input.condition,'Specimen received'));
   }
   reject(context:DataAccessContext,accessionId:string,specimenId:string,input:RejectSpecimenDto,key:string) {
     return this.transition(context,accessionId,specimenId,'reject','lab.specimen.reject','rejected',input.expectedVersion,key,
@@ -121,6 +139,8 @@ export class LabAccessionsService {
         if(replay.rows[0].request_sha256!==digest) throw new DomainProblem(409,'IDEMPOTENCY_CONFLICT','Specimen command conflicts with an earlier request');
         return this.projectSpecimen(current);
       }
+      if(Number(current.row_version)!==expectedVersion) throw new DomainProblem(412,'VERSION_CONFLICT','Specimen changed since it was loaded');
+      if(current.status!==STEP_FROM[operation]) throw new DomainProblem(409,'SPECIMEN_STEP_NOT_ALLOWED',stepRefusal(operation,current.status));
       const set = operation==='collect'
         ? `status='collected',collected_at=$5,collected_by=$6,collected_by_membership_id=$7,collection_notes=$8`
         : operation==='receive'
@@ -173,6 +193,15 @@ export class LabAccessionsService {
       facilityId:row.facility_id,patientId:row.patient_id,action,resourceType:action.includes('specimen')?'lab-specimen':'lab-accession',
       resourceId:row.id,outcome:'success' as const,purposeOfUse:context.purposeOfUse,details,sourceSystem:'lab-api' };
   }
+}
+
+/** Why a sample cannot take the step asked for, in words the person at the bench can act on. */
+function stepRefusal(operation:'collect'|'receive'|'reject',status:SpecimenStatus):string {
+  if(status==='required') return 'This sample has not been collected yet';
+  if(status==='collected') return 'This sample has already been collected';
+  if(status==='received') return operation==='reject'?'A sample that has been received can no longer be rejected':'This sample has already been received';
+  if(status==='rejected') return 'This sample was rejected';
+  return 'This sample is no longer in use';
 }
 
 /**

@@ -1,6 +1,7 @@
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { AcceptEhrPrescriptionDto } from './accept-ehr-prescription.dto';
+import { CreateDispensingDto, CreateRefillDispensingDto } from './dispensing.dto';
 import { OcrMedicationImportBatchDto, OcrMedicationImportDto } from './ocr-medication-import.dto';
 
 const uuid = '123e4567-e89b-42d3-a456-426614174000';
@@ -14,6 +15,17 @@ describe('Pharmacy DTOs', () => {
       prescribedAt: '2026-08-10T10:00:00.000Z', acceptanceReason: 'Accepted against active prescription',
     });
     expect((await validate(input)).some((error) => error.property === 'sourceStatus')).toBe(true);
+  });
+
+  // A barcode scanned into the quantity (6151100000123) passed, and the database's numeric(12,4) refused it with a 500.
+  it('takes a dispensed quantity up to the most the database keeps, and no more', async () => {
+    const refused = async (type: typeof CreateDispensingDto, quantityDispensed: unknown) => (await validate(plainToInstance(type,
+      { expectedWorkItemVersion: 1, quantityDispensed, quantityUnit: 'tablet', reason: 'Handed to the patient' })))
+      .map((error) => error.property);
+    for (const type of [CreateDispensingDto, CreateRefillDispensingDto]) {
+      for (const quantity of [0.0001, 21, 99_999_999.9999]) expect(await refused(type, quantity)).toEqual([]);
+      for (const quantity of [0, 100_000_000, 6151100000123]) expect(await refused(type, quantity)).toEqual(['quantityDispensed']);
+    }
   });
 
   it('bounds imported evidence and does not accept an activity status claim', async () => {
