@@ -913,6 +913,14 @@ own patterns, in no runtime image), and the entry expires on 29 January 2027.
 Before then, move to an aws-cdk-lib release that bundles 11.0.25 or later and delete
 the entry.
 
+**31 December 2026: two more advisories for the same bundled code.**
+[GHSA-69rp-mmxg-f33g](https://github.com/advisories/GHSA-69rp-mmxg-f33g) covers
+minimatch 11.0.0 to 11.0.22 and its matcher `@isaacs/nonrecursive-glob-match` 1.0.1 to
+1.1.10; [GHSA-x3pc-7mcg-p4r2](https://github.com/advisories/GHSA-x3pc-7mcg-p4r2) covers
+minimatch 11.0.8 to 11.0.13. Both are moderate and about memory kept for glob patterns.
+aws-cdk-lib 2.280.1, the latest, still bundles minimatch 11.0.22 and the matcher 1.1.10.
+The basis is the same, and the three entries expire on 29 January 2027 with the one above.
+
 ## npm audit exception: picomatch in apps/ehr build tooling (2026-11-17)
 
 The EHR release-bound offline cache job of `tuf-local-gates.yml` now
