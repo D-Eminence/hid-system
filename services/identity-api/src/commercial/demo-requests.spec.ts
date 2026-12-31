@@ -7,8 +7,8 @@ import type { HidRequest, PlatformAdminContext } from '../common/request-context
 import type { NotificationOtpClient } from '../auth/notification-otp.client';
 import * as environment from '../config/environment';
 import { AdminDemoRequestsController, PublicDemoRequestsController } from './demo-requests.controller';
-import { CreateDemoRequestDto } from './demo-request.dto';
-import { DemoRequestsService } from './demo-requests.service';
+import { CreateDemoRequestDto, ListDemoRequestsDto } from './demo-request.dto';
+import { decodeDemoRequestCursor, DemoRequestsService, encodeDemoRequestCursor } from './demo-requests.service';
 
 const input: CreateDemoRequestDto = {
   contactName: 'Ada Example', contactEmail: 'Ada@Example.Invalid',
@@ -137,6 +137,64 @@ describe('commercial demo intake boundary', () => {
       const logged = JSON.stringify(warn.mock.calls);
       expect(logged).toContain('demo-correlation-0001');
       expect(logged).not.toMatch(/ada@|Ada Example|Example Clinic/i);
+    });
+  });
+
+  describe('the administrators\' list, page by page', () => {
+    const context = { actor: { kind: 'staff', subject: 'admin-subject', accountId: '0b1f6c9e-2d4a-4c1b-8e7f-3a2b1c0d9e8f' },
+      correlationId: 'admin-demo-correlation', purposeOfUse: 'healthcare-operations' } as unknown as PlatformAdminContext;
+    const id = (index: number) => `7f1c2c1e-6a43-4c8e-9a8f-1d0f7a3b9${String(index).padStart(3, '0')}`;
+    const row = (index: number) => ({ id: id(index), contactName: 'Ada Example', contactEmail: 'ada@example.invalid', status: 'new', version: '1',
+      createdAt: new Date('2026-11-02T08:00:00.123Z'), updatedAt: new Date('2026-11-02T08:00:00.123Z'), cursorTime: '2026-11-02T08:00:00.123456Z' });
+    const listing = (count: number) => {
+      const query = jest.fn(async () => ({ rows: Array.from({ length: count }, (_, index) => row(index)) }));
+      const audit = { recordWithClient: jest.fn() };
+      const database = { withPlatformTransaction: jest.fn(async (_context, operation) => operation({ query })) };
+      return { query, audit, database, service: new DemoRequestsService(database as never, audit as never, team().client) };
+    };
+
+    it('gives a cursor after a full page with more behind it, and asks for the page after it by time and id', async () => {
+      const first = listing(3);
+      const page = await first.service.list(context, { limit: 2, status: 'new' });
+      expect(page.items.map((item) => item.id)).toEqual([id(0), id(1)]);
+      // Read to say whether more follows, never sent.
+      expect(first.query.mock.calls[0]).toEqual([expect.stringMatching(/order by created_at desc, demo_requests\.id desc limit \$3$/), ['new', null, 3, null, null]]);
+      expect(JSON.stringify(page)).not.toMatch(/cursorTime/);
+      expect(page.nextCursor).toMatch(/^[A-Za-z0-9_-]{16,200}$/);
+      expect(first.audit.recordWithClient.mock.calls[0]?.[1].details).toEqual({ returnedCount: 2, page: 'first' });
+
+      const second = listing(1);
+      const last = await second.service.list(context, { limit: 2, status: 'new', cursor: page.nextCursor! });
+      // To the microsecond: the milliseconds alone would skip or repeat the requests of that same millisecond.
+      expect(second.query.mock.calls[0]).toEqual([expect.stringContaining('(created_at, id) < ($4::timestamptz, $5::uuid)'),
+        ['new', null, 3, '2026-11-02T08:00:00.123456Z', id(1)]]);
+      expect(last.nextCursor).toBeNull();
+      expect(second.audit.recordWithClient.mock.calls[0]?.[1].details).toEqual({ returnedCount: 1, page: 'next' });
+    });
+
+    it('gives none after a page that is exactly full with nothing behind it, nor on an empty list', async () => {
+      await expect(listing(2).service.list(context, { limit: 2 })).resolves.toMatchObject({ items: [{}, {}], nextCursor: null });
+      await expect(listing(0).service.list(context, {})).resolves.toEqual({ items: [], nextCursor: null });
+    });
+
+    it('takes its own cursor back and refuses any other as a field that is wrong, before the database is asked', async () => {
+      const good = encodeDemoRequestCursor('2026-11-02T08:00:00.123456Z', id(1));
+      expect(decodeDemoRequestCursor(good)).toEqual({ createdAt: '2026-11-02T08:00:00.123456Z', requestId: id(1) });
+      expect(decodeDemoRequestCursor(undefined)).toBeNull();
+      const made = (value: unknown) => Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
+      for (const wrong of ['', 'not-a-cursor-at-all', made(null), made([]), made({ c: '2026-11-02T08:00:00.123456Z' }),
+        made({ c: '2026-02-30T08:00:00.123456Z', r: id(1) }), made({ c: '2026-11-02T25:00:00.123456Z', r: id(1) }),
+        made({ c: '0000-01-01T00:00:00.000000Z', r: id(1) }), made({ c: '2026-11-02', r: id(1) }), made({ c: 'now', r: id(1) }),
+        made({ c: '2026-11-02T08:00:00.123456Z', r: 'x' })]) {
+        const { service, database } = listing(0);
+        await expect(service.list(context, { cursor: wrong })).rejects.toMatchObject({ status: 400, code: 'VALIDATION_FAILED',
+          errors: [{ field: 'cursor' }] });
+        expect(database.withPlatformTransaction).not.toHaveBeenCalled();
+      }
+      const pipe = new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true });
+      const query = (value: Record<string, unknown>) => pipe.transform(value, { type: 'query', metatype: ListDemoRequestsDto });
+      await expect(query({ limit: '50', cursor: good })).resolves.toMatchObject({ limit: 50, cursor: good });
+      for (const cursor of ['', 'a b', ['x'.repeat(20), 'y'.repeat(20)]]) await expect(query({ cursor })).rejects.toMatchObject({ status: 400 });
     });
   });
 

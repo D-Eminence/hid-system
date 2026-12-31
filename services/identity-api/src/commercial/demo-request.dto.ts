@@ -58,6 +58,10 @@ export class ListDemoRequestsDto {
 
   @IsOptional() @Transform(({ value }) => Number(value)) @IsInt() @Min(1) @Max(100)
   limit?: number;
+
+  /** The `nextCursor` of the previous page, as it was given, with the same filters. */
+  @IsOptional() @IsString() @Matches(/^[A-Za-z0-9_-]{16,200}$/)
+  cursor?: string;
 }
 
 export class UpdateDemoRequestStatusDto {

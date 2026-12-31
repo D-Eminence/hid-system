@@ -56,6 +56,32 @@ do $$ begin
     raise exception 'permitted platform admin could not read demo request';
   end if;
 end $$;
+-- The administrators' list, page by page, as identity-api reads it: the cursor carries the last request's time to the
+-- microsecond and its id, so requests of one same moment, over two pages, are each shown once.
+select set_config('app.actor_subject', 'system:auth', true);
+insert into identity.demo_requests(id, idempotency_key_sha256, contact_name, contact_email, product_code, created_at)
+select ('b4000000-0000-4000-8000-00000000000' || entry)::uuid, repeat(entry::text, 64), 'Synthetic demo contact',
+  'demo-contact@example.invalid', 'migrate', timestamptz '2026-11-02 08:00:00.123456+00' + (entry / 4) * interval '1 microsecond'
+from generate_series(1, 5) entry;
+select set_config('app.actor_subject', 'synthetic:demo:admin', true);
+do $$ declare seen uuid[] := '{}'; page record; after_time text; after_id uuid; begin
+  for round in 1..4 loop
+    select array_agg(shown.id order by shown.created_at desc, shown.id desc) as ids,
+      (array_agg(to_char(shown.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') order by shown.created_at, shown.id))[1] as at,
+      (array_agg(shown.id order by shown.created_at, shown.id))[1] as id
+    into page from (
+      select request.id, request.created_at from identity.demo_requests request
+      where request.product_code = 'migrate'
+        and (after_time::timestamptz is null or (request.created_at, request.id) < (after_time::timestamptz, after_id))
+      order by request.created_at desc, request.id desc limit 2) shown;
+    exit when page.ids is null;
+    seen := seen || page.ids; after_time := page.at; after_id := page.id;
+  end loop;
+  if seen is distinct from (select array_agg(('b4000000-0000-4000-8000-00000000000' || entry)::uuid order by entry desc)
+    from generate_series(1, 5) entry) then
+    raise exception 'demo request pages: %', seen;
+  end if;
+end $$;
 update identity.demo_requests set status = 'contacted', row_version = row_version + 1
 where id = 'b3000000-0000-4000-8000-000000000001';
 insert into identity.demo_request_events

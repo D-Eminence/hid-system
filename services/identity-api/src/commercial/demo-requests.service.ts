@@ -28,6 +28,30 @@ interface DemoRequestRow extends QueryResultRow {
   updatedAt: Date;
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** When a request was made as the list's cursor carries it: in UTC, to the microsecond, as PostgreSQL keeps it. It has no year 0. */
+const CURSOR_TIME = /^(?!0000)\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
+
+/** The page cursor: when the last request of the page was made, and its id, in base64url JSON. */
+export function encodeDemoRequestCursor(createdAt: string, requestId: string): string {
+  return Buffer.from(JSON.stringify({ c: createdAt, r: requestId }), 'utf8').toString('base64url');
+}
+
+/** The page cursor back. Only what PostgreSQL takes as a time and an id passes: a made-up one is a 400, not a database error. */
+export function decodeDemoRequestCursor(cursor: string | undefined): { createdAt: string; requestId: string } | null {
+  if (cursor === undefined) return null;
+  try {
+    const value = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as { c?: unknown; r?: unknown };
+    if (typeof value.c === 'string' && CURSOR_TIME.test(value.c) && typeof value.r === 'string' && UUID.test(value.r)) {
+      // Back to the same text: JavaScript rolls 30 February over to March, and PostgreSQL refuses it.
+      const upToMilliseconds = value.c.slice(0, 23);
+      if (new Date(`${upToMilliseconds}Z`).toISOString().slice(0, 23) === upToMilliseconds) return { createdAt: value.c, requestId: value.r };
+    }
+  } catch { /* answered below */ }
+  throw new DomainProblem(400, 'VALIDATION_FAILED', 'One or more request fields are invalid.',
+    [{ field: 'cursor', messages: ['cursor is not a page cursor of this list'] }]);
+}
+
 const DEMO_PROJECTION = `id::text, contact_name as "contactName", contact_email as "contactEmail",
   contact_phone as "contactPhone", contact_role as "contactRole", organization_name as "organizationName",
   organization_type as "organizationType", product_code as "productCode", message,
@@ -108,21 +132,30 @@ export class DemoRequestsService implements BeforeApplicationShutdown {
     });
   }
 
+  /** Newest first, one page at a time: `nextCursor` asks for the page after it, and is null on the last one. */
   async list(context: PlatformAdminContext, filters: ListDemoRequestsDto) {
     const limit = filters.limit ?? 50;
+    const after = decodeDemoRequestCursor(filters.cursor);
     return this.database.withPlatformTransaction(context, async (client) => {
-      const result = await client.query<DemoRequestRow>(
-        `select ${DEMO_PROJECTION} from identity.demo_requests
+      // One more than the page, which says whether another page follows.
+      const result = await client.query<DemoRequestRow & { cursorTime: string }>(
+        `select ${DEMO_PROJECTION},
+           to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as "cursorTime"
+         from identity.demo_requests
          where ($1::text is null or status = $1)
            and ($2::text is null or product_code = $2)
-         order by created_at desc, id desc limit $3`,
-        [filters.status ?? null, filters.productCode ?? null, limit],
+           and ($4::timestamptz is null or (created_at, id) < ($4::timestamptz, $5::uuid))
+         order by created_at desc, demo_requests.id desc limit $3`,
+        [filters.status ?? null, filters.productCode ?? null, limit + 1, after?.createdAt ?? null, after?.requestId ?? null],
       );
+      const rows = result.rows.slice(0, limit);
+      const last = rows.at(-1);
       // An administrator's audit action starts with 'admin.': 0064's audit_platform_scope_ck refuses any other
       // action from a platform actor, and the refused insert failed the whole read.
       await this.audit.recordWithClient(client, this.adminAudit(context, 'admin.demo-requests.list',
-        'demo-request-collection', undefined, { returnedCount: result.rows.length }));
-      return { items: result.rows.map(this.present) };
+        'demo-request-collection', undefined, { returnedCount: rows.length, page: after ? 'next' : 'first' }));
+      return { items: rows.map(({ cursorTime: _cursorTime, ...row }) => this.present(row)),
+        nextCursor: result.rows.length > limit && last ? encodeDemoRequestCursor(last.cursorTime, last.id) : null };
     });
   }
 
