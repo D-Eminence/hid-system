@@ -134,14 +134,14 @@ export class LabExecutionsService {
    if(replay.rows[0]) {if(replay.rows[0].request_sha256!==digest) throw new DomainProblem(409,'IDEMPOTENCY_CONFLICT','Result command conflicts with existing revision');return this.resultAggregate(client,replay.rows[0].result_id,context.actor.accountId);}
    // A first result from a screen read before the test had one (a colleague's, or one's own from another window). Asked under
    // the execution's lock; the loser of a race meets the unique key instead, is run again, and is then refused here.
-   if(!resultId){const saved=await client.query(`select 1 from lab.results where execution_id=$1`,[executionId]);
-    if(saved.rows.length>0) throw new DomainProblem(412,'VERSION_CONFLICT','A result is already saved for this test');}
-   let headId=resultId; let version=1;
-   if(!resultId) {
+   if(!resultId){
     // A test holds one result, so after a withdrawal the right one goes on a new request.
     const withdrawn=await client.query(`select 1 from lab.result_invalidations where result_id in (select id from lab.results where execution_id=$1) limit 1`,[executionId]);
     if(withdrawn.rows[0])throw resultWithdrawn('The result of this test was withdrawn. Ask for a new request to enter another.');
-    const created=await client.query<{id:string}>(`insert into lab.results(execution_id,patient_id,facility_id,created_by,created_by_membership_id)
+    const saved=await client.query(`select 1 from lab.results where execution_id=$1`,[executionId]);
+    if(saved.rows.length>0) throw new DomainProblem(412,'VERSION_CONFLICT','A result is already saved for this test');}
+   let headId=resultId; let version=1;
+   if(!resultId) {const created=await client.query<{id:string}>(`insert into lab.results(execution_id,patient_id,facility_id,created_by,created_by_membership_id)
     values($1,$2,$3,$4,$5) returning id::text`,[executionId,execution.patient_id,execution.facility_id,context.actor.accountId,context.membershipId]);headId=created.rows[0]?.id??null;}
    else {const expected=(input as CorrectResultDto).expectedResultVersion;const updated=await client.query<{current_version:string}>(`update lab.results set current_version=current_version+1
     where id=$1 and execution_id=$2 and current_version=$3 and (not exists(select 1 from lab.result_releases where result_id=$1 and result_version=$3) or $4::boolean)
