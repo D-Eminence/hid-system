@@ -1,6 +1,6 @@
-// 0181 (billing gap 2A, the counter default; number provisional, so the file is found by its name's ending and the
+// 0183 (billing gap 2A, the counter default; number provisional, so the file is found by its name's ending and the
 // number read from it) run by plain psql -f, outside one transaction, where each statement commits on its own (the
-// backend review of 7 December 2026, nit N1). Step 0's mark (hid.m0181_locked) lasts for its transaction only, and
+// backend review of 7 December 2026, nit N1). Step 0's mark (hid.m0183_locked) lasts for its transaction only, and
 // precondition 1a, step 2 (the new function, its grants and comment) and step 3 (the two bodies) each check it first.
 // So with ON_ERROR_STOP psql stops at 1a; without it, steps 2 and 3 refuse in the same words and step 4 finds the new
 // function missing. Either way nothing outside the session's pg_temp is made or changed, and the file then applies
@@ -9,7 +9,7 @@
 // Runs only when HID_BUSY_CASE_ADMIN_URL names a superuser of a disposable PostgreSQL 16 with pgvector, and needs psql
 // (HID_PSQL, else psql on PATH); skipped otherwise, so a run without a database is unchanged. It makes its own database
 // and NOSUPERUSER NOBYPASSRLS migrator there (named from HID_BUSY_CASE_PREFIX, default hid_busy), applies the files
-// before 0181 with this runner (a copy of the migration folder without 0181 and later files), and drops both at the
+// before 0183 with this runner (a copy of the migration folder without 0183 and later files), and drops both at the
 // end. Fictional data only: the database has none.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -49,7 +49,7 @@ function psql(url, password, file, options) {
   });
 }
 
-test('0181 run by plain psql outside one transaction refuses at each step and leaves nothing outside pg_temp',
+test('0183 run by plain psql outside one transaction refuses at each step and leaves nothing outside pg_temp',
   { skip: adminUrl ? false : 'HID_BUSY_CASE_ADMIN_URL is not set' }, async () => {
   assert.match(prefix, /^[a-z][a-z0-9_]{0,30}$/);
   const [file, ...others] = (await readdir(migrations)).filter((name) => /^\d{4}_billing_counter_default\.sql$/.test(name));
@@ -91,7 +91,7 @@ test('0181 run by plain psql outside one transaction refuses at each step and le
     const psqlUrl = new URL(url);
     psqlUrl.password = '';
 
-    // What 0181 makes or changes, and every function outside the system schemas (body, grants, settings, comment),
+    // What 0183 makes or changes, and every function outside the system schemas (body, grants, settings, comment),
     // the ledger and the payment settings rows.
     const state = async () => (await owner.query(`
       select coalesce(to_regprocedure('commercial.default_where_paid(uuid)')::text, 'none') as helper,

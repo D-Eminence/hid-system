@@ -1,17 +1,17 @@
 \set ON_ERROR_STOP on
--- 0184 (billing 2c, the referred-test functions; owner answers 1, 2 and 6 of 4 December 2026): the performing lab bills
+-- 0186 (billing 2c, the referred-test functions; owner answers 1, 2 and 6 of 4 December 2026): the performing lab bills
 -- a test another facility referred to it, per test; a referred test marked other than routine is deferred and never
 -- waits for payment; a lab work item may be a manual bill's basis; and a referred patient's bill shows the name and
 -- Health ID only while the referral is open. Rollback-only, apart from the dblink extension below (created before the
 -- transaction where the server has it and it is not there, and dropped at the end). Fictional data only: uuid prefix
--- b189, .invalid addresses, Health IDs HID-RF..., fictional lab codes LAB-RF*. On a migrated database 0184 has run
+-- b189, .invalid addresses, Health IDs HID-RF..., fictional lab codes LAB-RF*. On a migrated database 0186 has run
 -- already; where a case needs it, the file is run here as written (psql \ir, as the runner runs it inside its
--- transaction, as the owner of schema commercial) and stops at its first error (see run0184).
+-- transaction, as the owner of schema commercial) and stops at its first error (see run0186).
 --   A. Busy refusals, first, while this transaction holds no strong lock (dblink): another session holds ACCESS
---      EXCLUSIVE on a table a replaced body opens, and 0184 tries for about 5 seconds, then refuses 55P03 "0184: ...
+--      EXCLUSIVE on a table a replaced body opens, and 0186 tries for about 5 seconds, then refuses 55P03 "0186: ...
 --      stayed busy for 5 seconds; nothing applied; ..."; while this transaction holds an earlier file's strong lock, it
 --      refuses at once ("... so it does not wait; ..."); both are the runner's busy refusal. Another session writing
---      the ten tables (ROW EXCLUSIVE) does not stop it: it answers "0184: already applied".
+--      the ten tables (ROW EXCLUSIVE) does not stop it: it answers "0186: already applied".
 --   B. As migrated: the two new functions (body md5, language, volatility, no SECURITY DEFINER, search_path, the
 --      commercial owner's, signatures) executable by no runtime; the seven replaced bodies at their new md5s with
 --      their owner, settings and grants kept.
@@ -23,7 +23,7 @@
 --      (emergency, by the system), a routine one is not, nor an own stat one; an unpriced one is counted and not
 --      billed; X, with no settings, bills nothing; a referred test of a patient with a visit open here joins the
 --      visit's bill, and a stat one there does not defer the visit's bill; the referring facility and an HMO can be
---      named payer (0183's command); pay-before never holds a stat, urgent or asap referred test (deferred or not,
+--      named payer (0185's command); pay-before never holds a stat, urgent or asap referred test (deferred or not,
 --      whoever pays); for a routine one it reads who pays (Ola's call 2): held when the patient pays, not held when
 --      the facility that referred it pays (named from its route), while an own test and another facility's referral
 --      on a visit's bill that facility pays are held; held when an HMO pays until that HMO's cover stands on the
@@ -42,17 +42,17 @@
 --      quantity other than 1, already billed, billed again after its line was cancelled), which puts the test where
 --      the hook would: the patient's visit bill here, open or finished today (merged when it was there, so a triage
 --      deferral covers the test and the visit's payer stays), else a bill of its own.
---   D. The file as written: back to the state before 0184 with the header's undo, word for word
---      (dry-run-attempts.test.mjs compares them), which gives back the seven bodies as 0159, 0162 and 0183 made them
+--   D. The file as written: back to the state before 0186 with the header's undo, word for word
+--      (dry-run-attempts.test.mjs compares them), which gives back the seven bodies as 0159, 0162 and 0185 made them
 --      and drops the two functions (a referred test is then not billed, as before); the preconditions refuse, nothing
 --      applied (a body replaced or relied on changed, a replaced function's grant, the own work list's row security,
---      0162's lab trigger, 0183 missing, the applier, two half states); a row written, or another commercial function
+--      0162's lab trigger, 0185 missing, the applier, two half states); a row written, or another commercial function
 --      changed, while it runs (event triggers stand in for them) is refused by its post-checks; with every
---      precondition met it applies and nothing else in schema commercial changed; a second run answers "0184: already
+--      precondition met it applies and nothing else in schema commercial changed; a second run answers "0186: already
 --      applied", and a run after a change to what it made answers "not in the reviewed state".
 -- After an ownership transfer (the rehearsal's non-superuser definer check), the Billing tables' facility_owner_rows
 -- policies name the old owner; inside this transaction only, each such policy is re-pointed to its table's current
--- owner first (as the 0181 and 0183 suites do), so the definer functions read and write as on any build the runner
+-- owner first (as the 0183 and 0185 suites do), so the definer functions read and write as on any build the runner
 -- made. Each case records its outcome; the suite fails at the end listing every case whose outcome differs.
 
 select exists (select 1 from pg_available_extensions where name = 'dblink') as b189_dblink_available,
@@ -63,11 +63,11 @@ create extension dblink with schema public;
 \endif
 \endif
 
--- Runs 0184 as written, as the runner runs it inside its transaction, and keeps what it answered (SQLSTATE and
+-- Runs 0186 as written, as the runner runs it inside its transaction, and keeps what it answered (SQLSTATE and
 -- message, or 'applied'). psql reads ON_ERROR_STOP for a line before the line runs: the line before each run turns it
--- off (this suite goes on), and this macro turns it on for 0184's own lines (0184 stops at its first error, as the
+-- off (this suite goes on), and this macro turns it on for 0186's own lines (0186 stops at its first error, as the
 -- runner's one transaction does). Each run is followed by "\set ON_ERROR_STOP on" and "\set QUIET off".
-\set run0184 '\\set QUIET on \\set LAST_ERROR_SQLSTATE 00000 \\set LAST_ERROR_MESSAGE applied \\set ON_ERROR_STOP on \\ir ../migrations/0184_billing_referred_tests.sql'
+\set run0186 '\\set QUIET on \\set LAST_ERROR_SQLSTATE 00000 \\set LAST_ERROR_MESSAGE applied \\set ON_ERROR_STOP on \\ir ../migrations/0186_billing_referred_tests.sql'
 
 begin;
 set constraints all deferred;
@@ -83,12 +83,12 @@ end
 $f$;
 -- The runner's test for a file's own busy refusal (dry-run-attempts.mjs).
 create function pg_temp.busy_refusal(sqlstate text, message text) returns text language sql immutable as $f$
-  select case when sqlstate = '55P03' and message ~ '^0184: '
+  select case when sqlstate = '55P03' and message ~ '^0186: '
                    and message ~ '(so it does not wait|stayed busy for 5 seconds)(; nothing applied)?; run the release again at a quieter time$'
               then 'busy refusal: ' || substring(message from '(so it does not wait|stayed busy for 5 seconds)')
               else sqlstate || ' ' || message end;
 $f$;
--- What 0184 makes or replaces: the two new functions and the seven bodies, by md5 (or none).
+-- What 0186 makes or replaces: the two new functions and the seven bodies, by md5 (or none).
 create function pg_temp.made() returns text language sql stable as $f$
   select string_agg(made.label || ' ' || coalesce((select md5(proc.prosrc) from pg_proc proc
                                                     where proc.oid = to_regprocedure(made.signature)), 'none'),
@@ -123,14 +123,14 @@ select public.dblink_connect('b189_holder',
   format('dbname=%s user=%s host=%s port=%s', quote_ident(current_database()), quote_ident(current_user),
          coalesce(nullif(btrim(split_part(current_setting('unix_socket_directories'), ',', 1)), ''), '127.0.0.1'),
          current_setting('port'))) as connected \gset
--- A1. Another session holds ACCESS EXCLUSIVE on the payment settings (DDL in flight): 0184 tries for about 5 seconds.
+-- A1. Another session holds ACCESS EXCLUSIVE on the payment settings (DDL in flight): 0186 tries for about 5 seconds.
 select public.dblink_exec('b189_holder', 'begin') as began \gset
 select public.dblink_exec('b189_holder', 'lock table commercial.payment_settings in access exclusive mode') as holding \gset
 savepoint busy_five;
 select clock_timestamp() as b189_t0 \gset
 set local role :"b189_owner";
 \set ON_ERROR_STOP off
-:run0184
+:run0186
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint busy_five;
@@ -140,7 +140,7 @@ select pg_temp.busy_refusal(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') as b1
        pg_temp.made() as b189_made_busy_five \gset
 select public.dblink_exec('b189_holder', 'rollback') as ended \gset
 -- A2. This transaction holds an earlier file's strong lock (as the runner's dry run of several files does), and the
--- other session holds ACCESS EXCLUSIVE on the order routes: 0184 refuses at once.
+-- other session holds ACCESS EXCLUSIVE on the order routes: 0186 refuses at once.
 select public.dblink_exec('b189_holder', 'begin') as began \gset
 select public.dblink_exec('b189_holder', 'lock table ehr.order_routes in access exclusive mode') as holding \gset
 savepoint busy_once;
@@ -148,7 +148,7 @@ lock table identity.organizations in share mode;
 select clock_timestamp() as b189_t0 \gset
 set local role :"b189_owner";
 \set ON_ERROR_STOP off
-:run0184
+:run0186
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint busy_once;
@@ -157,7 +157,7 @@ select pg_temp.busy_refusal(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') as b1
        round(extract(epoch from clock_timestamp() - :'b189_t0'::timestamptz)::numeric * 1000) as b189_busy_once_ms,
        pg_temp.made() as b189_made_busy_once \gset
 select public.dblink_exec('b189_holder', 'rollback') as ended \gset
--- A3. The other session writes the ten tables 0184 only reads (ROW EXCLUSIVE, every write): 0184 takes its ACCESS
+-- A3. The other session writes the ten tables 0186 only reads (ROW EXCLUSIVE, every write): 0186 takes its ACCESS
 -- SHARE and goes on to its preconditions.
 select public.dblink_exec('b189_holder', 'begin') as began \gset
 select public.dblink_exec('b189_holder', 'lock table commercial.bills, commercial.bill_lines, commercial.payments, '
@@ -166,19 +166,19 @@ select public.dblink_exec('b189_holder', 'lock table commercial.bills, commercia
 savepoint busy_writers;
 set local role :"b189_owner";
 \set ON_ERROR_STOP off
-:run0184
+:run0186
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint busy_writers;
 select :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE' as b189_busy_writers \gset
 select public.dblink_exec('b189_holder', 'rollback') as ended \gset
 select public.dblink_disconnect('b189_holder') as disconnected \gset
-\echo '0184 suite: the busy refusals took' :b189_busy_five_seconds 's and' :b189_busy_once_ms 'ms'
+\echo '0186 suite: the busy refusals took' :b189_busy_five_seconds 's and' :b189_busy_once_ms 'ms'
 \else
-\echo '0184 suite: dblink is not available on this server, so A1-A3 (the busy refusals) are skipped'
+\echo '0186 suite: dblink is not available on this server, so A1-A3 (the busy refusals) are skipped'
 \endif
 
--- The outcomes, kept from here (creating a temporary table takes ACCESS EXCLUSIVE on it, which 0184's lock step
+-- The outcomes, kept from here (creating a temporary table takes ACCESS EXCLUSIVE on it, which 0186's lock step
 -- would read as an earlier file's strong lock, so section A records into psql variables first).
 create temporary table b189_outcomes (seq serial, name text primary key, expected text not null, actual text)
   on commit drop;
@@ -193,7 +193,7 @@ select pg_temp.check_case('A2 holding an earlier file''s strong lock, the order 
   'busy refusal: so it does not wait | t', :'b189_busy_once' || ' | ' || :'b189_busy_once_timed');
 select pg_temp.check_case('A2 nothing applied', :'b189_after', :'b189_made_busy_once');
 select pg_temp.check_case('A3 another session writing the ten tables it only reads does not stop it',
-  '55000 0184: already applied', :'b189_busy_writers');
+  '55000 0186: already applied', :'b189_busy_writers');
 \endif
 
 -- After an ownership transfer, re-point the owner policies that name another role than their table's owner (inside
@@ -288,7 +288,7 @@ select pg_temp.check_case('B3 the seven replaced bodies at their new md5s, owner
      and proc.proconfig = array['search_path=pg_catalog, pg_temp'])::text);
 
 -- C. Fictional facilities: a laboratory (L, the billing facility), a hospital that refers tests to it (R) and another
--- laboratory (X, no payment settings). Written as the owner, with triggers off for the fixtures (as the 0181 and 0183
+-- laboratory (X, no payment settings). Written as the owner, with triggers off for the fixtures (as the 0183 and 0185
 -- suites write their own); the lab work items are written with triggers on (the hook among them), and only 0086's
 -- validator off for this transaction (as the patient-billing suite does).
 set local session_replication_role = replica;
@@ -643,7 +643,7 @@ select pg_temp.check_case('C5 a stat referred test of a patient with a visit ope
                  from commercial.bills bill where bill.id = pg_temp.bill_of(18))
   || ' | ' || (select string_agg(line.name, ',' order by line.created_at, line.id) from commercial.bill_lines line
                 where line.bill_id = pg_temp.bill_of(18)));
--- C6. The payer (0183's command): the referring facility on a referred test's bill, and an HMO on another.
+-- C6. The payer (0185's command): the referring facility on a referred test's bill, and an HMO on another.
 select pg_temp.check_case('C6 the referred test''s bill: paid by the referring facility, named from the route',
   'ok referring_facility Referring Hospital',
   pg_temp.ehr('c6', 12, format('select commercial.bill_payer_set(%L, %L, null, %L, %L)', pg_temp.bill_of(1),
@@ -655,7 +655,7 @@ select pg_temp.check_case('C6 another referred test''s bill: paid by an HMO, wit
     format('{"kind": "hmo", "hmoId": "%s", "reference": "NHIA-REF-77"}', :'b189_hmo'), pg_temp.k('c6b'), pg_temp.h('c6b')))
   || ' ' || (pg_temp.v('c6b')->'payer'->>'kind') || ' ' || (pg_temp.v('c6b')->'payer'->'hmo'->>'reference'));
 -- C7. Pay-before for lab and pharmacy, switched on at L, with a second HMO on its list: it holds a routine referred
--- test (and an own test, and a medicine) the patient pays; who pays is read (Ola's call 2 on 0183's open item 1, and
+-- test (and an own test, and a medicine) the patient pays; who pays is read (Ola's call 2 on 0185's open item 1, and
 -- her call 4 on medicines): not when the facility that referred the test pays it (named from the route; tests only),
 -- and when an HMO pays a test or a medicine, only until that HMO's cover stands on its own line. Never a stat
 -- referred test (deferred, or not, whoever pays: the route's priority alone).
@@ -718,7 +718,7 @@ select pg_temp.check_case('C7 who pays a routine referred test: the patient, hel
   || '(named from its route), goes ahead; an HMO named with the member''s reference and no cover, held',
   'PAYMENT_REQUIRED | goes ahead | PAYMENT_REQUIRED',
   pg_temp.gate(3) || ' | ' || pg_temp.gate(1) || ' | ' || pg_temp.gate(2));
--- The lab scientist holds billing.bill.create (0182) but not billing.bill.defer: naming an HMO payer with any reference
+-- The lab scientist holds billing.bill.create (0184) but not billing.bill.defer: naming an HMO payer with any reference
 -- on an own routine test's bill does not do what only a deferral may (the reviewer's probe: it did before).
 select pg_temp.work(23, 2, 'lab', 'lab', 'LAB-RFA', 'Referred haemoglobin', 'routine') as b189_w23 \gset
 select pg_temp.check_case('C7 a role without billing.bill.defer names an HMO payer: the bill still due, its specimen '
@@ -912,7 +912,7 @@ select pg_temp.check_case('C7 that test''s cover cancelled: held; a 1-kobo cover
 -- Who a cover on a line counts for. An own (not referred) routine test on that HMO-paid visit bill goes ahead once the
 -- payer HMO's cover is on its own line, as a referred one does, while X's referral there, with none, is held; and a
 -- cover on a test's line does not lift a bill the patient pays (the payer is the patient on every bill a facility
--- recorded a cover on before 0183). In a savepoint rolled back at once: the later cases read these bills.
+-- recorded a cover on before 0185). In a savepoint rolled back at once: the later cases read these bills.
 savepoint own_cover;
 select pg_temp.work(35, 3, 'lab', 'lab', 'LAB-RFB', 'Referred malaria smear', 'routine') || ' '
        || pg_temp.work(36, 3, 'other', 'lab', 'LAB-RFB', 'Referred malaria smear', 'routine') as b189_c7_own_works \gset
@@ -1020,7 +1020,7 @@ select pg_temp.check_case('C7 a medicine on the bill the referring facility pays
 -- Who can record the cover that lifts it (billing.payment.record). Where payment is taken at the cashier (L's wherePaid),
 -- the lab scientist, whose only role here is lab, is refused PAYMENT_AT_CASHIER_ONLY, so she cannot lift pay-before
 -- alone: R's routine test for P1 stays held after she names the HMO payer with the reference "ANY". Where it is taken
--- at the counter (a standalone laboratory's default, 0181), she can record a cover herself, with any approval code and
+-- at the counter (a standalone laboratory's default, 0183), she can record a cover herself, with any approval code and
 -- 1 kobo, and the test goes ahead: the way round the review raised (F2), which Ola's call on it keeps as built (#425,
 -- 7 December 2026: any member with billing.payment.record can record a cover, as with any cover; a narrower
 -- replacement can follow if the owner wants one), pinned here so such a replacement shows as a changed case. In a
@@ -1056,7 +1056,7 @@ select pg_temp.check_case('C7 the lab scientist names an HMO payer and records i
   :'b189_c7_w37');
 -- "Stat, urgent and asap never wait in any case" (Ola's call 2) is read with her earlier call (7416009646, about
 -- referred tests): whoever pays, a referred test marked other than routine, as her call on the review's F4 keeps it
--- (#425, 7 December 2026: "as built for 0189 [now 0184], for referred tests whoever pays"). L's own stat test (C3: its own bill,
+-- (#425, 7 December 2026: "as built for 0189 [now 0186], for referred tests whoever pays"). L's own stat test (C3: its own bill,
 -- not deferred, since only a referred test's priority defers) is held as 0162 holds it, the patient paying or an HMO
 -- with no cover: an own test goes ahead on a deferred bill (a visit's triage deferral). An own stat, urgent or asap test
 -- not waiting is a follow-up of its own (her same call); pinned so that change shows as a changed case. In a savepoint
@@ -1166,7 +1166,7 @@ select pg_temp.check_case('C9 outstanding: a counter sale has no patient and wit
   'no patient {"hmo": null, "kind": "patient", "facility": null} false | patient {"hmo": null, "kind": "patient", "facility": null} false',
   pg_temp.owed(pg_temp.v('c9:walk')->'bill'->>'id') || ' | ' || pg_temp.owed(pg_temp.bill_of(3)::text));
 select pg_temp.check_case('C9 outstanding: the HMO''s member reference is nowhere in the answer, and the answer''s fields are '
-  || 'the ones before 0184 with payer and patientWithheld added to each bill',
+  || 'the ones before 0186 with payer and patientWithheld added to each bill',
   'false | items,nextPage,totalDueKobo | bills,dueKobo,oldestDays,patient | billId,createdAt,deferred,dueKobo,number,patientWithheld,payer',
   (position('NHIA-REF-77' in pg_temp.v('c9:outstanding')::text) > 0)::text
   || ' | ' || (select string_agg(field, ',' order by field) from jsonb_object_keys(pg_temp.v('c9:outstanding')) field)
@@ -1215,7 +1215,7 @@ select round(extract(epoch from :'b189_t1'::timestamptz - :'b189_t0'::timestampt
          || (select sum(jsonb_array_length(item->'bills')) >= 4000 from jsonb_array_elements(pg_temp.v('c9:kept')->'items') item
               where item->'patient' = 'null'::jsonb) as b189_same \gset
 rollback to savepoint many_withheld;
-\echo '0184 suite: outstanding with 4,000 withheld bills took' :b189_first_ms 'ms as the first call and' :b189_kept_ms 'ms with the kept plan'
+\echo '0186 suite: outstanding with 4,000 withheld bills took' :b189_first_ms 'ms as the first call and' :b189_kept_ms 'ms with the kept plan'
 select pg_temp.check_case('C9 outstanding with 4,000 withheld bills: the kept plan answers the same, as fast as the first '
   || 'calls', 'ok ok | true true | true', :'b189_first' || ' ' || :'b189_kept' || ' | ' || :'b189_same' || ' | '
   || (:b189_kept_ms <= 1.5 * :b189_first_ms + 300)::text);
@@ -1446,7 +1446,7 @@ select pg_temp.check_case('C11 the Lab and EHR runtimes cannot run the new funct
   || ' ' || has_function_privilege('hid_ehr_runtime', 'commercial.work_item_bill_new(uuid,text,jsonb,jsonb,uuid,text,text)', 'EXECUTE')::text);
 alter table lab.work_items enable trigger lab_work_item_validate;
 
--- D. The file as written. Back to the state before 0184 for this transaction with the header's undo, as the owner of
+-- D. The file as written. Back to the state before 0186 for this transaction with the header's undo, as the owner of
 -- schema commercial; then the preconditions, the apply and the re-runs. Rolled back. Every outcome of D1-D3 is noted
 -- in the psql variable b189_d (a savepoint's rollback would take rows of a table with it) and recorded after the
 -- rollback of file_runs.
@@ -1456,7 +1456,7 @@ as $f$
           || jsonb_build_array(jsonb_build_array(case_name, expected, coalesce(actual, '(null)'))))::text
 $f$;
 -- The rest of schema commercial, independent of the file's own helper: each table's definition and rows, and every
--- function but the nine 0184 makes or replaces (body, settings, owner, ACL).
+-- function but the nine 0186 makes or replaces (body, settings, owner, ACL).
 create function pg_temp.commercial_rest() returns text language plpgsql stable as $f$
 declare
   relation record;
@@ -1486,13 +1486,13 @@ $f$;
 savepoint file_runs;
 savepoint undo;
 set local role :"b189_owner";
--- Where the undo fails (a database without 0184), the cases below say so; the suite goes on.
+-- Where the undo fails (a database without 0186), the cases below say so; the suite goes on.
 \set ON_ERROR_STOP off
 -- The header's undo, word for word (dry-run-attempts.test.mjs compares them):
 lock table commercial.bills, commercial.bill_lines, commercial.payments, commercial.hmo_covers, commercial.facility_hmos,
   commercial.payment_settings, identity.patients, identity.facilities, ehr.visit_queue, ehr.order_routes
   in access share mode nowait;
-do $undo0184$
+do $undo0186$
 declare
   edits constant text[][] := array[
     -- R3 bill_json: the bill's referral, and the referral-open rule on the patient, the name, the HMO reference and the
@@ -1689,12 +1689,12 @@ begin
                    made(signature, body_md5)
               where (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure(made.signature))
                     is distinct from made.body_md5) then
-    raise exception using errcode = '55000', message = 'undo 0184: a body is not as 0159, 0162 and 0183 made it; nothing changed';
+    raise exception using errcode = '55000', message = 'undo 0186: a body is not as 0159, 0162 and 0185 made it; nothing changed';
   end if;
   drop function commercial.work_item_bill_new(uuid, text, jsonb, jsonb, uuid, text, text);
   drop function commercial.bill_referral(uuid);
 end
-$undo0184$;
+$undo0186$;
 -- The end of the header's undo.
 \set ON_ERROR_STOP on
 \if :ERROR
@@ -1702,9 +1702,9 @@ rollback to savepoint undo;
 \endif
 reset role;
 select pg_temp.made() as b189_made_undone \gset
-select pg_temp.note(:'b189_d', 'D1 the undo gives back the seven bodies as 0159, 0162 and 0183 made them and drops the '
+select pg_temp.note(:'b189_d', 'D1 the undo gives back the seven bodies as 0159, 0162 and 0185 made them and drops the '
   || 'two functions', :'b189_before', :'b189_made_undone') as b189_d \gset
--- Before 0184 a referred test is not billed, and a bill answers no referral.
+-- Before 0186 a referred test is not billed, and a bill answers no referral.
 alter table lab.work_items disable trigger lab_work_item_validate;
 select pg_temp.work(20, 1, 'referrer', 'lab', 'LAB-RFA', 'Referred haemoglobin', 'routine') || ' | ' || pg_temp.billed(20)
        || ' | ' || coalesce(pg_temp.read_bill('d:undone', pg_temp.bill_of(4))
@@ -1713,23 +1713,23 @@ select pg_temp.note(:'b189_d', 'D1 after the undo a referred test is not billed,
   'ok | not billed | ok false', :'b189_undone_hook') as b189_d \gset
 select pg_temp.commercial_rest() as b189_rest_before \gset
 
--- D2. Each precondition changed in its own savepoint ("tamper"): 0184, run as the owner, refuses with its own words.
+-- D2. Each precondition changed in its own savepoint ("tamper"): 0186, run as the owner, refuses with its own words.
 -- The run is rolled back with the change, so the state after each is the undone one.
 \set tamper 'savepoint tamper;'
 \set run_as_owner 'set local role :"b189_owner";'
 \set refused 'rollback to savepoint tamper; select pg_temp.note(:''b189_d'', :''b189_name'', :''b189_expected'' || '' | '' || :''b189_before'', :''LAST_ERROR_SQLSTATE'' || '' '' || :''LAST_ERROR_MESSAGE'' || '' | '' || pg_temp.made()) as b189_d \\gset'
-\set b189_name 'D2 bill_json not 0183''s'
-\set b189_expected '55000 0184: these functions are not the ones this file replaces or relies on: commercial.bill_json(uuid); nothing applied'
+\set b189_name 'D2 bill_json not 0185''s'
+\set b189_expected '55000 0186: these functions are not the ones this file replaces or relies on: commercial.bill_json(uuid); nothing applied'
 :tamper
 do $t$ begin execute replace(pg_get_functiondef('commercial.bill_json(uuid)'::regprocedure), '''handedOverAt'', bill.handed_over_at,', '''handedOverAt'',  bill.handed_over_at,'); end $t$;
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0184
+:run0186
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
 \set b189_name 'D2 the hook and the gate not 0162''s'
-\set b189_expected '55000 0184: these functions are not the ones this file replaces or relies on: commercial.hook_lab_work_item(), commercial.pay_before_refusal(uuid,text,uuid); nothing applied'
+\set b189_expected '55000 0186: these functions are not the ones this file replaces or relies on: commercial.hook_lab_work_item(), commercial.pay_before_refusal(uuid,text,uuid); nothing applied'
 :tamper
 do $t$ begin
   execute replace(pg_get_functiondef('commercial.hook_lab_work_item()'::regprocedure), 'return null;', 'return null; ');
@@ -1737,12 +1737,12 @@ do $t$ begin
 end $t$;
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0184
+:run0186
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
 \set b189_name 'D2 the work item line, the badge and the payer helper not as made'
-\set b189_expected '55000 0184: these functions are not the ones this file replaces or relies on: commercial.bill_payer_put(uuid,jsonb,uuid,boolean), commercial.work_item_bills(text,uuid[]), commercial.work_item_line(uuid,uuid,text,uuid,text,text,text,numeric,text); nothing applied'
+\set b189_expected '55000 0186: these functions are not the ones this file replaces or relies on: commercial.bill_payer_put(uuid,jsonb,uuid,boolean), commercial.work_item_bills(text,uuid[]), commercial.work_item_line(uuid,uuid,text,uuid,text,text,text,numeric,text); nothing applied'
 :tamper
 do $t$ begin
   execute replace(pg_get_functiondef('commercial.work_item_line(uuid,uuid,text,uuid,text,text,text,numeric,text)'::regprocedure), 'whole boolean;', 'whole boolean; ');
@@ -1751,22 +1751,22 @@ do $t$ begin
 end $t$;
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0184
+:run0186
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
 \set b189_name 'D2 the list granted to PUBLIC'
-\set b189_expected '55000 0184: a function this file replaces is granted to another role than 0159, 0162 and runtime-grants.sql grant it; nothing applied'
+\set b189_expected '55000 0186: a function this file replaces is granted to another role than 0159, 0162 and runtime-grants.sql grant it; nothing applied'
 :tamper
 grant execute on function commercial.bill_list(text, text, text, date, integer) to public;
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0184
+:run0186
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
-select format('55000 0184: the order routes, the own work list, the lab work items, the bills or the HMO covers are not '
-  || 'as 0086, 0133, 0159 and 0183 made them, 0162''s lab triggers do not call its hook and gate, or %s (the owner of '
+select format('55000 0186: the order routes, the own work list, the lab work items, the bills or the HMO covers are not '
+  || 'as 0086, 0133, 0159 and 0185 made them, 0162''s lab triggers do not call its hook and gate, or %s (the owner of '
   || 'schema commercial) may not read the order routes and the own work list; nothing applied', :'b189_owner')
   as b189_expected \gset
 \set b189_name 'D2 the own work list''s row security forced'
@@ -1774,7 +1774,7 @@ select format('55000 0184: the order routes, the own work list, the lab work ite
 alter table identity.own_work_patients force row level security;
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0184
+:run0186
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
@@ -1783,7 +1783,7 @@ alter table identity.own_work_patients force row level security;
 alter table lab.work_items disable trigger zz_billing_lab_work_item;
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0184
+:run0186
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
@@ -1792,53 +1792,53 @@ alter table lab.work_items disable trigger zz_billing_lab_work_item;
 alter table commercial.hmo_covers rename column bill_line_id to covered_line_id;
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0184
+:run0186
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
-\set b189_name 'D2 0183 not applied (its payer helper missing)'
-\set b189_expected '55000 0184: 0086, 0133, 0157-0162 and 0183 must be applied first; nothing applied'
+\set b189_name 'D2 0185 not applied (its payer helper missing)'
+\set b189_expected '55000 0186: 0086, 0133, 0157-0162 and 0185 must be applied first; nothing applied'
 :tamper
 drop function commercial.bill_payer_put(uuid, jsonb, uuid, boolean);
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0184
+:run0186
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
 -- This session's own role, where it is not the owner (where it is, the run applies and is rolled back).
 select case when :'b189_owner_is_session' then '00000 applied'
-            else format('42501 0184: apply 0184 as %s, the owner of schema commercial (the role that applied 0157-0162 '
-              || 'and 0183), not %s; nothing applied', :'b189_owner', session_user) end as b189_expected \gset
+            else format('42501 0186: apply 0186 as %s, the owner of schema commercial (the role that applied 0157-0162 '
+              || 'and 0185), not %s; nothing applied', :'b189_owner', session_user) end as b189_expected \gset
 \set b189_name 'D2 the applier is not the owner of schema commercial'
 :tamper
 \set ON_ERROR_STOP off
-:run0184
+:run0186
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
 \set b189_name 'D2 half state: commercial.bill_referral alone (PUBLIC may execute it, as CREATE leaves it)'
-\set b189_expected '55000 0184: a function 0184 makes, or a body as 0184 leaves it, is there, but not all of 0184 (the functions (commercial.bill_create(jsonb,text,text), commercial.bill_json(uuid), commercial.bill_list(text,text,text,date,integer), commercial.bill_referral(uuid), commercial.hmo_receivables(uuid,integer), commercial.hook_lab_work_item(), commercial.outstanding(integer,integer), commercial.pay_before_refusal(uuid,text,uuid), commercial.work_item_bill_new(uuid,text,jsonb,jsonb,uuid,text,text)); the new functions'' signatures; the grants (commercial.bill_referral(uuid))); not in the reviewed state; nothing applied'
+\set b189_expected '55000 0186: a function 0186 makes, or a body as 0186 leaves it, is there, but not all of 0186 (the functions (commercial.bill_create(jsonb,text,text), commercial.bill_json(uuid), commercial.bill_list(text,text,text,date,integer), commercial.bill_referral(uuid), commercial.hmo_receivables(uuid,integer), commercial.hook_lab_work_item(), commercial.outstanding(integer,integer), commercial.pay_before_refusal(uuid,text,uuid), commercial.work_item_bill_new(uuid,text,jsonb,jsonb,uuid,text,text)); the new functions'' signatures; the grants (commercial.bill_referral(uuid))); not in the reviewed state; nothing applied'
 :tamper
 :run_as_owner
 create or replace function commercial.bill_referral(requested_bill uuid) returns jsonb
   language sql set search_path = pg_catalog, pg_temp as $$ select null::jsonb $$;
 \set ON_ERROR_STOP off
-:run0184
+:run0186
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
-\set b189_name 'D2 half state: 0184 applied, then the lab hook changed alone'
-\set b189_expected '55000 0184: a function 0184 makes, or a body as 0184 leaves it, is there, but not all of 0184 (the functions (commercial.hook_lab_work_item())); not in the reviewed state; nothing applied'
+\set b189_name 'D2 half state: 0186 applied, then the lab hook changed alone'
+\set b189_expected '55000 0186: a function 0186 makes, or a body as 0186 leaves it, is there, but not all of 0186 (the functions (commercial.hook_lab_work_item())); not in the reviewed state; nothing applied'
 :tamper
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0184
+:run0186
 \set ON_ERROR_STOP off
 \set QUIET off
 do $t$ begin execute replace(pg_get_functiondef('commercial.hook_lab_work_item()'::regprocedure), 'line_value uuid;',
   'line_value uuid; '); end $t$;
-:run0184
+:run0186
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
@@ -1852,7 +1852,7 @@ select rolsuper as b189_session_super from pg_roles where rolname = session_user
 create function public.b189_while_it_runs() returns event_trigger language plpgsql security definer
   set search_path = pg_catalog, pg_temp as $f$
 begin
-  -- Only once 0184 makes a function of schema commercial (step 2 on, after the preconditions kept what they compare).
+  -- Only once 0186 makes a function of schema commercial (step 2 on, after the preconditions kept what they compare).
   if current_setting('b189.inside', true) = 'yes'
      or not exists (select 1 from pg_event_trigger_ddl_commands() command where command.schema_name = 'commercial') then
     return;
@@ -1869,23 +1869,23 @@ $f$;
 create event trigger b189_while_it_runs on ddl_command_end when tag in ('CREATE FUNCTION')
   execute function public.b189_while_it_runs();
 \set b189_name 'D2 a bill written while it runs'
-\set b189_expected '55000 0184: a row of schema commercial was written; none may be'
+\set b189_expected '55000 0186: a row of schema commercial was written; none may be'
 :tamper
 select set_config('b189.what', 'write', true) as what \gset
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0184
+:run0186
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
 reset role;
 \set b189_name 'D2 another commercial function changed while it runs'
-\set b189_expected '55000 0184: something else in schema commercial changed'
+\set b189_expected '55000 0186: something else in schema commercial changed'
 :tamper
 select set_config('b189.what', 'other', true) as what \gset
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0184
+:run0186
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
@@ -1893,7 +1893,7 @@ reset role;
 drop event trigger b189_while_it_runs;
 drop function public.b189_while_it_runs();
 \else
-\echo '0184 suite: this session is not a superuser, so the event triggers of the two "while it runs" cases are not made'
+\echo '0186 suite: this session is not a superuser, so the event triggers of the two "while it runs" cases are not made'
 select pg_temp.note(:'b189_d', 'D2 ' || what, 'not run: no superuser', 'not run: no superuser') as b189_d
   from (values ('a bill written while it runs'), ('another commercial function changed while it runs')) cases(what) \gset
 \endif
@@ -1903,7 +1903,7 @@ select pg_temp.note(:'b189_d', 'D2 ' || what, 'not run: no superuser', 'not run:
 savepoint apply;
 set local role :"b189_owner";
 \set ON_ERROR_STOP off
-:run0184
+:run0186
 \set ON_ERROR_STOP on
 \set QUIET off
 \if :ERROR
@@ -1912,7 +1912,7 @@ rollback to savepoint apply;
 reset role;
 select :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE' || ' | ' || pg_temp.made() as b189_applied,
        pg_temp.commercial_rest() as b189_rest_after \gset
-select pg_temp.note(:'b189_d', 'D3 0184 as written applies on the bodies of 0159, 0162 and 0183',
+select pg_temp.note(:'b189_d', 'D3 0186 as written applies on the bodies of 0159, 0162 and 0185',
   '00000 applied | ' || :'b189_after', :'b189_applied') as b189_d \gset
 select pg_temp.note(:'b189_d', 'D3 nothing else in schema commercial changed (its tables'' rows, every other function)',
   :'b189_rest_before', :'b189_rest_after') as b189_d \gset
@@ -1924,7 +1924,7 @@ select pg_temp.note(:'b189_d', 'D3 after it a referred test is billed', 'ok | la
 savepoint second;
 set local role :"b189_owner";
 \set ON_ERROR_STOP off
-:run0184
+:run0186
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint second;
@@ -1933,7 +1933,7 @@ savepoint changed;
 select pg_temp.outcome('grant execute on function commercial.bill_referral(uuid) to hid_ehr_runtime') as granted \gset
 set local role :"b189_owner";
 \set ON_ERROR_STOP off
-:run0184
+:run0186
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint changed;
@@ -1941,9 +1941,9 @@ select :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE' as b189_changed \g
 rollback to savepoint file_runs;
 insert into pg_temp.b189_outcomes (name, expected, actual)
 select noted->>0, noted->>1, noted->>2 from jsonb_array_elements(:'b189_d'::jsonb) with ordinality listed(noted, n) order by n;
-select pg_temp.check_case('D4 a second run answers already applied', '55000 0184: already applied', :'b189_second');
+select pg_temp.check_case('D4 a second run answers already applied', '55000 0186: already applied', :'b189_second');
 select pg_temp.check_case('D4 a run after the referral helper is granted to a runtime: not in the reviewed state',
-  '55000 0184: a function 0184 makes, or a body as 0184 leaves it, is there, but not all of 0184 (the grants '
+  '55000 0186: a function 0186 makes, or a body as 0186 leaves it, is there, but not all of 0186 (the grants '
   || '(commercial.bill_referral(uuid))); not in the reviewed state; nothing applied', :'b189_changed');
 select pg_temp.check_case('D the state after the rolled-back runs is the migrated one', :'b189_after', pg_temp.made());
 
@@ -1957,10 +1957,10 @@ begin
   select string_agg(format(E'  %s\n    expected [%s]\n    got      [%s]', name, expected, actual), E'\n' order by seq)
     into failed from pg_temp.b189_outcomes where expected is distinct from actual;
   if failed is not null then
-    raise exception E'0184 billing referred tests suite: % of % cases failed:\n%',
+    raise exception E'0186 billing referred tests suite: % of % cases failed:\n%',
       (select count(*) from pg_temp.b189_outcomes where expected is distinct from actual), total, failed;
   end if;
-  raise notice '0184 billing referred tests suite: all % cases passed', total;
+  raise notice '0186 billing referred tests suite: all % cases passed', total;
 end
 $report$;
 
@@ -1968,7 +1968,7 @@ rollback;
 
 -- Rolled back, the fixtures and commands still leave dead rows in small tables, past autovacuum's threshold; autovacuum
 -- would then take SHARE UPDATE EXCLUSIVE on them while a later suite runs a migration file as written, whose NOWAIT
--- lock step refuses at once when its transaction already holds strong locks (as the 0181 suite says). So they are
+-- lock step refuses at once when its transaction already holds strong locks (as the 0183 suite says). So they are
 -- vacuumed here, in this session (a role that may not vacuum a table gets a warning and goes on).
 vacuum auth.accounts, auth.account_roles, identity.staff, identity.staff_facility_memberships, identity.organizations,
   identity.facilities, identity.purpose_of_use_codes, identity.patients, identity.own_work_patients, ehr.visit_queue,

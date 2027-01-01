@@ -1,21 +1,21 @@
 \set ON_ERROR_STOP on
--- 0183 (billing 2c, the payer; owner answer 1 of 4 December 2026): a bill
+-- 0185 (billing 2c, the payer; owner answer 1 of 4 December 2026): a bill
 -- names who pays it, the patient (every bill today), the referring facility
 -- or one of the facility's HMOs. Rollback-only, apart from the dblink
 -- extension below (created before the transaction where the server has it
 -- and it is not there, and dropped at the end). Fictional data only: uuid
 -- prefix b188, .invalid addresses, Health IDs HID-PY..22. On a migrated
--- database 0183 has run already; where a case needs it, the file is run here
+-- database 0185 has run already; where a case needs it, the file is run here
 -- as written (psql \ir, as the runner runs it inside its transaction, as the
--- owner of schema commercial) and stops at its first error (see run0183).
+-- owner of schema commercial) and stops at its first error (see run0185).
 --   A. Busy refusals, first, while this transaction holds no strong lock
 --      (dblink): another session's open transaction has read a bill, and
---      0183 tries for about 5 seconds, then refuses 55P03 "0183: ... stayed
+--      0185 tries for about 5 seconds, then refuses 55P03 "0185: ... stayed
 --      busy for 5 seconds; nothing applied; ..."; while this transaction holds
 --      an earlier file's strong lock and another session writes an HMO, it
 --      refuses at once ("... so it does not wait; ..."); both are the
 --      runner's busy refusal. Another session writing the five tables it
---      only reads does not stop it: it answers "0183: already applied".
+--      only reads does not stop it: it answers "0185: already applied".
 --   B. As migrated: the four columns (type, NOT NULL, default), the CHECK
 --      and the two keys; the two new functions (body md5, plpgsql, VOLATILE,
 --      SECURITY DEFINER for the command only, search_path, the commercial
@@ -48,7 +48,7 @@
 --      bill never change its payer (the same one or none goes on; another is
 --      PAYER_DIFFERS, paid or not, no line added); the read and the list name
 --      the payer.
---   D. The file as written: back to the state before 0183 with the header's
+--   D. The file as written: back to the state before 0185 with the header's
 --      undo, word for word (dry-run-attempts.test.mjs compares them), which
 --      gives back 0159's bodies, drops the two functions and the columns, and
 --      keeps every bill; the preconditions refuse, nothing applied (each body
@@ -61,14 +61,14 @@
 --      with rows: every bill made before reads the patient, commercial.bills
 --      keeps its file, and nothing else in schema commercial changed (its
 --      tables' definitions and rows, and every other function, compared
---      before and after); a second run answers "0183: already applied", and a
+--      before and after); a second run answers "0185: already applied", and a
 --      run after a change to what it made answers "not in the reviewed state".
 --      The runbook's put-back of the payers, word for word: refused for a role
 --      that is only a member of the owner role, and run as the owner.
 -- After an ownership transfer (the rehearsal's non-superuser definer check),
 -- the Billing tables' facility_owner_rows policies name the old owner; inside
 -- this transaction only, each such policy is re-pointed to its table's
--- current owner first (as 0179's and 0181's suites do), so the definer
+-- current owner first (as 0179's and 0183's suites do), so the definer
 -- functions read and write as on any build the runner made.
 -- Each case records its outcome; the suite fails at the end listing every
 -- case whose outcome differs.
@@ -81,18 +81,18 @@ create extension dblink with schema public;
 \endif
 \endif
 
--- Runs 0183 as written, as the runner runs it inside its transaction, and keeps what it answered (SQLSTATE and
+-- Runs 0185 as written, as the runner runs it inside its transaction, and keeps what it answered (SQLSTATE and
 -- message, or 'applied'). psql reads ON_ERROR_STOP for a line before the line runs: the line before each run turns it
--- off (this suite goes on), and this macro turns it on for 0183's own lines (0183 stops at its first error, as the
+-- off (this suite goes on), and this macro turns it on for 0185's own lines (0185 stops at its first error, as the
 -- runner's one transaction does). Each run is followed by "\set ON_ERROR_STOP on" and "\set QUIET off".
-\set run0183 '\\set QUIET on \\set LAST_ERROR_SQLSTATE 00000 \\set LAST_ERROR_MESSAGE applied \\set ON_ERROR_STOP on \\ir ../migrations/0183_billing_payer.sql'
+\set run0185 '\\set QUIET on \\set LAST_ERROR_SQLSTATE 00000 \\set LAST_ERROR_MESSAGE applied \\set ON_ERROR_STOP on \\ir ../migrations/0185_billing_payer.sql'
 
 begin;
 set constraints all deferred;
--- On a build with 0184 (the referred-test functions, applied after 0183), 0184 is taken out first, as its header's undo
--- does: its seven bodies go back as 0159, 0162 and 0183 made them (with 0184's own edits, md5-checked;
--- dry-run-attempts.test.mjs checks they are the file's) and its two functions are dropped. This suite then runs 0183
--- on the state it was written for. Without 0184 nothing changes.
+-- On a build with 0186 (the referred-test functions, applied after 0185), 0186 is taken out first, as its header's undo
+-- does: its seven bodies go back as 0159, 0162 and 0185 made them (with 0186's own edits, md5-checked;
+-- dry-run-attempts.test.mjs checks they are the file's) and its two functions are dropped. This suite then runs 0185
+-- on the state it was written for. Without 0186 nothing changes.
 do $before0184$
 declare
   edits constant text[][] := array[
@@ -291,7 +291,7 @@ begin
                  made(signature, body_md5)
                 where (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure(made.signature))
                       is distinct from made.body_md5) then
-      raise exception 'before 0183: 0184''s bodies did not go back to those of 0159, 0162 and 0183 (are these edits 0184''s?)';
+      raise exception 'before 0185: 0186''s bodies did not go back to those of 0159, 0162 and 0185 (are these edits 0186''s?)';
     end if;
     drop function commercial.work_item_bill_new(uuid, text, jsonb, jsonb, uuid, text, text);
     drop function commercial.bill_referral(uuid);
@@ -310,12 +310,12 @@ end
 $f$;
 -- The runner's test for a file's own busy refusal (dry-run-attempts.mjs).
 create function pg_temp.busy_refusal(sqlstate text, message text) returns text language sql immutable as $f$
-  select case when sqlstate = '55P03' and message ~ '^0183: '
+  select case when sqlstate = '55P03' and message ~ '^0185: '
                    and message ~ '(so it does not wait|stayed busy for 5 seconds)(; nothing applied)?; run the release again at a quieter time$'
               then 'busy refusal: ' || substring(message from '(so it does not wait|stayed busy for 5 seconds)')
               else sqlstate || ' ' || message end;
 $f$;
--- What 0183 makes, and whether it is there: the payer columns, the two new functions and the two replaced bodies.
+-- What 0185 makes, and whether it is there: the payer columns, the two new functions and the two replaced bodies.
 create function pg_temp.made() returns text language sql stable as $f$
   select concat_ws(' | ',
     'columns ' || coalesce((select string_agg(attribute.attname, ',' order by attribute.attnum) from pg_attribute attribute
@@ -346,7 +346,7 @@ select public.dblink_connect('b188_holder',
   format('dbname=%s user=%s host=%s port=%s', quote_ident(current_database()), quote_ident(current_user),
          coalesce(nullif(btrim(split_part(current_setting('unix_socket_directories'), ',', 1)), ''), '127.0.0.1'),
          current_setting('port'))) as connected \gset
--- A1. Another session's open transaction has read a bill (ACCESS SHARE on commercial.bills): 0183 tries for about 5
+-- A1. Another session's open transaction has read a bill (ACCESS SHARE on commercial.bills): 0185 tries for about 5
 -- seconds.
 select public.dblink_exec('b188_holder', 'begin') as began \gset
 select public.dblink_exec('b188_holder', 'lock table commercial.bills in access share mode') as holding \gset
@@ -354,7 +354,7 @@ savepoint busy_five;
 select clock_timestamp() as b188_t0 \gset
 set local role :"b188_owner";
 \set ON_ERROR_STOP off
-:run0183
+:run0185
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint busy_five;
@@ -364,7 +364,7 @@ select pg_temp.busy_refusal(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') as b1
        pg_temp.made() as b188_made_busy_five \gset
 select public.dblink_exec('b188_holder', 'rollback') as ended \gset
 -- A2. This transaction holds an earlier file's strong lock (as the runner's dry run of several files does), and the
--- other session writes an HMO (ROW EXCLUSIVE on commercial.facility_hmos): 0183 refuses at once.
+-- other session writes an HMO (ROW EXCLUSIVE on commercial.facility_hmos): 0185 refuses at once.
 select public.dblink_exec('b188_holder', 'begin') as began \gset
 select public.dblink_exec('b188_holder', 'lock table commercial.facility_hmos in row exclusive mode') as holding \gset
 savepoint busy_once;
@@ -372,7 +372,7 @@ lock table identity.organizations in share mode;
 select clock_timestamp() as b188_t0 \gset
 set local role :"b188_owner";
 \set ON_ERROR_STOP off
-:run0183
+:run0185
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint busy_once;
@@ -381,7 +381,7 @@ select pg_temp.busy_refusal(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') as b1
        round(extract(epoch from clock_timestamp() - :'b188_t0'::timestamptz)::numeric * 1000) as b188_busy_once_ms,
        pg_temp.made() as b188_made_busy_once \gset
 select public.dblink_exec('b188_holder', 'rollback') as ended \gset
--- A3. The other session writes the five tables 0183 only reads (ROW EXCLUSIVE, every write): 0183 takes its ACCESS
+-- A3. The other session writes the five tables 0185 only reads (ROW EXCLUSIVE, every write): 0185 takes its ACCESS
 -- SHARE and goes on to its preconditions.
 select public.dblink_exec('b188_holder', 'begin') as began \gset
 select public.dblink_exec('b188_holder', 'lock table commercial.bill_lines, commercial.payments, commercial.hmo_covers, '
@@ -389,19 +389,19 @@ select public.dblink_exec('b188_holder', 'lock table commercial.bill_lines, comm
 savepoint busy_writers;
 set local role :"b188_owner";
 \set ON_ERROR_STOP off
-:run0183
+:run0185
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint busy_writers;
 select :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE' as b188_busy_writers \gset
 select public.dblink_exec('b188_holder', 'rollback') as ended \gset
 select public.dblink_disconnect('b188_holder') as disconnected \gset
-\echo '0183 suite: the busy refusals took' :b188_busy_five_seconds 's and' :b188_busy_once_ms 'ms'
+\echo '0185 suite: the busy refusals took' :b188_busy_five_seconds 's and' :b188_busy_once_ms 'ms'
 \else
-\echo '0183 suite: dblink is not available on this server, so A1-A3 (the busy refusals) are skipped'
+\echo '0185 suite: dblink is not available on this server, so A1-A3 (the busy refusals) are skipped'
 \endif
 
--- The outcomes, kept from here (creating a temporary table takes ACCESS EXCLUSIVE on it, which 0183's lock step
+-- The outcomes, kept from here (creating a temporary table takes ACCESS EXCLUSIVE on it, which 0185's lock step
 -- would read as an earlier file's strong lock, so section A records into psql variables first).
 create temporary table b188_outcomes (seq serial, name text primary key, expected text not null, actual text)
   on commit drop;
@@ -416,7 +416,7 @@ select pg_temp.check_case('A2 holding an earlier file''s strong lock, an HMO bei
   'busy refusal: so it does not wait | t', :'b188_busy_once' || ' | ' || :'b188_busy_once_timed');
 select pg_temp.check_case('A2 nothing applied', :'b188_after', :'b188_made_busy_once');
 select pg_temp.check_case('A3 another session writing the five tables it only reads does not stop it',
-  '55000 0183: already applied', :'b188_busy_writers');
+  '55000 0185: already applied', :'b188_busy_writers');
 \endif
 
 -- After an ownership transfer, re-point the owner policies that name another role than their table's owner (inside
@@ -545,7 +545,7 @@ $fragment$, '')), language_row.lanname, proc.provolatile, proc.prosecdef,
     where proc.oid = 'commercial.bill_create(jsonb,text,text)'::regprocedure));
 
 -- C. Fictional facilities: a laboratory (L, the billing facility), a hospital that refers to it (R) and another
--- laboratory (X). Written as the owner, with triggers off for the fixtures (as the 0181 suite writes its own).
+-- laboratory (X). Written as the owner, with triggers off for the fixtures (as the 0183 suite writes its own).
 set local session_replication_role = replica;
 insert into identity.purpose_of_use_codes (code, display, source_system) values
   ('direct-care', 'Direct patient care', 'billing-payer-suite'),
@@ -785,7 +785,7 @@ select pg_temp.check_case('C6 the referring facility on a bill with no referred 
   'HB409 PAYER_NOT_REFERRED | HB409 PAYER_NOT_REFERRED',
   pg_temp.set_payer('c6a', 12, 'c3b', '{"kind": "referring_facility"}') || ' | '
   || pg_temp.set_payer('c6b', 12, 'c3b', '{"kind": "referring_facility", "facilityId": "b1880002-0000-4000-8000-000000000002"}'));
--- C7. A bill for a referred lab test (as 0184 will make one per test: the route's work item on its line), made here as
+-- C7. A bill for a referred lab test (as 0186 will make one per test: the route's work item on its line), made here as
 -- the owner at L's session.
 create function pg_temp.routed_bill(label text, work_items uuid[]) returns text language plpgsql as $f$
 declare
@@ -934,7 +934,7 @@ select pg_temp.walk_in('c9e', 12, :'b188_item') as b188_c9e \gset
 insert into commercial.hmo_covers (facility_id, bill_id, bill_line_id, hmo_id, amount_kobo, approval_code,
   recorded_by_membership_id, idempotency_key, request_sha256)
 select 'b1880002-0000-4000-8000-000000000001', (pg_temp.v('c9e')->'bill'->>'id')::uuid,
-       (pg_temp.v('c9e')->'bill'->'lines'->0->>'id')::uuid, :'b188_hmo'::uuid, 100000, 'APPROVAL-0183',
+       (pg_temp.v('c9e')->'bill'->'lines'->0->>'id')::uuid, :'b188_hmo'::uuid, 100000, 'APPROVAL-0185',
        'b1880005-0000-4000-8000-000000000013', 'billing-payer-cover-000001', repeat('c', 64);
 select pg_temp.set_payer('c9f', 12, 'c9e', format('{"kind": "hmo", "hmoId": "%s", "reference": "NHIA/PAY/0007"}', :'b188_hmo'))
   || ' ' || coalesce(pg_temp.v('c9f')->'payer'->>'kind', '-') as b188_cover_first \gset
@@ -1053,7 +1053,7 @@ select pg_temp.check_case('C13 the Pharmacy and Lab runtimes cannot set a payer'
   || ' ' || has_function_privilege('hid_lab_runtime', 'commercial.bill_payer_set(uuid,jsonb,bigint,text,text)', 'EXECUTE')::text
   || ' ' || has_function_privilege('hid_ehr_runtime', 'commercial.bill_payer_put(uuid,jsonb,uuid,boolean)', 'EXECUTE')::text);
 
--- D. The file as written. Back to the state before 0183 for this transaction with the header's undo, as the owner of
+-- D. The file as written. Back to the state before 0185 for this transaction with the header's undo, as the owner of
 -- schema commercial; then the preconditions, the apply and the re-runs. Rolled back.
 -- Every outcome of D1-D3 is noted in the psql variable b188_d (a savepoint's rollback would take rows of a table with
 -- it) and recorded after the rollback of file_runs.
@@ -1083,7 +1083,7 @@ end
 $f$;
 -- The rest of schema commercial, independent of the file's own helper: each table's definition (columns but the
 -- payer ones, constraints but the payer ones, indexes, triggers, policies, row security, ACL) and its rows (bills'
--- without the payer columns), and every function but the four 0183 makes or replaces (body, settings, owner, ACL).
+-- without the payer columns), and every function but the four 0185 makes or replaces (body, settings, owner, ACL).
 create function pg_temp.commercial_rest() returns text language sql stable as $f$
   select md5(concat_ws(E'\n',
     (select string_agg(format('%s %s %s %s %s', relation.relname, relation.relkind, relation.relacl,
@@ -1134,14 +1134,14 @@ $f$;
 select pg_temp.named_payers() as b188_named \gset
 savepoint undo;
 set local role :"b188_owner";
--- Where the undo fails (a database without 0183), the cases below say so; the suite goes on.
+-- Where the undo fails (a database without 0185), the cases below say so; the suite goes on.
 \set ON_ERROR_STOP off
 -- The header's undo, word for word (dry-run-attempts.test.mjs compares them):
 lock table commercial.bills in access exclusive mode nowait;
 lock table identity.facilities, commercial.facility_hmos in access exclusive mode nowait;
 lock table commercial.bill_lines, commercial.payments, commercial.hmo_covers, identity.patients, ehr.visit_queue
   in access share mode nowait;
-do $undo0183$
+do $undo0185$
 declare
   json_fragment constant text := $fragment$'payer', jsonb_build_object('kind', bill.payer_kind,
       'facility', (select jsonb_build_object('id', payer_facility.id, 'name', payer_facility.name)
@@ -1156,10 +1156,10 @@ declare
   end if;
 $fragment$;
 begin
-  -- The payers that are not the patient, kept so that the runbook ("Before 0183") can put them back: no other table holds
+  -- The payers that are not the patient, kept so that the runbook ("Before 0185") can put them back: no other table holds
   -- the HMO's reference. The bills' forced row security would hide them from their owner here.
   alter table commercial.bills no force row level security;
-  create table commercial.bill_payers_before_undo_0183 as
+  create table commercial.bill_payers_before_undo_0185 as
     select bill.id as bill_id, bill.facility_id, bill.payer_kind, bill.payer_facility_id, bill.payer_hmo_id,
            bill.payer_hmo_reference, clock_timestamp() as copied_at
       from commercial.bills bill where bill.payer_kind <> 'patient';
@@ -1170,14 +1170,14 @@ begin
        is distinct from '46b9c6cb4f4bb67c4cfdae60ac6b0786'
      or (select md5(prosrc) from pg_proc where oid = 'commercial.bill_create(jsonb,text,text)'::regprocedure)
        is distinct from '665dc20070909425d73c65a2825e46b2' then
-    raise exception using errcode = '55000', message = 'undo 0183: a body is not as 0159 made it; nothing changed';
+    raise exception using errcode = '55000', message = 'undo 0185: a body is not as 0159 made it; nothing changed';
   end if;
   drop function commercial.bill_payer_set(uuid, jsonb, bigint, text, text);
   drop function commercial.bill_payer_put(uuid, jsonb, uuid, boolean);
   alter table commercial.bills drop column payer_kind, drop column payer_facility_id, drop column payer_hmo_id,
     drop column payer_hmo_reference;
 end
-$undo0183$;
+$undo0185$;
 -- The end of the header's undo.
 \set ON_ERROR_STOP on
 \if :ERROR
@@ -1194,16 +1194,16 @@ select pg_temp.ehr('undone:read', 12, format('select commercial.bill_get(%L)', p
 select pg_temp.note(:'b188_d', 'D1 the undo gives back 0159''s two bodies, drops the two functions, the columns and their '
   || 'constraints, and keeps every bill', :'b188_before' || ' | 0 | t',
   :'b188_made_undone' || ' | ' || :'b188_undone_constraints' || ' | ' || :'b188_undone_bills_kept') as b188_d \gset
-select pg_temp.note(:'b188_d', 'D1 after the undo a bill answers without a payer, as before 0183', 'ok false',
+select pg_temp.note(:'b188_d', 'D1 after the undo a bill answers without a payer, as before 0185', 'ok false',
   :'b188_undone_read') as b188_d \gset
 -- The undo's copy of the payers, as the suite's role (a superuser) reads it: none when the undo made none.
 create function pg_temp.kept_payers() returns text language plpgsql volatile as $f$
 declare
   answer text;
 begin
-  if to_regclass('commercial.bill_payers_before_undo_0183') is null then return 'no copy'; end if;
+  if to_regclass('commercial.bill_payers_before_undo_0185') is null then return 'no copy'; end if;
   execute $q$select coalesce(string_agg(concat_ws(' ', bill_id, facility_id, payer_kind, payer_facility_id, payer_hmo_id,
-    payer_hmo_reference), ', ' order by bill_id), 'empty') from commercial.bill_payers_before_undo_0183$q$ into answer;
+    payer_hmo_reference), ', ' order by bill_id), 'empty') from commercial.bill_payers_before_undo_0185$q$ into answer;
   return answer;
 end
 $f$;
@@ -1215,11 +1215,11 @@ select pg_temp.note(:'b188_d', 'D1 the copy is the schema owner''s with no grant
   || 'forced again', 'true no grant true true',
   coalesce((select (relation.relowner = namespace.nspowner)::text || ' ' || coalesce(relation.relacl::text, 'no grant')
               from pg_class relation join pg_namespace namespace on namespace.oid = relation.relnamespace
-             where relation.oid = to_regclass('commercial.bill_payers_before_undo_0183')), 'no copy')
+             where relation.oid = to_regclass('commercial.bill_payers_before_undo_0185')), 'no copy')
   || (select format(' %s %s', case when relrowsecurity then 'true' else 'false' end,
                     case when relforcerowsecurity then 'true' else 'false' end)
         from pg_class where oid = 'commercial.bills'::regclass)) as b188_d \gset
--- The state before 0183, kept for D3's comparison, and a bill made before it (an anonymous lab bill, paid).
+-- The state before 0185, kept for D3's comparison, and a bill made before it (an anonymous lab bill, paid).
 select pg_temp.walk_in('d:before', 12, :'b188_item') || ' '
        || pg_temp.ehr('d:before:paid', 13, format($s$select commercial.payment_record(%L, '{"method":"cash","amountKobo":500000}', %s, %L, %L)$s$,
             pg_temp.v('d:before')->'bill'->>'id', pg_temp.v('d:before')->'bill'->>'version', pg_temp.k('d:before:paid'),
@@ -1227,33 +1227,33 @@ select pg_temp.walk_in('d:before', 12, :'b188_item') || ' '
 select pg_temp.commercial_rest() as b188_rest_before, pg_relation_filenode('commercial.bills') as b188_file_before,
        (select count(*) from commercial.bills) as b188_bills_all_before \gset
 
--- D2. Each precondition changed in its own savepoint ("tamper"): 0183, run as the owner, refuses with its own words.
+-- D2. Each precondition changed in its own savepoint ("tamper"): 0185, run as the owner, refuses with its own words.
 -- The run is rolled back with the change, so the state after each is the undone one.
 \set tamper 'savepoint tamper;'
 \set run_as_owner 'set local role :"b188_owner";'
 \set refused 'rollback to savepoint tamper; select pg_temp.note(:''b188_d'', :''b188_name'', :''b188_expected'' || '' | '' || :''b188_before'', :''LAST_ERROR_SQLSTATE'' || '' '' || :''LAST_ERROR_MESSAGE'' || '' | '' || pg_temp.made()) as b188_d \\gset'
 \set b188_name 'D2 bill_json not 0159''s'
-\set b188_expected '55000 0183: these functions are not the ones this file replaces or relies on: commercial.bill_json(uuid); nothing applied'
+\set b188_expected '55000 0185: these functions are not the ones this file replaces or relies on: commercial.bill_json(uuid); nothing applied'
 :tamper
 do $t$ begin execute replace(pg_get_functiondef('commercial.bill_json(uuid)'::regprocedure), '''handedOverAt'', bill.handed_over_at,', '''handedOverAt'',  bill.handed_over_at,'); end $t$;
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0183
+:run0185
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
 \set b188_name 'D2 bill_create not 0159''s'
-\set b188_expected '55000 0183: these functions are not the ones this file replaces or relies on: commercial.bill_create(jsonb,text,text); nothing applied'
+\set b188_expected '55000 0185: these functions are not the ones this file replaces or relies on: commercial.bill_create(jsonb,text,text); nothing applied'
 :tamper
 do $t$ begin execute replace(pg_get_functiondef('commercial.bill_create(jsonb,text,text)'::regprocedure), 'merged boolean := false;', 'merged boolean := false; '); end $t$;
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0183
+:run0185
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
 \set b188_name 'D2 caller and receipt not 0158''s and 0160''s'
-\set b188_expected '55000 0183: these functions are not the ones this file replaces or relies on: commercial.caller(text), commercial.receipt(uuid,uuid); nothing applied'
+\set b188_expected '55000 0185: these functions are not the ones this file replaces or relies on: commercial.caller(text), commercial.receipt(uuid,uuid); nothing applied'
 :tamper
 do $t$ begin
   execute replace(pg_get_functiondef('commercial.caller(text)'::regprocedure), 'actor_organization uuid;', 'actor_organization uuid; ');
@@ -1261,12 +1261,12 @@ do $t$ begin
 end $t$;
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0183
+:run0185
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
 \set b188_name 'D2 the list, the read, the lock, the key and the audit not as made'
-\set b188_expected '55000 0183: these functions are not the ones this file replaces or relies on: commercial.audit(text,text,text,text,uuid,jsonb,text), commercial.bill_get(uuid), commercial.bill_list(text,text,text,date,integer), commercial.bill_lock(uuid,uuid,bigint), commercial.command_record(text,text,text,uuid), commercial.command_replay(text,text,text), commercial.staff_source(uuid); nothing applied'
+\set b188_expected '55000 0185: these functions are not the ones this file replaces or relies on: commercial.audit(text,text,text,text,uuid,jsonb,text), commercial.bill_get(uuid), commercial.bill_list(text,text,text,date,integer), commercial.bill_lock(uuid,uuid,bigint), commercial.command_record(text,text,text,uuid), commercial.command_replay(text,text,text), commercial.staff_source(uuid); nothing applied'
 :tamper
 do $t$
 declare
@@ -1281,17 +1281,17 @@ begin
 end $t$;
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0183
+:run0185
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
 \set b188_name 'D2 bill_create not SECURITY DEFINER'
-\set b188_expected '55000 0183: commercial.bill_json or commercial.bill_create is not owned or set as 0159 made them; nothing applied'
+\set b188_expected '55000 0185: commercial.bill_json or commercial.bill_create is not owned or set as 0159 made them; nothing applied'
 :tamper
 alter function commercial.bill_create(jsonb, text, text) security invoker;
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0183
+:run0185
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
@@ -1300,17 +1300,17 @@ alter function commercial.bill_create(jsonb, text, text) security invoker;
 alter function commercial.bill_json(uuid) set search_path = pg_catalog, public, pg_temp;
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0183
+:run0185
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
 \set b188_name 'D2 bill_json granted to the EHR runtime'
-\set b188_expected '55000 0183: commercial.bill_json or commercial.bill_create is granted to another role than 0159 and runtime-grants.sql grant it; nothing applied'
+\set b188_expected '55000 0185: commercial.bill_json or commercial.bill_create is granted to another role than 0159 and runtime-grants.sql grant it; nothing applied'
 :tamper
 grant execute on function commercial.bill_json(uuid) to hid_ehr_runtime;
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0183
+:run0185
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
@@ -1319,31 +1319,31 @@ grant execute on function commercial.bill_json(uuid) to hid_ehr_runtime;
 grant execute on function commercial.bill_create(jsonb, text, text) to public;
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0183
+:run0185
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
 \set b188_name 'D2 0086''s order routes missing'
-\set b188_expected '55000 0183: 0086, 0158, 0159 and 0160 must be applied first; nothing applied'
+\set b188_expected '55000 0185: 0086, 0158, 0159 and 0160 must be applied first; nothing applied'
 :tamper
 alter table ehr.order_routes rename to order_routes_set_aside;
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0183
+:run0185
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
 \set b188_name 'D2 0159''s bills missing'
-\set b188_expected '55000 0183: 0158 and 0159 must be applied first; nothing applied'
+\set b188_expected '55000 0185: 0158 and 0159 must be applied first; nothing applied'
 :tamper
 alter table commercial.bills rename to bills_set_aside;
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0183
+:run0185
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
-select format('55000 0183: the bills, HMOs, facilities or order routes are not as 0086, 0158 and 0159 made them, or %s '
+select format('55000 0185: the bills, HMOs, facilities or order routes are not as 0086, 0158 and 0159 made them, or %s '
   || '(the owner of schema commercial) may not read the facilities and order routes or reference the facilities; '
   || 'nothing applied', :'b188_owner') as b188_expected \gset
 \set b188_name 'D2 the route''s work item not a uuid'
@@ -1352,7 +1352,7 @@ alter table ehr.order_routes rename column lab_work_item_id to lab_work_item_ref
 alter table ehr.order_routes add column lab_work_item_id text;
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0183
+:run0185
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
@@ -1361,7 +1361,7 @@ alter table ehr.order_routes add column lab_work_item_id text;
 alter table commercial.facility_hmos drop constraint facility_hmos_id_facility_id_key cascade;
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0183
+:run0185
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
@@ -1372,49 +1372,49 @@ select case when :'b188_owner_super' then '00000 applied' else :'b188_expected' 
 revoke select on ehr.order_routes from public, :"b188_owner";
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0183
+:run0185
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
 -- This session's own role, where it is not the owner (where it is, the run applies and is rolled back).
 select case when :'b188_owner_is_session' then '00000 applied'
-            else format('42501 0183: apply 0183 as %s, the owner of schema commercial and of commercial.bills (the role '
+            else format('42501 0185: apply 0185 as %s, the owner of schema commercial and of commercial.bills (the role '
               || 'that applied 0157-0162), not %s; nothing applied', :'b188_owner', session_user) end as b188_expected \gset
 \set b188_name 'D2 the applier is not the owner of schema commercial'
 :tamper
 \set ON_ERROR_STOP off
-:run0183
+:run0185
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
 \set b188_name 'D2 half state: a payer column alone'
-\set b188_expected '55000 0183: a payer column, constraint or function, or a body as 0183 leaves it, is there, but not all of 0183 (the payer columns of commercial.bills; the constraints (bills_payer_ck, bills_payer_facility_fk, bills_payer_hmo_fk); the functions (commercial.bill_create(jsonb,text,text), commercial.bill_json(uuid), commercial.bill_payer_put(uuid,jsonb,uuid,boolean), commercial.bill_payer_set(uuid,jsonb,bigint,text,text)); the new functions'' signatures); not in the reviewed state; nothing applied'
+\set b188_expected '55000 0185: a payer column, constraint or function, or a body as 0185 leaves it, is there, but not all of 0185 (the payer columns of commercial.bills; the constraints (bills_payer_ck, bills_payer_facility_fk, bills_payer_hmo_fk); the functions (commercial.bill_create(jsonb,text,text), commercial.bill_json(uuid), commercial.bill_payer_put(uuid,jsonb,uuid,boolean), commercial.bill_payer_set(uuid,jsonb,bigint,text,text)); the new functions'' signatures); not in the reviewed state; nothing applied'
 :tamper
 :run_as_owner
 alter table commercial.bills add column payer_kind text;
 \set ON_ERROR_STOP off
-:run0183
+:run0185
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
 \set b188_name 'D2 half state: another commercial.bill_payer_put alone (PUBLIC may execute it, as CREATE leaves it)'
-\set b188_expected '55000 0183: a payer column, constraint or function, or a body as 0183 leaves it, is there, but not all of 0183 (the payer columns of commercial.bills; the constraints (bills_payer_ck, bills_payer_facility_fk, bills_payer_hmo_fk); the functions (commercial.bill_create(jsonb,text,text), commercial.bill_json(uuid), commercial.bill_payer_put(uuid,jsonb,uuid,boolean), commercial.bill_payer_set(uuid,jsonb,bigint,text,text)); the new functions'' signatures; the grants (commercial.bill_payer_put(uuid,jsonb,uuid,boolean))); not in the reviewed state; nothing applied'
+\set b188_expected '55000 0185: a payer column, constraint or function, or a body as 0185 leaves it, is there, but not all of 0185 (the payer columns of commercial.bills; the constraints (bills_payer_ck, bills_payer_facility_fk, bills_payer_hmo_fk); the functions (commercial.bill_create(jsonb,text,text), commercial.bill_json(uuid), commercial.bill_payer_put(uuid,jsonb,uuid,boolean), commercial.bill_payer_set(uuid,jsonb,bigint,text,text)); the new functions'' signatures; the grants (commercial.bill_payer_put(uuid,jsonb,uuid,boolean))); not in the reviewed state; nothing applied'
 :tamper
 :run_as_owner
 create function commercial.bill_payer_put(requested_bill uuid, requested_payer jsonb, member_value uuid,
   merging boolean) returns void
   language sql set search_path = pg_catalog, pg_temp as $$ select $$;
 \set ON_ERROR_STOP off
-:run0183
+:run0185
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
-\set b188_name 'D2 half state: 0183 applied, then bill_json put back alone'
-\set b188_expected '55000 0183: a payer column, constraint or function, or a body as 0183 leaves it, is there, but not all of 0183 (the functions (commercial.bill_json(uuid))); not in the reviewed state; nothing applied'
+\set b188_name 'D2 half state: 0185 applied, then bill_json put back alone'
+\set b188_expected '55000 0185: a payer column, constraint or function, or a body as 0185 leaves it, is there, but not all of 0185 (the functions (commercial.bill_json(uuid))); not in the reviewed state; nothing applied'
 :tamper
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0183
+:run0185
 \set ON_ERROR_STOP off
 \set QUIET off
 do $t$ begin execute replace(pg_get_functiondef('commercial.bill_json(uuid)'::regprocedure), $fragment$'payer', jsonb_build_object('kind', bill.payer_kind,
@@ -1423,7 +1423,7 @@ do $t$ begin execute replace(pg_get_functiondef('commercial.bill_json(uuid)'::re
       'hmo', (select jsonb_build_object('id', payer_hmo.id, 'name', payer_hmo.name, 'reference', bill.payer_hmo_reference)
                 from commercial.facility_hmos payer_hmo where payer_hmo.id = bill.payer_hmo_id)),
     $fragment$, ''); end $t$;
-:run0183
+:run0185
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
@@ -1453,12 +1453,12 @@ $f$;
 create event trigger b188_while_it_runs on ddl_command_end when tag in ('ALTER TABLE')
   execute function public.b188_while_it_runs();
 \set b188_name 'D2 a bill written while it runs'
-\set b188_expected '55000 0183: commercial.bills was rewritten or a bill written; it must be neither'
+\set b188_expected '55000 0185: commercial.bills was rewritten or a bill written; it must be neither'
 :tamper
 select set_config('b188.what', 'write', true) as what \gset
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0183
+:run0185
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
@@ -1468,18 +1468,18 @@ reset role;
 select set_config('b188.what', 'rewrite', true) as what \gset
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0183
+:run0185
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
 reset role;
 \set b188_name 'D2 another commercial function changed while it runs'
-\set b188_expected '55000 0183: something else in schema commercial changed'
+\set b188_expected '55000 0185: something else in schema commercial changed'
 :tamper
 select set_config('b188.what', 'other', true) as what \gset
 :run_as_owner
 \set ON_ERROR_STOP off
-:run0183
+:run0185
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
@@ -1487,7 +1487,7 @@ reset role;
 drop event trigger b188_while_it_runs;
 drop function public.b188_while_it_runs();
 \else
-\echo '0183 suite: this session is not a superuser, so the event triggers of the three "while it runs" cases are not made'
+\echo '0185 suite: this session is not a superuser, so the event triggers of the three "while it runs" cases are not made'
 select pg_temp.note(:'b188_d', 'D2 ' || what, 'not run: no superuser', 'not run: no superuser') as b188_d
   from (values ('a bill written while it runs'), ('commercial.bills rewritten while it runs'),
                ('another commercial function changed while it runs')) cases(what) \gset
@@ -1499,7 +1499,7 @@ select pg_temp.note(:'b188_d', 'D2 ' || what, 'not run: no superuser', 'not run:
 savepoint apply;
 set local role :"b188_owner";
 \set ON_ERROR_STOP off
-:run0183
+:run0185
 \set ON_ERROR_STOP on
 \set QUIET off
 \if :ERROR
@@ -1507,7 +1507,7 @@ rollback to savepoint apply;
 \endif
 reset role;
 select :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE' || ' | ' || pg_temp.made() as b188_applied \gset
-select pg_temp.note(:'b188_d', 'D3 0183 as written applies on 0159''s bodies', '00000 applied | ' || :'b188_after',
+select pg_temp.note(:'b188_d', 'D3 0185 as written applies on 0159''s bodies', '00000 applied | ' || :'b188_after',
   :'b188_applied') as b188_d \gset
 select pg_temp.note(:'b188_d', 'D3 every bill made before reads the patient, and none was written or rewritten',
   format('%s patient | file %s | stored default {patient}', :b188_bills_all_before, :b188_file_before),
@@ -1518,7 +1518,7 @@ select pg_temp.note(:'b188_d', 'D3 every bill made before reads the patient, and
                                where attrelid = 'commercial.bills'::regclass and attname = 'payer_kind')) as b188_d \gset
 select pg_temp.note(:'b188_d', 'D3 nothing else in schema commercial changed (its tables'' definitions and rows, every '
   || 'other function)', :'b188_rest_before', pg_temp.commercial_rest()) as b188_d \gset
-select pg_temp.note(:'b188_d', 'D3 the bill made and paid before 0183 reads the patient, and its payer is locked',
+select pg_temp.note(:'b188_d', 'D3 the bill made and paid before 0185 reads the patient, and its payer is locked',
   'ok patient | HB409 PAYER_LOCKED',
   pg_temp.reread('d:after', 'd:before') || ' ' || (pg_temp.v('d:after')->'payer'->>'kind') || ' | '
   || pg_temp.set_payer('d:after:set', 12, 'd:after', format('{"kind": "hmo", "hmoId": "%s", "reference": "NHIA/PAY/0012"}', :'b188_hmo')))
@@ -1537,7 +1537,7 @@ declare
   patient_value uuid;
   back integer := 0;
 begin
-  for kept in select * from commercial.bill_payers_before_undo_0183 order by facility_id, bill_id loop
+  for kept in select * from commercial.bill_payers_before_undo_0185 order by facility_id, bill_id loop
     -- The bills and payments show their owner one facility at a time.
     perform set_config('app.facility_id', kept.facility_id::text, true);
     -- A payment under way holds the bill: wait for it, so that the next statement sees it.
@@ -1556,11 +1556,11 @@ begin
       perform commercial.audit('commercial.bill.payer-set', 'success', 'bill', kept.bill_id::text, patient_value,
         jsonb_build_object('from', 'patient', 'to', kept.payer_kind, 'payerFacilityId', kept.payer_facility_id,
           'hmoId', kept.payer_hmo_id, 'by', 'system'), 'hid-billing');
-      delete from commercial.bill_payers_before_undo_0183 copy where copy.bill_id = kept.bill_id;
+      delete from commercial.bill_payers_before_undo_0185 copy where copy.bill_id = kept.bill_id;
       back := back + 1;
     end if;
   end loop;
-  raise notice 'payers: % put back, % left in the copy', back, (select count(*) from commercial.bill_payers_before_undo_0183);
+  raise notice 'payers: % put back, % left in the copy', back, (select count(*) from commercial.bill_payers_before_undo_0185);
 end
 $payers$;
 -- The end of the runbook's put-back.
@@ -1572,7 +1572,7 @@ $b188$ as b188_put_back \gset
 \if :b188_session_super
 select format('P0001 payers: b188_member cannot see bill %s: run this as the owner of schema commercial; nothing changed',
               kept.bill_id) as b188_expected
-  from commercial.bill_payers_before_undo_0183 kept order by kept.facility_id, kept.bill_id limit 1 \gset
+  from commercial.bill_payers_before_undo_0185 kept order by kept.facility_id, kept.bill_id limit 1 \gset
 savepoint as_member;
 create role b188_member in role :"b188_owner";
 set local role b188_member;
@@ -1615,7 +1615,7 @@ select pg_temp.note(:'b188_d', 'D3 the other facility''s bill reads its HMO and 
 savepoint second;
 set local role :"b188_owner";
 \set ON_ERROR_STOP off
-:run0183
+:run0185
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint second;
@@ -1625,7 +1625,7 @@ select pg_temp.outcome('grant execute on function commercial.bill_payer_put(uuid
   as granted \gset
 set local role :"b188_owner";
 \set ON_ERROR_STOP off
-:run0183
+:run0185
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint changed;
@@ -1633,9 +1633,9 @@ select :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE' as b188_changed \g
 rollback to savepoint file_runs;
 insert into pg_temp.b188_outcomes (name, expected, actual)
 select noted->>0, noted->>1, noted->>2 from jsonb_array_elements(:'b188_d'::jsonb) with ordinality listed(noted, n) order by n;
-select pg_temp.check_case('D4 a second run answers already applied', '55000 0183: already applied', :'b188_second');
+select pg_temp.check_case('D4 a second run answers already applied', '55000 0185: already applied', :'b188_second');
 select pg_temp.check_case('D4 a run after the helper is granted to a runtime: not in the reviewed state',
-  '55000 0183: a payer column, constraint or function, or a body as 0183 leaves it, is there, but not all of 0183 (the '
+  '55000 0185: a payer column, constraint or function, or a body as 0185 leaves it, is there, but not all of 0185 (the '
   || 'grants (commercial.bill_payer_put(uuid,jsonb,uuid,boolean))); not in the reviewed state; nothing applied', :'b188_changed');
 select pg_temp.check_case('D the state after the rolled-back runs is the migrated one', :'b188_after', pg_temp.made());
 
@@ -1649,10 +1649,10 @@ begin
   select string_agg(format(E'  %s\n    expected [%s]\n    got      [%s]', name, expected, actual), E'\n' order by seq)
     into failed from pg_temp.b188_outcomes where expected is distinct from actual;
   if failed is not null then
-    raise exception E'0183 billing payer suite: % of % cases failed:\n%',
+    raise exception E'0185 billing payer suite: % of % cases failed:\n%',
       (select count(*) from pg_temp.b188_outcomes where expected is distinct from actual), total, failed;
   end if;
-  raise notice '0183 billing payer suite: all % cases passed', total;
+  raise notice '0185 billing payer suite: all % cases passed', total;
 end
 $report$;
 
@@ -1660,7 +1660,7 @@ rollback;
 
 -- Rolled back, the fixtures and commands still leave dead rows in small tables, past autovacuum's threshold; autovacuum
 -- would then take SHARE UPDATE EXCLUSIVE on them while a later suite runs a migration file as written, whose NOWAIT
--- lock step refuses at once when its transaction already holds strong locks (as the 0181 suite says). So they are
+-- lock step refuses at once when its transaction already holds strong locks (as the 0183 suite says). So they are
 -- vacuumed here, in this session (a role that may not vacuum a table gets a warning and goes on).
 vacuum auth.accounts, auth.account_roles, identity.staff, identity.staff_facility_memberships, identity.organizations,
   identity.facilities, identity.purpose_of_use_codes, identity.patients, ehr.visit_queue, ehr.order_routes, audit.events,

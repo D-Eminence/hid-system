@@ -31,7 +31,7 @@ export interface BillingCall {
   /**
    * A function the call needs that an older schema lacks (a regprocedure signature), looked up first in the same
    * transaction: missing, the call is not made and the answer is 503 BILLING_UNAVAILABLE. POST /commercial/bills with
-   * a payer names 0183's command, so an older bill_create (which ignores keys it does not know) never makes the bill
+   * a payer names 0185's command, so an older bill_create (which ignores keys it does not know) never makes the bill
    * with the payer silently dropped.
    */
   requires?: string;

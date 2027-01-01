@@ -10,7 +10,7 @@ import { AUDIT_REFUSAL_SQL, CommercialService, FUNCTION_PRESENT_SQL, SWITCHED_ON
   from './commercial.service';
 import { noPaystackSecrets, OnlinePaymentService } from './online-payment.service';
 
-// 0183 (billing 2c, the payer; number provisional). Fictional identifiers only.
+// 0185 (billing 2c, the payer; number provisional). Fictional identifiers only.
 const facilityId = '123e4567-e89b-42d3-a456-426614174002';
 const membershipId = '123e4567-e89b-42d3-a456-426614174004';
 const billId = '123e4567-e89b-42d3-a456-426614174051';
@@ -37,7 +37,7 @@ function request(permissions: readonly string[] = DESK, purpose: string | undefi
 }
 
 interface Call { sql: string; values: unknown[] }
-/** A database whose schema has 0183's command (present) or not; every other call answers `answer`. */
+/** A database whose schema has 0185's command (present) or not; every other call answers `answer`. */
 function fakeDatabase(answer: unknown | Error, present = true) {
   const calls: Call[] = [];
   const contexts: DataAccessContext[] = [];
@@ -85,7 +85,7 @@ const hmoPayer = { kind: 'hmo', hmoId, reference: 'NHIA/PAY/0001' };
 const bill = { id: billId, version: 4, payer: { kind: 'hmo', facility: null,
   hmo: { id: hmoId, name: 'Fictional Care HMO', reference: 'NHIA/PAY/0001' } } };
 
-describe('0183 the payer of a bill', () => {
+describe('0185 the payer of a bill', () => {
   it('is set at POST /commercial/bills/:billId/payer, with no guard of its own (billing checks its codes)', () => {
     const handler = CommercialController.prototype.setPayer;
     expect(Reflect.getMetadata(PATH_METADATA, handler)).toBe('bills/:billId/payer');
@@ -160,7 +160,7 @@ describe('0183 the payer of a bill', () => {
       'VALIDATION_FAILED', { field: 'payer' }]);
   });
 
-  it('answers 503 BILLING_UNAVAILABLE on a schema without 0183 (no payer command), audited as nothing', async () => {
+  it('answers 503 BILLING_UNAVAILABLE on a schema without 0185 (no payer command), audited as nothing', async () => {
     const { controller: routes, calls } = controller(databaseError('42883',
       'function commercial.bill_payer_set(uuid, jsonb, bigint, text, text) does not exist'));
     const problem = await problemOf(routes.setPayer(request(), billId, { kind: 'patient' }, key));
@@ -172,7 +172,7 @@ describe('0183 the payer of a bill', () => {
     const body = { source: 'lab', patient: { anonymous: true, name: 'Walk-in' },
       lines: [{ catalogueItemId: itemId, quantity: 1 }], purpose: 'healthcare-operations' };
 
-    it('passes the payer to bill_create, after checking in the same transaction that the schema has 0183', async () => {
+    it('passes the payer to bill_create, after checking in the same transaction that the schema has 0185', async () => {
       const { controller: routes, calls } = controller({ bill, merged: false });
       await expect(routes.createBill(request(), { ...body, payer: hmoPayer }, key))
         .resolves.toEqual({ ...bill, merged: false });
@@ -182,7 +182,7 @@ describe('0183 the payer of a bill', () => {
       expect((calls[2]?.values[0] as Record<string, unknown>).payer).toEqual(hmoPayer);
     });
 
-    it('on a schema without 0183, makes no bill: 503 BILLING_UNAVAILABLE, so the payer is never dropped', async () => {
+    it('on a schema without 0185, makes no bill: 503 BILLING_UNAVAILABLE, so the payer is never dropped', async () => {
       const { controller: routes, calls } = controller({ bill, merged: false }, false);
       const problem = await problemOf(routes.createBill(request(), { ...body, payer: hmoPayer }, key));
       expect([problem.getStatus(), problem.code]).toEqual([503, 'BILLING_UNAVAILABLE']);
