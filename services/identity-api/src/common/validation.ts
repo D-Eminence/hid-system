@@ -1,4 +1,4 @@
-import { Injectable, type PipeTransform } from '@nestjs/common';
+import { type ArgumentMetadata, Injectable, type PipeTransform, ValidationPipe } from '@nestjs/common';
 import { ValidateIf, type ValidationOptions } from 'class-validator';
 import { DomainProblem } from './problem';
 
@@ -8,6 +8,20 @@ import { DomainProblem } from './problem';
  */
 export function IsOptionalButNotNull(options?: ValidationOptions): PropertyDecorator {
   return ValidateIf((_object: object, value: unknown) => value !== undefined, options);
+}
+
+/** The global validation pipe (main.ts). The check of an e-mail address throws on half of an emoji: that is no address. */
+export class RequestFieldsPipe extends ValidationPipe {
+  override async transform(value: unknown, metadata: ArgumentMetadata): Promise<unknown> {
+    try {
+      return await super.transform(value, metadata);
+    } catch (error) {
+      if (error instanceof URIError) {
+        throw new DomainProblem(400, 'VALIDATION_FAILED', 'One or more request fields are invalid.');
+      }
+      throw error;
+    }
+  }
 }
 
 /**

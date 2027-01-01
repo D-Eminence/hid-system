@@ -17,6 +17,7 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
+import { IsCalendarDay } from '../../common/broken-requests';
 import { IsOptionalButNotNull } from '../../common/validation';
 import { AllergyAcknowledgementDto } from '../allergies/allergies.dto';
 
@@ -434,11 +435,11 @@ export class CreatePrescriptionDto {
   instructions!: string;
 
   @IsOptionalButNotNull()
-  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  @IsCalendarDay()
   startsOn?: string;
 
   @IsOptionalButNotNull()
-  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  @IsCalendarDay()
   endsOn?: string;
 
   @IsEnum(OrderStatus)
@@ -577,7 +578,7 @@ export class UpdatePrescriptionDto extends OptionalReasonVersionedUpdateDto {
   instructions?: string;
 
   @IsOptionalButNotNull()
-  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  @IsCalendarDay()
   endsOn?: string;
 
   /**

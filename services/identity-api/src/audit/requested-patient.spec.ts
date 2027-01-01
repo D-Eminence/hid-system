@@ -50,6 +50,16 @@ describe('AuditService.record: a patient id that is no patient', () => {
       expect(rows).toEqual([]);
     });
 
+  it('is saved whatever its texts hold, with the sign for an unreadable character', async () => {
+    const query = jest.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+    await new AuditService({ query } as never).record({ ...event(), purposeOfUse: 'a\0b', reason: 'why\0',
+      details: { asked: 'c\0d', half: '\ud83d' } });
+    const values = query.mock.calls[0]![1] as unknown[];
+    expect(values).toContain('a\ufffdb');
+    expect(values).toContain('why\ufffd');
+    expect(values).toContain('{"asked":"c\ufffdd","half":"\ufffd"}');
+  });
+
   it('refuses the request when the second row fails too', async () => {
     const query = jest.fn().mockRejectedValue(Object.assign(new Error('driver text'), noPatient));
     await expect(new AuditService({ query } as never).record(event(unknownPatient))).rejects.toBeInstanceOf(ServiceUnavailableException);

@@ -17676,3 +17676,50 @@ region), `NOT_FOUND` (no such bucket or object), `AWS_ACCESS_DENIED`, `AWS_THROT
 `TIMEOUT`, `INVALID_REPORT`, `UPSTREAM_UNAVAILABLE`. The task role has no `s3:ListBucket` on the bucket, so S3
 answers a missing `reports/latest.json` with 403: before the first report is saved, as before the grant is applied,
 the reason is `AWS_ACCESS_DENIED`, not `NOT_FOUND`.
+
+## BROKEN-1. Requests that are broken in themselves, and a service that does not start (no migration)
+
+identity-api, ehr-api, lab-api, outreach-api, pharmacy-api and ocr-api answer these with a 4xx. Most of them were a
+`500 INTERNAL_ERROR` or a 503 before, and counted as a fault of the service (`hid.server_problem`). A request that a
+route can use is never refused by these rules.
+
+| Request | Answer |
+| --- | --- |
+| A body with lists or objects more than 500 deep inside each other | 400 `BAD_REQUEST` "This request can't be read." |
+| A body that says it is packed (`Content-Encoding`) and isn't, or is cut off | the same |
+| A browser on a website that is not in `CORS_ORIGINS`, also when it only asks first (`OPTIONS`) | 403 `ORIGIN_DENIED` "Request origin is not allowed", without the headers that would let that website read it |
+| A text that PostgreSQL can't store and the database therefore refused: one with a zero character, or JSON with half of an emoji | 400 `VALIDATION_FAILED` "One or more request fields are invalid.", without `errors` |
+| identity-api: half of an emoji in an e-mail address | the same |
+| A day that doesn't exist (2026-02-30, or any day of the year 0000) in: `GET ehr/appointments` and `GET identity/appointment-call-list` (`day`), a prescription's `startsOn` and `endsOn`, and `date` of `GET commercial/bills`, `commercial/bills/summary` and `commercial/shifts` | 400 `VALIDATION_FAILED`, as for a day in another form |
+| `GET ocr/quality/summary`: the same in `from` and `to`, and a `to` after 9999-12-26 | 400 `OCR_QUALITY_RANGE_INVALID` |
+
+The first three are answered before the sign-in is looked at and before anything is written. The fourth is answered at
+the end of a transaction, which is taken back. A route that removes zero characters, or has an answer of its own for
+them or for a day that doesn't exist, keeps it, as its section says. Where a list of events is saved one by one, only the
+event that can't be stored is left out, as before.
+
+Only a text that came with the request refuses it. In a text of our own the sign U+FFFD takes the place of each character that
+the database can't store, and it is saved: in every audit row that identity-api, ehr-api, lab-api and ocr-api write (the
+purpose, the reason, the details), in an answer of the record chat, and in the text read from a document.
+
+A refused website is named in the log once (`{"event":"hid.origin_denied","origin":"https://..."}`), and no more than 20 of them by
+each task. It isn't counted, so the alarm doesn't ring when an address of ours is missing in `CORS_ORIGINS`: open each website
+once after a change of that setting.
+
+A sender that goes away in the middle of a body gets no answer, as before, and is no longer counted. Unchanged: a body
+that is not JSON (400 `BAD_REQUEST`), one that is too large (413 `PAYLOAD_TOO_LARGE`), an unknown packing or character
+set (415 `UNSUPPORTED_MEDIA_TYPE`).
+
+A service that refuses to start because of a setting (in Identity also because of a function, a table or a grant that a
+setting needs) says which one, in one line on stderr before it stops:
+
+```json
+{"event":"hid.start_refused","reason":"Invalid Identity service configuration: CORS_ORIGINS: ..."}
+```
+
+The reason names settings, functions and tables, and never holds an address, a password or a key. An address that can't
+be read, such as a `DATABASE_URL` with an unescaped `#` in its password, is named too. Any other error at the start stays
+as it was: its type only, because its text can hold anything. The process still ends with exit code 1.
+
+The two files behind this (`src/common/broken-requests.ts` and `start-refusal.ts`) and their test are the same in all six
+services; a test in each holds them to one digest.

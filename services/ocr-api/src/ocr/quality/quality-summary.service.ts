@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import type { QueryResultRow } from 'pg';
 import { AuditService } from '../../audit/audit.service';
+import { isCalendarDay } from '../../common/broken-requests';
 import { DomainProblem } from '../../common/problem';
 import type { DataAccessContext, HidRequest } from '../../common/request-context';
 import { DatabaseService } from '../../database/database.service';
@@ -197,11 +198,14 @@ const DAY_MS = 86_400_000;
 function range(from: string | undefined, to: string | undefined, now: Date): { from: string; to: string } {
   const today = now.toISOString().slice(0, 10);
   const end = to ?? today;
+  // Before the day is counted with: one that doesn't exist can't be. The last week of the year 9999 ends after it.
+  if (!isCalendarDay(end) || end > '9999-12-26') {
+    throw new DomainProblem(400, 'OCR_QUALITY_RANGE_INVALID', 'from and to must be real dates (YYYY-MM-DD)');
+  }
   const start = from ?? new Date(Date.parse(`${end}T00:00:00Z`) - 27 * DAY_MS).toISOString().slice(0, 10);
   const startMs = Date.parse(`${start}T00:00:00Z`);
   const endMs = Date.parse(`${end}T00:00:00Z`);
-  if (!Number.isFinite(startMs) || !Number.isFinite(endMs)
-    || new Date(startMs).toISOString().slice(0, 10) !== start || new Date(endMs).toISOString().slice(0, 10) !== end) {
+  if (!isCalendarDay(start)) {
     throw new DomainProblem(400, 'OCR_QUALITY_RANGE_INVALID', 'from and to must be real dates (YYYY-MM-DD)');
   }
   if (endMs < startMs || (endMs - startMs) / DAY_MS + 1 > MAX_RANGE_DAYS) {

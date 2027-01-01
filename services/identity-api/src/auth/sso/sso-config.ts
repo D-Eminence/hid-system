@@ -305,7 +305,7 @@ function parseClient(entry: unknown, index: number, credentials: Record<string, 
   if (hostName(host).split('.')[0] === 'admin') return `${where}.host is the administration host, never a client (ADR-038)`;
   if (rules.issuerHost && hostAndPort(new URL(`https://${host}`)) === rules.issuerHost) return `${where}.host is the sign-in site itself`;
   const origin = `https://${host}`;
-  if (!rules.corsOrigins.has(origin)) return `${where}.host is not a known product host: ${origin} is not one of CORS_ORIGINS`;
+  if (!rules.corsOrigins.has(origin)) return `${where}.host is not a known product host: its address is not one of CORS_ORIGINS`;
   const siteIssue = siteProblem(id, kind, host);
   if (siteIssue) return `${where}.host ${siteIssue}`;
   const staffSiteIssue = kind === 'staff' ? staffSiteProblem(id, origin, rules.production) : undefined;

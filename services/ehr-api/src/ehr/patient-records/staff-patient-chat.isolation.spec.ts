@@ -127,6 +127,15 @@ function setup() {
 }
 const savedExchanges = (calls: { sql: string; params: unknown[] }[]) => calls.filter(c => c.sql.includes('insert into ehr.staff_chat_messages'));
 
+describe('an answer of the model that the database can\'t store', () => {
+  it('is saved with the sign for an unreadable character: the person who asked did nothing wrong', async () => {
+    const s = setup();
+    s.claude.answer.mockResolvedValue('Recorded\0 item \ud83d [1].');
+    expect((await s.ask('Summarise this patient')).status).toBe('ready');
+    expect(s.stored[0]!.reply).toMatchObject({ answer: 'Recorded\ufffd item \ufffd [1].' });
+  });
+});
+
 describe('C1: a chat for patient A cannot reach patient B through the question', () => {
   it.each(['summary', 'search'])('keeps every read, Lab, Identity and model call on A (%s plan)', async recordIntent => {
     const s = setup();

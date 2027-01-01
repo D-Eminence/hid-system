@@ -4,6 +4,7 @@ import { getEnvironment } from '../config/environment';
 import { DomainProblem } from '../common/problem';
 import { DatabaseService } from '../database/database.service';
 import { databaseMessage, isDatabaseError } from '../patient-safety/database-error';
+import { StartRefused } from '../common/start-refusal';
 
 /**
  * SX-6 (0173): change your own password while signed in (POST
@@ -223,7 +224,7 @@ export class StaffProfileChangeStartupCheck implements OnModuleInit {
         // No SQL diagnostics or identifiers may enter service logs.
         this.logger.warn({ event: 'auth.own_profile.startup_check_unavailable', attempt });
         if (attempt >= OWN_PROFILE_STARTUP_ATTEMPTS) {
-          throw new Error('STAFF_PASSWORD_CHANGE_ENABLED or STAFF_NAME_CHANGE_ENABLED is true, but whether 0173\'s '
+          throw new StartRefused('STAFF_PASSWORD_CHANGE_ENABLED or STAFF_NAME_CHANGE_ENABLED is true, but whether 0173\'s '
             + `functions are there could not be read after ${OWN_PROFILE_STARTUP_ATTEMPTS} attempts: Identity does not `
             + 'start without that answer');
         }
@@ -231,11 +232,11 @@ export class StaffProfileChangeStartupCheck implements OnModuleInit {
       }
     }
     if (password && row.can_change_password !== true) {
-      throw new Error(`STAFF_PASSWORD_CHANGE_ENABLED is true, but the Identity runtime cannot execute `
+      throw new StartRefused(`STAFF_PASSWORD_CHANGE_ENABLED is true, but the Identity runtime cannot execute `
         + `${CHANGE_OWN_PASSWORD_FUNCTION}: apply migration 0173 and its grants, or set STAFF_PASSWORD_CHANGE_ENABLED=false`);
     }
     if (name && (row.can_change_name !== true || row.can_read_version !== true)) {
-      throw new Error(`STAFF_NAME_CHANGE_ENABLED is true, but the Identity runtime cannot execute `
+      throw new StartRefused(`STAFF_NAME_CHANGE_ENABLED is true, but the Identity runtime cannot execute `
         + `${CHANGE_OWN_DISPLAY_NAME_FUNCTION} and ${OWN_PROFILE_VERSION_FUNCTION}: apply migration 0173 and its `
         + 'grants, or set STAFF_NAME_CHANGE_ENABLED=false');
     }
