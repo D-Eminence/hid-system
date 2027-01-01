@@ -949,7 +949,7 @@ test('0181\'s two busy refusals, read from the file, are ones the dry run retrie
 
 // 0187 (a repeated lab test isn't charged twice; number provisional, so the file is found by its name's ending): the
 // bill events' ACCESS EXCLUSIVE and the SHARE ROW EXCLUSIVE of its three triggers' tables are taken first, each NOWAIT,
-// and both of its refusals are retried. Its undo is three statements, which its suite runs and the runbook repeats.
+// and both of its refusals are retried. Its undo is one trigger, which its suite drops and the runbook repeats.
 test('0187\'s two busy refusals, read from the file, are retried, and its locks come first', async () => {
   const directory = path.join(scripts, '..', 'database', 'migrations');
   const [file, ...others] = (await readdir(directory)).filter(name => /^\d{4}_billing_repeat_tests\.sql$/.test(name));
@@ -978,11 +978,10 @@ test('0187\'s two busy refusals, read from the file, are retried, and its locks 
     assert.ok(locked > 0 && locked < code.indexOf(later), `after the locks: ${later}`);
   }
   // The undo the header names is the one the suite runs.
-  const undo = ['drop trigger zy_billing_repeat_test on lab.work_items;', 'drop trigger zy_billing_repeat_goes_first on lab.specimens;',
-    'drop trigger zy_billing_repeat_billed_once on commercial.bill_lines;'];
+  const undo = ['set local lock_timeout = \'5s\';', 'drop trigger zy_billing_repeat_test on lab.work_items;'];
   assert.ok(sql.includes(`-- UNDO, by hand, in one transaction:\n${undo.map((line) => `--   ${line}\n`).join('')}`));
   assert.ok((await readFile(path.join(directory, '..', 'tests', 'billing-repeat-tests.integration.sql'), 'utf8'))
-    .includes(undo.map((line) => `  ${line}\n`).join('')));
+    .includes(`\n${undo.join('\n')}\n`));
   assert.ok((await readFile(path.join(directory, '..', '..', '..', '..', 'docs', 'MIGRATION_RUNBOOK.md'), 'utf8'))
     .includes(`begin;\n${undo.join('\n')}\ncommit;`));
 });

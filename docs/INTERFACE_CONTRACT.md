@@ -16376,35 +16376,38 @@ result. Such a test takes a new request and so a new lab work item, and each wor
   work item's shows none.
 - **What staff must know.** Once a test was ordered again after a rejection or a withdrawal, the first charge is the
   repeat's charge. Taking it off, giving its money back "for the rejected test" or cancelling its bill makes the repeat
-  free, or owed again. So: no refund for a rejected sample while the test is to be done again.
+  free, or owed again. So: no refund for a rejected sample while the test is to be done again. And when that second
+  request is cancelled before its sample is taken and the test is ordered a third time, the third one is charged, while
+  the charge stays with the cancelled one: staff take one of the two off.
 - **Pay-before.** The new sample waits as the first one did, for whatever is still due on the bill the charge stands on
   (its other charges too). An emergency never waits: when the sample is taken and the visit in which the test came again
-  (the one open now, else one closed today) has triage 1 or 2, given before or after the order, or that visit's own bill
-  is deferred, the earlier bill is deferred too (`deferredReason` `emergency`, note "Test done again in an
-  emergency") and stays due. The other way round, a repeat whose charge stands on a bill that was deferred then goes
+  (the one open at the order, else one closed that day) had triage 1 or 2 at the order or has it now, or that visit's own
+  bill is deferred, the earlier bill is deferred too and stays due. The bill then answers `deferred` with `reason`
+  `emergency`, `by` null and `at`; no route answers the note "Test done again in an emergency". The other way round, a repeat whose charge stands on a bill that was deferred then goes
   ahead, as everything on that bill does.
 - **Billed once.** The first work item can't be billed by hand after its charge went over: 409
   `WORK_ITEM_ALREADY_BILLED`, as while it had it.
 - **Which charge.** The oldest live lab line of this patient at this laboratory, not older than 90 days, on a bill that
-  is not void, whose work item has the same national code (the work items' own codes, whatever the price list says now;
-  so a test billed by hand counts too); an own test's for an own test, and one of the same referring facility for a
-  referred test. Its work item gave no result: a sample was rejected or a result withdrawn, no other result of it was
+  is not void, whose work item has the same national code (the code it was ordered with, whatever the price list says
+  now; so a test billed by hand counts too); an own test's for an own test, and one of the same referring facility for a
+  referred test, also when that first referral has ended and its work item can't be opened any more. Its work item gave no result: a sample was rejected or a result withdrawn, no other result of it was
   released, and no sample of it is waited for, taken or received (but one whose every test was withdrawn).
 - **Not taken over,** so charged as before: a test ordered again after its result, a cancelled request (nobody did it
   twice), a line that staff took off, a test of a void bill, a charge older than 90 days, a line that belongs to no
-  work item, a repeat that came before the sample was rejected or the result withdrawn. Two cases are charged twice
+  work item, a repeat that came before the sample was rejected or the result withdrawn. Two more cases are charged twice
   although no result came, and staff take one charge off: a referral that was closed as "wrong patient" or "can't be
-  done" while its sample was only received, and a patient whose records were joined in between. An item without a national code is never charged by
-  itself, nor is its repeat.
+  done" while its sample was only received (nobody rejected it, and no result was withdrawn), and a patient whose records
+  were joined in between. An item without a national code is never charged by itself, nor is its repeat.
 - **A referred test marked other than routine** never waits for payment (0186): when the bill its charge stands on is
   its own and still owed, that bill is deferred, as a new one would be.
 - **History and audit.** The bill's history has a new kind, `test-repeated`, with `lineId`, `fromWorkItemId`,
-  `workItemId`, `why` (`sample-rejected` or `result-withdrawn`) and `visitId` (the visit, or null), and the audit trail
-  one row of the system, `commercial.bill.test-repeated`, with the same but the visit.
+  `workItemId`, `why` (`sample-rejected` or `result-withdrawn`), `visitId` (the visit, or null) and `emergency` (whether
+  that visit had triage 1 or 2 then), and the audit trail one row of the system, `commercial.bill.test-repeated`, with the
+  same but the last two.
 - **Services.** No route, shape, code, grant or service changes: a trigger on `lab.work_items` and one on
   `lab.specimens`, each just before 0162's, one on `commercial.bill_lines`, and six functions no service may call. No
   function of 0159 to 0186 is replaced. It needs 0186.
-Tests: `services/ehr-api/database/tests/billing-repeat-tests.integration.sql` (98 cases) and
+Tests: `services/ehr-api/database/tests/billing-repeat-tests.integration.sql` (106 cases) and
 `services/ehr-api/scripts/dry-run-attempts.test.mjs` (its busy refusals, its locks and its undo).
 
 **A refund that also closes the sale (ehr-api; no migration).** `POST .../bills/:billId/payments/:paymentId/void` takes

@@ -27,10 +27,10 @@ create extension dblink with schema public;
 begin;
 set local timezone = 'UTC';
 select pg_get_userbyid(relowner) as b187_owner from pg_class where oid = 'commercial.bills'::regclass \gset
--- Taken back as the file's header says, and the functions dropped too, so that the file can run again.
+-- Everything of the file taken away, so that it can run again (its own undo is one trigger, see E2).
 create function pg_temp.take_back() returns void language plpgsql as $f$
 begin
-  drop trigger zy_billing_repeat_test on lab.work_items;
+  drop trigger if exists zy_billing_repeat_test on lab.work_items;
   drop trigger zy_billing_repeat_goes_first on lab.specimens;
   drop trigger zy_billing_repeat_billed_once on commercial.bill_lines;
   drop function commercial.hook_lab_repeat_test();
@@ -259,7 +259,7 @@ end
 $f$;
 -- The samples of work item n, one letter each in order: w waited for, t taken, r received, x rejected, c cancelled,
 -- e entered in error; and the tests' results: "2:released" is the result of the second sample, "1:withdrawn",
--- "1:entered", "1:corrected" (a newer version than the released one waits), "1:withdrawn-later" (released in version 2,
+-- "1:entered", "1:started", "1:failed", "1:cancelled" (a run with no result), "1:corrected" (a newer version than the released one waits), "1:withdrawn-later" (released in version 2,
 -- withdrawn in version 1).
 create function pg_temp.lab(n integer, samples text, variadic results text[] default array[]::text[]) returns void
 language plpgsql as $f$
@@ -305,7 +305,10 @@ begin
     values (pg_temp.u(16, base), pg_temp.u(13, n), pg_temp.u(14, n * 10 + i), pg_temp.u(15, base), item.patient_id, item.facility_id,
       item.accepted_by, item.accepted_by_membership_id, now(), 'billing-repeat-execution-' || base, repeat('e', 64),
       'billing-repeat-execution-' || base);
-    continue when wanted ~ ':started$';
+    if wanted ~ ':(failed|cancelled)$' then
+      update lab.test_executions set status = split_part(wanted, ':', 2) where id = pg_temp.u(16, base);
+    end if;
+    continue when wanted ~ ':(started|failed|cancelled)$';
     insert into lab.results (id, execution_id, patient_id, facility_id, current_version, created_by, created_by_membership_id)
     values (pg_temp.u(17, base), pg_temp.u(16, base), item.patient_id, item.facility_id, versions, item.accepted_by,
       item.accepted_by_membership_id);
@@ -458,6 +461,9 @@ select pg_temp.check_case('B27 one rejected and another taken: two', 'ok ok: 1>5
 select pg_temp.check_case('B28 a released result whose sample was entered in error later: two', 'ok ok: 1>601 unpaid 1500 | 2>602 unpaid 1500', pg_temp.again(60, 'xe', '2:released'));
 select pg_temp.check_case('B29 a test started on a sample that was rejected after all: one', 'ok ok: 1>612 unpaid 1500', pg_temp.again(61, 'x', '1:started'));
 select pg_temp.check_case('B30 withdrawn, and a test was started on another sample before that one was rejected: one', 'ok ok: 1>652 unpaid 1500', pg_temp.again(65, 'rx', '1:withdrawn', '2:started'));
+select pg_temp.check_case('B31 withdrawn, and a run of the other test on that sample failed: one', 'ok ok: 1>662 unpaid 1500', pg_temp.again(66, 'r', '1:withdrawn', '1:failed'));
+select pg_temp.check_case('B32 or was cancelled: one', 'ok ok: 1>672 unpaid 1500', pg_temp.again(67, 'r', '1:withdrawn', '1:cancelled'));
+select pg_temp.check_case('B33 a failed run is not a result, and its sample is still there: two', 'ok ok: 1>681 unpaid 1500 | 2>682 unpaid 1500', pg_temp.again(68, 'r', '1:failed'));
 
 -- C. What stays with the charge.
 select pg_temp.work(211, 21), pg_temp.lab(211, 'x') \g /dev/null
@@ -469,7 +475,7 @@ select pg_temp.check_case('C1 a paid test: no second charge, still paid, the sam
   || (pg_temp.version_of(212) > :before_version));
 select pg_temp.check_case('C2 and its new sample may be taken where payment comes first', 'may be taken', pg_temp.gate(212));
 select pg_temp.check_case('C3 the bill''s history says it, by the system, with why',
-  format('test-repeated by nobody {"why": "sample-rejected", "lineId": "%s", "visitId": null, "workItemId": "%s", "fromWorkItemId": "%s"}',
+  format('test-repeated by nobody {"why": "sample-rejected", "lineId": "%s", "visitId": null, "emergency": false, "workItemId": "%s", "fromWorkItemId": "%s"}',
     :'first_line', pg_temp.u(11, 212), pg_temp.u(11, 211)),
   (select format('%s by %s %s', kind, coalesce(membership_id::text, 'nobody'), details) from commercial.bill_events
     where bill_id = pg_temp.bill_of(212) order by created_at desc, id desc limit 1));
@@ -635,6 +641,12 @@ select pg_temp.ehr('defer86', 12, format('select commercial.bill_defer(%L, %L, n
        (select row_version + 1 from commercial.bills where id = :'b187_visit_bill'), pg_temp.k('void86'))) as b187_void86 \gset
 select pg_temp.check_case('F14 the visit''s bill was deferred and then cancelled: that says nothing any more, it waits',
   'ok ok PAYMENT_REQUIRED, unpaid 1500', :'b187_void86' || ' ' || pg_temp.take(863));
+select pg_temp.work(871, 87), pg_temp.lab(871, 'x'), pg_temp.visit(87, 1, 1), pg_temp.work(872, 87) \g /dev/null
+select pg_temp.as_member(12, 'healthcare-operations') \g /dev/null
+update ehr.visit_queue set triage_level = 3 where id = pg_temp.u(7, 871);
+select pg_temp.check_case('F15 triage 1 at the order, 3 before the sample: it goes ahead, as a first test that triage deferred does',
+  'taken, deferred 1500, Test done again in an emergency | true', pg_temp.take(872) || ' | ' || (select details->>'emergency'
+    from commercial.bill_events where bill_id = pg_temp.bill_of(872) and kind = 'test-repeated'));
 
 -- G. Billed once.
 create function pg_temp.by_hand(label text, work_no integer, item text) returns text language sql as $f$
@@ -660,6 +672,44 @@ select pg_temp.ehr('off84', 12, format('select commercial.bill_line_cancel(%L, %
   'Sample was rejected', pg_temp.version_of(841), pg_temp.k('off84'))) as b187_off84 \gset
 select pg_temp.check_case('G4 a charge that staff took off, with no repeat: may be billed by hand again, as before', 'ok ok',
   :'b187_off84' || ' ' || pg_temp.by_hand('g6', 841, 'a'));
+
+-- H. Referred again after the first referral has ended: its work item can't be read any more, its charge still goes over.
+-- Ended as the laboratory's or the referrer's command writes it, its access over since yesterday.
+create function pg_temp.end_route(n integer, ending text) returns void language plpgsql as $f$
+begin
+  perform set_config('session_replication_role', 'replica', true);
+  update ehr.order_routes set state = case when ending is null then state else 'cancelled' end, ended_kind = ending,
+    ended_at = case when ending is not null then now() - interval '8 days' end, created_at = now() - interval '33 days',
+    respond_by = now() - interval '26 days', accepted_at = now() - interval '32 days',
+    writes_end_at = now() - interval '12 days', access_ends_at = now() - interval '1 day' where id = pg_temp.u(10, n);
+  perform set_config('session_replication_role', 'origin', true);
+end
+$f$;
+create function pg_temp.sees(n integer) returns text language plpgsql as $f$
+declare
+  answer text;
+begin
+  perform pg_temp.as_member(14, 'direct-care');
+  set local role hid_lab_runtime;
+  answer := (select count(*) from lab.work_items where id = pg_temp.u(11, n))::text;
+  reset role;
+  return answer;
+end
+$f$;
+select pg_temp.work(881, 88, 'LAB-RPA', 'routine', 'R'), pg_temp.lab(881, 'x') \g /dev/null
+select pg_temp.pay(881, '{"method":"cash","amountKobo":150000}'), pg_temp.end_route(881, 'receiving_unable') \g /dev/null
+select pg_temp.check_case('H1 the laboratory could not do it (sample rejected), a week ago: one charge, still paid', '0 ok 1>882 paid 0',
+  pg_temp.sees(881) || ' ' || pg_temp.work(882, 88, 'LAB-RPA', 'routine', 'R') || ' ' || pg_temp.charges(88));
+select pg_temp.work(891, 89, 'LAB-RPA', 'routine', 'R'), pg_temp.lab(891, 'x'), pg_temp.end_route(891, null) \g /dev/null
+select pg_temp.check_case('H2 accepted a month ago and never closed: one', '0 ok 1>892 unpaid 1500',
+  pg_temp.sees(891) || ' ' || pg_temp.work(892, 89, 'LAB-RPA', 'routine', 'R') || ' ' || pg_temp.charges(89));
+select pg_temp.work(901, 90, 'LAB-RPA', 'routine', 'R'), pg_temp.lab(901, 'r', '1:withdrawn'), pg_temp.end_route(901, 'wrong_patient') \g /dev/null
+select pg_temp.check_case('H3 its result was withdrawn and it was closed as another patient''s: one', '0 ok 1>902 unpaid 1500',
+  pg_temp.sees(901) || ' ' || pg_temp.work(902, 90, 'LAB-RPA', 'routine', 'R') || ' ' || pg_temp.charges(90));
+select pg_temp.work(911, 91, 'LAB-RPA', 'routine', 'R'), pg_temp.lab(911, 'x'), pg_temp.end_route(911, 'receiving_unable') \g /dev/null
+select pg_temp.check_case('H4 another test, or another hospital, or the laboratory''s own: each is charged', 'ok ok ok 1>911 unpaid 1500 | 2>912 unpaid 900 | 3>913 unpaid 1500 | 4>914 unpaid 1500',
+  pg_temp.work(912, 91, 'LAB-RPB', 'routine', 'R') || ' ' || pg_temp.work(913, 91, 'LAB-RPA', 'routine', 'S') || ' ' || pg_temp.work(914, 91)
+  || ' ' || pg_temp.charges(91));
 
 -- D. Where the charge stays.
 select pg_temp.work(331, 33), pg_temp.lab(331, 'x'), pg_temp.work(332, 33, 'LAB-RPB') \g /dev/null
@@ -808,11 +858,19 @@ set local role hid_ehr_runtime;
 \set QUIET off
 rollback to savepoint b187_file;
 select split_part(:'LAST_ERROR_SQLSTATE', ' ', 1) as b187_applier \gset
--- Taken back: as before this file. Then applied again, and its kind of event is there once.
-select pg_temp.take_back() \g /dev/null
-select pg_temp.work(471, 47), pg_temp.lab(471, 'x'), pg_temp.work(472, 47) \g /dev/null
-select pg_temp.charges(47) as b187_without \gset
+-- Taken back as its header says: every repeat is charged, and what went over before stays as it is. Then applied again,
+-- and its kind of event is there once.
+select pg_temp.work(921, 92), pg_temp.lab(921, 'x'), pg_temp.visit(92, 1, 1), pg_temp.work(922, 92) \g /dev/null
 set constraints all immediate;
+savepoint b187_undo;
+set local role :"b187_owner";
+set local lock_timeout = '5s';
+drop trigger zy_billing_repeat_test on lab.work_items;
+reset role;
+select pg_temp.work(471, 47), pg_temp.lab(471, 'x'), pg_temp.work(472, 47) \g /dev/null
+select pg_temp.charges(47) || ', ' || pg_temp.take(922) || ', ' || pg_temp.by_hand('e2', 921, 'a') as b187_without \gset
+rollback to savepoint b187_undo;
+select pg_temp.take_back() \g /dev/null
 savepoint b187_file;
 set local role :"b187_owner";
 \set ON_ERROR_STOP off
@@ -823,7 +881,8 @@ select :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE' as b187_anew \gset
 reset role;
 select pg_temp.work(481, 48), pg_temp.lab(481, 'x'), pg_temp.work(482, 48) \g /dev/null
 select pg_temp.check_case('E1 run again: refused', '55000 0187: already applied', :'b187_again');
-select pg_temp.check_case('E2 taken back as its header says: two charges, as before', '1>471 unpaid 1500 | 2>472 unpaid 1500', :'b187_without');
+select pg_temp.check_case('E2 taken back as its header says: two charges, as before; an emergency''s repeat of before goes ahead, and its first test isn''t billed again',
+  '1>471 unpaid 1500 | 2>472 unpaid 1500, taken, deferred 1500, Test done again in an emergency, HB409 WORK_ITEM_ALREADY_BILLED', :'b187_without');
 select pg_temp.check_case('E3 and applied again: one', '00000 applied | 1>482 unpaid 1500 | 1',
   :'b187_anew' || ' | ' || pg_temp.charges(48) || ' | ' || (select (length(definition) - length(replace(definition, 'test-repeated', ''))) / 13
     from (select pg_get_constraintdef(oid) as definition from pg_constraint

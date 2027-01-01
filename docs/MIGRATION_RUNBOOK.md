@@ -1162,8 +1162,8 @@ another medicine's does not release it); on a bill the patient or the referring 
 - A test that is sent again because the sample was lost or could not be used is the same test, and must not cost a second
   time. From 0187 on, when the laboratory rejected the sample or withdrew the result, the first charge becomes the
   charge of the test that is sent again and there is no second one: take nothing off, and give no money back for the
-  rejected one. Only when two charges are there (the test was sent again before the rejection was written down, or the
-  sample was lost and never rejected) have one of them taken off.
+  rejected one. Only when two charges are there (the test was sent again before the rejection was written down, the
+  sample was lost and never rejected, or a second request was cancelled and a third one sent) have one of them taken off.
 - The payer stays when the last test it referred is taken off a bill that has other lines. A billing officer, the front
   desk, a cashier, a pharmacist or the lab can then set it back to the patient while nothing is paid; an administrator
   cannot. Whether this should happen by itself is an open question for the owner.
@@ -1273,8 +1273,8 @@ new bill, a payment); it can be sent again. No `runtime-grants.sql` change and n
 
 0187 (number provisional) goes after 0186, whose hook it stands in front of. It adds three triggers (on
 `lab.work_items`, `lab.specimens` and `commercial.bill_lines`), six functions that no service may call and one kind of
-bill event (`test-repeated`). It replaces no function and changes no row, grant, policy, permission or service, so `runtime-grants.sql` has no 0187 block, no role bootstrap is needed and the services'
-images stay as they are.
+bill event (`test-repeated`). It replaces no function and changes no row, grant, policy, permission or service, so
+`runtime-grants.sql` has no 0187 block, no role bootstrap is needed and the services' images stay as they are.
 
 **The release.**
 - The locks, taken first, NOWAIT: ACCESS EXCLUSIVE on `commercial.bill_events` (the list of kinds is written again
@@ -1295,15 +1295,16 @@ images stay as they are.
 
 ```sql
 begin;
+set local lock_timeout = '5s';
 drop trigger zy_billing_repeat_test on lab.work_items;
-drop trigger zy_billing_repeat_goes_first on lab.specimens;
-drop trigger zy_billing_repeat_billed_once on commercial.bill_lines;
 commit;
 ```
 
-Every new request is then charged again, as before. Charges that went over stay where they are. Where payment comes
-first and a repeat of an emergency patient still waits for its sample, leave the second trigger in place, or have staff
-defer that bill. Keep the kind (rows may have it) and the six functions (nobody calls them). To switch it on again, run
-the file's three `create trigger` statements; running the whole file again answers "already applied". 0186 may be taken
-back before or after this.
+Every new request is then charged again, as before. It waits at most 5 seconds for a busy work list and then changes
+nothing: run it again. Charges that went over stay where they are. **Leave the other two triggers**: they look only at
+such charges. Without `zy_billing_repeat_goes_first` the repeat of an emergency patient could wait for payment, and
+without `zy_billing_repeat_billed_once` the first test could be billed by hand a second time. Keep the kind (rows may
+have it) and the six functions too. To switch it on again, run the file's first `create trigger` statement; running the
+whole file again answers "already applied". If 0186 is taken back as well, take this back first, or both in one
+transaction: 0186's gate lets a referred test marked other than routine go ahead, 0162's does not.
 

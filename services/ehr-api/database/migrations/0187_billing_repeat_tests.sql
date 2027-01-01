@@ -17,9 +17,9 @@
 -- is still owed on that bill. But AN EMERGENCY NEVER WAITS. The charge stands on
 -- an earlier bill, which the triage of a new visit doesn't defer. So when the
 -- sample is taken, the visit in which the test came again is looked at: with
--- triage 1 or 2, given before or after the order, or with its own bill deferred,
--- the bill that would hold the sample is deferred too, as triage defers a
--- visit's (commercial.hook_lab_repeat_goes_first). It is still owed.
+-- triage 1 or 2 at the order or now, or with its own bill deferred, the bill that
+-- would hold the sample is deferred too, as triage defers a visit's
+-- (commercial.hook_lab_repeat_goes_first). It is still owed.
 --
 -- The first work item then shows no bill. It can't be billed by hand any more
 -- (409 WORK_ITEM_ALREADY_BILLED, as while it had its charge): that would charge
@@ -34,8 +34,9 @@
 -- Whoever made the mistake: the patient has no result.
 --
 -- LIMITS, each in one place (commercial.lab_repeat_line):
---   - the same national code as the first work item's own, whatever the price
---     list says of it now, and a charge of the last 90 days;
+--   - the same national code as the first work item's own (a referred test's is
+--     read from its route: once that has ended, the work item can't be read),
+--     whatever the price list says of it now, and a charge of the last 90 days;
 --   - a test of this facility's own repeats an own one; a referred test repeats
 --     one of the same referring facility (each has its own payer);
 --   - a charge that staff took off, or whose bill was cancelled, is gone: the
@@ -45,9 +46,9 @@
 -- A test without a national code is never charged by itself (0162), so neither is
 -- its repeat.
 --
--- The bill's history says it ("test-repeated": the line, both work items and
--- why), and so does one audit row by the system. The line's note says it where
--- the line has no note yet.
+-- The bill's history says it ("test-repeated": the line, both work items, why,
+-- the visit, and whether that was an emergency at the order), and so does one
+-- audit row by the system. The line's note says it where the line has no note yet.
 --
 -- WHAT CHANGES: six new functions that no service may call, three triggers, and
 -- one more kind of bill event. The trigger on lab.work_items runs just before
@@ -65,14 +66,15 @@
 -- the triggers; at most 5 seconds of waiting; else "busy", nothing applied.
 --
 -- UNDO, by hand, in one transaction:
+--   set local lock_timeout = '5s';
 --   drop trigger zy_billing_repeat_test on lab.work_items;
---   drop trigger zy_billing_repeat_goes_first on lab.specimens;
---   drop trigger zy_billing_repeat_billed_once on commercial.bill_lines;
--- Every new request is then charged again, and the functions are called by nobody.
--- A charge that went over stays where it is; while such a repeat of an emergency
--- still waits for its sample, keep the second trigger. To switch it on again, run
--- the three "create trigger" statements below. Keep the kind: rows may have it.
--- 0186 may be taken back before or after this.
+-- Every new request is then charged again. A charge that went over stays where it
+-- is, and the other two triggers look at nothing else, so LEAVE THEM: without the
+-- second the repeat of an emergency could wait for payment, and without the third
+-- the first test of such a charge could be billed by hand, a second time. Keep the
+-- kind too: rows may have it. To switch it on again, run the first "create trigger"
+-- statement below. Is 0186 taken back too, then this first, or both in one
+-- transaction: 0186's gate knows a referred test that never waits, 0162's doesn't.
 
 do $pre$
 declare
@@ -209,6 +211,7 @@ declare
   line commercial.bill_lines%rowtype;
   referrer uuid;
   visit uuid;
+  emergency boolean;
   why text;
 begin
   if requested_patient is null or code_system is null or code is null then
@@ -226,14 +229,17 @@ begin
       join commercial.bill_lines bill_line on bill_line.bill_id = bill_row.id and not bill_line.cancelled
        and bill_line.work_item_kind = 'lab' and bill_line.work_item_id <> requested_work
        and bill_line.created_at > clock_timestamp() - interval '90 days'
-      join lab.work_items first_work on first_work.id = bill_line.work_item_id
-       and btrim(first_work.test_code_system) = btrim(code_system) and btrim(first_work.test_code) = btrim(code)
+      -- The route of a referred test: its work item can't be read any more once the referral has ended.
+      left join lateral (select route.ordering_facility_id, route.test_code_system, route.test_code from ehr.order_routes route
+                          where route.lab_work_item_id = bill_line.work_item_id and route.kind = 'lab_request'
+                            and route.receiving_facility_id = requested_facility limit 1) first_route on true
+      left join lab.work_items first_work on first_route.ordering_facility_id is null and first_work.id = bill_line.work_item_id
      where bill_row.facility_id = requested_facility and bill_row.patient_id = requested_patient
        and bill_row.voided_at is null
+       and btrim(coalesce(first_route.test_code_system, first_work.test_code_system)) = btrim(code_system)
+       and btrim(coalesce(first_route.test_code, first_work.test_code)) = btrim(code)
        -- Own with own, and referred with referred by the same facility.
-       and (select route.ordering_facility_id from ehr.order_routes route
-             where route.lab_work_item_id = bill_line.work_item_id and route.kind = 'lab_request'
-               and route.receiving_facility_id = requested_facility limit 1) is not distinct from referrer
+       and first_route.ordering_facility_id is not distinct from referrer
      order by bill_line.created_at, bill_line.id
   loop
     why := commercial.lab_work_without_result(found_line.work_item_id);
@@ -261,9 +267,11 @@ begin
            note = coalesce(bill_line.note, 'Test done again, not charged again')
      where bill_line.id = line.id;
     perform commercial.bill_recompute(bill.id);
+    -- An emergency at the order stays one for this test, as 0162's deferral does when the triage changes later.
+    emergency := exists (select 1 from ehr.visit_queue entry where entry.id = visit and entry.triage_level in (1, 2));
     perform commercial.bill_event(bill.id, bill.facility_id, 'test-repeated', null,
       jsonb_build_object('lineId', line.id, 'fromWorkItemId', line.work_item_id, 'workItemId', requested_work,
-        'why', why, 'visitId', visit));
+        'why', why, 'visitId', visit, 'emergency', emergency));
     perform commercial.audit('commercial.bill.test-repeated', 'success', 'bill', bill.id::text, bill.patient_id,
       jsonb_build_object('lineId', line.id, 'fromWorkItemId', line.work_item_id, 'workItemId', requested_work,
         'why', why, 'by', 'system'), commercial.staff_source(null));
@@ -273,7 +281,8 @@ begin
 end
 $function$;
 
--- 4. Whether a repeated test never waits for payment: the visit it came in is an emergency, or its bill is deferred.
+-- 4. Whether a repeated test never waits for payment: the visit it came in was an emergency then or is one now, or its
+-- bill is deferred.
 create function commercial.lab_repeat_never_waits(requested_bill uuid, requested_work uuid) returns boolean
 language sql stable
 set search_path = pg_catalog, pg_temp
@@ -283,7 +292,7 @@ as $function$
       join ehr.visit_queue entry on entry.id = (event.details->>'visitId')::uuid
      where event.bill_id = requested_bill and event.kind = 'test-repeated'
        and event.details->>'workItemId' = requested_work::text
-       and (entry.triage_level in (1, 2)
+       and (event.details->'emergency' = 'true'::jsonb or entry.triage_level in (1, 2)
             or exists (select 1 from commercial.bills visit_bill
                         where visit_bill.visit_queue_entry_id = entry.id and visit_bill.status <> 'void'
                           and visit_bill.deferred_reason is not null)))
@@ -380,7 +389,7 @@ comment on function commercial.lab_repeat_line(uuid, uuid, uuid, text, text, uui
   'The charge a new lab work item takes over from one that gave no result: the same test, patient and laboratory, the last 90 days, own with own or the same referring facility. Moves the charge, with what was paid on it, and writes the bill''s event test-repeated and an audit row. Null: none, so the test is charged.';
 
 comment on function commercial.lab_repeat_never_waits(uuid, uuid) is
-  'Whether the sample of a repeated lab test may be taken whatever its bill owes: the visit in which the test came again has triage 1 or 2, or its bill is deferred. The charge stands on an earlier bill, which that visit''s triage doesn''t defer.';
+  'Whether the sample of a repeated lab test may be taken whatever its bill owes: the visit in which the test came again had triage 1 or 2 at the order or has it now, or its bill is deferred. The charge stands on an earlier bill, which that visit''s triage doesn''t defer.';
 
 -- Post-checks.
 do $post$
