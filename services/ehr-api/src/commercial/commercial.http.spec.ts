@@ -84,6 +84,8 @@ const routes: Route[] = [
     status: 200, sql: 'commercial.bill_defer', values: [billId, 'emergency', 'Red', key] },
   { handler: 'attach', method: 'POST', path: `bills/${billId}/patient`, body: { healthId: 'HID-TEST22', purpose },
     status: 200, sql: 'commercial.bill_attach_patient', values: [billId, 'HID-TEST22', key] },
+  { handler: 'setPayer', method: 'POST', path: `bills/${billId}/payer`, body: { kind: 'patient', expectedVersion: 1, purpose },
+    status: 200, sql: 'commercial.bill_payer_set', values: [billId, { kind: 'patient' }, 1, key] },
   { handler: 'voidBill', method: 'POST', path: `bills/${billId}/void`,
     body: { reason: 'Opened by mistake', expectedVersion: 1, purpose }, status: 200, sql: 'commercial.bill_void',
     values: [billId, 'Opened by mistake', 1, key] },

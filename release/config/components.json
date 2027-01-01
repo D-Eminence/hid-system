@@ -95,8 +95,8 @@
   ],
   "migration": {
     "first": "0001",
-    "last": "0182",
-    "count": 183,
+    "last": "0186",
+    "count": 187,
     "files": [
       {
         "name": "0001_platform_and_migration_control.sql",
@@ -829,6 +829,22 @@
       {
         "name": "0182_registration_candidates.sql",
         "sha256": "7e15b8f4c05d9388733ffdf58c75ba2bbbf60832bd9ea62fda7595fd409809a5"
+      },
+      {
+        "name": "0183_billing_counter_default.sql",
+        "sha256": "69e8e9661440f3b0c1d9be8be0bb25dd8fb04fdd75ced54156435976ac6ee6b3"
+      },
+      {
+        "name": "0184_lab_bill_create.sql",
+        "sha256": "de5dc5dcdb3cc1b88d83887ad886623292d3628da3db9604e2ddec962841de10"
+      },
+      {
+        "name": "0185_billing_payer.sql",
+        "sha256": "93c72a9bf48e37e7c8e839ed301b1971448cde7ce2dcd017a963678a03749904"
+      },
+      {
+        "name": "0186_billing_referred_tests.sql",
+        "sha256": "04918cfba8e6af8fa56ed2a6fb7e9db0d1892c9cb7bade042af2731237d80119"
       }
     ]
   },

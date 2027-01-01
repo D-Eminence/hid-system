@@ -99,6 +99,7 @@ describe('BILL-1 patient billing (0157-0162)', () => {
         ['cancelCover', 'bills/:billId/hmo-covers/:coverId/cancel', RequestMethod.POST],
         ['defer', 'bills/:billId/defer', RequestMethod.POST],
         ['attach', 'bills/:billId/patient', RequestMethod.POST],
+        ['setPayer', 'bills/:billId/payer', RequestMethod.POST],
         ['voidBill', 'bills/:billId/void', RequestMethod.POST],
         ['receipt', 'bills/:billId/receipt', RequestMethod.GET],
         ['onlineLink', 'bills/:billId/online-payment-links', RequestMethod.POST],

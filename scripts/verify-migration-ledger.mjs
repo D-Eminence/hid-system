@@ -217,6 +217,17 @@ const acceptedMigrations = new Map([
   ['0181_outreach_health_id_under_18.sql', 'd03fdbdd24c4cf6bb64eb4b0106a592b42bf590ae622be6f5c5038ea8b10d24d'],
   // Registration candidates, one function for both registration routes (needs 0177), unsigned.
   ['0182_registration_candidates.sql', '7e15b8f4c05d9388733ffdf58c75ba2bbbf60832bd9ea62fda7595fd409809a5'],
+  // Billing gap 2A (lane D, #375; owner answer 3 of 4 December 2026), booked as 0186 and renumbered 0183 for the
+  // one billing release, unsigned.
+  ['0183_billing_counter_default.sql', '69e8e9661440f3b0c1d9be8be0bb25dd8fb04fdd75ced54156435976ac6ee6b3'],
+  // Billing 2b, the lab role's billing.bill.create (lane D), booked as 0187 and renumbered 0184, unsigned.
+  ['0184_lab_bill_create.sql', 'de5dc5dcdb3cc1b88d83887ad886623292d3628da3db9604e2ddec962841de10'],
+  // Billing 2c, the payer (lane D, #375; owner answer 1 of 4 December 2026), booked as 0188 and renumbered
+  // 0185, unsigned.
+  ['0185_billing_payer.sql', '93c72a9bf48e37e7c8e839ed301b1971448cde7ce2dcd017a963678a03749904'],
+  // Billing 2c, the referred-test functions (lane D, #375; owner answers 1, 2 and 6 of 4 December 2026), booked as
+  // 0189 and renumbered 0186, unsigned.
+  ['0186_billing_referred_tests.sql', '04918cfba8e6af8fa56ed2a6fb7e9db0d1892c9cb7bade042af2731237d80119'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))
