@@ -1,12 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, HttpException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { AuditService } from '../audit/audit.service';
 import { DomainProblem } from '../common/problem';
 import { offlineAuditDetails, type DataAccessContext } from '../common/request-context';
 import { DatabaseService } from '../database/database.service';
 import { IdentityApiService } from '../integrations/identity-api.service';
-import { chartReadable } from '../ehr/shared/chart-readable';
+import { chartReadable, chartWritable } from '../ehr/shared/chart-readable';
+import { isAccessRefused } from '../ehr/shared/access-refused';
 import { chartRecordIds, chartRecordSql, mergedReadDetails } from '../ehr/shared/patient-record-ids';
 import type { StorageProvider } from '../storage/storage.types';
 import { STORAGE_PROVIDER } from '../storage/storage.types';
@@ -50,6 +51,9 @@ export const DOCUMENT_LIST_SQL = `select document.id::text as "id", document.pat
           where document.patient_id = any(${chartRecordIds(1)}) and document.encounter_id=$2 and document.facility_id=$3
             and ($4::uuid is null or document.created_by=$4::uuid)
           order by document.created_at desc,document.id desc`;
+
+/** The access to the patient ended after Identity's yes, seen before a change gave an answer of its own. */
+class WriteAccessEnded extends Error {}
 
 function ownUploadsOnly(context: DataAccessContext, fullRead: string): boolean {
   return !(context.actor.permissions ?? []).includes(fullRead);
@@ -152,7 +156,7 @@ export class DocumentService {
       classification: input.classification,
       retentionClass: input.retentionClass,
     }));
-    const document = await this.database.withTransaction(context, async (client) => {
+    const document = await this.whileWritable(context, input.patientId, 'ehr.document.upload-intent.create', undefined, async (client) => {
       const existing = await this.claimIdempotency(client, input.patientId, idempotencyKey, requestHash, context);
       if (existing?.state === 'completed' && existing.result_resource_id) {
         return this.findById(client, existing.result_resource_id, context.facilityId);
@@ -192,7 +196,7 @@ export class DocumentService {
       const row = result.rows[0];
       if (!row) throw new Error('Document insert did not return a row');
       await client.query(`select set_config('app.change_reason', 'idempotency completed', true)`);
-      await client.query(
+      const finished = await client.query(
         `update ehr.idempotency_keys
             set state = 'completed', result_resource_type = 'document',
                 result_resource_id = $5, response_status = 201
@@ -200,6 +204,8 @@ export class DocumentService {
             and idempotency_key = $3 and request_sha256 = $4`,
         [context.facilityId, context.actor.accountId, idempotencyKey, requestHash, row.id],
       );
+      // The key's row is hidden once the access ended: left unfinished, it would refuse every repeat.
+      if (finished.rowCount !== 1) throw new ConflictException('The upload could not be started. Please try again.');
       await this.audit.recordWithClient(client, this.auditEvent(
         context, 'ehr.document.upload-intent.create', 'success', input.patientId, row.id,
       ));
@@ -293,7 +299,7 @@ export class DocumentService {
       throw new ConflictException('Uploaded object does not match the declared content metadata');
     }
 
-    return this.database.withTransaction(context, async (client) => {
+    return this.whileWritable(context, initial.patient_id, 'ehr.document.upload.complete', initial.id, async (client) => {
       if (metadata) {
         await client.query(`select set_config('app.change_reason', 'verified S3 upload completion', true)`);
         const result = await client.query<DocumentRow>(
@@ -477,6 +483,38 @@ export class DocumentService {
     }
   }
 
+  /**
+   * A change after Identity's yes. The access can end in between: the row
+   * policies then hide the document (404 or 409 of its own), or they or the
+   * trigger that asks for the membership and the account refuse the new row.
+   * That is answered 403, as Identity's no is, with one `denied` row
+   * (reason `row_policy`); nothing was written.
+   */
+  private async whileWritable<Done>(
+    context: DataAccessContext,
+    patientId: string,
+    action: string,
+    documentId: string | undefined,
+    work: (client: PoolClient) => Promise<Done>,
+  ): Promise<Done> {
+    try {
+      return await this.database.withTransaction(context, async (client) => {
+        try {
+          return await work(client);
+        } catch (error) {
+          if (error instanceof HttpException && error.getStatus() < 500
+            && !await chartWritable(client, patientId, context.facilityId).catch(() => true)) throw new WriteAccessEnded();
+          throw error;
+        }
+      });
+    } catch (error) {
+      if (!(error instanceof WriteAccessEnded) && !isAccessRefused(error)) throw error;
+      const refused = this.auditEvent(context, action, 'denied', patientId, documentId);
+      await this.audit.record({ ...refused, details: { ...refused.details, reason: 'row_policy' } });
+      throw new ForbiddenException('Patient write access is not authorized');
+    }
+  }
+
   private async claimIdempotency(
     client: PoolClient,
     patientId: string,
@@ -552,7 +590,7 @@ export class DocumentService {
     action: string,
     outcome: 'success' | 'denied' | 'failure',
     patientId: string,
-    resourceId: string,
+    resourceId: string | undefined,
   ) {
     return {
       correlationId: context.correlationId,

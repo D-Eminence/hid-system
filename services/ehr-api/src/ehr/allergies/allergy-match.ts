@@ -373,6 +373,11 @@ function classesOf(normalized: string, includeClassWords: boolean): DrugClass[] 
     || (drugClass.patterns ?? []).some((pattern) => textWords.some((word) => pattern.test(word))));
 }
 
+/** Whether a text names a medicine, or a group of medicines, of the classes above (also with a slip in the spelling). */
+export function namesMedicineWithClass(text: string): boolean {
+  return classesOf(normalizeMedicineText(text), true).length > 0;
+}
+
 /** Known member names that appear in a text. */
 function membersIn(normalized: string): string[] {
   return DRUG_CLASSES.flatMap((drugClass) => drugClass.members.filter((member) => hasWord(normalized, member)));

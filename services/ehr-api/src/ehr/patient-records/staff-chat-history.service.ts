@@ -8,6 +8,8 @@ import { AuditService } from '../../audit/audit.service';
 import type { ChatReply, ContextBinding } from './patient-chat-history.service';
 import { binding, evidenceKey, isLabUnavailable, type Evidence, type EvidenceBinding } from './patient-evidence.types';
 import { removeDashesWithin } from './chat-format';
+import { withPatientLines } from './patient-chat-safety';
+import { staffLines } from './staff-chat-allergies';
 import type { StaffChatScope } from './staff-chat-scope.service';
 import { StaffEvidenceService } from './staff-evidence.service';
 
@@ -29,7 +31,7 @@ export class StaffChatHistoryService {
           return { exchanges: exchanges.map(e => ({ question: e.question, answer: e.reply.answer })), bindings: [...bindings.values()] };
         });
       },
-      save: async (request: HidRequest, generation: string, question: string, reply: ChatReply, inherited: readonly ContextBinding[] = []) => {
+      save: async (request: HidRequest, generation: string, question: string, reply: ChatReply, inherited: readonly ContextBinding[] = [], signal?: AbortSignal) => {
         if (!reply.answer.trim() || reply.answer.length > 4000) throw new DomainProblem(503, 'PATIENT_CHAT_UNAVAILABLE', 'Record chat is temporarily unavailable');
         const refs: EvidenceBinding[] = [];
         for (const b of inherited) {
@@ -40,7 +42,7 @@ export class StaffChatHistoryService {
           if (!('kind' in source) || !('hash' in source) || typeof source.hash !== 'string') this.changed();
           refs.push(source as EvidenceBinding);
         }
-        const records = await this.current(scope, request, refs);
+        const records = await this.current(scope, request, refs, signal);
         const current = new Map(records.map(r => [evidenceKey(r), r]));
         const bindings = new Map<string, EvidenceBinding>();
         for (const b of refs) {
@@ -53,6 +55,7 @@ export class StaffChatHistoryService {
         }) };
         await this.run(scope, request, 'history.save', async client => {
           this.generation(await this.lock(client, scope.patientId), generation);
+          signal?.throwIfAborted();
           await client.query(`insert into ehr.staff_chat_messages(patient_id,generation,question,reply,source_bindings)
             values($1,$2,$3,$4::jsonb,$5::jsonb)`, [scope.patientId, generation, question, storableJson(safeReply), JSON.stringify([...bindings.values()])]);
           await this.prune(client, scope.patientId);
@@ -76,13 +79,13 @@ export class StaffChatHistoryService {
       return { cleared: true };
     });
   }
-  private async current(scope: StaffChatScope, request: HidRequest, extra: readonly EvidenceBinding[] = []) {
+  private async current(scope: StaffChatScope, request: HidRequest, extra: readonly EvidenceBinding[] = [], signal?: AbortSignal) {
     const stored = await this.run(scope, request, 'history.bindings.read', async client =>
       (await client.query(`select source_bindings as bindings from ehr.staff_chat_messages where patient_id=$1
         and created_at>statement_timestamp()-interval '30 days' order by created_at desc,id desc limit 10`, [scope.patientId])).rows);
     const ids = [...new Set([...stored.flatMap(r => r.bindings as EvidenceBinding[]), ...extra]
       .filter(b => ['document', 'attachment'].includes(b.kind)).map(b => b.id))];
-    const snapshot = await this.evidence.bind(scope).snapshot(request, undefined, ids);
+    const snapshot = await this.evidence.bind(scope).snapshot(request, signal, ids);
     if (snapshot.coverage.unavailable.some(isLabUnavailable)
       && stored.some(row => (row.bindings as EvidenceBinding[]).some(b => b.kind === 'lab_result'))) {
       throw new DomainProblem(503, 'CHAT_HISTORY_SOURCE_UNAVAILABLE', 'Saved conversation evidence is temporarily unavailable. Please try again.');
@@ -108,7 +111,16 @@ export class StaffChatHistoryService {
     const map = new Map(records.map(r => [evidenceKey(r), r]));
     return rows.filter(row => Array.isArray(row.sourceBindings) && row.sourceBindings.every(b => {
       const r = map.get(evidenceKey(b)); return r && r.version === b.version && r.hash === b.hash;
-    })).map(row => ({ ...row, reply: { ...row.reply, answer: removeDashesWithin(row.reply.answer, 4000) } })).reverse();
+    })).map(row => ({ ...row, reply: { ...row.reply, answer: this.withLine(row.question, row.reply) } })).reverse();
+  }
+  /**
+   * An answer saved before answers carried the line on allergies gets it as it is read, for the page and for the model.
+   * Only an answer from the record has coverage. The page reads 4000 characters: one that leaves no room stays as it is.
+   */
+  private withLine(question: string, reply: ChatReply): string {
+    const answer = removeDashesWithin(reply.answer, 4000);
+    const lined = withPatientLines(answer, staffLines(question, answer, Boolean(reply.coverage)));
+    return lined.length <= 4000 ? lined : answer;
   }
   private async run<T>(scope: StaffChatScope, request: HidRequest, action: string, work: (client: PoolClient) => Promise<T>) {
     const auth = await scope.authorize(request);

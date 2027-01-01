@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { Logger } from '@nestjs/common';
 import { STAFF_ATTACHMENT_TEXT_QUERY, STAFF_EVIDENCE_QUERY, StaffEvidenceService } from './staff-evidence.service';
 import { PATIENT_EVIDENCE_QUERY } from './patient-evidence.query';
 import { attachmentTextQuery } from './patient-attachment-text.service';
@@ -42,14 +43,14 @@ it('rejects an answer binding when a source changes before delivery',async()=>{
   s.query.mockResolvedValue({rows:[{...s.row,title:'Changed source'}]});
   await expect(evidence.assertCurrent(s.request,snapshot.records.map(binding))).rejects.toMatchObject({code:'CHAT_SOURCES_CHANGED'});
 });
-it('discards partial Lab pages after an outage and propagates revoked Lab authorization',async()=>{
+it('discards partial Lab pages after an outage and refuses when the laboratory refuses',async()=>{
   const s=setup();s.permissions.push('lab.result.released.read');
   s.lab.staffReleasedResults.mockResolvedValueOnce({records:[{id:sourceId,version:'1',title:'Synthetic result',recordedAt:new Date().toISOString(),effectiveAt:null,fields:{numericValue:'20.05'}}],nextCursor:sourceId} as never)
     .mockRejectedValueOnce(new DomainProblem(503,'LAB_SERVICE_UNAVAILABLE','Unavailable'));
   const snapshot=await s.service.bind(s.scope).snapshot(s.request);
   expect(snapshot.records.some(r=>r.kind==='lab_result')).toBe(false);expect(snapshot.coverage.unavailable).toContain(LAB_UNAVAILABLE);
   s.lab.staffReleasedResults.mockRejectedValue(new DomainProblem(403,'PERMISSION_DENIED','Revoked'));
-  await expect(s.service.bind(s.scope).snapshot(s.request)).rejects.toThrow('Revoked');
+  await expect(s.service.bind(s.scope).snapshot(s.request)).rejects.toMatchObject({status:403,code:'CHAT_ACCESS_DENIED'});
 });
 it('uses staff-owned document extraction storage and preserves pending coverage',async()=>{
   const s=setup();s.permissions.push('ehr.document.read');
@@ -182,6 +183,32 @@ describe('ID-8b, F8 (MR-CHAT-1): the staff chat reads a record merged into the o
     const call=s.query.mock.calls.find(c=>c[0]===STAFF_EVIDENCE_QUERY)!;
     expect(call[0]).toContain('patient_id = any((select identity.patient_record_ids($1::uuid))::uuid[])');
     expect(call[1][0]).toBe(patientId);
+  });
+  it.each([[403,'ACCESS_DENIED'],[404,'PATIENT_NOT_FOUND']])('gives the chat\'s own refusal when Identity answers %i %s: the access ended since the chat asked',async(status,code)=>{
+    const s=linked([]);s.permissions.push('identity.patient.read');
+    s.identity.staffPatientProfile.mockRejectedValue(new DomainProblem(status,code,'Patient was not found or is not available'));
+    await expect(s.service.bind(s.scope).snapshot(s.request)).rejects.toMatchObject({status:403,code:'CHAT_ACCESS_DENIED'});
+  });
+  it('gives the chat\'s own refusal when the laboratory refuses the person',async()=>{
+    const s=linked([]);s.permissions.push('lab.result.released.read');
+    s.lab.staffReleasedResults.mockRejectedValueOnce(new DomainProblem(403,'PATIENT_ACCESS_DENIED','Denied'));
+    await expect(s.service.bind(s.scope).snapshot(s.request)).rejects.toMatchObject({status:403,code:'CHAT_ACCESS_DENIED'});
+  });
+  it.each([[403,'WORKLOAD_CALLER_DENIED',1],[401,'INVALID_WORKLOAD_IDENTITY',1],[401,'INTERNAL_SERVICE_AUTH_REQUIRED',1],[401,'AUTHENTICATION_REQUIRED',0],[503,'WORKLOAD_IDENTITY_UNAVAILABLE',0]])(
+    'does not take the laboratory\'s %i %s for an ended access or sign-in: the answer says that results may be missing',async(status,code,warnings)=>{
+    const s=linked([]);s.permissions.push('lab.result.released.read');
+    s.lab.staffReleasedResults.mockRejectedValueOnce(new DomainProblem(status,code,'Denied'));
+    const warned=jest.spyOn(Logger.prototype,'warn').mockImplementation(()=>undefined);
+    expect((await s.service.bind(s.scope).snapshot(s.request)).coverage).toMatchObject({complete:false,unavailable:expect.arrayContaining([LAB_UNAVAILABLE])});
+    expect(warned.mock.calls.map(([line])=>line)).toEqual(warnings?[expect.objectContaining({code})]:[]);
+    warned.mockRestore();
+  });
+  it('asks Identity again after the laboratory\'s 401: a sign-in that has ended gets Identity\'s own answer',async()=>{
+    const s=linked([]);s.permissions.push('lab.result.released.read');
+    s.lab.staffReleasedResults.mockRejectedValueOnce(new DomainProblem(401,'AUTHENTICATION_REQUIRED','Denied'));
+    const ended=new DomainProblem(401,'SESSION_ENDED','Sign in again');
+    const scope={...s.scope,authorize:jest.fn(async()=>{if(s.lab.staffReleasedResults.mock.calls.length)throw ended;return {patientId};})};
+    await expect(s.service.bind(scope as never).snapshot(s.request)).rejects.toBe(ended);
   });
   it('refuses the whole read for a row of a patient outside the chart\'s records',async()=>{
     const s=linked([{...fixed,patient_id:strangerId}]);
