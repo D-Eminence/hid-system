@@ -1156,11 +1156,14 @@ another medicine's does not release it); on a bill the patient or the referring 
   joins the visit's bill. Once anything is paid on that bill (the check-in charge, say), the referring facility cannot
   be named as its payer, the patient is shown as owing the test, and only an HMO's cover can still be recorded.
 - When the laboratory cannot do a referred test, or reported it for the wrong patient, the charge stays due, later on a
-  bill that says "Referred patient". When the test is sent again there is a second charge. Note the bill number and ask
-  an administrator or a billing officer to take the first charge off (`POST .../lines/:lineId/cancel`); nobody else can,
-  and nothing tells them.
+  bill that says "Referred patient". When the test is sent again there is a second charge, except in the case below. Note
+  the bill number and ask an administrator or a billing officer to take the first charge off (`POST
+  .../lines/:lineId/cancel`); nobody else can, and nothing tells them.
 - A test that is sent again because the sample was lost or could not be used is the same test, and must not cost a second
-  time: have one of the two charges taken off.
+  time. From 0187 on, when the laboratory rejected the sample or withdrew the result, the first charge becomes the
+  charge of the test that is sent again and there is no second one: take nothing off, and give no money back for the
+  rejected one. Only when two charges are there (the test was sent again before the rejection was written down, or the
+  sample was lost and never rejected) have one of them taken off.
 - The payer stays when the last test it referred is taken off a bill that has other lines. A billing officer, the front
   desk, a cashier, a pharmacist or the lab can then set it back to the patient while nothing is paid; an administrator
   cannot. Whether this should happen by itself is an open question for the owner.
@@ -1268,25 +1271,39 @@ new bill, a payment); it can be sent again. No `runtime-grants.sql` change and n
 
 ## Before 0187: a repeated lab test is not charged twice (release, undo)
 
-0187 (number provisional) goes after 0186, whose hook it stands in front of. It adds one trigger on `lab.work_items`,
-three functions that no service may call and one kind of bill event (`test-repeated`). It changes no row, grant,
-policy, permission or service, so `runtime-grants.sql` has no 0187 block, no role bootstrap is needed and the services'
+0187 (number provisional) goes after 0186, whose hook it stands in front of. It adds three triggers (on
+`lab.work_items`, `lab.specimens` and `commercial.bill_lines`), six functions that no service may call and one kind of
+bill event (`test-repeated`). It replaces no function and changes no row, grant, policy, permission or service, so `runtime-grants.sql` has no 0187 block, no role bootstrap is needed and the services'
 images stay as they are.
 
 **The release.**
 - The locks, taken first, NOWAIT: ACCESS EXCLUSIVE on `commercial.bill_events` (the list of kinds is written again
-  and every row checked against it) and SHARE ROW EXCLUSIVE on `lab.work_items` (the trigger). While it runs, a
-  billing command and a new lab request wait; reads of the laboratory's list go on. Behind another session it tries
+  and every row checked against it) and SHARE ROW EXCLUSIVE on `commercial.bill_lines`, `lab.work_items` and
+  `lab.specimens` (the triggers). While it runs, a billing command, a new lab request and a sample's step wait; reads of
+  the laboratory's list go on. Behind another session it tries
   every 100 ms for 5 seconds and then refuses with its busy refusal (55P03, nothing applied); at once when the same
   transaction already holds an earlier file's locks. The dry run tries again; the apply does not, so run the release
   again at a quieter time.
-- It refuses when 0186's hook is not the reviewed one or is switched off, or when the tables have more than one owner.
+- It refuses when 0186's hook is not the reviewed one, when that hook or 0162's gate on `lab.specimens` is switched off,
+  or when the tables have more than one owner.
   A later file that replaces `commercial.hook_lab_work_item()` must be applied after it, or 0187 pinned again.
 - Any order with a file that adds kinds of its own to the bill events' list: each keeps the other's.
 - From the first minute a repeat of a test charged in the last 90 days is taken over, also when its sample was
   rejected before the release. Charges that were already made twice stay as they are: staff take one off by hand.
 
-**Undo**, owner-signed and by hand: `drop trigger zy_billing_repeat_test on lab.work_items;`. Every new request is then
-charged again, as before. Charges that went over stay where they are. Keep the kind (rows may have it) and the three
-functions (nobody calls them).
+**Undo**, owner-signed and by hand, in one transaction:
+
+```sql
+begin;
+drop trigger zy_billing_repeat_test on lab.work_items;
+drop trigger zy_billing_repeat_goes_first on lab.specimens;
+drop trigger zy_billing_repeat_billed_once on commercial.bill_lines;
+commit;
+```
+
+Every new request is then charged again, as before. Charges that went over stay where they are. Where payment comes
+first and a repeat of an emergency patient still waits for its sample, leave the second trigger in place, or have staff
+defer that bill. Keep the kind (rows may have it) and the six functions (nobody calls them). To switch it on again, run
+the file's three `create trigger` statements; running the whole file again answers "already applied". 0186 may be taken
+back before or after this.
 

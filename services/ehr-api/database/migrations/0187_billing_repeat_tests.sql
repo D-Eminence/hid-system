@@ -10,9 +10,20 @@
 -- looks for a charge of the same test, for the same patient, at the same
 -- laboratory, whose work item gave no result. It finds one: that charge goes
 -- over to the new work item and no second one is made. What was paid, covered by
--- an HMO or waived on it stays with it, so a test that was paid for may go ahead
--- where payment comes first. A charge that wasn't paid is still owed, once, on
--- the bill it stands on. None is found: a charge as before.
+-- an HMO or waived on it stays with it. What is still owed is owed once, on the
+-- bill it stands on. None is found: a charge as before.
+--
+-- Where payment comes first, the new sample waits as the first one did: for what
+-- is still owed on that bill. But AN EMERGENCY NEVER WAITS. The charge stands on
+-- an earlier bill, which the triage of a new visit doesn't defer. So when the
+-- sample is taken, the visit in which the test came again is looked at: with
+-- triage 1 or 2, given before or after the order, or with its own bill deferred,
+-- the bill that would hold the sample is deferred too, as triage defers a
+-- visit's (commercial.hook_lab_repeat_goes_first). It is still owed.
+--
+-- The first work item then shows no bill. It can't be billed by hand any more
+-- (409 WORK_ITEM_ALREADY_BILLED, as while it had its charge): that would charge
+-- the test twice (commercial.hook_lab_repeat_billed_once).
 --
 -- "Gave no result" (commercial.lab_work_without_result): a sample was rejected
 -- or a result was withdrawn, no other result of the request was released, and
@@ -23,7 +34,8 @@
 -- Whoever made the mistake: the patient has no result.
 --
 -- LIMITS, each in one place (commercial.lab_repeat_line):
---   - the same national code, and a charge of the last 90 days;
+--   - the same national code as the first work item's own, whatever the price
+--     list says of it now, and a charge of the last 90 days;
 --   - a test of this facility's own repeats an own one; a referred test repeats
 --     one of the same referring facility (each has its own payer);
 --   - a charge that staff took off, or whose bill was cancelled, is gone: the
@@ -37,19 +49,30 @@
 -- why), and so does one audit row by the system. The line's note says it where
 -- the line has no note yet.
 --
--- WHAT CHANGES: three new functions that no service may call, one trigger on
--- lab.work_items that runs just before 0162's (triggers of one kind run in the
--- order of their names), and one more kind of bill event. 0162's and 0186's hook
--- stays as it is: it makes no charge for a work item that has one (0162), so
--- where a charge went over it has nothing left to do. No row, grant, policy or
--- permission. The release before works on it as it is.
+-- WHAT CHANGES: six new functions that no service may call, three triggers, and
+-- one more kind of bill event. The trigger on lab.work_items runs just before
+-- 0162's, and the one on lab.specimens just before 0162's gate (triggers of one
+-- kind run in the order of their names). No function of 0159 to 0186 changes:
+-- 0162's hook makes no charge for a work item that has one, so where a charge
+-- went over it has nothing left to do, and its gate lets a deferred bill pass.
+-- No row, grant, policy or permission. The release before works on it as it is.
+--
+-- ORDER OF LOCKS: the visit's ("commercial-visit-bill:"), then the bill, then its
+-- line, as 0162's and 0186's commands take them.
 --
 -- LOCKS: commercial.bill_events ACCESS EXCLUSIVE, for the list of kinds, and
--- lab.work_items SHARE ROW EXCLUSIVE, for the trigger; at most 5 seconds of
--- waiting; else "busy", nothing applied.
+-- commercial.bill_lines, lab.work_items and lab.specimens SHARE ROW EXCLUSIVE, for
+-- the triggers; at most 5 seconds of waiting; else "busy", nothing applied.
 --
--- UNDO: drop trigger zy_billing_repeat_test on lab.work_items. The functions are
--- then called by nobody. Keep the kind: rows may have it.
+-- UNDO, by hand, in one transaction:
+--   drop trigger zy_billing_repeat_test on lab.work_items;
+--   drop trigger zy_billing_repeat_goes_first on lab.specimens;
+--   drop trigger zy_billing_repeat_billed_once on commercial.bill_lines;
+-- Every new request is then charged again, and the functions are called by nobody.
+-- A charge that went over stays where it is; while such a repeat of an emergency
+-- still waits for its sample, keep the second trigger. To switch it on again, run
+-- the three "create trigger" statements below. Keep the kind: rows may have it.
+-- 0186 may be taken back before or after this.
 
 do $pre$
 declare
@@ -74,6 +97,9 @@ begin
      or (select count(*) from pg_trigger hook
           where hook.tgrelid = 'lab.work_items'::regclass and hook.tgname = 'zz_billing_lab_work_item'
             and hook.tgenabled = 'O' and hook.tgfoid = 'commercial.hook_lab_work_item()'::regprocedure) <> 1
+     or (select count(*) from pg_trigger gate
+          where gate.tgrelid = 'lab.specimens'::regclass and gate.tgname = 'zz_billing_collect_gate'
+            and gate.tgenabled = 'O' and gate.tgfoid = 'commercial.hook_specimen_collected()'::regprocedure) <> 1
      or to_regclass('lab.result_invalidations') is null then
     raise exception using errcode = '55000',
       message = '0187: the billing of referred tests (0186) must be applied first, as it was reviewed; nothing applied';
@@ -83,28 +109,30 @@ begin
   if owner_oid <> current_user::regrole::oid
      or exists (select 1 from pg_class relation
                  where relation.oid in ('commercial.bill_lines'::regclass, 'commercial.bill_events'::regclass,
-                         'commercial.catalogue_items'::regclass, 'ehr.order_routes'::regclass, 'lab.work_items'::regclass,
-                         'lab.specimens'::regclass)
+                         'ehr.order_routes'::regclass, 'ehr.visit_queue'::regclass, 'lab.work_items'::regclass,
+                         'lab.work_item_requested_tests'::regclass, 'lab.accessions'::regclass, 'lab.specimens'::regclass,
+                         'lab.test_executions'::regclass, 'lab.results'::regclass, 'lab.result_releases'::regclass,
+                         'lab.result_invalidations'::regclass)
                    and relation.relowner <> owner_oid) then
     raise exception using errcode = '42501', message = format(
-      '0187: the billing, order route and laboratory tables must have one owner (%s), who applies this file (now %s)',
+      '0187: the billing, order route, waiting list and laboratory tables must have one owner (%s), who applies this file (now %s)',
       pg_get_userbyid(owner_oid), current_user);
   end if;
   loop
     attempt := attempt + 1;
     begin
       lock table commercial.bill_events in access exclusive mode nowait;
-      lock table lab.work_items in share row exclusive mode nowait;
+      lock table commercial.bill_lines, lab.work_items, lab.specimens in share row exclusive mode nowait;
       exit;
     exception when lock_not_available then
       if holding then
         raise exception using errcode = '55P03',
-          message = '0187: the bills'' history or the laboratory''s work list is busy, and this transaction already holds an earlier migration''s locks, so it does not wait; '
+          message = '0187: the bills'' history, or the laboratory''s work list or samples, is busy, and this transaction already holds an earlier migration''s locks, so it does not wait; '
             || 'nothing applied; run the release again at a quieter time';
       end if;
       if attempt >= 50 then
         raise exception using errcode = '55P03',
-          message = '0187: the bills'' history or the laboratory''s work list stayed busy for 5 seconds; nothing applied; run the release again at a quieter time';
+          message = '0187: the bills'' history, or the laboratory''s work list or samples, stayed busy for 5 seconds; nothing applied; run the release again at a quieter time';
       end if;
       perform pg_sleep(0.1);
     end;
@@ -121,8 +149,9 @@ declare
   kinds text[];
 begin
   select array_agg(found.kind[1] order by found.place) into kinds
-    from regexp_matches(listed, '''([a-z-]+)''::text', 'g') with ordinality found(kind, place);
-  if kinds is null or not kinds @> array['create', 'line-add', 'line-cancel', 'dispensing-reversed'] then
+    from regexp_matches(listed, '''([^'']+)''::text', 'g') with ordinality found(kind, place);
+  if kinds is null or not kinds @> array['create', 'line-add', 'line-cancel', 'dispensing-reversed']
+     or cardinality(kinds) * 2 <> length(listed) - length(replace(listed, '''', '')) then
     raise exception using errcode = '55000', message = '0187: the bill event list is not as expected, nothing applied';
   end if;
   if not kinds @> array['test-repeated'] then
@@ -179,6 +208,7 @@ declare
   bill commercial.bills%rowtype;
   line commercial.bill_lines%rowtype;
   referrer uuid;
+  visit uuid;
   why text;
 begin
   if requested_patient is null or code_system is null or code is null then
@@ -196,8 +226,8 @@ begin
       join commercial.bill_lines bill_line on bill_line.bill_id = bill_row.id and not bill_line.cancelled
        and bill_line.work_item_kind = 'lab' and bill_line.work_item_id <> requested_work
        and bill_line.created_at > clock_timestamp() - interval '90 days'
-      join commercial.catalogue_items item on item.id = bill_line.catalogue_item_id
-       and item.national_code_system = btrim(code_system) and item.national_code = btrim(code)
+      join lab.work_items first_work on first_work.id = bill_line.work_item_id
+       and btrim(first_work.test_code_system) = btrim(code_system) and btrim(first_work.test_code) = btrim(code)
      where bill_row.facility_id = requested_facility and bill_row.patient_id = requested_patient
        and bill_row.voided_at is null
        -- Own with own, and referred with referred by the same facility.
@@ -208,6 +238,20 @@ begin
   loop
     why := commercial.lab_work_without_result(found_line.work_item_id);
     continue when why is null;
+    -- The visit this request belongs to, as 0162 finds it for a charge; its lock comes before any bill's.
+    if visit is null then
+      select entry.id into visit from ehr.visit_queue entry
+       where entry.facility_id = requested_facility and entry.patient_id = requested_patient and entry.closed_at is null;
+      if visit is null then
+        select entry.id into visit from ehr.visit_queue entry
+         where entry.facility_id = requested_facility and entry.patient_id = requested_patient and entry.closed_at is not null
+           and commercial.lagos_day(entry.closed_at) = commercial.lagos_day(clock_timestamp())
+         order by entry.closed_at desc, entry.id desc limit 1;
+      end if;
+      if visit is not null then
+        perform pg_advisory_xact_lock(hashtextextended('commercial-visit-bill:' || visit::text, 0));
+      end if;
+    end if;
     -- As it is once nobody else writes the bill: another repeat may have taken the charge meanwhile.
     select bill_row.* into bill from commercial.bills bill_row where bill_row.id = found_line.bill_id for update;
     select bill_line.* into line from commercial.bill_lines bill_line where bill_line.id = found_line.id for update;
@@ -219,7 +263,7 @@ begin
     perform commercial.bill_recompute(bill.id);
     perform commercial.bill_event(bill.id, bill.facility_id, 'test-repeated', null,
       jsonb_build_object('lineId', line.id, 'fromWorkItemId', line.work_item_id, 'workItemId', requested_work,
-        'why', why));
+        'why', why, 'visitId', visit));
     perform commercial.audit('commercial.bill.test-repeated', 'success', 'bill', bill.id::text, bill.patient_id,
       jsonb_build_object('lineId', line.id, 'fromWorkItemId', line.work_item_id, 'workItemId', requested_work,
         'why', why, 'by', 'system'), commercial.staff_source(null));
@@ -229,7 +273,23 @@ begin
 end
 $function$;
 
--- 4. The hook: before 0162's, which makes a charge only for a work item that has none.
+-- 4. Whether a repeated test never waits for payment: the visit it came in is an emergency, or its bill is deferred.
+create function commercial.lab_repeat_never_waits(requested_bill uuid, requested_work uuid) returns boolean
+language sql stable
+set search_path = pg_catalog, pg_temp
+as $function$
+  select exists (
+    select 1 from commercial.bill_events event
+      join ehr.visit_queue entry on entry.id = (event.details->>'visitId')::uuid
+     where event.bill_id = requested_bill and event.kind = 'test-repeated'
+       and event.details->>'workItemId' = requested_work::text
+       and (entry.triage_level in (1, 2)
+            or exists (select 1 from commercial.bills visit_bill
+                        where visit_bill.visit_queue_entry_id = entry.id and visit_bill.status <> 'void'
+                          and visit_bill.deferred_reason is not null)))
+$function$;
+
+-- 5. The hook: before 0162's, which makes a charge only for a work item that has none.
 create function commercial.hook_lab_repeat_test() returns trigger
 language plpgsql security definer
 set search_path = pg_catalog, pg_temp
@@ -253,17 +313,74 @@ begin
 end
 $function$;
 
+-- 6. A sample is taken, before 0162's gate: an emergency's repeat isn't held by the earlier bill its charge stands on.
+create function commercial.hook_lab_repeat_goes_first() returns trigger
+language plpgsql security definer
+set search_path = pg_catalog, pg_temp
+as $function$
+declare
+  charge record;
+begin
+  if new.status is distinct from 'collected' or old.status is not distinct from 'collected'
+     or not commercial.hook_facility(new.facility_id) then
+    return new;
+  end if;
+  select line.bill_id, line.work_item_id into charge
+    from lab.accessions accession
+    join commercial.bill_lines line on line.work_item_kind = 'lab' and line.work_item_id = accession.work_item_id
+     and not line.cancelled
+   where accession.id = new.accession_id;
+  if charge.bill_id is null or not commercial.lab_repeat_never_waits(charge.bill_id, charge.work_item_id) then
+    return new;
+  end if;
+  -- The bill first, as every command that writes it does; the gate reads it with a weaker lock.
+  perform 1 from commercial.bills bill where bill.id = charge.bill_id for update;
+  if commercial.pay_before_refusal(new.facility_id, 'lab', charge.work_item_id) is not null then
+    perform commercial.bill_defer_put(charge.bill_id, 'emergency', 'system', 'Test done again in an emergency', null);
+  end if;
+  return new;
+end
+$function$;
+
+-- 7. A test whose charge went over to its repeat isn't billed again, by hand or otherwise.
+create function commercial.hook_lab_repeat_billed_once() returns trigger
+language plpgsql security definer
+set search_path = pg_catalog, pg_temp
+as $function$
+begin
+  if exists (select 1 from commercial.bills this_bill
+               join commercial.bills old_bill on old_bill.facility_id = this_bill.facility_id
+                and old_bill.patient_id = this_bill.patient_id
+               join commercial.bill_events event on event.bill_id = old_bill.id and event.kind = 'test-repeated'
+                and event.details->>'fromWorkItemId' = new.work_item_id::text
+              where this_bill.id = new.bill_id) then
+    raise exception using errcode = 'HB409', message = 'WORK_ITEM_ALREADY_BILLED';
+  end if;
+  return new;
+end
+$function$;
+
 revoke all on function commercial.lab_work_without_result(uuid) from public;
 revoke all on function commercial.lab_repeat_line(uuid, uuid, uuid, text, text, uuid) from public;
+revoke all on function commercial.lab_repeat_never_waits(uuid, uuid) from public;
 revoke all on function commercial.hook_lab_repeat_test() from public;
+revoke all on function commercial.hook_lab_repeat_goes_first() from public;
+revoke all on function commercial.hook_lab_repeat_billed_once() from public;
 
 create trigger zy_billing_repeat_test after insert on lab.work_items
   for each row execute function commercial.hook_lab_repeat_test();
+create trigger zy_billing_repeat_goes_first before update of status on lab.specimens
+  for each row execute function commercial.hook_lab_repeat_goes_first();
+create trigger zy_billing_repeat_billed_once before insert on commercial.bill_lines
+  for each row when (new.work_item_kind = 'lab') execute function commercial.hook_lab_repeat_billed_once();
 
 comment on function commercial.lab_work_without_result(uuid) is
   'Why a lab work item gave no result and will give none: sample-rejected or result-withdrawn. Null while a sample of it is waited for, taken or received (but one whose every test was withdrawn), and once any other result of it was released.';
 comment on function commercial.lab_repeat_line(uuid, uuid, uuid, text, text, uuid) is
   'The charge a new lab work item takes over from one that gave no result: the same test, patient and laboratory, the last 90 days, own with own or the same referring facility. Moves the charge, with what was paid on it, and writes the bill''s event test-repeated and an audit row. Null: none, so the test is charged.';
+
+comment on function commercial.lab_repeat_never_waits(uuid, uuid) is
+  'Whether the sample of a repeated lab test may be taken whatever its bill owes: the visit in which the test came again has triage 1 or 2, or its bill is deferred. The charge stands on an earlier bill, which that visit''s triage doesn''t defer.';
 
 -- Post-checks.
 do $post$
@@ -279,22 +396,31 @@ begin
     raise exception using errcode = '55000', message = '0187: post-check failed: the bill event kinds';
   end if;
   if exists (select 1 from unnest(array['commercial.lab_work_without_result(uuid)',
-                  'commercial.lab_repeat_line(uuid,uuid,uuid,text,text,uuid)', 'commercial.hook_lab_repeat_test()']) signature
+                  'commercial.lab_repeat_line(uuid,uuid,uuid,text,text,uuid)', 'commercial.lab_repeat_never_waits(uuid,uuid)',
+                  'commercial.hook_lab_repeat_test()', 'commercial.hook_lab_repeat_goes_first()',
+                  'commercial.hook_lab_repeat_billed_once()']) signature
                left join pg_proc proc on proc.oid = to_regprocedure(signature)
               where proc.oid is null or proc.proowner <> owner_oid
                  or proc.proconfig is distinct from array['search_path=pg_catalog, pg_temp']
-                 or proc.prosecdef <> (signature = 'commercial.hook_lab_repeat_test()')
+                 or proc.prosecdef <> (signature like 'commercial.hook%')
                  or exists (select 1 from aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
                              where acl.grantee <> proc.proowner)) then
     raise exception using errcode = '55000', message = '0187: post-check failed: a function''s owner, settings or grants';
   end if;
-  if (select string_agg(hook.tgname || ':' || hook.tgfoid::regprocedure::text || ':' || hook.tgtype, ',' order by hook.tgname)
+  if (select string_agg(hook.tgrelid::regclass || ' ' || hook.tgname || ':' || hook.tgfoid::regprocedure || ':' || hook.tgtype, ', '
+                        order by hook.tgrelid::regclass::text, hook.tgname)
         from pg_trigger hook
-       where hook.tgrelid = 'lab.work_items'::regclass and not hook.tgisinternal and hook.tgenabled = 'O'
-         and hook.tgfoid in ('commercial.hook_lab_repeat_test()'::regprocedure, 'commercial.hook_lab_work_item()'::regprocedure))
-       is distinct from 'zy_billing_repeat_test:commercial.hook_lab_repeat_test():5,'
-         || 'zz_billing_lab_work_item:commercial.hook_lab_work_item():5' then
-    raise exception using errcode = '55000', message = '0187: post-check failed: the laboratory''s two billing hooks';
+       where not hook.tgisinternal and hook.tgenabled = 'O'
+         and hook.tgfoid in ('commercial.hook_lab_repeat_test()'::regprocedure, 'commercial.hook_lab_work_item()'::regprocedure,
+                             'commercial.hook_lab_repeat_goes_first()'::regprocedure,
+                             'commercial.hook_specimen_collected()'::regprocedure,
+                             'commercial.hook_lab_repeat_billed_once()'::regprocedure))
+       is distinct from 'commercial.bill_lines zy_billing_repeat_billed_once:commercial.hook_lab_repeat_billed_once():7, '
+         || 'lab.specimens zy_billing_repeat_goes_first:commercial.hook_lab_repeat_goes_first():19, '
+         || 'lab.specimens zz_billing_collect_gate:commercial.hook_specimen_collected():19, '
+         || 'lab.work_items zy_billing_repeat_test:commercial.hook_lab_repeat_test():5, '
+         || 'lab.work_items zz_billing_lab_work_item:commercial.hook_lab_work_item():5' then
+    raise exception using errcode = '55000', message = '0187: post-check failed: the laboratory''s billing triggers';
   end if;
 end
 $post$;

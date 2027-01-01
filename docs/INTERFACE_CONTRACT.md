@@ -16312,8 +16312,10 @@ names the patient only while the referral is open.
   receipt number) is answered as typed after the referral closes too. So staff must not type a patient's name there.
 - **What staff must know (as built).** Three cases need a person:
   - A referred test the laboratory cannot do, or reported for the wrong patient: its charge stays due (on a "Referred
-    patient" bill once the referral closes), and sending the test again makes a second charge. Only an administrator or a
-    billing officer can take the first one off. The lab's screen should say so, with the bill number.
+    patient" bill once the referral closes). Only an administrator or a billing officer can take it off. Sending the test
+    again makes a second charge, except after the laboratory rejected the sample or withdrew the result: then (0187) the
+    first charge has become the charge of the test that was sent again, and nobody may take it off. The bill badge of
+    the first work item tells them apart: it shows no bill once its charge went over.
   - A referred test on a visit's bill: the payer must be named before the first payment on that bill, the check-in
     charge included. After it the payer is locked (409 `PAYER_LOCKED`), the patient is shown as owing the test, and only
     an HMO's cover can still be recorded.
@@ -16368,25 +16370,41 @@ result. Such a test takes a new request and so a new lab work item, and each wor
 
 - **What happens.** When a lab work item arrives (a desk order's, or an accepted referral's), a charge of the same test
   that gave no result goes over to it, and no second charge is made. The line keeps its bill, its price and what was
-  paid, covered by an HMO or waived on it, so a test that was paid for passes pay-before. A charge not paid yet is
-  still owed once, on the bill it stands on. Its `note` says "Test done again, not charged again" when it had none.
-  The new work item's bill badge (`commercial.work_item_bills`) shows that bill; the first work item's shows none.
+  paid, covered by an HMO or waived on it. A charge not paid yet is still owed once, on the bill it stands on. Its
+  `note` says "Test done again, not charged again" when it had none; that note is what staff see of it, since no route
+  answers the bill's history. The new work item's bill badge (`commercial.work_item_bills`) shows that bill; the first
+  work item's shows none.
+- **What staff must know.** Once a test was ordered again after a rejection or a withdrawal, the first charge is the
+  repeat's charge. Taking it off, giving its money back "for the rejected test" or cancelling its bill makes the repeat
+  free, or owed again. So: no refund for a rejected sample while the test is to be done again.
+- **Pay-before.** The new sample waits as the first one did, for whatever is still due on the bill the charge stands on
+  (its other charges too). An emergency never waits: when the sample is taken and the visit in which the test came again
+  (the one open now, else one closed today) has triage 1 or 2, given before or after the order, or that visit's own bill
+  is deferred, the earlier bill is deferred too (`deferredReason` `emergency`, note "Test done again in an
+  emergency") and stays due. The other way round, a repeat whose charge stands on a bill that was deferred then goes
+  ahead, as everything on that bill does.
+- **Billed once.** The first work item can't be billed by hand after its charge went over: 409
+  `WORK_ITEM_ALREADY_BILLED`, as while it had it.
 - **Which charge.** The oldest live lab line of this patient at this laboratory, not older than 90 days, on a bill that
-  is not void, with the same national code; an own test's for an own test, and one of the same referring facility for a
+  is not void, whose work item has the same national code (the work items' own codes, whatever the price list says now;
+  so a test billed by hand counts too); an own test's for an own test, and one of the same referring facility for a
   referred test. Its work item gave no result: a sample was rejected or a result withdrawn, no other result of it was
   released, and no sample of it is waited for, taken or received (but one whose every test was withdrawn).
 - **Not taken over,** so charged as before: a test ordered again after its result, a cancelled request (nobody did it
-  twice), a line that staff took off, a test of a void bill, a charge older than 90 days, a manual line (it has no
-  work item), a repeat asked for before the sample was rejected. An item without a national code is never charged by
+  twice), a line that staff took off, a test of a void bill, a charge older than 90 days, a line that belongs to no
+  work item, a repeat that came before the sample was rejected or the result withdrawn. Two cases are charged twice
+  although no result came, and staff take one charge off: a referral that was closed as "wrong patient" or "can't be
+  done" while its sample was only received, and a patient whose records were joined in between. An item without a national code is never charged by
   itself, nor is its repeat.
 - **A referred test marked other than routine** never waits for payment (0186): when the bill its charge stands on is
   its own and still owed, that bill is deferred, as a new one would be.
 - **History and audit.** The bill's history has a new kind, `test-repeated`, with `lineId`, `fromWorkItemId`,
-  `workItemId` and `why` (`sample-rejected` or `result-withdrawn`), and the audit trail one row of the system,
-  `commercial.bill.test-repeated`, with the same.
-- **Services.** No route, shape, code, grant or service changes: a trigger on `lab.work_items` that runs just before
-  0162's, and three functions no service may call. It needs 0186.
-Tests: `services/ehr-api/database/tests/billing-repeat-tests.integration.sql` (77 cases) and
+  `workItemId`, `why` (`sample-rejected` or `result-withdrawn`) and `visitId` (the visit, or null), and the audit trail
+  one row of the system, `commercial.bill.test-repeated`, with the same but the visit.
+- **Services.** No route, shape, code, grant or service changes: a trigger on `lab.work_items` and one on
+  `lab.specimens`, each just before 0162's, one on `commercial.bill_lines`, and six functions no service may call. No
+  function of 0159 to 0186 is replaced. It needs 0186.
+Tests: `services/ehr-api/database/tests/billing-repeat-tests.integration.sql` (98 cases) and
 `services/ehr-api/scripts/dry-run-attempts.test.mjs` (its busy refusals, its locks and its undo).
 
 **A refund that also closes the sale (ehr-api; no migration).** `POST .../bills/:billId/payments/:paymentId/void` takes
@@ -16398,7 +16416,11 @@ which other money, a waiver or an HMO's cover stands is 409 `BILL_HAS_PAYMENTS`,
 payments back first and close with the last one. The answer is the bill, `status` `void`. The history and the audit
 trail have both steps, as if each had been sent by itself. Sent again with its key, it answers the same with
 `replayed: true`; the key with another `closeBill` is 409 `IDEMPOTENCY_KEY_REUSED`. No stock moves: a medicine that
-comes back to the shelf is a stock adjustment, as before.
+comes back to the shelf is a stock adjustment, as before. Three notes for a page: `null` counts as left out, but a
+repeat with the same key must send the field as the first time (`false` and left out are two different requests); an
+ehr-api from before this ignores `closeBill`, gives the money back and answers the bill still open, so read `status`
+before saying that the sale was closed; and on a bill whose lab test was ordered again after a rejection, closing it
+takes the repeat's charge away (0187, above).
 Tests: `commercial.spec.ts`, `commercial.http.spec.ts` and section 15 of
 `services/ehr-api/test/database/patient-billing.integration.sql`, which runs the code's own statement.
 

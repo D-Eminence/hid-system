@@ -1,10 +1,13 @@
 \set ON_ERROR_STOP on
 -- 0187 (a test done again because it gave no result is not charged a second time). Rollback-only. Fictional data only:
 -- uuid prefix b187, .invalid addresses, Health IDs HID-RP..., fictional lab codes LAB-RP*.
---   A. As migrated: the three functions are executable by no runtime, and the new trigger runs before 0162's.
+--   A. As migrated: the six functions are executable by no runtime, and the new triggers run before 0162's.
 --   B. What counts as "gave no result": each state of a request's samples and results.
 --   C. Where the charge goes over, and what stays with it: money, an HMO's cover, a waiver, a note, the payer, a
 --      visit's other charges; what the bill's history and the audit say; and pay-before.
+--   F. Where payment comes first: an emergency's repeat never waits for the bill its charge stands on, through the
+--      laboratory's own "sample taken"; every other one waits as the first one did.
+--   G. Billed once: the first test can't be billed by hand after its charge went over.
 --   D. Where it doesn't: another test, patient, laboratory or referring facility, an old charge, one that staff took
 --      off, a cancelled bill, a second repeat.
 --   E. The file as written: run again, on a changed hook, and while a table is busy.
@@ -24,11 +27,16 @@ create extension dblink with schema public;
 begin;
 set local timezone = 'UTC';
 select pg_get_userbyid(relowner) as b187_owner from pg_class where oid = 'commercial.bills'::regclass \gset
--- Taken back as the file's header says, and the three functions dropped, so that the file can run again.
+-- Taken back as the file's header says, and the functions dropped too, so that the file can run again.
 create function pg_temp.take_back() returns void language plpgsql as $f$
 begin
   drop trigger zy_billing_repeat_test on lab.work_items;
+  drop trigger zy_billing_repeat_goes_first on lab.specimens;
+  drop trigger zy_billing_repeat_billed_once on commercial.bill_lines;
   drop function commercial.hook_lab_repeat_test();
+  drop function commercial.hook_lab_repeat_goes_first();
+  drop function commercial.hook_lab_repeat_billed_once();
+  drop function commercial.lab_repeat_never_waits(uuid, uuid);
   drop function commercial.lab_repeat_line(uuid, uuid, uuid, text, text, uuid);
   drop function commercial.lab_work_without_result(uuid);
 end
@@ -94,20 +102,22 @@ $repoint$;
 alter table platform.control_settings no force row level security;
 
 -- A. As migrated.
-select pg_temp.check_case('A1 the three functions: the billing owner''s, executable by no one else, only the hook SECURITY DEFINER',
-  'commercial.hook_lab_repeat_test() t t 0, commercial.lab_repeat_line(uuid,uuid,uuid,text,text,uuid) f t 0, '
-  || 'commercial.lab_work_without_result(uuid) f t 0',
+select pg_temp.check_case('A1 the six functions: the billing owner''s, executable by no one else, only the hooks SECURITY DEFINER',
+  'commercial.hook_lab_repeat_billed_once() t t 0, commercial.hook_lab_repeat_goes_first() t t 0, '
+  || 'commercial.hook_lab_repeat_test() t t 0, commercial.lab_repeat_line(uuid,uuid,uuid,text,text,uuid) f t 0, '
+  || 'commercial.lab_repeat_never_waits(uuid,uuid) f t 0, commercial.lab_work_without_result(uuid) f t 0',
   (select string_agg(format('%s %s %s %s', proc.oid::regprocedure, proc.prosecdef,
             proc.proowner = (select relowner from pg_class where oid = 'commercial.bills'::regclass),
             (select count(*) from aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
               where acl.grantee <> proc.proowner)), ', ' order by proc.oid::regprocedure::text)
-     from pg_proc proc where proc.oid in (to_regprocedure('commercial.hook_lab_repeat_test()'),
-       to_regprocedure('commercial.lab_repeat_line(uuid,uuid,uuid,text,text,uuid)'),
-       to_regprocedure('commercial.lab_work_without_result(uuid)'))));
-select pg_temp.check_case('A2 the new hook runs after the insert, before the one that makes a charge',
-  'zy_billing_repeat_test, zz_billing_lab_work_item',
-  (select string_agg(tgname, ', ' order by tgname) from pg_trigger
-    where tgrelid = 'lab.work_items'::regclass and tgname ~ '^z[yz]_' and tgtype = 5 and tgenabled = 'O'));
+     from pg_proc proc where proc.pronamespace = 'commercial'::regnamespace
+      and (proc.proname ~ 'repeat' or proc.proname = 'lab_work_without_result')));
+select pg_temp.check_case('A2 the new hooks run before the ones that make a charge and ask for payment',
+  'commercial.bill_lines zy_billing_repeat_billed_once 7, lab.specimens zy_billing_repeat_goes_first 19, '
+  || 'lab.specimens zz_billing_collect_gate 19, lab.work_items zy_billing_repeat_test 5, lab.work_items zz_billing_lab_work_item 5',
+  (select string_agg(format('%s %s %s', tgrelid::regclass, tgname, tgtype), ', ' order by tgrelid::regclass::text, tgname) from pg_trigger
+    where tgrelid in ('lab.work_items'::regclass, 'lab.specimens'::regclass, 'commercial.bill_lines'::regclass)
+      and tgname ~ '^z[yz]_billing' and tgenabled = 'O'));
 
 -- Fictional places: a laboratory that uses billing (L), a second one (M), two hospitals that refer tests (R, S).
 set local session_replication_role = replica;
@@ -141,16 +151,16 @@ select pg_temp.u(5, n), pg_temp.u(4, n), pg_temp.u(3, n), pg_temp.u(1, place), p
 insert into auth.account_roles (id, account_id, role_code, scope_type, membership_id, facility_id, grant_reason)
 select gen_random_uuid(), pg_temp.u(3, n), role_code, 'facility', pg_temp.u(5, n), pg_temp.u(2, place), 'Synthetic billing repeat suite'
   from b187_member;
--- Sixty-nine patients, so that no case meets another one's charges; the doctors at L and M have access to them all.
+-- A hundred and twenty patients, so that no case meets another one's charges; the doctors at L and M have access to them all.
 insert into identity.patients (id, hid_code, first_name, last_name, full_name, gender, dob, status, source_system)
 select pg_temp.u(6, n), 'HID-RP' || translate(lpad(n::text, 4, '0'), '0123456789', 'ABCDEFGHJK'), 'Repeat', 'Person', 'Repeat Person',
-       'female', date '1990-01-02', 'active', 'hid' from generate_series(1, 69) n;
+       'female', date '1990-01-02', 'active', 'hid' from generate_series(1, 120) n;
 insert into identity.consent_grants (id, patient_id, staff_id, account_id, membership_id, facility_id, scope,
   purpose_of_use, status, reason, starts_at, expires_at)
 select gen_random_uuid(), pg_temp.u(6, patient.n), pg_temp.u(4, member.n), pg_temp.u(3, member.n), pg_temp.u(5, member.n), pg_temp.u(2, member.place),
        'write_records', 'direct-care', 'active', 'Fictional access for the suite', clock_timestamp() - interval '1 hour',
        clock_timestamp() + interval '1 day'
-  from generate_series(1, 69) patient(n) cross join b187_member member where member.n in (13, 23);
+  from generate_series(1, 120) patient(n) cross join b187_member member where member.n in (13, 23);
 insert into ehr.visit_queue (id, facility_id, patient_id, queue_day, stage, check_in_basis, checked_in_by_account_id,
   checked_in_by_membership_id, checked_in_at, stage_changed_at, updated_by_membership_id)
 select pg_temp.u(7, n), pg_temp.u(2, 1), pg_temp.u(6, n), commercial.lagos_day(clock_timestamp()), 'waiting', 'search',
@@ -269,10 +279,12 @@ begin
     'billing-repeat-accession-' || n, repeat('d', 64), 'billing-repeat-accession-' || n);
   for i in 1 .. length(samples) loop
     letter := substr(samples, i, 1);
+    insert into lab.specimen_requirements (id, accession_id, patient_id, facility_id, ordinal, specimen_type)
+    values (pg_temp.u(18, n * 10 + i), pg_temp.u(13, n), item.patient_id, item.facility_id, i, 'blood');
     insert into lab.specimens (id, requirement_id, accession_id, patient_id, facility_id, collection_ordinal, specimen_type, status,
       collected_at, collected_by, collected_by_membership_id, received_at, received_by, received_by_membership_id,
       rejected_at, rejected_by, rejected_by_membership_id, rejection_reason)
-    values (pg_temp.u(14, n * 10 + i), gen_random_uuid(), pg_temp.u(13, n), item.patient_id, item.facility_id, 1, 'blood',
+    values (pg_temp.u(14, n * 10 + i), pg_temp.u(18, n * 10 + i), pg_temp.u(13, n), item.patient_id, item.facility_id, 1, 'blood',
       case letter when 'w' then 'required' when 't' then 'collected' when 'r' then 'received' when 'x' then 'rejected'
                   when 'c' then 'cancelled' else 'entered_in_error' end,
       case when letter in ('t', 'r', 'x') then now() end, case when letter in ('t', 'r', 'x') then item.accepted_by end,
@@ -352,6 +364,44 @@ begin
   return answer;
 end
 $f$;
+-- A visit of patient p at L, number n of theirs: open, or closed today or n days ago; and its triage.
+create function pg_temp.visit(p integer, n integer, triage integer, closed_days integer default null) returns void language plpgsql as $f$
+declare
+  at_time timestamptz := clock_timestamp() - make_interval(days => coalesce(closed_days, 0));
+begin
+  perform set_config('session_replication_role', 'replica', true);
+  insert into ehr.visit_queue (id, facility_id, patient_id, queue_day, stage, triage_level, check_in_basis, checked_in_by_account_id,
+    checked_in_by_membership_id, checked_in_at, stage_changed_at, updated_by_membership_id, closed_at)
+  values (pg_temp.u(7, p * 10 + n), pg_temp.u(2, 1), pg_temp.u(6, p), commercial.lagos_day(at_time),
+    case when closed_days is null then 'waiting' else 'finished' end, triage, 'search', pg_temp.u(3, 12), pg_temp.u(5, 12), at_time,
+    at_time, pg_temp.u(5, 12), case when closed_days is not null then at_time end);
+  perform set_config('session_replication_role', 'origin', true);
+end
+$f$;
+create function pg_temp.close_visit(p integer, n integer) returns void language plpgsql as $f$
+begin
+  perform set_config('session_replication_role', 'replica', true);
+  update ehr.visit_queue set stage = 'finished', closed_at = clock_timestamp() where id = pg_temp.u(7, p * 10 + n);
+  perform set_config('session_replication_role', 'origin', true);
+end
+$f$;
+-- "Sample taken" for work item n, as the laboratory writes it, with its gate; and what its bill is after it.
+create function pg_temp.take(n integer) returns text language plpgsql as $f$
+declare
+  answer text := 'taken';
+begin
+  if not exists (select 1 from lab.accessions where id = pg_temp.u(13, n)) then perform pg_temp.lab(n, 'w'); end if;
+  perform pg_temp.as_member(13, 'direct-care');
+  begin
+    update lab.specimens set status = 'collected', collected_at = now(), collected_by = pg_temp.u(3, 13),
+      collected_by_membership_id = pg_temp.u(5, 13), row_version = row_version + 1
+     where id = pg_temp.u(14, n * 10 + 1);
+  exception when others then answer := sqlerrm;
+  end;
+  return answer || (select format(', %s %s%s', bill.status, bill.due_kobo / 100, coalesce(', ' || bill.deferred_note, ''))
+                      from commercial.bills bill where bill.id = pg_temp.bill_of(n));
+end
+$f$;
 -- A first test of patient p with these samples and results, and the same test ordered again: what is charged then.
 create function pg_temp.again(p integer, samples text, variadic results text[] default array[]::text[]) returns text
 language plpgsql volatile as $f$
@@ -419,7 +469,7 @@ select pg_temp.check_case('C1 a paid test: no second charge, still paid, the sam
   || (pg_temp.version_of(212) > :before_version));
 select pg_temp.check_case('C2 and its new sample may be taken where payment comes first', 'may be taken', pg_temp.gate(212));
 select pg_temp.check_case('C3 the bill''s history says it, by the system, with why',
-  format('test-repeated by nobody {"why": "sample-rejected", "lineId": "%s", "workItemId": "%s", "fromWorkItemId": "%s"}',
+  format('test-repeated by nobody {"why": "sample-rejected", "lineId": "%s", "visitId": null, "workItemId": "%s", "fromWorkItemId": "%s"}',
     :'first_line', pg_temp.u(11, 212), pg_temp.u(11, 211)),
   (select format('%s by %s %s', kind, coalesce(membership_id::text, 'nobody'), details) from commercial.bill_events
     where bill_id = pg_temp.bill_of(212) order by created_at desc, id desc limit 1));
@@ -527,6 +577,90 @@ select pg_temp.work(631, 63), pg_temp.lab(631, 'x'), pg_temp.work(632, 63, 'LAB-
 select pg_temp.check_case('C22 the laboratory''s own test, again as stat: not deferred, only a referred one is', '1>632 unpaid 1500 not deferred',
   pg_temp.charges(63) || ' ' || coalesce((select deferred_reason from commercial.bills where id = pg_temp.bill_of(632)), 'not deferred'));
 
+-- F. Where payment comes first, and the patient is an emergency now. The charge stands on an earlier bill.
+select pg_temp.visit(70, 1, null), pg_temp.work(701, 70), pg_temp.work(702, 70, 'LAB-RPB'), pg_temp.lab(701, 'x') \g /dev/null
+select pg_temp.pay(701, '{"method":"cash","amountKobo":150000}'), pg_temp.close_visit(70, 1), pg_temp.visit(70, 2, 1) \g /dev/null
+select pg_temp.work(703, 70) \g /dev/null
+select pg_temp.check_case('F1 triage 1, and another test of the earlier visit is still owed: the sample is taken, what is owed stays owed',
+  '1>702 part_paid 900 | 1>703 part_paid 900 | taken, deferred 900, Test done again in an emergency',
+  pg_temp.charges(70) || ' | ' || pg_temp.take(703));
+select pg_temp.check_case('F2 the bill''s history says so, once, by the system', 'line-add, line-add, payment, test-repeated, defer by system: emergency',
+  (select string_agg(kind || case when kind = 'defer' then format(' by %s: %s', coalesce(membership_id::text, 'system'), (select deferred_reason from commercial.bills
+      where id = pg_temp.bill_of(703))) else '' end, ', ' order by created_at, id) from commercial.bill_events
+    where bill_id = pg_temp.bill_of(703) and kind <> 'create'));
+select pg_temp.work(711, 71), pg_temp.lab(711, 'x'), pg_temp.visit(71, 1, null), pg_temp.work(712, 71) \g /dev/null
+select pg_temp.take(712) as b187_before \gset
+select pg_temp.as_member(12, 'healthcare-operations') \g /dev/null
+update ehr.visit_queue set triage_level = 2 where id = pg_temp.u(7, 711);
+select pg_temp.check_case('F3 triage 2 given after the order: until then it waits, then the sample is taken',
+  'PAYMENT_REQUIRED, unpaid 1500 | taken, deferred 1500, Test done again in an emergency', :'b187_before' || ' | ' || pg_temp.take(712));
+select pg_temp.work(721, 72), pg_temp.lab(721, 'x') \g /dev/null
+select pg_temp.pay(721, '{"method":"cash","amountKobo":150000}') \g /dev/null
+update commercial.payments set voided_at = clock_timestamp(), voided_by_membership_id = pg_temp.u(5, 11), void_reason = 'Given back'
+ where bill_id = pg_temp.bill_of(721);
+select commercial.bill_recompute(pg_temp.bill_of(721)), pg_temp.visit(72, 1, 1), pg_temp.work(722, 72) \g /dev/null
+select pg_temp.check_case('F4 the money was given back before: taken', 'taken, deferred 1500, Test done again in an emergency', pg_temp.take(722));
+select pg_temp.work(731, 73), pg_temp.lab(731, 'x'), pg_temp.visit(73, 1, 3), pg_temp.work(733, 73, 'LAB-RPB'), pg_temp.work(732, 73) \g /dev/null
+select pg_temp.check_case('F5 triage 3 is no emergency, and the visit''s own bill is an ordinary one: it waits as the first one did', 'PAYMENT_REQUIRED, unpaid 1500', pg_temp.take(732));
+select pg_temp.work(741, 74), pg_temp.lab(741, 'x'), pg_temp.visit(74, 1, null), pg_temp.work(742, 74, 'LAB-RPB'), pg_temp.work(743, 74) \g /dev/null
+select pg_temp.ehr('defer', 12, format('select commercial.bill_defer(%L, %L, null, %s)', pg_temp.bill_of(742), 'emergency', pg_temp.k('defer'))) as b187_defer \gset
+select pg_temp.check_case('F6 no triage, but staff deferred the visit''s own bill as an emergency: taken',
+  'ok taken, deferred 1500, Test done again in an emergency', :'b187_defer' || ' ' || pg_temp.take(743));
+select pg_temp.work(751, 75), pg_temp.lab(751, 'x'), pg_temp.visit(75, 1, 1, 0), pg_temp.work(752, 75) \g /dev/null
+select pg_temp.check_case('F7 the emergency visit was closed today, as 0162 counts it: taken', 'taken, deferred 1500, Test done again in an emergency', pg_temp.take(752));
+select pg_temp.work(761, 76), pg_temp.lab(761, 'x'), pg_temp.visit(76, 1, 1, 2), pg_temp.work(762, 76) \g /dev/null
+select pg_temp.check_case('F8 closed two days ago: it waits', 'PAYMENT_REQUIRED, unpaid 1500', pg_temp.take(762));
+select pg_temp.work(771, 77), pg_temp.lab(771, 'x') \g /dev/null
+select pg_temp.pay(771, '{"method":"cash","amountKobo":150000}'), pg_temp.visit(77, 1, 1), pg_temp.work(772, 77) \g /dev/null
+select pg_temp.check_case('F9 an emergency whose charge was paid: taken, and nothing is deferred', 'taken, paid 0', pg_temp.take(772));
+select pg_temp.visit(78, 1, 1), pg_temp.work(781, 78) \g /dev/null
+select pg_temp.close_visit(78, 1), pg_temp.visit(78, 2, null) \g /dev/null
+select pg_temp.lab(781, 'x'), pg_temp.work(782, 78) \g /dev/null
+select pg_temp.check_case('F10 the other way round, a bill that triage deferred then: the repeat on it goes ahead as its bill does',
+  'taken, deferred 1500', pg_temp.take(782));
+select pg_temp.work(791, 79), pg_temp.visit(79, 1, 1) \g /dev/null
+select pg_temp.check_case('F11 an emergency''s first test on an earlier bill, not a repeat: as before this file', 'PAYMENT_REQUIRED, unpaid 1500', pg_temp.take(791));
+select pg_temp.visit(80, 1, null), pg_temp.work(801, 80), pg_temp.lab(801, 'x'), pg_temp.work(802, 80) \g /dev/null
+select pg_temp.as_member(12, 'healthcare-operations') \g /dev/null
+update ehr.visit_queue set triage_level = 1 where id = pg_temp.u(7, 801);
+select pg_temp.check_case('F12 the same visit: triage deferred its bill already, no second reason', 'taken, deferred 1500', pg_temp.take(802));
+select pg_temp.work(811, 81), pg_temp.lab(811, 'x'), pg_temp.visit(81, 1, 1), pg_temp.work(812, 81), pg_temp.lab(812, 'x'),
+  pg_temp.close_visit(81, 1), pg_temp.visit(81, 2, null), pg_temp.work(813, 81) \g /dev/null
+select pg_temp.check_case('F13 again, in a later visit that is no emergency: that visit counts, so it waits', 'PAYMENT_REQUIRED, unpaid 1500', pg_temp.take(813));
+
+select pg_temp.work(861, 86), pg_temp.lab(861, 'x'), pg_temp.visit(86, 1, null), pg_temp.work(862, 86, 'LAB-RPB'), pg_temp.work(863, 86) \g /dev/null
+select pg_temp.bill_of(862) as b187_visit_bill \gset
+select pg_temp.ehr('defer86', 12, format('select commercial.bill_defer(%L, %L, null, %s)', :'b187_visit_bill', 'emergency', pg_temp.k('defer86'))) || ' '
+  || pg_temp.ehr('void86', 12, format('select commercial.bill_void(%L, %L, %s, %s)', :'b187_visit_bill', 'Opened by mistake',
+       (select row_version + 1 from commercial.bills where id = :'b187_visit_bill'), pg_temp.k('void86'))) as b187_void86 \gset
+select pg_temp.check_case('F14 the visit''s bill was deferred and then cancelled: that says nothing any more, it waits',
+  'ok ok PAYMENT_REQUIRED, unpaid 1500', :'b187_void86' || ' ' || pg_temp.take(863));
+
+-- G. Billed once.
+create function pg_temp.by_hand(label text, work_no integer, item text) returns text language sql as $f$
+  select pg_temp.ehr(label, 12, format('select commercial.bill_create(%L, %s)',
+    jsonb_build_object('source', 'lab', 'patient', jsonb_build_object('labWorkItemId', pg_temp.u(11, work_no)),
+      'lines', jsonb_build_array(jsonb_build_object('catalogueItemId', pg_temp.v(item)->>'id', 'quantity', 1))), pg_temp.k(label)))
+$f$;
+select pg_temp.work(821, 82), pg_temp.lab(821, 'x'), pg_temp.work(822, 82) \g /dev/null
+select pg_temp.check_case('G1 the charge went over: the first test can''t be billed by hand, nor the repeat; nothing was written',
+  'HB409 WORK_ITEM_ALREADY_BILLED, HB409 WORK_ITEM_ALREADY_BILLED, HB409 WORK_ITEM_ALREADY_BILLED | 1>822 unpaid 1500 | 1',
+  pg_temp.by_hand('g1', 821, 'a') || ', ' || pg_temp.by_hand('g2', 821, 'b') || ', ' || pg_temp.by_hand('g3', 822, 'a')
+  || ' | ' || pg_temp.charges(82) || ' | ' || (select count(*) from commercial.bills where patient_id = pg_temp.u(6, 82)));
+select pg_temp.ehr('c', 11, format('select commercial.catalogue_create(%L, %s)',
+  '{"kind":"lab_test","name":"Repeat panel without a code","prices":{"cashKobo":200000,"hmo":[]}}', pg_temp.k('c'))) as b187_item \gset
+select pg_temp.work(831, 83, 'LAB-RPC') as b187_unpriced \gset
+select pg_temp.check_case('G2 a test the price list doesn''t know, billed by hand with another line: its repeat isn''t charged twice either',
+  'ok ok none ok 1>832 unpaid 2000', :'b187_item' || ' ' || :'b187_unpriced' || ' ' || pg_temp.charges(83) || ' '
+  || pg_temp.by_hand('g4', 831, 'c') || ' ' || (select coalesce(nullif(pg_temp.work(832, 83, 'LAB-RPC'), 'ok'), '') from pg_temp.lab(831, 'x'))
+  || pg_temp.charges(83));
+select pg_temp.check_case('G3 and that first one can''t be billed again', 'HB409 WORK_ITEM_ALREADY_BILLED', pg_temp.by_hand('g5', 831, 'c'));
+select pg_temp.work(841, 84), pg_temp.lab(841, 'x') \g /dev/null
+select pg_temp.ehr('off84', 12, format('select commercial.bill_line_cancel(%L, %L, %L, %s, %s)', pg_temp.bill_of(841), pg_temp.line_of(841),
+  'Sample was rejected', pg_temp.version_of(841), pg_temp.k('off84'))) as b187_off84 \gset
+select pg_temp.check_case('G4 a charge that staff took off, with no repeat: may be billed by hand again, as before', 'ok ok',
+  :'b187_off84' || ' ' || pg_temp.by_hand('g6', 841, 'a'));
+
 -- D. Where the charge stays.
 select pg_temp.work(331, 33), pg_temp.lab(331, 'x'), pg_temp.work(332, 33, 'LAB-RPB') \g /dev/null
 select pg_temp.check_case('D1 another test: charged', '1>331 unpaid 1500 | 2>332 unpaid 900', pg_temp.charges(33));
@@ -573,6 +707,17 @@ update commercial.catalogue_items set active = false where id = (pg_temp.v('a')-
 select pg_temp.work(452, 45) \g /dev/null
 select pg_temp.check_case('D11 the test left the price list meanwhile: the charge that stands goes over', '1>452 unpaid 1500', pg_temp.charges(45));
 update commercial.catalogue_items set active = true where id = (pg_temp.v('a')->>'id')::uuid;
+-- The code of the price list's line was corrected meanwhile: the work items say which test it is.
+select pg_temp.work(851, 85), pg_temp.lab(851, 'x') \g /dev/null
+update commercial.catalogue_items set national_code = 'LAB-RPX' where id = (pg_temp.v('a')->>'id')::uuid;
+update commercial.catalogue_items set national_code = 'LAB-RPA' where id = (pg_temp.v('b')->>'id')::uuid;
+select pg_temp.work(852, 85, 'LAB-RPB'), pg_temp.work(853, 85, 'LAB-RPX') \g /dev/null
+select pg_temp.charges(85) as b187_others \gset
+select pg_temp.work(854, 85) \g /dev/null
+select pg_temp.check_case('D11 the price list''s codes were changed: no other test takes the charge, its own repeat does',
+  '1>851 unpaid 1500 | 2>853 unpaid 1500 then 1>854 unpaid 1500 | 2>853 unpaid 1500', :'b187_others' || ' then ' || pg_temp.charges(85));
+update commercial.catalogue_items set national_code = 'LAB-RPB' where id = (pg_temp.v('b')->>'id')::uuid;
+update commercial.catalogue_items set national_code = 'LAB-RPA' where id = (pg_temp.v('a')->>'id')::uuid;
 -- A session of another facility than the work item's (an older path): the hook leaves everything alone.
 select pg_temp.work(461, 46), pg_temp.lab(461, 'x') \g /dev/null
 insert into ehr.lab_requests (id, encounter_id, patient_id, facility_id, created_by, created_by_membership_id,
@@ -587,10 +732,11 @@ select pg_temp.u(11, 462), patient_id, facility_id, ordering_facility_id, pg_tem
   test_code_system, test_code, test_name, requested_by, requested_at, accepted_by, accepted_by_membership_id, accepted_at,
   'billing-repeat-elsewhere-1', request_sha256, correlation_id from lab.work_items where id = pg_temp.u(11, 461);
 select pg_temp.check_case('D12 a work item written in another facility''s session: nothing moves', '1>461 unpaid 1500', pg_temp.charges(46));
-select pg_temp.check_case('D13 the runtimes can''t ask for it themselves', 'false false false false false false',
-  (select string_agg(has_function_privilege(runtime, signature, 'EXECUTE')::text, ' ') from unnest(array['hid_ehr_runtime', 'hid_lab_runtime']) runtime,
+select pg_temp.check_case('D13 the runtimes can''t ask for it themselves', 'false',
+  (select string_agg(distinct has_function_privilege(runtime, signature, 'EXECUTE')::text, ' ') from unnest(array['hid_ehr_runtime', 'hid_lab_runtime']) runtime,
     unnest(array['commercial.hook_lab_repeat_test()', 'commercial.lab_repeat_line(uuid,uuid,uuid,text,text,uuid)',
-      'commercial.lab_work_without_result(uuid)']) signature));
+      'commercial.lab_work_without_result(uuid)', 'commercial.lab_repeat_never_waits(uuid,uuid)',
+      'commercial.hook_lab_repeat_goes_first()', 'commercial.hook_lab_repeat_billed_once()']) signature));
 -- Each rule of the state, asked by itself: what the history and the audit say comes from here.
 select pg_temp.check_case('D14 why, for each state above', 'sample-rejected, null, sample-rejected, result-withdrawn, result-withdrawn, result-withdrawn, null',
   (select string_agg(coalesce(commercial.lab_work_without_result(pg_temp.u(11, n)), 'null'), ', ' order by place)
@@ -628,6 +774,33 @@ rollback to savepoint b187_file;
 select :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE' as b187_off \gset
 savepoint b187_file;
 select pg_temp.take_back() \g /dev/null
+alter table lab.specimens disable trigger zz_billing_collect_gate;
+set local role :"b187_owner";
+\set ON_ERROR_STOP off
+:run0187
+\set ON_ERROR_STOP on
+\set QUIET off
+rollback to savepoint b187_file;
+select :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE' as b187_gate_off \gset
+-- A kind of event with another spelling than today's is kept.
+savepoint b187_file;
+select pg_temp.take_back() \g /dev/null
+do $f$ declare listed text := (select pg_get_constraintdef(oid) from pg_constraint where conrelid = 'commercial.bill_events'::regclass
+  and conname = 'bill_events_kind_check'); begin
+  alter table commercial.bill_events drop constraint bill_events_kind_check;
+  execute 'alter table commercial.bill_events add constraint bill_events_kind_check '
+    || replace(listed, '''create''::text', '''create''::text, ''Later_kind 2''::text');
+end $f$;
+set local role :"b187_owner";
+\set ON_ERROR_STOP off
+:run0187
+\set ON_ERROR_STOP on
+\set QUIET off
+select :'LAST_ERROR_SQLSTATE' || ' ' || (select pg_get_constraintdef(oid) ~ 'Later_kind 2' from pg_constraint
+  where conrelid = 'commercial.bill_events'::regclass and conname = 'bill_events_kind_check')::text as b187_kind \gset
+rollback to savepoint b187_file;
+savepoint b187_file;
+select pg_temp.take_back() \g /dev/null
 set local role hid_ehr_runtime;
 \set ON_ERROR_STOP off
 :run0187
@@ -659,10 +832,13 @@ select pg_temp.check_case('E4 another hook than the reviewed one: refused',
   '55000 0187: the billing of referred tests (0186) must be applied first, as it was reviewed; nothing applied', :'b187_changed');
 select pg_temp.check_case('E5 that hook switched off: refused',
   '55000 0187: the billing of referred tests (0186) must be applied first, as it was reviewed; nothing applied', :'b187_off');
+select pg_temp.check_case('E5 the gate of "sample taken" switched off: refused',
+  '55000 0187: the billing of referred tests (0186) must be applied first, as it was reviewed; nothing applied', :'b187_gate_off');
+select pg_temp.check_case('E5 a kind of event with a capital, a digit and a blank stays allowed', '00000 true', :'b187_kind');
 select pg_temp.check_case('E6 by a service''s role: refused', '42501', :'b187_applier');
 \if :b187_dblink_available
 select pg_temp.check_case('E7 the bills'' history is busy, and the trigger of this transaction holds a lock: refused at once, nothing applied',
-  '55P03 0187: the bills'' history or the laboratory''s work list is busy, and this transaction already holds an earlier migration''s locks, '
+  '55P03 0187: the bills'' history, or the laboratory''s work list or samples, is busy, and this transaction already holds an earlier migration''s locks, '
   || 'so it does not wait; nothing applied; run the release again at a quieter time', :'b187_busy');
 \endif
 
