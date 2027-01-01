@@ -366,7 +366,8 @@ declare
 begin
   for i in 1..15 loop
     outcome := pg_temp.register(1, ('e1300600-0000-4000-8000-0000000000' || lpad(i::text, 2, '0'))::uuid,
-      'Batch', 'Child' || substr('ABCDEFGHJKLMNPQRSTUVWXYZ', i, 1), ((clock_timestamp() at time zone 'Africa/Lagos')::date - (i || ' days')::interval)::date,
+      'Batch', (array['Adewale', 'Bassey', 'Chukwu', 'Danjuma', 'Effiong', 'Fashola', 'Garba', 'Haruna', 'Igwe', 'Jibril',
+        'Kalu', 'Lawal', 'Momoh', 'Nwosu', 'Obi'])[i], ((clock_timestamp() at time zone 'Africa/Lagos')::date - (i || ' days')::interval)::date,
       'child', null, null, 'nonin-batch-key-' || lpad(i::text, 4, '0'), lpad(i::text, 64, '0'),
       'HID-NR' || substr('ABCDEFGHJKLMNPQRSTUVWXYZ', i, 1) || 'A2B3');
     if outcome <> 'approved_new_identity/0/f/t' then

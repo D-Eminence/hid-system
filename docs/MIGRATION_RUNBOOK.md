@@ -605,7 +605,8 @@ execute.
 ## 0173 to 0176: own password and name, merge requests, community health worker (role bootstrap)
 
 **After these files are applied, never run the role bootstrap of an older release.** Use this release's
-`runtime-grants.sql` (`9330de9c…`: 0172's file `ef797dfd…` followed by the blocks of 0173, 0174 and 0175) or a later one.
+`runtime-grants.sql` (`9330de9c…`: 0172's file `ef797dfd…` followed by the blocks of 0173, 0174 and 0175), and only
+until 0179 is applied: from then on it is an older release's file too ("0179" to "0182", below).
 
 - An older file takes EXECUTE on eleven functions away again: 0173's three, 0174's five commands, and 0175's
   `identity.approve_patient_merge` and `identity.undo_patient_merge` from Identity's runtime, and 0175's
@@ -743,3 +744,28 @@ three functions whose md5 it checks first: `outreach.validate_registration_age_c
   reads such a Health ID as made by email, and the page and the slip then tell the family to use an email nobody gave.
   The rollback workflow puts every service back, so don't use it for this. Then, if the owner signs it, take away the one
   grant 0181's header names. Keep the rest: the Health IDs already made need it.
+
+## 0182: registration
+
+**The order is 0182, then identity-api.** The new identity-api needs both functions that 0182 grants to
+`hid_identity_runtime`: `identity.registration_candidates(text, text, date)` and `identity.search_again_without_nin(uuid)`.
+0182 gives both rights itself: the automatic release runs no role bootstrap, and needs none.
+
+- **While the older identity-api runs** (after 0182 and before the new one is out, or after a rollback), "new patient" on
+  some registrations without a NIN answers 412 ("This registration has changed. Reload it and try again."), and goes on
+  answering that until the new identity-api runs. No patient is made. **Staff wait, link the registration to a patient
+  listed for it, or reject it. They don't register the person again.** Linking and rejecting work as before.
+- **Lock:** `identity.registration_case_candidates` in ACCESS EXCLUSIVE, tried for 5 seconds without queueing, then held for
+  a few milliseconds. When it stays busy, nothing is applied and the release is run again at a quieter time.
+- **Undo** (a migration, only if the owner signs it): 0182's header. identity-api goes back first, to the one before this
+  release: the new one doesn't work without the two functions.
+- **After 0182 is applied, never run the role bootstrap of an older release,** also not after a failed release has brought
+  the old images back. It takes EXECUTE on the two functions away and still says "verified", because its own suite does
+  not know them. Use this release's `runtime-grants.sql` (`d9d755e7…`) or a later one.
+- **To check or repair,** use this release's own: `bootstrap-database-roles.mjs --verify-only` fails and names the first
+  function whose grant is missing, and the bootstrap itself puts both back.
+- **Finish 0182 before any role bootstrap with this file.** Its block names the two functions, so it fails while 0182 is
+  pending (`function identity.registration_candidates(text, text, date) does not exist`), and the grants stay as they were.
+- 0182's block stands in the middle of the file, among the other registration grants. The sizes given above ("the first …
+  bytes of this `runtime-grants.sql`") are those of the files before 0182. For a stop at one of those older numbers, take
+  the file from the release named there.

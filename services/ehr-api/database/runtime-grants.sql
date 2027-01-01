@@ -1808,6 +1808,20 @@ revoke all on function identity.register_patient_without_nin(uuid, text, text, d
   identity.forget_desk_registration_phone_lookup() from public;
 revoke all on identity.no_nin_case_writes, identity.desk_registration_phone_lookups from public;
 
+-- The list of patients an approver compares for a registration with a NIN, and
+-- the approver's command that searches again for one without a NIN (0182),
+-- exactly as 0182 grants them. Both are SECURITY DEFINER and check the member's
+-- permission at the facility themselves. The eight functions they use are their
+-- own: no runtime role runs them.
+grant execute on function identity.registration_candidates(text, text, date),
+  identity.search_again_without_nin(uuid) to hid_identity_runtime;
+revoke all on function identity.registration_candidates(text, text, date), identity.search_again_without_nin(uuid),
+  identity.registration_name(text), identity.registration_words(text),
+  identity.registration_word_level(text, text, boolean), identity.registration_name_level(text, text, boolean),
+  identity.registration_match_score(text, text, date, text, text, date), identity.registration_scores(text, text, date),
+  identity.registration_matches_without_nin(text, text, date, character[], text),
+  identity.unlisted_matches_without_nin(uuid) from public;
+
 -- Opening this facility's own patient without a PIN (0131, ID-4, owner Q101
 -- of 18 November 2026), exactly as 0131 grants it: the command to the
 -- Identity runtime alone. identity.own_facility_basis is the command's (and

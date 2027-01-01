@@ -848,6 +848,12 @@ try {
         "    { code: 'cashier', licenceBody: null }, { code: 'billing_officer', licenceBody: null }, { code: 'community_health_worker', licenceBody: null }]);", '0176'], [
         "{ code: 'receptionist', licenceBody: null }, { code: 'cashier', licenceBody: null }, { code: 'billing_officer', licenceBody: null }]);",
         "{ code: 'receptionist', licenceBody: null }, { code: 'cashier', licenceBody: null }, { code: 'billing_officer', licenceBody: null }, { code: 'community_health_worker', licenceBody: null }]);", '0176']],
+      // 0182: a registration without a NIN is not approved past a match the approver was not shown. 0177's image
+      // answers that refusal as the conflict it knows (412, reload), with nothing written; the patient that line
+      // registers is then added by the owner.
+      'services/identity-api/scripts/verify-registration-second-approval-runtime.mjs': [
+        "  const newest = (await decide('approver', await withoutNin(common), 201)).patient.patientId;",
+        "  assert.equal((await decide('approver', await withoutNin(common), 412)).code, 'VERSION_CONFLICT'); const newest = randomUUID(); await pool.query(`insert into identity.patients (id, hid_code, first_name, last_name, full_name, dob, status, source_system) values ($1, $2, $3, $4, $3 || ' ' || $4, $5::date, 'active', 'hid')`, [newest, hid('RT'), common.firstName, common.lastName, common.dateOfBirth]);", '0182'],
       'services/identity-api/scripts/verify-desk-registration-own-facility-runtime.mjs': [
         'assert.equal(registrationAudits, 3);',
         "const replays = (await pool.query(`select count(*)::integer as n from audit.events where action in ('identity.registration.without-nin', 'identity.registration.without-nin.review') and facility_id = $1 and outcome = 'success' and details ? 'replayed'`, [ids.facA])).rows[0].n; assert(replays <= 1, 'At most the one replay is audited as a replay'); assert.equal(registrationAudits - replays, 3);"],

@@ -914,6 +914,64 @@ begin
 end
 $$;
 
+-- Registration candidates (0182), once 0182 is applied: Identity's runtime
+-- role runs the list for a registration with a NIN and the approver's command
+-- that searches again, both SECURITY DEFINER; no other runtime role does. No
+-- runtime role runs the eight functions they use, which are SECURITY INVOKER.
+-- The desk command's owner can run each.
+do $$
+declare
+  functions constant text[] := array[
+    'identity.registration_name(text)',
+    'identity.registration_words(text)',
+    'identity.registration_word_level(text,text,boolean)',
+    'identity.registration_name_level(text,text,boolean)',
+    'identity.registration_match_score(text,text,date,text,text,date)',
+    'identity.registration_scores(text,text,date)',
+    'identity.registration_matches_without_nin(text,text,date,character[],text)',
+    'identity.unlisted_matches_without_nin(uuid)',
+    'identity.registration_candidates(text,text,date)',
+    'identity.search_again_without_nin(uuid)'];
+  commands constant text[] := functions[9:10];
+  signature text;
+  holder text;
+  desk_owner oid;
+begin
+  if to_regprocedure('identity.registration_candidates(text,text,date)') is null then
+    return;
+  end if;
+  foreach signature in array functions loop
+    if to_regprocedure(signature) is null then
+      raise exception 'registration candidates: % is missing (only part of 0182 applied?)', signature;
+    end if;
+    if has_function_privilege('hid_identity_runtime', signature, 'EXECUTE') <> (signature = any (commands)) then
+      raise exception 'registration candidates: hid_identity_runtime''s EXECUTE on % is not as 0182 grants it (a runtime-grants.sql without 0182''s block?)', signature;
+    end if;
+    if (select proc.prosecdef from pg_proc proc where proc.oid = to_regprocedure(signature))
+       <> (signature = any (commands)) then
+      raise exception 'registration candidates: % has the wrong SECURITY', signature;
+    end if;
+    desk_owner := (select proc.proowner from pg_proc proc join pg_namespace space on space.oid = proc.pronamespace
+      where space.nspname = 'identity' and proc.proname = 'register_patient_without_nin');
+    if not has_function_privilege(desk_owner, to_regprocedure(signature), 'EXECUTE') then
+      raise exception 'registration candidates: the desk command''s owner cannot execute %', signature;
+    end if;
+    -- No other hid_ role, the two owners and, for the commands, the Identity runtime's own members apart.
+    select role_row.rolname into holder from pg_roles role_row
+     where role_row.rolname like 'hid\_%' and not role_row.rolsuper
+       and not pg_has_role(role_row.oid, (select proc.proowner from pg_proc proc
+                                           where proc.oid = signature::regprocedure), 'MEMBER')
+       and not pg_has_role(role_row.oid, desk_owner, 'MEMBER')
+       and not (signature = any (commands) and pg_has_role(role_row.oid, 'hid_identity_runtime', 'MEMBER'))
+       and has_function_privilege(role_row.oid, signature, 'EXECUTE')
+     order by role_row.rolname limit 1;
+    if holder is not null then
+      raise exception 'registration candidates: % can execute %', holder, signature;
+    end if;
+  end loop;
+end
+$$;
+
 -- Emergency (0163 and 0164, ED-1, Backend release I; booked as 0168 and 0169),
 -- once 0163 is applied: exactly the grants Emergency's block of
 -- runtime-grants.sql gives (0164, who holds the four codes, adds none). The
@@ -1280,6 +1338,70 @@ begin
         grantee_names;
     end if;
   end loop;
+end
+$$;
+
+-- Merge requests (0174, ID-8a), once 0174 is applied: exactly the grants its
+-- block of runtime-grants.sql gives. The five commands are the Identity
+-- runtime's alone; the six functions they run as their owner, and the table
+-- identity.patient_merges, are no runtime's. A file without that block, run
+-- after 0174, fails here instead of reporting "provisioned and verified".
+-- Before 0174 nothing is asked; a database with only part of 0174 fails (a
+-- missing function).
+do $$
+declare
+  commands text[] := array['identity.request_patient_merge(uuid,text,text,text,text)',
+    'identity.list_patient_merges(text,text,integer,timestamp with time zone,uuid)',
+    'identity.read_patient_merge(uuid)', 'identity.refuse_patient_merge(uuid,bigint,text,text,text)',
+    'identity.cancel_patient_merge(uuid,bigint,text,text)'];
+  helpers text[] := array['identity.patient_merge_actor()',
+    'identity.patient_merge_audit(record,text,text,uuid,uuid,text,jsonb)',
+    'identity.patient_merge_source_state(uuid,uuid)', 'identity.patient_merge_target(text,uuid,uuid,uuid)',
+    'identity.patient_merge_items(uuid[],uuid)', 'identity.patient_merge_refusal(text,text,uuid,uuid,uuid)'];
+  signature text;
+  holder text;
+begin
+  if to_regclass('identity.patient_merges') is null
+     and not exists (select 1 from unnest(commands || helpers) given(name) where to_regprocedure(given.name) is not null) then
+    return;
+  end if;
+  foreach signature in array commands loop
+    if not has_function_privilege('hid_identity_runtime', signature, 'EXECUTE') then
+      raise exception '0174 merge requests: hid_identity_runtime cannot execute % (an older runtime-grants.sql after 0174?)',
+        signature;
+    end if;
+    if has_function_privilege('hid_identity_runtime', signature, 'EXECUTE WITH GRANT OPTION') then
+      raise exception '0174 merge requests: hid_identity_runtime may grant % to others', signature;
+    end if;
+  end loop;
+  -- No other hid_ role, the owner and the Identity runtime's own members apart.
+  foreach signature in array commands || helpers loop
+    select role_row.rolname into holder from pg_roles role_row
+     where role_row.rolname like 'hid\_%' and not role_row.rolsuper
+       and not pg_has_role(role_row.oid, (select proc.proowner from pg_proc proc
+                                           where proc.oid = signature::regprocedure), 'MEMBER')
+       and not (signature = any (commands) and pg_has_role(role_row.oid, 'hid_identity_runtime', 'MEMBER'))
+       and has_function_privilege(role_row.oid, signature, 'EXECUTE')
+     order by role_row.rolname limit 1;
+    if holder is not null then
+      raise exception '0174 merge requests: % may execute %, which its block does not grant it', holder, signature;
+    end if;
+    if exists (select 1 from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
+                where proc.oid = signature::regprocedure and acl.grantee = 0 and acl.privilege_type = 'EXECUTE') then
+      raise exception '0174 merge requests: PUBLIC can execute %', signature;
+    end if;
+  end loop;
+  select role_row.rolname into holder from pg_roles role_row
+   where role_row.rolname like 'hid\_%' and not role_row.rolsuper
+     and not pg_has_role(role_row.oid, (select relation.relowner from pg_class relation
+                                         where relation.oid = 'identity.patient_merges'::regclass), 'MEMBER')
+     and (has_table_privilege(role_row.oid, 'identity.patient_merges',
+            'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+          or has_any_column_privilege(role_row.oid, 'identity.patient_merges', 'SELECT, INSERT, UPDATE, REFERENCES'))
+   order by role_row.rolname limit 1;
+  if holder is not null then
+    raise exception '0174 merge requests: % has a privilege on identity.patient_merges, which only the five commands use', holder;
+  end if;
 end
 $$;
 
