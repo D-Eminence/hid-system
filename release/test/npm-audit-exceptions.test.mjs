@@ -53,6 +53,21 @@ const WITHDRAWN_MINIMATCH_ENTRY = Object.freeze({
   approved_at: '2026-11-04',
   expires_at: '2026-12-01',
 })
+// The third minimatch advisory's entry, needed from 31 December until infra/aws
+// moved to aws-cdk-lib 2.280.1, whose bundled minimatch (11.0.22) has its fix.
+const WITHDRAWN_CACHE_WEIGHT_ENTRY = Object.freeze({
+  directory: "infra/aws",
+  id: "GHSA-x3pc-7mcg-p4r2",
+  package: "minimatch",
+  vulnerable_range: ">=11.0.8 <11.0.14",
+  severity: "moderate",
+  paths: ["node_modules/aws-cdk-lib/node_modules/minimatch"],
+  justification: "Denial of service through memory kept for crafted glob patterns. This minimatch (11.0.9, with its matcher @isaacs/nonrecursive-glob-match) is bundled inside aws-cdk-lib 2.278.0 and runs only while CDK synthesizes infra/aws. The patterns come from this repository's source and CDK context, and the strings matched are this repository's construct paths and asset file paths, so no outside input reaches it. infra/aws is in no runtime image. The process ends with the synth, so kept memory is freed. The worst case is a slow or failed synth on a developer or CI machine.",
+  fix_status: "Fixed in 11.0.14, which aws-cdk-lib 2.280.0 and later include. infra/aws stays on 2.278.0 until a release also carries the fix for GHSA-p9q2-3w37-w9wr (11.0.25), so that it moves once. Remove this entry with that move.",
+  approved_by: "D-Eminence (owner), in chat 31 Dec 2026, to Q354: \"YES\"",
+  approved_at: "2026-12-31",
+  expires_at: "2027-01-29",
+})
 const entry = (changes = {}) => ({ ...structuredClone(WITHDRAWN_MINIMATCH_ENTRY), ...changes })
 // The reviewed file with no entries, as it was from 1 to 30 December.
 const emptyFile = { ...reviewed, exceptions: [] }
@@ -164,6 +179,15 @@ function awsAudit31Dec() {
   audit.metadata.vulnerabilities.total += 1
   return audit
 }
+// The same audit after the move to aws-cdk-lib 2.280.1 (minimatch 11.0.22, the matcher 1.1.10)
+// and aws-cdk 2.1153.0, as npm answered it on 1 January 2027: the third advisory is gone.
+function awsAudit1Jan() {
+  const audit = awsAudit31Dec()
+  const { minimatch } = audit.vulnerabilities
+  minimatch.via = minimatch.via.filter(via => !via.url.endsWith('GHSA-x3pc-7mcg-p4r2'))
+  audit.vulnerabilities['aws-cdk-lib'].range = '>=2.278.0'
+  return audit
+}
 // The reviewed file as it was from 18 November to 1 December: the minimatch entry alone.
 const minimatchFile = () => withEntries(entry())
 function evaluate(auditReport, file = minimatchFile(), now = NOW, directory = 'infra/aws') {
@@ -174,14 +198,13 @@ function evaluate(auditReport, file = minimatchFile(), now = NOW, directory = 'i
 const failuresOf = result => result.failures.join('\n')
 const json = value => `${JSON.stringify(value, null, 2)}\n`
 
-test('the reviewed file holds four exceptions: the 30 and 31 December minimatch advisories in infra/aws, until 29 January', () => {
-  // Both withdrawn entries are kept in this file as fixtures (WITHDRAWN_MINIMATCH_ENTRY
-  // and WITHDRAWN_PICOMATCH_ENTRY).
+test('the reviewed file holds three exceptions: the 30 and 31 December minimatch advisories in infra/aws, until 29 January', () => {
+  // The withdrawn entries are kept in this file as fixtures (WITHDRAWN_MINIMATCH_ENTRY,
+  // WITHDRAWN_CACHE_WEIGHT_ENTRY and WITHDRAWN_PICOMATCH_ENTRY).
   assert.deepEqual(reviewed.exceptions.map(item => [item.directory, item.id, item.package, item.vulnerable_range, item.severity, item.paths, item.expires_at]),
     [['infra/aws', 'GHSA-p9q2-3w37-w9wr', 'minimatch', '>=11.0.0 <11.0.25', 'moderate', [MINIMATCH_PATH], '2027-01-29'],
     ['infra/aws', 'GHSA-69rp-mmxg-f33g', '@isaacs/nonrecursive-glob-match', '>=1.0.1 <=1.1.10', 'moderate', [MATCHER_PATH], '2027-01-29'],
-    ['infra/aws', 'GHSA-69rp-mmxg-f33g', 'minimatch', '>=11.0.0 <=11.0.22', 'moderate', [MINIMATCH_PATH], '2027-01-29'],
-    ['infra/aws', 'GHSA-x3pc-7mcg-p4r2', 'minimatch', '>=11.0.8 <11.0.14', 'moderate', [MINIMATCH_PATH], '2027-01-29']])
+    ['infra/aws', 'GHSA-69rp-mmxg-f33g', 'minimatch', '>=11.0.0 <=11.0.22', 'moderate', [MINIMATCH_PATH], '2027-01-29']])
   for (const item of reviewed.exceptions) assert.match(item.approved_by, /^D-Eminence \(owner\), in chat /)
   assert.ok(EXCEPTION_GATE_DIRECTORIES.includes('infra/aws'))
 })
@@ -197,18 +220,36 @@ test('the 30 December entry covers the infra/aws audit of that day', () => {
   assert.match(failuresOf(evaluate(AWS_AUDIT_30_DEC, file, new Date('2027-01-29T00:00:00Z'))), /expired exception: GHSA-p9q2-3w37-w9wr/)
 })
 
-test('the infra/aws audit of 31 December needs all four entries, each until 29 January', () => {
+test('the infra/aws audit of 31 December needed all four entries, each until 29 January', () => {
   const day = new Date('2026-12-31T12:00:00Z')
-  const result = evaluate(awsAudit31Dec(), reviewed, day)
+  const four = withEntries(...reviewed.exceptions, WITHDRAWN_CACHE_WEIGHT_ENTRY)
+  const result = evaluate(awsAudit31Dec(), four, day)
   assert.equal(result.ok, true, failuresOf(result))
   assert.deepEqual(result.covered.map(({ finding, path }) => `${finding.id} ${path}`).sort(), [`GHSA-69rp-mmxg-f33g ${MATCHER_PATH}`,
     `GHSA-69rp-mmxg-f33g ${MINIMATCH_PATH}`, `GHSA-p9q2-3w37-w9wr ${MINIMATCH_PATH}`, `GHSA-x3pc-7mcg-p4r2 ${MINIMATCH_PATH}`])
-  for (const left of reviewed.exceptions) {
-    const without = evaluate(awsAudit31Dec(), withEntries(...reviewed.exceptions.filter(item => item !== left)), day)
+  for (const left of four.exceptions) {
+    const without = evaluate(awsAudit31Dec(), withEntries(...four.exceptions.filter(item => item !== left)), day)
     assert.equal(without.ok, false, left.id)
     assert.ok(failuresOf(without).includes(`no reviewed exception: ${left.id} ${left.package}`), left.id)
   }
-  assert.match(failuresOf(evaluate(awsAudit31Dec(), reviewed, new Date('2027-01-29T00:00:00Z'))), /expired exception: GHSA-69rp-mmxg-f33g/)
+  assert.match(failuresOf(evaluate(awsAudit31Dec(), four, new Date('2027-01-29T00:00:00Z'))), /expired exception: GHSA-69rp-mmxg-f33g/)
+})
+
+test('with aws-cdk-lib 2.280.1 the infra/aws audit needs the three entries that are left, and the fourth would be stale', () => {
+  const day = new Date('2027-01-01T12:00:00Z')
+  const result = evaluate(awsAudit1Jan(), reviewed, day)
+  assert.equal(result.ok, true, failuresOf(result))
+  assert.deepEqual(result.covered.map(({ finding, path }) => `${finding.id} ${path}`).sort(), [`GHSA-69rp-mmxg-f33g ${MATCHER_PATH}`,
+    `GHSA-69rp-mmxg-f33g ${MINIMATCH_PATH}`, `GHSA-p9q2-3w37-w9wr ${MINIMATCH_PATH}`])
+  for (const left of reviewed.exceptions) {
+    const without = evaluate(awsAudit1Jan(), withEntries(...reviewed.exceptions.filter(item => item !== left)), day)
+    assert.ok(failuresOf(without).includes(`no reviewed exception: ${left.id} ${left.package}`), left.id)
+  }
+  const kept = evaluate(awsAudit1Jan(), withEntries(...reviewed.exceptions, WITHDRAWN_CACHE_WEIGHT_ENTRY), day)
+  assert.deepEqual(kept.failures.map(line => line.slice(0, 48)), ['stale exception: GHSA-x3pc-7mcg-p4r2 minimatch >'])
+  // Once a version with every fix is installed, the file must have no entry left.
+  assert.equal(evaluate(AWS_AUDIT_1_DEC, emptyFile, day).ok, true)
+  assert.equal(evaluate(AWS_AUDIT_1_DEC, reviewed, day).failures.length, 3)
 })
 
 test('the withdrawn minimatch entry covered the infra/aws minimatch advisory as npm reported it on the 2026-11-01 lockfile', () => {
