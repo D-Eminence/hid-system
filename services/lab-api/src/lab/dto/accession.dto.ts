@@ -19,13 +19,15 @@ export class CreateAccessionDto {
 
 export class CollectSpecimenDto {
   @IsInt() @Min(1) expectedVersion!: number;
-  @IsDateString() collectedAt!: string;
+  /** When it was really taken; left out, now by the server's clock. */
+  @IsOptional() @IsDateString() collectedAt?: string;
   @IsOptional() @IsString() @MaxLength(1000) notes?: string;
 }
 
 export class ReceiveSpecimenDto {
   @IsInt() @Min(1) expectedVersion!: number;
-  @IsDateString() receivedAt!: string;
+  /** The time of the press; left out, now by the server's clock. */
+  @IsOptional() @IsDateString() receivedAt?: string;
   @IsOptional() @IsString() @MaxLength(500) condition?: string;
 }
 
