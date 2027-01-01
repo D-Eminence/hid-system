@@ -3,7 +3,7 @@ import { originLabel,type Evidence,type EvidenceBinding,type SourceKind } from '
 
 /**
  * Patient-chat safeguards applied by the server, never by the model. Staff
- * chat uses none of this.
+ * chat uses only withPatientLines, for its own line (staff-chat-allergies.ts).
  */
 export const RESULT_LINE = 'Talk to your doctor about what this result means.';
 // Wording to be confirmed by Ola (design D6).

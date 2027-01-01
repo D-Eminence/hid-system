@@ -2108,6 +2108,42 @@ fields are optional to clients: answers saved before this change have neither.
 The origin is outside each source's content and hash, so saved conversations
 and stored vectors stay current.
 
+### Staff record chat: the chart's allergies are not read
+
+The staff chat reads the allergies of an old Health ID's profile (imported
+health profile), not those saved in the chart since, by a health worker or by
+the patient. So the server adds one line of its own to an answer, as its last
+paragraph: "Record chat does not read the allergies saved in the chart. Check
+them in the chart." It stands on every answer from the record, whatever was
+asked, also when nothing was found, and in a conversation (an answer without
+`coverage`) where the question or the reply comes near allergies or medicines.
+The model is told to answer a question whether a medicine, vaccine or treatment
+can be given from the record, never in a conversation; never to say that the
+patient has no allergies or that a medicine is safe; and to give a "no known
+allergies" it reads in a note as what that note said on its date. The line is part of `answer`, is saved with it, and needs
+nothing from the website. An answer saved before this, up to 30 days ago, gets
+the line as it is read (`GET .../chat/history`), unless it would then pass the
+4000 characters the page reads. The patient's own chat is as it was.
+
+A staff answer is given once it is saved. The sign-in is asked right before it
+is saved and the access as it is saved, and neither again after it: a sign-in
+renewed in between refused an answer that was already saved, and the page
+asked, and saved, the same question twice. A patient is still asked for the
+sign-in once more after the save, so in their own chat that can happen.
+
+Nor is an answer, a patient's either, saved once the turn's time is over
+(below): the limit is asked before the save, which reads the record once more,
+and again right before it writes. 503 `PATIENT_CHAT_UNAVAILABLE`, and nothing
+is saved. The patient's gateway gives up
+before the patient's turn is over (45 and 60 seconds), so an answer that comes in
+between is saved and is there when the patient opens the chat again.
+
+When the laboratory service refuses ehr-api itself (403 `WORKLOAD_...`, or 401),
+that is no ended access and no ended sign-in: the answer comes without
+laboratory results and says so, as when the service can't be reached, and
+ehr-api logs the code. Identity is asked after it, so a sign-in that has really
+ended still gets Identity's own 401.
+
 ### Record chat: time and length limits
 
 Staff questions ("summarise this patient's history") need longer answers than
@@ -2120,7 +2156,7 @@ a patient's, so the two have their own limits:
 | Whole turn | 60 s | 48 s |
 | Gateway read timeout | 45 s | 50 s |
 | Gateway rate limit (per address) | `hid_chat`, 6 a minute, burst 2 | `hid_staff_chat`, 20 a minute, burst 5 |
-| Answer length | 3800 characters, then the server's lines | 4000 characters; the model is asked for under 3000 |
+| Answer length | 3800 characters, then the server's lines | 3914 characters, then the server's line; the model is asked for under 3000 |
 
 The model's raw text may be up to 8000 characters when it answers in JSON
 blocks (field names and quotes add length) and 4000 otherwise; the answer
@@ -9490,10 +9526,32 @@ sent again, it is saved. Nothing of a refused write is kept. The answer is:
 - the write's own `403` where it has one (`PERMISSION_DENIED` of an order to
   another facility, `OCR_PUBLISH_NEEDS_DIRECT_CARE`).
 
-It does not hold yet for the staff record chat, for the upload of a document,
-nor for one document read by its id (`/api/v1/ehr/documents/:documentId/...`).
-One pharmacy import (`GET /api/v1/pharmacy/imports/:importId`) is read in one
-statement before Identity is asked, so its answer is complete.
+The upload of a document (`POST /api/v1/ehr/documents/upload-intents` and
+`.../complete`, a repeat of either too) answers `403` "Patient write access is
+not authorized", as when Identity refuses, with one `denied` row (reason
+`row_policy`). It is never a `500`, nor a `404` because the document became
+hidden on the way. No upload address is given and nothing is saved. A repeat of
+a finished `complete` saves nothing: whoever may still read the document gets
+the same answer again.
+
+The staff record chat (`/api/v1/ehr/patients/:patientId/chat` and its history
+and sources) answers `403 CHAT_ACCESS_DENIED`: never a `500`, an empty history,
+"This source is unavailable" or an answer from part of the record. It asks after
+the last statement of every transaction, a read's too; a refusal of Identity or
+of the laboratory while it gathers the record gets the same code (not one that
+refuses ehr-api itself: "Staff record chat"). Identity is
+asked before every transaction too: where Identity itself refuses that question
+with a `403`, its own code stands (`PERMISSION_DENIED`, ...). The request's own
+row names the status and the code; the step that was refused leaves no row.
+Nothing is run again, so a chat during which the patient replaces the grant can
+be refused once; asked again, it is answered. A document that is withdrawn
+while the chat reads its text refuses nobody: the answer says that some
+documents could not be read. A chat transaction may last 30 seconds: one that
+outlives them is `503 PATIENT_CHAT_UNAVAILABLE`, not a refusal.
+
+One document read by its id (its download, and the source that ocr-api asks for) and
+one pharmacy import (`GET /api/v1/pharmacy/imports/:importId`) are read in one
+statement before Identity is asked, so their answer is complete.
 
 A read by id in lab-api and pharmacy-api, and of one document, finds the record
 before Identity is asked. When the access had ended before the request it

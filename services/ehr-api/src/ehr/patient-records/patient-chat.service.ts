@@ -12,6 +12,7 @@ import { PatientEvidenceService } from './patient-evidence.service';
 import { binding,chunks,evidenceKey,isLabUnavailable,originLabel,type Coverage,type Evidence,type EvidenceBinding } from './patient-evidence.types';
 import { selectEvidence,answerCoverage,boundEvidence,withTemporalEvidence } from './patient-evidence.selection';
 import { removeDashesWithin } from './chat-format';
+import { staffLines } from './staff-chat-allergies';
 import { PatientChatHistoryService, type ChatReply } from './patient-chat-history.service';
 import { citedNumbers,conversationLines,patientLines,withPatientLines } from './patient-chat-safety';
 import { redactIdentifiers } from './patient-evidence.policy';
@@ -107,12 +108,22 @@ export class PatientChatService {
       } else {
         ({ reply, selected } = await this.answerAuthorized(request, question, plan.query, context.exchanges, environment, signal,plan.recordIntent,turn));
       }
+      if (audience === 'staff') {
+        reply = { ...reply, answer: withPatientLines(reply.answer, staffLines(question, reply.answer, plan.intent === 'records')) };
+      }
       // No answer, patient or staff, conversation or record, carries an en or em dash, saved or returned.
       reply = { ...reply, answer: removeDashesWithin(reply.answer, 4000) };
       // Patients see only cited sources, but saved history stays bound to every selected one,
       // so the exchange is hidden once any of them changes or is withdrawn.
-      await turn.history.save(request, generation, question, reply, [...context.bindings, ...selected]);
-      await turn.authorize(request);
+      // After this limit nobody waits for the answer: the page would send the question again, and both would be saved.
+      // The save reads the record once more, so it asks for the limit again right before it writes.
+      signal.throwIfAborted();
+      await turn.history.save(request, generation, question, reply, [...context.bindings, ...selected], signal);
+      // A staff member's save asked for the access as it committed and for the sign-in right before it
+      // (StaffChatHistoryService). Asked again here, a sign-in renewed since would refuse an exchange that is already
+      // saved, and the page, sending the question again, would save it twice. A patient's own save asks for the sign-in
+      // only before it writes, so a patient is asked once more.
+      if (audience === 'patient') await turn.authorize(request);
       return { ...reply,sources:reply.sources.map(source=>{const {hash:_hash,...safe}=source as unknown as Record<string,unknown>;return safe;}) };
     } catch (error) {
       if (error instanceof DomainProblem) throw error;

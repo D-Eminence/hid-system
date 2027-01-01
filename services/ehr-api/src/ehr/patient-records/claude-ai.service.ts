@@ -7,6 +7,7 @@ import { pendingDocumentsNote,removeDashes } from './chat-format';
 import type { Evidence } from './patient-evidence.types';
 import type { ChatAudience } from './chat-access';
 import { PATIENT_ANSWER_LIMIT } from './patient-chat-safety';
+import { STAFF_ANSWER_LIMIT } from './staff-chat-allergies';
 
 export interface ConversationExchange { question: string; answer: string }
 export type ChatPlan = { intent: 'conversation'; answer: string } | { intent: 'records'; query: string; recordIntent?:RecordIntent };
@@ -39,7 +40,9 @@ const PATIENT_RULES = '\nYou are speaking with the patient about their own recor
   + 'and do not explain what a diagnosis implies for their health. Report what is recorded and leave its meaning to their doctor. '
   + 'Do not write a "talk to your doctor" line yourself; Health ID adds it. '
   + 'A lab result with correctionPending has no value: never give or guess one; say only that the lab is correcting it.';
-/** What the staff rules ask for, below the 4000-character staff answer limit, so citations and a long word still fit. */
+/** A generated answer stays below this, so the server's own lines still fit the 4000-character save limit. */
+const ANSWER_LIMIT: Record<ChatAudience, number> = { patient: PATIENT_ANSWER_LIMIT, staff: STAFF_ANSWER_LIMIT };
+/** What the staff rules ask for, below the staff answer limit, so citations and a long word still fit. */
 const STAFF_ANSWER_TARGET = 3000;
 /**
  * Limits for each Claude call. Staff questions ("summarise this patient's history") need longer answers
@@ -65,6 +68,11 @@ export class ClaudeCallError extends Error {
 const STAFF_RULES = '\nThis conversation is about one patient only, the patient whose record is open. '
   + 'Clinicians, relatives and other people named in this patient\'s own record are part of it: answer from the record as usual. '
   + 'Only a question about a different patient (another patient\'s Health ID or record) gets the reply that you can only answer about this patient. '
+  + 'The allergies saved in the chart are not in the evidence. You see only those of an old Health ID profile, and what notes and documents say about them. '
+  + 'Report an allergy or a reaction you find there, with its date and source. If a record itself says "no known allergies" or "NKDA", give it as what that record said on that date, never as true today. '
+  + 'Otherwise never say or imply that the patient has no allergies, that none are recorded, or that a medicine is safe for them. '
+  + 'If you are asked whether a medicine can be given or is safe, say what the record shows and that the allergies in the chart have to be checked first. '
+  + 'Health ID also puts a fixed line about the allergies under your answer: do not write that line yourself. '
   + `Keep the whole answer under ${STAFF_ANSWER_TARGET} characters, however long the record is: give the most recent and most relevant `
   + 'entries first, group similar entries instead of listing each one, and say that the rest can be read in the record.';
 const rules = (audience: ChatAudience) => audience === 'patient' ? PATIENT_RULES : STAFF_RULES;
@@ -115,13 +123,14 @@ export class ClaudeAiService {
       + 'For a condition timeline, query must contain the condition name resolved from conversation, without generic filler. For conversation use recordIntent=search. '
       + 'For the first, earliest, latest or most recent diagnosis or condition without a named condition, use recordIntent=condition with query "diagnosis". '
       + 'Do not assume records exist. Even a request about unavailable records still uses intent=records.'
-      + (audience === 'patient' ? ' A question about what an earlier result or diagnosis means uses intent=records, never conversation.' : '')
+      + (audience === 'patient' ? ' A question about what an earlier result or diagnosis means uses intent=records, never conversation.'
+        : ' A question whether a medicine, vaccine or treatment can be given or is safe, or what to be careful about, uses intent=records, never conversation.')
       + rules(audience) + CONVERSATION_FORMAT,
     this.messages(question, history), signal, audience, jsonPlanSchema);
     const result = parseOutput(planSchema, text);
     const said = removeDashes(result.answer.trim());
     if (result.intent === 'conversation' && said && !result.query.trim()
-      && !/\[\d+\]/.test(said) && (audience !== 'patient' || said.length <= PATIENT_ANSWER_LIMIT)) return { intent: 'conversation', answer: said };
+      && !/\[\d+\]/.test(said) && said.length <= ANSWER_LIMIT[audience]) return { intent: 'conversation', answer: said };
     if (result.intent === 'records' && result.query.trim() && !result.answer.trim()) {
       return { intent: 'records', query: result.query.trim(),...(result.recordIntent?{recordIntent:result.recordIntent}:{}) };
     }
@@ -175,7 +184,7 @@ export class ClaudeAiService {
       + (sources.length&&order?ORDER_RULES[order]:'')
       + rules(audience) + FORMAT_RULES + (sources.length?BLOCK_FORMAT:''),
     messages, signal, audience, sources.length?jsonAnswerSchema:undefined);
-    if(!sources.length){const text=removeDashes(result);if(audience==='patient'&&text.length>PATIENT_ANSWER_LIMIT)throw new ClaudeCallError('answer_too_long','Invalid answer size');return text;}
+    if(!sources.length){const text=removeDashes(result);if(text.length>ANSWER_LIMIT[audience])throw new ClaudeCallError('answer_too_long','Invalid answer size');return text;}
     const output=parseOutput(answerSchema,result);
     const paragraphs=output.blocks.map(block=>{
       const references=[...new Set(block.references)];
@@ -183,7 +192,7 @@ export class ClaudeAiService {
         ||(block.kind==='record'&&!references.length)||(block.kind==='explanation'&&references.length))throw new ClaudeCallError('output_invalid','Invalid grounded answer references');
       return removeDashes(block.text)+(references.length?' '+references.map(n=>'['+n+']').join(' '):'');
     });
-    const answer=paragraphs.join('\n\n');if(answer.length>(audience==='patient'?PATIENT_ANSWER_LIMIT:4000))throw new ClaudeCallError('answer_too_long','Invalid grounded answer size');
+    const answer=paragraphs.join('\n\n');if(answer.length>ANSWER_LIMIT[audience])throw new ClaudeCallError('answer_too_long','Invalid grounded answer size');
     return answer;
   }
 

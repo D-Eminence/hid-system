@@ -1,8 +1,10 @@
 import type {PoolClient} from 'pg';
+import {DomainProblem} from '../../common/problem';
 import {withPatientLines} from './patient-chat-safety';
 import {Logger} from '@nestjs/common';
 import {ClaudeCallError} from './claude-ai.service';
 import {PatientChatService} from './patient-chat.service';
+import {ALLERGIES_NOT_READ,STAFF_ANSWER_LIMIT} from './staff-chat-allergies';
 import {evidence,binding,type Evidence} from './patient-evidence.types';
 import {patientEvidence} from './patient-evidence.policy';
 jest.mock('../../config/environment',()=>({getEnvironment:()=>({AI_ENABLED:true,AI_EMBEDDING_MODEL_ID:'amazon.titan-embed-text-v2:0'})}));
@@ -240,11 +242,11 @@ describe('B1 server-added lines on patient answers',()=>{
   const reply=await invalid.service.answer(request,'Blood test?');
   expect(reply.answer).toBe('I could not verify an answer from the available records.');expect(reply.sources).toEqual([]);
  });
- it('gives staff replies no added lines',async()=>{
+ it('gives staff replies none of the patient\'s lines',async()=>{
   const s=setup();s.plan.mockResolvedValue({intent:'records',recordIntent:'summary',query:'history'});
   s.answer.mockResolvedValue('Recorded results [1] [2] [3].');
   const reply=await s.service.answer(request,'Latest results',staffAccess(s,[LAB,DIAGNOSIS,PENDING]));
-  expect(reply.answer).toBe('Recorded results [1] [2] [3].');expect(reply.sources).toHaveLength(3);
+  expect(reply.answer).toBe(`Recorded results [1] [2] [3].\n\n${ALLERGIES_NOT_READ}`);expect(reply.sources).toHaveLength(3);
   for(const line of [RESULT_LINE,DIAGNOSIS_LINE,CORRECTING_LINE])expect(reply.answer).not.toContain(line);
  });
  it('keeps a 3800-character answer plus every line within the 4000-character save limit',async()=>{
@@ -313,6 +315,30 @@ describe('B5 one patient per turn',()=>{
   access.authorize.mockResolvedValueOnce(auth).mockResolvedValue({...auth,patientId:'99999999-9999-4999-8999-999999999999'});
   await expect(s.service.answer(request,'Medicine',access as never)).rejects.toMatchObject({code:'CHAT_ACCESS_CHANGED'});
   expect(s.save).not.toHaveBeenCalled();
+ });
+ it('gives a staff member the answer that is saved, also when their sign-in was renewed since: asked again, it would be saved twice',async()=>{
+  const s=setup();const access=staffAccess(s,[RX]) as unknown as {authorize:jest.Mock};
+  s.save.mockImplementation(async()=>{access.authorize.mockRejectedValue(new DomainProblem(403,'CHAT_ACCESS_DENIED','renewed'));});
+  await expect(s.service.answer(request,'Medicine',access as never)).resolves.toMatchObject({status:'ready'});
+  expect(s.save).toHaveBeenCalledTimes(1);
+ });
+ it('asks a patient\'s sign-in once more after the save: their own save asks for it only before it writes',async()=>{
+  const s=setup([RX]);s.save.mockImplementation(async()=>{s.authorizeSelf.mockRejectedValue(new DomainProblem(401,'SESSION_ENDED','ended'));});
+  await expect(s.service.answer(request,'Medicine')).rejects.toMatchObject({status:401,code:'SESSION_ENDED'});
+  expect(s.save).toHaveBeenCalledTimes(1);
+ });
+ it('saves nothing when a staff member\'s access ended while the model wrote',async()=>{
+  const s=setup();const access=staffAccess(s,[RX]) as unknown as {authorize:jest.Mock};
+  s.save.mockRejectedValue(new DomainProblem(403,'CHAT_ACCESS_DENIED','ended'));
+  await expect(s.service.answer(request,'Medicine',access as never)).rejects.toMatchObject({code:'CHAT_ACCESS_DENIED'});
+ });
+ it('saves nothing once the turn is over: the page has given up, and would save the question again',async()=>{
+  for(const staff of [true,false]){
+   const s=setup();const stop=new AbortController();const timeout=jest.spyOn(AbortSignal,'timeout').mockReturnValue(stop.signal);
+   s.answer.mockImplementation(async()=>{stop.abort();return 'Recorded item [1].';});
+   await expect(staff?s.service.answer(request,'Medicine',staffAccess(s,[RX])):s.service.answer(request,'Medicine')).rejects.toMatchObject({status:503,code:'PATIENT_CHAT_UNAVAILABLE'});
+   expect(s.answer).toHaveBeenCalled();expect(s.save).not.toHaveBeenCalled();timeout.mockRestore();
+  }
  });
  it('refuses an access strategy whose audience disagrees with its audit actor, before any patient data is read',async()=>{
   const s=setup();const access={...(staffAccess(s,[RX]) as object),audience:'patient'} as never;
@@ -634,10 +660,54 @@ describe('Record chat answers: dated questions and no dashes',()=>{
  it('removes dashes from staff and patient answers before saving and returning them',async()=>{
   const s=setup([RX]);s.answer.mockResolvedValue(`**A prescribed medicine ${EM} recorded 2025\u20132026.** [1]`);
   const staff=await s.service.answer(request,'Latest medicine',staffAccess(s,[RX]));
-  expect(staff.answer).toBe('**A prescribed medicine, recorded 2025 to 2026.** [1]');
+  expect(staff.answer).toBe(`**A prescribed medicine, recorded 2025 to 2026.** [1]\n\n${ALLERGIES_NOT_READ}`);
   expect(s.save.mock.calls[0][3].answer).toBe(staff.answer);
   const p=setup();p.plan.mockResolvedValue({intent:'conversation',answer:`Hello ${EM} ask me about your record.`});
   const reply=await p.service.answer(request,'Hello');
   expect(reply.answer).not.toMatch(/[\u2013\u2014\u2015]/);expect(p.save.mock.calls[0][3].answer).toBe(reply.answer);
+ });
+});
+
+describe('the staff chat says that it does not read the chart\'s allergies',()=>{
+ const ask=async(question:string,plan:Record<string,unknown>,answer='Recorded item [1].')=>{
+  const read=[plan.recordIntent==='labs'?item('lab_result',1):RX];
+  const s=setup(read);s.plan.mockResolvedValue(plan);s.answer.mockResolvedValue(answer);
+  return {s,reply:await s.service.answer(request,question,staffAccess(s,read))};
+ };
+ const records=(recordIntent:string)=>({intent:'records',recordIntent,query:'synthetic'});
+ it.each(['summary','medications','condition','labs','search',undefined])('after every answer from the record (%s), once, saved with the answer',async intent=>{
+  const {s,reply}=await ask('Last pulse?',{intent:'records',query:'synthetic',...(intent?{recordIntent:intent}:{})});
+  expect(reply.answer).toBe(`Recorded item [1].\n\n${ALLERGIES_NOT_READ}`);
+  expect(s.save.mock.calls[0][3].answer).toBe(reply.answer);
+  expect((await ask('Allergies?',records('search'),`None found [1].\n\n**${ALLERGIES_NOT_READ}**`)).reply.answer).toBe(`None found [1].\n\n${ALLERGIES_NOT_READ}`);
+ });
+ const talk=async(question:string,answer='I can look that up.')=>(await ask(question,{intent:'conversation',answer})).reply.answer;
+ it.each(['And allergies?','Any alergies?','Any allegies on file?','Is he alergic?','Ever had anaphylaxis?','Is there hypersensitivity?','Is she sensitive to septrin?','NKDA?','nka?',
+  'Is he reacting to any drug?','Did they react to it?','Which reactions?','Any intolerance?','Any contraindications to ceftriaxone?','Any contra-indication?','What side effects?','Any adverse events?',
+  'What should she avoid?','Is ibuprofen safe?','Did she get a rash?','Was there itching?','Hives after it?','Urticaria?','Stevens Johnson?','Can I give her penicillin?','So she can take it then?','Is it OK to start amoxicillin?',
+  'Which dose?','Can I prescribe it?','Another drug?','Which medicine is better?','An antibiotic?','Inject it now?','Two tablets?','Is this ok?','Okay to use septrin?','When do we start?','Who can administer it?','Should I continue septrin?',
+  'Giving it now?','Is it safe?','OK to go ahead?','Should we continue?','Is she taking it?','Has he taken it?','N.K.D.A?','Any allagies?','Will she tolerate it?','Which treatment next?','Can he get the vaccine?','What should I know before surgery?',
+  'Can she have penicillin?','Penicilin?','Is Augmentin alright for her?','Any problem with ceftriaxone?','Is it fine to use diclofenac?'])('in a conversation too: %s',async question=>{
+  expect(await talk(question)).toBe(`I can look that up.\n\n${ALLERGIES_NOT_READ}`);
+ });
+ it('in a conversation where only the reply speaks of them, and not after a greeting',async()=>{
+  expect(await talk('What can you do?','I can look up medicines.')).toBe(`I can look up medicines.\n\n${ALLERGIES_NOT_READ}`);
+  expect(await talk('Anything else?','The note says NKDA.')).toContain(ALLERGIES_NOT_READ);
+  expect(await talk('Good morning','Good morning. What would you like to know?')).toBe('Good morning. What would you like to know?');
+  expect(await talk('Ok, thank you','You are welcome.')).toBe('You are welcome.');
+ });
+ it('above all where the record the chat reads holds nothing: that is no "no allergies"',async()=>{
+  const s=setup([]);s.plan.mockResolvedValue(records('search'));s.answer.mockResolvedValue('Nothing matching was found.');
+  const {answer}=await s.service.answer(request,'Any allergies?',staffAccess(s,[]));
+  expect(answer.endsWith(`\n\n${ALLERGIES_NOT_READ}`)).toBe(true);
+ });
+ it('leaves room for the line in the longest answer',async()=>{
+  const longest='x'.repeat(STAFF_ANSWER_LIMIT-4)+' [1]';
+  const {reply}=await ask('Summarise',records('summary'),longest);
+  expect(reply.answer).toHaveLength(4000);expect(reply.answer.endsWith(ALLERGIES_NOT_READ)).toBe(true);
+ });
+ it('says nothing of it in the patient\'s own chat',async()=>{
+  const s=setup([RX]);s.plan.mockResolvedValue(records('medications'));s.answer.mockResolvedValue('Recorded item [1].');
+  expect((await s.service.answer(request,'My allergies?')).answer).not.toContain(ALLERGIES_NOT_READ);
  });
 });

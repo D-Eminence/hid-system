@@ -1,4 +1,5 @@
 import { ClaudeAiService } from './claude-ai.service';
+import { STAFF_ANSWER_LIMIT } from './staff-chat-allergies';
 import { evidence, MERGED_RECORD_LABEL } from './patient-evidence.types';
 import { selectEvidence } from './patient-evidence.selection';
 const mockEnvironment = { ANTHROPIC_API_KEY: 'synthetic-key-never-a-real-credential', ANTHROPIC_PROCESSING_APPROVED: true,
@@ -144,6 +145,10 @@ describe('Direct Claude generation contract', () => {
     // A clinician asking about a doctor or a relative in this patient's own record is not refused.
     expect(planBody.system).toContain('Clinicians, relatives and other people named in this patient\'s own record are part of it');
     expect(planBody.system).toContain('Only a question about a different patient');
+    expect(planBody.system).toContain('Otherwise never say or imply that the patient has no allergies');
+    expect(planBody.system).toContain('give it as what that record said on that date, never as true today');
+    expect(planBody.system).toContain('A question whether a medicine, vaccine or treatment can be given or is safe, or what to be careful about, uses intent=records, never conversation.');
+    expect(planBody.system).not.toContain('what an earlier result or diagnosis means');
     expect(planBody.system).not.toContain('names another person');
     expect(planBody.system).not.toContain('Do not interpret what a lab result');
     fetchMock.mockResolvedValue(payload(JSON.stringify({ blocks: [{ kind: 'record', text: 'Fact.', references: [1] }] })));
@@ -155,7 +160,8 @@ describe('Direct Claude generation contract', () => {
     await new ClaudeAiService().plan('What does that mean?', [], AbortSignal.timeout(1000), 'patient');
     const planBody = JSON.parse(fetchMock.mock.calls[0][1].body);
     expect(planBody.system).toContain('Do not interpret what a lab result or a diagnosis means');
-    expect(planBody.system).toContain('uses intent=records, never conversation');
+    expect(planBody.system).toContain('what an earlier result or diagnosis means uses intent=records, never conversation');
+    expect(planBody.system).not.toContain('A question whether a medicine');
     expect(planBody.system).not.toContain('one patient only');
     fetchMock.mockResolvedValue(payload(JSON.stringify({ blocks: [{ kind: 'record', text: 'Fact.', references: [1] }] })));
     await new ClaudeAiService().answer('What?', [{ title: 'Synthetic result', content: 'Synthetic' }], [], AbortSignal.timeout(1000), undefined, 'patient');
@@ -163,7 +169,7 @@ describe('Direct Claude generation contract', () => {
     expect(system).toContain('Do not write a "talk to your doctor" line yourself');
     expect(system).toContain('correctionPending has no value');
   });
-  it('limits patient answers to 3800 characters so the server lines fit, and keeps 4000 for staff', async () => {
+  it('limits answers so the server\'s lines fit: 3800 characters for a patient, a little more for staff', async () => {
     const long = JSON.stringify({ blocks: [{ kind: 'record', text: 'x'.repeat(1900), references: [1] },
       { kind: 'record', text: 'y'.repeat(1900), references: [1] }] });
     const source = [{ title: 'Synthetic note', content: 'Synthetic' }];
@@ -171,6 +177,10 @@ describe('Direct Claude generation contract', () => {
     await expect(new ClaudeAiService().answer('Q', source, [], AbortSignal.timeout(1000), undefined, 'patient')).rejects.toThrow('size');
     fetchMock.mockResolvedValue(payload(long));
     await expect(new ClaudeAiService().answer('Q', source, [], AbortSignal.timeout(1000), undefined, 'staff')).resolves.toHaveLength(3810);
+    fetchMock.mockResolvedValue(payload(JSON.stringify({ blocks: [1950, STAFF_ANSWER_LIMIT - 1959].map(size => ({ kind: 'record', text: 'x'.repeat(size), references: [1] })) })));
+    await expect(new ClaudeAiService().answer('Q', source, [], AbortSignal.timeout(1000), undefined, 'staff')).rejects.toMatchObject({ category: 'answer_too_long' });
+    fetchMock.mockResolvedValue(payload(JSON.stringify({ intent: 'conversation', answer: 'z'.repeat(STAFF_ANSWER_LIMIT + 1), query: '' })));
+    await expect(new ClaudeAiService().plan('Hello', [], AbortSignal.timeout(1000), 'staff')).rejects.toThrow();
     fetchMock.mockResolvedValue(payload(JSON.stringify({ intent: 'conversation', answer: 'z'.repeat(3900), query: '' })));
     await expect(new ClaudeAiService().plan('Hello', [], AbortSignal.timeout(1000), 'patient')).rejects.toThrow();
   });
@@ -211,8 +221,8 @@ describe('Staff answers get room for a whole-record question; patient limits sta
     fetchMock.mockResolvedValue(payload(JSON.stringify({ blocks: Array.from({ length: 5 }, () => ({ kind: 'record', text: 'w'.repeat(1700), references: [1] })) })));
     await expect(new ClaudeAiService().answer('Summarise', source, [], AbortSignal.timeout(1000), undefined, 'staff'))
       .rejects.toMatchObject({ category: 'answer_too_long' });
-    // A plain-text answer (no evidence) keeps the 4000 limit.
-    fetchMock.mockResolvedValue(payload('t'.repeat(4001)));
+    // A plain-text answer (no evidence) has the same limit.
+    fetchMock.mockResolvedValue(payload('t'.repeat(STAFF_ANSWER_LIMIT + 1)));
     await expect(new ClaudeAiService().answer('Hello', [], [], AbortSignal.timeout(1000), undefined, 'staff'))
       .rejects.toMatchObject({ category: 'answer_too_long' });
   });

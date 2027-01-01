@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { DomainProblem } from '../../common/problem';
 import type { HidRequest } from '../../common/request-context';
@@ -55,8 +55,24 @@ function onePatientClient(client: PoolClient, patientId: string): PoolClient {
   } });
 }
 
+/**
+ * Identity and the laboratory ask for the access themselves. When it ended since this chat asked, they refuse (403), or
+ * Identity no longer finds the patient for this member (404): that is the chat's own refusal, never "no such patient".
+ * A refusal of our own service (its name or its token isn't accepted) is a fault of ours, and stays one: 403
+ * WORKLOAD_..., 401 INVALID_WORKLOAD_IDENTITY or INTERNAL_SERVICE_AUTH_REQUIRED.
+ */
+const ownFault = (error: unknown): error is DomainProblem => error instanceof DomainProblem && [401, 403].includes(error.getStatus())
+  && (error.code.startsWith('WORKLOAD_') || ['INVALID_WORKLOAD_IDENTITY', 'INTERNAL_SERVICE_AUTH_REQUIRED'].includes(error.code));
+function refusedMeanwhile(error: unknown): never {
+  if (error instanceof DomainProblem && [403, 404].includes(error.getStatus()) && !ownFault(error)) {
+    throw new DomainProblem(403, 'CHAT_ACCESS_DENIED', 'Active staff membership and patient consent are required');
+  }
+  throw error;
+}
+
 @Injectable()
 export class StaffEvidenceService {
+  private readonly logger = new Logger(StaffEvidenceService.name);
   constructor(private readonly attachments: PatientAttachmentTextService, private readonly lab: LabApiService,
     private readonly audit: AuditService,private readonly identity:IdentityApiService) {}
 
@@ -144,7 +160,7 @@ export class StaffEvidenceService {
     // one the answer cannot cover everything (coverage stays truthful).
     if (local.linked && scope.allows('attachment') && scope.allows('document')) unavailable.push(MERGED_DOCUMENTS_NOT_READ);
     if(scope.allows('profile')) {
-      const profile=await this.identity.staffPatientProfile(scope.patientId,scope.context);
+      const profile=await this.identity.staffPatientProfile(scope.patientId,scope.context).catch(refusedMeanwhile);
       if(profile.patientId!==scope.patientId)throw new DomainProblem(403,'CHAT_ACCESS_DENIED','Patient profile authorization changed');
       local.records.push(evidence({kind:'profile',id:scope.patientId,version:String(profile.version),title:'Patient profile',
         recordedAt:null,effectiveAt:null,provenance:'Health ID patient profile',quality:'recorded',fields:{
@@ -167,7 +183,12 @@ export class StaffEvidenceService {
           cursors.add(result.nextCursor); cursor = result.nextCursor;
         }
       } catch (error) {
-        if (signal?.aborted || (error instanceof DomainProblem && [401, 403].includes(error.getStatus()))) throw error;
+        // The turn's time is over, and the laboratory isn't what stopped it: the turn answers with its own code.
+        signal?.throwIfAborted();
+        // A 401 of the laboratory says nothing sure about the person: Identity is asked again below (scope.authorize), and
+        // a sign-in that has ended gets its own answer there.
+        if (ownFault(error)) this.logger.warn({ message: 'The laboratory service refused ehr-api itself', code: error.code, correlationId: request.correlationId });
+        else if (error instanceof DomainProblem && error.getStatus() === 403) refusedMeanwhile(error);
         local.records = local.records.filter(r => r.kind !== 'lab_result');
         unavailable.push(LAB_UNAVAILABLE);
       }

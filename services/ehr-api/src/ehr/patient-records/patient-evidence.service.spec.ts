@@ -1,6 +1,7 @@
 import type { PoolClient } from 'pg';
 import { PatientEvidenceService } from './patient-evidence.service';
 import { PATIENT_EVIDENCE_QUERY } from './patient-evidence.query';
+import { DomainProblem } from '../../common/problem';
 
 const patientId='11111111-1111-4111-8111-111111111111';
 const auth={patientId,subject:'subject-a',accountId:'account-a',sessionId:'session-a',expiresAt:new Date(Date.now()+30000).toISOString()};
@@ -75,6 +76,11 @@ describe('PatientEvidenceService patient policy', () => {
     expect(snapshot.records.find(r=>r.kind==='lab_result')!.fields).toMatchObject({correctionPending:true,status:'The lab is correcting this result.'});
   });
 
+  it('says that the time is over, not that the laboratory is down, when the time cuts the laboratory off', async () => {
+    const s=setup(rows,profile);const stop=new AbortController();const over=new DOMException('over','TimeoutError');
+    s.lab.patientReleasedResults.mockImplementation(async()=>{stop.abort(over);throw new DomainProblem(503,'LAB_SERVICE_UNAVAILABLE','Lab service is unavailable');});
+    await expect(s.service.snapshot(request,stop.signal)).rejects.toBe(over);
+  });
   it('gives the same records and hashes for two snapshots of the same data', async () => {
     const a=await setup(rows,profile).service.snapshot(request),b=await setup(rows,profile).service.snapshot(request);
     expect(a.records.map(r=>[r.kind,r.id,r.version,r.hash])).toEqual(b.records.map(r=>[r.kind,r.id,r.version,r.hash]));
