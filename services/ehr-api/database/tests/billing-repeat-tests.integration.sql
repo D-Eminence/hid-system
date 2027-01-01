@@ -647,6 +647,10 @@ update ehr.visit_queue set triage_level = 3 where id = pg_temp.u(7, 871);
 select pg_temp.check_case('F15 triage 1 at the order, 3 before the sample: it goes ahead, as a first test that triage deferred does',
   'taken, deferred 1500, Test done again in an emergency | true', pg_temp.take(872) || ' | ' || (select details->>'emergency'
     from commercial.bill_events where bill_id = pg_temp.bill_of(872) and kind = 'test-repeated'));
+select pg_temp.work(931, 93), pg_temp.lab(931, 'x'), pg_temp.visit(93, 1, 2), pg_temp.work(932, 93) \g /dev/null
+select pg_temp.as_member(12, 'healthcare-operations') \g /dev/null
+update ehr.visit_queue set triage_level = 4 where id = pg_temp.u(7, 931);
+select pg_temp.check_case('F16 triage 2 at the order, 4 before the sample: the same', 'taken, deferred 1500, Test done again in an emergency', pg_temp.take(932));
 
 -- G. Billed once.
 create function pg_temp.by_hand(label text, work_no integer, item text) returns text language sql as $f$

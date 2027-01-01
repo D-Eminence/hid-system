@@ -230,7 +230,7 @@ const acceptedMigrations = new Map([
   ['0186_billing_referred_tests.sql', '04918cfba8e6af8fa56ed2a6fb7e9db0d1892c9cb7bade042af2731237d80119'],
   // A test done again because it gave no result is not charged a second time (the owner's answer), number provisional,
   // unsigned.
-  ['0187_billing_repeat_tests.sql', 'e9c83a01f15dc94fe5d8faa7f5fca0d6a0b73ce3698d81d9bab56bf8903a52bf'],
+  ['0187_billing_repeat_tests.sql', 'fcadca339181043b0a87c954f3bc44feb5bff7462a1996092d43c31557016bd0'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))
