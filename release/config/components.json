@@ -95,8 +95,8 @@
   ],
   "migration": {
     "first": "0001",
-    "last": "0186",
-    "count": 187,
+    "last": "0187",
+    "count": 188,
     "files": [
       {
         "name": "0001_platform_and_migration_control.sql",
@@ -845,6 +845,10 @@
       {
         "name": "0186_billing_referred_tests.sql",
         "sha256": "04918cfba8e6af8fa56ed2a6fb7e9db0d1892c9cb7bade042af2731237d80119"
+      },
+      {
+        "name": "0187_billing_repeat_tests.sql",
+        "sha256": "efd46e8f5793097cbbf3484bbb3196b7212558d85f198b066f2f4aac2820712f"
       }
     ]
   },

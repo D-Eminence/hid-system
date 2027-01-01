@@ -16041,7 +16041,7 @@ act `billing.catalogue.manage`), `endOfDay` (`billing.shift.own`),
 The role-matrix fixture gains the Cashier and Billing officer columns and the
 four rows (derived: not rows of Akos's table).
 
-Tests: `services/ehr-api/test/database/patient-billing.integration.sql` (338
+Tests: `services/ehr-api/test/database/patient-billing.integration.sql` (355
 cases, four of them 0186's pay-before for a medicine an HMO pays),
 `services/ehr-api/scripts/test-patient-billing-migrations.mjs` (each
 file's precondition, busy and re-run refusals; other lanes' codes and triggers
@@ -16361,6 +16361,46 @@ that the 0184 and 0185 suites take it out with its own edits),
 `services/ehr-api/scripts/billing-referred-tests-one-transaction.test.mjs`
 (plain `psql -f` leaves nothing; against a disposable server) and ehr-api `src/commercial/commercial-referred.spec.ts` and
 `commercial-isolation.spec.ts` (outstanding alone asks for one snapshot).
+
+**A lab test done again is not charged twice (migration 0187, a provisional number; not live until signed).** The
+owner's answer: no second charge for a test that is repeated after the laboratory rejected the sample or withdrew the
+result. Such a test takes a new request and so a new lab work item, and each work item is charged (0162, 0186).
+
+- **What happens.** When a lab work item arrives (a desk order's, or an accepted referral's), a charge of the same test
+  that gave no result goes over to it, and no second charge is made. The line keeps its bill, its price and what was
+  paid, covered by an HMO or waived on it, so a test that was paid for passes pay-before. A charge not paid yet is
+  still owed once, on the bill it stands on. Its `note` says "Test done again, not charged again" when it had none.
+  The new work item's bill badge (`commercial.work_item_bills`) shows that bill; the first work item's shows none.
+- **Which charge.** The oldest live lab line of this patient at this laboratory, not older than 90 days, on a bill that
+  is not void, with the same national code; an own test's for an own test, and one of the same referring facility for a
+  referred test. Its work item gave no result: a sample was rejected or a result withdrawn, no other result of it was
+  released, and no sample of it is waited for, taken or received (but one whose every test was withdrawn).
+- **Not taken over,** so charged as before: a test ordered again after its result, a cancelled request (nobody did it
+  twice), a line that staff took off, a test of a void bill, a charge older than 90 days, a manual line (it has no
+  work item), a repeat asked for before the sample was rejected. An item without a national code is never charged by
+  itself, nor is its repeat.
+- **A referred test marked other than routine** never waits for payment (0186): when the bill its charge stands on is
+  its own and still owed, that bill is deferred, as a new one would be.
+- **History and audit.** The bill's history has a new kind, `test-repeated`, with `lineId`, `fromWorkItemId`,
+  `workItemId` and `why` (`sample-rejected` or `result-withdrawn`), and the audit trail one row of the system,
+  `commercial.bill.test-repeated`, with the same.
+- **Services.** No route, shape, code, grant or service changes: a trigger on `lab.work_items` that runs just before
+  0162's, and three functions no service may call. It needs 0186.
+Tests: `services/ehr-api/database/tests/billing-repeat-tests.integration.sql` (77 cases) and
+`services/ehr-api/scripts/dry-run-attempts.test.mjs` (its busy refusals, its locks and its undo).
+
+**A refund that also closes the sale (ehr-api; no migration).** `POST .../bills/:billId/payments/:paymentId/void` takes
+an optional `closeBill` (`true` or `false`; 400 `VALIDATION_FAILED` with `field` `closeBill` for anything else). Left
+out or `false`, it is as before: the payment is given back and the sale stays, owed again. With `true` the bill is
+cancelled in the same transaction, with the same reason: both happen or neither. It then also needs
+`billing.bill.adjust` (403 `BILLING_NOT_ALLOWED`; the billing officer and the administrator hold both), and a bill on
+which other money, a waiver or an HMO's cover stands is 409 `BILL_HAS_PAYMENTS`, with nothing given back: give the other
+payments back first and close with the last one. The answer is the bill, `status` `void`. The history and the audit
+trail have both steps, as if each had been sent by itself. Sent again with its key, it answers the same with
+`replayed: true`; the key with another `closeBill` is 409 `IDEMPOTENCY_KEY_REUSED`. No stock moves: a medicine that
+comes back to the shelf is a stock adjustment, as before.
+Tests: `commercial.spec.ts`, `commercial.http.spec.ts` and section 15 of
+`services/ehr-api/test/database/patient-billing.integration.sql`, which runs the code's own statement.
 
 ## ED-1. Emergency department board and triage (Release D, migrations 0163 and 0164, renumbered from 0168 and 0169; not live until signed)
 

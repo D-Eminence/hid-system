@@ -5732,7 +5732,7 @@ An HMO cover entry: `{ "id", "billLineId", "hmoId", "hmoName", "amountKobo", "ap
 
 **Confirm a transfer** (`POST .../payments/:paymentId/confirm`, body `{ "expectedVersion" }`): by someone other than the person who recorded it (`SECOND_PERSON_REQUIRED`). A payment that is not `pending_check` is `PAYMENT_NOT_PENDING`.
 
-**Void a payment** (`POST .../payments/:paymentId/void`, body `{ "reason" (8-500), "expectedVersion" }`): refund means void with a reason ("Refund: …"). Refused to the person who took the payment (`SECOND_PERSON_REQUIRED`, BILL-4). The void is recorded in the voider's open till day as a negative entry, so a closed day never changes; voiding cash needs that open day (`TILL_DAY_NOT_OPEN`). Its receipt number stays used.
+**Void a payment** (`POST .../payments/:paymentId/void`, body `{ "reason" (8-500), "expectedVersion" }`): refund means void with a reason ("Refund: …"). Refused to the person who took the payment (`SECOND_PERSON_REQUIRED`, BILL-4). The void is recorded in the voider's open till day as a negative entry, so a closed day never changes; voiding cash needs that open day (`TILL_DAY_NOT_OPEN`). Its receipt number stays used. With `"closeBill": true` the sale is cancelled with it, both or neither (INTERFACE_CONTRACT.md, "A refund that also closes the sale").
 
 **Cancel an HMO cover** (`POST .../hmo-covers/:coverId/cancel`, `{ "reason", "expectedVersion" }`): by someone other than the person who recorded it. The amount goes back on what the patient owes.
 

@@ -47,6 +47,14 @@ function text(body: BodyValues | undefined, field: string, optional = false): st
   return value;
 }
 
+/** A yes or no that may be left out (then no). */
+function flag(body: BodyValues | undefined, field: string): boolean {
+  const value = body?.[field];
+  if (value === undefined || value === null) return false;
+  if (typeof value !== 'boolean') throw billingProblem('VALIDATION_FAILED', { field });
+  return value;
+}
+
 function page(query: QueryValues): number {
   return whole(query, 'page', 1, 10_000) ?? 1;
 }
@@ -91,6 +99,14 @@ function searchText(query: QueryValues): string | null {
 }
 
 const uuidPipe = () => new ParseUUIDPipe();
+
+/**
+ * A refund that also closes the sale: one payment is given back, and then the bill is cancelled, in one statement, so
+ * both happen or neither. The second command takes the version the first one leaves, and refuses a bill on which other
+ * money, a waiver or an HMO's cover stands (409 BILL_HAS_PAYMENTS).
+ */
+export const REFUND_AND_CLOSE_SQL = `select commercial.bill_void($1, $3, (refund.answer->>'version')::bigint, $8, $9) as answer
+  from (select commercial.payment_void($1, $2, $3, $4, $5, $6, $7) as answer offset 0) refund`;
 
 /** 0185's payer command: a schema without it cannot take a payer (see createBill). */
 export const PAYER_COMMAND = 'commercial.bill_payer_set(uuid,jsonb,bigint,text,text)';
@@ -273,11 +289,17 @@ export class CommercialController {
   @HttpCode(200)
   voidPayment(@Req() request: HidRequest, @Param('billId', uuidPipe()) billId: string,
     @Param('paymentId', uuidPipe()) paymentId: string, @Body() body: BodyValues, @Headers('idempotency-key') key?: string) {
+    const idempotencyKey = requireIdempotencyKey(key);
+    const closeBill = flag(body, 'closeBill');
+    const digest = requestDigest('commercial.payment.void', { billId, paymentId, ...body });
+    const refund = [billId, paymentId, text(body, 'reason'), expectedVersion(body), text(body, 'tillId', true),
+      idempotencyKey, digest];
+    // Cancelling the bill is a command of its own, with a key made from this one's.
+    const closing = `close-bill:${requestDigest('commercial.payment.void.close-bill', { idempotencyKey })}`;
     return this.call(billingContext(request, true, body), { action: 'commercial.payment.void',
       code: 'billing.payment.void', resourceType: 'payment', resourceId: paymentId,
-      sql: 'select commercial.payment_void($1, $2, $3, $4, $5, $6, $7) as answer',
-      values: [billId, paymentId, text(body, 'reason'), expectedVersion(body), text(body, 'tillId', true),
-        requireIdempotencyKey(key), requestDigest('commercial.payment.void', { billId, paymentId, ...body })] });
+      sql: closeBill ? REFUND_AND_CLOSE_SQL : 'select commercial.payment_void($1, $2, $3, $4, $5, $6, $7) as answer',
+      values: closeBill ? [...refund, closing, digest] : refund });
   }
 
   @Post('bills/:billId/hmo-covers/:coverId/cancel')

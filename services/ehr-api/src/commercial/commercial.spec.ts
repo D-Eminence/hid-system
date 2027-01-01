@@ -1,12 +1,14 @@
 import { RequestMethod } from '@nestjs/common';
 import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { createHmac } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { PUBLIC_ROUTE, REQUIRED_PERMISSIONS } from '../common/decorators';
 import { DomainProblem } from '../common/problem';
 import type { DataAccessContext, HidRequest } from '../common/request-context';
 import type { DatabaseService } from '../database/database.service';
 import { BILLING_MESSAGES, classifyBillingError, searchTextRefused } from './commercial-errors';
-import { CommercialController } from './commercial.controller';
+import { CommercialController, REFUND_AND_CLOSE_SQL } from './commercial.controller';
 import { AUDIT_REFUSAL_SQL, CommercialService, SWITCHED_ON_SQL, type CommercialSwitches } from './commercial.service';
 import { noPaystackSecrets, OnlinePaymentService, paystackSignatureValid } from './online-payment.service';
 
@@ -180,6 +182,44 @@ describe('BILL-1 patient billing (0157-0162)', () => {
         reference: '123456789012' }, 5, key]);
       expect(call?.values[4]).toMatch(/^[0-9a-f]{64}$/);
       expect(contexts[0]?.purposeOfUse).toBe('healthcare-operations');
+    });
+
+    it('gives one payment back, and closes the sale with it only when asked, in one statement', async () => {
+      const officer = request(['billing.payment.void', 'billing.bill.adjust']);
+      const body = { reason: 'Medicine brought back', expectedVersion: 4, purpose: 'healthcare-operations' };
+      const plain = controller({ id: billId });
+      await plain.controller.voidPayment(officer, billId, paymentId, body, key);
+      await plain.controller.voidPayment(officer, billId, paymentId, { ...body, closeBill: false }, key);
+      const refunds = plain.calls.filter((call) => call.sql !== SWITCHED_ON_SQL);
+      expect(refunds.map((call) => call.sql)).toEqual(
+        Array(2).fill('select commercial.payment_void($1, $2, $3, $4, $5, $6, $7) as answer'));
+      expect(refunds.map((call) => call.values.length)).toEqual([7, 7]);
+      const closing = controller({ id: billId, status: 'void' });
+      await expect(closing.controller.voidPayment(officer, billId, paymentId, { ...body, closeBill: true }, key))
+        .resolves.toEqual({ id: billId, status: 'void' });
+      await closing.controller.voidPayment(officer, billId, paymentId, { ...body, closeBill: true }, `${key}-b`);
+      const [first, second] = closing.calls.filter((call) => call.sql !== SWITCHED_ON_SQL);
+      expect(first?.sql).toBe(REFUND_AND_CLOSE_SQL);
+      expect(first?.values.slice(0, 6)).toEqual([billId, paymentId, 'Medicine brought back', 4, null, key]);
+      // The bill's own command: a key made from the request's, the same each time, in the keys' form; the same digest.
+      expect(first?.values[7]).toMatch(/^close-bill:[0-9a-f]{64}$/);
+      expect(first?.values[8]).toBe(first?.values[6]);
+      expect(second?.values[7]).not.toBe(first?.values[7]);
+      // Asking for it or not is part of what the key stands for.
+      expect(first?.values[6]).not.toBe(refunds[0]?.values[6]);
+      for (const wrong of ['true', 1, {}]) {
+        const refused = controller({ id: billId });
+        const problem = await problemOf(() => refused.controller.voidPayment(officer, billId, paymentId,
+          { ...body, closeBill: wrong }, key));
+        expect([problem.getStatus(), problem.code, problem.extensions]).toEqual([400, 'VALIDATION_FAILED', { field: 'closeBill' }]);
+        expect(refused.calls).toEqual([]);
+      }
+    });
+
+    it('runs the statement of a refund that closes the sale as the billing database suite tests it', () => {
+      const suite = readFileSync(join(__dirname, '..', '..', 'test', 'database', 'patient-billing.integration.sql'), 'utf8');
+      const tested = suite.split('-- The statement of REFUND_AND_CLOSE_SQL:\n')[1]?.split('\n-- The end of the statement.')[0];
+      expect(tested).toBe(`$sql$${REFUND_AND_CLOSE_SQL}$sql$,`);
     });
 
     it('turns the functions\' refusals into the contract\'s answers, with OUT_OF_STOCK\'s fields', async () => {

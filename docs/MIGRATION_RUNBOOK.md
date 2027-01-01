@@ -1265,3 +1265,28 @@ runs that undo word for word, and `dry-run-attempts.test.mjs` checks that it is 
 as they are (ordinary bills and lines). Any billing request running at that moment can fail once (a list, one bill, a
 new bill, a payment); it can be sent again. No `runtime-grants.sql` change and no bootstrap. Run 0186's undo before
 0185's. The ledger row stays unless 0186 is to be applied again.
+
+## Before 0187: a repeated lab test is not charged twice (release, undo)
+
+0187 (number provisional) goes after 0186, whose hook it stands in front of. It adds one trigger on `lab.work_items`,
+three functions that no service may call and one kind of bill event (`test-repeated`). It changes no row, grant,
+policy, permission or service, so `runtime-grants.sql` has no 0187 block, no role bootstrap is needed and the services'
+images stay as they are.
+
+**The release.**
+- The locks, taken first, NOWAIT: ACCESS EXCLUSIVE on `commercial.bill_events` (the list of kinds is written again
+  and every row checked against it) and SHARE ROW EXCLUSIVE on `lab.work_items` (the trigger). While it runs, a
+  billing command and a new lab request wait; reads of the laboratory's list go on. Behind another session it tries
+  every 100 ms for 5 seconds and then refuses with its busy refusal (55P03, nothing applied); at once when the same
+  transaction already holds an earlier file's locks. The dry run tries again; the apply does not, so run the release
+  again at a quieter time.
+- It refuses when 0186's hook is not the reviewed one or is switched off, or when the tables have more than one owner.
+  A later file that replaces `commercial.hook_lab_work_item()` must be applied after it, or 0187 pinned again.
+- Any order with a file that adds kinds of its own to the bill events' list: each keeps the other's.
+- From the first minute a repeat of a test charged in the last 90 days is taken over, also when its sample was
+  rejected before the release. Charges that were already made twice stay as they are: staff take one off by hand.
+
+**Undo**, owner-signed and by hand: `drop trigger zy_billing_repeat_test on lab.work_items;`. Every new request is then
+charged again, as before. Charges that went over stay where they are. Keep the kind (rows may have it) and the three
+functions (nobody calls them).
+
