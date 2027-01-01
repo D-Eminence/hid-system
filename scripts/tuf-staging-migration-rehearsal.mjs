@@ -42,7 +42,7 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 // outreach_organiser and outreach_volunteer), the admin dashboard counts' 0172 two (platform.dashboard.read for
 // platform_super_admin and platform_admin), CHW-1's 0176 four (the role and its three role rows) and Billing 2b's 0184
 // one (the lab role's billing.bill.create). 0178 writes one per campaign place it adds, and none here, as there is no
-// outreach group; 0179 to 0183, 0185 and 0186 write none. Each dry run and each apply takes that many numbers from
+// outreach group; 0179 to 0183 and 0185 to 0187 write none. Each dry run and each apply takes that many numbers from
 // audit.events' identity sequence.
 const AUDITED_MIGRATION_ROWS = 9 + 77 + 13 + 2 + 10 + 2 + 4 + 1;
 const evidence = {

@@ -228,6 +228,9 @@ const acceptedMigrations = new Map([
   // Billing 2c, the referred-test functions (lane D, #375; owner answers 1, 2 and 6 of 4 December 2026), booked as
   // 0189 and renumbered 0186, unsigned.
   ['0186_billing_referred_tests.sql', '04918cfba8e6af8fa56ed2a6fb7e9db0d1892c9cb7bade042af2731237d80119'],
+  // A test done again because it gave no result is not charged a second time (the owner's answer), number provisional,
+  // unsigned.
+  ['0187_billing_repeat_tests.sql', 'fcadca339181043b0a87c954f3bc44feb5bff7462a1996092d43c31557016bd0'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

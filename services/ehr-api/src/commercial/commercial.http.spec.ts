@@ -77,6 +77,9 @@ const routes: Route[] = [
   { handler: 'voidPayment', method: 'POST', path: `bills/${billId}/payments/${paymentId}/void`,
     body: { reason: 'Refund: wrong amount', expectedVersion: 6, purpose }, status: 200, sql: 'commercial.payment_void',
     values: [billId, paymentId, 'Refund: wrong amount', 6, null, key] },
+  { handler: 'voidPayment', method: 'POST', path: `bills/${billId}/payments/${paymentId}/void`,
+    body: { reason: 'Refund: brought back', closeBill: true, expectedVersion: 6, purpose }, status: 200,
+    sql: 'commercial.bill_void', values: [billId, paymentId, 'Refund: brought back', 6, null, key] },
   { handler: 'cancelCover', method: 'POST', path: `bills/${billId}/hmo-covers/${coverId}/cancel`,
     body: { reason: 'Cover was refused', expectedVersion: 7, purpose }, status: 200, sql: 'commercial.hmo_cover_cancel',
     values: [billId, coverId, 'Cover was refused', 7, key] },
@@ -178,7 +181,7 @@ describe('patient billing over HTTP: every route with a body, through the global
   }
 
   it('covers every route that takes a body, at its own method and path', () => {
-    expect(routes.map((route) => route.handler).sort()).toEqual(handlersWithABody().sort());
+    expect([...new Set(routes.map((route) => route.handler))].sort()).toEqual(handlersWithABody().sort());
     for (const route of routes) {
       const handler = CommercialController.prototype[route.handler];
       expect(RequestMethod[Reflect.getMetadata(METHOD_METADATA, handler) as number]).toBe(route.method);

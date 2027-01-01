@@ -1966,6 +1966,90 @@ select pg_temp.check_case('14 another officer cancels the cover', 'ok',
 select pg_temp.check_case('14 p13: nothing over the bill now', '400000/400000/0/0/0/0/0/paid', pg_temp.money(pg_temp.bill_of(13)));
 select pg_temp.check_case('14 every bill''s totals agree', '0', pg_temp.agree());
 
+-- 15. A refund that also closes the sale (POST .../payments/:paymentId/void with closeBill): ehr-api's one statement,
+-- word for word (commercial.spec.ts compares it with the code's). Both commands, or neither.
+create function pg_temp.close_sale(label text, n integer, bill uuid, payment uuid, key text, asked text default 'yes')
+returns text language sql as $f$
+  select pg_temp.ehr(label, n, 'with sent as materialized (select '
+    || format('%L::uuid as p1, %L::uuid as p2, %L::text as p3, %L::bigint as p4, null::uuid as p5, %L::text as p6, ',
+         bill, payment, 'Medicine brought back', pg_temp.version(bill), key)
+    || format('%L::text as p7, %L::text as p8, %L::text as p9) ', pg_temp.h(asked || key), 'close-bill:' || pg_temp.h(key),
+         pg_temp.h(asked || key))
+    || replace(replace(replace(replace(replace(replace(replace(replace(replace(
+-- The statement of REFUND_AND_CLOSE_SQL:
+$sql$select commercial.bill_void($1, $3, (refund.answer->>'version')::bigint, $8, $9) as answer
+  from (select commercial.payment_void($1, $2, $3, $4, $5, $6, $7) as answer offset 0) refund$sql$,
+-- The end of the statement.
+      '$1', '(select p1 from sent)'), '$2', '(select p2 from sent)'), '$3', '(select p3 from sent)'),
+      '$4', '(select p4 from sent)'), '$5', '(select p5 from sent)'), '$6', '(select p6 from sent)'),
+      '$7', '(select p7 from sent)'), '$8', '(select p8 from sent)'), '$9', '(select p9 from sent)'))
+$f$;
+create function pg_temp.sale15(n text) returns uuid language sql stable as $f$ select (pg_temp.v('sale15' || n)->'bill'->>'id')::uuid $f$;
+create function pg_temp.paid15(n text, wanted text) returns uuid language sql stable as $f$
+  select id from commercial.payments where bill_id = pg_temp.sale15(n) and method = wanted order by received_at desc, id desc limit 1
+$f$;
+-- paid, still asked for (a void bill keeps its amount and is asked for no more), void?, live payments, commands kept,
+-- rows in the bill's history
+create function pg_temp.state15(n text) returns text language sql as $f$
+  select format('%s/%s/%s/%s/%s/%s', bill.paid_kobo,
+    case when bill.status = 'void' then 0 else bill.due_kobo end, bill.voided_at is not null,
+    (select count(*) from commercial.payments payment where payment.bill_id = bill.id and payment.voided_at is null),
+    (select count(*) from commercial.commands command where command.resource_id = bill.id),
+    (select string_agg(event.kind, ',' order by event.created_at, event.id) from commercial.bill_events event
+      where event.bill_id = bill.id and event.kind in ('payment-void', 'void')))
+    from commercial.bills bill where bill.id = pg_temp.sale15(n)
+$f$;
+select pg_temp.check_case('15 two sales at the counter', 'ok/ok',
+  pg_temp.ehr('sale15a', 1, format($s$select commercial.bill_create('{"source":"lab","patient":{"anonymous":true,"name":"Counter A"},"lines":[{"catalogueItemId":"%s","quantity":1}]}', %L, %L)$s$, pg_temp.ids('fbc'), pg_temp.k('sale15a'), pg_temp.h('sale15a')))
+  || '/' ||
+  pg_temp.ehr('sale15b', 1, format($s$select commercial.bill_create('{"source":"lab","patient":{"anonymous":true,"name":"Counter B"},"lines":[{"catalogueItemId":"%s","quantity":1}]}', %L, %L)$s$, pg_temp.ids('fbc'), pg_temp.k('sale15b'), pg_temp.h('sale15b'))));
+select pg_temp.check_case('15 the cashier opens a day', 'ok',
+  pg_temp.ehr('x', 1, format($s$select commercial.day_open(null, 0, %L, %L)$s$, pg_temp.k('day15'), pg_temp.h('day15'))));
+select pg_temp.check_case('15 A pays all in cash; B half in cash, half by card', 'ok/ok/ok',
+  (select string_agg(pg_temp.ehr('x', 1, format($s$select commercial.payment_record('%s', %L, null, %L, %L)$s$,
+     pg_temp.sale15(sale), jsonb_strip_nulls(jsonb_build_object('method', method, 'reference',
+       case method when 'pos' then '150000000015' end, 'amountKobo',
+       (select total_kobo / case sale when 'a' then 1 else 2 end from commercial.bills where id = pg_temp.sale15(sale)))),
+     pg_temp.k('pay15' || sale || method), pg_temp.h('pay15' || sale || method))), '/' order by sale, method)
+     from (values ('a', 'cash'), ('b', 'cash'), ('b', 'pos')) payment(sale, method)));
+create temporary table before15 on commit drop as select pg_temp.state15('a') a, pg_temp.state15('b') b,
+  (select count(*) from audit.events where action in ('commercial.payment.void', 'commercial.bill.void')) audits;
+select pg_temp.check_case('15 a cashier cannot', 'HB403 BILLING_NOT_ALLOWED',
+  pg_temp.close_sale('x', 1, pg_temp.sale15('a'), pg_temp.paid15('a', 'cash'), pg_temp.k('close15a')));
+select pg_temp.check_case('15 other money on the sale: refused, and the refund isn''t made either', 'HB409 BILL_HAS_PAYMENTS',
+  pg_temp.close_sale('x', 9, pg_temp.sale15('b'), pg_temp.paid15('b', 'cash'), pg_temp.k('close15b')));
+select pg_temp.check_case('15 both refusals changed nothing', 'true/true/true',
+  (select format('%s/%s/%s', (a = pg_temp.state15('a'))::text, (b = pg_temp.state15('b'))::text,
+     (audits = (select count(*) from audit.events where action in ('commercial.payment.void', 'commercial.bill.void')))::text)
+     from before15));
+select pg_temp.check_case('15 another officer gives the money back and the sale is closed with it', 'ok',
+  pg_temp.close_sale('closed15', 9, pg_temp.sale15('a'), pg_temp.paid15('a', 'cash'), pg_temp.k('close15a')));
+select pg_temp.check_case('15 nothing paid, nothing owed, void; each step once in its history', '0/0/t/0/payment-void,void',
+  (select format('%s/%s/%s/%s/%s', split_part(state, '/', 1), split_part(state, '/', 2), split_part(state, '/', 3),
+     split_part(state, '/', 4), split_part(state, '/', 6)) from pg_temp.state15('a') state));
+select pg_temp.check_case('15 the answer is the closed sale', 'void/0/' || pg_temp.sale15('a')::text,
+  (select format('%s/%s/%s', v->>'status', v->>'paidKobo', v->>'id') from pg_temp.v('closed15') v));
+select pg_temp.check_case('15 both are in the audit trail, by the officer', 'commercial.bill.void,commercial.payment.void',
+  (select string_agg(action, ',' order by action) from audit.events
+    where action in ('commercial.payment.void', 'commercial.bill.void') and actor_membership_id = pg_temp.member(9)
+      and (resource_id = pg_temp.sale15('a')::text or details->>'billId' = pg_temp.sale15('a')::text)));
+select pg_temp.check_case('15 sent again', 'ok',
+  pg_temp.close_sale('again15', 9, pg_temp.sale15('a'), pg_temp.paid15('a', 'cash'), pg_temp.k('close15a')));
+select pg_temp.check_case('15 the same answer, marked as such, and nothing twice', 'true/true/payment-void,void',
+  (pg_temp.v('again15')->>'replayed') || '/' || (pg_temp.v('again15') - 'replayed' = pg_temp.v('closed15'))::text || '/'
+  || split_part(pg_temp.state15('a'), '/', 6));
+select pg_temp.check_case('15 the same key, asked otherwise', 'HB409 IDEMPOTENCY_KEY_REUSED',
+  pg_temp.close_sale('x', 9, pg_temp.sale15('a'), pg_temp.paid15('a', 'cash'), pg_temp.k('close15a'), 'no'));
+select pg_temp.check_case('15 a closed sale''s refund: already made', 'HB409 PAYMENT_ALREADY_VOIDED',
+  pg_temp.close_sale('x', 9, pg_temp.sale15('a'), pg_temp.paid15('a', 'cash'), pg_temp.k('close15a2')));
+select pg_temp.check_case('15 B: the card money back first, then the cash with the sale', 'ok/ok',
+  pg_temp.ehr('x', 9, format($s$select commercial.payment_void('%s', '%s', 'Medicine brought back', null, null, %L, %L)$s$,
+    pg_temp.sale15('b'), pg_temp.paid15('b', 'pos'), pg_temp.k('back15b'), pg_temp.h('back15b')))
+  || '/' || pg_temp.close_sale('x', 9, pg_temp.sale15('b'), pg_temp.paid15('b', 'cash'), pg_temp.k('close15b')));
+select pg_temp.check_case('15 B is closed', '0/0/t/0',
+  (select array_to_string((string_to_array(state, '/'))[1:4], '/') from pg_temp.state15('b') state));
+select pg_temp.check_case('15 every bill''s totals agree', '0', pg_temp.agree());
+
 do $$
 declare
   mismatch text;

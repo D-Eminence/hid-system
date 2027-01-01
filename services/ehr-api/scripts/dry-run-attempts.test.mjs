@@ -946,3 +946,42 @@ test('0181\'s two busy refusals, read from the file, are ones the dry run retrie
   // Everything that needs the locks comes after them.
   assert.ok(sql.indexOf('create table identity.outreach_health_id_ages') > sql.indexOf('exception when lock_not_available then'));
 });
+
+// 0187 (a repeated lab test isn't charged twice; number provisional, so the file is found by its name's ending): the
+// bill events' ACCESS EXCLUSIVE and the SHARE ROW EXCLUSIVE of its three triggers' tables are taken first, each NOWAIT,
+// and both of its refusals are retried. Its undo is one trigger, which its suite drops and the runbook repeats.
+test('0187\'s two busy refusals, read from the file, are retried, and its locks come first', async () => {
+  const directory = path.join(scripts, '..', 'database', 'migrations');
+  const [file, ...others] = (await readdir(directory)).filter(name => /^\d{4}_billing_repeat_tests\.sql$/.test(name));
+  assert.ok(file, 'the migration file of repeated lab tests');
+  assert.deepEqual(others, []);
+  const number = file.slice(0, 4);
+  const lists = 'the bills\' history, or the laboratory\'s work list or samples,';
+  const refusals = await busyRefusalsOf(file);
+  assert.deepEqual(refusals, [
+    `${number}: ${lists} is busy, and this transaction already holds an earlier migration's locks, so it does not wait; `
+      + `nothing applied; ${tail}`,
+    `${number}: ${lists} stayed busy for 5 seconds; nothing applied; ${tail}`,
+  ]);
+  const sql = await readFile(path.join(directory, file), 'utf8');
+  assert.equal((sql.match(/'55P03'/g) ?? []).length, 2, 'no other 55P03 in the file');
+  for (const message of refusals) {
+    assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55P03', message))), true, message);
+    assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55000', message))), false);
+  }
+  const code = sql.split('\n').filter((line) => !line.trimStart().startsWith('--')).join('\n');
+  assert.deepEqual([...code.matchAll(/\block table ([^;]+);/gi)].map(([, lock]) => lock), [
+    'commercial.bill_events in access exclusive mode nowait',
+    'commercial.bill_lines, lab.work_items, lab.specimens in share row exclusive mode nowait']);
+  const locked = code.indexOf('exception when lock_not_available then');
+  for (const later of ['alter table', 'create function', 'create trigger']) {
+    assert.ok(locked > 0 && locked < code.indexOf(later), `after the locks: ${later}`);
+  }
+  // The undo the header names is the one the suite runs.
+  const undo = ['set local lock_timeout = \'5s\';', 'drop trigger zy_billing_repeat_test on lab.work_items;'];
+  assert.ok(sql.includes(`-- UNDO, by hand, in one transaction:\n${undo.map((line) => `--   ${line}\n`).join('')}`));
+  assert.ok((await readFile(path.join(directory, '..', 'tests', 'billing-repeat-tests.integration.sql'), 'utf8'))
+    .includes(`\n${undo.join('\n')}\n`));
+  assert.ok((await readFile(path.join(directory, '..', '..', '..', '..', 'docs', 'MIGRATION_RUNBOOK.md'), 'utf8'))
+    .includes(`begin;\n${undo.join('\n')}\ncommit;`));
+});
