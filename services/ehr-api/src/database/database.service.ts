@@ -136,8 +136,8 @@ export class DatabaseService implements OnApplicationShutdown {
    * all. So is a READ COMMITTED one with repeatWhenCancelled, up to CANCELLED_ATTEMPTS (two saves
    * for the same patient that wait for each other's rows, 40P01). Any other transaction or error is
    * not retried. The operation must therefore do nothing outside the database and keep nothing of
-   * an attempt that was cancelled (the order route send, the one SERIALIZABLE caller, and the chart
-   * summary, the one REPEATABLE READ caller, do neither).
+   * an attempt that was cancelled (the order route send, the one SERIALIZABLE caller, and the two
+   * REPEATABLE READ callers, the chart summary and billing's Outstanding, do neither).
    */
   async withTransaction<Result>(
     context: DataAccessContext,
