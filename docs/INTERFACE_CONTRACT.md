@@ -1925,6 +1925,38 @@ a second check or release of the same version, are refused
 `409 LAB_RESULT_VERIFIER_NOT_INDEPENDENT` to a second check by the person who
 entered the version.
 
+The time a sample was collected (`collectedAt`) or received (`receivedAt`) goes
+by the server's clock, for every laboratory. Both may be left out: then it is
+now. A client sends `collectedAt` only where somebody says when the sample was
+really taken; earlier backends need both. The answer carries the time as saved:
+show that one.
+
+A device's clock may be wrong by hours (a computer in the wrong time zone), and
+that stops nobody:
+
+| Sent | Saved |
+| --- | --- |
+| `collectedAt` up to a day ahead | the server's time: no page lets anyone type a time still to come |
+| `receivedAt` within 5 minutes of the server's time | as sent, or the server's time if that is earlier |
+| any other `receivedAt` | the server's time: it is the time of the press, and nobody types it |
+
+A sample is never saved as received before it was collected. Only a
+`collectedAt` that can't be true is refused, `422 SAMPLE_TIME_NOT_ALLOWED`, with
+nothing saved and a `rule`:
+
+| `rule` | Refused when the sample was collected |
+| --- | --- |
+| `future` | more than a day ahead |
+| `too_old` | more than a year (366 days) ago |
+
+The step and the version are judged first, and a repeated command (the same key
+and body) is answered as before, whatever its time is by then. A sample saved
+earlier with a collection in the future can still be received. A time without a
+zone is read as UTC; one that names no real day, or that isn't written as a date
+or a date and time (`2026-08-10T10:00:00Z`), is refused `400 VALIDATION_FAILED`
+on its field. Earlier backends took any time and answered `500` to a day that
+doesn't exist. The dates of an imported result have none of these limits.
+
 A command from a screen read before somebody else's change is refused `412`, as
 before: `VERSION_CONFLICT`, or `SPECIMEN_NOT_EXECUTABLE` for the start of a test
 and `EXECUTION_NOT_RESULT_ELIGIBLE` for a result. An accession or a start that

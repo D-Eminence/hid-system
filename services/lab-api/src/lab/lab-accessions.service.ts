@@ -10,6 +10,7 @@ import type { CollectSpecimenDto, CreateAccessionDto, ReceiveSpecimenDto, Reject
 import type { LabAccessionResult, LabSpecimenResult, SpecimenStatus } from './lab-accessions.types';
 import { LabOrderRouteAccess, basisDetails } from './order-route-access';
 import { readById } from './patient-readable';
+import { collectedTime, receivedTime } from './sample-times';
 
 /**
  * The reason a sample's event keeps for an optional note. The event keeps 3 to 500 characters (0019), while a note may be
@@ -114,11 +115,11 @@ export class LabAccessionsService {
 
   collect(context:DataAccessContext,accessionId:string,specimenId:string,input:CollectSpecimenDto,key:string) {
     return this.transition(context,accessionId,specimenId,'collect','lab.specimen.collect','collected',input.expectedVersion,key,
-      { collectedAt:input.collectedAt,notes:input.notes?.trim()||null },eventReason(input.notes,'Specimen collected'));
+      { collectedAt:input.collectedAt??null,notes:input.notes?.trim()||null },eventReason(input.notes,'Specimen collected'));
   }
   receive(context:DataAccessContext,accessionId:string,specimenId:string,input:ReceiveSpecimenDto,key:string) {
     return this.transition(context,accessionId,specimenId,'receive','lab.specimen.receive','received',input.expectedVersion,key,
-      { receivedAt:input.receivedAt,condition:input.condition?.trim()||null },eventReason(input.condition,'Specimen received'));
+      { receivedAt:input.receivedAt??null,condition:input.condition?.trim()||null },eventReason(input.condition,'Specimen received'));
   }
   reject(context:DataAccessContext,accessionId:string,specimenId:string,input:RejectSpecimenDto,key:string) {
     return this.transition(context,accessionId,specimenId,'reject','lab.specimen.reject','rejected',input.expectedVersion,key,
@@ -141,14 +142,17 @@ export class LabAccessionsService {
       }
       if(Number(current.row_version)!==expectedVersion) throw new DomainProblem(412,'VERSION_CONFLICT','Specimen changed since it was loaded');
       if(current.status!==STEP_FROM[operation]) throw new DomainProblem(409,'SPECIMEN_STEP_NOT_ALLOWED',stepRefusal(operation,current.status));
+      // After the replay: a command already saved is answered whatever its time is by now. The digest keeps the time as sent.
+      const at=operation==='collect'?collectedTime(payload.collectedAt as string|null)
+        : operation==='receive'?receivedTime(payload.receivedAt as string|null,current.collected_at):null;
       const set = operation==='collect'
         ? `status='collected',collected_at=$5,collected_by=$6,collected_by_membership_id=$7,collection_notes=$8`
         : operation==='receive'
           ? `status='received',received_at=$5,received_by=$6,received_by_membership_id=$7,receipt_condition=$8`
           // The database takes the time of a rejection itself. A value the statement doesn't name is refused by PostgreSQL.
           : `status='rejected',rejected_at=clock_timestamp(),rejected_by=$5,rejected_by_membership_id=$6,rejection_reason=$7`;
-      const values=operation==='collect'?[specimenId,accessionId,context.facilityId,expectedVersion,payload.collectedAt,context.actor.accountId,context.membershipId,payload.notes]
-        : operation==='receive'?[specimenId,accessionId,context.facilityId,expectedVersion,payload.receivedAt,context.actor.accountId,context.membershipId,payload.condition]
+      const values=operation==='collect'?[specimenId,accessionId,context.facilityId,expectedVersion,at,context.actor.accountId,context.membershipId,payload.notes]
+        : operation==='receive'?[specimenId,accessionId,context.facilityId,expectedVersion,at,context.actor.accountId,context.membershipId,payload.condition]
           : [specimenId,accessionId,context.facilityId,expectedVersion,context.actor.accountId,context.membershipId,payload.reason];
       const result=await client.query<SpecimenRow>(`update lab.specimens set ${set},row_version=row_version+1
         where id=$1 and accession_id=$2 and facility_id=$3 and row_version=$4 returning ${SPECIMEN_COLUMNS}`,values)

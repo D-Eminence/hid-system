@@ -188,7 +188,11 @@ const COMMANDS: [string, 'work_item' | 'accession' | 'specimen' | 'execution' | 
 ];
 
 describe('every Lab command on an own work item goes on the own-work basis (0133)', () => {
-  beforeEach(() => jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined));
+  beforeEach(() => {
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    // A sample's time has limits, by the server's clock.
+    jest.spyOn(Date, 'now').mockReturnValue(Date.parse(at));
+  });
   afterEach(() => jest.restoreAllMocks());
 
   it.each(COMMANDS)('%s: asks D9 about its %s, never Identity, and audits basis own-work naming the patient',

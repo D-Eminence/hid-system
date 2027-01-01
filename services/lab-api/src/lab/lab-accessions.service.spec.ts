@@ -32,6 +32,10 @@ const harness=(query:(sql:string,values?:unknown[])=>Promise<unknown>,decision={
 };
 
 describe('LabAccessionsService',()=>{
+  // The times below are of this morning: a sample's time has limits, by the server's clock (lab-sample-times.http.spec.ts).
+  beforeEach(()=>{ jest.spyOn(Date,'now').mockReturnValue(Date.parse('2026-08-10T11:00:00Z')); });
+  afterEach(()=>{ jest.restoreAllMocks(); });
+
   it('creates server-identified accession, requirement, required specimen, history, audit and outbox atomically',async()=>{
     const queries:string[]=[];
     const {service,audit}=harness(async(sql)=>{queries.push(sql);
