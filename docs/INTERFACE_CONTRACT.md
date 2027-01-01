@@ -16054,7 +16054,7 @@ numbers without gaps; a payment while the day closes), ehr-api
 specs.
 
 **Counter default for a standalone pharmacy or laboratory (billing gap 2A; migration 0183, a provisional
-number booked on #258; not live until signed).** Owner answer 3 of 4 December 2026 (#258 7425928204: standalone
+number, booked as 0186 on #258; not live until signed).** Owner answer 3 of 4 December 2026 (#258 7425928204: standalone
 laboratories default to taking payment at the counter, like pharmacies), on Ola's sizing (7416009646, item 1, and
 7426134847, item 2). A facility with no payment settings row now answers `wherePaid` by its organisation:
 `counter` when the organisation's kinds (`identity.organization_staff_kinds`, 0126, as identity-api's sign-in gate
@@ -16302,7 +16302,7 @@ names the patient only while the referral is open.
   no patient come in one group, which is never split over pages: it comes whole on the page where the oldest of them puts
   it (the groups are listed by their oldest open bill, 25 a page). That is not always page 1, so do not look for it there
   only. However many they are (about 280 bytes a bill), they come together, so a page should not show them all at once.
-  ehr-api now reads the whole list in one snapshot (`REPEATABLE READ`, this route only), so this image never answers `null`
+  ehr-api now reads the whole list in one snapshot (`REPEATABLE READ`; of the billing routes, this one only), so this image never answers `null`
   there. An older image still can, as since 0159: `bills`, `dueKobo` and `oldestDays` are then `null` for a patient whose
   last open bill is paid while the list is read, so a page should still leave such a patient out.
   A read during which the facility's, its organization's, the member's or a listed patient's record is locked and changed

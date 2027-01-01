@@ -841,11 +841,11 @@ automatic lines and gates on for its facility.
   missing, so nothing outside the session's `pg_temp` is made or changed
   (`services/ehr-api/scripts/billing-counter-default-one-transaction.test.mjs`, against a disposable server).
 - `runtime-grants.sql` has no 0183 block: no grant changes (`commercial.payment_record` keeps the EHR and schema test
-  runtimes' EXECUTE; the new helper is its owner's alone). Any role bootstrap after 0183 uses the release's file as
-  it is.
+  runtimes' EXECUTE; the new helper is its owner's alone). If the release stops before 0185, a role bootstrap
+  uses the file of the release before (`d9d755e7…`): this release's file works only once 0185 is applied.
 - No image rides with it: ehr-api, pharmacy-api and the website call the same functions with the same shapes.
-- One other booked file also replaces `commercial.payment_record`: ADT-1's admission charges (the inpatient sprint's
-  `0172_inpatient_admission_charges.sql`, numbered at integration), which restates the whole body with the old
+- One other booked file also replaces `commercial.payment_record`: ADT-1's admission charges (the inpatient sprint's;
+  not released, no number yet), which restates the whole body with the old
   `'cashier'` default, pinned at an earlier BILL-1 body. Whichever ships second re-reads the other and re-pins. If
   ADT-1 ships first, 0183 stops at its precondition d (nothing applied) and its replacement text and pins are checked
   against ADT-1's body; if 0183 ships first, ADT-1's body keeps 0183's `default_where_paid` line.
@@ -926,7 +926,8 @@ select count(*) filter (where not identity.sealed_demo_facility(gaining.facility
   from gaining;
 ```
 
-**Grants.** None change: `runtime-grants.sql` is unchanged and no role bootstrap is part of the release.
+**Grants.** None change with 0184, and no role bootstrap is part of the release. If the release stops before 0185, a
+role bootstrap uses the file of the release before (`d9d755e7…`): this release's file works only once 0185 is applied.
 
 **The hold.** From its lock step to commit 0184 holds `auth.role_permissions` at SHARE ROW EXCLUSIVE (other writers of
 role rows wait; every permission check goes on), `audit.events` at ROW EXCLUSIVE, the tables its rows' keys check at
@@ -1031,8 +1032,8 @@ either applier kind; a table many times larger takes longer to validate, and eve
   (`PAYER_LOCKED` cannot happen there: only the payer route gives it). So first take back the
   website's payer choice and its "Take payment" on a referred test, then the image, and go back to an image that has
   hid-system#478. The database can stay as it is; an undo, if one is needed, comes last (0186's, then 0185's).
-- **With other files:** ADT-1's admission charges (the inpatient sprint's `0172_inpatient_admission_charges.sql`,
-  numbered at integration) also changes `commercial.bills` and restates the whole of `commercial.bill_json`. Whichever
+- **With other files:** ADT-1's admission charges (the inpatient sprint's; not released,
+  no number yet) also changes `commercial.bills` and restates the whole of `commercial.bill_json`. Whichever
   ships second re-reads the other and re-pins: if ADT-1 ships first, 0185 stops at its precondition d (nothing
   applied); if 0185 ships first, ADT-1's `bill_json` must keep 0185's `payer` and its CHECK list `bills_payer_ck`.
   0186 replaces `commercial.bill_create` again, pinned at 0185's body.
@@ -1253,7 +1254,7 @@ rollback;
   lab-api's bill badge (#403) needs nothing more: it reads `commercial.work_item_bills`, unchanged.
 - **ehr-api's Outstanding asks for `REPEATABLE READ`.** PostgreSQL can cancel such a transaction (40001, 40P01), and
   `withTransaction` then runs it again, three times in all (live since hid-system#486).
-- **With other files:** ADT-1's admission charges (`0172_inpatient_admission_charges.sql`, numbered at integration)
+- **With other files:** ADT-1's admission charges (not released, no number yet)
   restates the whole of `commercial.bill_json`; whichever ships second re-pins, and ADT-1's `bill_json` must keep
   0186's `referral` and the referral-open rule.
 

@@ -7,7 +7,7 @@ import { DatabaseService } from './database.service';
 // the same prescription that overlaps it fails with 40001 (pharmacy-api retries it and the retry
 // answers PRESCRIPTION_ROUTED) instead of leaving a live route and a dispensable work item. A
 // SERIALIZABLE transaction PostgreSQL cancels (40001, 40P01) is run again from the start, and so is a
-// REPEATABLE READ one (the chart summary's). So is one whose caller asks for it (repeatWhenCancelled:
+// REPEATABLE READ one (the chart summary's and Outstanding's). So is one whose caller asks for it (repeatWhenCancelled:
 // a triage and a bill of the same visit saved at the same moment can wait for each other); other
 // transactions and other errors are not.
 const context = { correlationId: 'correlation-123456', facilityId: 'facility', membershipId: 'membership',
